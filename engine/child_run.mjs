@@ -1,4 +1,4 @@
-/* ONE BUDGETED CHILD RUN — the spawn engine/build.mjs makes for every program it runs, in one place, so the
+/* One budgeted child run: the spawn engine/stages.mjs makes for every program it runs, in one place, so the
  * serial driver (`runChild`) and the parallel one (`runChildren`, a fixture document per process) measure
  * their children identically.
  *
@@ -46,7 +46,7 @@ export function cgroupOomKills() {
 }
 
 /* Runs `prog args` under the two CPU limits and the wall-clock backstop, output to `log`. Returns the fields
-   build.mjs's `runOutcome` reads: status, signal, error (its `code` only), cpuSeconds, wallSeconds, and
+   stages.mjs's `runOutcome` reads: status, signal, error (its `code` only), cpuSeconds, wallSeconds, and
    oomKills, the cgroup's OOM-kill count's rise across the run (null when the counter is unreadable). `env`, when
    given, is variables set over this process's own environment for the child. */
 export function spawnBudgeted({ slug, prog, args, log, hardS, softS, deadlockMs, env }) {

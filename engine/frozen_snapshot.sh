@@ -535,9 +535,9 @@ rm -rf "$DIR/engine/.work/emsdk" "$DIR/engine/.work/wpt"
 mkdir -p "$DIR/engine/.work/obj"
 
 # THE DEPENDENCY TREE IS PROVISIONED LIKE THE TOOLCHAIN, AND FOR THE SAME REASON emsdk IS.
-# `node_modules/` is .gitignore line 1, so the clone above brings NONE of it, and the build needs it: the Web
-# IDL gap audit is a STAGE of `engine/build.mjs`, which spawns `engine/idlgen.mjs`, which reaches
-# `engine/idl_members.mjs`'s `import { listAll } from "@webref/idl"` and its `webidl2` beside it. build.mjs's
+# `node_modules/` is .gitignore line 1, so the clone above brings NONE of it, and the stages need it: the Web
+# IDL gap audit is a stage of `engine/stages.mjs gates`, which spawns `engine/idlgen.mjs`, which reaches
+# `engine/idl_members.mjs`'s `import { listAll } from "@webref/idl"` and its `webidl2` beside it. That stage's
 # own paragraph says that stage "is not skipped when @webref/idl is absent ... a gate that skips itself when
 # its input is missing is a gate that silently is not one". Six harness drivers import `puppeteer` the same way.
 #
@@ -776,7 +776,8 @@ cd "$DIR"
 # A run holds one build slot for as long as its command lives, so builds queue instead of contending. Lanes
 # share one fewer slot than the cores; a `coord-*` lane name takes the coordinator's own slot. The lock rides
 # file descriptor 9 into the command, so it is released when the last process of the run exits. A run started
-# from inside another run keeps its parent's slot.
+# from inside another run keeps its parent's slot. The command a slot is for is a compile: `node engine/build.mjs`
+# runs no document, and `node engine/stages.mjs` runs afterwards in the snapshot directory without this script.
 if [ -z "${FROZEN_SNAPSHOT_SLOT:-}" ]; then
   SLOTS="${APICLIENT_BUILD_SLOTS:-$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))}"
   mkdir -p "$ROOT/slots"
@@ -843,5 +844,6 @@ echo "distance   $(distance_from_branch)  [AT COMPLETION -- the verdict above be
 # reader holding only the final line holds the act, the command and the verdict together.
 echo "note       exit $FROZEN_SNAPSHOT_STATUS is the command's own status and is this script's. Reaching the"
 echo "           line below is this run completing; a log with no \`act\` line did not get here."
+echo "stages     cd $DIR && nice -n 15 node engine/stages.mjs native|native-host|gates  (holds no build slot)"
 echo "act        PROVISIONED AND RAN: $* (exit $FROZEN_SNAPSHOT_STATUS)"
 exit "$FROZEN_SNAPSHOT_STATUS"

@@ -63,16 +63,25 @@ at `engine/.work/emsdk`, because build.mjs spawns `engine/.work/emsdk/upstream/e
 ```
 npm install
 node engine/build.mjs                # the shipped engine: the Memory64 WASM build
-node engine/build.mjs native dev min # the native engine build and its fixture sessions
-node engine/build.mjs native-host    # the Rust host, run over a fixture against the WASM engine
-node engine/build.mjs gates          # the gate suite (slow)
+node engine/build.mjs native         # the native engine build
+node engine/build.mjs native-host    # the Rust host beside the WASM engine
+```
+
+`build.mjs` compiles, links, stamps and installs, and runs no document. The stages run afterwards against what it
+installed, each refusing an artifact whose stamp is not this checkout's build:
+
+```
+node engine/stages.mjs native [min]  # the native build's fixture documents and their parity stages
+node engine/stages.mjs native-host   # the Rust host over a fixture, on the WASM engine and the native one
+node engine/stages.mjs gates [min]   # the gate suite (slow), after the default build
 ```
 
 A single fixture document runs against a native build: `qjs-native-none --doc <name>`. The document names
 are `TF_DOCS` in `engine/host/test_forced.c`.
 
 Several agents share one checkout. Run builds from a frozen snapshot of one revision:
-`engine/frozen_snapshot.sh <sha> <name> node engine/build.mjs …`.
+`engine/frozen_snapshot.sh <sha> <name> node engine/build.mjs …`, which holds a build slot while the build runs.
+The stages need no slot: run `nice -n 15 node engine/stages.mjs …` in that snapshot afterwards.
 
 ### Running a real site
 

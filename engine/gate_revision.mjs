@@ -18,7 +18,7 @@
  * A failed ask is kept as the identity and never replaced by a plausible value: a run that could not ask git
  * and a run that asked and got an answer must not read alike. */
 import { spawnSync } from "node:child_process";
-import { statSync, readFileSync, writeFileSync, realpathSync } from "node:fs";
+import { statSync, readFileSync, writeFileSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const ENGINE = import.meta.dirname;
@@ -261,6 +261,12 @@ export function stampArtifact(artifact, cone, assertRegime, environment) {
 export function readStamp(artifact) {
   try { return JSON.parse(readFileSync(stampPath(artifact), "utf8")); }
   catch { return null; }
+}
+
+/* Removes `artifact`'s stamp. A build calls it before a link that writes the artifact in place, so a link that
+   fails leaves an artifact with no stamp rather than earlier bytes under an earlier build's stamp. */
+export function unstampArtifact(artifact) {
+  rmSync(stampPath(artifact), { force: true });
 }
 
 /* How far behind, and in which direction: `--is-ancestor` separates a build some commits old from a build

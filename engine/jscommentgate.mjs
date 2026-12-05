@@ -52,7 +52,7 @@
 // does not track it (`engine/host/out` is ignored). Third-party page fixtures ARE in the
 // population and answer clean, so there is no argument for carving them out either.
 //
-// Usage:  node engine/jscommentgate.mjs        (also a build stage — see engine/build.mjs)
+// Usage:  node engine/jscommentgate.mjs        (also a stage of `node engine/stages.mjs gates`)
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

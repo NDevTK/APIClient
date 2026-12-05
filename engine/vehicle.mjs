@@ -345,7 +345,7 @@ async function main() {
   for (const d of o.docs) {
     const n = runs.get(`${d}.native`), w = runs.get(`${d}.wasm`);
     const c = compareVehicle(d, n.r, w.r);
-    /* build.mjs's vehicleStage reads the comparison the same way: a pair with neither both crashes nor both
+    /* stages.mjs's vehicleStage reads the comparison the same way: a pair with neither both crashes nor both
        final tables answered nothing, so it is not an agreement. */
     if (c.defect !== null) defects++;
     else if (!c.answered) unasked++;

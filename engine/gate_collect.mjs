@@ -159,7 +159,7 @@ export function claimedCorpus(dir, runner, root) {
    milliseconds, compiling nothing and reading no artifact was reachable only behind a whole-corpus fixture
    run, and an unclaimed file dropped into engine/tests raised nothing until somebody happened to make one.
    That is §Testing's excluded test with a delay on it, and the delay is the whole defect: the total looks
-   complete in the meantime. On engine/build.mjs's stage list it is STAGE_HOST.SOURCE on the same argument
+   complete in the meantime. On engine/stages.mjs's stage list it is STAGE_HOST.SOURCE on the same argument
    the three audits beside it state — it compiles no C and reads no artifact, so it asks its question of the
    SOURCES whatever the programs did, and a link failure can never take it out of the run.
    WHAT IS NOT ON THAT LIST, DELIBERATELY, IS THE RUNNER A CLAIM NAMES. engine/solvergate.mjs is 19 documents
@@ -186,7 +186,7 @@ if (process.argv[1] && resolve(process.argv[1]) !== fileURLToPath(import.meta.ur
 
   console.log("[gate_collect] BLIND SPOTS — this run found NOTHING about any of these, on the clean day too:");
   console.log("  * WHETHER A RUNNER A CLAIM NAMES IS EVER INVOKED. `readGate` requires it to EXIST and asks " +
-              "nothing else; no stage of engine/build.mjs runs one, and this walk cannot see a stage list. A " +
+              "nothing else; no stage of engine/stages.mjs runs one, and this walk cannot see a stage list. A " +
               "claim honoured by a runner nobody runs is an excluded test with a certificate on it.");
   console.log("  * WHETHER A RUNNER HONOURS ITS OWN CLAIM. A runner that takes its corpus from " +
               "`claimedCorpus` cannot drift from the line that claims it, by construction. One that spells a " +

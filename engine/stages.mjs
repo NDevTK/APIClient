@@ -1,0 +1,6388 @@
+/* Stage runner: runs the programs engine/build.mjs installed, audits the tree, and reports each stage's verdict
+ * through engine/stage_report.mjs. It compiles nothing, so it holds no build slot: run it in the checkout or
+ * frozen snapshot whose build installed the artifacts, at a low priority.
+ *
+ *   node engine/stages.mjs native [address|leak|undefined] [release] [min]
+ *        the native program's documents, the cross-session round trip, the allocator contract and the
+ *        regime, pressure and slicing parity stages (after `node engine/build.mjs native …` with the same words)
+ *   node engine/stages.mjs native-host
+ *        the native host over its fixture on the installed wasm engine and on the native program, and their
+ *        vehicle comparison (after `node engine/build.mjs native-host`)
+ *   node engine/stages.mjs gates [min]
+ *        the gate suite: both smoke runs, the cold round trip, the vehicle pairs, fixture reachability, the
+ *        two-instance ABI drive and the source audits (after `node engine/build.mjs`)
+ * A stage runs an artifact only when its stamp says this checkout built it, and is SKIPPED with the reason
+ * otherwise. */
+import { spawnSync, spawn } from "node:child_process";
+import { mkdirSync, existsSync, writeFileSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { cpus } from "node:os";
+import { readStamp, gateRevision, revisionLines } from "./gate_revision.mjs";
+import { probeTables } from "./probe_rows.mjs";
+import { abortRecord, crashIdentity } from "./abort_record.mjs";
+import { curDeepTermSplit, neverPickedTermSplit } from "./wfq_gap.mjs";
+import { vehicleReading, compareVehicle, abiReading, compareAbiRuns, emsdkNode, fixtureDocArgs,
+         JSPI_NODE_FLAGS } from "./vehicle.mjs";
+import { compareRegimes, comparePressure, compareSlicing } from "./regimeparity.mjs";
+import { objStore } from "./obj_store.mjs";
+import { cpuText } from "./gate_cpu.mjs";
+import { spawnBudgeted, BUDGET_NOT_INSTALLED } from "./child_run.mjs";
+import { composerFields, defFields } from "./census_rows.mjs";
+import { runNativeHost, environmentLines, sourceRevision, HOST_FIXTURE } from "./native_host.mjs";
+import { STAGE_KIND, STAGE_HOST, ACT, onHost, skipped, report } from "./stage_report.mjs";
+import { ENGINE, HOST, ROOT, OUT, ABI_DIR, ABI_STAGE, SMOKE_JS, SMOKE_WASM, EMSDK, SAN_KIND, nativeTarget,
+         nativeProgramPath } from "./build_targets.mjs";
+
+
+/* Source-derived facts. Readers below take contracts from engine/host's own sources (a census's row set from
+   its declaration, a tuning constant, a census's reserved key) instead of restating them. Every such fact is
+   taken at one instant, `freezeHostSources`, beside the revision and before the first compiler runs, so the
+   required sets describe the tree that was compiled: in a shared checkout a row a peer adds while the build
+   runs is not in the set, and a reader asks the artifact only for what it was built to answer.
+   The read is of the working tree, never `git show <rev>:<path>`, because the compiler compiles the working
+   tree and a dirty cone is a state this file supports and stamps.
+   A tree that moves between the freeze and the compiler's read of a file is the window `revisionMoved`
+   reports at the end of every build. A row renamed in that window still throws, and `hostSourceMoved` is
+   read into that throw so the message names the movement.
+   The registry is filled by the fact declarations themselves, so no list of files is kept, and a host source
+   first read after the freeze is refused by `hostSource`. */
+const SOURCE_FACTS = [];
+const HOST_SOURCE = new Map();
+let SOURCES_FROZEN = false;
+/* A fact derived from engine/host's sources, memoized and registered by its own declaration. Every caller
+   declares it at module scope, including those whose reading happens inside a stage: a fact reachable only
+   from inside a function is one the freeze cannot take, and `hostSource` refuses it. */
+function sourceFact(derive) {
+  let value, taken = false;
+  const get = () => { if (!taken) { value = derive(); taken = true; } return value; };
+  SOURCE_FACTS.push(get);
+  return get;
+}
+/* One read of one host source per build, cached so two derivations over one file agree and so
+   `hostSourceMoved` has the bytes to compare against. */
+function hostSource(file, why) {
+  const had = HOST_SOURCE.get(file);
+  if (had !== undefined) return had;
+  if (SOURCES_FROZEN)
+    throw new Error(`[stages] engine/host/${file} was first read AFTER this build froze its source-derived ` +
+                    `facts — ${why}. A contract taken after the compiler has run is a fact about a tree that ` +
+                    `is not the one that was compiled: in a shared checkout a peer's edit lands in between and ` +
+                    `the reader then demands of the artifact a row the artifact was never built to write. ` +
+                    `Declare this derivation at module scope with \`sourceFact\` so it is taken beside the ` +
+                    `revision, at \`freezeHostSources\`, before the first compiler runs.`);
+  const src = readFileSync(join(HOST, file), "utf8");
+  HOST_SOURCE.set(file, src);
+  return src;
+}
+/* Takes every registered fact, then refuses further first reads. Called once at the top level, beside the
+   line that prints the build's revision, so a derivation failure (a composer renamed, a `#define` gone) stops
+   the build in its first second. Returns the number of host sources read. */
+function freezeHostSources() {
+  for (const get of SOURCE_FACTS) get();
+  SOURCES_FROZEN = true;
+  return HOST_SOURCE.size;
+}
+/* The frozen sources whose bytes on disk now differ, as paths; an empty array says none moved. A deleted file
+   reads as moved. */
+function hostSourceMoved() {
+  const moved = [];
+  for (const [file, was] of HOST_SOURCE) {
+    let now;
+    try { now = readFileSync(join(HOST, file), "utf8"); } catch { now = null; }
+    if (now !== was) moved.push(file);
+  }
+  return moved;
+}
+
+/* Every program this file launches gets one budget and one backstop, which measure different things and
+   arrive as different signals.
+   The budget is CPU: the child is exec'd under `ulimit -t` and the kernel ends it with SIGXCPU, so the work a
+   run is granted does not depend on what else the machine is doing. It limits how long this harness waits,
+   not what the engine explores.
+   The backstop is the wall clock, for what CPU cannot see: a deadlocked child consumes no CPU. It is four
+   times the CPU budget, arrives as SIGTERM from this harness, and carries its own verdict and exit code.
+   Declared here because the native targets read these during module evaluation, above the wasm ones, and a
+   `const` below them would be read in its temporal dead zone. */
+const RUN_CPU_BUDGET_S = 15 * 60;
+/* The hard limit is the floor under the soft one: SIGXCPU at the soft limit can be handled and ignored, and
+   the hard limit's SIGKILL cannot. One minute apart leaves room for an orderly SIGXCPU death. */
+const RUN_CPU_HARD_S = RUN_CPU_BUDGET_S + 60;
+const RUN_DEADLOCK_MS = 4 * RUN_CPU_BUDGET_S * 1000;
+
+/* The one-, five- and fifteen-minute load averages, or "unknown" on a host without /proc/loadavg. The
+   child-CPU meter is engine/gate_cpu.mjs's. */
+const loadNow = () => {
+  try { return readFileSync("/proc/loadavg", "utf8").trim().split(/\s+/).slice(0, 3).join(" "); }
+  catch { return "unknown"; }
+};
+/* The rows the @COLD reader requires of the frontier census, derived from the census's own declaration
+   (solver/metrics/cold.def, through `censusDefRowSet`) so that a row the engine stops emitting or renames
+   fails the build here instead of comparing as `undefined`, and a row it gains is required by default.
+   The array names the rows declared as objects: they are not numbers and are outside the numeric set, their
+   readers validate them (`censusHistRows` for the histograms, as partitions), and `censusObjectsChecked`
+   refuses an object row that arrives with no reader named here.
+   A `sourceFact`, so it is taken at the freeze and not at module load: `HOST` is a `const` far below this
+   line, and a top-level derivation would reach it in its temporal dead zone. */
+const coldFields = sourceFact(() => censusDefRowSet(["cold"],
+  ["stepUnits", "stepUnitRuns", "stepUnitOverruns", "stepUnitOverrunSeamlessArms",
+   "stepUnitOverrunAskArms", "stepUnitOverrunGapArms", "stretchPassWidest", "stretchPassOverruns",
+   "outOfProgramsAtTheLadderUnits", "programCursors",
+   "programsAhead", "epDoors", "epAddressClass", "epWitnessClass",
+   "ramLimitSource", "saleCensus", "parkCrossGaps", "floorChainStubRecByClass", "recFrozenByClass", "chainRecByClass",
+   "restRefusedBits", "floorOwnersKiB", "liveOwnersKiB", "floorJsOwnersKiB", "jsOwnersKiB", "jsFrameBits", "memberSnapBits", "memberBorn", "memberReworkBits", "concolicKiB"],
+  "the @COLD reader states which rows it requires of the frontier census, and it takes that set from the " +
+  "composer's declaration rather than from a list beside it"));
+/* Checks that `parts` sum to `total` within one census, before any reading quotes them. The engine asserts
+   the same identity at `where`, with all the rows in one hand; a difference visible here and not there is a
+   row lost between the census and this document. */
+function coldPartition(c, total, parts, where) {
+  const sum = parts.reduce((t, p) => t + c[p], 0);
+  if (sum !== c[total])
+    throw new Error(`[stages] the @COLD census's \`${total}\` is ${c[total]} while ${parts.join(" + ")} sums ` +
+                    `to ${sum} — those rows are a PARTITION of it, so a difference means the parts have ` +
+                    `stopped describing one population and no reading composed from any of them is about the ` +
+                    `run that happened. The engine asserts the same identity at ${where}; a disagreement ` +
+                    `visible here and not there is a row lost between the census and this document.`);
+    /* The message gives no reason why a given set partitions its total: that reason differs per caller, and
+     `where` names the site that holds it. */
+}
+/* How much of the reply door was the document's own bundle. The door carries a fetch, an injected
+   `<script src>`, the document's own script slots and a dynamic `import()` (solver/result.c), so `replyAsked`
+   alone cannot say whether the run reached a request of the application's. `rootProgramsAwaitedAtSeed` is the
+   bundle's share (the seeded rows whose bytes the door still owes), and the difference bounds what the run
+   reached beyond it. `replyAsked` below the bundle's share is its own arm: the run did not finish asking for
+   its own scripts. A reading, never a threshold: nothing branches on it. */
+function bundleShareReading(b) {
+  coldPartition(b, "rootPrograms", ["rootProgramsHeldAtSeed", "rootProgramsAwaitedAtSeed"],
+                "engine_frontier_census");
+  const owed = Number(b.rootProgramsAwaitedAtSeed), asked = Number(b.replyAsked);
+  const beyond = asked - owed;
+  if (owed === 0)
+    return `; the document's own ${b.rootPrograms} program(s) owe the reply door NOTHING (every one is inline ` +
+           `or already fetched), so all ${asked} ask(s) are openings the run reached`;
+    /* The difference is an upper bound, not a count: the reply door also carries the document itself and
+     every non-script resource, and none of those are among the seed rows. */
+  if (beyond > 0)
+    return `; at most ${beyond} of those ask(s) are above the ${owed} its own bundle owes — an UPPER BOUND on ` +
+           `what the run reached beyond the document's own scripts, never a count of them, because the reply ` +
+           `door also carries the document itself and every non-script resource and none of those are in the ` +
+           `${owed}`;
+  if (beyond === 0)
+    return `; that is EXACTLY the ${owed} its own bundle owes, which is the strongest evidence this census ` +
+           `offers that no page \`fetch()\`, XHR or dynamic \`import()\` was ever reached — and evidence ` +
+           `rather than proof, since the door's population is wider than the seed's and a run that spent no ` +
+           `ask on the document reads the same`;
+  return `; that is ${-beyond} SHORT of the ${owed} its own bundle owes, so the run did not finish asking for ` +
+         `the document's own scripts — read the cursor histogram, not the driving`;
+}
+
+/* What the reply door's gap means. A record the door keyed ends in one of four states, each credited by
+   solver/pending_index.c at the line that puts it there, so the four partition `replyAsked` and the identity
+   is checked here as well as in the engine. The three unanswered states send a reader to different places: a
+   host that still owes replies (the scheduler and the delivery seam), a request this tool's egress policy
+   refused (the person's per-origin control; nothing is broken), and a record whose flow departed owing it
+   (finished, or sold to the cold tier: a designed state `pending_free` documents).
+   `replyOutstanding` is a gauge and the other four are lifetime counts (solver/pending_index.h), so this
+   reads one census line and nothing here is differenced against another. A reading, never a threshold. */
+function replyDoorReading(b) {
+  coldPartition(b, "replyAsked",
+                ["replyAnswered", "replyDeclined", "replyDropped", "replyOutstanding"], "solver/result.c");
+  const asked = Number(b.replyAsked), ans = Number(b.replyAnswered);
+  const dec = Number(b.replyDeclined), drop = Number(b.replyDropped), out = Number(b.replyOutstanding);
+  let s = `; reply ${ans}/${asked} record(s) answered`;
+  if (asked === 0) return s + ` — the reply door was never asked, so every row about it below is silent ` +
+                              `about this run rather than clean about it`;
+  if (asked === ans) return s + ` — every record this door keyed was paid, so a reply-consuming row still ` +
+                                `at 0 is downstream of the delivery and never this door`;
+    /* All three parts are named, not only the largest: two of them are findings about other subsystems. */
+  s += `, and the ${asked - ans} unanswered are ${dec} REFUSED by this tool's own egress policy` +
+       `, ${drop} dropped with a flow that departed owing them, ${out} still outstanding`;
+  if (out === 0)
+    s += ` — so the host owes this document NOTHING and the gap is not a delivery finding at all` +
+         (dec > 0 ? `; the refusals name the row of the person's own per-origin control that holds them, ` +
+                    `and the addresses are DERIVED IN FULL AND REPORTED, which §Attacker-sources says is not ` +
+                    `a gap in the report but IS the report` : ``);
+  else
+    s += ` — the ${out} outstanding is the only part of that gap the reply door owes, and it is the number ` +
+         `to read against the \`deliver-one-reply\` arm`;
+  return s;
+}
+
+/* The retirement sentence, stated at every outcome. A frontier holds exploration flows and @S candidate
+   sessions: an exploration flow that ran to its end is coverage gained, and a candidate member that ran to
+   its end is search spent on a derived payload that did not fire, so the two are named apart and a run whose
+   whole retirement is candidates gets its own sentence. `finishedCands` counts members, not sessions, though
+   the key reads `Cands` (solver/engine.h states why). The per-seed count `_candidates` is on result_json's
+   top level and not on the census this function is handed, so no per-session figure is composed here.
+   The partitions are checked first because this reading quotes their arms. It takes one census object, so it
+   can be exercised with a line off a log, and nothing in it is a threshold. */
+function retiredReading(c) {
+  coldPartition(c, "finished", ["finishedFlows", "finishedCands"], "engine_frontier_census");
+  coldPartition(c, "sold", ["soldFlows", "soldCands"], "engine_frontier_census");
+    /* The pager's own partition. engine_reclaim_tail leaves by twelve exits and each counts itself on the line it
+     leaves by; a sale exit sells one member, so the sale exits are `sold`. A park's funding moves and the stop's
+     park sheds count in `chainSpilled` and `snapsShed` and are no exit, so they are taken off. */
+  coldPartition({ ...c, chainSpilled: c.chainSpilled - c.parkMovedSegs, snapsShed: c.snapsShed - c.parkShedStubs },
+                "pagedAsks", ["pagedOver", "pagedUnarmed", "pagedFloor", "pagedShed", "pagedSales", "soldSpilled",
+                              "chainSpilled", "snapsShed", "pagedReserve", "pagedWithdrawn", "pagedRaised",
+                              "pagedParkSpent"],
+                "engine_frontier_census");
+  coldPartition(c, "sold", ["soldRestores", "soldWaitsUnfunded", "soldWaitsGap", "soldWaitsOther"],
+                "engine_sale_release");
+  coldPartition(c, "sold", ["pagedSales"], "engine_frontier_census");
+  return `retired: ${c.finished} (${c.finishedFlows} exploration flow(s), ` +
+         `${c.finishedCands} @S candidate MEMBER(s))` +
+         (c.finished === 0
+           ? ` — nothing has retired in this run at all`
+           : c.finishedFlows === 0
+             ? ` — EVERY retirement in this run was a member of a candidate session, so what this document ` +
+               `has done is spend search on derived payloads that did not fire; not one exploration flow has ` +
+               `reached its end and no coverage was gained by any of it`
+             : c.finishedCands === 0
+               ? ` — all of it exploration, so not one member of a @S candidate session reached its end in ` +
+                 `this run`
+               : ``) +
+         (c.sold > 0
+           ? `; sold ${c.sold} (${c.soldFlows} exploration, ${c.soldCands} candidate)` +
+             (c.soldCands > 0
+               ? ` — a paged candidate comes back WITHOUT its ladder (solver/flow.h: \`cand_surv\` and ` +
+                 `\`cand_rung\` are readings of a re-execution and do not cross the cold tier), so those ` +
+                 `${c.soldCands} cost the search a measured distance the exploration sales did not`
+               : ``)
+                      /* The zero arm is a sentence. `pagedAsks` 0 says the allocator never refused this instance
+              anything, so the pager is unexercised. Asks with no sale split by where the refusal was
+              answered: outside the reclaim safepoint (the frontier was not consulted, so arming is what is
+              short) or at the floor (the pager holds nothing but the running flow). */
+           : `; sold 0 of ${c.pagedAsks} allocator refusal(s)` +
+             (c.pagedAsks === 0
+               ? ` — the allocator never refused this instance anything, so the RAM floor was NOT met in this ` +
+                 `run and the pager is unexercised rather than failing; the reclaim edge's write half ` +
+                 `(engine_reclaim_tail, solver/reclaim.c) has had nothing to answer`
+               : ` — ${c.pagedOver} past the instance's whole limit, ${c.pagedUnarmed} declined outside the ` +
+                 `reclaim safepoint, ${c.pagedShed} answered by shedding a held snapshot and ${c.pagedFloor} ` +
+                 `answered at the frontier's floor` +
+                 (c.pagedShed > 0
+                   ? `; a shed gives back a re-derivable snapshot and sells no member`
+                   : ``) +
+                 (c.pagedFloor > 0
+                   ? `; a floor answer is the pager holding nothing but the running flow, which is where ` +
+                     `paging genuinely runs out`
+                   : c.pagedShed > 0 || c.pagedOver > 0
+                     ? ``
+                     : `; not one refusal reached the frontier at all, so every one of them arrived where the ` +
+                       `safepoint is down — what is short here is ARMING and not members to sell`)));
+}
+/* The fork table's reading: for each population its total, its largest row and that row's share. decide.c's
+   table is a cascade (a chain of gates produces rows in a geometric series), so the largest row and its share
+   are the reading and a list of every row is not. `{}` is the positive statement that nothing forked.
+   Rows are classified by solver/decide.c's own rule, which it asserts at `fork_key_count` and in
+   `decide_fork_json`: a constraint key opens on concolic_ident_compose's decimal length prefix, a mechanism
+   row on `(`, an unnamed fork site on `~`, and the census's own bounds on `_`. Any other first byte throws.
+   The two overflow rows are matched by name before that test, because they are prose opening on `(` like a
+   mechanism row and are the opposite thing: the mass of the sites a fixed-size table cannot name.
+   A mechanism row (an orphan drive, for one) is this tree's own call site, counted exactly, and is not a
+   predicate even when it leads. Whether an excluded site could outrank the largest named predicate is
+   answered by the bound decide.c emits (Space-Saving's: the most any absent site can have taken).
+   Nothing defaults: every value is range-checked, every key is classified, and rows without their bound are
+   refused as a census older than this reader. It takes the table, not the log, so it can be handed one line. */
+function forkReading(t) {
+  const keys = Object.keys(t);
+  if (!keys.length) return `forks: NONE — not one predicate of this document ever split a flow`;
+  const over = forkOverflowKey(), lightest = forkLightestKey();
+  const siteOver = forkSiteOverflowKey(), siteLightest = forkSiteLightestKey();
+  const mech = [], pred = [], site = [];
+  let spill = 0, bound = null, siteSpill = 0, siteBound = null;
+  for (const k of keys) {
+    const v = t[k];
+        /* A row is at least 1 and a bound may be 0 (solver/decide.c's `fork_rows_sane`): a row is claimed by an
+       arrival and only grows. */
+    if (!Number.isInteger(v) || v < (k.startsWith("_") ? 0 : 1))
+      throw new Error(`[stages] the @FORKAT census carries ${JSON.stringify(v)} under ${JSON.stringify(k)} — ` +
+                      `a row of it is a count of forks and is at least 1 (solver/decide.c's fork_rows_sane: a ` +
+                      `row is claimed by an arrival and only grows, so ZERO is not a state that table can be ` +
+                      `in and absence is its only way of saying "not seen"), and each of its two bound ` +
+                      `members is a non-negative integer. Anything else is that composer having lost the row rather than a ` +
+                      `table with a strange shape, and every percentage taken off it would be a reading of ` +
+                      `that loss.`);
+        /* Both overflow rows are matched by name before any byte test (solver/decide.h's rule), since each opens
+       on `(` like a mechanism row. */
+    if (k === over) { spill = v; continue; }
+    if (k === siteOver) { siteSpill = v; continue; }
+    if (k.startsWith("_")) {
+      if (k !== lightest && k !== siteLightest)
+        throw new Error(`[stages] the @FORKAT census carries an unknown member ${JSON.stringify(k)} — the ` +
+                        `leading \`_\` is how solver/decide.c marks what is NOT a row, and this reader knows ` +
+                        `exactly two of those (one bound per admitted table). A member it cannot name is ` +
+                        `either summed into the forks as mass no fork produced or silently dropped out of a ` +
+                        `partition it is supposed to close, so it stops here instead.`);
+      if (k === lightest) bound = v; else siteBound = v;
+      continue;
+    }
+    if (k.startsWith("(")) { mech.push(k); continue; }
+    if (k[0] >= "0" && k[0] <= "9") { pred.push(k); continue; }
+        /* An unnamed fork site: a fork that asked nothing this engine could spell, named by the value's display
+       shape. solver/decide.c writes the `~` prefix in front of that shape, because a page can spell any first
+       byte. */
+    if (k[0] === "~") { site.push(k); continue; }
+    throw new Error(`[stages] the @FORKAT census carries a row ${JSON.stringify(k)} opening on none of its ` +
+                    `namespaces — solver/decide.c asserts that a constraint key opens on ` +
+                    `concolic_ident_compose's decimal length prefix, a mechanism row on \`(\`, an unnamed ` +
+                    `fork site on \`~\` and the census's own bounds on \`_\`, and this object is ` +
+                    `partitioned by that byte alone. A fourth spelling is read as whichever of the three ` +
+                    `populations it resembles, which files a mechanism's exact count among the predicate ` +
+                    `floors or a page's shape among rows a document cannot grow.`);
+  }
+  if (siteBound === null && bound !== null)
+    throw new Error(`[stages] the @FORKAT census carries \`${lightest}\` and not \`${siteLightest}\` — ` +
+                    `solver/decide.c emits ONE bound per admitted table and emits both with every object ` +
+                    `that has rows at all. A census carrying one of the pair was written by an engine that ` +
+                    `knew only one admitted table, so its unnamed-fork sites — if it had any — are in no ` +
+                    `namespace this reader can partition and would be summed into whichever population ` +
+                    `their first byte resembles.`);
+  if (bound === null)
+    throw new Error(`[stages] the @FORKAT census has ${keys.length} row(s) and no \`${lightest}\` member — ` +
+                    `solver/decide.c emits that bound with every object that has rows at all, precisely so ` +
+                    `its absence cannot be confused with a producer that never wrote it. So this line was ` +
+                    `written by an engine older than this reader, and partitioning it would file that ` +
+                    `engine's differently-named overflow bucket — prose, opening on \`(\` — among the ` +
+                    `mechanism rows and report it as the largest site this tree names.`);
+  if ((bound > 0) !== (spill > 0))
+    throw new Error(`[stages] the @FORKAT census bounds an absent site at ${bound} while its overflow row ` +
+                    `holds ${spill} — those are one fact stated twice (a spill is an eviction's residue and ` +
+                    `an eviction is the only way a key leaves that table), so this census contradicts itself ` +
+                    `and neither number separates an EVICTED site from one this document never reached.`);
+  if ((siteBound > 0) !== (siteSpill > 0))
+    throw new Error(`[stages] the @FORKAT census bounds an absent unnamed fork SITE at ${siteBound} while ` +
+                    `that table's overflow row holds ${siteSpill} — one fact stated twice (a spill is an ` +
+                    `eviction's residue and an eviction is the only way a key leaves that table), so this ` +
+                    `census contradicts itself and neither number separates an EVICTED shape from one this ` +
+                    `document never reached.`);
+  const sum = (a) => a.reduce((n, k) => n + t[k], 0);
+  const mechSum = sum(mech), predSum = sum(pred), siteSum = sum(site);
+  const total = mechSum + predSum + spill + siteSum + siteSpill;
+    /* A bound with no rows is not a document that never forked (that is `{}`): solver/decide.c emits the member
+     only where it counted a fork, and every fork it counts is filed into a row. Refused rather than divided
+     by, since every percentage below is over this total. */
+  if (total === 0)
+    throw new Error(`[stages] the @FORKAT census carries its bound member and not one row — solver/decide.c ` +
+                    `emits that member only where it has counted a fork, and every fork it counts is filed ` +
+                    `into a row, so this object is a composer that counted forks it did not publish. A ` +
+                    `document that never forked is \`{}\` and is a different sentence entirely.`);
+    /* The partition is enforced by exhaustive classification, not by an identity: this object carries no total
+     of its own, so `mech + pred + spill === total` would restate its own definition. Every way classification
+     can fail is refused above, so the denominator below is every fork this census filed and the bounds are
+     outside it. solver/decide.c asserts the sum against `g_fork_total` at the composer.
+     Residual: the rows are not checked against the engine's own fork total, which solver/result.c publishes
+     as the @COLD census's `forks` in the same emission block. The next diff pairs the two by index within
+     that block (a truncated tail leaves one more @COLD than @FORKAT, so a last-to-last comparison would throw
+     on the artifact). Its absence shows as a dropped or double-counted row surviving into this reading in a
+     release build, where decide_fork_json's `sum == g_fork_total` DCHECK is compiled out. */
+  const slots = forkKeySlots();
+  if (spill > 0 && pred.length !== slots)
+    throw new Error(`[stages] the @FORKAT census reports ${spill} unattributable fork(s) with ${pred.length} ` +
+                    `predicate row(s) in a table of ${slots} — a row is only ever displaced out of a FULL ` +
+                    `table and rows are never released, so this pair cannot both be true. Space-Saving's ` +
+                    `bound on an excluded site holds over a full table and nothing else, and the reading ` +
+                    `below quotes it.`);
+  const siteSlots = forkSiteKeySlots();
+  if (siteSpill > 0 && site.length !== siteSlots)
+    throw new Error(`[stages] the @FORKAT census reports ${siteSpill} unattributable fork(s) at unnamed ` +
+                    `sites with ${site.length} site row(s) in a table of ${siteSlots} — a row is only ever ` +
+                    `displaced out of a FULL table and rows are never released, so this pair cannot both be ` +
+                    `true.`);
+  const pct = (v) => Math.round(100 * v / total);
+  const top = (a) => (a.length ? a.reduce((x, k) => (t[k] > t[x] ? k : x), a[0]) : null);
+  const tp = top(pred), tm = top(mech), ts = top(site);
+    /* Sentence one answers which predicate is growing the frontier, out of the predicate population alone. */
+  return `forks: ${total} — ` +
+    (tp === null
+      ? `NOT ONE of them asked a predicate this table could name`
+      : `${predSum} (${pct(predSum)}%) at ${pred.length} named predicate(s), the largest ${pct(t[tp])}% at ` +
+        `${JSON.stringify(tp)}, and every named count is a FLOOR: the hits that row can prove are its own`) +
+        /* Sentence two: mechanism rows are prose this tree writes at its own call sites, so they are exact and a
+       document cannot add one. */
+    `. ` + (tm === null
+      ? `Every fork asked a predicate — no mechanism forked without one`
+      : `${mechSum} (${pct(mechSum)}%) asked NO predicate at all: ${mech.length} mechanism(s), the largest ` +
+        `${pct(t[tm])}% at ${JSON.stringify(tm)}, counted exactly — those rows are this tree's own call sites ` +
+        `and not questions the program asked, so a document cannot add one and the largest of them leading ` +
+        `is not an answer about a predicate`) +
+        /* Sentence three: an unnamed-site row names where a fork happened (the value's display shape) and not
+       what it asked; both arms were kept and no constraint was recorded. They are floors over their own
+       admitted table. */
+    `. ` + (ts === null
+      ? (siteSum + siteSpill === 0
+          ? `Every fork this document took asked a question this engine could spell`
+          : `${siteSpill} (${pct(siteSpill)}%) forked over a value this engine could not spell and NOT ONE ` +
+            `of those sites is named here`)
+      : `${siteSum + siteSpill} (${pct(siteSum + siteSpill)}%) forked over a value this engine could not ` +
+        `spell — no predicate, no constraint, no replay slot — at ${site.length} named site(s), the largest ` +
+        `${pct(t[ts])}% at ${JSON.stringify(ts)}` +
+        (siteSpill === 0
+          ? `, and that table did not overflow, so every such site this document reached is named`
+          : `, with ${siteSpill} (${pct(siteSpill)}%) the named shapes cannot prove is theirs and no site ` +
+            `it dropped taking more than ${siteBound} fork(s)`)) +
+        /* Sentence four: what the predicate table could not hold, and whether the argmax above is safe to quote.
+       `tp` is non-null on every arm that reads it: a spill proves a full table, and the check above proves a
+       full table has its rows. */
+    `. ` + (spill === 0
+      ? `decide.c's PREDICATE table did not overflow, so no predicate was excluded and a constraint key ` +
+        `absent from these rows was never reached by this document`
+      : `${spill} (${pct(spill)}%) is mass the named rows cannot prove is theirs` + (bound < t[tp]
+        ? `, but no site the table dropped took more than ${bound} fork(s) — below the largest named ` +
+          `predicate's floor (${t[tp]}), so nothing excluded can outrank it and the argmax above is safe to ` +
+          `quote: that mass is a long tail, not one hot predicate that fell out of the table`
+        : `, and a site it dropped may have taken up to ${bound} fork(s) — at least the largest named ` +
+          `predicate's floor (${t[tp]}), so an excluded site may outrank every predicate named here and the ` +
+          `argmax above is NOT worth quoting. solver/decide.h names what decides which keys a fixed census ` +
+          `retains; a bigger table is not it`));
+}
+function probeFlips(out) {
+    /* The table and never prose about it. test_forced.c's `probes_report` prints a narration sentence per
+     folded 0 and the table itself under the one `@H ` marker; engine/probe_rows.mjs selects the table by the
+     producer's own terminator (the line that ends in the verdict) and throws on a table-shaped line it cannot
+     parse. This reader depends on that selection: `ever` is a union over every row, and `answered`, `asked`
+     and `unanswered` are read off the last row. */
+  return probeTables(out, "the run's own output");
+}
+/* How far the run had got when each probe table was composed: test_forced.c's `@HEVENTS` records.
+   `probes_report` writes the record on the line immediately before its table, with no other emitter between,
+   so records and tables pair by index; a run killed between the two leaves exactly one more record than
+   tables, and any other imbalance throws in `probeStanding`. The fields are the producer's own
+   (`hworkFields`). Every row is a lifetime counter, so two samples may be differenced and a fall throws:
+   test_forced.c DCHECKs the same at the emission, which a release build compiles out. */
+function probeWork(out) {
+  const w = [];
+  for (const m of out.matchAll(/^@HEVENTS (\{.*\})$/gm)) {
+    try { w.push(JSON.parse(m[1])); } catch { /* truncated tail */ }
+  }
+  if (!w.length) return w;
+  const fields = hworkFields();
+  for (const r of w) for (const f of fields)
+    if (typeof r[f] !== "number")
+      throw new Error(`[stages] an @HEVENTS record has no numeric \`${f}\` — this reader takes its field list ` +
+                      `from test_forced.c's own printf (${fields.join(", ")}), so a row that is absent from ` +
+                      `the line is one the producer stopped writing rather than one this file forgot.`);
+    /* The identity internal to this line: `engine_sched_events` is forks + flows + jobs + switches
+     (solver/engine.c) and the line carries the other three terms, so their sum cannot exceed the total, and
+     the residue is this instant's fork count. */
+  for (const r of w) {
+    const named = r._switches + r._flows + r._jobsRun;
+    if (!(r.schedEvents >= named))
+      throw new Error(`[stages] an @HEVENTS record states schedEvents ${r.schedEvents} against ${named} in its three ` +
+                      `named counters — solver/engine.c's engine_sched_events is those three plus the fork ` +
+                      `total, every term of which only climbs, so a total below its own parts is one of the ` +
+                      `four having acquired a second writer and every standing derived from this line is ` +
+                      `about work nobody did.`);
+    r.forks = r.schedEvents - named;
+  }
+  for (let i = 1; i < w.length; i++)
+    if (w[i].schedEvents < w[i - 1].schedEvents)
+      throw new Error(`[stages] the @HEVENTS stream fell from ${w[i - 1].schedEvents} to ${w[i].schedEvents} — ` +
+                      `every ` +
+                      `row of that line is a LIFETIME counter (engine.c refuses to reset the four at a ` +
+                      `session boundary), so a fall means one of them is a gauge and every difference taken ` +
+                      `across two samples of this stream is arithmetic about nothing. test_forced.c asserts ` +
+                      `this at the emission; that DCHECK is compiled out of a release build and this is not.`);
+  return w;
+}
+/* Where the run got to, in the fixture's own units: how many of the statements in the fixture's probe table
+   (engine/host/test_forced.c) the last table answered, out of how many it asks. Nothing here stores an
+   expected total; the run states both halves. `ever` counts the rows that were 1 at any sample, because a
+   row can go 1→0 and the last table alone cannot tell a statement that was established and lost from one
+   never established. Null for a stage that prints no @H table, which is absence and not 0/0. */
+function probeStanding(out) {
+  const rows = probeFlips(out);
+  if (!rows.length) return null;
+  const last = rows[rows.length - 1];
+  const names = Object.keys(last);
+  const ever = new Set();
+  for (const r of rows) for (const k of Object.keys(r)) if (r[k]) ever.add(k);
+  const work = probeWork(out);
+  if (work.length && work.length !== rows.length && work.length !== rows.length + 1)
+    throw new Error(`[stages] this run printed ${work.length} @HEVENTS record(s) against ${rows.length} @H ` +
+                    `table(s) — test_forced.c's probes_report writes the record on the line immediately ` +
+                    `before the table, so the two streams are paired by index and a truncated tail can leave ` +
+                    `at most ONE more record than tables. Any other count is an emitter between them that ` +
+                    `this reader has not been told about, and pairing them anyway would attribute one ` +
+                    `table's standing to another.`);
+  return { answered: names.filter((k) => last[k]).length, asked: names.length,
+           unanswered: names.filter((k) => !last[k]), ever: ever.size, samples: rows.length,
+                      /* The record contemporaneous with the table the fraction is read off: index `rows.length - 1` and
+              not the last record, since a run killed while composing its final table leaves a record with no
+              table. Null where the output carries no @HEVENTS line, which is absence and not a zero. */
+           work: work.length >= rows.length ? work[rows.length - 1] : null,
+           first: work.length ? work[0] : null };
+}
+/* The standing as a sentence, with how far the run had got. An all-zero table has two readings, a run that
+   answered nothing and a run that never started, and `_switches` separates them: `engine_sched_step` raises
+   it beside its only `flow_credit_pick`, so `_switches: 0` is "no flow was ever handed the thread".
+   `schedEvents: 0` is not that marker, because `engine_sched_begin` seeds the frontier, and a flow created
+   counts, before the first table is composed. The span from the first record to the last is a difference of
+   lifetime counters (`probeWork`) and says how much work a row still at 0 had to be reached in. */
+const standingText = (s) =>
+  s === null ? "no @H probe stream in this run — this stage makes no statement of that kind"
+             : `${s.answered}/${s.asked} of the fixture's statements answered` +
+               (s.ever > s.answered ? ` (${s.ever} ever — ${s.ever - s.answered} went back to 0)` : "") +
+               (s.work === null
+                                    /* Absence is reported as absence: an output without the @HEVENTS line says nothing about
+                     its own progress. */
+                  ? `, over ${s.samples} @H table(s), NO @HEVENTS LINE — this artifact predates the progress ` +
+                    `line, so how far the run had got when that table was composed is not in its output and ` +
+                    `neither reading of a 0 row is established here`
+                  : s.work._switches === 0
+                    ? `, AT A TABLE COMPOSED BEFORE ANY FLOW WAS EVER DISPATCHED — MEASURED, not inferred ` +
+                      `from the sample count: ${s.work.schedEvents} scheduler event(s) stand at ${s.work._flows} ` +
+                      `flow(s) created, ${s.work.forks} fork(s), ${s.work._jobsRun} job(s) run and ZERO ` +
+                      `context switches, and engine_sched_step raises that last counter beside its only ` +
+                      `flow_credit_pick. So every 0 above is a statement this run never REACHED and not one ` +
+                      `it answered wrongly, and nothing here is a verdict on the mechanism any row names`
+                    : `, over ${s.samples} @H table(s), the last composed at ${s.work.schedEvents} scheduler ` +
+                      `events (${s.work.forks} forks, ${s.work._flows} flows, ${s.work._jobsRun} jobs ` +
+                      `run, ${s.work._switches} switches)` +
+                      (s.first.schedEvents === s.work.schedEvents
+                         ? ` — the whole stream stands at that one point, so this run answered what it ` +
+                           `answered without the event count moving between its tables`
+                         : ` from ${s.first.schedEvents} at the first, a span of ` +
+                           `${s.work.schedEvents - s.first.schedEvents} events` +
+                                                      /* Work is not the only thing a row can wait on: every async continuation is a
+                              job, so a statement behind an await, a reaction, a timer or a delivery is not
+                              reached by straight-line work. solver/flow.h partitions the backlog by what each
+                              job waits on (the host, the member finishing its own program, or rank) and only
+                              the last is the ordering's to move, so zero jobs run beside zero rank-eligible
+                              is a run whose rows behind jobs are unasked. `_jobsReady` is in `hworkFields`,
+                              so its absence throws in `probeWork`. */
+                           (s.work._jobsRun === 0
+                              ? `, AND NOT ONE JOB RAN across it${s.work._jobsReady === 0
+                                   ? ` with NOTHING EVER RANK-ELIGIBLE — every job this run held was waiting `
+                                     + `on a member to finish its own program, so no ordering was ever asked `
+                                     + `and a row still 0 behind an await, a reaction, a timer or a delivery `
+                                     + `is UNASKED rather than unanswered. That is a statement about programs `
+                                     + `completing and not about the mechanism any row names`
+                                   : ` while ${s.work._jobsReady} were rank-eligible — jobs the ordering could `
+                                     + `have picked and did not, which is the one shape here that IS the `
+                                     + `scheduler's`}`
+                              : `: a row still 0 across it is a statement this run had the work to reach and ` +
+                                `did not, which is the OTHER reading of a 0 and takes the mechanism rather ` +
+                                `than the budget`)));
+
+
+/* A stage whose child declined to measure. A gate that cannot name the revision of the artifact in front of
+   it exits non-zero, and the witness is the line it writes, not its exit status, which a program may produce
+   for another reason. The tag is open (`[<gate>] REFUSED TO MEASURE: …`) so any gate can state it in its own
+   name. */
+const REFUSED_WITNESS = /^\[[^\]\n]+\] REFUSED TO MEASURE: (.+)$/m;
+
+/* check.h's assertion line is a record (`@WHY {"phase":…,"cond":…,"at":…,"reason":…}`), so its name is
+   composed from the two fields a reader acts on, where it fired and what it says, in that order. A line this
+   cannot parse is returned whole. The captured bytes are used as written, not JSON-unescaped, so nothing here
+   throws. */
+const assertRecordName = (cause) => {
+  const at = cause.match(/^@(?:WHY|E) \{.*"at":"((?:[^"\\]|\\.)*)"/);
+  const why = cause.match(/^@(?:WHY|E) \{.*"reason":"((?:[^"\\]|\\.)*)"/);
+  return at && why ? `${at[1]} ${why[1]}` : cause;
+};
+
+/* The cause's name for the stage table: it ends at the first " (" or " — ", whichever comes first, which is
+   how every cause arm is written. */
+const causeName = (raw) => {
+  const cause = assertRecordName(raw);
+  const cut = [" (", " — "].map((d) => cause.indexOf(d)).filter((i) => i >= 0);
+  const name = (cut.length ? cause.slice(0, Math.min(...cut)) : cause).trim();
+    /* It stays a table cell: `report` pads every label to one column width. The full record is printed in the
+     detail line. */
+  return name.length > 90 ? name.slice(0, 89) + "…" : name;
+};
+
+/* THE ORDERING, MEASURED — the @WFQ line, whose bytes are solver/result.c's `result_wfq_json` (solver/flow.h's
+   WfqCensus) and are the SAME BYTES the result document carries as `_wfq`. It is one composer with two
+   emission sites and not two renderings: this stage's host publishes lines, the result document carries them,
+   and until the composer moved into result.c the census existed only on the line — so it was written by a
+   driver the production ABI never enters, and every ordering number this project has quoted is a reading of
+   this one fixture.
+   THE VERDICT BELOW USED TO ASSERT THIS CAUSE, which is the defect this function's own history already names
+   one paragraph up: a reporter claiming which of two causes held, from evidence it did not have. "This is the
+   WFQ's value ordering rather than the budget" is a statement about the two terms flow_weight is made of, and
+   nothing in @COLD or @H carries either of them. The engine now emits them, so the claim is either supported
+   by a number or it is not made.
+   THE READING IS THE REWARD SPREAD AGAINST 1.0, because 1.0 is the optimism term's ENTIRE range: a frontier
+   whose rewards differ by more than that is one whose ends the bonus can no longer reorder, so its bottom
+   waits on the aging term alone — FLOW_AGE_RATE, about one point per second of unproductive thread time, per
+   member ahead of it. `valZero` says whether anything is actually down there; a from-baseline flow (a
+   candidate session, a joined document's boot flow) enters at reward 0 and is exactly that population.
+   Same field contract as @COLD: the names are engine.c's printf, and an absent one throws rather than being
+   silently compared as undefined. */
+/* The rows the @WFQ reader requires, from the declarations the composer emits from (solver/metrics/wfq.def
+   and wfq_frontier.def, through `censusDefFields`), so a row the declaration drops or renames fails here
+   instead of comparing as `undefined`. A row's meaning is stated beside the row in solver/result.c and
+   solver/flow.h. Two readings belong to this file because they span two lines. `delivReady` is not the @COLD
+   census's `canDeliver`: that row is `flow_stack_empty && pending_ready`, and this one subtracts the members
+   flow_pick refuses for carrying the host-owed mark, so `canDeliver - delivReady` is the population the arm
+   could serve and the pick will not offer the thread to. `nonrewardMax` is carried out of the engine because
+   it is an expression (the bound `flow_nonreward` asserts) and `hostDefine` reads plain numeric defines.
+   A `sourceFact`, for `coldFields`' reason. */
+const wfqFields = sourceFact(() => censusDefFields(["wfq", "wfq_frontier"],
+  "the @WFQ reader states which rows it requires of a census that claims an order, and it takes that set " +
+  "from the composer's declaration rather than from a list beside it").numeric);
+/* A numeric `#define` of the engine, read from the engine and never restated here. Throws on an absent or
+   unparseable define rather than pricing something at a remembered value. */
+function hostDefine(file, name, why) {
+  const m = hostSource(file, why)
+    .match(new RegExp(`^#define\\s+${name}\\s+\\(?\\(?(?:\\(int64_t\\))?\\s*(\\d+)`, "m"));
+  if (!m) throw new Error(`[stages] cannot read \`${name}\` from engine/host/${file} — ${why}, and it will not ` +
+                          `substitute a remembered value for one it cannot find.`);
+  return Number(m[1]);
+}
+/* A census's row set belongs to the engine, so it is read from the engine's own declarations, never retyped
+   here: a hand-composed census from its composer's format string, a registry census from its families' .def
+   files, both through engine/census_rows.mjs.
+   Each returns {numeric, object}, split by representation, and throws on a region or row it cannot read rather
+   than answer a short set. */
+function censusComposerFields(file, from, to, why) {
+  return composerFields(hostSource(file, why), from, to, `engine/host/${file}`, why);
+}
+function censusDefFields(families, why) {
+  return defFields(families.map((f) => ({ label: `engine/host/solver/metrics/${f}.def`,
+                                          src: hostSource(`solver/metrics/${f}.def`, why) })), why);
+}
+/* The half a numeric row set cannot speak for: which objects the composer splices, and whether this file
+   checks them. A spliced row is absent from `.numeric` and from every presence loop, so the caller states
+   which objects it validates and a mismatch throws in both directions: an object with no reader named, or a
+   reader for an object the composer no longer splices. A caller validating none passes an empty set. What is
+   required is a reader, not a particular one (`censusHistRows` is the shape for a partition). The check
+   fires while the row set is taken and names the composer, before any reading runs. */
+function censusRowSet(file, from, to, objects, why) {
+  return censusObjectsChecked(censusComposerFields(file, from, to, why),
+                              `the composer at ${JSON.stringify(from)} in engine/host/${file}`, objects, why);
+}
+/* The same check over a census composed through the registry, whose rows are its declaration files'. */
+function censusDefRowSet(families, objects, why) {
+  return censusObjectsChecked(censusDefFields(families, why),
+                              `the census declared by ${families.map((f) => `solver/metrics/${f}.def`).join(", ")}`,
+                              objects, why);
+}
+function censusObjectsChecked(d, where, objects, why) {
+  const extra = d.object.filter((k) => !objects.includes(k));
+  const gone = objects.filter((k) => !d.object.includes(k));
+  if (extra.length || gone.length)
+    throw new Error(`[stages] ${where} splices ` +
+                    `[${d.object.join(", ")}] as objects and this reader validates [${objects.join(", ")}] — ` +
+                    `${why}. ` +
+                    (extra.length
+                      ? `${extra.join(", ")} is spliced and checked by NOTHING here: it is not a number, so no ` +
+                        `presence loop can hold it, and it would be computed on every census of every run and ` +
+                        `read by nobody — the same hole a hand-kept numeric list left, one kind over. Give it ` +
+                        `a reader (\`censusHistRows\` is the shape, if it is a partition) and name it here. `
+                      : ``) +
+                    (gone.length
+                      ? `${gone.join(", ")} is validated here and this composer no longer splices it, so the ` +
+                        `reading that takes it apart is reading a row that has been renamed or dropped.`
+                      : ``));
+  return d.numeric;
+}
+/* The same rule for a string: the members of decide.c's fork census this file recognises by name, because
+   they are not rows and are spelled in prose only decide.c owns. They are read, and an unreadable one throws.
+   An escaped literal is refused rather than half-decoded: there is no C string unescaper here, and a key
+   holding a backslash would be compared with the JSON's decoded bytes and never match. */
+function forkCensusName(sym, why) {
+  const file = "solver/decide.c";
+  const m = hostSource(file, why)
+    .match(new RegExp(`static\\s+const\\s+char\\s+${sym}\\s*\\[\\s*\\]\\s*=\\s*"([^"\\\\]*)"\\s*;`));
+  if (!m)
+    throw new Error(`[stages] cannot read \`${sym}\` from engine/host/${file} as an unescaped literal — ` +
+                    `${why}. It will not substitute a remembered spelling for one it cannot find, and it will ` +
+                    `not half-decode an escaped one.`);
+  return m[1];
+}
+const forkOverflowKey = sourceFact(() =>
+  forkCensusName("OVERFLOW_KEY",
+                 "the @FORKAT reader tells decide.c's overflow BUCKET from a real predicate by that exact " +
+                 "name, and without it the largest row of that table is reported as the hot predicate even " +
+                 "when it is the row the table could not hold"));
+const forkLightestKey = sourceFact(() =>
+  forkCensusName("LIGHTEST_KEY",
+                 "the @FORKAT reader tells decide.c's own BOUND — the most any site the table is not holding " +
+                 "can have taken — from the rows by that exact name, and without it that bound is summed into " +
+                 "the forks as mass no fork produced and every percentage is taken against the wrong " +
+                 "denominator"));
+/* The same pair for the unnamed-fork-site table. A bound is a statement about one table (Space-Saving's
+   guarantee is about the table that did the evicting), so the two tables have two spills and two bounds. */
+const forkSiteOverflowKey = sourceFact(() =>
+  forkCensusName("SITE_OVERFLOW_KEY",
+                 "the @FORKAT reader tells the unnamed-fork-site table's overflow BUCKET from the shapes it " +
+                 "could name by that exact name — it is prose opening on `(` exactly as a mechanism row is, " +
+                 "so without it the mass that table could not attribute is reported as one of this tree's " +
+                 "own call sites"));
+const forkSiteLightestKey = sourceFact(() =>
+  forkCensusName("SITE_LIGHTEST_KEY",
+                 "the @FORKAT reader tells the unnamed-fork-site table's BOUND from the rows by that exact " +
+                 "name, and without it that bound is summed into the forks as mass no fork produced"));
+/* The pull a site's service is counted in (solver/flow.c's FlowSite), read rather than copied. */
+const pullWork = sourceFact(() =>
+  hostDefine("solver/engine.h", "ENGINE_PULL_WORK",
+             "the @WFQ reader prices the optimism term's range from the work a pull is counted in"));
+/* flow.c's FLOW_AGE_QUANTUM, read from the two files that define its factors rather than copied. */
+const ageQuantum = sourceFact(() =>
+  hostDefine("solver/engine.h", "ENGINE_QUANTUM_WORK",
+             "the @WFQ reader prices the aging term from flow.c's FLOW_AGE_QUANTUM factors") /
+  hostDefine("solver/flow.c", "FLOW_SILENCE_WORK",
+             "the @WFQ reader prices the aging term from flow.c's FLOW_AGE_QUANTUM factors"));
+/* Facts whose readers run inside a stage, declared here so the freeze takes them with the rest. They are
+   used above their declaration, which is sound: a module-scope `const` is in its temporal dead zone only
+   until this line is evaluated, and every caller runs from a stage. */
+const forkKeySlots = sourceFact(() =>
+  hostDefine("solver/decide.c", "DECIDE_FORK_KEYS",
+             "the @FORKAT reader checks that a census reporting an eviction is one whose predicate table is " +
+             "actually full, which is the condition Space-Saving's bound holds under"));
+const forkSiteKeySlots = sourceFact(() =>
+  hostDefine("solver/decide.c", "DECIDE_SITE_KEYS",
+             "the @FORKAT reader checks that an unnamed-fork-site table reporting an eviction is actually " +
+             "full, which is the condition Space-Saving's bound holds under — the same check the predicate " +
+             "table gets, over its own size"));
+const progressEvery = sourceFact(() =>
+  hostDefine("solver/engine.c", "ENGINE_PROGRESS_WORK",
+             "hungCauseCensus states its window as an absolute span of engine work and the census cadence is " +
+             "what converts censuses to work units"));
+const hworkFields = sourceFact(() =>
+  censusComposerFields("test_forced.c", 'printf("@HEVENTS {', '}\\n"',
+    "`standingText` states how far a run had got when its probe table was composed, and that is the one " +
+    "number deciding which of a 0 row's two readings the WHOLE table has").numeric);
+
+/* Which of two readings a front-of-queue sentence about the unframed population has: whether the dispatch
+   has ever handed the thread to a member whose stack was empty. `memUnframed` is a gauge over one instant;
+   `unframedPicksLifetime` is the lifetime count this reads. Each outcome is stated as what it refutes: zero
+   refutes "the dispatch takes them", non-zero refutes "the dispatch never takes them", and neither says what
+   the remaining defect is. The share against `picksLifetime` is printed beside it.
+   Two arms come first because both verdicts are about a choice. No dispatch at all is the absent reading of
+   a zero. And `arrivals <= 1` is an instance that never held two members (`arrivals - departures == members`
+   is asserted at flow_wfq_census), so every dispatch went to the only member and the share is 100% or 0% by
+   construction; that is an identity, not a threshold on the run's size. The arm goes when the census
+   publishes the dispatches against the population the pick chose from. */
+function unframedPickSentence(w) {
+    /* The operands the degenerate arm rests on are checked before they are read: `arrivals` is read nowhere
+     else in this reader, and the engine's own assert of the identity (flow_wfq_census) is compiled out of a
+     release build this reader still runs against. */
+  if (typeof w.arrivals !== "number" || typeof w.departures !== "number" ||
+      w.arrivals - w.departures !== w.members)
+    throw new Error(`[stages] the @WFQ census reports arrivals ${w.arrivals} and departures ${w.departures} ` +
+                    `against members ${w.members} — solver/flow.c raises each on the one line a member joins ` +
+                    `or leaves the frontier and asserts the identity where all three are in one hand, so ` +
+                    `outside it one of them has a second writer and "this instance never held two members" ` +
+                    `is no longer derivable from the arrival count.`);
+  if (w.arrivals <= 1 && w.picksLifetime > 0)
+    return `. AND THIS INSTANCE HAS NEVER HELD TWO MEMBERS — ${w.arrivals} arrival(s) against ` +
+           `${w.departures} departure(s), so every one of its ${w.picksLifetime} dispatch(es) went to the ` +
+           `only member there was and \`unframedPicksLifetime: ${w.unframedPicksLifetime}\` is decided by ` +
+           `what that member's stack was doing, not by anything the order chose. Neither "the dispatch takes ` +
+           `them" nor "the dispatch never takes them" is available from it, and solver/flow.c's job-split ` +
+           `residual is NOT discharged by this run: it asks which of two readings holds on a frontier the ` +
+           `pick had to choose within.`;
+  if (w.picksLifetime === 0)
+    return `. This instance has made no dispatch at all, so \`unframedPicksLifetime: 0\` beside that is the ` +
+           `ABSENT reading of a zero rather than a measured one, and it says nothing about the order either ` +
+           `way.`;
+  return w.unframedPicksLifetime === 0
+    ? `. AND THE ORDER HAS NEVER HANDED THE THREAD TO ONE OF THEM — ${w.picksLifetime} dispatch(es) in this ` +
+      `instance's lifetime and NOT ONE went to a member whose JavaScript execution context stack was empty. ` +
+      `So the sentence above is about a population the dispatch does not take, and every front-of-queue ` +
+      `reading over it (\`jobWGap\`, \`curDeepWGap\`) is a statement about members that are ranked and not ` +
+      `run. Read the DISPATCH PATH — solver/engine.c's \`best != cur\` block and flow_next_to_run — before ` +
+      `any weight term.`
+    : `. Those members ARE dispatched: ${w.unframedPicksLifetime} of ${w.picksLifetime} dispatch(es) ` +
+      `(${(100 * w.unframedPicksLifetime / w.picksLifetime).toFixed(1)}%) went to one whose JavaScript ` +
+      `execution context stack was empty, so "ranked at the front and never taken" is REFUTED for the ` +
+      `unframed population as a whole — and THAT IS ALL IT ESTABLISHES. This row's predicate is ` +
+      `flow_stack_empty alone, so it is a SUPERSET of the ready holders and may be non-zero while the ready ` +
+      `subset is still zero; the zero arm is decisive for them by containment and this arm is a bound. What ` +
+      `a gap of zero cannot establish either way is that \`wTop\` and the ready holder's weight are the ` +
+      `quantities the dispatch compares — read the census's own quantities against flow_next_to_run's ` +
+      `comparator, and read this share against \`memUnframed\`.`;
+}
+
+function wfqReading(out) {
+  const s = [];
+  for (const m of out.matchAll(/^@WFQ (\{.*\})$/gm)) { try { s.push(JSON.parse(m[1])); } catch { /* truncated tail */ } }
+  /* AND AN ABSENT CENSUS CARRIES THE SAME FIELDS AS A PRESENT ONE, because the caller renders `orderedBy` on
+     every arm where `ordered` is false and `whose` on the arm where it is true — this arm used to carry only
+     `text`, so a run that printed no census at all rendered "What IS ordering it is the undefined term", a
+     sentence with the shape of a verdict and a producer's hole where the answer goes. */
+  if (!s.length)
+    return { ordered: false, orderedBy: "nothing this run said — it printed no census at all",
+             whose: "nothing — there is no census to say whose reward the order is",
+             text: "no @WFQ census in this run's output" };
+  const w = s[s.length - 1];
+  /* Every census's curDeepWGap recomposed from its operands, which throws where the two weights or the gap do not
+     come back to the bit (engine/wfq_gap.mjs). */
+  for (const c of s) { curDeepTermSplit(c, `@WFQ census ${c.censusSeq}`); neverPickedTermSplit(c, `@WFQ census ${c.censusSeq}`); }
+  /* AN EMPTY FRONTIER IS A DIFFERENT FACT FROM AN UNORDERED ONE, AND THE CENSUS SAYS WHICH BY OMISSION.
+     solver/result.c emits `{"members":0}` and NO term rows when the census is taken with nothing standing —
+     rendering `valMin: 0, wTop: 0` there would be readings of an order that does not exist. The field loop
+     below would then throw about a producer that is behaving correctly, and worse, the verdict computed from
+     those zeroes would read `nothing — every term reads the same at both ends of this frontier`, which is a
+     confident false statement about the ordering of a run that had simply finished. `members` is asserted
+     unconditionally because it is the row that separates the two; the terms are asked for only where the
+     producer states there was an order to report. */
+  if (typeof w.members !== "number")
+    throw new Error("[stages] the @WFQ census has no numeric `members` — it is the row that says how many " +
+                    "flows the order was taken over, and solver/result.c emits it on BOTH shapes of the " +
+                    "census, so its absence is the composer having changed rather than an empty frontier.");
+  if (w.members === 0)
+    return { ordered: false, orderedBy: "nothing was standing — this census was taken over an empty frontier",
+             whose: "nobody's — no flow was standing when this census was taken",
+             text: `@WFQ: 0 members. The last census of this run was taken with no flow standing, so it ` +
+                   `reports no order — which is a fact about WHEN it was taken and says nothing about how ` +
+                   `the run was ordered. Read a census from while the frontier was live.` };
+  const fields = wfqFields();
+  for (const f of fields)
+    if (typeof w[f] !== "number")
+      throw new Error(`[stages] the @WFQ census has no numeric \`${f}\` — this reader requires every row ` +
+                      `solver/result.c's result_wfq_json publishes (${fields.join(", ")}), taken from its ` +
+                      `declaration files rather than from a list here, so a renamed or dropped ` +
+                      `row fails at this line instead of being silently compared as \`undefined\` — which is ` +
+                      `FALSE for every input, so the arm reading it could never fire again. A census with ` +
+                      `\`members: ${w.members}\` states that there WAS an order, so this is not the ` +
+                      `empty-frontier shape handled above.`);
+  /* THE CENSUS AGAINST ITSELF, on the two pairs whose rows are one fact twice over. The engine DCHECKs the
+     first at flow_wfq_census and that check is compiled out of a release build, where this reader still runs;
+     the second is not asserted anywhere, because it spans two rows that are computed in one walk and nothing
+     downstream had ever read both. A gap the pick and the census measure with different comparators, or a
+     visit count that disagrees with the population it is the extremum of, makes every job sentence below a
+     reading of the disagreement rather than of the run. */
+  if (!(w.jobWGap >= 0))
+    throw new Error(`[stages] the @WFQ census reports jobWGap ${w.jobWGap} — it is \`wTop\` minus the best ` +
+                    `READY job holder's weight, and the front of the order cannot be behind a member of it, ` +
+                    `so a negative gap is the pick and the census reading two different comparators.`);
+  /* AND THE DISPATCH ROWS AGAINST THEMSELVES AND AGAINST THE ROW THEY WERE ADDED BESIDE. Three of these hold
+     in one walk of flow_wfq_census, so none of them can be a reading of two instants: `picks_live` sums
+     `f->picks` over the standing members while `picks_max` is their maximum and `never_picked` counts the ones
+     at zero, and `Flow.picks` is written to 0 exactly once at flow_add and raised only by flow_credit_pick —
+     which is why the last of these is a BICONDITIONAL and is exact rather than a guard that might fire on a
+     healthy frontier. The lifetime bound is the one the engine states itself, and it is checked here for the
+     reason `jobWGap` is: flow_wfq_census DCHECKs it and that DCHECK is compiled out of a release build, where
+     this reader still runs.
+     THE BICONDITIONAL IS WRITTEN OUT BECAUSE THIS FILE HAS ALREADY GOT ONE WRONG. The `jobsReady`/`jobWGap`
+     pair was written as an equivalence, fired on the healthiest state its rows can produce, and had to be
+     retired to an implication — so this one carries its derivation rather than its plausibility: over
+     non-negative counts a SUM is zero exactly when every term is, and `neverPicked` is the count of the terms
+     that are. Nothing about the ordering is inferred from either side. */
+  if (!(w.picksMax <= w.picksLive))
+    throw new Error(`[stages] the @WFQ census reports picksMax ${w.picksMax} above picksLive ${w.picksLive} — ` +
+                    `one walk of flow_wfq_census accumulates the sum and takes the maximum over the SAME ` +
+                    `members and \`Flow.picks\` never falls, so a maximum above the sum is that walk reading ` +
+                    `two populations and every sweep reading below is about a frontier that did not exist.`);
+  if (!(w.picksLive <= w.picksLifetime))
+    throw new Error(`[stages] the @WFQ census reports picksLive ${w.picksLive} above picksLifetime ` +
+                    `${w.picksLifetime} — flow_credit_pick raises the member's count and the runtime total in ` +
+                    `one statement and is the only writer of either, so the live members cannot hold more ` +
+                    `dispatches between them than the scheduler has ever made. solver/flow.c asserts this at ` +
+                    `the census; that DCHECK is compiled out of a release build and this is not.`);
+  if ((w.picksLive === 0) !== (w.neverPicked === w.members))
+    throw new Error(`[stages] the @WFQ census reports picksLive ${w.picksLive} with ${w.neverPicked} of ` +
+                    `${w.members} members never picked — those are two readings of one walk over ` +
+                    `non-negative counts, so the sum is zero exactly when every member is at zero, and a ` +
+                    `disagreement means one of the two rows is not counting the members the other is.`);
+  /* THE IMPLICATION AND NOT THE BICONDITIONAL, WHICH IS A CORRECTION THE EXERCISE MADE RATHER THAN A CAUTION.
+     Written as `(ready === 0) !== (gap === 0)` this refused the state solver/result.c names by name — "0 with
+     `jobsReady > 0` is the top of the queue holding a runnable job and no ordering problem at all" — so the
+     assert would have fired on the healthiest reading the pair can produce, on real bytes, and been reported
+     as an engine defect. Only one direction is the producer's claim: with no ready holder there is nothing to
+     measure a distance to. */
+  if (w.jobsReady === 0 && w.jobWGap !== 0)
+    throw new Error(`[stages] the @WFQ census reports no job waiting on rank and a gap of ${w.jobWGap} — the ` +
+                    `gap is measured to the best READY holder, so with none there is nothing to measure to ` +
+                    `and solver/result.c states the row is 0 by construction. A distance to a holder the ` +
+                    `census did not count is the pick and the census disagreeing about who is waiting.`);
+  /* THE SAME TWO CHECKS FOR THE DELIVERY BACKLOG, which is the identical shape over the identical rows and is
+     stated separately for the identical reason: the C DCHECK on the sign is compiled out of a release build
+     that this reader still runs on, and the implication is ONE-directional because with no ready holder there
+     is nothing to measure a distance TO. A gap of 0 WITH a non-zero count is the state the row exists to
+     report — solver/flow.h: "0 means the front of the queue ITSELF is holding an undelivered reply and the
+     backlog is not an ordering problem at all" — and refusing it would fire on the healthiest reading the pair
+     can produce, which is the mistake the job pair above already made once and had corrected.
+     THE THIRD CHECK IS THE PARTITION, WHICH THE JOB ROWS CANNOT HAVE AND THESE CAN. solver/flow.h states the
+     three delivery rows are "disjoint and exhaustive over the members that hold one", so their sum is a count
+     of MEMBERS and is bounded by `members`; the job three are over JOBS and have no such total here. A sum
+     above the frontier's own size is three counts taken over different populations, and every sentence below
+     would then be a reading of the disagreement. */
+  if (!(w.delivWGap >= 0))
+    throw new Error(`[stages] the @WFQ census reports delivWGap ${w.delivWGap} — it is \`wTop\` minus the best ` +
+                    `READY reply holder's weight, and the front of the order cannot be behind a member of it, ` +
+                    `so a negative gap is the pick and the census reading two different comparators.`);
+  if (w.delivReady === 0 && w.delivWGap !== 0)
+    throw new Error(`[stages] the @WFQ census reports no reply holder waiting on rank and a gap of ` +
+                    `${w.delivWGap} — the gap is measured to the best READY holder, so with none there is ` +
+                    `nothing to measure to and solver/flow.h states the row is 0 for that too. A distance to ` +
+                    `a holder the census did not count is the pick and the census disagreeing about who is ` +
+                    `waiting.`);
+  if (w.delivReady + w.delivFramed + w.delivOwed > w.members)
+    throw new Error(`[stages] the @WFQ census reports ${w.delivReady} ready + ${w.delivFramed} framed + ` +
+                    `${w.delivOwed} host-owed reply holders against ${w.members} members — solver/flow.h ` +
+                    `states the three are disjoint and exhaustive over the members that hold an undelivered ` +
+                    `reply, so a sum above the frontier is three counts over different populations and not a ` +
+                    `backlog.`);
+  /* THE SAME TWO CHECKS FOR THE STARVATION PAIR, which is the same shape one row over and is worth stating
+     separately for the reason the job pair is: the C DCHECK on the sign is compiled out of a release build and
+     this reader still runs, and the population check spans two rows that no assert anywhere covers. The
+     implication is again ONE-directional — with nobody starved there is no member to measure a distance to, so
+     the gap is 0 by construction; a gap of 0 WITH a non-zero count is the state the row exists to report and
+     must not be refused, because it is what a TIE reads as. That last clause used to end "because it is
+     precisely the razor's STARVES", and it was the same retired sentence solver/flow.h's `never_picked` block
+     carried: flow_pick seeds the incumbent and compares STRICTLY, so it returns ONE of N equal maxima and the
+     other N-1 stand exactly at the front with `picks == 0` — the ordinary state of a one-family frontier, not
+     a verdict about one. The check is unchanged and was always right; only its reason was wrong. */
+  if (!(w.neverPickedGap >= 0))
+    throw new Error(`[stages] the @WFQ census reports neverPickedGap ${w.neverPickedGap} — it is \`wTop\` ` +
+                    `minus the best NEVER-DISPATCHED member's weight, and the front of the order cannot be ` +
+                    `behind a member of it, so a negative gap is the pick and the census reading two ` +
+                    `different comparators.`);
+  if (w.neverPicked < 0 || w.neverPicked > w.members || (w.neverPicked === 0 && w.neverPickedGap !== 0))
+    throw new Error(`[stages] the @WFQ census reports neverPicked ${w.neverPicked} of ${w.members} members ` +
+                    `with a gap of ${w.neverPickedGap} — the population is counted over the members this ` +
+                    `walk visits and the gap is measured to the best of it, so with none there is nothing to ` +
+                    `measure to and solver/result.c states the row is 0 by construction.`);
+  /* THE LEADER AGAINST THE FRONTIER IT LEADS — the same shape as the two pairs above, and the same reason for
+     stating it here as well as in C: the engine's DCHECK is compiled out of a release build and this reader
+     still runs on that build's bytes. The extrema come from the census walk and the leader's own rows come from
+     flow_best's return, which are two traversals of what must be ONE population; a leader outside its own
+     frontier's range is the walk and the pick disagreeing about who is standing, and every attribution made
+     below from `topSvc` would then be a statement about a member that is not in the picture. */
+  if (w.topSvc < w.svcMin || w.topSvc > w.svcMax || w.topSvcFam < w.svcFamMin || w.topSvcFam > w.svcFamMax)
+    throw new Error(`[stages] the @WFQ census reports the front of the order at own silence ${w.topSvc} ` +
+                    `(frontier ${w.svcMin}..${w.svcMax}) and family silence ${w.topSvcFam} (frontier ` +
+                    `${w.svcFamMin}..${w.svcFamMax}) — the leader is one of the members the same walk ` +
+                    `enumerated, so a reading outside those extrema is the census and flow_best no longer ` +
+                    `walking one frontier.`);
+  /* AND THE BOUND ITSELF, WHICH IS THE ONE ROW THIS READER JUDGES BY AND THEREFORE THE ONE IT MAY NOT ACCEPT
+     UNREAD. It is a property of flow_weight's formula and not of the run, so it is the same number on every
+     census of every build; a zero or a negative would mean the optimism ceiling and the fitness ladder had both
+     gone, which is not a frontier state but an edit — and a reader that divided by it or compared against it
+     regardless would report every member as behind by AGING, which is the verdict that says stop looking. */
+  if (!(w.nonrewardMax > 0) || !Number.isFinite(w.nonrewardMax))
+    throw new Error(`[stages] the @WFQ census reports nonrewardMax ${w.nonrewardMax} — it is flow.c's ` +
+                    `FLOW_NONREWARD_MAX, the bound flow_nonreward asserts on every weight, and it is a fact ` +
+                    `about the formula rather than about this run. A non-positive or non-finite value is an ` +
+                    `edit that removed the optimism ceiling and the fitness ladder, not a state of the ` +
+                    `frontier, and this reader will not judge a gap against it.`);
+  if (w.visZero < 0 || w.visZero > w.members || (w.visZero === w.members) !== (w.visMax === 0))
+    throw new Error(`[stages] the @WFQ census reports visZero ${w.visZero} of ${w.members} members with ` +
+                    `visMax ${w.visMax} — those are one walk's two answers about the same visit counts, so ` +
+                    `"every member has completed no unit of work" and "the largest visit count is zero" are ` +
+                    `the same statement and disagree only if the composer lost a member.`);
+  /* AND THE SAME PAIR FOR THE ROW THAT SEPARATES `jobsReady`'s TWO ZEROES. Containment first, because
+     `memUnframed` and `members` are one walk's two answers about the same members; then the IMPLICATION, which
+     is one-sided ON PURPOSE — solver/flow.h states that `memUnframed > 0` with no ready job is the SECOND
+     silence, the very state the row was added to name, so writing this as a biconditional would throw on the
+     reading it exists for. That is the distinction the `jobsReady`/`jobWGap` guard above already had to be
+     corrected on once, and it is being written out here rather than left to be re-derived. */
+  if (w.memUnframed < 0 || w.memUnframed > w.members)
+    throw new Error(`[stages] the @WFQ census reports memUnframed ${w.memUnframed} of ${w.members} members — ` +
+                    `both are raised on one walk, so a count outside the frontier means they are no longer ` +
+                    `one sample and the pair that tells jobsReady's two zeroes apart is not a pair.`);
+  if (w.jobsReady > 0 && w.memUnframed === 0)
+    throw new Error(`[stages] the @WFQ census reports ${w.jobsReady} job(s) waiting on RANK ALONE while every ` +
+                    `one of ${w.members} members holds a frame — the ready arm is reached only through ` +
+                    `!frame, so these are the same predicate asked twice in one loop and one of them has ` +
+                    `been re-spelled.`);
+  /* AND THE READY ROW'S OWN PARTITION, re-asserted here for the reason the `unframedPicksLifetime` guard below
+     is: flow_wfq_census DCHECKs it and that DCHECK is compiled out of a release build where this reader still
+     runs. It is the whole contract of the pair — `jobsReadyTask` and `jobsReadyMicro` say which ARM of
+     flow_step can dispatch the backlog `jobsReady` counts, the checkpoint arm standing above the program
+     sequence and the task arm below it — and a split that does not close is two numbers taken over different
+     sets, which is the one reading they exist to make. The sides have different writers in the engine (the
+     job queue's `length` against a walk of its records), so this can fail. */
+  if (w.jobsReadyTask + w.jobsReadyMicro !== w.jobsReady)
+    throw new Error(`[stages] the @WFQ census splits jobsReady ${w.jobsReady} into ${w.jobsReadyTask} task(s) ` +
+                    `and ${w.jobsReadyMicro} microtask(s), which do not add up to it — the total is the job ` +
+                    `queue's length and the halves are a walk of its records, so a split that does not close ` +
+                    `means they are no longer one sample and neither half says which arm of flow_step is ` +
+                    `holding the backlog.`);
+  /* AND THE LIFETIME HALF OF THAT ROW AGAINST THE TOTAL IT IS A SUBSET OF, re-asserted here for the reason the
+     `jobWGap` guard above is: flow_wfq_census DCHECKs it and that DCHECK is compiled out of a release build,
+     where this reader still runs. It is a count offered as a share of another, so the arithmetic tell
+     CLAUDE.md names for that shape — a subset exceeding the population it claims to be drawn from — is the
+     check, and it is available here because the engine publishes both. A violation means flow_credit_pick is
+     no longer the only writer of one of them, and the discriminator the reading below turns on is then a
+     fraction over the wrong denominator rather than a fact about dispatches. */
+  if (!(w.unframedPicksLifetime >= 0) || w.unframedPicksLifetime > w.picksLifetime)
+    throw new Error(`[stages] the @WFQ census reports unframedPicksLifetime ${w.unframedPicksLifetime} ` +
+                    `against picksLifetime ${w.picksLifetime} — the first is raised in flow_credit_pick's ` +
+                    `own statement block, conditionally on flow_stack_empty, beside the unconditional ` +
+                    `increment that raises the second, so it is contained in it by construction. Outside ` +
+                    `that range one of the two has a writer elsewhere and neither reading of the pair is ` +
+                    `about the dispatches this instance made.`);
+
+  /* AND THE INNER HALF OF THE SAME ROW, WHICH IS WHAT MAKES THE ONE ABOVE A MEASUREMENT OF THE JOB BACKLOG
+     RATHER THAN A BOUND ON IT — re-asserted here for the reason the guard above is, and the reason is the
+     whole of why this line exists: flow_wfq_census DCHECKs it and that DCHECK is compiled out of a release
+     build, where this reader still runs. The engine's own words for the failure are that the ready count "is
+     raised inside the unframed count's own `if` in flow_credit_pick, so it has acquired a second writer and
+     the row that turns `unframedPicksLifetime` from a bound into a measurement of the job backlog is a
+     fraction over the wrong denominator". The containment is by construction, so this can fail only on an
+     edit that lifts the raise out of that `if` — and that edit is exactly the one that makes the two rows a
+     ratio over two dispatch paths while every number on the line goes on looking like a measurement.
+     IT IS THE SECOND HALF OF A THREE-ROW READING AND NOT A THIRD OPINION. solver/result.c states at the
+     emission which triple separates which states — this, `unframedPicksLifetime`, and the run's `jobsRun` —
+     so a reader who takes this row alone has a numerator whose denominator is the row above it, and the
+     arithmetic tell CLAUDE.md names for a count offered as a share of another is the check available here. */
+  if (!(w.readyPicksLifetime >= 0) || w.readyPicksLifetime > w.unframedPicksLifetime)
+    throw new Error(`[stages] the @WFQ census reports readyPicksLifetime ${w.readyPicksLifetime} against ` +
+                    `unframedPicksLifetime ${w.unframedPicksLifetime} — the first is raised INSIDE the ` +
+                    `second's own \`if\` in flow_credit_pick, under the ready arm's own conjuncts, so it is ` +
+                    `contained in it by construction. Outside that range the raise has been lifted out of ` +
+                    `that block and the pair is two dispatch paths wearing one ratio, so neither the ` +
+                    `dispatch-never-reaches-a-job-holder reading nor the flow_step-declines-it reading is ` +
+                    `about this instance.`);
+
+  /* EACH TERM OF flow_weight AGAINST THE SPREAD IT COULD ORDER — the reading that says which term is deciding
+     this run, rather than which one is largest. A term's magnitude and a term's RANGE take opposite actions:
+     an aging term of 856 points whose two ends are identical orders nothing at all and is a common offset.
+     WHY THAT SENTENCE USED TO END `and that is what a single-family frontier is (flow.h's svc_fam_min)`, AND
+     WHY IT NO LONGER DOES. It named a cause from a reading that cannot carry one: `svcFamMax === svcFamMin` is
+     produced BOTH by a one-family frontier, where the equality is an identity of the structure and the family
+     half can never order anything, AND by a several-family frontier whose services happen to agree at this
+     instant, where the term IS ordering and is momentarily level. Those take opposite actions and the first is
+     the one that says stop looking, so inferring it was the stale-verdict shape this function's own history
+     already names one paragraph up. `families` is the row that answers it and it is read now, so the reading
+     below STATES which of the two this frontier is instead of assuming.
+     THE PRICE OF A NOTCH IS READ FROM THE SOURCE THAT DEFINES IT, NEVER RESTATED HERE. flow.c's
+     FLOW_AGE_QUANTUM is `ENGINE_QUANTUM_WORK / FLOW_SILENCE_WORK`, and a reader that hardcodes today's
+     0.012 keeps reporting 0.012 after the engine is retuned — a number that is true when written and wrong
+     soon after, which is the one failure mode a build-time reader has no excuse for when both constants are
+     one grep away. An absent define THROWS rather than defaulting: a consumer never fills a producer's hole
+     with a plausible value (§Architecture). */
+  const AGE_QUANTUM = ageQuantum();
+  const rangeVal  = w.valMax - w.valMin;
+  const rangeUcb  = pullWork() / w.optDenMin - pullWork() / w.optDenMax;
+  const rangeOwn  = (w.svcMax - w.svcMin) * AGE_QUANTUM;
+  const rangeFam  = (w.svcFamMax - w.svcFamMin) * AGE_QUANTUM;
+  const agingPts  = (w.svcMax + w.svcFamMax) * AGE_QUANTUM;
+  const spread    = w.wTop - w.wMin;
+  /* WHICH OF THE TWO STATES THE FAMILY HALF IS IN, STATED FROM `families` RATHER THAN INFERRED FROM ITS
+     RANGE. One family is the structural case: every arm reads one node's service through one pointer, so the
+     term is a common offset that can never order that document however deep it is. More than one with a zero
+     range is the same arithmetic and the opposite finding — a term that orders, level at this instant. */
+  const fam = w.families === 1
+    ? "one fork family, so the family half is structurally a common offset and can never order this frontier"
+    : rangeFam > 0
+      ? `${w.families} fork families, spread ${rangeFam.toFixed(3)} — the family half is ordering`
+      : `${w.families} fork families whose services are level at this instant — the family half orders but is ` +
+        `not ordering here, which is not the same as the one-family case above`;
+  /* WHICH OF THE THREE STATES THE @S SEARCH IS IN — solver/flow.h says the candidate rows exist to separate
+     them and that they take different work, and this reader could name only two. `candSvcMax` is the row that
+     splits the pair `candUnrun`/`candDecMax` cannot: a candidate that HAS been charged for the thread and
+     still stands on no gates is being restarted from the baseline rather than resumed, which more scheduling
+     does not fix, while one that has never been charged is starving in the order and more scheduling is
+     exactly the fix. Zero candidates is a fourth statement and it is about the RUN's @S population rather
+     than about the search — flow.h: `cands: 0` puts `distMax` at 0 by construction, so the fitness term is
+     ordering nothing and that is not a finding about the term. */
+  const cand = w.cands === 0
+    ? "no @S candidate is live, so the fitness term is ordering nothing — a fact about this run's @S " +
+      "population and not about the term"
+    : w.candUnrun === w.cands
+      ? `every one of the ${w.cands} candidates is STARVED — not one has ever been charged for the thread, ` +
+        `so the ordering is what is costing this search`
+      : `candidates have been served (${w.candSvcMax} notches at the most); how far along its runway any of ` +
+        `them got is NOT REPORTED — see below, and do not read \`candDecMax\` (${w.candDecMax}) as an answer`;
+  /* THIS READER USED TO STATE A CAUSE HERE FROM `candDecMax` AND THE NUMBER CANNOT CARRY ONE. It read
+     "the deepest stands on N gates, so what limits this search is DISTANCE rather than turns", and one arm up
+     it read a zero as "they are being RESTARTED from the baseline rather than resumed". Both are the
+     instrument backwards. solver/decide.c's `decide_blob_stats` sets `*entries = b->seg->below + b->seg->n` —
+     the LENGTH OF THE CHAIN — and never reads `b->c`, which is the cursor saying how much of it has been
+     replayed. An @S candidate is seeded with the DETECTING flow's entire chain under a cursor of 0, so this
+     row reports the full path the candidate was HANDED, from the instant of seeding, constant across the
+     replay's whole life. It is the denominator, printed where a reader wants the numerator, and the two are
+     furthest apart exactly where the question is about progress.
+     SO THE ARM IS DELETED RATHER THAN REWORDED, and the sentence says the measurement is ABSENT. A diagnosis
+     nobody can act on is better than a confident wrong one: §A-FIELD-A-CONSUMER-DEFAULTS is about a hole
+     rendered as a plausible datum, and "what limits this search is DISTANCE" is that defect performed in
+     prose — it names a cause, in the surface, out of a number that says only how long the recorded path was.
+     WHAT WOULD SUPPLY IT, so this is a named absence and not a shrug: `decide.c` exposing the cursor
+     (`b->c`) as its own accessor, and solver/flow.c feeding `cand_dec_max` from THAT while `dec_max` keeps
+     the chain length. Then a candidate stuck at rung 0 with a GROWING cursor is one whose replay is diverging
+     before its own source read, and one with a flat cursor is one nobody is serving — which is the
+     three-state separation solver/flow.h already claims this row makes and which it cannot make today.
+     ITS ABSENCE SHOWS as this line: the day the row means what flow.h says, this paragraph and the sentence
+     above it are what must be rewritten, and the arm that states a cause can come back. */
+  /* WHAT THE ORDER IS COSTING THE JOB QUEUE, WHICH IS A QUESTION ABOUT ONE THIRD OF IT. Two of the three
+     classes are not the WFQ's to move — an OWED job waits on a reply the host has not sent, and a FRAMED one
+     is forbidden to run by HTML §8.1.4.4 "Calling scripts"' clean up after running script step 3 while the
+     JavaScript execution context stack is non-empty, which is a spec precondition and not a backlog. Reporting
+     a total is what made those indistinguishable from the one class an ordering change can reach.
+     AND THE READY CLASS HAS TWO OPPOSITE READINGS THAT THE COUNT ALONE CANNOT SEPARATE, which is why the gap
+     is read beside it and never after it: a large ready count at the FRONT of the order is a queue being
+     served and no finding at all, and the same count buried behind the reward spread is the order costing the
+     run its job backlog. THE YARDSTICK IS THE CENSUS'S OWN AND NOT A CONSTANT — solver/result.c states it
+     ("a gap on the scale of `valMax - valMin` is the reward spread burying the backlog"), so the comparison is
+     against this frontier's reward spread and against the aging term's own notch, both of which this reader
+     already prices. A fixed threshold here would be a number true of one fixture. */
+  const jobsTotal = w.jobsReady + w.jobsFramed + w.jobsOwed;
+  const jobNotches = AGE_QUANTUM > 0 ? Math.ceil(w.jobWGap / AGE_QUANTUM) : null;
+  const jobs = jobsTotal === 0
+    ? `no job is queued at all, so this order is costing the job queue nothing`
+    : w.jobsReady === 0
+      ? `${jobsTotal} queued job(s) and NOT ONE waits on rank — ${w.jobsFramed} on its member finishing its ` +
+        `own program (HTML §8.1.4.4 "Calling scripts", clean up after running script step 3: a spec ` +
+        `precondition, not an ordering problem) and ${w.jobsOwed} on the host. None of it is the WFQ's to ` +
+        `move, and ` + (w.memUnframed === 0
+          ? `NOT ONE of ${w.members} member(s) holds an empty stack — so no member is in the state that ` +
+            `takes a job at all, which is the resume seam not ending frames rather than the queue being ` +
+            `outranked: read flow_step`
+          : `${w.memUnframed} of ${w.members} member(s) DO hold an empty stack and none of them holds a ` +
+            `job — so the backlog sits on members inside programs while the members that could take one ` +
+            `have nothing: read where jobs are queued` + unframedPickSentence(w))
+      : `${w.jobsReady} of ${jobsTotal} queued job(s) wait on RANK ALONE (${w.jobsFramed} framed, ` +
+        `${w.jobsOwed} owed by the host)` +
+        (w.jobWGap === 0
+          ? `, and the front of the order is holding one — the backlog is NOT outranked, so nothing the ` +
+            `ordering can do would run these sooner` + unframedPickSentence(w)
+          : rangeVal > 0 && w.jobWGap >= rangeVal
+            ? `, standing ${w.jobWGap.toFixed(3)} points behind the front — at or beyond this frontier's ` +
+              `whole reward spread (${rangeVal.toFixed(3)}), so the backlog IS outranked and it is the ` +
+              `REWARD spread burying it` +
+              (jobNotches === null ? `` : `; the aging term would need ${jobNotches} quanta of silence to ` +
+                                          `close that, which is what "inside a session" has to mean`)
+            : `, standing ${w.jobWGap.toFixed(3)} points behind the front — inside this frontier's reward ` +
+              `spread (${rangeVal.toFixed(3)}), so the backlog is behind but not buried` +
+              (jobNotches === null ? `` : ` (${jobNotches} quanta of silence for the aging term to close)`));
+  /* AND WHAT THE ORDER IS COSTING THE REPLY BACKLOG, WHICH IS THE SAME QUESTION OVER THE LARGER DEBT AND WHICH
+     THIS READER COULD NOT ASK AT ALL. §Learning-from-replies calls learning from replies THE POINT, and the
+     @COLD line can say a document was paid in full and delivered nothing (`replyAnswered == replyAsked` with
+     the `deliver-one-reply` arm at 0) without being able to say WHY — three states behind one zero: the
+     holders are FRAMED (a spec precondition, HTML §8.1.4.4 "Calling scripts"' clean up after running script
+     step 3, and no ordering change reaches them), the holders are HOST-OWED (flow_pick refuses them, so no
+     ranking can move them either), or they wait on RANK ALONE, which is the only one the WFQ owns. Exactly one
+     of the three is a finding about the order and the other two are findings about other subsystems.
+     THE GAP IS READ BESIDE THE COUNT AND NEVER AFTER IT, for the job backlog's reason exactly: a large ready
+     count AT THE FRONT of the order is a backlog being served and no finding at all, and the same count buried
+     behind the reward spread is the order costing this run the replies it was paid. The yardsticks are this
+     frontier's own — its reward spread and the aging term's notch — never a constant, which would be a number
+     true of one fixture. */
+  const delivTotal = w.delivReady + w.delivFramed + w.delivOwed;
+  const delivNotches = AGE_QUANTUM > 0 ? Math.ceil(w.delivWGap / AGE_QUANTUM) : null;
+  const deliv = delivTotal === 0
+    ? `no member holds an undelivered reply, so this order is costing the reply backlog nothing`
+    : w.delivReady === 0
+      ? `${delivTotal} member(s) hold an undelivered reply and NOT ONE waits on rank — ${w.delivFramed} are ` +
+        `inside a program (HTML §8.1.4.4 "Calling scripts", clean up after running script step 3: a spec ` +
+        `precondition, not an ordering problem) and ${w.delivOwed} carry the host-owed mark, which flow_pick ` +
+        `refuses. None of it is the WFQ's to move, and re-pricing a weight term would reach none of it`
+      : `${w.delivReady} of ${delivTotal} member(s) holding an undelivered reply wait on RANK ALONE ` +
+        `(${w.delivFramed} framed, ${w.delivOwed} owed by the host)` +
+        (w.delivWGap === 0
+          ? `, and the front of the order is itself one of them — the backlog is NOT outranked, so nothing ` +
+            `the ordering can do would deliver these sooner and the finding is upstream of the WFQ`
+          : rangeVal > 0 && w.delivWGap >= rangeVal
+            ? `, standing ${w.delivWGap.toFixed(3)} points behind the front — at or beyond this frontier's ` +
+              `whole reward spread (${rangeVal.toFixed(3)}), so the backlog IS outranked and it is the ` +
+              `REWARD spread burying it` +
+              (delivNotches === null ? `` : `; the aging term would need ${delivNotches} quanta of silence ` +
+                                            `to close that`)
+            : `, standing ${w.delivWGap.toFixed(3)} points behind the front — inside this frontier's reward ` +
+              `spread (${rangeVal.toFixed(3)}), so the backlog is behind but not buried` +
+              (delivNotches === null ? `` : ` (${delivNotches} quanta of silence for the aging term to ` +
+                                            `close)`));
+  /* AND WHAT ASKING THIS ORDER COST, WHICH IS THE ONE QUESTION EVERY ROW ABOVE IS STRUCTURALLY SILENT ABOUT —
+     they are all about what the order DECIDED. The census can already say the tail is not being reached and
+     name that a THROUGHPUT statement rather than an ordering one; it could not say where the throughput went,
+     and the two causes take opposite work: too few steps for the members standing, or steps that are expensive
+     because each one asks a question whose cost is the frontier's SIZE.
+     EVERY READING HERE IS INSIDE ONE CENSUS, deliberately. `steps` and `forks` are @COLD rows and this is the
+     @WFQ reader, so quoting them would be comparing two lines taken at two instants — and it is not needed:
+     the DISPATCH entry is asked once per iteration of the loop that steps a flow, and it is the only caller
+     routed to it (the host's Level-1 read asks the same function and is routed to `other`, solver/flow.h), so
+     `scanNextRuns` is this instance's step count up to the iterations that ended a slice without stepping.
+     Every quotient below is two rows of this same census.
+     THE ONE CHECK IS THE ONLY ONE THAT IS THE PRODUCER'S CLAIM, and the check that is NOT here is worth stating
+     because it was written first and would have fired on a healthy run. "A scan of a non-empty frontier prices
+     at least one member" is FALSE: the runnable-only scans skip a host-owed member before pricing it, so a
+     frontier every member of which is waiting on the host evaluates ZERO weights — which is the STALL
+     solver/engine.c names at its own `if (!best) break`, a real state and not a broken counter. That is the
+     same shape as the `jobsReady`/`jobWGap` biconditional this file already had to correct: a guard that fires
+     on the healthiest reading its rows can produce. What is left is the one claim with no state behind it — a
+     lifetime count that only climbs cannot be negative. */
+  /* THE SCAN NAMES, TAKEN FROM THE CENSUS AND NOT SPELLED AGAIN. They are the guard's subject and the series
+     filter's, and this was the second hand-kept spelling of them in one function — one that agrees with the
+     first only until a row is renamed on one side, which is exactly the contract `wfqFields()` was derived to
+     stop being. It was ALSO already wrong: solver/flow.h's FLOW_SCANS gained a CENSUS entry, so
+     `scanCensusRuns`/`scanCensusWeights` were emitted on every sample, excluded from the only guard that
+     checks a scan row is a lifetime count, and excluded from the filter that decides which censuses carry an
+     interval — a row this reader was blind to in TWO places at once.
+     DERIVED BY THE COMPOSER'S OWN NAMING AND NOT BY A CONVENTION THIS FILE INVENTS: an entry of that enum is
+     published as `scan<Entry>Runs` and `scan<Entry>Weights` in solver/metrics/wfq_frontier.def, so the set is
+     whatever `wfqFields()` returns matching that shape, and a new entry joins both the guard and the filter
+     without anybody remembering. `rankChanges` is named beside them because it is the denominator those
+     readings are taken against and is a lifetime count under the same argument — it is not a scan row and is
+     therefore not derivable from their shape.
+     IT REFUSES AN EMPTY MATCH, for `censusComposerFields`' reason: a guard over no rows passes every census
+     ever printed, and a naming change over there would turn this check off rather than break it. */
+  const scanRows = wfqFields().filter((k) => /^scan[A-Z][A-Za-z0-9]*(?:Runs|Weights)$/.test(k));
+  if (!scanRows.length)
+    throw new Error(`[stages] result_wfq_json publishes no \`scan<Entry>Runs\`/\`scan<Entry>Weights\` row — ` +
+                    `solver/flow.h's FLOW_SCANS is what this reader prices the order's own cost from, and a ` +
+                    `guard with no rows under it passes every census ever printed rather than reporting that ` +
+                    `it has nothing to check.`);
+  scanRows.push("rankChanges");
+  /* AND THE HOOK'S OWN DENOMINATOR, NAMED HERE FOR `rankChanges`' REASON EXACTLY: it is a lifetime count the
+     rival readings are taken against, it is NOT a `scan<Entry>Runs` row, and so no shape over FLOW_SCANS can
+     reach it. Its PRESENCE is already required by the loop above — solver/result.c publishes it, so
+     `wfqFields()` returns it and a census without it throws there — and what naming it here adds is the other
+     two: the lifetime guard below, and membership of the interval filter, so a census that carries the rival
+     count without the count it is a share OF cannot be picked as an endpoint of an interval whose miss rate
+     this reader is about to print. That is the pairing the `scanCensus*` rows spent a session on the wrong
+     side of. */
+  scanRows.push("preemptAsksLifetime");
+  for (const k of scanRows)
+    if (w[k] < 0)
+      throw new Error(`[stages] the @WFQ census reports ${k} ${w[k]} — the order-scan counters are lifetime ` +
+                      `counts that only climb (solver/flow.c increments them at the scan and nothing resets ` +
+                      `them), so a negative is a counter that wrapped or a row that was never written, and ` +
+                      `the cost reading below would be about no run at all.`);
+  /* AND THE CONTAINMENT THAT MAKES THE MISS RATE A FRACTION OF ANYTHING — checked HERE and not only in the
+     engine, for the reason this file already gives one pair up: solver/result.c asserts it with a DCHECK and a
+     DCHECK is compiled out of a release build, where this reader still runs. The engine raises
+     `preemptAsksLifetime` at the top of its preempt policy and calls flow_rival_of, whose only caller that is,
+     from the rescan branch below it — so the rescans are a subset of the consultations by the order of two
+     statements, and a value above 1 is a hook rescanning more often than it was asked, which is not a state
+     the engine has. It is the `starvedPicks / picksLifetime` defect one row over: a share above 1 is how a
+     quotient tells you its denominator counts a different event, and that one was caught by exactly this
+     arithmetic after a session of being read as a finding. */
+  if (w.scanRivalRuns > w.preemptAsksLifetime)
+    throw new Error(`[stages] the @WFQ census reports ${w.scanRivalRuns} preempt-hook rescan(s) against ` +
+                    `${w.preemptAsksLifetime} consultation(s) of the preempt policy — the rescan branch is ` +
+                    `INSIDE that policy and runs after it raises its own count, and solver/flow.c's ` +
+                    `flow_rival_of has no other caller, so one of the two has acquired a writer that is not ` +
+                    `that hook. The cache miss rate below would be a share above 1, which is what a quotient ` +
+                    `says when its denominator counts a different event than its numerator.`);
+  /* The optimism term is read off each member's code site (solver/flow.c's FlowSite): `optDenMin`/`optDenMax`
+     are its denominator's extremes, so equal ends mean every member stands at sites served alike and the term
+     orders nothing here. `visZero` is a separate observation: members whose lineage has completed no unit. */
+  const ucb = (w.optDenMin === w.optDenMax
+    ? `every member's site has been served alike (optimism denominator ${w.optDenMin} work), so the optimism ` +
+      `term orders nothing here`
+    : `optimism denominators span ${w.optDenMin}..${w.optDenMax} work across the members' sites`) +
+    `; ${w.visZero} of ${w.members} members' lineages have completed no unit of work`;
+  /* AND WHETHER ANY MEMBER IS BEING STARVED — §scheduler's razor names five ways a schedule may be a cap and
+     this reader could speak four of them. The distinction the pair makes is the one that decides what to fix:
+     OUTRANKED is the ordering working (the aging term is what reaches those members, and the gap says how much
+     silence it has to buy), while AT THE FRONT AND STILL NOT CHOSEN is the dispatch failing, which no amount
+     of re-pricing a weight term will touch. The gap is quoted against the optimism term's whole range, because
+     1.0 is the most any single emission can be worth and therefore the natural unit for "can this be closed by
+     something happening" — a starved member within one bonus of the front is one turn away, and one many
+     bonuses behind is genuinely last in a queue that is ordering it. */
+  /* THE BOUND IS DERIVED FROM THE ENGINE'S OWN AND IS NOT A `1` SOMEBODY REMEMBERED. This read `<= 1` beside
+     the reasoning that "1.0 is the most any single emission can be worth and therefore the natural unit for
+     'can this be closed by something happening'". The unit is right and the number was a restatement, which is
+     the second copy §Architecture's auditor sentence forbids: what a gap has to be measured against is not one
+     emission, it is the most EVERY non-reward term TOGETHER can lift one member, and that is the quantity
+     `flow_nonreward` already asserts as FLOW_NONREWARD_MAX and the census now carries out. The two differ by
+     the whole fitness ladder — a candidate at the top rung carries a full extra point that no reader here can
+     see — so the remembered 1 called a candidate one bonus behind the front "genuinely outranked" when a single
+     rung would have put it at the head, and the day a rung is added beneath the ladder the restatement would
+     have gone on reporting the old range with nothing to say so.
+     AND THE REWARD SPREAD IS THE OTHER HALF OF IT, because a weight is an ACCOUNT's reward plus that sum: two
+     members can differ by their accounts as well as by their terms, and `valTop - valMin` bounds that over the
+     members this walk saw. It is identically zero on a one-family frontier, where every member reads one
+     account, so this degenerates to the engine's bound exactly where a real page's frontier lives. */
+  const liftBound = (w.valTop - w.valMin) + w.nonrewardMax;
+  /* THE SERIES THIS FUNCTION HAS BEEN HOLDING AND READING ONE ROW OF. `s` is every census the run printed and
+     `w` is its last; two sentences below used to end by telling their reader to go and read the stream — the
+     `topSvc` discriminator on the leader arm, and the tail-not-reached statement solver/result.c names as "the
+     reading that needs neither guessed". An instruction to consult a series, issued by the one reader that had
+     already parsed it, is CLAUDE.md's assert-that-names-a-remedy-but-not-a-site performed in a report: a
+     correct instruction with no object, which is why nobody carried it out. Both are answered here instead,
+     from rows already in hand.
+     ONLY CENSUSES THAT STATE AN ORDER ARE IN IT. solver/result.c emits `{"members":0}` with NO term rows when
+     the walk finds nothing standing, and that omission is a POSITIVE statement — there was no order — never a
+     hole for a `|| 0` to fill. Filtering on it is what stops a run that finished between two censuses from
+     reading as a frontier that collapsed; a row that claims members and then omits a term throws, exactly as
+     the last-census field loop above does, because that is the composer having changed.
+     IT DECIDES NOTHING AND GATES NOTHING. No arm below turns on these numbers and none of them throws on a
+     value: a reader that refused a run for not draining its tail would be the no-progress count §NO BOUNDS
+     forbids, wearing a diagnostic's clothes. It is a reading, printed beside the instant. */
+  const ordSeries = s.filter((r) => typeof r.members === "number" && r.members > 0);
+  for (const r of ordSeries)
+    if (typeof r.neverPicked !== "number" || typeof r.topSvc !== "number")
+      throw new Error(`[stages] a @WFQ census states ${r.members} members and omits neverPicked or topSvc — a ` +
+                      `census reporting an order states every term row (solver/result.c's result_wfq_json), so ` +
+                      `this is the composer having changed and not the empty-frontier shape.`);
+  /* WHAT ASKING THE ORDER COST — AND IT IS READ OFF THE SERIES RATHER THAN OFF THE LAST CENSUS, which is a
+     correction to this reader's first version and not a refinement of it.
+     THE DEFECT IT HAD: the scan counters are LIFETIME and `members` is an INSTANT, so dividing one by the other
+     compares a total accumulated over a frontier that GREW against the size that frontier finished at. Every
+     early scan walked a smaller frontier, so the lifetime average is dragged below the final member count even
+     where every scan was fully linear — the verdict "the filters are keeping the pick below the frontier's
+     size" would then be printed for an engine whose pick is linear in it, which is the opposite reading. Two
+     quantities over two populations, exactly the collapse the rows on this line exist to stop.
+     WHAT REPLACES IT IS A WITHIN-RUN DELTA, and that choice is what makes it survive a measured fact about this
+     harness: TWO passes of ONE revision, same frozen artifact, minutes apart, reported `scanNextRuns` 808 and
+     362 — a 2x spread with no code between them, on a wall-denominated quantum. So no COUNT here may be quoted
+     against another run, and this reader must not compose a verdict out of one. A DELTA between two adjacent
+     censuses of ONE run is a trajectory rather than a magnitude, and a RATIO of two counters that move together
+     divides the spread out of itself — which is why the verdicts below are ratios and the counts beside them are
+     labelled as within-run only. That is CLAUDE.md's caveat rule built into the instrument instead of left to
+     whoever reads its output. */
+  const scanSeries = ordSeries.filter((r) => scanRows.every((k) => typeof r[k] === "number"));
+  /* THE LAST INTERVAL, AND THE MEMBER COUNT THAT BELONGS TO IT. The delta is the work done BETWEEN two
+     censuses; the frontier it was done against is the one standing at the later of them, which is the closest
+     contemporaneous denominator this line has. It is still an approximation over an interval in which the
+     frontier moved — stated, not hidden — and it is the only one available without a per-scan row. */
+  const ivl = scanSeries.length >= 2
+    ? (() => {
+        const a = scanSeries[scanSeries.length - 2], b = scanSeries[scanSeries.length - 1];
+        const dRuns = b.scanNextRuns - a.scanNextRuns;
+        const dGen = b.rankChanges - a.rankChanges;
+        /* AND HOW OFTEN THE HOOK WAS ASKED ACROSS THE SAME INTERVAL — a DELTA for this reader's own stated
+           reason, which the lifetime totals cannot serve: the counts are not comparable between runs, and a
+           lifetime miss rate averages an early frontier the hook walked cheaply against a late one it did
+           not. Two counters that move together, divided, is what the 2x spread cannot reach. */
+        const dAsk = b.preemptAsksLifetime - a.preemptAsksLifetime;
+        return dRuns > 0
+          ? { dRuns, walked: (b.scanNextWeights - a.scanNextWeights) / dRuns,
+              rival: (b.scanRivalRuns - a.scanRivalRuns) / dRuns, members: b.members,
+              /* THE CACHE'S OWN QUESTION, WHICH IS NOT THE COST QUESTION BESIDE IT. `rival` is scan
+                 work per STEP; this is rescans per RANK CHANGE, and the hook rescans on a rank change
+                 OR an incumbent switch, so above 1 is switching and at or below 1 is the cache doing
+                 its job. Null when the order did not change across the interval — there is nothing to
+                 be a rate of, and a rate over zero events is the empty denominator §Testing names. */
+              gen: dGen, perGen: dGen > 0 ? (b.scanRivalRuns - a.scanRivalRuns) / dGen : null,
+              /* THE CACHE'S MISS RATE. Null when the hook was not consulted across the interval — there is
+                 nothing to be a rate of, and a rate over zero events is the empty denominator the gen reading
+                 beside it refuses for the same reason. */
+              asks: dAsk, miss: dAsk > 0 ? (b.scanRivalRuns - a.scanRivalRuns) / dAsk : null }
+          : null;
+      })()
+    : null;
+  /* THE ONE VERDICT THAT SURVIVES THE SPREAD, and it is the falsifier stated when these rows were built: the
+     dispatch loop asks once per step, the preempt hook asks once per frontier GENERATION, and solver/flow.c's
+     frontier_rank_changed raises that on every fork, arrival, departure and emission. At or below one rescan
+     per dispatch scan the hook is not a multiplier and the linear-scan hypothesis is refuted; well above one,
+     a forking page is paying for the ORDER once per branch, which is a rate nothing about the dispatch loop
+     predicts and which is fixed at the hook rather than at the pick. Both terms move together with the run's
+     length, so their quotient is what a 2x spread cannot reach. */
+  const cost = !w.scanNextRuns
+    ? `the order was never asked by the dispatch loop in this run, so there is no cost to read — a census ` +
+      `taken before the scheduler's first pick`
+    : `asking the order: ` +
+      (ivl === null
+        ? `only one census carries the scan rows, so there is no interval to read and the lifetime totals ` +
+          `below are an instant's accumulation — no verdict is available from one sample`
+        : `over the last interval the dispatch scan WEIGHED ${ivl.walked.toFixed(1)} member(s) of the ` +
+          `${ivl.members} standing (${(100 * ivl.walked / ivl.members).toFixed(0)}%)` +
+          /* WHAT THE RATIO MEASURES: the members the dispatch ask weighed per ask over the members standing.
+             The ask goes through solver/flow.c's order index, which weighs only the members whose bound
+             reaches its answer (the incumbent, the members level with or above it, and the carry and margin
+             slack around them), so this is the index's narrowing on this run: near zero on a frontier whose
+             top is a few members, rising toward one only where most of the frontier stands within one
+             quantum of the top. `scanIndexEntries` is the index's own queue work beside it. */
+          `, the share the index had to weigh to answer — the members whose bound reached the pick, not the ` +
+          `frontier, so a low reading is the ask not walking` +
+          `; the preempt hook rescanned ${ivl.rival.toFixed(2)} time(s) per dispatch scan over ` +
+          `${ivl.gen} rank change(s)` +
+          /* THE COST AND THE CADENCE ARE TWO QUESTIONS AND THE SAME COUNT ANSWERS BOTH ONLY WITH TWO
+             DENOMINATORS. Read per STEP it says what a step pays; read per RANK CHANGE it says whether
+             the cache is working. A run whose forking has stopped shows a low per-step rate with the
+             mechanism entirely intact, which is exactly how one run's lifetime ratio (3.22) and its last
+             interval (0.86) came to say opposite things about one engine. Both are printed; neither is
+             called the verdict on its own. */
+          (ivl.gen === 0
+            ? ` — the order did not change across this interval, so the hook had nothing to rescan for ` +
+              `and this interval says nothing about its cadence`
+            : ` (${ivl.perGen.toFixed(2)} per rank change` +
+              (ivl.perGen > 1.2
+                ? `, ABOVE one, so the rescans are being driven by incumbent switches as well as by rank ` +
+                  `changes — the cache is being invalidated by the scheduler switching, not only by the ` +
+                  `page branching`
+                : `, at or below one, so the cache is absorbing what it can and the rescan count is the ` +
+                  `rank-change count`) + `)`) +
+          (ivl.rival > 1.5
+            ? ` — MORE than one rescan per step: this page is paying for the ORDER per branch, and with a ` +
+              `linear pick that is the frontier's size again on every one of them`
+            : ` — at or below one per step, which REFUTES the per-branch multiplier for this interval ` +
+              `and does NOT refute it for the run: read it beside the rank-change count, because an ` +
+              `interval in which nothing forked cannot show a per-fork cost`) +
+          /* AND THE ONE QUESTION THE TWO READINGS ABOVE ARE BOTH SILENT ABOUT, WHICH IS WHAT THE HOOK'S OWN
+             CACHE IS DOING. Per STEP and per RANK CHANGE are both rates of the rescan against something
+             OUTSIDE the hook; this is the rescan against the hook's own consultations, so it is the only one
+             of the three that can say whether the cache absorbs anything. The two ends take opposite work and
+             print the same rival count, which is why this row was added: near 1 nearly every suspend point
+             buys a walk of the whole frontier and the cost is the CACHE's, near 0 the cache is absorbing and
+             a rival count that is half of all frontier weighing is a statement about how often the generation
+             MOVES — which is the page branching and is not fixed at this hook at all.
+             THE PERCENTAGE IS THE READING AND THE BRANCH IS ONLY A LABEL ON IT, stated that way because a
+             half is not a threshold anybody derived: what it separates is whether MOST consultations pay,
+             which is a sentence about this interval and not a complexity. */
+          (ivl.miss === null
+            ? `; the preempt hook was not consulted at all across this interval, so its cache has no hit ` +
+              `rate to read here — which is a fact about an interval in which no flow reached a suspend ` +
+              `point, not about the cache`
+            : `; and of the ${ivl.asks} consultation(s) of the preempt policy in that interval ` +
+              `${(100 * ivl.miss).toFixed(1)}% bought a frontier rescan` +
+              (ivl.miss > 0.5
+                ? ` — MOST of them, so the hook's cache is absorbing little and its cost per suspend point ` +
+                  `is the frontier's size: that is fixed at the CACHE (or at whatever moves the generation ` +
+                  `once per consultation), and NOT at the pick`
+                : ` — a minority, so the cache IS absorbing and the rescan count is a statement about how ` +
+                  `often the generation moves rather than about the hook being asked; the repair for a large ` +
+                  `rival total is then upstream of this hook`))) +
+      /* THE LIFETIME TOTALS ARE PRINTED AND LABELLED, never used to decide. They are what a reader needs to
+         see the interval in proportion, and they are exactly what the 2x spread makes unquotable between two
+         runs — so the sentence that carries them says so, rather than leaving a bare count for somebody to
+         compare against another revision's. */
+      ` (within this run only, not comparable across runs: ${w.scanNextWeights} weight(s) over ` +
+      `${w.scanNextRuns} dispatch scan(s), ${w.scanRivalWeights} over ${w.scanRivalRuns} hook rescan(s) of ` +
+      `${w.preemptAsksLifetime} consultation(s) of the preempt policy, ` +
+      /* NOT `host/pager`, WHICH IS WHAT THIS SAID AND WHICH engine/host/main.c REFUSES AT ITS OWN SITE: the
+         OTHER entry is shared by flow_best, the pager's eviction tail, the top-weight read AND the flow_best
+         inside flow_wfq_census — so a census pays into it, and naming one of its contributors invites a
+         reader to divide it by that contributor's cadence. Its own declaration says nothing subtracts the
+         census's share afterwards and no row carries it separately, so the honest label is the mixture. */
+      `${w.scanOtherWeights} over ${w.scanOtherRuns} scan(s) on the SHARED 'other' entry (flow_best, the ` +
+      `pager's tail, the top-weight read, and the flow_best inside the census itself — not divisible by any ` +
+      `one of them))`;
+
+  const signedDelta = (n) => (n >= 0 ? `+${n}` : `${n}`);
+  const svcUp = ordSeries.filter((r, i) => i > 0 && r.topSvc > ordSeries[i - 1].topSvc).length;
+  const svcDown = ordSeries.filter((r, i) => i > 0 && r.topSvc < ordSeries[i - 1].topSvc).length;
+  const series = ordSeries.length < 2
+    ? `one census with an order in it, so every reading here is an instant and none of them is a run`
+    : (() => {
+        const a = ordSeries[0], b = ordSeries[ordSeries.length - 1];
+        return `across the ${ordSeries.length} censuses with an order in them the frontier moved ` +
+          `${signedDelta(b.members - a.members)} members while the never-dispatched population moved ` +
+          `${signedDelta(b.neverPicked - a.neverPicked)}` +
+          (b.neverPicked > a.neverPicked
+            ? `, so the tail is NOT being reached — a THROUGHPUT statement and not an ordering one, which is ` +
+              `the only reading of this pair that does not need an instant guessed`
+            : `, so the sweep reached at least as much of the tail as forking added to it`) +
+          `; the front's OWN silence rose at ${svcUp} of those ${ordSeries.length - 1} steps and fell at ` +
+          `${svcDown}, so ` +
+          (svcUp > svcDown
+            ? `the leader is holding the thread and being charged for it, and a gap behind it is closing`
+            : `the front's own charge is not accumulating: the flow STANDING at the front is not the flow ` +
+              `being charged — a front REFILLED by freshly-minted arms, or one that just emitted and restarted ` +
+              `its turns — and in neither does waiting close a gap behind it`);
+      })();
+  /* WHAT THE FRONT ITSELF IS DOING, which is the half `neverPickedGap` cannot supply and without which a
+     standing gap has two causes and one reading. See solver/flow.h: `topSvcFam` is all the work the leading
+     ACCOUNT has been given, its aging, which no emission resets; `topSvc` is the leader's OWN turn, and on a
+     one-family frontier it is the only half that can move a gap at all. */
+  const leadAging = ((w.topSvc + w.topSvcFam) * AGE_QUANTUM);
+  const leader =
+    `the front carries ${leadAging.toFixed(3)} points (${w.topSvc} notches of its own turn, ` +
+    `${w.topSvcFam} of its family's aging), so the leading account ` +
+    (w.topSvcFam === 0
+      ? `has received less than one quantum of service`
+      : `has received ${w.topSvcFam} quanta of service`) +
+    (w.families === 1
+      ? `; this frontier is ONE family, so that family charge lands on every member in the same instant and ` +
+        `cancels out of every gap above — only the ${(w.topSvc * AGE_QUANTUM).toFixed(3)} points of the ` +
+        `leader's OWN silence can close one, and this digit is one instant of it: the series sentence beside ` +
+        `this reads that half across the whole stream, which is the only place the discriminator lives`
+      : `; across ${w.families} families both halves order, so either can move a gap between accounts`);
+  /* FOUR ARMS AND NOT THREE, AND THE ONE ADDED IS THE ONLY ONE THAT FIRED ON A HEALTHY RUN. A gap of exactly
+     0.000 fell into the first arm below and was reported, in words, as "this is the razor's STARVES" — the
+     sentence solver/result.c retired with measurement (six runs, 212 censuses, SIXTY-THREE samples at exactly
+     0.000, spread across every run including ones whose ladder drained to the orphan seed) and that
+     solver/flow.h went on carrying. A verdict that fires on 30% of the samples of a frontier that is working is
+     not a verdict, and this one was quoted out of the tree and acted on as a dispatch defect.
+     ZERO IS A TIE AND A TIE IS NOT A DEFICIT. flow_pick seeds the incumbent and compares STRICTLY, so it
+     returns ONE of N equal maxima and the other N-1 stand at that instant exactly at the front — the ordinary
+     state of a one-family frontier, where every member reads one reward through one pointer and an emission
+     zeroes that family's silence at every arm at once. Nothing is ranked ahead of those members, so the
+     ORDERING is not what is keeping them out and no reading of the ordering can say anything about them. */
+  const starved = w.neverPicked === 0
+    ? `every member has been handed the thread at least once`
+    : w.neverPickedGap === 0
+    ? `${w.neverPicked} of ${w.members} members have NEVER been handed the thread and the best of them is not ` +
+      `behind at all — it TIES the front. flow_pick seeds the incumbent and compares STRICTLY, so it returns ` +
+      `one of N equal maxima and the rest stand exactly here; nothing is ranked ahead of them, so the ordering ` +
+      `is not what is keeping them out and this instant is not evidence either way. The incumbent's hold ends ` +
+      `at its next completed unit of work (flow_credit_visit drops the optimism term from 1/(1+v) to 1/(2+v)) ` +
+      `or at its next notch of OWN silence (flow_age_running), whichever comes first — the series beside this ` +
+      `is the reading, and it is a throughput one`
+    : `${w.neverPicked} of ${w.members} members have NEVER been handed the thread, the best of them standing ` +
+      `${w.neverPickedGap.toFixed(3)} points behind the front` +
+      /* THREE ARMS AND NOT TWO, WHICH IS THE DISTINCTION THE BOUND'S TWO SUMMANDS ALREADY CARRY AND WHICH A
+         SINGLE COMPARISON THREW AWAY. A weight is an ACCOUNT's reward plus a non-reward sum, and a member can
+         be behind on either — but those are not the same finding and they do not take the same work. Within
+         `nonrewardMax` the member is behind by LIFT: every term it is behind on is bounded and one of them
+         reading differently puts it at the front, so the ordering is a hair from returning it. Between that
+         and the reward spread it is behind by its ACCOUNT, which no term reads and no waiting moves — an
+         account closes that gap by EMITTING, and a member that is never dispatched cannot emit, which is the
+         loop worth naming rather than filing under the same verdict. Beyond the whole bound its own terms are
+         already net negative and it is behind by AGING, which nothing bounded reaches at all. On a one-family
+         frontier the middle arm is unreachable by construction (one account, so the spread is identically
+         zero) and this is the two-way reading it was — which is why collapsing them looked right. */
+      (w.neverPickedGap <= w.nonrewardMax
+        ? ` — within the ${w.nonrewardMax.toFixed(3)} that every non-reward term of flow_weight together can ` +
+          `lift one member, so the best of them is behind by LIFT alone: it IS strictly outranked, and one ` +
+          `bounded term reading differently puts it at the front — the leader's own silence being the term ` +
+          `that will. This is an ordering that has not reached them YET and not the razor's STARVES, which is ` +
+          `a claim about a member the order never returns and is therefore a claim about the series`
+        : w.neverPickedGap <= liftBound
+        ? ` — beyond the ${w.nonrewardMax.toFixed(3)} every non-reward term can lift it but inside the ` +
+          `${(w.valTop - w.valMin).toFixed(3)} of reward spread between the ${w.families} accounts standing, ` +
+          `so the best of them is behind by its ACCOUNT and not by any term: no term reads that away and no ` +
+          `silence moves it, an account closes it only by EMITTING, and a member that is never handed the ` +
+          `thread cannot emit — which is the loop, and it is neither a lift problem nor an aging one`
+        : ` — beyond the ${liftBound.toFixed(3)} that its account's reward and every non-reward term together ` +
+          `could give it, so the best of them already carries a NET NEGATIVE non-reward sum and is behind by ` +
+          `AGING, which no bounded term reaches. Nothing that member can do closes this; only the leader ` +
+          `sinking does, which is what the front's own silence beside this says`);
+  /* AND WHERE THE DISPATCHES THAT DID HAPPEN WENT, WHICH IS THE ROW ABOVE'S THREE STATES BEHIND ONE ANSWER.
+     `starved` says the tail is not being reached; solver/flow.h names three frontiers that produce that same
+     sentence and says two of them take DIFFERENT weight changes while the third takes none — a frontier simply
+     outgrowing one thread, an order re-serving a reachable cohort ahead of members it has never served, and
+     one member holding the thread outright. The rows that separate them have been emitted since they were
+     added and read by NOTHING: `picksLive` is T restricted to the members still standing, `members -
+     neverPicked` is P, and `picksMax` tells the second state from the third.
+     NO THRESHOLD IS INVENTED HERE, and that is a decision rather than an omission. flow.h's discriminators are
+     "T/P near 1", "T/P large" and "picksMax near T", and a number this file chose for `near` would be the
+     remembered `1` §the-lift-bound already had to retire — a restatement with no artifact behind it, going
+     stale the day the engine's shape changes and reading as authority in the meantime. What CAN be stated
+     exactly is each range's ENDPOINT, because each is an equality over integers from one walk: `picksLive ===
+     P` is T/P at exactly 1, and `picksMax === picksLive` is exactly one member holding every dispatch the
+     standing members hold. Those two are named; between them the two ratios are printed and the reader has
+     what flow.h asks for.
+     THE KINDS DECIDE THE ARITHMETIC AND ARE WHY THIS IS ONE SAMPLE'S READING. `picksLive` and `picksMax` are
+     GAUGES over the members standing NOW and can FALL between two censuses as members depart, so neither may
+     be differenced; `picksLifetime` is the only counter of the three and is the only one that may. It is
+     rendered as the DIFFERENCE it defines — what the departed members took with them — which is the one thing
+     the gauges cannot say and is a statement about retirement rather than about order. */
+  const P = w.members - w.neverPicked;
+  const dispatch = (P === 0
+    ? `no member standing has ever been handed the thread (picksLive 0 over ${w.members} members), so this ` +
+      `census states no distribution at all — the scheduler has made ${w.picksLifetime} dispatch(es) in this ` +
+      `instance's lifetime and every member that received one has since departed or none was ever made`
+    : `${w.picksLive} dispatch(es) are held by the ${P} member(s) ever chosen` +
+      (w.picksLive === P
+         ? ` — EXACTLY one each, so the thread reached a FRESH member every time it was handed out and this ` +
+           `frontier is outgrowing one thread rather than being mis-ordered: no term of the weight reaches ` +
+           `that, and the answer is throughput`
+         : `, ${(w.picksLive / P).toFixed(2)} apiece`) +
+      (w.picksMax === w.picksLive && w.picksLive > 0
+         ? `, and ONE member holds every one of them — a monopolizer the aging term is failing to sink, which ` +
+           `is a different repair from an order re-serving a reachable cohort`
+         /* THE MAXIMUM ALONE, WITH NO RATIO BESIDE IT. `picksLive / picksMax` has exactly ONE reading and
+            solver/result.c states it — the mean sweep DEPTH between two emissions, and only under the tier
+            hypothesis `topForgiven` is what tests. Printed here it would be a second, unlabelled copy of a
+            number whose meaning is stated below, and the label this line first carried for it ("of those held
+            by others") named a quantity that exists nowhere in the program: a sum over the other members
+            divided by nothing. A row is labelled from its accessor or it is not labelled. */
+         : `, the most any one holds being ${w.picksMax}`) +
+      `; ${w.picksLifetime} made in this instance's lifetime, so departed members took ` +
+      `${w.picksLifetime - w.picksLive} away`) +
+      /* RENDERED ON BOTH ARMS ABOVE AND NOT ONLY ON THE ONE THAT HAS A DISTRIBUTION TO REPORT — which is the
+         decision the `leader` row two paragraphs down is written for and the reason this clause is outside the
+         conditional rather than inside its second half. A frontier before its first dispatch still HAS a front
+         and a forgiveness count, and dropping the reading there would make it an observation computed on one
+         arm and absent on the other: the pre-dispatch census is precisely where "the leading account has never
+         emitted" is the whole of what there is to say.
+         AND THE EVENT THAT RESTARTS THE FRONT'S TURNS, as a count. It is NOT a lifetime counter even though it only
+         climbs for one account: the count belongs to whichever account is at the FRONT, and that changes — so
+         a FALL between two samples is a change of leader, which `valTop` falling beside it confirms, and this
+         row is read per sample and never differenced on its own. The engine asserts the equivalence this arm
+         splits on (flow_credit_emit raises the ledger and bumps the generation in one statement), so a
+         count at zero IS a leading account that has never emitted, not a hole. */
+      (w.topForgiven === 0
+         ? `. The leading account has never emitted, which is the same fact as its ledger standing at ` +
+           `${w.valTop} — flow_credit_emit raises both in one statement`
+         : `. The leading account has emitted ${w.topForgiven} time(s) for a ledger of ` +
+           `${w.valTop}, ${(w.valTop / w.topForgiven).toFixed(2)} point(s) per finding; an emission zeroes ` +
+           `the turn of EVERY arm of it at once (its aging, the family's work, is never zeroed), so read this ` +
+           `against the ${w.picksMax} above — if ` +
+           `the frontier is collapsing into tied visit tiers and flow_pick is sweeping one from its oldest ` +
+           `member forward, that maximum tracks this count and ${w.picksMax > 0 ? (w.picksLive / w.picksMax).toFixed(2) : "the sweep depth"} ` +
+           `is the mean depth between two emissions`);
+  /* THE BRANCH SCOPE, WHICH WAS ELEVEN EMITTED ROWS WITH NO READER — the write-with-no-reader half of the
+     defect this reader's own derived field list closes the other half of. Every one of them is REQUIRED here
+     (wfqFields() takes them from the @WFQ declaration files, so a census omitting one throws above), and
+     not one was ever turned into a sentence. That is not the same defect as a missing field and it is quieter:
+     nothing is undefined, nothing defaults, the build is green, and a measurement nobody reads is indistinguishable
+     from one nobody took.
+     No term of the order reads a bucket: these rows describe the fork tree and where the thread went.
+     THE KINDS ARE TAKEN FROM THE DECLARATION AND NOT GUESSED: `branches`, `brLive*` and `brDepthMax` are
+     GAUGES and are read at this instant only; `brBornLife*`, `brWorkLife*`, `brRetiredWorkLife` and
+     `chargedWorkLife` are LIFETIME counters and are read as RATIOS, which is what survives the 2x run-to-run
+     spread every count here is unquotable under. `brBornLife*` is a lifetime count of MEMBERS and not of
+     microseconds, and solver/flow.h says why its EXTREMUM is nonetheless not differenceable: the per-bucket
+     field is never forgiven, and a maximum of it across the buckets STANDING falls the moment the bucket that
+     owned it departs whole. `brLiveMin` is deliberately NOT read as "the other side of
+     the branch" — solver/flow.h says a family root's own bucket holds exactly one member by construction and
+     therefore usually OWNS the minimum, so the other side is the REMAINDER of the published totals. */
+  /* THE READING IS GATED AND THE IDENTITIES ARE NOT, WHICH IS A CORRECTION TO THIS BLOCK'S FIRST VERSION AND
+     NOT A REFINEMENT OF IT. Both conservation checks below used to sit behind this flag, and the flag is FALSE
+     on exactly the censuses a real page produces: solver/flow.c's family-root door takes a bucket whose root
+     flow has DEPARTED, so `brLiveMin` read 0 on 48 of 56 censuses of the SMOKE FIXTURE. Gating the identities on
+     it meant the two checks that exist because the engine's own DCHECKs are compiled out of release were
+     themselves silent on 86% of the samples — a check that cannot fire is not a weak check, it is a
+     reassuring transcript. The identities are about the PARTITION and the BURN and hold whatever the extrema
+     read, so they are asked whenever the rows are present.
+     THE FLAG NOW SELECTS ONE STATE AND THE ENGINE ASSERTS IT CANNOT ARISE WITH MEMBERS STANDING
+     (flow_wfq_census's `members == 0 || br_live_min > 0`). It is kept rather than deleted because this reader
+     runs against RELEASE artifacts too, where that DCHECK is compiled out, and against artifacts built before
+     it existed — where a 0 is the old defect and the extrema say nothing. */
+  const brOk = w.branches > 0 && w.brLiveMin > 0 && w.brBornLifeMin > 0;
+  /* THE TWO CONSERVATION IDENTITIES, CHECKED FROM OUTSIDE THE PROCESS. The engine DCHECKs both in
+     flow_wfq_census where every term is in one hand, and that check is compiled OUT of a release build where
+     this reader still runs — which is the same reason the pair above this function is checked here. Every term
+     of both is published precisely so a reader need not re-derive the mechanism to check the number. */
+  if (w.brLiveSum !== w.members)
+    throw new Error(`[stages] the @WFQ census's branch buckets do not partition the frontier: brLiveSum ` +
+                    `${w.brLiveSum} against members ${w.members}. solver/flow.h states 'br_live_sum == ` +
+                    `members' as an identity — a sum BELOW is a member counted in no bucket and therefore ` +
+                    `absent from every per-branch reading, a sum ABOVE is one counted twice. Either way the ` +
+                    `bucket walk and the member walk disagree about the same frontier.`);
+  if (w.brWorkLifeSum + w.brRetiredWorkLife !== w.chargedWorkLife)
+    throw new Error(`[stages] the @WFQ census loses charged thread time: brWorkLifeSum ${w.brWorkLifeSum} + ` +
+                    `brRetiredWorkLife ${w.brRetiredWorkLife} = ${w.brWorkLifeSum + w.brRetiredWorkLife} against ` +
+                    `chargedWorkLife ${w.chargedWorkLife}. solver/flow.h states every charged microsecond lands ` +
+                    `on exactly one bucket and that a wholly-departed bucket folds its total into the retired ` +
+                    `term rather than losing it, so a shortfall is thread time attributed to nobody and every ` +
+                    `concentration reading below is a fraction of the wrong total.`);
+  /* AND THE TWO THE CROWD ROWS BRING WITH THEM, checked here for the identical reason: the engine DCHECKs both
+     in flow_wfq_census where every term is in one hand, and that is compiled OUT of the release artifact this
+     reader still runs against.
+     THE FIRST IS WHAT MAKES THREE ROWS DESCRIBE ONE BUCKET. solver/flow.c retains the node that owns the live
+     maximum and dereferences it once after the walk, so `brCrowdLive` is a SECOND reading of that bucket's
+     membership pair and `brLiveMax` is the running maximum folded during the walk — two writers at two
+     instants. Written at the maximum's own assignment they would be one statement compared with itself.
+     THE SECOND IS THE DENOMINATOR HALF, and it chains: `brWorkLifeSum` keeps every bucket the walk takes
+     including the ones nobody stands in, so the crowd's share of the THREAD is only a share of a population
+     its numerator is drawn from when it is taken against `brHeldWorkLife`. With the burn identity above, every
+     microsecond the scheduler has ever charged has exactly one of three published homes. */
+  if (w.brCrowdLive !== w.brLiveMax)
+    throw new Error(`[stages] the @WFQ census's crowd rows are not about the bucket it names as fattest: ` +
+                    `brCrowdLive ${w.brCrowdLive} against brLiveMax ${w.brLiveMax}. solver/flow.c folds the ` +
+                    `retained bucket and the live maximum in ONE statement and reads the bucket back after ` +
+                    `the walk, so a disagreement means one of the two is now moved by something else and ` +
+                    `brCrowdBornLife/brCrowdWorkLife are some other arm's numbers under this arm's name.`);
+  if (w.brHeldWorkLife + w.brEmptyWorkLife !== w.brWorkLifeSum)
+    throw new Error(`[stages] the @WFQ census's bucket burn does not split by occupancy: brHeldWorkLife ` +
+                    `${w.brHeldWorkLife} + brEmptyWorkLife ${w.brEmptyWorkLife} = ` +
+                    `${w.brHeldWorkLife + w.brEmptyWorkLife} against brWorkLifeSum ${w.brWorkLifeSum}. The two are ` +
+                    `raised by separate accumulators in the two arms of branch_take's live guard, so a break ` +
+                    `is an arm that stopped firing, and brCrowdWorkLife is about to be published as a share of ` +
+                    `a total drawn from a different set of buckets than the numerator.`);
+  if (w.brHeldWorkLife + w.brEmptyWorkLife + w.brRetiredWorkLife !== w.chargedWorkLife)
+    throw new Error(`[stages] the @WFQ census's three-way burn partition does not close: brHeldWorkLife ` +
+                    `${w.brHeldWorkLife} + brEmptyWorkLife ${w.brEmptyWorkLife} + brRetiredWorkLife ` +
+                    `${w.brRetiredWorkLife} against chargedWorkLife ${w.chargedWorkLife}. Every charged ` +
+                    `microsecond belongs to a bucket somebody stands in, a bucket still taken and standing ` +
+                    `empty, or a bucket whose subtree has wholly departed — this total cannot move without ` +
+                    `one of its three parts moving, and a break is thread time attributed to nobody.`);
+  const branch = !brOk
+    ? `${w.branches} branch bucket(s) taken, live minimum ${w.brLiveMin} and mint minimum ` +
+      `${w.brBornLifeMin}, so the bucket extrema are not readable from this census — with members ` +
+      `standing that is an artifact built before solver/flow.c's branch_take split the live extrema from ` +
+      `the burn totals, where a bucket whose root flow had DEPARTED dragged the minimum to zero`
+    : w.branches === 1
+    ? `ONE top-level arm holds the whole frontier. The bucket that received the most thread took ` +
+      `${w.chargedWorkLife > 0 ? (100 * w.brWorkLifeMax / w.chargedWorkLife).toFixed(0) : "?"}% of every ` +
+      `microsecond the scheduler has charged, which is a receipt and not a verdict: with one arm there is no ` +
+      `other side for it to have taken anything FROM`
+    /* TWO INDEPENDENT MAXIMA OVER POSSIBLY DIFFERENT BUCKETS, AND THIS SAID `ITS SUBTREE` — one word that
+       bound them to ONE bucket and made a false claim on every run. solver/flow.c states them as two separate
+       readings and never as one bucket's pair: `br_live_max` against `members` is how concentrated the
+       FRONTIER is, `br_work_max` against `charged_work` is how concentrated the THREAD is.
+       MEASURED, and it is not a corner: over the last 49 censuses of one run `brWorkLifeMax` was FROZEN at one
+       value while `brLiveMax` climbed 4 -> 77 and members climbed 355 -> 2728. A bucket taking on 73 members
+       and being dispatched accrues thread time; the max-us bucket accrued NOTHING across that whole span, so
+       it is not the bucket the other row names. branch_take says what such a bucket is — the family-root
+       door's DEPARTED ROOT, which holds zero live members by construction and whose burn is boot's.
+       So the honest sentence reports them as two facts and says they need not be the same arm. */
+    : `${w.branches} top-level arms; the most CROWDED holds ${w.brLiveMax} of ${w.members} members ` +
+      `(${(100 * w.brLiveMax / w.members).toFixed(0)}%), and the bucket that received the most THREAD took ` +
+      `${w.chargedWorkLife > 0 ? (100 * w.brWorkLifeMax / w.chargedWorkLife).toFixed(0) : "?"}% of all charged ` +
+      `time — TWO MAXIMA OVER TWO BUCKETS THAT NEED NOT BE THE SAME ONE, and a departed family root holds ` +
+      `zero live members while keeping its whole burn, so the thread figure is often boot's rather than any ` +
+      `live arm's. The other side of each is the REMAINDER of the published total and never brLiveMin, ` +
+      `which a root's own single-member bucket usually owns. ` +
+      /* MINTING AND HOLDING ARE TWO DIFFERENT PAGES AND THEY TAKE OPPOSITE DIFFS, which is why flow.h
+         publishes the lifetime born count beside the live gauge rather than only the gauge.
+         AND THIS SAID `THAT BUCKET`, WHICH IS THE SAME ONE-WORD FALSE CLAIM THE PARAGRAPH ABOVE ALREADY
+         CORRECTS FOR THE THREAD MAXIMUM. `brBornLifeMax` and `brLiveMax` are two INDEPENDENT extrema over the
+         live buckets and need not name one arm: per bucket `sub_born >= live`, so the bucket owning the mint
+         maximum can be a different one entirely from the bucket owning the live maximum, and it is exactly a
+         mints-and-sheds arm that pulls them apart — the state this clause exists to report. Both are now
+         folded over the same population (solver/flow.c's branch_take live guard), which makes the COMPARISON
+         meaningful and does not make them one bucket. */
+      (w.brBornLifeMax > w.brLiveMax * 2
+        ? `Across those buckets the largest MINT count is ${w.brBornLifeMax} against ${w.brLiveMax} standing ` +
+          `in the fattest — TWO MAXIMA THAT NEED NOT BE ONE ARM — so some arm mints and sheds rather than ` +
+          `accumulating: its arms are departing, and the frontier it leaves is not where its cost went`
+        : `The largest mint count is ${w.brBornLifeMax} against ${w.brLiveMax} standing in the fattest, so ` +
+          `the frontier ACCUMULATES rather than minting and shedding — what was forked is still here`) +
+    `. Fork tree depth ${w.brDepthMax} against ${w.members} live member(s): ` +
+      /* THE COMPARISON IS DEPTH AGAINST THE FRONTIER AND NOT AGAINST A CONSTANT, WHICH IS A CORRECTION AND NOT
+         A REFINEMENT. This read `brDepthMax <= 2` and called everything above it a CHAIN whose maintenance is
+         "quadratic". `brDepthMax` is a MAXIMUM over live members (solver/flow.c takes `f->acct->depth` at the
+         member door), so it states how long the LONGEST walk is and nothing about how WIDE the tree is — while
+         the residual it exists to decide asks whether that walk grows WITH the frontier, which is a ratio. A
+         pure chain of N members reads depth N-1, and that is the structural threshold: it needs no constant.
+         MEASURED, and the retired arm answered CHAIN on every real document this tree has censused: 504
+         censuses of a 4.5 MB bundle held depth 5..6 while the frontier grew 1 -> 75113, and solver/flow.c's
+         own artifact-58d56516 reading records fifty buckets at depth 6 over 71452 members. Both rendered as
+         quadratic, which is the answer that argues AGAINST building the `up` residual's next diff — an
+         under-claim, which nobody discovers by acting on it because acting on it means not building. This
+         retires the day a census series shows `brDepthMax` rising with `members`. */
+      (w.members <= 2
+        ? `too few members to tell a star from a chain`
+        : w.brDepthMax >= w.members - 1
+        ? `a CHAIN — every live member is another fork below the last, so a walk to the root IS the frontier ` +
+          `and anything maintained that way is quadratic in it`
+        : `a STAR — a chain of ${w.members} would read depth ${w.members - 1} and this reads ` +
+          `${w.brDepthMax}, so a walk \`up\` costs ${w.brDepthMax} hop(s) a charge and does not grow with the ` +
+          `frontier`) +
+    /* AND WHICH FORK INSIDE THE FAT BUCKET DID THE MINTING, which every row above sums away. THE CLAUSE THAT
+       STOOD ONE LINE UP IS RETIRED AND NOT MERELY SHORTENED: it said a STAR "is the precondition
+       solver/flow.c's \`up\` residual names for holding its three counters per NODE, and this census MEETS
+       it". The precondition was met and the residual was refuted anyway — the cost that binds is RETENTION
+       (a per-node bucket pins every dead fork node with a live descendant, which is the unbounded retention
+       acct_compress_dead exists to prevent). A reader who acted on the old sentence would have built an
+       unbounded retention on the strength of a depth reading. The
+       \`brFan*\` rows are what answers the question instead, and they cost no retention and no charge-time
+       walk at all.
+       WHY IT IS READ HERE AND NOT LEFT AS A ROW: a fan is the only published statement of the fork structure
+       BELOW a bucket, and \`brLiveMax\` at nearly \`members\` reads identically whether one arm minted the
+       crowd at the first branch or four levels down. \`brFanDepth\` is the whole discriminator. */
+    (w.brFanMax === 0
+      ? `. Every fork standing in this frontier is a TOP-LEVEL one (\`brFanMax: 0\`), so the bucket rows ` +
+        `above are complete for this run — there is no deeper fork for them to have summed away`
+      : `. Below the top level, the widest single fork holds ${w.brFanMax} of the ${w.brFanSum} member(s) ` +
+        `standing under a non-root parent ` +
+        `(${(100 * w.brFanMax / w.brFanSum).toFixed(0)}%), at fork-tree depth ${w.brFanDepth}` +
+        (w.brFanDepth === 1
+          ? ` — depth 1, so the minting fork IS a top-level arm and the bucket rows above are about the ` +
+            `node that did it`
+          : ` — depth ${w.brFanDepth}, so the minting sits ${w.brFanDepth - 1} level(s) BELOW the arm those ` +
+            `bucket rows name, and the concentration they report is a sum over a fork they cannot see`) +
+        `. The remaining ${w.members - w.brFanSum} member(s) hang off a family root and are already ` +
+        `separated as buckets of their own`);
+  /* AND THE ONE SENTENCE EVERY ROW ABOVE IS STRUCTURALLY UNABLE TO SAY: WHAT THE CROWD ITSELF RECEIVED.
+     The paragraph above this function already refuses to bind `brLiveMax` and `brWorkLifeMax` to one arm, and
+     it is right to — they are two maxima over two populations, and this file records a run where the burn
+     maximum sat FROZEN across forty-nine censuses while the live maximum climbed from four to seventy-seven,
+     the frozen one being a departed family root holding nobody. What that refusal leaves is a reader who can
+     see how crowded the fattest arm is and cannot see whether it has been given a microsecond. Those are the
+     two halves of the only question this scope was declared for.
+     `brCrowdWorkLife` is that bucket's OWN receipt, so the share below is one arm's and the caveat is retired
+     rather than repeated. THE DENOMINATOR IS `brHeldWorkLife` AND NOT `brWorkLifeSum`, because the numerator is
+     drawn from the live buckets and the sum deliberately keeps the departed ones — which on a real page is
+     the largest single term in it.
+     THE THREE STATES IT SEPARATES TAKE THREE DIFFERENT NEXT DIFFS and read identically in every row above:
+     at par is a branching arm converting fork factor into thread one for one while having emitted nothing;
+     far below par is an arm the order is already demoting, where what keeps the frontier from draining is
+     retention rather than ordering; far above par is an ordinary monopolist, which the aging charge catches.
+     IT IS RENDERED ON EVERY CENSUS, for the reason the front's rows are: computed on one arm of a verdict and
+     dropped on the others it would be a row with a writer and no reader on most runs, which is the defect
+     this file's own derived field list exists to stop one layer out. */
+  const crowdShare = w.members > 0 ? w.brCrowdLive / w.members : 0;
+  const crowdThread = w.brHeldWorkLife > 0 ? w.brCrowdWorkLife / w.brHeldWorkLife : null;
+  const crowd = w.brCrowdLive <= 0
+    ? `. No live branch bucket was reached, so the crowd rows say nothing about this census — with members ` +
+      `standing the engine asserts that cannot happen`
+    : `. THE FATTEST ARM'S OWN THREE NUMBERS (one bucket, not three maxima): it holds ${w.brCrowdLive} of ` +
+      `${w.members} member(s) (${(100 * crowdShare).toFixed(0)}%), has ever MINTED ${w.brCrowdBornLife}, and ` +
+      `has received ${w.brCrowdWorkLife} of the ${w.brHeldWorkLife} microsecond(s) the live buckets hold` +
+      (crowdThread === null
+        ? ` — no live bucket has been charged at all, so there is no share to take`
+        : ` (${(100 * crowdThread).toFixed(0)}%)`) +
+      (crowdThread === null
+        ? ``
+        : crowdThread < crowdShare / 2
+        ? `. FAR BELOW PAR: the crowd is standing and is not being given the thread, so the order IS ` +
+          `demoting it and what holds the frontier open is RETENTION rather than ordering — the next diff is ` +
+          `what retires these members, not what ranks them`
+        : crowdThread > crowdShare * 2
+        ? `. FAR ABOVE PAR: this arm is taking more thread than its size, which is an ordinary monopolist ` +
+          `and exactly the shape the aging charge is written to catch`
+        : `. AT PAR: this arm's share of the thread tracks its share of the members, so forking is being ` +
+          `converted into thread one for one — an arm that grows by branching and pays only what its ` +
+          `members burn, which is the reading solver/flow.c's own aging note says the per-member charge ` +
+          `cannot reach`) +
+      `. ` +
+      (w.brCrowdWorkLife === w.brWorkLifeMax
+        ? `It IS the bucket that received the most thread`
+        : `It is NOT the bucket that received the most thread (${w.brWorkLifeMax}), so those two maxima name ` +
+          `two arms`) +
+      ` and it ` +
+      (w.brCrowdBornLife === w.brBornLifeMax
+        ? `IS the arm that has taken most arms`
+        : `is NOT the arm that has taken most arms (${w.brBornLifeMax})`) +
+      `. ` +
+      (w.brCrowdBornLife > w.brCrowdLive
+        ? `It has shed ${w.brCrowdBornLife - w.brCrowdLive} arm(s): what it forked is not all still standing`
+        : `Nothing it forked has departed — it accumulates`) +
+      `. Of the ${w.chargedWorkLife} microsecond(s) ever charged, ${w.brEmptyWorkLife} sit(s) in buckets nobody ` +
+      `stands in and ${w.brRetiredWorkLife} in buckets wholly departed`;
+  const terms = `terms over the frontier: reward ${rangeVal.toFixed(3)}, fitness ${w.distMax.toFixed(3)}, ` +
+                `optimism ${rangeUcb.toFixed(3)}, aging ${(rangeOwn + rangeFam).toFixed(3)} ` +
+                `(own ${rangeOwn.toFixed(3)}, family ${rangeFam.toFixed(3)}) — against a total order spread ` +
+                `of ${spread.toFixed(3)} and an aging term ${agingPts.toFixed(1)} points deep; ${fam}; ` +
+                /* THE FRONT IS RENDERED ON EVERY CENSUS AND NOT ONLY WHERE A GAP IS WIDE, which is a decision
+                   about who reads it rather than about when it matters. Computed on one arm of a verdict and
+                   dropped on the others it would be an observation with a writer and no reader on most runs —
+                   the mirror of the defect this reader's own field list exists to stop — and it is the row a
+                   reader needs BEFORE a gap opens, because the discriminator it carries is a shape across the
+                   stream and a stream is only assembled from censuses that all state it. */
+                `${ucb}; ${starved}; ${dispatch}; ${leader}; ${branch}${crowd}; ${series}`;
+  /* WHOSE REWARD THE ORDER IS, which is a different question from whether the reward is ordering it and is the
+     one the verdict's own sentence makes a claim about. `selfEmit` counts members that have emitted something
+     THEMSELVES, so the difference is how many stand on an account some other arm of their fork family filled.
+     THE SENTENCE IT USED TO END ON IS RETIRED AND IS NOT A SMALLER VERSION OF ITSELF. It said the spread
+     between the ends "is an ANCESTRY's", which was true while the reward was copied onto every arm at its fork
+     instant — a per-CHAIN prefix, so two arms of one family stood at two rewards for something neither of them
+     did. The reward is the fork FAMILY's now (solver/flow.h's flow_reward), read through the account the aging
+     is charged to, so every arm of one family reads one number and a spread is a gap between ACCOUNTS. That
+     makes this row and `fam` a PAIR and neither is worth rendering alone: a large `inherited` with ONE family
+     is a producing account spread over many live arms, which is what a branching document looks like and is
+     not a defect; the same figure with SEVERAL families and a spread is one account outranking another none of
+     whose members can act, which is. Stated on every arm of this function for the reason `orderedBy` is: the
+     caller renders it, so an arm without it renders a hole. */
+  const inherited = w.members - w.selfEmit;
+  const whose = `${inherited} of the ${w.members} members have emitted none of the reward their account holds ` +
+                `(${w.selfEmit} have emitted something themselves), so any spread between the ends is between ` +
+                `ACCOUNTS and is read against the family count beside it`;
+  return {
+    /* THE DISCRIMINATOR IS THE REWARD SPREAD AGAINST THE OPTIMISM TERM'S WHOLE RANGE, AND IT USED TO CARRY A
+       SECOND CONJUNCT THAT THE ENGINE HAS SINCE MADE PERMANENTLY FALSE. It read `&& w.valZero > 0`, on the
+       reasoning solver/flow.h stated beside the row: a from-baseline flow "enters at reward 0", so `valZero`
+       was the population sitting under the spread and its being non-empty was what made the spread matter.
+       flow.c's flow_arrive_at_virtual_time assigns the REWARD among the four tags a newcomer arrives at, so a
+       from-baseline flow now enters at the incumbent's reward and NOTHING is at zero inside a busy period —
+       `valZero` can be non-zero only before the first pick. The conjunct therefore stopped selecting a state
+       and started selecting an impossibility, and the arm it gated is the one that names the reward term: a
+       smoke run standing at reward 14..182 with `valZero: 0` took the `else` and had its verdict say "its ends
+       are within one optimism bonus of each other" about a frontier whose ends are 168 points apart. A
+       reader's discriminator outliving the population it names is the stale-DFAIL shape wearing a boolean —
+       true when written, and afterwards a confident statement of the opposite of the measurement. What the
+       conjunct was reaching for is reported instead of gating: `whose` above says how much of that spread any
+       member actually earned, which is the fact that decides what to do about it. */
+    ordered: w.valMax - w.valMin > 1,
+    whose,
+    /* WHICH TERM THE ORDER ACTUALLY IS, named from the ranges rather than inferred. A term that cannot move
+       two members apart is not ordering them however large it is, so the biggest RANGE is the answer and a
+       frontier whose ranges are all zero is one the pick cannot distinguish at all — which is a true and
+       reportable state (one fork family, equal reward, no candidates) and not a defect to be inferred into. */
+    orderedBy: (() => {
+      /* One entry per term of flow_weight (reward + fitness + optimism + aging, Level 2's four); a term
+         missing here can be the one ordering the frontier while this answers another or "nothing". */
+      const t = [["reward", rangeVal], ["fitness", w.distMax], ["optimism", rangeUcb],
+                 ["aging", rangeOwn + rangeFam]].sort((a, b) => b[1] - a[1]);
+      return t[0][1] <= 0 ? "nothing — every term reads the same at both ends of this frontier" : t[0][0];
+    })(),
+    text: `@WFQ: ${w.members} members, account reward ${w.valMin}..${w.valMax} (top ${w.valTop}), ` +
+          `${w.valZero} on accounts at 0, ${w.selfEmit} emitted something themselves, ` +
+          `${w.unrun} at zero own silence (never charged since their family last emitted); ` +
+          `${w.cands} @S candidates of which ${w.candUnrun} never ran, deepest one ${w.candDecMax} of ` +
+          `${w.decMax} gates in; weight ${w.wTop} at the front against ${w.candWMax} for the best candidate; ` +
+          `${cand}; ${jobs}; ${deliv}; ${cost}; ` + terms,
+  };
+}
+
+/* WHY THE MEMBERS ARE NOT FINISHING — the `stepUnits` histogram, which is the row `finished` and `live` could
+   never carry. Those two say work is being ADMITTED and not RETIRED; this says what the members that are not
+   retiring are DOING, and the arms take opposite work: `start-a-classic-program` is a frontier moving THROUGH
+   its documents while `resume-program` beside it is one grinding inside programs it has already started (one
+   row carried both until solver/step_unit.h split them, and a frontier that admits members and retires none is
+   exactly the state in which that difference is the diagnosis), `queue-rendering-opportunity`/`fire-due-timer`
+   is unbounded periodic work, the orphan arms are seeding drives, and
+   `host-blocked`/`await-owed-reply`/`await-a-refused-request`/`await-fetch-record`/`await-peer-operation` are
+   five distinct kinds of waiting. One verdict covered all of them, and still does — the split is in the UNIT
+   and not in the verdict, because what a resting member needs from the scheduler (out of the pick, keeping
+   everything it holds) is one action, and what a READER needs to know about it is which of five facts it is.
+   AND THE PAIR TO READ TOGETHER IS `await-owed-reply` AND `await-a-refused-request`, which leave flow_step
+   through ONE arm and are opposite facts about the frontier: the first is a debt engine_host_owes bills for
+   and a host event will clear, the second is a park the trusted zone REFUSED, which appears on neither join,
+   which no host event can ever clear, and which the session writes to the cold tier before it closes. Mass in
+   the second is not a stalled document — it is §@S's search-not-yet-solved, and the diff it asks for is a
+   per-origin widening rather than anything in the engine.
+
+   AND `document-lifecycle-stage` IS NOT THE THIRD MEMBER OF THAT PERIODIC PAIR, WHICH IS WHAT THIS PARAGRAPH
+   USED TO SAY. solver/step_unit.h's own sentence — the authority, since it is the one place an arm is named —
+   groups exactly `queue-rendering-opportunity` OR `fire-due-timer` as "unbounded periodic work and is a
+   fidelity gap or a regression". This reader added a third arm to that group, and the two are opposite in the
+   property the group is ABOUT: core/dom/document.c's document_lifecycle_step is MONOTONE PER DOCUMENT, from
+   readiness 0 to 1 to 2, and it says so in two DCHECKs — "a document's DOMContentLoaded stage ran and left its
+   readiness where it was … which is a live-lock the scheduler cannot tell from progress", and the same again
+   at `load`. An arm that crashes rather than repeat itself is the opposite of unbounded periodic work.
+   SO THE MIS-GROUPING WAS NOT A WORDING SLIP — IT CHANGED THE DIFF A READER WOULD GO AND WRITE. A frontier
+   sitting in this arm is a document held at HTML §13.2.7 "The end" step 10, whose whole text is "Spin the event
+   loop until there is nothing that delays the load event in the Document" — so a member resting there is
+   WAITING BY THE SPEC'S OWN INSTRUCTION, which is the precise opposite of a loop that should not be running.
+   (§13.2.7 is 13 top-level steps with list depth tracked; 9 and 10 are both spins and only 10 is this one.) What
+   this engine models as the delayer is a CHILD document that is not ready yet, which is why document.c's
+   second pass walks innermost-first. The honest next question is which child and what it is owed — the
+   delaying-the-load-event sources document.c names at that site as belonging to their own components — and
+   NOT "find the fidelity gap making this loop". Reported under the periodic heading, a member parked on a
+   child reads as an engine spinning, which is a diagnosis of the wrong file.
+
+   IT READS NO LIST OF ITS OWN, and that is deliberate. solver/step_unit.h is the only place an arm is named —
+   the enum, the diagnostic string and this row are three expansions of one macro — so a copy of the names here
+   would be the second list that eventually disagrees. The rows are taken from the census as it emits them and
+   the CONTRACT is checked instead of the spelling.
+
+   THE CONTRACT IS THE PARTITION, AND IT IS WHAT MAKES AN ABSENT ROW DIFFERENT FROM A ZERO ONE. Every live
+   member carries exactly one arm, so the values SUM to `live`. A missing row therefore cannot hide behind a
+   plausible rendering: the sum falls short and this throws, naming the composer. A row that reads 0 is a
+   MEASUREMENT — that frontier had nobody in that arm — and is reported as one. Neither is ever defaulted into
+   the other, which is the defect this whole instrument exists to end. */
+/* THE VALIDATION ALL THREE HISTOGRAMS NEED, WRITTEN ONCE — the same split `censusFields` makes one screen up,
+   and for the same reason: the rows differ ONLY in the total they must sum to and in where their row SET comes
+   from, and a second copy of the shape check is the fourth place a renamed field has to be renamed. `name`,
+   `totalName` and `extent` are parameters because they are the whole of the difference AND because a reader
+   who hits one of these throws has to know WHICH histogram broke and what its rows are derived FROM — a shared
+   checker whose message names neither is a throw nobody can act on.
+   `extent` IS NOT DECORATION: two of these histograms are expansions of solver/step_unit.h's list, so an
+   absent or empty one can only be a composer that stopped emitting; the third's row set is the FRONTIER's own
+   (solver/cold.h), so its extent legitimately changes census to census and the sentence a reader is handed on
+   a break has to say which kind it was looking at. It is emptiness that both kinds agree on and that is not an
+   accident either — solver/cold.c gives an empty frontier program 0 precisely so that no reader has to hold a
+   second rule about a shape it cannot tell apart from the outside. */
+/* THE @HEAP CENSUS'S ONE OBJECT, AND THE IDENTITY THAT MAKES IT A PARTITION RATHER THAN A DECORATION.
+   `childRealmRefSites` maps the engine function that TOOK a reference to that origin's `[min, max, total]`
+   across the live realms, and the reason it is checked here rather than merely rendered is that a row lost
+   between the engine and this document reads exactly like an origin that never took one — an edge REMOVED and
+   an edge never taken are the two facts the map exists to separate, so a map that does not add up cannot do
+   the one job it has. The engine asserts `1 + taken - released == ref_count` per realm where both halves are
+   in one hand (quickjs.c's take and release, re-checked at core/frame/navigable.c's union); summed over the
+   live realms that is the identity below, and a difference visible HERE and not there is a row lost in the
+   composer. NULL IS A POSITIVE STATEMENT and not an absence: it says this build watches no references at all,
+   which is a different fact from a run with nothing to attribute, and `{}` is the latter. */
+function censusRefSites(b) {
+  const u = b.childRealmRefSites;
+  if (u === undefined)
+    throw new Error("[stages] the @HEAP census carries no `childRealmRefSites` — solver/result.c composes it " +
+                    "on every census, so its absence is that composer having changed rather than a run with " +
+                    "no origin to name.");
+  if (u === null) return null;
+  if (typeof u !== "object" || Array.isArray(u))
+    throw new Error("[stages] the @HEAP census's `childRealmRefSites` is neither an object nor null — null is " +
+                    "the positive statement that this build watches no references, and an object is the map; " +
+                    "anything else is a composer this reader cannot take apart.");
+  const rows = Object.entries(u);
+  for (const [k, v] of rows) {
+    if (!Array.isArray(v) || v.length !== 3 || v.some((x) => typeof x !== "number"))
+      throw new Error(`[stages] the @HEAP census's \`childRealmRefSites.${k}\` is not a [min, max, total] ` +
+                      "triple of numbers — the map's value is that origin's spread across the live realms, " +
+                      "and a row of another shape is a composer that changed under this reader.");
+    if (v[0] > v[1])
+      throw new Error(`[stages] the @HEAP census's \`childRealmRefSites.${k}\` has min ${v[0]} above max ` +
+                      `${v[1]}, which no spread can have.`);
+  }
+  if (rows.length === 0 && b.childRealms > 0)
+    throw new Error(`[stages] the @HEAP census names no origin while ${b.childRealms} realm(s) are live and ` +
+                    `held by ${b.childRealmRefsTotal} reference(s) — every live reference was taken by some ` +
+                    "engine function, so an empty map here is the attribution having stopped rather than a " +
+                    "run in which nobody took one.");
+  const taken = rows.reduce((t, r) => t + r[1][2], 0);
+  const lhs = b.childRealms + taken - b.childRealmRefsReleased;
+  if (lhs !== b.childRealmRefsTotal)
+    throw new Error(`[stages] the @HEAP census's reference attribution does not add up: ` +
+                    `${b.childRealms} live realm(s) + ${taken} taken - ${b.childRealmRefsReleased} released ` +
+                    `= ${lhs}, against \`childRealmRefsTotal\` ${b.childRealmRefsTotal}. Each realm begins ` +
+                    "at one reference and every later one is taken or given back, so these are two spellings " +
+                    "of one number and a difference is a row lost between the engine's own assert and this " +
+                    "census.");
+  return rows;
+}
+/* The @HEAP census's allocator residue (solver/c_alloc.h's c_alloc_census): the allocator's in-use bytes beyond the
+   C heap's running total. A non-negative integer, or null under a sanitizer and in wasm, which keep no per-census
+   reading; the engine asserts the bound itself, so this reader checks only the shape. */
+function censusResidue(b) {
+  const r = b.cResidueBytes;
+  if (r === undefined)
+    throw new Error("[stages] the @HEAP census carries no `cResidueBytes` — solver/result.c composes it on every " +
+                    "census, so its absence is that composer having changed.");
+  if (r !== null && !(Number.isInteger(r) && r >= 0))
+    throw new Error(`[stages] the @HEAP census's \`cResidueBytes\` is ${JSON.stringify(r)} — it is a byte count ` +
+                    "the allocator holds beyond the running total, never negative (c_alloc_census asserts that), " +
+                    "or null under a sanitizer and in wasm.");
+  return r;
+}
+/* THE SHAPE EVERY PER-ARM ROW SHARES, SEPARATED FROM THE IDENTITY NOT ONE OF THEM SHARES. Four of @COLD's
+   step-unit rows are PARTITIONS and one is a MAXIMUM, and the two need the same five checks in front of them —
+   the object is present, it is non-empty, every row is a number, the scalar it is read against is a number —
+   and then DIFFER entirely in the fold. A second copy of those five beside a second fold would be two
+   spellings of one contract, which is the drift `censusComposerFields` exists one level up to end; a single
+   function taking the fold as a parameter would be one predicate answering two questions, which is the shape
+   CLAUDE.md names for a bit and is the same defect in a validator. So the shape is one function and each
+   identity is its own caller, and the caller's NAME is what a throw reports.
+   `relation` IS A WORD AND NOT A SENTENCE, for `cold_hist_json`'s `what` reason: a shared helper's throw
+   reports this function for every caller, so the message has to be able to say which comparison the scalar was
+   wanted for or it names an action with no object. */
+function censusHistShape(b, name, totalName, extent, relation) {
+  const u = b[name];
+  if (u === null || typeof u !== "object" || Array.isArray(u))
+    throw new Error(`[stages] the @COLD census carries no \`${name}\` object — solver/result.c composes it ` +
+                    `from ${extent} on every census, so its absence is that composer having ` +
+                    "changed rather than a frontier with nothing in any row. An absent histogram and an " +
+                    "all-zero one are different facts and this reader will not average them.");
+  const rows = Object.entries(u);
+  if (!rows.length)
+    throw new Error(`[stages] the @COLD census's \`${name}\` is empty — the histogram is emitted with EVERY ` +
+                    `row including the zeroes (its rows are ${extent}), so an empty object is a composer ` +
+                    "that stopped listing them and never a population with nobody in it.");
+  for (const [k, v] of rows)
+    if (typeof v !== "number")
+      throw new Error(`[stages] the @COLD census's \`${name}.${k}\` is not a number — the histogram is a ` +
+                      `number per row and a non-numeric row cannot be ${relation} against \`${totalName}\`.`);
+  if (typeof b[totalName] !== "number")
+    throw new Error(`[stages] the @COLD census carries no numeric \`${totalName}\` for \`${name}\` to be ` +
+                    `checked against — that comparison is the only thing that makes a MISSING arm different ` +
+                    `from an arm that read 0, so without it this reader would be rendering a histogram it ` +
+                    `cannot establish is whole.`);
+  return rows;
+}
+
+function censusHistRows(b, name, totalName, extent) {
+  const rows = censusHistShape(b, name, totalName, extent, "summed");
+  const total = rows.reduce((t, r) => t + r[1], 0);
+  if (total !== b[totalName])
+    throw new Error(`[stages] the @COLD census's \`${name}\` sums to ${total} over ${rows.length} rows ` +
+                    `against \`${totalName}\` ${b[totalName]} — the rows are a PARTITION of that total, so ` +
+                    `the two sides disagree and no reading composed from this row is about the run that ` +
+                    `happened. The engine asserts the same identity where both halves are in one hand ` +
+                    `(solver/cold.c's walk for \`stepUnits\` and \`programCursors\`, solver/engine.c's ` +
+                    `convergence point for \`stepUnitRuns\`, all three re-checked at solver/result.c's ` +
+                    `composer); a difference visible HERE and not there is a row lost between the ` +
+                    `census and this document.`);
+  return rows;
+}
+
+/* AND THE SAME SHAPE WITH THE ONE IDENTITY A MAXIMUM HAS, WHICH IS THE WHOLE REASON IT IS A SECOND FUNCTION.
+   A SUM OF MAXIMA IS A QUANTITY NO TURN PRODUCED, so `censusHistRows` is not merely the wrong check for such a
+   row — its throw would be about an arithmetic nobody licensed, and its SILENCE would be worse, because a
+   partition-shaped object that happens to sum to its scalar would pass while meaning nothing. What a per-arm
+   maximum and its scalar share is that both are folds of the SAME per-turn number over the SAME population,
+   so the scalar IS the arms' own maximum and that is an identity as checkable as a sum.
+   THE FAILURE IT CATCHES HAS A DIRECTION AND IT IS THE FLATTERING ONE. A row lost crossing into the document
+   moves the maximum DOWN — to the second-worst arm, or to zero if the worst arm is the one lost — and a
+   smaller worst gap reads as an engine that offered its suspend points more evenly than it did, which is the
+   reading that retires the step-machine hypothesis the row exists to test. The engine asserts the same
+   identity at solver/engine.c's overrun branch where the arm and the scalar are folded from one turn's
+   interval one statement apart, and re-checks it at solver/result.c's composer; a difference visible HERE and
+   not there is a row lost between the census and this document.
+   IT RETURNS THE ROWS AND NOT THE MAXIMUM, for `censusHistRows`' reason: the caller wants the arms, and a
+   helper that answered the fold it just checked would hand its caller the number it is about to compose a
+   sentence out of while hiding the row that carries it.
+   RETIREMENT: this goes when the FOLD a per-arm row is checked under is selected from the row's declared kind
+   (solver/metrics/*.def) rather than from which function a reader happens to call, because a row declared
+   `maximum` could then not be handed to the sum reader at all and the two would be one mechanism keyed on the
+   producer instead of two keyed on the consumer's memory. MEASURED ABSENT with the command rather than
+   asserted, so the condition is not born met: `grep -cE 'kindsOf\([^)]*\)[^;]*(maximum|lifetime)|foldFor|
+   identityFor|censusFoldOf' engine/build.mjs` answers 0, against `grep -cE 'censusHistRows\('` answering 14
+   as the armed control and an invented `zzFoldSelectorNever` answering 0. */
+function censusHistMaxRows(b, name, totalName, extent) {
+  const rows = censusHistShape(b, name, totalName, extent, "compared");
+  const max = rows.reduce((m, r) => (r[1] > m ? r[1] : m), 0);
+  if (max !== b[totalName])
+    throw new Error(`[stages] the @COLD census's \`${name}\` reaches ${max} over ${rows.length} rows ` +
+                    `against \`${totalName}\` ${b[totalName]} — these rows are a per-arm MAXIMUM and the ` +
+                    `scalar is the same fold over every arm at once, so the two sides disagree and no ` +
+                    `reading composed from this row is about the run that happened. A SUM is not the check ` +
+                    `here and never can be: a sum of maxima is a quantity no turn produced. The engine ` +
+                    `asserts this same maximum where the arm and the scalar are folded from ONE turn's ` +
+                    `interval one statement apart (solver/engine.c's overrun branch) and re-checks it at ` +
+                    `solver/result.c's composer, so a difference visible HERE and not there is a row lost ` +
+                    `between the census and this document — and the loss reads LOW, which is the direction ` +
+                    `that makes a long un-polled stretch look like a short one.`);
+  return rows;
+}
+
+const STEP_UNIT_EXTENT = "solver/step_unit.h's list";
+
+/* The stretch census (solver/stretch_census.h): {arm:{pass:widest}} and {arm:{pass:[over the quantum, over a
+   tenth]}}, both holding exactly the cells a stretch was attributed to. The checks are the fold's own: one cell
+   set, and a widest stretch over a threshold implies a stretch counted over it. Renders the cells widest first. */
+function stretchPassReading(b) {
+  const wide = b.stretchPassWidest, over = b.stretchPassOverruns;
+  const quantum = hostDefine("solver/engine.h", "ENGINE_QUANTUM_WORK",
+                             "the stretch census counts stretches against the quantum");
+  if (wide === null || typeof wide !== "object" || over === null || typeof over !== "object")
+    throw new Error("[stages] the @COLD census carries no `stretchPassWidest`/`stretchPassOverruns` object — " +
+                    "solver/result.c composes both on every census, `{}` for a run with no attributed stretch.");
+  const cells = [];
+  for (const [arm, passes] of Object.entries(wide))
+    for (const [pass, w] of Object.entries(passes)) {
+      const o = Object.hasOwn(over, arm) ? over[arm][pass] : undefined;
+      if (typeof w !== "number" || w <= 0 || !Array.isArray(o) || o.length !== 2 ||
+          (w > quantum) !== (o[0] > 0) || (w > quantum / 10) !== (o[1] > 0) || o[0] > o[1])
+        throw new Error(`[stages] the stretch census's cell ${arm}/${pass} reads widest ${w} against overruns ` +
+                        `${JSON.stringify(o)} — both are folded from one turn's stretches, so a widest over a ` +
+                        `threshold has a stretch counted over it, and over the quantum is over a tenth.`);
+      cells.push([arm, pass, w, o]);
+    }
+  if (cells.length !== Object.values(over).reduce((t, p) => t + Object.keys(p).length, 0))
+    throw new Error("[stages] the stretch census's two rows hold different cell sets — one turn fold writes both.");
+  if (!cells.length) return "stretches by pass: none of a hundredth of the quantum or wider";
+  cells.sort((x, y) => y[2] - x[2]);
+  return "stretches by pass, widest first (widest, over the quantum, over a tenth): " +
+         cells.slice(0, 8).map(([a, p, w, o]) => `${a}/${p} ${w} ${o[0]} ${o[1]}`).join(", ");
+}
+
+/* WHICH MECHANISM COMPOSED EACH ADDRESS ON THE LEARNED SURFACE. `epEmitted - epPreProgram` is a
+   SUBTRACTION OF TWO TOTALS: it bounds what forced execution contributed to a document's API surface and
+   names none of it, so a run that learned ten gated API calls and one that learned ten `<link rel=preload>`
+   elements of one `<head>` are the same two numbers. These rows are the partition, and `censusHistRows`
+   checks the sum against `epEmitted` — the engine asserts the same identity at solver/endpoint.c's composer
+   where the record array and the emitted count are in one hand, so a disagreement visible HERE and not there
+   is a door lost between the census and this document.
+   AN EMPTY SURFACE IS A SENTENCE AND NOT AN EMPTY LIST, for `stepUnitReading`'s reason exactly: a document
+   that learned no address at all is a real and common outcome — most pages are not app pages — and rendering
+   nothing for it reads as a histogram that failed rather than as a surface taken with nothing on it.
+   THE DOORS THAT READ 0 ARE COUNTED AND NOT LISTED, which is the split `stepUnitReading` makes and for its
+   reason: twelve mechanisms is more than a line can carry, the ones that ran are the reading, and the count of
+   the rest is what says the table was whole rather than filtered. */
+function endpointDoorReading(b) {
+  const rows = censusHistRows(b, "epDoors", "epEmitted", "endpoint.h's ENDPOINT_DOORS list");
+  const used = rows.filter((r) => r[1] > 0).sort((x, y) => y[1] - x[1]);
+  return used.length === 0
+    ? `@H doors: the surface emitted no endpoint, so all ${rows.length} doors read 0`
+    : `@H doors: ` + used.map((r) => `${r[1]} ${r[0]}`).join(", ") +
+      (used.length < rows.length ? `, ${rows.length - used.length} door(s) at 0` : "");
+}
+
+/* The address-class partition (solver/endpoint.h's ENDPOINT_ADDRESS_CLASSES), read within one census against
+   its `epEmitted`. `unknown` is required by name, since a renamed class would render as a 0 the engine never
+   reported; the undetermined classes are a named set read optionally, and the determined side is every other
+   row, so a member added to either side is carried through by name. An empty surface is a sentence, not
+   `0 of 0`. */
+function endpointAddressClassReading(b) {
+  const rows = censusHistRows(b, "epAddressClass", "epEmitted", "endpoint.h's ENDPOINT_ADDRESS_CLASSES list");
+  const at = (k) => { const r = rows.find((x) => x[0] === k); return r ? r[1] : null; };
+  const unknown = at("unknown");
+  if (unknown === null)
+    throw new Error(`[stages] the @COLD census's \`epAddressClass\` names [${rows.map((r) => r[0]).join(", ")}] ` +
+                    "and not `unknown`, the top member of endpoint.h's ENDPOINT_ADDRESS_CLASSES — a renamed " +
+                    "class would be rendered as a 0 the engine never reported.");
+  const total = b.epEmitted;
+  if (total === 0) return `@H address classes: the surface emitted no endpoint`;
+  const UNDETERMINED = ["unknown", "unknown-unproven", "origin-undetermined"];
+  const det = rows.filter((r) => !UNDETERMINED.includes(r[0]));
+  const undetOther = rows.filter((r) => r[0] !== "unknown" && UNDETERMINED.includes(r[0]));
+  const detSum = det.reduce((t, r) => t + r[1], 0);
+  const undetOtherSum = undetOther.reduce((t, r) => t + r[1], 0);
+  return `@H address classes: ${unknown} of ${total} address(es) the run had not determined and whose unknown` +
+         ` somebody outside this engine supplied` +
+         (undetOther.length
+            ? ` (${undetOtherSum} more it had not determined: ${undetOther.map(([k, v]) => `${v} ${k}`).join(", ")})`
+            : ``) +
+         ` (${detSum} it had: ${det.map(([k, v]) => `${v} ${k}`).join(", ")}) — a diagnostic, read within this run`;
+}
+
+function stepUnitReading(b) {
+  const rows = censusHistRows(b, "stepUnits", "live", STEP_UNIT_EXTENT);
+  const live = rows.filter((r) => r[1] > 0).sort((x, y) => y[1] - x[1]);
+  const zero = rows.length - live.length;
+  /* AN EMPTY FRONTIER IS A SENTENCE AND NOT AN EMPTY LIST, for the same reason wfqReading has an arm for
+     `members: 0`: rendering nothing there reads as a histogram that failed rather than as a census taken with
+     nobody standing, and the two take opposite work. */
+  return live.length === 0
+    ? `step units at the last census: no member was standing, so all ${rows.length} arms read 0`
+    : `step units at the last census: ` + live.map((r) => `${r[1]} ${r[0]}`).join(", ") +
+      ` (${zero} of the ${rows.length} arms read 0, which is a measurement and not an absence)`;
+}
+
+/* AND THE OTHER HALF OF THE PAIR — WHICH RUNGS THE LADDER HAS EVER RUN, over the whole life of the instance.
+   THIS IS THE ONE READING THE CENSUS ABOVE STRUCTURALLY CANNOT GIVE, and it is why both are rendered. The row
+   above is a GAUGE: it says where the members are standing at the instant the last census was taken, so an arm
+   reading 0 there is one nobody is resting on — which is equally true of an arm the ladder NEVER REACHES and
+   of an arm every step passes straight through. Those are opposite diagnoses. The first is a rung whose
+   predecessors never run out, and the fix is upstream of it; the second is a rung that runs constantly and
+   retires nothing, and the fix is at it. `stepUnitRuns` is a lifetime count, so a 0 in it is the first of
+   those and a large number in it beside a 0 in the gauge is the second — and nothing in this stream could tell
+   them apart before it existed.
+   IT IS REPORTED AND NEVER USED TO DECIDE (§NO BOUNDS). No arm of the verdict below reads it, no discriminator
+   branches on it, and it is not a no-progress detector: it is rendered beside the gauge because a reader
+   needs both to name a rung, and that is the whole of its job here. */
+/* WHICH ARMS CANNOT REST, WHICH IS THE PAIR `stepUnitRuns` ABOVE IS ONE HALF OF. `sliceOverruns` says HOW
+   MANY turns met or passed the cooperative slice and this says WHICH ARM each of them was in, so the reading
+   is the two counts side by side: an arm with many runs and no overruns is cheap however often it is taken,
+   and an arm whose two counts are EQUAL is a step that cannot be preempted at all — a different diff, in a
+   different component, from a hot arm. Validated as a PARTITION of `sliceOverruns` for the reason the runs
+   histogram is validated against `steps`: two numbers that are supposed to be the whole of a third are two
+   numbers that can drift, and this one is normally SPARSE, so a lost row moves it toward zero and reads as a
+   loop that rested more often — the flattering direction.
+   MEASURED SHAPE: over one run of 13043 turns at 638eb345, one interleaving, FOUR turns overran. So the
+   expected output of this reading is a very short list, and a short list is the deliverable rather than a
+   quiet result — it names the arms to go and read. */
+/* AND THE YARDSTICK THIS READER COMPARES A GAP AGAINST IS THE RUN'S OWN SLICE AND NOT THIS TREE'S HEADER,
+   which is `stepCostReading`'s argument applied to the one row here that is a stretch of work. `q` is the
+   `@QUANTUM` line the measured run printed, so a gap is read against the budget that run was actually scheduled
+   on; reading ENGINE_QUANTUM_WORK out of solver/engine.h here would be today's working tree answering for an
+   artifact built from some other revision, which is §Testing's frozen-snapshot defect arriving through the
+   reader. The density clause derives its slice from the same place, so the two clauses cannot disagree about
+   the budget they are both read against.
+   A MISSING `q` IS IMPOSSIBLE HERE AND IS THEREFORE ASSERTED RATHER THAN HANDLED, which is a correction to
+   this paragraph's own first draft and worth keeping because the sentence it replaces is the one a reader
+   re-derives. It said the single-census arm of the hung-cause reader has no `out` in scope to ask the
+   denomination from, so the comparison had to be WITHHELD and the gap rendered bare — a stated unknown rather
+   than a default, which is the right shape for a value a producer may legitimately omit. It is the wrong
+   shape here because the value cannot be omitted: BOTH call sites are inside `hungCauseCensus(out)` and `out`
+   IS in scope at each, and `quantumDenomination` THROWS rather than answering `null` whenever `out` carries an
+   @COLD line — while `b` is a PARSED @COLD census, so it carries one by construction. A `null` arm would
+   therefore have been a path no caller can reach, which is untested code wearing a careful hedge, and the
+   hedge would have gone on telling its next reader that a missing slice is an ordinary state here.
+   SO IT CRASHES, AND THE CRASH IS WHAT KEEPS THE HEDGE'S POINT: a caller added later that genuinely has no
+   denomination to pass gets a refusal naming what to do rather than a sentence composed against a budget
+   nobody measured. */
+function stepUnitOverrunReading(b, q) {
+  const rows = censusHistRows(b, "stepUnitOverruns", "sliceOverruns", STEP_UNIT_EXTENT);
+  const runs = new Map(censusHistRows(b, "stepUnitRuns", "steps", STEP_UNIT_EXTENT));
+  /* AND THE THIRD MEMBER OF THE TRIPLE, VALIDATED AS A PARTITION OF `sliceOverrunSeamless` for the two above's
+     reason. It answers the one thing the pair cannot and the thing the pair's own conclusion rests on: an arm
+     is where a step ENDED, so an overrun says the slice was held and says nothing about whether the PAGE'S
+     CODE was running — and the two readings take OPPOSITE work. A seamless turn offered no suspend point at
+     all, which is a C activation that declares no step boundary and is a step-machine conversion (§C-stack) in
+     whichever component owns that call; a turn that offered points and ran anyway is the page choosing a
+     back-edge-free stretch, which no ordering reaches and which §NO BOUNDS forbids capping.
+     IT WAS A SCALAR AND THE JOIN WAS UNMAKEABLE. `sliceOverrunSeamless` is one number over all arms, so a
+     reader holding ONE arm at five sixths of every overrun and a seamless count at five sixths of the same
+     total could not say whether those were the same turns. Measured over three drives of one release artifact
+     on one real app: `seed-one-orphan-flow` overran 204 of 221, 237 of 242 and 159 of 190 of its own runs —
+     84%, 85% and 83% of ALL overrunning turns — while the seamless scalar read 86%, 86% and 84% of that same
+     total. Two numbers moving together over three passes with nothing able to join them. */
+  const seam = new Map(censusHistRows(b, "stepUnitOverrunSeamlessArms", "sliceOverrunSeamless",
+                                      STEP_UNIT_EXTENT));
+  /* AND THE FOURTH MEMBER, WHICH IS THE ONLY ONE OF THE FOUR THAT SEPARATES THE TWO DIFFS THE TRIPLE ABOVE
+     LEAVES JOINED. The pair says an arm held the thread and the seamless row says whether it offered a point;
+     neither says anything whatever about the arm that offered points and ran anyway, which is where every
+     overrun on a real app has landed so far. `sliceOverrunAsks` is the SUM of the consultation delta over
+     exactly those turns, so divided by them it is a DENSITY — how many times a turn that was asked anyway
+     consulted the scheduler before the budget took it.
+     THE DENOMINATOR IS OVERRUNS MINUS SEAMLESS AND NEVER OVERRUNS, which is not a refinement: a seamless turn
+     contributes ZERO to the numerator BY CONSTRUCTION (it offered not one point), so dividing by the whole
+     overrun count averages a zero that is a definition in with the measurements and reads LOW by exactly the
+     seamless share — the flattering direction, because a low density is what an engine whose consultations are
+     cheap looks like.
+     WHAT IT DECIDES is the trap solver/engine.h names at its `sched_us` banner: a reader who takes a small
+     scheduler phase for `the ordering is not the cost` has bounded the PICK and said nothing about the HOOK,
+     whose O(members) rival rescan is called from the interpreter and charged to the STEP phase. A density in
+     the thousands over a 12 ms slice is that rescan being the slice; a density of one or two is a step that
+     consulted once, was not outranked, and ran — which is a question about the page.
+     MEASURED OVER FIVE FRESH-BROWSER DRIVES OF ONE DEV ARTIFACT, AND THE FIGURES THAT STOOD HERE WERE WRONG
+     — RELAYED BY A COORDINATOR, CORRECTED BY THE SAME COORDINATOR FROM THE DRIVES' OWN LOGS, AND NOT
+     RE-DERIVED BY THE LANE THAT WROTE THIS LINE, so it is a claim to check and not a measurement of this
+     file's. They read "asks 1814, 1357, 1777, 80 and 74" and are kept in their own words because the
+     CONCLUSION drawn from them — that the denominator is the whole overrun count on those drives — is true
+     of three of the five and false of two, which is the half a reader would otherwise carry onward. The
+     corrected pairs are 9 overrunning turns with 0 seamless and 87 asks; 9 / 0 / 70; 11 / 0 / 74; 19 / 4 / 55;
+     and 32 / 4 / 1010142.
+     WHAT THEY MAKE CONCRETE IS NOT A MAGNITUDE BUT TWO REGIMES FOUR ORDERS OF MAGNITUDE APART, which is the
+     durable half and is why the correction STRENGTHENS this row rather than weakening it: three drives of one
+     document ran at 6.7 to 9.7 consultations per overrunning turn and one drive of the other at about 36000
+     over its 28 asked turns. WHAT THAT BUYS IS A BOUND AND NOT A STORY, which is the one thing a relayed
+     figure may be used for here: a turn in this row MET the budget, so nine offers across it is at most one
+     every 1.3 ms, and the turn's own LENGTH is unbounded above by anything on this line — which is exactly
+     the half a density cannot supply. BOTH densities are correct, they name OPPOSITE mechanisms, and in
+     NEITHER case does the
+     mean say where the time went. The low-ask regime is precisely the one in which a handful of consultations
+     is consistent with one enormous unbroken stretch, and it is the regime this row was built on.
+     RETIREMENT — MET, AND THE RECORD IS REWRITTEN RATHER THAN DELETED BECAUSE WHAT A READER RE-DERIVES IS
+     THE DENSITY AND NOT THE GAP. The condition read: this goes when the per-arm MAXIMUM INTER-CONSULTATION
+     GAP is emitted beside this sum, because a density is a mean and a mean cannot tell one long gap from many
+     short ones. `stepUnitOverrunGapArms` is that row and the clause below reads it. What is NOT retired is the
+     density itself: the two are a PAIR, because the gap says how wide the worst stretch was and only the
+     count says whether the turn was polled constantly or barely at all, and a maximum alone cannot tell a
+     turn that offered thousands of points and had one bad stretch from one that offered nine. */
+  const ask = new Map(censusHistRows(b, "stepUnitOverrunAskArms", "sliceOverrunAsks", STEP_UNIT_EXTENT));
+  /* AND THE FIFTH MEMBER, WHICH IS THE ONLY ROW OF THE FIVE WHOSE IDENTITY IS NOT A SUM AND WHOSE VALUE IS
+     NOT THE ONE THAT READS AS OBVIOUS. The tempting argument is that a density is a MEAN, so a nine-offer
+     seven-second turn reads 9 whether those nine were evenly spread or clustered, and the maximum separates
+     them. solver/engine.h's `over_gap_arms` carries the DERIVATION that refutes the evenly-spread half and is
+     not copied here: the policy's only FALSE arm is the budget test, that test is monotone inside one slice,
+     and the first TRUE parks the flow and ends the turn — so every consultation of an overrunning turn sits
+     inside ONE window of at most one budget from its slice's opening, and the gap is therefore in
+     [span − budget, span]. WHAT THE ROW IS WORTH IS THAT BOUND READ THE OTHER WAY: it is the worst turn's
+     SPAN to within one budget, and `stepUnitOverruns` is a COUNT by deliberate choice, so nothing else in
+     this document says how LONG the worst turn of an arm was. A reader holding `4 of 4` cannot tell four
+     turns of 13 ms from four of seven seconds, and this is the row that can.
+     `censusHistMaxRows` AND NOT `censusHistRows`, WHICH IS THE WHOLE REASON THAT SECOND READER EXISTS: a sum
+     of maxima is a quantity no turn produced, so summing these arms would be an arithmetic nobody licensed
+     and — worse — would sometimes PASS, because a partition-shaped object that happens to sum to its scalar
+     means nothing. What holds is that the scalar is the arms' own maximum, which is as checkable as a sum.
+     IN WORK, THE SLICE'S OWN UNIT, so the figure is comparable with the budget `quantumText` names and a gap in
+     CONSULTATIONS would be comparable with nothing — the interval between two consecutive consultations is 1
+     by definition. See solver/engine.h's `over_gap_arms`. */
+  const gap = new Map(censusHistMaxRows(b, "stepUnitOverrunGapArms", "sliceOverrunGapWork", STEP_UNIT_EXTENT));
+  /* SORTED BY RATE AND NOT BY COUNT, WHICH IS A CORRECTION TO THIS READER'S FIRST VERSION AND THE WHOLE OF
+     WHAT IT IS FOR. It quoted the denominator per arm — which was right — and then ordered the arms by the
+     NUMERATOR, so the row a reader meets first is whichever arm simply RUNS most, and the rate that decides
+     anything sits behind it. That is the orientation defect CLAUDE.md names for a sorted table, arriving in an
+     instrument whose entire subject is a rate.
+     MEASURED, ON THE RUN THIS ROW WAS BUILT FOR, and the order inverts the reading completely:
+         resume-program            55 of 2085   2.6%   84.6% of all overruns
+         start-a-classic-program    8 of   24  33.3%   12.3% of all overruns
+         microtask-checkpoint       2 of  851   0.2%    3.1% of all overruns
+     By count the answer is `resume-program` and it is the least interesting of the three; by rate the answer
+     is that ONE START IN THREE ran past the slice. The two numbers are both correct and they name different
+     arms, which is exactly why the sentence says which one it ordered by. */
+  /* THE RUN'S OWN SLICE, IN THE SAME UNIT THE GAP ROW IS IN, read off the run's `@QUANTUM` line rather than
+     this tree's header, so the yardstick is the slice that artifact was scheduled on. */
+  if (!q || typeof q.sliceWork !== "number")
+    throw new Error("[stages] stepUnitOverrunReading was handed no slice to read a gap against. Every caller " +
+                    "today is inside `hungCauseCensus(out)` and passes `quantumDenomination(out)`, which " +
+                    "throws rather than answering null whenever `out` carries an @COLD line, and `b` is a " +
+                    "parsed @COLD census. Pass the run's own @QUANTUM denomination.");
+  const slice_work = q.sliceWork;
+  const slice = `${q.sliceWork}-unit slice`;
+  const rate = (r) => { const n = Number(runs.get(r[0]) ?? 0); return n > 0 ? r[1] / n : 1; };
+  const over = rows.filter((r) => r[1] > 0).sort((x, y) => rate(y) - rate(x));
+  /* NOT `Number(...)`: censusHistRows three lines up refuses a census whose `sliceOverruns` is not a number,
+     so the coercion bought nothing here and cost the one thing a coercion always costs — it turns an absence
+     into a value, which is what the record-field audit reports and what a reader of this line would then have
+     to re-derive the guarantee to dismiss. The guarantee is real and it is upstream; the read is direct. */
+  if (b.sliceOverruns === 0)
+    return `arms that overran the slice: NONE — every one of the ${b.steps} turn(s) ended inside the ` +
+           `cooperative budget, so no arm in this run held the thread past a slice`;
+  /* AND WHAT DID NOT OVERRUN IS HALF THE FINDING, because the naive expectation is that overruns are spread
+     with the WORK — an arm that runs ten times as often overrunning ten times as often — and a concentration
+     is only visible against the arms that carry the work and never overrun at all. An arm's absence from the
+     list above is a statement and this is where it gets made. */
+  const busiest = [...runs.entries()].filter((e) => e[1] > 0 && !rows.some((r) => r[0] === e[0] && r[1] > 0))
+                                     .sort((x, y) => y[1] - x[1]).slice(0, 2);
+  return `arms that overran the slice (${b.sliceOverruns} of ${b.steps} turn(s)), ORDERED BY RATE rather ` +
+         `than by count — the arm with the most overruns is usually just the arm that runs most: ` +
+         over.map((r) => {
+           /* THE ARM'S OWN RUN COUNT IS THE DENOMINATOR AND IT IS QUOTED, never left to a reader to find on
+              another line — `4 overruns` is a magnitude and `4 of 4 runs` is a verdict, and they are the same
+              number. A row whose two counts are EQUAL is the one to read first. */
+           const n = Number(runs.get(r[0]) ?? 0);
+           /* AND HOW MANY OF THAT ARM'S OVERRUNS OFFERED NO SUSPEND POINT, which is what names the COMPONENT
+              where the rate above names only a symptom. `censusHistRows` has already refused a census whose
+              arm is non-numeric, so this read is direct; an arm absent from a SPARSE partition is genuinely 0
+              seamless turns and not an absence, because that partition is emitted with every row. */
+           const s = Number(seam.get(r[0]) ?? 0);
+           /* AND THE DENSITY OVER THE TURNS THAT WERE ASKED ANYWAY, which is the row that decides whether the
+              arm's overrun is the scheduler or the page. `asked` is this arm's non-seamless overrunning turns
+              and is the ONLY admissible denominator; where it is zero the clause above has already said every
+              one of that arm's overruns was seamless, and a density over nothing is not a smaller density. */
+           const askN = Number(ask.get(r[0]) ?? 0);
+           /* AND THIS ARM'S WORST UNBROKEN NO-OFFER STRETCH. `censusHistMaxRows` has already refused a census
+              whose arm is non-numeric, so this read is direct; an arm absent from the row is genuinely 0 and
+              not an absence, because the histogram is emitted with every row including the zeroes. */
+           const gapN = Number(gap.get(r[0]) ?? 0);
+           const asked = r[1] - s;
+           return `${r[1]} of ${n} ${r[0]}` +
+                  (n > 0 ? ` (${(100 * r[1] / n).toFixed(1)}%)` : "") +
+                  (r[1] > 0 ? `, ${s} of them SEAMLESS` +
+                              (s === r[1] ? " — every one offered NO suspend point, so the thread was inside C" +
+                                            " that declares no step boundary and the answer is a step-machine" +
+                                            " conversion in whichever component owns that call"
+                               : s === 0 ? " — every one OFFERED points and ran anyway, which is a question" +
+                                           " about the page and not about this engine"
+                               : "")
+                            : "") +
+                  (asked > 0
+                    ? `, ${askN} consultation(s) over those ${asked} asked turn(s) ` +
+                      `(${(askN / asked).toFixed(1)} each)` +
+                      (askN / asked >= 100
+                        ? ` — a turn that consulted the scheduler that many times inside one ${slice} is` +
+                          " the HOOK being the slice, not the page: the rival rescan is called from the" +
+                          " interpreter and charged to the step phase, which is the reading a small" +
+                          " scheduler phase cannot refute"
+                        : askN / asked <= 2
+                          ? " — a turn that consulted once or twice and ran anyway is a back-edge-free stretch" +
+                            " of the page's own code, which no ordering reaches"
+                          : "")
+                    : "") +
+                  /* AND THE WORST OF THOSE TURNS' UNBROKEN NO-OFFER STRETCHES, WHICH IS WHAT THE DENSITY
+                     ABOVE IS A MEAN OF AND THE ONE CLAUSE ON THIS LINE THAT SEPARATES THE TWO DIFFS. A
+                     density of nine is consistent with nine stretches of a second each — nine spans with no
+                     suspend point in them, which is nine step-machine conversions' worth of C — and with
+                     nine consultations in the first millisecond followed by ONE unbroken stretch, which is
+                     one. The maximum says which.
+                     IT IS QUOTED WITH ITS OWN DENOMINATOR AND NOT AS A MAGNITUDE, because it is a HIGH-WATER
+                     MARK: a plateau says a stretch of that width WAS observed and never that none is wider,
+                     so the number of turns it was drawn from is what bounds how much evidence it is — which
+                     is `asked`, the same denominator the density is taken over, and it is already on this
+                     line. It is NOT compared against another run's figure.
+                     AND A ZERO IS A STATED STATE RATHER THAN A SMALL NUMBER. With `asked` above zero a 0 is
+                     an arm whose every gap was under a microsecond, which is a real reading; with `asked` at
+                     zero the clause above has already said every one of this arm's overruns was seamless,
+                     and a worst gap over nothing is not a narrow one. 
+                     IT DECIDES NOTHING (§NO BOUNDS). The threshold below picks which SENTENCE is rendered
+                     and nothing else — exactly as the density clause above it does — and no verdict, no
+                     exit code and no engine behaviour reads either side of it. A per-arm worst gap against
+                     the budget is precisely the pair a "this arm has not yielded, take the thread" watchdog
+                     would be built from, which is why that is said at the engine's counter, at the census
+                     composer and here.
+                     RETIREMENT: this clause goes when the gap is published per arm as a DISTRIBUTION rather
+                     than as a maximum, because a plateau cannot be told from a ceiling and only a
+                     distribution over gap magnitudes can — which is CLAUDE.md's own cure for a high-water
+                     mark and is a strictly larger row than this one. MEASURED ABSENT with the command, so
+                     the condition is not born met: `grep -cE 'GapBuckets|gapDistribution|over_gap_buckets|
+                     gapHistogram' engine/build.mjs engine/host/solver/engine.h` answers 0 and 0, against
+                     `grep -cE 'stepUnitOverrunAskArms|over_ask_arms'` answering 2 and 2 as the armed control
+                     and an invented `zzNoSuchRowEver` answering 0 and 0. */
+                  (asked > 0
+                    ? `, worst stretch with NO suspend point offered ${gapN} units ` +
+                      `(${(gapN / slice_work).toFixed(1)}x the ${slice})` +
+                      (gapN >= slice_work
+                        ? ` — so the worst turn of this arm retired ${(gapN / slice_work).toFixed(1)} slices with` +
+                          " NOTHING offered across that stretch, which is the violation the engine's own" +
+                          " gap census defines (a step that runs seconds between two consecutive offers is" +
+                          " the violation whatever its total) and is ESTABLISHED by having been observed" +
+                          " rather than by a spread across runs. The consultations above all sit inside one" +
+                          " budget of the slice's opening, so this is also that turn's SPAN to within a" +
+                          " budget: a C activation declaring no step boundary, and the answer is a" +
+                          " step-machine conversion (§C-stack) in whichever component owns that call"
+                        : " — under one budget, so the worst turn of this arm ran less than TWICE the" +
+                          " budget and this is a MARGINAL overrun rather than a dark stretch. The one other" +
+                          " reading is a preempt that was WANTED and DROPPED, which is the single state that" +
+                          " breaks the one-window argument this row is read under: compare the run's own" +
+                          " preempts requested against preempts fired before taking this as marginal")
+                    : "") +
+                  (n > 0 && r[1] === n ? " — EVERY run of that arm overran" : "");
+         }).join(", ") +
+         (busiest.length
+           ? `; and the arms carrying the work overran NOT ONCE — ` +
+             busiest.map((e) => `${e[0]} (${e[1]} run(s))`).join(", ") +
+             `, so this is a CONCENTRATION and not the budget being tight everywhere: the slice is being held ` +
+             `by particular units of work rather than by the amount of it`
+           : ``);
+}
+
+function stepUnitRunReading(b) {
+  const rows = censusHistRows(b, "stepUnitRuns", "steps", STEP_UNIT_EXTENT);
+  const ran = rows.filter((r) => r[1] > 0).sort((x, y) => y[1] - x[1]);
+  const never = rows.filter((r) => r[1] === 0).map((r) => r[0]);
+  /* A RUN THAT TOOK NO STEP AT ALL IS A SENTENCE, for stepUnitReading's reason exactly: an all-zero histogram
+     over zero steps is a census taken before the scheduler ran, and rendering it as a list of zeroes reads as
+     a ladder that was climbed and reached nothing. */
+  if (b.steps === 0)
+    return `step units over the whole run: no step has been taken yet, so all ${rows.length} arms read 0`;
+  return `step units over the whole run (${b.steps} steps): ` +
+         ran.map((r) => `${r[1]} ${r[0]}`).join(", ") +
+         (never.length
+           ? ` — and ${never.length} of the ${rows.length} arms have NEVER run (${never.join(" ")}), which is ` +
+             `a rung the ladder has not reached rather than a rung nobody is resting on. ONE OF THEM IS ` +
+             `ALWAYS IN THAT LIST and is not a finding: the value flow_step resets to at its entry is in the ` +
+             `same list as the arms, and the scheduler asserts a RECORDED step is never it ` +
+             `(solver/step_unit.h), so its zero here is that assert restated`
+           : ` — every arm has run at least once`);
+}
+
+/* AND WHICH ARM THE MEMBERS STANDING AT THE ORPHAN LADDER ARE STOPPING AT — the row that separates the two
+   readings of a frozen orphan `asked`, which no number on this line could separate before it existed.
+   THE READING IT REPLACES WAS WRONG AND IS NAMED HERE BECAUSE IT IS THE ONE A READER RE-DERIVES.
+   `outOfProgramsAtTheLadder` beside a flat `asked` was rendered as "a statement about the PICK", and that is
+   one of two possibilities the pair cannot tell apart. A member picked on EVERY round and taken every time by
+   an arm ABOVE the orphan seed — a queued job, an answered reply, a microtask checkpoint, a lifecycle stage —
+   is dispatched, makes progress, and comes back with no frame and no row: it stands in that row at every
+   census while `asked` never moves. "Not picked" and "picked, and something above the rung is due every time"
+   take OPPOSITE work, and the arm each member last returned through is what says which.
+   IT NAMES THE ARM AND DOES NOT CLASSIFY IT, AND THAT REFUSAL IS THE DESIGN RATHER THAN A GAP. Rendering
+   "above the rung" / "below the rung" would need this file to know where each arm sits in flow_step's chain,
+   and there are only two ways to get that: a list of names here — which solver/step_unit.h is the one place to
+   hold, and which `stepUnitReading` refuses for that reason — or a derivation from engine.c's source. THE
+   DERIVATION WAS TRIED AND IS UNSOUND, which is worth writing down so it is not tried again: flow_step is one
+   function containing MORE THAN ONE block, so `g_step_unit = STEP_UNIT_…` assignments appearing after the
+   `engine_orphan_seed(ctx, f)` call in SOURCE ORDER are not all below it in LADDER order — `no-compile` and
+   `evaluate-module` sit in the program-start block further down the file and are reached before the ladder is
+   entered at all. A position-derived split would have reported both as "past the seed", which is the reading
+   inverted rather than degraded. So the arm is NAMED, and where it sits is read off flow_step by whoever opens
+   it — one file, one chain, and no second copy of the order.
+   IT DECIDES NOTHING (§NO BOUNDS). No verdict branches on it and nothing throws on a value; it is a report
+   beside the count it partitions, exactly as the three histograms above it are. */
+function ladderUnitReading(b) {
+  const rows = censusHistRows(b, "outOfProgramsAtTheLadderUnits", "outOfProgramsAtTheLadder",
+                              STEP_UNIT_EXTENT);
+  const at = rows.filter((r) => r[1] > 0).sort((x, y) => y[1] - x[1]);
+  /* NOBODY STANDING AT THE LADDER IS A MEASUREMENT AND IS SAID AS ONE, for `stepUnitReading`'s reason: an
+     all-zero histogram here is the first of the two readings outright — nobody is standing where the rung
+     could be asked — and rendering it as an empty list would read as a composer that failed. */
+  if (at.length === 0)
+    return `orphan-ladder arms: no member is standing at the ladder (\`outOfProgramsAtTheLadder\` ` +
+           `${b.outOfProgramsAtTheLadder}), so all ${rows.length} arms read 0 — which is the reading that a ` +
+           `zero orphan-ask count is a fact about WHERE THE MEMBERS ARE and not about the take or the page`;
+  return `orphan-ladder arms (${b.outOfProgramsAtTheLadder} member` +
+         `${b.outOfProgramsAtTheLadder === 1 ? "" : "s"} whose next dispatch descends it, by the arm each ` +
+         `LAST returned through): ` + at.map((r) => `${r[1]} ${r[0]}`).join(", ") +
+         ` — largest ${at[0][1]} at \`${at[0][0]}\`. Read that arm's position in flow_step's chain against ` +
+         `\`engine_orphan_seed\`, and the lookup has THREE outcomes and not two: an arm ABOVE the seed says ` +
+         `these members ARE being dispatched and that work the page arranged falls due ahead of the take on ` +
+         `every round, which is the ladder's precondition and not the pick; an arm BELOW it says the member ` +
+         `went PAST the seed, so the seed RAN and found nothing to take, which is a fact about the heap; and ` +
+         `AN ARM YOU CANNOT FIND IN THAT CHAIN AT ALL is the third and is not a failed lookup — the ladder ` +
+         `sits under \`if (!f->frame)\` and the FRAMED branch is the other side of that \`if\`, so its ` +
+         `frame-CLEARING outcomes leave a member standing here having never entered the ladder. That says ` +
+         `the member's last dispatch ENDED ITS FRAME AND RETURNED, so the first dispatch that could ask is ` +
+         `one it has not had — the PICK, in its strongest form, and the reading a binary sends to the ` +
+         `wrong file. Those three take opposite work and \`outOfProgramsAtTheLadder\` beside \`asked\` ` +
+         `cannot choose between them (solver/cold.h)`;
+}
+
+/* WHAT A TURN OF THE DISPATCH LOOP COST — the row every reading above is structurally silent about, and the
+   one the question "why did this run make so few choices" actually needs.
+   THE TWO READINGS ABOVE ARE ABOUT WHERE THE STEPS WENT AND THIS IS ABOUT HOW MANY THERE COULD BE. A run's
+   step count has two candidate explanations that take OPPOSITE work and that no arm histogram separates: a
+   turn that consumes a whole cooperative slice makes about one choice per slice BY CONSTRUCTION — a
+   granularity floor, and no finding about the order at all — while turns that are cheap mean the loop was
+   given little thread time and the question moves off the scheduler entirely. The @WFQ census answers the
+   neighbouring half (what ASKING the order costs, in members walked per scan), which is one TERM of a turn
+   and not the turn.
+   IT IS A RATIO AND NEVER A COUNT, which is the whole of why it can be printed at all. §Testing: two passes
+   of one revision on one frozen artifact came back a 2x spread apart on this harness, so `stepUs` and `steps`
+   are each unquotable against another run — while their QUOTIENT is two lifetime totals of ONE run over ONE
+   population (solver/engine.h's `step_us`: one charge per loop iteration that stepped a flow) that move
+   together, so the spread divides out of it. The INTERVAL form beside it is the same discipline the @WFQ
+   reader's scan rows use: a delta between two adjacent censuses is a trajectory rather than a magnitude, and
+   it is what says whether a turn has been getting more expensive as the frontier grew.
+   THE YARDSTICK IS THE RUN'S OWN SLICE AND NOT THIS TREE'S HEADER. `sliceWork` comes off the `@QUANTUM` line
+   the measured run printed, so the comparison is against the slice that run was actually scheduled on; reading
+   ENGINE_QUANTUM_WORK out of solver/engine.h here would be today's working tree answering for an artifact built
+   from some other revision, which is §Testing's frozen-snapshot defect arriving through the reader. The turn's
+   work and the slice are one unit, so the quotient is the same on every host; the microsecond rows price it.
+   IT DECIDES NOTHING (§NO BOUNDS). Nothing here throws on a value, no verdict branches on it, and no run is
+   refused for a slow turn — a per-step cost is exactly the shape a watchdog would be built from, which is why
+   that is said at the engine's counter, at the census composer and here. */
+function stepCostReading(a, b, q) {
+  /* THE DENOMINATOR IS ASKED FOR BEFORE IT IS USED, because a mean over zero turns is the empty denominator
+     §Testing names and a `0` printed for one is a magnitude somebody will compare. A census taken before the
+     scheduler's first pick is a real state and is reported as one. */
+  if (b.steps === 0)
+    return `dispatch turns cost: no step has been taken, so there is no turn to be a cost of — a census taken ` +
+           `before the scheduler's first pick and not a loop that ran for free`;
+  const per = b.stepUs / b.steps;
+  /* AND WHICH HALF OF THE TURN SPENT IT, which is the question the ratio below RAISES and could not answer.
+     A turn at or over a slice is slice-bound, and that is two different findings: the STEP overrunning the
+     slice is the quantum having no asynchronous source to expire it — on the wasm instance that ships,
+     nothing can raise the yield bit mid-call, so a straight-line stretch never evaluates the budget at all —
+     while the PICK and the SWAP dominating is the ordering and the COW delta costing more than the work they
+     order. One sends a reader to solver/quantum.h's transport and the other to the frontier's shape.
+     `schedUs` IS EVERYTHING IN THE TURN THAT IS NOT THE STEP and carries the previous iteration's tail,
+     because the charge telescopes; it is rendered by that name and never as "the pick". */
+  const phase =
+    b.stepUs === 0
+      ? ` — and the turns cost nothing at all in the scheduler's measure, so there is no share to split`
+      : ` — of which ${(100 * b.sliceUs / b.stepUs).toFixed(0)}% is the STEP (${b.sliceUs}) and ` +
+        `${(100 * b.schedUs / b.stepUs).toFixed(0)}% is everything else in the turn (${b.schedUs}: the pick, ` +
+        `the two delta swaps, and the previous turn's tail, which the telescoping charge puts on this bill)`;
+  /* AND WHETHER THE LOOP WAS ENTERED AT ALL, WHICH EVERY NUMBER ABOVE IS SILENT ABOUT BY CONSTRUCTION. The
+     mean, the phase split and the overrun fraction are all counts over the turns the loop TOOK; none of them
+     can fall because the loop was barely run, so a cheap-looking dispatch loop and a dispatch loop that
+     received almost none of the engine's thread render identically. `instanceUs` is the span those turns sit
+     inside, in the SAME measure (solver/engine.h's `instance_us`), so this is the one quotient here whose
+     denominator is not drawn from the turn population itself.
+     IT IS NOT A VERDICT AND NOTHING BRANCHES ON IT. A low share is not a defect — the host legitimately holds
+     the thread between slices for the provider, the census and the parse — it is the row that says the next
+     question is about the HOST and not about the ordering, which is the distinction solver/flow.c names as a
+     throughput problem being dispatched as an ordering one.
+     AND THE REMAINDER IS TWO POPULATIONS, WHICH IS WHY IT IS NOW SPLIT AND WHAT THIS PARAGRAPH USED TO SAY
+     INSTEAD. It read: "the remainder is the host's thread between slices AND the loop's own time outside a
+     turn's bracket, summed; see solver/engine.h's `instance_us` for why those are not yet two rows". They are
+     two rows. `loopUs` is the thread the engine held inside its own slice bracket and `betweenSlicesUs` is
+     the thread the host held between two slices, and they PARTITION `instanceUs` exactly — so the sentence is
+     rewritten rather than deleted, because a reader who re-derives the old one goes looking for a residual
+     that has been discharged.
+     THE SPLIT IS RENDERED AS THE TWO DIAGNOSES AND NOT AS TWO PERCENTAGES, because the two take OPPOSITE
+     work and a reader holding two numbers has to be told which is which: `loopUs` small is an engine that was
+     barely GIVEN the thread and sends the next question to the DRIVER, while `loopUs` large beside a small
+     `stepUs` is an engine that HAD the thread and spent it outside a turn, which is this scheduler's. `slices`
+     against `steps` is what separates the second further, because a slice that dispatched nobody charges
+     `loopUs` its whole duration and charges `stepUs` nothing at all.
+     IT STILL DECIDES NOTHING. No verdict below reads either half, and a share is not a threshold. */
+  const reach =
+    b.instanceUs === 0
+      ? `. The instance has measured no span to be a share of, which is what a census composed before the ` +
+        `dispatch loop's first slice reads and is not a loop that ran for free`
+      : `. Those turns sit inside ${b.instanceUs} unit(s) of the same measure since this instance's first ` +
+        `slice, so ${(100 * b.stepUs / b.instanceUs).toFixed(1)}% of the engine's own thread reached a ` +
+        `dispatch turn at all — the one fraction here whose denominator is not drawn from the turns ` +
+        `themselves, and therefore the only one that can fall because the loop was barely entered. Of that ` +
+        `span ${(100 * b.loopUs / b.instanceUs).toFixed(1)}% (${b.loopUs}) was inside the engine's own ` +
+        `slice bracket and ${(100 * b.betweenSlicesUs / b.instanceUs).toFixed(1)}% ` +
+        `(${b.betweenSlicesUs}) was the HOST's thread between slices, which partition it exactly` +
+        (b.slices === 0
+          ? `; no slice has returned, so there is no per-slice cost to quote`
+          : `, over ${b.slices} slice(s) — ${(b.loopUs / b.slices).toFixed(0)} per slice inside and ` +
+            `${(b.betweenSlicesUs / b.slices).toFixed(0)} between, both in the same measure as the ` +
+            `cooperative slice itself`) +
+        (b.loopUs === 0
+          ? `. The engine was given none of it, so every question this reading raises is about the DRIVER ` +
+            `and none of it is about the ordering`
+          : `. ${(100 * b.stepUs / b.loopUs).toFixed(1)}% of what the engine DID hold reached a dispatch ` +
+            `turn; the rest is the loop's entry and exit, the park, the session close, and every slice that ` +
+            `dispatched nobody — which is this scheduler's and not the host's`);
+  /* AND THE PARTITION THAT MAKES THE VERDICT BELOW A READING RATHER THAN A MEAN — `stepUs`/`steps` is a
+     lifetime average, and this loop's turns are not one population. Read as a SERIES rather than as a
+     terminal value, the MARGINAL cost between consecutive censuses of ONE run spans four orders of magnitude
+     (0.105 ms between two samples and 822 ms between two others, measured on the smoke fixture at revision
+     638eb345, one interleaving), so the mean is a figure no turn is near and comparing it against the budget
+     is a bare count over a population nobody partitioned. `sliceOverruns` counts the turns that actually met
+     or passed the slice, with the same inequality solver/quantum.c asks, so this fraction answers directly
+     what the mean could only suggest. MEASURED SHAPE, so a reader knows what to expect of it: over one whole
+     run of 13043 turns at 638eb345, one interleaving, FOUR windows of 46 held a turn at or past the slice and
+     the other forty-two ran at 0.1 to 1.5 ms — so this fraction is normally SMALL, and a small fraction here
+     is not a quiet result, it is a short list of turns to go and look at. The mean over that same run was
+     56 ms, which is near none of them. It is READ AND NOT DEFAULTED: the row is in solver/metrics/cold.def,
+     so coldFields() requires it and an artifact without it fails loudly here rather than reading as a run
+     that never overran. */
+  const overFrac = b.sliceOverruns / b.steps;
+  /* AND WHETHER THE PAGE'S OWN CODE WAS RUNNING IN THOSE TURNS, WHICH IS THE HALF THE ARM HISTOGRAM'S
+     CONCLUSION RESTS ON AND CANNOT MEASURE. `stepUnitOverruns` names the arm a turn ENDED in, and the two
+     program arms end inside one call whether the time went into the page's bytecode between two of its own
+     raise points or into ONE native call that never returned — opposite diffs, in different components.
+     `sliceOverrunSeamless` is how many of those turns offered NOT ONE suspend point and `sliceOverrunAsks` is
+     how many the rest offered between them; the pair is the reading, because a sum alone can be carried by a
+     single chatty turn. READ AND NOT DEFAULTED, for the reason directly above: both rows are in
+     solver/metrics/cold.def, so `coldFields()` requires them and an artifact without them fails
+     loudly here rather than reading as a run whose overruns offered nothing. */
+  const seam =
+    b.sliceOverruns === 0
+      ? ``
+      : b.sliceOverrunSeamless === b.sliceOverruns
+        ? `, and NOT ONE of them offered a single suspend point — so no ordering and no slice could have ` +
+          `rested any of them: the thread was inside C that declares no step boundary, and what reaches that ` +
+          `is a step-machine conversion in whichever component owns the call, never a weight term`
+        : b.sliceOverrunSeamless === 0
+          ? `, and every one of them offered at least one suspend point (${b.sliceOverrunAsks} in all) — so ` +
+            `the seam was there and the stretch ran past the budget anyway, which is a question about what ` +
+            `the page's code does between two of its own raise points and not about this scheduler`
+          : `, of which ${b.sliceOverrunSeamless} offered NO suspend point at all while the other ` +
+            `${b.sliceOverruns - b.sliceOverrunSeamless} offered ${b.sliceOverrunAsks} between them — two ` +
+            `populations under one count, and only the first is a span no ordering could have rested`;
+  const over = ` ${b.sliceOverruns} of the ${b.steps} turn(s) — ${(100 * overFrac).toFixed(1)}% — met or ` +
+               `passed the slice outright, which is the count the mean above cannot give and is the one ` +
+               `number here that is a fraction of a denominator rather than an average of a spread` + seam;
+  const dSteps = b.steps - a.steps, dUs = b.stepUs - a.stepUs;
+  const ivl = dSteps > 0
+    ? `, and ${(dUs / dSteps).toFixed(0)} over the last window's ${dSteps} turn(s)`
+    : `, and the window between the two censuses this reading spans contains NO turn, so it has no interval ` +
+      `rate — a trajectory needs two points and this is one`;
+  /* THE SLICE IS THE RUN'S, SO ITS ABSENCE IS AN ABSENCE AND NEVER A DEFAULT. A stage that opened no engine
+     slice prints no @QUANTUM line, and substituting a number here would be this reader asserting a
+     denomination the run never claimed. */
+  if (q === null)
+    return `dispatch turns cost ${per.toFixed(0)} unit(s) of the scheduler's own measure each over the whole ` +
+           `run (${b.stepUs} over ${b.steps} turns)${ivl}${phase}${reach} — this stage printed no @QUANTUM line, so ` +
+           `there is no slice to read that against and the number is a rate with no yardstick rather than a ` +
+           `verdict —${over}, which the ENGINE decided against its own budget and this reader therefore ` +
+           `still has even with no denomination to quote`;
+  /* The turn's work against the slice: both in the engine's own unit, so the quotient is a function of the
+     paths and the same on every host; the microsecond rows above price the same turns on this one. */
+  const perWork = b.stepWork / b.steps;
+  const frac = perWork / q.sliceWork;
+  return `dispatch turns cost ${per.toFixed(0)} microsecond(s) of ${q.price} each over the whole run ` +
+         `(${b.stepUs} over ${b.steps} turns)${ivl}${phase}${reach}. In work they retired ` +
+         `${perWork.toFixed(0)} unit(s) each (${b.stepWork} over ${b.steps}), ${frac.toFixed(2)} of the ` +
+         `${q.sliceWork}-unit cooperative slice.${over}. ` +
+         (overFrac >= 0.5
+           ? `Most turns reaching the slice means the loop makes about one choice per slice BY ` +
+             `CONSTRUCTION: the number of picks a run can make is its work divided by the slice, and a ` +
+             `frontier larger than that is not being under-served by the ORDER — it is a granularity floor, ` +
+             `and no re-pricing of a weight term reaches it`
+           : `Most turns ending well inside the slice means the loop is NOT slice-bound: the picks a run made ` +
+             `are not capped by what a turn costs, so a small step count is a statement about how much work ` +
+             `the loop was given rather than about the granularity`);
+}
+
+/* AND WHERE IN ITS DOCUMENT THE FRONTIER'S MASS IS STANDING — the row `deepest` and `completed` structurally
+   cannot give, and the reason one stall in this scheduler has now been diagnosed three ways, each reading
+   refuting the last.
+   THOSE TWO ARE GLOBAL MAXIMA (solver/engine.h). Each is set by whichever ONE member got furthest through the
+   document, so `deepest 11` is exactly as true of a frontier holding one member at 11 and two thousand at 3
+   as it is of one whose every member is at 11 — and the sentence a reader wants ("the frontier is not
+   advancing") is true of the first and FALSE of the second. They take opposite work: the first is a claim
+   about what the pick prefers, and the second is BFS behaving precisely as designed on a page that forks,
+   where the work is unbounded and there is nothing to fix. No maximum separates them at any value.
+   WHAT EACH LOOKS LIKE HERE, SO THE NEXT READER CAN TELL WHICH THEY ARE HOLDING WITHOUT ASKING ANYBODY.
+   Measured on the histogram's own code over both populations: a frontier of 2155 members with `deepest 11`
+   renders as `2154 at 3, 1 at 11` under the first and as `2155 at 11` under the second — same `live`, same
+   `deepest`, same extent, and the buckets are the only thing that differs. So the reading is the comparison
+   between where the MASS is and what `deepest` says, and both numbers are on this one line.
+   THE DENOMINATOR IS ON THE LINE WITH THE NUMBERS, which is why `live` and the extent are printed beside
+   them rather than left in the census: a bucket count with nothing to be a fraction OF is not a coverage
+   figure, and this project has produced several that were true of half of what they appeared to describe.
+   IT DECIDES NOTHING (§NO BOUNDS). No arm of any verdict in this file reads it, nothing branches on it, and it
+   never refuses a run: a frontier whose mass sits low is a READING, and a reader that failed a build for one
+   would be the no-progress count this project forbids. What it throws on is the census being internally
+   untrue — a row set that does not partition `live` — which is a statement about the document and not about
+   the run. */
+/* HOW FAR THE STANDING MEMBERS ARE FROM HAVING NOTHING LEFT TO RUN — solver/cold.h's `programs_ahead`, which
+   is `dyn_n - script_i` bucketed over the frontier. It is the reading `programCursorReading` below reaches for
+   and cannot have: that one is over `script_i` ALONE, and its own banner records what that costs ("a top
+   bucket of 8 on a 24-row document says the 156 members standing there have nothing left to run, when in fact
+   sixteen rows remain and every one of them is a chunk"). `dyn_n` is PER-FLOW and appeared in no row at all,
+   so the workaround was to read two GLOBAL scalars — `rootPrograms` and `deepestLeft` — beside a per-member
+   histogram, and neither of them is a distance.
+   THE THREE STATES IT SEPARATES ARE WHAT MAKE IT WORTH A ROW, and `outOfPrograms` at 0 is silent about all
+   three: a mass whose distance is FLAT across censuses is a frontier held behind rows it cannot pass, a mass
+   whose distance is RISING is a document queueing rows faster than the frontier consumes them, and a mass
+   whose distance is FALLING is a frontier converging on its first retirement. Those take opposite work — the
+   reply door, the document, and more budget — and until this row they were one zero.
+   IT IS READ AT ONE CENSUS AND NEVER DIFFERENCED, because it is a GAUGE like every other row `cold_census`
+   fills. What a reader compares across censuses is two READINGS of it, which is a different sentence from a
+   subtraction and is the one this composes.
+   NO SECOND PRESENCE CHECK ON `live`: `censusHistRows` below guarantees it as the total this partitions
+   against, and a second one here would be the second place a renamed row has to be renamed. */
+function programsAheadReading(b) {
+  const rows = censusHistRows(b, "programsAhead", "live",
+                              "the live members' own remaining-row counts (solver/cold.h), whose extent is " +
+                              "therefore the greatest distance any standing member is at rather than a fixed " +
+                              "list — and which is still never empty, because solver/cold.c gives an empty " +
+                              "frontier distance 0");
+  /* AND ITS ZERO BUCKET AGAINST `outOfPrograms`, which is the identity the engine asserts at the composition
+     where both are in one hand (solver/result.c). It is re-asked here for `censusHistRows`' own reason: that
+     one is exact where the two walks are, and this is the other side of the same contract at the boundary the
+     numbers CROSS, so a difference visible here and not there is a row lost between the census and this
+     document rather than a walk that disagreed with itself. */
+  const zero = rows.find((r) => r[0] === "0");
+  if (!zero || zero[1] !== b.outOfPrograms)
+    throw new Error("[stages] the @COLD census's `programsAhead` bucket 0 is " +
+                    `${zero ? zero[1] : "absent"} against \`outOfPrograms\` ${b.outOfPrograms} — they are ` +
+                    "the same predicate written two ways over the same two fields (`dyn_n - script_i == 0` " +
+                    "and `script_i == dyn_n`), so a difference means one of the two walks was given a member " +
+                    "the other was not, and no reading composed from either is about the run that happened. " +
+                    "solver/result.c asserts the same identity where both halves are in one hand.");
+  const at = rows.filter((r) => r[1] > 0);
+  /* AN EMPTY FRONTIER IS A SENTENCE AND NOT AN EMPTY LIST, for `stepUnitReading`'s reason exactly: rendering
+     nothing there reads as a histogram that failed rather than as a census taken with nobody standing, and
+     those take opposite work. The row set is `{"0":0}` in that state by construction. */
+  if (at.length === 0)
+    return `rows ahead at the last census: no member was standing (live ${b.live}), so all ${rows.length} ` +
+           "of the histogram's rows read 0 — a census taken on an empty frontier, which is a measurement " +
+           "and not an absent row";
+  const top = at.reduce((x, r) => (r[1] > x[1] ? r : x), at[0]);
+  const owed = at.reduce((t, r) => t + Number(r[0]) * r[1], 0);
+  const furthest = at.reduce((x, r) => (Number(r[0]) > x ? Number(r[0]) : x), Number(at[0][0]));
+  /* THE MASS AND THE TOTAL, NAMED SEPARATELY AND THE TOTAL NAMED AS WHAT IT IS, because a mean over this
+     distribution is exactly the statistic a forked frontier destroys: every arm of one fork family carries
+     its parent's remaining rows, so the SUM multiplies by the frontier's size and says as much about how much
+     the page forked as about how far it is from retiring. The modal bucket is a fact about where the members
+     are; the sum is reported beside it with its own caveat rather than divided into an average nobody can act
+     on. */
+  return `rows ahead at the last census: ${at.length} of ${rows.length} distances occupied, most members ` +
+         `(${top[1]} of ${b.live}) with ${top[0]} row(s) still to run, the furthest at ${furthest}; ` +
+         `${zero[1]} member(s) have none left (= outOfPrograms, the only bucket from which a member can ` +
+         `reach flow_step's retirement arm at all), and the frontier owes ${owed} row-start(s) in total — a ` +
+         "SUM over a forked frontier, so it is a statement about this page's fork factor as much as about " +
+         "its distance";
+}
+
+function programCursorReading(b) {
+  /* THE TWO ROWS THIS READER COMPARES ARE ASSERTED, NOT COERCED — and the coercion that stood in their place
+     is the shape the record-field audit names: `Number(x)` turns an ABSENCE into a VALUE rather than into a
+     crash, so an emission that stopped carrying these rendered "NaN of the document's own undefined
+     programs have never been started", a sentence with a verdict's shape and a producer's hole where the
+     answer goes. `censusHistRows` below guarantees `live` and says so; it says nothing about these two.
+     BOTH, THOUGH ONLY ONE WAS REPORTABLE. The audit's band is EQUALITY OPERANDS, so it saw
+     `Number(b.rootPrograms) === 0` and could not see `Number(b.deepest) + 1` one line down — same read, same
+     absence, same NaN, and nothing downstream crashes on it either. A fix of the form "this is not how to ask
+     that" is not finished at the site the instrument happened to reach. */
+  for (const k of ["rootPrograms", "deepest"])
+    if (typeof b[k] !== "number")
+      throw new Error(`[stages] the @COLD census carries no numeric \`${k}\` — solver/result.c's ` +
+                      `result_cold_json emits it on every census, so its absence is that composer having ` +
+                      `changed rather than a document with none. Coercing it would render a reading of the ` +
+                      `document's program list out of a row that is not there.`);
+  const rows = censusHistRows(b, "programCursors", "live",
+                              "the live members' own cursors (solver/cold.h), whose extent is therefore the " +
+                              "deepest program any standing member is at rather than a fixed list — and which " +
+                              "is still never empty, because solver/cold.c gives an empty frontier program 0");
+  /* `deepest` AND `completed` ARE THE THING THIS ROW IS READ AGAINST, so their absence is not a missing
+     decoration — it leaves the histogram with nothing to be low or high RELATIVE TO, which is the whole
+     reading. They are in the derived @COLD row set and `censusFields` has already refused a non-numeric
+     one by the time this runs; this says so rather than re-checking, because a second check here would
+     be the second place a renamed row has to be renamed. */
+  /* AND WHO AMONG THE OUT-OF-PROGRAMS MEMBERS COULD EVEN HAVE ASKED THE ORPHAN QUESTION — solver/cold.h's
+     partition, through the helper the other three go through. `outOfPrograms` on its own has been read as
+     naming the members the orphan ladder's four rungs are holding, and two of the three things that actually
+     hold such a member are not rungs: it was never handed the thread, or it is suspended in a live frame and
+     the whole ladder sits under `if (!f->frame)`.
+     PRESENCE IS NOT RE-CHECKED HERE, for the reason the `deepest`/`completed` note above gives: the three are
+     integer rows of solver/metrics/cold.def, so the DERIVED @COLD row set already requires them numeric by
+     the time this runs, and a second presence check would be the second place a renamed row has to be
+     renamed. The SUM is a different question and no derivation can make it — it is a claim about the
+     population, which is what `coldPartition` is for.
+     ABOVE THE EMPTY-FRONTIER RETURN, so it is asked on EVERY census and not only the ones that render a
+     bucket. The empty case is where the identity is vacuous, which is exactly the state a broken one would
+     hide in — and this file's own rule is that no verdict is composed from a census that is not internally
+     true, not that it is checked where it happens to be interesting. */
+  coldPartition(b, "outOfPrograms",
+                ["outOfProgramsUnrun", "outOfProgramsFramed", "outOfProgramsAtTheLadder"], "cold_census");
+  const at = rows.filter((r) => r[1] > 0);
+  /* AN EMPTY FRONTIER IS A SENTENCE AND NOT AN EMPTY LIST, for `stepUnitReading`'s reason exactly: rendering
+     nothing there reads as a histogram that failed rather than as a census taken with nobody standing, and
+     those take opposite work. The row set is `{"0":0}` in that state by construction, so this arm is reached
+     through a real measurement and not through a hole. */
+  if (at.length === 0)
+    return `program cursors at the last census: no member was standing (live ${b.live}), so all ` +
+           `${rows.length} of the histogram's rows read 0 — a census taken on an empty frontier, which is a ` +
+           `measurement and not an absent row`;
+  const top = at.reduce((x, r) => (r[1] > x[1] ? r : x), at[0]);
+  const standingDeepest = at.reduce((x, r) => (Number(r[0]) > x ? Number(r[0]) : x), Number(at[0][0]));
+  /* AND THE HISTOGRAM'S EXTENT IS NOT THE TABLE'S LENGTH, WHICH THIS LINE ASSERTED AND `rootPrograms` NOW
+     REFUTES. It read "the slots run one wider than the document's programs", which is true only when the
+     furthest flow has started the LAST row: the buckets come from the live members, so they stop at
+     `deepestLeft + 1` however many rows the document has (this clause said `deepest + 1` while that was the
+     maximum a cursor could reach; the block below records why it no longer is). `engine_seed_scripts` queues the WHOLE table at flow
+     creation, so a member's `dyn_n` is the document's count from birth and a top bucket is where the mass
+     GOT TO, never where the sequence ends. Read the old way, a top bucket of 8 on a 24-row document says the
+     156 members standing there have nothing left to run, when in fact sixteen rows remain and every one of
+     them is a chunk. Those are opposite diagnoses — one is a finished document and the other is a frontier
+     parked two rows into a bundle — and the sentence that made them indistinguishable had been landed, read,
+     and quoted. */
+  /* THE BUCKETS ARE CURSORS AND `deepest` IS A PROGRAM INDEX, AND THIS SENTENCE USED TO CALL THEM BOTH
+     PROGRAMS. solver/flow.h's `script_i` runs over [0, dyn_n] — closed at the top, because `dyn_n` is what a
+     member holds between two programs at the tail — so the histogram is ONE BUCKET WIDER than the document has
+     programs and its top bucket is the members with no row left. Rendered as "N program slots" and "at program
+     11" beside `document deepest 10`, that reads as a gauge naming a program the document does not have, and
+     it was read that way: a lane took the pair for two instruments contradicting each other and stopped, which
+     is the right instinct applied to a disagreement that does not exist. The unit is named on the line now,
+     the cursor that MEANS "finished the deepest program" is spelled out.
+
+     AND THE MAXIMUM IT IS READ AGAINST IS `deepestLeft`, NOT `deepest` — THIS LINE SAID `deepest` FOR AS LONG
+     AS IT STOOD, and the sentence above it named solver/result.c as asserting `top cursor <= deepest + 1`,
+     which that file no longer asserts. The retired reading is rewritten rather than deleted because it is
+     exactly true of a document every row of which RAN, which is what it was measured on. `deepest` is raised
+     only where a program is COMPILED, and a failed external `<script src>` keeps its position, has its cursor
+     advanced and compiles nothing — so on any document with a script that fails to load, `deepest` is short by
+     the number of skipped rows and this row reported a document as having finished fewer programs than it
+     left. That is densest on a MIRRORED page, where a script whose origin was not mirrored is exactly a script
+     that fails to load. `deepestLeft` is the deepest row any flow has LEFT, started or skipped, raised by
+     solver/engine.c's ENGINE_LEAVE_ROW at the transition itself; it is a SECOND FACT and not a re-spelling,
+     since raising `deepest` for a skipped row would report a program started that never started, which is the
+     one reading that number exists to make checkable. No `||` and no `??` here deliberately: `deepestLeft` is
+     in `coldFields()`'s derived required set, taken from result_cold_json's own composer, so an artifact that
+     does not publish it throws at the census instead of arriving here as a plausible NaN.
+     RETIREMENT: this record goes when no reader in this file compares a cursor against `deepest`. */
+  const finishedAll = b.deepestLeft + 1;
+  /* AND THE NUMBER `deepest` AND `completed` ARE A FRACTION OF, which is what stops "deepest 7" reading as a
+     finished document on one run and as a ceiling on the next. `rootPrograms` is the ROOT DOCUMENT'S OWN
+     <script> count, and a flow's sequence runs PAST it — every lazy chunk, injected element and @S candidate
+     the run queued takes a row above the seed — so `deepest` at or above it means the document's own table was
+     walked and whatever went unreached was queued, while `deepest` below it means the table itself was not.
+     Those are opposite diagnoses, and the arithmetic that was done instead subtracted `progStarts`, a count of
+     STARTS ACROSS TIMELINES, from a count of ROWS, and reported the difference as scripts that never ran.
+     THIS ROW IS THE DENOMINATOR AND NOT A SECOND OPINION ON THE NUMERATOR: it says nothing about queued rows,
+     of which there is no count on this line, so "all of them started" is a statement about the seed alone. */
+  const seedReach =
+    b.rootPrograms === 0
+      ? ` (the root document seeded NO executable <script>, so every program those two maxima name was queued ` +
+        `by the run itself — and a census taken outside a live session reads the same 0)`
+      : finishedAll >= b.rootPrograms
+        ? ` — the furthest flow started all ${b.rootPrograms} of them, so whatever went unreached is a row the ` +
+          `run QUEUED above the seed rather than one the document shipped`
+        : ` — ${b.rootPrograms - finishedAll} of the document's own ${b.rootPrograms} programs have ` +
+          `never been started by any flow`;
+  const oopReading =
+    b.outOfPrograms === 0
+      ? `no member has run out of its own program sequence, so the orphan ladder's last rung was not standing ` +
+        `under anybody at this instant` +
+        (b.live === 0 ? ` — and \`live\` is 0, so that is a census taken on an empty frontier and says ` +
+                        `nothing about what any member did before it left (solver/cold.h)` : ``)
+      : `${b.outOfPrograms} member${b.outOfPrograms === 1 ? " has" : "s have"} no row left to run, of which ` +
+        `${b.outOfProgramsUnrun} ${b.outOfProgramsUnrun === 1 ? "has" : "have"} never been handed the thread ` +
+        `and ${b.outOfProgramsFramed} ${b.outOfProgramsFramed === 1 ? "is" : "are"} suspended in a live ` +
+        `frame — NEITHER of those is held by a rung, because flow_step asks none of its conditions of them — ` +
+        `leaving ${b.outOfProgramsAtTheLadder} whose NEXT dispatch descends the orphan ladder. ` +
+        (b.outOfProgramsAtTheLadder === 0
+          ? `That is ZERO, so nothing here is standing where any of those rungs could be asked and a zero ` +
+            `orphan-ask count is a fact about where the members are, not about what is due`
+          : `That number is what the orphan census's \`asked\` is to be read against — never ` +
+            `\`outOfPrograms\` — and it does NOT say a rung is holding them: a member here may equally be ` +
+            `one the pick has not returned to. AND IT DOES NOT SAY THE PICK IS AT FAULT EITHER, which is ` +
+            `what this sentence used to end with ("a large count beside an \`asked\` that is not moving is ` +
+            `a statement about the PICK") and is retired here rather than deleted, because it is the ` +
+            `inference the pair invites: a member picked on every round and taken every time by an arm ABOVE ` +
+            `the seed stands here at every census while \`asked\` never moves. \`outOfProgramsAtTheLadderUnits\` ` +
+            `is the row that separates those two`);
+  return `program cursors at the last census (${b.live} live member${b.live === 1 ? "" : "s"} over ` +
+         `${rows.length} cursor slot${rows.length === 1 ? "" : "s"} — a CURSOR is one-past-the-program-it-left ` +
+         `and the slots are one wider than the DEEPEST STARTED program, which is not the document's program ` +
+         `count and is the reading this line used to state; ` +
+         `document deepest ${b.deepest} / completed ${b.completed} against ${b.rootPrograms} own <script> program${b.rootPrograms === 1 ? "" : "s"}${seedReach}; ${oopReading}): ` +
+         at.map((r) => `${r[1]} at ${r[0]}`).join(", ") +
+         ` — largest bucket ${top[1]} of ${b.live} at cursor ${top[0]}, deepest member standing at cursor ` +
+         `${standingDeepest}. A mass LOW against \`deepest\` and a mass AT it are opposite diagnoses ` +
+         `(solver/cold.h): the first is a frontier whose mass never advances while a few members run deep, ` +
+         `the second is BFS on a forking page with unbounded work — and "AT it" is cursor ${finishedAll}, ` +
+         `not ${b.deepest}, because a member that has finished the deepest program stands one past it. ` +
+         `This row states which and decides nothing`;
+}
+
+/* THE COLD ROUND TRIP, PER RECORD KIND — @COLDPARK from session ONE against @COLDRESUME from session TWO, and
+   `orphansMet`/`orphansUnmet` beside them, which is the round trip's own VERDICT and which nothing has ever
+   read. §Time-travel-resume rests entirely on this pair of sessions, and until now the only thing said about
+   it was `[build] cold round trip (native) — residue at <path>`: a statement that two processes exited 0.
+   WHAT A KIND-BY-KIND COMPARISON CATCHES THAT AN EXIT CODE CANNOT. A residue that carried a kind and a resume
+   that rebuilt none of it are two numbers, ABSENT, and with nothing reading them a round trip that silently
+   stopped rebuilding foreign world segments or orphan drives looks exactly like one that worked. That is why
+   test_forced.c added `worlds` to BOTH lines at once: "a kind that is written and never reported is a kind
+   whose absence and whose zero read alike."
+   `orphansUnmet` IS THE VERDICT AND `orphansMet` IS CONTEXT, in test_forced.c's own words. Met can legitimately
+   EXCEED the records — a waiting drive forks arms while it replays and every arm is the same drive of the same
+   body — so met-minus-claims is NOT a loss and must never be reported as one. Unmet is the loss, exactly: on a
+   document whose bytes did not change between two sessions it is ZERO, and a resumed frontier whose most
+   expensive members drive nothing is otherwise indistinguishable from one that worked.
+   SAME FIELD CONTRACT AS EVERY OTHER CENSUS READER HERE: an absent name throws rather than being compared as
+   undefined. THE ABSENCE OF A LINE IS REPORTED AS AN ABSENCE — a park that was never taken prints no
+   @COLDPARK, and reporting `0 records` for that would be the same lie as counting a marker nothing writes. */
+/* THE TWO CONTRACTS IN FULL — spelled out rather than spread into each other, because a field list is only a
+   contract if a reader can see the names in it: a computed key is a name that is not a static fact, and this
+   file's own record-field gate refuses one rather than guessing past it.
+   AND `store` IS NOT IN IT, BECAUSE THIS CONTRACT CERTIFIES NUMBERS AND `store` IS A PATH. `censusFields` is
+   one implementation of one contract — "every name in it is present and is a NUMBER" — and `store` was listed
+   under it while test_forced.c prints it as `\"store\":\"%s\"`, so `oneCensus` threw `has no numeric
+   \`store\`` on the exact bytes its own composer emits. That is not a strict reader refusing a broken census:
+   it is the reader unable to accept a correct one, so the round-trip report — which is guarded on both
+   sessions exiting 0 and reached only when a park HAPPENED — could not print for the runs it exists to
+   describe. A row's KIND is not in its key, and a list that says NUMBER about a string is the same defect as
+   summing a gauge: the check passes for the wrong reason or fails for no reason, and here it was the second.
+   The shelf identity is asserted at `coldRoundTrip`, where the value is READ and where a reader who hits it
+   is already holding both paths. */
+/* `commits` AND `delivers` ARE IN THIS CONTRACT AND IN THE PAIRING BELOW, which is a correction to what this
+   comment said while only one end counted them. They are the 'r' and 'm' records — POSITIONAL fields of the
+   flow they follow, exactly as an orphan locator is — and the sentence here used to be that solver/cold.h
+   counts both at the WRITE while ColdResumed has no counterpart, so there was a park-side number and no
+   rebuild to compare it against. ColdResumed counts both now and @COLDRESUME carries them, so the honest
+   thing this reader can say about them is the same thing it says about every other kind. Listing them here
+   makes an absent name THROW (this file's own field contract) instead of being compared as undefined, which
+   is the same refusal `store` gets one line down. */
+const COLDPARK_FIELDS = ["records", "segs", "flows", "cands", "orphans", "worlds", "commits", "delivers",
+                         "counters", "restorable", "bytes"];
+const COLDRESUME_FIELDS = ["segs", "flows", "cands", "orphans", "worlds", "commits", "delivers", "counters",
+                           "orphansMet", "orphansUnmet", "standArmed", "standMet", "standLeft", "crossIdentical",
+                           "crossDiffers", "crossRefused", "crossSkipped", "scripts", "scriptsCompiled",
+                           "scriptsRefused", "scriptsSkipped", "bodies", "pinSegs", "pinBlobs", "registers",
+                           "deltasIdentical", "deltasDiffers", "deltasUnread", "standingsSame",
+                           "standingsDiffer", "standingsUnread", "scalars", "scalarsIdentical", "scalarsDiffer",
+                           "assumed", "assumedIdentical", "assumedDiffer", "programBodies", "cuts",
+                           "cutsIdentical", "cutsDiffer", "programRows", "rowsIdentical", "rowsDiffer", "sources",
+                           "sourcesIdentical", "sourcesDiffer", "gapsets", "gapsetsIdentical",
+                           "gapsetsDiffer", "membersUnstarted", "membersGapped", "restoresOwed", "decisions",
+                           "decisionsIdentical", "decisionsDiffer", "paid", "paidIdentical", "paidDiffer", "replies", "repliesIdentical", "repliesDiffer", "repliesSkipped",
+                           "registerReplies", "restored", "chains", "worldsParked"];
+/* THE ORPHAN-DRIVE CENSUS, SPELLED AS THE RESULT DOCUMENT SPELLS IT — the
+   same two producers reach a reader twice (this line, and `result_json`'s `_orphansDriven`/`_orphansAsked`
+   which the result document carries), so a reader who learns the names off `@RESULT` reads them
+   off the stream and a rename breaks in one place instead of drifting in two. */
+const OCENSUS_FIELDS = ["_orphansDriven", "_orphansAsked", "_sessionForks"];
+/* `_sessionForks` IS A REGIME AND NOT A COUNTER, and it is in this contract because the pair beside it has a
+   reading that is not in the pair. A session declared non-forking never reaches the ask at all, so its
+   `asked == 0` is guaranteed by POLICY and renders byte-identically to the SCHEDULE never reaching the
+   question — two states, opposite work, one zero. solver/engine.c names this file as one of the two places
+   that owe the regime, and until now this reader named the schedule as the cause of both.
+   IT IS NEVER DIFFERENCED. The other two names here are lifetime totals whose last-minus-first is the series
+   this reader is built on; doing that to a regime is the gauge-and-counter defect one key vocabulary invites.
+   That kind is not left to this comment — it is ASSERTED constant across a session's samples below, which is
+   the only statement about a quantity's kind a reader can check rather than believe. */
+/* ONE FIELD CONTRACT, ONE IMPLEMENTATION OF IT. Three readers here assert the same thing about a census line —
+   every name in the contract is present and is a NUMBER — and the assertion had been written out twice
+   already; a third copy is the drift this file's own record-field gate exists to catch, one level up in the
+   instrument rather than in the tree it audits. The COMPOSER is a parameter because it is the only part that
+   differs: it is what a reader who hits this throw has to go and open. */
+function censusFields(v, marker, fields, composer) {
+  for (const f of fields)
+    if (typeof v[f] !== "number") {
+      /* WHICH OF THE TWO THIS IS, SAID IN THE THROW, BECAUSE THE READER CANNOT TELL AND THE CHEAP GUESS IS
+         THE WRONG ONE. A required set and an artifact can disagree because the artifact's composer really
+         stopped writing a row — the defect this contract exists for — or because the tree moved between the
+         instant the set was taken and now, which is a fact about the CHECKOUT and not about anybody's diff.
+         The message used to state only the first, so a lane meeting it read "a renamed field must be renamed
+         here" over a field name a PEER had introduced and went looking in their own change. The freeze at
+         `sourceFact` removes the common movement case outright; this says which case the survivor is, and it
+         says the NEGATIVE as loudly as the positive — "the tree did not move" is what stops a real
+         disagreement being waved past as somebody else's edit. */
+      const moved = hostSourceMoved();
+      throw new Error(`[stages] the ${marker} census has no numeric \`${f}\` — this reader compares ` +
+                      `${fields.join(", ")} and ${composer} is what decides they exist; a renamed ` +
+                      `field must be renamed here rather than silently compared as undefined.` +
+                      (moved.length
+                        ? ` AND THE HOST SOURCES THIS BUILD DERIVED ITS CONTRACTS FROM HAVE MOVED ON DISK ` +
+                          `SINCE IT TOOK THEM: ${moved.join(", ")}. The artifact was therefore compiled from ` +
+                          `content that no revision this build names describes, so this disagreement is very ` +
+                          `likely that movement rather than a defect in the diff under test — read the ` +
+                          `\`[rev]\` block and rebuild before acting on it.`
+                        : HOST_SOURCE.size
+                        ? ` The host sources these contracts were derived from are BYTE-IDENTICAL to what ` +
+                          `this build read at its revision, so the tree did NOT move under it and this is the ` +
+                          `artifact disagreeing with its own composer.`
+                        /* THE THIRD STATE, WHICH IS NEITHER OF THE OTHER TWO AND MUST NOT BORROW EITHER'S
+                           WORDS. An empty freeze makes `hostSourceMoved` answer `[]` for the reason an
+                           unasked question answers nothing, and rendering that as "byte-identical" would be
+                           this file's own defaulted-field defect committed in the one message a reader is
+                           sent to. Unreachable from the stages, which all run after `freezeHostSources`;
+                           written because the arm above is a CLAIM and a claim needs its absent case. */
+                        : ` This build had not taken its source-derived contracts when this reader ran, so ` +
+                          `whether the tree moved under it is not a question this message can answer — see ` +
+                          `\`freezeHostSources\`.`));
+    }
+  return v;
+}
+/* A MARKER'S WHOLE STREAM, SPLIT AT THE POINTS ITS PRODUCER RESTARTS THE COUNT — the shape a reader needs when
+ * the fact is a TIME SERIES and not a final number, which is a different question from the one `oneCensus` and
+ * `lastTwo` answer and is why this is a third helper rather than an argument to either.
+ *
+ * WHY IT SPLITS AT ALL, AND WHY A DROP IS NOT CORRUPTION. solver/engine.c releases the orphan counters with
+ * the agent (`g_orphans_driven = 0; g_orphan_asks = 0;`) and its own comment says why they are per-SESSION and
+ * not per-process: "the whole of what `asked` is for is that `asked == 0` means NO FLOW IN THIS SESSION ever
+ * reached the end of its own work. A carried-over count makes that read `asked > 0` for a session that never
+ * asked at all". A host that takes one runtime down and brings another up therefore emits two rising ramps on
+ * ONE stdout, and last-minus-first across the pair is a difference between two different sessions' counters —
+ * a number about nothing, which is the defect §Testing names when it says an artifact of HOW you asked must
+ * never be reported as a fact about WHAT you asked. So a decrease is READ as the boundary it is, the sessions
+ * are returned as sessions, and the caller states which one it is reading rather than averaging them.
+ *
+ * MONOTONE WITHIN A SESSION IS THEN AN INVARIANT AND NOT AN ASSUMPTION: the only writes to either counter are
+ * `++` and that release, so inside one segment the sequence can only rise. The split is what makes that true,
+ * which is why the caller may compare two samples of one segment at all.
+ *
+ * THE BOUNDARY IS *ANY* COUNTER FALLING AND NOT ALL OF THEM, AND THE STRICTER RULE IS THE WRONG ONE — written
+ * down because it is what the next reader will reach for, and it would fire on the round trip WORKING. The
+ * release zeroes the pair together, but the first sample AFTER it is not taken at that instant: a session that
+ * inherits drives from a residue raises `driven` on the cold-tier path before any flow has asked, so a stream
+ * running (driven 0, asked 400) -> release -> (driven 5, asked 0) shows `asked` falling while `driven` RISES.
+ * Requiring every counter to fall would read that legal boundary as one continuous session and splice two
+ * sessions' counters into one ramp. Within a session neither counter can fall, so one falling is already
+ * proof of a boundary and is the whole test. */
+function censusSessions(out, marker, fields, composer, counters) {
+  const s = [];
+  for (const m of out.matchAll(new RegExp(`^${marker} (\\{.*\\})$`, "gm")))
+    { try { s.push(censusFields(JSON.parse(m[1]), marker, fields, composer)); } catch (e) {
+        if (e instanceof SyntaxError) continue;   /* a truncated tail line, as `lastTwo` reads one */
+        throw e; } }
+  if (s.length === 0) return null;
+  const runs = [[s[0]]];
+  for (let i = 1; i < s.length; i++) {
+    if (counters.some((k) => s[i][k] < s[i - 1][k])) runs.push([s[i]]);
+    else runs[runs.length - 1].push(s[i]);
+  }
+  return runs;
+}
+function oneCensus(out, marker, fields) {
+  const m = [...out.matchAll(new RegExp(`^${marker} (\\{.*\\})$`, "gm"))];
+  if (!m.length) return null;
+  let v;
+  try { v = JSON.parse(m[m.length - 1][1]); }
+  catch { throw new Error(`[stages] the last ${marker} line is not JSON — test_forced.c composes it in one ` +
+                          `printf, so a line that will not parse is that printf truncated or interleaved.`); }
+  return censusFields(v, marker, fields, "test_forced.c's printf");
+}
+/* A FAMILY OF solver/metrics.h's REGISTRY, AS THE ARTIFACT DECLARES IT. The registry prints its schema once per
+   instance as `@METRICS {...}`, so a family's rows, their kinds and the identities between them are read off
+   the stream that carries the rows and never off a list here. Every @METRICS line of one stream is the same
+   constant of the build; a stream with none answers null and its caller decides whether that is an absence. */
+const METRIC_KINDS = ["lifetime", "gauge", "maximum", "constant", "regime"];
+function metricsFamily(out, family) {
+  const lines = [...out.matchAll(/^@METRICS (\{.*\})$/gm)].map((m) => m[1]);
+  if (!lines.length) return null;
+  if (lines.some((l) => l !== lines[0]))
+    throw new Error(`[stages] two @METRICS lines in one stream disagree — the schema is a constant of the build, ` +
+                    `so this stream interleaves two artifacts and no census in it can be read against one schema.`);
+  let schema;
+  try { schema = JSON.parse(lines[0]); }
+  catch { throw new Error(`[stages] the @METRICS line is not JSON — solver/metrics.c composes it in one call, ` +
+                          `so a line that will not parse is that printf truncated or interleaved.`); }
+  if (!Array.isArray(schema.families))
+    throw new Error(`[stages] the @METRICS schema carries no \`families\` array — metrics_schema_json writes one.`);
+  const fam = schema.families.find((f) => f.family === family);
+  if (!fam || !Array.isArray(fam.rows) || !fam.rows.length || !Array.isArray(fam.identities))
+    throw new Error(`[stages] the @METRICS schema declares no whole \`${family}\` family — this reader asks for ` +
+                    `a family solver/metrics.h no longer declares, or the schema lost its rows or identities.`);
+  for (const r of fam.rows)
+    if (typeof r.key !== "string" || !METRIC_KINDS.includes(r.kind) || typeof r.unit !== "string" ||
+        typeof r.scope !== "string" || typeof r.owner !== "string")
+      throw new Error(`[stages] the @METRICS \`${family}\` family carries a row without its key, unit, scope ` +
+                      `and owner, or with a kind outside ${METRIC_KINDS.join("/")}: ${JSON.stringify(r)}.`);
+  return fam;
+}
+/* A FAMILY'S LAST CENSUS LINE, read against the schema: every declared row present and numeric, every declared
+   identity holding — asserted here as well because solver/metrics.c's DCHECK is compiled out of a release build
+   and this reader runs on that build's bytes — and every row the caller renders by name declared. */
+function metricsCensus(out, marker, family, named) {
+  const fam = metricsFamily(out, family);
+  if (!fam) {
+    if (new RegExp(`^${marker} `, "m").test(out))
+      throw new Error(`[stages] this stream carries ${marker} lines and no @METRICS schema — test_forced.c ` +
+                      `prints the schema once at bring-up, so its rows cannot be read against a declared set.`);
+    return null;
+  }
+  for (const k of named)
+    if (!fam.rows.some((r) => r.key === k))
+      throw new Error(`[stages] the ${marker} reader renders \`${k}\` and the \`${family}\` family no longer ` +
+                      `declares it (solver/metrics/${family}.def).`);
+  const v = oneCensus(out, marker, fam.rows.map((r) => r.key));
+  if (!v) return null;
+  for (const e of fam.identities) {
+    if (e.rel !== "le")
+      throw new Error(`[stages] the \`${family}\` family declares a \`${e.rel}\` identity this reader cannot check.`);
+    if (!(v[e.sub] <= v[e.sup]))
+      throw new Error(`[stages] the last ${marker} line reports ${e.sub} = ${v[e.sub]} above ${e.sup} = ` +
+                      `${v[e.sup]}, and solver/metrics/${family}.def declares the first a subset of the second.`);
+  }
+  return v;
+}
+function coldRoundTrip(v1, v2, store) {
+  const park = oneCensus(v1.captured, "@COLDPARK", COLDPARK_FIELDS);
+  const res = oneCensus(v2.captured, "@COLDRESUME", COLDRESUME_FIELDS);
+  if (!park) return "session ONE printed no @COLDPARK line, so it took no park and there is no round trip to " +
+                    "report — this is the absence of the measurement, not a residue of nothing";
+  if (!res) return `session ONE parked ${park.records} record(s) and session TWO printed no @COLDRESUME line, ` +
+                   `so nothing says what it rebuilt`;
+  /* THE SHELF IS THE SAME SHELF, ASSERTED RATHER THAN ASSUMED. This stage hands session ONE a path and hands
+     session TWO the same path, and if the fixture wrote its residue somewhere else BOTH sessions still exit 0
+     — session two resumes from whatever is at the path it was given (an earlier build's residue, or nothing)
+     and every number below is then a comparison between two unrelated runs. It is one string and it is the
+     one thing that makes the rest of this function a round trip rather than two censuses side by side. */
+  /* AND ITS KIND IS ASSERTED HERE, WHERE IT IS READ — the one row of this census that is not a number, so it
+     is outside `censusFields`' contract and inside this one. An ABSENT row and a MISMATCHED shelf are
+     different facts and the sentence below would report the first as the second, naming `undefined` as the
+     path session ONE parked to; that is a composer change wearing a round-trip failure's message. */
+  if (typeof park.store !== "string" || !park.store.length)
+    throw new Error(`[stages] the @COLDPARK census carries no \`store\` string — test_forced.c prints it as ` +
+                    `\`"store":"%s"\` on every park it takes, so its absence is that printf having changed ` +
+                    `rather than a park that went nowhere, and the shelf identity below cannot be asked of a ` +
+                    `path this census did not state.`);
+  if (park.store !== store)
+    throw new Error(`[stages] session ONE parked its residue at ${JSON.stringify(park.store)} and this stage ` +
+                    `handed it ${JSON.stringify(store)} — session TWO resumes from the path THIS stage names, ` +
+                    `so the two sessions are not two ends of one round trip and every kind compared below ` +
+                    `would be a comparison between unrelated runs.`);
+  /* A KIND WRITTEN AND NOT REBUILT IS THE FINDING, and each is named at its own read rather than looped over a
+     list of strings: the whole value of splitting the residue by kind is that the arm which stopped working is
+     the arm to look at, and a kind reached through a computed key is a kind no reader of this file can see. */
+  /* `commits` AND `delivers` ARE IN THIS LIST AND USED NOT TO BE, WHICH RETIRES A SPECIAL CASE RATHER THAN
+     ADDING TWO ROWS. There was a separate `unpaired` sentence here reporting them as park-side counts, and its
+     reason was sound while it stood: ColdResumed had no counterpart, so pairing them would have read
+     `undefined` off the resume census and printed it as a rebuild — a defaulted field in the READER, which is
+     the one thing this file's census contract exists to refuse. solver/cold.c counts both arms now and
+     @COLDRESUME carries them, so the pairing is available and the special case is not a weaker version of it,
+     it is a DIFFERENT CLAIM: `commits 0` park-side said a residue carried none, and `0→0` says that AND that
+     the rebuild agreed. The two sentences the old branch carried survive generically — its zero case is what
+     `never` prints, and a park-side count with no rebuild behind it is exactly what `lost` now catches. */
+  const kinds = [["segs", park.segs, res.segs], ["flows", park.flows, res.flows],
+                 ["cands", park.cands, res.cands], ["orphans", park.orphans, res.orphans],
+                 ["worlds", park.worlds, res.worlds], ["commits", park.commits, res.commits],
+                 ["delivers", park.delivers, res.delivers], ["counters", park.counters, res.counters],
+                 ["restorable", park.restorable, res.restoresOwed]];
+  const lost = kinds.filter(([, p, r]) => p > 0 && r < p).map(([k]) => k);
+  const never = kinds.filter(([, p]) => p === 0).map(([k]) => k);
+  return `${park.records} record(s) / ${park.bytes} B parked into ` +
+         kinds.map(([k, p, r]) => `${k} ${p}→${r}`).join(", ") +
+         (lost.length ? `; REBUILT SHORT on ${lost.join(", ")} — a kind session ONE wrote and session TWO did ` +
+                        `not fully re-materialize is the arm to look at`
+                      : `; every kind session ONE wrote came back`) +
+         (never.length ? `; ${never.join(", ")} carried NOTHING to exercise (a zero the residue wrote, not a ` +
+                         `rebuild that failed)` : ``) +
+         `; replays through their parked stand series: ${res.standMet} of ${res.standArmed}` +
+         `; inherited drives: ${res.orphansMet} met, ${res.orphansUnmet} UNMET` +
+         (res.orphansUnmet > 0
+           ? ` — unmet is the round trip's loss, exactly: on a document whose bytes did not change between the ` +
+             `two sessions it is ZERO, so every one of these is an inherited drive that finished having been ` +
+             `handed no body. (met ABOVE the record count is not a loss: a waiting drive forks arms while it ` +
+             `replays and every arm is the same drive of the same body.)`
+           : ` — zero unmet is the pass: every inherited drive that waited for a body was handed one`);
+}
+
+/* WHAT THE HEAP, THE DELTA CHAINS AND THE FORK TABLE WERE DOING — the @HEAP, @SWAP and @FORKAT censuses, which
+   are emitted at the SAME cadence as @COLD and, until they rode solver/result.c's document, were printed only
+   by `run_scheduler`, a loop `qjs_step` never enters. So `hungCauseCensus` below has always ended with "the frontier
+   is doing something this discriminator does not model" while three streams that model exactly those things
+   existed and no reader took them.
+   EACH ROW HERE ANSWERS A CAUSE THE FRONTIER COUNTS STRUCTURALLY CANNOT.
+     `arenaKiB` vs `cLiveKiB` — the allocator's high-water mark against what it currently holds. In wasm linear
+        memory ONLY GROWS, so a run whose `cLive` is flat while `arena` climbs is FRAGMENTING and not leaking,
+        and the two have entirely different fixes. `finished`/`live`/`blocked` cannot see either.
+     `childRealms`/`childRealmsMade`/`childRealmsPeak` — §A-CAPABILITY-MATERIALIZED-PER-FLOW's ceiling: one
+        realm per flow that creates a navigable with an address. THE THREE ARE READ TOGETHER AND THE LIVE ONE
+        ALONE DECIDES NOTHING — a small `childRealms` is the answer both for a run that built none and for a
+        run that built a great many and reclaimed every one, which are opposite facts. `made` is monotone and
+        `peak` is the high-water live, so `made == peak` says not one realm was ever given back (the ceiling)
+        and `made > peak` says HTML §7.5.10 "Destroying documents" step 7's reference drop ran. This line used
+        to assert "none reclaimed" as a standing fact, which stopped being true when that step landed —
+        core/frame/window_proxy.c's window_proxy_set_destroyed releases the Window that is the one counted
+        reference to a child realm. navigable.c's OOM CHECK sends its reader to these numbers BY NAME.
+     `unattributed`, `trampFrames`, `stepMachines` — what the residual is MADE of. "The heap grew" names nothing
+        to fix; a residual that is suspended heap frames and a residual that is atoms have different owners.
+     `mean` and `heapSegs` — the COST of a context switch and the RETENTION under it, which are independent and
+        the second is invisible in the first: a frontier of four flows whose chains hold tens of thousands of
+        frozen segments is a lifetime bug that reads exactly like a healthy run in `installs`/`entries`/`worst`.
+     the @FORKAT table's largest row — WHICH PREDICATE is growing the frontier, which is the first question a
+        run whose frontier explodes asks and the one nothing in @COLD or @H can answer.
+   SAME FIELD CONTRACT AS @COLD AND @WFQ: the names are solver/result.c's composers, and an absent one THROWS
+   rather than being silently compared as undefined. ABSENCE OF THE STREAM IS REPORTED AS ABSENCE, because a
+   stage that drives no scheduler prints none of these and for that stage the silence is expected. */
+/* BOTH ROW SETS ARE THE CONTRACT IN FULL AND BOTH ARE DERIVED, for `coldFields`' reason exactly — every row
+   solver/result.c's `result_heap_json` and `result_swap_json` publish, whether or not the sentences below read
+   it, taken from those composers' own format strings rather than retyped here. These two AGREED with their
+   composers name for name at the revision the third stopped agreeing with its own, which is not evidence that
+   a hand-kept copy works: it is what the @COLD list looked like the day before three rows landed in the
+   composer and in no reader. AND THE DAY CAME FOR @SWAP, WHICH IS WHY THE REFUSAL IS WORTH ITS LINE: the
+   empty object set here used to be the positive statement that neither census splices an object, and
+   `result_swap_json` grew the `cowStateAsks`/`cowStateMade` pair — so the build THREW, naming the composer,
+   rather than computing two histograms every census of every run for nobody. They are named here and read by
+   `cowStateReading`, which states its own contract because the pair is NOT a partition: two key sets that
+   must be IDENTICAL and per-key `made <= asks` has no total to be a partition of. */
+const heapFields = sourceFact(() => censusRowSet(
+  "solver/result.c", "int result_heap_json(JsonBuf *b, JSContext *ctx)", "\n}\n", ["childRealmRefSites", "cResidueBytes"],
+  "the @HEAP reader states which rows it requires of the runtime's memory census, and it takes that set " +
+  "from the composer rather than from a list beside it"));
+const swapFields = sourceFact(() => censusRowSet(
+  "solver/result.c", "int result_swap_json(JsonBuf *b)", "\n}\n",
+  ["cowStateAsks", "cowStateMade", "cowHostRecAsksBySite", "cowComposingCaptures"],
+  "the @SWAP reader states which rows it requires of the delta-swap census, and it takes that set from the " +
+  "composer rather than from a list beside it"));
+function lastTwo(out, marker, fields, composer) {
+  const s = [];
+  for (const m of out.matchAll(new RegExp(`^${marker} (\\{.*\\})$`, "gm")))
+    { try { s.push(JSON.parse(m[1])); } catch { /* truncated tail */ } }
+  if (s.length === 0) return null;
+  const b = s[s.length - 1], a = s[Math.floor((s.length - 1) / 2)];
+  for (const c of [a, b]) censusFields(c, marker, fields, composer);
+  /* WHICH SAMPLE OF THE SERIES EACH OF THESE TWO IS, AND IT IS NOT IN THE ROW SETS ABOVE BECAUSE IT IS NOT ONE
+     OF THE COMPOSERS' ROWS. solver/engine.c's `engine_census_emit` numbers each sample and splices `censusSeq`
+     onto the LINE, which is where an ordinal belongs: a composer's bytes also ride solver/result.c's document,
+     and a position in a stream is not a fact about a document.
+     WHAT THIS READER GETS FOR IT IS THE ONE THING THE PAIR BELOW CANNOT SAY ABOUT ITSELF. `b` is the LAST line
+     and `a` the MIDDLE one, so a series of length ONE makes them the SAME OBJECT — every delta taken off the
+     pair is then 0 and the sentences composed out of it read as a run in which nothing moved. That emitter's
+     first sample is UNCONDITIONAL and deliberately so, which makes the one line of such a series the OPENING
+     state of the run: `b.censusSeq === 1` says a verdict is being composed from a census taken before anything
+     happened, which no row of these derived sets states and which CLAUDE.md's read-the-TERMINAL-census
+     instruction is silently SATISFIED by.
+     ASSERTED AND NEVER READ WITH A `??`, on this file's own contract: an absent row compared as `undefined` is
+     FALSE for every input, so the arm reading it could never fire again — which is how `live` came to be read
+     off a census that spelled it `flows`.
+     RESIDUAL: the ordinal is NOT compared against `n`. The emitter states how many samples it WROTE and this
+     counts how many it could PARSE, and the two differ by exactly the lines a capture lost — but a capture is
+     not this reader's to own, so a throw on that difference would false-throw on the ARTIFACT rather than on
+     the census, which is the argument the @FORKAT reader's own residual already makes against a last-to-last
+     comparison. What the next diff builds is that comparison REPORTED beside `n` rather than thrown on. Its
+     absence shows as a run whose tail was cut reporting a sample count one short of the greatest ordinal in
+     its own stream, with nothing on either number saying which of the two a reader is holding. */
+  for (const c of [a, b])
+    if (typeof c.censusSeq !== "number")
+      throw new Error(`[stages] the ${marker} census has no numeric \`censusSeq\` — solver/engine.c's ` +
+                      `engine_census_emit numbers each sample and splices that ordinal onto every line it ` +
+                      `writes, so its absence is that emitter having changed rather than a run with one ` +
+                      `sample. It is the row that says WHICH census of the series a line is, and without it a ` +
+                      `series of length ONE hands this reader its OPENING state as both ends of a pair.`);
+  return { a, b, n: s.length };
+}
+/* THE LARGEST OF A NAMED SET, AND WHICH OF THEM MOVED — the shape every reading below is built out of. The
+   pairs are written with each field NAMED at its read rather than looped over a list of strings, and that is
+   deliberate: a field name reached through a computed key is a name no reader of this file and no auditor of
+   this seam can see, so a row solver/result.c renamed would go on being summed under a key that no longer
+   exists. Naming them is what makes the two halves of the contract legible from one side. */
+const biggest = (pairs) => pairs.reduce((x, p) => (p[1] > x[1] ? p : x), pairs[0]);
+const shareText = (pairs, total) => {
+  const t = biggest(pairs);
+  return total > 0 ? `${t[0]} ${t[1]} (${Math.round(100 * t[1] / total)}%)` : `nothing — all ${pairs.length} are 0`;
+};
+/* WHICH CAPTURE UNITS THE RUN ACTUALLY EXERCISED — the `cowStateAsks`/`cowStateMade` pair, and the reason they
+   are a PAIR is solver/result.c's own banner and not a preference: a bare `made` of zero means THREE different
+   things — nothing reached that capture point under a running flow, or it was reached and the unit's own gate
+   correctly refused because the object was flow-private, or the unit is broken — and only the ask count
+   separates the first from the second. A reader that rendered `made` alone would be publishing one number for
+   three states, which is the shape this file's own bands exist to refuse.
+   THEY ARE NOT A RATIO AND ARE NOT DIVIDED HERE. The producer says why: a walk ASKS once per key and RECORDS
+   once, because the dedup IS the mechanism working — so `asks` running far ahead of `made` is a healthy unit
+   and not a refusal rate. Anything computed as made/asks would read as a failure percentage of exactly the
+   units doing their job.
+   BOTH ARE PER-KIND LIFETIME COUNTS, so either may be differenced across two samples; nothing here does,
+   because the question this renders is WHICH UNITS SPOKE AT ALL and that is an instant.
+   THE IDENTITY IS CHECKED FROM OUTSIDE THE PROCESS, exactly as the branch census's two are: cow.c asserts
+   `made <= asks` where both are in hand, that DCHECK is compiled OUT of a release build, and this reader still
+   runs on that build's bytes. */
+function cowStateReading(b) {
+  for (const name of ["cowStateAsks", "cowStateMade"]) {
+    const u = b[name];
+    if (u === null || typeof u !== "object" || Array.isArray(u))
+      throw new Error(`[stages] the @SWAP census carries no \`${name}\` object — solver/result.c's ` +
+                      `result_swap_json composes it from cow.h's kind list on every census, so its absence ` +
+                      `is that composer having changed rather than a run in which no state was captured. An ` +
+                      `absent histogram and an all-zero one are different facts and this reader will not ` +
+                      `average them.`);
+    for (const [k, v] of Object.entries(u))
+      if (typeof v !== "number")
+        throw new Error(`[stages] the @SWAP census's \`${name}.${k}\` is not a number — the pair is a count ` +
+                        `per capture kind, and a non-numeric row cannot be compared against its sibling.`);
+  }
+  const asks = b.cowStateAsks, made = b.cowStateMade;
+  const ak = Object.keys(asks).join(","), mk = Object.keys(made).join(",");
+  if (ak !== mk)
+    throw new Error(`[stages] the @SWAP census's two capture histograms name different kinds — asks ` +
+                    `(${ak}) against made (${mk}). They are ONE list read twice (solver/cow.h's X-macro), so ` +
+                    `a disagreement is two expansions of that list having drifted, and every per-kind ` +
+                    `sentence below would be pairing rows that are not about the same unit.`);
+  for (const k of Object.keys(asks))
+    if (made[k] > asks[k])
+      throw new Error(`[stages] the @SWAP census reports capture kind \`${k}\` making ${made[k]} entr(ies) ` +
+                      `from ${asks[k]} ask(s) — cow.c raises the ask at the call BEFORE every gate and the ` +
+                      `made at the entry, so \`made <= asks\` holds by construction and an excess is a ` +
+                      `capture that recorded an entry nothing asked for. cow.c DCHECKs this where both are ` +
+                      `in hand; that check is compiled out of the release build this reader still runs on.`);
+  const never = Object.keys(asks).filter((k) => asks[k] === 0);
+  const askedOnly = Object.keys(asks).filter((k) => asks[k] > 0 && made[k] === 0);
+  const live = Object.keys(asks).filter((k) => made[k] > 0);
+  return `; capture kinds — ` +
+         (live.length ? `${live.map((k) => `${k} ${made[k]}/${asks[k]}`).join(", ")} recorded` : `NONE recorded`) +
+         (askedOnly.length
+           ? `; ${askedOnly.join(", ")} were ASKED and recorded nothing — reached under a flow and refused, ` +
+             `which is the unit's own flow-private gate working unless the unit is broken, and these two are ` +
+             `what the ask count exists to tell apart from never being reached at all`
+           : ``) +
+         (never.length
+           ? `; ${never.join(", ")} were NEVER ASKED — no capture point of that kind was reached under a ` +
+             `running flow in this run, which is a statement about what the run DID and not about the unit`
+           : `; every kind was asked at least once`) +
+         ` (counts, never a ratio: a walk asks per key and records once, so asks running ahead of made is the ` +
+         `dedup working)`;
+}
+/* WHICH COMPONENT ASKED — `cowHostRecAsksBySite`, the per-call-site partition of ONE row of the pair above,
+   and the reading the aggregate could not be made to give however carefully it was read. A census window
+   measured 125,800,636 `hostRec` asks, 99.6% of every stepped microsecond in it, and `cowStateAsks` is ONE
+   counter behind ~30 component `*_of(v)` unwrap accessors: "which unwrap supplies two million asks a turn" is
+   not a finer reading of that number, it is a partition it has no room for.
+   IT IS A PARTITION AND THAT IS WHAT THIS READER CHECKS, which is the whole reason the rows are published as
+   an object rather than as a largest-row number somebody already divided. The engine states the same identity
+   over its COUNTERS (solver/cow.c's `cow_host_rec_sites` DCHECKs the sum against `g_state_asks[HOST_REC]`
+   every time a consumer asks for the rows); this states it over the DOCUMENT, which is a different subject —
+   a row lost between those counters and solver/result.c's composer is visible here and in no assert — and it
+   is the half that survives a release build, where that DCHECK is compiled out and this reader still runs on
+   the bytes.
+   AN EMPTY OBJECT IS A CLAIM AND IS CHECKED AS ONE. `{}` is the positive statement that no component record
+   was reached under a running flow, so it is correct exactly when `cowStateAsks.hostRec` is 0 — which the
+   same sum check decides, with no separate arm to get wrong. A SITE IS ABSENT RATHER THAN 0 for the reason
+   the composer gives: this is a census of ASKS, and a zero row would be a claim about a call site's
+   reachability that an ask count is not entitled to make.
+   THE ROWS ARE NOT DIVIDED BY `cowStateMade`, for the pair's own reason — a walk asks once per key and
+   records ONCE — but they ARE divided by their own sum, which is a different and legitimate question: a
+   share of the asks is what names the site to go and look at, and the denominator is the one number this
+   reader has just proved the rows add up to. */
+function cowHostRecSiteReading(b) {
+  const u = b.cowHostRecAsksBySite;
+  if (u === null || typeof u !== "object" || Array.isArray(u))
+    throw new Error("[stages] the @SWAP census carries no `cowHostRecAsksBySite` object — solver/result.c's " +
+                    "`cow_site_hist_json` composes it from solver/cow.c's site list on every census, so its " +
+                    "absence is that composer having changed rather than a run in which no component record " +
+                    "was reached. An absent partition and an empty one are different facts and this reader " +
+                    "will not average them.");
+  for (const [k, v] of Object.entries(u))
+    if (typeof v !== "number")
+      throw new Error(`[stages] the @SWAP census's \`cowHostRecAsksBySite.${JSON.stringify(k)}\` is not a ` +
+                      `number — every row is one call site's LIFETIME ask count, and a non-numeric row ` +
+                      `cannot be summed against the kind total it is a partition of.`);
+  if (typeof b.cowStateAsks.hostRec !== "number")
+    throw new Error("[stages] the @SWAP census names no `cowStateAsks.hostRec` for " +
+                    "`cowHostRecAsksBySite` to be a partition OF — that row is solver/cow.h's " +
+                    "`COW_STATE_KINDS` entry `X(HOST_REC, \"hostRec\")` and the per-site rows are its " +
+                    "breakdown, so without it these rows have no denominator and every share taken off them " +
+                    "would be against a total this reader made up.");
+  const rows = Object.entries(u);
+  const total = rows.reduce((t, r) => t + r[1], 0);
+  if (total !== b.cowStateAsks.hostRec)
+    throw new Error(`[stages] the @SWAP census's \`cowHostRecAsksBySite\` sums to ${total} over ` +
+                    `${rows.length} site(s) against \`cowStateAsks.hostRec\` ${b.cowStateAsks.hostRec} — ` +
+                    `solver/cow.c raises a site's count in the same breath as the kind's, immediately after ` +
+                    `the prologue that raises it and before that unit's own gate, so the rows are a ` +
+                    `PARTITION of that number and no attribution composed from them is about the run that ` +
+                    `happened. The engine DCHECKs the same identity over its counters where both halves are ` +
+                    `in one hand; a difference visible HERE and not there is a row lost between those ` +
+                    `counters and solver/result.c's composer.`);
+  if (rows.length === 0)
+    return `; component-record asks by site — NO component record was reached under a running flow in this ` +
+           `run, which is a statement about what the run DID and not about the capture`;
+  const top = rows.sort((x, y) => y[1] - x[1]);
+  const share = (n) => `${n[0]} ${n[1]} (${Math.round(100 * n[1] / total)}%)`;
+  return `; component-record asks by site — ${total} over ${rows.length} site(s), ` +
+         `${top.slice(0, 3).map(share).join(", ")}` +
+         (top.length > 3 ? `, and ${top.length - 3} more` : ``) +
+         ` (a per-site LIFETIME count and a partition of cowStateAsks.hostRec, so it may be differenced ` +
+         `across two samples; never divided by cowStateMade)`;
+}
+/* WHETHER THE PER-FLOW COROUTINE-ACTIVATION SWAP HAPPENED AT ALL — the `is_gendata` entry kind, which the
+   pair above is structurally blind to: it partitions `is_state` entries and nothing else, so however cow.h's
+   kind list grows, a run that never swapped a suspended activation prints bytes there identical to one built
+   on them. This is the only place that answers it.
+   IT IS A CALL/ENTRY PAIR AND NOT AN ENTRY COUNT, for the reason solver/cow.c's own counters give: a bare
+   zero of entries is TWO states for the async sub-kind and they take opposite work — the capture was never
+   reached (nothing in the run resumed a SHARED suspended activation), or it was reached and DECLINED because
+   no delta owned the swap, in which case the hook is live and the arm that adopts the clone's references is
+   what never ran. An entry count alone reports both as the same zero.
+   `Calls` IS NOT `Asks` AND THIS READER MUST NOT PHRASE IT AS ONE: cow.c raises a state kind's ask only after
+   `cow_hooks_off() || !g_current`, so that zero means "not reached under a running flow", while these are
+   raised before any gate cow.c owns and this zero means "not reached".
+   THE GAPS ARE NOT ADDED AND ARE NOT A RATIO. The generator producer is handed its delta and its only early
+   return is the dedup-REPLACE of a re-fork inside one flow; the async producer is a hook whose only early
+   return is the decline. Same arithmetic, two different facts.
+   THE GENERATOR PAIR IS SAID TO ARM THE COUNTING AND NOT THE REACHABILITY, and the distinction is the whole
+   value of printing it: the two sub-kinds share this composer, cow.c's accessor and its one entry
+   constructor, so gen recording while async reads zero proves the counting reaches this line and the async
+   zero is a fact about the run. Their CALLERS are different — the scheduler's fork assembly against the
+   interpreter's await-resume — so it is no evidence whatever that the async hook can be reached, and a
+   sentence that let it read as one would be a control for a proposition nobody tested. */
+function coroSwapReading(b) {
+  const g = `generator ${b.coroSwapGenMade}/${b.coroSwapGenCalls}`;
+  const a = `async ${b.coroSwapAsyncMade}/${b.coroSwapAsyncCalls}`;
+  const ag = `async generator ${b.coroSwapAgenMade}/${b.coroSwapAgenCalls}`;
+  const arming = b.coroSwapGenMade > 0
+    ? `the generator half recorded, so this census reaches the line and the async reading is about the run`
+    : `NEITHER sub-kind recorded, so nothing here is armed and the async zero is not yet a fact about the run`;
+  return `; coroutine-activation swaps — ${g}, ${a}, ${ag} (entries/calls, never a ratio: the generator and ` +
+         `async generator gaps are replacements inside one flow and the async gap is declines) — ` +
+         (b.coroSwapAsyncMade > 0
+           ? `the async capture RECORDED, so the clone-ownership arm ran`
+           : b.coroSwapAsyncCalls > 0
+             ? `the async capture was REACHED and every call DECLINED — no delta owned the swap, so the hook ` +
+               `is live and the clone-ownership arm still never ran`
+             : `the async capture was NEVER REACHED — nothing in this run resumed a SHARED suspended async ` +
+               `activation, which is a statement about what the run DID and not about the capture`) +
+         `; ${arming}`;
+}
+function censusReading(out) {
+  const h = lastTwo(out, "@HEAP", heapFields(), "solver/result.c's result_heap_json");
+  const w = lastTwo(out, "@SWAP", swapFields(), "solver/result.c's result_swap_json");
+  const c = lastTwo(out, "@COLD", coldFields(), "solver/result.c's result_cold_json");
+  /* AND AN ABSENT @COLD STREAM IS AN ABSENCE, WHICH THIS GUARD IS AND THE DEREFERENCE ABOVE IT WAS NOT. The
+     banner over this reader states it — "a stage that drives no scheduler prints none of these and for that
+     stage the silence is expected" — and `h`, `w` and the cold arms below are all reached through `if (…)`,
+     while the internal-truth checks were reading `c.a` off a `lastTwo` that returns NULL for exactly that
+     stage. A TypeError there is not this file refusing a broken census; it is the reader falling over on the
+     one input its own contract says to expect, and it names neither the marker nor the stage. */
+  if (c) {
+    /* RAM pressure's limit is a named state (solver/engine.h's engine_set_ram_share): one of the seven sources,
+       and "none" exactly when there is no limit for the share to be of. Its sales are engine_reclaim_tail sales,
+       so they never exceed `sold`; a release build compiles out the engine's own assert of that. */
+    for (const x of [c.a, c.b]) {
+      const arms = Object.keys(x.ramLimitSource), src = arms.length === 1 && x.ramLimitSource[arms[0]] === 1 ? arms[0] : null;
+      if (!["wasm-heap-max", "rlimit-as", "memcg", "growth-refused", "platform-room", "rlimit-data", "none"].includes(src) ||
+          (src === "none") !== (x.ramLimitKiB === 0) || x.pressureSold > x.sold)
+        throw new Error("[stages] the @COLD census reports RAM pressure's limit as " +
+                        `${JSON.stringify(x.ramLimitSource)} ` +
+                        `at ${x.ramLimitKiB} KiB with ${x.pressureSold} pressure sale(s) of ${x.sold} — the source ` +
+                        `is one arm counting 1 of wasm-heap-max, rlimit-as, memcg, growth-refused, platform-room, rlimit-data or none, ` +
+                        `none exactly ` +
+                        `when the ` +
+                        `limit is 0, and every ` +
+                        `pressure sale is one of the sales`);
+      /* The refused compositions between steps, one bucket per refused request's bit length, partition
+         `restRefusals`. */
+      censusHistRows(x, "restRefusedBits", "restRefusals", "solver/engine.c's REST_REFUSED_BUCKETS bit lengths");
+    }
+    /* The parked members' cross-session gaps (solver/cold.h's ColdParkCross): each kind counts replaying members
+       once, so every count is a positive integer no larger than `parkCrossReplays`. */
+    for (const x of [c.a, c.b])
+      for (const [kind, n] of Object.entries(x.parkCrossGaps))
+        if (!Number.isInteger(n) || n < 1 || n > x.parkCrossReplays)
+          throw new Error(`[stages] the @COLD census counts ${n} replaying member(s) with the cross-session gap ` +
+                          `\`${kind}\` against ${x.parkCrossReplays} replaying in all — each member counts a kind once`);
+    /* The floor's component records by owner class partition `floorChainStubRecKiB`: each class row's KiB is its
+       bytes rounded down, so the rows sum to the total less under one KiB per row; its unwritten part is within it. */
+    /* So do the frozen chains' records now (`chainRecKiB`), and the entries freezes have frozen (`recFrozenKiB`,
+       their entries `recFrozen`, the equal ones `recFrozenSame`). */
+    for (const x of [c.a, c.b])
+      for (const [obj, total, n] of [["floorChainStubRecByClass", "floorChainStubRecKiB", null],
+                                     ["chainRecByClass", "chainRecKiB", null],
+                                     ["recFrozenByClass", "recFrozenKiB", "recFrozen"]]) {
+        const rows = Object.entries(x[obj]);
+        const kib = rows.reduce((t, [, r]) => t + r[1], 0), cnt = rows.reduce((t, [, r]) => t + r[0], 0);
+        const same = rows.reduce((t, [, r]) => t + r[2], 0);
+        if (rows.some(([, r]) => r.length !== 4 || r[2] > r[0] || r[3] > r[1]) ||
+            kib > x[total] || kib + rows.length < x[total] || (n && (cnt !== x[n] || same !== x.recFrozenSame)))
+          throw new Error(`[stages] the @COLD census's ${obj} ${JSON.stringify(x[obj])} does not partition ${total} ` +
+                          `${x[total]}${n ? ` and ${n} ${x[n]} (equal ${x.recFrozenSame})` : ""}: each row is [records, KiB, unwritten records, KiB] ` +
+                          `with the unwritten part within it, and the KiB sum to ` +
+                          `the total less under one per row`);
+      }
+    /* The floor's live bytes by owner partition `floorLiveKiB` exactly: every row is a KiB count of at least 0 and
+       the engine writes `unnamed` as the remainder (solver/engine.c's engine_floor_owners_json). */
+    /* So does this census's own partition `liveKiB`. */
+    for (const x of [c.a, c.b])
+      for (const [obj, total] of [["floorOwnersKiB", "floorLiveKiB"], ["liveOwnersKiB", "liveKiB"]]) {
+        const rows = Object.entries(x[obj]);
+        if (!rows.length || rows.some(([, v]) => !Number.isInteger(v) || v < 0) ||
+            rows.reduce((t, [, v]) => t + v, 0) !== x[total])
+          throw new Error(`[stages] the @COLD census's ${obj} ${JSON.stringify(x[obj])} does not partition ` +
+                          `${total} ${x[total]}: each owner is a KiB count of at least 0 and \`unnamed\` is the ` +
+                          `remainder`);
+      }
+    /* Each partition's `js` row is partitioned again by what holds it inside the runtime, `unwalked` the
+       remainder (solver/engine.c's engine_js_owners_json). */
+    for (const x of [c.a, c.b])
+      for (const [obj, owners] of [["floorJsOwnersKiB", "floorOwnersKiB"], ["jsOwnersKiB", "liveOwnersKiB"]]) {
+        const rows = Object.entries(x[obj]);
+        if (!rows.length || rows.some(([, v]) => !Number.isInteger(v) || v < 0) ||
+            rows.reduce((t, [, v]) => t + v, 0) !== x[owners].js)
+          throw new Error(`[stages] the @COLD census's ${obj} ${JSON.stringify(x[obj])} does not partition ` +
+                          `${owners}.js ${x[owners].js}: each row is a KiB count of at least 0 and \`unwalked\` ` +
+                          `is the remainder`);
+      }
+    /* The `frames` row by each heap call frame's bit length, rows `[frames, KiB]` rounded down, so their KiB lie
+       within that row by under one per row (solver/engine.c's engine_live_js_frame_bits_json). */
+    for (const x of [c.a, c.b]) {
+      const rows = Object.values(x.jsFrameBits), kib = rows.reduce((t, r) => t + r[1], 0);
+      if (rows.some(r => r.length !== 2 || r.some(v => !Number.isInteger(v) || v < 0) || r[0] === 0) ||
+          kib > x.jsOwnersKiB.frames || kib + rows.length < x.jsOwnersKiB.frames)
+        throw new Error(`[stages] the @COLD census's jsFrameBits ${JSON.stringify(x.jsFrameBits)} does not ` +
+                        `partition jsOwnersKiB.frames ${x.jsOwnersKiB.frames}: each row is [frames, KiB] with at ` +
+                        `least one frame, and the KiB sum to the row less under one per row`);
+    }
+    /* The members by snapshot bytes, by birth and by re-execution work partition `membersCounted`, each row
+       `[members, snapshot KiB, recipe KiB]` (solver/engine.c's engine_members_json); the values' records lie within
+       `jsRecords`, each row rounded down (engine_concolic_records_json). */
+    for (const x of [c.a, c.b]) {
+      for (const obj of ["memberSnapBits", "memberBorn", "memberReworkBits"]) {
+        const rows = Object.values(x[obj]);
+        if (!rows.length || rows.some(r => r.length !== 3 || r.some(v => !Number.isInteger(v) || v < 0)) ||
+            rows.reduce((t, r) => t + r[0], 0) !== x.membersCounted)
+          throw new Error(`[stages] the @COLD census's ${obj} ${JSON.stringify(x[obj])} does not partition ` +
+                          `membersCounted ${x.membersCounted}: each row is [members, snapshot KiB, recipe KiB] ` +
+                          `and the members sum to it`);
+      }
+      const conc = Object.values(x.concolicKiB);
+      if (conc.length !== 6 || conc.some(v => !Number.isInteger(v) || v < 0) ||
+          conc.reduce((t, v) => t + v, 0) > x.liveOwnersKiB.jsRecords + conc.length ||
+          !Number.isInteger(x.concolicRecords) || x.concolicRecords < 0)
+        throw new Error(`[stages] the @COLD census's concolicKiB ${JSON.stringify(x.concolicKiB)} over ` +
+                        `${x.concolicRecords} record(s) is not six KiB rows within jsRecords ` +
+                        `${x.liveOwnersKiB.jsRecords}`);
+    }
+    /* THE MEMBER-SIDE SUBSET CHAIN, CHECKED HERE FOR THE REASON THE @WFQ PAIRS ARE CHECKED IN THEIR OWN
+       READER: solver/result.c asserts `can_deliver <= stack_empty <= flows` in a DCHECK that is compiled out
+       of a release build, and this reader still runs on that build's bytes. The three rows are one walk of one
+       frontier — `canDeliver` is the reply-delivery arm's whole guard and `stackEmpty` its left conjunct — so
+       an excess is not a large number, it is two sums over different populations, and every sentence composed
+       out of the pair below would then be a reading of the disagreement rather than of the run. */
+    for (const x of [c.a, c.b])
+      if (x.canDeliver > x.stackEmpty || x.stackEmpty > x.live)
+        throw new Error(`[stages] the @COLD census reports ${x.canDeliver} member(s) that can DELIVER a reply, ` +
+                        `${x.stackEmpty} whose execution context stack is empty and ${x.live} live — the ` +
+                        `first is the reply-delivery arm's whole guard and the second its left conjunct, ` +
+                        `counted in one pass of cold_census over one frontier, so this is two sums over ` +
+                        `different populations and not a frontier state.`);
+    /* AND THE REPLAY LEDGER'S IDENTITY, FOR THE SAME REASON AND WITHIN ONE SAMPLE ONLY. solver/result.c
+       asserts it where all three rows are in one hand and that DCHECK is compiled out of the build this
+       reader's bytes come from, so the three rows reach a human and — until this line — no automated reader.
+       KIND AND UNIT, READ OFF THE ACCESSOR AND NOT THE KEYS (solver/decide.h states both beside
+       `decide_replay_stats`, whose body is three plain static reads with no division behind it): all three
+       are LIFETIME counts over the SESSION, so they are differenceable between two samples of one session —
+       and `replayHits` and `replayLeftArms` are ARMS (decision-vector slots) while `replayLeft` is EVENTS,
+       one per divergence whatever it abandoned. The middle name reads as arms and is not, which is the
+       `svcMax` shape and the reason this comment states the unit rather than the row's spelling.
+       IT IS CHECKED PER SAMPLE AND NEVER ACROSS THE PAIR. §Testing: an identity holds WITHIN one sample and
+       nowhere else, and this session has already paid for the other reading — two rows taken at two ends of a
+       run were differenced into a contradiction that held of no quantity, and three mechanisms were written
+       down for it before the file's own owner read the constant that explained it. `lastTwo` hands back the
+       last census and the middle one, which may be two different SESSIONS of one stdout (`censusSessions`
+       exists because the host takes one runtime down and brings another up), so a difference of these rows
+       across the pair is a number about nothing. Each sample is asked alone.
+       BOTH CLAUSES, BECAUSE `replayLeftArms >= replayLeft` ALONE PERMITS `replayLeft == 0` BESIDE A NON-ZERO
+       SUM — which is what a counter incremented on the wrong side of dec_leave_path's early return produces,
+       and it is the one state a single-clause check would pass. Both come from that function's own
+       precondition (`g_c < dec_total()`, so every divergence abandons at least one arm). A break publishes
+       `replayLeftArms` as a loss no `replayLeft` accounts for, or a divergence that abandoned nothing. */
+    for (const x of [c.a, c.b])
+      if (x.replayLeftArms < x.replayLeft || (x.replayLeft === 0) !== (x.replayLeftArms === 0))
+        throw new Error(`[stages] the @COLD census reports replayLeft ${x.replayLeft} divergence event(s) ` +
+                        `abandoning replayLeftArms ${x.replayLeftArms} arm(s) — every call of ` +
+                        `dec_leave_path abandons AT LEAST ONE arm (its precondition is that the cursor is ` +
+                        `short of the end), so the arm total can be neither smaller than the event count nor ` +
+                        `zero beside a non-zero one. The two are counted at one site two lines apart and are ` +
+                        `read here out of ONE census, so this is the ledger and not the sampling: one of the ` +
+                        `two increments is on the wrong side of that function's early return. They are about ` +
+                        `to be published as the statement of what this session's resume did with its ` +
+                        `recorded path (\`replayHits\` ${x.replayHits} arm(s) honoured).`);
+  }
+  const parts = [];
+  if (h) {
+    const grew = (k) => h.b[k] - h.a[k];
+    /* FRAGMENTING AND LEAKING ARE NAMED APART rather than both reported as "memory grew", because engine.h
+       states the difference and it is the whole of what a reader does next. */
+    censusResidue(h.a);
+    parts.push(`heap: live ${h.b.cLiveKiB} KiB / arena ${h.b.arenaKiB} KiB` +
+               (censusResidue(h.b) === null ? `` : ` / allocator residue ${h.b.cResidueBytes} B`) +
+               (grew("arenaKiB") > 0 && grew("cLiveKiB") <= 0
+                 ? ` — arena grew ${grew("arenaKiB")} KiB while live did NOT, which is FRAGMENTATION and not a leak`
+                 : grew("cLiveKiB") > 0 ? ` — live grew ${grew("cLiveKiB")} KiB` : ` — flat`) +
+               /* THE THREE REALM NUMBERS ARE PRINTED AS ONE SENTENCE, because reading the live one alone is
+                  the mistake this row exists to stop. The verdict is the comparison and never the count. */
+               `; child realms ${h.b.childRealms} live / ${h.b.childRealmsPeak} peak / ` +
+               `${h.b.childRealmsMade} made` +
+               /* AND THE THIRD ARM IS SPLIT BY THE ASK, BECAUSE `made == peak` IS TWO STATES AND THIS LINE
+                  USED TO REPORT THEM AS ONE. It read "NOT ONE RECLAIMED … which is the ceiling" for both a
+                  release that never ran and a realm a PARKED FLOW is legitimately holding — `window` is on
+                  window_proxy.c's PROXY_VALS, so a forking run dups the child's Window into every arm's COW
+                  delta and §NO BOUNDS never terminates those arms. Those take opposite work: one is a defect
+                  with a single localisation, the other is the expected steady state until the frontier drains,
+                  and a verdict that cannot tell them apart is red on every forking run and becomes furniture.
+                  `destroyStep9Releases` is the discriminator (HTML §7.5.10 "Destroying documents" step 7,
+                  counted where it is performed), published BESIDE the comparison rather than replacing it:
+                  relocating the number would have changed what it means and left the old meaning unread. */
+               (h.b.childRealmsMade === 0
+                 ? ` — none built, so this run says nothing about reclamation`
+                 : h.b.childRealmsMade > h.b.childRealmsPeak
+                   ? ` — RECLAIMED: at least one realm died while others were being made`
+                   : h.b.destroyStep9Releases === 0
+                     ? ` — NOT ONE RECLAIMED and §7.5.10 step 7's release NEVER RAN: no navigable stopped ` +
+                       `naming its Document, which is a DEFECT with one localisation`
+                     : ` — NOT ONE RECLAIMED, and step 7's release ran ${h.b.destroyStep9Releases} time(s): ` +
+                       `UNATTRIBUTABLE here, because a parked arm's COW delta holding the child's Window is ` +
+                       `correct and reads the same as a leak from this line`) +
+               /* AND WHO IS HOLDING THEM, WHICH THE THREE COUNTS ABOVE CANNOT SAY. They establish THAT a realm
+                  is held; this says by HOW MANY, and that separates two repairs of very different size — see
+                  core/frame/navigable.h. Flat and O(1) while flows run to thousands points at a single edge no
+                  hook can declare (JS_SetContextMarkHook is per-REALM and the per-flow COW delta dups through
+                  none), which is bounded work; scaling with the flow count points at the flows themselves,
+                  which §NO BOUNDS never terminates, and that makes the ceiling structural. Printed with the
+                  frontier's own size on the same line so the reader can ask which it is without a second run.
+                  -1 IS THE EMPTY SET AND IS SAID IN WORDS, never rendered as a refcount: a live realm cannot
+                  be at zero references, so the producer uses a value the data cannot take, and printing it raw
+                  would put a number that is not a count where a count belongs. */
+               ((censusRefSites(h.a), censusRefSites(h.b), h.b.childRealms === 0)
+                 ? `; no realm live to hold`
+                 : `; held by ${h.b.childRealmRefsMin}..${h.b.childRealmRefsMax} ref(s) each, ` +
+                   `${h.b.childRealmRefsTotal} in total`) +
+               /* AND BY WHOM, which none of the numbers above can say: they establish THAT a realm is held and
+                  by how many, and a reader who wants to give one back needs an ORIGIN to aim at — an edge
+                  removed and an edge never taken read alike in a total. The map is keyed by the engine
+                  function that took the reference (core/frame/navigable.h), its value is that origin's
+                  `[min, max, total]` across the live realms, and `null` is a build that watches no references
+                  at all, which is a different fact from a run with nothing to attribute.
+                  ORDERED BY WEIGHT AND SPREAD ONLY WHERE IT DIFFERS, because the whole reading so far is that
+                  every realm holds the identical count: a row printing `4001` for every realm says more by
+                  saying it once, and a row whose ends differ is the first thing that would refute it. */
+               (h.b.childRealms === 0
+                 ? ``
+                 : h.b.childRealmRefSites === null
+                   ? `; this build watches no references, so no origin is named`
+                   : `; taken by ` +
+                     Object.entries(h.b.childRealmRefSites)
+                       .sort((a, b) => b[1][2] - a[1][2])
+                       .map(([site, [lo, hi, tot]]) =>
+                            `${site} ${tot}` + (lo === hi ? `` : ` (${lo}..${hi} each)`))
+                       .join(", ") +
+                     `; ${h.b.childRealmRefsReleased} given back`) +
+               `; ${h.b.trampFrames} heap frame(s), ${h.b.stepMachines} suspended builtin(s) of ` +
+               `${h.b.mallocBytes} B the runtime holds`);
+    /* WHICH KIND GREW, WHICH IS THE COMPARISON result_heap_json'S OWN COMMENT DESCRIBES AND NOTHING PERFORMED.
+       "A climbing `allocations` with a flat `objects` is memory no GC object owns — an atom, a string, a
+       property table, a bytecode function — and each of those has a different owner and a different place
+       where the owner forgot to let go." Every one of those kinds was emitted on every census of every run
+       and no reader had ever compared two of them. */
+    const top = biggest([["allocations", h.b.allocations - h.a.allocations],
+                         ["atoms", h.b.atoms - h.a.atoms],
+                         ["objects", h.b.objects - h.a.objects], ["shapes", h.b.shapes - h.a.shapes]]);
+    parts.push(`heap kinds: ${top[1] > 0 ? `${top[0]} grew most (+${top[1]})` : `nothing grew`}` +
+               (h.b.allocations > h.a.allocations && h.b.objects <= h.a.objects
+                 ? `, and allocations climbed with objects FLAT — memory no GC object owns`
+                 : ``));
+  }
+  if (w)
+    parts.push(`swap: ${w.b.installs} switches over ${w.b.entries} delta entries, ${w.b.mean} each and ` +
+               `${w.b.worst} at the worst; chains holding ${w.b.heapSegs} heap segment(s) ` +
+               `(${w.b.heapSegEntries} entries) + ${w.b.domSegs} DOM (${w.b.domSegEntries})` +
+               (w.b.heapSegs > w.a.heapSegs ? ` and still growing` : ``) +
+               cowStateReading(w.b) + cowHostRecSiteReading(w.b) + coroSwapReading(w.b));
+  if (c) {
+    parts.push(retiredReading(c.b));
+    /* WHAT THE PARKED FRONTIER WEIGHS AND WHICH HALF OF IT — the pager's own trade, and the reason
+       result_cold_json splits per-flow from shared: the first multiplies by the frontier's size and the second
+       does not, so a frontier that is expensive because it is BIG and one that is expensive because its shared
+       prefixes are huge take opposite work. Neither total had a reader, nor did any of the rows they are made
+       of. */
+    parts.push(`frontier weight: ${c.b.perFlowKiB} KiB per-flow (largest ` +
+               shareText([["decKiB", c.b.decKiB], ["headKiB", c.b.headKiB],
+                          ["domHeadKiB", c.b.domHeadKiB], ["pendKiB", c.b.pendKiB],
+                          ["flowKiB", c.b.flowKiB], ["rowsKiB", c.b.rowsKiB], ["miscKiB", c.b.miscKiB],
+                          ["layoutJobKiB", c.b.layoutJobKiB]], c.b.perFlowKiB) +
+               `) + ${c.b.sharedKiB} KiB shared (largest ` +
+               shareText([["segKiB", c.b.segKiB], ["domSegKiB", c.b.domSegKiB],
+                          ["pinSegKiB", c.b.pinSegKiB], ["decSegKiB", c.b.decSegKiB],
+                          ["dynKiB", c.b.dynKiB]], c.b.sharedKiB) + `)`);
+    /* AND WHAT IT IS MADE OF IN ENTRIES RATHER THAN BYTES, because those answer different questions: a chain
+       that is long and a chain that is heavy have different causes, and `decEntries` in particular is the
+       number that was QUADRATIC before the decision vector was shared — so a run where it climbs with the
+       frontier's size rather than with its depth is that sharing having stopped working. */
+    /* THE CENSUS INDEX IS PART OF THE `framed/live` READING AND NOT DECORATION, and solver/engine.c's
+       `g_finished` banner is where that was established — by retracting a claim this line would otherwise
+       invite. It reported a clean terminal-census gap between the runs that ever finished a flow and the runs
+       that did not, and corrected itself: `framed/live` reads EXACTLY 1.000 at the first census of every run
+       ever measured, healthy and broken alike, because a flow that has just started holds a frame. It then
+       DECAYS. So the ratio is a position in a transient, a short run's terminal census IS an early census, and
+       a separation taken at the terminal census is mostly run LENGTH. Corrected at a matched index the two
+       populations OVERLAP — a strong indicator with a known false positive at the boundary, never a test one
+       run passes.
+       This line renders the terminal census, so without the index it hands a reader exactly the number that
+       retraction is about, with nothing saying which point of the decay it is. Stating `n` costs one field
+       lastTwo already returns and makes the one legitimate comparison — against another run AT THE SAME
+       INDEX — the only one the line invites. No band is printed: the indices those bands were measured at
+       live in that banner's prose and not in any define, so a threshold here would be a second copy of a
+       number with no reader to keep it honest. */
+    parts.push(`frontier shape (at census ${c.n} of this run — \`framed/live\` is a position in a DECAYING ` +
+               `transient, 1.000 at census 1 of every run ever measured, so it compares only against another ` +
+               `run at the SAME index): ${c.b.framed} framed of ${c.b.live} live, ` +
+               `${c.b.decEntries} decision + ${c.b.headEntries} heap + ${c.b.domHeadEntries} DOM head ` +
+               /* `pend` IS A REGISTER LENGTH AND NOT A DEBT, and rendering it as one cost a reading. It sums
+                  every entry of every live flow's register whatever state it is in — outstanding, ALREADY
+                  ANSWERED and awaiting that flow's own delivery, declined, synchronous — so it stood at
+                  299306 beside `owed 0` and `blocked 0` in the same census, which read as a contradiction and
+                  was not one. The debt is `replyOutstanding` and the RATE is the `reply` pair below.
+                  AND ONE OF THOSE FOUR STATES IS NOW SPLIT OUT BESIDE IT, because naming the collapse did not
+                  end it: a reader still had to choose which of the four a rising `pend` was, and the two
+                  answers that mattered — a host that never paid, and a frontier drowning in replies nobody
+                  took — are the two that take opposite work. `pendReady` is the second, in the unit
+                  `deliver-one-reply` consumes, so the arm and its debt are finally on one line. The rest of
+                  `pend` is what the host is still owed plus the synchronous and declined entries, which is why
+                  this prints both rather than the difference. */
+               `entries, ${c.b.jobs} queued job(s), ${c.b.pend} pending register entr(ies) ` +
+               `(${c.b.pendReady} awaiting their own flow's delivery), ` +
+               `${c.b.dynBodies} shared program(s); frozen: ${c.b.pinSegs}/${c.b.pinSegEntries} pin, ` +
+               `${c.b.decSegs}/${c.b.decSegEntries} decision`);
+    /* AND WHO COULD TAKE ANY OF THAT, WHICH IS THE HALF THE LINE ABOVE COUNTS IN THE WRONG UNIT. `pendReady`
+       is over ENTRIES and so is silent about eligibility; solver/engine.c guards the reply-delivery arm on
+       `flow_stack_empty(f) && flow_pending_ready(f)`, and those two rows are that guard and its left conjunct
+       counted over MEMBERS. Without them a debt of hundreds of thousands of answered entries beside
+       `deliver-one-reply: 0` has two opposite readings and the census could state neither: the members that
+       may take a reply are not being CHOSEN (an ordering finding, and the @WFQ census's `delivReady`/
+       `delivWGap` are where it is read), or there are almost none because the frontier is INSIDE its programs
+       (a resume-seam finding, which no re-pricing of a weight term touches).
+       IT IS RENDERED ON EVERY CENSUS AND NOT ONLY WHERE THE DEBT IS LARGE, for the reason the @WFQ leader row
+       is: computed on one arm and dropped on the others it would be a reading with a writer and no reader on
+       most runs, which is the defect this whole instrument exists to end.
+       `stackEmpty` IS NOT `live - framed` AND THE DIFFERENCE IS THE POINT. flow_stack_empty has a second half
+       — HTML §4.12.1.1 "Processing model"'s prepare the script element ends "Otherwise, immediately execute
+       the script element el, even if other scripts are already executing", so that program runs INSIDE the one
+       that inserted it and the stack has NOT emptied across it — and a member holding such a row at its cursor
+       has no live frame and a non-empty stack. So `framed` bounds this row and never counts it, which is why
+       the engine asks the predicate rather than the field, and why the gap between the two is reported here
+       instead of being subtracted into silence. */
+    const immediate = c.b.live - c.b.framed - c.b.stackEmpty;
+    parts.push(`reply eligibility: ${c.b.stackEmpty} of ${c.b.live} member(s) stand with an EMPTY JavaScript ` +
+               `execution context stack (${c.b.framed} are inside a program` +
+               (immediate > 0
+                 ? `, and ${immediate} more hold an immediately-executed row at the cursor, which is a ` +
+                   `non-empty stack with NO live frame — HTML §4.12.1.1 "Processing model"`
+                 : ``) +
+               `), of which ${c.b.canDeliver} hold a reply they could take` +
+               (c.b.pendReady === 0
+                 ? ` — there is no undelivered reply on this frontier, so the arm having nothing to do is not ` +
+                   `a finding`
+                 : c.b.canDeliver === 0
+                   ? ` — so the ${c.b.pendReady} answered entr(ies) awaiting delivery are held by NOBODY who ` +
+                     `may take one, and no ordering change reaches them: the frontier is inside its programs ` +
+                     `and this is a resume-seam reading, not a WFQ one`
+                   : ` — so the delivery arm IS reachable and whether it runs is a question about the ORDER, ` +
+                     `which the @WFQ census's delivReady/delivWGap answer and this pair cannot`));
+    /* AND WHETHER THE HOST PAID, WHETHER THE DOCUMENT GOT ANYWHERE, AND WHAT THE INHERITED DRIVES DID — three
+       questions the frontier's size cannot answer and which each have a row that nothing read. `deepest`
+       against `completed` says whether this document reaches its later programs at all; `orphanClaimsUnmet` is
+       the cold round trip's loss, exactly.
+       AND THERE ARE TWO DOORS, WHICH IS WHAT THIS LINE USED TO SAY WITH ONE NUMBER. It read `N/M asks paid`
+       under a caption asking whether "a waiting frontier is waiting because of the RANKING or because nobody
+       paid it" — the GENERAL question — while the pair it printed counts SYNCHRONOUS cross-instance
+       rendezvous alone (engine.c's `mint_req`: two callers, both FLOW_PENDING_HOSTREQ). A document with no
+       cross-document read therefore prints `0/0` for ever, correctly, and a reader took the general answer
+       from it and reported that nothing is ever asked of the host. CLAUDE.md: a coverage figure states WHAT
+       IT IS A FRACTION OF, in the same line, or it is not a coverage figure — so each ratio now names its
+       door, and the reply door has a ratio to name. */
+    parts.push(`payment: sync ${c.b.hostAnswered}/${c.b.hostAsked} rendezvous paid` +
+               /* AND HOW MANY PEER TIMELINES ANSWERED BEYOND THE FIRST, which is a different population and
+                  used to be added into the numerator above — a peer holding four timelines then read as four
+                  payments for one ask, and the ratio this line exists to show was three times the truth. */
+               (c.b.hostAnswersExtra ? `, +${c.b.hostAnswersExtra} extra peer-timeline answer(s)` : ``) +
+               (c.b.hostAnswersLate ? `, ${c.b.hostAnswersLate} refused after close` : ``) +
+               /* And how many asks a register let go of unanswered (Fetch §2 Infrastructure's abort or
+                  terminate a fetch controller): never paid to a flow and not a failure to pay, so without this
+                  the ratio above reads as a host falling behind by the sends the page itself aborted. */
+               (c.b.hostTerminated ? `, ${c.b.hostTerminated} let go` : ``) +
+               (c.b.pagedReqs ? `, ${c.b.pagedReqs} taken by a sale` : ``) +
+               /* AND THE REPLY DOOR, WHICH IS THE ONE §Learning-from-replies CALLS THE POINT AND WHICH THIS
+                  LINE HAD NO NUMBER FOR AT ALL. A record enters the set the host is shown when its (method,
+                  url) pair completes and leaves it answered, so this ratio is over RECORDS — the same unit
+                  `engine_provide` returns and the same unit `pend` is a length of.
+                  AND IT IS READ AGAINST `deliver-one-reply`, WHICH IS THE HALF IT CANNOT SEE. A payment is the
+                  value reaching the REGISTER; the flow still has to take it, and that take is a step-unit arm
+                  the histogram beside this already counts. `asked == answered` with that arm at 0 is a
+                  document being paid in full and consuming nothing — measured exactly so on the wasm smoke at
+                  74eb1d62, where the reply-dependent probe rows (fetch, then-chain, clone-body, body-bytes,
+                  body-iso) were all 0 and 55% of the frontier's per-flow memory was undelivered replies.
+                  THAT IS A PREDICATE ON THE ARM BEING ZERO AND IT IS NOT A RATIO, WHICH IS A DISTINCTION THIS
+                  SENTENCE DID NOT MAKE AND SOMEBODY THEN NEEDED. This pair is per RECORD; the arm is per
+                  NAMING — pending_fork gives the sibling a new array naming the SAME record and each arm owes
+                  its own delivery — so on a forking document the arm may legitimately EXCEED `answered`, and
+                  the quotient of the two is a percentage of nothing. It was taken as one: 998 arm runs against
+                  24636 answered records was relayed as "about 4% consumed". The denominator in the arm's unit
+                  is `pendReady` on the frontier-shape line above. */
+               /* THE FOUR ENDS REPLACE THE BARE PAIR HERE — see `replyDoorReading`, which holds the
+                  partition assert and the measurement that says why the gap needed one. */
+               replyDoorReading(c.b) +
+               bundleShareReading(c.b) +
+               `; programs: deepest ${c.b.deepest}, completed ${c.b.completed}` +
+               `; forks ${c.b.forks}` +
+               /* THREE STATES, THREE SENTENCES — and the middle one is why this is not a ternary. `no inherited
+                  drives in this session` was printed for BOTH "a rebuild ran and carried none" and "no residue
+                  was handed to this session at all", which is a claim about drives made out of a question that
+                  was never asked. solver/result.c calls UNMET the verdict, so a reader taking that sentence at
+                  face value reads a clean bill out of a session with no cold tier in it. `resumed` is the
+                  positive statement that separates them, which is the whole reason it is a row of its own. */
+               (c.b.resumed === 0
+                 ? `; no residue was handed to this session, so the drive verdict is not a reading`
+                 : c.b.orphanClaims
+                   ? `; inherited drives ${c.b.orphanClaims} rebuilt, ${c.b.orphanClaimsMet} met, ` +
+                     `${c.b.orphanClaimsUnmet} UNMET`
+                   : `; a rebuild ran and carried no inherited drives`));
+    /* WHICH ARMS OF THE COLD GRAMMAR THE REBUILD ACTUALLY RAN — a question the drive verdict above cannot
+       answer and which had no reader at all. `resumed` says a rebuild happened; the sentence above says what
+       it did for INHERITED DRIVES; neither says how much of the READ HALF of the cold tier the residue
+       exercised. cold.c's own note: "a residue of nothing but 'f' records exercises neither park_unhex nor
+       solve_resume_candidate nor the probe" — so a rebuild that landed four thousand flows and touched no
+       segment, no candidate and no foreign world PROVED A QUARTER OF THE ROUND TRIP and read here as a whole
+       one. cold.h calls these four "the observable that says which ARMS of the grammar ran"; this is the
+       reader that makes them one.
+       THE UNEXERCISED ARMS ARE NAMED, AND THAT IS THE WHOLE POINT. `resumedSegs 0` beside three other numbers
+       is what a generic census rendering shows, and a bare number under a bare field name is a number
+       nobody can act on: the actionable fact is WHICH half of cold.c this session did not show to work. So
+       every arm is stated as the WORD for what it rebuilt, and the ones that did not run are named again with
+       the record letter and the mechanism, which is where a reader has somewhere to go.
+       ONLY UNDER `resumed`. Under `resumed: 0` the four zeroes are the true decomposition of a rebuild that
+       did not happen, so reporting them as arms that failed to run would be the two-states-one-number defect
+       solver/result.c added the `resumed` row to END, rebuilt one layer up inside its reader.
+       AND THE COUNTS ARE STATED ONCE. The `carried no inherited drives` arm above used to spell `resumedFlows`
+       and `resumedCands` itself, which put two of these four numbers in this report under two names and only
+       in one of the three drive states — the drift result.c refuses `resumedOrphans` for, and a decomposition
+       that vanishes in exactly the state where `orphanClaimsUnmet` is the verdict.
+       SEGMENTS AND WORLDS ARE NOT FLOWS, so the four are listed as four arms and never summed. cold.c asserts
+       `flows + cands` IS the landed-flow count, and says of a 'w' record "IT IS NOT A FLOW and is deliberately
+       outside `flows`". */
+    if (c.b.resumed !== 0) {
+      const arms = [["segments", c.b.resumedSegs, "'s' — the shared decision prefixes every flow stands on"],
+                    ["flows", c.b.resumedFlows, "'f' — exploration flows"],
+                    ["candidates", c.b.resumedCands, "'c' — @S candidate sessions, solve_resume_candidate"],
+                    ["foreign worlds", c.b.resumedWorlds, "'w' — peer timelines rebuilt through world_segment"]];
+      /* THE PRODUCER'S OWN DERIVATION, CHECKED RATHER THAN ASSUMED. result_cold_json emits `resumed` as
+         literally `flows + cands > 0`, so a census claiming a rebuild whose two flow-producing arms are both
+         zero is that composer contradicting itself, and every arm sentence below would be describing a
+         rebuild this same document says did not land anything. It throws for the reason a @COLD row that
+         solver/result.c renamed throws: the alternative is a reading composed out of a census that is
+         not internally true. */
+      if (c.b.resumedFlows + c.b.resumedCands === 0)
+        throw new Error(`[stages] the @COLD census says resumed=${c.b.resumed} with resumedFlows and ` +
+                        `resumedCands both 0 — solver/result.c derives that row as \`flows + cands > 0\`, so ` +
+                        `this census contradicts its own composer and the cold round trip cannot be read ` +
+                        `off it.`);
+      const dark = arms.filter((a) => a[1] === 0);
+      parts.push(`cold arms: ` + arms.map((a) => `${a[1]} ${a[0]}`).join(", ") +
+                 (dark.length === 0
+                   ? ` — every arm of the read half ran`
+                   : ` — NOT exercised, so unproven this session: ` +
+                     dark.map((a) => `${a[0]} (${a[2]})`).join("; ")));
+    }
+  }
+  const f = [];
+  for (const m of out.matchAll(/^@FORKAT (\{.*\})$/gm)) { try { f.push(JSON.parse(m[1])); } catch { /* tail */ } }
+  if (f.length) parts.push(forkReading(f[f.length - 1]));
+  /* AND WHAT THE @S HALF MET, WHICH IS THE ONE THING AN EMPTY SECURITY SURFACE CANNOT SAY ABOUT ITSELF. The
+     probe rows above say whether a sink FIRED; `@S []` has four readings that take opposite work — the page
+     never read an attacker source, a source was read but no sink RAN, a sink ran and only the page's own
+     strings arrived, or something tainted arrived behind an unforgeable check and its search waits on a
+     sender at the pinned origin — and the last of those is a parked search rendered as the same nothing as
+     never having looked. test_forced.c's own note records the measurement that forced the line
+     into existence: a full-budget run emitted 349 samples of `@S []` and 349 @WFQ lines reading `cands: 0`,
+     and neither said whether a sink had run at all. It had not — the script holding all four of them ended on
+     an uncaught throw more than a thousand statements earlier — and `_sinkReached: 0` is the one number that
+     says so. It had no reader; this is it, and it sits beside the @PAGEERR count that names the throw. */
+  const sc = metricsCensus(out, "@SCENSUS", "scensus",
+                           ["_sourceReads", "_sinkReached", "_sinkTainted", "_sinkNeedsSender"]);
+  if (sc)
+    parts.push(`@S arrivals: ${sc._sourceReads} attacker-source read(s), ${sc._sinkReached} sink(s) reached, ` +
+               `${sc._sinkTainted} with tainted input, ${sc._sinkNeedsSender} of them behind an unforgeable ` +
+               `origin check, waiting on a sender` +
+               (sc._sourceReads === 0
+                 ? ` — ZERO source reads, so an empty @S surface here says nothing about the page: no attacker `
+                   + `input was ever acquired, which is a driving gap and not a finding`
+                 : sc._sinkReached === 0
+                   ? ` — sources were read and NO sink ever ran, so an empty @S surface is a reach problem `
+                     + `rather than a page with nothing to find`
+                   : ``));
+  /* AND THE SAME FOR THE HEADLINE SURFACE, WHICH IS THE @S CENSUS'S ORPHAN-SIDE TWIN AND WAS THE HALF WITH NO
+     READER AT ALL. §What-the-tool-produces makes orphan-invoke the proposition ("a sniffer shows what FIRED;
+     this shows what the bundle CAN do but didn't"), and solver/engine.h's census is the pair that says whether
+     this engine ever got to it: `asked` is how many times a flow ran out of work and put the question,
+     `driven` is how many bodies it took. test_forced.c printed them at every sample and NOTHING in this tree
+     matched the marker — a computed writer consumed by nobody, which §A-FIELD-A-CONSUMER-DEFAULTS calls the
+     mirror of the read-with-no-writer defect and harder to see, because the value is real and asserted.
+
+     WHAT THE SERIES ANSWERS THAT A FINAL PAIR CANNOT, WHICH IS THE WHOLE REASON IT IS READ AS A SERIES:
+       1. ON THE RUNS THAT MATTER THERE IS NO FINAL PAIR. The document that carries these two numbers is
+          rendered by `result_json` and printed after run_scheduler RETURNS, so a run whose frontier does not
+          drain is killed by this file's own backstop before it gets there. On exactly the run where the orphan
+          half is stuck, the pair is computed at every sample and printed zero times. The stream survives the
+          kill; the document does not. §MEASURE-WHAT-THE-SHIPPED-PATH-WRITES: an ABSENT result and a zero
+          result are different facts and must never be averaged.
+       2. A TAKE THAT STOPPED READS IDENTICALLY TO ONE THAT WORKED. `asked 400, driven 12` at the end is either
+          a mechanism that ran throughout or one that drove twelve bodies early and has driven NOTHING since
+          while the asks kept climbing. Those take opposite work and one pair cannot separate them. Only two
+          samples separated in time say which.
+
+     A CORRECTION TO THE WRITER'S OWN COMMENT, RECORDED HERE BECAUSE THAT FILE WAS BEING EDITED BY ANOTHER LANE
+     WHEN THIS LANDED. test_forced.c says of the pair "their ONLY reader was the result document", and that is
+     FALSE: `probes_report` in the same file reads `engine_orphan_census` too and renders the three-state
+     `orphan_why` sentence out of it, so the classification NOT-ASKED / ASKED-AND-DROVE-NOTHING / DROVE-N was
+     already reachable in-process. What was true is the part that matters and is why this reader exists anyway
+     — `orphan_why` classifies ONE INSTANT, so it cannot see state 2 above, and it is composed only where the
+     fixture's own orphan probe rows exist, while the marker is printed on every sample of every document. The
+     over-claim is worth correcting rather than repeating: a reader who checked it would find the second
+     consumer, disbelieve the whole note, and miss the real gap it names.
+
+     `driven > asked` IS LEGAL AND IS NOT FLAGGED — the obvious invariant here is FALSE, and it is written down
+     because the next reader will reach for it. solver/engine.c raises `driven` at TWO sites: a fresh take
+     (after the ask), and a cold-tier RESUMED drive building its call frame, which returns before the ask is
+     ever counted. A session that inherits drives from a residue therefore raises `driven` with no `asked`
+     beside it, and an assert ordering the two would fire on the round trip working. */
+  const ocs = censusSessions(out, "@OCENSUS", OCENSUS_FIELDS,
+                             "test_forced.c's fixture_have_answers printf", OCENSUS_FIELDS);
+  if (ocs) {
+    const run = ocs[ocs.length - 1], first = run[0], last = run[run.length - 1];
+    /* THE REGIME'S KIND, ASSERTED RATHER THAN DOCUMENTED. `_sessionForks` rides a line whose other two names
+       are lifetime totals, and a shared key vocabulary is exactly what gets a regime differenced across
+       samples. A session may not change it: the ask's gate reads it, so a mid-session flip would give the two
+       counters two different meanings inside one series and every reading below would be of a quantity that
+       changed under it. This is the one statement about a quantity's KIND that a reader can check instead of
+       believe, which is why it is a line of code and not the sentence above it. It does not throw — this is a
+       reader over another process's stdout, and a stream that disagrees with itself is a finding to REPORT,
+       not a reason to stop composing the rest of the verdict. */
+    const forkFlip = ocs.filter((r) => r.some((x) => x._sessionForks !== r[0]._sessionForks));
+    const dAsk = last._orphansAsked - first._orphansAsked, dDrv = last._orphansDriven - first._orphansDriven;
+    /* THE FRONTIER'S OWN STANDING, WHICH IS WHAT MAKES `asked == 0` A VERDICT RATHER THAN A SHRUG. A session
+       that never reached the question and a session that barely ran are the same zero, and @COLD's `live` is
+       the number that splits them. It is read as a POSITIVE statement and never defaulted: with no @COLD line
+       there is no frontier reading to cite, and the sentence says that instead of implying a still frontier.
+       IT IS ONE SAMPLE AND NEVER A DIFFERENCE, WHICH IS THIS FILE'S OWN RULE AND WAS BROKEN HERE. The
+       `replayLeftArms` check above states it in as many words: "`lastTwo` hands back the last census and the
+       MIDDLE one, which may be two different SESSIONS of one stdout (`censusSessions` exists because the host
+       takes one runtime down and brings another up), so a difference of these rows across the pair is a
+       number about nothing. Each sample is asked alone." This clause read `c.b.live - c.a.live` and rendered
+       it as growth "across the same span" as the orphan pair's delta, and it is not the same span by three
+       independent measures: `lastTwo`'s `a` is the MIDPOINT and not the previous sample, @COLD is not split
+       at session boundaries while the pair beside it is READ OFF THE LAST SESSION ONLY, and the two markers
+       are emitted at different cadences. MEASURED on one archived smoke (123 @COLD samples): the frontier
+       stood at 1 at the first census and 1754 at the last, and the differenced pair reported 298 — an 83%
+       understatement rendered as the whole span. The other arm is worse because it EXCUSES: a frontier that
+       grows early and then plateaus reads ~0 here, and the sentence called that "a session that barely ran".
+       A STANDING COUNT ANSWERS WHAT THE DIFFERENCE WAS REACHING FOR and needs no second sample, which is how
+       solver/cold.h says to read the rows this sentence already cites: its `out_of_programs` family "is
+       evidence only where `live` is nonzero, and `live` is on the same line — read them together".
+       AND `live`'S OWN KIND IS STATED HERE BECAUSE IT IS STATED NOWHERE ELSE, which is the correction this
+       clause carries rather than a citation. cold.h's "A GAUGE OVER LIVE MEMBERS" is about `out_of_programs`,
+       one row down; the field this reads is declared as `long flows;` carrying a trailing comment that says
+       only "live members of the frontier" — no kind at all — so an earlier draft of this very comment
+       attributed a GAUGE declaration that does not exist. It IS a gauge, by construction rather than by
+       citation: it counts members STANDING, so it falls when they depart — which is exactly the property
+       cold.h leans on one row down when it separates that row from `deepest`/`completed`, "high-water marks
+       [that] cannot go backwards, and this one can".
+       The last census is therefore the only place it is entitled to be read. */
+    const liveStanding = c ? c.b.live : null;
+    if (forkFlip.length)
+      parts.push(`orphan census: ${forkFlip.length} session(s) on this stdout CHANGED their forking regime `
+        + `between samples, so this pair's counters do not have one meaning across their own series — the ask `
+        + `gate reads that bit. Nothing below about "never asked" is available for those sessions.`);
+    parts.push(`orphan drive: ${last._orphansAsked} ask(s), ${last._orphansDriven} body(ies) driven` +
+      (ocs.length > 1 ? ` — read off the LAST of ${ocs.length} sessions on this stdout, since solver/engine.c `
+                      + `releases both counters with the agent and last-minus-first across a restart is a `
+                      + `difference between two different sessions` : ``) +
+      (run.length < 2
+        ? `; ONE sample, so this run states a pair and not a series — whether the take is moving is the `
+          + `question this reader exists to answer and a single sample cannot answer it`
+        : `; over ${run.length} samples asked +${dAsk}, driven +${dDrv}` +
+          (last._orphansAsked === 0
+            ? (run.some((r) => r._sessionForks !== run[0]._sessionForks)
+                 ? ` — NEVER ASKED, and this session's forking regime CHANGED across its own samples `
+                   + `(${run.map((r) => r._sessionForks).join(",")}), which no reading of this pair survives: `
+                   + `the counter's meaning is not constant over the series, so neither the policy reading nor `
+                   + `the schedule reading is available. That is a defect in whoever moved the bit mid-session, `
+                   + `not a fact about orphans`
+               : !run[0]._sessionForks
+                 ? ` — NEVER ASKED, AND THIS SESSION DOES NOT FORK, so the ask's own gate returns before the `
+                   + `counter and this zero is guaranteed by POLICY. It is NOT the schedule reading below and `
+                   + `must not be read as one: it says nothing whatever about whether flows ran out of their `
+                   + `own work, about the take, or about whether this bundle ships uncalled code. The `
+                   + `conformance host begins non-forking and the shipped host begins forking, so this is the `
+                   + `zero that changes meaning between the two streams a reader compares`
+                 : ` — NEVER ASKED. engine_orphan_seed sits BELOW the three clock-driven sources, so it is `
+              + `reached only by a member that is DISPATCHED, unframed, and has no program, job, delivery, `
+              + `checkpoint or lifecycle stage left AND no rendering opportunity, no due timer and no idle `
+              + `work. (An owed reply and a close request are still BELOW it and cannot hold a member back `
+              + `from the ask. This sentence has now been wrong about that list TWICE, in opposite `
+              + `directions, from two different seed placements — it said the clock was below the rung when `
+              + `the rung was above the clock, and the owner's ordering moved the rung; the list is here `
+              + `because a NEVER-ASKED diagnostic is unreadable without it, and solver/engine.c's `
+              + `clock-arrival counters are what make this one checkable rather than remembered.) So no flow `
+              + `of this session reached the end of the work the page arranged for it AND found the page's `
+              + `own clock idle. That is the SCHEDULE and says nothing whatever about the take, the drive, or `
+              + `whether this bundle ships uncalled code — and @COLD's \`outOfProgramsAtTheLadder\` is what `
+              + `separates "nobody is standing there" from "they are standing there", with `
+              + `\`outOfProgramsAtTheLadderUnits\` beside it separating "and are not being picked" from `
+              + `"and are picked, with something ABOVE the rung due every round" — two readings that take `
+              + `opposite work and that the ask count alone cannot choose between`
+              + (liveStanding === null
+                  ? ` (no @COLD line in this run, so there is no frontier reading to say whether anything was `
+                    + `standing)`
+                  : liveStanding > 0
+                    ? ` — and ${liveStanding} member(s) were STANDING at the last @COLD census, so the `
+                      + `frontier was populated and still never reached the question. That census is a `
+                      + `different marker at a different cadence and is not split at session boundaries, so `
+                      + `it is a reading BESIDE this pair and not a measurement over the same span`
+                    : ` — and @COLD's last census had NO live member at all, so this may be a session that `
+                      + `drained or barely ran rather than one that ran and never asked`))
+            : dAsk === 0 && dDrv === 0
+              ? ` — both counters FLAT across the whole span while the session went on sampling: the frontier `
+                + `has stopped reaching the question, which is neither the take nor the page`
+              : dDrv === 0
+                ? ` — asked ${dAsk} more time(s) and drove NOTHING across the span. That is the TAKE` +
+                  (last._orphansDriven === 0
+                    ? `: JS_OrphanTakeOne's entered/is_program/bytecode filter, or the orphan-generation memo `
+                      + `answering for a heap that has moved. It is not the schedule — the frontier is asking. `
+                      + `MEASURED FIRST CAUSE: the take walks live function OBJECTS, so a body whose only `
+                      + `closure was already released is invisible to it — two documents differing ONLY in `
+                      + `whether the uncalled function outlived its defining frame gave driven 2 against `
+                      + `driven 0, 3 runs a side (solver/engine.c's residual at the take says how to check it)`
+                    : `, and it is the state a final pair cannot report: ${last._orphansDriven} bodies WERE `
+                      + `driven earlier in this session and none in the ${run.length} samples since, so the `
+                      + `take has stopped rather than never started`)
+                : ` — both rising, so the mechanism is working end to end this session`)));
+  }
+  return parts.length ? parts.join("; ")
+                      : "no @HEAP/@SWAP/@COLD/@FORKAT/@SCENSUS/@OCENSUS census in this run — a stage that " +
+                        "drives no scheduler prints none of them, so this is the absence of the signal and " +
+                        "not a reading of the run";
+}
+
+/* Every `@<kind> {json}` record a stage's engine wrote, with its optional `@<marker>#<n> ` ordinal, as
+   {tag, json}; `tag` is null, since every stage here runs one engine directly. A line that ends in such a record
+   and is not in that shape is thrown rather than dropped, so a count over text never reads 0 for a spelling
+   this reader does not know. */
+function engineRecords(out, kind) {
+  if (!/^@?[A-Z][A-Z0-9-]*$/.test(kind))
+    throw new Error(`[stages] engineRecords was asked for ${JSON.stringify(kind)}, which is not a record ` +
+                    `marker. The kind is spelled into a regex here, so a caller passing user text would be ` +
+                    `writing the pattern rather than naming a channel.`);
+  const k = kind.startsWith("@") ? kind.slice(1) : kind;
+  const TAKE = new RegExp(`^(?:@[A-Z][A-Z0-9-]*#\\d+ )?@${k} (\\{.*\\})$`, "gm");
+  const AUDIT = new RegExp(`^.*?@${k} (\\{.*\\})$`, "gm");
+  const rows = [];
+  for (const m of out.matchAll(TAKE)) {
+    let j;
+    try { j = JSON.parse(m[1]); } catch (e) {
+      throw new Error(`[stages] an @${k} line is not JSON (${e.message}): ${m[1]}. The engine composes these ` +
+                      `with one format string per marker and asserts its own buffer, so a malformed one is ` +
+                      `that composer truncated — never a line to skip past.`);
+    }
+    rows.push({ tag: null, json: j });
+  }
+  const seen = [...out.matchAll(AUDIT)].length;
+  if (seen !== rows.length)
+    throw new Error(`[stages] ${seen} line(s) of this stage's output END in an @${k} record and this reader ` +
+                    `took ${rows.length}. The ${seen - rows.length} it could not take are in a relay shape ` +
+                    `its grammar does not know — this reader speaks the direct form with an optional ` +
+                    `\`@${k}#<n> \` ordinal, and nothing else. ` +
+                    `A new relay must TEACH this grammar rather than shrink its answer, which is what the ` +
+                    `anchor this replaced did silently: it read 0 and that read as "the stage printed none".`);
+  return rows;
+}
+
+/* The engine's own statement of its slice, from solver/quantum.c's `@QUANTUM` line (the same document
+   carries as `_quantum`): the slice in engine work and the pricing clock the census's
+   microsecond rows are read on. A run that
+   printed `@COLD` drove `engine_sched_step`, whose first `quantum_begin` announces, so `@COLD` without
+   `@QUANTUM` is a broken contract and throws. Fields are asked for by name and type, so a rename fails here
+   rather than reading as a run with no denomination. */
+function quantumDenomination(out) {
+  const rows = engineRecords(out, "@QUANTUM").map(({ tag, json: j }) => {
+    if (typeof j.sliceWork !== "number" || typeof j.price !== "string" || typeof j.priceIsCpu !== "boolean")
+      throw new Error(`[stages] an @QUANTUM line is missing a field of {sliceWork:number, ` +
+                      `price:string, priceIsCpu:boolean}: ${JSON.stringify(j)}. That object is solver/quantum.c's ` +
+                      `quantum_json, which the result document carries as \`_quantum\`; fix the composer or this ` +
+                      `reader.`);
+    return { sliceWork: j.sliceWork, price: j.price.trim(), priceIsCpu: j.priceIsCpu, tag };
+  });
+  if (!rows.length) {
+    if (/^@COLD \{/m.test(out))
+      throw new Error("[stages] this run printed the @COLD frontier census and no @QUANTUM line. Every " +
+                      "`engine_sched_step` is bracketed by solver/quantum.c's slice and the first " +
+                      "`quantum_begin` announces it, so a run that reached a census reached the announce.");
+    return null;
+  }
+  /* Two instances of one binary on one host must agree: the line states compile-time constants of the host. */
+  for (const r of rows)
+    if (r.sliceWork !== rows[0].sliceWork || r.price !== rows[0].price)
+      throw new Error(`[stages] two @QUANTUM lines in one run disagree — ${JSON.stringify(rows[0])} against ` +
+                      `${JSON.stringify(r)}. They state constants of one binary on one host, so the capture ` +
+                      `holds two stages' output; the \`tag\` names which instance wrote each.`);
+  return { ...rows[0], instances: rows.length };
+}
+/* Printed at every outcome, pass included. The slice and the aging charge are engine work, so the order is a
+   function of the paths and the same on every host; what a host still chooses is where a run is cut (the CPU
+   budget and the deadlock backstop). */
+const quantumText = (q) =>
+  q === null
+    ? `[stages]   no @QUANTUM line — this stage opened no engine slice, so it has no scheduler denomination ` +
+      `rather than an unstated one`
+    : `[stages]   the engine's slice is ${q.sliceWork} units of engine work and the WFQ's aging charge is ` +
+      `work too; the census's microsecond rows are priced on ${q.price}` +
+      (q.instances > 1 ? ` — ${q.instances} instances, all agreeing` : ``) +
+      `\n[build]   no wall clock ends a slice, so the order is a function of the paths: two runs of one ` +
+      `artifact over one fixture pick the same flows.` +
+      `\n[build]   what a repeat can still move is where the run was CUT — the CPU budget and the deadlock ` +
+      `backstop end it at a point this box's speed chose — so compare totals only between runs cut alike.`;
+
+/* A DIAGNOSIS DERIVED FROM A SIGNAL THE SUBJECT DOES NOT EMIT IS A CLAIM ABOUT THE INSTRUMENT, NOT THE RUN.
+   This discriminator reads @COLD, which only a stage that drives a scheduler prints. Applied to a stage that
+   never prints one -- the two-instance ABI drive -- it concluded "has not reached engine_sched_begin's first
+   census at all" about a run that had demonstrably done cross-agent reads and delivered five messages to its
+   peer. That is the same shape as counting a marker no shipped path writes: the zero was a property of the
+   question, and it read as a confident verdict about the subject. So the absence of the signal is now reported
+   AS an absence of the signal, and the tail -- which is what a reader actually has -- is named as the evidence
+   instead. `nothing has been established` is a true statement; `it never started` was not. */
+/* WHETHER ANYTHING RETIRED, AND WHETHER THE RETIREMENT ARM WAS EVER ASKED — two facts, and the two arms below
+ * were making a claim that needs both out of a predicate that carries neither.
+ *
+ * WHAT THEY SAID. Each tested `lastRetire < 0` and printed "NOTHING HAS RETIRED IN THIS RUN AT ALL, which is
+ * the stronger statement: this is not a frontier that stopped retiring, it is one that never did". `lastRise`
+ * reads CONSECUTIVE PAIRS and never reads s[0] as a value, so -1 also covers a run that retired BEFORE its
+ * first sample and not since — the landmark words `flat/total` and `none/total` exist because of exactly that,
+ * and these two sentences were the same defect in prose, one arm over, still asserting the strong reading off
+ * the weak predicate. `finished === 0` is the strong statement and needs no series at all.
+ *
+ * AND THE SECOND FACT IS THE ONE NO COUNTER ON THIS LINE USED TO CARRY, which is why solver/result.c grew the
+ * three `stepReached*Life` rows. Its own paragraph states the conflation and names this file: "`finished` at 0
+ * with `stepReachedRenderingLife` at 0 says the retirement arm was never ASKED and the cause is upstream of
+ * this boundary; the same 0 with it LARGE says the boundary was reached and one of the ten arms ABOVE
+ * `finished` took every descent — it is the LAST of the eleven — which `stepUnitRuns` then names. Those two
+ * states were ONE string in the hung-cause verdict engine/build.mjs composes … that verdict reads
+ * `finishedFlows` and has no way to ask this question until it reads a row like this." Those two take OPPOSITE
+ * work: one sends a reader upstream of the clock boundary and the other sends them to the eleven arms at it.
+ *
+ * THE THREE ROWS ARE SUFFIX SUMS AND THAT IS WHAT MAKES THE LOWEST 0 A LOCALISATION. `stepReachedRenderingLife`
+ * is every descent that reached the chain, the next is it less the rendering rung's take, the third is that
+ * less the timer rung's — so they are NON-INCREASING and the first that reads 0 is the rung that consumed
+ * everything handed to it. The producer is explicit that the same rule is FALSE of `stepUnitRuns` read row by
+ * row, where an arm at 0 with a lower one nonzero is that rung correctly DECLINING every descent; so this
+ * function reads the suffix sums for the localisation and defers to `stepUnitRuns` for the NAME, and never the
+ * other way round.
+ *
+ * THE NON-INCREASING PROPERTY IS ASSERTED RATHER THAN ASSUMED, because every arm below rests on it and because
+ * it is the one thing that can fail without any row going missing: a rename or a reorder in the composer
+ * leaves three numbers of the right kind in the wrong order, and `censusFields` cannot see that. The engine
+ * asserts the same containment at engine_step_unit_runs where every operand is in one hand; a disagreement
+ * visible HERE and not there is the two rows having stopped describing one chain.
+ *
+ * NO DEFAULTING AND NO PRESENCE CHECK, on the contract one function up: `censusFields` has already refused any
+ * census that does not carry all four of these as numbers, so a `?? 0` here would be the plausible datum this
+ * file is largely about, standing behind a guarantee that already holds.
+ *
+ * ONE IMPLEMENTATION FOR BOTH ARMS, which is the same rule `censusFields` itself was written for. The two arms
+ * held two hand-written copies of one claim and they had already drifted in what they asserted from it — one
+ * calling it "a reading of WHERE THE WAVE IS", the other "the stronger statement" — so the substance of each is
+ * kept and the CLAIM is now made once. Module-level and handed one census, for `stepUnitReading`'s stated
+ * reason: a sentence spliced into the middle of a composer can only be exercised by running the whole build,
+ * and this one can be driven from a line off a log. */
+function retireReading(b, lastRetire, n, every) {
+  if (!(b.stepReachedRenderingLife >= b.stepReachedTimerLife &&
+        b.stepReachedTimerLife >= b.stepReachedIdleLife))
+    throw new Error(`[stages] the @COLD census reports stepReachedRenderingLife ` +
+                    `${b.stepReachedRenderingLife}, stepReachedTimerLife ${b.stepReachedTimerLife} and ` +
+                    `stepReachedIdleLife ${b.stepReachedIdleLife} — solver/result.c composes those as SUFFIX ` +
+                    `SUMS of one else-if chain, each the one before it less a rung's take, so they cannot ` +
+                    `increase. A triple that does means the three rows have stopped describing one chain, and ` +
+                    `every localisation below reads the FIRST 0 as the rung that consumed everything — which ` +
+                    `over a non-monotone triple names the wrong rung rather than failing. THE OPERANDS ARE ` +
+                    `NUMBERS BY \`censusFields\`, which has already refused any @COLD census that does not ` +
+                    `carry all three, so this cannot be an ABSENT row reading as a broken order: a caller ` +
+                    `reaching here with \`undefined\` has skipped that contract and is the defect rather than ` +
+                    `the census.`);
+  const since = n - 1 - lastRetire;
+  if (lastRetire >= 0)
+    return `finished last rose at census ${lastRetire} of ${n}, so a wave HAS completed in this run and the ` +
+           `${since} census(es) since — ${since * every} units of engine work — are the run inside the next ` +
+           `one, and THAT is the number two runs of one revision must agree on.`;
+  if (b.finished > 0)
+    return `finished stands at ${b.finished} and NOT ONE consecutive pair of these ${n} censuses rose, so this ` +
+           `run retired before its FIRST sample and not since — which is NOT "nothing retired". A pair cannot ` +
+           `see a rise that happened before the series began, which is why the landmark reads flat/${n} here ` +
+           `and none/${n} only where the counter never left zero.`;
+  if (b.stepReachedRenderingLife === 0)
+    return `NOTHING RETIRED AND THE RETIREMENT ARM WAS NEVER ASKED — finished is 0 AND ` +
+           `stepReachedRenderingLife is 0, so not one descent reached the clock chain that arm is the last of, ` +
+           `and the cause is UPSTREAM of that boundary rather than at the retirement arm. That is a reading of ` +
+           `where the members are standing and not evidence that a flow of this document cannot terminate: the ` +
+           `terminating shape is the fall-through of solver/engine.c's flow_step, which no term of the order ` +
+           `gates. ${b.unframedStepsLifetime} unframed step(s) were taken in total, so the question is what ` +
+           `consumed them before the chain, and stepUnitRuns above is where they went.`;
+  const rung = b.stepReachedTimerLife === 0
+    ? `every one of them was taken by queue-rendering-opportunity, the FIRST rung of that chain — the suffix ` +
+      `sums drop to 0 at stepReachedTimerLife`
+    : b.stepReachedIdleLife === 0
+    ? `${b.stepReachedRenderingLife - b.stepReachedTimerLife} went to queue-rendering-opportunity and the ` +
+      `remaining ${b.stepReachedTimerLife} to fire-due-timer — the suffix sums drop to 0 at ` +
+      `stepReachedIdleLife`
+    : `${b.stepReachedIdleLife} descent(s) got past BOTH clock rungs, so what took them sits between the idle ` +
+      `rung and the retirement arm and no suffix sum on this line narrows it further`;
+  return `NOTHING RETIRED AND THE BOUNDARY WAS REACHED — finished is 0 while stepReachedRenderingLife is ` +
+         `${b.stepReachedRenderingLife}, so the retirement arm WAS asked and an arm ABOVE it took every ` +
+         `descent (finished is the LAST of the eleven at or below that boundary): ${rung}. Those two are ` +
+         `opposite findings and this is the second — the cause is AT the chain and not upstream of it, so ` +
+         `stepUnitRuns above is what NAMES the arm, the suffix sums here being the only rows for which "the ` +
+         `lowest 0 is the localisation" is true at all.`;
+}
+/* Names why a killed run did not finish, from the two streams in its captured output: the @COLD frontier
+   census and the fixture's probe table. Each is read as its last sample against one a fixed number of samples
+   behind it (`HUNG_WINDOW_CENSUSES`, or half the run when that is shorter), never two adjacent ones, because
+   one re-ranking pause between adjacent samples reads as a stall. Censuses are taken at a fixed cadence of
+   engine work (`progressEvery`), so the window is a span of work and not of time. `finished` rising is not by
+   itself health: the probe table says whether the work that retired advanced any statement the fixture makes.
+   Every census row read is required through `censusFields`, so an absent row throws. The result is diagnosis;
+   the caller's verdict stays a non-pass. */
+function hungCauseCensus(out) {
+  const s = [];
+  for (const m of out.matchAll(/^@COLD (\{.*\})$/gm)) { try { s.push(JSON.parse(m[1])); } catch { /* truncated tail */ } }
+  if (s.length === 0) {
+    const lines = out.split("\n").filter(l => l.trim().length);
+    return `NOT ESTABLISHED — this stage printed no @COLD census, so this discriminator has nothing to read ` +
+           `and says nothing about why it ended without answering. A stage that drives no scheduler never ` +
+           `prints one, and for ` +
+           `that stage the absence is expected rather than a finding. The evidence is the tail: ` +
+           `${lines.length} line(s), last was ${JSON.stringify((lines[lines.length - 1] || "").slice(0, 120))}.`;
+  }
+  /* EXACTLY ONE CENSUS IS AN ANSWER AND ITS PRODUCER SAYS SO, which is why this arm no longer declines. It
+     read "only 1 @COLD census line(s) — too few to say why", and solver/engine.c's `engine_census_emit` states
+     the opposite in its own banner: "THE FIRST SAMPLE IS UNCONDITIONAL AND THAT IS LOAD-BEARING … EXACTLY ONE
+     is a frontier that has not moved ENGINE_PROGRESS_WORK units nor minted a candidate since — a wedged run,
+     said POSITIVELY, with the numbers it wedged at". The producer made that sample unconditional IN ORDER to
+     carry this state, and this reader was throwing the line away and calling the run unexplainable — which is
+     the same defect as the word below, one arm over: a verdict saying less than the evidence in its hand.
+     AND IT IS THE POPULATION A HUNG-CAUSE VERDICT IS MOST NEEDED FOR. One census means under
+     ENGINE_PROGRESS_WORK further units of engine work since the first. A run that did almost nothing is exactly the run a reader is trying to explain, so it is not
+     a boundary curiosity — it is the short-run arm of this function, reached through the same non-pass outcome
+     as every other.
+     WHAT IT STILL CANNOT SAY IS THE PAIR, AND THAT IS STATED RATHER THAN IMPLIED. Every arm below reads a
+     DIFFERENCE across a window; one census has no pair, so there is no trajectory, no difference and no
+     landmark here, and the readings that are functions of ONE census are the whole of what this state
+     supports. `stepCostReading` is not among them and is not faked from one sample.
+     AND THE ROWS ARE VALIDATED AND THE PARTITIONS CHECKED FIRST, for `censusFields`' own reason: every reading
+     below indexes the census BY NAME, so a row the composer stopped writing would be read as undefined by all
+     of them at once — the one state this file refuses to compose a verdict out of.
+     AND THIS GUARD IS WHAT A TRUNCATED READ OF THIS FUNCTION'S HEAD MISSES, WHICH IS WORTH ONE LINE BECAUSE IT
+     HAS ALREADY COST A REPORT. It sits about eleven lines below `function hungCauseCensus(`, one arm past the
+     no-census arm, so a reader who prints the head of this function and stops has the window arithmetic
+     (`a = s[n - 1 - width]`, which is `s[-1]` at n === 1) and NOT the return that makes it unreachable — and
+     the arithmetic alone reads as a `TypeError` waiting for the shortest run. It was reported as exactly that,
+     and the claim was FALSE AT BIRTH: `git show <rev>:engine/build.mjs | grep -c -F 's.length < 2'` answers 2
+     at every revision the claim was made against. The finding was the METHOD, not the code — an absence
+     published from a truncated read of the right command — and CLAUDE.md §A-BRIEF-WRITTEN-OUT-OF-A-CRASH
+     wants it recorded where the next reader will re-derive it, which is here rather than in a transcript. */
+  if (s.length < 2) {
+    const one = censusFields(s[0], "@COLD", coldFields(), "solver/result.c's result_cold_json");
+    coldPartition(one, "finished", ["finishedFlows", "finishedCands"], "engine_frontier_census");
+    coldPartition(one, "sold", ["soldFlows", "soldCands"], "engine_frontier_census");
+    return `a WEDGED FRONTIER (this stage printed EXACTLY ONE @COLD census, and solver/engine.c's ` +
+           `engine_census_emit makes the first sample unconditional so that this is a POSITIVE statement and ` +
+           `not a hole: the frontier has not retired ${progressEvery()} units of engine work nor minted a ` +
+           `candidate since that sample was taken. live ${one.live}, framed ${one.framed}, blocked ` +
+           `${one.blocked}, owed ${one.owed}, finished ${one.finished} (exploration ${one.finishedFlows}, @S ` +
+           `candidate MEMBERS ${one.finishedCands}), sold ${one.sold}. There is no SECOND census, so nothing ` +
+           `here is a trajectory: no difference across a window, and no landmark, because a landmark is the ` +
+           `last census at which a counter ROSE and one sample has no pair to rise across. Everything that ` +
+           `follows is a reading of that one census alone: ` +
+           stepUnitReading(one) + "; " + stepUnitRunReading(one) + "; " + stepUnitOverrunReading(one, quantumDenomination(out)) + "; " +
+           stretchPassReading(one) + "; " + ladderUnitReading(one) + "; " + programCursorReading(one) + "; " + programsAheadReading(one) +
+           "; " + endpointDoorReading(one) + "; " + endpointAddressClassReading(one) + ")";
+  }
+  /* THE WINDOW IS AN ABSOLUTE SPAN OF THE ENGINE'S OWN WORK, NEVER A FRACTION OF THE RUN — and the fraction is
+     the defect this whole function was quoted for. It read `a = s[floor((n-1)/2)]`, so the LEFT EDGE of the
+     comparison was set by where the CPU budget happened to run out: a run that reached 60 censuses asked about
+     work-points 30..60 and a run of the SAME trajectory that reached 200 asked about 100..200. Those are
+     DISJOINT stretches of one run, so a frontier that retires its boot flows early and then climbs into a long
+     search answers HEALTHY through the first window and STALL through the second — with nothing whatever
+     different about the engine. MEASURED, and it is what sent this file's own verdict to be rewritten: two
+     consecutive revisions, the SAME 95/159 probe standing, and the verdicts `a HEALTHY FRONTIER THAT WANTED
+     MORE BUDGET` and `a STALL` — the STALL on the revision that had just made the reply path 3.2x FASTER, i.e.
+     on the run that got FURTHER. A verdict a faster build flips is a verdict about the budget, not the tree.
+     SO THE WIDTH IS FIXED AND THE RIGHT EDGE FLOATS. Two runs that both end in the same phase then read the
+     same width of that phase and answer the same way, whatever extent each reached; only a run that stops
+     exactly on a phase boundary can differ, and the landmarks below say when that happened.
+     IT IS A GRANULARITY AND NOT A BOUND (§NO BOUNDS): it truncates nothing, drops no flow, and decides only how
+     much of the tail this reader looks at. So it is a POLICY INPUT stated here with its reasoning and PRINTED
+     with the verdict, rather than a constant hidden in an expression. The width is in CENSUSES because that is
+     what the stream is made of, and one census is ENGINE_PROGRESS_WORK units of engine work — read from
+     engine.c so a retuned cadence cannot leave this sentence quoting a span the engine stopped taking.
+     WHY TWENTY: the window has to be longer than one WFQ RE-RANKING PAUSE, which is this function's own
+     standing reason for not comparing adjacent samples — a flow outranked and another picked costs a handful of
+     context switches, and twenty censuses is two thousand quanta of engine work, far above that. It is clamped to half the run so a SHORT run never reads a window longer than it has
+     evidence for, which is exactly the old behaviour and is therefore the floor rather than a new risk. */
+  const PROGRESS_EVERY = progressEvery();
+  const HUNG_WINDOW_CENSUSES = 20;
+  const n = s.length;
+  const width = Math.min(HUNG_WINDOW_CENSUSES, Math.max(1, Math.floor(n / 2)));
+  const b = s[n - 1], a = s[n - 1 - width];
+  /* THE FIELD CONTRACT THROUGH ITS ONE IMPLEMENTATION, which is what `censusFields`' own banner asks for and
+     what this loop was the fourth hand-written copy of. It also carried the wrong composer: it named
+     "engine.c's printf" for a document solver/result.c's `result_cold_json` composes, so a reader who hit it
+     was sent to a file that has never emitted these rows. */
+  for (const c of [a, b]) censusFields(c, "@COLD", coldFields(), "solver/result.c's result_cold_json");
+  /* AND THE PARTITIONS HOLD AT BOTH ENDS OF THE WINDOW, checked before anything is composed out of either.
+     Every arm below reads a DIFFERENCE across the window, so a census whose parts do not sum is one whose
+     difference is a difference of nothing. */
+  for (const c of [a, b]) {
+    coldPartition(c, "finished", ["finishedFlows", "finishedCands"], "engine_frontier_census");
+    coldPartition(c, "sold", ["soldFlows", "soldCands"], "engine_frontier_census");
+  }
+  /* WHERE THE MONOTONE COUNTERS LAST MOVED, OVER THE WHOLE RUN — the numbers that make two runs comparable and
+     which nothing here has ever computed. `finished` and `sold` only ever climb, so "the last census at which
+     this one climbed" is a fact about the run's TRAJECTORY rather than about the instant it stopped: two runs of
+     one revision that both get past a plateau report the SAME landmark and differ only in how far past it they
+     went. NEVER-MOVED is a stronger statement than silent-across-the-window and is reported as its own word,
+     because "this run retired nothing at all" and "this run stopped retiring" take different work. They ride the
+     verdict's NAME rather than its parenthetical, which is where this function's own history says every number
+     it computed went to die: `causeName` cuts at the first " (" or " — ", so a landmark behind either is a
+     number the one line anybody reads does not carry. */
+  const lastRise = (key) => { let i = -1; for (let k = 1; k < n; k++) if (s[k][key] > s[k - 1][key]) i = k; return i; };
+  const lastRetire = lastRise("finished"), lastSale = lastRise("sold");
+  /* AND THE SAME LANDMARK PER POPULATION, which is the one the total structurally cannot carry. A frontier
+     whose members are mostly @S candidate sessions has `finished` climbing for the whole run while not one
+     exploration flow has ever reached its end — so `retire never` is unreachable on such a document and the
+     total's landmark says nothing about coverage. These two say which half moved and when. */
+  const lastRetireFlow = lastRise("finishedFlows"), lastRetireCand = lastRise("finishedCands");
+  /* A LANDMARK ABSENT FROM A WINDOW NAMES THE WINDOW, which is CLAUDE.md
+     §AND-THE-KIND-THAT-DEFEATS-EVERY-RULE-ABOVE-IS-A-LANDMARK-PRINTED-AS-A-WORD and this line was its
+     instance. `lastRise` reads CONSECUTIVE PAIRS from k=1 and never reads s[0] as a VALUE, so -1 means "no
+     pair of these censuses rose" — and the word printed for it was `never`, which the banner above reads as
+     the stronger of the two statements it says take different work, "this run retired nothing at all".
+     MEASURED by driving this exact arithmetic rather than by reading it: a series already at `finished: 5` at
+     s[0] and flat prints `never`; a run with ONE census and `finished: 5` prints `never` for five flows
+     retired; and the control `0 → 5 → 5` prints `1/3`, so the function does speak and the word was the defect.
+     AND THE STRONGER STATEMENT IS DECIDABLE, WHICH IS WHY THIS IS NOT A LONGER SENTENCE BUT A SECOND WORD.
+     These counters are LIFETIME totals that only climb — the producer's claim, and the reason this function
+     may difference two samples at all — so "never left zero" is `final === 0` and needs no series. The two
+     states the banner names are therefore two words that cannot be read as each other: `none/total` is the
+     strong one and `flat/total` is the honest weak one, each carrying the window it is absent from.
+     THE BANNER'S SENTENCE IS KEPT RATHER THAN REWRITTEN, because a reader who re-derives "never-moved is a
+     stronger statement than silent-across-the-window" re-derives the same wrong word; what was wrong was
+     never the intent, it was that `lastRise` cannot answer it and the final value can.
+     TWO HELPERS AND NOT ONE WITH A FLAG, on §A-PREDICATE-THAT-ANSWERS-TWO-QUESTIONS: a flip has no counter
+     and therefore no zero to read, so a shared helper would have to take an argument that is meaningless at
+     one of its call sites and the strong arm would silently never be available there.
+     THE FORM IS COMPACT BECAUSE THE MARK RIDES THE NAME and `causeName` cuts a name at 90 characters.
+     MEASURED over the seven arms at their real `candOnly` pairings: at this form the five arms that carry no
+     `candOnly` stay under the cut at n=37 and at n=203, exactly as they did with `never`. The two that DO
+     carry it were ALREADY over it with `never` — 101 and 112 characters — so that truncation is older than
+     this line and is not repaired here; it is reported rather than widened into. */
+  const markRise = (i, tot, final) =>
+    i >= 0 ? `${i}/${tot}` : final === 0 ? `none/${tot}` : `flat/${tot}`;
+  const markFlip = (i, tot) => (i >= 0 ? `${i}/${tot}` : `flat/${tot}`);
+
+  /* THE FIXTURE'S OWN PROGRESS, over a window of the SAME absolute shape — its own stream and its own cadence
+     (test_forced.c's PROBE_SAMPLE_EVERY), so it is counted in ITS samples and clamped the same way. */
+  const h = probeFlips(out);
+  const hwidth = Math.min(HUNG_WINDOW_CENSUSES, Math.max(1, Math.floor(h.length / 2)));
+  const hb = h[h.length - 1], ha = h[h.length - 1 - hwidth];
+  const flipped = h.length >= 2 ? Object.keys(hb).filter((k) => hb[k] && !ha[k]) : [];
+  const zero = h.length ? Object.keys(hb).filter((k) => !hb[k]) : [];
+  let lastFlip = -1;
+  for (let k = 1; k < h.length; k++)
+    if (Object.keys(h[k]).some((x) => h[k][x] && !h[k - 1][x])) lastFlip = k;
+  /* THE COMPACT FORM THAT SURVIVES INTO THE STAGE TABLE. Semicolon-and-comma only: `causeName` ends a name at
+     the first " (" or " — ", so these separators are chosen to be neither. */
+  /* THE RETIRE LANDMARK IS THE SPLIT ONE AND NOT THE TOTAL'S, which is the whole of what this row is for: on a
+     frontier that is mostly candidate sessions the total's landmark moves every census whatever the
+     exploration is doing, so it reads healthy for a run that has retired no exploration flow at all. The
+     total's own landmark stays in `span` beside the counts it belongs to. */
+  const landmarks = `; retire ${markRise(lastRetireFlow, n, b.finishedFlows)} flow, ` +
+                    `${markRise(lastRetireCand, n, b.finishedCands)} cand, ` +
+                    `flip ${markFlip(lastFlip, h.length)}`;
+  const span = `over the last ${width} of ${n} censuses — an ABSOLUTE window of ${width * PROGRESS_EVERY} ` +
+               `units of engine work, not a fraction of the run: ` +
+               `finished ${a.finished}→${b.finished} (exploration ${a.finishedFlows}→${b.finishedFlows}, ` +
+               `@S candidate MEMBERS ${a.finishedCands}→${b.finishedCands}), live ${a.live}→${b.live}, ` +
+               `sold ${a.sold}→${b.sold} (exploration ${a.soldFlows}→${b.soldFlows}, candidate ` +
+               `${a.soldCands}→${b.soldCands}), blocked ${b.blocked}, owed ${b.owed}. ` +
+               `Over the WHOLE run, finished's last rise is ${markRise(lastRetire, n, b.finished)} — its ` +
+               `exploration half ${markRise(lastRetireFlow, n, b.finishedFlows)} and its candidate half ` +
+               `${markRise(lastRetireCand, n, b.finishedCands)} — and sold's is ` +
+               `${markRise(lastSale, n, b.sold)}` +
+               (h.length ? `, and the probe table's last flip is ${markFlip(lastFlip, h.length)}` : ``) +
+               /* THE LEGEND ONCE, HERE, because a landmark is three words and a reader who meets only the
+                  compact form in the stage-table NAME has no way to tell which of them they are holding. It
+                  sits in `span` rather than beside each value for the reason the values are compact at all:
+                  the name is length-bounded and this parenthetical is not. */
+               ` — a landmark reads census/total, or flat/total where no consecutive pair of censuses rose (the ` +
+               `counter may have risen BEFORE the first sample, which a pair cannot see), or none/total where ` +
+               `it never left zero. Those are the landmarks two runs of one revision are compared on, and `+
+               `blocked/owed/live above are readings of the LAST census alone; ` +
+               /* AND WHAT THE MEMBERS THAT DID NOT RETIRE WERE DOING, on EVERY arm rather than on the one that
+                  happens to name a cause. `span` is where it goes for that reason: the arms below disagree
+                  about why the run ended and none of them disagrees about this, so putting it in one of them
+                  would make the answer depend on the verdict it is supposed to inform.
+                  BOTH HISTOGRAMS, because one of them is a gauge and one is a lifetime count and a rung is
+                  named by the PAIR. `stepUnitReading` says where the frontier is standing at the last census;
+                  `stepUnitRunReading` says which rungs the ladder has ever run at all. An arm reading 0 in the
+                  first is either of two opposite things and the second is what says which.
+                  AND THE THIRD IS A DIFFERENT AXIS ENTIRELY, which is why it is spliced here and not folded
+                  into either. Those two say WHICH ARM the members that are not retiring are in; this one says
+                  WHERE IN THE DOCUMENT they are standing, and the pair `deepest`/`completed` above — being
+                  maxima — cannot answer it at any value. A frontier every member of which is in
+                  `resume-program` reads identically whether its mass is at program 3 with one member at 11 or
+                  every member is at 11, and only this row separates them.
+                  AND THE FOURTH IS A DIFFERENT AXIS AGAIN AND IS THE ONE THE OTHER THREE PRESUPPOSE. All
+                  three above are about WHERE the steps a run took went; `stepCostReading` is about how many
+                  there could have been, which is the question a frontier that grows and does not retire
+                  actually raises — "the tail is not being reached" is a THROUGHPUT statement, and until this
+                  row nothing said where the throughput went. It is handed the `@QUANTUM` denomination
+                  because its yardstick is the slice THAT RUN was scheduled on and because the measure decides
+                  which readings of the number are available; both are facts of the run and neither is this
+                  tree's to supply. */
+               stepUnitReading(b) + "; " + stepUnitRunReading(b) + "; " + stepUnitOverrunReading(b, quantumDenomination(out)) +
+               "; " + stretchPassReading(b) + "; " + ladderUnitReading(b) + "; " +
+               stepCostReading(a, b, quantumDenomination(out)) + "; " + programCursorReading(b) +
+               /* AND THE FIFTH IS THE DISTANCE THE FOURTH IS A POSITION IN. `programCursorReading` says
+                  where the mass GOT TO and this says how much is in FRONT of it, and neither is derivable
+                  from the other because `dyn_n` is per-flow: a frontier one row from its first retirement
+                  and one forty rows from it stand at the same cursor and read identically in every other
+                  row on this line. It is the row `finished` is a DISTANCE TO — flow_step's retirement arm
+                  sits below the block that starts the next row, so its precondition is this histogram's
+                  bucket 0 and nothing else. */
+               "; " + programsAheadReading(b) +
+               /* And what the run learned, spliced here because this is the span every arm agrees on: the
+                  frontier readings above say how far the search got and nothing about what it came back
+                  with. */
+               "; " + endpointDoorReading(b) + "; " + endpointAddressClassReading(b);
+  /* AND WHICH OF THE STILL-0 ROWS WERE EVER ANYTHING ELSE, which is the distinction `flipped.length === 0`
+     cannot draw and which decides what "still advancing" is worth. Measured across six builds: the rows that
+     reached 1 in the last window were, every time, the ten members of ONE family (the @S search rows), while
+     forty-two others had been 0 in EVERY sample since the first — so "the probe table was still advancing"
+     was true of one corner and false of the document, and it was the sentence the verdict carried. A row that
+     is late and a row nothing has ever approached take opposite work, and the count that separates them is
+     one pass over the samples this function already holds. */
+  const everOne = new Set();
+  for (const r of h) for (const k of Object.keys(r)) if (r[k]) everOne.add(k);
+  const neverOne = zero.filter((k) => !everOne.has(k));
+  const hspan = h.length < 2
+    ? `no @H stream to read`
+    : `@H: ${flipped.length} row(s) reached 1 across the last ${hwidth} of ` +
+      `${h.length} samples` + (flipped.length ? ` (${flipped.join(" ")})` : "") +
+      `, ${zero.length} still 0` + (zero.length ? ` (${zero.join(" ")})` : "") +
+      `, ${neverOne.length} of them 0 in every one of the ${h.length} samples`;
+
+  const wfq = wfqReading(out);
+  /* AND THE THREE STREAMS THE VERDICT USED TO END WITHOUT. Every arm below carries it, including the two that
+     name a cause: a healthy-but-short run whose arena is climbing and a healthy-but-short run whose arena is
+     flat want different next steps, and "wanted more budget" is the same sentence for both. */
+  const cs = censusReading(out);
+  /* WHAT THE ARMS BELOW ARE ALLOWED TO DECIDE ON, AND WHY IT IS NOT WHAT THEY USED TO DECIDE ON.
+     `finished` and `sold` are CUMULATIVE COUNTERS, so "did this one climb across the window" is a statement
+     about work the run PERFORMED. `live`, `blocked` and `owed` are GAUGES, and a gauge read at the last census
+     is a reading of the microsecond the kernel's SIGXCPU happened to land in. Three of this function's five
+     arms turned on a gauge, and each one was a way for two runs of one revision to disagree:
+       - HEALTHY and WORK-THAT-ADVANCES-NO-STATEMENT both required `blocked === 0 && owed === 0` AT THE LAST
+         CENSUS. A run retiring flows steadily across twenty thousand units of work was thrown out of both arms
+         — and, because arms 3 and 4 require `finished` to be FLAT, straight past them into `NEITHER named
+         cause` — because one flow happened to be mid-fetch when the last census was taken. That is a run whose
+         cause this function HAD and reported as unnameable.
+       - STALL and PAGED-OUT both required `b.live > a.live`. A frontier that retired nothing and paged nothing
+         is a stall whether or not its live count happened to be higher at one instant than at another.
+     So the gauges are REPORTED at every arm and DECIDE only the one thing they are the sole evidence for: the
+     unmodelled arm, where the live count fell while nothing retired and nothing was sold, which is the
+     counters disagreeing and is worth saying rather than inferring past. And `blocked`/`owed` get an arm of
+     their OWN — a frontier parked on the host is a cause this function could see and had no word for. */
+  const retiring = b.finished > a.finished;
+  /* AND WHICH POPULATION RETIRED, WHICH IS WHAT BOTH ARMS BELOW USED TO ASSERT WITHOUT HAVING. They said
+     "flows retired steadily" and "flows were still finishing" off a counter that sums exploration flows and @S
+     candidate sessions — and on a frontier that is mostly candidates, both sentences were true of a run in
+     which not one exploration flow had ever reached its end. Those are opposite findings: a retiring
+     exploration frontier is gaining coverage and legitimately wants more budget, while a frontier retiring
+     only candidates is the SEARCH discarding derived payloads that did not fire, which buys coverage nothing
+     and which more budget buys more of.
+     IT RIDES THE VERDICT'S NAME IN THE CANDIDATE-ONLY CASE, with a comma rather than " — " or " (" because
+     `causeName` ends a name at either of those and the one line anybody reads is the name. Calling that run
+     "a HEALTHY FRONTIER" without the qualifier is the headline the split exists to stop. The ROUTING is
+     unchanged: retiring candidates IS retiring work, so the arms are the same arms and it is the claim they
+     make that got narrower. */
+  const retFlows = b.finishedFlows - a.finishedFlows, retCands = b.finishedCands - a.finishedCands;
+  const whoRetired =
+    retFlows === 0
+      ? `every one of the ${retCands} retirement(s) across this window was a MEMBER of an @S candidate ` +
+        `session and not one exploration flow reached its end, so what moved is the search spending itself ` +
+        `on derived payloads that did not fire — that gains this document no coverage, and more budget buys ` +
+        `more of the same spend`
+      : retCands === 0
+        ? `all ${retFlows} of them were exploration flows, so not one member of a candidate re-fire finished ` +
+          `in this window`
+        : `${retFlows} exploration flow(s) and ${retCands} @S candidate MEMBER(s) — coverage gained and ` +
+          `search spent, which are different things and are worth different budget`;
+  /* THE MARK IS EXACTLY AS LONG AS THE ONE IT REPLACES, WHICH IS NOT A COINCIDENCE AND NOT TASTE. It said
+     `, @S CANDIDATE DISCARD ONLY` and rides the verdict's NAME, which `causeName` ends at 90 characters — and
+     the landmark banner above MEASURED the two arms carrying this mark as ALREADY over that cut at 101 and 112
+     characters. A longer mark makes a truncation somebody has already measured worse, so `MEMBERS` was chosen
+     over `SEARCH SPEND` at the same 27 characters: the unit is stated and the cut is left exactly where it
+     was, neither repaired here nor widened into. */
+  const candOnly = retiring && retFlows === 0 ? `, @S CANDIDATE MEMBERS ONLY` : ``;
+  if (retiring && h.length >= 2 && flipped.length === 0)
+    return `WORK THAT ADVANCES NO STATEMENT${candOnly}${landmarks} (${span}; ${hspan}; ${wfq.text}; ${cs}) — members retired steadily ` +
+           `(${whoRetired}) and not ` +
+           `one probe row reached 1 across the window, so more time buys more of the same. ` +
+           (wfq.ordered
+             ? `The reward spread is wider than the optimism term's whole range, so the ORDER is the reward's ` +
+               `and no other term can reorder its ends — and ${wfq.whose}, so the bottom of it is reached only ` +
+               `as the aging term gives back about one point per second of unproductive thread time, per ` +
+               `member ahead of them.`
+             : `The @WFQ census does NOT show a reward-ordered frontier — its ends are within one optimism ` +
+               `bonus of each other — so the reward term is not what is holding this run. What IS ordering it ` +
+               `is the ${wfq.orderedBy} term, read from the ranges above rather than from the magnitudes: a ` +
+               `term whose two ends read the same cannot separate two members however many points deep it is. ` +
+               `The census above says whether that is the ONE-FAMILY case, where the aging term's family half ` +
+               `is structurally an offset, or a level moment in a frontier it does order — this line used to ` +
+               `name the first of those without reading the row that tells them apart.`) +
+           ` The rows still 0 name what nothing scheduled was working toward.`;
+  if (retiring)
+    return `a HEALTHY FRONTIER THAT WANTED MORE BUDGET${candOnly}${landmarks} (${span}; ${hspan}; ${wfq.text}; ${cs}) — members were still ` +
+           `retiring when the budget ran out (${whoRetired}), ${b.blocked} flow(s) were blocked and ` +
+           `${b.owed} reply(s) owed at ` +
+           `the last census, and ${flipped.length} row(s) ` +
+           `reached 1 across the window. ` +
+           (neverOne.length
+             ? `THAT ADVANCE IS NOT THE WHOLE DOCUMENT: ${neverOne.length} row(s) have been 0 in every sample ` +
+               `of this run, so more budget extends a search that is moving and does nothing for those — read ` +
+               `them beside the @WFQ census before spending more CPU on this fixture.`
+             : `AND EVERY ROW STILL 0 HAS BEEN 1 AT SOME SAMPLE, which is not a budget question at all — a ` +
+               `probe row is a statement the result document makes, so one that goes 1→0 means the document ` +
+               `stopped making it, and that is the finding rather than the frontier's pace.`);
+  /* A STALL AND A PAGE-OUT ARE DIFFERENT VERDICTS ON THE SAME TWO NUMBERS, and `sold` is the whole of the
+     difference. `finished` flat with `live` rising says work is being ADMITTED and not RETIRED — but a
+     frontier under RAM pressure retires nothing and pages instead, which §Time-travel-resume calls the
+     correct behaviour and not a defect, and it reads identically in `finished` and `live`. The row that says
+     which is `sold`, and it could not be read here at all until the cold census carried it: it was a
+     @PROGRESS name, and @PROGRESS was printed by this same unreachable loop. */
+  /* THE FRONTIER PARKED ON THE HOST, which this function could always see and had no word for. `blocked` and
+     `owed` are the two registers engine.h calls "what the host is owed", and a frontier that retires nothing
+     while one of them is non-empty is not stalled on its own ordering at all — it is waiting for something
+     only the host can supply, and the work to do is in the HOST rather than in the WFQ. It is asked only where
+     nothing retired, because a run that IS retiring is not characterised by one parked flow. */
+  if (b.blocked > 0 || b.owed > 0)
+    return `WAITING ON THE HOST${landmarks} (${span}; ${hspan}; ${wfq.text}; ${cs}) — no flow finished across the ` +
+           `window while ${b.blocked} flow(s) sat blocked on a host request and ${b.owed} reply(s) were owed. ` +
+           `Those two are readings of the LAST census, so what they establish is that the frontier ended parked ` +
+           `on the host — the question is which record was never answered, not why the ordering retires nothing.`;
+  /* A STALL AND A PAGE-OUT ARE DIFFERENT VERDICTS ON THE SAME COUNTER, and `sold` is the whole of the
+     difference. `finished` flat says work is not being RETIRED — but a frontier under RAM pressure retires
+     nothing and pages instead, which §Time-travel-resume calls the correct behaviour and not a defect, and it
+     reads identically in `finished`. The row that says which is `sold`, and it could not be read here at all
+     until the cold census carried it: it was a @PROGRESS name, and @PROGRESS was printed by an unreachable
+     loop. Both arms used to ALSO require `live` to have risen, which is a gauge comparison — see above. */
+  if (b.sold > a.sold)
+    return `a FRONTIER BEING PAGED OUT${landmarks} (${span}; ${hspan}; ${cs}) — no member finished across the ` +
+           `window, but ${b.sold - a.sold} member(s) were SOLD to ` +
+           `the cold tier in it — ${b.soldFlows - a.soldFlows} exploration flow(s) and ` +
+           `${b.soldCands - a.soldCands} @S candidate session(s). That is the RAM floor doing its job, so the ` +
+           `question is what the working set is made of rather than why nothing retires` +
+           /* AND THE ONE ASYMMETRY BETWEEN THE TWO HALVES OF THAT SALE, which is why the split is worth having
+              here rather than only in the total: an exploration flow's snapshot is a recipe and comes back as
+              itself, while a candidate comes back WITHOUT the ladder it stood on — solver/flow.h keeps
+              `cand_surv` and `cand_rung` off the cold tier deliberately, because a distance is an observation
+              of a re-execution and a resumed session has not made it. So the same sale costs the two
+              populations different things, and a pager reading one number cannot see which it just spent. */
+           (b.soldCands > a.soldCands
+             ? `. The candidate half of that sale costs the SEARCH a measured distance: a parked candidate is ` +
+               `written out with its substitution and not its ladder (solver/flow.h), so those ` +
+               `${b.soldCands - a.soldCands} re-enter the frontier having to re-earn the rungs they had.`
+             : `.`);
+  /* THE EVIDENCE HAS TWO AXES AND THIS HALF OF THE TABLE ASKED ONLY ONE OF THEM. Above, a RETIRING frontier is
+     crossed against the probe stream — `WORK THAT ADVANCES NO STATEMENT` where nothing reached 1, a healthy
+     frontier where something did. Below, a frontier that retires NOTHING went straight to `a STALL` however
+     many statements the document had just made, because `flipped` was computed once and read on the retiring
+     side only. One quadrant of the table was therefore missing, and it is the quadrant a FAIRLY ORDERED
+     frontier lives in.
+     RETIREMENT IS A FACT ABOUT IDENTITY AND EMISSION IS THE OUTPUT, which is why they may not be collapsed:
+     §NO BOUNDS says "Only EMITTED OUTPUT — never identity — proves a flow is done", and `finished` is the
+     other one. A member retires when its OWN path runs out of continuations, and under a fair order that
+     happens only once every member ahead of it has advanced as far — so a breadth-first frontier retires in
+     WAVES and reads 0 between them, while the document goes on answering statements throughout.
+     MEASURED, in a smoke log that was already on disk when this was written and needed no run to produce:
+     `finishedFlows` froze at 49 at census 11 of 182 and never moved again, while the @H stream first reached 1
+     on `s-evalc`, `s-evalc-atsink`, `s-html-atsink`, `s-html`, `s-url-atsink`, `s-url`, `s-eval` and
+     `s-eval-atsink` at samples 53, 73, 79, 84, 90 and 94 of 171 — eight statements, every one of them after
+     the freeze, and every one of them an @S breakout, which is the highest-value thing this document
+     produces. The two streams have different cadences and both span the whole run, so which came after which
+     is not in question.
+     WHAT THAT LOG DOES AND DOES NOT ESTABLISH, because the difference is the whole discipline here. It
+     establishes that the two axes are INDEPENDENT — a frontier retired nothing for 170 censuses and answered
+     eight statements inside them — and that is what makes reading one of them a verdict about half the table.
+     It does NOT establish that this arm would have relabelled that run: the comparison is over the LAST
+     `hwidth` samples, its last new statement landed at sample 94 of 171, and at HUNG_WINDOW_CENSUSES = 20 its
+     final window flips nothing, so it is `a STALL` at its end under this reader and under the one before it,
+     correctly. Whether a given run lands in this quadrant is a fact about its final window and is settled per
+     run; what is settled here is that the quadrant exists and had nowhere to go. */
+  if (b.live >= a.live && h.length >= 2 && flipped.length > 0)
+    return `a FRONTIER ADVANCING WITHOUT RETIRING${landmarks} (${span}; ${hspan}; ${wfq.text}; ${cs}) — no ` +
+           `member retired across the window, nothing was paged out and nothing was waiting on the host, so ` +
+           `work is being ADMITTED and not retired — and ${flipped.length} probe row(s) reached 1 in that same ` +
+           `window (${flipped.join(" ")}), so this document ADVANCED STATEMENTS while retiring nothing. Those ` +
+           `two are independent and only the second is output: a member retires when its own path runs out of ` +
+           `continuations, which under a fair order waits on every member ahead of it, so a breadth-first ` +
+           `frontier retires in waves and reads 0 between them. ` +
+           retireReading(b, lastRetire, n, PROGRESS_EVERY) +
+           ` The question this run poses is what the WORKING SET is made of, not why nothing retires. ` +
+           `${wfq.whose}.`;
+  if (b.live >= a.live)
+    return `a STALL${landmarks} (${span}; ${hspan}; ${wfq.text}; ${cs}) — no flow finished across the window, ` +
+           `nothing was paged out, nothing was waiting on the host and ` +
+           (h.length < 2
+             ? `this run printed no @H stream to read, so retirement is the ONLY axis there was evidence on ` +
+               `and this verdict is made of one of the two: `
+             : `not one probe row reached 1 in that window either, so BOTH axes are silent — this is the ` +
+               `quadrant that is a stall rather than a wave: `) +
+           `work is being admitted and not retired. ` +
+           retireReading(b, lastRetire, n, PROGRESS_EVERY) +
+           /* AND WHOSE REWARD THE ADMITTED WORK IS RANKED ON, which is the one thing this arm can say about the
+              ORDER and used to leave inside `wfq.text` for the reader to derive. A frontier that admits and
+              does not retire is ranked on an account almost none of whose members filled — a fork JOINS its
+              parent's family rather than copying its reward (flow.c's flow_fork_inherit), and a from-baseline
+              newcomer arrives at the incumbent's (flow_arrive_at_virtual_time) — so this number is what
+              separates "the members ahead are the ones that produced the findings" from "the members ahead
+              produced nothing and are standing on an account some other arm filled", and the two take
+              different work. It said every arm CARRIES its parent's `val`, which was the per-chain prefix
+              flow.c retired; the reward is the fork family's and there is nothing for an arm to carry. */
+           ` ${wfq.whose}.`;
+  /* THE UNMODELLED ARM CARRIES THE MOST EVIDENCE, NOT THE LEAST, which is the inversion it used to be. It
+     said "the two censuses above are the measurement to start from" and printed neither the heap, the delta
+     chains nor the fork table — the three streams that model precisely the causes the frontier counts do not.
+     An arm that admits it cannot name the cause is the one arm that owes the reader everything it has. */
+  return `NEITHER named cause${landmarks} (${span}; ${hspan}; ${wfq.text}; ${cs}) — nothing retired across the ` +
+         `window, nothing was sold to the cold tier, nothing was owed by the host, and the live count FELL ` +
+         `(${a.live}→${b.live}) anyway. A member leaves the frontier by finishing or by being sold, so the ` +
+         `three counters disagree about where ${a.live - b.live} of them went — that contradiction is the ` +
+         `measurement to start from, and the streams above are the rest of what this run said.`;
+}
+
+/* ONE WAY TO RUN A CHILD, and it hands the run's own bytes to the reporter that judges it. The five call sites
+   this replaced each open-coded `spawnSync(..., { stdio: "inherit", timeout })` and then asked `runOutcome`
+   about a run it had never seen — five copies of the same three options, and every one of them a place for the
+   backstop to go missing (it already had: the smoke's spawn carried no timeout at all until the paragraph
+   below was written, and that is the shape a per-site option takes when it is forgotten).
+   THE TERMINAL LOSES THE LIVE STREAM AND KEEPS EVERY BYTE. `stdio: "inherit"` cannot also capture, and a
+   captured pipe (`spawnSync`'s own `stdout`) is a fixed buffer that TRUNCATES the tail — which is exactly the
+   half a hang is diagnosed from. So the child writes to a FILE, its path is announced BEFORE the run so it is
+   tailable while it runs, and the whole file is written to this process's stdout afterwards, in order, so a
+   transcript of this build still contains the run in full. */
+/* THE PATH CARRIES THE RUN'S IDENTITY, because the checkout is shared and two builds are ordinary. The path
+   used to be fixed per LABEL, so two concurrent builds opened the same file "w" and both children wrote into
+   it -- and then each parent read the mixture back as its own `captured` and derived its own verdict from
+   bytes the other run produced. That is not a garbled log, it is a measurement about no single run: an agent
+   found `switches` going 8252 -> 8513 -> 11693 -> 9426 in one file, two independent series for one search
+   interleaved, and the numbers were unanswerable. A stable name is kept as a SYMLINK so `— live at` stays
+   tailable and so the last run of a label is still findable by hand; the bytes this parent reads are only
+   ever the ones its own child wrote. */
+/* THE LOG PATHS OF ONE RUN: the per-pid file the child writes, and the stable symlink to the last one. */
+function runLogs(label) {
+  const slug = label.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  mkdirSync(OUT, { recursive: true });
+  return { slug, log: join(OUT, `run-${slug}.${process.pid}.log`), stable: join(OUT, `run-${slug}.log`) };
+}
+/* THE SPAWN'S SPEC, ONE PLACE FOR THE THREE LIMITS: the CPU budget's soft and hard rlimit, and the wall-clock
+   deadlock backstop. The CPU meter is the kernel's; the wall clock is CONTEXT — the number that six builds'
+   worth of readers mistook for a budget. */
+const budgetedSpec = (slug, prog, args, log, env) =>
+  ({ slug, prog, args, log, hardS: RUN_CPU_HARD_S, softS: RUN_CPU_BUDGET_S, deadlockMs: RUN_DEADLOCK_MS, env });
+/* THE OUTCOME OF A FINISHED RUN, its bytes written to this process's stdout whole and in order. */
+function finishChild(label, t, logs, hint) {
+  /* Best-effort convenience only: a failure here must never change the verdict below. */
+  try { rmSync(logs.stable, { force: true }); symlinkSync(logs.log, logs.stable); } catch { /* not fatal */ }
+  t.captured = readFileSync(logs.log, "utf8");
+  process.stdout.write(t.captured);
+  /* THE BYTES TRAVEL WITH THE OUTCOME, because a stage whose verdict spans TWO runs cannot be reached from
+     inside either one. The cold round trip is exactly that shape — session ONE writes a residue and session
+     TWO rebuilds it, and "a kind session one wrote and this one did not rebuild" is a comparison of two
+     children's output that nothing but the caller holds both halves of. */
+  /* AND THE PATH TRAVELS BESIDE THEM, BECAUSE A READER OF A RUN WANTS THE RUN AND NOT A COPY OF ITS BYTES.
+     `captured` is this process's string; a stage that reads a run reports it BY PATH — engine/fixturereach.mjs
+     says so in its own header. It is the PER-PID path and never the stable symlink: two names for one inode
+     is what CLAUDE.md measured an abort count double on. */
+  return Object.assign(runOutcome(label, t, hint), { captured: t.captured, log: logs.log, signal: t.signal });
+}
+function runChild(label, prog, args, hint, env) {
+  const logs = runLogs(label);
+  console.log(`[stages] ${label} — live at ${logs.log}`);
+  return finishChild(label, spawnBudgeted(budgetedSpec(logs.slug, prog, args, logs.log, env)), logs, hint);
+}
+/* SEVERAL CHILDREN AT ONCE, at most one per core, each judged exactly as `runChild` judges one. Each child is
+   spawned through engine/child_run.mjs, so its CPU is measured by a reaper of its own — this process reaps
+   several children at once and its own cutime delta would mix them. Outcomes return in `jobs` order; each
+   run's bytes are printed whole when it finishes. */
+async function runChildren(jobs) {
+  const out = new Array(jobs.length);
+  let next = 0;
+  const one = async () => {
+    for (let i = next++; i < jobs.length; i = next++) {
+      const { label, prog, args, hint } = jobs[i];
+      const logs = runLogs(label);
+      console.log(`[stages] ${label} — live at ${logs.log}`);
+      const t = await new Promise((done, fail) => {
+        let text = "";
+        const c = spawn(process.execPath, [join(ENGINE, "child_run.mjs"),
+                                           JSON.stringify(budgetedSpec(logs.slug, prog, args, logs.log))],
+                        { stdio: ["ignore", "pipe", "inherit"] });
+        c.stdout.on("data", (d) => { text += d; });
+        c.on("error", fail);
+        c.on("close", (code, sig) => code === 0 ? done(JSON.parse(text))
+          : fail(new Error(`[stages] ${label}: engine/child_run.mjs itself exited ${code ?? sig} — it reports the ` +
+                           `child's outcome and has no failure of its own to report, so this is the driver`)));
+      });
+      out[i] = finishChild(label, t, logs, hint);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(jobs.length, cpus().length) }, one));
+  /* A job the memory cgroup killed beside its siblings has no verdict yet, so it runs again with none. */
+  for (let i = 0; i < jobs.length; i++) {
+    if (out[i].code !== 7) continue;
+    const { label, prog, args, hint } = jobs[i];
+    const logs = runLogs(label + " (alone)");
+    console.log(`[stages] ${label} — killed by the memory cgroup beside other runs; running it alone, live at ${logs.log}`);
+    const t = Object.assign(spawnBudgeted(budgetedSpec(logs.slug, prog, args, logs.log)), { alone: true });
+    out[i] = finishChild(label, t, logs, hint);
+  }
+  return out;
+}
+/* THE FIXTURE AS ITS DOCUMENTS, EACH ITS OWN PROCESS — test_forced.c lists them (`--list-docs`) and a run
+   answers one (`--doc <name>`), so an abort or a spent budget costs that document's rows only. One stage per
+   document, each tagged with `doc`; under `min` the one minimal document. The listing is a stage of its own
+   only when it fails, so a program that cannot say what it holds is a named stage and never a silent zero. */
+async function runDocuments(label, prog, pre, hint) {
+  if (MIN) return [Object.assign(runChild(label + " (minimal document)", prog, [...pre, "--min"], hint), { doc: "min" })];
+  const list = runChild(label + " (document list)", prog, [...pre, "--list-docs"], hint);
+  const names = list.code === 0 ? list.captured.split("\n").filter(Boolean) : [];
+  if (!names.length || names.some((n) => !/^[a-z0-9-]+$/.test(n)))
+    return [list.code === 0 ? Object.assign(list, { code: 1, kind: STAGE_KIND.DEFECT,
+      verdict: `LISTED NO DOCUMENTS — \`--list-docs\` printed ${JSON.stringify(list.captured.slice(0, 200))}, ` +
+               `and a fixture whose documents cannot be named has no run to make` }) : list];
+  const runs = await runChildren(names.map((d) => ({ label: `${label} (${d})`, prog, args: [...pre, "--doc", d], hint })));
+  return runs.map((r, i) => Object.assign(r, { doc: names[i] }));
+}
+/* THE DOCUMENTS' ROWS, SUMMED ONCE — a reading that decides nothing: each document's own stage carries its
+   verdict. A document that printed no table is named as such and never counted as rows answered or asked. */
+function documentRowsText(host, stages) {
+  const read = stages.filter((s) => s.doc)
+                     .map((s) => ({ doc: s.doc, stand: "captured" in s ? probeStanding(s.captured) : null }));
+  if (!read.length) return `[stages] FIXTURE ROWS (${host}) — NOT ASKED: no document ran on this host.`;
+  const tabled = read.filter((r) => r.stand !== null);
+  const answered = tabled.reduce((n, r) => n + r.stand.answered, 0);
+  const asked = tabled.reduce((n, r) => n + r.stand.asked, 0);
+  const none = read.filter((r) => r.stand === null).map((r) => r.doc);
+  return `[stages] FIXTURE ROWS (${host}) — ${answered} of ${asked} answered over the ${tabled.length} of ` +
+         `${read.length} document(s) that printed a table` + (none.length ? `; NO TABLE: ${none.join(" ")}` : ``) +
+         ` — per document: ` +
+         read.map((r) => r.stand ? `${r.doc} ${r.stand.answered}/${r.stand.asked}` : `${r.doc} -`).join(", ");
+}
+
+/* BOTH NUMBERS, AT EVERY OUTCOME, WITH THE VERDICT NAMING WHICH ONE DECIDED — CLAUDE.md §Testing, and the
+   half of it this file had never done. The elapsed figure is labelled CONTEXT in the line itself rather than
+   in a comment nobody reads at 2am, because it is the number that six consecutive builds' worth of readers
+   took for a budget; the load average is printed beside it for the same reason it always was — it is what
+   explains an elapsed figure, and it explains nothing about the CPU one. */
+/* AND THE THIRD NUMBER IS NOT THIS FILE'S AT ALL — it is the ENGINE'S own clock, which is a different question
+   from either of the two above and was stated nowhere. The two lines above are what THIS FILE spent and what
+   the box was doing while it spent it; the line below is what the SCHEDULER INSIDE the child denominated its
+   slice and its aging charge in, which is what decides the order of the very census samples every verdict here
+   is derived from. A run that says how much CPU it consumed and not which currency its frontier was ordered in
+   has answered the cheaper of the two questions. */
+/* THE DENOMINATION IS PARSED BY THE CALLER AND HANDED IN, because the verdict line now states it too and one
+   input read twice is two readings that can disagree about one run. It is a REQUIRED argument and its absence
+   throws rather than reaching `quantumText` as `undefined` — which is not `null`, so the arm written for "this
+   stage opened no engine slice" would be skipped and the next line would read `.sliceWork` off nothing. A
+   consumer that defaults a producer's field is the defect this file is largely about; this is its own. */
+/* WHAT THE FIXED BUDGET BOUGHT — the one figure on this block whose DENOMINATOR nothing on this box can move,
+   and the one this file held both halves of and never divided. The CPU is on the line above; the work total is
+   inside `standingText`'s verdict; nothing put them in one sentence, so a reader wanting to know whether a
+   small total means a SLOW run or a SHORT one had to write a script over archived logs — and until somebody
+   did, the budget itself was the suspect.
+   THAT SUSPICION IS WHAT THIS LINE RETIRES, AND THE MEASUREMENT IS THE POINT. Over 42 archived builds whose
+   smoke the KERNEL killed at the rlimit — every one between 899.5 and 901.5 s of CPU, the identical budget to
+   a tenth of a percent — the work those budgets bought splits 0.0-3.4 and 11.4-38.8 units per CPU-second WITH
+   NOTHING BETWEEN. So this stage's famous bimodality is fully present at a FIXED CPU denominator, and no
+   re-denomination of the budget can reach it: the budget is already RLIMIT_CPU, enforced by the kernel around
+   the child, and emscripten's blindness to a CPU clock governs the ENGINE'S 12 ms SLICE (solver/quantum.h) and
+   not this. Those are two budgets in two denominations and one row names both; conflating them has cost a
+   brief. `wall/cpu` was 0.984 in BOTH halves at overlapping load, so the box was descheduling neither.
+   WHAT IT SEPARATES, AND WHAT IT DOES NOT. It separates "this total is small because the run was slow" from
+   "small because the run stopped early", which the bare total cannot and which is what makes two runs
+   comparable at all — two that both reached the budget share a denominator, and a difference between them is
+   entirely in the numerator. It does NOT say what a run ACHIEVED: measured on two terminal runs one commit
+   apart, 2009 and 2002 units at the same rate answered 85 and 25 of the fixture's statements, and what moved
+   was `_jobsRun` 94 -> 0 while `_switches` moved the OTHER way. The achievement discriminator is the job count
+   `standingText` already prints; this is the one that says whether the budget was the constraint.
+   IT IS A FLOOR. The numerator stands at the LAST census the fixture composed and the run continues past it,
+   so the tail up to the next sample is uncounted — which matters only where the count is small, and the two
+   clusters above are three-and-a-half fold apart with a whole sample interval of slack between them.
+   AND THE TWO HALVES ARE NOT RAISED AT THE SAME EVENT, which this line may not hide: the kernel counts from
+   `exec` and the engine's work clock starts at init, so node's startup and the wasm instantiation are in the
+   denominator and in nothing else. At the 15 min budget that is noise; at fifteen seconds it is most of it.
+   Two rates are comparable when both runs reached comparable CPU and are not otherwise.
+   IT DECIDES NOTHING (§NO BOUNDS) — no arm branches on it and no exit code moves. It retires when a reader can
+   get the same statement off the stage-table row without dividing anything by hand. */
+const workRateText = (t, stand) => {
+  const pre = `[stages]   what that budget bought: `;
+  if (stand === null || stand.work === null)
+    return pre + `NOT STATED — this stage printed no @HEVENTS line, so it makes no claim about how many ` +
+                 `scheduler events its CPU bought and there is no rate to take. That is an absence, never a zero.\n`;
+  const w = stand.work.schedEvents;
+  if (t.cpuSeconds === null || !(t.cpuSeconds > 0))
+    return pre + `${w} scheduler event(s), but the CPU was ${cpuText(t.cpuSeconds)} — NO RATE: the ` +
+                 `denominator is not a positive measured number, and a rate over an unmeasured budget is a ` +
+                 `figure about nothing.\n`;
+  return pre + `${w} scheduler event(s) for ${t.cpuSeconds.toFixed(1)} s of CPU = AT LEAST ` +
+               `${(w / t.cpuSeconds).toFixed(1)} event(s) per CPU-second — a FLOOR, and the only figure in this ` +
+               `block whose denominator a loaded box cannot move. It says whether the budget was the ` +
+               `constraint; the job count in the verdict says what the run achieved.\n`;
+};
+
+/* `stand` IS REQUIRED AND ITS ABSENCE THROWS, on the identical rule as `q` directly below it: `null` is the
+   positive statement "this stage has no @H probe stream" and `undefined` is a caller that stopped passing it,
+   and the two must never render the same. Both call sites are inside `runOutcome`, where `stand` is hoisted
+   above `bad` for exactly this reason. */
+const runNumbers = (t, q, stand) => {
+  if (stand !== null && (typeof stand !== "object" || !("work" in stand)))
+    throw new Error(`[stages] runNumbers was handed ${JSON.stringify(stand)} where probeStanding's reading ` +
+                    `belongs — that function returns either a record carrying \`work\` or \`null\` for a run ` +
+                    `with no @H probe stream, and anything else is a caller that has stopped passing it.`);
+  if (q !== null && (typeof q !== "object" || typeof q.sliceWork !== "number" || typeof q.price !== "string"))
+    throw new Error(`[stages] runNumbers was handed ${JSON.stringify(q)} where quantumDenomination's reading ` +
+                    `belongs — that function returns either its {sliceWork, price, priceIsCpu, ` +
+                    `instances} record ` +
+                    `or \`null\` for a stage that opened no engine slice, and anything else is a caller that ` +
+                    `has stopped passing it rather than a run with nothing to say.`);
+  return `[stages]   CPU consumed: ${cpuText(t.cpuSeconds)} of the ${RUN_CPU_BUDGET_S / 60} min budget — THIS IS THE ` +
+  `MEASURE THE VERDICT IS IN, and it is the KERNEL's RLIMIT_CPU around this child rather than any clock the ` +
+  `engine can read\n` +
+  workRateText(t, stand) +
+  `[stages]   elapsed ${t.wallSeconds.toFixed(1)} s against a ${RUN_DEADLOCK_MS / 60000} min deadlock ` +
+  `backstop, at load ${loadNow()} on ${cpus().length} cores — CONTEXT, never the verdict\n` +
+  quantumText(q);
+};
+
+/* WHAT THIS LINE IS A MEASUREMENT OF, IN THE LINE ITSELF — because a caveat and the number it is about must
+   travel together or the caveat is not applied. The fact is already computed here: `quantumText` prints the
+   engine's own denomination at EVERY outcome, pass included, and ends with an instruction it calls
+   unconditional — "compare two runs of ONE revision before reading a difference between two revisions". That
+   sentence has been right and in the wrong place. It is a DETAIL line, and what gets pasted, quoted and
+   dispatched on is the STAGE TABLE row, which carries `standingText`'s fraction, its table count and its four
+   work totals and said nothing whatever about what any of them is a reading OF.
+   MEASURED, AND IT IS THE READER THAT FAILED RATHER THAN THE INSTRUMENT: three readings in one session, all
+   three taken off the stage table with the detail line available. Probe standings of 140, 141, 173 and 204
+   were quoted across revisions as if comparable; a counter reading 0 was raised as an alarm; and a lane was
+   dispatched at "the top abort". Then two runs of ONE frozen snapshot — same binary, same bytes, same
+   machine — answered 35/208 and 75/208, over 4 @H tables and 35, at 3,003 and 34,947 units of engine work,
+   with 0 and 22,603 jobs run, and TERMINATED DIFFERENTLY: one at a layout assert, one having spent its whole
+   CPU budget without ever reaching it. Every quantity in that sentence is a stage-table quantity and not one
+   of them is a property of the revision — the terminal event included, which is the one nobody suspects.
+   CLAUDE.md §A-CAVEAT-STATED-AND-THEN-NOT-APPLIED names this failure and names its tell as SYNTACTIC: "a
+   paragraph that names a source of variance, followed by a paragraph that reasons from a quantity that
+   variance governs, with nothing in between that BOUNDS it". A detail line above a stage table IS that shape.
+   Inside the row there is nothing in between, and the fraction cannot be quoted without it.
+   SO IT IS ON EVERY ARM, INCLUDING THE PASS, AND THE PASS IS THE ARM IT IS MOST NEEDED ON — the runs a reader
+   compares are the ones that finished, so a caveat carried only by the failures is a caveat absent from
+   precisely the comparison it is about. That is `quantumText`'s own argument, applied one line up rather than
+   restated.
+   AND IT IS NOT A CONSTANT STAMP, which is the one real argument against marking every verdict. Two of the mark's three parts are READ OFF THE ARTIFACT and not written here — the engine's own word
+   for its denomination and its own slice, both off the `@QUANTUM` line solver/quantum.c composes, so a fork
+   that changes either moves this text by itself. The third VARIES BY ARM, which is the half a reader can act
+   on: what survives a repeat is the fixture's own denominator, plus an assertion's IDENTITY on the arms that
+   have one and nothing at all on the arms that do not. CLAUDE.md §Testing is where that list comes from — "a
+   crash's IDENTITY and its frame list, a conservation identity read within one sample, a count that cannot be
+   true, and a value that is wrong rather than small" survive; "any comparison of totals across two runs" does
+   not — so a verdict naming an abort has something quotable in it, a PASS has nothing, and the mark says
+   which rather than leaving a reader to know.
+   IT IS NOT A VERDICT AND IT DECIDES NOTHING (§NO BOUNDS). No arm branches on it, no code reads it back, no
+   stage's exit code moves by one. It is the sentence that stops a total being read as a property of the tree.
+   ABSENCE IS REPORTED AS ABSENCE, and the INVERSE READING IS REFUSED IN THE SAME BREATH. A stage that opens
+   no engine slice prints no `@QUANTUM` line, and this says so rather than defaulting to a denomination it did
+   not observe — and "no denomination stated" is not "these numbers are comparable", which is exactly the
+   reading an unmarked row invites. Measured on the two-instance ABI drive, which prints no `@QUANTUM` line at
+   all: one unchanged driver against one binary returned 5, 5, 31, 31 routed posts over four runs, and a 6x
+   "collapse" was localised to a commit by a bisect before anybody re-ran the old revision. */
+const survivesRepeat = (stand, aborted) => {
+  const s = [];
+  if (stand) s.push(`the ${stand.asked} statements the fixture itself asks`);
+  if (aborted) s.push(`the IDENTITY of the assertion named above — its file:line and what it says`);
+  return s.length ? s.join(", and ") : `nothing this line states`;
+};
+const runDependenceText = (q, stand, aborted) =>
+  q === null
+    ? `  [NO DENOMINATION STATED — this stage printed no @QUANTUM line, so nothing in its own output says ` +
+      `what its numbers are a reading OF. That is an absence, and an absence is not a licence to read them ` +
+      `across two runs.]`
+    : `  [ONE CUT (${q.sliceWork}-unit work slice) — WHICH terminal event this line ` +
+      `names, and any total it carries, is a reading of THIS RUN and not of this revision: a repeat of this ` +
+      `same artifact moves them and can end somewhere else entirely. Surviving a repeat: ` +
+      `${survivesRepeat(stand, aborted)}.]`;
+
+/* THE PAGE'S OWN UNCAUGHT ERRORS, WHICH ARE THE ONE THING A GREEN RUN CAN BE HIDING. A `<script>` that throws
+   ends at the throw — spec-correct, and CLAUDE.md deliberately makes this a PRINT rather than an assert,
+   because a forced-exec flow throwing on opaque or attacker input is the one class of error that is NOT a
+   should-never-happen. What was wrong was never that the error happened; it was that nothing SAID so. Every
+   endpoint the rest of that script would have emitted is simply absent, every probe row over them reads 0,
+   and a 0 row is indistinguishable from the capability behind it being unbuilt — three states behind one
+   answer, which is the defect the fixture's whole design exists to prevent.
+   ITS READER IS THIS FUNCTION AND EVERY ARM OF IT, INCLUDING THE PASS. That is the point of putting it here
+   rather than in a hint: a run can answer its whole probe table while a script died a thousand statements
+   before the rows that script would have moved, and the arm that reports such a run is the PASS arm. It paid
+   for itself on its first run by naming a document-ending regression that had been invisible across every
+   prior build, and the only thing it lacked was a reporter — a marker a person has to scroll a log for is a
+   measurement nobody takes. It is REPORTED and never a verdict: a page error is evidence, not a failure. */
+/* …AND THE PART OF IT THAT WAS ITSELF THREE STATES BEHIND ONE ANSWER, WHICH IS THE DEFECT ONE LEVEL UP. The
+   fixture STAGES uncaught errors on purpose (a chunk whose top level throws §4.13.3's SyntaxError, and a
+   rejection nobody handles), so this line was ON for every run there has ever been and carried no information
+   in the state it spends its life in. An unexpected SECOND error read as `2 UNCAUGHT PAGE ERROR(S), first:
+   <the expected one>` — the count moved and the one that mattered was not even quoted — and `staged only`,
+   `staged plus a real one` and `a real one only` were one number. A reader that cannot separate a designed
+   observation from a real one is not a reader.
+   THE PARTITION IS BY SCRIPT AND NEVER BY MESSAGE TEXT. A message is engine prose: `x-panel` breaking raises
+   the identical "not a valid custom element name" string from the DOCUMENT's script, so a text-keyed
+   suppression list swallows exactly the regression it exists to surface. `at=` is HTML §8.1.4.6 "Runtime
+   script errors"'s `filename`, which the fixture's own chunk table mints and no other program of that document
+   can produce — and it is right only because a queued script now carries the address its bytes came from.
+   THE STAGED SET IS THE FIXTURE'S OWN STATEMENT, NOT THIS FILE'S. `@PAGEERR-STAGED` is printed from the same
+   table the chunks are served from, so nothing here has to be kept in step with the document, and a fixture
+   that stages one more error moves both sides by itself. It is also NOT a suppression: each staged error is
+   asserted to have HAPPENED by a NODE_ALGOS row over the result document, so one that stops occurring still
+   fails — this only says which occurrences are expected.
+   `-` IS §8.1.4.6'S OWN ANSWER for a thrown value with no backtrace and is reported as its own population,
+   because "raised from nowhere nameable" is a fact about the throw and not a hole in this reader.
+   REPORTED AND NEVER A VERDICT: a page error is evidence, not a failure. */
+/* AND THE CORRECTIONS, SUBTRACTED — because a stream cannot withdraw a line it has printed. `@PAGEERR` says a
+   (message, throw site) pair now stands; `@PAGEERR-RETRACTED` says its last standing occurrence was taken back,
+   which HTML §8.1.6.4 "HostPromiseRejectionTracker(promise, operation)" step 7.4 raises when the page attaches
+   a handler in a later task. A reader that counted only the first would report an UNSTAGED UNCAUGHT PAGE ERROR
+   for a page that did nothing wrong — the fabricated finding the retraction exists to remove, surviving in the
+   one place a person actually reads the run.
+   PAIRED IN ORDER AND NOT SET-SUBTRACTED, because the producer's latch can re-announce a pair after correcting
+   it (result.h): a message reported, retracted, and reported again stands ONCE at the end, and set arithmetic
+   would say it stands zero times. A correction that matches no standing report is a BROKEN PRODUCER CONTRACT
+   and throws rather than being ignored — result.c fires RETRACTED only on the falling edge of a pair it has
+   already announced, so an unmatched one means that latch has stopped holding and the count on either side of
+   it has stopped meaning anything. */
+function pageErrorText(out) {
+  const staged = new Set([...out.matchAll(/^@PAGEERR-STAGED (\S+)$/gm)].map((m) => m[1]));
+  /* AND THE SAME STATEMENT IN THE ONLY UNIT THAT REACHES A THROW THIS DOCUMENT RAISES ITSELF. `staged` is
+     ADDRESSES because a program is what a fixture owns whole, and there is exactly one throw it can never
+     speak of that way: one raised at the document's own address, where an address-keyed declaration would
+     cover every statement of the program and swallow the regressions this partition exists to surface. The
+     paragraph above refuses that, and refuses a MESSAGE-TEXT list for a different reason — engine prose is
+     shared between programs, so `x-panel` breaking raises a chunk's own words from the document. NEITHER
+     REASON REACHES A TOKEN THE FIXTURE MINTED INTO ITS OWN THROWN VALUE: `g_tf_err_edges` has keyed on exactly
+     that since it was written and argues the point at its own banner, because a regression in the document's
+     scripts cannot produce `synmove` — only the statement that throws it can.
+     THE ABSENCE OF THIS CHANNEL WAS NOT A QUIET ONE, which is why it is a fourth population rather than a
+     widening of a key. The document's staged `synmove` throw was the one error this reader called UNSTAGED on
+     every run there has ever been, while the SAME output carried the probe row `move-throw` asserting that
+     throw stood, carried this document's own address, and reached `pageErrors` — a run refuting its own
+     headline two hundred lines apart. It recruited a lane to hunt a cause that was not there, which is the
+     cost §A-VERDICT-THAT-IS-RED-ON-EVERY-RUN names and the reason a chronic accusation is worse than a
+     missing one: a reader cannot tell it from an informative one, so the body stops being read.
+     NO CONTRACT CHECK, UNLIKE THE TWO BELOW, AND FOR THE REASON `staged` HAS NONE. A declared token matching
+     no announcement is a fixture that stopped exercising something — a FINDING, asserted per edge by that
+     token's own probe row — and never a producer whose key stopped meeting this reader's. */
+  const stagedTok = [...out.matchAll(/^@PAGEERR-STAGED-TOKEN (\S+)$/gm)].map((m) => m[1]);
+  /* AND THE ENGINE'S OWN CLAIM ABOUT A ROW IT PRODUCED — solver/result.h. Keyed on the (message, throw site)
+     PAIR rather than on an address, and the asymmetry with `staged` is the design: an address is the only unit
+     a FIXTURE can speak in, because a program is what a fixture owns, while the ENGINE knows the exact throw
+     it minted. A forked completion over unknown external input reaching a spec step whose answer is a throw is
+     the exploration surface — CLAUDE.md names it among the things that are deliberately NOT a `@WHY` — and
+     before this line it arrived here as `UNSTAGED UNCAUGHT PAGE ERROR`, which is this reader's name for a
+     fixture statement that broke. Two facts, one number, in the very function written to end three states
+     behind one answer: it misread a designed world as a regression twice, once for an expert reader and once
+     for a whole session's brief.
+     IT IS NOT A SUPPRESSION AND CANNOT BECOME ONE. The error is still counted, still quoted, still its own
+     population — what changes is that the population a reader is sent to investigate contains only throws
+     nobody declared. And it is not a message-text list either, which is what the address partition next door
+     refuses for good reason: the pair is COMPUTED by the producer at the instant it raises, so a real page
+     raising the identical string from the identical site was never declared and lands in `rogue`.
+     THE SEPARATION IS ALSO WHY THE TWO POPULATIONS MUST NOT BE ADDED. A staged error's ABSENCE is a finding
+     (the fixture stopped exercising something); an explored one's absence is the SCHEDULER's answer and never
+     the fixture's — how many flows reach a forked completion is not a fact this document states — so it is
+     reported as a count and is never asserted against a number. */
+  /* ONE SPELLING OF THE PAIR, MINTED AND PROBED THROUGH THE SAME FUNCTION. The set and the membership test are
+     two sites naming ONE key, and a key each composes for itself is the read-with-no-writer defect with no name
+     missing for a grep to find: both spellings look right alone, `has` answers false for every pair a producer
+     ever declared, and the engine's own throw lands in `rogue` wearing the one label this partition exists to
+     deny it. It is not hypothetical — the joiner disagreed here ("\0") and at the probe (" ") from this line's
+     first day, so `mine` was empty in every run there has ever been and `mineText` said nothing, which reads
+     exactly like a run that explored no throwing world. A SEPARATOR and not a bare concatenation because an
+     address and a message are both free text: at="a b"+msg="c" and at="a"+msg="b c" are different pairs that
+     concatenate alike. NUL is the byte neither can contain — written as the ESCAPE and never as the raw byte,
+     because a single raw NUL makes this whole file BINARY to grep, and a reader grepping `PAGEERR` across the
+     .mjs tree getting no hit at all is how a two-site key gets to disagree unobserved in the first place. */
+  const pairKey = (at, msg) => at + "\0" + msg;
+  const explored = new Set();
+  /* In stream order, because @PAGEERR-OWNED reverses an earlier @PAGEERR-EXPLORED: solver/result.h's
+     classification is a must-rest-on over a pair's occurrences, and the occurrence that breaks it can arrive
+     after the line that announced it. The producer fires OWNED only for a pair it had classified the engine's,
+     so one naming a pair not in the set is a broken contract, refused like the two below. */
+  for (const m of out.matchAll(/^@PAGEERR-(EXPLORED|OWNED) at=(\S+) (.*)$/gm)) {
+    const msg = m[3].trim();
+    /* THE SAME ACCEPTANCE RULE AS THE ANNOUNCEMENT LOOP BELOW, which drops an empty message. A side that keeps
+       what the other drops mints a key nothing can ever match, and would fire the contract check below on a
+       disagreement between two readers rather than on anything the producer did. */
+    if (!msg) continue;
+    const k = pairKey(m[2], msg);
+    if (m[1] === "EXPLORED") { explored.add(k); continue; }
+    if (!explored.delete(k))
+      throw new Error("[stages] an @PAGEERR-OWNED line names a (message, throw site) pair no earlier " +
+                      "@PAGEERR-EXPLORED line classified — solver/result.c fires OWNED only when a pair it " +
+                      "answered as this engine's exploration is raised on an unforced path: " +
+                      JSON.stringify(msg.slice(0, 160)) + " at " + m[2]);
+  }
+  const errs = [];
+  /* EVERY PAIR EVER ANNOUNCED, WHICH IS NOT `errs` — a retraction splices the pair out of what STANDS, and an
+     explored pair whose report was later taken back is a correct run rather than a broken producer. */
+  const announced = new Set();
+  let retracted = 0;
+  for (const m of out.matchAll(/^@PAGEERR(-RETRACTED)? at=(\S+) (.*)$/gm)) {
+    const e = { at: m[2], msg: m[3].trim() };
+    if (!e.msg) continue;
+    if (!m[1]) { announced.add(pairKey(e.at, e.msg)); errs.push(e); continue; }
+    const k = errs.findIndex((s) => s.at === e.at && s.msg === e.msg);
+    if (k < 0)
+      throw new Error("[stages] an @PAGEERR-RETRACTED line names a (message, throw site) pair no @PAGEERR line " +
+                      "announced — solver/result.c prints the retraction only when the last STANDING " +
+                      "occurrence of a pair it already announced is taken back, so an unmatched one means " +
+                      "that latch is broken and every page-error count in this report is wrong: " +
+                      JSON.stringify(e.msg.slice(0, 160)) + " at " + e.at);
+    errs.splice(k, 1);
+    retracted++;
+  }
+  /* AND THE CHECK THAT KEEPS `mineText` FROM READING ZERO WHEN IT IS BROKEN RATHER THAN QUIET — the sibling of
+     the @PAGEERR-RETRACTED contract above, and it exists because the failure it catches ALREADY HAPPENED here
+     and was unobservable for precisely the reason `mineText` names: a silent zero and a mechanism that stopped
+     being reached read alike. `mine` stays REPORTED and never asserted against a number — how many flows reach
+     a forked completion is the SCHEDULER's answer, so an empty `explored` set is a correct run and nothing
+     here objects to it. What is NOT the scheduler's answer is a declaration that classifies NOTHING:
+     test_forced.c prints @PAGEERR-EXPLORED from the same call as the @PAGEERR it qualifies, with the same two
+     arguments, on the standing edge only — so a declaration matching no announcement means the reader's key
+     has stopped meeting the producer's and every population below it is mis-assigned.
+     ASKED AGAINST WHAT WAS ANNOUNCED AND NOT AGAINST WHAT STANDS, so a retraction can never fire it. */
+  for (const k of explored)
+    if (!announced.has(k))
+      throw new Error("[stages] an @PAGEERR-EXPLORED line names a (message, throw site) pair no @PAGEERR line " +
+                      "announced — test_forced.c prints the declaration from the same call as the report it " +
+                      "qualifies, so an unmatched one means this reader's key no longer meets the producer's " +
+                      "and every page-error population in this report is mis-assigned: " +
+                      JSON.stringify(k.slice(k.indexOf("\0") + 1, k.indexOf("\0") + 161)) +
+                      " at " + k.slice(0, k.indexOf("\0")));
+  /* SAID EVEN WHEN NOTHING STANDS, because it is the difference between a run whose page raised nothing and a
+     run whose page raised errors and handled every one of them — §Testing's absent-count-versus-zero-count on
+     the stream route, exactly as `pageErrorsRetracted` is on the document route. */
+  const retractedText = retracted ? ` (plus ${retracted} reported and retracted, handled in a later task)` : "";
+  if (!errs.length) return retracted ? ` — 0 standing page error(s)${retractedText}` : "";
+  /* FOUR POPULATIONS AND NOT THREE, IN THAT ORDER, BECAUSE THE CLAIMS ARE ASKED OF DIFFERENT UNITS. The
+     fixture speaks in TWO of them — an ADDRESS for a program it owns whole, and a TOKEN it minted into the
+     value it throws, for the one throw an address cannot reach — and the engine's is a PAIR, so one error can
+     satisfy several and a reader needs each error in exactly one column. The ADDRESS is asked FIRST because it
+     is the DOCUMENT's statement about a program it owns, and a fixture that stopped exercising its own staged
+     throw must not have that absence hidden by the engine's classification of some other throw at the same
+     address. The TOKEN is asked SECOND, on that same rule one level down: it is still the DOCUMENT's
+     statement, and the engine's classification would hide the identical absence.
+     THE TOKEN IS MATCHED AS A SUBSTRING, WHICH IS NOT THE TEXT-KEYED LIST THE PARTITION REFUSES. That refusal
+     is about ENGINE PROSE, which two programs share; these are markers the fixture planted in values it threw
+     itself, matched here exactly as test_forced.c's own edge census matches them, and a throw this document
+     did not write cannot carry one. */
+  const isExplored = (e) => explored.has(pairKey(e.at, e.msg));
+  const isDeclared = (e) => stagedTok.some((t) => e.msg.includes(t));
+  const known = errs.filter((e) => staged.has(e.at));
+  const declared = errs.filter((e) => !staged.has(e.at) && isDeclared(e));
+  const mine = errs.filter((e) => !staged.has(e.at) && !isDeclared(e) && isExplored(e));
+  const rogue = errs.filter((e) => !staged.has(e.at) && !isDeclared(e) && !isExplored(e));
+  /* THE STAGED COUNT IS CARRIED EVEN WHEN NOTHING IS WRONG, because its DISAPPEARANCE is the other direction
+     this line can report: a run in which the document staged two errors and produced one is a run whose
+     fixture stopped exercising something, and a reader shown only the rogue population would see silence. */
+  const stagedText = `${known.length} from the ${staged.size} address(es) it declares`;
+  /* AND THE ENGINE'S OWN, CARRIED ON THE SAME RULE BUT NEVER AS AN ASSERTION. Its absence is not a finding
+     about this document: how many flows reach a forked completion is the SCHEDULER's answer, so a run that
+     explored one throwing world and a run that explored none are both correct runs of one fixture. It is here
+     because the count is what tells a reader the classification is WIRED — a silent zero and a mechanism that
+     stopped being reached read alike, and only one of them is worth a look. */
+  const mineText = mine.length ? `, plus ${mine.length} this engine raised itself exploring a forked completion`
+                               : ``;
+  /* AND THIS DOCUMENT'S OWN, CARRIED AS A COUNT AND NEVER AGAINST A DENOMINATOR — the one thing separating it
+     from `stagedText` beside it, which does carry one. An address column can say `known of staged.size`
+     because a staged address is a claim no other column can take: an error either came from that program or it
+     did not. A token CAN be taken by the column asked before it, since a chunk raising the message it declares
+     lands in `known` by its address — so `declared.length` over the declared tokens would be a fraction whose
+     numerator another column is free to steal, and a document that did nothing wrong would read as a
+     shortfall. The shortfall such a fraction would claim to report is reported already and better: every token
+     declared here has a probe row asserting its EDGES over the result document and over this stream, which is
+     a per-occurrence assertion no denominator on this line could make. */
+  const declaredText = declared.length
+    ? `, plus ${declared.length} this document declares by a token it minted into the value it throws`
+    : ``;
+  if (!rogue.length)
+    return ` — ${errs.length} page error(s), none unaccounted for: ${stagedText}${declaredText}${mineText}${retractedText}`;
+  const q = (e) => `${JSON.stringify(e.msg.slice(0, 160))} at ${e.at === "-" ? "no throw site (§8.1.4.6's own answer for a value with no backtrace)" : e.at}`;
+  return ` — ${rogue.length} UNSTAGED UNCAUGHT PAGE ERROR(S) (plus ${stagedText}${declaredText}${mineText}${retractedText}), first: ${q(rogue[0])}` +
+         (rogue.length > 1 ? ` (+${rogue.length - 1} more, deduped by solver/result.c on (message, throw site))` : "");
+}
+
+/* WHAT THE PAGE ITSELF SAID WENT WRONG — the @LOG stream's `level`, which is Console Standard §2.3 Printer's
+   own severity and is the ONLY thing that separates a bundle's ordinary chatter from the page reporting a
+   failure. It is evidence of a different STRENGTH from an uncaught throw and the two belong beside each
+   other: a throw ENDS the script (every endpoint after it silently absent), while `console.error` means the
+   page noticed something and CARRIED ON. Reported, never a verdict — a page's own error log is a fact about
+   the page, not a defect in this engine.
+   IT COUNTS BY LEVEL AND REPORTS ONLY THE SEVERE ONES, because a real bundle logs constantly (the corpus logs
+   carry hundreds of `warn` lines from one analytics library) and a count of everything is a count of nothing.
+   `level` was written on every console line this engine has ever printed and read by nothing, which made the
+   severity of a page's own output a distinction the stream carried and no report used.
+   IT IS NOT ON THE RESULT DOCUMENT AND SHOULD NOT BE. `pageErrors` rides the document because an uncaught
+   throw is ONE deduped fact per script; a page's console output is unbounded and would put a bundle's whole
+   log inside a record composed every PARTIAL_MS. So this is the line-oriented host's half of the same split
+   result.h states for a page error: a host whose output IS lines reports it from the lines. */
+function consoleSeverityText(out) {
+  const bad = { error: 0, warn: 0, assert: 0 };
+  let first = "";
+  for (const m of out.matchAll(/^@LOG (\{.*\})$/gm)) {
+    let v;
+    try { v = JSON.parse(m[1]); } catch { continue; }   /* a truncated tail is not a finding about the page */
+    if (typeof v.level !== "string")
+      throw new Error("[stages] an @LOG line carries no string `level` — browser/core/console/console.c writes " +
+                      "one on every line it prints (Console Standard §2.3 Printer's severity), so a line " +
+                      "without it is that printer having changed under this reader, and the severity of a " +
+                      "page's own output would silently become uncountable.");
+    if (!(v.level in bad)) continue;
+    bad[v.level]++;
+    if (!first) first = m[1].slice(0, 160);
+  }
+  const n = bad.error + bad.assert;
+  if (!n && !bad.warn) return "";
+  return ` — the page's own console: ${bad.error} error, ${bad.assert} assert, ${bad.warn} warn` +
+         (n ? `, first severe: ${JSON.stringify(first)}` : ``);
+}
+
+/* WHAT THE PAGE ASKED A PERSON — the `@DIALOG` stream, which HTML §8.9.1 Simple dialogs' show step writes for
+   every `alert()`, `confirm()` and `prompt()` a run reaches (browser/core/html/simple_dialogs.c). It is
+   reported beside the page's own console for the reason that one is: it is a fact about the PAGE and never a
+   verdict on this engine.
+   IT IS WORTH A LINE BECAUSE TWO OF THE THREE RETURN A VALUE THIS ENGINE DOES NOT KNOW. A `confirm` answers a
+   concolic boolean and a `prompt` a concolic string, so each one a run reaches is a place the frontier FORKED
+   on what a person would have said — which is exactly the reach a headless browser does not have, since a
+   headless browser takes §8.9.1's optional "we cannot show simple dialogs" arm and answers false/null. A run
+   with dialogs in it is a run whose later findings sit behind a question somebody was asked, and the count is
+   how a reader sees that without reading the log.
+   NEITHER FIELD IS DEFAULTED, for the reason the @LOG reader above states about `level`: simple_dialogs.c
+   writes `dialog` and `message` on every line it prints, so a line missing either is that emitter and this
+   reader having come apart — and a dropped line is indistinguishable from a dialog that never happened once
+   the answer is a number. An UNKNOWN `dialog` throws for the same reason the @FORKAT census throws on an
+   unknown member: §8.9.1 has exactly three, they are the three strings the algorithm hands to WebDriver BiDi
+   user prompt opened, and a fourth is a producer this reader has not been told about. */
+function dialogText(out) {
+  const n = { alert: 0, confirm: 0, prompt: 0 };
+  let first = "";
+  for (const m of out.matchAll(/^@DIALOG (\{.*\})$/gm)) {
+    let v;
+    try { v = JSON.parse(m[1]); } catch { continue; }   /* a truncated tail is not a finding about the page */
+    if (typeof v.dialog !== "string" || typeof v.message !== "string")
+      throw new Error("[stages] an @DIALOG line carries no string `dialog` or no string `message` — " +
+                      "browser/core/html/simple_dialogs.c writes both on every line it prints (HTML §8.9.1's " +
+                      "own name for the dialog, and the message after normalize newlines), so a line without " +
+                      "one is that emitter having changed under this reader.");
+    if (!(v.dialog in n))
+      throw new Error(`[stages] an @DIALOG line carries the dialog name ${JSON.stringify(v.dialog)} — HTML §8.9.1 ` +
+                      `Simple dialogs defines three (alert, confirm, prompt) and simple_dialogs.c writes ` +
+                      `those three literals, so a fourth is a producer this reader has not been told about.`);
+    n[v.dialog]++;
+    if (!first) first = m[1].slice(0, 160);
+  }
+  const total = n.alert + n.confirm + n.prompt;
+  if (!total) return "";
+  return ` — the page opened ${total} modal dialog(s): ${n.alert} alert, ${n.confirm} confirm, ` +
+         `${n.prompt} prompt, first: ${JSON.stringify(first)}`;
+}
+
+/* The vehicle stage of one fixture document: its native run and its WASM run compared by engine/vehicle.mjs.
+   A disagreement is a DEFECT naming the document and the first differing statement, because the program that
+   ships answered differently from the program that was measured. A pair in which neither the crashes nor the
+   final answers could be compared is NOT ASKED, and says which half was missing. */
+function vehicleStage(doc, nat, veh) {
+  const label = `vehicle (${doc})`;
+  if (!nat || !("captured" in nat)) return skipped(label, "the native run of this document did not run");
+  if (!veh || !("captured" in veh)) return skipped(label, "the wasm run of this document did not run");
+  const c = compareVehicle(doc, vehicleReading(nat.captured, nat.signal, nat.log),
+                           vehicleReading(veh.captured, veh.signal, veh.log));
+  const tail = ` — work: ${c.work}`;
+  console.log(`[stages] ${label}: compared ${c.compared.join("; ") || "nothing"}` +
+              (c.uncompared.length ? `; not compared: ${c.uncompared.join("; ")}` : ``) + tail);
+  if (c.defect !== null)
+    return { label, verdict: `DEFECT — ${c.defect}`, code: 1, kind: STAGE_KIND.DEFECT };
+  if (!c.answered)
+    return { label, verdict: `NOT ASKED — neither both crashes nor both final tables exist to compare: ` +
+                             c.uncompared.join("; "), code: 1, kind: STAGE_KIND.NOT_ASKED };
+  return { label, verdict: "PASS", code: 0, kind: null };
+}
+
+/* A SOURCE CENSUS IS RECOGNISED BY THE SENTENCE THE STAGE ITSELF PRINTS, NEVER BY ITS FILE NAME. A list here of
+   which stages are "allowed" to be red would be the hand-kept list this file spends its length warning about,
+   and it fails in silence: a gate added without an entry is classified by nobody. The audits state their own
+   verdict kind in their own words — `[idl-audit] FAILED — N category(ies)` and `[field-gate] FAILED — N
+   FINDING category(ies)` — so the shape of that sentence is the witness, which is the same move `abortRecord`
+   and `REFUSED_WITNESS` already make over a child's bytes and is a derivation from the code that owns the fact.
+   IT FAILS LOUD RATHER THAN QUIET, WHICH IS WHY THE WITNESS MAY BE PROSE AT ALL. A gate that changes its
+   wording stops matching and its stage falls back to DEFECT — the LOUDEST category — so drift makes this build
+   noisier and can never make a red stage read as a smaller one. That is the direction §Testing requires of a
+   falling number: it must not be readable as accuracy by anyone, including whoever made it fall.
+   SINGLE-LINE BY CONSTRUCTION. Both sentences are one template literal with no newline in them, so this is a
+   substring of ONE output line — the wrapped-phrase hazard that makes a grep answer 0 at every revision does
+   not reach it. Anchored at line start because a stage that QUOTES another gate's verdict is not that gate. */
+const CENSUS_WITNESS = /^\[[a-z][a-z-]*\] FAILED — (\d+) (?:FINDING )?category\(ies\)/m;
+
+/* AND A HOLE IN THE SMOKE'S OWN TABLE, RECOGNISED THE SAME WAY AND FOR THE SAME REASON. A stage that exits
+   non-zero with no assertion is this file's DEFECT arm, and that arm is right about a program disagreeing
+   with itself and wrong about a program that answered every statement it COULD ASK and holds one this host
+   cannot put. Those are the two categories §Testing separates by name — "a gate states its FINDINGS and its
+   BLIND SPOTS as separate verdicts, because an instrument that cannot see something has not found anything"
+   — and summing them is the several-states-behind-one-answer shape surviving in the one line a reader stops
+   at. MEASURED: three builds at three revisions reported `1 DEFECT` over `park-remoteop`, whose own `why`
+   calls itself a NAMED RESIDUAL; the figures repeated byte-identically, which is how a chronic red becomes
+   furniture and why nobody had read the body. THE CAUSE THAT CLAUSE NAMED — `this host having one
+   instance` — IS NOT THE ONE, and it is corrected here rather than dropped because it is the reading a
+   reader re-derives from the word RESIDUAL and it prescribes the largest possible diff. This host DOES
+   stand in for a peer: the operation is asked, is attached to every live timeline, and the three rungs
+   printed beside that row read 1 for exactly that reason. What no moment of this host reaches is a
+   scheduler PICK between the ask and the park, which is a CONSULTATION ORDER in the fixture and not an
+   instance count — so a reader who took the retired clause would have gone to provision a second
+   instance for a row that a second instance does not move. The row's own `why` and its banner carry the
+   two ordered subproblems; this file states no cause of its own and names where the cause is kept.
+   THE CLASSIFICATION IS THE CHILD'S, exactly as a source census's is: only the fixture knows which of its
+   rows this host could put, and a list HERE of rows this file is willing to excuse would be the hand-kept
+   list whose entries nothing checks. It fails LOUD — a fixture that changes this sentence stops matching and
+   its stage falls back to DEFECT — so drift makes the build noisier and can never make a red stage read as a
+   smaller one, which is the direction §Testing requires of a falling number.
+   IT CARRIES THE LIST AND NOT A COUNT (§AND-WHERE-A-SENTENCE-CARRIES-BOTH-A-COUNT-AND-THE-LIST-IT-COUNTS):
+   the names are what a reader acts on and are what this file checks against the table, and a digit beside
+   them would be a second thing to keep in step with them.
+   SINGLE-LINE BY CONSTRUCTION and anchored at line start, on CENSUS_WITNESS's own two arguments. */
+const NOT_ASKED_WITNESS = /^\[[a-z][a-z-]*\] NOT ASKED — this host cannot put: ([^—\n]+?) — /m;
+
+
+/* The outcome of one child, returned as a stage verdict and never exited on, so the stages behind it still
+   run. A timeout kill is `error.code === "ETIMEDOUT"` and nothing else: `signal` is set for a child ended by
+   any signal, so a signal without that code is a crash, except SIGXCPU, which is the CPU budget reached. The
+   WASM host cannot deliver an abort as a signal (emscripten turns `abort()` into a thrown `RuntimeError` and
+   node exits 1, as an incomplete probe table also does), so an abort is recognised by what the aborting
+   macros write: see `abortRecord`. `hint` is printed at every non-pass. */
+function runOutcome(label, t, hint) {
+  /* APPENDED TO EVERY VERDICT THIS FUNCTION PRODUCES, which is why it is computed once here and folded into
+     `bad` rather than added at each arm — an arm added later would otherwise be the one that drops it, and
+     the arm most likely to be added later is another failure arm. */
+  const pe = pageErrorText(t.captured) + consoleSeverityText(t.captured) + dialogText(t.captured);
+  /* AND WHERE THE RUN GOT TO, ON THE SAME RULE AND FOR THE SAME REASON — computed once and folded into `bad`,
+     because three arms below already asked probeStanding for the FRACTION and exactly ONE of them printed the
+     ROWS behind it, so the two arms that drop it are the two that KILL the child.
+     THAT IS THE WORST PLACE TO DROP IT, because a row's 0 is TWO different findings and a kill decides which:
+     a statement this run answered WRONGLY, or one it never REACHED. They send a reader to opposite places —
+     the mechanism the row names, or the budget — and a killed run is where the second is overwhelmingly the
+     answer. The fraction alone does not separate them: it says how many rows are 0 and nothing about WHICH,
+     so a reader with a row list in front of them and 83/177 above it can still take one 0 as a verdict on the
+     builtin it names. THE NAMES ARE WHAT SEPARATE THEM — `sortbranch` standing beside `fefork owfork genfork
+     setaddfork redfork rerepfork toprimfork gcallfork hostreq-fork` is visibly a run that stopped part-way,
+     and `sortbranch` alone in a list of one would be a builtin that broke. Measured, and it cost a lane a
+     session: a budget-killed smoke that answered 83/177 was read row by row, one 0 among ninety-odd was
+     singled out, and a lane was dispatched to fix a fork-clone gap in Array.prototype.sort's step machine
+     that no evidence supported — the eight rows quoted at it split one-world-passes / two-world-fails, which
+     reads as a defect in forking and IS the shape "the second world never got there" makes.
+     `unanswered` was already computed for all of them; only its reader was missing from the arms that needed
+     it most, which is the mirror of the defect the comment over probeStanding describes. */
+  const stand = probeStanding(t.captured);
+  /* HOISTED ABOVE `bad`, WHICH IS WHAT MAKES IT READABLE FROM THE KILLING ARMS AT ALL. It used to be declared
+     below the SIGXCPU and ETIMEDOUT arms, and those arms CALL `bad` — so a closure reading it from there
+     would reach its temporal dead zone and throw a ReferenceError, turning a reportable stage into an
+     unhandled one. `abortRecord` is a pure match over the captured bytes, so computing it for every arm costs
+     one regex and changes no arm's answer. */
+  const aborted = abortRecord(t.captured);
+  /* THE SAME RULE AS `pe` DIRECTLY ABOVE, AND FOR THE SAME REASON: computed once here and folded into `bad`
+     rather than added at each arm, because the arm most likely to be added later is another failure arm and
+     it would be the one that drops it. The denomination is parsed ONCE and serves both readers — the mark on
+     the verdict and `quantumText` in the detail block — so the two can never state different slices for one
+     run. It is parsed BEFORE any arm returns, so a malformed `@QUANTUM` line throws for every outcome rather
+     than only for the outcomes whose detail block happened to be reached. */
+  const q = quantumDenomination(t.captured);
+  const rd = runDependenceText(q, stand, aborted);
+  /* THE KIND IS A REQUIRED ARGUMENT AND ITS ABSENCE THROWS AT THE ARM THAT DROPPED IT. Every other fact this
+     closure folds in — `pe`, `rd`, the standing rows — was added because "the arm most likely to be added
+     later is another failure arm and it would be the one that drops it", and a DEFAULT here would be exactly
+     the concealment §Architecture names: an unclassified arm would land in whichever category the default
+     picked and read as a deliberate answer. This is a contract between this function and itself, not a state
+     of the run, so it is asserted at its origin like any other invariant of this file's own logic — and it
+     names the arm, because a crash that says "some arm" is one nobody can act on. */
+  const bad = (verdict, code, kind, why) => {
+    if (!kind || typeof kind.rank !== "number")
+      throw new Error(`[stages] ${label}: an outcome arm produced the verdict ${JSON.stringify(verdict)} with ` +
+                      `no STAGE_KIND — every non-zero stage states what its verdict is a statement about, or ` +
+                      `report() cannot rank it and would have to guess a category for it.`);
+    console.error(`[stages] ${label} ${why}`);
+    console.error(runNumbers(t, q, stand));
+    if (hint) console.error(`[stages]   ${hint}`);
+    if (stand && stand.unanswered.length)
+      console.error(`[stages]   the rows still 0 (${stand.unanswered.length} of ${stand.asked}): ` +
+                    stand.unanswered.join(" ") + `\n` +
+                    `[stages]   each of those is EITHER a statement this run answered wrongly OR one it never ` +
+                    `reached — read them against the standing in the verdict above, and never read a single ` +
+                    `0 as a verdict on the mechanism its row names while the others beside it are 0 too.`);
+    return { label, verdict: verdict + pe + rd, code, kind };
+  };
+  /* THE BUDGET INSTALL, WHICH MUST NEVER FAIL QUIETLY. A run without its rlimit is an UNMEASURED run wearing a
+     measured one's report, so the shell says so in the log and this reads the marker rather than trusting a
+     bare 125 — which is also a code a program may legitimately exit with. */
+  if (t.status === 125 && t.captured.includes(BUDGET_NOT_INSTALLED))
+    return bad("CPU BUDGET NOT INSTALLED", 5, STAGE_KIND.NOT_ASKED,
+      `could not install its ${RUN_CPU_BUDGET_S} s RLIMIT_CPU — \`ulimit -S -t\` was refused, which happens ` +
+      `when this process already sits under a LOWER hard limit. Nothing was run: a run under an unknown ` +
+      `budget would report a number about no budget at all.`);
+  /* THE BUDGET REACHED — SIGXCPU, FROM THE KERNEL. Not a hang and not a crash: the run consumed exactly the
+     CPU this file agreed to spend, which is a fact about the tree and is why the census's cause and the
+     fixture's own standing both belong in the verdict rather than in a hint under it. */
+  if (t.signal === "SIGXCPU") {
+    const cause = hungCauseCensus(t.captured);
+    return bad(`CPU BUDGET SPENT — ${standingText(stand)} — ${causeName(cause)}`, 2, STAGE_KIND.TERMINAL,
+      `SPENT ITS WHOLE ${RUN_CPU_BUDGET_S / 60} min CPU BUDGET — killed by the KERNEL at the rlimit, which is ` +
+      `the verdict measure and is invariant to what else this box was doing.\n` +
+      `[stages]   the census says it was ${cause}`);
+  }
+  /* AND THE CASE CPU CANNOT SEE — SIGTERM, FROM THIS HARNESS. A deadlocked child consumes nothing, so the
+     rlimit never fires on one and this is the only thing that will. The CPU figure printed beside it is what
+     tells the two apart in the one case they blur: a child that consumed most of its budget in this many wall
+     minutes was STARVED of the thread rather than deadlocked on it, and the reader can see which. */
+  if (t.error && t.error.code === "ETIMEDOUT") {
+    const cause = hungCauseCensus(t.captured);
+    return bad(`DEADLOCK BACKSTOP — ${standingText(stand)} — ${causeName(cause)}`, 4, STAGE_KIND.TERMINAL,
+      `RAN ${RUN_DEADLOCK_MS / 60000} min OF WALL CLOCK WITHOUT REACHING ITS ${RUN_CPU_BUDGET_S / 60} min CPU ` +
+      `BUDGET — killed by the harness, NOT by the kernel. Read the CPU figure below: near the budget means ` +
+      `this child was starved of the thread, near zero means it was waiting on something that never came.\n` +
+      `[stages]   the census says it was ${cause}`);
+  }
+  /* AND THE TWO ARMS THAT NEVER CARRIED THE STANDING AT ALL. The paragraph above put `unanswered` in front of
+     every verdict and the FRACTION was still dropped by exactly these two, which are the arms where an abort
+     is the result — so a smoke that died at an assertion printed its cause and said nothing about whether the
+     probe table under it had been composed at 0 units of work or at tens of thousands. Those are the two
+     readings of every 0 in that table and an abort is precisely where the question is live: the run stopped,
+     and how far it had got is what decides whether a row names a broken mechanism or a stretch of the document
+     nothing reached. `standingText` carries the measured number now (`probeWork`), so this is one call and not
+     a sentence anybody has to compose. */
+  const standWith = (v) => v + (stand ? " — " + standingText(stand) : "");
+  /* A SIGKILL FROM THE CGROUP'S OUT-OF-MEMORY KILLER, told apart from any other SIGKILL by the kernel's own
+     counter rising across the run (engine/child_run.mjs). The cgroup is the session's, shared with every other
+     process in it, so a kill reads what the box held and decides nothing about the revision, even for a run
+     this build started with no sibling. runChildren runs such a job once more on its own. */
+  if (!("oomKills" in t))
+    throw new Error(`[stages] ${label}: the run outcome carries no oomKills field — engine/child_run.mjs writes ` +
+                    `it on every spawn, so this outcome came from somewhere else`);
+  if (t.signal === "SIGKILL" && !aborted && t.oomKills > 0)
+    return bad(standWith(`KILLED BY THE MEMORY CGROUP (oom_kill +${t.oomKills} while it ran` +
+                         (t.alone ? ", with no sibling run of this build" : "") + ")"), 7, STAGE_KIND.NOT_ASKED,
+               `was killed by the session's shared memory cgroup; that is the box's load, not a verdict on ` +
+               `this revision, and it is re-asked when the box has the memory`);
+  if (t.signal) {
+    return bad(standWith("CRASHED on " + t.signal + (aborted ? " — " + causeName(aborted) : "")), 3,
+               STAGE_KIND.DEFECT,
+      `DIED ON ${t.signal} — an abort is a DCHECK naming either an invariant to fix at its root or a ` +
+      `capability to build, and it is the RESULT of this run rather than an interruption of it.\n` +
+      `[stages]   ` + (aborted ? aborted
+                              : `no @WHY/@E line in this run's output — this signal did not come from ` +
+                                `check.h, so the cause is above and is not an assertion`));
+  }
+  /* THE ABORT THAT ARRIVES AS AN ORDINARY EXIT STATUS — the wasm smoke's only shape. Same class and same code
+     as the signal above, because it IS that event; only the transport differs. */
+  if (t.status !== 0 && aborted)
+    return bad(standWith("ABORTED — " + causeName(aborted)), 3, STAGE_KIND.DEFECT,
+      `ABORTED at an assertion and exited rc=${t.status} — under emscripten an abort() is a thrown ` +
+      `RuntimeError rather than a signal, so this is the same event the native targets report as SIGABRT. ` +
+      `The line below names what to fix or build; it is the RESULT of this run.\n` +
+      `[stages]   ${aborted}`);
+  /* THE STAGE THAT DECLINED TO MEASURE — `skipped` for a condition only the child could see. It keeps a
+     non-zero code by construction like every other non-pass, and it says NOT MEASURED rather than FAILED
+     because the two send a reader to opposite places: one to the layer under test, the other to the tree the
+     artifact was linked from. */
+  const refused = t.captured.match(REFUSED_WITNESS);
+  if (t.status !== 0 && refused)
+    return bad("NOT MEASURED — " + causeName(refused[1]), 7, STAGE_KIND.NOT_ASKED,
+      `REFUSED TO MEASURE and exited rc=${t.status} — it declined to ask its question, so this is NOT a ` +
+      `verdict on what it measures and nothing below its first check ran.\n[build]   ${refused[1]}`);
+  /* AND THE PROGRAM'S OWN VERDICT CARRIES WHERE IT GOT TO. This is the arm the smoke reaches when its
+     frontier DRAINS and its probe table is merely incomplete — the one outcome for which "how much of the
+     fixture was answered" is the entire content of the result, and it read `FAILED rc=1` with the number
+     computed and dropped exactly as the budget arms did. */
+  if (t.status !== 0) {
+    /* THE ROW LIST THAT USED TO BE SPELLED OUT HERE IS GONE FROM THIS ARM and is not lost with it: `bad`
+       prints it for EVERY verdict now, which is what put it in front of the two killing arms that never had
+       it. Keeping a second copy here would print it twice and would be the per-arm plumbing folding it into
+       `bad` exists to end. */
+    /* AND WHOSE VERDICT IT IS DECIDES WHAT IT IS A STATEMENT ABOUT. This arm is reached by two populations that
+       have nothing else in common: a PROGRAM this build compiled reporting on itself (the smoke's probe table
+       INCOMPLETE), and a SOURCE SCAN reporting how many finding categories it found. Both exit 1 and neither
+       prints an assertion, so the exit code cannot tell them apart and for as long as it was the whole answer
+       it did not have to — every one of them was `BUILD FAILED` and the line said no more than that.
+       THE WITNESS IS THE SCAN'S OWN SENTENCE, so the classification is the scan's rather than this file's, and
+       its absence lands the stage in DEFECT — the loud direction, which is what makes a prose witness safe. */
+    /* THE HOLE BEFORE THE FINDING, because a stage that answered every statement it could ASK has made no
+       finding at all and the arm below would call it one. The two witnesses cannot both match — one sentence
+       says FAILED and the other says NOT ASKED — so the order is a statement about which question is asked
+       first and not a precedence.
+       AND THE WITNESS IS CHECKED AGAINST THE TABLE RATHER THAN BELIEVED, which is the one thing this file can
+       verify without keeping a second copy of the fixture's own classification: every row the sentence names
+       must be a row the LAST @H table still reads 0. A name that is 1 there means the child declared a
+       statement unaskable and answered it in the same run — its own DCHECKF fires on that in a dev build, and
+       this is the release-build half of the same check, for the same reason `probeWork`'s identity is
+       re-derived here. A disagreement falls THROUGH to DEFECT: the loud direction, which is what makes a
+       prose witness safe at all, and it is the direction a reader must be sent in when two of a child's own
+       outputs disagree about what it measured. */
+    const unasked = t.captured.match(NOT_ASKED_WITNESS);
+    if (unasked) {
+      const named = unasked[1].trim().split(/\s+/).filter(Boolean);
+      const stray = stand ? named.filter((k) => !stand.unanswered.includes(k)) : named;
+      if (stand && named.length && !stray.length)
+        return bad("NOT ASKED — this host cannot put: " + named.join(" ") + " — " + standingText(stand),
+          t.status || 1, STAGE_KIND.NOT_ASKED,
+          `ANSWERED EVERY STATEMENT IT COULD ASK and exited rc=${t.status} holding ${named.length} it could ` +
+          `NOT PUT — a HOLE IN THE REPORT and not a verdict on the revision. The rows listed below therefore ` +
+          `have a THIRD reading beside the two that sentence names: ${named.join(" ")} ` +
+          `${named.length === 1 ? "is" : "are"} 0 because this host cannot construct the state the row is ` +
+          `about, which is what the fixture's own \`@HUNASKED\` line says at every sample of this run and ` +
+          `what each named row's \`why\` in the @H stream above explains. Nothing here is work on the ` +
+          `revision; the work is whatever would let this host put the question, and the row says what that ` +
+          `is.\n[build]   ${unasked[0]}`);
+      console.error(`[stages] ${label} printed a NOT ASKED witness naming ` +
+                    `${stray.length ? "row(s) its own last @H table does not read 0: " + stray.join(" ")
+                                    : "no rows, or printed no @H table to check it against"} — the two ` +
+                    `outputs of one child disagree about what it measured, so this stage falls through to ` +
+                    `DEFECT rather than being excused by a sentence nothing corroborates.`);
+    }
+    const census = t.captured.match(CENSUS_WITNESS);
+    return bad("FAILED rc=" + t.status + (stand ? " — " + standingText(stand) : "") +
+                 (census ? ` — ${census[1]} finding category(ies), each with its own count and denominator in ` +
+                           `this stage's own output above` : ""),
+      t.status || 1, census ? STAGE_KIND.CENSUS : STAGE_KIND.DEFECT,
+      census
+        ? `FAILED rc=${t.status} having read the SOURCES and found ${census[1]} finding category(ies) — its ` +
+          `own output above states each category, its count and the surface that count is a fraction of. This ` +
+          `is a COUNT and not a crash: its magnitude is a work queue, only a MOVE in it is news, and NOTHING ` +
+          `in this build can see a move — there is no baseline here and there must not be one, so a reader ` +
+          `who wants the trend compares two runs and this file states none.`
+        : `FAILED rc=${t.status} with NO assertion line in its output — this is the program's own verdict on ` +
+          `itself (for the smoke, test_forced.c's probe table reporting INCOMPLETE), not a crash`);
+  }
+  /* A ZERO EXIT OVER AN ABORT WITNESS IS AN IMPOSSIBLE STATE. Every emitter of those two shapes aborts on its
+     next statement, so a run that printed one and exited 0 either swallowed the abort or something else is
+     writing the tag — and both are worth a non-pass rather than a green stage. Reported rather than thrown,
+     because a stage that throws is a door in front of every stage behind it. */
+  if (aborted)
+    return bad("ABORT WITNESS OVER A ZERO EXIT", 6, STAGE_KIND.DEFECT,
+      `EXITED 0 having printed an assertion line — check.h and quickjs-check.h both abort() on the next ` +
+      `statement, so either an abort was swallowed on the way out or something other than those two macros ` +
+      `is writing the tag. Both are defects and neither is a pass.\n[build]   ${aborted}`);
+  /* A PASS PRINTS ITS COST TOO, and the verdict carries where the run got to. A stage that answers every
+     statement it makes and a stage that makes none both used to read `PASS`, and the CPU a passing smoke
+     spends is the one number that says a revision made the fixture cheaper or dearer to answer — which is
+     invisible if it is only ever printed on the runs that failed. */
+  console.log(runNumbers(t, q, stand));
+  /* `stand` IS THE ONE HOISTED TO THE TOP OF THIS FUNCTION — the second `probeStanding(t.captured)` that stood
+     here was a fourth reading of one input, taken in the arm least likely to disagree with the other three. */
+  /* THE PASS ARM CARRIES IT TOO, AND IT IS THE ARM THAT NEEDS IT MOST — see pageErrorText. A run that answers
+     every statement it makes while one of the page's scripts died is still a PASS of the probe table and is
+     not a clean run of the document, and those two are the same green line without this. */
+  return { label, verdict: (stand ? `PASS — ${standingText(stand)}` : "PASS") + pe + rd, code: 0,
+           kind: null };
+}
+/* THE CROSS-SESSION ROUND TRIP, AS A FUNCTION BOTH TARGETS CALL — AND IT IS NO LONGER BEHIND AN ARGUMENT.
+   It was `if (process.argv.includes("cold"))`, and §Testing's excluded-test rule reaches one layer further
+   than the paragraph below it had applied: a target that is only BUILT is the excluded test one layer down,
+   and a STAGE reachable only behind a word nobody types is the excluded test one layer down from THAT. It is
+   not a hypothetical population. No build in the on-disk corpus has ever passed `cold`, so the read half of
+   the residue — the segment rebuild, park_unhex, solve_resume_candidate, the probe address — was exercised by
+   nothing, and on its first exercise it found a reproducible resume-ONLY abort: `solve.c:1603`, 3/3 with zero
+   spread, absent from the `--cold-park` control run of the same binary over the same document. A gate that
+   would have caught that on the day it landed was one argv word away from running and the word was never said.
+   THE COST IS MEASURED AND IT IS THE REASON THIS NEEDS NO POLICY: park 3.4 s, resume 3.5 s — SEVEN SECONDS
+   against a native run that had not finished after two minutes. Both sessions currently abort early, so that
+   figure is a FLOOR and will rise once they run to their probe tables; it is bounded by the same RLIMIT_CPU
+   every other child here runs under, and it is two spawns of a binary this target has already linked.
+   WHY THE DEFAULT BUILD AND NOT ONLY `native`: the argument is the one the two-instance ABI drive already
+   carries a few screens down — "nothing in this tree asks that question a second time … so excusing it from
+   the verdict would delete the only cross-instance gate there is". Nothing else in this tree runs a residue
+   through a PROCESS BOUNDARY, so a failure here is unobserved by every other gate, and its host is NATIVE:
+   it is the same binary whose slice no wall clock ends, so it decides rather than merely disagreeing.
+   `cold` on a command line is now INERT rather than removed — it selects nothing, because there is nothing
+   left to select. The header above says so. */
+function coldRoundTripStages(bin, kind) {
+  const store = join(OUT, "park.recipes");
+  /* THE SHELF IS EMPTY BEFORE SESSION ONE. A residue left by an earlier run of a DIFFERENT tree would resume
+     flows standing on segments this build never wrote — and it would look like a pass. */
+  rmSync(store, { force: true });
+  rmSync(store + ".writer", { force: true });   /* …and the host's record of which binary parked it */
+  rmSync(store + ".root", { force: true });     /* …and its record of the name the parking instance had */
+  /* The run the round trip is compared against: the same document past the park moment with no park, whose
+     lineages session TWO's `resumed-whole-same` row reads member by member. Its own process, for the reason the
+     two sessions are two. */
+  const whole = store + ".whole";
+  rmSync(whole, { force: true });
+  const v0 = bin === null
+    ? skipped("the whole run (--cold-whole)", "the native program is not this checkout's build")
+    : runChild("the whole run (--cold-whole)", bin, ["--cold-whole", whole],
+               "read its `@H whole-*` rows: the moment it tags at is session ONE's, and `@COLDLINEAGE` lists " +
+               "the members it tagged there.");
+  const v1 = bin === null
+    ? skipped("session ONE (--cold-park)", "the native program is not this checkout's build")
+    : runChild("session ONE (--cold-park)", bin, ["--cold-park", store],
+    "read its `@H park-*` rows beside the round-trip line below: a 0 kind names which record the park did " +
+    "not write, and the moment it was taken at is `fixture_want_park` in engine/host/test_forced.c.");
+  /* SESSION TWO IS SKIPPED AND NOT MERELY UNREPORTED. This is a real data dependency and not a door — the
+     resume reads the residue session ONE writes, so with no residue there is nothing for it to be a test OF
+     — and it is stated as a skip with that reason so the report never has a silent hole in it.
+     THE DEPENDENCY IS THE RESIDUE, SO THE RESIDUE IS WHAT IS ASKED. This read `v1.code`, and an exit code is
+     not that fact: it folds session ONE's six park rows — and every other probe in the fixture — into one
+     door, so a run that wrote a full residue and failed a row named an arm it did not exercise was reported
+     under a sentence claiming it had written nothing. That is the shape this file warns about elsewhere,
+     three states behind one answer, with the printed REASON being the part that was false. Session ONE still
+     FAILS on its own rows and the report below still fails with it; what changes is that the read half is no
+     longer gated on the write half being perfect, which is the whole reason the round trip is two spawns. */
+  /* READ RATHER THAN STAT'D, and not for want of `statSync`: cold.c's rule is that "an engine with no members
+     writes no bytes at all", so ABSENT and EMPTY are the same non-residue and a size is one of the two ways to
+     ask. Reading it asks both at once and costs nothing at this size — the document is a few hundred bytes. */
+  const residue = existsSync(store) && readFileSync(store, "utf8").trim().length > 0;
+  /* AND THE SKIP REASON CARRIES SESSION ONE'S TERMINAL EVENT, BECAUSE AN ABSENT DOWNSTREAM LOG IS A FACT ABOUT
+     THE UPSTREAM STAGE AND IS READ AS A VERDICT ON THE DOWNSTREAM ONE. The paragraph above is right that the
+     dependency is the RESIDUE rather than session ONE's exit code, and it stops one question short: with the
+     residue named as the reason, "session ONE wrote no residue" is TRUE and hides two causes that take
+     OPPOSITE work. Session ONE ABORTED, so no document ran and this absence says nothing whatever about the
+     RESUME — the reader is owed the abort and nothing else. Or session ONE RAN and parked nothing, which is a
+     finding about the PARK and sends the reader to its own `@H park-*` rows. Measured, and the wrong one was
+     relayed: four frozen snapshots carried no `run-session-TWO-cold-resume.log`, and its absence was reported
+     as evidence that cross-session RESUME had regressed — over a population in which that stage PASSES in 8
+     of the 8 logs it appears in and has never once failed. Session ONE was aborting in all four, at two
+     different asserts, and reading ITS log is what separated them. `abortRecord` already held the fact, on
+     bytes this caller already holds; only the reason was not reading it, so the skip line — the one line that
+     travels into a report — named the casualty and not the cause. */
+  const oneAbort = v1.captured ? abortRecord(v1.captured) : null;
+  const v2 = bin === null
+    ? skipped("session TWO (--cold-resume)", "the native program is not this checkout's build")
+    : !residue
+    ? skipped("session TWO (--cold-resume)",
+              "session ONE wrote no residue for it to resume from, " + (oneAbort
+                ? "BECAUSE SESSION ONE ABORTED — so no document ran and this skip is evidence about the PARK " +
+                  "and about nothing in the resume: " + oneAbort
+                : "and session ONE did NOT abort — so it ran and parked nothing, which is a finding about the " +
+                  "park itself (read its `@H park-*` rows) and not about the resume"))
+    : runChild("session TWO (--cold-resume)", bin,
+               ["--cold-resume", store, ...(existsSync(whole) ? ["--cold-whole-ref", whole] : [])],
+               "the round-trip line below says what it rebuilt out of the residue; a kind session one " +
+               "wrote and this one did not rebuild is the arm to look at.");
+  /* AND THE ROUND TRIP IS REPORTED RATHER THAN HINTED AT, which is this file's own recorded lesson applied
+     to the last two places that had not had it. The hints these replace "named the mechanism, named the
+     obstacle, and left the reporter printing an instruction to a human about numbers the reporter itself
+     could have read" — and worse, they printed only on a NON-PASS, so the round trip that WORKED said
+     nothing at all and `orphansUnmet`, the round trip's own verdict, has never been read by anything. */
+  if (!v1.code && !v2.code) console.log("[stages] cold round trip (" + kind + ") — " +
+                                        coldRoundTrip(v1, v2, store) + " — residue at " + store);
+  /* The negative control for cold_resume's root CHECK: the same residue handed to a session rooted under a name
+     no instance parked it under must abort at that CHECK, so the positive session above is evidence. */
+  const v3 = coldRootControl(bin, residue);
+  const third = coldThirdSession(bin, residue, store, whole, v2);
+  /* COLLECTED, NOT REPORTED, and the difference is a whole stage. `report()` ALWAYS exits — both arms end in
+     `process.exit` — so reporting here ended the run, and the native run below was UNREACHABLE FROM `cold`.
+     Not merely on a red cold round trip: on every invocation of it, green included. So `node engine/build.mjs
+     native cold` has never once run the fixture, and the paragraph immediately below is the one that says why
+     that is the defect — "a target that is only built is the excluded test one layer down". The two stages
+     were written months apart and the second never noticed the first could not fall through to it.
+     IT COST A REAL MEASUREMENT: a lane converted 45 probe rows to record-scoped clauses and asked for a run
+     of the fixture to confirm none of them had become a term that can only ever read 0 — the defect that
+     fixture records having had three times — and `native cold` answered with a cold verdict and no fixture at
+     all. The two are INDEPENDENT questions about one binary, so they are two stages of one report, and a red
+     cold round trip must not decide whether the fixture is exercised. */
+  return [onHost(v0, STAGE_HOST.NATIVE), onHost(v1, STAGE_HOST.NATIVE), onHost(v2, STAGE_HOST.NATIVE), v3,
+          ...third];
+}
+/* A third session. Session TWO's residue is resumed again and its frontier parked at the first consultation
+   (`--cold-repark`), while every member still stands as a stub no pick reached; session THREE resumes that
+   park. Nothing ran between the two parks, so session THREE resumes the frontier session TWO did: it must
+   restore and replay the same members and run them through the same stand series and the same work, which
+   session TWO's @COLDRESUME and @COLDRESTORED state. */
+const COLD_THIRD_SAME = ["flows", "cands", "restoresOwed", "standArmed", "standMet", "standLeft", "orphansMet",
+                         "orphansUnmet", "restored"];
+const COLDRESTORED_FIELDS = ["restored", "picked", "prefixWork", "chargedWork", "emitters", "awaited"];
+function coldThirdSession(bin, residue, store, whole, v2) {
+  const reLabel = "session TWO parked again (--cold-repark, at its first consultation)";
+  const label = "session THREE (--cold-resume of session TWO's park)";
+  if (bin === null)
+    return [reLabel, label].map((l) => onHost(skipped(l, "the native program is not this checkout's build"), STAGE_HOST.NATIVE));
+  if (!residue)
+    return [reLabel, label].map((l) => onHost(skipped(l, "session ONE wrote no residue to resume"), STAGE_HOST.NATIVE));
+  const store3 = store + ".three";
+  for (const x of ["", ".writer", ".root", ".zone"]) rmSync(store3 + x, { force: true });
+  const re = runChild(reLabel, bin, ["--cold-resume", store, "--cold-repark", store3],
+                      "this session parks at its first consultation, so a defect here is in the park of a " +
+                      "frontier of stubs (engine_park_frontier, cold_park_flow)");
+  const parked = existsSync(store3) && readFileSync(store3, "utf8").trim().length > 0;
+  if (!parked)
+    return [onHost(re, STAGE_HOST.NATIVE), onHost(skipped(label, "the re-park wrote no residue"), STAGE_HOST.NATIVE)];
+  const v = runChild(label, bin, ["--cold-resume", store3, ...(existsSync(whole) ? ["--cold-whole-ref", whole] : [])],
+                     "compare its @COLDRESUME and @COLDRESTORED lines with session TWO's: a member the re-park " +
+                     "wrote restorable that session TWO replayed is a stub written with state it does not hold");
+  if (v.code || v2.code || !v2.captured) return [onHost(re, STAGE_HOST.NATIVE), onHost(v, STAGE_HOST.NATIVE)];
+  const two = oneCensus(v2.captured, "@COLDRESUME", COLDRESUME_FIELDS);
+  const three = oneCensus(v.captured, "@COLDRESUME", COLDRESUME_FIELDS);
+  const twoR = oneCensus(v2.captured, "@COLDRESTORED", COLDRESTORED_FIELDS);
+  const threeR = oneCensus(v.captured, "@COLDRESTORED", COLDRESTORED_FIELDS);
+  if (!two || !three || !twoR || !threeR)
+    throw new Error("[stages] session TWO or THREE exited 0 with no @COLDRESUME or @COLDRESTORED line — " +
+                    "test_forced.c prints both for every --cold-resume run that reaches its census");
+  const off = [...COLD_THIRD_SAME.map((k) => [k, two[k], three[k]]),
+               ...COLDRESTORED_FIELDS.map((k) => ["restored." + k, twoR[k], threeR[k]])]
+    .filter(([, a, b]) => a !== b);
+  console.log(`[stages] cold third session — session TWO against session THREE: ` +
+              [...COLD_THIRD_SAME.map((k) => `${k} ${two[k]}/${three[k]}`),
+               ...COLDRESTORED_FIELDS.map((k) => `restored.${k} ${twoR[k]}/${threeR[k]}`)].join(", "));
+  if (!off.length) return [onHost(re, STAGE_HOST.NATIVE), onHost(v, STAGE_HOST.NATIVE)];
+  return [onHost(re, STAGE_HOST.NATIVE), onHost(Object.assign(v, { code: 1, kind: STAGE_KIND.DEFECT,
+    verdict: `DIFFERS from session TWO on ${off.map(([k, a, b]) => `${k} ${a}→${b}`).join(", ")} — nothing ran ` +
+             `between the two parks, so a member restored or replayed otherwise is one the re-park wrote with ` +
+             `state other than what it held` }), STAGE_HOST.NATIVE)];
+}
+/* Session TWO rooted under another name (`--cold-resume-root`): PASS only when it aborts at cold.c's root
+   CHECK; a run that resumed, or aborted anywhere else, is a DEFECT of the control. */
+function coldRootControl(bin, residue) {
+  const label = "session TWO misnamed (--cold-resume-root, negative control)";
+  if (bin === null) return onHost(skipped(label, "the native program is not this checkout's build"), STAGE_HOST.NATIVE);
+  if (!residue) return onHost(skipped(label, "session ONE wrote no residue for it to be refused"), STAGE_HOST.NATIVE);
+  const r = runChild(label, bin, ["--cold-resume", join(OUT, "park.recipes"), "--cold-resume-root", "fixture-misnamed"],
+                     "this run must abort at cold_resume's root CHECK; any other ending is the control failing");
+  const id = crashIdentity(r.captured, r.signal);
+  if (id !== null && id.includes("solver/cold.c") && id.includes("strcmp(root, self) == 0"))
+    return onHost({ label, verdict: "PASS", code: 0, kind: null }, STAGE_HOST.NATIVE);
+  return onHost({ label, verdict: `DEFECT — the misnamed resume ended in ${id === null ? "no crash" : id}, not ` +
+                                  `cold_resume's root CHECK`, code: 1, kind: STAGE_KIND.DEFECT }, STAGE_HOST.NATIVE);
+}
+
+/* The C heap's running total (engine/host/solver/c_alloc.c) against glibc's own count, exact. With glibc's tcache
+   on, freed chunks the tcache holds still count as in use, so a census can only bound the total; with it off the
+   two must be equal, and c_alloc_census asserts that per census. This stage runs one small fixture document that
+   way, and requires every census to have printed a zero residue, so a run that took no census is not a pass. The
+   tunable changes the allocator, so the label states it and no number of this run is a measurement. */
+const ALLOC_EXACT_ENV = { GLIBC_TUNABLES: "glibc.malloc.tcache_count=0" };
+function allocatorContractStage(bin) {
+  const label = `allocator contract (${Object.entries(ALLOC_EXACT_ENV).map(([k, v]) => k + "=" + v).join(" ")}, ` +
+                `--doc sort; not a measurement)`;
+  if (bin === null) return onHost(skipped(label, "the native program is not this checkout's build"), STAGE_HOST.NATIVE);
+  const run = runChild(label, bin, ["--doc", "sort"],
+                       "a DCHECK naming solver/c_alloc.c above is a block the malloc family's replacement did " +
+                       "not see; the residue rows below are glibc's in-use bytes beyond the running total",
+                       ALLOC_EXACT_ENV);
+  if (run.code) return onHost(run, STAGE_HOST.NATIVE);
+  const res = [...run.captured.matchAll(/"cResidueBytes":(null|-?\d+)/g)].map((m) => m[1]);
+  const off = res.filter((r) => r !== "0");
+  if (res.length && !off.length) return onHost(run, STAGE_HOST.NATIVE);
+  return onHost(Object.assign(run, { code: 1, kind: STAGE_KIND.DEFECT,
+    verdict: res.length
+      ? `RESIDUE ${off.join(" ")} over ${res.length} census(es) — with the tcache off glibc's in-use bytes must ` +
+        `equal the running total, and solver/c_alloc.c's check did not refuse this`
+      : `NO CENSUS — the run printed no \`cResidueBytes\` row, so the exact equality was never asked` }),
+    STAGE_HOST.NATIVE);
+}
+
+/* The documents the assert-regime stage compares (engine/regimeparity.mjs): the minimal document, and each
+   document a difference between the two regimes was found and fixed on, so the fix stays read. */
+const REGIME_PARITY_DOCS = ["min", "dom", "sale", "saleown"];
+/* The assert-regime stages of a native build: each listed document this build ran, run again on the other
+   regime's native program and the two compared. The other program is the one a build of this revision left in
+   OUT, which its stamp states; a revision's first native build has none, so with no such program no stage is
+   pushed and one line names the build that asks. A difference is a DEFECT of the revision: a computation only
+   the dev build makes was counted as work, so the two regimes ran different schedules. */
+function regimeParityStages(kind, regime, bin, runs) {
+  const other = regime === "dev" ? "release" : "dev";
+  const peer = nativeProgramPath(kind, other, "none");
+  const mine = runs.filter((r) => r.doc && REGIME_PARITY_DOCS.includes(r.doc) && "captured" in r);
+  if (bin === null || !mine.length) return [];
+  const own = readStamp(bin), theirs = existsSync(peer) ? readStamp(peer) : null;
+  const clean = (s) => s !== null && Array.isArray(s.dirty) && !s.dirty.length && Array.isArray(s.unasked) &&
+                       !s.unasked.length;
+  if (!clean(own) || !clean(theirs) || theirs.assertRegime !== other || theirs.head !== own.head) {
+    console.log(`[stages] assert-regime parity NOT RUN — ${peer} is ` +
+                (theirs === null ? "not built" : !clean(own) || !clean(theirs) ? "built from, or beside, a dirty cone"
+                 : `a ${theirs.assertRegime} build of ${theirs.head}, not a ${other} build of ${own.head}`) +
+                `; \`node engine/build.mjs native${kind === "none" ? "" : " " + kind}${other === "dev" ? "" : " " + other}\` ` +
+                `at this revision, then these stages again, compares the two regimes' work`);
+    return [];
+  }
+  return mine.map((run) => {
+    const label = `assert-regime parity (${run.doc})`;
+    const theirRun = runChild(`${label}, the ${other} run`, peer, fixtureDocArgs(run.doc),
+                              "an abort above is the other regime's own; the comparison below reads both runs");
+    const read = (r) => vehicleReading(r.captured, r.signal, r.log);
+    const [d, rl] = regime === "dev" ? [read(run), read(theirRun)] : [read(theirRun), read(run)];
+    const c = compareRegimes(run.doc, d, rl);
+    console.log(`[stages] ${label}: compared ${c.compared.join("; ") || "nothing"}` +
+                (c.uncompared.length ? `; not compared: ${c.uncompared.join("; ")}` : ``));
+    if (c.defect !== null)
+      return onHost({ label, verdict: `DEFECT — ${c.defect}`, code: 1, kind: STAGE_KIND.DEFECT }, STAGE_HOST.NATIVE);
+    if (!c.answered)
+      return onHost({ label, verdict: `NOT ASKED — ${c.uncompared.join("; ")}`, code: 1,
+                      kind: STAGE_KIND.NOT_ASKED }, STAGE_HOST.NATIVE);
+    return onHost({ label, verdict: "PASS", code: 0, kind: null }, STAGE_HOST.NATIVE);
+  });
+}
+
+/* The documents whose forced pressure act relocates members (fixture/sale.h) or sheds layout jobs
+   (fixture/layoutshed.h), and the pressure parity stages of a native build: each listed document this build ran,
+   run again on the same program as its no-pressure twin (`--pressure-act none`) and the two compared (engine/regimeparity.mjs's comparePressure). A difference is a
+   DEFECT: memory reached whether or when a flow runs, or the work the residency system caused was banked as a
+   flow's or a document's service. */
+const PRESSURE_PARITY_DOCS = ["sale", "saleown", "layoutshed"];
+function pressureParityStages(bin, runs) {
+  const mine = runs.filter((r) => r.doc && PRESSURE_PARITY_DOCS.includes(r.doc) && "captured" in r);
+  if (bin === null) return [];
+  return mine.map((run) => {
+    const label = `pressure parity (${run.doc})`;
+    const twin = runChild(`${label}, the no-pressure twin`, bin, [...fixtureDocArgs(run.doc), "--pressure-act", "none"],
+                          "an abort above is the twin's own; the comparison below reads both runs");
+    const read = (r) => vehicleReading(r.captured, r.signal, r.log);
+    const c = comparePressure(run.doc, read(run), read(twin));
+    console.log(`[stages] ${label}: compared ${c.compared.join("; ")}`);
+    if (c.defect !== null)
+      return onHost({ label, verdict: `DEFECT — ${c.defect}`, code: 1, kind: STAGE_KIND.DEFECT }, STAGE_HOST.NATIVE);
+    if (!c.answered)
+      return onHost({ label, verdict: `NOT ASKED — ${c.compared.join("; ")}`, code: 1, kind: STAGE_KIND.NOT_ASKED },
+                    STAGE_HOST.NATIVE);
+    return onHost({ label, verdict: "PASS", code: 0, kind: null }, STAGE_HOST.NATIVE);
+  });
+}
+
+/* The slicing parity stages: a document run again on the same program with other slicing and the two compared
+   (engine/regimeparity.mjs's compareSlicing). A host turn every microsecond (`--host-turn-us 1`) moves no slice
+   boundary, so its twin keeps the pick digest, the steps and the instance's work as well as the stand series and
+   the steps' work. A slice of other work (`--slice-work`, at two odd sizes) moves where steps end, so its twins keep
+   only what is a function of the members' paths, the stand series, the steps' work and the service (the steps' work,
+   births' collector shares included, solver/engine.c's engine_collect_slice), and only between two runs that
+   drained. Both kinds keep the units births retired (`twBirthUnits`), a part of the steps' work named apart. A
+   difference is a DEFECT: something moved where a slice or a turn ended. */
+const SLICE_TWIN_WORKS = [7919, 31013];
+const SLICE_TWIN_HOST_TURN = { what: "a host turn every microsecond", args: ["--host-turn-us", "1"],
+                               rows: ["standSeries", "standMoves", "pickDigest", "steps", "stepWork", "twBirthUnits"],
+                               retired: true, drained: false };
+const SLICE_TWINS_WORK = SLICE_TWIN_WORKS.map((n) => ({ what: `a slice of ${n} units`, args: ["--slice-work", String(n)],
+                                                        rows: ["standSeries", "standMoves", "stepWork", "serviceWork",
+                                                               "twBirthUnits"],
+                                                        retired: false, drained: true }));
+/* `abort` takes the 31013 twin alone: at 7919 its statements are all answered before its frontier drains, so the
+   fixture ends that twin with members live and the stage could only answer NOT ASKED. */
+const SLICE_PARITY_DOCS = {
+  min: [SLICE_TWIN_HOST_TURN], standslice: [SLICE_TWIN_HOST_TURN, ...SLICE_TWINS_WORK],
+  ...Object.fromEntries(["envarm", "evsrc", "gridrun", "layoutshed", "saleown", "timers"].map((d) => [d, SLICE_TWINS_WORK])),
+  abort: [SLICE_TWINS_WORK[1]],
+};
+function sliceParityStages(bin, runs) {
+  const mine = runs.filter((r) => r.doc && r.doc in SLICE_PARITY_DOCS && "captured" in r);
+  if (bin === null) return [];
+  return mine.flatMap((run) => SLICE_PARITY_DOCS[run.doc].map((t) => {
+    const label = `slicing parity (${run.doc}, ${t.what})`;
+    const twin = runChild(`${label}, the twin`, bin, [...fixtureDocArgs(run.doc), ...t.args],
+                          "an abort above is the twin's own; the comparison below reads both runs");
+    const read = (r) => vehicleReading(r.captured, r.signal, r.log);
+    const c = compareSlicing(run.doc, read(run), read(twin), t);
+    console.log(`[stages] ${label}: compared ${c.compared.join("; ")}`);
+    if (c.defect !== null)
+      return onHost({ label, verdict: `DEFECT — ${c.defect}`, code: 1, kind: STAGE_KIND.DEFECT }, STAGE_HOST.NATIVE);
+    if (!c.answered)
+      return onHost({ label, verdict: `NOT ASKED — ${c.compared.join("; ")}`, code: 1, kind: STAGE_KIND.NOT_ASKED },
+                    STAGE_HOST.NATIVE);
+    return onHost({ label, verdict: "PASS", code: 0, kind: null }, STAGE_HOST.NATIVE);
+  }));
+}
+
+
+// The smoke test runs test_forced.c's main (the @H merge and @S sink fire-verification on a fixture document).
+/* BOTH PROGRAMS ARE RUN, in the build that produced them. A target that is only built is the excluded test one
+   layer down: the whole point of each is the stream it prints and the report it ends with.
+   The compile-only check that used to stand here — the unlinked entry compiled to a throwaway object — is
+   DELETED rather than kept beside this. It existed only because one invocation could produce one program, and
+   it answered a strictly weaker question than the link above now answers: it caught a missing #include and a
+   bad declaration, and nothing at all about an undefined symbol. Leaving it would be a second, worse check of
+   the same thing (CLAUDE.md: a superseded system is deleted in the same diff, never kept as a fallback). */
+
+/* A RUN THAT NEVER RETURNS IS NOT A VERDICT, AND UNTIL THIS BACKSTOP IT WAS NOT EVEN AN EVENT. `spawnSync`
+   here carried no timeout, so `node engine/build.mjs` — the command CLAUDE.md names as THE build — did not
+   terminate whenever the fixture's frontier did not drain, and it consumed a core while not terminating. That
+   is not hypothetical and it was not rare: four abandoned `out/qjs.js` processes were found at 84-97% CPU
+   having run 1.9-4.1 hours, in the scratch trees of agents that had long since finished. They WERE the machine
+   load, and the load was then read by six separate lanes as "the machine is saturated, a measurement now would
+   be a loaded-machine artifact" — so they each declined to run their gates. One missing timeout suppressed
+   every gate in the project, and nothing anywhere said the word "hang".
+   THE BUDGET IS NOT A CAP, AND THE DISTINCTION IS §Testing's: the real measure is the fixture reporting its
+   own stream, and the budget is what this file agrees to spend before reading that stream and deciding. It is
+   in CPU — see RUN_CPU_BUDGET_S — because a stretch of WALL CLOCK is a budget the box sets rather than this
+   file, and every comparison of two revisions' smoke runs made under one was a comparison of two machines.
+   The wall clock survives ONLY as the backstop for what CPU cannot see, generous, through its own signal
+   (SIGTERM from this harness against SIGXCPU from the kernel), with its own verdict and its own exit code, so
+   the two never collapse into one. §NO BOUNDS is about the FRONTIER: it forbids the engine capping its own
+   exploration, and it has never had anything to say about a harness declining to spend an unbounded amount of
+   a shared machine on one process it launched. */
+function runProgram(label, argv, hint) {
+  return runChild(label, process.execPath, argv, hint);
+}
+
+/* ── The act: which stages, over which installed artifacts ── */
+
+/* WHICH DOCUMENT THE SMOKE DRIVES. `min` selects test_forced.c's minimal clone/COW/verify fixture and its probe
+   subset — the per-change MEMORY gate, seconds instead of minutes, and the one to pair with `sanitize` (that
+   fixture exists precisely to avoid the full document's fork-tree blowup under a sanitizer).
+   IT IS PASSED AS AN ARGUMENT, and that is the whole fix: the selection used to be getenv("APICLIENT_ASAN_MIN"),
+   and emscripten's ENV is a fixed default set that never merges process.env — so the minimal document, its probe
+   subset and every statement only it carried were unreachable in EVERY mode of this script. A fixture no mode of
+   the build can run is an excluded test, and an excluded test is a failure (CLAUDE.md, Testing). */
+const MIN = process.argv.includes("min");
+/* The words this runner takes: one target, and for `native` the sanitizer kind and regime that name its program.
+   Anything else is refused rather than ignored, because an ignored word is a request answered with other stages.
+   `native-host` reads its regime off the installed wasm's stamp, and `gates` runs the dev native program, whose
+   DCHECKs are the gate. */
+const TARGETS = ["native", "native-host", "gates"];
+const ARGV = process.argv.slice(2);
+const TARGET_WORDS = ARGV.filter((w) => TARGETS.includes(w));
+const KIND_WORDS = ARGV.filter((w) => SAN_KIND[w]);
+const REGIME_WORDS = ARGV.filter((w) => w === "dev" || w === "release");
+const STRAY = ARGV.filter((w) => !TARGETS.includes(w) && !SAN_KIND[w] && w !== "dev" && w !== "release" && w !== "min");
+const USAGE = "usage: node engine/stages.mjs native [" + Object.keys(SAN_KIND).join("|") + "] [release] [min]" +
+              " | native-host | gates [min]";
+const refuse = (why) => { console.error("[stages] REFUSED — " + why + "\n[stages] " + USAGE); process.exit(2); };
+if (STRAY.length) refuse("unknown word(s) " + STRAY.join(" "));
+if (TARGET_WORDS.length !== 1) refuse("name exactly one target; got " + (TARGET_WORDS.join(" ") || "none"));
+const TARGET = TARGET_WORDS[0];
+if (KIND_WORDS.length > 1 || REGIME_WORDS.length > 1) refuse("one sanitizer kind and one regime name one program");
+if (TARGET !== "native" && (KIND_WORDS.length || REGIME_WORDS.length))
+  refuse("a sanitizer kind or a regime names a native program, and only `native` takes one");
+if (TARGET === "native-host" && MIN) refuse("`native-host` runs its own fixture document and takes no `min`");
+const KIND = KIND_WORDS[0] || "none";
+const REGIME = REGIME_WORDS[0] || "dev";
+const OBJ_STORE = objStore(ENGINE);
+const wasmNode = () => emsdkNode(EMSDK);
+const ABI_NODE_FLAGS = JSPI_NODE_FLAGS;
+
+/* The revision this run is about, taken before the first stage and printed again in the report. The cone holds
+   what the stages read: the compiled sources (so the stamp comparison below has this checkout's modified paths
+   for every artifact's cone), this runner, its report and the `@H` reader whose rows it counts. */
+const STAGES_CONE = ["engine/host", "engine/qjs", "engine/lexbor", "engine/stages.mjs", "engine/stage_report.mjs",
+                     "engine/build_targets.mjs", "engine/gate_revision.mjs", "engine/probe_rows.mjs"];
+/* The porcelain lines of this checkout that fall inside `cone`, read off the revision record. */
+const dirtyWithin = (rev, cone) => rev.dirty.filter((l) => {
+  const path = l.slice(3);
+  return cone.some((c) => path === c || path.startsWith(c + "/"));
+});
+/* Why `artifact` is not this checkout's build, or null when it is: it exists, its stamp names `regime` (null takes
+   the stamp's own), this checkout's HEAD, and the same modified paths of its cone that the checkout has now.
+   `build` is the build.mjs words that install it, named in the reason. */
+function notBuiltHere(rev, artifact, regime, build) {
+  const remedy = " — `node engine/build.mjs" + (build ? " " + build : "") + "` in this checkout installs it";
+  if (!existsSync(artifact)) return artifact + " is not there" + remedy;
+  const s = readStamp(artifact);
+  if (s === null) return artifact + " carries no build stamp" + remedy;
+  if (!Array.isArray(s.dirty) || !Array.isArray(s.unasked) || !Array.isArray(s.cone) || typeof s.head !== "string")
+    return artifact + "'s stamp predates the head, cone, dirty and unasked fields this runner compares" + remedy;
+  if (regime !== null && s.assertRegime !== regime)
+    return artifact + " is a " + s.assertRegime + " build, not " + regime + remedy;
+  if (s.unasked.length) return artifact + " was built from a tree git could not be asked about" + remedy;
+  if (rev.unasked.length) return "this checkout's state could not be asked, so no artifact can be matched to it";
+  if (s.head !== rev.head)
+    return artifact + " was built at " + s.head.slice(0, 9) + ", not at this checkout's " + rev.head.slice(0, 9) + remedy;
+  if (s.cone.some((c) => !STAGES_CONE.includes(c)))
+    throw new Error("[stages] " + artifact + "'s stamp names the cone " + s.cone.join(", ") + ", which STAGES_CONE " +
+                    "does not cover, so its modified paths cannot be compared with this checkout's");
+  if (dirtyWithin(rev, s.cone).join("\n") !== s.dirty.join("\n"))
+    return artifact + " was built from modified paths that differ from this checkout's now" + remedy;
+  return null;
+}
+/* The production ABI artifact this checkout built, installed or (when its cone was dirty at the build) staged,
+   with its regime; or the reason there is none. */
+function abiArtifact(rev) {
+  const staged = notBuiltHere(rev, join(ABI_STAGE, "qjs.mjs"), null, "");
+  const installed = notBuiltHere(rev, join(ABI_DIR, "qjs.mjs"), null, "");
+  const dir = installed === null ? ABI_DIR : staged === null ? ABI_STAGE : null;
+  if (dir === null) return { why: installed, installed: false };
+  return { why: null, installed: dir === ABI_DIR, mjs: join(dir, "qjs.mjs"), wasm: join(dir, "qjs.wasm"),
+           regime: readStamp(join(dir, "qjs.mjs")).assertRegime };
+}
+/* Why the installed native host is not this checkout's build, or null: it states this checkout's source revision
+   on `--version`, as engine/native_host.mjs installs it. */
+function hostNotBuiltHere(bin) {
+  if (!existsSync(bin)) return bin + " is not there — `node engine/build.mjs native-host` in this checkout installs it";
+  const r = spawnSync(bin, ["--version"], { encoding: "utf8" });
+  const want = "apiclient-host " + sourceRevision(ROOT) + "\n";
+  return r.stdout === want ? null
+    : bin + " answers `--version` with " + JSON.stringify(r.stdout) + ", not " + JSON.stringify(want) +
+      " — `node engine/build.mjs native-host` in this checkout installs it";
+}
+
+const ABI = abiArtifact(gateRevision(STAGES_CONE));
+const PRIMARY = TARGET === "native" ? nativeProgramPath(KIND, REGIME, "none")
+              : TARGET === "native-host" ? (ABI.why === null ? ABI.mjs : join(ABI_DIR, "qjs.mjs"))
+              : nativeProgramPath("none", "dev", "none");
+const REVISION = gateRevision(STAGES_CONE, PRIMARY);
+for (const l of revisionLines(REVISION)) console.log(l);
+console.log("[rev] the source-derived field contracts were taken at that revision — " + freezeHostSources() +
+            " host source(s) read before the first stage runs");
+const sourcesRead = () => ({ moved: hostSourceMoved(), read: HOST_SOURCE.size });
+
+/* `native`: the stages of one native program, which `node engine/build.mjs native` with the same words built. */
+if (TARGET === "native") {
+  const target = nativeTarget(KIND, REGIME, "none");
+  const path = nativeProgramPath(KIND, REGIME, "none");
+  const why = notBuiltHere(REVISION, path, REGIME,
+                           ["native", ...(KIND === "none" ? [] : [KIND]), ...(REGIME === "dev" ? [] : [REGIME])].join(" "));
+  const bin = why === null ? path : null;
+  const stages = why === null ? [] : [onHost(skipped("native program (" + target + ")", why), STAGE_HOST.NATIVE)];
+  /* THE CROSS-SESSION ROUND TRIP: TWO INVOCATIONS OVER ONE SHELF.
+   *
+   * §Time-travel-resume's whole claim is that the frontier persists as suspended snapshots ACROSS SESSIONS, and
+   * until this target existed nothing in this tree could run both halves of it: the residue the engine writes
+   * and the residue cold_resume reads were produced and consumed in different processes, and the only host that
+   * held both ends was a browser with an IndexedDB. So the read half — the segment rebuild, park_unhex,
+   * solve_resume_candidate, the probe address — had never executed in ANY process.
+   * A SESSION BOUNDARY IS A PROCESS BOUNDARY, which is why this is two spawns and not one binary doing both. A
+   * single process would leave the first session's endpoint surface, sink searches and world namespace standing
+   * behind the second, so "the resumed session found it" and "the previous session had already found it" would
+   * be the same observation and the round trip would prove nothing.
+   * IT IS NOT A DRIVER. The shelf is a file, the resume is engine_sched_begin's own choice between a residue
+   * and a boot flow, and everything between the two spawns is the store — which is exactly what the trusted
+   * zone is to the shipped engine. */
+  stages.push(...coldRoundTripStages(bin, KIND));
+  stages.push(allocatorContractStage(bin));
+  /* AND IT IS RUN, because a target that is only built is the excluded test one layer down: the whole point is
+     the stream it prints and the report it ends with, and nothing else in the tree produces either. */
+  const runs = bin === null
+    ? [skipped("the native run (" + KIND + ")", "the native program is not this checkout's build")]
+    : await runDocuments("the native run (" + KIND + ")", bin, [],
+                         "a LeakSanitizer summary above is a real leak, and an AddressSanitizer report a real fault");
+  stages.push(...runs.map((s) => onHost(s, STAGE_HOST.NATIVE)));
+  stages.push(...regimeParityStages(KIND, REGIME, bin, runs));
+  stages.push(...pressureParityStages(bin, runs));
+  stages.push(...sliceParityStages(bin, runs));
+  /* This target runs no wasm, so it has no vehicle stage; `node engine/stages.mjs gates` runs the
+     `vehicle (<document>)` comparisons. */
+  report(stages, [], ACT.STAGES, REVISION, sourcesRead());
+}
+
+/* `native-host`: the native host (the Rust crate host/) run once over the fixture document HOST_FIXTURE against the
+   production ABI artifact, printing the engine's result document; a run that exits non-zero or prints no `@RESULT`
+   is a DEFECT of the vehicle's own machinery. The same host then runs the same document with the native engine
+   program in the artifact's regime as its engine process (`--engine-native`), re-executing under the environment
+   the first run recorded, since the two builds share only the recipe; and the vehicle stage compares the two
+   runs' answers and work (engine/vehicle.mjs's compareAbiRuns). */
+if (TARGET === "native-host") {
+  const regime = ABI.why === null ? ABI.regime : "unbuilt";
+  const label = "native host (" + regime + ")";
+  const out = join(OUT, "apiclient-host");
+  const doc = "native-host fixture";
+  const stages = [];
+  let hostRun = null;
+  const hostWhy = ABI.why !== null ? ABI.why : hostNotBuiltHere(out);
+  if (hostWhy !== null) stages.push(onHost(skipped(label, hostWhy), STAGE_HOST.WASM));
+  else {
+    const r = runNativeHost(out, { wasm: ABI.wasm }, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE, null);
+    process.stdout.write(r.stdout || "");
+    process.stderr.write(r.stderr || "");
+    hostRun = abiReading((r.stdout || "") + (r.stderr || ""), r.status, r.signal, label);
+    const answered = /^@RESULT /m.test(r.stdout || "");
+    stages.push(onHost(r.status === 0 && answered
+      ? { label, verdict: "PASS", code: 0, kind: null }
+      : { label, verdict: `DEFECT — the host ended with status ${r.status} signal ${r.signal}` +
+                          (answered ? "" : " and printed no @RESULT"), code: 1, kind: STAGE_KIND.DEFECT },
+      STAGE_HOST.WASM));
+  }
+  const natPath = ABI.why === null ? nativeProgramPath("none", ABI.regime, "none") : null;
+  const natWhy = natPath === null ? ABI.why : notBuiltHere(REVISION, natPath, ABI.regime, "native-host");
+  if (natWhy !== null) stages.push(onHost(skipped("native program (" + regime + ")", natWhy), STAGE_HOST.NATIVE));
+  let natRun = null;
+  if (natWhy === null && hostRun !== null) {
+    const recorded = hostRun.result !== null ? environmentLines(hostRun.result.environment) : null;
+    const r = runNativeHost(out, { native: natPath }, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE, recorded);
+    writeFileSync(join(OUT, "native-host-fixture.native.log"), (r.stdout || "") + (r.stderr || ""));
+    natRun = abiReading((r.stdout || "") + (r.stderr || ""), r.status, r.signal, "the host's --engine-native run");
+  }
+  const pair = `vehicle (${doc})`;
+  if (hostRun === null) stages.push(onHost(skipped(pair, "the native host did not run"), STAGE_HOST.PAIR));
+  else if (natRun === null) stages.push(onHost(skipped(pair, "the native engine program did not run"), STAGE_HOST.PAIR));
+  else {
+    const c = compareAbiRuns(doc, natRun, hostRun);
+    console.log(`[stages] ${pair}: compared ${c.compared.join("; ") || "nothing"}` +
+                (c.uncompared.length ? `; not compared: ${c.uncompared.join("; ")}` : ``) + ` — work: ${c.work}`);
+    stages.push(onHost(c.defect !== null ? { label: pair, verdict: `DEFECT — ${c.defect}`, code: 1, kind: STAGE_KIND.DEFECT }
+                       : !c.answered ? { label: pair, verdict: `NOT ASKED — ${c.uncompared.join("; ")}`, code: 1,
+                                         kind: STAGE_KIND.NOT_ASKED }
+                       : { label: pair, verdict: "PASS", code: 0, kind: null }, STAGE_HOST.PAIR));
+  }
+  report(stages, [], ACT.STAGES, REVISION, sourcesRead());
+}
+
+/* `gates`: the gate suite over the default build's artifacts. Each artifact it runs is this checkout's build or
+   its stages are SKIPPED with the reason. */
+const NATIVE_WHY = notBuiltHere(REVISION, nativeProgramPath("none", "dev", "none"), "dev", "");
+const NATIVE_BIN = NATIVE_WHY === null ? nativeProgramPath("none", "dev", "none") : null;
+const SMOKE_WHY = notBuiltHere(REVISION, SMOKE_JS, null, "");
+const ABI_WHY = ABI.why !== null ? ABI.why : ABI.installed ? null
+  : "the production ABI artifact this checkout built is staged at " + ABI.mjs + " and not installed, and the " +
+    "two-instance drive imports the installed one — build from a clean cone to install it";
+console.log("[stages] gates: about half an hour of running and auditing, and its verdict blocks nothing — a red " +
+            "stage is a statement about what the program does, carried as a work queue whose target is zero. " +
+            "Build, edit, commit and push while it runs, and read the verdict when it lands.");
+/* The smoke drives test_forced.c's fixture document (its @H probe stream: any row 0 and the process exits
+   non-zero; the trailing arguments reach main()'s argv, since emscripten's ENV never merges the launching
+   process's environment), on the native host and on the wasm vehicle. The two-instance drive runs the shipped
+   entry: engine/route.mjs boots the module just linked, provisions a second instance from the create notice,
+   routes posts and a synchronous cross-origin `length` read between them, and parks one on an outstanding
+   read. Neither stage gates the other, so a probe row 0 in an unrelated area cannot hide the seam. */
+const STAGES = [];
+if (NATIVE_WHY !== null) STAGES.push(onHost(skipped("native program (none)", NATIVE_WHY), STAGE_HOST.NATIVE));
+if (SMOKE_WHY !== null) STAGES.push(onHost(skipped("smoke program", SMOKE_WHY), STAGE_HOST.WASM));
+/* THE LINES THIS RUN PRODUCES THAT ARE NOT STAGES. Empty is a positive statement and `report()` requires the
+   array, so a build with nothing to say passes one rather than passing nothing. */
+const FINDINGS = [];
+
+const NATIVE_SMOKE = NATIVE_BIN === null
+  ? [skipped("native smoke test", NATIVE_WHY)]
+  : await runDocuments("native smoke test", NATIVE_BIN, [],
+             "THIS IS THE VERDICT RUN. Its cooperative slice and the WFQ's aging charge are engine work, " +
+             "so its order is a function of the paths. The @H row printed 0 above names a statement engine/host/test_forced.c's " +
+             "probe table declares and this run did not answer.");
+STAGES.push(...NATIVE_SMOKE.map((s) => onHost(s, STAGE_HOST.NATIVE)));
+FINDINGS.push(documentRowsText(STAGE_HOST.NATIVE.tag, NATIVE_SMOKE));
+
+/* AND THE CROSS-SESSION ROUND TRIP, ON THE BUILD CLAUDE.md NAMES AS THE BUILD. The `native` target runs it
+   too, and that is not where it mattered: `node engine/build.mjs` is the command the file names, so a stage
+   only the other target runs is a stage the graph of what actually gets run does not contain. Same binary as
+   the verdict run above, two more spawns of it, seven seconds at today's early aborts. */
+/* CAPTURED RATHER THAN SPREAD STRAIGHT IN, because the reachability stages below need these two runs' LOG
+   PATHS and a caller that spreads holds nothing. The records are the same records; only the binding is new. */
+const COLD_STAGES = coldRoundTripStages(NATIVE_BIN, "none");
+STAGES.push(...COLD_STAGES);
+STAGES.push(allocatorContractStage(NATIVE_BIN));
+
+/* ── AND THE VEHICLE'S RUN, WHICH STILL RUNS AND DECIDES NOTHING ──────────────────────────────────────────
+   ITS HOST DEPENDS ON WHETHER THE NATIVE RUN HAPPENED, and that is not a hedge - it is the rule STAGE_HOST
+   states. A run is excused from the verdict because the SAME question was also asked on the host whose slice
+   no wall clock ends; where the native program did not link there is no second reading, this one is all there
+   is, and it must therefore decide. `report()` refuses the other combination rather than trusting this line. */
+const WASM_SMOKE = SMOKE_WHY !== null
+  ? [skipped("smoke test", SMOKE_WHY)]
+  : await runDocuments("smoke test", wasmNode(), [...ABI_NODE_FLAGS, SMOKE_JS],
+               "the @H row printed 0 above names the statement the fixture document makes and this run did " +
+               "not answer — engine/host/test_forced.c's probe table is where that row is declared. This is " +
+               "the VEHICLE's run: its slice is work as the native run's is, so where it got is a function of " +
+               "the paths up to the CPU budget, and what it is entitled to state is a DISAGREEMENT with the " +
+               "native run above.");
+const WASM_HOST = NATIVE_BIN === null ? STAGE_HOST.WASM : STAGE_HOST.VEHICLE;
+STAGES.push(...WASM_SMOKE.map((s) => onHost(s, WASM_HOST)));
+FINDINGS.push(documentRowsText(WASM_HOST.tag, WASM_SMOKE));
+/* The vehicle stage: each document's two runs, paired by name, compared by `vehicleStage`. Where the native
+   program did not link there is no pair, and the wasm runs above decide on their own. */
+if (NATIVE_BIN !== null) {
+  const byDoc = (xs) => new Map(xs.filter((s) => s.doc).map((s) => [s.doc, s]));
+  const nd = byDoc(NATIVE_SMOKE), wd = byDoc(WASM_SMOKE);
+  for (const d of new Set([...nd.keys(), ...wd.keys()]))
+    STAGES.push(onHost(vehicleStage(d, nd.get(d), wd.get(d)), STAGE_HOST.PAIR));
+}
+/* AND THE REACHABILITY LADDER OVER THE TWO RUNS ABOVE, WHICH IS THE READER THOSE @ MARKERS WERE WRITTEN FOR.
+   engine/host/test_forced.c prints a marker at the head of every selftest row it answers, and engine/
+   fixturereach.mjs derives main()'s call order from the producer's own bytes and reads which of them a captured
+   run carries. Until this push its ONLY caller was a person remembering to run it: a marker with no reader
+   reads zero for ever, which is §MEASURE-WHAT-THE-SHIPPED-PATH-WRITES, and a reader nobody invokes is the same
+   hole one level out — the smoke's own `@H row printed 0` hint above names a statement the fixture declares and
+   the run did not answer, and nothing on this list was asking WHETHER THE FUNCTION RAN AT ALL.
+   IT IS TWO STAGES AND NOT ONE, because `--artifact` takes the UNION of the artifacts it is given: handing it
+   both programs would answer "compiled" for a marker only the OTHER one holds, and a rung excused on that
+   ground is §A-CONTROL-ARMS-ONLY-ON-A-SITE's unarmed probe deciding a verdict. One (log, artifact) pair each,
+   on the host whose run it is about — the native reading DECIDES and the vehicle's is a VEHICLE fact, exactly
+   as the two smoke stages themselves are pushed, so the vehicle run's reach is never summed into the
+   verdict. THE ARTIFACT IS REQUIRED RATHER THAN OPTIONAL HERE: without it the reader prints its observations
+   and UNSCORES every one of them, which would put a stage on this list that cannot fail.
+   WHAT IT WILL NOT DO IS GRADE A SHORT RUN. It asserts only the two things a budget and a shorter document
+   cannot produce — a HOLE (a rung silent while a LATER rung answered, against main()'s one fixed order) and a
+   PARTIAL rung (a function that printed some of its own markers and not the rest). The reach itself is
+   REPORTED, which is the §AN-INVARIANT-OVER-A-GATED-OPERATION rule the reader states for itself. */
+/* AND THE NATIVE STAGE READS EVERY RUN OF THAT BINARY, NOT ONLY THE SMOKE — WHICH IS WHAT THIS STAGE GOT WRONG
+   ON ITS FIRST LANDING AND WHAT THAT MISTAKE COST. The smoke is the SHORTEST run this producer has: measured on
+   one frozen snapshot, `@RESULT` -- which main() prints unconditionally after the drive returns -- is ABSENT
+   from both smoke logs and PRESENT in both cold-round-trip logs, and the cross-instance rung's three markers
+   (`@A2ENTER @A2REALM @A2OK`) read 0/0/0 in every smoke log and 1/1/1 in both cold ones, with a `^@ZZ` negative
+   control at 0 throughout. So the whole ladder IS reached, by the cold pair, and has been for a week; the smoke
+   runs do not return from `engine_run` at all.
+   READING ONLY THE SMOKE MADE THE STAGE PRINT A FLOOR AND CALL IT A REACH, and a coordinator read that floor as
+   a total and dispatched a lane at a rung that was working -- so the sentence this stage prints every build sent
+   its reader to the teardown and the cross-instance surface when the run had never left the drive, some 295
+   lines of main() earlier. That is CLAUDE.md's floor-read-as-a-total arriving through an instrument I landed.
+   IT IS ONE INVOCATION AND NOT THREE, because `--artifact` takes the UNION of the artifacts it is given and all
+   three of these runs are the SAME binary -- so one artifact, several logs, and the reader reports each log by
+   PATH on its own line, which is the rule its own header states for exactly this reason. A log the cold pair did
+   not produce (it was skipped, or session ONE aborted so session TWO had no residue) is simply absent from the
+   list; the reader is handed only paths that exist. */
+for (const [logs, artifact, host, why] of [
+      [[...NATIVE_SMOKE, ...COLD_STAGES].map((v) => v && v.log).filter(Boolean),
+       NATIVE_BIN, STAGE_HOST.NATIVE, "the native program is not this checkout's build, so there is no run to read"],
+      [[...WASM_SMOKE].map((v) => v && v.log).filter(Boolean),
+       SMOKE_WASM, NATIVE_BIN === null ? STAGE_HOST.WASM : STAGE_HOST.VEHICLE,
+       "the smoke program is not this checkout's build, so there is no run to read"]]) {
+  const label = `fixture reachability (${host.tag})`;
+  const present = logs.filter((l) => existsSync(l));
+  STAGES.push(onHost(!present.length || !artifact || !existsSync(artifact)
+    ? skipped(label, why)
+    : runProgram(label, [join(ENGINE, "fixturereach.mjs"), "--artifact", artifact, ...present],
+        "a HOLE is a selftest row that did not answer while a later one did, and a PARTIAL rung is a function " +
+        "ENTERED and not finished — neither is a short run, which is why these two and nothing else set this " +
+        "stage's exit code. Fix at the ROOT in engine/host/test_forced.c or in whatever it calls; there is no " +
+        "baseline to update and the REACH is reported rather than graded, so a run that stopped early is a " +
+        "fact about the run and exits zero."), host));
+}
+/* A stale artifact is not a subject. route.mjs imports out/abi/qjs.mjs off disk, so running it after
+   a failed ABI link would measure whatever a PREVIOUS build left there and report the number under this
+   revision — which is worse than not running it, and is why this is a SKIP rather than an attempt. */
+STAGES.push(onHost(ABI_WHY !== null
+  ? skipped("two-instance ABI drive", ABI_WHY)
+  : runChild("two-instance ABI drive", wasmNode(), [...ABI_NODE_FLAGS, join(ENGINE, "route.mjs")],
+               "this is the cross-instance seam: the world registry, the nearest-first ancestry fork, the " +
+               "synchronous cross-origin read, and the park on an outstanding one. Nothing else in this tree " +
+               "provisions a second instance, so a failure here is unobserved by every other gate."),
+  /* THE VEHICLE'S OWN MACHINERY AND NOT A VEHICLE RUN. It drives the shipped wasm ABI through the JS host
+     layer, and NOTHING in this tree asks that question a second time — there is no native counterpart for it
+     to disagree with — so excusing it from the verdict would delete the only cross-instance gate there is,
+     which is §Testing's excluded test rather than a finding about the vehicle. */
+  STAGE_HOST.WASM));
+/* THE RECORD-FIELD CONTRACT, which is the defect class §Architecture names and which nothing else here asks
+   about: a name a consumer READS off a producer's record and no producer WRITES, a field a producer emits that
+   nothing reads, a `||`/`??`/`?.`/swallowed-catch that turns either of those into a plausible datum instead of
+   a crash, and — the one where the plausible datum is a VALUE rather than a name — a host branching on a code
+   the ABI cannot answer. Every instance of it this project has recorded was a live product defect that was
+   invisible AS A CRASH and was found later by somebody chasing a wrong number.
+   IT IS A STAGE FOR THE TWO REASONS ITS AUTHOR NAMED AND NEITHER IS OPTIONAL. (1) The SNAPSHOT: it is a
+   READER, and a reader of a shared working tree measures a program no revision contains just as a compiler of
+   one does — the difference is only that the reader's wrong answer looks like a finding rather than like a
+   segfault. Run here it reads the same checkout this build compiled, and it prints its OWN `[rev]` block over
+   its OWN cone (engine/host, engine/*.mjs, testing/*.js), which is deliberately NOT this build's cone: a
+   driver edit must not be a reason to distrust a link, and a link's cone would say nothing about the drivers
+   that are half of this contract. (2) The EXIT CODE JOINS: it is pushed onto STAGES like every
+   other stage, so report() carries it into the build's verdict rather than letting it print beside one. A gate
+   that only prints is a gate somebody has to remember to read.
+   IT SITS WITH THE AUDITS AND NOT IN FRONT OF THE PROGRAMS, on the same argument as the one below: it compiles
+   no C and reads no artifact, so it asks its question of the SOURCES whatever the programs did, and a link
+   failure can never take it out of the run — while report() ranking a DEFECT and a NOT-ASKED stage above a
+   CENSUS one keeps a program that did not build or did not run ahead of a source-scan finding. THAT USED TO
+   BE A PROPERTY OF THIS PUSH POSITION and is now a property of the kind: it held only while every program
+   stage happened to sit above every audit, which made a correct rule depend on the order two lines were
+   written in. */
+/* BOTH AUDITS READ THE SOURCES AND COMPILE NOTHING, so neither has an engine slice to be denominated and
+   neither answers for one host: their findings are about the REVISION on every host and they decide. */
+STAGES.push(onHost(runProgram("record-field contract audit", [join(ENGINE, "fieldgate.mjs")],
+                       "each category above is one side of a contract with nothing on the other: a field read " +
+                       "off a record no producer emits, a field emitted and never read, a default that stops " +
+                       "either from crashing, or a branch on a value outside a producer's return domain. Fix " +
+                       "at the ROOT — make the consumer DCHECK the field " +
+                       "or delete the half of the contract that has gone stale. There is no baseline to " +
+                       "update: the count IS the disagreement."), STAGE_HOST.SOURCE));
+
+/* A DCHECK condition that writes what the code after it reads, which a release build does not evaluate. It
+   reads the sources only, so it is a source stage. */
+STAGES.push(onHost(runProgram("release-elided assert write audit", [join(ENGINE, "dcheckgate.mjs")],
+                       "the read inside the assert happens only in a dev build. Make the call a statement and " +
+                       "assert its result."), STAGE_HOST.SOURCE));
+/* Every recursive cycle in the native engine's direct-call graph, which is C-stack recursion a flow cannot park
+   inside. It reads the binary this build linked, so it is a native stage. */
+if (NATIVE_BIN !== null)
+  STAGES.push(onHost(runProgram("call-graph recursion census", [join(ENGINE, "recgate.mjs"), NATIVE_BIN],
+                         "a cycle of direct calls is recursion on the C stack, which no flow can park inside and an " +
+                         "input can deepen until the stack overflows. Convert the cycle to a step machine over a " +
+                         "heap frame stack. Exit 2 means the census itself could not be taken."), STAGE_HOST.NATIVE));
+/* HTML tree construction against html5lib's corpus: each case's verdict from the Lexbor this tree compiles,
+   compared with the recorded one, so a Lexbor change cannot move tree construction unnoticed. It compiles its
+   runner against the native Lexbor archive, so it is a native stage. */
+if (NATIVE_BIN !== null)
+  STAGES.push(onHost(runProgram("HTML tree-construction corpus", [join(ENGINE, "treegate.mjs")],
+                         "each line names a case whose verdict moved from testing/tree_construction/expected.txt. " +
+                         "A PASS that became FAIL is a regression in tree construction: fix it. A FAIL that " +
+                         "became PASS is a fix: record it with `node engine/treegate.mjs --write`. Exit 2 means " +
+                         "the runner could not be built or run, or its own control failed."), STAGE_HOST.NATIVE));
+/* THE THIRD AREA: does each component install the surface its Web IDL declares. It gates nothing and nothing
+   gates it — it compiles no C and reads no artifact, so it asks its question of the SOURCES whatever the two
+   programs above did, and a link failure can never take the member census out of the run with it.
+   IT IS LAST IN STAGE ORDER AND THAT NOW DECIDES ONLY A TIE. report() ranks by STAGE_KIND, and this stage's
+   non-zero is a CENSUS — categories, whose magnitude is a work queue and whose only news is
+   a move nothing here can see; and the categories are of TWO KINDS taking OPPOSITE work, which is why the line
+   below states both rather than one remedy for three populations. It said one for years, and the third —
+   a construct the audit cannot read — is closed in the AUDIT and never by implementing anything in a
+   component, so that sentence sent every reader of the third population to the wrong file — so a program that does not build, does not run, or aborts keeps its own exit
+   code and the member gap does not stand in front of it wherever either is pushed. Every stage still reports,
+   which is the whole point of the list, and the count is still a non-zero exit: there is no baseline to update
+   and none is grown here, so the gap is never forgiven and is never called a regression either. */
+STAGES.push(onHost(runProgram("Web IDL gap audit", [join(ENGINE, "idlgen.mjs")],
+                       "this stage prints TWO LEDGERS and they are NEVER SUMMED. A FINDING is one disagreement " +
+                       "between the platform's IDL and this engine, closed at the ROOT IN THE ENGINE by the action " +
+                       "ITS OWN line names — they are not all members to write, and never a js_noop stub. A BLIND " +
+                       "SPOT is a construct THIS RUN COULD NOT READ, so it found nothing about the engine there: it " +
+                       "is closed IN THE AUDIT, never by implementing anything in a component, and until it is the " +
+                       "finding count is a FLOOR. There is no baseline to update: the findings ARE the gap."),
+  STAGE_HOST.SOURCE));
+/* CLAUDE.md is injected into every agent at spawn, so its size is budgeted (engine/mdgate.mjs). */
+STAGES.push(onHost(runProgram("CLAUDE.md size budget", [join(ENGINE, "mdgate.mjs")],
+                       "CLAUDE.md holds rules only: move the incident history to docs/claude-record.md or a " +
+                       "commit message and keep one rule sentence."), STAGE_HOST.SOURCE));
+
+/* THE FIFTH AREA: IS EVERY FILE IN THE TEST CORPUS COLLECTED BY SOMEBODY. §Testing — "A TEST FILE THE GATE
+   DOES NOT COLLECT IS AN EXCLUDED TEST, AND AN EXCLUDED TEST IS A FAILURE … worse, because the total LOOKS
+   complete." engine/gate_collect.mjs is the walk that answers it: a file under engine/tests is either a
+   fixture run-test262 collects or it is claimed by a `GATE` line in its OWN directory naming a runner that
+   exists, and nobody maintains a list — the list IS the directory.
+   IT IS PUSHED HERE BECAUSE ITS ONLY CALLER WAS A BULK GATE. engine/features.mjs invokes clang, so the lanes
+   that cannot build could not run the accounting at all, and a walk costing milliseconds was reachable only
+   behind a whole-corpus fixture run: an unclaimed file dropped into engine/tests raised nothing until
+   somebody happened to make one. That is the excluded test with a delay on it, and the delay is the defect —
+   the total looks complete throughout it.
+   IT IS NOT FURNITURE AND THAT WAS MEASURED, not assumed: the walk answers 18 collectable fixtures and ZERO
+   failures at the revision this landed, so a non-zero here is a CHANGE and the change is the signal.
+   CLAUDE.md §A-VERDICT-THAT-IS-RED-ON-EVERY-RUN is about a stage whose red never moves; this one is green,
+   and the day it is not, something was added that nothing runs.
+   WHAT IS DELIBERATELY NOT ON THIS LIST IS THE RUNNER A CLAIM NAMES. engine/solvergate.mjs is 19 documents
+   against seven schedules at up to 120s of CPU apiece, and §A-BULK-GATE-IS-RUN-ONCE names it beside test262
+   and WPT as a whole-corpus run the main agent serialises — a build that ran one would manufacture the
+   loaded-machine defect on every build. The ACCOUNTING is cheap and belongs here; its subject's RUNNER is not
+   and does not, and that gap is printed by the stage itself as a blind spot rather than left unstated.
+   IT IS A SOURCE STAGE ON THE SAME ARGUMENT AS THE FOUR ABOVE: it compiles no C, reads no artifact and opens
+   no engine slice, so it asks its question of the SOURCES whatever the programs did and a link failure can
+   never take it out of the run. */
+STAGES.push(onHost(runProgram("test-corpus collection accounting", [join(ENGINE, "gate_collect.mjs")],
+                       "a file under engine/tests that no gate collects is an EXCLUDED TEST, and the number " +
+                       "the fixture driver prints looks complete without it. An exemption is a POSITIVE " +
+                       "STATEMENT and never silence: say it in the filename (test262's `_FIXTURE.js`), or " +
+                       "declare the gate that owns the content in a `GATE` file in ITS OWN directory — that " +
+                       "one and not an ancestor's, because the runner a claim names need not descend. This " +
+                       "stage prints its FINDINGS and its BLIND SPOTS separately and only the findings carry " +
+                       "the exit code: it cannot see whether a runner a claim names is ever INVOKED. There " +
+                       "is no baseline to update and no allowlist."), STAGE_HOST.SOURCE));
+/* THE SIXTH AREA: DOES A BLOCK COMMENT IN THIS PROJECT'S JAVASCRIPT HOLD CODE. It is on this list because the
+   floor every lane reaches for CANNOT ANSWER IT, which no other stage here can say of itself: `node --check` is
+   a PARSE, and a comment whose terminator is missing while a LATER comment's is not absorbs every declaration
+   between them and leaves a file that is still valid JavaScript with less code in it. MEASURED on
+   the deleted trusted zone's egress file with one terminator deleted — `node --check` exits 0 while `_PINNED_MARKS` and
+   `_pinnedOf` have ceased to exist, and that state was committed to a working tree TWICE in one lane's editing
+   of that one file with `node --check` passing both times.
+   The drivers it guards are interpreted from the tree, so a commented-out function is live the instant the
+   file is saved with no build in between; the C half of the same hazard is checkable with `clang -E`.
+   IT PROVES IT CAN FAIL ON EVERY RUN, which is the property that makes its green line worth reading. It derives
+   a corrupt copy from a file in its own population, requires its scanner to FIRE on it, requires BOTH
+   `node --check` and `vm.Script` to ACCEPT the same bytes, and requires the pristine file to scan clean — and it
+   FAILS rather than passing if any of those is absent. A control that has never produced a finding is not a
+   control (CLAUDE.md §THE-ORDER-IS-FIXED-AND-IT-IS-TWO-RUNS), and this gate's whole claim is about another
+   tool's blind spot, so the claim is measured on every invocation instead of asserted in its banner.
+   ITS POPULATION IS A CONSTRUCT AND ITS BASELINE IS ZERO. `git ls-files` filtered by extension — no path is
+   typed, and the engine's installed glue is out because the build writes it and git does not track it. The
+   signature answered ZERO over all 281 tracked files at the revision it landed, so a non-zero is a CHANGE and
+   the change is the signal, which is the property CLAUDE.md §A-VERDICT-THAT-IS-RED-ON-EVERY-RUN asks for.
+   A SOURCE STAGE for the four above's reason: it compiles no C, reads no artifact, and opens no engine slice. */
+STAGES.push(onHost(runProgram("JS comment-boundary gate", [join(ENGINE, "jscommentgate.mjs")],
+                       "a block comment is holding CODE. The repair is a TERMINATOR and never a word, and it " +
+                       "is the one JavaScript defect in this tree that `node --check` answers exit 0 on — so " +
+                       "a lane that verified a prose-only diff with `node --check` alone has not checked this. " +
+                       "This stage prints its FINDINGS and its BLIND SPOTS separately and only the findings " +
+                       "carry the exit code; it also FAILS if its own control did not arm, because a green " +
+                       "line from an unarmed control is a statement about the probe. There is no baseline to " +
+                       "update and no allowlist."), STAGE_HOST.SOURCE));
+/* AND THE CONCOLIC-CROSSING ARGUMENT AUDIT, WHICH IS THE ONE STAGE ON THIS LIST WHOSE SUBJECT IS WHAT A BODY
+   DOES WITH ITS OWN DECLARED ARGUMENT. The four audits above ask about a record's fields, a member's NAME, this
+   project's spec and a comment's terminator; none of them reads a TYPE. `engine/argaudit.mjs` joins the two
+   artifacts that were never joined — the declaration a member states beside its body, and `idl_concolic_rule`,
+   the one function saying what each declared type does with unknown external input — and asks whether a body
+   re-converts what its own declaration already converted.
+   WHICH AXES IT OWNS, STATED HERE BECAUSE A STAGE LINE IS WHERE A READER DECIDES WHETHER TO BELIEVE A ZERO:
+     - A COERCION over an argument whose declared type CROSSES (`JS_ToFloat64`, `JS_ToString`, `JS_ValueToAtom`
+       and their family). An unknown reaches such a body as itself, and the coercion sends the Object a concolic
+       wears to ECMAScript §7.1.1 ToPrimitive from a plain C activation with no flow base — which aborts, on one
+       line shared by every caller in the tree, naming neither the member nor the argument.
+     - AN ASSERT whose condition is FALSE for exactly that input (`DCHECK(JS_IsString(argv[0]))` over a
+       DOMString position), which is the mirror defect: wrong because it FORGOT a term, so a grep for `concolic`
+       finds every site that remembered and none that did not.
+     - A `JS_ToBool` over an argument, which this audit COUNTED AND NEVER JUDGED until its bands were built, and
+       the count was the whole defect rather than a missing axis. A bare `TOBOOL: N` states a POPULATION and says
+       nothing about its protection, so it read as N silently-decided branches and was dispatched as N items of
+       work — when the question a boolean position owes is not the coercion axis's at all (ToBoolean runs none of
+       the page's code and cannot abort) but whether an unknown reaches that line AT ALL, which §3.2.3's
+       conversion already decided before the body ran.
+   WHICH IT DOES NOT OWN, and each of these is a different audit on this list or none of them: whether the
+   DECLARATION says what the spec's IDL says (`argtypegate.mjs` — this one takes the declaration as GIVEN, so a
+   declaration that is wrong about the spec reads clean here), whether the member EXISTS at all (`idlgen.mjs`),
+   and whether the body's argument is REACHABLE by a page (an engine-internal door is a finding here and is not
+   a defect, because reachability is a fact about the caller and text has no caller).
+   ITS EXIT CODE IS 0 ON EVERY RUN, DELIBERATELY, AND THAT IS A COST THIS LINE STATES RATHER THAN HIDES. Its own
+   header gives citegen.mjs's reason: it reads SOURCE TEXT, so its recall is bounded by what text can say, and a
+   checker that fails a lane for a finding the lane did not introduce gets muted exactly as fast as one that
+   cries wolf. The consequence is the inverse of CLAUDE.md §A-VERDICT-THAT-IS-RED-ON-EVERY-RUN: a line that is
+   always GREEN is furniture too, and nobody reads a body under a passing verdict either. What this push buys is
+   therefore not a gate but a READER — the findings are in the build's own output every run, beside the stages
+   whose exit codes do decide, instead of living in a command somebody has to remember to type. A PRE-EXISTING
+   population is exactly why the code cannot join: CLAUDE.md measured on this build's own record-field stage that
+   a verdict summing one is red on every run, so the change that is the signal never comes.
+   A SOURCE STAGE for the five above's reason: it compiles no C, reads no artifact, and opens no engine slice, so
+   it has no denomination to state and its findings are about the REVISION on every host. */
+STAGES.push(onHost(runProgram("concolic-crossing argument audit", [join(ENGINE, "argaudit.mjs")],
+                       "this stage EXITS 0 WHATEVER IT FINDS and its bands are NEVER SUMMED. A VIOLATION or " +
+                       "VIOLATION-STRING is a body coercing an argument its own declaration already converted " +
+                       "— closed at the ROOT by `idl_number_of` for a number, or by `concolic_is` plus the " +
+                       "answer that holds over the WHOLE domain for a collection index, and never by an early " +
+                       "return, which is the flow being dropped with a different spelling. A TOBOOL-DECIDES is " +
+                       "a branch the engine takes with no abort, no fork and no record: the conversion forked " +
+                       "a union's ARM and placed the VALUE as itself, so §7.1.2's last step answered TRUE for " +
+                       "the Object a concolic wears and the other world is gone with nothing to say so — " +
+                       "closed by a `step_fork_run` over the boolean's own value where the body has a resume " +
+                       "point, and by a `DFAIL` naming that mechanism where it does not. A TOBOOL-CONVERTED is " +
+                       "SAFE and must be LEFT ALONE: §3.2.3's conversion asked `step_tobool_run` at the BRANCH " +
+                       "seam and placed one truth value per world, so a second ask in the body would fork a " +
+                       "value already decided. A MAGIC-SPLIT and every UNDECIDABLE band are things this run " +
+                       "COULD NOT READ, so it found nothing about the engine there and the judged counts are a " +
+                       "FLOOR; they are closed IN THE AUDIT and never by editing a component. There is no " +
+                       "baseline to update: the findings ARE the disagreement."), STAGE_HOST.SOURCE));
+/* AND THE NUMERIC-GATED FAMILY AUDIT, WHICH IS THE ONE STAGE ON THIS LIST WHOSE SUBJECT IS A CONSUMER'S OWN
+   SELECTION OVER A CENSUS. The six above ask about a record's fields, a member's NAME, a spec, a comment's
+   terminator and a body's argument TYPE; none of them asks whether a row a consumer DERIVED its way to can
+   actually arrive. `engine/censusgate.mjs` asks that one question: a published row whose value is an OBJECT,
+   reaching a consumer's `typeof c[k] === "number"` clause, is dropped on every artifact that publishes it, for
+   ever — and the consumer's own derivation says it wanted the row, so the family is the claim.
+   WHAT IT IS NOT IS A SUBSET CHECK, which is why it is not red furniture. A large fraction of what the five
+   composers `testing/census_rows.js` knows publish is spelled by no consumer in this tree, so a stage accusing
+   those would be red on every run and CLAUDE.md §A-VERDICT-THAT-IS-RED-ON-EVERY-RUN rates that as the worst
+   band to land in. THE FRACTION IS PRINTED BY THE STAGE AND IS NOT QUOTED HERE: a figure over a census
+   subsystem whose composers grow is dated status, and this comment's first draft carried one that was wrong by
+   57 rows because the probe behind it typed its consumer paths by hand and missed a whole driver. `census_rows.js` says the same thing at its own banner — a consumer's
+   CURATION is its own and a subset cannot be made a defect in general — and this stage takes that as settled.
+   IT RUNS A REFUSAL THAT HAD NO BUILD READER, which is the whole of what the push buys beyond its own question.
+   `census_rows.js` carries a named residual whose next-diff clause is "a build stage that CALLS this reader
+   rather than re-deriving its rule" and whose absence clause is that an undeclared row "rides green through
+   every build it is present for and refuses the first driver run afterwards", so the reader who meets it is
+   reliably not its author. This stage calls `censusKinds()`, which THROWS on a declaration row it cannot
+   read, a kind outside solver/metrics.h's or a key declared twice; the declared and emitted sets are one set
+   by construction, asserted at composition by solver/metrics.c. VERIFIED THE OTHER WAY TOO:
+   `grep -cF census_rows engine/build.mjs` answered 0 before this landed, against `fieldgate` 2, `idlgen` 4,
+   `mdgate` 1, `jscommentgate` 1 and `argaudit` 2 as the armed control, so the residual's own claim held.
+   ITS EXIT CODE IS THE FINDINGS AND NOTHING ELSE, and its control is measured on every invocation rather than
+   claimed in its banner: it derives a corrupt copy of a numeric-gated family holding a published OBJECT row,
+   requires the scanner to NAME it, requires an `@census-declines` beside the same row to move it OUT of the
+   findings and into the decisions, requires a clean copy to name nothing in either band, and FAILS when any of
+   those is absent. A band nobody has seen fire is the one that can swallow a finding.
+   ARMED IN BOTH DIRECTIONS AGAINST A LANDED REPAIR, in a frozen snapshot: at `bd00517^` it names
+   `outOfProgramsAtTheLadderUnits` at `testing/corpus/site.mjs:816` and exits 1 — a row `solver/cold.h` built
+   for the one question the scalar beneath it cannot answer, matched by that file's own `startsWith` and dropped
+   by its own type clause — and at 0a80a11 it exits 0, without accusing `testing/live-run.js`, which carries the
+   same row as a literal on a list it reads through `(k in c)`.
+   A SOURCE STAGE for the six above's reason: it compiles no C, reads no artifact, and opens no engine slice. */
+STAGES.push(onHost(runProgram("census numeric-gated family audit", [join(ENGINE, "censusgate.mjs")],
+                       "a consumer DERIVES a family of census rows and its own `typeof === \"number\"` clause " +
+                       "cannot admit one of them, so that row reads ABSENT on every artifact that publishes it " +
+                       "and renders identically to an artifact too old to state it — two facts the consumer " +
+                       "cannot tell apart. CARRY the row on a line of its own, or DECLINE it at the consumer " +
+                       "with `@census-declines <row> — <reason>`; a silent drop is neither, and there is no " +
+                       "allowlist. This stage prints its FINDINGS, its DECISIONS and its BLIND SPOTS as three " +
+                       "verdicts and only the findings carry the exit code, and it FAILS if its own control did " +
+                       "not arm. It can also throw from `testing/census_rows.js`, which it CALLS rather than " +
+                       "re-implements: that throw is a declaration-file row it cannot parse, a kind outside " +
+                       "the registry's, or a key declared twice, and the repair is at the producer."),
+                   STAGE_HOST.SOURCE));
+report(STAGES, FINDINGS, ACT.STAGES, REVISION, sourcesRead());

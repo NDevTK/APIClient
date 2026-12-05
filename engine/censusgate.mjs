@@ -40,7 +40,7 @@
  * WHAT IT DOES NOT RE-IMPLEMENT, WHICH IS THE WHOLE OF ITS RIGHT TO EXIST. The producer's row set and the
  * numeric/object split are `censusKinds()`'s, called and not copied — so a composer that grows a row is
  * covered on the run it lands, and there is no second walk of `result.c`'s format strings to drift from the
- * two that already exist (`census_rows.js`'s and `build.mjs`'s `censusRowSet`). CLAUDE.md
+ * two that already exist (`census_rows.js`'s and `stages.mjs`'s `censusRowSet`). CLAUDE.md
  * §AN-AUDITOR-DERIVES-THE-RULE cuts both ways: a third copy would be the one nobody runs against reality.
  *   AND CALLING IT DISCHARGES A NAMED RESIDUAL RATHER THAN ADDING A MECHANISM. `census_rows.js` carries one
  * whose WHAT-THE-NEXT-DIFF-BUILDS clause is "a build stage that CALLS this reader rather than re-deriving its

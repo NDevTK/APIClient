@@ -1,6 +1,6 @@
 /* The row sets of the census objects the result document carries, read from the engine's own declarations: the
  * METRIC lines of solver/metrics/*.def for a census composed through the registry, and the composer's format
- * string for one composed by hand. engine/build.mjs's census readers take both kinds of row from here, so a row
+ * string for one composed by hand. engine/stages.mjs's census readers take both kinds of row from here, so a row
  * the engine writes is never named in a list beside it. */
 
 /* A hand-composed census's rows: every `\"name\":%…` in the composer's format string between `from` and the first
