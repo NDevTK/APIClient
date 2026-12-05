@@ -39,6 +39,7 @@
 #include "core/css/css_color_convert.h"
 #include "core/css/css_color_mix.h"
 #include "core/css/css_system_color.h"
+#include "core/css/css_value_parse.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 const CssColor CSS_COLOR_OPAQUE_BLACK = { CSS_COLOR_SPACE_SRGB, { 0.0, 0.0, 0.0 }, 1.0, 0u };
@@ -581,35 +582,14 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, CssColor *out)
    empty value included). */
 static bool css_color_parse_lexbor(const char *text, size_t len, CssColor *out)
 {
-    lxb_css_parser_t *parser;
-    lxb_css_memory_t *mem;
-    lxb_css_rule_declaration_t *d;
-    lxb_status_t status;
+    const lxb_css_rule_declaration_t *d;
+    CssValueParse vp;
     bool ok = false;
 
-    /* A PARSER PER PARSE, and it is not an oversight that no module static holds one. A parser kept across
-       calls is state the flow machinery would have to swap, and an arena kept with it accumulates every colour
-       this engine ever parsed — the same reason cssom's declaration reads take a fresh arena each time. */
-    parser = lxb_css_parser_create();
-    CHECK(parser != NULL, "css color: the CSS parser allocation failed");
-    CHECK(lxb_css_parser_init(parser, NULL) == LXB_STATUS_OK, "css color: the CSS parser could not initialise");
-    mem = lxb_css_memory_create();
-    CHECK(mem != NULL, "css color: the CSS arena allocation failed");
-    CHECK(lxb_css_memory_init(mem, 64) == LXB_STATUS_OK, "css color: the CSS arena could not initialise");
-
-    lxb_css_parser_memory_set(parser, mem);
-    status = lxb_css_declaration_value_parse(parser, LXB_CSS_PROPERTY_COLOR, (const lxb_char_t *)text, len, &d);
-    lxb_css_parser_memory_set(parser, NULL);
-    CHECK(status == LXB_STATUS_OK, "css color: lexbor's value parse failed as a run (memory, stage or arguments), "
-                                  "which is not a value that does not match");
-    if (d != NULL) {
-        DCHECK(d->type == LXB_CSS_PROPERTY_COLOR,
-               "lexbor's value parse for `color` answered a declaration of another property");
-        ok = css_color_to_used((const lxb_css_value_color_t *)d->u.color, out);
-    }
-
-    lxb_css_memory_destroy(mem, true);
-    lxb_css_parser_destroy(parser, true);
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_COLOR, text, len);
+    if (d != NULL) ok = css_color_to_used((const lxb_css_value_color_t *)d->u.color, out);
+    css_value_parse_end(&vp);
     return ok;
 }
 

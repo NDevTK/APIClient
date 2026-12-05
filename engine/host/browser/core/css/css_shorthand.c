@@ -24,6 +24,7 @@
 #include "core/css/css_pending_substitution.h"
 #include "core/css/css_property_id.h"
 #include "core/css/css_shorthand.h"
+#include "core/css/css_value_parse.h"
 #include "core/css/css_var.h"
 #include "solver/reclaim.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -1723,59 +1724,14 @@ static const CssShorthandRow *css_sh_row(const char *name)
     return NULL;
 }
 
-/* A lexbor shorthand's value, parsed by CSSOM §6.7.1 "Parsing CSS Values" against the registry row's grammar.
-   NULL when the value does not match. The declaration lives in `mem`. */
-static lxb_css_rule_declaration_t *css_sh_lexbor_parse(lxb_css_parser_t *parser, lxb_css_memory_t *mem,
-                                                       uintptr_t id, const char *value)
-{
-    lxb_css_rule_declaration_t *d;
-    lxb_status_t status;
-
-    lxb_css_parser_memory_set(parser, mem);
-    status = lxb_css_declaration_value_parse(parser, id, (const lxb_char_t *)value, strlen(value), &d);
-    lxb_css_parser_memory_set(parser, NULL);
-    CHECK(status == LXB_STATUS_OK, "cssom: lexbor's value parse failed as a run (memory, stage or arguments), "
-                                   "which is not a value that does not match");
-    return d;
-}
-
-/* One parse's parser and arena, made per call: a parser kept across calls is state the flow machinery would
-   have to swap. */
-static void css_sh_lexbor_open(lxb_css_parser_t **parser, lxb_css_memory_t **mem)
-{
-    *parser = lxb_css_parser_create();
-    CHECK(*parser != NULL && lxb_css_parser_init(*parser, NULL) == LXB_STATUS_OK,
-          "cssom: a CSS parser for a shorthand could not be created");
-    *mem = lxb_css_memory_create();
-    CHECK(*mem != NULL && lxb_css_memory_init(*mem, 64) == LXB_STATUS_OK,
-          "cssom: a CSS arena for a shorthand could not be created");
-}
-
-static void css_sh_lexbor_close(lxb_css_parser_t *parser, lxb_css_memory_t *mem)
-{
-    lxb_css_memory_destroy(mem, true);
-    lxb_css_parser_destroy(parser, true);
-}
-
-/* `style`, a value of registry property `id`, serialized by the registry. OWNED. */
-static char *css_sh_lexbor_text(lxb_css_memory_t *mem, const void *style, uintptr_t id)
-{
-    lexbor_str_t str = { 0 };
-
-    CHECK(lxb_css_property_serialize_str(style, id, mem->mraw, &str) == LXB_STATUS_OK,
-          "cssom: lexbor could not serialize a shorthand's longhand value");
-    return css_sh_dupn((const char *)str.data, str.length);
-}
-
 /* css_shorthand_component for a CSS_SH_LEXBOR row: TRUE when `shorthand` is one, with `*out` the longhand's
    specified value, or NULL for a longhand it does not set or a value its grammar does not admit. */
 static bool css_sh_lexbor_expands(const char *shorthand, const char *value, const char *longhand, char **out)
 {
     const CssShorthandRow *row = css_sh_row(shorthand);
     const lxb_css_entry_data_t *e;
-    lxb_css_parser_t *parser;
-    lxb_css_memory_t *mem;
-    lxb_css_rule_declaration_t *d;
+    const lxb_css_rule_declaration_t *d;
+    CssValueParse vp;
     unsigned i;
 
     if (row == NULL || row->kind != CSS_SH_LEXBOR) return false;
@@ -1790,15 +1746,15 @@ static bool css_sh_lexbor_expands(const char *shorthand, const char *value, cons
     }
     e = lxb_css_property_by_name((const lxb_char_t *)shorthand, strlen(shorthand));
     DCHECK(e != NULL && e->longhands_length == row->n, "a CSS_SH_LEXBOR row is not its registry entry");
-    css_sh_lexbor_open(&parser, &mem);
-    d = css_sh_lexbor_parse(parser, mem, e->unique, value);
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, e->unique, value, strlen(value));
     if (d != NULL) {
-        void *lv = e->longhand(mem, d->u.user, i);
+        void *lv = e->longhand(vp.mem, d->u.user, i);
 
         CHECK(lv != NULL, "cssom: OOM expanding a lexbor shorthand into a longhand");
-        *out = css_sh_lexbor_text(mem, lv, e->longhands[i]);
+        *out = css_value_parse_serialize(&vp, lv, e->longhands[i]);
     }
-    css_sh_lexbor_close(parser, mem);
+    css_value_parse_end(&vp);
     return true;
 }
 
@@ -1810,25 +1766,24 @@ static char *css_sh_lexbor_value(const CssShorthandRow *row, const char *const *
 {
     const lxb_css_entry_data_t *e = lxb_css_property_by_name((const lxb_char_t *)row->name, strlen(row->name));
     const void *parsed[CSS_SHORTHAND_MAX_LONGHANDS];
-    lxb_css_parser_t *parser;
-    lxb_css_memory_t *mem;
+    CssValueParse vp;
     void *whole = NULL;
     char *out = NULL;
     unsigned i;
 
     DCHECK(e != NULL && e->longhands_length == row->n, "a CSS_SH_LEXBOR row is not its registry entry");
-    css_sh_lexbor_open(&parser, &mem);
+    css_value_parse_begin(&vp);
     for (i = 0; i < row->n; i++) {
-        lxb_css_rule_declaration_t *d = css_sh_lexbor_parse(parser, mem, e->longhands[i], values[i]);
+        const lxb_css_rule_declaration_t *d = css_value_parse(&vp, e->longhands[i], values[i], strlen(values[i]));
 
         if (d == NULL) break;
         parsed[i] = d->u.user;
     }
     if (i == row->n) {
-        CHECK(e->compose(mem, parsed, &whole) == LXB_STATUS_OK, "cssom: OOM composing a lexbor shorthand");
-        if (whole != NULL) out = css_sh_lexbor_text(mem, whole, e->unique);
+        CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK, "cssom: OOM composing a lexbor shorthand");
+        if (whole != NULL) out = css_value_parse_serialize(&vp, whole, e->unique);
     }
-    css_sh_lexbor_close(parser, mem);
+    css_value_parse_end(&vp);
     return out;
 }
 
