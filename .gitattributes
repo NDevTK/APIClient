@@ -6,3 +6,7 @@ hooks/* text eol=lf
 # GitHub Actions run: blocks are fed to bash on the Linux runner — a CRLF here
 # appends \r to every script line and breaks it. Keep workflow YAML LF.
 .github/workflows/*.yml text eol=lf
+# Font files are binary: no end-of-line conversion and no textual diff.
+*.ttf binary
+*.ttc binary
+*.otf binary

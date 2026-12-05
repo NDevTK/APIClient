@@ -6,11 +6,9 @@
  * core/css/font_metrics.h states why the bytes may not come from the host filesystem, the host realm's own text
  * measurement, or the network.
  *
- * WHAT THIS SCRIPT PRODUCES is one core/fonts/*_data.c per face — an sfnt carrying exactly the tables REQUIRED
- * names, as a byte array. WHICH SHAPE THAT IS, THE EMITTED HEADER DERIVES AND THIS SENTENCE DOES NOT: the
- * phrase here read `a metrics-only sfnt` while REQUIRED held five tables, and one edit to that list made it
- * false in a file nobody re-reads, which is why the emitted line now asks `keep` instead of restating it.
- * It is a
+ * This script produces one core/fonts/<face>.ttf per face — an sfnt carrying exactly the tables
+ * REQUIRED and OPTIONAL name, as a binary file that core/fonts/installed_font_data.c embeds with `.incbin`. It
+ * prints the kept and dropped tables and the face's facts on every run. It is a
  * GENERATOR AND NOT A ONE-OFF: it takes the upstream release file, refuses to run on any other bytes (the
  * SHA-256 below is checked, not recorded afterwards), and emits a file whose every byte is a function of that
  * input. Re-running it on the same input reproduces the output byte for byte.
@@ -103,45 +101,33 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 /* THE INPUTS, PINNED BY CONTENT. A generator that accepts whatever file it is pointed at produces output nobody
    can re-derive, which is the same defect as a measurement quoted without its revision. Each face names its
-   output, the symbol core/fonts/installed_font_data.h declares its bytes under, and its licence. */
+   output file; core/fonts/installed_font_data.c states each face's licence beside the bytes it embeds. */
 const LIBERATION_DEB = "http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-liberation/fonts-liberation_2.1.5-3_all.deb";
 const DEJAVU_MONO_DEB = "http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-dejavu/fonts-dejavu-mono_2.37-8_all.deb";
-const DEJAVU_LICENCE =
-`Licence: core/fonts/LICENSE.dejavu, verbatim. Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved.
-   Bitstream Vera is a trademark of Bitstream, Inc. DejaVu changes are in public domain. Glyphs imported from
-   Arev fonts are (c) Tavmjong Bah. The 'name' table is dropped, so these bytes carry no font name.`;
-const LIBERATION_LICENCE =
-`Licence: core/fonts/LICENSE.liberation, the package's copyright file verbatim — SIL Open Font License 1.1.
-   Copyright (c) 2010 Google Corporation, (c) 2012 Red Hat, Inc., Reserved Font Name Liberation. A subset is a
-   Modified Version, which may not use a Reserved Font Name: the 'name' table is dropped, so these bytes carry none.`;
 const FACES = {
   "dejavu-sans": {
     name: "DejaVu Sans 2.37 (dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf)",
     url: "https://sourceforge.net/projects/dejavu/files/dejavu/2.37/dejavu-fonts-ttf-2.37.zip/download",
     sha256: "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954",
-    out: "dejavu_sans_data.c", symbol: "DEJAVU_SANS_SFNT",
-    licence: DEJAVU_LICENCE,
+    out: "dejavu_sans.ttf",
   },
   "dejavu-sans-mono": {
     name: "DejaVu Sans Mono 2.37 (Ubuntu fonts-dejavu-mono 2.37-8, DejaVuSansMono.ttf)",
     url: DEJAVU_MONO_DEB,
     sha256: "c805f9436dbc268644c1d9584f01a601a653e028e08fd74b9b949f6cf8304d88",
-    out: "dejavu_sans_mono_data.c", symbol: "DEJAVU_SANS_MONO_SFNT",
-    licence: DEJAVU_LICENCE,
+    out: "dejavu_sans_mono.ttf",
   },
   "liberation-serif": {
     name: "Liberation Serif 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSerif-Regular.ttf)",
     url: LIBERATION_DEB,
     sha256: "705903ae1382f0150f115d6f10a30f5b2f3d6ade649c474afe6366c39174fb65",
-    out: "liberation_serif_data.c", symbol: "LIBERATION_SERIF_SFNT",
-    licence: LIBERATION_LICENCE,
+    out: "liberation_serif.ttf",
   },
   "liberation-sans": {
     name: "Liberation Sans 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSans-Regular.ttf)",
     url: LIBERATION_DEB,
     sha256: "4659bc0c58c5028dd488ec928d41d9265db43d9b669fc14ca8b0832daca7b144",
-    out: "liberation_sans_data.c", symbol: "LIBERATION_SANS_SFNT",
-    licence: LIBERATION_LICENCE,
+    out: "liberation_sans.ttf",
   },
 };
 
@@ -154,8 +140,7 @@ const FACES = {
    'glyf' AND 'loca' ARE REQUIRED AND NOT OPTIONAL, which is a statement about this generator's input rather
    than about faces in general: the sfntVersion pin above accepts only the TrueType-outline form, and a face
    of that form with no outline table is not a face with outlines somewhere else, it is a broken one. A face
-   whose outlines are CFF would have to be pinned separately and would need a second decoder, so refusing it
-   here is the honest arm and not a narrowing. */
+   with CFF outlines is not subset: core/fonts/installed_font_data.c embeds it unmodified. */
 const REQUIRED = ["cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "post"];
 const OPTIONAL = ["GDEF", "GPOS", "GSUB", "kern", "vhea", "vmtx"];
 
@@ -277,113 +262,16 @@ let whole = 0;
 for (let i = 0; i < out.length; i += 4) whole = (whole + out.readUInt32BE(i)) >>> 0;
 out.writeUInt32BE((0xb1b0afba - whole) >>> 0, headAt + 8);
 
-/* WHAT THE FACE ANSWERS, RESTATED IN THE GENERATED FILE so that the C side's asserts have something to be
-   checked against by a reader who is not holding the font. These are read back out of the OUTPUT, not carried
-   over from the input, so a subset that lost a table cannot describe itself as one that kept it. */
+/* What the face answers, read back out of the output so a subset that lost a table cannot describe itself as one
+   that kept it, and printed with the kept and dropped tables. */
 const maxpAt = placed.find((p) => p.tag === "maxp").at;
 const hheaAt = placed.find((p) => p.tag === "hhea").at;
-const facts = {
-  unitsPerEm: u16(out, headAt + 18),
-  numGlyphs: u16(out, maxpAt + 4),
-  numberOfHMetrics: u16(out, hheaAt + 34),
-  /* 'head' — Font Header Table's indexToLocFormat, at byte 50 of that table: 0 selects the 16-bit offset
-     array and 1 the 32-bit one. It is published because it is the ONE field of this face a decoder cannot
-     infer and cannot fail loudly on — read the wrong one and the offset array still parses, still looks
-     self-consistent, and addresses bytes that are not a glyph. core/fonts/glyph_outline.h takes it as an
-     argument for exactly that reason, so a reader of the C side needs the face to have stated it somewhere,
-     and this is that somewhere. Read back out of the OUTPUT like its three neighbours, so a subset that lost
-     a table cannot describe itself as one that kept it. */
-  indexToLocFormat: out.readInt16BE(headAt + 50),
-};
-/* THE HIGHEST GLYPH ID ANY CHARACTER REACHES, over the 'cmap' subtable core/fonts/open_type_metrics.c selects
-   (its OT_CMAP_PREFERENCE order), so the generated file can say whether a page reaches the 'hmtx' repeat rule. */
-function highestMappedGlyph() {
-  const cmapAt = placed.find((p) => p.tag === "cmap").at;
-  const n = u16(out, cmapAt + 2);
-  for (const [platform, encoding, format] of [[3, 10, 12], [0, 4, 12], [3, 1, 4], [0, 3, 4]]) {
-    for (let i = 0; i < n; i++) {
-      const rec = cmapAt + 4 + 8 * i;
-      if (u16(out, rec) !== platform || u16(out, rec + 2) !== encoding) continue;
-      const sub = cmapAt + u32(out, rec + 4);
-      if (u16(out, sub) !== format) continue;
-      let top = 0;
-      if (format === 12) {
-        for (let g = 0, groups = u32(out, sub + 12); g < groups; g++) {
-          const at = sub + 16 + 12 * g;
-          top = Math.max(top, u32(out, at + 8) + u32(out, at + 4) - u32(out, at));
-        }
-        return top;
-      }
-      const segs = u16(out, sub + 6) / 2;
-      const ends = sub + 14, starts = ends + 2 * segs + 2, deltas = starts + 2 * segs, ranges = deltas + 2 * segs;
-      for (let k = 0; k < segs; k++) {
-        const start = u16(out, starts + 2 * k), end = u16(out, ends + 2 * k);
-        const delta = u16(out, deltas + 2 * k), range = u16(out, ranges + 2 * k);
-        for (let c = start; c <= end && c !== 0xffff; c++) {
-          let g = 0;
-          if (range === 0) g = (c + delta) & 0xffff;
-          else {
-            g = u16(out, ranges + 2 * k + range + 2 * (c - start));
-            if (g !== 0) g = (g + delta) & 0xffff;
-          }
-          top = Math.max(top, g);
-        }
-      }
-      return top;
-    }
-  }
-  console.error("[fontsubset] the face has none of the Unicode 'cmap' subtables the engine selects");
-  process.exit(1);
-}
-const highestMapped = highestMappedGlyph();
-const repeatReach = highestMapped >= facts.numberOfHMetrics
-  ? "a page's characters reach the repeat rule through this face."
-  : "no character reaches the repeat rule; a synthetic face exercises it.";
-
-/* WHAT THE OUTLINE TABLES COST, IN THE ARTIFACT'S OWN BYTES. A size in a comment is a number nobody can
-   re-run; these are measured on the way past and printed on every run, so the price of keeping them is read
-   off the thing that was built rather than taken on trust. */
-const outlineBytes = placed.filter((p) => p.tag === "glyf" || p.tag === "loca")
-                           .reduce((a, p) => a + p.length, 0);
-
 const dropped = [...dir.keys()].filter((t) => !keep.includes(t)).sort();
-const lines = [];
-for (let i = 0; i < out.length; i += 16) {
-  lines.push("    " + [...out.subarray(i, i + 16)].map((b) => "0x" + b.toString(16).padStart(2, "0")).join(", ") + ",");
-}
-
-const hmtxForm = facts.numberOfHMetrics === facts.numGlyphs
-  ? "numberOfHMetrics equals numGlyphs, so 'hmtx' is in the long form."
-  : `numberOfHMetrics is below numGlyphs: glyph IDs ${facts.numberOfHMetrics}..${facts.numGlyphs - 1} take 'hmtx''s last record; the
-   highest glyph a 'cmap' entry reaches is ${highestMapped}, so ${repeatReach}`;
-const text = `/* GENERATED BY engine/fontsubset.mjs — DO NOT EDIT. Re-run the generator, whose header carries the commands
-   that obtain the input, the licence, and why each dropped table is sound to drop.
-   ${FACE.name.split(" (")[0]}, an installed face (core/fonts/installed_font.h): ${keep.includes("glyf") ? "an outline-carrying" : "a metrics-only"} sfnt of
-   ${keep.map((t) => `'${t}'`).join(", ")}, copied byte for byte out of
-   ${SOURCE_NAME}
-     ${SOURCE_URL}
-     sha256 ${SOURCE_SHA256}
-   Dropped: ${dropped.map((t) => `'${t}'`).join(", ")}.
-   'head' unitsPerEm ${facts.unitsPerEm}, indexToLocFormat ${facts.indexToLocFormat} (${facts.indexToLocFormat ? "32" : "16"}-bit offsets); 'maxp' numGlyphs ${facts.numGlyphs}; 'hhea' numberOfHMetrics ${facts.numberOfHMetrics}.
-   ${hmtxForm}
-   The outline tables are ${outlineBytes} of the ${out.length} bytes below.${keep.includes("vmtx") ? "" : " No 'vmtx', so a vertical advance crashes."}
-   ${FACE.licence} */
-#include "core/fonts/installed_font_data.h"
-
-const unsigned char ${FACE.symbol}[${out.length}] = {
-${lines.join("\n")}
-};
-
-const unsigned int ${FACE.symbol}_LEN = ${out.length};
-`;
 
 mkdirSync(dirname(OUT), { recursive: true });
-writeFileSync(OUT, text);
+writeFileSync(OUT, out);
 console.log(`[fontsubset] ${OUT}`);
-console.log(`[fontsubset]   ${out.length} bytes, tables ${keep.join(" ")}, dropped ${dropped.join(" ")}`);
-console.log(`[fontsubset]   unitsPerEm ${facts.unitsPerEm} numGlyphs ${facts.numGlyphs} numberOfHMetrics ${facts.numberOfHMetrics} indexToLocFormat ${facts.indexToLocFormat}`);
-/* THE COST OF THE OUTLINE TABLES, PRINTED RATHER THAN ESTIMATED — bytes, and the C source lines they become,
-   which is the number a reviewer of the generated file actually meets. The emitter that built `lines`
-   above writes sixteen bytes per line, and the generated header is the rest of the file. */
-console.log(`[fontsubset]   outlines ${outlineBytes} bytes of ${out.length}; ` +
-            `${Math.ceil(out.length / 16)} data lines of C, ${Math.ceil(outlineBytes / 16)} of them outlines`);
+console.log(`[fontsubset]   ${out.length} bytes, sha256 ${createHash("sha256").update(out).digest("hex")}`);
+console.log(`[fontsubset]   tables ${keep.join(" ")}, dropped ${dropped.join(" ")}`);
+console.log(`[fontsubset]   unitsPerEm ${u16(out, headAt + 18)} numGlyphs ${u16(out, maxpAt + 4)} ` +
+            `numberOfHMetrics ${u16(out, hheaAt + 34)}`);

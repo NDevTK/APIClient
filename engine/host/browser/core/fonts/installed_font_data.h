@@ -1,8 +1,5 @@
-/* The bytes of this user agent's installed faces (core/fonts/installed_font.h). Each `*_data.c` beside this
-   header is written by engine/fontsubset.mjs, whose header carries the face, its licence, the command that
-   obtains the input and why each dropped table is sound to drop; this header is the only part not generated.
-   The licences ship beside the data: core/fonts/LICENSE.dejavu for the two DejaVu faces and
-   core/fonts/LICENSE.liberation (SIL Open Font License 1.1) for the two Liberation faces. */
+/* The bytes of this user agent's installed faces (core/fonts/installed_font.h), defined by
+   core/fonts/installed_font_data.c, which states where each face comes from and its licence. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_INSTALLED_FONT_DATA_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_INSTALLED_FONT_DATA_H
 

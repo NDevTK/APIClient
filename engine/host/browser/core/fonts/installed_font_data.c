@@ -1,0 +1,37 @@
+/* The bytes of this user agent's installed faces (core/fonts/installed_font_data.h), embedded from the binary files
+ * beside this source by the assembler's `.incbin`, which resolves the path through the compiler's include roots.
+ * Each `#if !__has_include` puts its file in the compiler's dependency list, so the build's object cache keys this
+ * unit on the faces' bytes as it does on a header's.
+ *
+ * The four '.ttf' files are subsets written by engine/fontsubset.mjs, whose header carries the inputs pinned by
+ * sha256, the commands that obtain them and why each dropped table is sound to drop. Each subset drops 'name', so
+ * none carries a font name: a Modified Version of an SIL Open Font License face may not use a Reserved Font Name
+ * (Liberation's is "Liberation"), and the Bitstream Vera licence requires a modified font to drop "Bitstream" and
+ * "Vera". The licences ship beside the data: LICENSE.dejavu (both DejaVu faces) and LICENSE.liberation. */
+#include "core/fonts/installed_font_data.h"
+
+#if !__has_include("core/fonts/liberation_serif.ttf") || !__has_include("core/fonts/liberation_sans.ttf") || \
+    !__has_include("core/fonts/dejavu_sans_mono.ttf") || !__has_include("core/fonts/dejavu_sans.ttf")
+#error "an installed face's file is missing beside core/fonts/installed_font_data.c"
+#endif
+
+/* The data section's spelling is the object format's; the directives after it are common to both. */
+#if defined(__wasm__)
+#define INSTALLED_FONT_SECTION(sym) ".section .rodata." #sym ",\"\",@\n"
+#elif defined(__ELF__)
+#define INSTALLED_FONT_SECTION(sym) ".section .rodata." #sym ",\"a\",@progbits\n"
+#else
+#error "installed_font_data.c names the data section of wasm and ELF objects only"
+#endif
+
+/* Defines `sym` (the file's bytes, 16-byte aligned) and `sym_LEN` (their count, computed by the assembler). */
+#define INSTALLED_FONT_EMBED(sym, file)                                                         \
+    __asm__(INSTALLED_FONT_SECTION(sym) ".globl " #sym "\n.type " #sym ",@object\n.p2align 4\n" \
+            #sym ":\n.incbin \"" file "\"\n.L" #sym "_end:\n.size " #sym ", .L" #sym "_end-" #sym "\n"     \
+            INSTALLED_FONT_SECTION(sym) ".globl " #sym "_LEN\n.type " #sym "_LEN,@object\n.p2align 2\n" \
+            #sym "_LEN:\n.4byte .L" #sym "_end-" #sym "\n.size " #sym "_LEN, 4\n")
+
+INSTALLED_FONT_EMBED(LIBERATION_SERIF_SFNT, "core/fonts/liberation_serif.ttf");
+INSTALLED_FONT_EMBED(LIBERATION_SANS_SFNT, "core/fonts/liberation_sans.ttf");
+INSTALLED_FONT_EMBED(DEJAVU_SANS_MONO_SFNT, "core/fonts/dejavu_sans_mono.ttf");
+INSTALLED_FONT_EMBED(DEJAVU_SANS_SFNT, "core/fonts/dejavu_sans.ttf");
