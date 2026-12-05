@@ -3950,6 +3950,28 @@ static int64_t g_cold_departed;
    had reached, or with the ones an unfinished earlier replay was still re-deriving. */
 static long g_rebuilt, g_resume_stubs, g_resume_stubs_rebuilt;
 
+/* `f`'s flow-record scalars (FLOW_RECORD_SCALARS) at a fresh member's value, for a rebuild whose replay re-derives
+   them from its recipe: each counts or marks what the member's path did. Kept: `owed` (asserted clear by the
+   caller), `paint_owed` (the host's ask for a picture, not the path's), the recipe route's read and slot marks
+   (`route_reads_lo`, `route_reads_hi`, `route_slots_end`), the drive's wait (`orphan_claim_at`, `orphan_want`,
+   `orphan_seated`; flow_drive_waits_again and the seat write it), and `orphan_seen`, a count of the product. */
+static void flow_record_scalars_restart(Flow *f) {
+    const Flow kept = { .owed = f->owed, .paint_owed = f->paint_owed, .route_reads_lo = f->route_reads_lo,
+                        .route_reads_hi = f->route_reads_hi, .route_slots_end = f->route_slots_end,
+                        .orphan_claim_at = f->orphan_claim_at, .orphan_want = f->orphan_want,
+                        .orphan_seated = f->orphan_seated, .orphan_seen = f->orphan_seen };
+
+#define FLOW_SCALAR_RESTART(type, name, least, greatest) f->name = (type)0;
+    FLOW_RECORD_SCALARS(FLOW_SCALAR_RESTART)
+#undef FLOW_SCALAR_RESTART
+    f->timers_at_step_end = -1;   /* flow_new's: no step has ended */
+    f->owed = kept.owed; f->paint_owed = kept.paint_owed;
+    f->route_reads_lo = kept.route_reads_lo; f->route_reads_hi = kept.route_reads_hi;
+    f->route_slots_end = kept.route_slots_end;
+    f->orphan_claim_at = kept.orphan_claim_at; f->orphan_want = kept.orphan_want;
+    f->orphan_seated = kept.orphan_seated; f->orphan_seen = kept.orphan_seen;
+}
+
 void flow_rebuild_begin(Flow *f) {
     FlowPathCounters reached;
 
@@ -3970,26 +3992,19 @@ void flow_rebuild_begin(Flow *f) {
     f->cold = 0;
     f->bulk_released = 0;
     g_cold_n--;
-    /* Every field a replay re-derives, at flow_new's value (cold.c's 'u' record lists the scalars among them). */
-    f->n_agents = 1; f->cur_agent = 0; f->agents[0].work = 0;
+    /* Every field a replay re-derives, at flow_new's value. The flow record's scalars (flow.h's FLOW_RECORD_SCALARS)
+       are path state and restart as a class; the few that are not the path's are kept by name below. */
+    flow_record_scalars_restart(f);
+    f->n_agents = 1;
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
     f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0;
-    f->visits = 0; f->park_slots = 0; f->unit_seq = 0; f->step_unit = STEP_UNIT_NONE;
     /* The reply trail is kept: it is the recipe's record of the replies the path took, and the replay's parks are
        answered from it (engine.c's reply_trail_recorded). */
     f->op_done = 0;   /* the replay re-performs every operation its path took */
     f->join_done = 0;   /* and re-takes every join, where its path took it */
-    f->in_compile = 0; f->reporting = 0; f->module_run = FLOW_MODULE_RUN_NONE; f->parser_wait_slot = 0;
-    f->close_req = 0; f->close_req_asked = 0; f->persist_wrote = 0;
-    f->delivery_contradicted = 0; f->cand_measured = 0; f->path_forced = 0; f->forced_by = 0;
-    f->path_pinned = 0;
-    f->path_peer_driven = 0; f->path_peer_pinned = 0;
-    f->replies_landed = 0; f->timers_at_step_end = -1;
     f->spin_row = 0; f->last_compiled = -1;
-    f->page_epoch = 0;   /* the take's epoch counts the page code its replay begins again (flow.h's `page_epoch`) */
-    f->dispatch_due = 0; f->call_pos = 0; f->orphan_argc = 0;
     f->orphan_walk_gen = 0; f->orphan_walk_coord = 0;
     free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
     free(f->env_slots); free(f->env_slot_names);
