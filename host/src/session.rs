@@ -25,8 +25,8 @@
 //! step boundary, whatever the wall clock reads; the surface rows that changed (qjs_record_take) are folded into
 //! the store's rows beside it.
 //!
-//! Solving instances are stepped in Level 1's order (level1.rs), one step at a time, each one's account read
-//! after its step; the person's world is stepped apart from that order.
+//! Solving instances are stepped in Level 1's order (level1.rs), up to PICK_LAG + 1 steps out at once, each
+//! step's account and identities absorbed in pick order; the person's world is stepped apart from that order.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -77,6 +77,11 @@ use apiclient_zone::record_store::{RecordStore, Reporter};
 /// (HTML §9.3.3 Posting messages names no delay); the evidence that would set it is the delivery time of
 /// cross-origin messages measured in Chrome, converted at core/timing/event_loop.h's EVENT_LOOP_WORK_PER_MS.
 const PEER_RECORD_LATENCY_WORK: u64 = 5_000_000;
+
+/// How many solving picks may stand between a pick and the last one whose account and identities it reads, so
+/// up to PICK_LAG + 1 solving steps are out at once. A constant, so no host's core count sets what a step is paid.
+/// A placeholder: no measurement chose it.
+const PICK_LAG: u64 = 3;
 
 /// HTML §7.1.5's flags this file reads, as notice.rs's SANDBOX_FLAGS orders them.
 const SANDBOXED_AUXILIARY_NAVIGATION: u16 = 1 << 1;
@@ -820,28 +825,28 @@ impl Session {
     pub fn run(&mut self) -> Result<(), EngineFailure> {
         self.settle()?;
         let mut out: BTreeMap<u64, usize> = BTreeMap::new();
+        // Solving picks in order: `picks` issued, `absorbed` of them folded in; each unabsorbed pick's number by
+        // its instance, and each answered one held, by number, until the picks before it are folded in.
+        let (mut picks, mut absorbed) = (0u64, 0u64);
+        let mut pick_of: BTreeMap<usize, u64> = BTreeMap::new();
+        let mut held: BTreeMap<u64, (usize, i32)> = BTreeMap::new();
         loop {
             if self.stopping() {
                 // The person's stop: a resting instance is stepped so it writes its frontier down.
                 self.wake_stalled();
             }
             // The person's world is served apart and never ranked: each of its instances is stepped as soon as its
-            // last turn finished. One solving step is out at a time, picked in Level 1's order, so each pick reads
-            // every earlier pick's account and the identities a step learns are every earlier step's: the order and
-            // what a step is paid are a function of work, never of the host's core count or of which step finished
-            // first.
-            // Named residual. Not covered: solving steps run in parallel. Next diff builds a fixed pick lag: pick k
-            // reads the accounts and the identities of the picks before k - L, for a constant L no host sets, each
-            // absorbed in pick order, so up to L + 1 steps are out at once and none is paid by the host's core
-            // count. Its absence shows as one solving instance's process busy at a time on a many-core host.
+            // last turn finished. Solving steps are picked in Level 1's order with a fixed lag: pick k is made
+            // once the picks before k - PICK_LAG are absorbed, and those only, since a pick is absorbed in pick
+            // order whenever its step finished. So pick k reads exactly their accounts and identities, the
+            // instances out are exactly the later picks, and the order and what a step is paid are a function of
+            // work, never of the host's core count or of which step finished first.
             loop {
                 let ready = |x: &Instance, i: usize| {
-                    x.state == State::Running && !out.values().any(|&k| k == i)
+                    x.state == State::Running
+                        && !pick_of.contains_key(&i)
+                        && !out.values().any(|&k| k == i)
                 };
-                let solving_out = out
-                    .values()
-                    .filter(|&&k| !self.instances[k].observed)
-                    .count();
                 let next = match self
                     .instances
                     .iter()
@@ -849,7 +854,7 @@ impl Session {
                     .find(|(i, x)| x.observed && ready(x, *i))
                 {
                     Some((i, _)) => Some(i),
-                    None if solving_out == 0 => {
+                    None if picks <= absorbed + PICK_LAG => {
                         let candidates: Vec<(String, InstanceId)> = self
                             .instances
                             .iter()
@@ -864,6 +869,10 @@ impl Session {
                     None => None,
                 };
                 let Some(i) = next else { break };
+                if !self.instances[i].observed {
+                    pick_of.insert(i, picks);
+                    picks += 1;
+                }
                 self.named(i, |s| s.send_step(i))?;
                 let peer = self.instances[i].process.peer_id().ok_or_else(|| {
                     EngineFailure(format!("instance {} ended", self.instances[i].id.0))
@@ -883,6 +892,10 @@ impl Session {
                 self.settle()?;
                 continue;
             }
+            debug_assert!(
+                !out.is_empty() || held.is_empty(),
+                "a solving step stayed held with no pick before it out"
+            );
             if out.is_empty() && !self.owes() && !self.presenting() {
                 return Ok(());
             }
@@ -923,7 +936,16 @@ impl Session {
             };
             if let Some(step) = self.named(i, |s| s.instances[i].process.step_event(ev))? {
                 out.remove(&peer);
-                self.named(i, |s| s.after_step(i, step))?;
+                let Some(&k) = pick_of.get(&i) else {
+                    self.named(i, |s| s.after_step(i, step))?;
+                    continue;
+                };
+                held.insert(k, (i, step));
+                while let Some((j, step)) = held.remove(&absorbed) {
+                    self.named(j, |s| s.after_step(j, step))?;
+                    pick_of.remove(&j);
+                    absorbed += 1;
+                }
             }
         }
     }
