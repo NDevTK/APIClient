@@ -1546,7 +1546,7 @@ static bool js_hasown_partitions(JSContext *ctx, JSValueConst key)
 {
     unsigned ty;
 
-    if (!g_concolic.is(key) || !g_concolic.key_environment(ctx, key) || !g_concolic.lang_types) return false;
+    if (!js_value_is_concolic(key) || !g_concolic.key_environment(ctx, key) || !g_concolic.lang_types) return false;
     ty = g_concolic.lang_types(key);
     return ty != 0 && !(ty & ~(unsigned)(JS_LANG_TYPE_STRING | JS_LANG_TYPE_NUMBER));
 }
@@ -2593,7 +2593,7 @@ static int js_proto_chain_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
        §7.3.21 step 6 asks of its own target, so `C.prototype.isPrototypeOf(x)` and `x instanceof C` are one fact. */
     if (js_value_is_concolic(s->cur)) {
         s->result = g_concolic.chain_holds(ctx, s->cur, s->obj);
-        DCHECK(!JS_IsUninitialized(s->result), "the chain hook declined a link `is` answered unknown for");
+        DCHECK(!JS_IsUninitialized(s->result), "the chain hook declined a link that is unknown");
         return JS_IsException(s->result) ? -1 : 0;
     }
     if (JS_IsNull(s->cur)) { s->result = JS_FALSE; return 0; }         /* step 3.b */

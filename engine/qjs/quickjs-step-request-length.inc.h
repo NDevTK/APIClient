@@ -55,7 +55,7 @@ static int step_length_unknown(JSContext *ctx, JSStepHdr *h, int64_t *plen)
 {
     for (;;) {
         int arm, r;
-        DCHECK(g_concolic.is(h->coerce),
+        DCHECK(js_value_is_concolic(h->coerce),
                "the unknown-length chain resumed holding something that is not unknown input — the operand it "
                "forks over has to be the value the length read actually produced");
         snprintf(h->len_op, sizeof h->len_op, "LengthOfArrayLike>%d", h->len_probe);
@@ -80,7 +80,7 @@ static int step_length_unknown(JSContext *ctx, JSStepHdr *h, int64_t *plen)
 static int step_length_value(JSContext *ctx, JSStepHdr *h, JSValue v, int64_t *plen,
                              JSValue **out_cb, int *out_argc)
 {
-    if (unlikely(g_concolic.is(v))) {
+    if (unlikely(js_value_is_concolic(v))) {
         h->coerce = v;             /* owned across the whole chain of asks */
         h->len_probe = 0;
         h->len_phase = LEN_PH_UNKNOWN;

@@ -122,7 +122,7 @@ static JSValue js_str_ctor_unknown(JSContext *ctx, JSValueConst nt, JSValueConst
 {
     JSValue c;
 
-    if (!(g_concolic.is(v)))
+    if (!(js_value_is_concolic(v)))
         return JS_UNINITIALIZED;
     if (JS_IsUndefined(nt)) {
         c = g_concolic.to_str(ctx, v);
@@ -1810,7 +1810,7 @@ static int js_str_concat_join(JSContext *ctx, JSStrConcat *s, JSValue val, bool 
 {
     JSValue pair[2], str;
 
-    if (g_concolic.is(val)) {
+    if (js_value_is_concolic(val)) {
         if (first) { s->acc = val; return 0; }
         pair[0] = s->acc; pair[1] = val;
         if (!g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT))
@@ -1823,7 +1823,7 @@ static int js_str_concat_join(JSContext *ctx, JSStrConcat *s, JSValue val, bool 
     JS_FreeValue(ctx, val);
     if (JS_IsException(str)) return -1;
     if (first) { s->acc = str; return 0; }
-    if (g_concolic.is(s->acc)) {
+    if (js_value_is_concolic(s->acc)) {
         /* the accumulator went concolic earlier: every later piece joins it the same way. */
         pair[0] = s->acc; pair[1] = str;
         if (!g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT))
@@ -3404,7 +3404,7 @@ static int JS_ToUTF32String(JSContext *ctx, uint32_t **pbuf, JSValue val1)
     JSValue val;
     int len;
 
-    DCHECK(!(g_concolic.is(val1)),
+    DCHECK(!(js_value_is_concolic(val1)),
            "JS_ToUTF32String over unknown external input — 22.1.3.15 String.prototype.normalize takes its "
            "receiver through step_thisstring_run, which collapses the machine to a derived concolic before any "
            "of this runs, so an unknown here means a caller coerced outside that sub-sequence");

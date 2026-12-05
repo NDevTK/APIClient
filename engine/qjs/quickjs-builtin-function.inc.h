@@ -1664,7 +1664,7 @@ static int js_instanceof_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
            depth, so the key survives a park. */
         if (js_value_is_concolic(s->val)) {
             s->result = g_concolic.chain_holds(ctx, s->val, s->proto);
-            DCHECK(!JS_IsUninitialized(s->result), "the chain hook declined a link `is` answered unknown for");
+            DCHECK(!JS_IsUninitialized(s->result), "the chain hook declined a link that is unknown");
             return JS_IsException(s->result) ? -1 : 0;
         }
         if (JS_IsNull(s->val)) { s->result = JS_FALSE; return 0; }          /* step 6.b */

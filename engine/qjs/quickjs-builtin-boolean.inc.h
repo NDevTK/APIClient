@@ -17,7 +17,7 @@ static JSValue js_boolean_ctor_body(JSContext *ctx, JSValueConst obj_, int argc,
        reason: step 4's [[BooleanData]] is read back by js_thisBooleanValue off the slot's TAG, so there is no
        slot representation for an unknown, and storing one would make `new Boolean(x).valueOf()` throw. `obj`
        is ours on that arm, so it is given back before the derivation replaces it. */
-    if (g_concolic.is(argv[0])) {
+    if (js_value_is_concolic(argv[0])) {
         JSValue c;
         if (JS_IsUndefined(obj)) {
             /* A CHECK AND NOT A DCHECK, AND THE PROMOTION IS THIS LINE'S. The hook set is one struct with one

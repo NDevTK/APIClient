@@ -871,7 +871,7 @@ static int js_json_parse_vstep(JSContext *ctx, void *st, JSValue cb_result, JSVa
             s->parsing = 0;
             s->probe_real = JS_OUTCOME_REAL_UNSTATED;
             s->probe_phase = PROBE_PH_DONE;   /* …unless the branch below finds an example to run */
-            if (g_concolic.is(text)) {
+            if (js_value_is_concolic(text)) {
                 /* A NON-STRING EXAMPLE IS "CANNOT SAY", AND IT IS THE SAME LINE THE PARSE ARM DRAWS. §25.5.2
                    JSON.parse ( text [ , reviver ] ) step 1 is `? ToString(text)`, so an example that is not
                    already a String would have to be coerced before the parse — and the parse arm below refuses
@@ -950,7 +950,7 @@ static int js_json_parse_vstep(JSContext *ctx, void *st, JSValue cb_result, JSVa
                    "JSON.parse reached its outcome fork owning state — the probe one stage above releases what "
                    "it built precisely so the sibling's snapshot is taken of a machine that owns nothing");
         }
-        if (g_concolic.is(text)) {
+        if (js_value_is_concolic(text)) {
             int arm, real = JS_OUTCOME_REAL_UNSTATED;
             if (!json_text_may_start_with(g_concolic.lead(text))) {
                 /* THE PARSE ARM IS INFEASIBLE and is pruned rather than forked. The component that owns this
@@ -994,7 +994,7 @@ static int js_json_parse_vstep(JSContext *ctx, void *st, JSValue cb_result, JSVa
             }
         }
         s->hdr.stage = JP_TOSTRING;
-        if (g_concolic.is(text)) {
+        if (js_value_is_concolic(text)) {
             /* THE PARSE COMPLETION, over a text this engine does not have. What it DOES have is the source's
                EXAMPLE — the concrete fragment this document was loaded with — and §solver's rule is that an
                example propagates by RUNNING THE REAL OPERATION on it, so the example becomes this machine's
@@ -1711,7 +1711,7 @@ static void sj_take_unknown(JSContext *ctx, JSJsonStr *s, JSValue *pv)
 
     if (JS_IsUninitialized(ex))
         return;
-    DCHECK(!(g_concolic.is(ex)),
+    DCHECK(!(js_value_is_concolic(ex)),
            "an unknown's EXAMPLE is itself unknown external input — an example rides the concrete value the "
            "interpreter really produced, so a producer has attached a derivation where a datum belongs, and "
            "the walk below would take it as a serializable object");
@@ -1745,7 +1745,7 @@ static JSValue sj_finish(JSContext *ctx, JSJsonStr *s, JSValue text)
            "the concolic derivation declined an operand this machine had already recognised as unknown "
            "external input — the value semantics were installed without the builtin-derivation hook");
     /* A concrete root fixes the completion's type: unknown members change the text, not whether there is one. */
-    if (!s->root_open && g_concolic.is(c) && g_concolic.lang_types(c) == JS_LANG_TYPE_ALL)
+    if (!s->root_open && js_value_is_concolic(c) && g_concolic.lang_types(c) == JS_LANG_TYPE_ALL)
         g_concolic.type_fix(ctx, c, wrote ? JS_LANG_TYPE_STRING : JS_LANG_TYPE_UNDEFINED);
     JS_FreeValue(ctx, s->unknown);
     s->unknown = JS_UNDEFINED;
@@ -1908,7 +1908,7 @@ static int js_json_str_prologue(JSContext *ctx, JSJsonStr *s, JSValue in, JSValu
                so a `valueOf` answering with unknown input is rejected as non-primitive and the walk ends in
                §7.1.1.1 OrdinaryToPrimitive's TypeError instead. Asserted rather than assumed, because the day
                that gate learns about this class is the day this line starts receiving one. */
-            DCHECK(!(g_concolic.is(prim)),
+            DCHECK(!(js_value_is_concolic(prim)),
                    "§25.5.4 step 6.a's ToNumber was handed unknown external input by §7.1.1 ToPrimitive — the "
                    "conversion boundary owes C a real number, so this needs a derived answer here and not a "
                    "conversion");
@@ -2009,7 +2009,7 @@ static int sj_writes(JSContext *ctx, JSValueConst val)
            "callable", takes step 12, and is dropped from the output with its taint. That is the bug this
            assert makes impossible to reintroduce: a new route into the walk that forgets the take would be
            silent, and silence here is a deleted attacker source. */
-        DCHECK(!(g_concolic.is(val)),
+        DCHECK(!(js_value_is_concolic(val)),
                "unknown external input reached §25.5.4.2 SerializeJSONProperty's type dispatch — step 11's "
                "IsCallable answers TRUE for this value class's carrier, so the member would be dropped and its "
                "provenance with it; the value is taken at sj_take_unknown before any step branches on it");
@@ -2212,7 +2212,7 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
                this value class IS an Object, so a `valueOf` on a [[NumberData]] wrapper that answers with
                unknown input is rejected as non-primitive and §7.1.1.1 OrdinaryToPrimitive throws instead of
                handing one here. A conversion here would abort the document. */
-            DCHECK(!(g_concolic.is(prim)),
+            DCHECK(!(js_value_is_concolic(prim)),
                    "§25.5.4.2 step 4.b's ToNumber was handed unknown external input by §7.1.1 ToPrimitive — the "
                    "conversion boundary owes C a real number, so this needs a derived answer here and not a "
                    "conversion");

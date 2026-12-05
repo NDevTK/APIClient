@@ -241,6 +241,7 @@ enum {
     JS_CLASS_RAWJSON,
     JS_CLASS_SHADOW_REALM,      /* u.shadow_realm_data */
     JS_CLASS_WRAPPED_FUNCTION,  /* u.wrapped_function_data */
+    JS_CLASS_CONCOLIC,          /* u.opaque: the solver's record (JS_NewConcolic) */
 
     JS_CLASS_INIT_COUNT, /* last entry for predefined classes */
 };
@@ -3022,12 +3023,6 @@ JS_EXTERN void  JS_IterStateFree(JSRuntime *rt, void *blob);
             IsStrictlyEqual DISAGREE — `"1" == 1` is true and `"1" === 1` is false — so a hook that must run
             the comparison on the operands' concrete examples cannot do it without being told, and a hook that
             merely RECORDS the predicate was recording two different predicates under one identity.
-     - is:  the domain-carrying PREDICATE, and the reason the other two are ever reached. A concolic value is a
-            real JSObject of a host-registered class, so an operator that asks the raw tag sees an ordinary
-            object and coerces it: 7.1.1 then reads @@toPrimitive/valueOf off the concolic, whose exotic [[Get]]
-            answers with another concolic, and the walk CALLS it. `+` and == must ask this before deciding a
-            coercion applies — the operand is not an ordinary object and its coercion is the solver's, not the
-            page's. Never a binary know-nothing test: it names the solver's value class, nothing more.
      - absent: a read that fell off the END OF THE PROTOTYPE CHAIN — §10.1.8.1 OrdinaryGet ( obj, propertyKey,
             receiver ) step 2.b, "If parent is null, return undefined" — where that `undefined` would be a
             FABRICATION. Two different things wear that shape and must not be conflated. A missing WEB API is
@@ -3192,7 +3187,6 @@ typedef enum JSConcolicAbsentAnswer {
 typedef struct JSConcolicHooks {
     int (*add)(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
     int (*cmp)(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op);
-    int (*is)(JSValueConst v);
     JSValue (*absent)(JSContext *ctx, JSValueConst obj, JSAtom name, JSConcolicAbsentAnswer answer);
     /* THE SAME MISS ON THE GLOBAL, REACHED BY AN OPERATION THAT PERFORMS NO [[Get]] AT ALL. RECORDING ONLY,
        AND THE VOID RETURN IS THE CONTRACT rather than a convenience — for EVERY member of JSConcolicAbsentOp,
@@ -3483,7 +3477,7 @@ typedef struct JSConcolicHooks {
     JSValue (*example)(JSContext *ctx, JSValueConst v);
     /* §7.3.13 Call ( func, thisValue [ , argList ] ) where func is unknown: the derived unknown the call
        answers. `example` is what the engine got by running func's example on the operands' (consumed), or
-       JS_UNDEFINED where it ran nothing. Installed with `.is`: the engine routes every call of an unknown here
+       JS_UNDEFINED where it ran nothing. The engine routes every call of an unknown here
        through its step machine, never through the class's C [[Call]] entry. */
     JSValue (*call)(JSContext *ctx, JSValueConst callee, JSValueConst this_val, int argc, JSValueConst *argv,
                     JSValue example);
@@ -3611,14 +3605,14 @@ typedef struct JSConcolicHooks {
    thread whose table lacks one. */
 #define JS_CONCOLIC_REQUIRED(X) X(random) X(clock)
 /* ASKED OF ANY VALUE: the engine asks before it knows whether a solver is there, and a host that installs none
-   gets the answer that declines (0, JS_UNINITIALIZED), on which the engine computes its own. `is` is one of
-   them: with none installed no value is unknown. */
+   gets the answer that declines (0, JS_UNINITIALIZED), on which the engine computes its own. */
 #define JS_CONCOLIC_ASKED_OF_ANY_VALUE(X) \
     X(add) X(cmp) X(rel) X(arith) X(type_of) X(to_bool) X(is_array) X(key_name) X(key_value)                    \
     X(own_keys_pred) X(key_read) X(example_held) X(global_named) X(global_member_named)                         \
     X(mint_ordinal)
-/* ASKED OF AN UNKNOWN: called only on a value `is` answered for, so a table with an `is` is refused unless it
-   carries every one, and a table without an `is` never reaches them. */
+/* Asked of an unknown: called only on a value of JS_CLASS_CONCOLIC. A table carries all of them or none, and one
+   that carries them carries every member asked of any value; JS_NewConcolic refuses to mint under a table
+   without them, so a table without them never reaches them. */
 #define JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(X) \
     X(derived) X(example) X(call) X(type_fix) X(type_facet) X(result_types) X(key_domain_holds) X(key_domain_missed)          \
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
@@ -3629,6 +3623,14 @@ typedef struct JSConcolicHooks {
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */
 JS_EXTERN void JS_SetConcolicHooks(const JSConcolicHooks *hooks);
+/* The concolic value kind, JS_CLASS_CONCOLIC: an unknown carrying its provenance, domain and example in a record
+   the solver owns. The engine tells the kind by its class, never by asking the solver. */
+JS_EXTERN bool JS_IsConcolic(JSValueConst v);
+/* A new concolic value owning `record`, which the record layout the solver registers on JS_CLASS_CONCOLIC frees
+   and marks from then on. Refused unless the installed hooks carry the members asked of an unknown. */
+JS_EXTERN JSValue JS_NewConcolic(JSContext *ctx, void *record);
+/* `v`'s record, or NULL when `v` is not a concolic value. */
+JS_EXTERN void *JS_GetConcolicRecord(JSValueConst v);
 
 /* CAN THE INJECTED-STATE CHANNEL NAME THIS KEY? The channel is a server writing a RECORD OF FIELDS into the
    page (`window.gon={current_user_id:7}`), so its keys are strings and array indices; a SYMBOL is not on it.

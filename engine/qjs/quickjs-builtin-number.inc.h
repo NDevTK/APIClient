@@ -23,7 +23,7 @@ static int js_num_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        answers, because the ToNumber boundary owes C a real number. `new Number(x)` is a wrapper and is not this
        case. The derived value IS the number-hint coercion, so .arith's identity operator is what names it. */
     if (!s->coerced && s->hdr.argc > 0 && JS_IsUndefined(nt) &&
-        g_concolic.is(arg)) {
+        js_value_is_concolic(arg)) {
         JSValue slot[1];
         slot[0] = JS_DupValue(ctx, arg);
         if (g_concolic.arith(ctx, slot + 1, JS_CARITH_PLUS, 1)) {

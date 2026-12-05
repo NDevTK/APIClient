@@ -1,5 +1,5 @@
-/* The concolic value type (see concolic.h): a host component built on upstream QuickJS's public class API, so
-   the qjs fork carries no value-type delta. */
+/* The concolic value's record and the solver's half of its semantics (see concolic.h); the value kind itself is
+   the engine's JS_CLASS_CONCOLIC. */
 #include "solver/concolic.h"
 #include "quickjs-step.h"
 #include "libregexp.h"        /* the string domain a delivery is composed from (domain_of) */
@@ -2828,7 +2828,6 @@ static JSValue pin_of(JSContext *ctx, const char *src) {
     return pin_mint(ctx, (ConcolicLit)c->valkind, c->val);
 }
 
-static JSClassID g_concolic_class = 0;   /* runtime-allocated; 0 until concolic_init */
 /* The private key an object example's in-place record hangs off (example_note_written): minted by concolic_init
    and given back by concolic_free, once per agent. */
 static JSAtom g_written_key = JS_ATOM_NULL;
@@ -2857,13 +2856,13 @@ void concolic_records_census(JSRuntime *rt, size_t (*block)(const void *p), Conc
     ConcolicRecordWalk w = { out, block };
 
     memset(out, 0, sizeof *out);
-    if (g_concolic_class) JS_RecordsOfClassEach(rt, g_concolic_class, block, concolic_record_visit, &w);
+    JS_RecordsOfClassEach(rt, JS_CLASS_CONCOLIC, block, concolic_record_visit, &w);
 }
 
 
 void concolic_search_facet(JSValueConst cond, int arm)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(cond, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(cond);
     const char *subj;
     SearchRange *r;
     char *key;
@@ -2970,7 +2969,7 @@ static const RxFacet *rx_read(const char *recv, int *n)
 
 void concolic_match_facet(JSValueConst cond, int arm)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(cond, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(cond);
 
     if (!c || !c->match_recv) return;
     DCHECK(arm == 0 || arm == 1, "a match's facet was filed for an arm that is neither taken nor not-taken");
@@ -2982,7 +2981,7 @@ void concolic_match_facet(JSValueConst cond, int arm)
 static void concolic_match_program_hook(JSContext *ctx, JSValueConst r, JSValueConst subject, const uint8_t *bc,
                                         size_t len, int from_index)
 {
-    Concolic *c = JS_GetOpaque(r, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(r);
 
     (void)ctx;
     DCHECK(c != NULL && concolic_is(subject) && bc && len > 0 && len <= UINT32_MAX,
@@ -3003,7 +3002,7 @@ static void concolic_match_program_hook(JSContext *ctx, JSValueConst r, JSValueC
    no root, so a union over a mixed operand list needs no per-operand guard. */
 static unsigned root_whose_of(JSValueConst v)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     return c ? c->root_whose : 0u;
 }
 
@@ -3037,7 +3036,7 @@ static void aff_free(ConcolicAffine *a)
 
 static const ConcolicAffine *aff_of(JSValueConst v)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
 
     return c ? c->aff : NULL;
 }
@@ -3128,7 +3127,7 @@ static char *aff_ident(const ConcolicAffine *a)
    is then dropped with nothing to describe. */
 static void aff_attach(JSValueConst v, ConcolicAffine *a)
 {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
 
     if (!c) { aff_free(a); return; }
     DCHECK(c->aff == NULL, "an affine form was attached twice to one value — the facet is written at the mint");
@@ -3220,7 +3219,7 @@ static JSValue aff_constant(JSContext *ctx, double konst, JSValueConst example, 
    because a candidate re-fire makes the mint return the attacker's bytes from concolic_deliver, not a concolic,
    and then there is no record to stamp. */
 static void pin_src_names_self(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     if (!c) return;   /* a candidate re-fire delivered a plain value here — there is no record to stamp */
     /* A source with no provenance is a real state, so this is a guard: concolic_new keeps such a source without
        an identity, and its pin arm spells the same case. With no key there is no determination to read back,
@@ -3235,7 +3234,7 @@ static void pin_src_names_self(JSValueConst v) {
 
 /* An equality's statement of whether its subject owns `src`, written once at the two equality mints. */
 static void pred_set_src_own(JSValueConst pred, int own) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(pred, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(pred);
 
     DCHECK(c != NULL && c->cmp_op != OPCMP_NONE && c->cmp_src_own == -1 && (own == 0 || own == 1),
            "a subject's ownership of `src` was stated on something that is not a fresh equality result, or "
@@ -3245,7 +3244,7 @@ static void pred_set_src_own(JSValueConst pred, int own) {
 
 /* An equality's statement of the types its subject's mint fixes, written once at the two equality mints. */
 static void pred_set_subject_types(JSValueConst pred, unsigned types) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(pred, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(pred);
 
     DCHECK(c != NULL && c->cmp_op != OPCMP_NONE && c->cmp_subj_types == 0 && types != 0,
            "a subject's type set was stated on something that is not a fresh equality result, or stated twice, "
@@ -3279,7 +3278,7 @@ void concolic_entail(JSValueConst eq)
 }
 
 void concolic_pin_note_assumed(JSValueConst cmp) {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(cmp, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(cmp);
     Cons *e;
 
     DCHECK(c != NULL && CSRC(c) != NULL && c->cmp_src_own == 1,
@@ -3291,7 +3290,7 @@ void concolic_pin_note_assumed(JSValueConst cmp) {
 }
 
 int concolic_pin(JSValueConst cmp) {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(cmp, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(cmp);
 
     DCHECK(c != NULL && c->cmp_op != OPCMP_NONE && c->cmp_tok != NULL && CSRC(c) != NULL,
            "an equality's holding arm was pinned off a value that records no equality with a token and a "
@@ -3322,7 +3321,7 @@ static unsigned tyf_of_cty(unsigned ty);
 
 int concolic_pin_tostring(JSValueConst v, const char *s)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     Cons *e;
     unsigned ty;
     int pinned;
@@ -3357,7 +3356,7 @@ int concolic_pin_tostring(JSValueConst v, const char *s)
 /* The bytes this flow has proved this value holds (concolic.h says who may read it and why it answers bytes
    where the in-file reads answer a JSValue). */
 const char *concolic_pin_bytes(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     const Cons *e;
 
     if (!c) return NULL;
@@ -4439,7 +4438,7 @@ static int carrier_shared_byte(unsigned char b) { return b < 0x20 || b > 0x7E; }
    own bytes do (`'{"u":"' + location.href`, `location.hash.slice(1)`) and answers 0, which bounds nothing. */
 static int concolic_lead_hook(JSValueConst v)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
 
     return c ? c->lead : 0;
 }
@@ -6470,7 +6469,7 @@ static JSValue split_element(JSContext *ctx, const Concolic *c, JSAtom atom)
    (the empty separator) places code unit i alone. Records each element's range of `s`. */
 static void split_record(JSContext *ctx, JSValueConst r, JSValueConst s, uint32_t sep)
 {
-    Concolic *rc = JS_GetOpaque(r, g_concolic_class);
+    Concolic *rc = JS_GetConcolicRecord(r);
     JSValue ex = concolic_example(ctx, r), sx = concolic_example(ctx, s);
     uint32_t start = 0, total = JS_IsString(sx) ? example_units(ctx, sx) : 0;
     int64_t n = 0;
@@ -6545,7 +6544,7 @@ static int primitive_chain_member(JSContext *ctx, JSValueConst v, JSAtom atom, J
 
 static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom, JSValueConst receiver) {
     (void)receiver;
-    Concolic *c = JS_GetOpaque(obj, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(obj);
     const char *field, *f[2];
     char *shape, *ident;
     JSValue r;
@@ -6680,7 +6679,7 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
                  : concolic_alloc(ctx, shape, shape, c->root, c->root_whose, ident, held ? mex : JS_UNDEFINED);
         free(nsrc);
         if (held) {
-            Concolic *rc = JS_GetOpaque(r, g_concolic_class);
+            Concolic *rc = JS_GetConcolicRecord(r);
 
             DCHECK(rc != NULL, "a member read was minted as something that is not a concolic value");
             rc->ex_has = 1;
@@ -6691,7 +6690,7 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
        a JSON value too. An Array's or String's own `length` answers before its chain, so that chain is not
        asked for it. */
     if (c->json_value && !atom_is_symbol(ctx, atom)) {
-        Concolic *rc = JS_GetOpaque(r, g_concolic_class);
+        Concolic *rc = JS_GetConcolicRecord(r);
         const char *name = JS_AtomToCString(ctx, atom);
         int is_len = name && !strcmp(name, "length");
         JSValue v;
@@ -6714,7 +6713,7 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
     {
         const char *name = JS_AtomToCString(ctx, atom);
         if (name) {
-            Concolic *rc = JS_GetOpaque(r, g_concolic_class);
+            Concolic *rc = JS_GetConcolicRecord(r);
             DCHECK(rc != NULL, "a member read was minted as something that is not a concolic value");
             DCHECK(rc->member == NULL,
                    "a member read was given a second property name — a value is read under ONE name, so a "
@@ -6841,7 +6840,7 @@ static unsigned tyf_out_of(const Concolic *c)
    running flow, 0 for an unknown neither a mint nor a facet typed. */
 static unsigned cty_of_operand(JSValueConst v)
 {
-    const Concolic *c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     unsigned out;
 
     if (!c) return cty_of_concrete(v);
@@ -6862,7 +6861,7 @@ static const char *tyf_typeof_fixed(JSValueConst v)
 {
     static const char *const NAME[] = { "undefined", "object", "boolean", "string", "symbol", "number", "bigint",
                                         "function" };
-    const Concolic *c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     unsigned tyf = c ? tyf_stated(c) & ~tyf_out_of(c) : tyf_of_cty(cty_of_concrete(v));
 
     for (size_t i = 0; i < sizeof NAME / sizeof NAME[0]; i++) {
@@ -6978,7 +6977,7 @@ static unsigned tyf_callable_member(JSContext *ctx, const char *name)
 
 void concolic_type_facet_file(JSValueConst v, unsigned admitted)
 {
-    const Concolic *c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
 
     DCHECK(c != NULL && admitted != 0 && !(admitted & ~CONCOLIC_TYF_ALL),
            "a type facet was filed on a value that is not unknown input, or with an empty or foreign type set");
@@ -6987,7 +6986,7 @@ void concolic_type_facet_file(JSValueConst v, unsigned admitted)
 
 void concolic_ordering_facet(JSValueConst cond, int holds)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(cond, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(cond);
 
     DCHECK(c != NULL && c->rel_op != REL_NONE, "an ordering facet was asked of a value that records no ordering");
     /* Against a finite Number: §7.2.12 IsLessThan ( x, y, leftFirst ) steps 7-8's ToNumeric throws for a Symbol,
@@ -7031,7 +7030,7 @@ static unsigned eq_admitted(JSContext *ctx, const Concolic *c, int holds, const 
 
 int concolic_equality_facet(JSContext *ctx, JSValueConst cond, int holds)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(cond, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(cond);
     const char *subject;
     unsigned admitted;
 
@@ -7049,7 +7048,7 @@ static int g_nlangs;
 
 void concolic_lang_file(JSValueConst v, const ConcolicLang *lang, int member)
 {
-    const Concolic *c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     Cons *e;
     int b;
 
@@ -7104,7 +7103,7 @@ int concolic_lang_exemplars(const char *src, const char **out, int cap)
 
 int concolic_equality_outcome(JSContext *ctx, JSValueConst cond)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(cond, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(cond);
     const char *subject;
     unsigned can_hold, can_fail, types;
 
@@ -7129,7 +7128,7 @@ int concolic_equality_outcome(JSContext *ctx, JSValueConst cond)
 
 int concolic_cmp_is_typeof(JSValueConst cond)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(cond, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(cond);
 
     return c && c->cmp_typeof;
 }
@@ -7149,7 +7148,7 @@ static void concolic_type_state_at(JSValueConst r, unsigned ty, const char *file
     Concolic *c;
 
     if (!concolic_is(r)) return;
-    c = JS_GetOpaque(r, g_concolic_class);
+    c = JS_GetConcolicRecord(r);
     DCHECKF(ty != 0 && c->ty == 0, "%s:%d stated a type set that is empty, or stated one twice", file, line);
     DCHECKF(!c->ex_has || (cty_of_concrete(c->example) & ty),
             "%s:%d minted a value whose example is of a type outside the set its algorithm fixes", file, line);
@@ -7177,7 +7176,7 @@ static void concolic_type_facet_hook(JSContext *ctx, JSValueConst v, unsigned ad
 /* JSConcolicHooks.result_types: the set a built-in's definition declares for the completion `v`. */
 static void concolic_result_types_hook(JSContext *ctx, JSValueConst v, unsigned lang_types)
 {
-    Concolic *c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
 
     (void)ctx;
     DCHECK(c != NULL && lang_types != 0, "a completion's types were declared for no unknown, or as the empty set");
@@ -7254,7 +7253,7 @@ static JSValue pred_new(JSContext *ctx, const char *op, const char *src, const c
     /* Not a source read, so no candidate substitution (see concolic_alloc's declaration). */
     r = concolic_alloc(ctx, shape, src, root, root_whose, ident, JS_UNDEFINED);
     free(shape);
-    c = JS_GetOpaque(r, g_concolic_class);
+    c = JS_GetConcolicRecord(r);
     DCHECK(c != NULL, "a comparison result was minted as something that is not a concolic value");
     c->cmp_op = eq_kind;
     c->cmp_tok = tok ? reclaim_strdup(tok) : NULL;
@@ -7272,7 +7271,7 @@ static JSValue pred_new(JSContext *ctx, const char *op, const char *src, const c
    a component's own member (HTML §6.2 Page visibility's `hidden`), so no minted operand exists to file an
    example against. Asserted equal to the domain subject: both name one operand. */
 static void pred_set_subject_ident(JSValueConst pred, const char *ident) {
-    Concolic *c = JS_GetOpaque(pred, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(pred);
 
     DCHECK(c != NULL, "an operand identity was stamped on something that is not a comparison result");
     DCHECK(c->cmp_subj != NULL && !strcmp(c->cmp_subj, ident),
@@ -7289,7 +7288,7 @@ static void pred_set_subject_ident(JSValueConst pred, const char *ident) {
    this operand's example and a constant, so an arm contradicting it contradicts the operand's example, as an
    equality's does. */
 static void pred_set_order_subject(JSValueConst pred, const char *ident) {
-    Concolic *c = JS_GetOpaque(pred, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(pred);
 
     DCHECK(c != NULL && c->cmp_op == OPCMP_NONE,
            "an ordering's operand identity was stamped on something that is not an ordering result");
@@ -7302,7 +7301,7 @@ static void pred_set_order_subject(JSValueConst pred, const char *ident) {
    more parameters, because only the ordering hook has one and every other caller would spell `REL_NONE, NULL,
    0, NULL`. The facts are written here together, so the one-observation assert has a single site. */
 static void pred_set_bound(JSValueConst pred, RelOp rel, const char *tok, double num, const char *subj) {
-    Concolic *c = JS_GetOpaque(pred, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(pred);
 
     DCHECK(c != NULL, "an ordering's bound was stamped on something that is not a comparison result");
     DCHECK(rel != REL_NONE && tok != NULL && subj != NULL,
@@ -7324,7 +7323,7 @@ static void pred_set_bound(JSValueConst pred, RelOp rel, const char *tok, double
    string), because the caller has just built the only copy. */
 static void pred_set_strpred(JSValueConst v, const char *method, char **args, int nargs, const char *subj,
                              int test) {
-    Concolic *c = JS_GetOpaque(v, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(v);
 
     DCHECK(c != NULL, "a call predicate was stamped on something that is not a concolic value");
     DCHECK(method != NULL && subj != NULL,
@@ -7385,15 +7384,15 @@ static void match_carry_fields(Concolic *d, const Concolic *s) {
 /* A comparison `res` of the unknown `opq` with the concrete `other`: a search result compared with a Number
    carries the search, which decide.c's branch narrows (concolic_search_facet). */
 static void search_carry(JSValueConst res, JSValueConst opq, JSValueConst other) {
-    Concolic *d = g_concolic_class ? JS_GetOpaque(res, g_concolic_class) : NULL;
-    const Concolic *s = g_concolic_class ? JS_GetOpaque(opq, g_concolic_class) : NULL;
+    Concolic *d = JS_GetConcolicRecord(res);
+    const Concolic *s = JS_GetConcolicRecord(opq);
 
     if (d && s && !concolic_is(other) && JS_IsNumber(other)) search_carry_fields(d, s);
 }
 
 static void pred_carry_through_not(JSValueConst dst, JSValueConst src) {
-    Concolic *d = JS_GetOpaque(dst, g_concolic_class);
-    Concolic *s = JS_GetOpaque(src, g_concolic_class);
+    Concolic *d = JS_GetConcolicRecord(dst);
+    Concolic *s = JS_GetConcolicRecord(src);
     int k;
 
     DCHECK(d != NULL && s != NULL, "a predicate was carried through a negation between values that are not "
@@ -7607,8 +7606,8 @@ JSValue concolic_new_conj(JSContext *ctx, JSValueConst a, JSValueConst b)
            "caller folds away by handing back the other operand, and composing a key over it would put a "
            "fork in the frontier over a question this engine has already answered by running it");
 
-    side[0] = JS_GetOpaque(a, g_concolic_class);
-    side[1] = JS_GetOpaque(b, g_concolic_class);
+    side[0] = JS_GetConcolicRecord(a);
+    side[1] = JS_GetConcolicRecord(b);
     /* The conjunction as written, which is what a report states a decision over it as. The identity is the
        set and the shape the order the page gave; one set may have two shapes, never one shape two sets. */
     shape = shape_cat(concolic_shape_c(a) ? concolic_shape_c(a) : "{}", "&&",
@@ -7682,7 +7681,7 @@ JSValue concolic_new_conj(JSContext *ctx, JSValueConst a, JSValueConst b)
     res = concolic_alloc(ctx, shape, NULL, NULL, 0u, ident, conj_example(ctx, a, b));
     concolic_type_state(res, CTY_BOOLEAN);
     free(shape);
-    c = JS_GetOpaque(res, g_concolic_class);
+    c = JS_GetConcolicRecord(res);
     DCHECK(c != NULL, "a conjunction was minted as something that is not a concolic value");
     c->conj = reclaim_malloc((size_t)n * sizeof *c->conj);
     CHECK(c->conj, "concolic: OOM recording the conjuncts a predicate is the conjunction of");
@@ -7696,7 +7695,7 @@ JSValue concolic_new_conj(JSContext *ctx, JSValueConst a, JSValueConst b)
 }
 
 int concolic_cmp(JSValueConst v, const char **psrc, ConcolicLit *pkind, const char **ptok) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     if (!c || c->cmp_op == OPCMP_NONE) {
         if (pkind) *pkind = CONCOLIC_LIT_NONE;
         return OPCMP_NONE;
@@ -7717,7 +7716,7 @@ int concolic_cmp(JSValueConst v, const char **psrc, ConcolicLit *pkind, const ch
    for pred_set_subject_ident's reason: only the pinning arm asks it. A caller reaching it on a non-equality
    aborts rather than being given a default. */
 JSConcolicEqOp concolic_cmp_algo(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
 
     DCHECK(c != NULL && c->cmp_op != OPCMP_NONE,
            "the equality ALGORITHM was asked of a value that records no equality — an ordering and a call "
@@ -7737,7 +7736,7 @@ JSConcolicEqOp concolic_cmp_algo(JSValueConst v) {
 }
 
 RelOp concolic_rel(JSValueConst v, const char **ptok, double *pnum, const char **psubj) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     if (!c || c->rel_op == REL_NONE) return REL_NONE;
     DCHECK(c->rel_tok != NULL && c->rel_subj != NULL,
            "an ordering result carries a relation with no token or no subject — the three are one observation, "
@@ -7750,7 +7749,7 @@ RelOp concolic_rel(JSValueConst v, const char **ptok, double *pnum, const char *
 }
 
 int concolic_strpred(JSValueConst v, ConcolicCallPred *out) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
 
     DCHECK(out != NULL, "a call predicate was asked for with nowhere to put it — a predicate returned only as "
                         "a yes/no is a constraint the caller cannot state");
@@ -7772,13 +7771,13 @@ int concolic_strpred(JSValueConst v, ConcolicCallPred *out) {
 }
 
 const char *concolic_cmp_subject(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     if (!c || c->cmp_op == OPCMP_NONE) return NULL;
     return c->cmp_subj;   /* NULL = an operand this engine cannot name — see pred_new */
 }
 
 const char *concolic_cmp_subject_ident(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     return c ? c->cmp_subj_ident : NULL;
 }
 
@@ -7801,7 +7800,7 @@ static int record_example_held(const Concolic *c);
    over a concolic operand's example — `"a" + x`, `x * 2`, String(x), !x, the engine's builtins through
    `example_held`, the IDL conversions — asks this rather than testing the example for `undefined`. */
 int concolic_example_present(JSValueConst v) {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
 
     return record_example_held(c);
 }
@@ -7998,11 +7997,11 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
     if (subj) pred_set_subject_ident(res, subj);
     /* …and whether the operand is the value its `src` names, or a derivation that carries its operand's: the
        pin is filed under `src` only in the first case (concolic_pin). */
-    if (tok) pred_set_src_own(res, ((const Concolic *)JS_GetOpaque(opq, g_concolic_class))->src_own == 1);
+    if (tok) pred_set_src_own(res, ((const Concolic *)JS_GetConcolicRecord(opq))->src_own == 1);
     /* …and, for a typeof result, the operand whose type facet the arm narrows. */
     if (tok) {
-        const Concolic *oc = JS_GetOpaque(opq, g_concolic_class);
-        Concolic *rc = JS_GetOpaque(res, g_concolic_class);
+        const Concolic *oc = JS_GetConcolicRecord(opq);
+        Concolic *rc = JS_GetConcolicRecord(res);
 
         if (rc) rc->cmp_typeof = oc->is_typeof;
         pred_set_subject_types(res, oc->is_typeof ? oc->typeof_types : tyf_of_cty(oc->ty));
@@ -8237,7 +8236,7 @@ static int search_start_of(JSContext *ctx, int argc, JSValueConst *argv, int las
 static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValueConst this_val,
                                   int argc, JSValueConst *argv, JSValue example)
 {
-    Concolic *c = JS_GetOpaque(func_obj, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(func_obj);
     char *shape, *ident, **owned;
     const char **f;
     JSValue r;
@@ -8298,7 +8297,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
     }
     /* A split by a separator String, with no limit, of a string with pieces: its elements are ranges of it. */
     if (builtin_split && argc >= 1 && JS_IsString(argv[0]) && (argc < 2 || JS_IsUndefined(argv[1]))) {
-        const Concolic *tc = JS_GetOpaque(this_val, g_concolic_class);
+        const Concolic *tc = JS_GetConcolicRecord(this_val);
 
         if (tc && tc->piece_known) {
             split_sep = example_units(ctx, argv[0]);
@@ -8352,7 +8351,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
 
         JS_FreeValue(ctx, fex);
         if (recv) {
-            Concolic *rc = JS_GetOpaque(r, g_concolic_class);
+            Concolic *rc = JS_GetConcolicRecord(r);
             const char *t = JS_ToCString(ctx, argv[0]);
 
             CHECK(t != NULL, "concolic: OOM reading a search's argument");
@@ -8383,7 +8382,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
             JS_FreeValue(ctx, fex);
             if (rt) concolic_type_state(r, cty_of_tyf(rt));
             if (arr) {
-                Concolic *rc = JS_GetOpaque(r, g_concolic_class);
+                Concolic *rc = JS_GetConcolicRecord(r);
 
                 DCHECK(!rc->ex_has || JS_IsArray(rc->example), "a split's result holds a non-Array example");
                 rc->is_array = 1;
@@ -8563,9 +8562,9 @@ int concolic_rel_hook(JSContext *ctx, JSValue *sp, int op) {
                 /* Normalised subject-left exactly once: `700 < x` is `x > 700`, so no consumer has to re-derive
                    which operand the page wrote first. */
                 if (txt) pred_set_bound(res, ca ? rel : rel_op_mirror(rel), txt, num, subj);
-                if (txt && ((const Concolic *)JS_GetOpaque(opq, g_concolic_class))->src_own == 1 &&
+                if (txt && ((const Concolic *)JS_GetConcolicRecord(opq))->src_own == 1 &&
                     concolic_src_c(opq)) {
-                    Concolic *rc = JS_GetOpaque(res, g_concolic_class);
+                    Concolic *rc = JS_GetConcolicRecord(res);
 
                     rc->facet_src = reclaim_strdup(concolic_src_c(opq));
                     CHECK(rc->facet_src, "concolic: OOM naming an ordering's subject");
@@ -8771,8 +8770,8 @@ int concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
    unknown with no identity, or an `r` a pin made concrete, records nothing. */
 static void str_of_record(JSValueConst r, JSValueConst u)
 {
-    Concolic *rc = concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
-    Concolic *uc = concolic_is(u) ? JS_GetOpaque(u, g_concolic_class) : NULL;
+    Concolic *rc = JS_GetConcolicRecord(r);
+    Concolic *uc = JS_GetConcolicRecord(u);
     const char *of, *sh;
 
     if (!rc || !uc) return;
@@ -8866,7 +8865,7 @@ JSValue concolic_tobool_hook(JSContext *ctx, JSValueConst v, int negate) {
     r = concolic_alloc(ctx, shape, src, root, root_whose_of(v), ident, example);
     free(shape);
     concolic_type_state(r, CTY_BOOLEAN);   /* §7.1.2 and §13.5.7 answer a Boolean */
-    rc = JS_GetOpaque(r, g_concolic_class);
+    rc = JS_GetConcolicRecord(r);
     DCHECK(rc != NULL, "a ToBoolean result was minted as something that is not a concolic value");
     /* The branch key and its polarity, written together: the operand's own branch key, so a chain of negations
        keys the innermost predicate. An operand this engine cannot spell leaves both absent, and every branch
@@ -9009,7 +9008,7 @@ JSValue concolic_new_derived_kept(JSContext *ctx, const char *op, const JSValueC
                                   JSValue example)
 {
     JSValue r = concolic_new_derived(ctx, op, operands, n, example);
-    Concolic *rc = JS_GetOpaque(r, g_concolic_class);
+    Concolic *rc = JS_GetConcolicRecord(r);
 
     /* A candidate run answers the delivered bytes at the mint, which keep nothing. */
     if (!rc) return r;
@@ -9024,7 +9023,7 @@ JSValue concolic_new_derived_kept(JSContext *ctx, const char *op, const JSValueC
 
 int concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
 
     DCHECK(op != NULL && out != NULL, "a derivation's kept operands were asked with no operation or no out");
     if (!c || !c->kept_op || strcmp(c->kept_op, op)) return 0;
@@ -9036,14 +9035,14 @@ int concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out)
    value begins with in `*prefix`; NULL otherwise. */
 static const char *component_read(JSValueConst v, char *prefix)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     const JSValue *ops;
     int row;
 
     /* URL §4.5's step 6 or 7 over the component's read (concolic_new_component_serialized) is that component's
        whole read in a serialization, its delimiter included. */
     if (c && concolic_kept_operands(v, COMPONENT_SERIALIZED_OP, &ops) == 1)
-        c = JS_GetOpaque(ops[0], g_concolic_class);
+        c = JS_GetConcolicRecord(ops[0]);
     if (!c || !c->src_self || !c->root || strcmp(c->root, CSRC(c))) return NULL;
     row = src_row(c->root, strlen(c->root));
     if (row < 0 || g_srcs[row].parent || g_srcs[row].deliver != SRC_DELIVER_ADDRESS) return NULL;
@@ -9053,7 +9052,7 @@ static const char *component_read(JSValueConst v, char *prefix)
 
 int concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, char *prefixes, int cap, char *tail)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     uint32_t end, total;
     JSValue ex;
 
@@ -9364,7 +9363,7 @@ static char *json_row_compose(const char *path, const char *bytes)
    record over a member of `JSON.parse()` of a derivation of `message.data` whose search delivers nothing. */
 JSValue concolic_new_json_parse(JSContext *ctx, JSValueConst text, JSValue value)
 {
-    const Concolic *tc = JS_GetOpaque(text, g_concolic_class);
+    const Concolic *tc = JS_GetConcolicRecord(text);
     const char *root = concolic_root_c(text), *tsrc = concolic_src_c(text), *fields[2];
     int row = root && root_declared_count(root) == 1 ? root_declared_row(root) : -1;
     int message = row >= 0 && g_srcs[row].deliver == SRC_DELIVER_CROSS_DOCUMENT_MESSAGE;
@@ -9845,7 +9844,7 @@ static void keyname_record(const char *atom, const char *shape, const char *src,
  * unknown key in a loop reports fewer own property names than it wrote, with one keyname entry. */
 static const char *keyname_atom(JSContext *ctx, JSValueConst key, const char *sh, const char *ident)
 {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(key, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(key);
     uint64_t site, h = 0xcbf29ce484222325ull;
     const unsigned char *p;
 
@@ -9902,7 +9901,7 @@ JSValue concolic_key_name_hook(JSContext *ctx, JSValueConst key) {
 
         if (!JS_IsUninitialized(ek)) return ek;
     }
-    kc = JS_GetOpaque(key, g_concolic_class);
+    kc = JS_GetConcolicRecord(key);
     /* The KEY's identity and slot, §7.1.21 ToPropertyKey ( arg ): a string form of `x` (str_of_record) is the
        key `x` is, so `o[x]`, `o[String(x)]` and `o[x + ""]` name one slot under `x`'s identity. */
     sh = kc && kc->str_of ? kc->str_of_shape : concolic_shape_c(key);
@@ -9945,7 +9944,7 @@ JSValue concolic_key_value_hook(JSContext *ctx, JSValueConst name)
        names is exactly what is not known (concolic_key_read_hook states the same of the value it reads). */
     r = concolic_derived(ctx, g_keynames[i].shape, g_keynames[i].src, g_keynames[i].root,
                          g_keynames[i].root_whose, ident, JS_UNDEFINED);
-    rc = g_keynames[i].lead && concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
+    rc = g_keynames[i].lead ? JS_GetConcolicRecord(r) : NULL;
     if (rc) {
         DCHECK(!rc->hole_span && !rc->hole_class && !rc->lead, "a re-minted key already states a domain");
         if (!rc->ty) concolic_type_state(r, CTY_STRING);
@@ -10142,7 +10141,7 @@ static int uc_holds_all(const UnitClass *k, const char *s, size_t n)
    `tail_class` where it is stated. Stated where those bytes are not empty; NULL otherwise. */
 static const Concolic *key_domain_of(JSValueConst key)
 {
-    const Concolic *kc = concolic_is(key) ? JS_GetOpaque(key, g_concolic_class) : NULL;
+    const Concolic *kc = JS_GetConcolicRecord(key);
 
     return kc && kc->ty == CTY_STRING && kc->hole_span && kc->hole_span[0] > 0 ? kc : NULL;
 }
@@ -10214,7 +10213,7 @@ JSValue concolic_key_read_hook(JSContext *ctx, JSValueConst obj, JSValueConst ke
     /* A String key whose leading bytes are the page's own (a concatenation's prefix before its first hole)
        names no member of a primitive whose chain holds no key so beginning: the read is the chain's miss. */
     {
-        const Concolic *kc = JS_GetOpaque(key, g_concolic_class);
+        const Concolic *kc = JS_GetConcolicRecord(key);
 
         if (!JS_IsObject(obj) && kc->ty == CTY_STRING && kc->hole_span && kc->hole_span[0] > 0 &&
             primitive_chain_misses_prefix(ctx, obj, kc->shape, (size_t)kc->hole_span[0]))
@@ -10236,7 +10235,7 @@ JSValue concolic_key_owner_hook(JSContext *ctx, JSValueConst key)
     ek = key_of_example(ctx, key);
     if (JS_IsUninitialized(ek)) return JS_UNINITIALIZED;
     JS_FreeValue(ctx, ek);
-    kc = JS_GetOpaque(key, g_concolic_class);
+    kc = JS_GetConcolicRecord(key);
     sh = kc && kc->str_of ? kc->str_of_shape : concolic_shape_c(key);
     ident = kc && kc->str_of ? kc->str_of : concolic_ident_c(key);
     return JS_NewString(ctx, keyname_atom(ctx, key, sh ? sh : "{}", ident));
@@ -10309,8 +10308,8 @@ JSValue concolic_typeof_hook(JSContext *ctx, JSValueConst v) {
     free(shape);
     concolic_type_state(r, CTY_STRING);   /* §13.5.3.1's every row is a String */
     {
-        const Concolic *oc = JS_GetOpaque(v, g_concolic_class);
-        Concolic *rc = concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
+        const Concolic *oc = JS_GetConcolicRecord(v);
+        Concolic *rc = JS_GetConcolicRecord(r);
 
         if (rc) rc->is_typeof = 1;
         if (rc) rc->typeof_types = (unsigned short)tyf_stated(oc);
@@ -10351,7 +10350,7 @@ JSValue concolic_isarray_hook(JSContext *ctx, JSValueConst v) {
         return JS_FALSE;
     }
     /* An Array exotic object in every world answers step 2 true in every world. */
-    if (((const Concolic *)JS_GetOpaque(v, g_concolic_class))->is_array) {
+    if (((const Concolic *)JS_GetConcolicRecord(v))->is_array) {
 #if APICLIENT_DEV
         APICLIENT_UNPRICED_BLOCK
         if (concolic_example_present(v)) {
@@ -10386,7 +10385,7 @@ JSValue concolic_isarray_hook(JSContext *ctx, JSValueConst v) {
    page's code, and answers 0. */
 static int concolic_has_own_slot(JSContext *ctx, JSValueConst obj, JSAtom atom);
 static int concolic_member_never_callable(JSContext *ctx, JSValueConst v, JSAtom key) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     size_t i;
 
     if (!c || !c->json_value || concolic_has_own_slot(ctx, v, key))
@@ -10410,7 +10409,7 @@ static int concolic_member_never_callable(JSContext *ctx, JSValueConst v, JSAtom
    (so has an environment and has initialized every top-level binding), so no such read throws. A Symbol key is
    OrdinaryGet over the namespace's own properties, which are data properties. */
 static int concolic_member_get_never_throws(JSContext *ctx, JSValueConst v, JSAtom key) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
 
     (void)ctx; (void)key;
     return c && c->module_namespace;
@@ -10420,7 +10419,7 @@ static int concolic_member_get_never_throws(JSContext *ctx, JSValueConst v, JSAt
    an import() of the unknown `specifier`, derived from it as the operation "import". */
 static JSValue concolic_import_namespace(JSContext *ctx, JSValueConst specifier) {
     JSValue r = concolic_builtin_hook(ctx, specifier, "import", JS_UNDEFINED);
-    Concolic *c = concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(r);
 
     DCHECK(c != NULL, "an import() namespace was asked of a specifier that is not unknown, or its derivation "
                       "answered a value that is not one");
@@ -10431,7 +10430,7 @@ static JSValue concolic_import_namespace(JSContext *ctx, JSValueConst specifier)
 }
 
 void concolic_mark_json_value(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
 
     DCHECK(c != NULL, "a value was marked as ParseJSON's that is not a concolic — the reply readers mark what "
                       "their own mint returned, and a pin or a candidate answers bytes, which they do not mark");
@@ -10532,7 +10531,7 @@ JSValue concolic_chain_holds_hook(JSContext *ctx, JSValueConst link, JSValueCons
 /* `x in concolic` / property existence: a concolic collection "has" any key, so a membership gate still runs. */
 static int concolic_exotic_has(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     (void)ctx; (void)atom;
-    return JS_GetOpaque(obj, g_concolic_class) != NULL;
+    return JS_GetConcolicRecord(obj) != NULL;
 }
 
 /* ── The record's own surface ────────────────────────────────────────────────────────────────────────────────
@@ -10566,7 +10565,7 @@ static int concolic_has_own_slot(JSContext *ctx, JSValueConst obj, JSAtom atom)
    found no slot, so a member the flow has materialised (see the define below) never arrives here. */
 static int concolic_exotic_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst obj, JSAtom atom)
 {
-    Concolic *c = JS_GetOpaque(obj, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(obj);
     JSValue ex, ev;
     int eflags;
 
@@ -10633,7 +10632,7 @@ static int own_keys_typed_empty(JSValueConst record)
 
 JSValue concolic_own_keys_pred(JSContext *ctx, JSValueConst record)
 {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(record, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(record);
 
     /* No question for an ordinary object (its key set is its shape), a record with an example (its key set is
        the example's, answered by the internal method below) or one whose type set leaves it none. Only an
@@ -10675,7 +10674,7 @@ static JSAtom own_member_atom(JSContext *ctx, JSValueConst record, int n)
 
 int concolic_own_key_mint(JSContext *ctx, JSValueConst record, int n)
 {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(record, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(record);
     JSAtom atom;
     JSValue val;
     int r;
@@ -10735,7 +10734,7 @@ int concolic_own_key_mint(JSContext *ctx, JSValueConst record, int n)
    out of the example as it materialises it, and the tail asserts it. */
 static int concolic_exotic_own_names(JSContext *ctx, JSPropertyEnum **ptab, uint32_t *plen, JSValueConst obj)
 {
-    Concolic *c = JS_GetOpaque(obj, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(obj);
     JSPropertyEnum *tab = NULL;
     JSValue ex;
     uint32_t n = 0;
@@ -11052,7 +11051,7 @@ static int define_absent_member(JSContext *ctx, const Concolic *c, JSValueConst 
 static int concolic_exotic_define_own(JSContext *ctx, JSValueConst obj, JSAtom prop, JSValueConst val,
                                       JSValueConst getter, JSValueConst setter, int flags)
 {
-    Concolic *c = JS_GetOpaque(obj, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(obj);
     JSPropertyDescriptor cur;
     JSValue ex;
     int ret, nf = flags;
@@ -11131,7 +11130,7 @@ static int concolic_exotic_define_own(JSContext *ctx, JSValueConst obj, JSAtom p
    cfg.region` would answer true while Object.keys still listed `region`. */
 static int concolic_exotic_delete(JSContext *ctx, JSValueConst obj, JSAtom prop)
 {
-    Concolic *c = JS_GetOpaque(obj, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(obj);
     JSValue ex, ev;
     int eflags, ret;
 
@@ -11173,7 +11172,7 @@ static int concolic_exotic_delete(JSContext *ctx, JSValueConst obj, JSAtom prop)
  * refuse a write Chrome accepts; the check names the ask to build (step 6.c's two-completion question).
  * It runs no page code, as the entry's contract requires: JS_GetPrototype's C callers have no flow base. */
 static JSValue concolic_exotic_get_prototype(JSContext *ctx, JSValueConst obj) {
-    Concolic *c = JS_GetOpaque(obj, g_concolic_class);
+    Concolic *c = JS_GetConcolicRecord(obj);
 
     DCHECK(c != NULL, "§10.1.1 [[GetPrototypeOf]] ( ) was dispatched to this class's entry for an object that "
                       "carries none of its state — the exotic table is reached through the class id, so an "
@@ -11254,18 +11253,9 @@ void concolic_value_class_init(JSRuntime *rt)
     JSClassDef def = { "Concolic", .call = concolic_call_c_entry, .exotic = &g_concolic_exotic,
                        .record = &CONCOLIC_LAYOUT };
 
-    DCHECK(g_concolic_class == 0, "the Concolic value class was minted while another runtime's id stands — the "
-                                  "host gives it back (concolic_value_class_free) once that runtime is freed");
-    JS_NewClassID(rt, &g_concolic_class);
-    DCHECK(g_concolic_class != 0 && !JS_IsRegisteredClass(rt, g_concolic_class),
-           "the Concolic value class's id names no fresh slot of this runtime's class table");
-    CHECK(JS_NewClass(rt, g_concolic_class, &def) == 0, "concolic: JS_NewClass failed — cannot register the "
-                                                       "solver's value type");
-}
-
-void concolic_value_class_free(void)
-{
-    g_concolic_class = 0;
+    DCHECK(!JS_IsRegisteredClass(rt, JS_CLASS_CONCOLIC), "the concolic class was registered twice in one runtime");
+    CHECK(JS_NewClass(rt, JS_CLASS_CONCOLIC, &def) == 0, "concolic: JS_NewClass failed — cannot register the "
+                                                        "solver's value type");
 }
 
 /* The holder's end of the source registry: solver/engine.h's release column, run after the whole platform.
@@ -11355,14 +11345,6 @@ void concolic_free(JSContext *ctx)
     /* The running flow's three latches and its mint examples, which no flow holds once the agent ends. */
     g_ex_contra_any = g_pin_any = g_type_facet_any = 0;
     mint_examples_clear();
-    /* The value class is deliberately not given back here, and that is asserted (core/dom/document.c says the
-       same of its realm-mark hook). Every live Concolic outlives this call: JS_FreeRuntime's finalizer reaches
-       each record through this id, and the collection before it marks each example through it. A cleared id
-       would leak every record and free examples still referenced. */
-    DCHECK(g_concolic_class != 0,
-           "the Concolic value class was given back before the runtime that issued it — it must NOT be, and "
-           "this is where that is checked: every value of this class is finalized by JS_FreeRuntime, which "
-           "reaches its record through this id, and the collection before it marks each example through it");
 }
 
 /* The longest display shape (and shape-spelled provenance) a value keeps in full. A derived shape is composed over
@@ -11555,7 +11537,7 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
     JSValue obj;
     Concolic *c;
 
-    DCHECK(JS_IsRegisteredClass(JS_GetRuntime(ctx), g_concolic_class),
+    DCHECK(JS_IsRegisteredClass(JS_GetRuntime(ctx), JS_CLASS_CONCOLIC),
            "a concolic value was minted in a runtime its value class is not registered in — the agent's "
            "bring-up calls concolic_value_class_init before its first realm mints one");
     /* `src` and `root` are present together or absent together: a value with a provenance is a source read
@@ -11576,14 +11558,11 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
            "derivation that threaded the root string and dropped the mask beside it. Every root-threading mint "
            "passes root_whose_of(the operand) or derived_root_whose(the operand list); a value no mint could "
            "speak for is CONCOLIC_WHOSE_UNSTATED, which is a bit of its own and not this empty mask");
-    obj = JS_NewObjectClass(ctx, g_concolic_class);
-    CHECK(!JS_IsException(obj), "concolic: the value object could not be allocated — a dropped concolic "
-                                "collapses a branch to a concrete arm and deletes everything behind the other");
     c = reclaim_calloc(1, sizeof *c);
     CHECK(c, "concolic_new: OOM allocating value state — a dropped concolic corrupts the flow's domain");
     c->shape = whole ? reclaim_strdup(shape)
                      : shape_bounded_led(shape ? shape : "{}",
-                                         concolic_is(lead) ? JS_GetOpaque(lead, g_concolic_class) : NULL,
+                                         JS_GetConcolicRecord(lead),
                                          &c->shape_mid);
     CHECK(c->shape, "concolic: OOM copying a display shape");
     c->src = src ? shape_bounded(src) : NULL;
@@ -11613,7 +11592,9 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
        the one mint every concolic goes through. */
     c->proto = JS_UNINITIALIZED;
     c->rel_op = REL_NONE;   /* reclaim_calloc already zeroes it; stated beside cmp_op so the two stay one act */
-    JS_SetOpaque(obj, c);
+    obj = JS_NewConcolic(ctx, c);
+    CHECK(!JS_IsException(obj), "concolic: the value object could not be allocated — a dropped concolic "
+                                "collapses a branch to a concrete arm and deletes everything behind the other");
 #if APICLIENT_DEV
     APICLIENT_UNPRICED_BLOCK { mint_example_note(ctx, c, __FILE__, __LINE__); }
 #endif
@@ -11790,7 +11771,7 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
            returns void and both its guards are legitimate states, so the check is here, where the uncovered case
            is in hand. */
         {
-            const Concolic *rc = concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
+            const Concolic *rc = JS_GetConcolicRecord(r);
             DCHECK(!rc || !CSRC(rc) || rc->src_self,
                    "a SOURCE read was minted carrying its own provenance and no claim that the provenance "
                    "NAMES it — `src_self` is what concolic_example's DETERMINED arm tests, so this value will "
@@ -11840,16 +11821,16 @@ JSValue concolic_new_rooted(JSContext *ctx, const char *shape, const char *src, 
 }
 
 int concolic_is(JSValueConst v) {
-    return g_concolic_class != 0 && JS_GetOpaque(v, g_concolic_class) != NULL;
+    return JS_IsConcolic(v);
 }
 
 const char *concolic_shape_c(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     return c ? c->shape : NULL;
 }
 
 const char *concolic_src_c(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     return c ? CSRC(c) : NULL;
 }
 
@@ -11877,7 +11858,7 @@ int concolic_root_whose_all(JSValueConst v, ConcolicRootWhose whose) {
 }
 
 const char *concolic_root_c(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     return c ? c->root : NULL;
 }
 
@@ -11905,14 +11886,14 @@ int concolic_root_some(JSValueConst v, int (*member)(const char *p, size_t n)) {
 }
 
 const char *concolic_ident_c(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     return c ? c->ident : NULL;
 }
 
 /* The predicate a branch over this value asks about (see the field). The fallback to the value's own identity
    is the answer, not a default: every non-negation is the predicate a branch over it tests. */
 const char *concolic_branch_ident_c(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     if (!c) return NULL;
     DCHECK(c->br_key == NULL || c->ident != NULL,
            "a value names another predicate as its branch key while having no identity of its own — the two "
@@ -11924,7 +11905,7 @@ const char *concolic_branch_ident_c(JSValueConst v) {
 /* …and the polarity: 0 = this value is that predicate, 1 = its complement. Applied to the arm, never to the
    key, so `if (p)` and `if (!p)` are one constraint entry with two answers. */
 int concolic_branch_neg(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     if (!c) return 0;
     DCHECK(c->br_neg == 0 || c->br_neg == 1,
            "a value carries a branch polarity that is neither itself nor its complement — the field is one "
@@ -11980,7 +11961,7 @@ static ConcolicExState example_state_of(const Concolic *c, const Cons **ppin)
 }
 
 void concolic_hold_undefined(JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
 
     DCHECK(c != NULL, "an undefined example was held on a value that is not a concolic");
     DCHECK(c != NULL && !c->ex_has && JS_IsUndefined(c->example),
@@ -12037,7 +12018,7 @@ static int record_example_held(const Concolic *c)
 }
 
 JSValue concolic_example(JSContext *ctx, JSValueConst v) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     JSValue ex;
 
     record_example(ctx, c, &ex);
@@ -12046,7 +12027,7 @@ JSValue concolic_example(JSContext *ctx, JSValueConst v) {
 
 /* …and the same decision, reported (concolic.h has the four answers and what each obliges). */
 ConcolicExState concolic_example_state(JSValueConst v) {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     const Cons *pin;
 
     return example_state_of(c, &pin);
@@ -12068,7 +12049,7 @@ void concolic_contradict_example(const char *ident) {
 }
 
 void concolic_set_example(JSContext *ctx, JSValueConst v, JSValue example) {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     if (!c) { JS_FreeValue(ctx, example); return; }
     DCHECK(!c->ty || JS_IsUndefined(example) || (cty_of_concrete(example) & c->ty),
            "an example of a type outside the value's stated type set was attached after its mint — the mint's "
@@ -12178,7 +12159,7 @@ static uint32_t example_units(JSContext *ctx, JSValueConst ex)
 static void pieces_append(JSContext *ctx, JSValueConst v, uint32_t off, uint32_t units, JSUnknownPiece **out,
                           int *n)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     int add = !c ? 0 : c->piece_known ? c->piece_n : 1;
     JSUnknownPiece *g;
 
@@ -12211,7 +12192,7 @@ static void pieces_append(JSContext *ctx, JSValueConst v, uint32_t off, uint32_t
    theirs, in order. Only a concolic `r` holds them; a candidate re-fire's plain String carries none. */
 static void pieces_concat(JSContext *ctx, JSValueConst r, JSValueConst a, uint32_t ua, JSValueConst b, uint32_t ub)
 {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(r, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(r);
     JSUnknownPiece *pc = NULL;
     int n = 0;
 
@@ -12228,7 +12209,7 @@ static void pieces_concat(JSContext *ctx, JSValueConst r, JSValueConst a, uint32
    for a concrete non-String, whose ToString this does not compute. */
 static uint32_t len_lo_operand(JSContext *ctx, JSValueConst v)
 {
-    const Concolic *c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
 
     if (c) return c->len_lo;
     return JS_IsString(v) ? example_units(ctx, v) : 0;
@@ -12237,7 +12218,7 @@ static uint32_t len_lo_operand(JSContext *ctx, JSValueConst v)
 /* `r` is the concatenation of `a` and `b` in every world: its bound is the sum of theirs, saturated. */
 static void len_lo_concat(JSContext *ctx, JSValueConst r, JSValueConst a, JSValueConst b)
 {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(r, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(r);
     uint64_t lo;
 
     if (!c) return;
@@ -12259,7 +12240,7 @@ static void len_lo_concat(JSContext *ctx, JSValueConst r, JSValueConst a, JSValu
 
 int concolic_string_nonempty(JSValueConst v)
 {
-    const Concolic *c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
 
     DCHECK(c != NULL, "a String's length facet was asked of a value that is not a concolic");
     return c != NULL && c->len_lo > 0 && cty_of_operand(v) == CTY_STRING;
@@ -12284,8 +12265,8 @@ static uint32_t unknown_units(JSContext *ctx, JSValueConst u)
    shifted to it, a partly covered run keeping its unknown at a later `image_pos`. */
 static void pieces_clip(JSContext *ctx, JSValueConst r, JSValueConst s, uint32_t from, uint32_t to)
 {
-    Concolic *rc = g_concolic_class ? JS_GetOpaque(r, g_concolic_class) : NULL;
-    const Concolic *sc = g_concolic_class ? JS_GetOpaque(s, g_concolic_class) : NULL;
+    Concolic *rc = JS_GetConcolicRecord(r);
+    const Concolic *sc = JS_GetConcolicRecord(s);
     JSUnknownPiece *pc = NULL;
     int n = 0;
 
@@ -12371,8 +12352,8 @@ static int uc_disjoint(const UnitClass *x, const UnitClass *y)
    the two is never empty. */
 static int strings_differ_by_class(JSContext *ctx, JSValueConst a, JSValueConst b)
 {
-    const Concolic *ca = concolic_is(a) ? JS_GetOpaque(a, g_concolic_class) : NULL;
-    const Concolic *cb = concolic_is(b) ? JS_GetOpaque(b, g_concolic_class) : NULL;
+    const Concolic *ca = JS_GetConcolicRecord(a);
+    const Concolic *cb = JS_GetConcolicRecord(b);
     UnitClass *ka, *kb;
     int differ = 0;
 
@@ -12425,8 +12406,8 @@ static const char *concat_affixes(const Concolic *c, size_t *plen, size_t *slen)
    every world. */
 static int strings_differ_by_affix(JSContext *ctx, JSValueConst a, JSValueConst b)
 {
-    const Concolic *ca = concolic_is(a) ? JS_GetOpaque(a, g_concolic_class) : NULL;
-    const Concolic *cb = concolic_is(b) ? JS_GetOpaque(b, g_concolic_class) : NULL;
+    const Concolic *ca = JS_GetConcolicRecord(a);
+    const Concolic *cb = JS_GetConcolicRecord(b);
     size_t ap = 0, as = 0, bp = 0, bs = 0, n = 0, p, s, ln;
     const char *sa = concat_affixes(ca, &ap, &as), *sb = concat_affixes(cb, &bp, &bs), *sh, *t;
     int differ;
@@ -12462,8 +12443,8 @@ static const char *string_form_ident(const Concolic *c)
    SameValueNonNumber step 4 is false in every world. */
 static int strings_differ_by_length(JSValueConst a, JSValueConst b)
 {
-    const Concolic *ca = concolic_is(a) ? JS_GetOpaque(a, g_concolic_class) : NULL;
-    const Concolic *cb = concolic_is(b) ? JS_GetOpaque(b, g_concolic_class) : NULL;
+    const Concolic *ca = JS_GetConcolicRecord(a);
+    const Concolic *cb = JS_GetConcolicRecord(b);
 
     if (!ca || !cb || cty_of_operand(a) != CTY_STRING || cty_of_operand(b) != CTY_STRING) return 0;
     for (int side = 0; side < 2; side++) {
@@ -12473,7 +12454,7 @@ static int strings_differ_by_length(JSValueConst a, JSValueConst b)
 
         if (!c->hole_span || !string_form_ident(u)) continue;
         for (int i = 0; i < c->hole_n; i++) {
-            const Concolic *h = JS_GetOpaque(c->hole_ref[i], g_concolic_class);
+            const Concolic *h = JS_GetConcolicRecord(c->hole_ref[i]);
 
             DCHECK(h != NULL, "a concatenation's hole holds no reference to the unknown it spells");
             held += (size_t)(c->hole_span[2 * i + 1] - c->hole_span[2 * i]);
@@ -12493,8 +12474,8 @@ static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b
 {
     for (int side = 0; side < 2; side++) {
         JSValueConst uv = side ? b : a, ov = side ? a : b;
-        const Concolic *u = concolic_is(uv) ? JS_GetOpaque(uv, g_concolic_class) : NULL;
-        const Concolic *o = concolic_is(ov) ? JS_GetOpaque(ov, g_concolic_class) : NULL;
+        const Concolic *u = JS_GetConcolicRecord(uv);
+        const Concolic *o = JS_GetConcolicRecord(ov);
         size_t p = 0, sl = 0, tn = 0;
         const char *sh, *t;
         UnitClass *k;
@@ -12525,8 +12506,8 @@ static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b
 /* `r` is a slice of the String `u`, so each of its code units is one of `u`'s: it lies in `u`'s class. */
 static void slice_class_state(JSContext *ctx, JSValueConst r, JSValueConst u)
 {
-    Concolic *c = concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
-    const Concolic *uc = concolic_is(u) ? JS_GetOpaque(u, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(r);
+    const Concolic *uc = JS_GetConcolicRecord(u);
     UnitClass *k = uc ? value_unit_class(uc) : NULL;
 
     if (!c || !k) { free(k); return; }
@@ -12553,7 +12534,7 @@ static void slice_class_state(JSContext *ctx, JSValueConst r, JSValueConst u)
 
 JSValue concolic_piece_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint32_t to, JSValue example)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(s, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(s);
     int touched = 0;
 
     if (!c || !c->piece_known || to <= from) { JS_FreeValue(ctx, example); return JS_UNINITIALIZED; }
@@ -12598,7 +12579,7 @@ JSValue concolic_piece_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint
    contributes none, and a value with no recorded spans is one unknown spelled by its whole shape. */
 static int hole_spans_of(JSValueConst v, size_t off, int *out)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     int i;
 
     if (!c) return 0;
@@ -12613,7 +12594,7 @@ static int hole_spans_of(JSValueConst v, size_t off, int *out)
 /* `v`'s hole references, duplicated into `out`, in the order hole_spans_of writes its spans. */
 static void hole_refs_of(JSContext *ctx, JSValueConst v, JSValue *out)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     int i;
 
     if (!c) return;
@@ -12625,7 +12606,7 @@ static void hole_refs_of(JSContext *ctx, JSValueConst v, JSValue *out)
    with the unknown it spells. */
 static void hole_spans_concat(JSContext *ctx, JSValueConst r, JSValueConst a, size_t alen, JSValueConst b)
 {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(r, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(r);
     int na, nb;
 
     if (!c) return;   /* a candidate re-fire delivered the attacker's bytes, a plain String */
@@ -12651,9 +12632,9 @@ static void hole_spans_concat(JSContext *ctx, JSValueConst r, JSValueConst a, si
    its class, and the tail class is composed over the result's own bytes after its first hole. */
 static void hole_classes_concat(JSValueConst r, JSValueConst a, JSValueConst b)
 {
-    Concolic *c = g_concolic_class ? JS_GetOpaque(r, g_concolic_class) : NULL;
-    const Concolic *ca = g_concolic_class ? JS_GetOpaque(a, g_concolic_class) : NULL;
-    const Concolic *cb = g_concolic_class ? JS_GetOpaque(b, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(r);
+    const Concolic *ca = JS_GetConcolicRecord(a);
+    const Concolic *cb = JS_GetConcolicRecord(b);
     int na, nb, i;
 
     if (!c || !((ca && ca->hole_class) || (cb && cb->hole_class))) return;
@@ -12681,8 +12662,8 @@ static void hole_classes_concat(JSValueConst r, JSValueConst a, JSValueConst b)
 void concolic_string_unit_map(JSContext *ctx, JSValueConst r, JSValueConst recv, const uint32_t *pairs, int n,
                               int unicode, JSValueConst rep)
 {
-    Concolic *c = concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
-    const Concolic *rc = concolic_is(recv) ? JS_GetOpaque(recv, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(r);
+    const Concolic *rc = JS_GetConcolicRecord(recv);
     UnitBits *del, *out, *hk;
     uint32_t u[2], rlen, own = 0, bound = 0, holes_lo;
     unsigned char *mask;
@@ -12780,7 +12761,7 @@ int concolic_string_domain(JSContext *ctx, JSValueConst v, JSValue *prefix, uint
         n = (size_t)c->hole_span[0];
         tail = c->tail_class;
     } else {
-        c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
+        c = JS_GetConcolicRecord(v);
         if (!c || c->ty != CTY_STRING || c->hole_span || !hole_class_at(c, 0)) return 0;
         tail = hole_class_at(c, 0);
     }
@@ -12808,7 +12789,7 @@ int concolic_string_domain(JSContext *ctx, JSValueConst v, JSValue *prefix, uint
    code-unit pairs, is a String in every world whose one hole holds only those units. */
 void concolic_string_class(JSContext *ctx, JSValueConst r, const uint32_t *pairs, int n)
 {
-    Concolic *c = concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(r);
     UnitBits *b;
 
     (void)ctx;
@@ -12840,7 +12821,7 @@ void concolic_string_class(JSContext *ctx, JSValueConst r, const uint32_t *pairs
 void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, bool bare, const uint32_t *pairs,
                                   int n)
 {
-    Concolic *c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    Concolic *c = JS_GetConcolicRecord(v);
     UnitBits *b;
 
     DCHECK(c != NULL && c->hole_span == NULL && c->hole_class == NULL && !c->lead,
@@ -12910,11 +12891,11 @@ JSValue concolic_string_keep_prefix(JSContext *ctx, JSValue r, JSValueConst recv
         if (e) JS_FreeCString(ctx, e);
     }
     rest = concolic_string_method(ctx, r, "slice", 1, (JSValueConst *)&kv, ex);
-    rc = concolic_is(rest) ? JS_GetOpaque(rest, g_concolic_class) : NULL;
+    rc = JS_GetConcolicRecord(rest);
     if (rc && !rc->ty) concolic_type_state(rest, CTY_STRING);
     /* §22.1.3.22 slice from `k`: each unit of the rest is one of `r`'s, and it is `k` units shorter. */
     if (rc) {
-        const Concolic *whole = JS_GetOpaque(r, g_concolic_class);
+        const Concolic *whole = JS_GetConcolicRecord(r);
 
         slice_class_state(ctx, rest, r);
         DCHECK(rc->len_lo == 0, "a replace's kept rest was minted with a length bound");
@@ -12929,7 +12910,7 @@ JSValue concolic_string_keep_prefix(JSContext *ctx, JSValue r, JSValueConst recv
 
 const char *concolic_hole_ident(JSValueConst v, size_t start, size_t end)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     int i;
 
     if (!c) return NULL;
@@ -12944,7 +12925,7 @@ const char *concolic_hole_ident(JSValueConst v, size_t start, size_t end)
 
 char *concolic_shape_root(JSValueConst v, size_t start, size_t end)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     JSValueConst *met;
     char *out;
     int i, n = 0;
@@ -12967,7 +12948,7 @@ char *concolic_shape_root(JSValueConst v, size_t start, size_t end)
 
 unsigned char *concolic_shape_hole_mask(JSValueConst v)
 {
-    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const Concolic *c = JS_GetConcolicRecord(v);
     size_t n;
     unsigned char *m;
     int i;
@@ -13110,7 +13091,7 @@ int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
                                              string_arm, a);   /* consumes example and ident */
     /* A sum or concatenation is never the source it inherits `src` from, though `x + ""` spells exactly x's
        shape, which concolic_alloc reads as owning: an equality over it must not pin or narrow x. */
-    if (concolic_is(result)) ((Concolic *)JS_GetOpaque(result, g_concolic_class))->src_own = 0;
+    if (concolic_is(result)) ((Concolic *)JS_GetConcolicRecord(result))->src_own = 0;
     if (af) aff_attach(result, af);
     if (string_arm) {
         hole_spans_concat(ctx, result, a, strlen(sha), b);
@@ -13214,7 +13195,7 @@ static int compile_global_named_dispatch(const char *name, int typeof_only) {
 }
 
 static JSConcolicHooks g_hooks = {
-    .add = concolic_add_hook, .cmp = concolic_cmp_hook, .is = concolic_is,
+    .add = concolic_add_hook, .cmp = concolic_cmp_hook,
     .rel = concolic_rel_hook, .type_of = concolic_typeof_hook, .is_array = concolic_isarray_hook,
     .json_parse = concolic_new_json_parse, .member_never_callable = concolic_member_never_callable,
     .member_get_never_throws = concolic_member_get_never_throws, .import_namespace = concolic_import_namespace,

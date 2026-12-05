@@ -1483,7 +1483,7 @@ static int js_import_opts_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
            namespace, or a rejection from step 1's load, step 6.b's link or Evaluate's promise. The fork is
            asked at a stage of its own, since its sibling re-enters at the stage that asked and must not create
            a second capability or announce the call twice. */
-        if (g_concolic.is(step_arg(&s->hdr, 0))) {
+        if (js_value_is_concolic(step_arg(&s->hdr, 0))) {
             if (js_import_call_announce(ctx, s, step_arg(&s->hdr, 0)) < 0)
                 return -1;
             s->hdr.stage = IMPOPTS_SETTLE;

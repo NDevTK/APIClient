@@ -1,14 +1,14 @@
-/* The CONCOLIC VALUE — the atom of the forced-execution solver (rebuilt clean on upstream quickjs).
+/* The CONCOLIC VALUE — the atom of the forced-execution solver.
  *
  * A concolic value is NOT a binary "opaque" sentinel. It is a triple:
  *   - SOURCE identity   : where the value came from (an attacker source "location.hash", a reply field, state)
  *   - CONSTRAINT domain : what the value can be, narrowed by every predicate the flow took (accumulated elsewhere)
  *   - EXAMPLE           : a concrete value when the code pins/computes/learns one (else absent)
  *
- * It is a real JSObject of a host-registered class (JS_NewClassID/JS_NewClass — upstream public API, so the qjs
- * fork carries NO value-type delta). The interpreter learns to BRANCH and PROPAGATE on it through a minimal set
- * of hooks, keeping the fork a thin edge. Every semantic — provenance, example propagation, display shape —
- * lives here in the host: the SOLVER owns its value type as a C component, not a fork mutation. */
+ * It is an object of the engine's own class JS_CLASS_CONCOLIC (quickjs.h's JS_NewConcolic), which the
+ * interpreter tells apart by its class. This component owns the record the value carries and composes the
+ * identity, provenance and display shape of each derivation, which the interpreter asks of it through
+ * JSConcolicHooks. */
 #ifndef ENGINE_HOST_SOLVER_CONCOLIC_H
 #define ENGINE_HOST_SOLVER_CONCOLIC_H
 
@@ -18,12 +18,10 @@
 
 /* The solver's agent bring-up: the metrics block, then the value class in ctx's runtime. */
 void concolic_init(JSContext *ctx);
-/* The Concolic value class, minted out of `rt`'s own class-id allocator and registered there: once per runtime,
-   before any realm of it can mint a value, by every agent whose components mint one (a browser-only agent
-   included), and given back by concolic_value_class_free once that runtime is freed. A class id is a slot in one
-   runtime's table, so another runtime's names a different class or none. */
+/* The behaviour of JS_CLASS_CONCOLIC in `rt` (its exotic methods, [[Call]] and record layout), registered once
+   per runtime before any realm of it can mint a value, by every agent whose components mint one (a
+   browser-only agent included). */
 void concolic_value_class_init(JSRuntime *rt);
-void concolic_value_class_free(void);
 /* THE AGENT'S HALF, UNDONE — solver/engine.h's release column. What a C static holds here for the whole agent:
    the SOURCE REGISTRY's array (whose rows are the declaring components' claims, given back at their own
    releases, which this asserts and which it NAMES the delinquent component of) and the installed @S

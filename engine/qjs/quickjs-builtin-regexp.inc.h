@@ -1368,7 +1368,7 @@ static int js_regexp_match_state(JSContext *ctx, JSValueConst r, JSValueConst su
     JSRegExp *re = js_get_regexp(ctx, rx, true);
 
     if (!re) return -1;
-    if (!g_concolic.is(r) || (lre_get_flags(str8(re->bytecode)) & LRE_FLAG_STICKY)) return 0;
+    if (!js_value_is_concolic(r) || (lre_get_flags(str8(re->bytecode)) & LRE_FLAG_STICKY)) return 0;
     g_concolic.match_program(ctx, r, subject, str8(re->bytecode), re->bytecode->len, from_index);
     return 0;
 }
@@ -1477,7 +1477,7 @@ static int js_regexp_exec_answer(JSContext *ctx, JSRegExpExec *s, JSValue exampl
     char flags[9];
     const char *args[2] = { js_regexp_spelling(ctx, s->hdr.this_val, flags), flags };
     JSValue at = !s->derive_at ? JS_UNINITIALIZED
-                 : g_concolic.is(s->li_val) ? js_dup(s->li_val) : js_int64(s->last_index);
+                 : js_value_is_concolic(s->li_val) ? js_dup(s->li_val) : js_int64(s->last_index);
     JSValueConst ans[1];
 
     if (!args[0]) { JS_FreeValue(ctx, at); JS_FreeValue(ctx, example); JS_FreeValue(ctx, li_example); return -1; }
@@ -1485,7 +1485,7 @@ static int js_regexp_exec_answer(JSContext *ctx, JSRegExpExec *s, JSValue exampl
     JS_FreeCString(ctx, args[0]);
     JS_FreeValue(ctx, at);
     if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; JS_FreeValue(ctx, li_example); return -1; }
-    DCHECK(g_concolic.is(s->result), "a predicate over an unknown subject answered a known value");
+    DCHECK(js_value_is_concolic(s->result), "a predicate over an unknown subject answered a known value");
     if (js_regexp_match_state(ctx, s->result, step_arg(&s->hdr, 0), s->hdr.this_val, s->derive_at) < 0) {
         JS_FreeValue(ctx, li_example);
         return -1;
@@ -1584,7 +1584,7 @@ static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         if (r) return r < 0 ? -1 : r;
         /* An unknown lastIndex (one an earlier match over an unknown subject wrote) is its own start: its
            ToLength is unknown with it and runs no page code. */
-        s->hdr.stage = s->derive_at && g_concolic.is(s->li_val) ? REX_DERIVE_AT : REX_TOLENGTH;
+        s->hdr.stage = s->derive_at && js_value_is_concolic(s->li_val) ? REX_DERIVE_AT : REX_TOLENGTH;
     }
     if (s->hdr.stage == REX_TOLENGTH) {
         /* step 4: ToLength on whatever that Get produced — a valueOf when it is an object. */
@@ -1602,7 +1602,7 @@ static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
 
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
         r = 1;
-        if (g_concolic.is(s->li_val)) {
+        if (js_value_is_concolic(s->li_val)) {
             JSValue lex = js_concolic_operand(ctx, s->li_val);
 
             r = js_concolic_codec_operand(s->li_val, lex);
@@ -2837,7 +2837,7 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         if (!JS_IsObject(s->hdr.this_val)) { JS_ThrowTypeErrorNotAnObject(ctx); return -1; }
         s->hdr.stage = RES_STR;
     }
-    if (s->hdr.stage == RES_STR && g_concolic.is(step_arg(&s->hdr, 0))) {
+    if (s->hdr.stage == RES_STR && js_value_is_concolic(step_arg(&s->hdr, 0))) {
         /* test's and @@search's step 3 over an unknown that is a String in every world (its domain or its type
            set says so): §7.1.19 ToString returns a String argument itself, so RegExpExec runs over the unknown,
            whose RegExpBuiltinExec decides from the subject's domain (REX_DOMAIN) where it states one. */
@@ -2892,7 +2892,7 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                Named residual. Not covered: a length bound the program fixes (`^[0-9]{3,}$`). Next diff builds:
                the program's least match length, filed as a bound on the subject's length. Absence shows as: a
                later `length >= 3` over the subject that the test's true arm decides still forking. */
-            if (g_concolic.is(s->res) && builtin && g_concolic.is(s->str)) {
+            if (js_value_is_concolic(s->res) && builtin && js_value_is_concolic(s->str)) {
                 char flags[9];
                 const char *args[2] = { js_regexp_spelling(ctx, s->hdr.this_val, flags), flags };
                 JSValue m = js_concolic_operand(ctx, s->res), ex = JS_UNDEFINED;
@@ -2915,13 +2915,13 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 if (js_regexp_match_state(ctx, s->result, s->str, s->hdr.this_val,
                                           (lre_get_flags(str8(re->bytecode)) & LRE_FLAG_GLOBAL) != 0) < 0)
                     return -1;
-                if (g_concolic.is(s->result))
+                if (js_value_is_concolic(s->result))
                     g_concolic.type_fix(ctx, s->result, JS_LANG_TYPE_BOOLEAN);   /* step 5 answers a Boolean */
                 return 0;
             }
             /* Any other unknown match is a predicate of the match, `match !== null`, through the hook that owns
                §7.2.14 over an unknown. */
-            if (g_concolic.is(s->res)) {
+            if (js_value_is_concolic(s->res)) {
                 JSValue pair[2] = { js_dup(s->res), JS_NULL };
 
                 if (!g_concolic.cmp(ctx, pair + 2, /*is_neq*/true, JS_CONCOLIC_EQ_STRICT))
@@ -2962,7 +2962,7 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         if (JS_IsNull(s->res)) { JS_FreeValue(ctx, cb_result); s->result = js_int32(-1); return 0; }
         /* An unknown match is null in some worlds and not in others: the step's two completions are the arms of
            `result !== null`, through the hook that owns §7.2.14 over an unknown. */
-        if (g_concolic.is(s->res)) {
+        if (js_value_is_concolic(s->res)) {
             int some = 1;
 
             JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;

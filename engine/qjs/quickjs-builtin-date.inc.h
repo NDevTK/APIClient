@@ -557,7 +557,7 @@ static JSValue js_date_current_time(JSContext *ctx)
           "the current time was asked under a host that installed no JSConcolicHooks.clock, a member of "
           "JS_CONCOLIC_REQUIRED: the engine reads no clock of its own");
     v = g_concolic.clock(ctx);
-    DCHECK((g_concolic.is(v)) ||
+    DCHECK((js_value_is_concolic(v)) ||
            (JS_IsNumber(v) && (JS_VALUE_GET_NORM_TAG(v) != JS_TAG_FLOAT64 ||
                                JS_VALUE_GET_FLOAT64(v) == trunc(JS_VALUE_GET_FLOAT64(v)))),
            "JSConcolicHooks.clock answered neither an integral Number nor an unknown; §21.4.1.1 makes a finite "

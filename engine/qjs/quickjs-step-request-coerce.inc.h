@@ -9,7 +9,7 @@ int step_tobool_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, const char *op
            an Object and nothing else can be. A value that is not one is answered by §7.1.2 itself with no
            request, no round trip through the driver and no fork — which is what makes this a coercion with one
            path rather than a choice between two. */
-        if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT || !g_concolic.is(v)) {
+        if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT || !js_value_is_concolic(v)) {
             *pres = JS_ToBool(ctx, v);
             DCHECK(*pres == 0 || *pres == 1,
                    "§7.1.2 ToBoolean answered neither true nor false for a value that is not unknown input — "
@@ -62,7 +62,7 @@ static int step_coerce_unknown(JSContext *ctx, JSStepHdr *h, JSValueConst v, uin
     *ex = JS_UNDEFINED;
     DCHECK(!JS_IsUninitialized(e), "a coercion reported unknown input for an operand that is not unknown");
     if (!JS_IsUndefined(e)) {
-        DCHECK(!(g_concolic.is(e)),
+        DCHECK(!(js_value_is_concolic(e)),
                "an unknown's example is itself unknown input — an example rides the concrete value the "
                "interpreter produced, so a producer attached a derivation where a datum belongs");
         if (JS_IsUninitialized(h->unknown_operand)) {
@@ -114,7 +114,7 @@ int step_tostring_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValue in, 
            only as a carrier), and hand it to a conversion boundary that owes C a real JSString. THIS is the
            "build it in the operator" that boundary's abort names, and it is built at the ONE sub-sequence every
            builtin's ToString goes through rather than at the sixty call sites that reach it. */
-        if (unlikely(g_concolic.is(v)))
+        if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_tostring_run, ctx, h, v, JS_UNDEFINED, &h->str_phase, pout, out_cb, out_argc);
         if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
             DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
@@ -135,7 +135,7 @@ int step_tostring_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValue in, 
        ANSWERED with unknown external input — `{ valueOf() { return location.hash } }`. §7.1.19 step 11 asserts
        the primitive is not an Object, and a concolic satisfies that assertion about the PAGE's value while
        failing it about the carrier, so this is the same case arriving one hop later. */
-    if (unlikely(g_concolic.is(in)))
+    if (unlikely(js_value_is_concolic(in)))
         STEP_COERCE_UNKNOWN(step_tostring_run, ctx, h, in, in, &h->str_phase, pout, out_cb, out_argc);
     *pout = JS_ToStringFree(ctx, in);
     return JS_IsException(*pout) ? -1 : 0;
@@ -145,12 +145,12 @@ int step_tostring_carry_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValu
                             JSValue **out_cb, int *out_argc)
 {
     if (h->str_phase == STR_PH_START) {
-        if (unlikely(g_concolic.is(v))) {
+        if (unlikely(js_value_is_concolic(v))) {
             JS_FreeValue(ctx, in);
             *pout = js_dup(v);
             return 0;
         }
-    } else if (unlikely(g_concolic.is(in))) {
+    } else if (unlikely(js_value_is_concolic(in))) {
         /* The conversion answered unknown input: this coercion is over, and its answer is the result. */
         JS_FreeValue(ctx, h->coerce);
         h->coerce = JS_UNDEFINED;
@@ -201,7 +201,7 @@ static JSValue js_step_unknown_result(JSContext *ctx, const JSTrampStepDef *def,
     size_t len;
     int nstages = 0, i;
 
-    DCHECK(g_concolic.is(v),
+    DCHECK(js_value_is_concolic(v),
            "a step machine's completion was derived from something that is not unknown external input — the "
            "operand step_coerce_unknown records is not on the header the DRIVER is stepping, which is what "
            "happens when a machine FORWARDS its step to another machine's own header and does not move it across");
@@ -487,7 +487,7 @@ int step_toprimitive_number_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JS
 {
     /* §7.1.1 over unknown external input returns it unchanged, so the coercion is the unknown's — see
        step_coerce_unknown. */
-    if (h->num_phase == NUM_PH_START && unlikely(g_concolic.is(v))) {
+    if (h->num_phase == NUM_PH_START && unlikely(js_value_is_concolic(v))) {
         STEP_COERCE_UNKNOWN(step_toprimitive_number_run, ctx, h, v, in, &h->num_phase, pout, out_cb, out_argc);
     }
     return step_toprim_run(ctx, h, v, HINT_NUMBER, in, pout, out_cb, out_argc);
@@ -499,7 +499,7 @@ int step_toint64_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValue in, i
     if (h->num_phase == NUM_PH_START) {
         JS_FreeValue(ctx, in);
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
-        if (unlikely(g_concolic.is(v)))
+        if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_toint64_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
         if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
             DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
@@ -516,7 +516,7 @@ int step_toint64_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValue in, i
     h->coerce = JS_UNDEFINED;
     h->num_phase = NUM_PH_START;
     /* …and the other way in: the page's own valueOf ANSWERED with unknown external input. */
-    if (unlikely(g_concolic.is(in)))
+    if (unlikely(js_value_is_concolic(in)))
         STEP_COERCE_UNKNOWN(step_toint64_run, ctx, h, in, in, &h->num_phase, pres, out_cb, out_argc);
     return JS_ToInt64SatFree(ctx, pres, in);
 }
@@ -532,7 +532,7 @@ int step_todouble_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValue in, 
     if (h->num_phase == NUM_PH_START) {
         JS_FreeValue(ctx, in);
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
-        if (unlikely(g_concolic.is(v)))
+        if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_todouble_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
         if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
             DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
@@ -549,7 +549,7 @@ int step_todouble_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValue in, 
     h->coerce = JS_UNDEFINED;
     h->num_phase = NUM_PH_START;
     /* …and the other way in: the page's own valueOf ANSWERED with unknown external input. */
-    if (unlikely(g_concolic.is(in)))
+    if (unlikely(js_value_is_concolic(in)))
         STEP_COERCE_UNKNOWN(step_todouble_run, ctx, h, in, in, &h->num_phase, pres, out_cb, out_argc);
     return JS_ToFloat64Free(ctx, pres, in);
 }
@@ -649,7 +649,7 @@ static int step_tolength_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSVal
     if (h->num_phase == NUM_PH_START) {
         JS_FreeValue(ctx, in);
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
-        if (unlikely(g_concolic.is(v)))
+        if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_tolength_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
         if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
             DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
@@ -666,7 +666,7 @@ static int step_tolength_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSVal
     h->coerce = JS_UNDEFINED;
     h->num_phase = NUM_PH_START;
     /* …and the other way in: the page's own valueOf ANSWERED with unknown external input. */
-    if (unlikely(g_concolic.is(in)))
+    if (unlikely(js_value_is_concolic(in)))
         STEP_COERCE_UNKNOWN(step_tolength_run, ctx, h, in, in, &h->num_phase, pres, out_cb, out_argc);
     return JS_ToLengthFree(ctx, pres, in);
 }
@@ -680,7 +680,7 @@ static int step_toint32_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValu
     if (h->num_phase == NUM_PH_START) {
         JS_FreeValue(ctx, in);
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
-        if (unlikely(g_concolic.is(v)))
+        if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_toint32_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
         if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
             DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
@@ -697,7 +697,7 @@ static int step_toint32_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValu
     h->coerce = JS_UNDEFINED;
     h->num_phase = NUM_PH_START;
     /* …and the other way in: the page's own valueOf ANSWERED with unknown external input. */
-    if (unlikely(g_concolic.is(in)))
+    if (unlikely(js_value_is_concolic(in)))
         STEP_COERCE_UNKNOWN(step_toint32_run, ctx, h, in, in, &h->num_phase, pres, out_cb, out_argc);
     return JS_ToInt32Free(ctx, pres, in);
 }
@@ -713,7 +713,7 @@ static int step_toint32sat_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSV
     if (h->num_phase == NUM_PH_START) {
         JS_FreeValue(ctx, in);
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
-        if (unlikely(g_concolic.is(v)))
+        if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_toint32sat_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
         if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
             DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
@@ -730,7 +730,7 @@ static int step_toint32sat_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSV
     h->coerce = JS_UNDEFINED;
     h->num_phase = NUM_PH_START;
     /* …and the other way in: the page's own valueOf ANSWERED with unknown external input. */
-    if (unlikely(g_concolic.is(in)))
+    if (unlikely(js_value_is_concolic(in)))
         STEP_COERCE_UNKNOWN(step_toint32sat_run, ctx, h, in, in, &h->num_phase, pres, out_cb, out_argc);
     { int r = JS_ToInt32Sat(ctx, pres, in); JS_FreeValue(ctx, in); return r; }
 }
@@ -741,7 +741,7 @@ static int step_tofloat64_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSVa
     if (h->num_phase == NUM_PH_START) {
         JS_FreeValue(ctx, in);
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
-        if (unlikely(g_concolic.is(v)))
+        if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_tofloat64_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
         if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
             DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
@@ -758,7 +758,7 @@ static int step_tofloat64_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSVa
     h->coerce = JS_UNDEFINED;
     h->num_phase = NUM_PH_START;
     /* …and the other way in: the page's own valueOf ANSWERED with unknown external input. */
-    if (unlikely(g_concolic.is(in)))
+    if (unlikely(js_value_is_concolic(in)))
         STEP_COERCE_UNKNOWN(step_tofloat64_run, ctx, h, in, in, &h->num_phase, pres, out_cb, out_argc);
     return JS_ToFloat64Free(ctx, pres, in);
 }

@@ -2530,6 +2530,16 @@ struct JSObject {
     /* byte sizes: 40/48/72 */
 };
 
+/* Whether `v` is an unknown: an object of the engine's own JS_CLASS_CONCOLIC, whose record carries the
+   provenance, domain and example. Answered from the class, so an operator asks no solver whether its operand
+   is one. An operator that would otherwise treat the operand as an ordinary object (7.1.1 ToPrimitive reading
+   @@toPrimitive off it, typeof answering "function" for its [[Call]]) asks this first and reaches its concolic
+   arm, where the solver composes the result's identity and the engine runs the real operation on the example. */
+static inline bool js_value_is_concolic(JSValueConst v)
+{
+    return JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(v)->class_id == JS_CLASS_CONCOLIC;
+}
+
 /* THE PLAIN-OBJECT CREATION NAME COSTS THIS HEAP NOTHING, MEASURED AND NOT INFERRED — which is the check
    JSRegExp's own creation_ord note says is missing there, in its own words: "That is INFERRED FROM THE DECLARED
    ORDER and not measured; `_Static_assert` on `sizeof(JSObject)` is what would measure it, and the stale
@@ -4482,13 +4492,10 @@ void JS_SetJobRemoveHook(JSJobRemoveHook h) { js_hook_install_check("JS_SetJobRe
 
 /* forced-exec CONCOLIC-VALUE hooks (see JSConcolicHooks in quickjs.h): .add propagates a concolic value through
    a concatenation — 13.15.3's `+` (js_add_slow) or 22.1.3.5's String.prototype.concat, which the caller names
-   because only it knows which — .cmp through == / === , .is names the solver's value class. One struct, installed by
-   JS_SetConcolicHooks. Declared HERE, with the other engine-wide hook sets, because the string helpers a
+   because only it knows which — .cmp through == / === . One struct, installed by JS_SetConcolicHooks.
+   Declared HERE, with the other engine-wide hook sets, because the string helpers a
    thousand lines below assert against unknown external input reaching them and a declaration that sits after
    its first assertion is a rule nobody can state. */
-/* `is` is never NULL: a runtime whose host installed no table (a self-test runtime, an agent with no solver
-   after concolic_free withdrew its table) holds no unknown, and every value answers that it is not one. */
-static int js_concolic_none_is(JSValueConst v) { (void)v; return 0; }
 /* The declining answer of each member of JS_CONCOLIC_ASKED_OF_ANY_VALUE, which stands wherever a host installed
    none: the engine then computes its own. */
 static int js_concolic_none_add(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) { return 0; }
@@ -4507,8 +4514,7 @@ static int js_concolic_none_global_named(const char *name, int typeof_only) { re
 static int js_concolic_none_global_member_named(const char *base, const char *member) { return 0; }
 static uint32_t js_concolic_none_mint_ordinal(JSContext *ctx) { return 0; }
 #define JS_CONCOLIC_NONE_ENTRY(m) .m = js_concolic_none_##m,
-static _Thread_local JSConcolicHooks g_concolic = { .is = js_concolic_none_is,
-                                                    JS_CONCOLIC_ASKED_OF_ANY_VALUE(JS_CONCOLIC_NONE_ENTRY) };
+static _Thread_local JSConcolicHooks g_concolic = { JS_CONCOLIC_ASKED_OF_ANY_VALUE(JS_CONCOLIC_NONE_ENTRY) };
 
 /* THE ORDINAL HALF OF A PAGE-CREATED VALUE'S NAME, ASKED IN ONE PLACE — the canonical spelling of a question
    that has FOUR carriers (`func.creation_ord` for a closure, `regexp.creation_ord` for a RegExp,
@@ -7261,7 +7267,7 @@ static JSValue JS_ConcatString3(JSContext *ctx, const char *str1,
     int len1, len3;
     JSString *p;
 
-    DCHECK(!(g_concolic.is(str2)),
+    DCHECK(!(js_value_is_concolic(str2)),
            "JS_ConcatString3 was handed unknown external input — this helper concatenates engine literals onto "
            "a value that is already convertible, so an unknown one means a caller skipped the ToString "
            "sub-sequence that answers §7.1.19 for it");
@@ -7359,7 +7365,7 @@ static JSValue js_force_tostring(JSContext *ctx, JSValueConst val1, const char *
        The shape is asked for through key_name, which answers as a real String, so the JS_ToCString below
        re-enters this function on a JS_TAG_STRING and returns at the fast path above. It is asked for rather
        than assumed, because a value that came back as anything else would recurse. */
-    if (unlikely(g_concolic.is(val1))) {
+    if (unlikely(js_value_is_concolic(val1))) {
         /* SIZED FOR THE WHOLE MESSAGE — the prose is 992 bytes, the shape is capped at 240, and the rest is
            the CONSUMER'S PATH, the one field whose length this file does not control. It is also why the
            file:line is placed in the FIRST sentence rather than at the end: a truncation may cost the reader
@@ -8135,7 +8141,7 @@ static JSValue JS_ConcatString(JSContext *ctx, JSValue op1, JSValue op2)
 {
     JSString *p1, *p2;
 
-    DCHECK(!((g_concolic.is(op1) || g_concolic.is(op2))),
+    DCHECK(!((js_value_is_concolic(op1) || js_value_is_concolic(op2))),
            "JS_ConcatString was handed unknown external input — 13.15.3's `+` answers one at the concolic .add "
            "hook and every other caller holds engine strings, so this operand reached string concatenation "
            "through a path that has no answer for it");
@@ -8939,8 +8945,6 @@ static _Thread_local bool g_eval_sink_announced;
    can fork must not thereby stop it being a program. The PROGRAM'S completion is then the program's own,
    concrete, because eval is a control transfer and not a value transform of its operand — what a reply teaches
    is what its code DOES, and §Attacker-sources wants a trusted reply's fields concrete anyway. */
-static bool js_value_is_concolic(JSValueConst v);
-
 static JSValue js_eval_program_source(JSContext *ctx, JSValueConst src)
 {
     JSValue text = JS_UNINITIALIZED;
@@ -8953,8 +8957,8 @@ static JSValue js_eval_program_source(JSContext *ctx, JSValueConst src)
         /* JSConcolicHooks.example "Returns JS_UNDEFINED when the operand carries no example yet" — and an
            example of any other type is a value whose program text nobody has, which is step 2's arm exactly as
            a number written in the source position would be.
-           THE HOOK IS ASSERTED PRESENT RATHER THAN GUARDED WITH `&&`, because the two fields come from one
-           table set by one call: `.is` answering yes while `.example` is absent is a half-written producer,
+           The hook is asserted present rather than guarded with `&&`: a concolic value exists only under a
+           table carrying `.example` (JS_NewConcolic), so a missing one is a half-written producer,
            and a `&&` there would answer "this source carries no example" for every program the engine could
            have run — a missing producer turned into a plausible datum, which is the one shape §Offensive
            programming says never to spell as a default. */
@@ -9018,7 +9022,7 @@ static JSValue js_compile_check_call(JSContext *realm, const JSCompileCheck *cc,
     return call;
 }
 
-/* 7.1.1 ToPrimitive is defined over ORDINARY objects. A CONCOLIC operand is not one: it is the solver's value
+/* 7.1.1 ToPrimitive is defined over ORDINARY objects. A CONCOLIC operand is not one: it is the engine's concolic
    class standing for unknown external input, and its coercion belongs to the concolic hooks — opacity SURVIVES
    coercion so the operand keeps forking control flow instead of collapsing. Routing one into the walk reads
    @@toPrimitive off it, gets a derived concolic back from its exotic [[Get]], and calls that — "not a function"
@@ -9026,10 +9030,6 @@ static JSValue js_compile_check_call(JSContext *realm, const JSCompileCheck *cc,
    raw tag, and the concolic reaches the operator's slow path where the .add / .cmp hook already is.
    do_toprim_tramp short-circuits the other side of this: a concolic that reaches the walk is handed straight
    back rather than read from. */
-static bool js_value_is_concolic(JSValueConst v)
-{
-    return g_concolic.is(v);
-}
 static bool js_toprim_operand(JSValueConst v)
 {
     return JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT && !js_value_is_concolic(v);
@@ -16614,7 +16614,7 @@ static JSValue js_dtoa2(JSContext *ctx,
    the operation on the concrete, never a rule that predicts what performing it would have produced. */
 static JSValue js_concolic_operand(JSContext *ctx, JSValueConst v)
 {
-    if (!g_concolic.is(v))
+    if (!js_value_is_concolic(v))
         return JS_UNINITIALIZED;
     return g_concolic.example(ctx, v);
 }
@@ -16658,7 +16658,7 @@ static JSValue js_concolic_real(JSContext *ctx, JSValue real)
 static JSValue js_concolic_derive(JSContext *ctx, JSValueConst v, const char *op, JSValue real)
 {
     real = js_concolic_real(ctx, real);
-    if (!g_concolic.is(v)) { JS_FreeValue(ctx, real); return JS_UNINITIALIZED; }
+    if (!js_value_is_concolic(v)) { JS_FreeValue(ctx, real); return JS_UNINITIALIZED; }
     return g_concolic.builtin(ctx, v, op, real);
 }
 
@@ -16754,7 +16754,7 @@ static JSValue JS_ToStringInternal(JSContext *ctx, JSValueConst val,
                with no flow base. That second assert lives HERE rather than in JS_ToPrimitiveFree for exactly
                the reason js_force_tostring's does: hint STRING has ONE caller — this line — so the boundary
                that can name the edge is this one, and the one downstream can only name the class. */
-            if (unlikely(g_concolic.is(val))) {
+            if (unlikely(js_value_is_concolic(val))) {
 #if APICLIENT_DEV
                 {
                     /* The SHAPE, asked for explicitly — the same projection every other C consumer of an
@@ -16904,7 +16904,7 @@ static JSValue JS_ToPropertyKeyInternal(JSContext *ctx, JSValueConst val,
        other. This is the one place all of them convert, so it is the one place the model is stated.
        It does NOT decide a READ of a slot that was never written — that is a lookup, not a coercion, and the
        operator answers it with an unknown value so a gate on it still forks (see .key_read). */
-    if (g_concolic.is(val)) {
+    if (js_value_is_concolic(val)) {
         JSValue name = g_concolic.key_name(ctx, val);
         if (!JS_IsUninitialized(name))
             return name;
@@ -18370,10 +18370,10 @@ static no_inline int js_relational_slow(JSContext *ctx, JSValue *sp,
        ToPrimitive trampoline so its user code runs with a flow base; js_toprim_operand excludes concolics, so
        those alone arrive, and 7.1.1 over a concolic returns it unchanged. An unrouted real object would run
        JS from C, which is the thing the routing exists to prevent. */
-    DCHECK(JS_VALUE_GET_TAG(op1) != JS_TAG_OBJECT || (g_concolic.is(op1)),
+    DCHECK(JS_VALUE_GET_TAG(op1) != JS_TAG_OBJECT || (js_value_is_concolic(op1)),
            "a real object operand reached the slow path — the operator dispatch must route it to the "
            "ToPrimitive trampoline, never run valueOf from C here");
-    DCHECK(JS_VALUE_GET_TAG(op2) != JS_TAG_OBJECT || (g_concolic.is(op2)),
+    DCHECK(JS_VALUE_GET_TAG(op2) != JS_TAG_OBJECT || (js_value_is_concolic(op2)),
            "a real object operand reached the slow path — the operator dispatch must route it to the "
            "ToPrimitive trampoline, never run valueOf from C here");
     op1 = JS_ToPrimitiveFree(ctx, op1, HINT_NUMBER);
@@ -18604,10 +18604,10 @@ static no_inline __exception int js_eq_slow(JSContext *ctx, JSValue *sp,
            ToPrimitive trampoline so its user code runs with a flow base; js_toprim_operand excludes concolics, so
            those alone arrive, and 7.1.1 over a concolic returns it unchanged. An unrouted real object would run
            JS from C, which is the thing the routing exists to prevent. */
-        DCHECK(JS_VALUE_GET_TAG(op1) != JS_TAG_OBJECT || (g_concolic.is(op1)),
+        DCHECK(JS_VALUE_GET_TAG(op1) != JS_TAG_OBJECT || (js_value_is_concolic(op1)),
                "a real object operand reached the slow path — the operator dispatch must route it to the "
                "ToPrimitive trampoline, never run valueOf from C here");
-        DCHECK(JS_VALUE_GET_TAG(op2) != JS_TAG_OBJECT || (g_concolic.is(op2)),
+        DCHECK(JS_VALUE_GET_TAG(op2) != JS_TAG_OBJECT || (js_value_is_concolic(op2)),
                "a real object operand reached the slow path — the operator dispatch must route it to the "
                "ToPrimitive trampoline, never run valueOf from C here");
         op1 = JS_ToPrimitiveFree(ctx, op1, HINT_NONE);
@@ -27170,7 +27170,7 @@ static bool tramp_concolic_example_is(JSContext *ctx, JSValueConst callee, bool 
     JSValue ex;
     bool r;
 
-    if (!(g_concolic.is(callee))) return false;
+    if (!(js_value_is_concolic(callee))) return false;
     ex = g_concolic.example(ctx, callee);
     r = pred(ex);
     JS_FreeValue(ctx, ex);
@@ -28761,21 +28761,50 @@ void JS_SetConcolicHooks(const JSConcolicHooks *h)
 #define JS_CONCOLIC_CHECK_REQUIRED(m)                                                                        \
     CHECK(h->m != NULL, "a JSConcolicHooks table without ." #m " was installed; it is in JS_CONCOLIC_REQUIRED, "  \
                         "the members every table carries");
-#define JS_CONCOLIC_CHECK_WITH_IS(m)                                                                         \
-    CHECK(h->is == NULL || h->m != NULL,                                                                     \
-          "a JSConcolicHooks table with an .is was installed without ." #m "; a table that calls a value "  \
-          "unknown carries every member of JS_CONCOLIC_ASKED_OF_ANY_VALUE and JS_CONCOLIC_ASKED_OF_AN_UNKNOWN");
+#define JS_CONCOLIC_COUNT(m) n += h->m != NULL;
+#define JS_CONCOLIC_CHECK_WITH_UNKNOWN(m)                                                                    \
+    CHECK(n == 0 || h->m != NULL,                                                                            \
+          "a JSConcolicHooks table carrying the members asked of an unknown was installed without ." #m "; " \
+          "such a table carries every member of JS_CONCOLIC_ASKED_OF_ANY_VALUE and JS_CONCOLIC_ASKED_OF_AN_UNKNOWN");
 #define JS_CONCOLIC_FILL(m) if (!g_concolic.m) g_concolic.m = js_concolic_none_##m;
+    int n = 0;
+
     js_hook_install_check("JS_SetConcolicHooks");
     JS_CONCOLIC_REQUIRED(JS_CONCOLIC_CHECK_REQUIRED)
-    JS_CONCOLIC_ASKED_OF_ANY_VALUE(JS_CONCOLIC_CHECK_WITH_IS)
-    JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(JS_CONCOLIC_CHECK_WITH_IS)
+    JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(JS_CONCOLIC_COUNT)
+    JS_CONCOLIC_ASKED_OF_ANY_VALUE(JS_CONCOLIC_CHECK_WITH_UNKNOWN)
+    JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(JS_CONCOLIC_CHECK_WITH_UNKNOWN)
     g_concolic = *h;
-    if (!g_concolic.is) g_concolic.is = js_concolic_none_is;
     JS_CONCOLIC_ASKED_OF_ANY_VALUE(JS_CONCOLIC_FILL)
 #undef JS_CONCOLIC_CHECK_REQUIRED
-#undef JS_CONCOLIC_CHECK_WITH_IS
+#undef JS_CONCOLIC_COUNT
+#undef JS_CONCOLIC_CHECK_WITH_UNKNOWN
 #undef JS_CONCOLIC_FILL
+}
+
+bool JS_IsConcolic(JSValueConst v)
+{
+    return js_value_is_concolic(v);
+}
+
+JSValue JS_NewConcolic(JSContext *ctx, void *record)
+{
+    JSValue obj;
+
+    CHECK(g_concolic.derived != NULL,
+          "a concolic value was minted under a JSConcolicHooks table without the members asked of an unknown; "
+          "the engine would call them on it, so the solver installs its table before its first mint");
+    DCHECK(record != NULL, "a concolic value was minted without its record");
+    obj = JS_NewObjectClass(ctx, JS_CLASS_CONCOLIC);
+    if (JS_IsException(obj))
+        return obj;
+    JS_SetOpaqueInternal(obj, record);
+    return obj;
+}
+
+void *JS_GetConcolicRecord(JSValueConst v)
+{
+    return js_value_is_concolic(v) ? JS_VALUE_GET_OBJ(v)->u.opaque : NULL;
 }
 void JS_SetEvalSinkHook(JSEvalSinkFunc *cb)
 {
@@ -28807,7 +28836,7 @@ static int js_typeof_is_concolic(JSContext *ctx, JSValue *sp, JSAtom expected)
     pair[1] = JS_AtomToString(ctx, expected);
     /* An operand whose type set fixes §13.5.3.1's row is answered by the row, a real string (the hook says so),
        and the comparison is then the same fact on every arm: there is nothing for the comparison hook to fork. */
-    if (!g_concolic.is(t)) {
+    if (!js_value_is_concolic(t)) {
         bool eq = js_strict_eq(ctx, t, pair[1]);
 
         DCHECK(JS_IsString(t), "the typeof hook answered a fixed row that is not a string");
@@ -28846,7 +28875,7 @@ static int js_nullish_is_concolic(JSContext *ctx, JSValue *sp, JSValue y, JSConc
 {
     JSValue pair[2];
 
-    if (!(g_concolic.is(sp[-1])))
+    if (!(js_value_is_concolic(sp[-1])))
         return 0;
     pair[0] = js_dup(sp[-1]);
     pair[1] = y;
@@ -32946,7 +32975,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     /* The completion's type where the definition declares one. An operand returned as itself
                        is of that type on this path only (thisNumberValue returns its argument or throws), so
                        it is left as it was. */
-                    if (udef->result_types && g_concolic.is(r)) {
+                    if (udef->result_types && js_value_is_concolic(r)) {
                         JSValue *ops = sp - cargc;
                         int own = 0;
 
@@ -33877,7 +33906,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    eighteen operators each remember to ask js_toprim_operand first. The operators that DO have
                    concolic semantics (.add, .cmp, .rel) now reach them through a coercion site; the ones that
                    do not crash at the conversion boundary, which names itself. */
-                if (g_concolic.is(tp->obj)) {
+                if (js_value_is_concolic(tp->obj)) {
                     JS_FreeValue(ctx, ret_val);
                     ret_val = js_dup(tp->obj);
                     JUMP(toprim_deliver);
@@ -34020,7 +34049,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         DCHECK(touter_kind == CONT_STEP, "ToPrimitive outer continuation: unknown machine kind");
                         JUMP(do_step_step);
                     }
-                    DCHECK(JS_VALUE_GET_TAG(ret_val) != JS_TAG_OBJECT || (g_concolic.is(ret_val)),
+                    DCHECK(JS_VALUE_GET_TAG(ret_val) != JS_TAG_OBJECT || (js_value_is_concolic(ret_val)),
                            "7.1.1 ToPrimitive completed with an OBJECT — the walk returned without converting, so "
                            "every resume below is about to run the slow path on the operand it was meant to "
                            "replace. A CONCOLIC is the one object that IS the answer: it stands for external "
@@ -35645,7 +35674,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSObject *klink = JS_VALUE_GET_OBJ(ir.gp_obj);
                     int kw;
 
-                    DCHECK(JS_VALUE_GET_TAG(ir.gp_obj) == JS_TAG_OBJECT && g_concolic.is(ir.gp_val)
+                    DCHECK(JS_VALUE_GET_TAG(ir.gp_obj) == JS_TAG_OBJECT && js_value_is_concolic(ir.gp_val)
                            && ir.gp_atom == JS_ATOM_NULL && ir.gp_outer != NULL,
                            "an unknown key's domain read reached the keyed entry with no Object link, no unknown "
                            "key or no requester");
@@ -43885,7 +43914,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    operator answers a concolic derived from the base and the key's source, so a gate on it still
                    forks and a sink still solves for the key, example-free because which property was meant is
                    exactly what is not known, and @H never invents. */
-                if (g_concolic.is(sp[-1])) {
+                if (js_value_is_concolic(sp[-1])) {
                     /* A WRITE THROUGH THIS SAME SOURCE WINS. ToPropertyKey maps an unknown key to its shape's
                        slot, so `o[x] = 1; o[x]` must read back 1 rather than "unknown" — the read is the only
                        operator that could disagree with the others, and it does not. A key named by its
@@ -44295,7 +44324,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 /* A write through an environment unknown's key is the fork over the members its base holds: where
                    the key is one, §10.1.9.1 OrdinarySet is that member's; where it is none, the key's own slot. */
-                if (g_concolic.is(sp[-2]) && JS_VALUE_GET_TAG(sp[-3]) == JS_TAG_OBJECT &&
+                if (js_value_is_concolic(sp[-2]) && JS_VALUE_GET_TAG(sp[-3]) == JS_TAG_OBJECT &&
                     g_concolic.key_environment(ctx, sp[-2]) &&
                     js_key_partition(ctx, sp[-3], &sp[-2], false, sp, pc - 1, sf, tf_top, gen_state) < 0)
                     JUMP(exception);
@@ -44357,7 +44386,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(do_generic_callee);
                     }
                 }
-                if (unlikely(g_concolic.is(sp[-2]))) {
+                if (unlikely(js_value_is_concolic(sp[-2]))) {
                     /* JS_SetPropertyValue consumes the key and the value, which the slot record names. */
                     JSValue nk = js_dup(sp[-2]), nv = js_dup(sp[-1]);
 
@@ -44496,7 +44525,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         CASE(OP_define_array_el):
             {
                 int ret;
-                JSValue nv = g_concolic.is(sp[-2]) ? js_dup(sp[-1]) : JS_UNINITIALIZED;
+                JSValue nv = js_value_is_concolic(sp[-2]) ? js_dup(sp[-1]) : JS_UNINITIALIZED;
 
                 ret = JS_DefinePropertyValueValue(ctx, sp[-3], js_dup(sp[-2]), sp[-1],
                                                   JS_PROP_C_W_E | JS_PROP_THROW);
@@ -45277,13 +45306,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JS_ThrowTypeError(ctx, "invalid 'in' operand");
                 JUMP(exception);
             }
-            if (unlikely(g_concolic.is(sp[-1]))) {
+            if (unlikely(js_value_is_concolic(sp[-1]))) {
                 /* Over an unknown object whether it holds the key is unknown, so a branch over the answer forks;
                    the class's [[HasProperty]] answers true for every key, which would delete the absent arm. */
                 JSValue hb;
 
                 hb = g_concolic.has_property(ctx, sp[-1], sp[-2]);
-                DCHECK(!JS_IsUninitialized(hb), "the `in` hook declined an operand `is` answered unknown for");
+                DCHECK(!JS_IsUninitialized(hb), "the `in` hook declined an operand that is unknown");
                 if (JS_IsException(hb)) JUMP(exception);
                 JS_FreeValue(ctx, sp[-2]);
                 JS_FreeValue(ctx, sp[-1]);
@@ -45292,7 +45321,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 BREAK;
             }
             /* §10.1.7.1 OrdinaryHasProperty through an environment unknown's key: the fork over the chain's keys. */
-            if (g_concolic.is(sp[-2]) && g_concolic.key_environment(ctx, sp[-2]) &&
+            if (js_value_is_concolic(sp[-2]) && g_concolic.key_environment(ctx, sp[-2]) &&
                 js_key_partition(ctx, sp[-1], &sp[-2], false, sp, pc - 1, sf, tf_top, gen_state) < 0)
                 JUMP(exception);
             {
@@ -45375,7 +45404,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                CONT_OP_KEYED. js_tramp_proxy_delete asked whether the trap had a bytecode body and dropped every
                other kind back to js_proxy_delete_property's JS_Call loop. */
             /* §10.1.10.1 OrdinaryDelete through an environment unknown's key: the fork over the base's own keys. */
-            if (g_concolic.is(sp[-1]) && JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT &&
+            if (js_value_is_concolic(sp[-1]) && JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT &&
                 g_concolic.key_environment(ctx, sp[-1]) &&
                 js_key_partition(ctx, sp[-2], &sp[-1], true, sp, pc - 1, sf, tf_top, gen_state) < 0)
                 JUMP(exception);
@@ -80297,7 +80326,7 @@ static bool js_array_search_asks(JSValueConst target, JSValueConst el, int eq)
 {
     DCHECK(eq == JS_EQ_STRICT || eq == JS_EQ_SAME_VALUE_ZERO, "an array search compares by neither of its two "
                                                               "algorithms");
-    return (g_concolic.is(target) || g_concolic.is(el));
+    return (js_value_is_concolic(target) || js_value_is_concolic(el));
 }
 
 /* step_tobool_run's `op` for the search's one comparison, one per algorithm. */
@@ -84853,7 +84882,7 @@ static JSValue js_concolic_call_operand(JSContext *ctx, JSValueConst v)
 {
     JSValue ex;
 
-    if (!g_concolic.is(v)) {
+    if (!js_value_is_concolic(v)) {
         if (!JS_IsObject(v)) return js_dup(v);
         return js_concolic_call_regexp_builtin(ctx, v) ? js_dup(v) : JS_UNINITIALIZED;
     }
@@ -84963,7 +84992,7 @@ static int js_concolic_replacer_step(JSContext *ctx, void *st, JSValue cb_result
         return JS_STEP_CALL;
     }
     DCHECK(s->hdr.stage == CREPL_CALLED, "the replacer stand-in resumed at a stage it lacks");
-    if (g_concolic.is(cb_result)) {
+    if (js_value_is_concolic(cb_result)) {
         JSValue ex = g_concolic.example(ctx, cb_result);
         JS_FreeValue(ctx, cb_result);
         if (JS_IsUndefined(ex) || JS_IsObject(ex)) {
@@ -85013,7 +85042,7 @@ static JSValue js_concolic_call_replacer(JSContext *ctx, JSConcolicCall *s, JSVa
 
     if (!(fp->u.cfunc.cproto == JS_CFUNC_step &&
           (fp->u.cfunc.magic == STEPDEF_STR_REPLACE || fp->u.cfunc.magic == STEPDEF_STR_REPLACE_ALL)) ||
-        !g_concolic.is(s->hdr.this_val) || g_concolic.is(fn) || !JS_IsFunction(ctx, fn))
+        !js_value_is_concolic(s->hdr.this_val) || js_value_is_concolic(fn) || !JS_IsFunction(ctx, fn))
         return JS_UNINITIALIZED;
     s->holder = JS_NewObjectProto(ctx, JS_NULL);
     if (JS_IsException(s->holder)) { s->holder = JS_UNDEFINED; return JS_EXCEPTION; }
@@ -85041,12 +85070,12 @@ static void js_concolic_call_unit_map(JSContext *ctx, JSConcolicCall *s)
 
     if (fp->u.cfunc.cproto != JS_CFUNC_step ||
         (fp->u.cfunc.magic != STEPDEF_STR_REPLACE && fp->u.cfunc.magic != STEPDEF_STR_REPLACE_ALL) ||
-        s->hdr.argc < 2 || !g_concolic.is(s->hdr.this_val))
+        s->hdr.argc < 2 || !js_value_is_concolic(s->hdr.this_val))
         return;
     all = fp->u.cfunc.magic == STEPDEF_STR_REPLACE_ALL;
     pat = s->hdr.argv[0];
     rep = s->hdr.argv[1];
-    if (g_concolic.is(pat) || !JS_IsString(rep) || string_indexof_char(JS_VALUE_GET_STRING(rep), '$', 0) >= 0)
+    if (js_value_is_concolic(pat) || !JS_IsString(rep) || string_indexof_char(JS_VALUE_GET_STRING(rep), '$', 0) >= 0)
         return;
     if (JS_IsString(pat)) {
         JSString *p = JS_VALUE_GET_STRING(pat);
@@ -85093,12 +85122,12 @@ static int js_concolic_call_prefix_begin(JSContext *ctx, JSConcolicCall *s)
 
     if (fp->u.cfunc.cproto != JS_CFUNC_step ||
         (fp->u.cfunc.magic != STEPDEF_STR_REPLACE && fp->u.cfunc.magic != STEPDEF_STR_REPLACE_ALL) ||
-        s->hdr.argc < 1 || !g_concolic.is(s->hdr.this_val))
+        s->hdr.argc < 1 || !js_value_is_concolic(s->hdr.this_val))
         return 0;
     pat = s->hdr.argv[0];
     if (JS_IsString(pat))
         return js_concolic_call_string_search(ctx, s);
-    if (g_concolic.is(pat) || !js_concolic_call_regexp_builtin(ctx, pat))
+    if (js_value_is_concolic(pat) || !js_concolic_call_regexp_builtin(ctx, pat))
         return 0;
     if (!g_concolic.string_domain(ctx, s->hdr.this_val, &s->pm_str, ascii, &wide))
         return 0;
@@ -85222,7 +85251,7 @@ static int js_concolic_call_match_state(JSContext *ctx, JSConcolicCall *s)
 
     if (!fp || fp->class_id != JS_CLASS_C_FUNCTION || fp->u.cfunc.cproto != JS_CFUNC_step ||
         !tramp_step_def_of(s->cb[1])->match_of_arg0 ||
-        s->hdr.argc < 1 || !g_concolic.is(s->hdr.this_val) || g_concolic.is(s->hdr.argv[0]) ||
+        s->hdr.argc < 1 || !js_value_is_concolic(s->hdr.this_val) || js_value_is_concolic(s->hdr.argv[0]) ||
         !js_concolic_call_regexp_builtin(ctx, s->hdr.argv[0]))
         return 0;
     return js_regexp_match_state(ctx, s->result, s->hdr.this_val, s->hdr.argv[0], 0);
@@ -85253,7 +85282,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
         for (i = 0; i < n + 2; i++) s->cb[i] = JS_UNDEFINED;
         s->cb[1] = fex;
         /* A builtin whose definition states its steps over an unknown receiver answers from the facets first. */
-        if (runs && g_concolic.is(s->hdr.this_val) &&
+        if (runs && js_value_is_concolic(s->hdr.this_val) &&
             JS_VALUE_GET_OBJ(fex)->u.cfunc.cproto == JS_CFUNC_step &&
             tramp_step_def_of(fex)->over_unknown_receiver) {
             JSValue v = tramp_step_def_of(fex)->over_unknown_receiver(ctx, s->hdr.this_val, n,
@@ -85266,7 +85295,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
             }
         }
         /* An array callback method over an unknown receiver is the builtin's own call, receiver and all. */
-        if (runs && g_concolic.is(s->hdr.this_val) && js_concolic_call_forwards(fex)) {
+        if (runs && js_value_is_concolic(s->hdr.this_val) && js_concolic_call_forwards(fex)) {
             s->cb[0] = js_dup(s->hdr.this_val);
             for (i = 0; i < n; i++) s->cb[2 + i] = js_dup(s->hdr.argv[i]);
             s->hdr.stage = CCALL_FORWARD;
@@ -85322,7 +85351,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
         s->result = g_concolic.call(ctx, s->hdr.func_obj, s->hdr.this_val, n,
                                     (JSValueConst *)s->hdr.argv, example);
         if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; return -1; }
-        if (JS_IsUndefined(s->thrown) && g_concolic.is(s->result)) {
+        if (JS_IsUndefined(s->thrown) && js_value_is_concolic(s->result)) {
             js_concolic_call_unit_map(ctx, s);
             if (js_concolic_call_match_state(ctx, s) < 0) return -1;
             r = js_concolic_call_prefix_begin(ctx, s);
@@ -85332,7 +85361,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
         /* A candidate re-fire answers the attacker's payload, which is not unknown: that run takes the normal
            completion, the one a run with no forking policy takes. */
         if (s->hdr.stage == CCALL_RUN) {
-            if (JS_IsUndefined(s->thrown) || !g_concolic.is(s->result))
+            if (JS_IsUndefined(s->thrown) || !js_value_is_concolic(s->result))
                 return 0;
             s->hdr.stage = CCALL_OUTCOME;
         }
@@ -85418,7 +85447,7 @@ static const JSTrampStepDef *tramp_step_def_of(JSValueConst func)
            class `call` hook read it with JS_GetProperty from C. */
         return &js_promise_resolvefn_def;
     }
-    if (g_concolic.is(func)) {
+    if (js_value_is_concolic(func)) {
         /* an unknown IS a step machine: its [[Call]] runs the callee's example as a request. */
         return &js_concolic_call_def;
     }
@@ -87509,7 +87538,7 @@ static JSValue sort_order_unknown(JSContext *ctx, JSValue a, JSValue b, OPCodeEn
 {
     JSValue sp[2] = { a, b };
 
-    DCHECK((g_concolic.is(a) || g_concolic.is(b)),
+    DCHECK((js_value_is_concolic(a) || js_value_is_concolic(b)),
            "a sort's order question over unknown input has no unknown operand, or no relational hook to ask");
     if (!g_concolic.rel(ctx, sp + 2, op)) {
         JS_FreeValue(ctx, a);

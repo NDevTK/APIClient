@@ -387,7 +387,7 @@ static JSValue js_math_random(JSContext *ctx, JSValueConst this_val,
           "Math.random was called under a host that installed no JSConcolicHooks.random, a member of "
           "JS_CONCOLIC_REQUIRED: the engine holds no generator of its own");
     v = g_concolic.random(ctx);
-    DCHECK(JS_IsNumber(v) || (g_concolic.is(v)),
+    DCHECK(JS_IsNumber(v) || (js_value_is_concolic(v)),
            "JSConcolicHooks.random answered neither a Number nor an unknown");
     return v;
 }
