@@ -22,7 +22,6 @@ import { curDeepTermSplit, neverPickedTermSplit } from "./wfq_gap.mjs";
 import { vehicleReading, compareVehicle, abiReading, compareAbiRuns, emsdkNode, fixtureDocArgs,
          JSPI_NODE_FLAGS } from "./vehicle.mjs";
 import { compareRegimes, comparePressure, compareSlicing } from "./regimeparity.mjs";
-import { lexborSourceId, lexborNativeArchive } from "./lexbor_source.mjs";
 import { objStore, toolIdentity } from "./obj_store.mjs";
 import { cpuText } from "./gate_cpu.mjs";
 import { spawnBudgeted, BUDGET_NOT_INSTALLED } from "./child_run.mjs";
@@ -6053,7 +6052,7 @@ const EMSDK = join(WORK, "emsdk");
 const EMCC = join(EMSDK, "upstream", "emscripten", process.platform === "win32" ? "emcc.bat" : "emcc");
 
 /* ASKED WHERE EMCC IS SPAWNED, NOT AT THE TOP OF THE FILE — the same fact the `--list-sources` header two
-   screens down states about buildLexbor, one step further up. That header says "a mode whose whole contract is
+   screens down states about the first compile, one step further up. That header says "a mode whose whole contract is
    'answer and exit' had a compiler under it" and moved the COMPILE below both questions; the compiler's
    PRESENCE REQUIREMENT stayed above them, so the questions still could not be asked without the toolchain, and
    a requirement is as load-bearing as a call when it exits 1.
@@ -6062,10 +6061,7 @@ const EMCC = join(EMSDK, "upstream", "emscripten", process.platform === "win32" 
        -fsyntax-only` — the check CLAUDE.md §Testing requires of every change. A lane on a box with clang and no
        emsdk could not compute its own include roots, so the one verification a non-building lane owes was
        gated behind the toolchain for a host it was not touching.
-     * the NATIVE target, which links the native lexbor archive with clang and never spawns EMCC at all. (THAT
-       CLAUSE NAMED `lexbor-native`, the per-snapshot directory that archive was a FIXED NAME in; it is
-       content-named in the shared object store now, and the argument here was never about where it sits.)
-       CLAUDE.md calls
+     * the NATIVE target, which compiles and links with clang and never spawns EMCC at all. CLAUDE.md calls
        that host the engine's home — "real threads, a real CPU clock, a real `fork()` and a real sanitizer" —
        and the wasm host "ONE host among several"; requiring the one to build the other inverts that exactly,
        and it is also the host that carries ASan, which §Architecture prescribes BY NAME for memory crashes and
@@ -6090,13 +6086,9 @@ mkdirSync(ABI_DIR, { recursive: true });
 const ABI_STAGE = join(OUT, "stage-abi");
 mkdirSync(ABI_STAGE, { recursive: true });
 
-/* ── Lexbor DOM (HTML5 parser + DOM + CSS selectors) ─────────────────────────────
-   The moat runs the page's real bundle against a real DOM. Lexbor is pure C, compiles
-   to wasm, and links in the same module as quickjs. It's slow to compile (213 files),
-   so build it ONCE into a cached static archive (liblexbor.a) and link that; rebuilds
-   of the engine (quickjs + main.c) then stay fast. Rebuild the archive with
-   `node engine/build.mjs lexbor`. */
-/* THE SOURCE IS TRACKED, so there is nothing to provision and nothing to pin. It lives at engine/lexbor,
+/* Lexbor (HTML parser, DOM, CSS, selectors) is this project's own code: its sources are compiled into the
+   engine by the same compile as qjs and the host, with the same flags and regimes (SHARED_SOURCES).
+   The source is tracked, so there is nothing to provision and nothing to pin. It lives at engine/lexbor,
    vendored at v3.0.0 in one commit with the fork's delta in the next, which is what makes `git diff` against
    that baseline the answer to "what did we change" — the property the engine/qjs submodule has and the reason
    this is worth a directory in the tree.
@@ -6119,16 +6111,9 @@ if (!existsSync(join(LEXBOR_SRC, "lexbor", "html", "html.h"))) {
   process.exit(1);
 }
 const LEXBOR_INC = LEXBOR_SRC;
-/* THE FLAG SET IS DECLARED ONCE BECAUSE THE ARCHIVE'S NAME IS DERIVED FROM IT, never restated beside it. The
-   response file below is built from this list and so is the identity, so the two cannot disagree about what was
-   compiled — the property §OBJECTS claims for `flagId`, and the one a second hand-written copy would lose.
-   `-o` IS DELIBERATELY ABSENT: the output path is what the identity NAMES, so folding it in is circular. The
-   213 sources are absent for the opposite reason — `lexborSourceId` IS their content. And `-r` is why the
-   output is a relocatable partial-link object rather than an `.a`: emcc will not archive from `.c`. */
-const LEXBOR_CFLAGS = ["-I", LEXBOR_INC, "-O2", "-w", "-D_GNU_SOURCE", "-DENABLE_DUMPS", "-r", ...WASM_TARGET];
 /* ── NO SOURCE THIS REPOSITORY DOES NOT TRACK MAY REACH A COMPILE ────────────────────────────────────────
-   THREE WALKERS ENUMERATE BY EXTENSION AND NONE OF THEM ASKS GIT, WHICH IS CORRECT AND IS WHY THIS EXISTS.
-   `walkC` and `findC` below, and `lexbor_source.mjs`'s own walk, each take every `.c` (and for the content key
+   The walkers enumerate by extension and none of them asks git, which is correct and is why this exists.
+   `walkC` below, and `lexbor_source.mjs`'s own walk, each take every `.c` (and for the content key
    every `.h`) under a root off `readdirSync`, recursively, with no tracked-list filter. Their comments argue
    for that and the argument is sound: "a list picked per component only ever describes what was needed the
    last time someone remembered to edit it." So the cure is NOT a hand-kept filter, which would be that same
@@ -6140,14 +6125,7 @@ const LEXBOR_CFLAGS = ["-I", LEXBOR_INC, "-O2", "-w", "-D_GNU_SOURCE", "-DENABLE
    the peer's own subject while the lane that caused it never sees one. MEASURED: a lane's baseline copy of
    `engine.c` sat in `engine/host/solver/` for the span of two commands; any build in that window would have
    met duplicate symbols for every function in that file.
-   AND THE LEXBOR ROOT FAILS QUIETER AND DURABLY, WHICH IS THE HALF A DELETION DOES NOT REPAIR. That archive
-   is CONTENT-KEYED — `lexborSourceId` IS the content of its sources, hashed path-and-bytes, carried in the
-   archive's NAME so that "there is nothing beside it to be wrong" — and the store is SHARED BY EVERY
-   SNAPSHOT ON THE BOX. So a stray file there does not add a symbol to one build: it mints a DIFFERENTLY
-   NAMED cached archive holding that file's symbols, which every later build hitting that key reuses, and
-   removing the stray evicts nothing. That is why this check covers `.h` as well as `.c` and runs over the
-   lexbor root too, even though `findC` collects only `.c`: the compile set and the cache key are two
-   populations and the quieter one is the wider.
+   That is why this check covers `.h` as well as `.c`: a stray header changes what a tracked source compiles.
    IT IS A THROW AND NOT A STAGE. A stage REPORTS, and this build's own verdict line says only the four
    compile and link stages can block "because only they decide whether an artifact EXISTS" — which is exactly
    what is wrong here, so a red that lets the link proceed would hand out the artifact this refusal is about.
@@ -6217,10 +6195,9 @@ function refuseStraySources(roots) {
     throw new Error("[build] " + stray.length + " source file(s) under a walked root are NOT TRACKED by this " +
                     "repository, so this build would compile a program NO REVISION CONTAINS and its number " +
                     "would belong to nothing:\n  " + stray.join("\n  ") +
-                    "\nThree walkers enumerate these roots BY EXTENSION with no index filter, deliberately, so " +
-                    "a stray .c gives the linker duplicate symbols and a stray .c OR .h under the lexbor root " +
-                    "additionally mints a differently-named entry in the SHARED content-keyed archive cache " +
-                    "that every later build reuses and that deleting the file does not evict. If this is a " +
+                    "\nThe walkers enumerate these roots BY EXTENSION with no index filter, deliberately, so " +
+                    "a stray .c gives the linker duplicate symbols and a stray .h changes what a tracked " +
+                    "source compiles. If this is a " +
                     "baseline copy for a syntax check, put it in the session scratchpad and compile it with " +
                     "`-x c` — the include set resolves unchanged. If it is meant to be built, commit it.");
 }
@@ -6231,7 +6208,7 @@ function refuseStraySources(roots) {
    does not. Measured: that was this check's first form and it broke every verb of this script until the
    call moved. Anything inserted between here and the root constants must stay below these two functions.
    It is NOT deferred into the first consumer, because the three roots have SEVERAL consumers — the two emcc
-   links, the native link, the lexbor archive and its content key — and a check placed in one of them is a
+   links and the native link — and a check placed in one of them is a
    check the other routes skip, which is the per-site plumbing whose omissions this file warns about one
    function down. Asking once, unconditionally, costs one `git ls-files` for every invocation including the
    ones that compile nothing, and that is the correct price: a tree holding a stray source cannot produce a
@@ -6240,108 +6217,6 @@ function refuseStraySources(roots) {
    retirement condition at `refuseStraySources` is about exactly that duplication. */
 refuseStraySources([join(HOST, "solver"), join(HOST, "browser"), join(LEXBOR_SRC, "lexbor")]);
 
-function findC(dir, out) {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name);
-    if (e.isDirectory()) { if (p.includes("windows_nt")) continue; findC(p, out); }  // posix port on emscripten
-    else if (e.name.endsWith(".c")) out.push(p);
-  }
-  return out;
-}
-/* WHAT THE CACHED ARCHIVE WAS COMPILED FROM — CARRIED BY ITS NAME, so there is nothing beside it to be wrong.
-   THE RETIRED ARGUMENT, KEPT BECAUSE A READER WHO RE-DERIVES IT WILL RE-ADD THE SIDECAR. This paragraph used to
-   say that while lexbor was fetched by tag "same tag" implied "same bytes" and presence was a sound cache key;
-   that a TRACKED source is EDITABLE, so presence means only "some archive exists", which is "a value read from
-   one place and written in another with nothing asserting they agree"; and that an edit to html/tree.c "would
-   relink the PREVIOUS objects and every gate would attribute the result to the edited revision" — therefore the
-   id belonged in a `liblexbor.srcid` written beside the archive. Every clause of that is true of a FIXED
-   FILENAME and none of it reaches a CONTENT NAME: `liblexbor-<id>.o` existing means some compile, with this
-   emcc's own version text and this flag set, over lexbor sources whose bytes hash into that id, produced it. So
-   presence IS the statement the sidecar was making, the two-places-one-value shape is gone, and an edited tree
-   asks for a name no compile ever published. The sidecar is DELETED rather than kept beside the name, because a
-   second answer to one question is how two answers drift.
-   THE COMPUTATION IS engine/lexbor_source.mjs's, NOT THIS FILE'S, and that is unchanged: it was this file's and
-   the OTHER compiler in this tree never got it — engine/wpt.mjs cached its native archive on presence alone and
-   stopped linking the day the fork grew a function. One archive-identity answer, imported by everything that
-   caches an archive; a second copy of it is the same shape as the defect it removes.
-   AND THE SOURCE ID IS NOT THE WHOLE KEY, WHICH IS THE ONE THING A SIDECAR SPELLED `srcid` INVITED GETTING
-   WRONG. An archive's bytes are decided by the COMPILER and the FLAGS as much as by the source, and the failure
-   of leaving either out is NOT A MISS — it is a FALSE HIT, which is the only failure mode this scheme may not
-   have. emsdk upgrades IN PLACE, so one path names two compilers that emit different objects; under a
-   source-only name the archive the old one emitted keeps exactly the name the new one asks for, and gets
-   LINKED. The same holds for a flag: `-DENABLE_DUMPS` or `-O2` edited to anything else leaves `lexborSourceId`
-   byte-identical. So the id folds in `toolchain()`'s `flagId` — the hash of (this compiler's own version text,
-   this flag set), which is the parameter every object in OBJDIR is already named under — and a stale archive
-   therefore has a DIFFERENT NAME that this build cannot reach.
-   WHAT IS STILL NOT IN THE KEY is anything under engine/lexbor that is not a `.c` or `.h` under
-   `source/lexbor`; that is `lexborSourceId`'s own scope and the stamp paragraph at the production link already
-   names it as a false-DIRTY it buys deliberately.
-   IT LIVES IN OBJDIR, WHICH IS WHAT MAKES IT SHARED, and the fixed name plus the in-place write were the whole
-   of why it was refused a place there. MEASURED before this change rather than argued: eleven frozen snapshots
-   at eleven revisions each held their own `engine/.work/liblexbor.o`, all eleven BYTE-IDENTICAL (md5
-   6e20c6c6213074115009a1a16e013b9d), so eleven 213-source compiles had produced one artifact eleven times.
-   A STORE A BUILD MAY EVICT FROM IS SAFE FOR THE SAME REASON THE OBJECTS ARE: a name is a FACT about an input
-   set, so a missing archive is a MISS and a miss is a compile. `rm -rf engine/.work/obj` therefore costs a
-   lexbor compile where it used to cost none, which is the honest price of this archive being in the one
-   directory that is shared and reclaimed rather than in the one that is neither. */
-function buildLexbor(force) {
-  /* THE TOOLCHAIN IS ASKED HERE AND NOT AT THE TOP OF THE FILE, for the reason the §OBJECTS section header
-     gives: nothing may compile — or spawn a compiler — above the branch that decides what to compile, and this
-     function is CALLED below `native`, which exits on its own. It adds no emsdk dependency to any path that did
-     not already carry one: every route reaching this call reaches the emcc link below, which requires the same
-     compiler unconditionally. What it does change is WHERE an absent emcc is reported — here, in front of a
-     213-source compile instead of after one. */
-  const tc = toolchain("emcc(lexbor)", requireEmcc(), ["-v"], /^emcc \(/m, LEXBOR_CFLAGS, ENGINE, true);
-  const srcId = lexborSourceId(LEXBOR_SRC);
-  const id = createHash("sha256").update("apiclient-lexbor-v1\0" + tc.flagId + "\0" + srcId)
-                                 .digest("hex").slice(0, 32);
-  const name = "liblexbor-" + id + ".o";
-  const lib = join(OBJDIR, name);
-  /* FORCE RECOMPILES AND REPUBLISHES UNDER THE SAME NAME, which is what `node engine/build.mjs lexbor` now
-     means and is the whole of what it can mean: the inputs decide the name, so a forced build cannot produce a
-     different one, and the bytes it renames into place are the bytes that were already there. */
-  const hit = force ? null : OBJ_STORE.pin(name);
-  if (hit) {
-    console.log("[build] lexbor  " + lib + "  (source " + srcId + ", toolchain+flags " + tc.flagId + ")");
-    return hit;
-  }
-  const srcs = findC(join(LEXBOR_SRC, "lexbor"), []);
-  console.log("[build] lexbor: compiling " + srcs.length + " sources -> " + lib + " (once, ~minutes)");
-  /* A PRIVATE TEMPORARY INSIDE OBJDIR AND A PUBLISH BY `rename`, exactly as the object `adopt` below does and
-     for both of its reasons. The pid keeps two concurrent builds out of each other's way, and the rename makes
-     the publish atomic — so a snapshot recompiling this archive cannot overwrite bytes another snapshot is
-     linking, which under a FIXED name it could. Under a content name both arrive at the same name with the same
-     bytes, so arriving twice is harmless, and a reader holding an open fd keeps the inode it opened. INSIDE
-     OBJDIR because a rename is atomic only within one filesystem and a lane may point `APICLIENT_OBJ_STORE` at
-     another one. */
-  const tmp = OBJ_STORE.tmp("lexbor");
-  /* THE RESPONSE FILE CARRIES THE PID TOO AND IS REMOVED AFTER THE SPAWN. It is an INPUT rather than a
-     published artifact, so a fixed name there is not a stale-link hazard — it is two concurrent builds in one
-     tree handing emcc each other's argument list, which is the same concurrency this function's output name
-     just stopped having. */
-  const rsp = join(WORK, "lexbor-" + process.pid + ".rsp");
-  const fwd = (s) => s.replace(/\\/g, "/");   // response-file backslashes are clang escapes -> forward-slash paths
-  writeFileSync(rsp, [...srcs.map(fwd), ...LEXBOR_CFLAGS.map(fwd), "-o", fwd(tmp + ".o")].join("\n"));
-  const r = spawnSync(tc.cc, ["@" + rsp], { stdio: "inherit", shell: tc.shell, cwd: tc.cwd });
-  rmSync(rsp, { force: true });
-  /* emcc WRITES A `<base>.wasm` BESIDE A `-o <base>.o` — measured at 240 bytes and referenced by nothing, since
-     `LDFLAGS_COMMON` links the `.o`. It was harmless litter in `.work`; in a SHARED store it is litter every
-     snapshot inherits and a reclaim loop has to wonder about, so it goes on every exit path of this function. */
-  rmSync(tmp + ".wasm", { force: true });
-  if (r.status !== 0) {
-    /* NOTHING HALF-NAMED SURVIVES A FAILURE, which is the sidecar's "STAMPED ONLY ON SUCCESS" argument with
-       nothing left to stamp: a failed compile publishes no name at all, so the next build asks for a name
-       nothing ever wrote and compiles. The stale link that argument guarded against is now unreachable rather
-       than guarded against — and a temporary left behind is an object with no identity, which is what makes a
-       store's contents stop meaning anything. */
-    rmSync(tmp + ".o", { force: true });
-    console.error("[build] lexbor FAILED rc=" + r.status);
-    process.exit(r.status || 1);
-  }
-  const pin = OBJ_STORE.publish(tmp + ".o", name);   /* the FACT, published atomically */
-  console.log("[build] lexbor OK -> " + lib + " (source " + srcId + ")");
-  return pin;
-}
 
 // THE IDL GAP AUDIT IS A STAGE OF THIS BUILD — see the stage list at the bottom. It was in nobody's build,
 // which is §Testing's excluded gate: its whole subject (does each component install the members its IDL
@@ -6404,15 +6279,14 @@ const SHARED_SOURCES = ["quickjs.c", "libregexp.c", "libunicode.c", "dtoa.c"]
        ORDER IS STABLE (sorted), so a build is reproducible and a diff of this list is a diff of the tree. */
     ...walkC(join(HOST, "solver")),
     ...walkC(join(HOST, "browser")),
+    ...walkC(join(LEXBOR_SRC, "lexbor")),
   ]);
 /* THE PATHS EVERY PROGRAM THIS FILE BUILDS IS COMPILED FROM, DECLARED ONCE, because it is what BOTH build
    stamps claim about their artifact and one fact spelled at two call sites is two chances to disagree — which
    is not hypothetical here: these two literals differed by `engine/lexbor` for as long as the wasm stamp
    existed, and the site that omitted it is the one that gates the INSTALL.
    IT IS ONE CONSTANT BECAUSE THE TWO LINKS COMPILE ONE SOURCE SET AND DIFFER ONLY IN TOOLCHAIN: SHARED_SOURCES
-   and both entries are `engine/qjs` and `engine/host`, and lexbor reaches both — emcc's `LEXBOR_LIB` through
-   LDFLAGS_COMMON and clang's `LEXBOR_NATIVE` through lexborNativeArchive — out of `engine/lexbor/source`, whose
-   headers are on both include paths through ENGINE_INCLUDE_ROOTS. The day a program here compiles something
+   and both entries are `engine/qjs`, `engine/host` and `engine/lexbor/source`. The day a program here compiles something
    these three paths do not hold, this splits into two constants and each says what it is for; until then a
    second literal is the drift and not the flexibility.
    not the whole tree, for gate_revision.mjs's own reason: another agent's driver edit is not a reason to
@@ -6453,19 +6327,6 @@ if (LIST_INCLUDE_ROOTS) {
   process.exit(0);
 }
 
-/* THE FIRST COMPILE OF THIS RUN, AND IT SITS BELOW BOTH QUESTIONS BECAUSE A QUESTION MUST NOT BUILD ANYTHING.
-   It sat ABOVE them, and the header two screens up already said why that is wrong — "a list with build output
-   in front of it is not a list" — while this call put exactly that in front of both lists. It was not a style
-   defect and it did not stay quiet:
-     * `--list-include-roots` ANSWERED NON-JSON. buildLexbor prints its progress on stdout, so gate_revision's
-       dangling-include check got `[build] lexbor: compiling …` where it expected a manifest and reported
-       "THIS REVISION DOES NOT COMPILE — 1 include(s) below name a file no commit provides" on a clean tree, on
-       every gate run. That is the confident false red the paragraph above `--list-sources` was written to
-       prevent, produced by this line instead of by the copied list it replaced.
-     * AND ASKING THE QUESTION RAN EMCC. A gate that only wanted to print its revision banner spent a full
-       lexbor compile doing it, on the shared four-core box CLAUDE.md §Testing prices every build against.
-   Both are one fact: a mode whose whole contract is "answer and exit" had a compiler under it. */
-
 /* TAKEN AND SAID HERE: after BOTH question-answering modes have exited — a list with a revision block in front
    of it is not a list, and `--list-include-roots` emits JSON a consumer parses — and before the first compiler
    runs. Both halves matter. Taken early, so the end-of-build re-ask can tell whether the tree moved WHILE the
@@ -6492,19 +6353,16 @@ console.log("[rev] the source-derived field contracts were taken at that revisio
    because its reasoning is what a reader re-derives. It said to move the `native` BRANCH below these
    declarations, and feared one thing in the way: `WASM_TC = toolchain("emcc", requireEmcc(), ...)`, whose loss
    would make `node engine/build.mjs native` need emsdk again. The fear is right and the shape is worse than
-   the fear — `buildLexbor`, which compiles 213 lexbor sources TO WASM, also stands between the two, and so
-   does `abiCheck`'s `process.exit(1)` over a list the native target does not read. MOVING A CONSUMER CHANGES
+   the fear — `abiCheck`'s `process.exit(1)` over a list the native target does not read also stands between
+   the two. MOVING A CONSUMER CHANGES
    WHAT STANDS IN FRONT OF IT; MOVING A MECHANISM DOES NOT. So the mechanism moved and the branch did not, and
    the native target reaches exactly the doors it reached before.
    NOTHING COMPILES ABOVE THE BRANCH THAT DECIDES WHAT TO COMPILE, STILL, AND THAT IS READ OFF THIS SECTION
    RATHER THAN ASSERTED ABOUT IT. Every statement between here and the `native` branch DECLARES: four hash
    helpers, two memo containers, a `mkdirSync` of `.work/obj`, and three function bodies. The only process this
    section can spawn is inside `toolchain()`, which asks a compiler for its VERSION and runs only when CALLED.
-   TWO CALLS NEED EMSDK AND BOTH ARE BELOW THE BRANCH — `WASM_TC` at the emcc link, and `buildLexbor`'s own,
-   which names that archive for its compiler and flags as well as its source. This clause read "the one call",
-   and it is a COUNT rather than a rule, so it went wrong the moment a second call was correct to add; the rule
-   it was stating is unchanged and is the headline above. `WASM_TC` also has to be where it is: `CFLAGS` is
-   declared below here, so it could not be evaluated at this point even if emsdk were free.
+   The call that needs emsdk is below the branch: `WASM_TC` at the emcc link. It also has to be where it is:
+   `CFLAGS` is declared below here, so it could not be evaluated at this point even if emsdk were free.
    AND IT CHANGES NO OBJECT NAME, WHICH IS THE ACCEPTANCE TEST THE BANNER BELOW ALREADY STATES FOR ITSELF.
    Nothing moved here reads anything declared between its old position and this one; an identity is
    (toolchain version string, flag set, source bytes, recorded header bytes) and all four are parameters or
@@ -6515,9 +6373,7 @@ console.log("[rev] the source-derived field contracts were taken at that revisio
    and nothing here shares an object across one`, and it is rewritten rather than deleted because a reader who
    re-derives it from the private-objdir rule will re-add it: frozen snapshots now SHARE one store, set through
    `APICLIENT_OBJ_STORE` below, so a frozen build at a revision whose files mostly did not move reports the
-   same `0 to compile (rest cached)` every other build does. What a frozen snapshot still compiles from cold is
-   the two LEXBOR archives, which are outside this cache entirely and are named for the reason the store's own
-   paragraph gives.)
+   same `0 to compile (rest cached)` every other build does.)
    RETIREMENT: this record goes when every declaration this section holds is a hoisted form, because a call
    from above cannot then throw at all and the ordering stops being a thing anybody has to know. */
 /* ── OBJECTS, NAMED BY WHAT PRODUCED THEM ─────────────────────────────────────────────────────────────────────
@@ -7096,38 +6952,20 @@ async function compileAll(tc, sources) {
    reader, and one moved inside the function that read it, neither of which `node --check` can see - so it is
    stated here rather than left to be rediscovered.
    IT SPAWNS NO EMSCRIPTEN ANYTHING, which the `native` target depends on and the default build does not care
-   about: `lexborNativeArchive` is cmake+make and the compile is clang, so the invariant the paragraph below
+   about: the compile is clang, so the invariant the paragraph below
    the `native` branch states - NOTHING COMPILES ABOVE THE BRANCH THAT DECIDES WHAT TO COMPILE - is untouched.
    `compileAll` does not change that either: it spawns `tc.cc`, and this toolchain's `cc` is clang.
    THE RESIDUAL THAT STOOD HERE - THE COMPILE IS UNCACHED WHERE THE WASM ONE IS NOT - IS BUILT AND GONE, and
    its STATED BLOCKER was wrong in the direction that costs the most, which is why the wrong half is kept. It
    said the next diff needed the `native` BRANCH moved below the cache's declarations and could not pay for
    what that cost: `WASM_TC = toolchain("emcc", requireEmcc(), ...)`, and with it emsdk for a target that
-   spawns no emscripten. The fear was right and the shape was worse than the fear - `buildLexbor` compiles 213
-   lexbor sources TO WASM between those two points, and `abiCheck` exits 1 over a list this target does not
-   read - so moving the branch would have bought the emsdk dependency back AND put two new doors in front of
+   spawns no emscripten. The fear was right and the shape was worse than the fear - `abiCheck` exits 1 over a
+   list this target does not read - so moving the branch would have bought the emsdk dependency back and put a
+   new door in front of
    every stage behind it. WHAT IT NEVER ASKED IS WHICH SIDE OF THE PAIR HAD TO MOVE. A mechanism has no doors
    and no toolchain of its own; a consumer has both. Moving the MECHANISM above the branch costs nothing at
    all, and the one line in it that needs emsdk stays at the emcc link. The method, not the clause, is the
-   finding: a next-diff clause that names a MOVE should say which of the two things moves and why that one.
-   NAMED RESIDUAL - ONE CALL IN HERE CAN STILL END THE PROCESS, AND IT IS NOW IN THE DEFAULT BUILD'S PATH.
-   WHAT IS NOT COVERED: `lexborNativeArchive` exits(1) when cmake or make cannot be run. The clang spawn does
-   NOT - a missing compiler answers `status: null` and becomes the DEFECT stage above - so this is a door in
-   front of every stage this function is called before. It is left standing rather than guarded by a presence
-   check here, because a check here would be a SECOND copy of what that archive's recipe requires and this
-   project has already paid for one of those in the same file.
-   THE COST CLAUSE READ `and the cached archive does not match this tree's lexbor source ... so the exposure is
-   exactly the cold-archive case`, AND IT IS KEPT BECAUSE A READER WILL RE-DERIVE IT FROM THE WORD `cached`.
-   It was exact while that archive was a fixed name beside a sidecar, where a matching stamp returned before
-   any spawn. It is content-named in the shared object store now and the CONFIGURE runs on EVERY call, because
-   nothing else can say which compiler cmake picked and therefore what the archive is named - so a box without
-   cmake meets this door on every build and not only on a cold one. The obligation did not change; its
-   population went from a corner to all of them, which makes building it worth more rather than less.
-   WHAT THE NEXT DIFF BUILDS: `lexborNativeArchive` returns a failure its callers report instead of exiting -
-   which is a change to engine/lexbor_source.mjs and reaches engine/wpt.mjs too, so it is that file's diff and
-   not this one's.
-   HOW ITS ABSENCE WOULD SHOW: a build on a box without cmake ends with `[build] lexbor cmake FAILED` and NO
-   stage table at all, where every other failure in this file prints the table first. */
+   finding: a next-diff clause that names a MOVE should say which of the two things moves and why that one. */
 /* WHERE THE SANITIZER RUNTIME COMES FROM, ASKED OF THE COMPILER RATHER THAN ASSUMED.
    `-fsanitize=address` is TWO things — instrumentation the compiler emits, and a RUNTIME LIBRARY the driver
    links — and an installation can carry the first without the second. This one does: clang instruments every
@@ -7600,25 +7438,6 @@ async function nativeProgram(kind, dev, instrument) {
   const bin = join(OUT, "qjs-native-" + target);
   mkdirSync(OUT, { recursive: true });
   
-/* LEXBOR, NATIVELY — the SAME CALL wpt.mjs makes, which is the whole of the fix for what stood here.
-     THIS LINE USED TO BE `if (!existsSync(LEXBOR_NATIVE))` OVER A HARDCODED PATH, and it linked a lie. The
-     paragraph two screens up says why presence is not a cache key for a TRACKED source, engine/wpt.mjs's own
-     comment says the same thing about the same archive, and this arm — added after both — still took whatever
-     `.a` happened to be in `.work/lexbor-native`, beside a `liblexbor_static.srcid` that recorded, in the same
-     directory, that it had been compiled from something else.
-     WHAT THAT LINKED IS THE CASE A LINK ERROR CANNOT CATCH. An ADDED function breaks the link and names itself;
-     an EDITED STRUCT does not. This fork gave `struct lxb_selectors` a host-callback table (a `:defined` that
-     the selector engine has to ask the host language about), so the header the host compiles against said 56
-     bytes while the archive's `lxb_selectors_create` still callocated 40 — and `lxb_selectors_host_cb_set` is
-     `lxb_inline`, so `dom_collect_scripts` wrote `host_ctx` one pointer PAST the allocation, into the following
-     chunk's header. `document_bundle_id` runs on EVERY document, so the native ABI host aborted inside `free()`
-     before writing a single line, three frames from the write, saying `free(): invalid pointer` and naming no
-     cache at all. Every measurement taken with that binary was a measurement of a lexbor no revision contains.
-     SO THE PATH IS NOT A CONSTANT HERE AND THERE IS NOTHING FOR THIS ARM TO CHECK: `lexborNativeArchive`
-     returns an archive that is this source's or it does not return. It also BUILDS one rather than refusing and
-     naming `node engine/wpt.mjs` — a division that put the recipe in one file and this file's correctness in a
-     sentence a person had to read, which is exactly how an archive nobody owned sat stale for two days. */
-  const LEXBOR_NATIVE = lexborNativeArchive(ENGINE, "build");
   /* The quiet list and -Werror=implicit-function-declaration are the SHIPPED build's, taken from the
      same place rather than restated, so the sanitized program is the program. */
   const quiet = QUIET_WARNINGS;
@@ -7803,7 +7622,7 @@ async function nativeProgram(kind, dev, instrument) {
                                  code: 1, kind: STAGE_KIND.DEFECT } };
   }
   /* The statics' write guard (solver/static_guard.c), on the dev host with no sanitizer: a script that gathers
-     the writable input sections of engine/host/browser, engine/qjs and the lexbor archive into page-aligned
+     the writable input sections of engine/host/browser, engine/qjs and engine/lexbor into page-aligned
      output sections the guard maps read-only while a flow steps. engine/host/solver and the entries stay out:
      their statics are the scheduler's own session state (frontier, deltas, ledgers), which every flow shares by
      design and which the scheduler writes inside a step on the flows' behalf. The sanitizers keep their own
@@ -7813,7 +7632,7 @@ async function nativeProgram(kind, dev, instrument) {
   const guard = kind === "none" && dev === "dev"
     ? staticGuardScript(target, [{ name: "browser", inputs: objsUnder(join(HOST, "browser")) },
                                  { name: "qjs", inputs: objsUnder(QJS) },
-                                 { name: "lexbor", inputs: [LEXBOR_NATIVE] }])
+                                 { name: "lexbor", inputs: objsUnder(LEXBOR_SRC) }])
     : [];
   const cc = spawnSync("clang", [
     ...SAN_INSTRUMENT, ...san.flags, ...guard, ...(instrument === "reach" ? reachLinkFlags(target) : []),
@@ -7835,7 +7654,7 @@ async function nativeProgram(kind, dev, instrument) {
        host with a real sanitizer. Keeping the weaker check beside the stronger one would be a second gate
        whose only possible contribution is to disagree. */
     ...sources.map((src) => mustObj(compile.objs, src)),
-    LEXBOR_NATIVE, ...san.libs, "-o", bin,
+    ...san.libs, "-o", bin,
     ...nativeHostLibs(icuNative, wuffsNative, harfbuzzNative, webpNative, jpegNative, pngNative, skcmsNative),
   ], { stdio: "inherit" });
   /* A STAGE RATHER THAN A `process.exit`, WHICH IS THE ONE THING THAT CHANGED IN MOVING THIS BODY HERE.
@@ -7869,11 +7688,8 @@ async function nativeProgram(kind, dev, instrument) {
      RETURNS, so this line cannot be reached without `cc.status === 0`, and the wasm site's own reason applies
      unchanged — stamping after a failed link marks whatever binary a PREVIOUS build left as belonging to this
      revision, which is a number about nothing with the stamp itself doing the lying.
-     THE CONE IS `STAMP_CONE`, WHICH IS WHAT THIS LINK ACTUALLY COMPILED: the archive handed to clang above is
-     compiled from engine/lexbor/source and every host object is compiled against its headers (`-I` + LEXBOR_INC
-     in NATIVE_DIALECT), so a dirty file there is a file this program CONTAINS — which is not hypothetical at
-     this site, the paragraph above LEXBOR_NATIVE recording a stale archive against edited headers producing "a
-     lexbor no revision contains", found three frames from the write inside free().
+     The cone is `STAMP_CONE`, which is what this link compiled: engine/lexbor/source is part of `sources`,
+     so a dirty file there is a file this program contains.
      THIS PARAGRAPH SAID THE CONE WAS `wider than the wasm stamp's by engine/lexbor` AND THAT THE WASM'S OMISSION
      WAS `not a reason to narrow this one`. It was true when written and the difference is GONE — the wasm cone
      was widened to match and both now read one constant. The sentence is kept because its ARGUMENT is what a
@@ -7991,27 +7807,6 @@ if (NATIVE) {
   report(stages, []);
 }
 
-/* THE WASM LEXBOR, AND IT SITS BELOW `native` FOR THE REASON THE HEADER TWO SCREENS UP ALREADY GIVES.
-   That header records this same call being moved below `--list-sources` and `--list-include-roots` because "a
-   mode whose whole contract is 'answer and exit' had a compiler under it". `native` is the third such mode and
-   was missed: it links LEXBOR_NATIVE out of the shared object store — `WORK/lexbor-native` until that archive
-   was content-named, which is a change of address and not of this argument — names no emscripten anything,
-   and ends in a
-   `report()` that always exits — so it never reached the emcc link below and never wanted this archive. It
-   still could not START without emsdk, because this line built lexbor TO WASM before the branch was tested.
-   The symptom was the one that rule predicts: `node engine/build.mjs native cold`, on a machine with a native
-   archive sitting ready, died on `emcc not found` after a full 213-source lexbor compile — an emscripten
-   dependency reported as the native target's, at a site the native target does not use.
-   It is the same defect as the lazy `requireEmcc()` below and not a repeat of that fix: that one made the
-   toolchain CHECK lazy, and this line ran the toolchain regardless of whether the check was ever consulted.
-   The invariant that now holds is one sentence — NOTHING COMPILES ABOVE THE BRANCH THAT DECIDES WHAT TO
-   COMPILE — and every target that exits on its own is above it. */
-/* THE PATH IS RETURNED RATHER THAN RE-DERIVED AT THE LINK, which is `lexborNativeArchive`'s own rule applied
-   to the emcc half: "a consumer cannot hold a stale one because it is never handed one". It used to be a
-   module-scope `const LEXBOR_LIB` beside the `.srcid` that described it — a path a reader could hold without
-   the id that said what was in it. Now the only way to name this archive is to have asked for it. */
-const LEXBOR_LIB = buildLexbor(process.argv[2] === "lexbor");
-if (process.argv[2] === "lexbor") { console.log("[build] lexbor archive rebuilt; re-run without arg to build the engine."); process.exit(0); }
 const ICU_WASM_TARGET = icuWasm64(EMSDK, [...WASM_TARGET, ...WASM_SJLJ]);
 const ICU_WASM = await icuTree(ICU_WASM_TARGET);
 const WUFFS_WASM = wuffsTree(ICU_WASM_TARGET);
@@ -8210,7 +8005,6 @@ function regimeOf(cflags, what) {
 const WASM_REGIME = regimeOf(CFLAGS, "the wasm artifact");
 
 const LDFLAGS_COMMON = [
-  LEXBOR_LIB,                 // link the cached Lexbor DOM archive
   ...HARFBUZZ_WASM.libs,      // the pinned HarfBuzz, which the text shaper answers from, before the ICU it reads,
   ...ICU_WASM.libs,           // and the pinned ICU4C with its data, which the Intl host answers from,
   ...WUFFS_WASM.libs,         // the pinned Wuffs, libwebp, libjpeg-turbo, libpng with its zlib and skcms,
@@ -8499,24 +8293,7 @@ const ABI_LINK = ABI_LIST.code
    what is written and what is checked are the same answer by construction. The cone is what this link
    actually compiled and not the whole tree, for the reason that file gives: another agent's driver edit is not
    a reason to distrust a JS-engine number.
-   THAT CLAUSE READ `the host and the submodule` AND IT NAMED TWO PATHS WHERE THIS LINK COMPILES THREE — it is
-   rewritten rather than deleted because a reader who re-derives the cone from the SOURCE LISTS will re-derive
-   exactly those two and narrow it back. `LDFLAGS_COMMON` begins with `LEXBOR_LIB`, and `link()` passes it to
-   every link including the production ABI one this stamp describes; `buildLexbor` compiles that object with
-   emcc from `findC(engine/lexbor/source/lexbor)`, and CFLAGS carries `-I engine/lexbor/source` through
-   ENGINE_INCLUDE_ROOTS, so every host object is compiled against those headers too. A dirty file there is a
-   file the INSTALLED artifact contains, and a cone of two paths reported that build `clean cone`.
-   THE FAILURE IT ALLOWED IS THE ONE THIS FILE HAS ALREADY PAID FOR ONCE, at nativeProgram's LEXBOR_NATIVE: an
-   archive whose headers disagreed with the ones its callers compiled against, aborting inside `free()` three
-   frames from the write, and `every measurement taken with that binary was a measurement of a lexbor no
-   revision contains`. That incident was the NATIVE archive; the same two artifacts share the same source tree
-   and only one of them had the path in its cone.
-   THE ONE FALSE-DIRTY THIS BUYS, NAMED: `engine/lexbor/CMakeLists.txt` and anything else under engine/lexbor
-   that is not a `.c` or `.h` under `source/lexbor`. `lexborSourceId` hashes only those, so an edit elsewhere
-   under the path does not invalidate the cached object and this build did not read it — it will be reported
-   dirty anyway. That is the cheap direction here and deliberately so: this cone gates a PUBLICATION, where a
-   refusal leaves a correctly-stamped older artifact standing and a false clean bill ships bytes belonging to no
-   revision.
+   The cone is `STAMP_CONE`: SHARED_SOURCES compiles engine/qjs, engine/host and engine/lexbor/source.
    AND IT IS THIS CONE THAT MAY REFUSE WHERE THE NATIVE STAMP'S MAY NOT, which is not an inconsistency between
    the two sites but a difference in what a refusal can preserve: `nativeProgram` stamps a binary clang has
    ALREADY written, so refusing there would leave an unstamped artifact and nothing better; this gate stands in
@@ -8725,7 +8502,7 @@ STAGES.push(onHost(NATIVE_BUILT.stage, STAGE_HOST.NATIVE));
  * narrowing this project forbids; a default that says so is a seam.
  *
  * WHAT THIS IS NOT IS A PREDICATE SELECTING BETWEEN TWO IMPLEMENTATIONS. There is one compile and one gate
- * suite, and this names which ACT the caller wants — the same routing `native`, `release`, `min` and `lexbor`
+ * suite, and this names which ACT the caller wants — the same routing `native`, `release` and `min`
  * already are. Delete the gate suite and the compile still has to answer `did it link`, which is the test
  * §C-stack states for telling routing from a fallback.
  *
@@ -8738,7 +8515,7 @@ STAGES.push(onHost(NATIVE_BUILT.stage, STAGE_HOST.NATIVE));
  * reading as ARGUMENTS rather than closing over this file's constants — because a module that derived `OUT`
  * for itself would be a second place the layout is written down, which is the rule `engine/lexbor_source.mjs`
  * states for `srcDir` and `engine/obj_store.mjs` now obeys for `engineDir`. HOW ITS ABSENCE WOULD SHOW: a
- * `--list-sources` or `lexbor` invocation still parses and loads the whole gate suite before answering, and a
+ * `--list-sources` invocation still parses and loads the whole gate suite before answering, and a
  * reader asking what gates this project has has to grep a file named for something else. */
 const GATES = process.argv.includes("gates");
 /* THE SEAM, RECORDED RATHER THAN DESCRIBED. The banner above says the array is exactly the compile set at this

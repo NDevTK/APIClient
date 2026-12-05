@@ -6,11 +6,7 @@
  * The pick puts each TF_DOCS document at <to> in a tier: named (a message or a diff line names it), reach (its
  * mapped reach holds a function the range changed), or sample (drawn from the rest with the printed seed, drawn
  * when none is given). Changed functions the map's table lacks are listed unobserved, and ones no mapped
- * document entered unreached; neither selects anything.
- * Named residual: engine/lexbor's own sources are compiled by its cmake build without the reach flags, so a
- * lexbor function outside a host header is unobserved. Not covered: instrumenting the lexbor archive; the next
- * diff passes the coverage flags through lexborNativeArchive. Its absence shows as lexbor definitions listed
- * unobserved for a range that changed them. */
+ * document entered unreached; neither selects anything. */
 
 import { execFileSync } from "node:child_process";
 import { randomInt } from "node:crypto";
