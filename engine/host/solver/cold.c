@@ -3823,8 +3823,12 @@ void cold_park(void)
         }
     }
     for (i = 0; (f = flow_at(i)) != NULL; i++) {
-        const int funded = engine_park_fund_begin();
+        int funded;
 
+        DCHECK(!flow_cold(f) || f->sold == NULL,
+               "a written stub reached the stop's park's walk — engine_park_frontier sheds every written stub's "
+               "snapshot before it, since its record is its recipe, so the walk's funding moves no stub's bytes");
+        funded = engine_park_fund_begin();
         if (park_flow_deep(f)) deep_written++;
         cold_park_flow(f);
         engine_park_fund_end(funded);

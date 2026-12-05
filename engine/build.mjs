@@ -247,11 +247,13 @@ function replyDoorReading(b) {
 function retiredReading(c) {
   coldPartition(c, "finished", ["finishedFlows", "finishedCands"], "engine_frontier_census");
   coldPartition(c, "sold", ["soldFlows", "soldCands"], "engine_frontier_census");
-    /* The pager's own partition. engine_reclaim_tail leaves by eleven exits and each counts itself on the line it
-     leaves by; a sale exit sells one member, so the sale exits are `sold`. */
-  coldPartition(c, "pagedAsks", ["pagedOver", "pagedUnarmed", "pagedFloor", "pagedShed", "pagedSales",
-                                 "soldSpilled", "chainSpilled", "snapsShed", "pagedReserve", "pagedWithdrawn",
-                                 "pagedRaised"],
+    /* The pager's own partition. engine_reclaim_tail leaves by twelve exits and each counts itself on the line it
+     leaves by; a sale exit sells one member, so the sale exits are `sold`. A park's funding moves and the stop's
+     park sheds count in `chainSpilled` and `snapsShed` and are no exit, so they are taken off. */
+  coldPartition({ ...c, chainSpilled: c.chainSpilled - c.parkMovedSegs, snapsShed: c.snapsShed - c.parkShedStubs },
+                "pagedAsks", ["pagedOver", "pagedUnarmed", "pagedFloor", "pagedShed", "pagedSales", "soldSpilled",
+                              "chainSpilled", "snapsShed", "pagedReserve", "pagedWithdrawn", "pagedRaised",
+                              "pagedParkSpent"],
                 "engine_frontier_census");
   coldPartition(c, "sold", ["soldRestores", "soldWaitsUnfunded", "soldWaitsGap", "soldWaitsOther"],
                 "engine_sale_release");

@@ -15449,6 +15449,30 @@ const char *engine_park_why(void) {
  * the same admission step, ranked by the same order. */
 static void engine_shed_cuts(JSContext *ctx, int all);
 
+/* Written stubs whose snapshot the stop's park shed before its walk (engine_park_shed_stubs), lifetime: sheds of
+   flow_sold_shed's that are no exit of the refusal edge's asks (`parkShedStubs`). */
+static long g_park_shed_stubs;
+
+/* Every written stub's snapshot given back before the stop's park walks the frontier: its record is its recipe
+   (cold.c's park_stub_replays), so its bytes, here or on the disk tier, its graph, frozen chains, DOM base and pin
+   blob are freed rather than moved for the walk's funding. flow_sold_shed re-files the order's index and the
+   written list, never the registry, so the walk over flow_at is unmoved. */
+static void engine_park_shed_stubs(JSContext *ctx)
+{
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    Flow *f;
+
+    for (int i = 0; (f = flow_at(i)) != NULL; i++) {
+        if (!flow_cold(f) || f->sold == NULL) continue;
+        JS_GCResidencyBegin(rt);
+        JS_GCReleaseScopeBegin(rt, f->delta ? cow_delta_fork_gen(f->delta) : 0);
+        flow_sold_shed(ctx, f);
+        JS_GCReleaseScopeEnd(rt);
+        JS_GCResidencyEnd(rt);
+        g_park_shed_stubs++;
+    }
+}
+
 static void engine_park_frontier(JSContext *ctx, Flow *cur)
 {
     if (cur) flow_switch_out(ctx, cur);
@@ -15457,6 +15481,7 @@ static void engine_park_frontier(JSContext *ctx, Flow *cur)
         if (flow_at(i)->restore) cold_restore_install(ctx, flow_at(i));
     /* A snapshot has no recipe of its own (its path replayed is its parent's history), so it is shed, not written. */
     engine_shed_cuts(ctx, 1);
+    engine_park_shed_stubs(ctx);
     /* The questions this instance was asked and did not start are handed back first; they are not this instance's
        work to save. A token is the zone's name for a flow suspended in another instance, carries no generation and
        does not outlive the zone session, so it may never enter a recipe (engine.h). Returning them lets cold_park's
@@ -19332,6 +19357,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->paged_park_spent   = g_reclaim_park_spent;
     out->park_moved_stubs   = g_park_moved_stubs;
     out->park_moved_segs    = g_park_moved_segs;
+    out->park_shed_stubs    = g_park_shed_stubs;
     out->paged_shed         = g_reclaim_shed;
     out->paged_sales        = g_reclaim_sales;
     cow_chain_out_stats(&out->chain_out_segs, &out->chain_out_bytes, &out->chain_spilled, &out->chain_filled);
@@ -19487,17 +19513,18 @@ void engine_frontier_census(EngineFrontierCensus *out)
        `asks` alone separates "the allocator never refused" from "the pager was consulted and could do nothing". A
        sale exit sells one flow, and a held snapshot's shed at the edge is one of the sheds `cuts_shed` counts. */
     DCHECKF(out->paged_over + out->paged_unarmed + out->paged_floor + out->paged_shed + out->paged_sales +
-                out->sold_spilled + (out->chain_spilled - out->park_moved_segs) + out->snaps_shed +
+                out->sold_spilled + (out->chain_spilled - out->park_moved_segs) +
+                (out->snaps_shed - out->park_shed_stubs) +
                 out->paged_reserve + out->paged_withdrawn + out->paged_raised + out->paged_park_spent ==
                 out->paged_asks,
             "the census's reclaim rows do not partition the allocator's asks (%ld past the limit + %ld unarmed + %ld "
             "at the floor + %ld shed + %ld sales + %ld written stubs spilled + %ld chain segments spilled less %ld "
-            "a park's block moved + %ld written stubs' snapshots shed + %ld blocks given + %ld sales withdrawn + "
-            "%ld ceilings raised + %ld park writes with no move left against %ld) — engine_reclaim_tail has twelve "
-            "exits that each count themselves",
+            "a park's block moved + %ld written stubs' snapshots shed less %ld the stop's park shed + %ld blocks "
+            "given + %ld sales withdrawn + %ld ceilings raised + %ld park writes with no move left against %ld) — "
+            "engine_reclaim_tail has twelve exits that each count themselves",
             out->paged_over, out->paged_unarmed, out->paged_floor, out->paged_shed, out->paged_sales,
-            out->sold_spilled, out->chain_spilled, out->park_moved_segs, out->snaps_shed, out->paged_reserve,
-            out->paged_withdrawn, out->paged_raised, out->paged_park_spent, out->paged_asks);
+            out->sold_spilled, out->chain_spilled, out->park_moved_segs, out->snaps_shed, out->park_shed_stubs,
+            out->paged_reserve, out->paged_withdrawn, out->paged_raised, out->paged_park_spent, out->paged_asks);
     DCHECKF(out->paged_sales == out->sold,
             "the census counts %ld sale exits against %ld flows sold — engine_sale_release runs once per sale exit",
             out->paged_sales, out->sold);

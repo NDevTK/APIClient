@@ -1496,7 +1496,7 @@ typedef struct {
     long paged_reqs;         /* synchronous requests a sale took with it */
     /* Whether the allocator's refusal edge reached the pager at all, which a zero `sold` cannot say:
        `paged_over + paged_unarmed + paged_floor + paged_shed + paged_sales + sold_spilled + (chain_spilled -
-       park_moved_segs) + snaps_shed + paged_reserve + paged_withdrawn + paged_raised + paged_park_spent ==
+       park_moved_segs) + (snaps_shed - park_shed_stubs) + paged_reserve + paged_withdrawn + paged_raised + paged_park_spent ==
        paged_asks` and
        `paged_sales == sold`,
        asserted at engine_frontier_census. */
@@ -1513,6 +1513,7 @@ typedef struct {
     /* The moves a park's funding made to form its block (engine_park_fund_begin), no exit of the asks: written
        stubs' bytes and frozen segments moved to the disk tier. */
     long park_moved_stubs, park_moved_segs;
+    long park_shed_stubs;     /* written stubs whose snapshot the stop's park shed before its walk, in `snaps_shed` */
     long sale_unfunded;       /* sales that found no reserve held and ran without their census */
     /* Each sale's one outcome (engine.c), summing to `sold`: written for an in-session restore, or waiting for
        the session's park because it ran unfunded, met a part with no writer, or holds a named reason. */

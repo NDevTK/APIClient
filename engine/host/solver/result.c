@@ -1852,6 +1852,10 @@ int result_cold_json(JsonBuf *b) {
             e.park_moved_segs, e.chain_spilled);
     METRIC_SET(park_moved_stubs, e.park_moved_stubs);
     METRIC_SET(park_moved_segs, e.park_moved_segs);
+    DCHECKF(e.park_shed_stubs <= e.snaps_shed,
+            "the stop's park shed %ld written stubs' snapshots and flow.c counts %ld shed in all — each is one of "
+            "those", e.park_shed_stubs, e.snaps_shed);
+    METRIC_SET(park_shed_stubs, e.park_shed_stubs);
     METRIC_SET(pressure_sold, e.pressure_sold);
     METRIC_SET(pressure_collects, e.pressure_collects);
     METRIC_SET(pressure_slices, e.pressure_slices);
