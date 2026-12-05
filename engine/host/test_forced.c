@@ -111,7 +111,7 @@
                                            box_paint_selftest's `@PAINT document` row */
 #include "core/layout/layout_job.h"   /* the job update the rendering step 22 paints on */
 #include "core/frame/navigator.h"
-#include "core/frame/screen.h"
+#include "core/frame/display.h"
 #include "core/frame/viewport.h"
 #include "core/frame/visual_viewport.h"
 #include "core/dom/abort.h"
@@ -16021,11 +16021,11 @@ TF_UNIT void probes_navigator(const char *js, Probe *tab, int *n) {
     /* URL §4.4 "URL parsing" path state's two exits, one row each, over the navigator document's two statements.
        A segment ends at a `/` the page wrote, so `{screen.width}/2`, whose `/` is the division's, is one hole: the
        record is spelled `{screen.width/2}` and its param carries the quotient. The example is computed from
-       core/frame/screen.h's own answer, so this row holds no copy of the modelled width. */
+       core/frame/display.h's own answer, so this row holds no copy of the modelled width. */
     const char *path_slash_why = NULL;
  int path_slash = 1;
     char path_slash_want[32];
-    snprintf(path_slash_want, sizeof path_slash_want, "%.17g", screen_width() / 2.0);
+    snprintf(path_slash_want, sizeof path_slash_want, "%.17g", display_screen().width / 2.0);
     fold_row(&path_slash, &path_slash_why, !!strstr(js, "\"/api/pdiv/"),
              "NOT REACHED: there is no /api/pdiv record at all, so the division statement never ran. That is "
              "the SCHEDULE");
@@ -40002,7 +40002,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
        row can be composed against a reading of a different instant. */
     flow_wfq_census(&g_probe_frontier);
     g_probe_frontier_gen++;
-    DCHECK(screen_width() / 2.0 == floor(screen_width() / 2.0),
+    DCHECK(display_screen().width / 2.0 == floor(display_screen().width / 2.0),
            "the modelled screen width is odd, so its half has a fraction, and this row's C spelling of it is "
            "no longer the one Number::toString writes");
     /* The table, in one function per document; each document's entries keep their order. A sample runs only the

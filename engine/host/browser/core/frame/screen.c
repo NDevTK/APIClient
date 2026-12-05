@@ -43,25 +43,11 @@
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
 #include "core/agent_state.h"
+#include "core/frame/display.h"
 #include "core/frame/screen.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
-
-/* THE MODELLED DISPLAY'S BIT DEPTH, stated ONCE. It is `screen.colorDepth`'s example and it is also what MEDIA
-   QUERIES §4.5's `color` feature reports — as bits per COLOR COMPONENT, which is this divided by the three
-   components of an RGB display. Two readers of one fact, so the fact is a constant here rather than a second
-   number written into the media-feature table (CLAUDE.md §per-realm: one fact answered from two places is the
-   defect, whatever the places are). */
-#define SCREEN_COLOR_DEPTH 24
-
-/* THE MODELLED DISPLAY'S GEOMETRY, stated ONCE, for the same reason the depth is — see screen.h for the three
-   standards that read it. A common desktop display, with 40 CSS pixels of the height reserved by the operating
-   system: that is what makes `availHeight < height` a question with two sides rather than a tautology. */
-#define SCREEN_WIDTH        1920.0
-#define SCREEN_HEIGHT       1080.0
-#define SCREEN_AVAIL_WIDTH  1920.0
-#define SCREEN_AVAIL_HEIGHT 1040.0
 
 /* THE MEMBER LIST, IN ONE PLACE, in the order §4.3's IDL declares them, because it is read THREE times — the
    magic a getter carries is an index into it, the per-realm record is filled at those indices, and the install
@@ -82,15 +68,8 @@
 enum { SCREEN_MEMBERS(SCREEN_ENUM_ONE) SCR_N };
 static const char *const SCR_NAME[] = { SCREEN_MEMBERS(SCREEN_NAME_ONE) };
 
-/* A MEMBER'S SOURCE IDENTITY AND ITS DISPLAY SHAPE, spelled from the SAME X-list token the name is — the
-   fourth and fifth reads of that one list, and they are here rather than composed at each use for the reason
-   the list itself exists. Two consumers need them and they must agree exactly: the record builder below, whose
-   concolic IS the member, and a component whose own value is a JOINT function of a Screen member and must name
-   this member as one of the joint's members (core/frame/viewport.c's `screenX`/`screenY`). A `snprintf` at
-   each of those is two spellings of one fact, and the one that would go wrong is silent — a joint naming
-   `{screen.availWidth}` where the mint named something else composes a key no report can look up, which is
-   the defaulted-field defect standing between an observed constraint and an emitted domain.
-   The shape is the source in braces, which is what concolic_new asserts of a source. */
+/* A member's source identity and its display shape, spelled from the same X-list token as its name; the shape is
+   the source in braces, which is what concolic_new asserts of a source. */
 #define SCREEN_SRC_ONE(id, str)  "screen." str,
 #define SCREEN_HOLE_ONE(id, str) "{screen." str "}",
 static const char *const SCR_SRC[]  = { SCREEN_MEMBERS(SCREEN_SRC_ONE) };
@@ -144,31 +123,6 @@ typedef struct {
     JSValue vals;   /* §4.3's six members, indexed by the enum above. OWNED. */
 } Screen;
 
-
-int screen_color_depth(void)
-{
-    return SCREEN_COLOR_DEPTH;
-}
-
-double screen_width(void)        { return SCREEN_WIDTH; }
-double screen_height(void)       { return SCREEN_HEIGHT; }
-double screen_avail_width(void)  { return SCREEN_AVAIL_WIDTH; }
-double screen_avail_height(void) { return SCREEN_AVAIL_HEIGHT; }
-
-/* THE MEMBER THE TWO NUMBERS ABOVE ARE THE EXAMPLE OF, NAMED — see screen.h. The pair comes out of the same
-   X-list row the getter's own concolic is minted from, so the joint a caller composes names the very hole this
-   file mints and there is no second spelling to drift. */
-void screen_avail_source(bool vertical, const char **shape, const char **src)
-{
-    int idx = vertical ? SCR_AVAIL_HEIGHT : SCR_AVAIL_WIDTH;
-
-    DCHECK(shape != NULL && src != NULL,
-           "CSSOM VIEW §2.3's available screen area was asked for its source identity with nowhere to put half "
-           "of it — a caller composing a joint needs the SHAPE and the SOURCE together, and one without the "
-           "other is a joint member whose display form and whose key would come from two different reads");
-    *shape = SCR_HOLE[idx];
-    *src   = SCR_SRC[idx];
-}
 
 /* WEB IDL §3.7.6 Attributes' BRAND CHECK. `Screen.prototype.width` read off a plain object is a TypeError,
    and a page
@@ -270,29 +224,23 @@ static void screen_env(JSContext *ctx, JSValueConst rec, int idx, JSValue exampl
 static JSValue screen_build_values(JSContext *ctx)
 {
     JSValue rec = JS_NewArray(ctx);
+    const DisplayRect scr = display_screen(), avail = display_screen_available();
+    const int depth = display_screen_depth();
     int i;
 
     CHECK(!JS_IsException(rec), "the Screen member record could not be allocated");
-    /* §2.3's AVAILABLE area is a SUB-AREA of the screen area — a modelled display whose available half is the
-       larger of the two is not a display any UA could report, and every consumer that positions something
-       inside the available area (viewport.c's client window) would then place it off the screen. Asserted here
-       because this is where the four numbers are read together. */
-    DCHECK(SCREEN_AVAIL_WIDTH <= SCREEN_WIDTH && SCREEN_AVAIL_HEIGHT <= SCREEN_HEIGHT,
-           "the modelled Web-exposed AVAILABLE screen area is larger than the Web-exposed screen area it is "
-           "part of");
-
-    /* The modelled display, out of the one statement of it above. The examples decide what the code COMPUTES;
-       the fork is what stops them deciding which code is reached.
-       `width`/`height` are `long` and `colorDepth`/`pixelDepth` are `unsigned long`, which is the only thing
-       §4.3's two groups of IDL differ on here. */
-    screen_env(ctx, rec, SCR_WIDTH,  JS_NewInt32(ctx, (int)SCREEN_WIDTH));
-    screen_env(ctx, rec, SCR_HEIGHT, JS_NewInt32(ctx, (int)SCREEN_HEIGHT));
-    /* Separate sources from width/height on purpose: `screen.availHeight < screen.height` is the "is there a
-       taskbar" question, and sharing one source would make that branch answer the size branch. */
-    screen_env(ctx, rec, SCR_AVAIL_WIDTH,  JS_NewInt32(ctx, (int)SCREEN_AVAIL_WIDTH));
-    screen_env(ctx, rec, SCR_AVAIL_HEIGHT, JS_NewInt32(ctx, (int)SCREEN_AVAIL_HEIGHT));
-    screen_env(ctx, rec, SCR_COLOR_DEPTH, JS_NewInt32(ctx, SCREEN_COLOR_DEPTH));
-    screen_env(ctx, rec, SCR_PIXEL_DEPTH, JS_NewInt32(ctx, SCREEN_COLOR_DEPTH));
+    /* CSSOM View §2.3's Web-exposed screen area and available screen area are the output device's, in CSS
+       pixels, as the environment record states them (core/frame/display.h). The examples decide what the code
+       computes; the fork is what stops them deciding which code is reached. `availHeight < height` is the
+       taskbar question, so the available area's members are sources of their own. */
+    screen_env(ctx, rec, SCR_WIDTH,  JS_NewInt32(ctx, (int)scr.width));
+    screen_env(ctx, rec, SCR_HEIGHT, JS_NewInt32(ctx, (int)scr.height));
+    screen_env(ctx, rec, SCR_AVAIL_WIDTH,  JS_NewInt32(ctx, (int)avail.width));
+    screen_env(ctx, rec, SCR_AVAIL_HEIGHT, JS_NewInt32(ctx, (int)avail.height));
+    /* §4.3: "The colorDepth and pixelDepth attributes should return the number of bits allocated to colors for
+       a pixel in the output device, excluding the alpha channel." */
+    screen_env(ctx, rec, SCR_COLOR_DEPTH, JS_NewInt32(ctx, depth));
+    screen_env(ctx, rec, SCR_PIXEL_DEPTH, JS_NewInt32(ctx, depth));
 
     /* THE OTHER HALF OF THE X-LIST'S ASSERTION: every declared member got a value. A member added to the list
        and not to the builder is a getter that answers undefined, and this is where that is caught rather than

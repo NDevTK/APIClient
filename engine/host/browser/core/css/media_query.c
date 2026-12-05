@@ -20,7 +20,7 @@
 #include "core/css/font_size_functions.h"
 #include "core/css/media_query.h"
 #include "core/dom/document.h"
-#include "core/frame/screen.h"
+#include "core/frame/display.h"
 #include "core/frame/viewport.h"
 #include "core/frame/window_proxy.h"
 #include "solver/compose.h"
@@ -356,12 +356,11 @@ static void mq_env(JSContext *ctx, MqEnv *e)
     e->width = viewport_width(ctx);
     e->height = viewport_height(ctx);
     e->dppx = viewport_device_pixel_ratio(ctx);
-    /* §12's device-* features report the OUTPUT DEVICE. The modelled display is screen.c's, in device pixels,
-       expressed in CSS pixels here because every length in a media query is one. ASKED of screen.c rather than
-       written out: this held its own literal 1920 and 1080, which is the same fact answered from two places —
-       the defect CLAUDE.md names — and the copy that is not maintained is the one that goes on being wrong. */
-    e->dev_width = screen_width() / e->dppx;
-    e->dev_height = screen_height() / e->dppx;
+    /* Media Queries 5 Appendix A (Deprecated Media Features)'s `device-width` is, "for continuous media, the
+       width of the Web-exposed screen area", which CSSOM View §2.3 (Web-exposed screen information) measures
+       in CSS pixels: the display's screen area as it stands, with no division by the ratio. */
+    e->dev_width = display_screen().width;
+    e->dev_height = display_screen().height;
     /* css-values-4 §6.1.1 (Font-relative Lengths: the em, rem, ex, rex, cap, rcap, ch, rch, ic, ric, lh, rlh
        units): "when used OUTSIDE THE CONTEXT OF AN ELEMENT (such as in media queries), the font-relative
        lengths units refer to the metrics corresponding to the INITIAL VALUES of the font and line-height
@@ -405,8 +404,9 @@ static void mq_env(JSContext *ctx, MqEnv *e)
            "the modelled viewport reported a HEIGHT that is not a finite positive number of CSS pixels. Every "
            "css-values-4 §6.1.2 viewport-percentage length is a fraction of it, so a zero, a negative, a NaN "
            "or an infinity here becomes a `100vh` this engine reports as a real measurement");
-    /* §4.5: `color` is the bits per COLOUR COMPONENT of the output device. screen.c owns the depth. */
-    e->color_bits = screen_color_depth() / 3;
+    /* Media Queries 5 §6.1 (Color Depth: the color feature) is the bits per colour component of the output
+       device, whose depth the display states. */
+    e->color_bits = display_screen_depth() / 3;
     /* No media feature is a logical size, and a media query's lengths resolve through the table below. */
     e->inline_size = e->block_size = NAN;
     e->length = NULL;

@@ -15,7 +15,7 @@
 #include "core/css/css_style_declaration.h"
 #include "core/dom/document.h"
 #include "core/dom/flat_tree.h"
-#include "core/frame/screen.h"
+#include "core/frame/display.h"
 #include "core/frame/viewport.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
@@ -2861,7 +2861,7 @@ CssPx used_value_default_replaced_size(bool vertical)
 {
     /* The largest 2:1 rectangle that fits a `w` by `h` device is `min(w, 2h)` wide, so the clause binds
        exactly when the display is narrower than 300 or shorter than 150. */
-    DCHECK(screen_width() >= UV_DEFAULT_REPLACED_WIDTH && screen_height() >= UV_DEFAULT_REPLACED_HEIGHT,
+    DCHECK(display_screen().width >= UV_DEFAULT_REPLACED_WIDTH && display_screen().height >= UV_DEFAULT_REPLACED_HEIGHT,
            "CSS 2.1 §10.3.2's \"if 300px is TOO WIDE TO FIT THE DEVICE\" and §10.6.2's \"a width not greater "
            "than the device width\" have become REACHABLE: core/frame/screen.h now models a display smaller "
            "than the 300 x 150 rectangle, so the default replaced size is the largest 2:1 rectangle that fits "

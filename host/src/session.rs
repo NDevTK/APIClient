@@ -432,6 +432,9 @@ pub struct Session {
     /// Web-test mode's report (web_test.rs) and the top-level instance whose console it reads; None in the
     /// product.
     web_test: Option<(web_test::Report, Option<InstanceId>)>,
+    /// The person's environment, `api call value` lines (environment.rs) stated to every instance before
+    /// `qjs_init`; None headless.
+    environment: Option<String>,
 }
 
 /// The record store's set texts `texts` stated to `inst`. Before qjs_init they precede the document, so the
@@ -655,6 +658,7 @@ impl Session {
             addresses: BTreeMap::new(),
             provision_askers: BTreeMap::new(),
             web_test: None,
+            environment: None,
         }
     }
 
@@ -689,13 +693,15 @@ impl Session {
     }
 
     /// Shows the person's world in a window: each picture of the person's top-level document is handed to
-    /// `show`. Asked before the first document is seated.
-    pub fn show_pages(&mut self, show: Box<dyn FnMut(Picture)>) {
+    /// `show`, and every instance runs under the window's `environment` (environment.rs). Asked before the
+    /// first document is seated.
+    pub fn show_pages(&mut self, show: Box<dyn FnMut(Picture)>, environment: String) {
         assert!(
             self.instances.is_empty(),
             "the window is attached before the person's document is seated"
         );
         self.view = Some(PageView { show, root: None });
+        self.environment = Some(environment);
     }
 
     /// A new engine process of the session's engine, running the person's own world (`observed`) or solving;
@@ -709,6 +715,11 @@ impl Session {
         // (tools/wptrunner/wptrunner/browsers/chrome.py); the product's blocks them, as Chrome's default does.
         if self.web_test.is_some() {
             process.qjs_set_popups_allowed()?;
+        }
+        // The person's world and every solving world run under the display the person sees; with no window
+        // each instance draws the modelled display.
+        if let Some(environment) = &self.environment {
+            process.qjs_adopt_environment(environment.as_bytes())?;
         }
         Ok(process)
     }

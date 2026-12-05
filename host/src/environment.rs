@@ -1,0 +1,89 @@
+//! The person's environment as the engine's environment record states it (engine/host/solver/env_record.h):
+//! one `api call value` line per value a host supplies and no path computes, stated to every instance of the
+//! session before `qjs_init`, so the person's world and every solving world run under the display the person
+//! sees. The forms are core/frame/display.c's: lengths in whole CSS pixels and the ratio as its shortest decimal
+//! of at most six places.
+
+use apiclient_window::{Display, Rect};
+
+/// The lines for `display`, whose page area (the top-level traversable's viewport) is `viewport`, in logical
+/// pixels. CSSOM View's members report whole CSS pixels (`long`), so each length is rounded to one.
+pub fn lines(display: &Display, viewport: Rect) -> String {
+    let px = |v: f64| {
+        debug_assert!(v.is_finite(), "a display length that is not finite: {v}");
+        v.round() as i64
+    };
+    let len = |v: f64| {
+        let n = px(v);
+        assert!(n > 0, "a display length that rounds to {n} CSS pixels");
+        n
+    };
+    let rect = |r: &Rect| format!("{},{},{},{}", px(r.x), px(r.y), len(r.width), len(r.height));
+    let ratio = (display.scale_factor * 1e6).round() / 1e6;
+    assert!(
+        ratio > 0.0 && ratio <= 64.0,
+        "a device pixel ratio of {ratio}"
+    );
+    assert!(
+        (1..=48).contains(&display.depth),
+        "a colour depth of {} bits",
+        display.depth
+    );
+    format!(
+        "viewport-size 0 {},{}\ndevice-scale-factor 0 {ratio}\nwindow-rect 0 {}\nscreen-rect 0 {}\n\
+         screen-available-rect 0 {}\nscreen-depth 0 {}\n",
+        len(viewport.width),
+        len(viewport.height),
+        rect(&display.outer),
+        rect(&display.monitor),
+        rect(&display.work_area),
+        display.depth
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(x: f64, y: f64, width: f64, height: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn states_each_value_in_its_form() {
+        let d = Display {
+            inner: r(0.0, 30.0, 1400.0, 870.0),
+            outer: r(0.0, 0.0, 1400.0, 900.0),
+            monitor: r(0.0, 0.0, 1400.0, 900.0),
+            work_area: r(0.0, 0.0, 1400.0, 860.0),
+            scale_factor: 1.25,
+            depth: 24,
+        };
+        assert_eq!(
+            lines(&d, r(0.0, 0.0, 1400.4, 869.6)),
+            "viewport-size 0 1400,870\ndevice-scale-factor 0 1.25\nwindow-rect 0 0,0,1400,900\n\
+             screen-rect 0 0,0,1400,900\nscreen-available-rect 0 0,0,1400,860\nscreen-depth 0 24\n"
+        );
+    }
+
+    #[test]
+    fn a_whole_ratio_is_written_without_a_fraction() {
+        let d = Display {
+            inner: r(-1920.0, 0.0, 800.0, 600.0),
+            outer: r(-1920.0, 0.0, 800.0, 600.0),
+            monitor: r(-1920.0, 0.0, 1920.0, 1080.0),
+            work_area: r(-1920.0, 0.0, 1920.0, 1080.0),
+            scale_factor: 2.0,
+            depth: 30,
+        };
+        assert!(
+            lines(&d, r(0.0, 0.0, 800.0, 600.0))
+                .contains("device-scale-factor 0 2\nwindow-rect 0 -1920,0,800,600\n")
+        );
+    }
+}

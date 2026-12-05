@@ -75,6 +75,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_set_observed_world", "()"),
     ("qjs_set_presented", "()"),
     ("qjs_set_popups_allowed", "()"),
+    ("qjs_adopt_environment", "i64(i64)"),
 ];
 
 pub struct ExportTable {
@@ -577,6 +578,17 @@ impl EngineInstance {
 
     pub fn qjs_set_popups_allowed(&mut self) {
         self.call("qjs_set_popups_allowed", &[], &mut []);
+    }
+
+    /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; answers the
+    /// record's refusal, empty when adopted.
+    pub fn qjs_adopt_environment(&mut self, lines: &[u8]) -> Vec<u8> {
+        let a = [self.str_arg(lines)];
+        let mut r = [Val::I64(0)];
+        self.call("qjs_adopt_environment", &a, &mut r);
+        let text = self.string(guest_address(&r[0]));
+        self.release_args(&a);
+        text
     }
 
     /// qjs_paint, then the registers it wrote, in main.c's order: the image is rendered first and each entry

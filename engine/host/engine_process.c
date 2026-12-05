@@ -1,4 +1,4 @@
-/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 16):
+/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 17):
  * each zone call read from the channel at descriptor 3 is answered by the main.c entry it names, one call at a
  * time, and the instance's disk tier is the zone's, asked for through the protocol's storage requests.
  *
@@ -25,7 +25,7 @@
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 16
+#define ACEP_VERSION 17
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -45,7 +45,7 @@ enum {
     K_PERFORM, K_HOST_ANSWER_REMOTE, K_HOST_ANSWERS_EXHAUSTED, K_JOIN, K_PAINT, K_REQUEST_PAINT_EVERY_WORLD,
     K_SET_OBSERVED_WORLD, K_SET_PRESENTED,
     K_NOVELTY_LEARN = 40, K_NOVELTY_TAKE, K_RECORD_TAKE, K_LEVEL1_ACCOUNT,
-    K_SET_POPUPS_ALLOWED = 44,
+    K_SET_POPUPS_ALLOWED = 44, K_ADOPT_ENVIRONMENT,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -539,6 +539,9 @@ int engine_process_main(void)
         case K_SET_OBSERVED_WORLD: qjs_set_observed_world(); answer_unit(); break;
         case K_SET_PRESENTED: qjs_set_presented(); answer_unit(); break;
         case K_SET_POPUPS_ALLOWED: qjs_set_popups_allowed(); answer_unit(); break;
+        case K_ADOPT_ENVIRONMENT:
+            answer_string(qjs_adopt_environment(take_str(&c, "environment lines")), "qjs_adopt_environment");
+            break;
         case K_ROUTE: {
             char *record = take_str(&c, "routed record"), *sender = take_str(&c, "sender origin");
             char due[24];

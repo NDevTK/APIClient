@@ -19,6 +19,15 @@ typedef enum {
        decimal count of milliseconds since the Unix epoch. Call 0 is the one reading; core/timing/hr_time.c is its
        reader, and Date.now() and performance.timeOrigin are derived from it. */
     ENV_WALL_CLOCK,
+    /* The display a document is presented on, in CSS pixels (core/frame/display.h, their reader and the
+       modelled display's draw): the viewport's size, the device pixel ratio, the client window's rectangle,
+       the output device's area and available area, and its colour depth. Call 0 is the one reading of each. */
+    ENV_VIEWPORT_SIZE,
+    ENV_DEVICE_SCALE_FACTOR,
+    ENV_WINDOW_RECT,
+    ENV_SCREEN_RECT,
+    ENV_SCREEN_AVAILABLE_RECT,
+    ENV_SCREEN_DEPTH,
     ENV_API_N
 } EnvApi;
 
@@ -28,6 +37,9 @@ const char *env_record_answer(EnvApi api, uint32_t call);
    not have, a value outside that API's form, or a value other than the one the record already holds. The three
    are input (a residue, a recipe, a host's document), so they are refused, never asserted on. */
 const char *env_record_refusal(const char *api, uint32_t call, const char *value);
+/* Whether draw 0 of `api` was stated before its first ask (adopted), rather than drawn by the record or not yet
+   asked. */
+int env_record_stated(EnvApi api);
 /* Adopts `value` (asserted adoptable by env_record_refusal); one equal to the record's is no change. */
 void env_record_adopt(const char *api, uint32_t call, const char *value);
 /* Adopts each entry of `text` in order, one `api call value` line each (the result's `environment`, as a host

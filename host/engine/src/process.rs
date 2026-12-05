@@ -724,6 +724,20 @@ impl EngineProcess {
         self.unit_call(Call::SetPopupsAllowed)
     }
 
+    /// The environment the instance runs under, `api call value` lines (engine/host/solver/env_record.h);
+    /// stated before `qjs_init`. The zone composed the lines, so a refusal is the engine's failure.
+    pub fn qjs_adopt_environment(&mut self, lines: &[u8]) -> Result<(), EngineFailure> {
+        let why = self.bytes_call(Call::AdoptEnvironment(lines.to_vec()))?;
+        if why.is_empty() {
+            Ok(())
+        } else {
+            Err(EngineFailure(format!(
+                "qjs_adopt_environment refused the zone's environment: {}",
+                String::from_utf8_lossy(&why)
+            )))
+        }
+    }
+
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.
     pub fn qjs_paint(&mut self) -> Result<Picture, EngineFailure> {
         match self.call(Call::Paint)? {

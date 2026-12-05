@@ -9,16 +9,80 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::monitor::MonitorHandle;
 use winit::window::{Window, WindowId};
 
-/// The window the host opens: its title and its inner size in logical pixels.
+/// The window the host opens, maximised on the primary monitor.
 pub struct Spec {
     pub title: String,
-    pub width: u32,
-    pub height: u32,
+}
+
+/// A rectangle in logical pixels (CSS pixels at a zoom of 1), its origin at the top left, in the coordinate
+/// space the platform places monitors and windows in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Rect {
+    fn of(at: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> Rect {
+        Rect {
+            x: f64::from(at.x) / scale,
+            y: f64::from(at.y) / scale,
+            width: f64::from(size.width) / scale,
+            height: f64::from(size.height) / scale,
+        }
+    }
+}
+
+/// The display the window opened on, as the platform reports it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Display {
+    /// The window's inner area, where the shell paints.
+    pub inner: Rect,
+    /// The window with its frame: CSSOM View's client window.
+    pub outer: Rect,
+    /// The monitor the window is on, and the part of it the operating system leaves to windows.
+    pub monitor: Rect,
+    pub work_area: Rect,
+    /// Device pixels per logical pixel on that monitor.
+    pub scale_factor: f64,
+    /// Bits of colour per pixel, alpha excluded.
+    pub depth: u32,
+}
+
+/// The display `window` is on. Named residual: not covered, the operating system's work area and colour depth,
+/// which winit does not report, so the work area is the whole monitor and the depth 24; the next diff reads
+/// both per OS in the platform layer (X11's _NET_WORKAREA and the root visual's depth, Win32's
+/// SPI_GETWORKAREA, AppKit's visibleFrame); its absence shows as `screen.availHeight` equal to
+/// `screen.height` under a taskbar.
+fn display_of(window: &Window, monitor: &MonitorHandle) -> Display {
+    let scale = window.scale_factor();
+    debug_assert!(
+        scale > 0.0,
+        "the platform reported a scale factor of {scale}"
+    );
+    // A platform that keeps window positions from clients (Wayland) places the window at the origin, as
+    // Chromium reports it there.
+    let at = window
+        .outer_position()
+        .unwrap_or(PhysicalPosition::new(0, 0));
+    let inner_at = window.inner_position().unwrap_or(at);
+    let monitor = Rect::of(monitor.position(), monitor.size(), scale);
+    Display {
+        inner: Rect::of(inner_at, window.inner_size(), scale),
+        outer: Rect::of(at, window.outer_size(), scale),
+        monitor,
+        work_area: monitor,
+        scale_factor: scale,
+        depth: 24,
+    }
 }
 
 /// A pointer button, in the order UI Events §5.2.1.1 numbers `MouseEvent.button`.
@@ -58,6 +122,8 @@ pub trait Shell {
     fn input(&mut self, input: Input);
     /// A `Waker` was woken: another thread handed the shell something. Answers whether to repaint.
     fn woken(&mut self) -> bool;
+    /// The window opened on `display`, before any other call but `woken`.
+    fn opened(&mut self, display: Display);
     /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major.
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32);
     /// The person closed the window; the loop ends after this.
@@ -105,13 +171,22 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
         if self.open.is_some() {
             return;
         }
+        let monitor = el
+            .primary_monitor()
+            .or_else(|| el.available_monitors().next())
+            .expect("the platform reports no monitor to open the host's window on");
+        // Maximised; the size and position are the monitor's for a platform with no window manager to maximise it.
         let attrs = Window::default_attributes()
             .with_title(self.spec.title.clone())
-            .with_inner_size(LogicalSize::new(self.spec.width, self.spec.height));
+            .with_position(monitor.position())
+            .with_inner_size(monitor.size())
+            .with_maximized(true);
         let window = Rc::new(
             el.create_window(attrs)
                 .unwrap_or_else(|e| panic!("the platform refused the host's window: {e}")),
         );
+        let on = window.current_monitor().unwrap_or(monitor);
+        self.shell.opened(display_of(&window, &on));
         let context = softbuffer::Context::new(window.clone())
             .unwrap_or_else(|e| panic!("the platform refused a presentation context: {e}"));
         let surface = softbuffer::Surface::new(&context, window.clone())

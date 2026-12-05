@@ -1,4 +1,4 @@
-//! The engine process protocol, version 16: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 17: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 16;
+pub const VERSION: u16 = 17;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -166,6 +166,9 @@ pub enum Call {
     SetPresented,
     /// qjs_set_popups_allowed: the profile's popups content setting allows popups; stated before Init.
     SetPopupsAllowed,
+    /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; stated before
+    /// Init and answered by the record's refusal, empty when adopted.
+    AdoptEnvironment(Vec<u8>),
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -203,7 +206,8 @@ impl Call {
             | Call::Level1Account
             | Call::ResultNext
             | Call::ParkNext
-            | Call::Request(_) => AnswerType::Bytes,
+            | Call::Request(_)
+            | Call::AdoptEnvironment(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
             | Call::SetArrival(_)
             | Call::Begin { .. }
@@ -376,6 +380,7 @@ const NOVELTY_TAKE: u8 = 41;
 const RECORD_TAKE: u8 = 42;
 const LEVEL1_ACCOUNT: u8 = 43;
 const SET_POPUPS_ALLOWED: u8 = 44;
+const ADOPT_ENVIRONMENT: u8 = 45;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -603,6 +608,7 @@ impl Call {
             Call::SetObservedWorld => bare(SET_OBSERVED_WORLD),
             Call::SetPresented => bare(SET_PRESENTED),
             Call::SetPopupsAllowed => bare(SET_POPUPS_ALLOWED),
+            Call::AdoptEnvironment(b) => one(ADOPT_ENVIRONMENT, b),
             Call::SetAttackerSite(b) => one(SET_ATTACKER_SITE, b),
             Call::SetBinaryDigest(b) => one(SET_BINARY_DIGEST, b),
             Call::ReceiveCookies(b) => one(RECEIVE_COOKIES, b),
@@ -817,6 +823,7 @@ impl Call {
             SET_OBSERVED_WORLD => Call::SetObservedWorld,
             SET_PRESENTED => Call::SetPresented,
             SET_POPUPS_ALLOWED => Call::SetPopupsAllowed,
+            ADOPT_ENVIRONMENT => Call::AdoptEnvironment(r.bytes()?),
             SET_ATTACKER_SITE => Call::SetAttackerSite(r.bytes()?),
             SET_BINARY_DIGEST => Call::SetBinaryDigest(r.bytes()?),
             RECEIVE_COOKIES => Call::ReceiveCookies(r.bytes()?),
@@ -1164,6 +1171,7 @@ mod tests {
             Call::SetObservedWorld,
             Call::SetPresented,
             Call::SetPopupsAllowed,
+            Call::AdoptEnvironment(b"viewport-size 0 1280,720".to_vec()),
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

@@ -5,6 +5,7 @@
 
 #include "check.h"
 #include "cutils.h"   /* js__gettimeofday_us: the wall clock, read only under env_record_draw */
+#include "core/frame/display.h"   /* the display's forms and the modelled display's draws */
 #include "solver/concolic.h"   /* the running flow's read bits ride its constraint blob */
 #include "solver/env_record.h"
 #include "solver/flow.h"       /* flow_running: whose path a read is */
@@ -14,6 +15,7 @@ typedef struct {
     EnvApi api;
     uint32_t call;
     char *value;     /* owned */
+    int stated;      /* adopted before the first ask, rather than drawn */
 } EnvEntry;
 
 static EnvEntry *g_env;
@@ -60,6 +62,13 @@ static const struct {
     char *(*draw)(void);
 } ENV_APIS[ENV_API_N] = {
     [ENV_WALL_CLOCK] = { "wall-clock", wall_clock_form, wall_clock_draw },
+    [ENV_VIEWPORT_SIZE] = { "viewport-size", display_size_form, display_draw_viewport_size },
+    [ENV_DEVICE_SCALE_FACTOR] = { "device-scale-factor", display_scale_form, display_draw_device_scale_factor },
+    [ENV_WINDOW_RECT] = { "window-rect", display_rect_form, display_draw_window_rect },
+    [ENV_SCREEN_RECT] = { "screen-rect", display_rect_form, display_draw_screen_rect },
+    [ENV_SCREEN_AVAILABLE_RECT] = { "screen-available-rect", display_rect_form,
+                                    display_draw_screen_available_rect },
+    [ENV_SCREEN_DEPTH] = { "screen-depth", display_depth_form, display_draw_screen_depth },
 };
 
 static EnvEntry *env_find(EnvApi api, uint32_t call) {
@@ -99,6 +108,7 @@ const char *env_record_answer(EnvApi api, uint32_t call) {
         g_drawing = api;
         v = ENV_APIS[api].draw();
         g_drawing = ENV_API_N;
+        DCHECK(ENV_APIS[api].form(v) == NULL, "an environment API's host draw answered outside its own form");
         e = env_insert(api, call, v);
     }
     return e->value;
@@ -131,7 +141,15 @@ void env_record_adopt(const char *api, uint32_t call, const char *value) {
     if (env_find((EnvApi)env_api_of(api), call)) return;
     v = reclaim_strdup(value);
     CHECK(v != NULL, "env_record: OOM adopting an entry");
-    env_insert((EnvApi)env_api_of(api), call, v);
+    env_insert((EnvApi)env_api_of(api), call, v)->stated = 1;
+}
+
+int env_record_stated(EnvApi api) {
+    const EnvEntry *e;
+
+    DCHECK((unsigned)api < ENV_API_N, "a statement of an environment API the record does not enumerate");
+    e = env_find(api, 0);
+    return e && e->stated;
 }
 
 /* One `api call value` line of `text` at `*at`, advancing past it: 1, 0 at the end, or -1 when malformed. */

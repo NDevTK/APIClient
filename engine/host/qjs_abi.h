@@ -156,8 +156,8 @@ QJS_EXPORT void qjs_set_attacker_site(const char *site);
 /* A verify session's recipe (hex) as this instance's one frontier member under its marker, stated before
    qjs_begin; "" when queued, else the refusal (main.c). */
 QJS_EXPORT const char *qjs_refire(const char *recipe_hex, const char *marker);
-/* A resumed residue's environment, `api call value` lines, stated after qjs_init and before qjs_receive_cookies;
-   "" when adopted, else the refusal (main.c). */
+/* The environment the instance runs under (the person's display, a resumed residue's values), `api call value`
+   lines, stated before qjs_init; "" when adopted, else the refusal (main.c). */
 QJS_EXPORT const char *qjs_adopt_environment(const char *lines);
 /* Set-Cookie [URL, field] pairs (JSON) for this agent's jar, stated after qjs_init (main.c). */
 QJS_EXPORT void qjs_receive_cookies(const char *pairs_json);

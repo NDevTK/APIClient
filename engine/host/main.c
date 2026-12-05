@@ -128,9 +128,6 @@ static int                  g_begun;
    that does not fork. Stated before qjs_init, so every realm is built under one answer. */
 static int                  g_observed_world;
 static int                  g_done;
-/* Whether qjs_receive_cookies has run: the jar's first receipt may read the clock, so an environment is stated
-   before it. */
-static int                  g_cookies_received;
 
 /* The document this instance last answered with, in pages (core/json_buf.h), and the next page qjs_result_next
  * hands out. The trusted zone's binding copies each page's C string and drops the address, so this file frees
@@ -1317,6 +1314,9 @@ QJS_EXPORT void qjs_set_presented(void)
     DCHECK(g_observed_world, "a window was said to present an instance that does not run the person's world — "
                              "only the person's own world is shown to them");
     DCHECK(!g_begun, "a window's presentation was stated after the frontier was seeded");
+    for (int a = ENV_VIEWPORT_SIZE; a <= ENV_SCREEN_DEPTH; a++)
+        DCHECKF(env_record_stated((EnvApi)a), "a window presents an instance whose display entry %d the host did not state "
+                "before qjs_init, so the page ran under the modelled display rather than the window's", (int)a);
     engine_set_presented();
 }
 
@@ -1334,26 +1334,23 @@ QJS_EXPORT void qjs_receive_cookies(const char *pairs_json)
            "qjs_receive_cookies ran with a flow's stamp or capture route up — the fields would land in that "
            "flow's delta rather than in the jar every timeline of the agent shares");
     CHECK(pairs_json != NULL, "qjs_receive_cookies was handed no list");
-    g_cookies_received = 1;
     list = JS_ParseJSON(g_ctx, pairs_json, strlen(pairs_json), "<set-cookie pairs>");
     CHECK(!JS_IsException(list), "the trusted zone's Set-Cookie list is not JSON");
     cookie_jar_receive_http_pairs(g_ctx, list);
     JS_FreeValue(g_ctx, list);
 }
 
-/* The environment a resumed residue ran under (solver/env_record.h): the result's `environment` the trusted zone
-   stored beside the residue, one `api call value` line per entry, adopted after qjs_init and before
-   qjs_receive_cookies and qjs_begin. A cookie with an expiry is the instance's first read of the clock, so an
-   environment stated after the jar's first receipt would meet a reading the jar had already drawn. The lines are
-   input the zone carried: "" when adopted, else the record's refusal. */
+/* The environment this instance runs under (solver/env_record.h), one `api call value` line per entry: the
+   person's display and every other value a host states, or a resumed residue's stored `environment`. Adopted
+   before qjs_init, because the first realm reads the display when it mints the Screen members, and a value
+   asked before its statement is drawn. The lines are input the zone carried: "" when adopted, else the
+   record's refusal. */
 QJS_EXPORT const char *qjs_adopt_environment(const char *lines)
 {
     const char *why;
 
-    DCHECK(g_ctx != NULL, "qjs_adopt_environment ran before qjs_init built the agent whose record it writes");
-    DCHECK(!g_cookies_received && !g_begun,
-           "qjs_adopt_environment ran after the jar received cookies or the frontier was seeded, either of which "
-           "may already have read the environment it states");
+    DCHECK(g_ctx == NULL, "qjs_adopt_environment ran after qjs_init, whose realm may already have read the "
+                          "environment it states");
     CHECK(lines != NULL, "qjs_adopt_environment was handed no text");
     why = env_record_adopt_lines(lines);
     return why ? why : "";
