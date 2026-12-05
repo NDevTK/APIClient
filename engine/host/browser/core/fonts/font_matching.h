@@ -4,10 +4,21 @@
  * a generic family to "the appropriate font family name to be used" and any other name "among fonts defined
  * via @font-face rules and then among available installed fonts (this may include font aliases)" by §5.1
  * "Localized name matching". The `@font-face` half and the load it starts are core/css/css_font_selector.h's;
- * a face it loads is not yet one this walk can select, so the list here holds installed faces only. Every
- * installed face is one regular face of its family, so the family walk gives an ordered set of faces:
- * FontFallbackList, Blink's name for it. A character takes the first face whose character map contains it,
- * then §5.2's "installed font fallback procedure", then the missing glyph of the first available font. */
+ * a face it loads is not yet one this walk can select, so the list here holds installed faces only. Each
+ * matched family is narrowed to one face by the element's computed `font-weight`, so the family walk gives an
+ * ordered set of faces: FontFallbackList, Blink's name for it. A character takes the first face whose character
+ * map contains it, then §5.2's "installed font fallback procedure", then the missing glyph of the first
+ * available font. */
+/* An installed family's face is the one Chrome 155's font manager returns, not §5.2's narrowing, which differs
+ * where a page can see it. §5.2 checks weights above a desired weight over 500 first, so a family of a 400 and a
+ * 700 face answers 501 with the 700 face. Chrome on Linux asks fontconfig for the nearest weight on fontconfig's
+ * scale, onto which Skia maps the CSS weight piecewise-linearly and truncates (SkFontConfigInterface_direct.cpp
+ * fcpattern_from_skfontstyle): Liberation Sans, Liberation Serif and DejaVu Sans draw their regular face through
+ * weight 549.75 and their bold face from 550, where the two are equidistant (Chrome for Testing 155.0.8059.84,
+ * paint6-chrome/weight.html under the oracle fontconfig). For a weight of at least Blink's kBoldThreshold, 600,
+ * a character the family faces lack takes the first family's regular face, and character fallback takes the
+ * fallback family's regular face whatever the weight (Chrome 155 draws U+2031 in a bold Liberation Sans run at
+ * DejaVu Sans's regular advance; paint6-chrome/fallback.html). */
 /* The content language (core/dom/element_language.h) takes part as Chrome 155's does on Linux, measured with the
  * pinned Noto Sans CJK collection as its only face for these scripts: Blink's LocaleToScriptCodeForFontSelection
  * (core/fonts/locale_to_script_mapping.h) gives the script, and Japanese, Korean, Simplified or Traditional Han
@@ -19,10 +30,13 @@
  * `font-family` as the standard-font generic rather than the name "Times New Roman", resolved per script here.
  * Absence shows as: Latin text of a `lang="ja"` element with no `font-family` drawn in Liberation Serif where
  * Chrome draws it in Noto Sans CJK JP. */
-/* NAMED RESIDUAL. Not covered: `font-weight`/`font-style`/`font-width` selection within an installed family,
- * since no installed family has a second face. Next diff builds: a bold and an italic face per family with
- * §5.2's narrowing steps. Absence shows as bold or italic text measuring at its regular face's advances in
- * this engine where Chrome's are wider. */
+/* NAMED RESIDUAL. Not covered: Chrome's synthetic bold, which Blink's FontPlatformData applies to a regular face
+ * drawn for a weight of 600 or more by the two fallback steps, or for a family face more than 200 below the
+ * weight. Next diff builds: the flag beside the face and the emboldened outline it paints. Absence shows as such
+ * characters drawn at regular stroke width where Chrome thickens them (advances are unchanged). */
+/* NAMED RESIDUAL. Not covered: `font-style`/`font-width` selection, since no installed family has an italic,
+ * oblique or width face. Next diff builds: the italic faces and Chrome's synthetic oblique. Absence shows as
+ * italic text drawn upright at its regular face's advances where Chrome's are the italic face's. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_FONT_MATCHING_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_FONT_MATCHING_H
 
@@ -41,20 +55,27 @@ typedef struct {
        puts the face first in the installed fallback). */
     InstalledFont cjk;
     bool cjk_language;
+    /* The computed `font-weight` the families were narrowed by, and the regular face of the list's first
+       family, which a weight of at least 600 asks before character fallback (INSTALLED_FONT_COUNT when the
+       first item names no installed family). */
+    double weight;
+    InstalledFont standard;
 } FontFallbackList;
 
 /* §5.2's family walk over `computed_family`, an element's computed `font-family` (css-fonts-4 §2.1, "as
-   specified"), into `*out`, for content in language `lang[0, lang_len)` (NULL when unknown). A value outside
-   §2.1's grammar is this codebase's computed value having gone wrong, and crashes. */
-void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, FontFallbackList *out);
+   specified"), into `*out`, for content in language `lang[0, lang_len)` (NULL when unknown) at computed
+   `font-weight` `weight` (§2.2, [1, 1000], asserted). A value outside §2.1's grammar is this codebase's
+   computed value having gone wrong, and crashes. */
+void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, double weight,
+                           FontFallbackList *out);
 
-/* §5.2's installed half for one item of the family list: the face a generic family resolves to, or the face
-   a family name or alias names by §5.1, for content in `lang` (as font_matching_resolve's). Exactly one of
-   `generic` and `name` is non-NULL (asserted). False when the item names no installed face. */
+/* §5.2's installed half for one item of the family list: the face, at `weight` (as font_matching_resolve's),
+   of the family a generic family resolves to or a family name or alias names by §5.1, for content in `lang`.
+   Exactly one of `generic` and `name` is non-NULL (asserted). False when the item names no installed family. */
 bool font_matching_installed_family(const char *generic, const char *name, const char *lang, size_t lang_len,
-                                    InstalledFont *out);
+                                    double weight, InstalledFont *out);
 
-/* css-fonts-4 §4.3.3.1 "Local font fallback": the installed face a `local()` item names. A face's own name
+/* css-fonts-4 §4.3.3.1 "Local font fallback": the installed face a `local()` item names. A face's full name
    only, by §5.1's caseless match; an alias is a `font-family` substitution and names no face. */
 bool font_matching_installed_face_named(const char *name, InstalledFont *out);
 
@@ -63,9 +84,10 @@ bool font_matching_installed_face_named(const char *name, InstalledFont *out);
    available)". Installed faces have no unicode-range, so it is the list's first face. */
 InstalledFont font_matching_first_available(const FontFallbackList *l);
 
-/* The face §5.2 renders `cp` with: the first face of `l` whose character map contains it, else the installed
-   font fallback, else the first available font, whose .notdef is §5.2's "missing character glyph from a
-   default font". `cp` is a Unicode scalar value (asserted). */
+/* The face §5.2 renders `cp` with: the first face of `l` whose character map contains it, else at a weight of
+   600 or more `l`'s standard face if it does, else the installed font fallback, else the first available font,
+   whose .notdef is §5.2's "missing character glyph from a default font". `cp` is a Unicode scalar value
+   (asserted). */
 InstalledFont font_matching_font_for_character(const FontFallbackList *l, uint32_t cp);
 
 #endif

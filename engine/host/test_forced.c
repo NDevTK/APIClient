@@ -49774,7 +49774,7 @@ TF_UNIT void font_matching_language_selftest(void)
         FontFallbackList l;
         InstalledFont got[3];
 
-        font_matching_resolve(family, ROW[i].lang, strlen(ROW[i].lang), &l);
+        font_matching_resolve(family, ROW[i].lang, strlen(ROW[i].lang), 400.0, &l);
         got[0] = font_matching_font_for_character(&l, 0x9AA8);
         got[1] = font_matching_font_for_character(&l, 0x3042);
         got[2] = font_matching_font_for_character(&l, 0xAC00);
@@ -49787,6 +49787,51 @@ TF_UNIT void font_matching_language_selftest(void)
                installed_font_family(ROW[i].kana), installed_font_family(ROW[i].hangul));
     }
     free(family);
+}
+
+/* css-fonts-4 §5.2 over the installed families at a computed `font-weight`: the face Chrome for Testing
+   155.0.8059.84 draws each character with under the oracle fontconfig, read off its advance
+   (paint6-chrome/weight.html and fallback.html in the lane scratchpad). */
+TF_UNIT void font_matching_weight_selftest(void)
+{
+    static const struct { const char *family; double weight; uint32_t cp; InstalledFont want; } ROW[] = {
+        { "sans-serif", 100, 'H', INSTALLED_FONT_LIBERATION_SANS },
+        { "sans-serif", 500, 'H', INSTALLED_FONT_LIBERATION_SANS },
+        { "sans-serif", 549.75, 'H', INSTALLED_FONT_LIBERATION_SANS },
+        { "sans-serif", 550, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD },
+        { "sans-serif", 700, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD },
+        { "sans-serif", 1000, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD },
+        { "serif", 549, 'H', INSTALLED_FONT_LIBERATION_SERIF },
+        { "serif", 550, 'H', INSTALLED_FONT_LIBERATION_SERIF_BOLD },
+        { "system-ui", 549, 'H', INSTALLED_FONT_DEJAVU_SANS },
+        { "system-ui", 550, 'H', INSTALLED_FONT_DEJAVU_SANS_BOLD },
+        { "\"DejaVu Sans\"", 550, 0x2031, INSTALLED_FONT_DEJAVU_SANS_BOLD },
+        /* Character fallback takes the fallback family's regular face at every weight. */
+        { "\"Liberation Sans\"", 549, 0x2031, INSTALLED_FONT_DEJAVU_SANS },
+        { "\"Liberation Sans\"", 700, 0x2031, INSTALLED_FONT_DEJAVU_SANS },
+        /* At 600 or more, a character the bold face lacks takes the first family's regular face. */
+        { "\"DejaVu Sans\"", 700, 0x1D5A0, INSTALLED_FONT_DEJAVU_SANS },
+    };
+    InstalledFont face;
+
+    for (size_t i = 0; i < COUNTOF(ROW); i++) {
+        FontFallbackList l;
+        InstalledFont got;
+
+        font_matching_resolve(ROW[i].family, NULL, 0, ROW[i].weight, &l);
+        got = font_matching_font_for_character(&l, ROW[i].cp);
+        printf("@FONTWEIGHT {\"family\":%s,\"weight\":%g,\"cp\":\"%04X\",\"got\":\"%s\"}\n",
+               ROW[i].family[0] == '"' ? ROW[i].family : "\"generic\"", ROW[i].weight, (unsigned)ROW[i].cp,
+               installed_font_full_name(got));
+        CHECKF(got == ROW[i].want, "`font: %g %s` draws U+%04X with %s where Chrome 155 draws %s", ROW[i].weight,
+               ROW[i].family, (unsigned)ROW[i].cp, installed_font_full_name(got),
+               installed_font_full_name(ROW[i].want));
+    }
+    /* css-fonts-4 §4.3.3.1's `local()` names a face by its full name, caselessly. */
+    CHECK(font_matching_installed_face_named("dejavu sans bold", &face) && face == INSTALLED_FONT_DEJAVU_SANS_BOLD,
+          "local(\"dejavu sans bold\") does not name DejaVu Sans Bold");
+    CHECK(font_matching_installed_face_named("Liberation Sans", &face) && face == INSTALLED_FONT_LIBERATION_SANS,
+          "local(\"Liberation Sans\") does not name the regular face");
 }
 
 /* css-text-decor-3 §2's line-through: its top lroundf(line-over + 2A/3 - T/2), A the rounded ascent and T =
@@ -55942,6 +55987,7 @@ int main(int argc, char **argv) {
     box_paint_overline_selftest(ctx, dom);
     box_paint_line_through_selftest(ctx, dom);
     font_matching_language_selftest();
+    font_matching_weight_selftest();
     painted_frame_graph_selftest(ctx, dom);
     /* AND THE SAME ENTRY OVER TWO DOCUMENTS THIS FILE WRITES — the half that reaches
        `display_list_append`. It needs a RECORD on the element's document and no navigable at all; see the

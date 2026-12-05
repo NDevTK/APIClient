@@ -512,6 +512,7 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
     bool parsed, any_web = false;
     size_t i, lang_len;
     const char *lang = element_language(style, &lang_len);
+    double weight;
 
     DCHECK(style != NULL && style->node.owner_document != NULL,
            "css-fonts-4 §5.2's walk was asked for no element or one with no node document");
@@ -524,6 +525,7 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
     w->ctx = document_realm_of(doc);
     DCHECK(w->ctx != NULL, "an element being laid out is in a document with no realm record");
     family = css_computed_value(style, "font-family");
+    weight = css_computed_font_weight(style);
     parsed = css_font_family_list(family, &list);
     DCHECKF(parsed, "an element's computed `font-family` `%s` is outside css-fonts-4 §2.1's grammar", family);
     free(family);
@@ -541,7 +543,7 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
             fam.web = true;
             any_web = true;
             sel_push_family(w, fam);
-        } else if (font_matching_installed_family(list.v[i].generic, list.v[i].name, lang, lang_len,
+        } else if (font_matching_installed_family(list.v[i].generic, list.v[i].name, lang, lang_len, weight,
                                                   &fam.installed)) {
             sel_push_family(w, fam);
         }

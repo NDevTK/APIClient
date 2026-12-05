@@ -456,9 +456,11 @@ CssPx css_used_line_height_px(lxb_dom_element_t *el);
 CssPx css_font_ascent_px(lxb_dom_element_t *el);
 CssPx css_font_descent_px(lxb_dom_element_t *el);
 
-/* css-fonts-4 §5.2 "Matching font styles" over `el`'s computed `font-family`: the installed faces it names,
-   in order (core/fonts/font_matching.h), and its first available font. */
+/* css-fonts-4 §5.2 "Matching font styles" over `el`'s computed `font-family` at its computed `font-weight`: the
+   installed faces it names, in order (core/fonts/font_matching.h), and its first available font. */
 void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out);
+/* css-fonts-4 §2.2's computed `font-weight` of `el`: "a number". */
+double css_computed_font_weight(lxb_dom_element_t *el);
 InstalledFont css_first_available_font(lxb_dom_element_t *el);
 
 /* The same walk over the initial `font-family`, which css-values-4 §6.1.1 sends a font-relative unit to

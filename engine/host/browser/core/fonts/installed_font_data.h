@@ -11,6 +11,14 @@ extern const unsigned char DEJAVU_SANS_MONO_SFNT[];
 extern const unsigned int DEJAVU_SANS_MONO_SFNT_LEN;
 extern const unsigned char DEJAVU_SANS_SFNT[];
 extern const unsigned int DEJAVU_SANS_SFNT_LEN;
+extern const unsigned char LIBERATION_SERIF_BOLD_SFNT[];
+extern const unsigned int LIBERATION_SERIF_BOLD_SFNT_LEN;
+extern const unsigned char LIBERATION_SANS_BOLD_SFNT[];
+extern const unsigned int LIBERATION_SANS_BOLD_SFNT_LEN;
+extern const unsigned char DEJAVU_SANS_MONO_BOLD_SFNT[];
+extern const unsigned int DEJAVU_SANS_MONO_BOLD_SFNT_LEN;
+extern const unsigned char DEJAVU_SANS_BOLD_SFNT[];
+extern const unsigned int DEJAVU_SANS_BOLD_SFNT_LEN;
 extern const unsigned char NOTO_SANS_CJK_SFNT[];
 extern const unsigned int NOTO_SANS_CJK_SFNT_LEN;
 

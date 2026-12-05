@@ -5,10 +5,11 @@
  * Noto Sans CJK region a character falls back to, is core/fonts/font_matching.c's; this component owns only the
  * faces and their parsed tables.
  *
- * X(id, family, fact, bytes, index): `family` is the face's own family name (core/fonts/font_matching.c matches
- * it by css-fonts-4 §5.1 "Localized name matching"), `fact` the suffix of the face's environment facts
- * (core/frame/viewport.c), `bytes` the embedded file and `index` the face's position in it (a font collection's
- * TTCHeader order; 0 for a single font). */
+ * X(id, family, full, fact, bytes, index): `family` is the face's own family name (core/fonts/font_matching.c
+ * matches it by css-fonts-4 §5.1 "Localized name matching"), `full` its full name (the input face's 'name' ID 4,
+ * which the subsets drop; css-fonts-4 §4.3.3.1's `local()` matches it), `fact` the suffix of the face's
+ * environment facts (core/frame/viewport.c), `bytes` the embedded file and `index` the face's position in it (a
+ * font collection's TTCHeader order; 0 for a single font). A family's faces differ by their 'OS/2' usWeightClass. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_INSTALLED_FONT_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_INSTALLED_FONT_H
 
@@ -16,31 +17,40 @@
 
 #include "core/fonts/open_type_metrics.h"
 
-#define INSTALLED_FONT_LIST(X)                                                                       \
-    X(LIBERATION_SERIF,   "Liberation Serif",   "liberationSerif", LIBERATION_SERIF_SFNT, 0)         \
-    X(LIBERATION_SANS,    "Liberation Sans",    "liberationSans",  LIBERATION_SANS_SFNT, 0)          \
-    X(DEJAVU_SANS_MONO,   "DejaVu Sans Mono",   "dejaVuSansMono",  DEJAVU_SANS_MONO_SFNT, 0)         \
-    X(DEJAVU_SANS,        "DejaVu Sans",        "dejaVuSans",      DEJAVU_SANS_SFNT, 0)              \
-    X(NOTO_SANS_CJK_JP,   "Noto Sans CJK JP",   "notoSansCjkJp",   NOTO_SANS_CJK_SFNT, 0)            \
-    X(NOTO_SANS_CJK_KR,   "Noto Sans CJK KR",   "notoSansCjkKr",   NOTO_SANS_CJK_SFNT, 1)            \
-    X(NOTO_SANS_CJK_SC,   "Noto Sans CJK SC",   "notoSansCjkSc",   NOTO_SANS_CJK_SFNT, 2)            \
-    X(NOTO_SANS_CJK_TC,   "Noto Sans CJK TC",   "notoSansCjkTc",   NOTO_SANS_CJK_SFNT, 3)            \
-    X(NOTO_SANS_CJK_HK,   "Noto Sans CJK HK",   "notoSansCjkHk",   NOTO_SANS_CJK_SFNT, 4)            \
-    X(NOTO_SANS_MONO_CJK_JP, "Noto Sans Mono CJK JP", "notoSansMonoCjkJp", NOTO_SANS_CJK_SFNT, 5)   \
-    X(NOTO_SANS_MONO_CJK_KR, "Noto Sans Mono CJK KR", "notoSansMonoCjkKr", NOTO_SANS_CJK_SFNT, 6)   \
-    X(NOTO_SANS_MONO_CJK_SC, "Noto Sans Mono CJK SC", "notoSansMonoCjkSc", NOTO_SANS_CJK_SFNT, 7)   \
-    X(NOTO_SANS_MONO_CJK_TC, "Noto Sans Mono CJK TC", "notoSansMonoCjkTc", NOTO_SANS_CJK_SFNT, 8)   \
-    X(NOTO_SANS_MONO_CJK_HK, "Noto Sans Mono CJK HK", "notoSansMonoCjkHk", NOTO_SANS_CJK_SFNT, 9)
+#define INSTALLED_FONT_LIST(X)                                                                                                  \
+    X(LIBERATION_SERIF, "Liberation Serif", "Liberation Serif", "liberationSerif", LIBERATION_SERIF_SFNT, 0)                    \
+    X(LIBERATION_SANS, "Liberation Sans", "Liberation Sans", "liberationSans", LIBERATION_SANS_SFNT, 0)                         \
+    X(DEJAVU_SANS_MONO, "DejaVu Sans Mono", "DejaVu Sans Mono", "dejaVuSansMono", DEJAVU_SANS_MONO_SFNT, 0)                     \
+    X(DEJAVU_SANS, "DejaVu Sans", "DejaVu Sans", "dejaVuSans", DEJAVU_SANS_SFNT, 0)                                             \
+    X(NOTO_SANS_CJK_JP, "Noto Sans CJK JP", "Noto Sans CJK JP", "notoSansCjkJp", NOTO_SANS_CJK_SFNT, 0)                         \
+    X(NOTO_SANS_CJK_KR, "Noto Sans CJK KR", "Noto Sans CJK KR", "notoSansCjkKr", NOTO_SANS_CJK_SFNT, 1)                         \
+    X(NOTO_SANS_CJK_SC, "Noto Sans CJK SC", "Noto Sans CJK SC", "notoSansCjkSc", NOTO_SANS_CJK_SFNT, 2)                         \
+    X(NOTO_SANS_CJK_TC, "Noto Sans CJK TC", "Noto Sans CJK TC", "notoSansCjkTc", NOTO_SANS_CJK_SFNT, 3)                         \
+    X(NOTO_SANS_CJK_HK, "Noto Sans CJK HK", "Noto Sans CJK HK", "notoSansCjkHk", NOTO_SANS_CJK_SFNT, 4)                         \
+    X(NOTO_SANS_MONO_CJK_JP, "Noto Sans Mono CJK JP", "Noto Sans Mono CJK JP", "notoSansMonoCjkJp", NOTO_SANS_CJK_SFNT, 5)      \
+    X(NOTO_SANS_MONO_CJK_KR, "Noto Sans Mono CJK KR", "Noto Sans Mono CJK KR", "notoSansMonoCjkKr", NOTO_SANS_CJK_SFNT, 6)      \
+    X(NOTO_SANS_MONO_CJK_SC, "Noto Sans Mono CJK SC", "Noto Sans Mono CJK SC", "notoSansMonoCjkSc", NOTO_SANS_CJK_SFNT, 7)      \
+    X(NOTO_SANS_MONO_CJK_TC, "Noto Sans Mono CJK TC", "Noto Sans Mono CJK TC", "notoSansMonoCjkTc", NOTO_SANS_CJK_SFNT, 8)      \
+    X(NOTO_SANS_MONO_CJK_HK, "Noto Sans Mono CJK HK", "Noto Sans Mono CJK HK", "notoSansMonoCjkHk", NOTO_SANS_CJK_SFNT, 9)      \
+    X(LIBERATION_SERIF_BOLD, "Liberation Serif", "Liberation Serif Bold", "liberationSerifBold", LIBERATION_SERIF_BOLD_SFNT, 0) \
+    X(LIBERATION_SANS_BOLD, "Liberation Sans", "Liberation Sans Bold", "liberationSansBold", LIBERATION_SANS_BOLD_SFNT, 0)      \
+    X(DEJAVU_SANS_MONO_BOLD, "DejaVu Sans Mono", "DejaVu Sans Mono Bold", "dejaVuSansMonoBold", DEJAVU_SANS_MONO_BOLD_SFNT, 0)  \
+    X(DEJAVU_SANS_BOLD, "DejaVu Sans", "DejaVu Sans Bold", "dejaVuSansBold", DEJAVU_SANS_BOLD_SFNT, 0)
 
 typedef enum {
-#define INSTALLED_FONT_ID(id, family, fact, bytes, index) INSTALLED_FONT_##id,
+#define INSTALLED_FONT_ID(id, family, full, fact, bytes, index) INSTALLED_FONT_##id,
     INSTALLED_FONT_LIST(INSTALLED_FONT_ID)
 #undef INSTALLED_FONT_ID
     INSTALLED_FONT_COUNT
 } InstalledFont;
 
-/* The face's family name, ASCII (asserted by core/fonts/font_matching.c's caseless match). */
+/* The face's family name and full name, ASCII (asserted by core/fonts/font_matching.c's caseless match). */
 const char *installed_font_family(InstalledFont f);
+const char *installed_font_full_name(InstalledFont f);
+
+/* The face's weight: its 'OS/2' usWeightClass, which every installed face carries (installed_font_init
+   CHECKs it). */
+unsigned installed_font_weight(InstalledFont f);
 
 /* Reads every face's tables and makes its HarfBuzz font (core/fonts/harfbuzz_shaper.h), once per
    process: core/platform.c's declare column calls it before any flow, and a later runtime's finds them read.

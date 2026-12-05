@@ -223,7 +223,7 @@ static const struct { const char *member; bool presented; } VIEWPORT_FACT[CSS_EN
     /* CSS 2.1 §10.8.1's `D`, the other half of the pair. Two rows for one face is the same answer this table
        gives the viewport, whose width and height are also one rectangle and also two facts: what decides it is
        whether a page can read them APART, and `1cap` against `1lh` is exactly that subtraction. */
-#define VIEWPORT_FONT_FACT_NAMES(id, family, fact, bytes, index)            \
+#define VIEWPORT_FONT_FACT_NAMES(id, family, full, fact, bytes, index)            \
     [CSS_ENV_FONT_ASCENT_##id]  = { "fontAscent." fact,  false },    \
     [CSS_ENV_FONT_DESCENT_##id] = { "fontDescent." fact, false },    \
     [CSS_ENV_FONT_LINE_GAP_##id] = { "fontLineGap." fact, false },

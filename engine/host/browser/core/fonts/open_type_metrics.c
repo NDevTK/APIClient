@@ -469,6 +469,7 @@ bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_
        cannot load. */
     m->has_os2 = os2.found && os2.len >= 78;
     if (m->has_os2) {
+        m->os2_weight_class = ot_u16(m, os2.off + 4);
         m->os2_fs_selection = ot_u16(m, os2.off + 62);
         m->os2_typo_ascender = (int16_t)ot_u16(m, os2.off + 68);
         m->os2_typo_descender = (int16_t)ot_u16(m, os2.off + 70);

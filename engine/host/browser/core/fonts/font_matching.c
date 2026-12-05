@@ -1,6 +1,8 @@
 /* See font_matching.h. */
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
@@ -49,6 +51,52 @@ static const InstalledFont FONT_FALLBACK_ORDER[] = {
     INSTALLED_FONT_DEJAVU_SANS, INSTALLED_FONT_LIBERATION_SERIF, INSTALLED_FONT_LIBERATION_SANS,
     INSTALLED_FONT_DEJAVU_SANS_MONO,
 };
+
+/* Blink's kBoldThreshold: the weight from which the two fallback steps take a regular face (font_matching.h). */
+#define FONT_MATCHING_BOLD_THRESHOLD 600.0
+
+/* A CSS weight on fontconfig's FC_WEIGHT scale as Skia hands it to fontconfig: SkFontConfigInterface_direct.cpp's
+   fcpattern_from_skfontstyle maps it piecewise-linearly through this table (fontconfig.h's FC_WEIGHT_* values) in
+   float arithmetic and truncates to int. */
+static int fm_fc_weight(double css)
+{
+    static const struct { float css, fc; } R[] = {
+        { 100, 0 },   { 200, 40 },  { 300, 50 },  { 350, 55 },  { 380, 75 },  { 400, 80 },
+        { 500, 100 }, { 600, 180 }, { 700, 200 }, { 800, 205 }, { 900, 210 }, { 1000, 215 },
+    };
+    float v = (float)css;
+    size_t i;
+
+    if (v < R[0].css) return (int)R[0].fc;
+    for (i = 0; i + 1 < sizeof R / sizeof R[0]; i++)
+        if (v < R[i + 1].css)
+            return (int)(R[i].fc + (v - R[i].css) * (R[i + 1].fc - R[i].fc) / (R[i + 1].css - R[i].css));
+    return (int)R[sizeof R / sizeof R[0] - 1].fc;
+}
+
+/* The face of `family`'s family (any of its faces names it) at `weight`: the nearest on fontconfig's scale, the
+   heavier of two equidistant faces (font_matching.h). The rule is measured over families of a 400 and a 700
+   face, which every installed family is (asserted). */
+static InstalledFont fm_family_face(InstalledFont family, double weight)
+{
+    const char *name = installed_font_family(family);
+    InstalledFont best = INSTALLED_FONT_COUNT;
+    int want = fm_fc_weight(weight), best_d = INT_MAX, f;
+
+    for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
+        unsigned w = installed_font_weight((InstalledFont)f);
+        int d;
+
+        if (strcmp(installed_font_family((InstalledFont)f), name) != 0) continue;
+        DCHECKF(w == 400 || w == 700, "installed font %s has weight %u, outside the 400 and 700 faces Chrome "
+                "155's weight selection was measured over; measure the new face's family before installing it",
+                installed_font_full_name((InstalledFont)f), w);
+        d = abs(want - fm_fc_weight(w));
+        if (d < best_d || (d == best_d && w > installed_font_weight(best))) { best = (InstalledFont)f; best_d = d; }
+    }
+    DCHECK(best != INSTALLED_FONT_COUNT, "an installed face's own family holds no face");
+    return best;
+}
 
 /* The Noto Sans CJK face for content in `lang` (font_matching.h): true when the language's script is a CJK one. */
 static bool fm_cjk_face(const char *lang, size_t len, InstalledFont *out)
@@ -149,14 +197,19 @@ static void fm_language(FontFallbackList *l, const char *lang, size_t lang_len)
 }
 
 bool font_matching_installed_family(const char *generic, const char *name, const char *lang, size_t lang_len,
-                                    InstalledFont *out)
+                                    double weight, InstalledFont *out)
 {
     FontFallbackList l;
+    InstalledFont family;
 
     DCHECK((generic != NULL) != (name != NULL) && out != NULL,
            "css-fonts-4 §2.1's list item is exactly one of a generic family and a family name");
+    DCHECKF(weight >= 1.0 && weight <= 1000.0, "a computed font-weight %g is outside css-fonts-4 §2.2's [1, 1000]",
+            weight);
     fm_language(&l, lang, lang_len);
-    return generic != NULL ? fm_match_generic(generic, &l, out) : fm_match_name(name, out);
+    if (!(generic != NULL ? fm_match_generic(generic, &l, &family) : fm_match_name(name, &family))) return false;
+    *out = fm_family_face(family, weight);
+    return true;
 }
 
 bool font_matching_installed_face_named(const char *name, InstalledFont *out)
@@ -167,23 +220,28 @@ bool font_matching_installed_face_named(const char *name, InstalledFont *out)
     DCHECK(name != NULL && out != NULL, "css-fonts-4 §4.3.3.1's local face was asked for no name");
     if (!fm_fold_ascii(name, folded, sizeof folded)) return false;
     for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
-        bool ascii = fm_fold_ascii(installed_font_family((InstalledFont)f), installed, sizeof installed);
+        bool ascii = fm_fold_ascii(installed_font_full_name((InstalledFont)f), installed, sizeof installed);
 
-        DCHECKF(ascii, "installed font %s has a family name that is not ASCII",
-                installed_font_family((InstalledFont)f));
+        DCHECKF(ascii, "installed font %s has a full name that is not ASCII",
+                installed_font_full_name((InstalledFont)f));
         if (strcmp(folded, installed) == 0) { *out = (InstalledFont)f; return true; }
     }
     return false;
 }
 
-void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, FontFallbackList *out)
+void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, double weight,
+                           FontFallbackList *out)
 {
     CssFontFamilyList list = { 0 };
     bool parsed;
     size_t i;
 
     DCHECK(computed_family != NULL && out != NULL, "css-fonts-4 §5.2's family walk was asked of no value");
+    DCHECKF(weight >= 1.0 && weight <= 1000.0, "a computed font-weight %g is outside css-fonts-4 §2.2's [1, 1000]",
+            weight);
     out->n = 0;
+    out->weight = weight;
+    out->standard = INSTALLED_FONT_COUNT;
     fm_language(out, lang, lang_len);
     parsed = css_font_family_list(computed_family, &list);
     DCHECKF(parsed, "an element's computed `font-family` `%s` is outside css-fonts-4 §2.1's grammar. Its "
@@ -196,13 +254,15 @@ void font_matching_resolve(const char *computed_family, const char *lang, size_t
         unsigned k;
 
         if (!found) continue;
+        if (i == 0) out->standard = fm_family_face(face, 400.0);
+        face = fm_family_face(face, weight);
         for (k = 0; k < out->n && out->face[k] != face; k++) {}
         if (k == out->n) out->face[out->n++] = face;
     }
     css_font_family_list_free(&list);
     /* §5.2's "user agent's default font if none are available": a list that matched nothing renders with the
        default font, its characters included, before the installed font fallback is asked. */
-    if (out->n == 0) out->face[out->n++] = FONT_MATCHING_DEFAULT;
+    if (out->n == 0) out->face[out->n++] = fm_family_face(FONT_MATCHING_DEFAULT, weight);
 }
 
 InstalledFont font_matching_first_available(const FontFallbackList *l)
@@ -221,6 +281,10 @@ InstalledFont font_matching_font_for_character(const FontFallbackList *l, uint32
            "css-fonts-4 §5.2 was asked for a face for something that is not a Unicode scalar value");
     for (i = 0; i < l->n; i++)
         if (open_type_metrics_covers(installed_font_metrics(l->face[i]), cp)) return l->face[i];
+    /* Blink's FallbackOnStandardFontStyle: the first family at the normal weight, for a bold one. */
+    if (l->weight >= FONT_MATCHING_BOLD_THRESHOLD && l->standard != INSTALLED_FONT_COUNT &&
+        open_type_metrics_covers(installed_font_metrics(l->standard), cp))
+        return l->standard;
     /* §5.2: "If there are no more font families to be evaluated and no matching face has been found, then the
        user agent performs an installed font fallback procedure to find the best match for the character". The
        Noto Sans CJK face goes first for a CJK language and last otherwise (font_matching.h). */

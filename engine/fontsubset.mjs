@@ -1,7 +1,7 @@
 /* THE INSTALLED FACES' TABLES, TURNED INTO BYTES THE ENGINE SHIPS.
  *
  * css-fonts-4 §5 "Font Matching Algorithm" leaves "the set of installed fonts available to the Font Matching
- * Algorithm" to the user agent. This one's set is the four faces in FACES below, shipped in the binary, and
+ * Algorithm" to the user agent. This one's set is the faces in FACES below, shipped in the binary, and
  * nothing else; which family and generic each answers is core/fonts/font_matching.c's table, and
  * core/css/font_metrics.h states why the bytes may not come from the host filesystem, the host realm's own text
  * measurement, or the network.
@@ -21,20 +21,21 @@
  *   curl -sSLo dejavu-fonts-ttf-2.37.zip \
  *     https://sourceforge.net/projects/dejavu/files/dejavu/2.37/dejavu-fonts-ttf-2.37.zip/download
  *   # sha256 7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0a
- *   unzip -j dejavu-fonts-ttf-2.37.zip dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf
+ *   unzip -j dejavu-fonts-ttf-2.37.zip dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf \
+ *     dejavu-fonts-ttf-2.37/ttf/DejaVuSans-Bold.ttf
  *
  *   curl -sSLo fonts-liberation_2.1.5-3_all.deb \
  *     http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-liberation/fonts-liberation_2.1.5-3_all.deb
  *   # sha256 065c2ab1abc9108b17d401016dc594b79750904390f095845c93bb06e1153acc
  *   dpkg-deb -x fonts-liberation_2.1.5-3_all.deb fonts-liberation
- *   # fonts-liberation/usr/share/fonts/truetype/liberation/Liberation{Serif,Sans}-Regular.ttf
+ *   # fonts-liberation/usr/share/fonts/truetype/liberation/Liberation{Serif,Sans}-{Regular,Bold}.ttf
  *   # fonts-liberation/usr/share/doc/fonts-liberation/copyright is core/fonts/LICENSE.liberation, verbatim
  *
  *   curl -sSLo fonts-dejavu-mono_2.37-8_all.deb \
  *     http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-dejavu/fonts-dejavu-mono_2.37-8_all.deb
  *   # sha256 8a599d6553307db7ecb795d2f0e5a301e03234afc75c7358b0ba43466454c89a
  *   dpkg-deb -x fonts-dejavu-mono_2.37-8_all.deb fonts-dejavu-mono
- *   # fonts-dejavu-mono/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+ *   # fonts-dejavu-mono/usr/share/fonts/truetype/dejavu/DejaVuSansMono{,-Bold}.ttf
  *
  * The three family faces come from Ubuntu 24.04's packages rather than the upstream archives because those are
  * the bytes the reference browser on this project's hosts renders the generic families with, so a comparison
@@ -72,10 +73,10 @@
  * SO WHAT STILL GOES IS 'CFF '/'MATH'/'cvt '/'fpgm'/'prep'/'gasp' — the first because outlines that are not
  * TrueType are a form the sfntVersion pin above refuses outright, and the rest because they are HINTING:
  * instructions that grid-fit a rasterized result at a particular size, which this engine does not do (HarfBuzz's
- * draw API, core/fonts/glyph_outline.h, reads outlines unhinted). And 'OS/2'
- * (sTypoAscender/sTypoDescender, which CSS 2.1 §10.8.1's note recommends for `A` and `D` —
- * core/css/font_metrics.c still PICKS those two numbers, and the day it reads them off a face this list grows
- * a table), 'name'/'FFTM' (identification); 'post' is kept for the underline position (css-text-decor-3 §2).
+ * draw API, core/fonts/glyph_outline.h, reads outlines unhinted). And 'name'/'FFTM' (identification). 'post'
+ * is kept for the underline position (css-text-decor-3 §2), and 'OS/2' for usWeightClass, the weight
+ * core/fonts/font_matching.c selects a family's face by, and fsSelection's USE_TYPO_METRICS bit, which
+ * core/css/font_metrics.c reads to choose a face's vertical metrics as Chrome's scaler does.
  *
  * WHAT THIS EDIT COSTS IS NOT STATED HERE, IT IS DERIVED. A size written into a comment is a number nobody
  * can re-run; the generator PRINTS the kept tables and their lengths on every run and the generated file's own
@@ -111,11 +112,23 @@ const FACES = {
     sha256: "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954",
     out: "dejavu_sans.ttf",
   },
+  "dejavu-sans-bold": {
+    name: "DejaVu Sans Bold 2.37 (dejavu-fonts-ttf-2.37/ttf/DejaVuSans-Bold.ttf)",
+    url: "https://sourceforge.net/projects/dejavu/files/dejavu/2.37/dejavu-fonts-ttf-2.37.zip/download",
+    sha256: "e6476c1b80502924294eed40894c5b18e06c181444ca953e5334262df9c27724",
+    out: "dejavu_sans_bold.ttf",
+  },
   "dejavu-sans-mono": {
     name: "DejaVu Sans Mono 2.37 (Ubuntu fonts-dejavu-mono 2.37-8, DejaVuSansMono.ttf)",
     url: DEJAVU_MONO_DEB,
     sha256: "c805f9436dbc268644c1d9584f01a601a653e028e08fd74b9b949f6cf8304d88",
     out: "dejavu_sans_mono.ttf",
+  },
+  "dejavu-sans-mono-bold": {
+    name: "DejaVu Sans Mono Bold 2.37 (Ubuntu fonts-dejavu-mono 2.37-8, DejaVuSansMono-Bold.ttf)",
+    url: DEJAVU_MONO_DEB,
+    sha256: "3a3c502eeff669a231549e80df9f7c49de109bafe303170409e905d0b31a38fe",
+    out: "dejavu_sans_mono_bold.ttf",
   },
   "liberation-serif": {
     name: "Liberation Serif 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSerif-Regular.ttf)",
@@ -123,11 +136,23 @@ const FACES = {
     sha256: "705903ae1382f0150f115d6f10a30f5b2f3d6ade649c474afe6366c39174fb65",
     out: "liberation_serif.ttf",
   },
+  "liberation-serif-bold": {
+    name: "Liberation Serif Bold 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSerif-Bold.ttf)",
+    url: LIBERATION_DEB,
+    sha256: "9e66c25e20868756bf12eb24a520a4552727c9cd108f577f7ae33e3c0110e39c",
+    out: "liberation_serif_bold.ttf",
+  },
   "liberation-sans": {
     name: "Liberation Sans 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSans-Regular.ttf)",
     url: LIBERATION_DEB,
     sha256: "4659bc0c58c5028dd488ec928d41d9265db43d9b669fc14ca8b0832daca7b144",
     out: "liberation_sans.ttf",
+  },
+  "liberation-sans-bold": {
+    name: "Liberation Sans Bold 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSans-Bold.ttf)",
+    url: LIBERATION_DEB,
+    sha256: "3973aa5054fb467dd5627245d3dc82e37bf16fe075756156a570455871351582",
+    out: "liberation_sans_bold.ttf",
   },
 };
 
@@ -141,7 +166,7 @@ const FACES = {
    than about faces in general: the sfntVersion pin above accepts only the TrueType-outline form, and a face
    of that form with no outline table is not a face with outlines somewhere else, it is a broken one. A face
    with CFF outlines is not subset: core/fonts/installed_font_data.c embeds it unmodified. */
-const REQUIRED = ["cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "post"];
+const REQUIRED = ["OS/2", "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "post"];
 const OPTIONAL = ["GDEF", "GPOS", "GSUB", "kern", "vhea", "vmtx"];
 
 const FACE = FACES[process.argv[2]];

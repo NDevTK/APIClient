@@ -75,10 +75,11 @@ typedef struct {
     int16_t  underline_position;
     int16_t  underline_thickness;
 
-    /* 'OS/2' — OS/2 and Windows Metrics Table's vertical metrics, read only where `has_os2`: the face carries
-       the table with at least its version 0 fields (78 bytes). core/css/font_metrics.c chooses among these and
-       the 'hhea' three as the followed Chrome's scaler does. */
+    /* 'OS/2' — OS/2 and Windows Metrics Table's weight and vertical metrics, read only where `has_os2`: the face
+       carries the table with at least its version 0 fields (78 bytes). core/css/font_metrics.c chooses among the
+       vertical metrics and the 'hhea' three as the followed Chrome's scaler does. */
     bool     has_os2;
+    uint16_t os2_weight_class;     /* usWeightClass as the bytes state it (OpenType allows 1..1000) */
     uint16_t os2_fs_selection;     /* bit 7 is USE_TYPO_METRICS */
     int16_t  os2_typo_ascender;
     int16_t  os2_typo_descender;
