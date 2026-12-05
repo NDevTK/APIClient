@@ -200,15 +200,13 @@ pub fn available() -> Result<(), Refused> {
 /// A running sandboxed process. Dropping one that was not ended kills and reaps it.
 pub struct Sandboxed {
     process: backend::Process,
-    role: Role,
 }
 
 impl Sandboxed {
     /// Starts `spec.program` in `spec.role`'s sandbox, or refuses where the system withholds what the sandbox
     /// is built on. Any other step the OS refuses is fatal: nothing runs unsandboxed.
     pub fn spawn(spec: Spec<'_>) -> Result<Sandboxed, Refused> {
-        let role = spec.role;
-        backend::spawn(spec).map(|process| Sandboxed { process, role })
+        backend::spawn(spec).map(|process| Sandboxed { process })
     }
 
     /// A development vehicle started outside any sandbox, in `spec.role`'s place: the program holds its channel
@@ -220,10 +218,8 @@ impl Sandboxed {
             spec.env.is_empty(),
             "an unconfined program keeps this process's environment"
         );
-        let role = spec.role;
         Sandboxed {
             process: backend::spawn_unconfined(spec),
-            role,
         }
     }
 

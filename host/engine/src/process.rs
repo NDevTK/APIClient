@@ -47,12 +47,10 @@ pub struct EngineFailure(pub String);
 pub struct EngineProcess {
     /// The sandbox role the process runs in: an engine instance, or the chrome process's instance.
     role: Role,
-    /// The zone's pump, which counts the live instances the platform's room is shared among.
-    pump: Pump,
     /// A test input: the most the instance's linear memory may hold (Limits::ram_ceiling), u64::MAX in the
     /// product.
     ceiling: u64,
-    /// The instance's disk tier.
+    /// The instance's store in the zone's disk tier, whose count of stores is the zone's count of live instances.
     spill: SpillStore,
     peer: Option<Peer>,
     frames: FrameBuffer,
@@ -187,16 +185,16 @@ impl EngineProcess {
     ) -> EngineProcess {
         let ceiling = limits.ram_ceiling.unwrap_or(u64::MAX);
         let peer = pump.add(child, chan);
+        let spill = SpillStore::new(limits.tier);
         let module = Call::Module {
             compiled: compiled.to_vec(),
-            room: room_share(pump, role, &peer),
+            room: room_share(spill.tier(), &peer),
             ceiling,
         };
         let p = EngineProcess {
             role,
-            pump: pump.clone(),
             ceiling,
-            spill: SpillStore::new(limits.tier),
+            spill,
             peer: Some(peer),
             frames: frames_from_engine(),
             owed: module.answer_type(),
@@ -322,7 +320,7 @@ impl EngineProcess {
                 }
                 // The instance's disk tier: answered here, a suspend point for this instance alone.
                 Ok(Event::SpillWrite(blob)) => {
-                    let key = self.spill.write(&blob, self.pump.live(self.role));
+                    let key = self.spill.write(&blob, self.spill.tier().live());
                     self.send(Call::SpillWritten(key));
                 }
                 Ok(Event::SpillRead { key, off, len }) => {
@@ -483,8 +481,7 @@ impl EngineProcess {
 
     pub fn qjs_step(&mut self) -> Result<i32, EngineFailure> {
         let room = room_share(
-            &self.pump,
-            self.role,
+            self.spill.tier(),
             self.peer.as_ref().expect("a live process has its peer"),
         );
         let ceiling = self.ceiling;
@@ -502,8 +499,7 @@ impl EngineProcess {
         }
         let call = Call::Step {
             room: room_share(
-                &self.pump,
-                self.role,
+                self.spill.tier(),
                 self.peer.as_ref().expect("a live process has its peer"),
             ),
             ceiling: self.ceiling,
@@ -828,20 +824,17 @@ impl EngineProcess {
     }
 }
 
-/// The platform's room the zone grants one instance, read at each grant: an equal share, among the live instances
-/// of its role in its pump, of what the system could still commit to this host (platform::commit_room), and never
-/// more than the instance's own process may still commit under the limits the OS holds it to
-/// (platform::process_commit_room, the least over its sandbox's processes), since the instance's memory, its
-/// runtime's and the process's own allocations meet the same per-process limit. The equal division is a
-/// heuristic, set by the coordinator for this host without site evidence yet. Named residual. Not covered: the
-/// chrome process's instance, whose pump is the chrome thread's, and the session's instances each divide the room
-/// without counting the other. Next diff builds one count of live instances across the zone's pumps. How its
-/// absence would show: an instance granted room the chrome's already holds, under RAM pressure.
-fn room_share(pump: &Pump, role: Role, peer: &Peer) -> u64 {
-    let live = pump.live(role);
+/// The platform's room the zone grants one instance, read at each grant: an equal share, among the zone's live
+/// instances (its disk tier's stores, whichever zone thread serves them), of what the system could still commit to
+/// this host (platform::commit_room), and never more than the instance's own process may still commit under the
+/// limits the OS holds it to (platform::process_commit_room, the least over its sandbox's processes), since the
+/// instance's memory, its runtime's and the process's own allocations meet the same per-process limit. The equal
+/// division is a heuristic, set by the coordinator for this host without site evidence yet.
+fn room_share(tier: &DiskTier, peer: &Peer) -> u64 {
+    let live = tier.live();
     assert!(
         live > 0,
-        "the zone grants room to an instance its pump holds"
+        "the zone grants room to an instance whose store the tier counts"
     );
     let process = peer
         .pids()

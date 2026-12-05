@@ -26,13 +26,14 @@ const ADDRESS: &[u8] = b"https://chrome.invalid/";
 const HEADERS: &[u8] = b"Content-Type: text/html; charset=utf-8\n\
 Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'";
 
-/// What the chrome thread runs on: the session's engine, its digest, and the environment lines it states, the
-/// display's with the chrome's band as the viewport.
+/// What the chrome thread runs on: the session's engine, its digest, the environment lines it states (the
+/// display's with the chrome's band as the viewport), and the session's limits, whose disk tier is the zone's one
+/// account of room and disk among its instances.
 pub struct ChromeEngine {
     pub engine: EngineBinary,
     pub digest: String,
     pub environment: String,
-    pub ram_ceiling: Option<u64>,
+    pub limits: Limits,
 }
 
 /// The chrome thread's loop: the chrome document seated once in an instance that lives as long as the thread,
@@ -68,11 +69,7 @@ pub fn run(
 
 /// The chrome document seated in a new instance of the chrome role, at rest on its first act.
 fn seat(pump: &Pump, e: &ChromeEngine) -> Result<EngineProcess, EngineFailure> {
-    // Its own disk tier at the default budget: the chrome's document is the zone's and never near it.
-    let limits = Limits {
-        ram_ceiling: e.ram_ceiling,
-        ..Limits::default()
-    };
+    let limits = e.limits.clone();
     let mut p = match &e.engine {
         EngineBinary::Wasm(compiled) => EngineProcess::spawn(pump, Role::Chrome, compiled, limits)
             .unwrap_or_else(|r| crate::refused(&r)),

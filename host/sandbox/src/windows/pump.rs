@@ -81,7 +81,6 @@ impl Op {
 }
 
 struct Entry {
-    role: crate::Role,
     pipe: Option<Stream>,
     process: Option<Process>,
     read: Box<Op>,
@@ -143,7 +142,7 @@ impl Pump {
         self.port.as_raw_handle() as HANDLE
     }
 
-    pub(crate) fn add(&mut self, process: Process, pipe: Stream, role: crate::Role) -> u64 {
+    pub(crate) fn add(&mut self, process: Process, pipe: Stream) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         // SAFETY: associating this pump's pipe end with its port, keyed by the peer.
@@ -179,7 +178,6 @@ impl Pump {
         self.peers.insert(
             id,
             Entry {
-                role,
                 pipe: Some(pipe),
                 process: Some(process),
                 read: Op::new(1 << 16),
@@ -511,13 +509,6 @@ impl Pump {
             .process
             .as_ref()
             .map_or_else(Vec::new, |p| p.pids())
-    }
-
-    pub(crate) fn live(&self, role: crate::Role) -> usize {
-        self.peers
-            .values()
-            .filter(|e| e.role == role && e.process.is_some())
-            .count()
     }
 
     pub(crate) fn poll(&mut self) {

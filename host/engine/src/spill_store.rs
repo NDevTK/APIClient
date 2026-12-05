@@ -12,19 +12,19 @@
 //! constraint segments, and the park document's blocks until the zone reads them out (qjs_park_next). So the
 //! backing file is one no path names (platform::anonymous_file), which the OS reclaims however the zone ends.
 
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use apiclient_sandbox::platform::{self, RELEASE_GRANULE};
 
-/// The zone's disk tier budget, shared by every instance's store: the most their blobs may hold together, and
-/// what they hold now. Cloning shares it.
+/// The zone's disk tier budget, shared by every instance's store whichever zone thread serves the instance: the
+/// most their blobs may hold together, what they hold now, and how many stores (live instances) share it, which
+/// is also the count the platform's room is shared among (process.rs's room_share). Cloning shares it.
 #[derive(Clone, Debug)]
-pub struct DiskTier(Rc<TierState>);
+pub struct DiskTier(Arc<TierState>);
 
 #[derive(Debug)]
 struct TierState {
@@ -32,7 +32,14 @@ struct TierState {
     dir: PathBuf,
     budget: u64,
     from_setting: bool,
-    held: Cell<u64>,
+    account: Mutex<Account>,
+}
+
+/// What the stores hold together, and how many there are.
+#[derive(Debug, Default)]
+struct Account {
+    held: u64,
+    stores: usize,
 }
 
 /// The default budget given `available` bytes free: the followed Chromium's own default for its HTTP disk cache,
@@ -68,11 +75,11 @@ impl DiskTier {
     /// in bytes, or default_tier_size of what that file system has free now.
     pub fn new(setting: Option<u64>, dir: PathBuf) -> DiskTier {
         let budget = setting.unwrap_or_else(|| default_tier_size(platform::disk_room(&dir)));
-        DiskTier(Rc::new(TierState {
+        DiskTier(Arc::new(TierState {
             dir,
             budget,
             from_setting: setting.is_some(),
-            held: Cell::new(0),
+            account: Mutex::new(Account::default()),
         }))
     }
 
@@ -88,26 +95,39 @@ impl DiskTier {
 
     /// What every instance's blobs hold now.
     pub fn held(&self) -> u64 {
-        self.0.held.get()
+        self.account().held
     }
 
-    fn take(&self, len: u64) {
-        let now = self.0.held.get() + len;
-        debug_assert!(
-            now <= self.0.budget,
-            "the disk tier holds {now} bytes over its budget {}",
-            self.0.budget
-        );
-        self.0.held.set(now);
+    /// How many instances' stores share the tier now.
+    pub fn live(&self) -> usize {
+        self.account().stores
+    }
+
+    fn account(&self) -> MutexGuard<'_, Account> {
+        self.0
+            .account
+            .lock()
+            .expect("a zone thread panicked holding the disk tier's account, which is fatal before it unwinds")
+    }
+
+    /// `len` more bytes held, unless the stores would then hold more than the budget.
+    fn take(&self, len: u64) -> bool {
+        let mut a = self.account();
+        if a.held + len > self.0.budget {
+            return false;
+        }
+        a.held += len;
+        true
     }
 
     fn give(&self, len: u64) {
-        let had = self.0.held.get();
+        let mut a = self.account();
         debug_assert!(
-            len <= had,
-            "a store gave back {len} bytes of the {had} the tier holds"
+            len <= a.held,
+            "a store gave back {len} bytes of the {} the tier holds",
+            a.held
         );
-        self.0.held.set(had - len);
+        a.held -= len;
     }
 }
 
@@ -131,6 +151,7 @@ pub struct SpillStore {
 impl SpillStore {
     /// The store of one instance, its blobs counted against `tier`, whose directory its backing file is made in.
     pub fn new(tier: DiskTier) -> SpillStore {
+        tier.account().stores += 1;
         SpillStore {
             tier,
             file: None,
@@ -143,19 +164,22 @@ impl SpillStore {
         }
     }
 
+    /// The tier the store's blobs count against.
+    pub fn tier(&self) -> &DiskTier {
+        &self.tier
+    }
+
     /// Bytes the instance has on disk now, across its blobs.
     pub fn held(&self) -> u64 {
         self.held
     }
 
     /// Stores `blob` and answers its key, or 0 where the tier's budget, the instance's part of it or the disk
-    /// refuses it. `live` is how many engine instances share the tier.
+    /// refuses it. `live` is how many instances share the tier (DiskTier::live).
     pub fn write(&mut self, blob: &[u8], live: usize) -> u64 {
         let len = blob.len() as u64;
         let live = live.max(1) as u64;
-        if self.tier.held() + len > self.tier.budget()
-            || self.held + len > self.tier.budget() / live
-        {
+        if self.held + len > self.tier.budget() / live || !self.tier.take(len) {
             return 0;
         }
         let off = if len == 0 {
@@ -163,6 +187,7 @@ impl SpillStore {
         } else {
             // A free extent's granules were given back, so a write into one takes blocks as an append does.
             if len > platform::disk_room(&self.tier.0.dir) / live {
+                self.tier.give(len);
                 return 0;
             }
             let off = match self.free_by_len.range((len, 0)..).next().copied() {
@@ -184,6 +209,7 @@ impl SpillStore {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
                     self.free(off, len);
+                    self.tier.give(len);
                     return 0;
                 }
                 Err(e) => panic!("the zone could not write a {len}-byte spill blob: {e}"),
@@ -194,7 +220,6 @@ impl SpillStore {
         self.next_key += 1;
         self.blobs.insert(key, (off, len));
         self.held += len;
-        self.tier.take(len);
         key
     }
 
@@ -315,6 +340,7 @@ impl SpillStore {
 impl Drop for SpillStore {
     fn drop(&mut self) {
         self.tier.give(self.held);
+        self.tier.account().stores -= 1;
     }
 }
 
@@ -462,8 +488,10 @@ mod tests {
         );
         assert_eq!(tier.held(), 100_000);
         let c = SpillStore::new(tier.clone());
+        assert_eq!(tier.live(), 3, "each store is a live instance");
         drop(c);
         drop(a);
+        assert_eq!(tier.live(), 1, "a dropped store is no longer counted");
         assert_eq!(tier.held(), 10_000, "a dropped store gives its bytes back");
         assert_eq!(
             b.write(&[2; 45_000], 2),

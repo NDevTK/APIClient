@@ -492,13 +492,11 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
     let waker = pump.waker();
     // The chrome thread runs the session's engine (chrome.rs).
-    let chrome_engine = window
-        .as_ref()
-        .map(|_| (engine.clone(), limits.ram_ceiling));
+    let chrome_engine = window.as_ref().map(|_| (engine.clone(), limits.clone()));
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
     // A solving root resumes from, and keeps its park in, the profile's park store.
     session.keep_parks(park_store::ParkStore::open(&profile.park_store()));
-    if let (Some(w), Some((engine, ram_ceiling))) = (window, chrome_engine) {
+    if let (Some(w), Some((engine, limits))) = (window, chrome_engine) {
         // The window's thread wakes this loop with each act; a window that has closed takes no waker.
         let _ = w.waker.send(waker);
         let (to_chrome, states) = std::sync::mpsc::channel();
@@ -508,7 +506,7 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
             // The chrome's own world reads its own clock, drawn as the session's is.
             environment: environment::wall_clock(std::time::SystemTime::now())
                 + &w.environment.chrome,
-            ram_ceiling,
+            limits,
         };
         let show_chrome = w.show_chrome;
         // The chrome thread ends when the session drops its end; an engine failure of the chrome's ends the host,

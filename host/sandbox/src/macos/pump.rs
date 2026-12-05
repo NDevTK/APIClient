@@ -51,7 +51,6 @@ fn key(id: u64, ended: bool) -> u64 {
 }
 
 struct Entry {
-    role: crate::Role,
     chan: Option<UnixStream>,
     process: Option<Process>,
     /// Frames queued for the channel, the first `out_off` bytes of the front one written.
@@ -134,7 +133,7 @@ impl Pump {
         Waker(self.wake.clone())
     }
 
-    pub(crate) fn add(&mut self, process: Process, chan: UnixStream, role: crate::Role) -> u64 {
+    pub(crate) fn add(&mut self, process: Process, chan: UnixStream) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         chan.set_nonblocking(true)
@@ -156,7 +155,6 @@ impl Pump {
         self.peers.insert(
             id,
             Entry {
-                role,
                 chan: Some(chan),
                 process: Some(process),
                 out: VecDeque::new(),
@@ -467,13 +465,6 @@ impl Pump {
             .process
             .as_ref()
             .map_or_else(Vec::new, Process::pids)
-    }
-
-    pub(crate) fn live(&self, role: crate::Role) -> usize {
-        self.peers
-            .values()
-            .filter(|e| e.role == role && e.process.is_some())
-            .count()
     }
 
     /// Serves every peer once without waiting.
