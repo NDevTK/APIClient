@@ -24,6 +24,7 @@
 #include <lexbor/selectors/selectors.h>
 
 #include "quickjs.h"
+#include "quickjs-step.h"   /* JSStepVisit: a kept predicate names its values to a machine's consumers */
 
 /* A COMPILED SELECTOR LIST, REFCOUNTED — read-only once built, which is what makes sharing it correct rather
    than a shortcut: the interior pointers a match takes into it stay valid in every arm holding one. */
@@ -61,32 +62,23 @@ void selector_list_destroy(JSContext *ctx, void *p);
  *
  * `over` IS THE UNKNOWN VALUE THE TEST WAS DECIDED FROM and is `step_fork_run`'s `over`. It is BORROWED out of
  * the per-flow taint shadow and is valid until the NEXT match, so a caller that keeps it across a rest point
- * DUPS it — which is exactly what a caller handing this record back as `decided` must do, since the snapshot
- * has to carry the value the arm is about.
+ * keeps the record as a SelectorPred, which owns it.
  *
  * THE PREDICATE IS THE OTHER HALF OF THE CONSTRAINT KEY AND NOT A DIAGNOSTIC. §Solver-half keys a fork on "the
  * PREDICATE's own identity — operator and both operands", so `[att=dark]` and `[att=light]` over ONE
  * undetermined value are TWO questions: a key composed from anything coarser answers one arm for both and
  * leaves the flow standing on two constraints saying the attribute is two different strings. `attr`, `op`,
- * `operand` and `insensitive` are that key's fields and `selector_undet_key` is its one speller.
+ * `operand` and `insensitive` are that key's fields, digested by one speller in selector_match.c.
  *
- * `forkable` IS THE RECORD'S OWN STATEMENT THAT THE KEY IT CARRIES IS EXACT, THE VALUE IS SPELLABLE AND THE ARM
- * IS REALISABLE, and it is one bit rather than a caller's judgement because all three of its reasons are facts
- * this file holds and the caller does not — and because a caller can act on none of them alone. (a) `attr` and
- * `operand` are FIXED-WIDTH copies, so a truncated one would spell two different operands the same way and
- * merge their questions — the very merge the key exists to prevent, arriving through the buffer instead of
- * through the key. (b) The VALUE must have an IDENTITY (`concolic_ident_c`), which is the other half of the
- * constraint key and is also what the supply below recognises the decided predicate's value BY. Without one
- * there is no key to file the arm under and no way to grant the arm when it comes back, so the match would
- * decline on the same predicate for ever — a fork per re-match, which is the one shape §NO BOUNDS's "never a
- * bound" must not be read as licensing. That is a population the solver's own outcome seam handles by keeping
- * both arms with no record; refusing the fork here is narrower and the abort names it. (c) The TRUE arm is
- * realised by handing the matcher THE OPERAND'S OWN BYTES, which satisfy every §6.1/§6.2 operator and
- * §6.6/§6.7's synthesised ones — `=`/`|=` by equality, `^=`/`$=`/`*=` because a string is its own prefix,
- * suffix and substring, `~=` because a one-token list contains its token — with EXACTLY ONE exception: §6.1's
- * `~=` says "If "val" contains whitespace, it will never represent anything", so a whitespace operand cannot
- * satisfy its own test and its TRUE arm has no realisation here. A record that is undetermined and NOT forkable
- * keeps the abort.
+ * `attr` and `operand` are borrowed spans, like `over`: the attribute's interned local name and the compiled
+ * list's operand, valid while that document and that list are, and a keeper copies them (SelectorPred).
+ *
+ * `forkable` is the record's statement that the value has an identity (`concolic_ident_c`), which is the other
+ * half of the constraint key and what the supply recognises a decided predicate's value by, and that the TRUE
+ * arm is realisable by handing the matcher the operand's own bytes, which satisfy every §6.1/§6.2 operator and
+ * §6.6/§6.7's synthesised ones except §6.1's `~=` with whitespace in its operand ("If "val" contains
+ * whitespace, it will never represent anything"). A record that is undetermined and not forkable keeps the
+ * abort.
  *
  * `declines` IS HOW MANY ASKS DECLINED and the recorded predicate is the FIRST of them — see the residual at
  * `host_attr_value_read`. */
@@ -97,35 +89,44 @@ typedef struct {
     unsigned                 declines;
     lxb_css_selector_match_t op;
     bool                     insensitive;
-    char                     attr[64];
-    char                     operand[96];
+    const lxb_char_t        *attr;
+    size_t                   attr_len;
+    const lxb_char_t        *operand;
+    size_t                   operand_len;
 } SelectorUndet;
 
-/* THE WIDTH A PREDICATE'S KEY IS SPELLED INTO. Sized from the record above rather than guessed: the two
-   copies plus §6's longest operator, the `i`, the brackets and the algorithm name. */
-#define SELECTOR_UNDET_KEY_MAX 256
+/* The constraint key's width: "Selectors 4 §17.3 over " and the SHA-256 of the predicate's four fields in hex. */
+#define SELECTOR_PRED_KEY_MAX (sizeof "Selectors 4 §17.3 over " + 64)
 
-/* THE PREDICATE'S CONSTRAINT KEY — `step_fork_run`'s `op`, spelled through ONE entry so a machine's ask and
-   the same machine's re-ask after a park cannot differ by a character, and so that the operator's own spelling
-   has one source. Returns false when it would truncate, which a truncated `attr` or `operand` has already made
-   impossible by clearing `forkable`. */
-bool selector_undet_key(char *out, size_t cap, const SelectorUndet *u);
+/* A predicate a machine keeps across a rest and a fork: owned copies of the record's value and two strings,
+   reached by the machine's visit (selector_pred_visit) so a fork's arm and a snapshot carry them, and the key
+   spelled once at the keep. `held` is false and every value undefined when nothing is kept. */
+typedef struct {
+    bool                     held;
+    JSValue                  over, attr, operand;
+    lxb_css_selector_match_t op;
+    bool                     insensitive;
+    char                     key[SELECTOR_PRED_KEY_MAX];   /* step_fork_run's `op` */
+} SelectorPred;
 
-/* ARE THESE TWO RECORDS THE SAME §6 TEST? — the four fields `selector_undet_key` spells, compared. It is
-   EXPORTED rather than each side asking it because there were two sites asking it and two answers to one
-   question is the shape that drifts: the matcher's own supply grants an arm on it and the machine that forked
-   asserts on it, and if those ever disagreed the supply would be refused for a predicate the machine believes
-   it proved — a walk forking over one question for ever. The VALUE is deliberately not in here: it is the other
-   half of the key and its accessor is the solver's, so the one site that needs both asks each once. */
-bool selector_pred_same(const SelectorUndet *a, const SelectorUndet *b);
+/* An empty keeper; the keep (asserting it is empty, and that `u` is an undetermined forkable record) and the
+   release that empties it again; and the visit that names its three values to the machine's consumers. */
+void selector_pred_init(SelectorPred *p);
+void selector_pred_keep(JSContext *ctx, SelectorPred *p, const SelectorUndet *u);
+void selector_pred_release(JSContext *ctx, SelectorPred *p);
+void selector_pred_visit(JSContext *ctx, SelectorPred *p, JSStepVisit *v);
+
+/* Is `u` the §6 test `p` keeps? The four key fields compared by their bytes, not by the key spelled from them.
+   The matcher's own supply and the machine that forked both ask it, so they cannot disagree about a predicate.
+   The value is deliberately not in here: it is the other half of the key, compared by the solver. */
+bool selector_pred_same(JSContext *ctx, const SelectorPred *p, const SelectorUndet *u);
 
 /* What an answered predicate establishes about the value it tests, filed in the running flow's constraint
    (solver/concolic.h): a holding `=` determines the attribute's string under the value's identity
    (concolic_pin_tostring) and every later test of it, under any operator and in any consumer, runs on those
    bytes; a failing `=` excludes its operand (concolic_exclude) and determines nothing. Asserts `u` is a
-   forkable record. Called once per arm a consumer takes, the replayed answer included, which both writes
-   allow. */
-void selector_pred_settle(const SelectorUndet *u, bool holds);
+   kept record. Called once per arm a consumer takes, the replayed answer included, which both writes allow. */
+void selector_pred_settle(JSContext *ctx, const SelectorPred *p, bool holds);
 
 /* Selectors 4 §17.3 — does `node` match `list`? `out_spec` receives the highest specificity that matched (a
    list matches through whichever of its selectors did, and CSS 2.1 §6.4's cascade weighs that one), or is
@@ -138,7 +139,7 @@ void selector_pred_settle(const SelectorUndet *u, bool holds);
    layout job, whose step machine forks (layout_job_decline); the cascade's build with no resting drive has no
    resume point and passes NULL.
    A predicate a fork already answered in the running flow is not asked again: the value seam reads the settled
-   completion from the flow's constraint (solver_outcome_settled under selector_undet_key's key), so a park, a
+   completion from the flow's constraint (solver_outcome_settled under the predicate's key), so a park, a
    resume and a consumer with no resume point all see the flow's answer. */
 bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, const lxb_css_selector_list_t *list,
                          lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet);

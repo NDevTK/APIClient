@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "check.h"
+#include "core/crypto/secure_hash.h"   /* the predicate key's digest */
 #include "core/dom/document.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
@@ -192,21 +193,6 @@ STATIC_ACTIVATION static SelectorUndet g_undet;
 /* Whether the agent's arena is inside a match (see the arena note below). */
 STATIC_ACTIVATION static bool g_in_match;
 
-/* BOUNDED, ALWAYS NUL-TERMINATED, and the length is the DESTINATION's because the source is a lexbor string
-   with no terminator of its own. IT REPORTS TRUNCATION, and that is a correctness answer rather than a
-   diagnostic's tidiness: these two copies are fields of the fork's KEY, so an operand cut at the buffer's
-   width spells two different operands the same way and merges their questions -- the exact merge the key
-   exists to prevent, arriving through the buffer. `SelectorUndet::forkable` is where the answer lands. */
-static bool sel_undet_copy(char *dst, size_t cap, const lxb_char_t *data, size_t len)
-{
-    bool whole = len <= cap - 1;
-
-    if (!whole) len = cap - 1;
-    if (data != NULL && len != 0) memcpy(dst, data, len);
-    dst[len] = '\0';
-    return whole;
-}
-
 /* §6.1/§6.2's OPERATOR, spelled. A `default` arm here answers "?" rather than asserting, and that reasoning is
    UNCHANGED for the reason it was written: this is the text of a crash message, and a diagnostic that can itself
    abort trades a report for a second abort at a worse site.
@@ -244,12 +230,12 @@ static bool sel_undet_satisfiable(const SelectorUndet *u)
     size_t i;
 
     if (u->op != LXB_CSS_SELECTOR_MATCH_INCLUDE) return true;
-    for (i = 0; u->operand[i] != '\0'; i++) {
+    for (i = 0; i < u->operand_len; i++) {
         /* §6.1's "whitespace" is CSS Syntax 3 §3.2 "Definitions"' -- newline, tab and space, with §3.3
            "Preprocessing the input stream" having already turned CR and FF into newlines. */
         if (u->operand[i] == ' ' || u->operand[i] == '\t' || u->operand[i] == '\n') return false;
     }
-    return u->operand[0] != '\0';
+    return u->operand_len != 0;
 }
 
 /* The bytes that realise a failing arm for one asking predicate: a value its test rejects. Only `=` and `|=`
@@ -258,10 +244,10 @@ static bool sel_undet_satisfiable(const SelectorUndet *u)
    each needs at least the operand's length (§6.1's `~=` needs a word, and the empty value has none). */
 static const char *sel_undet_refuting_bytes(const SelectorUndet *u)
 {
-    DCHECK(u->operand[0] != '\0' || u->op == LXB_CSS_SELECTOR_MATCH_EQUAL || u->op == LXB_CSS_SELECTOR_MATCH_DASH,
+    DCHECK(u->operand_len != 0 || u->op == LXB_CSS_SELECTOR_MATCH_EQUAL || u->op == LXB_CSS_SELECTOR_MATCH_DASH,
            "a §6 predicate with an empty operand asked about a value under an operator that is decided by the "
            "operand alone, so lxb_selectors_match_attribute asked where it states it does not");
-    return u->operand[0] != '\0' ? "" : "x";
+    return u->operand_len != 0 ? "" : "x";
 }
 
 /* WHICH TEST THIS ASK IS -- the record's four key fields, composed from the seam's own arguments, through ONE
@@ -275,9 +261,6 @@ static const char *sel_undet_refuting_bytes(const SelectorUndet *u)
 static bool sel_undet_compose(SelectorUndet *u, const lxb_dom_attr_t *attr,
                               const lxb_selectors_predicate_t *pred, JSValue taint)
 {
-    const lxb_char_t *an;
-    size_t an_n = 0;
-    bool whole;
 
     /* THE OPERATOR IS ONE OF THE SIX LEXBOR ENUMERATES, asserted where the KEY is built rather than where it is
        spelled: `sel_undet_op` answers "?" for anything else so that a crash cannot abort inside its own message,
@@ -294,30 +277,116 @@ static bool sel_undet_compose(SelectorUndet *u, const lxb_dom_attr_t *attr,
     u->op = pred->match;
     u->insensitive = pred->insensitive;
     u->over = taint;   /* BORROWED -- see SelectorUndet; a caller that keeps it dups it */
-    an = lxb_dom_attr_local_name(attr, &an_n);
-    whole = sel_undet_copy(u->attr, sizeof u->attr, an, an_n);
-    whole &= sel_undet_copy(u->operand, sizeof u->operand, pred->operand->data, pred->operand->length);
-    /* THE KEY IS EXACT, THE VALUE IS SPELLABLE AND THE TRUE ARM IS REALISABLE, asked as ONE bit because a
-       caller can act on none of the three alone -- see SelectorUndet::forkable for each. The identity is not
-       decoration on the key: it is what the supply below RECOGNISES this predicate's value by, so a value
-       without one could be forked and its arm could never be granted. */
-    u->forkable = whole && concolic_ident_c(taint) != NULL && sel_undet_satisfiable(u);
+    u->attr = lxb_dom_attr_local_name(attr, &u->attr_len);
+    u->operand = pred->operand->data;
+    u->operand_len = pred->operand->length;
+    /* The value is spellable and the TRUE arm is realisable (SelectorUndet::forkable). The identity is what the
+       supply below recognises this predicate's value by, so a value without one could be forked and its arm
+       could never be granted. */
+    u->forkable = concolic_ident_c(taint) != NULL && sel_undet_satisfiable(u);
     return u->forkable;
 }
 
-bool selector_pred_same(const SelectorUndet *a, const SelectorUndet *b)
+/* The predicate's constraint key — `step_fork_run`'s `op`, spelled from the four fields through this one entry, so
+   an ask and the same predicate kept across a park cannot differ by a byte. It is not the selector's text: the
+   question is "does this test hold of this value", which `[att=dark]` and `:not([att=dark])` ask once between
+   them, and the value is the other half of the key, composed in by the solver (solver/decide.c's outcome_key).
+   The attribute is in it because two attributes of one element can hold two unknowns, and `insensitive`
+   because §6.3's `i` changes which values satisfy the test. The fields are digested, each length-prefixed, so
+   the key has one width whatever the operand's length. */
+static void sel_pred_key_spell(char out[SELECTOR_PRED_KEY_MAX], const lxb_char_t *attr, size_t attr_len,
+                               lxb_css_selector_match_t op, const lxb_char_t *operand, size_t operand_len,
+                               bool insensitive)
 {
-    DCHECK(a != NULL && b != NULL, "two §6 predicates were compared and one of them is not there");
-    /* THE FIELDS, COMPARED RATHER THAN RE-SPELLED. A comparison over `selector_undet_key`'s composed string
-       would be a SECOND consumer of that format, and the two could then disagree about what the key names. */
-    return a->op == b->op && a->insensitive == b->insensitive
-           && strcmp(a->attr, b->attr) == 0 && strcmp(a->operand, b->operand) == 0;
+    static const char HEX[] = "0123456789abcdef";
+    uint8_t d[32], hdr[2 * sizeof(uint64_t) + 2];
+    uint64_t al = attr_len, ol = operand_len;
+    SecureHash h;
+    size_t n;
+
+    memcpy(hdr, &al, sizeof al);
+    memcpy(hdr + sizeof al, &ol, sizeof ol);
+    hdr[2 * sizeof al] = (uint8_t)op;
+    hdr[2 * sizeof al + 1] = insensitive ? 1 : 0;
+    secure_hash_init(&h, SECURE_HASH_SHA256);
+    secure_hash_update(&h, hdr, sizeof hdr);
+    if (attr_len) secure_hash_update(&h, attr, attr_len);
+    if (operand_len) secure_hash_update(&h, operand, operand_len);
+    secure_hash_finish(&h, d, sizeof d);
+    n = (size_t)snprintf(out, SELECTOR_PRED_KEY_MAX, "Selectors 4 §17.3 over ");
+    DCHECK(n + 64 < SELECTOR_PRED_KEY_MAX, "a §6 predicate's key prefix leaves no room for its digest");
+    for (size_t i = 0; i < sizeof d; i++) { out[n++] = HEX[d[i] >> 4]; out[n++] = HEX[d[i] & 15]; }
+    out[n] = '\0';
 }
 
-void selector_pred_settle(const SelectorUndet *u, bool holds)
+/* A kept string's bytes, for the comparison and the settle: the keep made it from bytes, so it has them. */
+static const char *sel_pred_cstr(JSContext *ctx, JSValueConst s, size_t *len)
 {
-    DCHECK(u != NULL && u->undetermined && u->forkable,
-           "an answered §6 predicate was settled from a record no consumer could have forked");
+    const char *c = JS_ToCStringLen(ctx, len, s);
+
+    CHECK(c != NULL, "a kept §6 predicate's string could not be read back — the allocator refused its copy");
+    return c;
+}
+
+void selector_pred_init(SelectorPred *p)
+{
+    memset(p, 0, sizeof *p);
+    p->over = p->attr = p->operand = JS_UNDEFINED;
+}
+
+void selector_pred_keep(JSContext *ctx, SelectorPred *p, const SelectorUndet *u)
+{
+    DCHECK(!p->held, "a §6 predicate was kept over one the machine still holds unanswered");
+    DCHECK(u != NULL && u->undetermined && u->forkable, "a §6 predicate was kept that no fork can realise");
+    p->held = true;
+    p->op = u->op;
+    p->insensitive = u->insensitive;
+    p->over = JS_DupValue(ctx, u->over);
+    p->attr = JS_NewStringLen(ctx, (const char *)u->attr, u->attr_len);
+    p->operand = JS_NewStringLen(ctx, (const char *)u->operand, u->operand_len);
+    CHECK(!JS_IsException(p->attr) && !JS_IsException(p->operand),
+          "a §6 predicate's strings could not be copied for the machine that keeps its fork");
+    sel_pred_key_spell(p->key, u->attr, u->attr_len, u->op, u->operand, u->operand_len, u->insensitive);
+}
+
+void selector_pred_release(JSContext *ctx, SelectorPred *p)
+{
+    JS_FreeValue(ctx, p->over);
+    JS_FreeValue(ctx, p->attr);
+    JS_FreeValue(ctx, p->operand);
+    selector_pred_init(p);
+}
+
+void selector_pred_visit(JSContext *ctx, SelectorPred *p, JSStepVisit *v)
+{
+    v->val(ctx, &p->over);
+    v->val(ctx, &p->attr);
+    v->val(ctx, &p->operand);
+}
+
+bool selector_pred_same(JSContext *ctx, const SelectorPred *p, const SelectorUndet *u)
+{
+    const char *a, *o;
+    size_t al, ol;
+    bool same;
+
+    DCHECK(p != NULL && u != NULL && p->held, "a §6 predicate was compared with a keeper holding none");
+    if (p->op != u->op || p->insensitive != u->insensitive) return false;
+    a = sel_pred_cstr(ctx, p->attr, &al);
+    o = sel_pred_cstr(ctx, p->operand, &ol);
+    same = al == u->attr_len && ol == u->operand_len && memcmp(a, u->attr, al) == 0 &&
+           memcmp(o, u->operand, ol) == 0;
+    JS_FreeCString(ctx, a);
+    JS_FreeCString(ctx, o);
+    return same;
+}
+
+void selector_pred_settle(JSContext *ctx, const SelectorPred *p, bool holds)
+{
+    const char *operand;
+    size_t ol;
+
+    DCHECK(p != NULL && p->held, "an answered §6 predicate was settled from a keeper holding none");
     /* §6.1's `[att=val]` "Represents an element with the att attribute whose value is exactly "val"", so only a
        case-sensitive `=` states the value; the other operators and §6.3's `i` leave a set. */
     /* Named residual. Not covered: a holding test under another operator or under `i` determines no value, so
@@ -325,37 +394,21 @@ void selector_pred_settle(const SelectorUndet *u, bool holds)
        both hold in one flow). Next diff: those answers filed as the value's string facets (prefix, suffix,
        substring, case-folded equality), against which a later fork's holding arm is pruned. Absence shows as:
        a flow whose pinned attribute value fails a test the same flow took as holding. */
-    if (u->op != LXB_CSS_SELECTOR_MATCH_EQUAL || u->insensitive) return;
+    if (p->op != LXB_CSS_SELECTOR_MATCH_EQUAL || p->insensitive) return;
+    operand = sel_pred_cstr(ctx, p->operand, &ol);
     if (holds) {
         /* The attribute's string is the ToString of the value written into it, so this states that string
            under the value's identity whatever its type or derivation. Chosen by a fork with no real arm stated,
            so a source pin it also writes is a witness no observation confirmed; the identity's determination
            pins no source and the fork's own assumed outcome is what the witness lists for it. */
-        if (concolic_pin_tostring(u->over, u->operand)) flow_mark_pinned_value();
-        return;
+        if (concolic_pin_tostring(p->over, operand)) flow_mark_pinned_value();
+    } else {
+        DCHECK(concolic_ident_c(p->over) != NULL,
+               "a kept §6 predicate's value has no identity — sel_undet_compose makes a predicate forkable only "
+               "over a value with one, and the exclusion is filed under it");
+        concolic_exclude(concolic_ident_c(p->over), operand);
     }
-    DCHECK(concolic_ident_c(u->over) != NULL,
-           "a forkable §6 predicate's value has no identity — selector_undet_fill makes a predicate forkable only "
-           "over a value with one, and the exclusion is filed under it");
-    concolic_exclude(concolic_ident_c(u->over), u->operand);
-}
-
-bool selector_undet_key(char *out, size_t cap, const SelectorUndet *u)
-{
-    int wrote;
-
-    DCHECK(out != NULL && u != NULL, "a §6 predicate's constraint key was spelled from nothing or into nowhere");
-    /* THE ALGORITHM AND THE FOUR FIELDS, AND NOTHING ELSE. It is deliberately NOT the selector's text: the
-       question this key names is "does this test hold of this value", which `[att=dark]` and
-       `:not([att=dark])` ask ONCE between them -- §Solver-half's "keyed by the PREDICATE's own identity" --
-       and a key carrying the rule would fork a world for each. The ATTRIBUTE is in it because two attributes
-       of one element can hold two different unknowns and §6.6's and §6.7's synthesised predicates are tests on
-       `class` and `id`; `insensitive` is in it because §6.3's `i` changes which values satisfy the test and
-       therefore which question is asked. The VALUE is the other half and is `step_fork_run`'s `over`, which
-       the solver composes in -- see solver/decide.c's outcome_key. */
-    wrote = snprintf(out, cap, "Selectors 4 §17.3 over [%s%s\"%s\"%s]",
-                     u->attr, sel_undet_op(u->op), u->operand, u->insensitive ? " i" : "");
-    return wrote > 0 && (size_t)wrote < cap;
+    JS_FreeCString(ctx, operand);
 }
 
 /*
@@ -398,7 +451,7 @@ bool selector_undet_key(char *out, size_t cap, const SelectorUndet *u)
  *     at it (UNKNOWN where FALSE was available, which keeps an arm rather than dropping one).
  *     core/css/media_query.c holds its own Kleene table because lexbor is compiled with LEXBOR_INC alone and
  *     reaches no host header.
- *   - A consumer that can keep the arm forks on the predicate, keyed by selector_undet_key and the value's
+ *   - A consumer that can keep the arm forks on the predicate, keyed by sel_pred_key_spell and the value's
  *     identity: core/dom/document.c's walk forks itself, and the cascade's resting build hands the decline to
  *     its layout job, whose step machine forks (layout_job_decline). The fork is over the predicate rather than
  *     the selector, so a later undetermined member declines and forks in its own right, and the answer comes
@@ -498,8 +551,11 @@ static lxb_selectors_value_t host_attr_value_read(const lxb_dom_node_t *node,
        predicate and declines in its own right. What an answer establishes about the value itself is
        selector_pred_settle's, read above as a pin. */
     if (ask.forkable) {
-        char key[SELECTOR_UNDET_KEY_MAX];
-        int c = selector_undet_key(key, sizeof key, &ask) ? solver_outcome_settled(taint, key, 2) : -1;
+        char key[SELECTOR_PRED_KEY_MAX];
+        int c;
+
+        sel_pred_key_spell(key, ask.attr, ask.attr_len, ask.op, ask.operand, ask.operand_len, ask.insensitive);
+        c = solver_outcome_settled(taint, key, 2);
 
         if (c >= 0) {
             /* These bytes only make the byte matcher return the answer the constraint holds; they are no
@@ -647,7 +703,7 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
        subtree, so that is MOST of them rather than an edge case.
        ONE READ, TWO ABORTS, NEITHER AT THE SITE THAT PRODUCED IT, which is why this is recorded here and not
        where it fired: `undetermined` and `forkable` read true from whatever the slot held, so the walk filed a
-       fork; `selector_undet_key` composed the key from `attr`/`operand`, which printed the previous frame's
+       fork; the key was composed from `attr`/`operand`, which printed the previous frame's
        bytes; and `over` was a JSValue the outcome seam then refused as not unknown. A constraint key is what a
        parked flow's recorded answers are filed under, so the quiet arm of this was a key naming stale memory.
        IT IS DISCHARGED BEFORE THE FIRST BRANCH RATHER THAN AT EACH CALLER, because the contract is this
@@ -730,7 +786,7 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
                "is the only place that answer is born, so either an arm set the conclusion without asking — in "
                "which case the bit is wrong — or this record was cleared inside the match it is about");
         DFAILF("<%.*s> vs `%s` — Selectors 4 §17.3 \"Match a Selector Against an Element\" answered UNKNOWN "
-               "on `[%s%s\"%s\"]%s`, %u ask(s) undetermined: "
+               "on `[%.*s%s\"%.*s\"]%s`, %u ask(s) undetermined: "
                "a test in this selector was decided from an attribute whose value this engine does not know "
                "and this flow has not pinned, and Kleene's rules carried that through the compound, the "
                "combinators and any `:not()`/`:is()` to the selector's own answer. THE MATCHER DECLINED "
@@ -741,7 +797,9 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
                "and both worlds would paint the same page. %s",
                (int)tag_n, tag ? (const char *)tag : "?",
                t.buf[0] ? t.buf : "?",
-               g_undet.attr, sel_undet_op(g_undet.op), g_undet.operand,
+               (int)g_undet.attr_len, g_undet.attr ? (const char *)g_undet.attr : "",
+               sel_undet_op(g_undet.op),
+               (int)g_undet.operand_len, g_undet.operand ? (const char *)g_undet.operand : "",
                g_undet.insensitive ? " i" : "", g_undet.declines,
                /* WHY THIS CALLER CANNOT KEEP IT, and it is now TWO different answers rather than one — which
                   is the whole of what changed here: the abort no longer means "nothing in this engine can
@@ -752,12 +810,12 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
                    "arm. A resting build keeps it (layout_job_decline, forked by the job's step machine). "
                    "Convert the member in the backtrace to a step machine that owns a driven job and asks "
                    "cssom_style_ask first, as `clientWidth` does."
-                 : "THIS CALLER CAN KEEP AN ARM AND THIS PREDICATE'S CANNOT BE REALISED — either a field of "
-                   "the key was TRUNCATED into its buffer (two operands would spell one question) or the TRUE "
-                   "arm has no realisation, which for §6.1's `~=` means the operand contains whitespace and "
-                   "its own text says such a selector \"will never represent anything\". The next diff for the "
-                   "second is in `lxb_selectors_match_attribute`: test the operand for whitespace beside its "
-                   "length test, after which such a predicate never asks at all.");
+                 : "THIS CALLER CAN KEEP AN ARM AND THIS PREDICATE'S CANNOT BE REALISED — either the value has no "
+                   "identity to key the fork under, or the TRUE arm has no realisation, which for §6.1's `~=` "
+                   "means the operand contains whitespace and its own text says such a selector \"will never "
+                   "represent anything\". The next diff for the second is in `lxb_selectors_match_attribute`: "
+                   "test the operand for whitespace beside its length test, after which such a predicate never "
+                   "asks at all.");
     }
 #endif
 

@@ -4648,7 +4648,7 @@ enum { BYID_NOT_THE_ID = 0, BYID_IS_THE_ID, BYID_ID_OUTCOMES };
 /* THE CONSTRAINT KEY OF §4.2.4'S COMPARISON — step_fork_run's `op`, and HALF THE KEY rather than a label; the
    other half is the VALUE, which rides `over`.
    WHAT VARIES AND WHAT DOES NOT, because that is what makes this one entry rather than a general speller.
-   §6's predicate has four fields (attribute, operator, operand, case) and `selector_undet_key` spells all four.
+   §6's predicate has four fields (attribute, operator, operand, case) and selector_match.c digests all four.
    §4.2.4 poses ONE shape: the attribute is `id`, the operator is equality, the case is sensitive, and the only
    variable is elementId. So the key has exactly ONE variable field, at a fixed position between a fixed prefix
    and a fixed suffix, which makes the spelling INJECTIVE in elementId by construction — `P+a+S == P+b+S`

@@ -588,22 +588,21 @@ typedef struct {
     lxb_dom_node_t *root, *cursor;   /* `root` is `this`: the query's subtree and Selectors 4 §8.4's scoping root */
     JSValue arr;      /* QS_ALL's collected matches (owned) */
     uint32_t n;
-    /* The fork this walk is asking, kept until its answer is consumed: the predicate (its `over` owned, as
-       qs_visit names it) and its key, step_fork_run's `op`, which the driver reads after the machine returns
-       JS_STEP_FORK. Consumed first on every entry, because once the arm is settled the flow's constraint answers
-       the predicate and a re-run match no longer declines on it. */
-    SelectorUndet asking;
-    char ask[SELECTOR_UNDET_KEY_MAX];
+    /* The fork this walk is asking, kept until the cursor moves: the predicate and its key, step_fork_run's
+       `op`, which the driver reads after the machine returns JS_STEP_FORK. Once the arm is settled the flow's
+       constraint answers the predicate and a re-run match no longer declines on it. */
+    SelectorPred asking;
 } QsState;
 
 /* Everything this machine owns, which is what makes it forkable. The compiled selector is refcounted and read-only
    after selector_list_compile, so the sibling takes a reference and interior pointers stay valid in both arms; the
-   cursor and root are tree pointers the COW delta isolates; `ask` is inline bytes the fork's byte copy carries. */
+   cursor and root are tree pointers the COW delta isolates; the kept predicate's key is inline bytes the fork's
+   byte copy carries. */
 static void qs_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     QsState *s = st;
     v->val(ctx, &s->arr);
-    v->val(ctx, &s->asking.over);
+    selector_pred_visit(ctx, &s->asking, v);
     v->shared(ctx, (void **)&s->compiled, s->compiled ? &s->compiled->refs : NULL, selector_list_destroy);
 }
 
@@ -640,7 +639,7 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
             return JS_STEP_ABRUPT;
         }
         s->root = n;
-        s->asking.over = JS_UNDEFINED;
+        selector_pred_init(&s->asking);
         /* Where the cursor goes is all the four members differ in: a subtree for the two queries, the node for
            matches, the node and its ancestors for closest. */
         s->cursor = (magic == QS_FIRST || magic == QS_ALL) ? node_next_in(n, n) : n;
@@ -688,26 +687,16 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
             if (!u.forkable) break;
             /* A predicate this flow answered is read back at the value seam, so declining on it again means the
                seam did not find the answer the fork settled, and this loop would fork it for ever. */
-            if (s->asking.undetermined && selector_pred_same(&s->asking, &u)) {
-                DFAILF("DOM §1.3 step 3's walk answered `[%s\"%s\"]` and the next match declined on that same "
-                       "predicate: core/dom/selector_match.c's host_attr_value_read reads a settled fork under "
-                       "selector_undet_key's key and the value's identity, so the match read a value or a key "
-                       "the fork was not about", u.attr, u.operand);
+            if (s->asking.held && selector_pred_same(ctx, &s->asking, &u)) {
+                DFAILF("DOM §1.3 step 3's walk answered `[%.*s\"%.*s\"]` and the next match declined on that "
+                       "same predicate: core/dom/selector_match.c's host_attr_value_read reads a settled fork "
+                       "under the predicate's key and the value's identity, so the match read a value or a key "
+                       "the fork was not about", (int)u.attr_len, (const char *)u.attr, (int)u.operand_len,
+                       (const char *)u.operand);
                 break;
             }
-            if (!selector_undet_key(s->ask, sizeof s->ask, &u)) {
-                /* A truncated key files two questions under one name. SelectorUndet::forkable refuses a truncated
-                   field; this checks the composed key's width, so each bound is checked where it is. */
-                DFAILF("DOM §1.3 step 3's walk could not spell the constraint key for `[%s\"%s\"]` — the key is "
-                       "what a parked flow's recorded answers are filed under, and a truncated one lets one "
-                       "predicate's arm decide another's. SELECTOR_UNDET_KEY_MAX is sized from SelectorUndet's own "
-                       "two buffers, so reaching this means those two widths and this one have stopped agreeing",
-                       u.attr, u.operand);
-                break;
-            }
-            JS_FreeValue(ctx, s->asking.over);
-            s->asking = u;
-            s->asking.over = JS_DupValue(ctx, u.over);   /* owned: the park carries the value */
+            selector_pred_release(ctx, &s->asking);
+            selector_pred_keep(ctx, &s->asking, &u);   /* owned: the park and a fork carry it */
         }
         /* `real` is JS_OUTCOME_REAL_UNSTATED: which completion the predicate reaches on the operand's example is
            not computable here, because host_attr_value_read answers undetermined rather than handing over unproved
@@ -716,14 +705,15 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
            so `real` is knowable for that population. Next diff builds: a probe answer at the value seam supplying
            the example for one ask, so this machine can run the predicate on it. How its absence would show: a
            forced request whose provenance says no arm was forced, on a page whose attribute has an example. */
-        rc = step_fork_run(ctx, hdr, s->asking.over, s->ask, QS_PRED_OUTCOMES, JS_OUTCOME_REAL_UNSTATED, &arm);
+        rc = step_fork_run(ctx, hdr, s->asking.over, s->asking.key, QS_PRED_OUTCOMES, JS_OUTCOME_REAL_UNSTATED,
+                           &arm);
         if (rc) return rc;   /* parked at the fork; the sibling resumes at this stage with the other completion */
         DCHECKF(arm == QS_PRED_FALSE || arm == QS_PRED_TRUE,
                 "DOM §1.3 step 3's walk was answered with a completion it never declared (%d) — a §6 predicate "
                 "has two and the numbering is `does not hold` first", arm);
         /* Either arm: the next match reads it from the flow's constraint and concludes or declines on the next
            question. */
-        selector_pred_settle(&s->asking, arm == QS_PRED_TRUE);
+        selector_pred_settle(ctx, &s->asking, arm == QS_PRED_TRUE);
     }
 
     if (matched) {
@@ -745,9 +735,7 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
 
     /* The answered predicate is spent when the cursor moves: the knowledge is in the flow's constraint, and the
        record only guards this node's loop. */
-    JS_FreeValue(ctx, s->asking.over);
-    memset(&s->asking, 0, sizeof s->asking);
-    s->asking.over = JS_UNDEFINED;
+    selector_pred_release(ctx, &s->asking);
     switch (magic) {
     case QS_FIRST:
     case QS_ALL:     s->cursor = node_next_in(s->cursor, s->root); break;

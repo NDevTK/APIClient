@@ -102,8 +102,8 @@ struct LayoutJob {
     LineBoxRecord       line_boxes;  /* core/layout/line_box.h's fills, for this job */
     IntrinsicSizeRecord intrinsic;   /* core/layout/intrinsic_size.h's measurements, for this job */
     IntrinsicSizeRecord shared;      /* the run answers no grid row context decided, which every context serves */
-    SelectorUndet       decline;     /* a resting match's unanswered decline; `undetermined` while held */
-    char                fork_key[SELECTOR_UNDET_KEY_MAX];   /* step_fork_run's `op`, read after the return */
+    SelectorUndet       decline;     /* a resting match's decline, borrowed, until layout_job_fork keeps it */
+    SelectorPred        kept;        /* the decline's predicate, owned until its fork is answered */
     LayoutJob          *alive_prev, *alive_next;   /* the driven jobs alive, for layout_job_held */
     int64_t             own;         /* the C heap bytes of the job's own allocation */
     int64_t             held;        /* …and with what its activations left live */
@@ -282,6 +282,7 @@ LayoutJob *layout_job_new(void)
     CHECK(job != NULL, "a layout job could not be allocated");
     job->gen = 1;
     job->decline.over = JS_UNDEFINED;
+    selector_pred_init(&job->kept);
     job->own = job->held = (int64_t)c_alloc_live() - (int64_t)live;
     job->alive_next = g_alive_head;
     if (g_alive_head != NULL) g_alive_head->alive_prev = job;
@@ -298,6 +299,9 @@ void layout_job_free(LayoutJob *job)
     DCHECKF(lj_all_suspended(job) && job->drives == 0,
             "a layout job was freed with a computing question on its stack of %zu or %u drives open; a driver "
             "frees its job only after leaving it, and leaving asserts neither", job->n, job->drives);
+    DCHECK(!job->decline.undetermined && !job->kept.held,
+           "a layout job was freed holding an unanswered decline — its step machine's teardown releases the kept "
+           "predicate (lj_step_destroy), and a borrowed one never outlives the activation that declined");
     DCHECK(g_alive > 0, "a layout job was freed with no driven job alive");
     g_alive--;
     if (job->alive_prev != NULL) job->alive_prev->alive_next = job->alive_next;
@@ -350,27 +354,41 @@ void layout_job_rested(LayoutJob *job)
 {
     DCHECK(job != NULL && job != g_entered,
            "a layout job was reported resting while it is entered — a driver leaves its job before it yields");
+    DCHECK(!job->decline.undetermined,
+           "a layout job rests holding a borrowed decline — its value and strings are valid only until the next "
+           "match, so the owning machine calls layout_job_fork before it yields");
     job->rests++;
     METRIC_ADD(job_rests, 1);
 }
 
 static void *lj_step_clone(JSContext *ctx, void *root, void **cursors[], int ncursors)
 {
-    LayoutJob *src = root;
+    LayoutJob *src = root, *copy;
 
-    (void)ctx; (void)cursors;
+    (void)cursors;
     DCHECK(ncursors == 0, "a layout job holds no interior pointer a step machine may keep");
     DCHECK(src != g_entered && lj_all_suspended(src),
            "a layout job was forked while its activation holds the thread — a job is entered only inside one "
            "step re-entry, and no fork is taken inside layout");
-    /* The clone is a new job with an empty memo and records: all are re-derivable, so the arm re-derives them. */
-    return layout_job_new();
+    DCHECK(!src->decline.undetermined, "a layout job was forked holding a borrowed decline it never kept");
+    /* The clone is a new job with an empty memo and records: all are re-derivable, so the arm re-derives them.
+       The kept predicate is not: it is the fork the sibling arm answers at its next entry. */
+    copy = layout_job_new();
+    if (src->kept.held) {
+        copy->kept = src->kept;
+        copy->kept.over = JS_DupValue(ctx, src->kept.over);
+        copy->kept.attr = JS_DupValue(ctx, src->kept.attr);
+        copy->kept.operand = JS_DupValue(ctx, src->kept.operand);
+    }
+    return copy;
 }
 
 static void lj_step_destroy(JSContext *ctx, void *root)
 {
-    (void)ctx;
-    layout_job_free(root);
+    LayoutJob *job = root;
+
+    selector_pred_release(ctx, &job->kept);
+    layout_job_free(job);
 }
 
 const JSStepTreeOps layout_job_step_ops = { lj_step_clone, lj_step_destroy };
@@ -414,7 +432,7 @@ LayoutJobResting *layout_job_resting(size_t *n)
     out = malloc(g_alive * sizeof *out);
     CHECK(out != NULL, "the list of resting layout jobs could not be allocated");
     for (job = g_alive_head; job != NULL; job = job->alive_next) {
-        if (job->decline.undetermined || job->held < 2 * job->shed_at) continue;
+        if (layout_job_declined(job) || job->held < 2 * job->shed_at) continue;
         out[k].job = job;
         out[k].flow = job->flow;
         out[k].bytes = job->held;
@@ -432,7 +450,7 @@ size_t layout_job_shed(LayoutJob *job)
     DCHECKF(job->drives == 0 && job->ctx == 0 && !job->resting && lj_all_suspended(job),
             "a layout job was shed with %u drives open or inside grid row context %u — a job rests only after its "
             "driver left it", job->drives, job->ctx);
-    DCHECK(!job->decline.undetermined,
+    DCHECK(!layout_job_declined(job),
            "a layout job was shed holding an unanswered decline, whose fork has not been taken");
     for (i = 0; i < job->memo_cap; i++)
         if (job->memo[i].gen == job->gen) job->memo[i].a = NULL;
@@ -634,7 +652,7 @@ void layout_job_drive_begin_resting(LayoutJobDrive *d)
 static bool lj_allowance_spent(const LayoutJob *job)
 {
     return job->quota == 0 || job->scan == 0 || job->line_items == 0 || job->line_metrics == 0 ||
-           job->rules == 0 || job->emits == 0 || job->decline.undetermined ||
+           job->rules == 0 || job->emits == 0 || layout_job_declined(job) ||
            engine_work_retired() >= job->work_end;
 }
 
@@ -775,7 +793,7 @@ void layout_job_decline(const SelectorUndet *u)
            "an author match declined into a job with no resting drive innermost — only a resting build passes a "
            "record to keep a decline in");
     DCHECK(u->undetermined && u->forkable, "a decline was kept that no fork can realise");
-    DCHECK(!job->decline.undetermined,
+    DCHECK(!layout_job_declined(job),
            "an author match declined while the job still holds an unanswered decline — the first stops every "
            "allowance, so a second match ran under a drive that should have stopped");
     job->decline = *u;
@@ -783,7 +801,7 @@ void layout_job_decline(const SelectorUndet *u)
 
 bool layout_job_declined(const LayoutJob *job)
 {
-    return job->decline.undetermined;
+    return job->decline.undetermined || job->kept.held;
 }
 
 int layout_job_fork(JSContext *ctx, JSStepHdr *hdr, LayoutJob *job)
@@ -791,10 +809,13 @@ int layout_job_fork(JSContext *ctx, JSStepHdr *hdr, LayoutJob *job)
     int arm, rc;
 
     DCHECK(job != NULL && job != g_entered, "a layout job forked while its activation holds the thread");
-    if (!job->decline.undetermined) return 0;
-    CHECK(selector_undet_key(job->fork_key, sizeof job->fork_key, &job->decline),
-          "a §6 predicate's constraint key did not fit SELECTOR_UNDET_KEY_MAX, which is sized from the record's "
-          "own two buffers, so the two widths have stopped agreeing");
+    if (job->decline.undetermined) {
+        /* Kept before the fork: the borrowed record is valid only until the next match, and the fork parks. */
+        selector_pred_keep(ctx, &job->kept, &job->decline);
+        memset(&job->decline, 0, sizeof job->decline);
+        job->decline.over = JS_UNDEFINED;
+    }
+    if (!job->kept.held) return 0;
     /* Completion 0 is "does not hold", the arm the match already ran under, and the arm a run with no forking
        policy takes.
        Named residual. Not covered: the real arm is unstated, though a value with an example has bytes the
@@ -802,13 +823,12 @@ int layout_job_fork(JSContext *ctx, JSStepHdr *hdr, LayoutJob *job)
        ToString supplied to one match at the value seam, so the real arm is stated and the other arm's example
        contradicted (concolic_contradict_example). Absence shows as: a world reporting the unknown's example
        where it took the arm that example fails. */
-    rc = step_fork_run(ctx, hdr, job->decline.over, job->fork_key, 2, JS_OUTCOME_REAL_UNSTATED, &arm);
+    rc = step_fork_run(ctx, hdr, job->kept.over, job->kept.key, 2, JS_OUTCOME_REAL_UNSTATED, &arm);
     if (rc) return rc;
     DCHECKF(arm == 0 || arm == 1, "a §6 predicate's fork answered completion %d of the two it declared", arm);
     /* The arm is now settled in the flow's constraint, where the value seam reads it when the match runs again. */
-    selector_pred_settle(&job->decline, arm == 1);
-    memset(&job->decline, 0, sizeof job->decline);
-    job->decline.over = JS_UNDEFINED;
+    selector_pred_settle(ctx, &job->kept, arm == 1);
+    selector_pred_release(ctx, &job->kept);
     return 0;
 }
 
