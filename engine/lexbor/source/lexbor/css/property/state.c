@@ -1421,6 +1421,12 @@ lxb_css_property_state__undef(lxb_css_parser_t *parser,
     return lxb_css_parser_failed(parser);
 }
 
+/* A declaration lexbor's registry does not type, a custom property among them: its value is each token
+   re-serialized, which reads back as the same tokens.
+   Named residual: not the declared text, which a custom property's value is in Chrome 155 (`--x: url( a )`
+   reads back `url( a )`; here `url(a)`). The next diff takes the value as the source span between the
+   declaration's value offsets. Its absence shows as a custom property read back with its whitespace or escapes
+   spelled otherwise than the page wrote them. */
 bool
 lxb_css_property_state__custom(lxb_css_parser_t *parser,
                                const lxb_css_syntax_token_t *token, void *ctx)
