@@ -69,6 +69,8 @@ pub struct Composition<'a> {
     /// appends to the request's fields after `Cookie`; `priority` follows them, since HTTP/2's header block
     /// (net/spdy/spdy_http_utils.cc) appends it last.
     pub validators: &'a [(Vec<u8>, Vec<u8>)],
+    /// Fetch §2.2.5's reload-navigation flag, a navigation's only.
+    pub reload_navigation: bool,
 }
 
 pub struct Composed {
@@ -99,7 +101,22 @@ pub fn compose(c: &Composition<'_>) -> Composed {
             put(&String::from_utf8_lossy(n), v);
         }
     };
+    debug_assert!(
+        c.navigation || !c.reload_navigation,
+        "the reload-navigation flag is set on a request to {} that is no navigation",
+        c.url
+    );
     if c.navigation {
+        // A reload validates the document with its server, as Chrome 155.0.8059.84's reload does: its
+        // `Cache-Control: max-age=0` first, which the HTTP cache reads as a validation (http_cache's load flags),
+        // the validator then appended. Fetch states no cache behaviour for the flag, so this is Chrome's
+        // measured wire (lane ui9, 2026-12-05, cleartext HTTP/1.1, CDP Page.reload). Named residual. Not covered:
+        // a hard reload (Shift with Reload), which Chrome sends as `Pragma: no-cache` then `Cache-Control:
+        // no-cache` with no validator; the next diff builds the chrome's click carrying its modifiers. How its
+        // absence would show: a hard reload answered by a validation.
+        if c.reload_navigation {
+            put("Cache-Control", b"max-age=0");
+        }
         if hints {
             put("sec-ch-ua", SEC_CH_UA.as_bytes());
             put("sec-ch-ua-mobile", SEC_CH_UA_MOBILE.as_bytes());
@@ -254,6 +271,7 @@ mod tests {
             referer: None,
             cookie: None,
             validators: &[],
+            reload_navigation: false,
         });
         assert_eq!(
             names(&nav).join(","),
@@ -277,6 +295,7 @@ mod tests {
             referer: Some("https://wire.test:48491/"),
             cookie: None,
             validators: &[],
+            reload_navigation: false,
         });
         assert_eq!(
             names(&script).join(","),
@@ -284,6 +303,42 @@ mod tests {
              Sec-Fetch-Mode,Sec-Fetch-Dest,Referer,Accept-Encoding,priority"
         );
         assert_eq!(script.priority_weight, 220);
+    }
+
+    /// A reload of a document the cache holds with `Last-Modified`, as Chrome 155.0.8059.84 sent it over
+    /// cleartext HTTP/1.1 after `Host` and `Connection` (lane ui9's CDP Page.reload, 2026-12-05).
+    #[test]
+    fn measured_reload_order() {
+        let md = [
+            ("Sec-Fetch-Dest", "document".to_owned()),
+            ("Sec-Fetch-Mode", "navigate".to_owned()),
+            ("Sec-Fetch-Site", "none".to_owned()),
+            ("Sec-Fetch-User", "?1".to_owned()),
+        ];
+        let validators = [(
+            b"If-Modified-Since".to_vec(),
+            b"Mon, 01 Dec 2025 00:00:00 GMT".to_vec(),
+        )];
+        let reload = compose(&Composition {
+            url: "http://127.0.0.1:8796/probe.html",
+            destination: "document",
+            navigation: true,
+            page_headers: &[],
+            body_length: None,
+            origin: None,
+            fetch_metadata: &md,
+            referer: None,
+            cookie: None,
+            validators: &validators,
+            reload_navigation: true,
+        });
+        assert_eq!(
+            names(&reload).join(","),
+            "Cache-Control,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Accept-Language,\
+             Upgrade-Insecure-Requests,User-Agent,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,\
+             Sec-Fetch-Dest,Accept-Encoding,If-Modified-Since,priority"
+        );
+        assert_eq!(reload.headers[0].1, b"max-age=0");
     }
 
     /// The capture's preflight: a cross-site `fetch()` PUT with `X-A`.

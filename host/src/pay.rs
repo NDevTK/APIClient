@@ -63,9 +63,10 @@ const ROOT_NAME: &str = "d1";
 /// (registry.rs's name_parent), so the person's world and its re-execution never share a name.
 pub const PERSON_ROOT_NAME: &str = "p1";
 
-/// The navigation to the address a person typed: a GET whose destination is `document`, mode `navigate`,
-/// credentials `include`, with no initiator; the egress decision's tool arm admits it.
-pub fn seed_request(seed: &str) -> FetchRequest {
+/// The navigation to the address a person typed or reloaded (`reload`, Fetch's reload-navigation flag): a GET
+/// whose destination is `document`, mode `navigate`, credentials `include`, with no initiator; the egress
+/// decision's tool arm admits it.
+pub fn seed_request(seed: &str, reload: bool) -> FetchRequest {
     FetchRequest {
         method: "GET".to_owned(),
         url: seed.to_owned(),
@@ -84,6 +85,7 @@ pub fn seed_request(seed: &str) -> FetchRequest {
         actor: Actor::Tool,
         unsafe_request: false,
         use_cors_preflight: false,
+        reload_navigation: reload,
         client: None,
         replays: false,
     }
@@ -267,6 +269,7 @@ pub fn pay_line(
             actor: Actor::Page,
             unsafe_request: p.destination.is_empty() && mode != Mode::Websocket,
             use_cors_preflight: false,
+            reload_navigation: false,
             client: Some(doc.clone()),
             replays: reg.replays(at),
         },

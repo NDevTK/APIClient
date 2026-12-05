@@ -239,6 +239,7 @@ fn navigation_request(
         actor: Actor::Page,
         unsafe_request: false,
         use_cors_preflight: false,
+        reload_navigation: false,
         client: Some(client.record.clone()),
         replays,
     }
@@ -845,12 +846,18 @@ impl Session {
     /// The person's navigation to the address `seed` they named, as a browser loads a typed address; its
     /// document is seated in an engine process of its own once the load ends.
     pub fn navigate_seed(&mut self, seed: &str) {
+        self.navigate(seed, false);
+    }
+
+    /// The person's navigation to `address`, a reload of it where `reload` (HTML §7.4.3 Reloading and
+    /// traversing's reload pending, which its request carries as Fetch's reload-navigation flag).
+    fn navigate(&mut self, seed: &str, reload: bool) {
         if let Some(v) = &mut self.view {
             v.state(seed, true);
         }
         let id = self
             .zone
-            .begin(&mut self.net, pay::seed_request(seed), None);
+            .begin(&mut self.net, pay::seed_request(seed, reload), None);
         self.waiting.insert(
             id,
             Then::Seed {
@@ -1303,7 +1310,7 @@ impl Session {
             self.chrome_intent(intent);
         }
         if let Some(address) = typed {
-            self.navigate_person(&address);
+            self.navigate_person(&address, false);
         }
         let Some(v) = &mut self.view else {
             unreachable!("tested above")
@@ -1379,23 +1386,24 @@ impl Session {
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
             Intent::Reload => {
                 let a = v.shown.address.clone();
-                self.navigate_person(&a);
+                self.navigate_person(&a, true);
             }
         }
     }
 
-    /// The person's navigation of their top-level traversable to `address`, which they typed or reloaded: its
-    /// document is seated in a new instance once the load ends, as the seed's is. Named residual. Not covered:
+    /// The person's navigation of their top-level traversable to `address`, which they typed or reloaded
+    /// (`reload`): its document is seated in a new instance once the load ends, as the seed's is. Named residual.
+    /// Not covered:
     /// the document the person leaves unloaded and destroyed (HTML §7.5.9 Unloading documents, §7.5.10 Destroying
     /// documents); it rests in its instance, no longer presented, until the session ends. Next diff builds the
     /// person's instance unloading its document and ending. How its absence would show: one resting engine
     /// process per navigation the person made, alive until the window closes.
-    fn navigate_person(&mut self, address: &str) {
+    fn navigate_person(&mut self, address: &str, reload: bool) {
         if let Some(v) = &mut self.view {
             v.root = None;
             v.owed.clear();
         }
-        self.navigate_seed(address);
+        self.navigate(address, reload);
     }
 
     /// Whether the window presents a person's world that has not ended: it rests on the person's next act, so
