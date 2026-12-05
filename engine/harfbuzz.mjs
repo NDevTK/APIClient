@@ -4,7 +4,11 @@
  * fetched by git and checked by its commit id; a build reads that DEPS again and refuses a pin it does not name.
  * The sources and defines are those of Chromium's own third_party/harfbuzz/BUILD.gn at the same tag, read from it
  * at build time, less its two Rust backends (HAVE_FONTATIONS, HAVE_HARFRUST and hb-harfrust.cc), which this
- * build does not compile; HarfBuzz's own OpenType shaper is the one Chromium runs. HAVE_ICU and HB_NO_UCD make
+ * build does not compile; HarfBuzz's own OpenType shaper is the one Chromium runs. It also leaves out HB_NO_DRAW:
+ * Chromium draws glyphs with Skia's scaler, which this engine does not carry, so HarfBuzz's draw API
+ * (hb_font_draw_glyph over 'glyf', 'CFF ' and 'CFF2') is the engine's one outline reader. HB_NO_OUTLINE, which
+ * HB_NO_DRAW implied, stays: hb-outline.cc (synthetic slant and embolden) is not in Chromium's sources list.
+ * HAVE_ICU and HB_NO_UCD make
  * ICU the Unicode data HarfBuzz reads, as in Chromium, so every unit is compiled against the pinned ICU tree
  * (engine/icu.mjs) and the archive links before it. The result is the tree `harfbuzz-<32 hex>`, named by a hash of
  * this file (which holds every pin), the followed version, the ICU tree, the target and its compiler. */
@@ -26,8 +30,11 @@ const HB_VERSION = "14.4.0";
 const DEPS_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag + "/DEPS?format=TEXT";
 const GN_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag +
                         "/third_party/harfbuzz/BUILD.gn?format=TEXT";
-/* What this build leaves out of Chromium's configuration, each a Rust component. */
+/* What this build leaves out of Chromium's configuration: the Rust components, and HB_NO_DRAW (see above). */
 const RUST_DEFINES = ["HAVE_FONTATIONS", "HAVE_HARFRUST"];
+const DRAW_DEFINES = ["HB_NO_DRAW"];
+/* What HB_NO_DRAW implied that this build keeps (hb-config.hh), because its source is not compiled. */
+const KEPT_IMPLIED_DEFINES = ["HB_NO_OUTLINE"];
 const RUST_SOURCES = ["src/src/hb-harfrust.cc"];
 /* Chromium compiles HarfBuzz with no exceptions and no RTTI, optimized for speed. */
 const CXXFLAGS = ["-std=c++20", "-O2", "-fno-exceptions", "-fno-rtti", "-w"];
@@ -65,8 +72,13 @@ function chromiumConfig(tag) {
   const defines = list("defines");
   if (!/defines \+= \[ "HAVE_PTHREAD" \]/.test(gn)) throw new Error("[harfbuzz] BUILD.gn no longer adds HAVE_PTHREAD");
   for (const d of RUST_DEFINES) if (!defines.includes(d)) throw new Error("[harfbuzz] BUILD.gn no longer defines " + d);
+  for (const d of DRAW_DEFINES) if (!defines.includes(d)) throw new Error("[harfbuzz] BUILD.gn no longer defines " + d);
   for (const s of RUST_SOURCES) if (!sources.includes(s)) throw new Error("[harfbuzz] BUILD.gn no longer lists " + s);
-  return { sources: sources.filter((s) => !RUST_SOURCES.includes(s)), defines: defines.filter((d) => !RUST_DEFINES.includes(d)) };
+  if (!sources.includes("src/src/hb-draw.cc")) throw new Error("[harfbuzz] BUILD.gn no longer compiles hb-draw.cc");
+  if (sources.includes("src/src/hb-outline.cc")) throw new Error("[harfbuzz] BUILD.gn now compiles hb-outline.cc");
+  const left = [...RUST_DEFINES, ...DRAW_DEFINES];
+  return { sources: sources.filter((s) => !RUST_SOURCES.includes(s)),
+           defines: [...defines.filter((d) => !left.includes(d)), ...KEPT_IMPLIED_DEFINES] };
 }
 
 function gitCommit(url, commit, dir) {
