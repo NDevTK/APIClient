@@ -2695,9 +2695,9 @@ void session_history_init(JSContext *ctx)
                            "current session history step and the History object's state, length and index — and this "
                            "component's declaration latch");
     {
-        static const IdlArgType THREE_ANY[3] = { IDL_ANY, IDL_ANY, IDL_ANY };
+        static const IdlArgType FIVE_ANY[5] = { IDL_ANY, IDL_ANY, IDL_ANY, IDL_ANY, IDL_ANY };
 
-        g_fragment_door_id = idl_method_id_step(ctx, THREE_ANY, 3, NULL, 0, &SHFRAG_DOOR_DECL, 0);
+        g_fragment_door_id = idl_method_id_step(ctx, FIVE_ANY, 5, NULL, 0, &SHFRAG_DOOR_DECL, 0);
         agent_state_id("session_history", &g_fragment_door_id,
                        "HTML §7.4.2.2 navigate step 16's fragment door, declared with the IDL pool");
     }
