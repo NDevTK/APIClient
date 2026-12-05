@@ -368,6 +368,13 @@ typedef struct {
 }
 lxb_css_property_overflow_y_t;
 
+/* css-overflow-3 §3.1's `overflow` shorthand: its two longhands' values. */
+typedef struct {
+    lxb_css_overflow_x_type_t x;
+    lxb_css_overflow_y_type_t y;
+}
+lxb_css_property_overflow_t;
+
 typedef struct {
     lxb_css_overflow_block_type_t type;
 }
@@ -1630,6 +1637,25 @@ lxb_css_property_text_combine_upright_serialize(const void *style,
                                                 lexbor_serialize_cb_f cb, void *ctx);
 
 /* Overflow-x. */
+
+LXB_API void *
+lxb_css_property_overflow_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_overflow_destroy(lxb_css_memory_t *memory,
+                                  void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_overflow_serialize(const void *style,
+                                    lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_overflow_longhand(lxb_css_memory_t *memory, const void *style,
+                                   size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_overflow_compose(lxb_css_memory_t *memory,
+                                  const void *const *values, void **out);
 
 LXB_API void *
 lxb_css_property_overflow_x_create(lxb_css_memory_t *memory);

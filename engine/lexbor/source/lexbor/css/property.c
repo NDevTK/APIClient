@@ -2850,6 +2850,102 @@ lxb_css_property_text_combine_upright_serialize(const void *style,
     return lxb_css_value_serialize(tcu->type, cb, ctx);
 }
 
+/* Overflow. */
+
+LXB_API void *
+lxb_css_property_overflow_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw,
+                              sizeof(lxb_css_property_overflow_t));
+}
+
+LXB_API void *
+lxb_css_property_overflow_destroy(lxb_css_memory_t *memory,
+                                  void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+/* CSSOM §6.7.2 "Serializing CSS Values": the second value is omitted when it equals the first, which the
+   shorthand's grammar would copy it from. */
+LXB_API lxb_status_t
+lxb_css_property_overflow_serialize(const void *style,
+                                    lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    const lxb_css_property_overflow_t *of = style;
+
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+
+    status = lxb_css_value_serialize(of->x, cb, ctx);
+    if (status != LXB_STATUS_OK || of->y == of->x) {
+        return status;
+    }
+
+    lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+
+    return lxb_css_value_serialize(of->y, cb, ctx);
+}
+
+LXB_API void *
+lxb_css_property_overflow_longhand(lxb_css_memory_t *memory, const void *style,
+                                   size_t index)
+{
+    const lxb_css_property_overflow_t *of = style;
+    lxb_css_property_overflow_x_t *ox;
+    lxb_css_property_overflow_y_t *oy;
+
+    if (index == 0) {
+        ox = lxb_css_property_overflow_x_create(memory);
+        if (ox != NULL) {
+            ox->type = of->x;
+        }
+
+        return ox;
+    }
+
+    oy = lxb_css_property_overflow_y_create(memory);
+    if (oy != NULL) {
+        oy->type = of->y;
+    }
+
+    return oy;
+}
+
+/* A CSS-wide keyword is the shorthand's whole value, so it composes only when both longhands hold the same
+   one; mixed with a keyword of the grammar it has no shorthand spelling. */
+LXB_API lxb_status_t
+lxb_css_property_overflow_compose(lxb_css_memory_t *memory,
+                                  const void *const *values, void **out)
+{
+    const lxb_css_property_overflow_x_t *ox = values[0];
+    const lxb_css_property_overflow_y_t *oy = values[1];
+    lxb_css_property_overflow_t *of;
+    bool gx, gy;
+
+    *out = NULL;
+
+    gx = ox->type == LXB_CSS_VALUE_INITIAL || ox->type == LXB_CSS_VALUE_INHERIT
+         || ox->type == LXB_CSS_VALUE_UNSET || ox->type == LXB_CSS_VALUE_REVERT;
+    gy = oy->type == LXB_CSS_VALUE_INITIAL || oy->type == LXB_CSS_VALUE_INHERIT
+         || oy->type == LXB_CSS_VALUE_UNSET || oy->type == LXB_CSS_VALUE_REVERT;
+
+    if ((gx || gy) && ox->type != oy->type) {
+        return LXB_STATUS_OK;
+    }
+
+    of = lxb_css_property_overflow_create(memory);
+    if (of == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    of->x = ox->type;
+    of->y = oy->type;
+    *out = of;
+
+    return LXB_STATUS_OK;
+}
+
 /* Overflow-x. */
 
 LXB_API void *

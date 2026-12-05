@@ -4963,6 +4963,51 @@ lxb_css_property_state_text_combine_upright(lxb_css_parser_t *parser,
     return lxb_css_parser_success(parser);
 }
 
+/* One `<'overflow-x'>` keyword (overflow-y's set is the same values), with css-overflow-3 §3.1's `overlay`, "a
+   legacy value alias of auto", converted at parse time as css-cascade-5 §4.1.1 "Value Aliasing" says.
+   LXB_CSS_VALUE__UNDEF for any other token. */
+static lxb_css_value_type_t
+lxb_css_property_overflow_keyword(const lxb_css_syntax_token_t *token)
+{
+    lxb_css_value_type_t type;
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        return LXB_CSS_VALUE__UNDEF;
+    }
+
+    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length);
+    switch (type) {
+        case LXB_CSS_VALUE_OVERLAY:
+            return LXB_CSS_OVERFLOW_X_AUTO;
+
+        case LXB_CSS_OVERFLOW_X_VISIBLE:
+        case LXB_CSS_OVERFLOW_X_HIDDEN:
+        case LXB_CSS_OVERFLOW_X_CLIP:
+        case LXB_CSS_OVERFLOW_X_SCROLL:
+        case LXB_CSS_OVERFLOW_X_AUTO:
+            return type;
+
+        default:
+            return LXB_CSS_VALUE__UNDEF;
+    }
+}
+
+static bool
+lxb_css_property_state_global(const lxb_css_syntax_token_t *token,
+                              lxb_css_value_type_t *type)
+{
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        return false;
+    }
+
+    *type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                  lxb_css_syntax_token_ident(token)->length);
+
+    return *type == LXB_CSS_VALUE_INITIAL || *type == LXB_CSS_VALUE_INHERIT
+           || *type == LXB_CSS_VALUE_UNSET || *type == LXB_CSS_VALUE_REVERT;
+}
+
 bool
 lxb_css_property_state_overflow_x(lxb_css_parser_t *parser,
                                   const lxb_css_syntax_token_t *token, void *ctx)
@@ -4970,29 +5015,58 @@ lxb_css_property_state_overflow_x(lxb_css_parser_t *parser,
     lxb_css_value_type_t type;
     lxb_css_rule_declaration_t *declar = ctx;
 
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+    if (!lxb_css_property_state_global(token, &type)) {
+        type = lxb_css_property_overflow_keyword(token);
+        if (type == LXB_CSS_VALUE__UNDEF) {
+            return lxb_css_parser_failed(parser);
+        }
+    }
+
+    declar->u.overflow_x->type = type;
+
+    lxb_css_syntax_parser_consume(parser);
+
+    return lxb_css_parser_success(parser);
+}
+
+/* css-overflow-3 §3.1: `overflow: <'overflow-block'>{1,2}` "sets the specified values of overflow-x and
+   overflow-y in that order. If the second value is omitted, it is copied from the first." A CSS-wide keyword
+   is the whole value and sets both. */
+bool
+lxb_css_property_state_overflow(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_value_type_t type;
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_overflow_t *of = declar->u.overflow;
+
+    if (lxb_css_property_state_global(token, &type)) {
+        of->x = type;
+        of->y = type;
+
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    of->x = lxb_css_property_overflow_keyword(token);
+    if (of->x == LXB_CSS_VALUE__UNDEF) {
         return lxb_css_parser_failed(parser);
     }
 
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_OVERFLOW_X_VISIBLE:
-        case LXB_CSS_OVERFLOW_X_HIDDEN:
-        case LXB_CSS_OVERFLOW_X_CLIP:
-        case LXB_CSS_OVERFLOW_X_SCROLL:
-        case LXB_CSS_OVERFLOW_X_AUTO:
-            declar->u.overflow_x->type = type;
-            break;
+    of->y = of->x;
 
-        default:
-            return lxb_css_parser_failed(parser);
+    lxb_css_syntax_parser_consume(parser);
+    token = lxb_css_syntax_parser_token_wo_ws(parser);
+    lxb_css_property_state_check_token(parser, token);
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN__END) {
+        return lxb_css_parser_success(parser);
+    }
+
+    of->y = lxb_css_property_overflow_keyword(token);
+    if (of->y == LXB_CSS_VALUE__UNDEF) {
+        return lxb_css_parser_failed(parser);
     }
 
     lxb_css_syntax_parser_consume(parser);

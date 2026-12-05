@@ -251,8 +251,11 @@ styles = {
 
     # https://drafts.csswg.org/css-overflow/
 
-    "overflow-x": {"values": ["visible", "hidden", "clip", "scroll", "auto"], "initial": "&(lxb_css_property_overflow_x_t) {.type = LXB_CSS_OVERFLOW_X_VISIBLE}"},
-    "overflow-y": {"values": ["visible", "hidden", "clip", "scroll", "auto"], "initial": "&(lxb_css_property_overflow_y_t) {.type = LXB_CSS_OVERFLOW_Y_VISIBLE}"},
+    # css-overflow-3 §3.1 "Managing Overflow: the overflow-x, overflow-y, and overflow properties": `overlay`
+    # is a legacy value alias of `auto`, and `overflow` is a shorthand of overflow-x and overflow-y.
+    "overflow-x": {"values": ["visible", "hidden", "clip", "scroll", "auto"], "aliases": ["overlay"], "initial": "&(lxb_css_property_overflow_x_t) {.type = LXB_CSS_OVERFLOW_X_VISIBLE}"},
+    "overflow-y": {"values": ["visible", "hidden", "clip", "scroll", "auto"], "aliases": ["overlay"], "initial": "&(lxb_css_property_overflow_y_t) {.type = LXB_CSS_OVERFLOW_Y_VISIBLE}"},
+    "overflow": {"values": [], "longhands": ["overflow-x", "overflow-y"], "initial": "&(lxb_css_property_overflow_t) {.x = LXB_CSS_OVERFLOW_X_VISIBLE, .y = LXB_CSS_OVERFLOW_Y_VISIBLE}"},
     "overflow-block": {"values": ["visible", "hidden", "clip", "scroll", "auto"], "initial": "&(lxb_css_property_overflow_block_t) {.type = LXB_CSS_OVERFLOW_BLOCK_VISIBLE}"},
     "overflow-inline": {"values": ["visible", "hidden", "clip", "scroll", "auto"], "initial": "&(lxb_css_property_overflow_inline_t) {.type = LXB_CSS_OVERFLOW_INLINE_VISIBLE}"},
 
@@ -337,6 +340,7 @@ class Pseudo:
         idx = 0
         entries = []
         callbacks = []
+        longhand_arrays = []
         data_name = "lxb_css_{}_data".format(prefix)
 
         arr = list(values.keys())
@@ -370,29 +374,43 @@ class Pseudo:
             create = "lxb_css_{}_{}_create".format(prefix, name)
             destroy = "lxb_css_{}_{}_destroy".format(prefix, name)
             # An at-rule entry (lxb_css_entry_at_rule_data_t) has no serialize callback; a property entry
-            # (lxb_css_entry_data_t) does.
+            # (lxb_css_entry_data_t) does. A shorthand also names its longhands and the callbacks between its
+            # value and theirs.
             callbacks_c = "{}, {}".format(create, destroy)
             if not is_at_rule:
                 callbacks_c += ", lxb_css_{}_{}_serialize".format(prefix, name)
 
+            shorthand_c = ""
+            if not is_at_rule:
+                longhands = values[origin].get("longhands") if origin in values else None
+                if longhands:
+                    arr_name = "lxb_css_{}_{}_longhands".format(prefix, name)
+                    longhand_arrays.append("static const uintptr_t {}[{}] = {{\n    {}\n}};\n".format(
+                        arr_name, len(longhands),
+                        ",\n    ".join(self.make_enum_name(prefix, self.make_name(lh)) for lh in longhands)))
+                    shorthand_c = ",\n     {}, {}, lxb_css_{}_{}_longhand, lxb_css_{}_{}_compose".format(
+                        arr_name, len(longhands), prefix, name, prefix, name)
+                else:
+                    shorthand_c = ", NULL, 0, NULL, NULL"
+
             if name == "_undef":
                 res.append("{{(lxb_char_t *) \"#undef\", 6, {}, {},\n"
-                           "     {}, {}}}".format(
+                           "     {}, {}{}}}".format(
                                enum_name, func_name, callbacks_c,
-                               "(void *) (uintptr_t) " + enum_name
+                               "(void *) (uintptr_t) " + enum_name, shorthand_c
                             ))
             elif name == "_custom":
                 res.append("{{(lxb_char_t *) \"#сustom\", 7, {}, {},\n"
-                           "     {}, {}}}".format(
+                           "     {}, {}{}}}".format(
                                enum_name, func_name, callbacks_c,
-                               "(void *) (uintptr_t) " + enum_name
+                               "(void *) (uintptr_t) " + enum_name, shorthand_c
                             ))
             elif "hide" not in values[origin] or values[origin]["hide"] == False:
                 res.append("{{(lxb_char_t *) \"{}\", {}, {}, {},\n"
                            "     {},\n"
-                           "     {}}}".format(origin, len(name),
+                           "     {}{}}}".format(origin, len(name),
                                 enum_name, func_name, callbacks_c,
-                                values[origin]["initial"]
+                                values[origin]["initial"], shorthand_c
                             ))
 
                 entries.append({"key": origin,
@@ -423,6 +441,8 @@ class Pseudo:
 
         result_enum = frmt_enum.build(typedef = "uintptr_t")
         result_res = res.create(rate = 1, is_const = True)
+        if longhand_arrays:
+            result_res = "\n".join(longhand_arrays) + "\n" + "".join(result_res)
         result_sh = shs.create("lxb_css_{}_shs".format(prefix), rate = 1)
 
         print(self.shs_stat(shs))
@@ -483,6 +503,20 @@ class Pseudo:
 
                 enum_name = self.make_enum_name(name, val)
                 prop_enum.append(enum_name, base_name)
+
+            # A legacy value alias (css-cascade-5 §4.1.1 "Value Aliasing") is a value the property's state
+            # parses and stores as another of its values, so it has a value id and no member of the
+            # property's own enum.
+            for val in values[origin].get("aliases", []):
+                if val not in all_vals:
+                    base_name = self.make_enum_name("value", val)
+                    all_vals[val] = values_idx
+                    values_idx += 1
+
+                    all_props_enum.append(base_name, "0x{0:04x}".format(all_vals[val]))
+                    vals_hash.append({"key": val.lower(), "value": "(void *) {}".format(base_name)})
+
+                    res.append("{{(lxb_char_t *) \"{}\", {}, {}}}".format(val, len(val), base_name))
 
             result_enum = prop_enum.build(typedef = "unsigned int")
             results.append(result_enum)

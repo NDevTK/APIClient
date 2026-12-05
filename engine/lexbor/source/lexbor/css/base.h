@@ -63,6 +63,19 @@ typedef void *
 (*lxb_css_style_destroy_f)(lxb_css_memory_t *memory,
                            void *style, bool self_destroy);
 
+/* A shorthand's value for its longhand `index` (an index into the entry's `longhands`), created in `memory`;
+   NULL only when the allocation fails. */
+typedef void *
+(*lxb_css_style_longhand_f)(lxb_css_memory_t *memory, const void *style,
+                            size_t index);
+
+/* The shorthand value whose longhands hold `values` (one per entry of `longhands`, in order), created in
+   `memory` and put in `*out`. `*out` is NULL when no value of the shorthand sets the longhands to those
+   values, which CSSOM §6.7.2 "Serializing CSS Values" serializes as the empty string. */
+typedef lxb_status_t
+(*lxb_css_style_compose_f)(lxb_css_memory_t *memory,
+                           const void *const *values, void **out);
+
 /* StyleSheet tree structures. */
 
 typedef struct lxb_css_stylesheet lxb_css_stylesheet_t;
@@ -82,6 +95,12 @@ typedef struct {
     lxb_css_style_destroy_f   destroy;
     lxb_css_style_serialize_f serialize;
     void                      *initial;
+    /* A shorthand's longhands in canonical order, and the two callbacks between the shorthand's value and
+       theirs. NULL, 0, NULL, NULL for a longhand. */
+    const uintptr_t           *longhands;
+    size_t                    longhands_length;
+    lxb_css_style_longhand_f  longhand;
+    lxb_css_style_compose_f   compose;
 }
 lxb_css_entry_data_t;
 

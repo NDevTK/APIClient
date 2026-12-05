@@ -27,6 +27,7 @@
 #include "core/css/css_var.h"
 #include "solver/reclaim.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
+#include <lexbor/css/css.h>
 
 static char *css_sh_strdup(const char *s)
 {
@@ -266,17 +267,6 @@ static bool sh_length_component(const char *w, size_t n, bool percentage_too)
     return css_length_is_length_unit(w + k, n - k);
 }
 
-/* One `overflow` component: a keyword of the overflow rows' set, or css-overflow-3 §3.1's `overlay`, "a legacy
-   value alias of auto", which css-cascade-5 §4.1.1 "Value Aliasing" converts at parse time ("the legacy syntax
-   is converted into the new syntax, resulting in a declared value different from the parsed input"). NAMED
-   RESIDUAL: lexbor's `overflow-x`/`overflow-y` parsers do not accept `overlay`, so the longhands drop it; the
-   next diff is the alias in lexbor's two state machines; its absence shows as `overflow-x: overlay` computing
-   to the cascade's next value rather than to `auto`. */
-static const char *sh_overflow_keyword(const char *w, size_t n)
-{
-    return css_word_is(w, n, "overlay") ? "auto" : css_sh_keyword_in(CSS_KEYWORDS_OVERFLOW, w, n);
-}
-
 /* css-align-3 §5.2 "Content-Distribution Shorthand: the place-content property", §6.3 "Self-Alignment
    Shorthand: the place-self property" and §7.3 "Default Alignment Shorthand: the place-items property":
    `<'align-X'> <'justify-X'>?`. The first component is the longest leading run of words `first`'s grammar
@@ -341,9 +331,8 @@ static bool sh_keyword_row(const char *longhand, CssKeywordSet *set)
    first value, the left and right are set to the second, and the bottom is set to the third. If there are four
    values, they apply to the top, right, bottom, and left, respectively." The table is that sentence: one row
    per component count, four columns in the longhands' own order.
-   THE COMPONENT IS COPIED VERBATIM AND NOT RE-VALIDATED, which is the difference between this and the
-   `overflow` expansion above. `overflow`'s components are KEYWORDS and the expansion has to answer with the
-   canonical lower-case spelling, so it maps each word through the grammar. A `<margin-width>` is a length, a
+   The component is copied verbatim and not re-validated. A keyword component elsewhere in this file is mapped
+   through its grammar to answer the canonical lower-case spelling. A `<margin-width>` is a length, a
    percentage or `auto`, and lexbor has ALREADY parsed and validated the whole declaration into its typed
    `lxb_css_property_margin_t` and serialized it back canonically — an invalid one never arrives, because
    css_style_declaration.c drops lexbor's `__UNDEF` before this is called. Re-parsing the number here would be
@@ -433,7 +422,7 @@ static bool inset_component(const char *w, size_t n)
 }
 
 /* THE COMPONENT AS THE LONGHAND'S SPECIFIED VALUE, and the keyword is CANONICALIZED where the length is
-   copied. That split is `overflow`'s and not `margin`'s, and the difference is the registry rather than a
+   copied. That split is not `margin`'s, and the difference is the registry rather than a
    preference: `margin`'s expansion may copy `auto` verbatim because lexbor TYPES `margin` and has already
    serialized the declaration back in canonical lower case, so the raw spelling reaches it only down the
    narrow `__UNDEF` math-function path. Lexbor types no `inset` at all, so EVERY `inset` declaration arrives
@@ -748,7 +737,7 @@ static char *border_four_side_component(const char *value, int side, CssBorderPa
         if (!border_part_component_valid(part, w[i], wl[i])) return NULL;
     comp = SIDE_OF[n][side];
     /* A KEYWORD component answers with its canonical lower-case spelling, which is what CSSOM serializes back —
-       the same reason `overflow`'s expansion maps through its grammar. A `<length>` is copied verbatim, the
+       which a keyword's grammar gives. A `<length>` is copied verbatim, the
        way `margin`'s is: core/css/css_length.h owns the unit's case-folding and every other question about it.
        A `<color>` is copied verbatim too, and for the same reason one property along: this is the SPECIFIED
        value, and which of `red` / `#f00` / `rgb(255 0 0)` was written is what §6.7.2 "Serializing CSS Values"
@@ -850,8 +839,8 @@ static bool flex_is_factor(const char *w, size_t n)
     return css_shorthand_number(w, n, &v) && v >= 0.0;
 }
 
-/* Take this component value as the `<'flex-basis'>`, canonicalizing a keyword the way `overflow`'s expansion
-   does. FALSE for a value outside §7.2.3's grammar, which drops the whole declaration.
+/* Take this component value as the `<'flex-basis'>`, canonicalizing a keyword to its lower-case spelling.
+   FALSE for a value outside §7.2.3's grammar, which drops the whole declaration.
    `zero_ok` IS §7.1's OWN DISAMBIGUATION RULE AND NOT A TOLERANCE: "A unitless zero that is not already
    preceded by two flex factors must be interpreted as a flex factor. To avoid misinterpretation or invalid
    declarations, authors must specify a zero <'flex-basis'> component with a unit or precede it by two flex
@@ -1122,11 +1111,14 @@ static char *list_style_longhand_value(const char *longhand, const char *value)
     return css_shorthand_string(w[0], wl[0]) ? css_sh_dupn(w[0], wl[0]) : NULL;
 }
 
+static bool css_sh_lexbor_expands(const char *shorthand, const char *value, const char *longhand, char **out);
+
 char *css_shorthand_component(const char *shorthand, const char *value, const char *longhand)
 {
-    const char *w[4], *kw[2];
+    const char *w[4];
     size_t wl[4];
     int n, axis, side = -1, part, sh_side;
+    char *lexbor_out;
 
     DCHECK(shorthand != NULL && value != NULL && longhand != NULL,
            "the shorthand expansion was asked about a NULL property name or value — a declaration always "
@@ -1134,6 +1126,7 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
     /* THE SHORTHANDS THIS COMPONENT EXPANDS. Every other name — a longhand, a custom property, a shorthand
        nothing here reads — sets no longhand through this path, which is what css_shorthand_complete_for is for:
        it is the assertion that the caller's longhand is one whose shorthands are all in this function. */
+    if (css_sh_lexbor_expands(shorthand, value, longhand, &lexbor_out)) return lexbor_out;
 
     /* ---- css-fonts-4 §2.7's `font` ------------------------------------------------------------------------
        The whole grammar — including CSS Cascade §7.3's keywords, which for this shorthand reach the RESET-ONLY
@@ -1386,18 +1379,7 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
         return place_component(value, first, second, axis);
     }
 
-    if (strcmp(shorthand, "overflow") != 0) return NULL;
-    if (strcmp(longhand, "overflow-x") == 0)      axis = 0;
-    else if (strcmp(longhand, "overflow-y") == 0) axis = 1;
-    else return NULL;
-    /* css-overflow §3.1: `overflow: <'overflow-block'>{1,2}` "sets the specified values of overflow-x and
-       overflow-y in that order. If the second value is omitted, it is copied from the first." */
-    n = css_shorthand_components(value, w, wl, 2);
-    if (n < 1) return NULL;
-    kw[0] = sh_overflow_keyword(w[0], wl[0]);
-    kw[1] = (n > 1) ? sh_overflow_keyword(w[1], wl[1]) : kw[0];
-    if (!kw[0] || !kw[1]) return NULL;   /* a value outside the grammar: the declaration is invalid */
-    return css_sh_strdup(kw[axis]);
+    return NULL;
 }
 
 /* `border-spacing`'s own value grammar, the one table longhand that is no keyword row. The answer is the
@@ -1648,7 +1630,9 @@ typedef enum {
                            in core/css/css_background_shorthand.h */
     CSS_SH_GRID_TEMPLATE,   /* css-grid-1 §7.4's `grid-template`, whose grammar is core/css/css_grid_template.h's */
     CSS_SH_GRID,            /* css-grid-1 §7.8's `grid`, the same component's */
-    CSS_SH_CONTAINER        /* CSS Conditional 5 §5.3's `container`, whose grammar is core/css/css_container.h's */
+    CSS_SH_CONTAINER,       /* CSS Conditional 5 §5.3's `container`, whose grammar is core/css/css_container.h's */
+    CSS_SH_LEXBOR           /* a shorthand lexbor's property registry carries: its grammar, its longhands and
+                               both directions between them are the registry row's */
 } CssShKind;
 
 typedef struct {
@@ -1686,7 +1670,6 @@ typedef struct {
 
 static const char *const LH_MARGIN[]  = { "margin-top", "margin-right", "margin-bottom", "margin-left" };
 static const char *const LH_PADDING[] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
-static const char *const LH_OVERFLOW[] = { "overflow-x", "overflow-y" };
 /* CSS Conditional 5 §5.3's two, in its `Value:` line's order. */
 static const char *const LH_CONTAINER[] = { "container-name", "container-type" };
 /* css-flexbox-1 §5.3 "Flex Direction and Wrap: the flex-flow shorthand", in its `Value:` line's own order
@@ -1804,7 +1787,6 @@ static const CssShorthandRow SHORTHANDS[] = {
     { "list-style",    LH_LIST_STYLE,     3, CSS_SH_LIST_STYLE, "inside url(bullet.png) upper-roman",
       LIST_STYLE_INITIAL, NULL },
     { "margin",        LH_MARGIN,         4, CSS_SH_FOUR_SIDE, "1px 2px 3px 4px", NULL, NULL },
-    { "overflow",      LH_OVERFLOW,       2, CSS_SH_TWO_AXIS,  "hidden auto", NULL, NULL },
     { "padding",       LH_PADDING,        4, CSS_SH_FOUR_SIDE, "1px 2px", NULL, NULL },
     /* css-align-3 §7.3 and css-align-3 §6.3. The fixture names BOTH components with DIFFERENT values, which is the one
        arrangement that exercises the whole of CSS_SH_TWO_AXIS: an EQUAL pair serializes to a single word, so
@@ -1827,13 +1809,161 @@ static const CssShorthandRow SHORTHANDS[] = {
       VERTICAL_ALIGN_INITIAL, "baseline" },
 };
 
+/* EVERY SHORTHAND, in ascending name order: the table above merged with the rows of lexbor's property registry
+   that carry longhands (CSS_SH_LEXBOR, whose grammar and expansion are the registry's). Built once per process
+   by css_sh_rows_build from immutable data; every reader of the set reads this and never SHORTHANDS. The
+   arrays are sized by the two sources' own extents. */
+static CssShorthandRow g_rows[CSS_SH_N(SHORTHANDS) + LXB_CSS_PROPERTY__LAST_ENTRY];
+static const char *g_lexbor_longhands[LXB_CSS_PROPERTY__LAST_ENTRY][CSS_SHORTHAND_MAX_LONGHANDS];
+static unsigned g_rows_n;
+
+static void css_sh_rows_build(void)
+{
+    CssShorthandRow lex[LXB_CSS_PROPERTY__LAST_ENTRY];
+    unsigned nl = 0, i = 0, j = 0;
+    uintptr_t id;
+    size_t k;
+
+    for (id = LXB_CSS_PROPERTY__CUSTOM + 1; id < LXB_CSS_PROPERTY__LAST_ENTRY; id++) {
+        const lxb_css_entry_data_t *e = lxb_css_property_by_id(id);
+
+        if (e->longhands == NULL) continue;
+        CHECK(e->longhands_length >= 2 && e->longhands_length <= CSS_SHORTHAND_MAX_LONGHANDS
+              && e->longhand != NULL && e->compose != NULL,
+              "cssom: a lexbor shorthand row has fewer than two longhands, more than CSS_SHORTHAND_MAX_LONGHANDS, "
+              "or no expansion callbacks; the generator (engine/lexbor/utils/lexbor/css/names.py) emits all four");
+        for (k = 0; k < e->longhands_length; k++)
+            g_lexbor_longhands[nl][k] = (const char *)lxb_css_property_by_id(e->longhands[k])->name;
+        lex[nl] = (CssShorthandRow){ (const char *)e->name, g_lexbor_longhands[nl], (unsigned)e->longhands_length,
+                                     CSS_SH_LEXBOR, NULL, NULL, NULL };
+        nl++;
+    }
+    /* lexbor's registry is generated in name order, so both sources are sorted and one merge orders the set. */
+    while (i < CSS_SH_N(SHORTHANDS) || j < nl) {
+        if (j == nl || (i < CSS_SH_N(SHORTHANDS) && strcmp(SHORTHANDS[i].name, lex[j].name) < 0))
+            g_rows[g_rows_n++] = SHORTHANDS[i++];
+        else
+            g_rows[g_rows_n++] = lex[j++];
+    }
+}
+
 static const CssShorthandRow *css_sh_row(const char *name)
 {
     unsigned i;
 
-    for (i = 0; i < CSS_SH_N(SHORTHANDS); i++)
-        if (strcmp(SHORTHANDS[i].name, name) == 0) return &SHORTHANDS[i];
+    DCHECK(g_rows_n != 0, "the shorthand set was read before css_shorthand_init built it");
+    for (i = 0; i < g_rows_n; i++)
+        if (strcmp(g_rows[i].name, name) == 0) return &g_rows[i];
     return NULL;
+}
+
+/* A lexbor shorthand's value, parsed by CSSOM §6.7.1 "Parsing CSS Values" against the registry row's grammar.
+   NULL when the value does not match. The declaration lives in `mem`. */
+static lxb_css_rule_declaration_t *css_sh_lexbor_parse(lxb_css_parser_t *parser, lxb_css_memory_t *mem,
+                                                       uintptr_t id, const char *value)
+{
+    lxb_css_rule_declaration_t *d;
+    lxb_status_t status;
+
+    lxb_css_parser_memory_set(parser, mem);
+    status = lxb_css_declaration_value_parse(parser, id, (const lxb_char_t *)value, strlen(value), &d);
+    lxb_css_parser_memory_set(parser, NULL);
+    CHECK(status == LXB_STATUS_OK, "cssom: lexbor's value parse failed as a run (memory, stage or arguments), "
+                                   "which is not a value that does not match");
+    return d;
+}
+
+/* One parse's parser and arena, made per call: a parser kept across calls is state the flow machinery would
+   have to swap. */
+static void css_sh_lexbor_open(lxb_css_parser_t **parser, lxb_css_memory_t **mem)
+{
+    *parser = lxb_css_parser_create();
+    CHECK(*parser != NULL && lxb_css_parser_init(*parser, NULL) == LXB_STATUS_OK,
+          "cssom: a CSS parser for a shorthand could not be created");
+    *mem = lxb_css_memory_create();
+    CHECK(*mem != NULL && lxb_css_memory_init(*mem, 64) == LXB_STATUS_OK,
+          "cssom: a CSS arena for a shorthand could not be created");
+}
+
+static void css_sh_lexbor_close(lxb_css_parser_t *parser, lxb_css_memory_t *mem)
+{
+    lxb_css_memory_destroy(mem, true);
+    lxb_css_parser_destroy(parser, true);
+}
+
+/* `style`, a value of registry property `id`, serialized by the registry. OWNED. */
+static char *css_sh_lexbor_text(lxb_css_memory_t *mem, const void *style, uintptr_t id)
+{
+    lexbor_str_t str = { 0 };
+
+    CHECK(lxb_css_property_serialize_str(style, id, mem->mraw, &str) == LXB_STATUS_OK,
+          "cssom: lexbor could not serialize a shorthand's longhand value");
+    return css_sh_dupn((const char *)str.data, str.length);
+}
+
+/* css_shorthand_component for a CSS_SH_LEXBOR row: TRUE when `shorthand` is one, with `*out` the longhand's
+   specified value, or NULL for a longhand it does not set or a value its grammar does not admit. */
+static bool css_sh_lexbor_expands(const char *shorthand, const char *value, const char *longhand, char **out)
+{
+    const CssShorthandRow *row = css_sh_row(shorthand);
+    const lxb_css_entry_data_t *e;
+    lxb_css_parser_t *parser;
+    lxb_css_memory_t *mem;
+    lxb_css_rule_declaration_t *d;
+    unsigned i;
+
+    if (row == NULL || row->kind != CSS_SH_LEXBOR) return false;
+    *out = NULL;
+    for (i = 0; i < row->n && strcmp(row->longhands[i], longhand) != 0; i++) {}
+    if (i == row->n) return true;
+    /* css-cascade-5 §3 "Shorthand Properties": a CSS-wide keyword sets every longhand to itself, including the
+       ones (`revert-layer`, `revert-rule`) lexbor's grammar does not carry. */
+    if (css_wide_keyword(value)) {
+        *out = css_sh_strdup(value);
+        return true;
+    }
+    e = lxb_css_property_by_name((const lxb_char_t *)shorthand, strlen(shorthand));
+    DCHECK(e != NULL && e->longhands_length == row->n, "a CSS_SH_LEXBOR row is not its registry entry");
+    css_sh_lexbor_open(&parser, &mem);
+    d = css_sh_lexbor_parse(parser, mem, e->unique, value);
+    if (d != NULL) {
+        void *lv = e->longhand(mem, d->u.user, i);
+
+        CHECK(lv != NULL, "cssom: OOM expanding a lexbor shorthand into a longhand");
+        *out = css_sh_lexbor_text(mem, lv, e->longhands[i]);
+    }
+    css_sh_lexbor_close(parser, mem);
+    return true;
+}
+
+/* CSSOM §6.7.2 "Serializing CSS Values" for a CSS_SH_LEXBOR row: each longhand's value parsed by its own
+   grammar, composed by the registry into the shorthand's value and serialized. NULL where no value of the
+   shorthand sets the longhands to `values`. CSS-wide keywords and pending substitutions are answered by the
+   caller before this. */
+static char *css_sh_lexbor_value(const CssShorthandRow *row, const char *const *values)
+{
+    const lxb_css_entry_data_t *e = lxb_css_property_by_name((const lxb_char_t *)row->name, strlen(row->name));
+    const void *parsed[CSS_SHORTHAND_MAX_LONGHANDS];
+    lxb_css_parser_t *parser;
+    lxb_css_memory_t *mem;
+    void *whole = NULL;
+    char *out = NULL;
+    unsigned i;
+
+    DCHECK(e != NULL && e->longhands_length == row->n, "a CSS_SH_LEXBOR row is not its registry entry");
+    css_sh_lexbor_open(&parser, &mem);
+    for (i = 0; i < row->n; i++) {
+        lxb_css_rule_declaration_t *d = css_sh_lexbor_parse(parser, mem, e->longhands[i], values[i]);
+
+        if (d == NULL) break;
+        parsed[i] = d->u.user;
+    }
+    if (i == row->n) {
+        CHECK(e->compose(mem, parsed, &whole) == LXB_STATUS_OK, "cssom: OOM composing a lexbor shorthand");
+        if (whole != NULL) out = css_sh_lexbor_text(mem, whole, e->unique);
+    }
+    css_sh_lexbor_close(parser, mem);
+    return out;
 }
 
 const char *const *css_shorthand_longhands(const char *shorthand, unsigned *pn)
@@ -1855,7 +1985,8 @@ bool css_shorthand_is_shorthand(const char *name)
 
 const char *css_shorthand_name_at(unsigned i)
 {
-    return i < CSS_SH_N(SHORTHANDS) ? SHORTHANDS[i].name : NULL;
+    DCHECK(g_rows_n != 0, "the shorthand set was read before css_shorthand_init built it");
+    return i < g_rows_n ? g_rows[i].name : NULL;
 }
 
 const char *css_shorthand_property_named(const char *name)
@@ -1912,12 +2043,13 @@ unsigned css_shorthand_shorthands_of(const char *property, const char **out, uns
     DCHECK(max >= CSS_SHORTHAND_MAX_OF,
            "a caller offered less room than a longhand's shorthand set can need — CSS_SHORTHAND_MAX_OF is the "
            "table's own maximum and css_shorthand_init asserts the table against it");
-    for (i = 0; i < CSS_SH_N(SHORTHANDS); i++) {
-        for (j = 0; j < SHORTHANDS[i].n; j++) {
-            if (strcmp(SHORTHANDS[i].longhands[j], property) != 0) continue;
+    DCHECK(g_rows_n != 0, "the shorthand set was read before css_shorthand_init built it");
+    for (i = 0; i < g_rows_n; i++) {
+        for (j = 0; j < g_rows[i].n; j++) {
+            if (strcmp(g_rows[i].longhands[j], property) != 0) continue;
             CHECK(n < max, "cssom: a longhand maps to more shorthands than the caller made room for — the "
                            "next write would be past the end of its array");
-            out[n++] = SHORTHANDS[i].name;
+            out[n++] = g_rows[i].name;
             break;
         }
     }
@@ -2203,6 +2335,7 @@ char *css_shorthand_serialize_value(const char *shorthand, const char *const *va
     switch (row->kind) {
     case CSS_SH_FOUR_SIDE: return css_sh_four_side_value(values);
     case CSS_SH_TWO_AXIS:  return css_sh_two_axis_value(values);
+    case CSS_SH_LEXBOR:    return css_sh_lexbor_value(row, values);
     case CSS_SH_ALL_OF:
     case CSS_SH_LIST_STYLE:
         /* §6.7.2's `||` rule is css-lists-3 §3.6's serialization unchanged — see the kind's own entry for why
@@ -2273,22 +2406,26 @@ void css_shorthand_init(void)
 {
 #if APICLIENT_DEV
     unsigned i, j, k;
+#endif
 
-    for (i = 0; i < CSS_SH_N(SHORTHANDS); i++) {
-        const CssShorthandRow *row = &SHORTHANDS[i];
+    if (g_rows_n != 0) return;   /* process data over immutable rows; a later instance finds it built */
+    css_sh_rows_build();
+#if APICLIENT_DEV
+    for (i = 0; i < g_rows_n; i++) {
+        const CssShorthandRow *row = &g_rows[i];
         const char *sh[CSS_SHORTHAND_MAX_OF];
         char *values[CSS_SHORTHAND_MAX_LONGHANDS];
         char *back;
         unsigned back_n;
 
-        DCHECK(i == 0 || strcmp(SHORTHANDS[i - 1].name, row->name) < 0,
+        DCHECK(i == 0 || strcmp(g_rows[i - 1].name, row->name) < 0,
                "css_shorthand.c's shorthand table is not in ascending name order, and CSSOM §6.6's preferred "
                "order takes its lexicographic tie-break FROM that order — so a row inserted out of place "
                "silently reorders two shorthands of equal length and changes which one a block serializes as");
         DCHECK(row->n >= 2 && row->n <= CSS_SHORTHAND_MAX_LONGHANDS,
                "a shorthand row names fewer than two longhands or more than CSS_SHORTHAND_MAX_LONGHANDS. The "
                "upper bound is what every caller sizes its value array to; raise the constant with the row");
-        DCHECK(row->probe != NULL,
+        DCHECK(row->kind == CSS_SH_LEXBOR || row->probe != NULL,
                "a shorthand row carries no fixture value, so nothing exercises its expansion. Every row in this "
                "table is one css_shorthand_component takes apart — a row that is not is a shorthand whose "
                "declarations set no longhand at all, which reads as the property's INITIAL value everywhere");
@@ -2351,6 +2488,9 @@ void css_shorthand_init(void)
                     "entry stale",
                     row->longhands[j]);
         }
+        /* A lexbor row's grammar and expansion are the registry's, exercised by lexbor's value parse; it carries
+           no fixture here. */
+        if (row->kind == CSS_SH_LEXBOR) continue;
         for (j = 0; j < row->n; j++) {
             values[j] = css_shorthand_component(row->name, row->probe, row->longhands[j]);
             DCHECK(values[j] != NULL,
