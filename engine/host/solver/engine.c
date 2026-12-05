@@ -7132,6 +7132,14 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
     } else if (f->pc.reask_slot != 0) {
         engine_arm_reask(f);
     }
+    /* A replay of a clone's arm standing at the decision its parent forked it at stands where the parent read its
+       ask above: past the decision's constraint charge, so every unit before it is one the parent's path ran. */
+    DCHECKF(forked || f->born_ask_slot == 0 || decide_cursor() != f->born_ask_slot || !flow_in_prefix(f) ||
+                engine_clock_coord() == f->born_ask,
+            "a replay stood at slot %ld, where its member was forked, at path work %lld where the parent asked it at "
+            "%lld (recorded coordinate %lld) — a step before the decision ran or charged what the parent's path did "
+            "not", f->born_ask_slot - 1, (long long)engine_clock_coord(), (long long)f->born_ask,
+            (long long)f->resume_pc.path_work);
     if (!JS_RunningSiteHash(ctx, &site)) return;
     engine_stand_running(f, FLOW_SITE_CODE, site);
     g_fork_stood = forked;

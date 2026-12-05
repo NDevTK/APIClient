@@ -1971,18 +1971,6 @@ static int dec_replay(uint32_t asked, uint32_t asked_sig) {
                "a pass put the cursor at a slot that does not answer the question asked");
     }
     g_c++;
-    /* The slot a clone's arm was forked at, consumed by a replay of its path: the replay stands where the parent
-       asked, so every step before it ran and charged what the parent's path did. */
-    {
-        const Flow *b = flow_running();
-
-        DCHECKF(b == NULL || b->born_ask_slot == 0 || g_c != b->born_ask_slot || !flow_in_prefix(b) ||
-                    engine_clock_coord() == b->born_ask,
-                "a replay consumed the slot %d its member was forked at, at path work %lld, where the parent asked "
-                "it at %lld (recorded coordinate %lld) — a step before the slot ran or charged what the parent's "
-                "path did not", g_c - 1, (long long)engine_clock_coord(), (long long)b->born_ask,
-                (long long)b->resume_pc.path_work);
-    }
     /* Counted here, past the key comparison, because an arm consumed is exactly an arm whose recorded question the
        branch re-asked; above the comparison it would count attempts, which a divergence also is. dec_append
        refuses a slot with no question, so the comparison is an identity comparison for every slot. */
