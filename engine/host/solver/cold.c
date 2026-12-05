@@ -7116,11 +7116,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
                     c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions +
                     c->paid + c->replies + c->chains + c->trails + c->performed + c->joins + c->declines +
-                    c->dom_blocks + c->dom_vals,
+                    c->dom_blocks + c->dom_vals + c->blobs,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
             "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, "
-            "D %ld, N %ld, O %ld. A "
+            "D %ld, N %ld, O %ld, B %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
@@ -7128,12 +7128,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
                 c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies + c->chains +
-                c->trails + c->performed + c->joins + c->declines + c->dom_blocks + c->dom_vals,
+                c->trails + c->performed + c->joins + c->declines + c->dom_blocks + c->dom_vals + c->blobs,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
             c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies, c->chains, c->trails,
-            c->performed, c->joins, c->declines, c->dom_blocks, c->dom_vals);
+            c->performed, c->joins, c->declines, c->dom_blocks, c->dom_vals, c->blobs);
     DCHECK(c->dom_blocks == c->dom_blocks_identical + c->dom_blocks_differ + c->dom_blocks_skipped &&
                c->dom_vals == c->dom_vals_identical + c->dom_vals_differ + c->dom_vals_refused + c->dom_vals_skipped,
            "an 'N' or 'O' record was counted with no outcome");
