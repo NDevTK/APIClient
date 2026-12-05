@@ -1259,6 +1259,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_LOCHASHBAIL's record: a member the document assigns to `location.hash`. */
     { "https://x.test/api/lhbrec", "application/json", "{\"hash\":\"h\"}" },
+    /* HTML_PMXFER's record: a member the document posts as a transfer list. */
+    { "https://x.test/api/pmxrec", "application/json", "{\"t\":[{}]}" },
     /* HTML_SHVALUE's record: a route the document pushes, traverses away from and back to. */
     { "https://x.test/api/shvalrec", "application/json", "{\"route\":\"/a\"}" },
     /* HTML_LOCHASHPATH's record: a route the document pushes and a member it assigns to `location.hash`. */
@@ -3066,6 +3068,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pushbase.h"
 #include "fixture/csident.h"
 #include "fixture/pmident.h"
+#include "fixture/pmxfer.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
@@ -4127,6 +4130,7 @@ TF_DOCS[] = {
     { "pushbase", HTML_PUSHBASE },
     { "csident", HTML_CSIDENT },
     { "pmident", HTML_PMIDENT },
+    { "pmxfer", HTML_PMXFER },
     { "seqenumrec", HTML_SEQENUMREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
@@ -33645,6 +33649,34 @@ TF_UNIT void probes_lochashunk(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `pmxfer` document (fixture/pmxfer.h): a reply's member posted as the transfer list reaches
+   Chrome's three outcomes on each road, so Web IDL's sequence<object> over unknown input is converted in every
+   world rather than crossed. A row's key is its road's own statement. */
+TF_UNIT void probes_pmxfer(const char *js, Probe *tab, int *n) {
+#define PMXFER_OUT(road, out) \
+    { "\"" road out "\"", "there is no /api/pmx record with r=" road out ": the " road " road's transfer list " \
+      "over a reply's member did not reach Chrome's " out }
+#define PMXFER_ROAD(road, key) \
+    { "pmxfer-" road, key, { PMXFER_OUT(road, "DataCloneError"), PMXFER_OUT(road, "TypeError"), \
+                             PMXFER_OUT(road, "ok") } }
+    static const struct { const char *row, *key; struct { const char *value, *why; } out[3]; } R[] = {
+        PMXFER_ROAD("opt", "c.port1.postMessage('m', { transfer: u.t })"),
+        PMXFER_ROAD("seq", "c.port1.postMessage('m', u.t)"),
+        PMXFER_ROAD("win", "window.postMessage('m', { targetOrigin: '*', transfer: u.t })"),
+    };
+#undef PMXFER_ROAD
+#undef PMXFER_OUT
+    Probe rows[COUNTOF(R)];
+
+    for (size_t i = 0; i < COUNTOF(R); i++) {
+        const char *why = NULL; int tt = 1;
+
+        for (int k = 0; k < 3; k++) fold_row(&tt, &why, !!strstr(js, R[i].out[k].value), R[i].out[k].why);
+        rows[i] = (Probe){ R[i].row, tt, R[i].key, SESS_EXPLORE, why };
+    }
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `shvalue` document (fixture/shvalue.h): a pushed route read out of a reply comes back from a
    traversal as the address value, so location.pathname still forks over the reply: the observed run answers
    Chrome's `same`, and a world where the route is not `/a` reaches the other arm. */
@@ -40369,6 +40401,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_pushbase);
     PROBES_DOC(probes_csident);
     PROBES_DOC(probes_pmident);
+    PROBES_DOC(probes_pmxfer);
     PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
