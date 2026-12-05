@@ -3059,6 +3059,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
 #include "fixture/lochashbail.h"
+#include "fixture/lochashunk.h"
 #include "fixture/shvalue.h"
 #include "fixture/navdest.h"
 #include "fixture/lochashpath.h"
@@ -4119,6 +4120,7 @@ TF_DOCS[] = {
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
     { "lochashbail", HTML_LOCHASHBAIL },
+    { "lochashunk", HTML_LOCHASHUNK },
     { "shvalue", HTML_SHVALUE },
     { "navdest", HTML_NAVDEST },
     { "lochashpath", HTML_LOCHASHPATH },
@@ -33628,6 +33630,21 @@ TF_UNIT void probes_lochashbail(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `lochashunk` document (fixture/lochashunk.h): HTML §7.2.4's hash setter over values computed
+   from the attacker's fragment runs to both of Chrome's answers, luhsame for `location.hash = location.hash`
+   and luhchange for a member parsed out of the fragment. */
+TF_UNIT void probes_lochashunk(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, !!strstr(js, "\"/api/luhsame"),
+             "NOT REACHED: there is no /api/luhsame record, so `location.hash = location.hash` did not bail out "
+             "in any world, or the document aborted first");
+    fold_row(&tt, &why, !!strstr(js, "\"/api/luhchange"),
+             "there is no /api/luhchange record: `location.hash` given a member parsed out of the fragment did not "
+             "navigate in any world, or a world that navigated aborted installing its address");
+    const Probe rows[] = { { "lochashunk", tt, "/api/luhsame", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `shvalue` document (fixture/shvalue.h): a pushed route read out of a reply comes back from a
    traversal as the address value, so location.pathname still forks over the reply: the observed run answers
    Chrome's `same`, and a world where the route is not `/a` reaches the other arm. */
@@ -40345,6 +40362,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
     PROBES_DOC(probes_lochashbail);
+    PROBES_DOC(probes_lochashunk);
     PROBES_DOC(probes_shvalue);
     PROBES_DOC(probes_navdest);
     PROBES_DOC(probes_lochashpath);
