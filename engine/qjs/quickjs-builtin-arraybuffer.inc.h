@@ -403,15 +403,8 @@ static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *p
                `obj[x]` with an unknown x — "a lookup that names no particular slot" — and this is that lookup
                with the buffer as the base. Reaching for it rather than minting something new is why an unknown
                offset needs no new value-side mechanism at all. */
-            {
-                JSValue kv = g_concolic.key_read(ctx, js_object_value(bufobj), s->index);
-
-                if (!JS_IsUninitialized(kv)) {
-                    *pval = kv;
-                    return true;
-                }
-            }
-            continue;
+            *pval = g_concolic.key_read(ctx, js_object_value(bufobj), s->index);
+            return true;
         }
         if (s->offset != offset || s->extent != (uint32_t)length)
             continue;

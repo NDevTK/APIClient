@@ -2161,7 +2161,7 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
             } else {
                 int real = JS_OUTCOME_REAL_UNSTATED;
 
-                if (g_concolic.example_held(s->pv)) {
+                if (js_concolic_held(s->pv)) {
                     JSValue ex = g_concolic.example(ctx, s->pv);
                     real = JS_IsFunction(ctx, ex) ? 1 : 0;
                     JS_FreeValue(ctx, ex);

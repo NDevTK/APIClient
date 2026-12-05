@@ -3381,7 +3381,7 @@ typedef struct JSConcolicHooks {
     JSValue (*to_bool)(JSContext *ctx, JSValueConst v, int negate);
     /* `obj[x]` with an UNKNOWN key. Not a coercion of the operand — a lookup that names no particular slot, so
        the read yields a concolic derived from the base and the key's source, or `undefined` where the key's
-       known prefix misses a primitive's whole chain. JS_UNINITIALIZED = not concolic. */
+       known prefix misses a primitive's whole chain. Asked only where `key` is unknown. */
     JSValue (*key_read)(JSContext *ctx, JSValueConst obj, JSValueConst key);
     /* Where key_name answers the example's key, the String naming the key's identity, which a write through
        the key records on the slot it filled so a read through the same key answers what was written in every
@@ -3427,7 +3427,7 @@ typedef struct JSConcolicHooks {
        An environment unknown that holds an example (Math.random, a device fact, a reply) denotes §7.1.21
        ToPropertyKey of that example instead: the running world is the example's, so the operation is the real
        one at the example's key.
-       JS_UNINITIALIZED = not concolic. */
+       Asked only where `key` is unknown. */
     JSValue (*key_name)(JSContext *ctx, JSValueConst key);
     /* THE INVERSE, ASKED WHERE A PROPERTY NAME IS HANDED BACK TO THE PROGRAM AS A VALUE. `key_name` above is
        a ONE-WAY DOOR: it spends a concolic's PROVENANCE and its DOMAIN to buy an atom, and that is the honest
@@ -3533,12 +3533,9 @@ typedef struct JSConcolicHooks {
        record's, so two consumers asking about ONE record ask ONE question and the host reads that same answer
        back when its internal method runs. An engine that built the key itself would file the question under a
        second name and no consumer's fork could answer it.
-       Returns JS_UNINITIALIZED when this enumeration carries no question — an ordinary object, or a record
-       whose EXAMPLE holds the answer, whose key set is an OBSERVATION rather than an unknown. That is the same
-       positive statement `type_of` and `to_bool` make, and it is why this is not a boolean.
-       A HOST THAT INSTALLS THE VALUE CLASS AND NOT THIS MEMBER is not exempted from the question, it merely
-       leaves it unasked — and its own record class is then reached without a decided arm, which is the state
-       that class must refuse rather than answer. Install the two together. */
+       Asked only of an unknown `record`. Returns JS_UNINITIALIZED when this enumeration carries no question: a
+       record whose EXAMPLE holds the answer, whose key set is an OBSERVATION rather than an unknown, or one whose
+       type set leaves it no Object. That is a positive statement, and it is why this is not a boolean. */
     JSValue (*own_keys_pred)(JSContext *ctx, JSValueConst record);
     /* MATERIALISE THE RECORD'S n-TH UNKNOWN OWN MEMBER — the arm the predicate above answers TRUE, PERFORMED.
        WHY IT IS A MATERIALISATION AND NOT A KEY HANDED BACK. A member whose name is unknown looks unable to
@@ -3559,10 +3556,9 @@ typedef struct JSConcolicHooks {
        records stand for is a server writing a record of fields into the page, which JS_AtomIsPublishedName
        states carries no Symbol.
        `n` counts from 0 and rises only while the enumeration's chain keeps answering "another". Returns 1
-       when the member is on the record, 0 when this host models no such record, -1 having thrown.
-       INSTALLED WITH own_keys_pred OR NEITHER: a host that asks the question and cannot perform its true arm
-       has an enumeration that decided a member exists and then enumerated nothing, which is the empty-List
-       fabrication the predicate exists to prevent, arriving one step later. */
+       when the member is on the record, 0 when this host models no such record, -1 having thrown. It and
+       own_keys_pred are on one list a table carries whole: an enumeration that decided a member exists and
+       could not perform that arm would enumerate nothing, the empty-List fabrication the predicate prevents. */
     int (*own_key_mint)(JSContext *ctx, JSValueConst record, int n);
     /* THE RUNNING FLOW'S OWN COUNT OF PRIOR CREATION-NAME MINTS, asked ONCE per page-created value the engine
        can name and never again — the half of a creation name this engine cannot compose for itself.
@@ -3609,8 +3605,7 @@ typedef struct JSConcolicHooks {
 /* ASKED OF ANY VALUE: the engine asks before it knows whether a solver is there, and a host that installs none
    gets the answer that declines (0, JS_UNINITIALIZED), on which the engine computes its own. */
 #define JS_CONCOLIC_ASKED_OF_ANY_VALUE(X) \
-    X(key_name) X(key_value) X(own_keys_pred) X(key_read) X(example_held) X(global_named)                     \
-    X(global_member_named) X(mint_ordinal)
+    X(key_value) X(global_named) X(global_member_named) X(mint_ordinal)
 /* Asked of an unknown: called only where an operand is a value of JS_CLASS_CONCOLIC. A table carries all of them
    or none, and one that carries them carries every member asked of any value; JS_NewConcolic refuses to mint
    under a table without them, so a table without them never reaches them. */
@@ -3621,7 +3616,7 @@ typedef struct JSConcolicHooks {
     X(import_namespace) X(has_property) X(to_str)                                                              \
     X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(get_value_base) X(key_owner)          \
     X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array) X(add) X(cmp) X(rel)     \
-    X(arith)
+    X(arith) X(key_name) X(own_keys_pred) X(key_read) X(example_held)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */
 JS_EXTERN void JS_SetConcolicHooks(const JSConcolicHooks *hooks);

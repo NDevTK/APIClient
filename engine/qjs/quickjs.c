@@ -4525,11 +4525,7 @@ void JS_SetJobRemoveHook(JSJobRemoveHook h) { js_hook_install_check("JS_SetJobRe
    its first assertion is a rule nobody can state. */
 /* The declining answer of each member of JS_CONCOLIC_ASKED_OF_ANY_VALUE, which stands wherever a host installed
    none: the engine then computes its own. */
-static JSValue js_concolic_none_key_name(JSContext *ctx, JSValueConst key) { return JS_UNINITIALIZED; }
 static JSValue js_concolic_none_key_value(JSContext *ctx, JSValueConst name) { return JS_UNINITIALIZED; }
-static JSValue js_concolic_none_own_keys_pred(JSContext *ctx, JSValueConst record) { return JS_UNINITIALIZED; }
-static JSValue js_concolic_none_key_read(JSContext *ctx, JSValueConst obj, JSValueConst key) { return JS_UNINITIALIZED; }
-static int js_concolic_none_example_held(JSValueConst v) { return 0; }
 static int js_concolic_none_global_named(const char *name, int typeof_only) { return 0; }
 static int js_concolic_none_global_member_named(const char *base, const char *member) { return 0; }
 static uint32_t js_concolic_none_mint_ordinal(JSContext *ctx) { return 0; }
@@ -16656,7 +16652,7 @@ static JSValue js_concolic_operand(JSContext *ctx, JSValueConst v)
    spells JS_UNDEFINED. A site running its algorithm on the example asks this, never the value's tag. */
 static bool js_concolic_held(JSValueConst v)
 {
-    return g_concolic.example_held(v);
+    return js_value_is_concolic(v) && g_concolic.example_held(v);
 }
 /* The codecs' rule: the real function runs over a held example that is a primitive, whose §7.1.19 ToString runs
    no page code; an Object or a Symbol example, or none, leaves the result with none. */
@@ -16938,11 +16934,8 @@ static JSValue JS_ToPropertyKeyInternal(JSContext *ctx, JSValueConst val,
        other. This is the one place all of them convert, so it is the one place the model is stated.
        It does NOT decide a READ of a slot that was never written — that is a lookup, not a coercion, and the
        operator answers it with an unknown value so a gate on it still forks (see .key_read). */
-    if (js_value_is_concolic(val)) {
-        JSValue name = g_concolic.key_name(ctx, val);
-        if (!JS_IsUninitialized(name))
-            return name;
-    }
+    if (js_value_is_concolic(val))
+        return g_concolic.key_name(ctx, val);
     return JS_ToStringInternal(ctx, val, flags | JS_TO_STRING_IS_PROPERTY_KEY, file, line);
 }
 
@@ -35733,7 +35726,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     if (kw != JS_CHAIN_KEYS_STEP) {
                         ret_val = g_concolic.key_read(ctx, gp_recv_r, ir.gp_val);
-                        DCHECK(!JS_IsUninitialized(ret_val), "key_read refused an unknown key it was handed");
                         if (unlikely(JS_IsException(ret_val))) JUMP(getprop_throw);
                         JUMP(do_getprop_complete);
                     }
@@ -40749,7 +40741,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JS_FreeValue(ctx, ret_val);
                             if (ghit) {
                                 ret_val = g_concolic.key_read(ctx, ir.gp_recv, ir.gp_val);
-                                DCHECK(!JS_IsUninitialized(ret_val), "key_read refused an unknown key it was handed");
                                 if (unlikely(JS_IsException(ret_val))) JUMP(getprop_throw);
                             } else {
                                 g_concolic.key_domain_missed(ctx, ir.gp_val);
@@ -43974,46 +43965,40 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
                         JS_VALUE_GET_OBJ(sp[-2])->class_id != JS_CLASS_PROXY) {
                         JSValue nm = g_concolic.key_name(ctx, sp[-1]);
-                        if (!JS_IsUninitialized(nm)) {
-                            JSAtom na = JS_ValueToAtom(ctx, nm);
-                            JS_FreeValue(ctx, nm);
-                            if (na != JS_ATOM_NULL) {
-                                /* AN OWN SLOT, never an operation. JS_HasProperty/JS_GetProperty from here
-                                   would reach a Proxy's `has`/`get` trap — page code, from C, with no flow
-                                   base — which is the drive-to-completion the build's ratchet counts. The
-                                   question is only "did a write through this same source leave a value in
-                                   this object's own slot", and a stored value answers it. */
-                                JSPropertyDescriptor own;
-                                int r = JS_GetOwnSlotDesc(ctx, &own, sp[-2], na);
-                                if (r < 0) { JS_FreeAtom(ctx, na); JUMP(exception); }
-                                if (r > 0) {
-                                    /* AN ACCESSOR STORES NOTHING, so it answers this question with "no" rather
-                                       than with a getter: the question is whether a write through this same
-                                       source LEFT A VALUE in the slot, and calling the getter to find out
-                                       would be the page's code from C with no flow base. The concolic read
-                                       below then answers, which is the right answer for a slot whose value is
-                                       computed rather than stored. */
-                                    if (own.flags & JS_PROP_GETSET) {
-                                        JS_FreeValue(ctx, own.getter);
-                                        JS_FreeValue(ctx, own.setter);
-                                    } else {
-                                        JSValue owner = g_concolic.key_owner(ctx, sp[-1]);
+                        JSAtom na = JS_ValueToAtom(ctx, nm);
+                        JS_FreeValue(ctx, nm);
+                        if (na != JS_ATOM_NULL) {
+                            /* An own slot, never an operation: JS_HasProperty/JS_GetProperty from here
+                               would reach a Proxy's `has`/`get` trap, page code run from C with no flow
+                               base. The question is only whether a write through this same source left a
+                               value in this object's own slot, and a stored value answers it. */
+                            JSPropertyDescriptor own;
+                            int r = JS_GetOwnSlotDesc(ctx, &own, sp[-2], na);
+                            if (r < 0) { JS_FreeAtom(ctx, na); JUMP(exception); }
+                            if (r > 0) {
+                                /* An accessor stores nothing, so it answers "no" rather than with a getter,
+                                   whose call would be the page's code from C with no flow base; the concolic
+                                   read below then answers, as it should for a computed slot. */
+                                if (own.flags & JS_PROP_GETSET) {
+                                    JS_FreeValue(ctx, own.getter);
+                                    JS_FreeValue(ctx, own.setter);
+                                } else {
+                                    JSValue owner = g_concolic.key_owner(ctx, sp[-1]);
 
-                                        if (unlikely(JS_IsException(owner))) {
-                                            JS_FreeValue(ctx, own.value);
-                                            JS_FreeAtom(ctx, na);
-                                            JUMP(exception);
-                                        }
-                                        if (JS_IsUninitialized(owner) ||
-                                            js_unknown_key_slot_owned(ctx, sp[-2], na, owner, own.value))
-                                            kv = own.value;
-                                        else
-                                            at_example = own.value;
-                                        JS_FreeValue(ctx, owner);
+                                    if (unlikely(JS_IsException(owner))) {
+                                        JS_FreeValue(ctx, own.value);
+                                        JS_FreeAtom(ctx, na);
+                                        JUMP(exception);
                                     }
+                                    if (JS_IsUninitialized(owner) ||
+                                        js_unknown_key_slot_owned(ctx, sp[-2], na, owner, own.value))
+                                        kv = own.value;
+                                    else
+                                        at_example = own.value;
+                                    JS_FreeValue(ctx, owner);
                                 }
-                                JS_FreeAtom(ctx, na);
                             }
+                            JS_FreeAtom(ctx, na);
                         }
                     }
                     /* An Object base over an ordinary chain: the read is the fork over the chain's keys. */
@@ -44041,13 +44026,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     if (JS_IsUninitialized(kv))
                         kv = g_concolic.key_read(ctx, sp[-2], sp[-1]);
-                    if (!JS_IsUninitialized(kv)) {
-                        JS_FreeValue(ctx, sp[-1]);
-                        JS_FreeValue(ctx, sp[-2]);
-                        sp[-2] = kv;
-                        sp--;
-                        BREAK;
-                    }
+                    if (unlikely(JS_IsException(kv))) JUMP(exception);
+                    JS_FreeValue(ctx, sp[-1]);
+                    JS_FreeValue(ctx, sp[-2]);
+                    sp[-2] = kv;
+                    sp--;
+                    BREAK;
                 }
                 {
                     JSAtom katom = JS_ValueToAtom(ctx, sp[-1]);   /* ToPropertyKey (may throw) */

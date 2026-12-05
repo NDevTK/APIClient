@@ -279,13 +279,12 @@ static int js_ab_unknown_pieces(JSContext *ctx, const JSArrayBuffer *abuf, JSObj
             u->example = true;
         } else if (s->kind == JS_AB_SPAN_AT) {
             u->unknown = js_dup(s->unknown);
-            u->example = g_concolic.example_held(s->unknown);
+            u->example = js_concolic_held(s->unknown);
         } else if (!JS_IsUninitialized(s->unknown)) {
             u->unknown = js_dup(s->unknown);
             u->example = false;
         } else {
             u->unknown = g_concolic.key_read(ctx, js_object_value(bufobj), s->index);
-            DCHECK(!JS_IsUninitialized(u->unknown), "an ANY span's unknown offset derived no unknown element");
             u->example = false;
         }
     }

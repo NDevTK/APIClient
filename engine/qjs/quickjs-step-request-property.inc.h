@@ -473,12 +473,10 @@ int step_ownkeys_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj, JSValue in,
                 "own last request answered — no caller could have coerced the second, and the tag tells them "
                 "apart",
                 (int)JS_VALUE_GET_TAG(obj));
-        /* THE NULL TEST IS THE HOST'S ANSWER AND NOT A FALLBACK: a host that installs no concolic value class
-           at all (a conformance run) has no record to ask about, and there is no second implementation for this
-           to select between — the hook itself answers JS_UNINITIALIZED for every object that carries no
-           question, which is where the condition that decides that lives. */
+        /* Only an unknown can have an unknown key set. The hook answers JS_UNINITIALIZED for one whose key set is
+           its example's or whose type set leaves it no Object, which is where that condition lives. */
         if (h->keys_probe == KEYS_PROBE_UNASKED) {
-            if (JS_IsUninitialized(h->keys_pred))
+            if (JS_IsUninitialized(h->keys_pred) && js_value_is_concolic(obj))
                 h->keys_pred = g_concolic.own_keys_pred(ctx, obj);
             if (!JS_IsUninitialized(h->keys_pred)) {
                 r = step_tobool_run(ctx, h, h->keys_pred, OWNKEYS_PRED_OP, &arm);

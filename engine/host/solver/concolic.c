@@ -9892,7 +9892,8 @@ JSValue concolic_key_name_hook(JSContext *ctx, JSValueConst key) {
     const char *sh, *atom, *ident;
     Concolic *kc;
 
-    if (!concolic_is(key)) return JS_UNINITIALIZED;
+    CHECK(concolic_is(key), "the key-name hook was asked of a key that is not unknown; the engine asks it only "
+                            "where the key carries JS_TAG_CONCOLIC");
     /* The example's key is a real name, never one this file spent an unknown on, so it is not recorded. */
     {
         JSValue ek = key_of_example(ctx, key);
@@ -10207,7 +10208,8 @@ void concolic_key_domain_missed(JSContext *ctx, JSValueConst key)
 static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst key);
 
 JSValue concolic_key_read_hook(JSContext *ctx, JSValueConst obj, JSValueConst key) {
-    if (!concolic_is(key)) return JS_UNINITIALIZED;
+    CHECK(concolic_is(key), "the key-read hook was asked of a key that is not unknown; the engine asks it only "
+                            "where the key carries JS_TAG_CONCOLIC");
     /* A String key whose leading bytes are the page's own (a concatenation's prefix before its first hole)
        names no member of a primitive whose chain holds no key so beginning: the read is the chain's miss. */
     {
@@ -10634,11 +10636,12 @@ JSValue concolic_own_keys_pred(JSContext *ctx, JSValueConst record)
 {
     Concolic *c = JS_GetConcolicRecord(record);
 
-    /* No question for an ordinary object (its key set is its shape), a record with an example (its key set is
-       the example's, answered by the internal method below) or one whose type set leaves it none. Only an
-       example-free record that may be an Object or a String has an unknown key set; the condition matches the
-       method's so the asker and the reader agree. */
-    if (!c || record_example_held(c) || own_keys_typed_empty(record))
+    CHECK(c, "the own-keys hook was asked of a record that is not unknown; the engine asks it only of a value "
+             "carrying JS_TAG_CONCOLIC");
+    /* No question for a record with an example (its key set is the example's, answered by the internal method
+       below) or one whose type set leaves it none. Only an example-free record that may be an Object or a
+       String has an unknown key set; the condition matches the method's so the asker and the reader agree. */
+    if (record_example_held(c) || own_keys_typed_empty(record))
         return JS_UNINITIALIZED;
     return own_keys_pred(ctx, c);
 }
