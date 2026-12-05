@@ -50095,6 +50095,36 @@ TF_UNIT void box_paint_underline_selftest(JSContext *ctx, lxb_html_document_t *d
     raster_surface_free(&s);
 }
 
+/* css-backgrounds-3 §2.7 "Painting Area: the background-clip property" for the background colour, under §4.3's
+   inner curves. Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/bgclip.html in the lane
+   scratchpad); a translucent border shows whether the colour is under it. */
+TF_UNIT void box_paint_bgclip_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:250px;top:110px;width:100px;height:60px;background:#0000ff;border:10px solid rgba(255,0,0,.5);"
+        "background-clip:padding-box;border-radius:30px",
+        "left:10px;top:10px;width:120px;height:80px;background:#0000ff;border:10px solid rgba(255,0,0,.5);"
+        "padding:10px;background-clip:content-box",
+        "left:150px;top:10px;width:120px;height:80px;background:#00ff00;border:10px solid rgba(0,0,0,.5);"
+        "background-clip:border-box, padding-box",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 262, 122, 0xff7f7f, "§4.3: a padding-box colour is not clipped to the padding edge's inner curve" },
+        { 255, 140, 0xff7f7f, "§2.7: a padding-box colour is painted under the border" },
+        { 300, 140, 0x0000ff, "§2.7: a padding-box colour is not painted in the padding box" },
+        { 15, 15, 0xff7f7f, "§2.7: a content-box colour is painted under the border" },
+        { 25, 25, 0xffffff, "§2.7: a content-box colour is painted in the padding" },
+        { 35, 35, 0x0000ff, "§2.7: a content-box colour is not painted in the content box" },
+        { 155, 15, 0x007f00, "§2.2: the colour's clip is not the bottom-most image layer's, the first of the list" },
+        { 200, 50, 0x00ff00, "§2.7: a border-box colour is not painted inside the border" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "BGCLIP");
+    raster_surface_free(&s);
+}
+
 /* SVG 2's rendering model through core/paint/svg_paint.h: viewBox scaling, a rounded rect, a circle, a stroke with
    round caps, a polygon, a use of a rect in defs, a group's opacity, a transform, and a nested shape clipped by its
    viewport. Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/svg.html in the lane scratchpad,
@@ -56164,6 +56194,7 @@ int main(int argc, char **argv) {
     box_paint_opacity_selftest(ctx, dom);
     box_paint_underline_selftest(ctx, dom);
     box_paint_svg_selftest(ctx, dom);
+    box_paint_bgclip_selftest(ctx, dom);
     painted_frame_graph_selftest(ctx, dom);
     /* AND THE SAME ENTRY OVER TWO DOCUMENTS THIS FILE WRITES — the half that reaches
        `display_list_append`. It needs a RECORD on the element's document and no navigable at all; see the

@@ -307,7 +307,64 @@ static void bp_radii(lxb_dom_element_t *el, const CssPx rect[4], DisplayMark *ma
    CSSOM VIEW §6 "Extensions to the Element Interface"'s client coordinates, which is why the mark takes it
    whole rather than assembling four edges here: a second derivation of one rectangle is a second answer free
    to disagree with what `getBoundingClientRect` reports about the same box. */
-static bool bp_background_color_at(BpState *st, lxb_dom_element_t *el, const CssPx rect[4])
+/* The `n`th of `list`'s top-level comma-separated items (parentheses and quotes nest), cycled when `n` passes the
+   last, trimmed into `out` (`cap` bytes); answers the item count. */
+static size_t bp_list_item(const char *list, size_t n, char *out, size_t cap)
+{
+    size_t count = 0, depth = 0, i, start = 0, end = 0, want, items = 1;
+    char quote = 0;
+
+    for (i = 0; list[i]; i++) {
+        if (quote) { if (list[i] == quote) quote = 0; continue; }
+        if (list[i] == '"' || list[i] == '\'') quote = list[i];
+        else if (list[i] == '(') depth++;
+        else if (list[i] == ')' && depth > 0) depth--;
+        else if (list[i] == ',' && depth == 0) items++;
+    }
+    want = n % items;
+    for (i = 0, depth = 0, quote = 0;; i++) {
+        if (quote) { if (list[i] == quote) quote = 0; continue; }
+        if (list[i] == '"' || list[i] == '\'') quote = list[i];
+        else if (list[i] == '(') depth++;
+        else if (list[i] == ')' && depth > 0) depth--;
+        else if (list[i] == '\0' || (list[i] == ',' && depth == 0)) {
+            if (count++ == want) { end = i; break; }
+            start = i + 1;
+        }
+    }
+    while (list[start] == ' ') start++;
+    while (end > start && list[end - 1] == ' ') end--;
+    snprintf(out, cap, "%.*s", (int)(end - start), list + start);
+    return items;
+}
+
+/* css-backgrounds-3 §2.7 "Painting Area: the background-clip property": "The background color is clipped
+   according to the background-clip value associated with the bottom-most background image layer", and §2.2's
+   layer count is background-image's, the other lists' values cycling or truncated to it (Chrome 155 clips the
+   colour of a box with no image to the first of `border-box, padding-box`: paint2-chrome/bgclip.html #i). The
+   answer is how far inside the border box the colour starts: 0 the border box, 1 the padding box, 2 the content
+   box. */
+static int bp_background_clip(lxb_dom_element_t *el)
+{
+    char *images = css_computed_value(el, "background-image"), *clips = css_computed_value(el, "background-clip");
+    char probe[2], clip[32];
+    size_t layers;
+    int area = 0;
+
+    DCHECK(images != NULL && clips != NULL, "a background list came back as no value; §2.10's rows derive one");
+    layers = bp_list_item(images, 0, probe, sizeof probe);
+    bp_list_item(clips, layers - 1, clip, sizeof clip);
+    if (strcmp(clip, "padding-box") == 0) area = 1;
+    else if (strcmp(clip, "content-box") == 0) area = 2;
+    else if (strcmp(clip, "border-box") != 0)
+        DFAILF("`background-clip: %s`: css-backgrounds-4's `text` and `border-area` are not painted. BUILD the "
+               "glyph clip (text) and the border clip (border-area)", clip);
+    free(images);
+    free(clips);
+    return area;
+}
+
+static bool bp_background_color_at(BpState *st, lxb_dom_element_t *el, const CssPx rect[4], bool whole_box)
 {
     DisplayMark mark;
     CssColor color;
@@ -325,12 +382,40 @@ static bool bp_background_color_at(BpState *st, lxb_dom_element_t *el, const Css
     mark.kind = DISPLAY_MARK_FILL_RECT;
     for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
     mark.color = color;
-    /* css-backgrounds-3 §4.3 "Corner Clipping": "backgrounds clip to the curve specified by background-clip".
-       NAMED RESIDUAL: §2.7's `background-clip` is not read, so the colour fills the border box and clips to the
-       outer curve whatever it says. The next diff gives `background-clip` a computed value and fills the padding
-       or content box, clipped to the inner curves §4.2 derives. Its absence shows as background colour painted
-       under a translucent or broken border. */
+    /* css-backgrounds-3 §4.3 "Corner Clipping": "backgrounds clip to the curve specified by background-clip", the
+       padding and content edges' curves being §4.2's outer radius less the border width (and the padding),
+       never below zero.
+       Named residual: an inline box's fragment keeps the border box, since its split sides carry no border or
+       padding (css-break-4 §5.4's `slice`) and the fragment does not say which sides those are. The next diff
+       has core/layout/line_box.h report each fragment's sides; its absence shows as a split inline box with
+       `background-clip: padding-box` painting its colour under its border. */
     bp_radii(el, rect, &mark);
+    if (whole_box) {
+        int area = bp_background_clip(el);
+
+        if (area > 0) {
+            static const char *const PAD[4] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
+            CssPx in[4];
+
+            used_value_border_widths_px(el, in);
+            if (area == 2)
+                for (int k = 0; k < 4; k++) in[k] = css_px_add(in[k], used_value_px(el, PAD[k]));
+            mark.rect[0] = display_px(css_px_add(rect[0], in[3]));
+            mark.rect[1] = display_px(css_px_add(rect[1], in[0]));
+            mark.rect[2] = display_px(css_px_max(css_px(0), css_px_sub(rect[2], css_px_add(in[1], in[3]))));
+            mark.rect[3] = display_px(css_px_max(css_px(0), css_px_sub(rect[3], css_px_add(in[0], in[2]))));
+            /* corners top-left, top-right, bottom-right, bottom-left; each horizontal radius less its vertical
+               side's inset, each vertical radius less its horizontal side's */
+            for (int c = 0; c < 4; c++) {
+                double h = mark.radii[c][0].px - (c == 0 || c == 3 ? in[3].px : in[1].px);
+                double v = mark.radii[c][1].px - (c < 2 ? in[0].px : in[2].px);
+
+                mark.radii[c][0].px = h > 0 ? h : 0;
+                mark.radii[c][1].px = v > 0 ? v : 0;
+                if (mark.radii[c][0].px == 0 || mark.radii[c][1].px == 0) mark.radii[c][0].px = mark.radii[c][1].px = 0;
+            }
+        }
+    }
     display_list_append(st->out, &mark);
     return true;
 }
@@ -347,7 +432,7 @@ static bool bp_background_color(BpState *st, lxb_dom_element_t *el)
     CssPx rect[4];
 
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
-    return bp_background_color_at(st, el, rect);
+    return bp_background_color_at(st, el, rect, true);
 }
 
 /* css-backgrounds-3 §3.2 "Line Patterns: the border-style properties"' computed keyword for one side, as the
@@ -841,7 +926,7 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
         rect[1] = css_px_add(oy, frag[i].block_start);
         rect[2] = css_px_sub(frag[i].inline_end, frag[i].inline_start);
         rect[3] = css_px_sub(frag[i].block_end, frag[i].block_start);
-        ok = bp_background_color_at(st, el, rect) && bp_border_at(st, el, rect);
+        ok = bp_background_color_at(st, el, rect, false) && bp_border_at(st, el, rect);
     }
     free(frag);
     return ok;
