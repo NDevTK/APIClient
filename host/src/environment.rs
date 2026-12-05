@@ -1,10 +1,25 @@
 //! The person's environment as the engine's environment record states it (engine/host/solver/env_record.h):
-//! one `api call value` line per value a host supplies and no path computes, stated to every instance of the
-//! session before `qjs_init`, so the person's world and every solving world run under the display the person
-//! sees. The forms are core/frame/display.c's: lengths in whole CSS pixels and the ratio as its shortest decimal
-//! of at most six places.
+//! one `api call value` line per value a host supplies and no path computes, drawn once by the zone and stated
+//! to every instance of the session before `qjs_init`, so the person's world and the solving trunk that
+//! re-executes it read one clock and one display. The forms are solver/env_record.c's and core/frame/
+//! display.c's: the clock in whole milliseconds, lengths in whole CSS pixels and the ratio as its shortest
+//! decimal of at most six places.
+
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_window::{Display, Rect};
+
+/// HR-TIME §4's wall clock read at `now`, floored to a millisecond, as the `wall-clock` line. Named residual:
+/// not covered, an agent created after the session starts reading the clock at its creation; the next diff
+/// draws a reading when the person's world creates an agent and states it to the solving twin that creates
+/// the same agent; its absence shows as a popup's `Date.now()` behind its opener's.
+pub fn wall_clock(now: SystemTime) -> String {
+    let ms = now
+        .duration_since(UNIX_EPOCH)
+        .expect("the host's clock reads after 1970")
+        .as_millis();
+    format!("wall-clock 0 {ms}\n")
+}
 
 /// The lines for `display`, whose page area (the top-level traversable's viewport) is `viewport`, in logical
 /// pixels. CSSOM View's members report whole CSS pixels (`long`), so each length is rounded to one.
@@ -52,6 +67,12 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn states_the_clock_in_whole_milliseconds() {
+        let at = UNIX_EPOCH + std::time::Duration::from_micros(1_733_400_000_123_999);
+        assert_eq!(wall_clock(at), "wall-clock 0 1733400000123\n");
     }
 
     #[test]

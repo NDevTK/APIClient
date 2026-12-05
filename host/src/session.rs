@@ -50,6 +50,7 @@ use apiclient_zone::egress_policy::{
 };
 use apiclient_zone::request_referrer::ReferrerPolicy;
 
+use crate::environment;
 use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Outcome, PassiveOutcome, ZoneFetch, header_block,
     origin_of_url, site_of_url,
@@ -433,8 +434,8 @@ pub struct Session {
     /// product.
     web_test: Option<(web_test::Report, Option<InstanceId>)>,
     /// The person's environment, `api call value` lines (environment.rs) stated to every instance before
-    /// `qjs_init`; None headless.
-    environment: Option<String>,
+    /// `qjs_init`: the wall clock, and the window's display where a window shows the session.
+    environment: String,
 }
 
 /// The record store's set texts `texts` stated to `inst`. Before qjs_init they precede the document, so the
@@ -658,7 +659,7 @@ impl Session {
             addresses: BTreeMap::new(),
             provision_askers: BTreeMap::new(),
             web_test: None,
-            environment: None,
+            environment: environment::wall_clock(std::time::SystemTime::now()),
         }
     }
 
@@ -701,7 +702,7 @@ impl Session {
             "the window is attached before the person's document is seated"
         );
         self.view = Some(PageView { show, root: None });
-        self.environment = Some(environment);
+        self.environment.push_str(&environment);
     }
 
     /// A new engine process of the session's engine, running the person's own world (`observed`) or solving;
@@ -716,11 +717,9 @@ impl Session {
         if self.web_test.is_some() {
             process.qjs_set_popups_allowed()?;
         }
-        // The person's world and every solving world run under the display the person sees; with no window
-        // each instance draws the modelled display.
-        if let Some(environment) = &self.environment {
-            process.qjs_adopt_environment(environment.as_bytes())?;
-        }
+        // The person's world and every solving world run under one clock and the display the person sees; with
+        // no window each instance draws the modelled display, which is one value everywhere.
+        process.qjs_adopt_environment(self.environment.as_bytes())?;
         Ok(process)
     }
 
@@ -869,14 +868,15 @@ impl Session {
                 })?;
                 out.insert(peer, i);
             }
-            // A re-execution waits for the act the person's instance performs; once no instance of the person's
-            // world runs, every act still awaited is one it never performed.
-            if self.zone.awaits_observed()
-                && !self
-                    .instances
-                    .iter()
-                    .any(|x| x.state != State::Done && x.observed)
-            {
+            // A re-execution waits for the act the person's instance performs; once the person's world rests, every
+            // act still awaited is one it never performed: the trunk read an input the person's instance did not.
+            if self.zone.awaits_observed() && self.person_rests() {
+                debug_assert!(
+                    self.stopping(),
+                    "the solving trunk re-executing the person's world asked {}, which the person's world, at rest \
+                     with nothing owed, never asked: the trunk read an input the person's record does not hold",
+                    self.zone.first_awaited_observed()
+                );
                 self.zone.decline_unobserved_replays(&mut self.net);
                 self.settle()?;
                 continue;
@@ -933,6 +933,19 @@ impl Session {
             .as_ref()
             .and_then(|v| v.root)
             .is_some_and(|r| self.instances[self.index_of(r)].state != State::Done)
+    }
+
+    /// Whether the person's world rests: none of its instances runs and nothing is owed to one, so it asks
+    /// nothing more until the person acts. A seed, provision or top-level load out may be the person's.
+    fn person_rests(&self) -> bool {
+        let observed = |at: &InstanceId| self.instances[self.index_of(*at)].observed;
+        self.instances
+            .iter()
+            .all(|x| !x.observed || x.state != State::Running)
+            && !self.waiting.values().any(|t| match t {
+                Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) => true,
+                Then::Pay { at, .. } | Then::Rendezvous { at, .. } => observed(at),
+            })
     }
 
     /// Whether a fetch that is out answers the seed, a load, or an instance that has not finished.

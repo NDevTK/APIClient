@@ -1353,6 +1353,7 @@ QJS_EXPORT const char *qjs_adopt_environment(const char *lines)
                           "environment it states");
     CHECK(lines != NULL, "qjs_adopt_environment was handed no text");
     why = env_record_adopt_lines(lines);
+    env_record_host_states();
     return why ? why : "";
 }
 

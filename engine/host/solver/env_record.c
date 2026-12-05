@@ -24,6 +24,8 @@ static int g_env_n, g_env_cap;
 static EnvApi g_drawing = ENV_API_N;
 /* The APIs read at host time, on every flow's behalf (1u << EnvApi). */
 static unsigned g_host_read;
+/* Whether the host states the environment (env_record_host_states). */
+static int g_host_states;
 
 /* ECMAScript §21.4.1.1 Time Values and Time Range: a time value's magnitude is at most 8.64e15 milliseconds. */
 #define ENV_TIME_VALUE_MAX 8640000000000000LL
@@ -55,20 +57,22 @@ static char *wall_clock_draw(void) {
     return s;
 }
 
-/* The APIs by name, in EnvApi order: the recipe's and the host document's spelling, its form, its host draw. */
+/* The APIs by name, in EnvApi order: the recipe's and the host document's spelling, its form, its draw, and
+   whether the draw reads host state (a modelled draw answers one value in every instance). */
 static const struct {
     const char *name;
     const char *(*form)(const char *value);
     char *(*draw)(void);
+    int reads_host;
 } ENV_APIS[ENV_API_N] = {
-    [ENV_WALL_CLOCK] = { "wall-clock", wall_clock_form, wall_clock_draw },
-    [ENV_VIEWPORT_SIZE] = { "viewport-size", display_size_form, display_draw_viewport_size },
-    [ENV_DEVICE_SCALE_FACTOR] = { "device-scale-factor", display_scale_form, display_draw_device_scale_factor },
-    [ENV_WINDOW_RECT] = { "window-rect", display_rect_form, display_draw_window_rect },
-    [ENV_SCREEN_RECT] = { "screen-rect", display_rect_form, display_draw_screen_rect },
+    [ENV_WALL_CLOCK] = { "wall-clock", wall_clock_form, wall_clock_draw, 1 },
+    [ENV_VIEWPORT_SIZE] = { "viewport-size", display_size_form, display_draw_viewport_size, 0 },
+    [ENV_DEVICE_SCALE_FACTOR] = { "device-scale-factor", display_scale_form, display_draw_device_scale_factor, 0 },
+    [ENV_WINDOW_RECT] = { "window-rect", display_rect_form, display_draw_window_rect, 0 },
+    [ENV_SCREEN_RECT] = { "screen-rect", display_rect_form, display_draw_screen_rect, 0 },
     [ENV_SCREEN_AVAILABLE_RECT] = { "screen-available-rect", display_rect_form,
-                                    display_draw_screen_available_rect },
-    [ENV_SCREEN_DEPTH] = { "screen-depth", display_depth_form, display_draw_screen_depth },
+                                    display_draw_screen_available_rect, 0 },
+    [ENV_SCREEN_DEPTH] = { "screen-depth", display_depth_form, display_draw_screen_depth, 0 },
 };
 
 static EnvEntry *env_find(EnvApi api, uint32_t call) {
@@ -105,6 +109,10 @@ const char *env_record_answer(EnvApi api, uint32_t call) {
         char *v;
 
         DCHECK(call == 0, "an environment API with one reading was asked for a later call");
+        DCHECKF(!g_host_states || !ENV_APIS[api].reads_host,
+                "this instance runs under the environment the zone stated and drew `%s` itself, so the person's "
+                "instance and the solving one re-executing it read two values where one was stated",
+                ENV_APIS[api].name);
         g_drawing = api;
         v = ENV_APIS[api].draw();
         g_drawing = ENV_API_N;
@@ -142,6 +150,10 @@ void env_record_adopt(const char *api, uint32_t call, const char *value) {
     v = reclaim_strdup(value);
     CHECK(v != NULL, "env_record: OOM adopting an entry");
     env_insert((EnvApi)env_api_of(api), call, v)->stated = 1;
+}
+
+void env_record_host_states(void) {
+    g_host_states = 1;
 }
 
 int env_record_stated(EnvApi api) {

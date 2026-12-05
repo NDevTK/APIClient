@@ -839,6 +839,15 @@ impl ZoneFetch {
         }
     }
 
+    /// The first re-execution still waiting, as its method and URL.
+    pub fn first_awaited_observed(&self) -> String {
+        let p = self
+            .awaiting_observed
+            .first()
+            .expect("asked while a re-execution waits");
+        format!("{} {}", p.x.act.request.method, p.x.act.request.url)
+    }
+
     /// Whether a re-execution waits for the person's instance.
     pub fn awaits_observed(&self) -> bool {
         !self.awaiting_observed.is_empty()
@@ -869,11 +878,10 @@ impl ZoneFetch {
                 return;
             }
             // Named residual. Not covered: the trunk's other nondeterministic inputs answered from the person's
-            // instance's record (its environment record, the person's acts, peer messages), so a trunk that read
-            // its own clock asks an act the person's instance never performs. Next diff builds the environment
-            // record handed from the person's instance to the solving one, and a DCHECK at the first input
-            // where the trunk's record and the person's differ. How its absence would show: `replay-unobserved`
-            // declines in a solving instance's census for a page whose request carries its own clock.
+            // instance's record (the person's acts, peer messages, the order replies were delivered in); the
+            // environment is the zone's one statement to both (environment.rs). Next diff builds the person's
+            // acts handed to the trunk at their recorded task boundaries. How its absence would show: the
+            // session's DCHECK that the person's world, at rest, never asked an act the trunk awaits.
             if x.replay {
                 self.awaiting_observed.push(Parked { fetch: id, leg, x });
                 return;

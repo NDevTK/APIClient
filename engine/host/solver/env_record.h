@@ -42,6 +42,10 @@ const char *env_record_refusal(const char *api, uint32_t call, const char *value
 int env_record_stated(EnvApi api);
 /* Adopts `value` (asserted adoptable by env_record_refusal); one equal to the record's is no change. */
 void env_record_adopt(const char *api, uint32_t call, const char *value);
+/* The host states this instance's environment (main.c's qjs_adopt_environment): every value a host would draw
+   is among what it states, so the instance and every other the zone stated the same lines to read one
+   environment, and a draw of a host value here is a value no other instance read. */
+void env_record_host_states(void);
 /* Adopts each entry of `text` in order, one `api call value` line each (the result's `environment`, as a host
    stores it beside a residue): answers NULL, or why the first refused line cannot be adopted, the lines before it
    having been adopted. The refusal is borrowed; a caller refuses the instance on it. */
