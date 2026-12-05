@@ -185,8 +185,10 @@ static char *cv_specified_walk(lxb_dom_element_t *el, const char *name)
             return cascaded;
         case CSS_DEFAULTING_INHERITED:
             free(cascaded);
-            DCHECKF(!css_computed_models_length(name) && !css_computed_models_keyword(name),
-                   "`%s`: a LENGTH-valued property was inherited through the entry that answers TEXT. §7.2's "
+            DCHECKF(!css_computed_models_length(name) && !css_computed_models_keyword(name) &&
+                    (css_property_id_of(name) == CSS_PROPERTY_INVALID ||
+                     css_property_shape(css_property_id_of(name)) != CSS_COMPUTED_SHAPE_COLOR),
+                   "`%s`: a length-, keyword- or colour-valued property was inherited through the entry that answers TEXT. §7.2's "
                    "inherited value is the parent's COMPUTED value, which for one of these is an ABSOLUTE LENGTH "
                    "carrying the environment fact it derives from — serializing it here to hand it down the tree "
                    "is exactly the drop css_computed_value.h describes, and `css_computed_length` is the entry "
@@ -3719,6 +3721,17 @@ char *css_computed_value(lxb_dom_element_t *el, const char *name)
             "`%s`: css_computed_value was asked for a property whose computed value is a typed keyword. Ask "
             "css_computed_keyword, or css_computed_keyword_is at a call site that tests one keyword",
             name);
+    /* CSS Color 4 §16's serialization of a computed colour: §16.2's legacy form in sRGB, each other space's own
+       form, and `currentcolor` as itself. */
+    if (shape == CSS_COMPUTED_SHAPE_COLOR) {
+        CssStyleColor c = css_computed_color(el, name);
+        char text[CSS_COLOR_FUNCTION_MAX];
+
+        if (c.currentcolor) return css_cv_strdup("currentcolor");
+        if (c.color.space == CSS_COLOR_SPACE_SRGB) css_color_serialize_srgb(&c.color, text);
+        else css_color_serialize_function(&c.color, text);
+        return css_cv_strdup(text);
+    }
     if (shape != CSS_COMPUTED_SHAPE_TEXT) return css_cv_specified(el, name);
     css_computed_style_require_record();
     cv_text_fill(el, id);
@@ -3932,37 +3945,9 @@ static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, cons
     return out;
 }
 
-/* CSS Color 4's `currentcolor`, RESOLVED — "the used value of the `currentcolor` keyword is the used value of
-   the `color` property on the same element", and "if the `currentcolor` keyword is set on the `color` property
-   itself, it is treated as `color: inherit`".
-   BOTH ARMS ARE HERE AND NOT IN css_color.c, because both are questions about the ELEMENT and the TREE. That
-   component's parse is called with a string and no context element (its own header says so), so it resolves
-   the keyword against the `color` property's INITIAL value — which is exactly right for HTML §4.10.5.1.14's
-   colour well control, and would be an element's colour answered from nowhere here.
-   THE RECURSION TERMINATES AT THE ROOT, where §7.2's inherited value is the initial value and the initial value
-   of `color` is not `currentcolor` — asserted, because that is the only shape that would make it a definition
-   of itself. OWNED. */
-static char *css_cv_used_color_value(lxb_dom_element_t *el, const char *name)
-{
-    char *spec = css_cv_specified(el, name);
-    lxb_dom_element_t *parent;
-
-    if (!css_cv_kw_is(spec, "currentcolor")) return spec;
-    free(spec);
-    if (strcmp(name, "color") != 0) return css_cv_used_color_value(el, "color");
-    parent = css_parent_element(el);
-    if (parent != NULL) return css_cv_used_color_value(parent, "color");
-    spec = cssom_initial_value("color");
-    DCHECK(!css_cv_kw_is(spec, "currentcolor"),
-           "`color`'s own INITIAL value came back as `currentcolor`, which makes the root element's used colour "
-           "a definition of itself. CSS Color 4 gives the property an initial value of `canvastext`, so this is "
-           "lexbor's registry answering something else and the walk above has no base case");
-    return spec;
-}
-
-/* Does `spec` hold the ident `currentcolor` anywhere, ASCII case-insensitively — a CSS Color 5 color-mix()
-   argument the cascade's value carries inside a function, where css_cv_used_color_value's whole-value test
-   cannot see it. A false positive costs one used-colour derivation and changes no answer. */
+/* Does `spec` hold the ident `currentcolor` anywhere, ASCII case-insensitively — inside a light-dark() or a CSS
+   Color 5 color-mix(), where a whole-value test cannot see it. A false positive costs one used `color` lookup
+   and changes no answer. */
 static bool css_cv_mentions_currentcolor(const char *spec)
 {
     static const char KW[] = "currentcolor";
@@ -3975,93 +3960,150 @@ static bool css_cv_mentions_currentcolor(const char *spec)
     return false;
 }
 
-/* CSS Color 4 §6.4 "The currentcolor keyword" for an argument inside `name`'s value on `el`: the used `color`
-   of `el`, or, on the `color` property itself, the inherited one — its parent's, or the initial value at the
-   root, as css_cv_used_color_value resolves a whole-value `currentcolor`. */
-static bool css_cv_current_color(lxb_dom_element_t *el, const char *name, CssColor *out)
+/* `color`'s inherited colour at `el`: its parent's computed `color`, held because `color` inherits and the chain
+   is derived top down, or at the root §7.1's initial CanvasText in the root's scheme. */
+static CssColor cv_color_inherited(lxb_dom_element_t *el)
 {
+    lxb_dom_element_t *parent = css_parent_element(el);
+    CssStyleColor held;
+    CssColor c;
+    char *init;
+    bool ok;
+
+    if (parent != NULL) {
+        held = css_computed_style_held(parent, CSS_PROPERTY_COLOR).color;
+        DCHECK(!held.currentcolor, "`color` computed to `currentcolor`, which on `color` is its inherited value");
+        return held.color;
+    }
+    init = cssom_initial_value("color");
+    ok = init != NULL && css_color_parse_in(init, strlen(init), NULL, css_element_color_scheme(el), &c);
+    DCHECK(ok, "`color`'s initial value is not a <color>; CSS Color 4 gives it `canvastext`");
+    free(init);
+    return ok ? c : CSS_COLOR_OPAQUE_BLACK;
+}
+
+/* §15's computed colour of `id` from the specified value `spec` on `el`. False for a value that is not a
+   `<color>`, which only a substitution can produce (invalid at computed-value time).
+   §15.5: `currentcolor` computes to itself, and on `color` its value is the inherited one. A `currentcolor`
+   nested in a light-dark() or color-mix() is resolved here against this element's `color`.
+   Named residual: css-color-5 keeps such a nested `currentcolor` unresolved in the computed value, so a
+   descendant that inherits the value resolves it against its own `color`. The next diff carries the unresolved
+   colour tree in CssStyleColor. Its absence shows as `border-color: inherit` under a parent whose border colour
+   mixes currentcolor taking the parent's `color` where Chrome takes the child's. */
+static bool cv_color_of(lxb_dom_element_t *el, CssPropertyId id, const char *spec, CssStyleColor *out)
+{
+    CssColor current, *cur = NULL;
+
+    out->currentcolor = false;
+    if (css_cv_kw_is(spec, "currentcolor")) {
+        if (id == CSS_PROPERTY_COLOR) {
+            out->color = cv_color_inherited(el);
+            return true;
+        }
+        out->currentcolor = true;
+        out->color = CSS_COLOR_OPAQUE_BLACK;
+        return true;
+    }
+    if (css_cv_mentions_currentcolor(spec)) {
+        if (id == CSS_PROPERTY_COLOR) {
+            current = cv_color_inherited(el);
+        } else if (!css_used_color(el, "color", &current)) {
+            return false;
+        }
+        cur = &current;
+    }
+    return css_color_parse_in(spec, strlen(spec), cur, css_element_color_scheme(el), &out->color);
+}
+
+/* One COLOR-shaped computed value: CSS Cascade §7's defaulting over the cascaded value, then §15. */
+static CssStyleColor cv_color(lxb_dom_element_t *el, CssPropertyId id)
+{
+    const char *name = css_property_name(id);
+    CssDefaulting defaulting;
+    CssStyleColor out;
     lxb_dom_element_t *parent;
     char *spec;
     bool ok;
 
-    if (strcmp(name, "color") != 0) return css_used_color(el, "color", out);
-    parent = css_parent_element(el);
-    if (parent != NULL) return css_used_color(parent, "color", out);
-    spec = cssom_initial_value("color");
-    ok = css_color_parse_in(spec, strlen(spec), NULL, css_element_color_scheme(el), out);
-    DCHECK(ok, "`color`'s initial value is not a <color>; CSS Color 4 gives it `canvastext`");
+    css_cv_modelled(el, name);
+    spec = css_cv_cascaded(el, name);
+    defaulting = css_defaulting_of(name, spec);
+    /* css-values-5 "Invalid Substitution": a value that is not a `<color>` after substitution is invalid at
+       computed-value time and defaults as `unset`. */
+    if (defaulting == CSS_DEFAULTING_DECLARED) {
+        ok = cv_color_of(el, id, spec, &out);
+        free(spec);
+        if (ok) return out;
+        defaulting = css_defaulting_of(name, "unset");
+    } else {
+        free(spec);
+    }
+    DCHECKF(defaulting != CSS_DEFAULTING_DECLARED, "`%s`: CSS Cascade 5 §7.3.3's `unset` defaulted to a declared "
+            "value", name);
+    if (defaulting == CSS_DEFAULTING_INHERITED) {
+        parent = css_parent_element(el);
+        if (parent != NULL) return css_computed_style_held(parent, id).color;
+    }
+    /* §7.1's initial value, which is also §7.2's answer for the root element. */
+    spec = cssom_initial_value(name);
+    DCHECKF(spec != NULL, "`%s`: §7.1 produced no initial value for a colour property", name);
+    ok = spec != NULL && cv_color_of(el, id, spec, &out);
+    DCHECKF(ok, "`%s`: the initial value is not a <color>", name);
     free(spec);
-    return ok;
+    if (!ok) {
+        out.currentcolor = false;
+        out.color = CSS_COLOR_OPAQUE_BLACK;
+    }
+    return out;
 }
 
-/* CSSOM §9 "Resolved Values"' USED COLOUR OF `name` ON `el`, answered as a `CssColor` — the SECOND ENTRY over
- * one derivation, and it exists for exactly the reason core/dom/element_view.h's `element_view_bounding_box_px`
- * exists beside `getBoundingClientRect`. That header states the argument and this is the same one a property
- * over: a caller inside the engine that must COMPUTE with a colour — composite it, compare its alpha against
- * zero, hand it to a painter — has to do it on the components, in C, and a colour that has already been
- * serialized has crossed a boundary and would have to be parsed back to be used. So the colour stops here for
- * an engine-internal caller and is turned into a string only where it becomes a page-visible resolved value.
- * IT IS THE DERIVATION AND NOT A COPY OF IT. `css_resolved_value`'s CSS_RESOLVED_USED arm calls this and adds
- * only §16.2's serialization, so there is ONE road from a cascaded declaration to a used colour and the two
- * answers cannot drift — which is the whole reason the split is made here rather than at the caller that
- * wanted the components.
- * ANSWERS FALSE where this engine has no used colour for the property at all, and the two DFAILs below say
- * which absence it is. In a release build a `false` is what each of those arms already answered by leaving
- * `css_resolved_value`'s switch, so the release arm of this algorithm is unchanged by the split.
- * `out` is written only on a true answer. */
-/* The used value of the `<color>`-valued property `name` on `el` (css-color-4 §4.6: currentcolor resolved), in
-   the space its value resolves to (CSS Color 4 §15). Both entries below derive through it. */
+CssStyleColor css_computed_color(lxb_dom_element_t *el, const char *name)
+{
+    CssPropertyId id = css_property_id_of(name);
+    CssComputedValue v;
+    CvChain c;
+    size_t i;
+
+    DCHECKF(id != CSS_PROPERTY_INVALID && css_property_shape(id) == CSS_COMPUTED_SHAPE_COLOR,
+            "`%s`: css_computed_color was asked for a property whose row is not COLOR-shaped "
+            "(core/css/css_property_id.h); ask the entry its shape names", name);
+    css_computed_style_require_record();
+    cv_chain(el, id, &c);
+    for (i = 0; i < c.n; i++)
+        if (!css_computed_style_ask(c.v[i], id, &v)) {
+            v.color = cv_color(c.v[i], id);
+            css_computed_style_answer(c.v[i], id, &v);
+        }
+    cv_chain_free(&c);
+    return css_computed_style_held(el, id).color;
+}
+
+/* CSSOM §9's used colour of `name` on `el` (CSS Color 4 §15.5: `currentcolor` is the used `color` of the same
+   element), in the space its value resolves to. The engine has a computed colour only for the COLOR-shaped
+   rows; false for any other colour property, after the crash naming which absence it is. */
 static bool cv_used_color_derive(lxb_dom_element_t *el, const char *name, CssColor *out)
 {
-    CssColor current, *cur = NULL;
-    char *spec;
+    CssPropertyId id = css_property_id_of(name);
+    CssStyleColor c;
 
-    DCHECK(el != NULL, "CSSOM §9's used colour was asked for on no element — `currentcolor` resolves up the "
-                       "TREE, so an element is not a convenience here but the walk's own base");
-    DCHECK(name != NULL, "CSSOM §9's used colour was asked for with no property name");
-    DCHECK(out != NULL, "CSSOM §9's used colour was derived with nowhere to put it");
-    DCHECK(css_shorthand_complete_for(name),
-           "a used COLOR was derived for a property whose SHORTHANDS are not all expanded by "
-           "css_shorthand.c, so the cascade it reads may never have looked at the declaration that set it "
-           "— an `outline: 1px solid red` two lines above an `outlineColor` read is invisible, and the "
-           "answer would be the property's initial value with nothing to say so. TWO of §9's colors are in "
-           "this state and each names one missing shorthand: `outline-color` needs css-ui-4 §3.1 "
-           "\"Outlines Shorthand: the outline property\", and `caret-color` needs its §5.2.4 \"Insertion "
-           "caret shorthand: caret\". NEITHER LONGHAND IS IN LEXBOR'S PROPERTY REGISTRY EITHER, so a row "
-           "alone does not finish them the way §2.10's row finished `background-color`: `css_cv_used_"
-           "color_value` below has no cascaded value to read for a property nothing types, and the "
-           "logical-spelling DFAIL two statements down is the crash that says so. BUILD the shorthand's "
-           "row in css_shorthand.c's table, record the longhand in css_shorthand_complete_for, and give "
-           "the longhand an initial value in css_style_declaration.c's CSSD_INITIAL_UNREGISTERED — the "
-           "three steps the four `border-*-width` longhands already went through");
-    spec = css_cv_used_color_value(el, name);
-    if (spec == NULL) {
-        DFAIL("CSSOM §9's used-value list carries the LOGICAL colour spellings beside the physical ones — "
-              "`border-block-start-color`, `border-inline-end-color` and the other two — and this engine "
-              "has no value for one at all: lexbor's property registry does not carry them, so §6's "
-              "cascade answers nothing and §7.1 has no initial value to fall to. They are not aliases: "
-              "css-logical §2 maps each to a PHYSICAL side through the element's computed `writing-mode` "
-              "and `direction`, which is the same mapping css_property_applies.c and css_length.c's "
-              "`vi`/`vb` arm name. BUILD the logical-to-physical mapping, and each of these becomes the "
-              "physical longhand it resolves to on this element");
+    DCHECK(el != NULL && name != NULL && out != NULL, "CSSOM §9's used colour was asked with no element, no "
+                                                      "property name or nowhere to put it");
+    if (id == CSS_PROPERTY_INVALID || css_property_shape(id) != CSS_COMPUTED_SHAPE_COLOR) {
+        DFAILF("`%s`: CSSOM §9 asks a used colour this engine has no computed colour for. The logical border "
+               "colours (`border-block-start-color` and the rest) map to a physical side through css-logical "
+               "§2's writing-mode mapping, which is to be built; `outline-color` and `caret-color` need css-ui-4 "
+               "§3.1's `outline` and §5.2.4's `caret` shorthands and registry rows, and `outline-color: invert` "
+               "§9's computed-value escape. Give the property a COLOR row once its value is cascaded", name);
         return false;
     }
-    if (css_cv_mentions_currentcolor(spec)) {
-        if (!css_cv_current_color(el, name, &current)) { free(spec); return false; }
-        cur = &current;
+    c = css_computed_color(el, name);
+    if (!c.currentcolor) {
+        *out = c.color;
+        return true;
     }
-    if (!css_color_parse_in(spec, strlen(spec), cur, css_element_color_scheme(el), out)) {
-        DFAIL("a colour-valued property's specified value is not a `<color>` CSS Color 4's grammar accepts. "
-              "The value that reaches here past `currentcolor` and past §7's CSS-wide keywords is either "
-              "css-ui-4's `outline-color: invert` — a real keyword whose used value is a COLOUR INVERSION "
-              "of what is behind the outline, which no serialization can name and which every user agent "
-              "answers as the computed keyword instead — or a `light-dark()` or a relative-colour form the "
-              "parse does not have. BUILD the missing production in core/css/css_color.c, and give `invert` "
-              "§9's computed-value escape, which is the one place a used colour has no number");
-        free(spec);
-        return false;
-    }
-    free(spec);
+    c = css_computed_color(el, "color");
+    DCHECK(!c.currentcolor, "`color` computed to `currentcolor`, which on `color` is its inherited value");
+    *out = c.color;
     return true;
 }
 

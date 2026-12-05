@@ -37,4 +37,10 @@ typedef enum {
    its color space", an sRGB colour with no missing component. */
 CssColor css_system_color(CssSystemColorId id, CssColorScheme scheme);
 
+/* css-color-adjust-1 §2.4: "On the root element, the element color scheme additionally must affect the surface
+   color of the canvas": the Canvas system colour of `root`'s element color scheme, the surface a top-level
+   document's canvas has beneath CSS 2.1 §14.2's background (Chrome 155 paints rgb(18, 18, 18) under
+   `html { color-scheme: dark }`, css5-chrome/roots.txt). Asked inside a cascade record hold. */
+CssColor css_canvas_surface_color(lxb_dom_element_t *root);
+
 #endif

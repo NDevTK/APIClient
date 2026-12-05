@@ -29,6 +29,7 @@ typedef union {
     CssDisplay       display;         /* CSS_COMPUTED_SHAPE_DISPLAY */
     CssAlign         align;           /* CSS_COMPUTED_SHAPE_ALIGN */
     CssTabSize       tab_size;        /* CSS_COMPUTED_SHAPE_TAB_SIZE */
+    CssStyleColor    color;           /* CSS_COMPUTED_SHAPE_COLOR */
 } CssComputedValue;
 
 typedef struct CssComputedStyle CssComputedStyle;

@@ -31,7 +31,9 @@ typedef enum {
     /* css-align-3's "specified keyword(s)": a CssAlign (core/css/css_align.h) */
     CSS_COMPUTED_SHAPE_ALIGN,
     /* css-text-3 §4.2 "Tab Character Size: the tab-size property": "the specified number or absolute length" */
-    CSS_COMPUTED_SHAPE_TAB_SIZE
+    CSS_COMPUTED_SHAPE_TAB_SIZE,
+    /* CSS Color 4 §15's computed `<color>`: a colour, or the keyword `currentcolor`, a `CssStyleColor` */
+    CSS_COMPUTED_SHAPE_COLOR
 } CssComputedShape;
 
 /* The range a property's grammar admits for its numeric values, which css-values-4 §9.1 "Numeric Functions"
@@ -145,6 +147,13 @@ typedef enum {
     X(UNICODE_BIDI,        "unicode-bidi",        LXB_CSS_PROPERTY_UNICODE_BIDI,   TEXT, ALL, UNTYPED)            \
     X(TEXT_DECORATION_LINE, "text-decoration-line", LXB_CSS_PROPERTY_TEXT_DECORATION_LINE, TEXT, ALL, UNTYPED) \
     X(TEXT_DECORATION_STYLE, "text-decoration-style", LXB_CSS_PROPERTY_TEXT_DECORATION_STYLE, TEXT, ALL, UNTYPED) \
+    X(COLOR,               "color",               LXB_CSS_PROPERTY_COLOR,          COLOR, ALL, UNTYPED)           \
+    X(BACKGROUND_COLOR,    "background-color",    LXB_CSS_PROPERTY_BACKGROUND_COLOR, COLOR, ALL, UNTYPED)         \
+    X(BORDER_TOP_COLOR,    "border-top-color",    LXB_CSS_PROPERTY_BORDER_TOP_COLOR, COLOR, ALL, UNTYPED)         \
+    X(BORDER_RIGHT_COLOR,  "border-right-color",  LXB_CSS_PROPERTY_BORDER_RIGHT_COLOR, COLOR, ALL, UNTYPED)       \
+    X(BORDER_BOTTOM_COLOR, "border-bottom-color", LXB_CSS_PROPERTY_BORDER_BOTTOM_COLOR, COLOR, ALL, UNTYPED)      \
+    X(BORDER_LEFT_COLOR,   "border-left-color",   LXB_CSS_PROPERTY_BORDER_LEFT_COLOR, COLOR, ALL, UNTYPED)        \
+    X(TEXT_DECORATION_COLOR, "text-decoration-color", LXB_CSS_PROPERTY_TEXT_DECORATION_COLOR, COLOR, ALL, UNTYPED) \
     X(FILL,                "fill",                LXB_CSS_PROPERTY_FILL,           TEXT, ALL, UNTYPED)            \
     X(FILL_RULE,           "fill-rule",           LXB_CSS_PROPERTY_FILL_RULE,      TEXT, ALL, UNTYPED)            \
     X(FILL_OPACITY,        "fill-opacity",        LXB_CSS_PROPERTY_FILL_OPACITY,   TEXT, ALL, UNTYPED)            \

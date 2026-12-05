@@ -1,6 +1,7 @@
 /* The UA colour theme — CSS Color 4 §6.2's `<system-color>` keywords per used colour scheme. See
  * css_system_color.h for where the values come from. */
 #include "check.h"
+#include "core/css/css_color_scheme.h"
 #include "core/css/css_system_color.h"
 
 /* Packed 0xAARRGGBB, one row per scheme, indexed by CssSystemColorId: Chrome 155's computed values. */
@@ -35,4 +36,13 @@ CssColor css_system_color(CssSystemColorId id, CssColorScheme scheme)
     c.missing = 0u;
     c.legacy_srgb = true;
     return c;
+}
+
+CssColor css_canvas_surface_color(lxb_dom_element_t *root)
+{
+    const lxb_dom_node_t *n = lxb_dom_interface_node(root);
+
+    DCHECK(n->parent != NULL && n->parent->type == LXB_DOM_NODE_TYPE_DOCUMENT,
+           "the canvas surface colour was asked of an element that is not its document's root");
+    return css_system_color(CSS_SYSTEM_COLOR_CANVAS, css_element_color_scheme(root));
 }

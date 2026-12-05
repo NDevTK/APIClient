@@ -387,6 +387,18 @@ bool css_resolved_ask(lxb_dom_element_t *el, const char *name);
    which absence it is — and writes `out` only on a true answer. */
 bool css_used_color(lxb_dom_element_t *el, const char *name, CssColor *out);
 
+/* CSS Color 4 §15's computed value of a `<color>`-valued property: `currentcolor`, which "computes to itself"
+   (§15.5) and is resolved against `color` where it is used, or a colour with every css-color-5 §7 light-dark()
+   and §6.2 system colour resolved in the element's used colour scheme, so a descendant inherits the colour and
+   not the expression. Blink's StyleColor. `color` is unread when `currentcolor` is set. */
+typedef struct {
+    bool     currentcolor;
+    CssColor color;
+} CssStyleColor;
+
+/* The computed colour of the COLOR-shaped (core/css/css_property_id.h) `name` on `el`. */
+CssStyleColor css_computed_color(lxb_dom_element_t *el, const char *name);
+
 /* css-inline-3 §5.1 "Line Spacing: the line-height property" — THE THIRD SHAPE A COMPUTED VALUE COMES IN, and
  * the reason this property gets an entry of its own rather than a row in either list above. §5.1's
  * `Computed value:` line is "the specified keyword, A NUMBER, or a computed <length> value", which is a UNION:
