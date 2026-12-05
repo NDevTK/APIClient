@@ -1,0 +1,39 @@
+/* The hit test: which element's box is the target at a point of the viewport, the user agent's own half of
+ * CSSOM View §5 "Extensions to the Document Interface"' "a box in the viewport that would be a target for hit
+ * testing at coordinates x,y", which that section and css-ui-4 §6.2 leave unspecified. Blink's HitTestResult over
+ * the layout tree, here over the flat tree's boxes:
+ *   - geometry: each element's client rectangles (core/dom/element_view.h, CSSOM View §6's getClientRects()),
+ *     asked under the caller's resting drive, so a wide layout rests between activations;
+ *   - order: core/paint/stacking_order.h's comparator, CSS 2.1 Appendix E's painting order of boxes, so the
+ *     frontmost box containing the point is the target;
+ *   - exclusion: css-ui-4 §6.2 (Exclusion from Hit-testing: the pointer-events property) asked of every box and
+ *     never used to prune a subtree, and a box whose `visibility` is not `visible`, as Blink's
+ *     LayoutObject::VisibleToHitTesting excludes it.
+ * The point is in client coordinates (CSS pixels from the viewport's origin). */
+#ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_HIT_TEST_H
+#define ENGINE_HOST_BROWSER_CORE_LAYOUT_HIT_TEST_H
+
+#include <stdbool.h>
+
+#include <lexbor/dom/dom.h>
+
+struct LayoutJobDrive;
+
+/* A hit test in progress: the walk's next node and the frontmost target so far. The nodes are the running
+   flow's, held by address across the caller's rests, as a step state holds a walk's cursor. */
+typedef struct {
+    double x, y;
+    const lxb_dom_node_t *root;
+    const lxb_dom_node_t *at;      /* the next node to consider; NULL once the walk has ended */
+    lxb_dom_element_t *front;      /* the frontmost target so far; NULL while none */
+} HitTest;
+
+/* Starts a hit test of the boxes of the tree under `root` (an element) at client point (x, y). */
+void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y);
+/* Walks on under the caller's resting drive `d` on its entered layout job: false when the drive rested, and the
+   caller rests and asks again; true once every box has been tested. */
+bool hit_test_ask(HitTest *h, struct LayoutJobDrive *d);
+/* The target after hit_test_ask answered true: the frontmost box's element, NULL when no box is a target. */
+lxb_dom_element_t *hit_test_target(const HitTest *h);
+
+#endif

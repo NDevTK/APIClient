@@ -58,6 +58,7 @@
 #include "core/css/style_sheet_list.h"
 #include "core/encoding/encoding.h"   /* DOM §4.5's encoding is an id in Encoding §4.2's registry, asked of it by name */
 #include "core/dom/document_named.h"   /* the named properties every Document wrapper carries */
+#include "core/dom/document_view.h"
 #include "core/dom/document.h"
 #include "core/dom/document_current_script.h"
 #include "core/dom/document_domain.h"
@@ -3958,6 +3959,7 @@ static void document_install_members(JSContext *ctx, JSValueConst proto)
        node's node document). importNode's registry is the named residual at its step 7. */
     idl_install_method(ctx, proto, "importNode", g_id_import_node);
     idl_install_method(ctx, proto, "adoptNode", g_id_adopt_node);
+    document_view_install(ctx, proto);
     /* §4.5's two attribute factories, declared beside the interface they build (attr.c): "create an attribute" is
        §4.9.2's algorithm and belongs to the attribute component. */
     attr_install_document_members(ctx, proto);
@@ -4846,6 +4848,7 @@ void document_init(JSContext *ctx)
        document_metadata_install runs from document_install_proto below, so the declaration is paired here, not in
        each host's init list. */
     document_metadata_init(ctx);
+    document_view_init(ctx);       /* CSSOM View §5's `partial interface Document` */
     /* §7.1.1.2's `domain`, the fifth member of that partial interface, is its own component because it is the one
        operation in the platform that mutates an origin; declared here for the same pairing. */
     document_domain_init(ctx);
@@ -5899,6 +5902,7 @@ void document_agent_free(JSRuntime *rt)
     document_domain_free();
     document_write_free(rt);
     document_metadata_free();
+    document_view_free();
     node_document_class_free();
     DCHECK(JS_GetContextMarkHook(rt) == document_realm_mark,
            "§gc's realm-mark hook was given back at the Document component's agent release — it must NOT be, "
