@@ -147,6 +147,23 @@ lxb_css_property_serialize_name_str(const void *style, lxb_css_property_type_t t
     return LXB_STATUS_OK;
 }
 
+/* True for a CSS-wide keyword's value id (css-cascade-5 §7.3 "Explicit Defaulting"). */
+static bool
+lxb_css_property_value_is_wide(lxb_css_value_type_t type)
+{
+    return type == LXB_CSS_VALUE_INITIAL || type == LXB_CSS_VALUE_INHERIT
+           || type == LXB_CSS_VALUE_UNSET || type == LXB_CSS_VALUE_REVERT;
+}
+
+/* Whether a two-longhand shorthand has a value setting its longhands to `a` and `b`. A CSS-wide keyword is a
+   shorthand's whole value, so it composes only when both longhands hold the same one. */
+static bool
+lxb_css_property_values_compose(lxb_css_value_type_t a, lxb_css_value_type_t b)
+{
+    return a == b || (!lxb_css_property_value_is_wide(a)
+                      && !lxb_css_property_value_is_wide(b));
+}
+
 /* _undef. */
 
 void *
@@ -2249,29 +2266,84 @@ lxb_css_property_flex_flow_destroy(lxb_css_memory_t *memory,
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
+/* CSSOM §6.7.2 "Serializing CSS Values": a term at its longhand's initial value is omitted, and `flex-direction`
+   is kept when both are, since the value cannot be empty. */
 LXB_API lxb_status_t
 lxb_css_property_flex_flow_serialize(const void *style,
                                      lexbor_serialize_cb_f cb, void *ctx)
 {
     lxb_status_t status;
     const lxb_css_property_flex_flow_t *ff = style;
+    bool direction, wrap;
 
     static const lexbor_str_t str_ws = lexbor_str(" ");
 
-    if (ff->type_direction != LXB_CSS_VALUE__UNDEF) {
+    if (lxb_css_property_value_is_wide(ff->type_direction)) {
+        return lxb_css_value_serialize(ff->type_direction, cb, ctx);
+    }
+
+    wrap = ff->wrap != LXB_CSS_FLEX_WRAP_NOWRAP;
+    direction = ff->type_direction != LXB_CSS_FLEX_DIRECTION_ROW || !wrap;
+
+    if (direction) {
         status = lxb_css_value_serialize(ff->type_direction, cb, ctx);
-        if (status != LXB_STATUS_OK) {
+        if (status != LXB_STATUS_OK || !wrap) {
             return status;
         }
+
+        lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
     }
 
-    if (ff->wrap != LXB_CSS_VALUE__UNDEF) {
-        if (ff->type_direction != LXB_CSS_VALUE__UNDEF) {
-            lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+    return lxb_css_value_serialize(ff->wrap, cb, ctx);
+}
+
+LXB_API void *
+lxb_css_property_flex_flow_longhand(lxb_css_memory_t *memory, const void *style,
+                                    size_t index)
+{
+    const lxb_css_property_flex_flow_t *ff = style;
+    lxb_css_property_flex_direction_t *fd;
+    lxb_css_property_flex_wrap_t *fw;
+
+    if (index == 0) {
+        fd = lxb_css_property_flex_direction_create(memory);
+        if (fd != NULL) {
+            fd->type = ff->type_direction;
         }
 
-        return lxb_css_value_serialize(ff->wrap, cb, ctx);
+        return fd;
     }
+
+    fw = lxb_css_property_flex_wrap_create(memory);
+    if (fw != NULL) {
+        fw->type = ff->wrap;
+    }
+
+    return fw;
+}
+
+LXB_API lxb_status_t
+lxb_css_property_flex_flow_compose(lxb_css_memory_t *memory,
+                                   const void *const *values, void **out)
+{
+    const lxb_css_property_flex_direction_t *fd = values[0];
+    const lxb_css_property_flex_wrap_t *fw = values[1];
+    lxb_css_property_flex_flow_t *ff;
+
+    *out = NULL;
+
+    if (!lxb_css_property_values_compose(fd->type, fw->type)) {
+        return LXB_STATUS_OK;
+    }
+
+    ff = lxb_css_property_flex_flow_create(memory);
+    if (ff == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    ff->type_direction = fd->type;
+    ff->wrap = fw->type;
+    *out = ff;
 
     return LXB_STATUS_OK;
 }
@@ -2912,8 +2984,6 @@ lxb_css_property_overflow_longhand(lxb_css_memory_t *memory, const void *style,
     return oy;
 }
 
-/* A CSS-wide keyword is the shorthand's whole value, so it composes only when both longhands hold the same
-   one; mixed with a keyword of the grammar it has no shorthand spelling. */
 LXB_API lxb_status_t
 lxb_css_property_overflow_compose(lxb_css_memory_t *memory,
                                   const void *const *values, void **out)
@@ -2921,16 +2991,10 @@ lxb_css_property_overflow_compose(lxb_css_memory_t *memory,
     const lxb_css_property_overflow_x_t *ox = values[0];
     const lxb_css_property_overflow_y_t *oy = values[1];
     lxb_css_property_overflow_t *of;
-    bool gx, gy;
 
     *out = NULL;
 
-    gx = ox->type == LXB_CSS_VALUE_INITIAL || ox->type == LXB_CSS_VALUE_INHERIT
-         || ox->type == LXB_CSS_VALUE_UNSET || ox->type == LXB_CSS_VALUE_REVERT;
-    gy = oy->type == LXB_CSS_VALUE_INITIAL || oy->type == LXB_CSS_VALUE_INHERIT
-         || oy->type == LXB_CSS_VALUE_UNSET || oy->type == LXB_CSS_VALUE_REVERT;
-
-    if ((gx || gy) && ox->type != oy->type) {
+    if (!lxb_css_property_values_compose(ox->type, oy->type)) {
         return LXB_STATUS_OK;
     }
 

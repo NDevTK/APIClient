@@ -750,39 +750,6 @@ static char *border_four_side_component(const char *value, int side, CssBorderPa
     return kw ? css_sh_strdup(kw) : css_sh_dupn(w[comp], wl[comp]);
 }
 
-/* css-flexbox-1 §5.3 "Flex Direction and Wrap: the flex-flow shorthand"' EXPANSION — `Value: <'flex-direction'>
-   || <'flex-wrap'>`, so at most two words, each of which must be a keyword of one of the two disjoint sets
-   above, and each longhand not named takes its own `Initial:` line (§5.1's `row`, §5.2's `nowrap`). A repeated
-   term is a value the `||` does not admit — css-values-4 §2.2 "Component Value Combinators" separates OPTIONS
-   and not occurrences ("A double bar (||) separates two or more options: one or more of them must occur, in
-   any order"), and neither §5.3 nor §2.3 "Component Value Multipliers" gives either term a multiplier, so a
-   term may appear at most once.
-   IT VALIDATES AS WELL AS SPLITS, for the reason `border-style`'s does: §5.3's own `Value:` line is the only
-   thing standing between a `flex-flow: nope` and a computed value carrying a keyword no grammar admits, and
-   CSS Syntax drops an invalid declaration whole — which for a shorthand means it sets NEITHER longhand. */
-static char *flex_flow_component(const char *value, const char *longhand)
-{
-    const char *w[3], *dir = NULL, *wrap = NULL;
-    size_t wl[3];
-    int n = css_shorthand_components(value, w, wl, 3), i;
-
-    if (n < 1 || n > 2) return NULL;
-    for (i = 0; i < n; i++) {
-        const char *d = css_sh_keyword_in(CSS_KEYWORDS_FLEX_DIRECTION, w[i], wl[i]);
-        const char *p = css_sh_keyword_in(CSS_KEYWORDS_FLEX_WRAP, w[i], wl[i]);
-
-        /* §5.1's and §5.2's sets are disjoint, which is what makes §5.3's `||` decidable one word at a time
-           with no backtracking and no order. */
-        DCHECKF(d == NULL || p == NULL, "`%s` is in both flex-direction's and flex-wrap's keyword sets", d);
-        if (d != NULL) { if (dir != NULL) return NULL; dir = d; continue; }
-        if (p != NULL) { if (wrap != NULL) return NULL; wrap = p; continue; }
-        return NULL;
-    }
-    if (strcmp(longhand, "flex-direction") == 0) return css_sh_strdup(dir != NULL ? dir : "row");
-    if (strcmp(longhand, "flex-wrap") == 0) return css_sh_strdup(wrap != NULL ? wrap : "nowrap");
-    return NULL;
-}
-
 /* css-flexbox-1 §7.1 "The flex Shorthand"'s THREE LONGHANDS in its `Value:` line's own order, and beside each
    the value §7.1 gives it WHEN THE SHORTHAND OMITS IT. THAT SECOND LIST IS NOT THE `Initial:` LINES and is the
    whole reason `flex` is a kind of its own rather than a CSS_SH_ALL_OF row — §7.1's own note says so outright:
@@ -881,9 +848,8 @@ static bool flex_take_basis(CssShSpan *o, const char *w, size_t n, bool zero_ok)
    `none | [ <'flex-grow'> <'flex-shrink'>? || <'flex-basis'> ]`, with each omitted component at its
    FLEX_OMITTED default. FALSE for a value outside the grammar, which is an invalid declaration and sets no
    longhand at all.
-   THE `||` HAS AN ORDERED PAIR INSIDE IT, which is what makes this a different algorithm from `flex-flow`'s
-   one-word-at-a-time assignment and from `border-<side>`'s any-order triple. css-values-4 §2.2 "Component
-   Value Combinators" gives the combinator — "A double bar (||) separates two or more options: one or more of
+   The `||` has an ordered pair inside it, which makes this a different algorithm from `border-<side>`'s
+   any-order triple. css-values-4 §2.2 "Component Value Combinators" gives the combinator — "A double bar (||) separates two or more options: one or more of
    them must occur, in any order" — so its two terms give four arrangements: the factors alone, the basis
    alone, and each order of the two. The factors WITHIN their term are positional: grow first, shrink second,
    never reversed.
@@ -1337,15 +1303,6 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
             return inset_take(w[comp], wl[comp]);
         }
     }
-    /* ---- css-flexbox-1 §5.3 "Flex Direction and Wrap: the flex-flow shorthand"'s `flex-flow` -------------- */
-    /* csscascade-5 §3 "Shorthand Properties": "if a shorthand is specified as one of the CSS-wide keywords, it
-       sets all of its sub-properties to that keyword" — the ENTIRE value, so it precedes the shorthand's own
-       grammar, in which `inherit` is no term at all. CSS Cascade §7's DEFAULTING step is what resolves it. */
-    if (strcmp(shorthand, "flex-flow") == 0) {
-        if (strcmp(longhand, "flex-direction") != 0 && strcmp(longhand, "flex-wrap") != 0) return NULL;
-        if (css_wide_keyword(value)) return css_sh_strdup(value);
-        return flex_flow_component(value, longhand);
-    }
     /* ---- css-flexbox-1 §7.1 "The flex Shorthand"'s `flex` --------------------------------------------------
        csscascade-5 §3 "Shorthand Properties"' CSS-wide keyword arm again, and it matters more here than for
        most: §7.1's own grammar has a `none` in it, so a reader could take `initial` for one more keyword of the
@@ -1581,12 +1538,10 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
  * separately — css-fonts-4 §6.11 "Overall shorthand for font rendering: the font-variant property" is one such,
  * and css_shorthand_complete_for records the seven longhands it leaves incomplete rather than claiming them.
  *
- * AND A ROW'S COST IS ITS GRAMMAR'S SHAPE, WHICH IS WHY THE TWO FLEX SHORTHANDS ARE TWO KINDS. css-flexbox-1
- * §5.3's `flex-flow` is `<'flex-direction'> || <'flex-wrap'>` over two DISJOINT keyword sets, which is one
- * word-to-term assignment with no ordering and no backtracking — CSS_SH_ALL_OF's rule exactly. §7.1 "The flex
- * Shorthand"'s `flex` is `none | [ <'flex-grow'> <'flex-shrink'>? || <'flex-basis'> ]`, which is not: it puts
- * an ORDERED PAIR inside the `||`, and §7.1 gives its omitted components defaults that are NOT their
- * longhands' `Initial:` lines — "When omitted, it is set to 1" for both factors against a `flex-grow` initial
+ * A row's kind is its grammar's shape, which is why `flex` is a kind of its own. css-flexbox-1 §7.1 "The flex
+ * Shorthand"'s `flex` is `none | [ <'flex-grow'> <'flex-shrink'>? || <'flex-basis'> ]`, which is not
+ * CSS_SH_ALL_OF's rule: it puts an ordered pair inside the `||`, and §7.1 gives its omitted components
+ * defaults that are not their longhands' `Initial:` lines — "When omitted, it is set to 1" for both factors against a `flex-grow` initial
  * of 0, and "When omitted from the flex shorthand, its specified value is 0" for the basis against an initial
  * of `auto`. So neither direction of CSS_SH_ALL_OF is its rule: the expansion cannot fill an omitted term from
  * this table's `initial` list, and the serialization cannot omit a term for holding one. CSS_SH_FLEX is that
@@ -1611,10 +1566,8 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
 typedef enum {
     CSS_SH_FOUR_SIDE,   /* CSS 2.1 §8.3's rotation reversed: top/right/bottom/left with the tail dropped */
     CSS_SH_TWO_AXIS,    /* css-overflow §3.1's `{1,2}`: the second omitted when it equals the first */
-    CSS_SH_ALL_OF,      /* an n-term `||`, each term omitted when it holds that longhand's initial. It was
-                           spelled TRIPLE while every row of it had three terms; css-flexbox-1 §5.3's
-                           `flex-flow` is the same rule over TWO, and the row already carries its own `n`, so
-                           the count is read from the row rather than written into the kind's name. */
+    CSS_SH_ALL_OF,      /* an n-term `||`, each term omitted when it holds that longhand's initial; the
+                           count is the row's own `n` */
     CSS_SH_FLEX,        /* css-flexbox-1 §7.1's `flex`: an ordered factor pair inside a `||`, whose omitted
                            components take §7.1's own defaults rather than their longhands' `Initial:` lines */
     CSS_SH_BORDER,      /* §3.4's `border`: one triple common to all four sides, over an untouched border-image */
@@ -1661,8 +1614,7 @@ typedef struct {
        IT IS NULL WHERE THE PROPERTY DEFINITION STATES NONE, which is what separates the one row that states
        one from the three that do not: css-inline-3 §4.2 gives `vertical-align` an `Initial:` line of
        `baseline`, so an all-initial list has a value it can be written as; css-backgrounds-3 §3.4's
-       `border-<side>`, css-flexbox-1 §5.3's `flex-flow` and css-lists-3 §3.6's `list-style` each give "see
-       individual properties", so they have none and §6.7.2's "cannot exactly represent" arm is the answer
+       `border-<side>` and css-lists-3 §3.6's `list-style` each give "see individual properties", so they have none and §6.7.2's "cannot exactly represent" arm is the answer
        instead. css_shorthand_init asserts that a stated one EXPANDS BACK to this row's own initials, so the
        two cannot state different faces of one value. */
     const char *whole_initial;
@@ -1672,18 +1624,11 @@ static const char *const LH_MARGIN[]  = { "margin-top", "margin-right", "margin-
 static const char *const LH_PADDING[] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
 /* CSS Conditional 5 §5.3's two, in its `Value:` line's order. */
 static const char *const LH_CONTAINER[] = { "container-name", "container-type" };
-/* css-flexbox-1 §5.3 "Flex Direction and Wrap: the flex-flow shorthand", in its `Value:` line's own order
-   (`<'flex-direction'> || <'flex-wrap'>`), with each longhand's own `Initial:` line beside it — §5.1's `row`
-   and §5.2's `nowrap`. §5.3's own `Initial:` line is "see individual properties", so it states none for the
-   all-terms-omitted case and CSSOM §6.7.2's "cannot exactly represent the values" arm is the answer, exactly
-   as it is for `border-<side>`. */
-static const char *const LH_FLEX_FLOW[] = { "flex-direction", "flex-wrap" };
 /* css-align-3 §7.3's and css-align-3 §6.3's longhand pairs, each in the shorthand's own `Value:` order, which is the
    order the expansion writes and the serialization reads positionally. */
 static const char *const LH_PLACE_CONTENT[] = { "align-content", "justify-content" };
 static const char *const LH_PLACE_ITEMS[] = { "align-items", "justify-items" };
 static const char *const LH_PLACE_SELF[] = { "align-self", "justify-self" };
-static const char *const FLEX_FLOW_INITIAL[] = { "row", "nowrap" };
 static const char *const LH_BORDER_WIDTH[] = {
     "border-top-width", "border-right-width", "border-bottom-width", "border-left-width"
 };
@@ -1748,10 +1693,6 @@ static const CssShorthandRow SHORTHANDS[] = {
        whose every component is at its LONGHAND's initial rather than at its omitted default, so a round trip
        over it would exercise the omission rule at none of its three terms. */
     { "flex",          LH_FLEX,           3, CSS_SH_FLEX,      "2 3 10px", NULL, NULL },
-    /* css-flexbox-1 §5.3. The fixture names BOTH terms of the `||`, each away from its own initial, so the
-       round trip exercises the whole partition — the assignment of a word to the term whose keyword set
-       contains it, and the omission rule over two initials rather than three. */
-    { "flex-flow",     LH_FLEX_FLOW,      2, CSS_SH_ALL_OF,    "column wrap", FLEX_FLOW_INITIAL, NULL },
     /* §2.7's own longhand list, taken from the component that owns the grammar so the ORDER the serialization
        reads positionally and the order the expansion writes are ONE statement in ONE file. The fixture is the
        shortest value §2.7's grammar admits — its `<'font-size'>` and `<'font-family'>#` are both required and
@@ -2650,9 +2591,8 @@ void css_shorthand_init(void)
            `Initial:` lines, so with the position also omitted every term of the `||` is dropped and the
            omission leaves the empty string — which matches no production of §3.6's `Value:` line. §3.6 states
            no `Initial:` line of its own ("see individual properties"), so the row carries no `whole_initial`
-           to write instead and NULL is the answer, exactly as it is for an all-initial `border-<side>` and an
-           all-initial `flex-flow`. IT IS THE EXPANSION THAT IS PINNED FOR SUCH A CASE AND THE SERIALIZATION
-           THAT IS ASSERTED TO REFUSE, because those are two different claims and a shared `back != NULL`
+           to write instead and NULL is the answer, exactly as it is for an all-initial `border-<side>`. The
+           expansion is pinned for such a case and the serialization is asserted to refuse, because those are two different claims and a shared `back != NULL`
            would have made §3.6's own example the one value in this table that crashes. */
         static const struct { const char *value; const char *want[3]; bool writable; } LIST_STYLE_CASES[] = {
             /* §3.6's three `none` examples, in its own order. The POSITION is each triple's first entry and is
@@ -2856,7 +2796,7 @@ bool css_shorthand_complete_for(const char *longhand)
            ("Set the display property to none to suppress box generation altogether"). It shares a keyword
            with `overflow` (`hidden`) and a name with nothing;
          flex-direction, flex-wrap — `flex-flow` is the only shorthand that sets either (css-flexbox-1 §5.3,
-           whose `Value:` line is exactly those two longhands), and it is in the table above. §7.1's `flex`
+           whose `Value:` line is exactly those two longhands), and it is a row of lexbor's registry. §7.1's `flex`
            sets the three flexibility longhands and neither of these two.
            THIS PARAGRAPH STOOD FOR A WHILE WITH NEITHER NAME IN THE LIST BELOW, which is the quietest shape
            this defect has and is worth recording rather than tidying away: the ARGUMENT was written and the

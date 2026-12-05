@@ -18,6 +18,11 @@
 #include "lexbor/css/property/const.h"
 
 
+static const uintptr_t lxb_css_property_flex_flow_longhands[2] = {
+    LXB_CSS_PROPERTY_FLEX_DIRECTION,
+    LXB_CSS_PROPERTY_FLEX_WRAP
+};
+
 static const uintptr_t lxb_css_property_overflow_longhands[2] = {
     LXB_CSS_PROPERTY_OVERFLOW_X,
     LXB_CSS_PROPERTY_OVERFLOW_Y
@@ -109,7 +114,8 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      &(lxb_css_property_flex_direction_t) {.type = LXB_CSS_FLEX_DIRECTION_ROW}, NULL, 0, NULL, NULL},
     {(lxb_char_t *) "flex-flow", 9, LXB_CSS_PROPERTY_FLEX_FLOW, lxb_css_property_state_flex_flow,
      lxb_css_property_flex_flow_create, lxb_css_property_flex_flow_destroy, lxb_css_property_flex_flow_serialize,
-     &(lxb_css_property_flex_flow_t) {.type_direction = LXB_CSS_FLEX_DIRECTION_ROW, .wrap = LXB_CSS_FLEX_WRAP_NOWRAP}, NULL, 0, NULL, NULL},
+     &(lxb_css_property_flex_flow_t) {.type_direction = LXB_CSS_FLEX_DIRECTION_ROW, .wrap = LXB_CSS_FLEX_WRAP_NOWRAP},
+     lxb_css_property_flex_flow_longhands, 2, lxb_css_property_flex_flow_longhand, lxb_css_property_flex_flow_compose},
     {(lxb_char_t *) "flex-grow", 9, LXB_CSS_PROPERTY_FLEX_GROW, lxb_css_property_state_flex_grow,
      lxb_css_property_flex_grow_create, lxb_css_property_flex_grow_destroy, lxb_css_property_flex_grow_serialize,
      &(lxb_css_property_flex_grow_t) {.type = LXB_CSS_FLEX_GROW__NUMBER, .number = {.num = 0, .is_float = false}}, NULL, 0, NULL, NULL},

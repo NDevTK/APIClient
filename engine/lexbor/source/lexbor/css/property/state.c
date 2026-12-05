@@ -46,6 +46,24 @@
     ((((uint32_t) 1 << (32 - (n))) - 1) << (n))
 
 
+/* True when `token` is a CSS-wide keyword lexbor's value table carries (css-cascade-5 §7.3 "Explicit
+   Defaulting"), with `*type` its value id. A CSS-wide keyword is a property's whole value. */
+static bool
+lxb_css_property_state_global(const lxb_css_syntax_token_t *token,
+                              lxb_css_value_type_t *type)
+{
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        return false;
+    }
+
+    *type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                  lxb_css_syntax_token_ident(token)->length);
+
+    return *type == LXB_CSS_VALUE_INITIAL || *type == LXB_CSS_VALUE_INHERIT
+           || *type == LXB_CSS_VALUE_UNSET || *type == LXB_CSS_VALUE_REVERT;
+}
+
+
 static bool
 lxb_css_property_state_color_rgba_old(lxb_css_parser_t *parser,
                                       const lxb_css_syntax_token_t *token,
@@ -3833,6 +3851,9 @@ lxb_css_property_state_flex_wrap(lxb_css_parser_t *parser,
     return lxb_css_parser_success(parser);
 }
 
+/* css-flexbox-1 §5.3 "Flex Direction and Wrap: the flex-flow shorthand": `<'flex-direction'> || <'flex-wrap'>`.
+   css-values-4 §2.2's `||` takes each term at most once, in either order, and an omitted term is its longhand's
+   initial value (css-cascade-5 §3 "Shorthand Properties"). A CSS-wide keyword is the whole value and sets both. */
 bool
 lxb_css_property_state_flex_flow(lxb_css_parser_t *parser,
                                  const lxb_css_syntax_token_t *token, void *ctx)
@@ -3841,88 +3862,64 @@ lxb_css_property_state_flex_flow(lxb_css_parser_t *parser,
     lxb_css_rule_declaration_t *declar = ctx;
     lxb_css_property_flex_flow_t *ff = declar->u.flex_flow;
 
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
+    if (lxb_css_property_state_global(token, &type)) {
+        ff->type_direction = type;
+        ff->wrap = type;
 
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_FLEX_DIRECTION_ROW:
-        case LXB_CSS_FLEX_DIRECTION_ROW_REVERSE:
-        case LXB_CSS_FLEX_DIRECTION_COLUMN:
-        case LXB_CSS_FLEX_DIRECTION_COLUMN_REVERSE:
-            ff->type_direction = type;
-            goto direction;
+        lxb_css_syntax_parser_consume(parser);
 
-        case LXB_CSS_FLEX_WRAP_NOWRAP:
-        case LXB_CSS_FLEX_WRAP_WRAP:
-        case LXB_CSS_FLEX_WRAP_WRAP_REVERSE:
-            ff->wrap = type;
-            goto wrap;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-direction:
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
         return lxb_css_parser_success(parser);
     }
 
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        case LXB_CSS_FLEX_WRAP_NOWRAP:
-        case LXB_CSS_FLEX_WRAP_WRAP:
-        case LXB_CSS_FLEX_WRAP_WRAP_REVERSE:
-            ff->wrap = type;
-            break;
+    ff->type_direction = LXB_CSS_VALUE__UNDEF;
+    ff->wrap = LXB_CSS_VALUE__UNDEF;
 
-        default:
+    do {
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
             return lxb_css_parser_failed(parser);
+        }
+
+        type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                     lxb_css_syntax_token_ident(token)->length);
+        switch (type) {
+            case LXB_CSS_FLEX_DIRECTION_ROW:
+            case LXB_CSS_FLEX_DIRECTION_ROW_REVERSE:
+            case LXB_CSS_FLEX_DIRECTION_COLUMN:
+            case LXB_CSS_FLEX_DIRECTION_COLUMN_REVERSE:
+                if (ff->type_direction != LXB_CSS_VALUE__UNDEF) {
+                    return lxb_css_parser_failed(parser);
+                }
+
+                ff->type_direction = type;
+                break;
+
+            case LXB_CSS_FLEX_WRAP_NOWRAP:
+            case LXB_CSS_FLEX_WRAP_WRAP:
+            case LXB_CSS_FLEX_WRAP_WRAP_REVERSE:
+                if (ff->wrap != LXB_CSS_VALUE__UNDEF) {
+                    return lxb_css_parser_failed(parser);
+                }
+
+                ff->wrap = type;
+                break;
+
+            default:
+                return lxb_css_parser_failed(parser);
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+    while (token->type != LXB_CSS_SYNTAX_TOKEN__END);
+
+    if (ff->type_direction == LXB_CSS_VALUE__UNDEF) {
+        ff->type_direction = LXB_CSS_FLEX_DIRECTION_ROW;
     }
 
-    goto done;
-
-wrap:
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_success(parser);
+    if (ff->wrap == LXB_CSS_VALUE__UNDEF) {
+        ff->wrap = LXB_CSS_FLEX_WRAP_NOWRAP;
     }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        case LXB_CSS_FLEX_DIRECTION_ROW:
-        case LXB_CSS_FLEX_DIRECTION_ROW_REVERSE:
-        case LXB_CSS_FLEX_DIRECTION_COLUMN:
-        case LXB_CSS_FLEX_DIRECTION_COLUMN_REVERSE:
-            ff->type_direction = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-done:
-
-    lxb_css_syntax_parser_consume(parser);
 
     return lxb_css_parser_success(parser);
 }
@@ -4991,21 +4988,6 @@ lxb_css_property_overflow_keyword(const lxb_css_syntax_token_t *token)
         default:
             return LXB_CSS_VALUE__UNDEF;
     }
-}
-
-static bool
-lxb_css_property_state_global(const lxb_css_syntax_token_t *token,
-                              lxb_css_value_type_t *type)
-{
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return false;
-    }
-
-    *type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                  lxb_css_syntax_token_ident(token)->length);
-
-    return *type == LXB_CSS_VALUE_INITIAL || *type == LXB_CSS_VALUE_INHERIT
-           || *type == LXB_CSS_VALUE_UNSET || *type == LXB_CSS_VALUE_REVERT;
 }
 
 bool
