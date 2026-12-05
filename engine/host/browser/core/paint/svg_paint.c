@@ -224,18 +224,26 @@ static double svg_geometry(lxb_dom_element_t *el, const char *name, SvgAxis axis
    a nested svg's 100%). */
 static double svg_size(lxb_dom_element_t *el, const char *name, const SvgFrame *f, double dflt_pct)
 {
-    char *v = css_computed_value(el, name);
     SvgAxis axis = name[0] == 'w' ? SVG_AXIS_X : SVG_AXIS_Y;
-    double out;
+    double basis = axis == SVG_AXIS_X ? f->vw : f->vh;
+    CssLength len;
 
-    DCHECKF(v != NULL, "the computed `%s` of an SVG element came back as no value", name);
-    if (strcmp(v, "auto") == 0) out = dflt_pct / 100.0 * (axis == SVG_AXIS_X ? f->vw : f->vh);
-    else if (!svg_length(el, v, axis, f, &out)) {
-        DFAILF("the computed `%s: %s` of an SVG element is not an absolute length or a percentage", name, v);
-        out = 0;
+    /* `width` and `height` are length-valued rows, read through the length entry so a viewport-relative value
+       is resolved where its environment fact is carried. */
+    if (css_computed_length_is(el, name, CSS_KEYWORD_AUTO)) return dflt_pct / 100.0 * basis;
+    len = css_computed_length(el, name);
+    switch (len.kind) {
+    case CSS_LENGTH_ABSOLUTE:
+        return len.px.px;
+    case CSS_LENGTH_PERCENTAGE:
+    case CSS_LENGTH_CALCULATED:
+        /* A percentage of the SVG viewport's width or height. */
+        return css_length_resolve_pct(len, css_px(basis)).px;
+    case CSS_LENGTH_KEYWORD:
+        break;
     }
-    free(v);
-    return out;
+    DFAILF("the computed `%s` of an SVG element is a keyword other than `auto`, which its row does not admit", name);
+    return 0;
 }
 
 /* ---- the equivalent path ------------------------------------------------------------------------------- */
