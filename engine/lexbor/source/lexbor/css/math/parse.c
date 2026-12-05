@@ -1025,3 +1025,64 @@ lxb_css_math_parse_value(lxb_css_parser_t *parser, const lxb_char_t *data, size_
 
     return LXB_STATUS_OK;
 }
+
+
+/* The node pair one level of lxb_css_math_node_equal compares, on a heap stack so nesting costs no C stack. */
+typedef struct {
+    const lxb_css_math_node_t *a;
+    const lxb_css_math_node_t *b;
+}
+lxb_css_math_pair_t;
+
+static bool
+lxb_css_math_node_same(const lxb_css_math_node_t *a, const lxb_css_math_node_t *b)
+{
+    return a->kind == b->kind && a->unit == b->unit && a->function == b->function
+           && a->rounding == b->rounding && a->length == b->length
+           && (a->number == b->number || (isnan(a->number) && isnan(b->number)));
+}
+
+bool
+lxb_css_math_node_equal(const lxb_css_math_node_t *a, const lxb_css_math_node_t *b)
+{
+    bool equal = true;
+    size_t i, length = 0, size = 0;
+    lxb_css_math_pair_t pair, *stack = NULL, *grown;
+
+    DCHECK(a != NULL && b != NULL, "a calculation tree was compared with no tree");
+
+    pair.a = a;
+    pair.b = b;
+
+    for (;;) {
+        if (pair.a != pair.b) {
+            if (!lxb_css_math_node_same(pair.a, pair.b)) {
+                equal = false;
+                break;
+            }
+
+            for (i = 0; i < pair.a->length; i++) {
+                if (length == size) {
+                    size = size != 0 ? 2 * size : 16;
+                    grown = lexbor_realloc(stack, size * sizeof(*stack));
+                    CHECK(grown != NULL, "lexbor: OOM comparing two calculation trees");
+                    stack = grown;
+                }
+
+                stack[length].a = pair.a->child[i];
+                stack[length].b = pair.b->child[i];
+                length++;
+            }
+        }
+
+        if (length == 0) {
+            break;
+        }
+
+        pair = stack[--length];
+    }
+
+    lexbor_free(stack);
+
+    return equal;
+}

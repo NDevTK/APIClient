@@ -106,6 +106,12 @@ lxb_css_math_function_name(lxb_css_math_function_t function, size_t *length);
 LXB_API const lxb_char_t *
 lxb_css_math_rounding_name(lxb_css_math_rounding_t rounding, size_t *length);
 
+/* Whether the trees `a` and `b` are one calculation: the same node kinds, values, units, functions and
+   rounding strategies in the same shape. Neither is simplified first, so `calc(1px)` and `calc(0.5px * 2)`
+   differ. */
+LXB_API bool
+lxb_css_math_node_equal(const lxb_css_math_node_t *a, const lxb_css_math_node_t *b);
+
 /* Parses the math function whose FUNCTION token `token` is the parser's current token, through its closing
    parenthesis, typing percentages in the calculation context `want` names (§10.9.1). NULL with the status OK
    is text §10.8's grammar refuses; the token stream is then mid-value and the caller fails its rule. */

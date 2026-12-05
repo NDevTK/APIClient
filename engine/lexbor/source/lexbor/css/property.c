@@ -11,6 +11,7 @@
 #include "lexbor/css/property/state.h"
 #include "lexbor/css/property/res.h"
 #include "lexbor/css/serialize.h"
+#include "lexbor/css/math/parse.h"
 #include "lexbor/core/serialize.h"
 #include "lexbor/core/conv.h"
 
@@ -209,9 +210,8 @@ lxb_css_property_length_percentage_equal(const lxb_css_value_length_percentage_t
         case LXB_CSS_VALUE__PERCENTAGE:
             return a->u.percentage.num == b->u.percentage.num;
 
-        /* One tree: the grammar copied the value. Two trees parsed apart are written apart. */
         case LXB_CSS_VALUE__MATH:
-            return a->u.math == b->u.math;
+            return lxb_css_math_node_equal(a->u.math, b->u.math);
 
         default:
             return true;

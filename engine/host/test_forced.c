@@ -45347,6 +45347,8 @@ TF_UNIT void css_four_side_selftest(void)
         { LXB_CSS_PROPERTY_MARGIN, "auto 1px auto", "auto 1px" },
         { LXB_CSS_PROPERTY_MARGIN, "inherit", "inherit" },
         { LXB_CSS_PROPERTY_PADDING, "calc(-1px)", "calc(-1px)" },
+        { LXB_CSS_PROPERTY_MARGIN, "calc(1px) 2px calc(1px) 2px", "calc(1px) 2px" },
+        { LXB_CSS_PROPERTY_MARGIN, "calc(1px) calc(1px)", "calc(1px)" },
         { LXB_CSS_PROPERTY_MARGIN, "inherit 1px", NULL },
         { LXB_CSS_PROPERTY_MARGIN, "1px inherit", NULL },
         { LXB_CSS_PROPERTY_MARGIN, "1px 2px 3px 4px 5px", NULL },
