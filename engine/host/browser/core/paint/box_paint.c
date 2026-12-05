@@ -281,9 +281,21 @@ static bool bp_canvas_background(BpState *st, lxb_dom_element_t *root)
 
     lxb_dom_element_t *src = bp_canvas_background_element(st->ctx, root);
     CssPx box[4];
+    char *images;
+    bool no_images;
 
     memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
     if (!css_used_color(src, "background-color", &color)) return false;
+    /* A canvas with no colour and no image layer paints nothing, so it asks for no region: a document no
+       navigable presents has none, and its walk goes on to the root's own steps. */
+    images = css_computed_value(src, "background-image");
+    DCHECK(images != NULL, "the computed `background-image` came back as no value; its row has an initial value");
+    no_images = images != NULL && strcmp(images, "none") == 0;
+    free(images);
+    if (color.a == 0.0 && no_images) {
+        bp_decline(st, BOX_PAINT_DECLINE_TRANSPARENT);
+        return true;
+    }
     if (!bp_canvas_region(root, region)) return false;
     if (color.a == 0.0) {
         bp_decline(st, BOX_PAINT_DECLINE_TRANSPARENT);
