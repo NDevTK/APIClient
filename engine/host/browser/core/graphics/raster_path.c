@@ -240,6 +240,11 @@ static void re_push(RasterEdges *e, double x0, double y0, double x1, double y1)
     e->n++;
 }
 
+void raster_edges_push(RasterEdges *e, double x0, double y0, double x1, double y1)
+{
+    re_push(e, x0, y0, x1, y1);
+}
+
 /* ---- flattening ------------------------------------------------------------------------------------------ */
 
 /* A CONVEX COMBINATION AND NEVER `a + (b - a) * t`. The two agree in exact arithmetic and do not agree about
@@ -291,15 +296,17 @@ static size_t rp_cubic_segments(double x0, double y0, double x1, double y1, doub
 }
 
 typedef struct {
-    RasterEdges *out;
+    const RasterPathSink *sink;
+    void  *user;
     double cur_x, cur_y;
     double sub_x, sub_y;
     bool   have_sub;
 } RpFlatten;
 
-static void rp_emit(RpFlatten *f, double x, double y)
+/* One chord to (x, y); `end` marks the last chord of its path segment. */
+static void rp_emit(RpFlatten *f, double x, double y, bool end)
 {
-    re_push(f->out, f->cur_x, f->cur_y, x, y);
+    f->sink->line_to(f->user, x, y, end);
     f->cur_x = x;
     f->cur_y = y;
 }
@@ -314,7 +321,7 @@ static void rp_flatten_quad(RpFlatten *f, double cx, double cy, double x, double
         double ax = rp_lerp(x0, cx, t), ay = rp_lerp(y0, cy, t);
         double bx = rp_lerp(cx, x, t), by = rp_lerp(cy, y, t);
 
-        rp_emit(f, rp_lerp(ax, bx, t), rp_lerp(ay, by, t));
+        rp_emit(f, rp_lerp(ax, bx, t), rp_lerp(ay, by, t), i == n);
     }
 }
 
@@ -332,7 +339,7 @@ static void rp_flatten_cubic(RpFlatten *f, double c1x, double c1y, double c2x, d
         double dx = rp_lerp(ax, bx, t),   dy = rp_lerp(ay, by, t);
         double ex = rp_lerp(bx, cx, t),   ey = rp_lerp(by, cy, t);
 
-        rp_emit(f, rp_lerp(dx, ex, t), rp_lerp(dy, ey, t));
+        rp_emit(f, rp_lerp(dx, ex, t), rp_lerp(dy, ey, t), i == n);
     }
 }
 
@@ -381,11 +388,11 @@ static void rp_flatten_arc(RpFlatten *f, const double *a, double tol)
         double px, py;
 
         canvas_path_ellipse_point(cx, cy, rx, ry, rot, sa + sweep * ((double)i / (double)n), &px, &py);
-        rp_emit(f, px, py);
+        rp_emit(f, px, py, i == n);
     }
 }
 
-void raster_path_flatten(const RasterPath *p, double tolerance_px, RasterEdges *out)
+void raster_path_walk(const RasterPath *p, double tolerance_px, const RasterPathSink *sink, void *user)
 {
     RpFlatten f;
     size_t i = 0;
@@ -395,7 +402,8 @@ void raster_path_flatten(const RasterPath *p, double tolerance_px, RasterEdges *
     DCHECK(isfinite(tolerance_px) && tolerance_px > 0,
            "a flattening tolerance that is not a positive finite number of device pixels");
 
-    f.out = out;
+    f.sink = sink;
+    f.user = user;
     f.cur_x = f.cur_y = f.sub_x = f.sub_y = 0;
     f.have_sub = false;
 
@@ -409,18 +417,14 @@ void raster_path_flatten(const RasterPath *p, double tolerance_px, RasterEdges *
                "every writer goes through one table for the width");
         switch (op) {
         case CANVAS_PATH_OP_MOVE:
-            /* HTML §4.12.5.1.13 "Drawing paths to the canvas"' "Open subpaths must be implicitly closed
-               when being filled (without affecting the
-               actual subpaths)" — the close happens HERE, in the flattening, which is what that parenthesis
-               asks for and is why `p` is const. */
-            if (f.have_sub) rp_emit(&f, f.sub_x, f.sub_y);
             f.cur_x = f.sub_x = a[0];
             f.cur_y = f.sub_y = a[1];
             f.have_sub = true;
+            sink->move_to(user, a[0], a[1]);
             break;
         case CANVAS_PATH_OP_LINE:
             DCHECK(f.have_sub, "a LINE op with no subpath open — every builder ensures a subpath first");
-            rp_emit(&f, a[0], a[1]);
+            rp_emit(&f, a[0], a[1], true);
             break;
         case CANVAS_PATH_OP_QUAD:
             DCHECK(f.have_sub, "a QUAD op with no subpath open — every builder ensures a subpath first");
@@ -438,7 +442,9 @@ void raster_path_flatten(const RasterPath *p, double tolerance_px, RasterEdges *
             break;
         case CANVAS_PATH_OP_CLOSE:
             DCHECK(f.have_sub, "a CLOSE op with no subpath open — the builder returns early for an empty path");
-            rp_emit(&f, f.sub_x, f.sub_y);
+            f.cur_x = f.sub_x;
+            f.cur_y = f.sub_y;
+            sink->close(user);
             break;
         default:
             /* The operand is a `CanvasPathOp` this component wrote into its own stream, so the arm is
@@ -449,7 +455,53 @@ void raster_path_flatten(const RasterPath *p, double tolerance_px, RasterEdges *
         }
         i += (size_t)w;
     }
-    if (f.have_sub) rp_emit(&f, f.sub_x, f.sub_y);
+}
+
+/* The fill's sink: every chord is an edge, and a subpath is closed when the next one opens, on an explicit
+   CLOSE, and at the end of the stream — HTML §4.12.5.1.13 "Drawing paths to the canvas"' "Open subpaths must be
+   implicitly closed when being filled (without affecting the actual subpaths)", done here so `p` stays const. */
+typedef struct {
+    RasterEdges *out;
+    double cur_x, cur_y, sub_x, sub_y;
+    bool   have_sub;
+} RpEdgeSink;
+
+static void rp_edge_close(void *u)
+{
+    RpEdgeSink *e = u;
+
+    if (e->have_sub) re_push(e->out, e->cur_x, e->cur_y, e->sub_x, e->sub_y);
+    e->cur_x = e->sub_x;
+    e->cur_y = e->sub_y;
+}
+
+static void rp_edge_move(void *u, double x, double y)
+{
+    RpEdgeSink *e = u;
+
+    rp_edge_close(e);
+    e->cur_x = e->sub_x = x;
+    e->cur_y = e->sub_y = y;
+    e->have_sub = true;
+}
+
+static void rp_edge_line(void *u, double x, double y, bool end)
+{
+    RpEdgeSink *e = u;
+
+    (void)end;
+    re_push(e->out, e->cur_x, e->cur_y, x, y);
+    e->cur_x = x;
+    e->cur_y = y;
+}
+
+void raster_path_flatten(const RasterPath *p, double tolerance_px, RasterEdges *out)
+{
+    static const RasterPathSink SINK = { rp_edge_move, rp_edge_line, rp_edge_close };
+    RpEdgeSink e = { out, 0, 0, 0, 0, false };
+
+    raster_path_walk(p, tolerance_px, &SINK, &e);
+    rp_edge_close(&e);
 }
 
 /* NAMED RESIDUAL — A CURVE IS FLATTENED AT ITS OWN SCALE AND NOT AT THE SURFACE'S.

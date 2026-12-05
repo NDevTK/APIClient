@@ -115,6 +115,8 @@ typedef struct { RasterEdge *v; size_t n, cap; } RasterEdges;
 
 void raster_edges_init(RasterEdges *e);
 void raster_edges_free(RasterEdges *e);
+/* Appends one edge; every coordinate is finite (asserted). */
+void raster_edges_push(RasterEdges *e, double x0, double y0, double x1, double y1);
 
 /* THE FLATTENING TOLERANCE IS A POLICY INPUT AND NOT A BOUND, and the distinction is the one CLAUDE.md's
    §NO BOUNDS draws by hand: a bound decides that work will not happen, and this decides only how finely a
@@ -138,5 +140,17 @@ void raster_edges_free(RasterEdges *e);
    any horizontal band, the signed vertical extents of a closed chain sum to zero, so a row's accumulation
    must return to zero and the fill asserts that it does. */
 void raster_path_flatten(const RasterPath *p, double tolerance_px, RasterEdges *out);
+
+/* The chords of `p`'s flattening, subpath by subpath, without the fill's implicit close: `move_to` opens a
+   subpath, `line_to` is one chord with `segment_end` true on the last chord of its path segment (where a
+   stroke joins), and `close` is an explicit CLOSE op, after which the current point is the subpath's start. A
+   stroke (core/graphics/raster_stroke.h) needs all three; the fill above is one client of the same walk. */
+typedef struct {
+    void (*move_to)(void *user, double x, double y);
+    void (*line_to)(void *user, double x, double y, bool segment_end);
+    void (*close)(void *user);
+} RasterPathSink;
+
+void raster_path_walk(const RasterPath *p, double tolerance_px, const RasterPathSink *sink, void *user);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_GRAPHICS_RASTER_PATH_H */
