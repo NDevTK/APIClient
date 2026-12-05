@@ -5407,31 +5407,56 @@ static int domain_row_states(const char *tag, const char *ident)
     return c && (c->nexcl || c->nleq || c->bnd || c->npred || c->nsub || c->nrx);
 }
 
+/* The class of the reads of source path `src` on the running flow's path, raised from `cls`. */
+static ConcolicInputClass src_read_class(const char *src, ConcolicInputClass cls)
+{
+    const char *f[1] = { src };
+    char *ident = concolic_ident_compose("s", f, 1), *tkey = concolic_ident_compose("tuple", f, 1);
+    const Cons *e = cons_find(src), *t;
+
+    CHECK(ident && tkey, "concolic: OOM naming a source's read");
+    t = cons_find(ident);
+    if ((e && e->val) || (t && t->tostr)) cls = CONCOLIC_INPUT_EXACT;
+    else if (cls < CONCOLIC_INPUT_DOMAIN &&
+             ((e && (e->lang_in || e->lang_out)) || domain_row_states("excl", ident) ||
+              domain_row_states("looseeq", ident) || domain_row_states("bound", ident) ||
+              domain_row_states("strpred", ident) || domain_row_states("substr", ident) ||
+              ((t = cons_find(tkey)) && t->nsub)))
+        cls = CONCOLIC_INPUT_DOMAIN;
+    else if (cls < CONCOLIC_INPUT_TYPE && e && e->types_out)
+        cls = CONCOLIC_INPUT_TYPE;
+    free(ident);
+    free(tkey);
+    return cls;
+}
+
 /* The class of the read of row `row`'s own source on the running flow's path (see concolic.h). */
 static ConcolicInputClass row_input_class(int row)
 {
-    ConcolicInputClass cls = CONCOLIC_INPUT_ANY;
-    const int rows[2] = { row, facet_row(row) };
+    ConcolicInputClass cls = src_read_class(g_srcs[row].src, CONCOLIC_INPUT_ANY);
 
-    for (int k = 0; k < 2 && (k == 0 || rows[1] != rows[0]); k++) {
-        const char *f[1] = { g_srcs[rows[k]].src };
-        char *ident = concolic_ident_compose("s", f, 1), *tkey = concolic_ident_compose("tuple", f, 1);
-        const Cons *e = cons_find(f[0]), *t;
+    return facet_row(row) == row ? cls : src_read_class(g_srcs[facet_row(row)].src, cls);
+}
 
-        CHECK(ident && tkey, "concolic: OOM naming a source's read");
-        t = cons_find(ident);
-        if ((e && e->val) || (t && t->tostr)) cls = CONCOLIC_INPUT_EXACT;
-        else if (cls < CONCOLIC_INPUT_DOMAIN &&
-                 ((e && (e->lang_in || e->lang_out)) || domain_row_states("excl", ident) ||
-                  domain_row_states("looseeq", ident) || domain_row_states("bound", ident) ||
-                  domain_row_states("strpred", ident) || domain_row_states("substr", ident) ||
-                  ((t = cons_find(tkey)) && t->nsub)))
-            cls = CONCOLIC_INPUT_DOMAIN;
-        else if (cls < CONCOLIC_INPUT_TYPE && e && e->types_out)
-            cls = CONCOLIC_INPUT_TYPE;
-        free(ident);
-        free(tkey);
-    }
+/* A member read under a structured source that the path constrained makes the whole value's class a domain at
+   least: the value must carry that member (concolic_input_class_of). */
+static void member_class_visit(const char *src, const char *ident, const char *const *path, int n, int parse,
+                               void *ud)
+{
+    ConcolicInputClass *cls = ud;
+
+    (void)ident; (void)path; (void)n; (void)parse;
+    if (*cls < CONCOLIC_INPUT_DOMAIN && src_read_class(src, CONCOLIC_INPUT_ANY) != CONCOLIC_INPUT_ANY)
+        *cls = CONCOLIC_INPUT_DOMAIN;
+}
+
+ConcolicInputClass concolic_input_class_of(const char *src)
+{
+    int row = src_row(src, strlen(src));
+    ConcolicInputClass cls;
+
+    cls = row >= 0 ? concolic_input_class(src) : src_read_class(src, CONCOLIC_INPUT_ANY);
+    if (cls < CONCOLIC_INPUT_DOMAIN) concolic_members_each(src, member_class_visit, &cls);
     return cls;
 }
 

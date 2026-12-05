@@ -665,6 +665,10 @@ typedef enum { CONCOLIC_INPUT_ANY = 0, CONCOLIC_INPUT_TYPE, CONCOLIC_INPUT_DOMAI
     ConcolicInputClass;
 /* The class of the declared source `src` (asserted declared), its base's for a getter row. */
 ConcolicInputClass concolic_input_class(const char *src);
+/* The class of source path `src`, declared or not (an act's source a drive names without declaring it): a declared
+   one's concolic_input_class, else its own read's, either raised to DOMAIN where a member read filed under it
+   (concolic_members_each) is constrained. */
+ConcolicInputClass concolic_input_class_of(const char *src);
 /* Every declared attacker source (a principal and a getter row aside) whose class is not ANY, handed to `cb`
    with it; answers how many. */
 int         concolic_input_constrained_each(void (*cb)(void *ud, const char *src, ConcolicInputClass cls), void *ud);

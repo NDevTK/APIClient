@@ -26,15 +26,17 @@ typedef struct {
    `n` sources `src`. A `dispatched` act (a click) is one event dispatched along its path, so its entry point is
    the act at its target, whichever listener the walk met first; any other act calls its one listener, which is
    part of what the entry point is. A new entry point is filed and its NOVELTY_ENTRY identity credited to the
-   running flow; a known one is a known-unpaid ask. Borrows every argument. */
+   running flow; a known one is a known-unpaid ask. `path` is NULL at the act, and at a finishing flow that
+   performed it the `n` classes (concolic.h's ConcolicInputClass) its path holds of each source, which the row
+   keeps once per distinct vector. Borrows every argument. */
 void entry_point_note(const char *act, uint64_t listener, bool dispatched, const char *origin, EntryBy by,
-                      const EntrySource *src, int n);
+                      const EntrySource *src, int n, const int *path);
 
-/* The entry point rows filed since the zone's take last reached the end, one page of the line ENTRY_TAKE_SPELLING
-   and then one JSON row per line, `identity` first (solver/novelty.h's spelling), or "" once every row was taken.
-   An entry point's row never changes once filed, so the take is the table's suffix. The page is this file's
-   until the next call. */
-#define ENTRY_TAKE_SPELLING "entry-rows/1"
+/* The entry point rows filed or changed since the zone's take last reached them, one page of the line
+   ENTRY_TAKE_SPELLING and then one JSON row per line, `identity` first (solver/novelty.h's spelling), or "" once
+   every row was taken. A row's `paths` is an array of the distinct finished paths that reached it, each an array of
+   `any`|`type`|`domain`|`exact` aligned with `sources`. The page is this file's until the next call. */
+#define ENTRY_TAKE_SPELLING "entry-rows/2"
 const char *entry_point_take(void);
 
 /* Releases the table; the agent's release column calls it beside endpoint_free, before novelty_free. */

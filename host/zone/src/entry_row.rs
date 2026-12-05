@@ -2,7 +2,9 @@
 //! the solver panel's Entry points row. A member of another shape refuses the row.
 
 use apiclient_view::identity::{Identity, Kind};
-use apiclient_view::surface::{EntryRow, EntrySource, EntryValue, Performer, RecordClass};
+use apiclient_view::surface::{
+    EntryRow, EntrySource, EntryValue, InputClass, Performer, RecordClass,
+};
 use serde_json::{Map, Value};
 
 use crate::row_json::{Read, array, member, object, str_of, text, texts};
@@ -56,6 +58,22 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         .iter()
         .map(source)
         .collect::<Read<Vec<_>>>()?;
+    let paths = array(member(o, "paths")?, "paths")?
+        .iter()
+        .map(|p| {
+            let p = array(p, "paths")?;
+            if p.len() != sources.len() {
+                return Err("a path states a class count other than the sources'".to_owned());
+            }
+            p.iter()
+                .map(|c| {
+                    let c = text(c, "paths")?;
+                    InputClass::from_token(&c)
+                        .ok_or_else(|| format!("a path's class `{c}` is none of the four"))
+                })
+                .collect()
+        })
+        .collect::<Read<Vec<_>>>()?;
     let listener = str_of(o, "listener")?;
     if listener.len() != 16
         || !listener
@@ -82,5 +100,6 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         route,
         route_refused,
         sources,
+        paths,
     })
 }

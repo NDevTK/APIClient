@@ -8714,29 +8714,55 @@ void engine_orphan_message_sources(const Flow *f, int k, char *data, char *origi
    MessageEvent's origin is a USVString. */
 #define ENGINE_MESSAGE_DATA_TYF (CONCOLIC_TYF_ALL & ~(CONCOLIC_TYF_SYMBOL | CONCOLIC_TYF_FUNCTION))
 
-/* The entry point the listener act `act` reaches (solver/entry_point.h), with the sources its drive's first call
-   hands the listener `hash`, as engine_attacker_message_event, engine_orphan_type and engine_attacker_drop_event
-   name them at chain position 0, named here without being declared. */
-static void engine_entry_note(JSContext *ctx, uint64_t hash, const char *act, bool dispatched) {
-    char a[64], b[64], record[64];
-    EntrySource src[2];
+/* The sources the listener act `act` hands the listener `hash` at its drive's first call, as
+   engine_attacker_message_event, engine_orphan_type and engine_attacker_drop_event name them at chain position 0,
+   named into `a` and `b` (ENGINE_ENTRY_NAME bytes each) without being declared. Answers how many. */
+#define ENGINE_ENTRY_NAME 64
+static int engine_entry_sources(uint64_t hash, const char *act, char *a, char *b, EntrySource src[2]) {
+    char record[64];
     int n = 0;
-    bool message = strstr(act, "\"kind\":\"message\"") != NULL;
 
-    if (message) {
+    if (strstr(act, "\"kind\":\"message\"")) {
         engine_attacker_post_record(hash, 0, record, sizeof record);
-        window_message_delivery_source_names(record, ENGINE_ATTACKER_SENDER, a, b, sizeof a);
+        window_message_delivery_source_names(record, ENGINE_ATTACKER_SENDER, a, b, ENGINE_ENTRY_NAME);
         src[n++] = (EntrySource){ a, false, ENGINE_MESSAGE_DATA_TYF };
         src[n++] = (EntrySource){ b, false, CONCOLIC_TYF_STRING };
     } else if (strstr(act, "\"kind\":\"input\"")) {
-        snprintf(a, sizeof a, "user-input:%016llx", (unsigned long long)hash);
+        snprintf(a, ENGINE_ENTRY_NAME, "user-input:%016llx", (unsigned long long)hash);
         src[n++] = (EntrySource){ a, false, CONCOLIC_TYF_STRING };
     } else if (strstr(act, "\"kind\":\"drop\"")) {
-        snprintf(a, sizeof a, "file:drop-%016llx.bin", (unsigned long long)hash);
+        snprintf(a, ENGINE_ENTRY_NAME, "file:drop-%016llx.bin", (unsigned long long)hash);
         src[n++] = (EntrySource){ a, true, 0 };
     }
+    return n;
+}
+
+/* The entry point the listener act `act` reaches (solver/entry_point.h), with engine_entry_sources' sources; `path`
+   as entry_point_note takes it. */
+static void engine_entry_note(JSContext *ctx, uint64_t hash, const char *act, bool dispatched, const int *path) {
+    char a[ENGINE_ENTRY_NAME], b[ENGINE_ENTRY_NAME];
+    EntrySource src[2];
+    int n = engine_entry_sources(hash, act, a, b, src);
+
     entry_point_note(act, hash, dispatched, origin_serialized(policy_container_self_origin(document_policy(ctx))),
-                     message ? ENTRY_BY_ATTACKER : ENTRY_BY_VICTIM, src, n);
+                     strstr(act, "\"kind\":\"message\"") ? ENTRY_BY_ATTACKER : ENTRY_BY_VICTIM, src, n, path);
+}
+
+/* Each entry point finishing flow `f` performed, at the first call of each listener its chain drives under an act,
+   noted with the class its path holds of each source the act handed it (concolic_input_class_of). */
+static void engine_entry_paths(JSContext *ctx, const Flow *f) {
+    DCHECK(flow_running() == f, "an entry point's path was read off a flow whose constraint is not installed");
+    for (int k = 0; k < f->orphan_chain_n; k++) {
+        char a[ENGINE_ENTRY_NAME], b[ENGINE_ENTRY_NAME];
+        EntrySource src[2];
+        int path[2], n;
+
+        if (!f->orphan_acts || !f->orphan_acts[k] || orphan_chain_position(f, k) != 0) continue;
+        n = engine_entry_sources(f->orphan_chain[k], f->orphan_acts[k], a, b, src);
+        for (int i = 0; i < n; i++) path[i] = (int)concolic_input_class_of(src[i].name);
+        engine_entry_note(ctx, f->orphan_chain[k], f->orphan_acts[k],
+                          strstr(f->orphan_acts[k], "\"kind\":\"click\"") != NULL, path);
+    }
 }
 
 /* The event an attacker document's postMessage hands a driven Window `message` listener (§9.3.3 step 8.4):
@@ -9558,7 +9584,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
            "a listener act's walk keyed a click per listener, or an act that calls one listener per target — "
            "engine_orphan_call dispatches exactly the click acts along their path");
     hash = JS_OrphanHash(ctx, fn);
-    engine_entry_note(ctx, hash, act, dispatched != NULL);
+    engine_entry_note(ctx, hash, act, dispatched != NULL, NULL);
     /* before the fork, so both arms stand in the answer */
     flow_act_asked_push(f, listener_act_key(document_doc(ctx), hash, act, dispatched));
     free(dispatched);
@@ -15176,6 +15202,7 @@ static void flow_finish(JSContext *ctx, Flow *f) {   /* f completed: tear down i
        The rest is the switch-out in its order: the heap delta unapplied and un-currented, then the document,
        whose head and base chain come back onto the flow so the release frees the live buffers rather than stale
        pointers the run may have realloc'd away from. */
+    engine_entry_paths(ctx, f);   /* while its constraint is installed */
     decide_leave(ctx);
     cow_unapply(ctx, (CowDelta *)f->delta); cow_set_current(NULL);
     dom_unapply();

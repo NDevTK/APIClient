@@ -9,10 +9,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The rows in filing order, each its whole JSON line, and an open-addressed index of their identities at a load
-   factor of at most one half, so a sighting is answered in O(1) expected at any size. */
-typedef struct { NoveltyId id; char *row; } EntryRow;
-static EntryRow *g_rows; static int g_rows_n, g_rows_cap, g_rows_taken;
+/* The rows in filing order and an open-addressed index of their identities at a load factor of at most one half,
+   so a sighting is answered in O(1) expected at any size. A row is its fixed members as JSON text (`head`, the
+   object unclosed) and the distinct paths a finished flow reached it on, each `nsrc` ConcolicInputClass values
+   in the order of its sources; `queued` while it changed since the zone's take last reached it. */
+typedef struct { NoveltyId id; char *head; int nsrc; int *paths; int npaths; int queued; } EntryRow;
+static EntryRow *g_rows; static int g_rows_n, g_rows_cap;
+static int *g_queue; static int g_queue_n, g_queue_cap;   /* the rows queued, in queueing order */
 static int *g_index; static int g_index_cap;   /* row index + 1, 0 for an empty slot */
 static char *g_take_page;
 
@@ -82,19 +85,73 @@ static char *row_json(NoveltyId id, const char *act, uint64_t listener, const ch
         if (!src[i].bytes) { json_buf_raw(&b, ","); json_buf_key(&b, "types"); types_json(&b, src[i].types); }
         json_buf_raw(&b, "}");
     }
-    json_buf_raw(&b, "]}");
+    json_buf_raw(&b, "]");
     row = json_buf_take(&b);
     CHECK(row, "entry point: OOM composing a row");
     return row;
 }
 
-/* Named residual. Not covered: a row states each source's declared type facet, not the domain a drive's paths
-   constrained it to, nor a delivery composed from that domain and verified by re-running to the listener; and a
-   sink an attacker source reaches is a search (solve.c), not an entry point row. Next diff builds the per-path
-   input class each drive of the listener reached, with the delivery message_compose answers for it. Its absence
-   shows as a message handler row whose input reads as any structured-clone value after its paths tested it. */
+static void row_queue(int i) {
+    if (g_rows[i].queued) return;
+    if (g_queue_n == g_queue_cap) {
+        int cap = g_queue_cap ? 2 * g_queue_cap : 16;
+        int *grown = realloc(g_queue, (size_t)cap * sizeof *grown);
+
+        CHECK(grown, "entry point: OOM growing the take queue");
+        g_queue = grown;
+        g_queue_cap = cap;
+    }
+    g_rows[i].queued = 1;
+    g_queue[g_queue_n++] = i;
+}
+
+/* `path` (`nsrc` classes) added to row `r` where no equal path stands. Answers whether it was added. */
+static int row_path_add(EntryRow *r, const int *path) {
+    int *grown;
+
+    for (int p = 0; p < r->npaths; p++)
+        if (!memcmp(&r->paths[p * r->nsrc], path, (size_t)r->nsrc * sizeof *path)) return 0;
+    grown = realloc(r->paths, (size_t)(r->npaths + 1) * (size_t)(r->nsrc ? r->nsrc : 1) * sizeof *grown);
+    CHECK(grown, "entry point: OOM recording a path");
+    r->paths = grown;
+    if (r->nsrc) memcpy(&r->paths[r->npaths * r->nsrc], path, (size_t)r->nsrc * sizeof *path);
+    r->npaths++;
+    return 1;
+}
+
+/* Row `r` as its whole JSON line, owned. */
+static char *row_line(const EntryRow *r) {
+    static const char *const cls[] = { "any", "type", "domain", "exact" };
+    JsonBuf b = { 0 };
+    char *line;
+
+    json_buf_raw(&b, r->head);
+    json_buf_raw(&b, ","); json_buf_key(&b, "paths"); json_buf_raw(&b, "[");
+    for (int p = 0; p < r->npaths; p++) {
+        json_buf_raw(&b, p ? ",[" : "[");
+        for (int k = 0; k < r->nsrc; k++) {
+            int c = r->paths[p * r->nsrc + k];
+
+            CHECK(c >= CONCOLIC_INPUT_ANY && c <= CONCOLIC_INPUT_EXACT,
+                  "entry point: a path states an input class outside concolic.h's four");
+            if (k) json_buf_raw(&b, ",");
+            json_buf_str(&b, cls[c]);
+        }
+        json_buf_raw(&b, "]");
+    }
+    json_buf_raw(&b, "]}");
+    line = json_buf_take(&b);
+    CHECK(line, "entry point: OOM composing a row");
+    return line;
+}
+
+/* Named residual. Not covered: a path's delivery composed from its sources' domains and verified by re-running to
+   the listener; and a sink an attacker source reaches is a search (solve.c), not an entry point row. Next diff
+   builds the delivery act_list_json composes for the finishing flow (message_compose), queued for verification
+   as a witness is (solver/witness_verify.h). Its absence shows as an entry point row whose paths state classes
+   and no delivery. */
 void entry_point_note(const char *act, uint64_t listener, bool dispatched, const char *origin, EntryBy by,
-                      const EntrySource *src, int n) {
+                      const EntrySource *src, int n, const int *path) {
     char hex[17];
     const char *fields[2] = { act, hex };
     NoveltyId id;
@@ -109,7 +166,14 @@ void entry_point_note(const char *act, uint64_t listener, bool dispatched, const
     id = novelty_id(NOVELTY_ENTRY, fields, dispatched ? 1 : 2);
     if (2 * (g_rows_n + 1) > g_index_cap) index_grow();
     slot = index_slot(id);
-    if (*slot) { novelty_credit(NOVELTY_ENTRY, 0); return; }
+    if (*slot) {
+        EntryRow *r = &g_rows[*slot - 1];
+
+        DCHECKF(r->nsrc == n, "an entry point was noted with %d sources, and its row states %d", n, r->nsrc);
+        if (path && row_path_add(r, path)) row_queue(*slot - 1);
+        if (!path) novelty_credit(NOVELTY_ENTRY, 0);
+        return;
+    }
     if (g_rows_n == g_rows_cap) {
         int cap = g_rows_cap ? 2 * g_rows_cap : 16;
         EntryRow *grown = realloc(g_rows, (size_t)cap * sizeof *g_rows);
@@ -118,8 +182,10 @@ void entry_point_note(const char *act, uint64_t listener, bool dispatched, const
         g_rows = grown;
         g_rows_cap = cap;
     }
-    g_rows[g_rows_n] = (EntryRow){ id, row_json(id, act, listener, origin, by, src, n) };
+    g_rows[g_rows_n] = (EntryRow){ id, row_json(id, act, listener, origin, by, src, n), n, NULL, 0, 0 };
+    if (path) row_path_add(&g_rows[g_rows_n], path);
     *slot = ++g_rows_n;
+    row_queue(g_rows_n - 1);
     novelty_credit(NOVELTY_ENTRY, novelty_note(NOVELTY_ENTRY, id));
 }
 
@@ -133,24 +199,32 @@ const char *entry_point_take(void) {
 
     free(g_take_page);
     g_take_page = NULL;
-    if (g_rows_taken == g_rows_n) return "";
+    if (g_queue_n == 0) return "";
     json_buf_raw(&page, ENTRY_TAKE_SPELLING "\n");
-    while (g_rows_taken < g_rows_n && (page.n < ENTRY_TAKE_PAGE || rows == 0)) {
-        json_buf_raw(&page, g_rows[g_rows_taken++].row);
+    while (rows < g_queue_n && (page.n < ENTRY_TAKE_PAGE || rows == 0)) {
+        EntryRow *r = &g_rows[g_queue[rows++]];
+        char *line = row_line(r);
+
+        json_buf_raw(&page, line);
         json_buf_raw(&page, "\n");
-        rows++;
+        free(line);
+        r->queued = 0;
     }
+    memmove(g_queue, g_queue + rows, (size_t)(g_queue_n - rows) * sizeof *g_queue);
+    g_queue_n -= rows;
     g_take_page = json_buf_take(&page);
     CHECK(g_take_page, "entry point: OOM composing the zone's take page");
     return g_take_page;
 }
 
 void entry_point_free(void) {
-    for (int i = 0; i < g_rows_n; i++) free(g_rows[i].row);
+    for (int i = 0; i < g_rows_n; i++) { free(g_rows[i].head); free(g_rows[i].paths); }
     free(g_rows);
     free(g_index);
     free(g_take_page);
-    g_rows = NULL; g_rows_n = g_rows_cap = g_rows_taken = 0;
+    free(g_queue);
+    g_queue = NULL; g_queue_n = g_queue_cap = 0;
+    g_rows = NULL; g_rows_n = g_rows_cap = 0;
     g_index = NULL; g_index_cap = 0;
     g_take_page = NULL;
 }

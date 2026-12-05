@@ -424,6 +424,9 @@ pub struct EntryRow {
     pub route: Option<String>,
     pub route_refused: Option<String>,
     pub sources: Vec<EntrySource>,
+    /// Each distinct finished path that reached the entry point, as the class it held of each source, aligned
+    /// with `sources`.
+    pub paths: Vec<Vec<InputClass>>,
 }
 
 /// How the zone answered one exchange of the person's world.
