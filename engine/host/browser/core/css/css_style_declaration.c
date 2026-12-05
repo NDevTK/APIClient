@@ -681,7 +681,11 @@ static bool cssd_has_math_function(const char *value)
 /* The longhands lexbor's registry types whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
    Color: the color property", css-backgrounds-3 §2.2 "Base Color: the background-color property" and §3.1
    "Line Colors: the border-color properties", and css-text-decor-4 §2.3 "Text Decoration Color: the
-   text-decoration-color property". */
+   text-decoration-color property".
+   Named residual: this is a hand list, so a `<color>`-valued longhand not on it (column-rule-color,
+   outline-color, caret-color) is not covered. The next diff generates a value-type column into lexbor's
+   property registry from engine/lexbor/utils/lexbor/css/names.py and reads it here. Its absence shows as
+   css_used_color's DCHECK firing when a painter reads such a property. */
 bool css_property_value_is_color(const char *name)
 {
     static const char *const COLOR_LONGHANDS[] = {
