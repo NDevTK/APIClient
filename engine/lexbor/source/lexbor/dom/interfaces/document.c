@@ -4,6 +4,7 @@
  * Author: Alexander Borisov <borisov@lexbor.com>
  */
 
+#include "lexbor/dom/capture.h"
 #include "lexbor/dom/interfaces/document.h"
 #include "lexbor/dom/interfaces/element.h"
 #include "lexbor/dom/interfaces/text.h"
@@ -135,6 +136,7 @@ lxb_dom_document_init(lxb_dom_document_t *document, lxb_dom_document_t *owner,
         document->ns_inherited = true;
 
         node->owner_document = owner;
+        node->generation = lxb_dom_capture_generation();
 
         return LXB_STATUS_OK;
     }
@@ -187,6 +189,7 @@ lxb_dom_document_init(lxb_dom_document_t *document, lxb_dom_document_t *owner,
     }
 
     node->owner_document = document;
+    node->generation = lxb_dom_capture_generation();
 
     return LXB_STATUS_OK;
 

@@ -23,6 +23,7 @@ lxb_dom_character_data_interface_create(lxb_dom_document_t *document)
     lxb_dom_node_t *node = lxb_dom_interface_node(element);
 
     node->owner_document = lxb_dom_document_owner(document);
+    node->generation = lxb_dom_capture_generation();
     node->type = LXB_DOM_NODE_TYPE_CHARACTER_DATA;
 
     return element;

@@ -6,6 +6,7 @@
 #include "solver/reclaim.h"   /* the engine's own allocations ask for a flow back before they fail */
 #include "check.h"        /* CHECK — an OOM here corrupts DOM isolation, fatal in every build */
 #include "solver/dom_cow.h"
+#include "solver/cow.h"       /* cow_gen_is_running_flows — a node and an object share one fork generation */
 #include "solver/cold.h"      /* a freed segment's park name is forgotten (cold_dom_seg_freed) */
 #include "core/dom/document.h"   /* document_record_release — a destroyed document hands back its record */
 #include "core/layout/layout_job.h"   /* a layout job's memo, which every write below may invalidate */
@@ -1444,6 +1445,13 @@ static bool dom_delta_removed(lxb_dom_node_t *n) {
    establish privacy once and then drift into a tree that stopped being private. */
 static void dom_private_check(lxb_dom_node_t *root) {
     DCHECK(root && !dom_is_attached(root), "a private tree was declared for a node that is in someone's tree");
+    /* The declaration and the creation stamp answer one question: a root no other flow can reach was born after
+       the running flow's last fork. Capture moves into lexbor's mutators on the stamp alone, so a declared root
+       the stamp calls shared is a creation path that stamps nothing or a declaration that is wrong. */
+    DCHECK(!g_dom_capture || cow_gen_is_running_flows(root->generation),
+           "a private tree was declared for a root born before the running flow's last fork, which the creation "
+           "stamp calls shared: find the lexbor create that left lxb_dom_node_t.generation unstamped, or the "
+           "caller that declared a tree another flow holds");
     DCHECK(!dom_delta_removed(root),
            "a private tree was declared for a subtree that a flow REMOVED from the document — another flow's "
            "baseline still holds it and that flow's unapply re-inserts it, so writing it raw is invisible to "
@@ -2160,6 +2168,10 @@ void dom_cow_set_text(lxb_dom_node_t *node, const char *val, size_t val_len) {
    built costs one entry that reverts to the same bytes, while under-capturing one the baseline owns leaves a
    write one flow made visible to every other, and no property of the node tells the two apart. The delta's own
    restore is a write no flow makes. */
+/* lexbor/dom/capture.h: a node is stamped with the heap's fork generation, the stamp a JS object carries, so
+   "created since the running flow's last fork" is one question over both halves of the world. */
+uint32_t lxb_dom_capture_generation(void) { return JS_FlowGen(); }
+
 void lxb_dom_capture_character_data(lxb_dom_character_data_t *cd) {
     DomUndo u;
 

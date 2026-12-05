@@ -4,6 +4,7 @@
  * Author: Alexander Borisov <borisov@lexbor.com>
  */
 
+#include "lexbor/dom/capture.h"
 #include "lexbor/dom/interfaces/node.h"
 #include "lexbor/dom/interfaces/attr.h"
 #include "lexbor/dom/interfaces/document.h"
@@ -112,6 +113,7 @@ lxb_dom_node_interface_create(lxb_dom_document_t *document)
     }
 
     element->owner_document = lxb_dom_document_owner(document);
+    element->generation = lxb_dom_capture_generation();
     element->type = LXB_DOM_NODE_TYPE_UNDEF;
 
     return element;

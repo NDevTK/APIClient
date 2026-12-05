@@ -4,6 +4,7 @@
  * Author: Alexander Borisov <borisov@lexbor.com>
  */
 
+#include "lexbor/dom/capture.h"
 #include "lexbor/core/mraw.h"
 
 #include "lexbor/html/interface.h"
@@ -64,6 +65,7 @@ lxb_html_interface_create(lxb_html_document_t *document, lxb_tag_id_t tag_id,
 
     node->local_name = tag_id;
     node->ns = ns;
+    node->generation = lxb_dom_capture_generation();
 
     return node;
 }

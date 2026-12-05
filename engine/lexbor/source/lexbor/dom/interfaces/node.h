@@ -100,6 +100,7 @@ struct lxb_dom_node {
     void                   *user;
 
     lxb_dom_node_type_t    type;
+    uint32_t               generation; /* lxb_dom_capture_generation() at creation */
 
 #ifdef LXB_DOM_NODE_USER_VARIABLES
     LXB_DOM_NODE_USER_VARIABLES
