@@ -18,6 +18,9 @@ pub struct ChromeState {
     pub address: String,
     /// Whether a navigation of the traversable is in progress (the tab's spinner).
     pub loading: bool,
+    /// Whether the active document's instance is gone (Chromium's sad tab), until the person reloads or
+    /// navigates.
+    pub crashed: bool,
     /// Whether the session history has an entry before the current one.
     pub can_back: bool,
     /// Whether the session history has an entry after the current one.
@@ -56,6 +59,9 @@ align-items: center; padding: 0 10px; }\
 #tab-title { overflow: hidden; white-space: nowrap; }\
 #spinner { width: 10px; height: 10px; border-radius: 5px; background: #1a73e8; margin-right: 8px; }\
 #spinner.idle { background: #9aa0a6; }\
+#spinner.crashed { background: #d93025; }\
+#crashed { height: 28px; line-height: 28px; margin-left: 12px; color: #5f6368; }\
+#crashed.off { display: none; }\
 #bar { height: 40px; background: #ffffff; display: flex; align-items: center; padding: 0 6px; \
 border-bottom: 1px solid #dadce0; }\
 .button { width: 32px; height: 32px; line-height: 32px; text-align: center; font-size: 18px; color: #3c4043; }\
@@ -71,7 +77,7 @@ pub fn document() -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>APIClient</title><style>{STYLE}</style></head>\
          <body><div id=\"strip\"><div id=\"tab\"><div id=\"spinner\"></div><div id=\"tab-title\"></div></div>\
-         </div><div id=\"bar\"><div id=\"back\" class=\"button\" data-intent=\"back\">&#x2190;</div>\
+         <div id=\"crashed\" class=\"off\">This page crashed. Reload to try again.</div></div><div id=\"bar\"><div id=\"back\" class=\"button\" data-intent=\"back\">&#x2190;</div>\
          <div id=\"forward\" class=\"button\" data-intent=\"forward\">&#x2192;</div>\
          <div id=\"reload\" class=\"button\" data-intent=\"reload\">&#x21BB;</div>\
          <div id=\"omnibox\" data-intent=\"address\"><span id=\"address\"></span><span id=\"caret\"></span>\
@@ -107,8 +113,17 @@ pub fn records(state: &ChromeState) -> String {
         }
     };
     [
-        ("spinner", "class", if state.loading { "" } else { "idle" }),
+        (
+            "spinner",
+            "class",
+            match (state.crashed, state.loading) {
+                (true, _) => "crashed",
+                (false, true) => "",
+                (false, false) => "idle",
+            },
+        ),
         ("tab-title", "#text", &field(&state.title)),
+        ("crashed", "class", if state.crashed { "" } else { "off" }),
         ("back", "class", button(state.can_back)),
         ("forward", "class", button(state.can_forward)),
         ("omnibox", "class", omnibox),
@@ -130,6 +145,7 @@ mod tests {
             title: "Example Domain".to_owned(),
             address: "https://example.com/".to_owned(),
             loading: false,
+            crashed: false,
             can_back: false,
             can_forward: false,
             editing: None,
@@ -154,7 +170,8 @@ mod tests {
     fn the_idle_records() {
         assert_eq!(
             records(&idle()),
-            "spinner\tclass\tidle\ntab-title\t#text\tExample Domain\nback\tclass\tbutton off\n\
+            "spinner\tclass\tidle\ntab-title\t#text\tExample Domain\ncrashed\tclass\toff\n\
+             back\tclass\tbutton off\n\
              forward\tclass\tbutton off\nomnibox\tclass\t\naddress\t#text\thttps://example.com/\n\
              caret\tclass\toff\naddress-after\t#text\t\n"
         );
@@ -184,6 +201,18 @@ mod tests {
             assert_eq!(Intent::parse(word.as_bytes()), Some(i));
         }
         assert_eq!(Intent::parse(b"x"), None);
+    }
+
+    /// A crashed tab shows the crashed dot and the notice, whatever its load.
+    #[test]
+    fn a_crashed_tab() {
+        let mut s = idle();
+        s.crashed = true;
+        s.loading = true;
+        let r = records(&s);
+        assert!(r.starts_with("spinner\tclass\tcrashed\n"));
+        assert!(r.contains("crashed\tclass\t\n"));
+        assert!(document().contains("<div id=\"crashed\" class=\"off\">"));
     }
 
     /// The caret splits the edit at a char boundary.

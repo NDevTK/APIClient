@@ -247,9 +247,9 @@ impl EngineProcess {
     }
 
     /// Chromium's RenderProcessHost::ShutdownForBadMessage: the zone found `why` in what the process answered,
-    /// or the process failed with it, so the process is killed at once and reaped, and only it ends. Answers the
-    /// failure the process is gone with: `why`, with how the process ended where it had not ended yet.
-    pub fn shutdown_for_bad_message(mut self, why: EngineFailure) -> EngineFailure {
+    /// or the process failed with it, so the process is killed at once and reaped, and only it ends; every later
+    /// call answers the failure. Answers it: `why`, with how the process ended where it had not ended yet.
+    pub fn shutdown_for_bad_message(&mut self, why: EngineFailure) -> EngineFailure {
         if self.peer.is_none() {
             debug_assert!(
                 self.broken.is_some(),

@@ -333,7 +333,19 @@ fn window_main() -> ! {
                 }
             };
             let show_chrome = frames(chrome_to_ui, waker.clone());
-            let show = frames(to_ui, waker);
+            // The person's world's pictures, or None while it has none (a crashed tab).
+            let show = {
+                let (to, waker) = (to_ui, waker);
+                move |p: Option<apiclient_engine::protocol::Picture>| {
+                    let f = p.map(|p| {
+                        apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
+                            .expect("a picture the protocol admitted is a frame")
+                    });
+                    if to.send(f).is_ok() {
+                        waker.wake();
+                    }
+                }
+            };
             zone = Some(
                 std::thread::Builder::new()
                     .name("zone".to_owned())
@@ -423,8 +435,8 @@ pub fn refused(r: &Refused) -> ! {
 
 /// The zone's end of the host's window.
 struct Window {
-    /// The window's sinks for pictures of the person's world and of the chrome.
-    show: Box<dyn FnMut(apiclient_engine::protocol::Picture)>,
+    /// The window's sinks for pictures of the person's world (None while it has none) and of the chrome.
+    show: Box<dyn FnMut(Option<apiclient_engine::protocol::Picture>)>,
     show_chrome: Box<dyn FnMut(apiclient_engine::protocol::Picture) + Send>,
     /// The chrome thread's inputs: the zone's end, which hands it states, and the thread's.
     chrome: (

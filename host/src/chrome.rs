@@ -179,8 +179,8 @@ impl<F: FnMut(Picture)> Chrome<F> {
     /// failed as it was seated was shut down by `seat`.
     fn gone(&mut self, f: EngineFailure) {
         self.shown = None;
-        if let Some(p) = self.process.take() {
-            received_bad_message(p, World::Chrome, None, f);
+        if let Some(mut p) = self.process.take() {
+            received_bad_message(&mut p, World::Chrome, None, f);
         }
     }
 }
@@ -199,7 +199,7 @@ fn seat(pump: &Pump, e: &ChromeEngine) -> Result<EngineProcess, EngineFailure> {
     };
     match prepare(&mut p, e) {
         Ok(()) => Ok(p),
-        Err(f) => Err(received_bad_message(p, World::Chrome, None, f)),
+        Err(f) => Err(received_bad_message(&mut p, World::Chrome, None, f)),
     }
 }
 

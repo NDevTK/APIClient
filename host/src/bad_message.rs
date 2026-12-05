@@ -5,16 +5,20 @@
 
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 
-/// The world the gone instance ran.
+/// The world the gone instance ran: the chrome's, the person's, or a solving one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum World {
     Chrome,
+    Person,
+    Solving,
 }
 
 impl World {
     fn word(self) -> &'static str {
         match self {
             World::Chrome => "chrome",
+            World::Person => "person",
+            World::Solving => "solving",
         }
     }
 }
@@ -22,7 +26,7 @@ impl World {
 /// `p`, which runs `world` as the zone's instance `instance` (None for the chrome's, which the session's
 /// registry does not hold), shut down for `why` and recorded (`gone`). Answers the failure it is gone with.
 pub fn received_bad_message(
-    p: EngineProcess,
+    p: &mut EngineProcess,
     world: World,
     instance: Option<u64>,
     why: EngineFailure,

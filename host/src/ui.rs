@@ -50,7 +50,8 @@ pub struct Environments {
 }
 
 pub struct Ui {
-    pages: Receiver<Frame>,
+    /// The person's world's frames, or None while it has none to show (a crashed tab).
+    pages: Receiver<Option<Frame>>,
     chromes: Receiver<Frame>,
     /// Where the person's environment goes once the window has opened: the zone, which states it to every
     /// instance before the first starts.
@@ -74,7 +75,7 @@ pub struct Ui {
 
 impl Ui {
     pub fn new(
-        pages: Receiver<Frame>,
+        pages: Receiver<Option<Frame>>,
         chromes: Receiver<Frame>,
         environment: Sender<Environments>,
         acts: ActLink,
@@ -211,7 +212,7 @@ impl Shell for Ui {
     fn woken(&mut self) -> bool {
         let mut any = false;
         while let Ok(f) = self.pages.try_recv() {
-            self.page = Some(f);
+            self.page = f;
             any = true;
         }
         while let Ok(f) = self.chromes.try_recv() {
