@@ -1,6 +1,6 @@
 /* The gradient document (`gradient`): css-images-4 §3's computed `background-image` read back through
    getComputedStyle against Chrome 155's own strings (paint3-chrome/gradient-computed-chrome155.txt and
-   paint4-chrome/grad2- and grad3-chrome155.txt, measured with tools/computed.cjs). Each div is `display: none`,
+   paint4-chrome/grad2-, grad3- and alpha-chrome155.txt, measured with tools/computed.cjs). Each div is `display: none`,
    so it lays out and paints nothing; `#c` has a lab() `color` for a currentcolor stop. The document fetches
    /api/gradient with `n`, the rows compared, and `bad`, the indices whose value differs, as `i:value`, or `none`.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
@@ -63,6 +63,7 @@ static const char HTML_GRADIENT[] =
     "<div data-want=\"linear-gradient(rgb(255, 0, 0) 30px, rgb(0, 0, 255))\" style=\"background-image:linear-gradient(red calc(10px + 2em), blue)\"></div>"
     "<div data-want=\"none, linear-gradient(rgb(255, 0, 0), rgba(0, 0, 0, 0))\" style=\"background-image:none, linear-gradient(red, transparent)\"></div>"
     "<div data-want=\"linear-gradient(lab(50 20 30), rgb(255, 0, 0))\" style=\"color:lab(50 20 30);background-image:linear-gradient(currentcolor, red)\"></div>"
+    "<div data-want=\"linear-gradient(rgba(0, 0, 255, 0.533), rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.93), rgba(0, 0, 0, 0.925), rgba(0, 0, 0, 0.925), rgba(0, 0, 0, 0))\" style=\"background-image:linear-gradient(#00f8, rgba(0,0,0,0.123), rgba(0,0,0,0.5), rgb(0 0 0 / 93%), #000000ec, rgba(0,0,0,0.9254), rgba(0,0,0,0.001))\"></div>"
     "<script>"
     "var bad = [], ds = document.querySelectorAll('div');"
     "for (var i = 0; i < ds.length; i++) {"

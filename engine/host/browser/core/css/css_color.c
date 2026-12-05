@@ -909,7 +909,7 @@ static size_t css_color_write_number_at(double v, size_t decimals, char *out, si
                         "not impose one, so build that limit where the components are computed");
     DCHECK(decimals >= 1 && decimals <= 20,
            "a decimal grid outside the two CSS Color 4 states — §16.1.2 and §16.5's six places, and §16.1.1's "
-           "two for a LEGACY alpha — reached this rounding, whose thirty printed decimals are what bound it");
+           "three for a LEGACY alpha — reached this rounding, whose thirty printed decimals are what bound it");
     n = snprintf(buf, sizeof buf, "%.30f", v);
     CHECK(n > 0 && (size_t)n + 2 <= sizeof buf,
           "css color: a <number>'s decimal expansion did not fit the buffer §16.5's serialization prints it in");
@@ -987,6 +987,19 @@ static size_t css_color_write_number(double v, char *out, size_t cap)
  * decimal places (unless trailing zeroes have been removed)", which is the precision that round-trips an
  * integer percentage, rounded towards +∞ like every other number here.
  * Returns the length written, not counting the NUL. */
+/* CSS Color 4 §16.1.1 "Serializing legacy alpha values" over the alpha as an 8-bit integer, which is how Chrome
+   155 holds a legacy colour's alpha (paint4-chrome/alpha-chrome155.txt: 0.123 serializes as 0.12, 0.9254 as
+   0.925, #00f8 as 0.533): the hundredth that rounds to the same byte, else the byte divided by 0.255 rounded to
+   a thousandth. Integer arithmetic, so §16.1.1's "rounding up if two values are equally close" is exact. */
+static double css_color_legacy_alpha(double a)
+{
+    long byte = (long)floor(a * 255.0 + 0.5), p;
+
+    for (p = 0; p <= 100; p++)
+        if ((p * 255 + 50) / 100 == byte) return (double)p / 100.0;
+    return (double)((byte * 2000 + 255) / 510) / 1000.0;
+}
+
 size_t css_color_serialize_srgb(const CssColor *c, char out[CSS_COLOR_FUNCTION_MAX])
 {
     int v[3], i, n;
@@ -1014,7 +1027,7 @@ size_t css_color_serialize_srgb(const CssColor *c, char out[CSS_COLOR_FUNCTION_M
         CHECK(len + 2 < CSS_COLOR_FUNCTION_MAX, "css color: §16.2's alpha separator did not fit");
         out[len++] = ',';
         out[len++] = ' ';
-        len += css_color_write_number_at(c->a, 2, out + len, CSS_COLOR_FUNCTION_MAX - len);
+        len += css_color_write_number_at(css_color_legacy_alpha(c->a), 3, out + len, CSS_COLOR_FUNCTION_MAX - len);
     }
     CHECK(len + 2 <= CSS_COLOR_FUNCTION_MAX, "css color: §16.2's closing parenthesis did not fit");
     out[len++] = ')';
