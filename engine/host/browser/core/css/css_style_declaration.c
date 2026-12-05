@@ -1179,20 +1179,6 @@ static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text
         *pvalue = value;
         return true;
     }
-    /* css-align-3's six alignment longhands, ahead of lexbor for the `font-family` arm's reason: lexbor parses
-       css-flexbox-1 §8's one-keyword lines for four of them and refuses `normal`, `start`, `safe center` and
-       `first baseline`, and carries no `justify-items` or `justify-self`. The source slice is asked, and
-       core/css/css_shorthand.c's longhand grammar (core/css/css_align.h) answers the canonical value. */
-    if (css_align_property(css_property_id_of(name))) {
-        char *raw = cssd_decl_source_value(d, text, len);
-
-        value = raw ? css_shorthand_longhand_value(name, raw) : NULL;
-        free(raw);
-        if (!value) { free(name); return false; }
-        *pname = name;
-        *pvalue = value;
-        return true;
-    }
     if (d->type == LXB_CSS_PROPERTY__UNDEF) {
         value = cssd_decl_value(d);
         if (value && cssd_undef_is_declaration(name, value)) {
@@ -3367,20 +3353,6 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
        `Computed value:` line asks for. */
     { "caption-side", "top" }, { "table-layout", "auto" },
     { "border-collapse", "separate" }, { "border-spacing", "0" },
-    /* css-align-3 §7.1 "Inline-Axis (or Main-Axis) Default Alignment: the justify-items property" gives
-       `justify-items` an `Initial:` of `legacy`, and css-align-3 §6.1 "Inline-Axis (or Main-Axis)
-       Self-Alignment: the justify-self property" gives `justify-self` an `Initial:` of `auto`. THE ROWS ARE WHAT MAKE THE TWO
-       ANSWERABLE AT ALL, for the same reason CSS 2.1 §17's four above need theirs: lexbor's registry carries
-       neither, so with no row here css-cascade-5 §7.1 has no initial value to fall to and the cascade answers
-       NULL for every element that does not declare one — which is every element on almost every page. Both
-       `Inherited:` lines are `no`, so unlike three of §17's four neither belongs in core/css/css_defaulting.c
-       and css-cascade-5 §7.2 needs no base case for them.
-       THEY ARRIVE WITH core/css/css_shorthand.c's `place-items` AND `place-self` ROWS, which are what sets
-       either property: an initial value with no way to declare one is a row for a property no page can reach,
-       and the shorthand's expansion is the reach. `legacy` IS an initial value a page never writes and the
-       grammar still admits — css-align-3 §7.1's `Value:` line carries it as its own term — so it is a declarable keyword
-       here and not a sentinel. */
-    { "justify-items", "legacy" }, { "justify-self", "auto" },
     /* css-ui-4 §6.2 "Exclusion from Hit-testing: the pointer-events property", whose `Initial:` line is
        `auto`. THE ROW IS WHAT MAKES "HIT-TESTABLE" A COMPUTED VALUE RATHER THAN A SILENCE, which is the
        `transform` argument above word for word: lexbor's registry carries no `pointer-events` entry — 107
@@ -3474,12 +3446,6 @@ static void cssd_initial_unregistered_check(void)
    definition of itself with no base case. */
 static const struct { const char *name; const char *initial; const char *registry; } CSSD_INITIAL_WRONG[] = {
     { "color", "canvastext", "currentcolor" },
-    /* css-align-3 §5.1 "The justify-content and align-content Properties" and css-align-3 §7.2 "Block-Axis
-       (or Cross-Axis) Default Alignment: the align-items property" give all three an `Initial:` of `normal`; lexbor answers
-       css-flexbox-1 §8's. */
-    { "align-content", "normal", "stretch" },
-    { "align-items", "normal", "stretch" },
-    { "justify-content", "normal", "flex-start" },
 };
 
 /* CSS Cascade §7.1's INITIAL VALUE, straight out of Lexbor's registry, which is where the spec's own initial
@@ -3519,15 +3485,8 @@ char *cssom_initial_value(const char *name)
     }
     /* THE INITIAL VALUE NO PARSER CAN CARRY, because the property's own line does not state one:
        css-fonts-4 §2.1 "Font family: the font-family property" gives `Initial:` as "depends on user agent".
-       THAT IS WHY THE REGISTRY'S POINTER IS NULL HERE, and it is the ONLY one that is — of lexbor's property
-       table exactly one entry has a null initial and it is this property. The derivation rather than the
-       count, because the table moves with the vendored parser. Over
-       engine/lexbor/source/lexbor/css/property/res.h, the null-initial rows are
-           `grep -cE '^\s*NULL\},$'`            -> 1
-       and the entries they are drawn from are
-           `grep -cE '^\s*\{\(lxb_char_t'`     -> 103
-       Both count LINES, over a file that puts each of those on one of its own, so a line count and an
-       occurrence count are the same number here. So the silence is CORRECT and is not an omission to be filed
+       That is why the registry's pointer is NULL here, and it is the only property whose generated row
+       (engine/lexbor/utils/lexbor/css/names.py) states no initial. So the silence is CORRECT and is not an omission to be filed
        in either table above. CSSD_INITIAL_UNREGISTERED is for a property
        lexbor does not carry AT ALL and asserts `e == NULL`; CSSD_INITIAL_WRONG is for one whose answer lexbor
        GIVES and this file disagrees with, and asserts `e->initial != NULL`. This property is registered AND

@@ -4197,114 +4197,328 @@ lxb_css_property_state_flex_basis(lxb_css_parser_t *parser,
     return lxb_css_parser_success(parser);
 }
 
-bool
-lxb_css_property_state_justify_content(lxb_css_parser_t *parser,
-                                       const lxb_css_syntax_token_t *token, void *ctx)
-{
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
+/* css-align-3's productions a property's `Value:` line admits besides `<overflow-position>? <content-position>`. */
+enum {
+    LXB_CSS_ALIGN_AUTO         = 1 << 0,  /* auto */
+    LXB_CSS_ALIGN_NORMAL       = 1 << 1,  /* normal */
+    LXB_CSS_ALIGN_SAFE_NORMAL  = 1 << 2,  /* normal after an <overflow-position> */
+    LXB_CSS_ALIGN_STRETCH      = 1 << 3,  /* stretch */
+    LXB_CSS_ALIGN_BASELINE     = 1 << 4,  /* §4.2 <baseline-position> */
+    LXB_CSS_ALIGN_DISTRIBUTION = 1 << 5,  /* §4.3 <content-distribution>, which holds stretch */
+    LXB_CSS_ALIGN_SELF         = 1 << 6,  /* §4.1 <self-position> in place of <content-position> */
+    LXB_CSS_ALIGN_LEFT_RIGHT   = 1 << 7,  /* left | right beside the position */
+    LXB_CSS_ALIGN_LEGACY       = 1 << 8   /* §7.1 legacy | legacy && [ left | right | center ] */
+};
 
+/* §5.1 "The justify-content and align-content Properties", §6.2, §6.1, §7.2 and §7.1's `Value:` lines. */
+#define LXB_CSS_ALIGN_CONTENT_GRAMMAR                                         \
+    (LXB_CSS_ALIGN_NORMAL | LXB_CSS_ALIGN_BASELINE | LXB_CSS_ALIGN_DISTRIBUTION)
+#define LXB_CSS_JUSTIFY_CONTENT_GRAMMAR                                       \
+    (LXB_CSS_ALIGN_NORMAL | LXB_CSS_ALIGN_DISTRIBUTION | LXB_CSS_ALIGN_LEFT_RIGHT)
+#define LXB_CSS_ALIGN_SELF_GRAMMAR                                            \
+    (LXB_CSS_ALIGN_AUTO | LXB_CSS_ALIGN_NORMAL | LXB_CSS_ALIGN_SAFE_NORMAL    \
+     | LXB_CSS_ALIGN_STRETCH | LXB_CSS_ALIGN_BASELINE | LXB_CSS_ALIGN_SELF)
+#define LXB_CSS_JUSTIFY_SELF_GRAMMAR                                          \
+    (LXB_CSS_ALIGN_SELF_GRAMMAR | LXB_CSS_ALIGN_LEFT_RIGHT)
+#define LXB_CSS_ALIGN_ITEMS_GRAMMAR                                           \
+    (LXB_CSS_ALIGN_NORMAL | LXB_CSS_ALIGN_STRETCH | LXB_CSS_ALIGN_BASELINE    \
+     | LXB_CSS_ALIGN_SELF)
+#define LXB_CSS_JUSTIFY_ITEMS_GRAMMAR                                         \
+    (LXB_CSS_ALIGN_ITEMS_GRAMMAR | LXB_CSS_ALIGN_LEFT_RIGHT | LXB_CSS_ALIGN_LEGACY)
+
+typedef enum {
+    LXB_CSS_ALIGN_CONSUMED = 0,
+    LXB_CSS_ALIGN_MISMATCH,
+    LXB_CSS_ALIGN_MEMORY
+}
+lxb_css_align_consume_t;
+
+static lxb_css_value_type_t
+lxb_css_property_align_ident(const lxb_css_syntax_token_t *token)
+{
     if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
+        return LXB_CSS_VALUE__UNDEF;
     }
 
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+    return lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
                                  lxb_css_syntax_token_ident(token)->length);
+}
+
+/* §4.1's <content-position>, or <self-position> under LXB_CSS_ALIGN_SELF, plus left and right where the
+   grammar names them. Named residual: §4.1's flow-start and flow-end, and css-anchor-position-1's
+   anchor-center for the self properties, are not parsed (Chrome 155 accepts all three); the next diff adds
+   them here with their layout in core/layout; their absence shows as such a declaration being dropped. */
+static bool
+lxb_css_property_align_position(lxb_css_value_type_t type, unsigned grammar)
+{
     switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_JUSTIFY_CONTENT_FLEX_START:
-        case LXB_CSS_JUSTIFY_CONTENT_FLEX_END:
-        case LXB_CSS_JUSTIFY_CONTENT_CENTER:
-        case LXB_CSS_JUSTIFY_CONTENT_SPACE_BETWEEN:
-        case LXB_CSS_JUSTIFY_CONTENT_SPACE_AROUND:
-            declar->u.justify_content->type = type;
+        case LXB_CSS_VALUE_CENTER:
+        case LXB_CSS_VALUE_START:
+        case LXB_CSS_VALUE_END:
+        case LXB_CSS_VALUE_FLEX_START:
+        case LXB_CSS_VALUE_FLEX_END:
+            return true;
+
+        case LXB_CSS_VALUE_SELF_START:
+        case LXB_CSS_VALUE_SELF_END:
+            return (grammar & LXB_CSS_ALIGN_SELF) != 0;
+
+        case LXB_CSS_VALUE_LEFT:
+        case LXB_CSS_VALUE_RIGHT:
+            return (grammar & LXB_CSS_ALIGN_LEFT_RIGHT) != 0;
+
+        default:
+            return false;
+    }
+}
+
+/* Consumes the current token and moves `*token` to the next non-whitespace one. */
+static bool
+lxb_css_property_align_next(lxb_css_parser_t *parser,
+                            const lxb_css_syntax_token_t **token)
+{
+    lxb_css_syntax_parser_consume(parser);
+    *token = lxb_css_syntax_parser_token_wo_ws(parser);
+
+    return *token != NULL;
+}
+
+/* One alignment value of `grammar`, read from `*token` on into `a`, leaving `*token` at the first token past
+   it. The longest run of tokens the grammar admits is taken, which is how a place-* shorthand finds where its
+   first component ends. */
+static lxb_css_align_consume_t
+lxb_css_property_align_consume(lxb_css_parser_t *parser,
+                               const lxb_css_syntax_token_t **token,
+                               unsigned grammar, lxb_css_property_alignment_t *a)
+{
+    lxb_css_value_type_t type, next;
+
+    a->type = LXB_CSS_VALUE__UNDEF;
+    a->overflow = LXB_CSS_VALUE__UNDEF;
+    a->baseline = LXB_CSS_VALUE__UNDEF;
+    a->legacy = false;
+
+    type = lxb_css_property_align_ident(*token);
+
+    /* §4.2: `<baseline-position> = [ first | last ]? && baseline`; a bare `baseline` is `first baseline`.
+       Chrome 155 (measured: `align-items: baseline last` sets nothing) takes the preference before `baseline`
+       only, which a page can observe, so that order alone is parsed. */
+    if ((grammar & LXB_CSS_ALIGN_BASELINE)
+        && (type == LXB_CSS_VALUE_FIRST || type == LXB_CSS_VALUE_LAST))
+    {
+        if (!lxb_css_property_align_next(parser, token)) {
+            return LXB_CSS_ALIGN_MEMORY;
+        }
+
+        if (lxb_css_property_align_ident(*token) != LXB_CSS_VALUE_BASELINE) {
+            return LXB_CSS_ALIGN_MISMATCH;
+        }
+
+        a->type = LXB_CSS_VALUE_BASELINE;
+        a->baseline = type;
+
+        return lxb_css_property_align_next(parser, token)
+               ? LXB_CSS_ALIGN_CONSUMED : LXB_CSS_ALIGN_MEMORY;
+    }
+
+    if ((grammar & LXB_CSS_ALIGN_BASELINE) && type == LXB_CSS_VALUE_BASELINE) {
+        a->type = LXB_CSS_VALUE_BASELINE;
+        a->baseline = LXB_CSS_VALUE_FIRST;
+
+        return lxb_css_property_align_next(parser, token)
+               ? LXB_CSS_ALIGN_CONSUMED : LXB_CSS_ALIGN_MEMORY;
+    }
+
+    /* §7.1: `legacy | legacy && [ left | right | center ]`. */
+    if ((grammar & LXB_CSS_ALIGN_LEGACY) && type == LXB_CSS_VALUE_LEGACY) {
+        a->type = LXB_CSS_VALUE_LEGACY;
+
+        if (!lxb_css_property_align_next(parser, token)) {
+            return LXB_CSS_ALIGN_MEMORY;
+        }
+
+        next = lxb_css_property_align_ident(*token);
+        if (next != LXB_CSS_VALUE_LEFT && next != LXB_CSS_VALUE_RIGHT
+            && next != LXB_CSS_VALUE_CENTER)
+        {
+            return LXB_CSS_ALIGN_CONSUMED;
+        }
+
+        a->type = next;
+        a->legacy = true;
+
+        return lxb_css_property_align_next(parser, token)
+               ? LXB_CSS_ALIGN_CONSUMED : LXB_CSS_ALIGN_MEMORY;
+    }
+
+    /* §4.4: `<overflow-position> = unsafe | safe`, before a position (or `normal`, for the self properties). */
+    if (type == LXB_CSS_VALUE_SAFE || type == LXB_CSS_VALUE_UNSAFE) {
+        a->overflow = type;
+
+        if (!lxb_css_property_align_next(parser, token)) {
+            return LXB_CSS_ALIGN_MEMORY;
+        }
+
+        type = lxb_css_property_align_ident(*token);
+        if (!lxb_css_property_align_position(type, grammar)
+            && !((grammar & LXB_CSS_ALIGN_SAFE_NORMAL) && type == LXB_CSS_VALUE_NORMAL))
+        {
+            return LXB_CSS_ALIGN_MISMATCH;
+        }
+
+        a->type = type;
+
+        return lxb_css_property_align_next(parser, token)
+               ? LXB_CSS_ALIGN_CONSUMED : LXB_CSS_ALIGN_MEMORY;
+    }
+
+    switch (type) {
+        case LXB_CSS_VALUE_AUTO:
+            if (!(grammar & LXB_CSS_ALIGN_AUTO)) {
+                return LXB_CSS_ALIGN_MISMATCH;
+            }
+            break;
+
+        case LXB_CSS_VALUE_NORMAL:
+            if (!(grammar & LXB_CSS_ALIGN_NORMAL)) {
+                return LXB_CSS_ALIGN_MISMATCH;
+            }
+            break;
+
+        case LXB_CSS_VALUE_STRETCH:
+            if (!(grammar & (LXB_CSS_ALIGN_STRETCH | LXB_CSS_ALIGN_DISTRIBUTION))) {
+                return LXB_CSS_ALIGN_MISMATCH;
+            }
+            break;
+
+        case LXB_CSS_VALUE_SPACE_BETWEEN:
+        case LXB_CSS_VALUE_SPACE_AROUND:
+        case LXB_CSS_VALUE_SPACE_EVENLY:
+            if (!(grammar & LXB_CSS_ALIGN_DISTRIBUTION)) {
+                return LXB_CSS_ALIGN_MISMATCH;
+            }
             break;
 
         default:
-            return lxb_css_parser_failed(parser);
+            if (!lxb_css_property_align_position(type, grammar)) {
+                return LXB_CSS_ALIGN_MISMATCH;
+            }
+
+            a->type = type;
+
+            if (!lxb_css_property_align_next(parser, token)) {
+                return LXB_CSS_ALIGN_MEMORY;
+            }
+
+            /* §7.1's `legacy && [ left | right | center ]` in its other order. */
+            if ((grammar & LXB_CSS_ALIGN_LEGACY)
+                && (type == LXB_CSS_VALUE_LEFT || type == LXB_CSS_VALUE_RIGHT
+                    || type == LXB_CSS_VALUE_CENTER)
+                && lxb_css_property_align_ident(*token) == LXB_CSS_VALUE_LEGACY)
+            {
+                a->legacy = true;
+
+                return lxb_css_property_align_next(parser, token)
+                       ? LXB_CSS_ALIGN_CONSUMED : LXB_CSS_ALIGN_MEMORY;
+            }
+
+            return LXB_CSS_ALIGN_CONSUMED;
     }
 
-    lxb_css_syntax_parser_consume(parser);
+    a->type = type;
+
+    return lxb_css_property_align_next(parser, token)
+           ? LXB_CSS_ALIGN_CONSUMED : LXB_CSS_ALIGN_MEMORY;
+}
+
+/* A longhand's value: a CSS-wide keyword alone, or one alignment value of `grammar` and nothing after it. */
+static bool
+lxb_css_property_state_alignment(lxb_css_parser_t *parser,
+                                 const lxb_css_syntax_token_t *token,
+                                 lxb_css_property_alignment_t *a, unsigned grammar)
+{
+    lxb_css_value_type_t type;
+
+    if (lxb_css_property_state_global(token, &type)) {
+        *a = (lxb_css_property_alignment_t) {.type = type};
+
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    switch (lxb_css_property_align_consume(parser, &token, grammar, a)) {
+        case LXB_CSS_ALIGN_MEMORY:
+            return lxb_css_parser_memory_fail(parser);
+
+        case LXB_CSS_ALIGN_MISMATCH:
+            return lxb_css_parser_failed(parser);
+
+        case LXB_CSS_ALIGN_CONSUMED:
+            break;
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN__END) {
+        return lxb_css_parser_failed(parser);
+    }
 
     return lxb_css_parser_success(parser);
 }
 
-bool
-lxb_css_property_state_align_items(lxb_css_parser_t *parser,
-                                   const lxb_css_syntax_token_t *token, void *ctx)
+/* §5.2 "Content-Distribution Shorthand: the place-content property", §6.3 "Self-Alignment Shorthand: the
+   place-self property" and §7.3 "Default Alignment Shorthand: the place-items property": `<'align-X'>
+   <'justify-X'>?`. "If omitted, it is copied from the first value", except §5.2's: "unless that value is a
+   <baseline-position> in which case it is defaulted to start". A CSS-wide keyword is the whole value. */
+static bool
+lxb_css_property_state_place(lxb_css_parser_t *parser,
+                             const lxb_css_syntax_token_t *token,
+                             lxb_css_property_place_t *pl, unsigned align,
+                             unsigned justify)
 {
     lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_align_consume_t res;
 
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+    if (lxb_css_property_state_global(token, &type)) {
+        pl->align = (lxb_css_property_alignment_t) {.type = type};
+        pl->justify = pl->align;
+
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    res = lxb_css_property_align_consume(parser, &token, align, &pl->align);
+
+    if (res == LXB_CSS_ALIGN_CONSUMED) {
+        if (token->type == LXB_CSS_SYNTAX_TOKEN__END) {
+            pl->justify = pl->align;
+
+            if (align == LXB_CSS_ALIGN_CONTENT_GRAMMAR
+                && pl->align.type == LXB_CSS_VALUE_BASELINE)
+            {
+                pl->justify = (lxb_css_property_alignment_t) {.type = LXB_CSS_VALUE_START};
+            }
+
+            return lxb_css_parser_success(parser);
+        }
+
+        res = lxb_css_property_align_consume(parser, &token, justify, &pl->justify);
+    }
+
+    switch (res) {
+        case LXB_CSS_ALIGN_MEMORY:
+            return lxb_css_parser_memory_fail(parser);
+
+        case LXB_CSS_ALIGN_MISMATCH:
+            return lxb_css_parser_failed(parser);
+
+        case LXB_CSS_ALIGN_CONSUMED:
+            break;
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN__END) {
         return lxb_css_parser_failed(parser);
     }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_ALIGN_ITEMS_FLEX_START:
-        case LXB_CSS_ALIGN_ITEMS_FLEX_END:
-        case LXB_CSS_ALIGN_ITEMS_CENTER:
-        case LXB_CSS_ALIGN_ITEMS_BASELINE:
-        case LXB_CSS_ALIGN_ITEMS_STRETCH:
-            declar->u.align_items->type = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return lxb_css_parser_success(parser);
-}
-
-bool
-lxb_css_property_state_align_self(lxb_css_parser_t *parser,
-                                  const lxb_css_syntax_token_t *token, void *ctx)
-{
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_ALIGN_SELF_AUTO:
-        case LXB_CSS_ALIGN_SELF_FLEX_START:
-        case LXB_CSS_ALIGN_SELF_FLEX_END:
-        case LXB_CSS_ALIGN_SELF_CENTER:
-        case LXB_CSS_ALIGN_SELF_BASELINE:
-        case LXB_CSS_ALIGN_SELF_STRETCH:
-            declar->u.align_self->type = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
 
     return lxb_css_parser_success(parser);
 }
@@ -4313,38 +4527,93 @@ bool
 lxb_css_property_state_align_content(lxb_css_parser_t *parser,
                                      const lxb_css_syntax_token_t *token, void *ctx)
 {
-    lxb_css_value_type_t type;
     lxb_css_rule_declaration_t *declar = ctx;
 
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
+    return lxb_css_property_state_alignment(parser, token, declar->u.align_content,
+                                            LXB_CSS_ALIGN_CONTENT_GRAMMAR);
+}
 
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_ALIGN_CONTENT_FLEX_START:
-        case LXB_CSS_ALIGN_CONTENT_FLEX_END:
-        case LXB_CSS_ALIGN_CONTENT_CENTER:
-        case LXB_CSS_ALIGN_CONTENT_SPACE_BETWEEN:
-        case LXB_CSS_ALIGN_CONTENT_SPACE_AROUND:
-        case LXB_CSS_ALIGN_CONTENT_STRETCH:
-            declar->u.align_content->type = type;
-            break;
+bool
+lxb_css_property_state_justify_content(lxb_css_parser_t *parser,
+                                       const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
 
-        default:
-            return lxb_css_parser_failed(parser);
-    }
+    return lxb_css_property_state_alignment(parser, token, declar->u.justify_content,
+                                            LXB_CSS_JUSTIFY_CONTENT_GRAMMAR);
+}
 
-    lxb_css_syntax_parser_consume(parser);
+bool
+lxb_css_property_state_align_self(lxb_css_parser_t *parser,
+                                  const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
 
-    return lxb_css_parser_success(parser);
+    return lxb_css_property_state_alignment(parser, token, declar->u.align_self,
+                                            LXB_CSS_ALIGN_SELF_GRAMMAR);
+}
+
+bool
+lxb_css_property_state_justify_self(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_alignment(parser, token, declar->u.justify_self,
+                                            LXB_CSS_JUSTIFY_SELF_GRAMMAR);
+}
+
+bool
+lxb_css_property_state_align_items(lxb_css_parser_t *parser,
+                                   const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_alignment(parser, token, declar->u.align_items,
+                                            LXB_CSS_ALIGN_ITEMS_GRAMMAR);
+}
+
+bool
+lxb_css_property_state_justify_items(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_alignment(parser, token, declar->u.justify_items,
+                                            LXB_CSS_JUSTIFY_ITEMS_GRAMMAR);
+}
+
+bool
+lxb_css_property_state_place_content(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_place(parser, token, declar->u.place_content,
+                                        LXB_CSS_ALIGN_CONTENT_GRAMMAR,
+                                        LXB_CSS_JUSTIFY_CONTENT_GRAMMAR);
+}
+
+bool
+lxb_css_property_state_place_self(lxb_css_parser_t *parser,
+                                  const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_place(parser, token, declar->u.place_self,
+                                        LXB_CSS_ALIGN_SELF_GRAMMAR,
+                                        LXB_CSS_JUSTIFY_SELF_GRAMMAR);
+}
+
+bool
+lxb_css_property_state_place_items(lxb_css_parser_t *parser,
+                                   const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_place(parser, token, declar->u.place_items,
+                                        LXB_CSS_ALIGN_ITEMS_GRAMMAR,
+                                        LXB_CSS_JUSTIFY_ITEMS_GRAMMAR);
 }
 
 bool

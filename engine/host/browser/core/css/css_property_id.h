@@ -113,9 +113,9 @@ typedef enum {
     X(ALIGN_CONTENT,       "align-content",       LXB_CSS_PROPERTY_ALIGN_CONTENT,  ALIGN, ALL, NONE)              \
     X(JUSTIFY_CONTENT,     "justify-content",     LXB_CSS_PROPERTY_JUSTIFY_CONTENT, ALIGN, ALL, NONE)             \
     X(ALIGN_ITEMS,         "align-items",         LXB_CSS_PROPERTY_ALIGN_ITEMS,    ALIGN, ALL, NONE)              \
-    X(JUSTIFY_ITEMS,       "justify-items",       LXB_CSS_PROPERTY__UNDEF,         ALIGN, ALL, NONE)              \
+    X(JUSTIFY_ITEMS,       "justify-items",       LXB_CSS_PROPERTY_JUSTIFY_ITEMS,  ALIGN, ALL, NONE)              \
     X(ALIGN_SELF,          "align-self",          LXB_CSS_PROPERTY_ALIGN_SELF,     ALIGN, ALL, NONE)              \
-    X(JUSTIFY_SELF,        "justify-self",        LXB_CSS_PROPERTY__UNDEF,         ALIGN, ALL, NONE)              \
+    X(JUSTIFY_SELF,        "justify-self",        LXB_CSS_PROPERTY_JUSTIFY_SELF,   ALIGN, ALL, NONE)              \
     X(MIX_BLEND_MODE,      "mix-blend-mode",      LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, MIX_BLEND_MODE)  \
     X(ISOLATION,           "isolation",           LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, ISOLATION)       \
     X(IMAGE_ORIENTATION,   "image-orientation",   LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, IMAGE_ORIENTATION) \
@@ -190,5 +190,8 @@ CssKeywordSet css_property_keywords(CssPropertyId id);
 /* Does lexbor's property registry parse the row's declarations? FALSE for a row whose registry column is
    __UNDEF, whose declarations reach the cascade as raw tokens for core/css/css_shorthand.c to validate. */
 bool css_property_lexbor_parses(CssPropertyId id);
+
+/* The row's lexbor registry id, LXB_CSS_PROPERTY__UNDEF where the registry does not carry it. */
+uintptr_t css_property_lexbor_id(CssPropertyId id);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_CSS_CSS_PROPERTY_ID_H */

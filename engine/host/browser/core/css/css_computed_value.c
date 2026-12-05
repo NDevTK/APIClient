@@ -3467,7 +3467,7 @@ static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, cons
         return out;
     }
     if (css_computed_models_align(name)) {
-        char *a = css_align_serialize(css_computed_align(el, name));
+        char *a = css_align_serialize(css_property_id_of(name), css_computed_align(el, name));
 
         out = JS_NewString(ctx, a);
         free(a);

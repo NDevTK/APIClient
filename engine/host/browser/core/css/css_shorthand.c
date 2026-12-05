@@ -6,7 +6,6 @@
 #include <string.h>
 
 #include "check.h"
-#include "core/css/css_align.h"
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/css_background_shorthand.h"
 #include "core/css/css_basic_shape.h"
@@ -266,47 +265,6 @@ static bool sh_length_component(const char *w, size_t n, bool percentage_too)
        it is admitted only where the caller's own grammar writes `<length-percentage>`. */
     if (percentage_too && n - k == 1 && w[k] == '%') return true;
     return css_length_is_length_unit(w + k, n - k);
-}
-
-/* css-align-3 §5.2 "Content-Distribution Shorthand: the place-content property", §6.3 "Self-Alignment
-   Shorthand: the place-self property" and §7.3 "Default Alignment Shorthand: the place-items property":
-   `<'align-X'> <'justify-X'>?`. The first component is the longest leading run of words `first`'s grammar
-   admits, the rest is the second. An omitted second is copied from the first, except §5.2's: "unless that
-   value is a <baseline-position> in which case it is defaulted to start". `axis` 0 answers the first longhand,
-   1 the second. OWNED; NULL for a value outside the grammar. */
-static char *place_component(const char *value, CssPropertyId first, CssPropertyId second, int axis)
-{
-    const char *w[6];
-    size_t wl[6];
-    CssAlign a, j;
-    char *text;
-    int n = css_shorthand_components(value, w, wl, 6), k;
-    bool ok = false;
-
-    for (k = n; k >= 1 && !ok; k--) {
-        text = css_sh_dupn(w[0], (size_t)(w[k - 1] + wl[k - 1] - w[0]));
-        ok = css_align_parse(first, text, &a);
-        free(text);
-    }
-    if (!ok) return NULL;
-    k++;
-    if (k < n) {
-        text = css_sh_dupn(w[k], (size_t)(w[n - 1] + wl[n - 1] - w[k]));
-        ok = css_align_parse(second, text, &j);
-        free(text);
-        if (!ok) return NULL;
-    } else {
-        j = a;
-        if (first == CSS_PROPERTY_ALIGN_CONTENT && a.value == CSS_KEYWORD_BASELINE) {
-            j.value = CSS_KEYWORD_START;
-            j.baseline = CSS_KEYWORD_INVALID;
-        }
-        text = css_align_serialize(j);
-        ok = css_align_parse(second, text, &j);
-        free(text);
-        DCHECKF(ok, "row %u: a copied first component is outside the second longhand's grammar", (unsigned)second);
-    }
-    return css_align_serialize(axis == 0 ? a : j);
 }
 
 /* A KEYWORD row of core/css/css_property_id.h's table that lexbor's registry does not parse: its declarations
@@ -1029,7 +987,7 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
 {
     const char *w[4];
     size_t wl[4];
-    int n, axis, side = -1, part, sh_side;
+    int n, side = -1, part, sh_side;
     char *lexbor_out;
 
     DCHECK(shorthand != NULL && value != NULL && longhand != NULL,
@@ -1251,23 +1209,6 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
         return css_sh_dupn(t[term].p, t[term].n);
     }
 
-    /* ---- css-align-3 §5.2's `place-content`, §6.3's `place-self` and §7.3's `place-items` ---------------- */
-    if (strcmp(shorthand, "place-items") == 0 || strcmp(shorthand, "place-self") == 0 ||
-        strcmp(shorthand, "place-content") == 0) {
-        bool items = strcmp(shorthand, "place-items") == 0, content = strcmp(shorthand, "place-content") == 0;
-        CssPropertyId first = content ? CSS_PROPERTY_ALIGN_CONTENT
-                            : items   ? CSS_PROPERTY_ALIGN_ITEMS : CSS_PROPERTY_ALIGN_SELF;
-        CssPropertyId second = content ? CSS_PROPERTY_JUSTIFY_CONTENT
-                             : items   ? CSS_PROPERTY_JUSTIFY_ITEMS : CSS_PROPERTY_JUSTIFY_SELF;
-
-        if (strcmp(longhand, css_property_name(first)) == 0) axis = 0;
-        else if (strcmp(longhand, css_property_name(second)) == 0) axis = 1;
-        else return NULL;
-        /* css-cascade-5 §3's CSS-wide keyword is the entire value and sets both longhands to itself. */
-        if (css_wide_keyword(value)) return css_sh_strdup(value);
-        return place_component(value, first, second, axis);
-    }
-
     return NULL;
 }
 
@@ -1344,10 +1285,6 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (css_background_shorthand_validates_longhand(longhand)) return true;
     /* CSS Animations 1 §4's eight, none of which lexbor types: core/css/css_animation_shorthand.h's grammars. */
     if (css_animation_shorthand_validates_longhand(longhand)) return true;
-    /* css-align-3's six alignment longhands, whose grammar is core/css/css_align.h's. Lexbor carries no
-       `justify-items` or `justify-self`, and parses css-flexbox-1 §8's narrower lines for the other four, so
-       core/css/css_style_declaration.c asks this grammar ahead of lexbor's for all six. */
-    if (css_align_property(css_property_id_of(longhand))) return true;
     /* css-lists-3 §3.6's THREE, whose registry gap is the §17 table's and is the one these rows' own initial
        values in core/css/css_style_declaration.c are recorded under: lexbor's property registry carries NO
        `list-style` anything, so each of the three reaches the cascade as a `__CUSTOM` holding the name and the
@@ -1419,11 +1356,6 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
        `<counter-style>` and a `<counter-style-name>` is an ident sequence that would admit it. */
     if (list_style_owns(longhand)) return list_style_longhand_value(longhand, value);
     if (css_grid_template_validates_longhand(longhand)) return css_grid_template_longhand_value(longhand, value);
-    if (css_align_property(css_property_id_of(longhand))) {
-        CssAlign a;
-
-        return css_align_parse(css_property_id_of(longhand), value, &a) ? css_align_serialize(a) : NULL;
-    }
     /* `<line-width>` is ONE component value — no multiplier — so a second one is an invalid declaration, which
        the split reports by refusing to write past `max`. The four `<line-style>` longhands are keyword rows
        and left above. */
@@ -1555,11 +1487,6 @@ static const char *const LH_MARGIN[]  = { "margin-top", "margin-right", "margin-
 static const char *const LH_PADDING[] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
 /* CSS Conditional 5 §5.3's two, in its `Value:` line's order. */
 static const char *const LH_CONTAINER[] = { "container-name", "container-type" };
-/* css-align-3 §7.3's and css-align-3 §6.3's longhand pairs, each in the shorthand's own `Value:` order, which is the
-   order the expansion writes and the serialization reads positionally. */
-static const char *const LH_PLACE_CONTENT[] = { "align-content", "justify-content" };
-static const char *const LH_PLACE_ITEMS[] = { "align-items", "justify-items" };
-static const char *const LH_PLACE_SELF[] = { "align-self", "justify-self" };
 static const char *const LH_BORDER_WIDTH[] = {
     "border-top-width", "border-right-width", "border-bottom-width", "border-left-width"
 };
@@ -1643,7 +1570,7 @@ static const CssShorthandRow SHORTHANDS[] = {
        the serialization drops none, and they are an `auto`, a unitless zero (css-values-4 §6 "Distance Units:
        the <length> type" makes the unit optional only there), a `<percentage>` and a dimension — the four
        spellings `inset_component` decides between. The `{1,2}` pair's two components DIFFER for the reason
-       `place-items`' do: an equal pair serializes back to a single word, so it would leave the end side's own
+       `place-items`' would: an equal pair serializes back to a single word, so it would leave the end side's own
        index and the omission rule untested in both directions at once. */
     { "inset",        SIDES,           4, CSS_SH_FOUR_SIDE, "auto 0 10% 2px", NULL, NULL },
     { "inset-block",  LH_INSET_BLOCK,  2, CSS_SH_TWO_AXIS,  "auto 4px",       NULL, NULL },
@@ -1660,15 +1587,6 @@ static const CssShorthandRow SHORTHANDS[] = {
       LIST_STYLE_INITIAL, NULL },
     { "margin",        LH_MARGIN,         4, CSS_SH_FOUR_SIDE, "1px 2px 3px 4px", NULL, NULL },
     { "padding",       LH_PADDING,        4, CSS_SH_FOUR_SIDE, "1px 2px", NULL, NULL },
-    /* css-align-3 §7.3 and css-align-3 §6.3. The fixture names BOTH components with DIFFERENT values, which is the one
-       arrangement that exercises the whole of CSS_SH_TWO_AXIS: an EQUAL pair serializes to a single word, so
-       it would leave the second component's own keyword lookup and the omission rule untested in both
-       directions at once. `flex-start` is deliberately the second component because it is a member of BOTH
-       lists — the round trip then tests the PER-POSITION lookup without depending on a value only one of the
-       two carries, which is the half a shared list would have passed anyway. */
-    { "place-content", LH_PLACE_CONTENT,  2, CSS_SH_TWO_AXIS,  "center flex-start", NULL, NULL },
-    { "place-items",   LH_PLACE_ITEMS,    2, CSS_SH_TWO_AXIS,  "center flex-start", NULL, NULL },
-    { "place-self",    LH_PLACE_SELF,     2, CSS_SH_TWO_AXIS,  "center flex-start", NULL, NULL },
     /* css-inline-3 §4.2. The fixture names all three terms, in the grammar's canonical order and none of them
        at its initial, so the round trip exercises every arm of the partition at once — a `[first|last]`, an
        `<'alignment-baseline'>` and an `<'baseline-shift'>` keyword. */
@@ -2780,33 +2698,9 @@ bool css_shorthand_complete_for(const char *longhand)
        table above) and a declaration reaching the cascade has been through one.
 
        `align-items`, `align-self`, `justify-items` and `justify-self` — css-align-3 §7.3 "Default Alignment
-       Shorthand: the place-items property"' `place-items` and css-align-3 §6.3 "Self-Alignment Shorthand: the place-self
-       property"' `place-self` are the ONLY shorthands in CSS that set any of the four, and BOTH ARE NOW IN
-       THE TABLE ABOVE. That pair of rows is the whole of what these entries were waiting on. No other module
-       states a container over them: css-flexbox-1 §8.3 "Cross-axis Alignment: the align-items and align-self
-       properties" declares the first two as standalone longhands with their own `Value:`, `Initial:` and
-       `Computed value:` lines, and that module's other shorthands set different properties —
-       css-flexbox-1 §5.3's `flex-flow` sets `flex-direction` and `flex-wrap`, css-flexbox-1 §7.1's `flex` sets
-       the three flexibility longhands, and css-flexbox-1 §5.4's `order` is a sibling property about
-       painting and ordering that sets nothing. The `place-*`
-       sentence two entries up — that those shorthands are "over `align-*`/`justify-*`, which are different
-       properties again" — is the DISMISSAL that is correct for `flex-basis` and for `baseline-shift`, and it
-       is exactly what makes these four the rows it does NOT dismiss.
-       UNTIL THOSE TWO TABLE ROWS EXISTED A `place-items: center` SET NOTHING AT ALL, which is the quietest
-       shape this defect has and the one `text-align` and `vertical-align` were each in: `align-items` and
-       `align-self` ARE in lexbor's property registry, so their own declarations were typed and validated all
-       along and it was the SHORTHAND that reached the cascade as a `__CUSTOM` nothing took apart.
-       css-flexbox-1 §9.4 "Cross Size Determination"' step 8 would have read css-flexbox-1 §8.3's `Initial:`
-       of `stretch` off every flex container whose author wrote the shorthand, and a baseline-aligned
-       item would have gone into that step's
-       second collection where its first one owns it.
-       THE TWO `justify-*` ROWS ARE TRUE FOR THE SAME REASON AND ARE HERE RATHER THAN LEFT OUT, because an
-       omission in this list is read as an unanswered question rather than as a property nobody has needed: the
-       same two shorthands are their only containers, and lexbor's registry carries NEITHER of them, so their
-       grammars are this component's (the `justify-*` keyword lists above) exactly as CSS 2.1 §17's four are.
-       What neither has is a `Computed value:` line in core/css/css_computed_value.c, so a reader asking for
-       one crashes at `css_cv_modelled`'s FIRST assert naming the property — which is the question that is
-       genuinely open about them, and it is a different question from this one.
+       Shorthand: the place-items property"' `place-items` and §6.3 "Self-Alignment Shorthand: the place-self
+       property"' `place-self` are the only shorthands that set any of the four, and both are rows of lexbor's
+       registry.
 
        `z-index` — NO shorthand in CSS sets it. CSS 2.1 §9.9.1 "Specifying the stack level: the 'z-index'
        property" declares it as a standalone property with its own `Value:` line (`auto | <integer> |
@@ -2979,7 +2873,7 @@ bool css_shorthand_complete_for(const char *longhand)
         "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
         "caption-side", "table-layout", "border-collapse", "border-spacing",
         "align-items", "align-self", "justify-items", "justify-self",
-        /* css-align-3 §5.2's `place-content`, in the table above, is the only shorthand over these two, and
+        /* css-align-3 §5.2's `place-content`, a registry row, is the only shorthand over these two, and
            none sets css-display-3 §3's `order`. */
         "align-content", "justify-content", "order",
         "top", "right", "bottom", "left",

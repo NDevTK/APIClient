@@ -111,6 +111,11 @@ CssKeywordSet css_property_keywords(CssPropertyId id)
 
 bool css_property_lexbor_parses(CssPropertyId id)
 {
+    return css_property_lexbor_id(id) != LXB_CSS_PROPERTY__UNDEF;
+}
+
+uintptr_t css_property_lexbor_id(CssPropertyId id)
+{
     DCHECKF(id < CSS_PROPERTY_COUNT, "property id %u is no row", (unsigned)id);
-    return CSS_PROPERTY_ROWS[id].lxb != LXB_CSS_PROPERTY__UNDEF;
+    return CSS_PROPERTY_ROWS[id].lxb;
 }

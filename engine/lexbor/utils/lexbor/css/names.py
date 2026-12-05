@@ -234,10 +234,20 @@ styles = {
     "flex-grow": {"values": ["_number"], "initial": "&(lxb_css_property_flex_grow_t) {.type = LXB_CSS_FLEX_GROW__NUMBER, .number = {.num = 0, .is_float = false}}"},
     "flex-shrink": {"values": ["_number"], "initial":  "&(lxb_css_property_flex_shrink_t) {.type = LXB_CSS_FLEX_SHRINK__NUMBER, .number = {.num = 1, .is_float = false}}"},
     "flex-basis": {"values": ["content"], "initial": "&(lxb_css_property_flex_basis_t) {.type = LXB_CSS_WIDTH_AUTO, %s}" % length_0},
-    "justify-content": {"values": ["flex-start", "flex-end", "center", "space-between", "space-around"], "initial": "&(lxb_css_property_justify_content_t) {.type = LXB_CSS_JUSTIFY_CONTENT_FLEX_START}"},
-    "align-items": {"values": ["flex-start", "flex-end", "center", "baseline", "stretch"], "initial": "&(lxb_css_property_align_items_t) {.type = LXB_CSS_ALIGN_ITEMS_STRETCH}"},
-    "align-self": {"values": ["auto", "flex-start", "flex-end", "center", "baseline", "stretch"], "initial": "&(lxb_css_property_align_self_t) {.type = LXB_CSS_ALIGN_SELF_AUTO}"},
-    "align-content": {"values": ["flex-start", "flex-end", "center", "space-between", "space-around", "stretch"], "initial": "&(lxb_css_property_align_content_t) {.type = LXB_CSS_ALIGN_CONTENT_STRETCH}"},
+
+    # https://drafts.csswg.org/css-align/ §5.1, §6.1, §6.2, §7.1, §7.2: the six alignment longhands, each
+    # listing every keyword its `Value:` line names; their state is one grammar over
+    # lxb_css_property_alignment_t. §5.2, §6.3 and §7.3's place-* shorthands set them in pairs.
+
+    "align-content": {"values": ["normal", "baseline", "first", "last", "space-between", "space-around", "space-evenly", "stretch", "center", "start", "end", "flex-start", "flex-end", "safe", "unsafe"], "initial": "&(lxb_css_property_align_content_t) {.type = LXB_CSS_ALIGN_CONTENT_NORMAL}"},
+    "justify-content": {"values": ["normal", "space-between", "space-around", "space-evenly", "stretch", "center", "start", "end", "flex-start", "flex-end", "left", "right", "safe", "unsafe"], "initial": "&(lxb_css_property_justify_content_t) {.type = LXB_CSS_JUSTIFY_CONTENT_NORMAL}"},
+    "align-self": {"values": ["auto", "normal", "stretch", "baseline", "first", "last", "center", "start", "end", "self-start", "self-end", "flex-start", "flex-end", "safe", "unsafe"], "initial": "&(lxb_css_property_align_self_t) {.type = LXB_CSS_ALIGN_SELF_AUTO}"},
+    "justify-self": {"values": ["auto", "normal", "stretch", "baseline", "first", "last", "center", "start", "end", "self-start", "self-end", "flex-start", "flex-end", "left", "right", "safe", "unsafe"], "initial": "&(lxb_css_property_justify_self_t) {.type = LXB_CSS_JUSTIFY_SELF_AUTO}"},
+    "align-items": {"values": ["normal", "stretch", "baseline", "first", "last", "center", "start", "end", "self-start", "self-end", "flex-start", "flex-end", "safe", "unsafe"], "initial": "&(lxb_css_property_align_items_t) {.type = LXB_CSS_ALIGN_ITEMS_NORMAL}"},
+    "justify-items": {"values": ["normal", "stretch", "baseline", "first", "last", "center", "start", "end", "self-start", "self-end", "flex-start", "flex-end", "left", "right", "legacy", "safe", "unsafe"], "initial": "&(lxb_css_property_justify_items_t) {.type = LXB_CSS_JUSTIFY_ITEMS_LEGACY}"},
+    "place-content": {"values": [], "longhands": ["align-content", "justify-content"], "initial": "&(lxb_css_property_place_content_t) {.align = {.type = LXB_CSS_ALIGN_CONTENT_NORMAL}, .justify = {.type = LXB_CSS_JUSTIFY_CONTENT_NORMAL}}"},
+    "place-self": {"values": [], "longhands": ["align-self", "justify-self"], "initial": "&(lxb_css_property_place_self_t) {.align = {.type = LXB_CSS_ALIGN_SELF_AUTO}, .justify = {.type = LXB_CSS_JUSTIFY_SELF_AUTO}}"},
+    "place-items": {"values": [], "longhands": ["align-items", "justify-items"], "initial": "&(lxb_css_property_place_items_t) {.align = {.type = LXB_CSS_ALIGN_ITEMS_NORMAL}, .justify = {.type = LXB_CSS_JUSTIFY_ITEMS_LEGACY}}"},
 
     # https://drafts.csswg.org/css-inline/
 

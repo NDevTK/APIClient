@@ -301,25 +301,34 @@ typedef struct {
 }
 lxb_css_property_flex_t;
 
+/* css-align-3's six alignment longhands share one value: the alignment keyword, the §4.4 <overflow-position>
+   before a positional keyword, the §4.2 baseline preference (first for a bare `baseline`) and justify-items'
+   `legacy` beside left, right or center. An absent part is LXB_CSS_VALUE__UNDEF, or false. */
 typedef struct {
-    lxb_css_justify_content_type_t type;
+    lxb_css_value_type_t type;
+    lxb_css_value_type_t overflow;
+    lxb_css_value_type_t baseline;
+    bool                 legacy;
 }
-lxb_css_property_justify_content_t;
+lxb_css_property_alignment_t;
 
-typedef struct {
-    lxb_css_align_items_type_t type;
-}
-lxb_css_property_align_items_t;
+typedef lxb_css_property_alignment_t lxb_css_property_align_content_t;
+typedef lxb_css_property_alignment_t lxb_css_property_justify_content_t;
+typedef lxb_css_property_alignment_t lxb_css_property_align_self_t;
+typedef lxb_css_property_alignment_t lxb_css_property_justify_self_t;
+typedef lxb_css_property_alignment_t lxb_css_property_align_items_t;
+typedef lxb_css_property_alignment_t lxb_css_property_justify_items_t;
 
+/* A place-* shorthand's value (css-align-3 §5.2, §6.3, §7.3): its align-* and justify-* longhands' values. */
 typedef struct {
-    lxb_css_align_self_type_t type;
+    lxb_css_property_alignment_t align;
+    lxb_css_property_alignment_t justify;
 }
-lxb_css_property_align_self_t;
+lxb_css_property_place_t;
 
-typedef struct {
-    lxb_css_align_content_type_t type;
-}
-lxb_css_property_align_content_t;
+typedef lxb_css_property_place_t lxb_css_property_place_content_t;
+typedef lxb_css_property_place_t lxb_css_property_place_self_t;
+typedef lxb_css_property_place_t lxb_css_property_place_items_t;
 
 typedef struct {
     lxb_css_dominant_baseline_type_t type;
@@ -1538,6 +1547,19 @@ LXB_API lxb_status_t
 lxb_css_property_flex_basis_serialize(const void *style,
                                       lexbor_serialize_cb_f cb, void *ctx);
 
+/* Align-content. */
+
+LXB_API void *
+lxb_css_property_align_content_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_align_content_destroy(lxb_css_memory_t *memory,
+                                void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_align_content_serialize(const void *style,
+                                  lexbor_serialize_cb_f cb, void *ctx);
+
 /* Justify-content. */
 
 LXB_API void *
@@ -1545,24 +1567,11 @@ lxb_css_property_justify_content_create(lxb_css_memory_t *memory);
 
 LXB_API void *
 lxb_css_property_justify_content_destroy(lxb_css_memory_t *memory,
-                                         void *style, bool self_destroy);
+                                  void *style, bool self_destroy);
 
 LXB_API lxb_status_t
 lxb_css_property_justify_content_serialize(const void *style,
-                                           lexbor_serialize_cb_f cb, void *ctx);
-
-/* Align-items. */
-
-LXB_API void *
-lxb_css_property_align_items_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_align_items_destroy(lxb_css_memory_t *memory,
-                                     void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_align_items_serialize(const void *style,
-                                       lexbor_serialize_cb_f cb, void *ctx);
+                                    lexbor_serialize_cb_f cb, void *ctx);
 
 /* Align-self. */
 
@@ -1571,24 +1580,113 @@ lxb_css_property_align_self_create(lxb_css_memory_t *memory);
 
 LXB_API void *
 lxb_css_property_align_self_destroy(lxb_css_memory_t *memory,
-                                    void *style, bool self_destroy);
+                             void *style, bool self_destroy);
 
 LXB_API lxb_status_t
 lxb_css_property_align_self_serialize(const void *style,
-                                      lexbor_serialize_cb_f cb, void *ctx);
+                               lexbor_serialize_cb_f cb, void *ctx);
 
-/* Align-content. */
-
-LXB_API void *
-lxb_css_property_align_content_create(lxb_css_memory_t *memory);
+/* Justify-self. */
 
 LXB_API void *
-lxb_css_property_align_content_destroy(lxb_css_memory_t *memory,
-                                       void *style, bool self_destroy);
+lxb_css_property_justify_self_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_justify_self_destroy(lxb_css_memory_t *memory,
+                               void *style, bool self_destroy);
 
 LXB_API lxb_status_t
-lxb_css_property_align_content_serialize(const void *style,
-                                         lexbor_serialize_cb_f cb, void *ctx);
+lxb_css_property_justify_self_serialize(const void *style,
+                                 lexbor_serialize_cb_f cb, void *ctx);
+
+/* Align-items. */
+
+LXB_API void *
+lxb_css_property_align_items_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_align_items_destroy(lxb_css_memory_t *memory,
+                              void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_align_items_serialize(const void *style,
+                                lexbor_serialize_cb_f cb, void *ctx);
+
+/* Justify-items. */
+
+LXB_API void *
+lxb_css_property_justify_items_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_justify_items_destroy(lxb_css_memory_t *memory,
+                                void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_justify_items_serialize(const void *style,
+                                  lexbor_serialize_cb_f cb, void *ctx);
+
+/* Place-content. */
+
+LXB_API void *
+lxb_css_property_place_content_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_place_content_destroy(lxb_css_memory_t *memory,
+                                void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_place_content_serialize(const void *style,
+                                  lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_place_content_longhand(lxb_css_memory_t *memory, const void *style,
+                                 size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_place_content_compose(lxb_css_memory_t *memory,
+                                const void *const *values, void **out);
+
+/* Place-self. */
+
+LXB_API void *
+lxb_css_property_place_self_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_place_self_destroy(lxb_css_memory_t *memory,
+                             void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_place_self_serialize(const void *style,
+                               lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_place_self_longhand(lxb_css_memory_t *memory, const void *style,
+                              size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_place_self_compose(lxb_css_memory_t *memory,
+                             const void *const *values, void **out);
+
+/* Place-items. */
+
+LXB_API void *
+lxb_css_property_place_items_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_place_items_destroy(lxb_css_memory_t *memory,
+                              void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_place_items_serialize(const void *style,
+                                lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_place_items_longhand(lxb_css_memory_t *memory, const void *style,
+                               size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_place_items_compose(lxb_css_memory_t *memory,
+                              const void *const *values, void **out);
 
 /* Dominant-baseline. */
 

@@ -201,10 +201,15 @@ struct lxb_css_rule_declaration {
         lxb_css_property_flex_grow_t             *flex_grow;
         lxb_css_property_flex_shrink_t           *flex_shrink;
         lxb_css_property_flex_basis_t            *flex_basis;
-        lxb_css_property_justify_content_t       *justify_content;
-        lxb_css_property_align_items_t           *align_items;
-        lxb_css_property_align_self_t            *align_self;
         lxb_css_property_align_content_t         *align_content;
+        lxb_css_property_justify_content_t       *justify_content;
+        lxb_css_property_align_self_t            *align_self;
+        lxb_css_property_justify_self_t          *justify_self;
+        lxb_css_property_align_items_t           *align_items;
+        lxb_css_property_justify_items_t         *justify_items;
+        lxb_css_property_place_content_t         *place_content;
+        lxb_css_property_place_self_t            *place_self;
+        lxb_css_property_place_items_t           *place_items;
         lxb_css_property_dominant_baseline_t     *dominant_baseline;
         lxb_css_property_vertical_align_t        *vertical_align;
         lxb_css_property_baseline_source_t       *baseline_source;

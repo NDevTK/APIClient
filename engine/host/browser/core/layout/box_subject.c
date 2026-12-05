@@ -23,7 +23,7 @@ const char *box_subject_computed(lxb_dom_element_t *el, const char *name, char *
         return n < 0 ? "(computed value unavailable)" : buf;
     }
     if (css_computed_models_align(name)) {
-        v = css_align_serialize(css_computed_align(el, name));
+        v = css_align_serialize(css_property_id_of(name), css_computed_align(el, name));
         n = snprintf(buf, cap, "%s", v);
         free(v);
         return n < 0 ? "(computed value unavailable)" : buf;
