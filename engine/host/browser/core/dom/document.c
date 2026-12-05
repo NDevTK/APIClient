@@ -2403,6 +2403,23 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
             return bytes;
         }
         JS_FreeValue(ctx, ex);
+        /* An address unknown in its fragment alone stands for its page bytes with the fragment null: URL §4.5's
+           serializer with exclude fragment is what a load, a request and an origin read, and every reader of the
+           fragment reads the value, so the bytes claim nothing the run does not know. */
+        {
+            char *page = url_unknown_in_fragment_alone(ctx, address);
+
+            if (page) {
+                JSValue s = JS_NewString(ctx, page);
+
+                free(page);
+                CHECK(!JS_IsException(s), "document: OOM spelling an address unknown in its fragment alone");
+                bytes = JS_ToCString(ctx, s);
+                JS_FreeValue(ctx, s);
+                CHECK(bytes != NULL, "document: OOM reading an address unknown in its fragment alone");
+                return bytes;
+            }
+        }
         DFAILF("a Document's address is UNKNOWN EXTERNAL INPUT `%s` CARRYING NO EXAMPLE, so this run does not "
                "know where this Document went. Every arrival that makes a computed value a Document's address "
                "reaches this one line — HTML §7.2.5 \"The History interface\"'s shared history push/replace "

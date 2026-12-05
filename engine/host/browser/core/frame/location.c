@@ -957,9 +957,11 @@ static bool loc_announce_url_sink(JSContext *ctx, JSValueConst val, bool value_i
    because the three whole-URL algorithms have already ended above on a concolic. Unknown external input
    answers its example (concolic_example_string): the setter's steps run on it, as §7.2.5 step 5 runs on
    pushState's argument's, and the destination is derived from the value (loc_destination). An unknown carrying
-   no example leaves no bytes for those steps, so its destination is an address this run does not know, which
-   core/dom/document.c's document_address_example names for every arrival. `magic` is the member index. Returns
-   NULL with an exception pending. */
+   no example leaves no bytes for those steps. The hash setter writes the fragment alone, so its steps run on the
+   empty string, which stands for the units the value holds and gives step 6's non-null fragment, and its
+   destination is an address unknown in its fragment alone. Any other member's destination is an address this
+   run does not know, which core/dom/document.c's document_address_example names for every arrival. `magic` is
+   the member index. Returns NULL with an exception pending. */
 static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, int magic, size_t *len)
 {
     JSValue ex;
@@ -967,6 +969,14 @@ static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, int magic, 
 
     if (!concolic_is(val)) return JS_ToCStringLen(ctx, len, val);
     ex = concolic_example_string(ctx, val);
+    if (JS_IsUndefined(ex) && magic == LOC_HASH) {
+        JSValue empty = JS_NewString(ctx, "");
+
+        b = JS_ToCStringLen(ctx, len, empty);
+        JS_FreeValue(ctx, empty);
+        CHECK(b != NULL, "location: OOM spelling the empty string");
+        return b;
+    }
     if (JS_IsUndefined(ex)) {
         JSValue dest = concolic_builtin_hook(ctx, val, LOC_SETTER_OP[magic], JS_UNDEFINED);
 
@@ -988,7 +998,8 @@ static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, int magic, 
    url.c's record derived from both (url_location_set_unknown), where either is unknown. */
 static JSValue loc_destination(JSContext *ctx, JSValueConst val, int magic, const UrlRecord *dest)
 {
-    JSValue v = loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false)), here, d;
+    JSValue v = loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false)), here, d, ex;
+    bool has_example = true;
 
     if (magic == LOC_HREF) {
         if (!concolic_is(val)) return v;
@@ -997,8 +1008,14 @@ static JSValue loc_destination(JSContext *ctx, JSValueConst val, int magic, cons
                                "derivation — the value is unknown, so the address its setter computes is");
         return v;
     }
+    /* A value carrying no example ran the steps on a stand-in (loc_value_bytes), so `dest` is no example. */
+    if (concolic_is(val)) {
+        ex = concolic_example_string(ctx, val);
+        has_example = !JS_IsUndefined(ex);
+        JS_FreeValue(ctx, ex);
+    }
     here = document_url_value(ctx);
-    d = url_location_set_unknown(ctx, LOC_SETTER_OP[magic], here, val, dest);
+    d = url_location_set_unknown(ctx, LOC_SETTER_OP[magic], here, val, has_example ? dest : NULL);
     JS_FreeValue(ctx, here);
     if (JS_IsUninitialized(d)) return v;
     JS_FreeValue(ctx, v);

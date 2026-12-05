@@ -2680,6 +2680,23 @@ JSValue url_location_set_unknown(JSContext *ctx, const char *op, JSValueConst ad
     return href;
 }
 
+char *url_unknown_in_fragment_alone(JSContext *ctx, JSValueConst address)
+{
+    const JSValue *rec;
+    UrlRecord page;
+    unsigned want = 0;
+    char *out = NULL;
+
+    if (concolic_kept_operands(address, "href", &rec) != 1) return NULL;
+    for (int m = URL_ORIGIN; m < URL_HASH; m++) want |= 1u << m;
+    if ((url_record_page_decided(ctx, rec[0], &page) & want) == want) {
+        out = url_serialize(&page, /*exclude_fragment*/ true);
+        CHECK(out != NULL, "url: OOM serializing an address unknown in its fragment alone");
+    }
+    url_record_free(&page);
+    return out;
+}
+
 /* The record of an unknown base's own page bytes ahead of its first unknown byte, into `b` (initialised by the
    caller), where those bytes already decide the base's scheme and host: the unknown bytes after them reach its
    path, query or fragment and no later byte returns §4.4's machine to the host states. 0 where they do not. */
