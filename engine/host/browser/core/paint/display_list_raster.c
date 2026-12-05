@@ -11,6 +11,7 @@
 #include "core/css/css_length.h"
 #include "core/css/font_metrics.h"   /* the face each glyph mark names, the one its advance was measured in */
 #include "core/graphics/raster_path.h"
+#include "core/graphics/raster_stroke.h"
 #include "core/graphics/raster_surface.h"
 #include "core/graphics/rasterizer.h"
 #include "core/paint/display_list.h"
@@ -1023,6 +1024,106 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
    A ZERO-AREA DESTINATION LAYS NO INK AND IS NOT AN ERROR: a replaced element whose used width or height is
    zero is a legitimate box CSS 2.1 §10.3 admits, and `raster_fill` would emit no span for it anyway — the
    early return is what keeps the division in the sampler above from being asked about a zero extent. */
+/* A span clipped to a device rectangle: each pixel's coverage is scaled by the fraction of it inside. */
+typedef struct {
+    RasterPaint *paint;
+    double x0, y0, x1, y1;
+} DlrClip;
+
+static double dlr_overlap(double a0, double a1, double b0, double b1)
+{
+    double lo = a0 > b0 ? a0 : b0, hi = a1 < b1 ? a1 : b1;
+
+    return hi > lo ? hi - lo : 0.0;
+}
+
+static void dlr_clip_span(void *user, int y, int x, int len, double coverage)
+{
+    const DlrClip *c = user;
+    double fy = dlr_overlap(y, y + 1.0, c->y0, c->y1);
+    int px = x, end = x + len;
+
+    if (fy <= 0) return;
+    if (px < (int)floor(c->x0)) px = (int)floor(c->x0);
+    if (end > (int)ceil(c->x1)) end = (int)ceil(c->x1);
+    while (px < end) {
+        double fx = dlr_overlap(px, px + 1.0, c->x0, c->x1);
+
+        if (fx >= 1.0) {
+            int run = end < (int)floor(c->x1) ? end : (int)floor(c->x1);
+
+            raster_paint_span(c->paint, y, px, run - px, coverage * fy);
+            px = run;
+            continue;
+        }
+        if (fx > 0) raster_paint_span(c->paint, y, px, 1, coverage * fx * fy);
+        px++;
+    }
+}
+
+/* SVG 2 §13.4 "Fill properties" and §13.5.7 "Computing the shape of the stroke" for one path mark: the path is
+   mapped to device pixels (its matrix, then the device scale), filled under its rule or stroked in its user
+   space, and the coverage clipped to the mark's rectangle, which its producer sets to the clip SVG 2 §6.8 "User
+   agent style sheet"'s `svg:not(:root) { overflow: hidden; }` makes of the viewport. */
+static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
+                     DisplayListRasterCount *count)
+{
+    const DisplayPath *p = display_list_path(dl, m->path);
+    double M[6] = { p->m[0] * s, p->m[1] * s, p->m[2] * s, p->m[3] * s, p->m[4] * s, p->m[5] * s };
+    RasterPath view;
+    RasterEdges e;
+    RasterPaint paint;
+    DlrClip clip;
+
+    DCHECKF(m->color.space == CSS_COLOR_SPACE_SRGB, "a path mark's colour reached the rasterizer in colour "
+            "space %d rather than sRGB", (int)m->color.space);
+    raster_path_init(&view);
+    raster_edges_init(&e);
+    if (p->stroke) {
+        RasterStroke st = { p->width, (RasterLineCap)p->cap, (RasterLineJoin)p->join, p->miter_limit,
+                            p->dash_n ? p->v + p->ops : NULL, p->dash_n, p->dash_offset };
+
+        view.v = p->v;
+        view.n = p->ops;
+        raster_path_stroke(&view, M, &st, RASTER_FLATTEN_TOLERANCE_PX, &e);
+        view.v = NULL;
+        view.n = 0;
+    } else {
+        /* every op but CLOSE is coordinate pairs, and the list holds no ARC (display_list_add_path) */
+        double *v = malloc((p->ops ? p->ops : 1) * sizeof *v);
+        size_t i = 0;
+
+        CHECK(v != NULL, "paint: OOM mapping a path to device pixels");
+        while (i < p->ops) {
+            int w = canvas_path_op_width((CanvasPathOp)(int)p->v[i]);
+
+            v[i] = p->v[i];
+            for (int k = 1; k + 1 < w; k += 2) {
+                double x = p->v[i + k], y = p->v[i + k + 1];
+
+                v[i + k] = M[0] * x + M[2] * y + M[4];
+                v[i + k + 1] = M[1] * x + M[3] * y + M[5];
+            }
+            i += (size_t)w;
+        }
+        view.v = v;
+        view.n = view.cap = p->ops;
+        raster_path_flatten(&view, RASTER_FLATTEN_TOLERANCE_PX, &e);
+        raster_path_free(&view);
+    }
+    raster_paint_init(&paint, surface, m->color.c[0], m->color.c[1], m->color.c[2], m->color.a);
+    clip.paint = &paint;
+    clip.x0 = m->rect[0].px * s;
+    clip.y0 = m->rect[1].px * s;
+    clip.x1 = (m->rect[0].px + m->rect[2].px) * s;
+    clip.y1 = (m->rect[1].px + m->rect[3].px) * s;
+    raster_fill(&e, p->stroke ? RASTER_FILL_NONZERO : (RasterFillRule)p->fill_rule, surface->width,
+                surface->height, dlr_clip_span, &clip);
+    raster_edges_free(&e);
+    count->spans += paint.spans;
+    count->pixels += paint.pixels;
+}
+
 static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
                       DisplayListRasterCount *count)
 {
@@ -1150,6 +1251,10 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
            above. */
         case DISPLAY_MARK_IMAGE:
             dlr_image(m, dl, s, surface, count);
+            count->marks++;
+            break;
+        case DISPLAY_MARK_PATH:
+            dlr_path(m, dl, s, surface, count);
             count->marks++;
             break;
         }

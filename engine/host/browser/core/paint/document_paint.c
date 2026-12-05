@@ -155,8 +155,8 @@ void document_paint_finish(DocumentPaintFrame *f)
 }
 
 /* The layout of a finished frame (quickjs.h's JSRecordLayout), by which a published frame's object releases,
-   marks and writes it: the display list's marks and its bitmaps with their pixels, each array exactly its count
-   (display_list_seal), and the three pointers a frame holds only while it paints. */
+   marks and writes it: the display list's marks, its bitmaps with their pixels and its paths with their doubles,
+   each array exactly its count (display_list_seal), and the three pointers a frame holds only while it paints. */
 static uint32_t dp_bitmap_bytes(const void *r)
 {
     return (uint32_t)((const DisplayBitmap *)r)->n;
@@ -165,6 +165,22 @@ static const JSRecordField DP_BITMAP_FIELDS[] = {
     { offsetof(DisplayBitmap, rgba), JS_REC_POD_ARRAY, 1, dp_bitmap_bytes, NULL },
 };
 static const JSRecordLayout DP_BITMAP_LAYOUT = { sizeof(DisplayBitmap), NULL, 0, DP_BITMAP_FIELDS, 1, NULL };
+static uint32_t dp_path_doubles(const void *r)
+{
+    const DisplayPath *p = r;
+    return p->ops + p->dash_n;
+}
+static const JSRecordField DP_PATH_FIELDS[] = {
+    { offsetof(DisplayPath, v), JS_REC_POD_ARRAY, sizeof(double), dp_path_doubles, NULL },
+};
+static const JSRecordLayout DP_PATH_LAYOUT = { sizeof(DisplayPath), NULL, 0, DP_PATH_FIELDS, 1, NULL };
+static uint32_t dp_paths(const void *r)
+{
+    const DocumentPaintFrame *f = r;
+    DCHECK(f->dl.path_cap == f->dl.path_n,
+           "a published frame's paths hold spare capacity — document_paint_finish seals them");
+    return (uint32_t)f->dl.path_n;
+}
 static uint32_t dp_marks(const void *r)
 {
     const DocumentPaintFrame *f = r;
@@ -183,12 +199,14 @@ static const JSRecordField DP_FRAME_FIELDS[] = {
       dp_marks, NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, img), JS_REC_INLINE_ARRAY, 0, dp_bitmaps,
       &DP_BITMAP_LAYOUT },
+    { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, path), JS_REC_INLINE_ARRAY, 0, dp_paths,
+      &DP_PATH_LAYOUT },
     { offsetof(DocumentPaintFrame, walk), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, ctx), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, root), JS_REC_NULL, 0, NULL, NULL },
 };
 const JSRecordLayout DOCUMENT_PAINT_FRAME_LAYOUT = {
-    sizeof(DocumentPaintFrame), NULL, 0, DP_FRAME_FIELDS, 5, NULL
+    sizeof(DocumentPaintFrame), NULL, 0, DP_FRAME_FIELDS, 6, NULL
 };
 
 bool document_paint_finished(const DocumentPaintFrame *f)

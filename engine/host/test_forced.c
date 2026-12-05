@@ -48940,6 +48940,111 @@ TF_UNIT void display_list_raster_selftest(void)
     display_list_free(&rect_list);
 }
 
+/* One sample of a paint: pixel (x, y) and the colour Chrome for Testing 155.0.8059.84 paints there. */
+typedef struct {
+    int x, y;
+    long rgb;
+    const char *why;
+} TfPaintSample;
+
+/* Each sample within 8 of Chrome's value per channel and opaque, since every box sits over the white backdrop. */
+static void tf_paint_samples(const RasterSurface *s, const TfPaintSample *sample, size_t n, const char *tag)
+{
+    for (size_t i = 0; i < n; i++) {
+        uint8_t got[4], want[4] = { (uint8_t)(sample[i].rgb >> 16), (uint8_t)(sample[i].rgb >> 8),
+                                    (uint8_t)sample[i].rgb, 255 };
+        int k, off = 0;
+
+        raster_surface_get(s, sample[i].x, sample[i].y, got);
+        for (k = 0; k < 4; k++) off |= abs((int)got[k] - (int)want[k]) > 8;
+        printf("@%s {\"x\":%d,\"y\":%d,\"got\":[%u,%u,%u,%u],\"want\":[%u,%u,%u]}\n", tag, sample[i].x, sample[i].y,
+               got[0], got[1], got[2], got[3], want[0], want[1], want[2]);
+        CHECKF(!off, "pixel (%d, %d) is %u,%u,%u,%u where Chrome paints %u,%u,%u: %s", sample[i].x, sample[i].y,
+               got[0], got[1], got[2], got[3], want[0], want[1], want[2], sample[i].why);
+    }
+}
+
+/* core/paint/display_list.h's PATH kind rasterized: an SVG viewport of 300x150 CSS pixels at (50, 50) over a
+   0 0 100 100 viewBox with preserveAspectRatio="none", so a user unit is 3 pixels across and 1.5 down. A
+   nonzero fill, an evenodd fill, a stroke whose width scales unevenly, and a stroke clipped by the viewport.
+   Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/pathmark.html in the lane scratchpad). */
+TF_UNIT void display_list_path_selftest(void)
+{
+    static const double TRI[] = { CANVAS_PATH_OP_MOVE, 10, 10, CANVAS_PATH_OP_LINE, 40, 10,
+                                  CANVAS_PATH_OP_LINE, 25, 40, CANVAS_PATH_OP_CLOSE };
+    static const double HOLE[] = { CANVAS_PATH_OP_MOVE, 50, 10, CANVAS_PATH_OP_LINE, 90, 10,
+                                   CANVAS_PATH_OP_LINE, 90, 50, CANVAS_PATH_OP_LINE, 50, 50, CANVAS_PATH_OP_CLOSE,
+                                   CANVAS_PATH_OP_MOVE, 60, 20, CANVAS_PATH_OP_LINE, 80, 20,
+                                   CANVAS_PATH_OP_LINE, 80, 40, CANVAS_PATH_OP_LINE, 60, 40, CANVAS_PATH_OP_CLOSE };
+    static const double HLINE[] = { CANVAS_PATH_OP_MOVE, 10, 70, CANVAS_PATH_OP_LINE, 60, 70 };
+    static const double VLINE[] = { CANVAS_PATH_OP_MOVE, 95, 50, CANVAS_PATH_OP_LINE, 95, 100 };
+    static const struct {
+        const double *v;
+        uint32_t n;
+        bool stroke, evenodd;
+        double width;
+        long rgb;
+    } PATH[] = {
+        { TRI, COUNTOF(TRI), false, false, 0, 0x0000ff },
+        { HOLE, COUNTOF(HOLE), false, true, 0, 0x000000 },
+        { HLINE, COUNTOF(HLINE), true, false, 10, 0xff0000 },
+        { VLINE, COUNTOF(VLINE), true, false, 20, 0x00ff00 },
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 125, 70, 0x0000ff, "SVG 2 §13.4: a nonzero fill does not cover its triangle" },
+        { 180, 70, 0xffffff, "a path is filled outside its own outline" },
+        { 230, 90, 0xffffff, "SVG 2 §13.4.2: an evenodd fill paints the hole two subpaths make" },
+        { 210, 110, 0x000000, "SVG 2 §13.4.2: an evenodd fill does not paint between its subpaths" },
+        { 100, 155, 0xff0000, "SVG 2 §13.5.7: a stroke is not painted along its path" },
+        { 100, 146, 0xffffff, "SVG 2 §13.5.7: a 10-unit stroke under a 1.5 vertical scale is wider than 15 pixels" },
+        { 240, 155, 0xffffff, "SVG 2 §13.5.4: a butt cap extends past the end" },
+        { 340, 150, 0x00ff00, "SVG 2 §13.5.7: a 20-unit stroke under a 3 horizontal scale is not 60 pixels wide" },
+        { 352, 150, 0xffffff, "SVG 2 §6.8: the stroke is not clipped to the viewport by `overflow: hidden`" },
+        { 300, 150, 0xffffff, "SVG 2 §13.5.7: a 20-unit stroke under a 3 horizontal scale is wider than 60 pixels" },
+    };
+    DisplayList dl;
+    DisplayListRasterCount count;
+    RasterSurface s;
+    size_t i;
+
+    display_list_init(&dl);
+    tf_dlr_append(&dl, DISPLAY_MARK_FILL_CANVAS, 0, 0, 400, 300, tf_dlr_srgb(1, 1, 1, 1));
+    for (i = 0; i < COUNTOF(PATH); i++) {
+        DisplayPath path;
+        DisplayMark m;
+
+        memset(&path, 0, sizeof path);
+        path.v = (double *)PATH[i].v;
+        path.ops = PATH[i].n;
+        path.m[0] = 3;
+        path.m[3] = 1.5;
+        path.m[4] = 50;
+        path.m[5] = 50;
+        path.stroke = PATH[i].stroke;
+        path.fill_rule = PATH[i].evenodd ? RASTER_FILL_EVENODD : RASTER_FILL_NONZERO;
+        path.cap = RASTER_LINE_CAP_BUTT;
+        path.join = RASTER_LINE_JOIN_MITER;
+        path.width = PATH[i].width;
+        path.miter_limit = 4;
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_PATH;
+        m.rect[0] = display_px(css_px(50));
+        m.rect[1] = display_px(css_px(50));
+        m.rect[2] = display_px(css_px(300));
+        m.rect[3] = display_px(css_px(150));
+        m.color = tf_dlr_srgb((PATH[i].rgb >> 16 & 255) / 255.0, (PATH[i].rgb >> 8 & 255) / 255.0,
+                              (PATH[i].rgb & 255) / 255.0, 1);
+        m.path = display_list_add_path(&dl, &path);
+        display_list_append(&dl, &m);
+    }
+    raster_surface_init(&s, 400, 300);
+    display_list_raster(&dl, 1.0, &s, &count);
+    CHECKF(count.marks == 5, "a list of a canvas and four path marks rasterized %zu marks", count.marks);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "PATHMARK");
+    raster_surface_free(&s);
+    display_list_free(&dl);
+}
+
 /* ONE GLYPH MARK appended to a list — the four numbers that kind carries and the colour, so that no case
    below writes a `DisplayMark` field by hand and none can differ from another in a field nobody meant to
    vary. `rect` and `side` are deliberately NOT written: core/paint/display_list.h states that a field a kind
@@ -49880,30 +49985,6 @@ static void tf_paint_boxes(JSContext *ctx, lxb_html_document_t *dom, const char 
     raster_surface_init(out, 400, 300);
     display_list_raster(&dl, 1.0, out, &count);
     display_list_free(&dl);
-}
-
-/* One sample of a paint: pixel (x, y) and the colour Chrome for Testing 155.0.8059.84 paints there. */
-typedef struct {
-    int x, y;
-    long rgb;
-    const char *why;
-} TfPaintSample;
-
-/* Each sample within 8 of Chrome's value per channel and opaque, since every box sits over the white backdrop. */
-static void tf_paint_samples(const RasterSurface *s, const TfPaintSample *sample, size_t n, const char *tag)
-{
-    for (size_t i = 0; i < n; i++) {
-        uint8_t got[4], want[4] = { (uint8_t)(sample[i].rgb >> 16), (uint8_t)(sample[i].rgb >> 8),
-                                    (uint8_t)sample[i].rgb, 255 };
-        int k, off = 0;
-
-        raster_surface_get(s, sample[i].x, sample[i].y, got);
-        for (k = 0; k < 4; k++) off |= abs((int)got[k] - (int)want[k]) > 8;
-        printf("@%s {\"x\":%d,\"y\":%d,\"got\":[%u,%u,%u,%u],\"want\":[%u,%u,%u]}\n", tag, sample[i].x, sample[i].y,
-               got[0], got[1], got[2], got[3], want[0], want[1], want[2]);
-        CHECKF(!off, "pixel (%d, %d) is %u,%u,%u,%u where Chrome paints %u,%u,%u: %s", sample[i].x, sample[i].y,
-               got[0], got[1], got[2], got[3], want[0], want[1], want[2], sample[i].why);
-    }
 }
 
 /* css-backgrounds-3 §4 "Rounded Corners" painted. Chrome for Testing 155.0.8059.84 gives every sample (headless,
@@ -55994,6 +56075,7 @@ int main(int argc, char **argv) {
        handed. It needs no realm either: the lists it rasterizes are ones this file states, which is what
        lets it separate the two FILL kinds by arithmetic rather than by a document. */
     display_list_raster_selftest();
+    display_list_path_selftest();
     /* AND core/paint/display_list.h's GLYPH KIND all the way to pixels, immediately after the fill it goes
        through and before the list fixture that appends one without drawing it. `face_outline_selftest` above
        is its reachability control: that row reaches the SAME face by the same entry, so an artifact where

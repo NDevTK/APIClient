@@ -10,6 +10,9 @@
 #include "check.h"
 #include "core/css/css_color.h"
 #include "core/css/css_length.h"
+#include "core/canvas/canvas_path.h"      /* the op stream a path mark's geometry is spelled in */
+#include "core/graphics/rasterizer.h"     /* RasterFillRule */
+#include "core/graphics/raster_stroke.h"  /* RasterLineCap, RasterLineJoin */
 #include "core/paint/display_list.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -35,6 +38,7 @@ static bool dl_kind_is_defined(DisplayMarkKind kind)
     case DISPLAY_MARK_GLYPH:
     case DISPLAY_MARK_GROUP_BEGIN:
     case DISPLAY_MARK_GROUP_END:
+    case DISPLAY_MARK_PATH:
     case DISPLAY_MARK_IMAGE:
         return true;
     }
@@ -59,6 +63,7 @@ static bool dl_colors_are_srgb(const DisplayMark *m)
        one colour is this field exactly as a fill's is — one sRGB colour the painter already ran CSS Color 4
        §11 "Converting Colors" on. */
     case DISPLAY_MARK_GLYPH:
+    case DISPLAY_MARK_PATH:
         return m->color.space == CSS_COLOR_SPACE_SRGB;
     case DISPLAY_MARK_BORDER:
         for (i = 0; i < 4; i++)
@@ -84,6 +89,7 @@ static bool dl_alphas_are_in_range(const DisplayMark *m)
     case DISPLAY_MARK_FILL_RECT:
     case DISPLAY_MARK_FILL_CANVAS:
     case DISPLAY_MARK_GLYPH:
+    case DISPLAY_MARK_PATH:
         return m->color.a >= 0.0 && m->color.a <= 1.0;
     case DISPLAY_MARK_BORDER:
         for (i = 0; i < 4; i++)
@@ -210,6 +216,8 @@ static bool dl_kind_has_rect(DisplayMarkKind kind)
        and never the source: the bitmap's own `w` and `h` are its natural dimensions in css-images-3 §4.1's
        sense, and the two differ whenever a used width scaled the image. */
     case DISPLAY_MARK_IMAGE:
+    /* A path's rectangle is the clip of the SVG viewport it is drawn in. */
+    case DISPLAY_MARK_PATH:
         return true;
     case DISPLAY_MARK_GLYPH:
     case DISPLAY_MARK_GROUP_BEGIN:
@@ -275,6 +283,13 @@ void display_list_seal(DisplayList *dl)
         dl->img = v;
         dl->img_cap = dl->img_n;
     }
+    if (dl->path_n < dl->path_cap) {
+        DisplayPath *v = dl->path_n ? lexbor_realloc(dl->path, dl->path_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->path_n == 0, "a display list could not give back its spare path capacity");
+        if (dl->path_n == 0) free(dl->path);
+        dl->path = v;
+        dl->path_cap = dl->path_n;
+    }
 }
 
 void display_list_init(DisplayList *dl)
@@ -284,6 +299,8 @@ void display_list_init(DisplayList *dl)
     dl->n = dl->cap = 0;
     dl->img = NULL;
     dl->img_n = dl->img_cap = 0;
+    dl->path = NULL;
+    dl->path_n = dl->path_cap = 0;
 }
 
 /* RELEASES BOTH ARRAYS — the marks and the PIXELS THE LIST OWNS. display_list.h's ownership paragraph says
@@ -300,6 +317,10 @@ void display_list_free(DisplayList *dl)
     free(dl->img);
     dl->img = NULL;
     dl->img_n = dl->img_cap = 0;
+    for (i = 0; i < dl->path_n; i++) free(dl->path[i].v);
+    free(dl->path);
+    dl->path = NULL;
+    dl->path_n = dl->path_cap = 0;
     free(dl->v);
     dl->v = NULL;
     dl->n = dl->cap = 0;
@@ -402,6 +423,67 @@ const DisplayBitmap *display_list_bitmap(const DisplayList *dl, uint32_t index)
             "owned",
             index, dl->img_n);
     return &dl->img[index];
+}
+
+/* The op stream is well formed: every op is one canvas_path.h defines but ARC, it ends on an op boundary, every
+   coordinate is finite, and a drawing op follows a MOVE. */
+static bool dl_path_ops_are_well_formed(const DisplayPath *p)
+{
+    size_t i = 0;
+    bool sub = false;
+
+    while (i < p->ops) {
+        CanvasPathOp op = (CanvasPathOp)(int)p->v[i];
+        int w = canvas_path_op_width(op);
+
+        if (op == CANVAS_PATH_OP_ARC || (size_t)w > p->ops - i) return false;
+        for (int k = 1; k < w; k++)
+            if (!isfinite(p->v[i + k])) return false;
+        if (op == CANVAS_PATH_OP_MOVE) sub = true;
+        else if (!sub) return false;
+        i += (size_t)w;
+    }
+    return true;
+}
+
+uint32_t display_list_add_path(DisplayList *dl, const DisplayPath *path)
+{
+    DisplayPath p = *path;
+    size_t n = (size_t)path->ops + path->dash_n;
+
+    DCHECK(dl != NULL && path != NULL && (n == 0 || path->v != NULL), "a path was added from nothing");
+    DCHECK(dl_path_ops_are_well_formed(path), "a path mark's op stream is not a MOVE-led, arc-free, finite "
+                                              "stream of canvas_path.h ops; svg_paint builds it so");
+    for (int k = 0; k < 6; k++) DCHECK(isfinite(path->m[k]), "a path mark's matrix is not finite");
+    DCHECK(path->fill_rule == RASTER_FILL_NONZERO || path->fill_rule == RASTER_FILL_EVENODD,
+           "a path mark's fill rule is not one of SVG 2 §13.4.2's two");
+    DCHECK(!path->stroke || (isfinite(path->width) && path->width > 0 && path->miter_limit >= 1 &&
+                             isfinite(path->miter_limit) && isfinite(path->dash_offset) &&
+                             path->cap <= RASTER_LINE_CAP_SQUARE && path->join <= RASTER_LINE_JOIN_BEVEL),
+           "a stroke path mark carries a width, miter limit, dash offset, cap or join SVG 2 §13.5 makes invalid; "
+           "a zero width strokes nothing and lays no mark");
+    for (size_t k = 0; k < path->dash_n; k++)
+        DCHECK(isfinite(path->v[path->ops + k]) && path->v[path->ops + k] >= 0,
+               "a path mark's dash length is negative or not finite, which SVG 2 §13.5.6 makes invalid");
+    p.v = n ? lexbor_malloc(n * sizeof *p.v) : NULL;
+    CHECK(n == 0 || p.v != NULL, "paint: OOM copying a path into a display list");
+    if (n) memcpy(p.v, path->v, n * sizeof *p.v);
+    if (dl->path_n == dl->path_cap) {
+        size_t cap = dl->path_cap ? dl->path_cap * 2 : 4;
+        DisplayPath *v = lexbor_realloc(dl->path, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM growing a display list's paths");
+        dl->path = v;
+        dl->path_cap = cap;
+    }
+    dl->path[dl->path_n] = p;
+    return (uint32_t)dl->path_n++;
+}
+
+const DisplayPath *display_list_path(const DisplayList *dl, uint32_t index)
+{
+    DCHECKF((size_t)index < dl->path_n, "a path mark names path %u of a list that holds %zu", index, dl->path_n);
+    return &dl->path[index];
 }
 
 size_t display_list_bitmap_count(const DisplayList *dl)
@@ -520,6 +602,9 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             "index a mark must carry, so a mark built with one this list has not issued was not built from "
             "that answer",
             mark->image.bitmap, dl->img_n);
+    DCHECKF(mark->kind != DISPLAY_MARK_PATH || (size_t)mark->path < dl->path_n,
+            "a path mark names path %u of a list that holds %zu; display_list_add_path answers the index",
+            mark->path, dl->path_n);
     DCHECKF(mark->kind != DISPLAY_MARK_IMAGE || image_orientation_is_valid((int)mark->image.orientation),
             "an image mark carries orientation %d; box_paint.c copies the image record's, one of EXIF's eight",
             (int)mark->image.orientation);
@@ -573,6 +658,10 @@ CssEnvSet display_list_env(const DisplayList *dl)
         case DISPLAY_MARK_IMAGE:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
             for (k = 0; k < 8; k++) env |= dl->v[i].radii[k / 2][k % 2].env;
+            break;
+        /* A path's geometry is placed by its viewport, whose box is `rect`. */
+        case DISPLAY_MARK_PATH:
+            for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
             break;
         case DISPLAY_MARK_BORDER:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;

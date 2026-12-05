@@ -255,6 +255,8 @@ typedef enum {
                                     that is composited at `opacity` (css-color-4 §3.3 "Transparency: the opacity
                                     property"); groups nest and every one is closed */
     DISPLAY_MARK_GROUP_END,
+    DISPLAY_MARK_PATH,           /* one SVG shape's fill or stroke (SVG 2 §13 "Painting"): the list's path
+                                    `path` names, painted in `color` and clipped to `rect` */
     DISPLAY_MARK_IMAGE           /* ONE image, composited into `rect`. CSS 2.1 §E.2 "Painting order" reaches an
                                     image at four separate items and this is the ONE kind all four want — see
                                     the header's own paragraph for why the pixels are the LIST's and the mark
@@ -375,6 +377,23 @@ typedef struct {
     ImageOrientation orientation;   /* core/image/image_orientation.h's TransformFromDefault into `rect` */
 } DisplayImage;
 
+/* One path, owned by the list: an SVG shape's equivalent path (SVG 2 §9.3 "Path data") in its user units and
+   the matrix to client CSS pixels, with what to do with it. `v` holds `ops` doubles of core/canvas/canvas_path.h's
+   op stream (no ARC: an SVG arc is converted to cubics when the path is built) and then `dash_n` dash lengths. A
+   fill is SVG 2 §13.4's, under `fill_rule`; a stroke is §13.5.7's stroke shape under the stroke fields, which
+   are user units, and is computed at raster time so its flattening matches the device scale. */
+typedef struct {
+    double  *v;
+    uint32_t ops;
+    uint32_t dash_n;
+    double   m[6];        /* a, b, c, d, e, f: x' = a·x + c·y + e, y' = b·x + d·y + f */
+    uint8_t  stroke;      /* 0 fill, 1 stroke */
+    uint8_t  fill_rule;   /* RasterFillRule */
+    uint8_t  cap;         /* RasterLineCap */
+    uint8_t  join;        /* RasterLineJoin */
+    double   width, miter_limit, dash_offset;
+} DisplayPath;
+
 /* ONE MARK. `rect` is x, y, width and height in CSSOM VIEW §6 "Extensions to the Element Interface"'s CLIENT
    COORDINATES, in that order — the same four numbers and the same order `element_view_bounding_box_px`
    answers, because that is where a box's rectangle comes from and two spellings of one rectangle is one
@@ -416,6 +435,8 @@ typedef struct {
     DisplayPx         radii[4][2];
     /* The GROUP_BEGIN kind's opacity, in [0, 1). */
     double            opacity;
+    /* The PATH kind's index into the list's own paths. */
+    uint32_t          path;
 } DisplayMark;
 
 /* A SEQUENCE OF MARKS, in the order CSS 2.1 §E.2 "Painting order" offered them. A zeroed struct is a valid
@@ -432,6 +453,10 @@ typedef struct {
     DisplayBitmap *img;
     size_t         img_n;
     size_t         img_cap;
+    /* The paths every `DISPLAY_MARK_PATH` names, owned here for the bitmaps' reason. */
+    DisplayPath   *path;
+    size_t         path_n;
+    size_t         path_cap;
 } DisplayList;
 
 void display_list_init(DisplayList *dl);
@@ -469,6 +494,12 @@ void display_list_fill_bitmap(DisplayList *dl, uint32_t index, const uint8_t *rg
    two halves of one append having come apart, and it is caught at the read rather than by a surface walking
    memory the list never owned. */
 const DisplayBitmap *display_list_bitmap(const DisplayList *dl, uint32_t index);
+
+/* Takes a copy of `path`, its `v` included, and answers the index a `DISPLAY_MARK_PATH` names it by. The op
+   stream is asserted well formed and arc-free, the matrix and stroke fields finite, the width positive. */
+uint32_t display_list_add_path(DisplayList *dl, const DisplayPath *path);
+/* The path a `DISPLAY_MARK_PATH` names; the index is asserted in range. */
+const DisplayPath *display_list_path(const DisplayList *dl, uint32_t index);
 
 /* HOW MANY BITMAPS THIS LIST OWNS — the denominator `DisplayImage`'s residual is read against, and the one
    number that tells a list holding N copies of one resource from a list holding N resources. */
