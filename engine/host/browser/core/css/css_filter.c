@@ -272,8 +272,7 @@ static void fl_put_color(FlBuf *b, const char *w, size_t n)
     }
     ok = css_color_parse(w, n, &c);
     DCHECK(ok, "filter-effects-1 §6.2: a drop-shadow colour the specified-value grammar admitted does not parse");
-    if (c.space == CSS_COLOR_SPACE_SRGB) css_color_serialize_srgb(&c, text);
-    else css_color_serialize_function(&c, text);
+    css_color_serialize_computed(&c, text);
     fl_puts(b, text);
 }
 

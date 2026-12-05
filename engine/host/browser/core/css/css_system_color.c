@@ -139,5 +139,6 @@ CssColor css_system_color(CssSystemColorId id)
     c.c[2] = (rgb & 0xffu) / 255.0;
     c.a = 1.0;
     c.missing = 0u;
+    c.legacy_srgb = true;
     return c;
 }

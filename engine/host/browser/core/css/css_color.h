@@ -57,6 +57,11 @@ typedef struct {
     double c[3];
     double a;
     unsigned missing;
+    /* §13.3's sRGB-interpolating colour: one of §16.2's sRGB values (hex, rgb(), rgba(), hsl(), hsla(), hwb(), a
+       named or system colour, `transparent`) resolved with no missing component, whose computed value §16.2.2
+       serializes as `rgb()`/`rgba()`. False for `color(srgb ...)` and a color-mix() result; a conversion to
+       another space clears it. */
+    bool legacy_srgb;
 } CssColor;
 
 #define CSS_COLOR_MISSING_ALPHA         (1u << 3)
@@ -134,6 +139,11 @@ size_t css_color_serialize_function(const CssColor *c, char out[CSS_COLOR_FUNCTI
    buffer is the same one that form needs. The colour must already be sRGB (§11's conversion is the caller's).
    Returns the length written, not counting the NUL. */
 size_t css_color_serialize_srgb(const CssColor *c, char out[CSS_COLOR_FUNCTION_MAX]);
+
+/* CSS Color 4 §16's serialization of a computed or used colour: §16.2.2's legacy form for an sRGB-interpolating
+   colour (`legacy_srgb`), and the colour's own function form otherwise (§16.5's `color(srgb ...)` included).
+   Returns the length written, not counting the NUL. */
+size_t css_color_serialize_computed(const CssColor *c, char out[CSS_COLOR_FUNCTION_MAX]);
 
 /* §13.6 "Hue Interpolation"'s four algorithms; §13.3 makes `shorter` the default. */
 typedef enum {

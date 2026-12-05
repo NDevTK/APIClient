@@ -42,7 +42,7 @@
 #include "core/css/css_value_parse.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
-const CssColor CSS_COLOR_OPAQUE_BLACK = { CSS_COLOR_SPACE_SRGB, { 0.0, 0.0, 0.0 }, 1.0, 0u };
+const CssColor CSS_COLOR_OPAQUE_BLACK = { CSS_COLOR_SPACE_SRGB, { 0.0, 0.0, 0.0 }, 1.0, 0u, true };
 
 /* ---- CSS Color 4 §6.1's NAMED COLORS -------------------------------------------------------------------------
  *
@@ -389,6 +389,7 @@ static bool css_color_legacy_polar(CssColorSpace space, const lxb_css_value_hue_
 
     out->space = space;
     out->missing = 0u;
+    out->legacy_srgb = false;
     css_color_component(out, 0, css_hue_degrees(h, &missing), missing);
     css_color_component(out, 1, css_percentage(p1, &missing), missing);
     css_color_component(out, 2, css_percentage(p2, &missing), missing);
@@ -396,6 +397,7 @@ static bool css_color_legacy_polar(CssColorSpace space, const lxb_css_value_hue_
     if (out->missing & ~CSS_COLOR_MISSING_ALPHA) return true;
     css_color_convert(out, CSS_COLOR_SPACE_SRGB);
     for (i = 0; i < 3; i++) out->c[i] = css_clamp01(out->c[i]);
+    out->legacy_srgb = out->missing == 0u;
     return true;
 }
 
@@ -410,6 +412,7 @@ static bool css_color_srgb(const double rgb[3], double alpha, CssColor *out)
     out->c[2] = rgb[2];
     out->a = alpha;
     out->missing = 0u;
+    out->legacy_srgb = true;
     return true;
 }
 
@@ -475,6 +478,7 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, CssColor *out)
         if (missing) out->missing |= CSS_COLOR_MISSING_COMPONENT(2);
         out->a = css_alpha(&c->u.rgb.a, &missing);
         if (missing) out->missing |= CSS_COLOR_MISSING_ALPHA;
+        out->legacy_srgb = out->missing == 0u;
         return true;
 
     case LXB_CSS_VALUE_HSL: case LXB_CSS_VALUE_HSLA:
@@ -493,6 +497,7 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, CssColor *out)
 
         out->space = ok ? CSS_COLOR_SPACE_OKLAB : CSS_COLOR_SPACE_LAB;
         out->missing = 0u;
+        out->legacy_srgb = false;
         v = css_lab_component(&c->u.lab.l, l100, &missing);
         css_color_component(out, 0, css_clamp(v, 0.0, l100), missing);
         v = css_lab_component(&c->u.lab.a, ab100, &missing);
@@ -509,6 +514,7 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, CssColor *out)
 
         out->space = ok ? CSS_COLOR_SPACE_OKLCH : CSS_COLOR_SPACE_LCH;
         out->missing = 0u;
+        out->legacy_srgb = false;
         v = css_lab_component(&c->u.lch.l, l100, &missing);
         css_color_component(out, 0, css_clamp(v, 0.0, l100), missing);
         v = css_lab_component(&c->u.lch.c, c100, &missing);
@@ -664,7 +670,7 @@ static CssColorFnResult css_color_parse_function(const char *text, size_t len, C
 {
     lxb_css_syntax_tokenizer_t *tkz;
     const lxb_css_syntax_token_t *t;
-    CssColor c = { CSS_COLOR_SPACE_SRGB, { 0.0, 0.0, 0.0 }, 1.0, 0u };
+    CssColor c = { CSS_COLOR_SPACE_SRGB, { 0.0, 0.0, 0.0 }, 1.0, 0u, false };
     CssColorFnResult res = CSS_COLOR_FN_FAILURE;
     double value;
     bool missing;
@@ -821,6 +827,7 @@ void css_color_convert(CssColor *c, CssColorSpace dest)
     /* The last step's "This may produce missing components": §4.4's powerless ones in the result. */
     c->missing |= css_color_space_from_xyz_d65(dest, xyz, c->c);
     c->space = dest;
+    c->legacy_srgb = false;
 }
 
 /* HTML §4.10.5.1.14 step 4.2's rounding: into the range 0 to 255 inclusive, to the nearest integer with a tie
@@ -1015,6 +1022,15 @@ size_t css_color_serialize_srgb(const CssColor *c, char out[CSS_COLOR_FUNCTION_M
     out[len++] = ')';
     out[len] = 0;
     return len;
+}
+
+size_t css_color_serialize_computed(const CssColor *c, char out[CSS_COLOR_FUNCTION_MAX])
+{
+    DCHECK(c != NULL, "css color: a computed-colour serialization was asked for with no colour");
+    DCHECKF(!c->legacy_srgb || (c->space == CSS_COLOR_SPACE_SRGB && c->missing == 0u),
+            "an sRGB-interpolating colour in space %d with missing components %#x; only a legacy sRGB value with "
+            "none is one, and a conversion clears the flag", (int)c->space, c->missing);
+    return c->legacy_srgb ? css_color_serialize_srgb(c, out) : css_color_serialize_function(c, out);
 }
 
 /* `text` appended to `out` at `len`, answering the new length. */

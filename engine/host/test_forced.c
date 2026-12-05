@@ -47697,6 +47697,7 @@ static CssColor tf_dlr_srgb(double r, double g, double b, double a)
     c.c[0] = r; c.c[1] = g; c.c[2] = b;
     c.a = a;
     c.missing = 0u;
+    c.legacy_srgb = true;
     return c;
 }
 
