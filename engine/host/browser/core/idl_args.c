@@ -5697,6 +5697,19 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 /* Outcome 1's list is being built by idl_seq_unknown, parked inside it. */
                 t = IDL_SEQUENCE_OBJECT;
             } else if (concolic_is(a)) {
+                /* The outcomes the value's type facet admits: the dictionary for null, undefined or an Object,
+                   the sequence for an Object, the TypeError for any other type. Each admitted set is its own
+                   question, so a completion index means one outcome under one key. */
+                static const char *const OVL_OPS[8] = {
+                    [1 | 2 | 4] = "§3.6 (sequence, dictionary) overload entry",
+                    [1 | 2] = "§3.6 (sequence, dictionary) overload entry over an Object or nullish",
+                    [1 | 4] = "§3.6 (sequence, dictionary) overload entry over a nullish or primitive",
+                };
+                const unsigned objs = CONCOLIC_TYF_OBJECT | CONCOLIC_TYF_FUNCTION,
+                               nullish = CONCOLIC_TYF_NULL | CONCOLIC_TYF_UNDEFINED;
+                const unsigned files[3] = { objs | nullish, objs, CONCOLIC_TYF_ALL & ~objs & ~nullish };
+                unsigned ty = concolic_operand_types(a), admitted = 0;
+                int outs[3], n_out = 0, k, choice = 0;
                 JSValue ex = concolic_example(ctx, a);
                 int arm = 0, real, ex_arm;
 
@@ -5720,14 +5733,28 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                      : ex_arm >= 0                                      ? 0
                                                                         : JS_OUTCOME_REAL_UNSTATED;
                 JS_FreeValue(ctx, ex);
-                /* `cb_result` is this machine's outstanding answer and step_fork_run takes no `in` to hand it
-                   to, so it is released HERE — the sibling's snapshot is taken at this return and nothing of
-                   the caller's may be live across it. */
-                JS_FreeValue(ctx, cb_result);
-                cb_result = JS_UNDEFINED;
-                r = step_fork_run(ctx, &s->hdr, a, "§3.6 (sequence, dictionary) overload entry", 3, real,
-                                  &arm);
-                if (r) return r;
+                for (k = 0; k < 3; k++)
+                    if (ty & files[k]) { admitted |= 1u << k; outs[n_out++] = k; }
+                DCHECK(n_out > 0, "an unknown reached §3.6's (sequence, dictionary) split with a type facet that "
+                                  "admits no type — the flow that excluded every type is infeasible");
+                if (n_out == 1) {
+                    arm = outs[0];
+                } else {
+                    DCHECK(OVL_OPS[admitted] != NULL, "a type facet reached an admitted outcome set of §3.6's "
+                                                      "(sequence, dictionary) split that names no fork");
+                    for (k = 0; k < n_out; k++)
+                        if (outs[k] == real) break;
+                    real = k < n_out ? k : JS_OUTCOME_REAL_UNSTATED;
+                    /* `cb_result` is this machine's outstanding answer and step_fork_run takes no `in` to hand
+                       it to, so it is released HERE — the sibling's snapshot is taken at this return and nothing
+                       of the caller's may be live across it. */
+                    JS_FreeValue(ctx, cb_result);
+                    cb_result = JS_UNDEFINED;
+                    r = step_fork_run(ctx, &s->hdr, a, OVL_OPS[admitted], n_out, real, &choice);
+                    if (r) return r;
+                    arm = outs[choice];
+                    concolic_type_facet_file(a, files[arm]);
+                }
                 if (arm == 2) {
                     /* STEP 12.20 ITSELF, and it is the page's own TypeError rather than an assert: the
                        standard reaches this for a real string too, so nothing about this engine's logic is
@@ -5736,8 +5763,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     return JS_STEP_ABRUPT;
                 }
                 /* Outcome 1 is an Object with a callable @@iterator, so it is §3.2.21's conversion over the
-                   unknown, step 1's Object test then answered by the facet filed here. */
-                if (arm == 1) concolic_type_facet_file(a, CONCOLIC_TYF_OBJECT | CONCOLIC_TYF_FUNCTION);
+                   unknown, step 1's Object test then answered by the facet filed above. */
                 t = arm == 1 ? IDL_SEQUENCE_OBJECT : IDL_DICT;
             } else if (JS_IsNull(a) || JS_IsUndefined(a)) {
                 /* Step 12's FIRST clause ("V is undefined, and there is an entry whose list of optionality
