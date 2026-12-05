@@ -437,7 +437,18 @@ bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_
     vhea = ot_find(m, num_tables, OT_TAG('v', 'h', 'e', 'a'));
     vmtx = ot_find(m, num_tables, OT_TAG('v', 'm', 't', 'x'));
     os2 = ot_find(m, num_tables, OT_TAG('O', 'S', '/', '2'));
-    m->has_os2 = os2.found;
+    /* 'OS/2' — OS/2 and Windows Metrics Table's version 0 fields end at usWinDescent, byte 78. A shorter table
+       is read as absent, as FreeType (ttload.c tt_face_load_os2, which reads a 78-byte frame) treats a table it
+       cannot load. */
+    m->has_os2 = os2.found && os2.len >= 78;
+    if (m->has_os2) {
+        m->os2_fs_selection = ot_u16(m, os2.off + 62);
+        m->os2_typo_ascender = (int16_t)ot_u16(m, os2.off + 68);
+        m->os2_typo_descender = (int16_t)ot_u16(m, os2.off + 70);
+        m->os2_typo_line_gap = (int16_t)ot_u16(m, os2.off + 72);
+        m->os2_win_ascent = ot_u16(m, os2.off + 74);
+        m->os2_win_descent = ot_u16(m, os2.off + 76);
+    }
     post = ot_find(m, num_tables, OT_TAG('p', 'o', 's', 't'));
 
     if (!head.found || !maxp.found || !hhea.found || !hmtx.found || !cmap.found)

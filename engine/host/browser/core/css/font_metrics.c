@@ -49,15 +49,12 @@ static CssPx font_metrics_blink_round(const char *op, CssPx v)
     return css_px_atom(op, &v, 1, floor(v.px + 0.5));
 }
 
-/* §6.1.1's ASSUMED X-HEIGHT, in the section's own words: "in the cases where it is impossible or impractical
-   to determine the x-height, a value of 0.5em must be assumed". THE ANTECEDENT SURVIVED THE FACE, and for a
-   reason that is checkable rather than asserted: an x-height is 'OS/2' — OS/2 and Windows Metrics Table's
-   `sxHeight`, and no installed face carries 'OS/2' at all — engine/fontsubset.mjs lists every table it
-   drops and why, and 'OS/2' is dropped because nothing reads it.
-   So this is still a citation and not a calibration.
-   IT IS NOT DERIVABLE FROM THE "0" GLYPH'S ADVANCE, which the face below MEASURES. The two numbers were equal
-   only while both were §6.1.1's own assumptions for a user agent that could measure neither, and they are not
-   equal any more: this stays 0.5 and the advance of "0" is whatever the face says. */
+/* §6.1.1's assumed x-height: "in the cases where it is impossible or impractical to determine the x-height, a
+   value of 0.5em must be assumed". It is not the "0" glyph's advance, which the face measures.
+   Named residual. Not covered: the face's own x-height, which Chrome's scaler takes from 'OS/2'.sxHeight or else
+   the 'x' glyph's bounding box (SkScalerContext_FreeType::generateFontMetrics). Next diff builds: that rule per
+   installed face, the bounding box from HarfBuzz's glyph extents. Absence shows as: `1ex` resolving to half the
+   em where Chrome 155 resolves the face's own x-height. */
 double font_metrics_x_height_em(void)
 {
     return 0.5;
@@ -176,29 +173,7 @@ double font_metrics_typical_advance_measure_em(InstalledFont font, uint32_t code
     return 0.0;
 }
 
-/* CSS 2.2 §10.8.1 "Leading and half-leading"'s `A` AND `D`, READ OFF THE FACE — "CSS assumes that every font
-   has font metrics that specify a characteristic height above the baseline and a depth below it. In this
-   section we use A to mean that height (for a given font at a given size) and D the depth."
-   THEY WERE PICKED CONSTANTS AND THEY ARE NOT ANY MORE, and the sentence that changed it is §10.8.1's own
-   note, which names the tables and their order: "It is recommended that implementations that use OpenType or
-   TrueType fonts use the metrics 'sTypoAscender' and 'sTypoDescender' from the font's OS/2 table for A and D
-   (after scaling to the current element's font size). IN THE ABSENCE OF THESE METRICS, the 'Ascent' and
-   'Descent' metrics from the HHEA table should be used." The face this engine ships carries 'hhea' and no
-   'OS/2', so the note's second sentence is not a fallback taken for convenience — it is the branch the note
-   states for exactly this face, and a picked constant beside it would be the plausible number CLAUDE.md's NO
-   STUBS forbids where the spec computes a real one. That the pair used to be picked is why the asserts below
-   read as they do: each one was written to keep two INVENTED numbers describing one face, and every one of
-   them now checks a face against a spec instead — which is strictly the stronger test and is why none of them
-   was deleted with the constants.
-   THE SIGN FLIP IS THE ONE PLACE THE TWO VOCABULARIES DISAGREE. OpenType's 'hhea'.descender is an FWORD
-   measured UP from the baseline, so an ordinary face's is negative; §10.8.1's `D` is "a depth below" it and is
-   positive. Negating here rather than at each reader is what keeps the assert below ("a face whose depth is
-   negative has its baseline outside its own em box") a statement about the FACE and not about a sign
-   convention.
-   `A` IS STILL A FACT AND NOT A DERIVATION, which is why each face has its two CSS_ENV_* rows. core/frame/
-   viewport.h's test is whether the model picked one point out of a range the environment leaves free, and it
-   did: what is picked is the FACE, and a reader with a different face for the family reads a different `1cap`
-   against the same `fontSize`. */
+/* The face's underline position and thickness ('post'), in ems; false when the face has no 'post'. */
 bool font_metrics_underline_em(InstalledFont font, double *offset, double *thickness)
 {
     const OpenTypeMetrics *face = installed_font_metrics(font);
@@ -210,40 +185,61 @@ bool font_metrics_underline_em(InstalledFont font, double *offset, double *thick
     return true;
 }
 
+/* A face's ascender, descender (negative below the baseline) and line gap in design units, as the followed
+   Chrome's scaler takes them: Skia's SkScalerContext_FreeType::generateFontMetrics uses 'OS/2'.sTypo* when
+   fsSelection's USE_TYPO_METRICS bit (7) is set and FreeType's face->ascender, descender and height otherwise,
+   which FreeType's sfnt_load_face (sfobjs.c) takes from 'hhea' and, when both 'hhea' values are zero, from
+   'OS/2'.sTypo* if either is non-zero, else from usWinAscent/usWinDescent with no gap. CSS 2.2 §10.8.1's note
+   recommends sTypo* first; Chrome 155 differs measurably (Noto Sans CJK JP's `normal` line is 24px at 16px,
+   'hhea''s 1160 + 288 per 1000, where sTypo*'s 880 + 120 would give 16px), and the engine follows Chrome. */
+typedef struct { int ascender, descender, line_gap; } FontVerticalMetrics;
+
+static FontVerticalMetrics font_vertical_metrics(const OpenTypeMetrics *face)
+{
+    FontVerticalMetrics v = { face->hhea_ascender, face->hhea_descender, face->hhea_line_gap };
+
+    if (face->has_os2 && (face->os2_fs_selection & 0x80u)) {
+        v.ascender = face->os2_typo_ascender;
+        v.descender = face->os2_typo_descender;
+        v.line_gap = face->os2_typo_line_gap;
+    } else if (v.ascender == 0 && v.descender == 0 && face->has_os2) {
+        if (face->os2_typo_ascender != 0 || face->os2_typo_descender != 0) {
+            v.ascender = face->os2_typo_ascender;
+            v.descender = face->os2_typo_descender;
+            v.line_gap = face->os2_typo_line_gap;
+        } else {
+            v.ascender = face->os2_win_ascent;
+            v.descender = -(int)face->os2_win_descent;
+            v.line_gap = 0;
+        }
+    }
+    return v;
+}
+
 double font_metrics_ascent_em(InstalledFont font)
 {
     const OpenTypeMetrics *face = installed_font_metrics(font);
 
-    DCHECK(!face->has_os2,
-           "an installed face carries an 'OS/2' — OS/2 and Windows Metrics Table, and CSS 2.2 §10.8.1 "
-           "\"Leading and half-leading\"'s note prefers ITS metrics for `A` and `D`: \"use the metrics "
-           "'sTypoAscender' and 'sTypoDescender' from the font's OS/2 table ... In the absence of these "
-           "metrics, the 'Ascent' and 'Descent' metrics from the HHEA table should be used\". This entry reads "
-           "'hhea', which is the ABSENCE branch, so a face with 'OS/2' is being measured through the spec's "
-           "second choice. BUILD sTypoAscender/sTypoDescender in core/fonts/open_type_metrics.c and prefer "
-           "them here — the flag that fired is the one that exists so this cannot happen quietly");
-    return (double)face->hhea_ascender / face->units_per_em;
+    return (double)font_vertical_metrics(face).ascender / face->units_per_em;
 }
 
 double font_metrics_descent_em(InstalledFont font)
 {
     const OpenTypeMetrics *face = installed_font_metrics(font);
 
-    DCHECK(!face->has_os2,
-           "an installed face carries an 'OS/2' table whose sTypoDescender CSS 2.2 §10.8.1's note "
-           "prefers over the 'hhea' Descent this entry reads — the same branch the ascent above names");
-    /* NEGATED: an FWORD measured up from the baseline becomes §10.8.1's depth below it. */
-    return (double)-face->hhea_descender / face->units_per_em;
+    /* Negated: a descender measured up from the baseline becomes §10.8.1's depth below it. */
+    return (double)-font_vertical_metrics(face).descender / face->units_per_em;
 }
 
 double font_metrics_line_gap_em(InstalledFont font)
 {
     const OpenTypeMetrics *face = installed_font_metrics(font);
+    int gap = font_vertical_metrics(face).line_gap;
 
-    DCHECK(face->hhea_line_gap >= 0,
-           "an installed face's 'hhea'.lineGap is negative — the line spacing adds it, so a negative gap "
-           "would set lines closer than their own ascent and descent");
-    return (double)face->hhea_line_gap / face->units_per_em;
+    DCHECKF(gap >= 0,
+            "installed face %s has a negative line gap (%d design units); the line spacing adds it, so lines "
+            "would be set closer than their own ascent and descent", installed_font_family(font), gap);
+    return (double)gap / face->units_per_em;
 }
 
 CssPx font_metrics_ascent_px(JSContext *realm, InstalledFont font, CssPx font_size)
@@ -258,13 +254,8 @@ CssPx font_metrics_ascent_px(JSContext *realm, InstalledFont font, CssPx font_si
               "that is no navigable's ACTIVE document reaches this exactly as core/css/font_size_functions.c's "
               "`medium` does and takes the same answer");
     DCHECK(font_metrics_ascent_em(font) >= font_metrics_x_height_em(),
-           "an installed face's ascent is BELOW the x-height css-values-4 §6.1.1 assumes for it. No "
-           "face has a characteristic height above the baseline smaller than the height of its own lowercase "
-           "letters, so the measured metric and the assumed one no longer describe one face — and the "
-           "consequence is visible in the units §6.1.1 defines over them: an undeterminable cap-height falls "
-           "back to the ascent, so a `1cap` box would come out SHORTER than a `1ex` one. The x-height is "
-           "§6.1.1's assumption because the shipped face has no 'OS/2'.sxHeight to measure; a face whose own "
-           "ascent falls under half an em is one for which that assumption is the wrong one");
+           "an installed face's ascent is below the x-height css-values-4 §6.1.1 assumes for it, so a `1cap` "
+           "box (an undeterminable cap-height falls back to the ascent) would be shorter than a `1ex` one");
     /* THE PRODUCT IS FORMED HERE so the two facts are unioned by css_length.h's arithmetic rather than by
        whichever caller remembered to: the answer is a joint function of the reader's font size, which the
        operand already carries, and of this user agent's face. */
@@ -280,21 +271,6 @@ CssPx font_metrics_normal_line_height_px(JSContext *realm, InstalledFont font, C
         DFAIL("CSS 2.1 §10.8.1 (Leading and half-leading)'s `AD` was asked for with no realm — the same "
               "question the ascent above answers, for the same reason: the two metrics are a source key each, "
               "and a key is keyed on the document that read it");
-    /* §10.8's OWN RECOMMENDATION, ASSERTED OVER THE PAIR — "we recommend a used value for 'normal' between
-       1.0 to 1.2". It is a statement about the SUM, which is why it could not be checked where `A` was picked
-       and is checked here, at the one place the sum is formed. A user agent is permitted to disagree with a
-       recommendation; what it must not do is disagree by ACCIDENT, which is what an unasserted pair of picked
-       numbers drifting apart would be. The bounds are inclusive because the spec's "between 1.0 to 1.2" names
-       both endpoints as acceptable values rather than as strict limits. */
-    DCHECK(font_metrics_ascent_em(font) + font_metrics_descent_em(font) >= 1.0 &&
-               font_metrics_ascent_em(font) + font_metrics_descent_em(font) <= 1.2,
-           "an installed face's `A` and `D` sum to a `normal` line height OUTSIDE the range CSS 2.1 "
-           "§10.8 recommends — \"we recommend a used value for 'normal' between 1.0 to 1.2\". Under 1.0 "
-           "successive lines overlap at the default font size and over 1.2 every block of text on every page "
-           "is loosely set. The pair is no longer picked, so this is no longer a number to move: it is a "
-           "statement about an installed FACE, and a face outside the range is a "
-           "face this user agent should not be installing — or a `normal` this engine states its "
-           "disagreement about on purpose, here");
     /* §10.8.1's "AD = A + D, the distance from the top to the bottom", plus the face's line gap, each rounded
        as font_metrics_blink_round says. The sum is formed over lengths rather than ratios so that every fact
        reaches the result — a page reads the ascent through `1cap` and the sum through `1lh`, and a domain
@@ -313,12 +289,7 @@ CssPx font_metrics_descent_px(JSContext *realm, InstalledFont font, CssPx font_s
         DFAIL("CSS 2.2 §10.8.1 (Leading and half-leading)'s `D` was asked for with no realm — the same "
               "question the ascent above answers, for the same reason: the two metrics are a source key each, "
               "and a key is keyed on the document that read it");
-    /* THE SUM'S BOUND IS ASSERTED WHERE THE SUM IS FORMED and not here, because §10.8's recommendation is a
-       statement about `normal` and therefore about `AD` — a bound restated over one term would be this file
-       deciding how the pair splits, which is exactly the free choice the two picked numbers ARE. What is
-       asserted about `D` alone is the one thing §10.8.1's own definition fixes: it is a DEPTH BELOW the
-       baseline, so a face whose depth is negative has its baseline outside its own em box and every A' / D'
-       split below it comes out on the wrong side of the line. */
+    /* §10.8.1's `D` is a depth below the baseline. */
     DCHECK(font_metrics_descent_em(font) >= 0.0,
            "an installed face's `D` is NEGATIVE. CSS 2.2 §10.8.1 defines it as \"a depth below\" "
            "the baseline, so a negative one puts the baseline below the bottom of the face and makes every "

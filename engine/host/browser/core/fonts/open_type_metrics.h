@@ -60,22 +60,11 @@ typedef struct {
     uint16_t number_of_h_metrics;  /* 'hhea'.numberOfHMetrics, 1..num_glyphs */
     size_t   hmtx;                 /* 'hmtx', >= 4*number_of_h_metrics + 2*(num_glyphs-number_of_h_metrics) */
 
-    /* 'hhea'.ascender and 'hhea'.descender, in FONT DESIGN UNITS — OpenType's own FWORDs, so the descender is
-       NEGATIVE for a face whose glyphs go below the baseline and this pair is not a CSS metric until a caller
-       divides by units_per_em and flips the sign of the second.
-       WHY THIS TABLE AND NOT 'OS/2'. CSS 2.2 §10.8.1 "Leading and half-leading"'s note states the preference
-       and the fallback in one sentence: "It is recommended that implementations that use OpenType or TrueType
-       fonts use the metrics 'sTypoAscender' and 'sTypoDescender' from the font's OS/2 table for A and D (after
-       scaling to the current element's font size). In the absence of these metrics, the 'Ascent' and 'Descent'
-       metrics from the HHEA table should be used." OpenType's own 'hhea' chapter agrees from the other side —
-       "the ascender, descender and linegap values in this table are Apple specific ... The sTypoAscender,
-       sTypoDescender and sTypoLineGap fields in the OS/2 table are used on the Windows platform, and are
-       recommended for new text-layout implementations". So these two are the FALLBACK, correct only for a face
-       with no 'OS/2', which is why the flag below exists rather than a comment saying to remember. */
+    /* 'hhea'.ascender, descender and lineGap, in font design units: OpenType FWORDs, so the descender is
+       negative for a face whose glyphs go below the baseline. Which of these and the 'OS/2' ones a face's
+       CSS metrics come from is core/css/font_metrics.c's choice. */
     int16_t  hhea_ascender;
     int16_t  hhea_descender;
-    /* 'hhea'.lineGap, the FWORD after the descender: the third term of the line spacing core/css/font_metrics.c
-       builds `normal` from. */
     int16_t  hhea_line_gap;
 
     /* 'post' — PostScript Table's underlinePosition (the top of the underline, in font units above the baseline,
@@ -85,13 +74,16 @@ typedef struct {
     int16_t  underline_position;
     int16_t  underline_thickness;
 
-    /* DOES THIS FACE CARRY 'OS/2' — OS/2 and Windows Metrics Table. It is the one table this component notices
-       and does not read, and the asymmetry is deliberate: a reader of the pair above is taking §10.8.1's note's
-       FALLBACK, and it may only do that "in the absence of these metrics". A face that has 'OS/2' therefore
-       makes that reader wrong, and this flag is what lets it CRASH instead of quietly answering off the second
-       choice. Reading sTypoAscender/sTypoDescender is the work that flag names; nothing here reads them yet,
-       and a field written with no reader would be the mirror defect. */
+    /* 'OS/2' — OS/2 and Windows Metrics Table's vertical metrics, read only where `has_os2`: the face carries
+       the table with at least its version 0 fields (78 bytes). core/css/font_metrics.c chooses among these and
+       the 'hhea' three as the followed Chrome's scaler does. */
     bool     has_os2;
+    uint16_t os2_fs_selection;     /* bit 7 is USE_TYPO_METRICS */
+    int16_t  os2_typo_ascender;
+    int16_t  os2_typo_descender;
+    int16_t  os2_typo_line_gap;
+    uint16_t os2_win_ascent;
+    uint16_t os2_win_descent;      /* positive below the baseline, unlike the two descenders */
 
     uint16_t cmap_format;          /* 4 (Segment mapping to delta values) or 12 (Segmented coverage) */
     size_t   cmap_sub;             /* the selected subtable */

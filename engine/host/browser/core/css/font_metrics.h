@@ -10,24 +10,11 @@
  * core/fonts/font_matching.h answers which installed face that is, and which draws each character; every
  * entry here takes the face it measures, so a caller cannot measure one face and draw another.
  *
- * AND THAT FACE CARRIES THE TABLES A MEASUREMENT NEEDS AND NO OTHERS, WHICH IS WHAT SPLITS THIS FILE IN THREE.
- * Every installed face carries 'head', 'maxp', 'hhea', 'hmtx' and 'cmap' and no 'OS/2', and every
- * metric below falls into exactly one of three cases, decided by which table it lives in and by which sentence
- * of which spec answers when that table is absent. This is checkable in one command rather than taken on
- * trust: engine/fontsubset.mjs lists the tables the subset keeps, and 'OS/2' is not among them.
- * THIS SENTENCE CALLED THE FACE `a metrics-only sfnt` AND IS REWRITTEN RATHER THAN DELETED, because a reader
- * who re-derives that phrase from the three cases below will write it again. It was true of the face and is
- * not: the subset now keeps 'glyf' and 'loca' as well, which is what the outline entry at the foot of this
- * header reads. The THREE CASES are untouched by that — none of them is an outline — so what went stale is
- * the adjective and not the argument, and the argument is why the adjective was never load-bearing.
- *   AN ADVANCE MEASURE is 'hmtx', which the face carries, so it is MEASURED — for every Unicode scalar value,
- *     .notdef included.
- *   CSS 2.1 §10.8.1's `A` and `D` are 'OS/2'.sTypoAscender/sTypoDescender by that section's own note, which
- *     names 'hhea'.ascender/descender for "the absence of these metrics" — and the face carries 'hhea' and no
- *     'OS/2', so they are MEASURED too, through the note's own second branch. The absence is asserted rather
- *     than remembered; see below.
- *   THE X-HEIGHT is 'OS/2'.sxHeight, for which §10.8.1's note offers no second table and the face offers no
- *     first one, so it is the one metric here that is still §6.1.1's ASSUMPTION.
+ * Where each metric comes from:
+ *   An advance measure is 'hmtx', measured for every Unicode scalar value, .notdef included.
+ *   CSS 2.2 §10.8.1's `A` and `D` and the line gap are the face's vertical metrics as the followed Chrome's
+ *     scaler chooses them from 'hhea' and 'OS/2' (font_metrics.c's font_vertical_metrics).
+ *   The x-height is §6.1.1's assumption, a named residual at font_metrics_x_height_em.
  * SO §6.1.1's MUST-ASSUME BRANCH IS STILL LIVE, FOR THE X-HEIGHT ALWAYS AND FOR THE TWO ADVANCES WHEN THE FACE
  * CANNOT SUPPLY THE GLYPH. It states, for three of its metrics, what MUST be assumed when the metric cannot be
  * obtained, and the antecedent it states is literally true here rather than approximately:
@@ -37,11 +24,8 @@
  *            it must be assumed to be 0.5em WIDE BY 1em TALL."
  *   `ic`  — "In the cases where it is impossible or impractical to determine the ideographic advance measure,
  *            it must be assumed to be 1em."
- * Each is a MUST over an antecedent about the user agent's ability to measure. THE FIRST OF THE THREE IS STILL
- * THIS ENGINE'S ANSWER and the other two ARE NOT ANY MORE, and the difference is which table the metric lives
- * in: the x-height is a height and the shipped face carries no 'OS/2', while the "0" and "水" advances are
- * 'hmtx' entries the face does carry — so `ch` and `ic` are measured whenever the face has the glyph and take
- * the assumed value only when it does not. `font_metrics_typical_advance_measure_em` below is where that
+ * The first is this engine's answer (the residual above); `ch` and `ic` are measured whenever the face has the
+ * glyph and take the assumed value only when it does not. `font_metrics_typical_advance_measure_em` below is where that
  * antecedent is decided, per glyph and per direction, by asking the face rather than by assuming once.
  *
  * WHICH IS ALSO WHY THE X-HEIGHT CARRIES NO ENVIRONMENT FACT, and that is a decision with a test rather than
@@ -98,17 +82,9 @@
  * metrics that specify a characteristic height above the baseline and a depth below it. In this section we use
  * A to mean that height (for a given font at a given size) and D the depth." CSS ASSUMES IT AND FIXES NOTHING
  * ABOUT IT: §10.8 says "the height and depth of the font above and below the baseline are assumed to be
- * metrics that are contained in the font", and §10.8.1's own note says which metrics and in what order — "It
- * is recommended that implementations that use OpenType or TrueType fonts use the metrics 'sTypoAscender' and
- * 'sTypoDescender' from the font's OS/2 table for A and D (after scaling to the current element's font size).
- * In the absence of these metrics, the 'Ascent' and 'Descent' metrics from the HHEA table should be used."
- * SO IT IS READ OFF THE FACE, THROUGH THE NOTE'S OWN SECOND BRANCH. The metrics-only sfnt this engine ships
- * carries 'hhea' and no 'OS/2', which is the note's "absence of these metrics" exactly, so `A` and `D` are
- * 'hhea'.ascender and 'hhea'.descender divided by 'head'.unitsPerEm — a measurement, not a chosen point.
- * THE ABSENCE IS ASSERTED AND NOT ASSUMED: core/fonts/open_type_metrics.h records whether the face carries
- * 'OS/2' at all, and reading the fallback pair off a face that has one CRASHES, naming sTypoAscender and
- * sTypoDescender as the thing to build. That is what keeps "the shipped face has no OS/2" a checked fact
- * rather than a remembered one.
+ * metrics that are contained in the font", and §10.8.1's note recommends 'OS/2'.sTypoAscender/sTypoDescender
+ * and then 'hhea'. The engine reads them as Chrome's scaler does (font_metrics.c), which differs from the note's
+ * order where a face has 'OS/2' without USE_TYPO_METRICS.
  * IT IS STILL A FACT IN core/frame/viewport.h's SENSE, and that test is what decides the signature rather
  * than whether a human typed the number. The model picked one point out of a range the environment leaves
  * free — the point it picked is now the FACE rather than the ratio — and a page reads the result: `width:
@@ -134,14 +110,10 @@
  * measured UP from the baseline, so an ordinary face's is negative, while §10.8.1's `D` is "a depth below" it
  * and is positive. One negation at the read keeps every assert below a statement about the face rather than
  * about a convention.
- * AND `AD` IS WHERE §10.8's OWN RECOMMENDATION IS AN ASSERT: "we recommend a used value for 'normal' between
- * 1.0 to 1.2" is a statement about the SUM, so it could not be checked over `A` alone and is checked over the
- * pair, where the sum is formed. Now that the pair is measured rather than chosen, that assert stopped being
- * a check on two typed numbers and became a check on the SHIPPED FACE — a face whose `AD` leaves the range is
- * one this user agent should not be defaulting to, and it crashes at the point the number would first be
- * reported. §6.1.1's assumed x-height bounds `A` from below in the same way.
+ * §10.8 recommends a `normal` "between 1.0 to 1.2"; a face's own metrics decide it here as in Chrome (Noto Sans
+ * CJK's is 1.448), so it is not asserted. §6.1.1's assumed x-height bounds `A` from below.
  * THE LINE GAP IS THE THIRD METRIC. §10.8.1's note names no third term, but §10.8 leaves `normal` to the user
- * agent, and the value real Chrome picks adds the face's 'hhea'.lineGap to `A` and `D` (font_metrics.c). */
+ * agent, and the value real Chrome picks adds the face's line gap to `A` and `D` (font_metrics.c). */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_FONT_METRICS_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_FONT_METRICS_H
 
