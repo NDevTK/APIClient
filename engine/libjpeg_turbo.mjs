@@ -113,7 +113,7 @@ export function libjpegTurbo(store, target) {
   const tag = followed(), pinned = depsCommit(tag);
   if (pinned !== COMMIT)
     throw new Error("[libjpeg_turbo] Chromium " + tag + " pins libjpeg_turbo at " + pinned + "; this file pins " + COMMIT);
-  const work = join(dirname(store.dir), "libjpeg-turbo-work-" + id);
+  const work = join(dirname(store.dir), "libjpeg-turbo-work-" + id + "." + process.pid);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   console.log("[libjpeg_turbo] building " + target.name + " " + id + " from " + COMMIT + " (Chromium " + tag + ") in " + work);

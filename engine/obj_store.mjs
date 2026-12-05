@@ -258,7 +258,13 @@ function publishTree(dir, tmp, name) {
     mkdirSync(dirname(join(pin, f)), { recursive: true });
     linkSync(join(tmp, f), join(pin, f));
   }
-  renameSync(tmp, join(dir, name));
+  /* A tree's name is its content's identity, so a concurrent builder that published it first published the
+     same tree: this process keeps its own pin and drops its temporary. */
+  try { renameSync(tmp, join(dir, name)); }
+  catch (e) {
+    if (e.code !== "ENOTEMPTY" && e.code !== "EEXIST") throw e;
+    rmSync(tmp, { recursive: true, force: true });
+  }
   touch(join(dir, name));
   checkTree(pin, name);
   return pin;

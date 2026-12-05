@@ -75,7 +75,7 @@ export function skcms(store, target) {
   const tag = followedChromium(), pinned = depsSkia(tag);
   if (pinned !== SKIA_COMMIT)
     throw new Error("[skcms] Chromium " + tag + " pins skia_revision at " + pinned + "; this file pins " + SKIA_COMMIT);
-  const work = join(dirname(store.dir), "skcms-work-" + id), src = join(work, "src");
+  const work = join(dirname(store.dir), "skcms-work-" + id + "." + process.pid), src = join(work, "src");
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   gitilesDir(SKIA, SKIA_COMMIT, PATH, TREE, src);

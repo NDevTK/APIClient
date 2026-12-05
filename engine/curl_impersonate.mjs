@@ -103,7 +103,7 @@ export function curlImpersonate(store) {
   const hit = store.pinTree(name);
   if (hit) { console.log("[curl-impersonate] " + id + " (stored) -> " + hit); return answer(hit); }
 
-  const work = join(dirname(store.dir), "curl-impersonate-work-" + id);
+  const work = join(dirname(store.dir), "curl-impersonate-work-" + id + "." + process.pid);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(join(work, "dl"), { recursive: true });
   console.log("[curl-impersonate] building " + id + " from " + COMMIT + " in " + work);

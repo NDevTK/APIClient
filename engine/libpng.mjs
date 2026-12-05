@@ -73,7 +73,7 @@ export function libpng(store, target) {
   const hit = store.pinTree(name);
   if (hit) { console.log("[libpng] " + target.name + " " + id + " (stored) -> " + hit); return answer(hit); }
 
-  const work = join(dirname(store.dir), "libpng-work-" + id), src = join(work, "src");
+  const work = join(dirname(store.dir), "libpng-work-" + id + "." + process.pid), src = join(work, "src");
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   const got = chromiumDir(PATH, TREE, src);

@@ -124,7 +124,7 @@ export async function harfbuzz(store, target, icuTree) {
   if (pinned !== COMMIT)
     throw new Error("[harfbuzz] Chromium " + tag + " pins harfbuzz_revision at " + pinned + "; this file pins " + COMMIT);
   const cfg = chromiumConfig(tag);
-  const work = join(dirname(store.dir), "harfbuzz-work-" + id);
+  const work = join(dirname(store.dir), "harfbuzz-work-" + id + "." + process.pid);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   console.log("[harfbuzz] building " + target.name + " " + id + " from " + COMMIT + " (Chromium " + tag + ") in " + work);

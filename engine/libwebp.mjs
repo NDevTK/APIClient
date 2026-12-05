@@ -111,7 +111,7 @@ export function libwebp(store, target) {
     throw new Error("[libwebp] Chromium " + tag + " pins libwebp at " + pinned + "; this file pins " + COMMIT);
   const x64 = target.name !== "wasm64" && process.arch === "x64";
   const cfg = chromiumConfig(tag, x64);
-  const work = join(dirname(store.dir), "libwebp-work-" + id);
+  const work = join(dirname(store.dir), "libwebp-work-" + id + "." + process.pid);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   console.log("[libwebp] building " + target.name + " " + id + " from " + COMMIT + " (Chromium " + tag + ") in " + work);

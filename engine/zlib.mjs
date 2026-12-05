@@ -69,7 +69,7 @@ export function zlib(store, target) {
   const hit = store.pinTree(name);
   if (hit) { console.log("[zlib] " + target.name + " " + id + " (stored) -> " + hit); return answer(hit); }
 
-  const work = join(dirname(store.dir), "zlib-work-" + id), src = join(work, "src");
+  const work = join(dirname(store.dir), "zlib-work-" + id + "." + process.pid), src = join(work, "src");
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   const got = chromiumDir(PATH, TREE, src);

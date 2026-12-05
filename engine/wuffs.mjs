@@ -87,7 +87,7 @@ export function wuffs(store, target) {
   const tag = followed(), pinned = depsWuffsCommit(tag);
   if (pinned !== COMMIT)
     throw new Error("[wuffs] Chromium " + tag + " pins wuffs_revision at " + pinned + "; this file pins " + COMMIT);
-  const work = join(dirname(store.dir), "wuffs-work-" + id);
+  const work = join(dirname(store.dir), "wuffs-work-" + id + "." + process.pid);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   console.log("[wuffs] building " + target.name + " " + id + " from " + COMMIT + " (Chromium " + tag + ") in " + work);

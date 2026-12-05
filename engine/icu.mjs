@@ -128,7 +128,7 @@ export async function icu(store, target) {
   const tag = followed(), pinned = depsIcuCommit(tag);
   if (pinned !== COMMIT)
     throw new Error("[icu] Chromium " + tag + " pins third_party/icu at " + pinned + "; this file pins " + COMMIT);
-  const work = join(dirname(store.dir), "icu-work-" + id);
+  const work = join(dirname(store.dir), "icu-work-" + id + "." + process.pid);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   console.log("[icu] building " + target.name + " " + id + " from " + COMMIT + " (Chromium " + tag + ") in " + work);
