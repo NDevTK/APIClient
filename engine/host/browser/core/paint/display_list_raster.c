@@ -678,10 +678,45 @@ static void dlr_band_clipped(RasterPath *p, const DlrRRect *outer, const double 
     free(c.v);
 }
 
+/* A border whose visible sides are all `solid` in one colour, painted as one ring, the outer edge minus the
+   inner, as Blink's BoxBorderPainter::PaintBorderFastPath draws it (DrawDRRect), square or rounded. Filled once,
+   a translucent ring has no seam where two sides' wedges would each antialias the mitre. False when the sides
+   differ, which dlr_border then cuts into regions. */
+static bool dlr_border_ring(const DisplayMark *m, double s, RasterSurface *surface, DisplayListRasterCount *count)
+{
+    DlrRRect outer = dlr_mark_rrect(m, s), inner;
+    const DisplayBorderSide *first = NULL;
+    DlrPoly a = { 0 }, b = { 0 };
+    RasterPath p;
+    double w[4];
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        const DisplayBorderSide *side = &m->side[i];
+
+        w[i] = side->width.px * s;
+        if (side->width.px == 0.0) continue;
+        if (side->style != DISPLAY_BORDER_STYLE_SOLID) return false;
+        if (first == NULL) first = side;
+        else if (memcmp(&side->color, &first->color, sizeof side->color) != 0) return false;
+    }
+    if (first == NULL) return true;
+    inner = dlr_rrect_inset(&outer, w, 1.0);
+    dlr_poly_of_rrect(&outer, false, &a);
+    dlr_poly_of_rrect(&inner, true, &b);
+    raster_path_init(&p);
+    dlr_poly_append(&p, &a);
+    dlr_poly_append(&p, &b);
+    dlr_fill(&p, &first->color, surface, count);
+    raster_path_free(&p);
+    free(a.v);
+    free(b.v);
+    return true;
+}
+
 /* A border whose corners are curved (css-backgrounds-3 §4.2 "Corner Shaping"): "All border styles ... follow
-   the curve of the border". Each band is the area between two rounded edges. A border whose painted sides are
-   all `solid` in one colour is that one band, filled once. Otherwise each side paints the band inside its
-   region: its mitred wedge `q[i]` plus the triangle from its inner edge to the padding box's centre, which
+   the curve of the border". Each band is the area between two rounded edges, and each side paints the band
+   inside its region: its mitred wedge `q[i]` plus the triangle from its inner edge to the padding box's centre, which
    together partition the box. §4.4 "Color and Style Transitions" leaves the transition's function open and
    asks that it be monotonic in the ratio of the widths; the mitre through the inner corner is that. "If one of
    these borders is zero-width, then the other border takes up the entire transitional area": a zero-width
@@ -691,36 +726,10 @@ static void dlr_border_rounded(const DisplayMark *m, double s, const DlrBorderEd
 {
     DlrRRect outer = dlr_mark_rrect(m, s);
     double w[4], centre[2], bands[2][2];
-    const DisplayBorderSide *first = NULL;
-    bool uniform = true;
     RasterPath p;
     int i, j, nb;
 
     for (i = 0; i < 4; i++) w[i] = m->side[i].width.px * s;
-    for (i = 0; i < 4; i++) {
-        const DisplayBorderSide *side = &m->side[i];
-
-        if (side->width.px == 0.0) continue;
-        if (side->style != DISPLAY_BORDER_STYLE_SOLID) uniform = false;
-        if (first == NULL) first = side;
-        else if (memcmp(&side->color, &first->color, sizeof side->color) != 0) uniform = false;
-    }
-    if (first == NULL) return;
-    if (uniform) {
-        DlrRRect inner = dlr_rrect_inset(&outer, w, 1.0);
-        DlrPoly a = { 0 }, b = { 0 };
-
-        dlr_poly_of_rrect(&outer, false, &a);
-        dlr_poly_of_rrect(&inner, true, &b);
-        raster_path_init(&p);
-        dlr_poly_append(&p, &a);
-        dlr_poly_append(&p, &b);
-        dlr_fill(&p, &first->color, surface, count);
-        raster_path_free(&p);
-        free(a.v);
-        free(b.v);
-        return;
-    }
     centre[0] = (e->xi0 + e->xi1) * 0.5;
     centre[1] = (e->yi0 + e->yi1) * 0.5;
     for (i = 0; i < 4; i++) {
@@ -831,6 +840,7 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
             w * h - (w - l - r) * (h - t - bw),
             dlr_wedge_surplus((const double (*)[4][2])q, w, h, t, r, bw, l), (l + r) * (t + bw));
 
+    if (dlr_border_ring(m, s, surface, count)) return;
     if (!dlr_rrect_is_square(&(DlrRRect){ .r = { { m->radii[0][0].px, m->radii[0][1].px },
                                                   { m->radii[1][0].px, m->radii[1][1].px },
                                                   { m->radii[2][0].px, m->radii[2][1].px },
