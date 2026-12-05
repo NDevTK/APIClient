@@ -3062,6 +3062,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lochashset.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
+#include "fixture/cfchl.h"
 #include "fixture/shvalue.h"
 #include "fixture/navdest.h"
 #include "fixture/lochashpath.h"
@@ -4124,6 +4125,7 @@ TF_DOCS[] = {
     { "lochashset", HTML_LOCHASHSET },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
+    { "cfchl", HTML_CFCHL },
     { "shvalue", HTML_SHVALUE },
     { "navdest", HTML_NAVDEST },
     { "lochashpath", HTML_LOCHASHPATH },
@@ -33677,6 +33679,24 @@ TF_UNIT void probes_pmxfer(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `cfchl` document (fixture/cfchl.h): a query the page wrote ahead of the attacker's fragment is
+   the page's in every world, so location.search and location.pathname after the replaceState answer Chrome's
+   ?tk=1 and /cf as values no world varies. */
+TF_UNIT void probes_cfchl(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, !!strstr(js, "\"/api/cfchl"),
+             "NOT REACHED: there is no /api/cfchl record, so replaceState to `/cf?tk=1` + location.hash aborted");
+    fold_row(&tt, &why, param_value_only(js, "/api/cfchl", "s", "%3Ftk%3D1"),
+             "location.search after the replaceState is not Chrome's ?tk=1 in every world: the query ahead of the "
+             "attacker's fragment was read as depending on it");
+    fold_row(&tt, &why, param_value_only(js, "/api/cfchl", "p", "%2Fcf"),
+             "location.pathname after the replaceState is not Chrome's /cf in every world");
+    fold_row(&tt, &why, param_undriven_count(js, "/api/cfchl", "h", "empty") > 0,
+             "the observed run did not answer Chrome's h=empty: the fixture's address has no fragment");
+    const Probe rows[] = { { "cfchl", tt, "'/cf?tk=1' + location.hash", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `shvalue` document (fixture/shvalue.h): a pushed route read out of a reply comes back from a
    traversal as the address value, so location.pathname still forks over the reply: the observed run answers
    Chrome's `same`, and a world where the route is not `/a` reaches the other arm. */
@@ -40395,6 +40415,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_lochashset);
     PROBES_DOC(probes_lochashbail);
     PROBES_DOC(probes_lochashunk);
+    PROBES_DOC(probes_cfchl);
     PROBES_DOC(probes_shvalue);
     PROBES_DOC(probes_navdest);
     PROBES_DOC(probes_lochashpath);
