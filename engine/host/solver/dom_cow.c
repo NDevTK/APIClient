@@ -1369,12 +1369,25 @@ static bool dom_is_attached(const lxb_dom_node_t *n) {
 /* Whether the running flow made `n` after its last fork, so no other flow can reach it: the heap's test of an
    object's fork generation, over the stamp lexbor gives every node at creation. */
 static bool dom_node_is_flows(const lxb_dom_node_t *n) { return cow_gen_is_running_flows(n->generation); }
-bool dom_cow_node_is_flows(const lxb_dom_node_t *n) { return dom_node_is_flows(n); }
+
 
 /* The tree `n` belongs to, following only REAL attachment for the reason above. */
 static lxb_dom_node_t *dom_root_of(lxb_dom_node_t *n) {
     while (dom_is_attached(n)) n = n->parent;
     return n;
+}
+
+/* Whether a link between `parent` and `node` stays inside a tree the running flow owns: both ends and the root
+   `parent` hangs in were born after its last fork. A link into a tree another flow reads (the page's document)
+   is captured even between two of the flow's nodes, because the attribute and name-index entries recorded
+   around it restore against the linkage their capture saw, which only a captured link reproduces. The climb is
+   paid only when both ends are the flow's own. */
+static bool dom_link_is_flows(const lxb_dom_node_t *parent, const lxb_dom_node_t *node) {
+    return dom_node_is_flows(node) && dom_node_is_flows(parent) &&
+           dom_node_is_flows(dom_root_of((lxb_dom_node_t *)(uintptr_t)parent));
+}
+bool dom_cow_link_is_flows(const lxb_dom_node_t *parent, const lxb_dom_node_t *node) {
+    return dom_link_is_flows(parent, node);
 }
 
 /* THE TREE A PARSE BUILDS, WHICH IS NOT THE SAME WALK, because a parse builds MORE THAN ONE tree and only one
@@ -2157,8 +2170,9 @@ void dom_cow_set_text(lxb_dom_node_t *node, const char *val, size_t val_len) {
 uint32_t lxb_dom_capture_generation(void) { return JS_FlowGen(); }
 
 /* lexbor/dom/capture.h's writes are recorded before lexbor makes them, unless what they change is the running
-   flow's own: a node, or a link between two nodes, born after its last fork, which no other flow can read. A
-   created node linked that way is owned by the root it hangs under (dom_release_created). The delta's own
+   flow's own: a node born after its last fork, or a link inside a tree whose root is (dom_link_is_flows), which no
+   other flow can read. A created node linked that way is owned by the root it hangs under (dom_release_created).
+   The delta's own
    restore is a write no flow makes. Every other structural write advances the tree version, captured or not.
    The data write is the node's whole value before the write; an unapply writes those bytes back. */
 void lxb_dom_capture_character_data(lxb_dom_character_data_t *cd) {
@@ -2197,7 +2211,7 @@ void lxb_dom_capture_insert(lxb_dom_node_t *parent, lxb_dom_node_t *node) {
             "in no tree, and linking one twice gives it two parents and a sibling chain that loops",
             (void *)node->parent, (void *)node->prev, (void *)node->next);
     g_dom_version++;
-    if (!g_dom_capture || (dom_node_is_flows(parent) && dom_node_is_flows(node))) return;
+    if (!g_dom_capture || dom_link_is_flows(parent, node)) return;
     memset(&u, 0, sizeof u);
     u.kind = 1; u.node = node; u.index_apart = g_dom_index_apart > 0;
     u.sh_old = u.sh_cur = JS_UNDEFINED;
@@ -2220,7 +2234,7 @@ void lxb_dom_capture_remove(lxb_dom_node_t *node) {
         return;
     }
     g_dom_version++;
-    if (!g_dom_capture || (dom_node_is_flows(node->parent) && dom_node_is_flows(node))) return;
+    if (!g_dom_capture || dom_link_is_flows(node->parent, node)) return;
     memset(&u, 0, sizeof u);
     dom_capture_begin();   /* the position is read off the live tree and written down by the push */
     u.kind = 2; u.node = node; u.index_apart = g_dom_index_apart > 0;
@@ -2341,9 +2355,9 @@ static DomParseDecl *cow_tc_decl(lxb_html_tree_t *tree)
  * say what to put back when a flow's delta is unapplied, and this says what to destroy when it is discarded.
  * Noted at the creation and not at an insert, because §13.2.6.4.7's adoption agency inserts one node several
  * times, and two records that each destroy it are a double free.
- * A shared parse claims every node it makes. A link between two of them made since the running flow's last fork
- * is not captured, so at discard a claimed node can still hang under another one, and dom_release_created
- * leaves it to that root's deep destroy.
+ * A shared parse claims every node it makes. Its links into the page's document are captured; a link inside a
+ * subtree the flow owns is not (dom_link_is_flows), so at discard a claimed node can still hang under another
+ * one, and dom_release_created leaves it to that root's deep destroy.
  * A private parse claims nothing: its root owns the tree, and a node gets its own claim where it leaves it
  * (dom_cow_take_private). That root must be the running flow's own for the whole parse, since a link into it
  * would otherwise be captured into a delta that outlives the tree its destroyer frees.

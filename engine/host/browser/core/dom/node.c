@@ -3351,8 +3351,8 @@ static const IdlStepDecl NODE_NORM_STEP = {
    clone-the-contents are six more, so the state, the stage list and the body are exported (node.h).
    The copy is the flow's own until a fork comes between two of its steps (a custom element constructor can
    fork), so lexbor captures none of the inserts that build it and its root's creation record owns it all. An
-   insert under a copy node born before such a fork is captured, since both arms hold the copy, and the node it
-   places gets its own creation record because the unapply detaches it from the tree that owned it. */
+   insert into a copy born before such a fork is captured, since both arms hold the copy, and the node it places
+   gets its own creation record because the unapply detaches it from the tree that owned it. */
 /* THE PHASES, FROM THE SAME X-LIST THE CALLERS' LABELS COME FROM. A caller's block holds the six in this order
    and the body is written against the OFFSET into it, so the body names no caller's constants and the order
    cannot drift from the labels — they are one list. */
@@ -3707,7 +3707,7 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
 
         s->cnode = clone_a_single_node(doc, s->src);
         pi_attrs_note_cloned(ctx, s->cnode);   /* §4.4's switch copies target and data and NOT the map */
-        if (!dom_cow_node_is_flows(s->dst)) dom_cow_note_created(s->cnode);
+        if (!dom_cow_link_is_flows(s->dst, s->cnode)) dom_cow_note_created(s->cnode);
         lxb_dom_node_insert_child(s->dst, s->cnode);
         clone_custom_element_steps(ctx, doc, s->src, s->cnode);
         hdr->stage = base + NODE_CLONE_PHASE_TEMPLATE;

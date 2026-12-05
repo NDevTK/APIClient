@@ -182,9 +182,9 @@ typedef enum {
 } DomParseRootKind;
 
 void dom_cow_parse_declare(lxb_html_tree_t *tree, lxb_dom_node_t *root, DomParseRootKind kind);
-/* Whether the running flow made `n` after its last fork, so no other flow can reach it and lexbor's capture
-   skips a write between two such nodes. */
-bool dom_cow_node_is_flows(const lxb_dom_node_t *n);
+/* Whether linking `node` under `parent` stays inside a tree the running flow made after its last fork, which
+   lexbor's capture then skips: both ends and the root `parent` hangs in were born since that fork. */
+bool dom_cow_link_is_flows(const lxb_dom_node_t *parent, const lxb_dom_node_t *node);
 /* …and the parse is over. Takes only the tree, and dereferences nothing else: §13.4's temporary document is
    DESTROYED by `lxb_html_parse_fragment_chunk_end`, so by the time a fragment parse can say it has finished,
    the root it declared is already freed memory. */
