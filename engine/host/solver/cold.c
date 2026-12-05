@@ -2148,7 +2148,7 @@ static uint32_t park_cross_survey_gaps(JSFlowGraph *g, const char *prefix, ParkC
 }
 
 /* The document's byte blobs: a recorded input's bytes (a program's text, a decoding program's reply, a reply's body
-   buffer), each written once by content as `B<hex>` and named by blob ordinal, in written order, by every record
+   buffer), each written once by content as `B<base64>` and named by blob ordinal, in written order, by every record
    that holds those bytes ('y', 'Y', and a born object that is the reply store's buffer, `b=<blob>`). Found by their
    SHA-256 and confirmed by length and the whole digest, so no two byte sequences are ever taken for one. */
 typedef struct { uint64_t len; uint8_t sha[32]; } ParkBlob;
@@ -2185,7 +2185,14 @@ static uint32_t park_blob(const uint8_t *bytes, size_t len)
     if (key) park_map_put(&g_park_blobs, PARK_SERIAL_KEY(key), g_park_blob_n);
     park_open_rec();
     park_str("B");
-    park_hex_bytes(bytes, len);
+    /* WHATWG base64 (JS_Base64Encode), three bytes to four characters, in whole groups so only the last pads. */
+    for (size_t at = 0; at < len;) {
+        char out[4 * 1024];
+        const size_t n = len - at < 3 * 1024 ? len - at : 3 * 1024;
+
+        park_raw(out, JS_Base64Encode(out, sizeof out, bytes + at, n));
+        at += n;
+    }
     g_parked_census.blobs++;
     return g_park_blob_n;
 }
@@ -4991,19 +4998,15 @@ static char *park_next_text(const char **q, const char *end, bool dash)
 static void park_blob_read(JSContext *ctx, const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
 {
     const char *t = p + 1;
-    const size_t len = (size_t)(end - t) / 2;
-    uint8_t *raw;
+    const size_t max = JS_Base64DecodedMax((size_t)(end - t));
+    uint8_t *raw = malloc(max + 1);
+    size_t len;
+    int err = 0;
     JSValue buf;
 
-    CHECK(((end - t) & 1) == 0, "cold: a 'B' record's bytes are not whole bytes of hex");
-    raw = malloc(len + 1);
     CHECK(raw != NULL, "cold: OOM reading a park document's blob");
-    for (size_t i = 0; i < len; i++) {
-        int hi = park_hexval(t[2 * i]), lo = park_hexval(t[2 * i + 1]);
-
-        CHECK(hi >= 0 && lo >= 0, "cold: a 'B' record's bytes are not lower-case hex");
-        raw[i] = (uint8_t)(hi << 4 | lo);
-    }
+    len = JS_Base64Decode(raw, max + 1, t, (size_t)(end - t), &err);
+    CHECK(!err, "cold: a 'B' record's bytes are not base64");
     buf = reply_bytes_intern(ctx, raw, len);
     free(raw);
     CHECK(!JS_IsException(buf), "cold: OOM storing a park document's blob");

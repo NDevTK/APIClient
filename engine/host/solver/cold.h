@@ -621,12 +621,13 @@ void cold_census_release(ColdCensus *out);
      - Per member: its records ('i', the flow record, 'k', 'u', 'x', 'a', 'W', 'P', 'H', 't', 'T'), each one entry
        per item its own path holds, and one row per event its path logged ('M', 'J'/'Q', 'D', 'm', 'r', 'o').
      - Per decision arm: nine characters in the frozen segment that first holds it ('s'), once per document.
-     - Per recorded input: twice its bytes (hex), once per document, as one blob ('B', cold.c's park_blob) that every
-       record holding those bytes names by ordinal: a program's text ('y'), a decoding program's reply ('Y') and the
-       reply store's buffer a reply record's graph reaches ('b='). A reply record ('R') is fixed width per reply.
+     - Per recorded input: 4/3 of its bytes (base64), once per document, as one blob ('B', cold.c's park_blob) that
+       every record holding those bytes names by ordinal: a program's text ('y'), a decoding program's reply ('Y')
+       and the reply store's buffer a reply record's graph reaches ('b='). A reply record ('R') is fixed width per
+       reply.
      - Restore-only state ('N', 'O', 'h', 'p', 'e', 'n'): only for a member whose shape lets it restore (cold.c's
        park_member_shape_gaps), in proportion to its own delta; shared segments once per document.
-   So a document is its distinct input bytes twice, plus its members' paths; a member costs no input's bytes. */
+   So a document is 4/3 of its distinct input bytes plus its members' paths; a member costs no input's bytes. */
 
 /* WRITE ONE FLOW'S RECIPE INTO THE PARK DOCUMENT — the primitive, and the unit a PARTIAL self-park is made of
    (§scheduler: "an engine self-parks its residue to the IDB cold tier under pressure"). The flow must be one
