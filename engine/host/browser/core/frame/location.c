@@ -809,46 +809,11 @@ static JSValue js_loc_to_string(JSContext *ctx, JSValueConst this_val, int argc,
  *
  * `history_handling` IS §7.4.2.2's ARGUMENT AND IT IS RESOLVED, not passed through. The Location algorithms
  * hand over a NavigationHistoryBehavior — "auto" for eleven of them, "replace" for `replace()` — and §7.4.2.2
- * steps 9-10 turn that into the "push"/"replace" §7.4.2.3.3 fires its navigate event with. The cross-document
- * arm still reads nothing from it: this engine rebuilds the session history record outright for a new Document
+ * navigate steps 14-15 (navigable_history_handling) turn that into the "push"/"replace" §7.4.2.3.3 fires its
+ * navigate event with. The cross-document arm still reads nothing from it: this engine rebuilds the session history record outright for a new Document
  * (core/frame/session_history.c's session_history_install_document starts a fresh list at step 0 and asserts
  * one Document per realm), so "push" and "replace" leave byte-identical state there. */
 
-/* §7.4.2.2 STEPS 9 AND 10, over §7.2.4's NavigationHistoryBehavior. Returns a STATIC string, because the answer
- * outlives a park: §7.4.2.3.3 carries it across its navigate event and hands it on as the NavigationType at
- * three later steps.
- *
- * STEP 9's SECOND CONJUNCT IS TRUE BY THIS FILE'S OWN PRECONDITION and is asserted rather than computed:
- * HTML §7.4.2.2's "initiatorOriginSnapshot is same origin with navigable's active document's origin", where
- * the initiator is the document whose script ran — which loc_assert_this_realm has already established is
- * this one.
- * STEP 10 ASKS AN ALGORITHM THAT LIVES ONE SECTION UP. The call is HTML §7.4.2.2's, "given url and
- * navigable's active document"; the algorithm is HTML §7.4.2.1 "Supporting concepts"' "the navigation must be
- * a replace given a url url and a document document", and its two disjuncts are both real here — "url's
- * scheme is javascript" (a `javascript:` URL never gets a history entry of its own) or "document's is initial
- * about:blank is true" (the Document a navigable is created with is replaced rather than pushed past). */
-static const char *loc_resolve_history_handling(JSContext *ctx, const UrlRecord *target, const char *requested)
-{
-    const char *resolved = requested;
-
-    DCHECK(requested != NULL && (!strcmp(requested, "auto") || !strcmp(requested, "replace")),
-           "§7.2.4's Location-object navigate was given a NavigationHistoryBehavior none of its callers "
-           "passes — eleven of the twelve pass \"auto\" and `replace()` passes \"replace\"");
-    if (strcmp(requested, "auto") == 0) {
-        /* STEP 9's FIRST CONJUNCT is URL §4.6 equivalence with exclude fragments FALSE — the WHOLE address,
-           fragment included, which is what makes `location.href = location.href` a replace and
-           `location.hash = "#b"` from `#a` a push. */
-        char *whole = url_serialize(target, /*exclude_fragment*/ false);
-
-        CHECK(whole != NULL, "location: the destination could not be serialized for §7.4.2.2 step 9");
-        resolved = strcmp(whole, document_url(ctx)) == 0 ? "replace" : "push";
-        free(whole);
-    }
-    /* STEP 10. */
-    if (target->scheme && strcmp(target->scheme, "javascript") == 0) resolved = "replace";
-    if (session_history_is_initial_about_blank(ctx)) resolved = "replace";
-    return resolved;
-}
 
 /* §7.2.4 step 4 / §7.4.2.2, PERFORMED. Answers TRUE when the destination took §7.4.2.2's SAME-DOCUMENT arm and
  * `w` now holds a begun §7.4.2.3.3 over `dest`, the destination as an address value (borrowed), and `dest_nav`,
@@ -871,9 +836,10 @@ static bool loc_navigate_begin(JSContext *ctx, SessionHistoryFragmentNav *w, con
            "of the twelve algorithms that reach it returns at its own step 1 in that case, so arriving here "
            "means a body skipped it and is about to navigate a navigable that has no browsing context");
 
-    history_handling = loc_resolve_history_handling(ctx, target, requested_handling);
     addr = url_serialize(target, /*exclude_fragment*/ false);
     CHECK(addr != NULL, "location: the destination could not be serialized");
+    /* The initiator is this realm's document (loc_assert_this_realm), which navigable_history_handling assumes. */
+    history_handling = navigable_history_handling(ctx, addr, requested_handling);
     if (session_history_is_fragment_navigation(ctx, addr)) {
         session_history_fragment_nav_begin(ctx, w, dest, dest_nav, history_handling);
         free(addr);

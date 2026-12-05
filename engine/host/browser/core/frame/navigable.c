@@ -2469,6 +2469,24 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
  * above is resolved by: §4.8.5's *navigate an iframe or frame* passes "the value of element's srcdoc attribute"
  * off the ELEMENT in the initiating flow's DOM delta, and by the time the job runs the only document this
  * function could ask is the one being replaced. */
+const char *navigable_history_handling(JSContext *ctx, const char *url, const char *requested)
+{
+    const char *resolved = requested;
+
+    DCHECK(requested != NULL && (!strcmp(requested, "auto") || !strcmp(requested, "replace")),
+           "§7.4.2.2's navigate was given a NavigationHistoryBehavior other than \"auto\" or \"replace\" — its "
+           "\"push\" is a resolved value, never an argument");
+    /* Step 14: "auto" is a replace where url equals the active document's URL, the whole URL, fragment
+       included, which is what makes `location.href = location.href` a replace and `location.hash = "#b"` from
+       `#a` a push. */
+    if (!strcmp(requested, "auto")) resolved = strcmp(url, document_url(ctx)) == 0 ? "replace" : "push";
+    /* Step 15, HTML §7.4.2.1 Supporting concepts' "the navigation must be a replace": url's scheme is
+       `javascript` (a serialized URL opens with its scheme and ":") or the document is the initial about:blank. */
+    if (!strncmp(url, "javascript:", sizeof "javascript:" - 1) || session_history_is_initial_about_blank(ctx))
+        resolved = "replace";
+    return resolved;
+}
+
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
                            const PostResource *post, const char *referrer_policy)
 {
@@ -2533,7 +2551,7 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
      * the page spelled the navigation, which is exactly the shape the load job below already crashes about.
      *
      * §7.4.2.3.2's STEPS 1-3 ARE NOT THIS BUILD'S: step 1's assert is over a historyHandling this function does
-     * not carry (core/frame/location.c's loc_resolve_history_handling resolves `javascript:` to "replace"
+     * not carry (navigable_history_handling resolves `javascript:` to "replace"
      * before it gets here, which is §7.4.2.1's "the navigation must be a replace"'s first disjunct), and steps
      * 2-3 read and clear §7.4.2.5's ongoing navigation. Named residual. Not covered: a `javascript:` navigation
      * setting it before the scheme branch, as §7.4.2.2 does, and steps 2-3. Next diff sets it here and hands the

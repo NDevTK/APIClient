@@ -274,6 +274,12 @@ void navigable_install(JSContext *ctx, JSValueConst global, const char *origin);
  * is iterative, since its depth is the page's iframe nesting. */
 JSValue navigable_tree_order(JSContext *ctx);
 
+/* HTML §7.4.2.2 Beginning navigation's navigate steps 14-15, for this realm's navigable navigated by this realm's
+   document (so step 14.1's initiator is same origin with the active document): `requested` is "auto" or
+   "replace", `url` the destination serialized. Answers "push" or "replace", a static string, since the answer
+   outlives a park. */
+const char *navigable_history_handling(JSContext *ctx, const char *url, const char *requested);
+
 /* HTML §7.4.1.2 "Document state"'s POST resource: a request body and a request content-type
    (`application/x-www-form-urlencoded`, `multipart/form-data; boundary=…` or `text/plain`). Borrowed. */
 typedef struct {
