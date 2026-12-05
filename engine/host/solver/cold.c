@@ -3127,11 +3127,11 @@ static void park_rec_gaps(const ParkCrossKinds *k)
     g_parked_census.gapsets++;
 }
 
-/* The rest of a started member's gap set, into `k` after the kinds its writers found: the parts of its delta, DOM,
-   frames, agents and flow record with no cross-session writer. `slots` is whether its heap
-   slots were written. A stub park_stub_replays names is the gap `stub written` or `stub unwritten` in place of its
-   delta's kinds. */
-static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
+/* The part of a started member's gap set no writer's outcome decides, into `k`: the parts of its delta, frames,
+   agents and flow record with no cross-session writer. A stub park_stub_replays names is the gap `stub written` or
+   `stub unwritten` in place of its delta's kinds. A member with any of these replays whatever its state's writers
+   would find, so park_member_parts runs none of them on it. */
+static void park_member_shape_gaps(Flow *f, ParkCrossKinds *k)
 {
     DCHECK(f->started, "an unstarted member's gap set was surveyed — its record is `i-` and names no part");
     if (park_stub_replays(f)) park_cross_kind(k, f->sold ? "stub written" : "stub unwritten");
@@ -3139,7 +3139,6 @@ static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
         CowDeltaKinds c;
 
         cow_delta_kinds((const CowDelta *)f->delta, &c);
-        if ((c.slots || c.cells) && !slots) park_cross_kind(k, "heap slot");
         if (c.coro) park_cross_kind(k, "heap coro");
         for (int i = 0; c.states && i < cow_state_kind_count(); i++)
             if ((c.states >> i & 1) && !cow_state_kind_crosses(i) && !cow_state_kind_is_host_rec(i)) {
@@ -3168,7 +3167,17 @@ static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
         if (f->agents[a].frame || f->agents[a].parked) park_cross_kind(k, "frame");
     if (f->n_agents != 1) park_cross_kind(k, "agents");
     park_cross_record(f, k);
-    if (k->more) park_cross_kind(k, "+more");
+}
+
+/* The rest of a started member's gap set, after its writers ran: its heap slots unwritten (`slots` false) where its
+   delta holds some. */
+static void park_member_slot_gap(const Flow *f, ParkCrossKinds *k, bool slots)
+{
+    CowDeltaKinds c;
+
+    if (slots || !f->delta || park_stub_replays(f)) return;
+    cow_delta_kinds((const CowDelta *)f->delta, &c);
+    if (c.slots || c.cells) park_cross_kind(k, "heap slot");
 }
 
 /* One member into the census, consuming `kinds`, its gap set (park_member_parts). */
@@ -3226,6 +3235,7 @@ char *cold_park_cross_gaps_json(void)
    to write, and park_parts_free frees what is left. */
 typedef struct {
     ParkCrossKinds kinds;
+    bool state;   /* whether its state's writers ran: its shape lets it restore */
     bool slots;
     uint8_t *slot_head, *reg, *standing;
     size_t slot_head_len, reg_len;
@@ -3236,7 +3246,10 @@ typedef struct {
 static void park_member_parts(Flow *f, ParkParts *p)
 {
     *p = (ParkParts){ .slots = true };
-    const bool state = f->started && !park_stub_replays(f);
+    if (f->started) park_member_shape_gaps(f, &p->kinds);
+    /* A member its shape already makes replay has no state record written: the resume releases what a replaying
+       member's records rebuilt unread (park_member_end). */
+    const bool state = p->state = f->started && p->kinds.n == 0;
 
     /* The programs compiled so far, which a closure any record after this writes may name. */
     if (f->started) park_scripts_flush();
@@ -3253,7 +3266,8 @@ static void park_member_parts(Flow *f, ParkParts *p)
     if (f->nested_n) park_rec_nested(f, &p->nested_rec);
     if (flow_paid_n(f)) park_rec_paid(f, &p->kinds, &p->paid_rec);
     if (f->trail || f->trail_seen) park_rec_trail(f, &p->kinds, &p->trail_rec);
-    if (f->started) park_member_gaps(f, &p->kinds, p->slots);
+    if (f->started) park_member_slot_gap(f, &p->kinds, p->slots);
+    if (p->kinds.more) park_cross_kind(&p->kinds, "+more");
 }
 static void park_parts_free(ParkParts *p)
 {
@@ -3745,7 +3759,7 @@ void cold_park_flow(Flow *f)
         g_parked_census.registers++;
     }
     park_parts_free(&p);
-    if (f->pin_blob) park_pins(f);
+    if (f->pin_blob && p.state) park_pins(f);
     park_doc_agrees();
     f->paged = 1;   /* its recipe exists: flow_release may now let its parked continuation go (flow.h) */
 }
