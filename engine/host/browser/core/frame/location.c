@@ -1103,10 +1103,68 @@ static void loc_nav_visit(JSContext *ctx, void *st, JSStepVisit *v)
    them through that one list — and idl_args.c asserts across a `release` that it freed nothing the declaration
    owns, which a second list here would break. */
 
+/* The attribute setters' state: §7.4.2.3.3's record, and the hash setter's step 8 equality held across the fork
+   that asks it, since the C frame that minted it is gone when the answer lands. `bailout` is owned once
+   `started`, JS_UNINITIALIZED when no question is held. */
+typedef struct {
+    SessionHistoryFragmentNav nav;
+    uint8_t started;
+    JSValue bailout;
+} LocSetState;
+
+static void loc_set_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    LocSetState *s = st;
+
+    session_history_fragment_nav_visit(ctx, &s->nav, v);
+    if (s->started) v->val(ctx, &s->bailout);
+}
+
+#define LOC_HASH_BAILOUT_OP "HTML §7.2.4 hash setter step 8 (copyURL's fragment is thisURLFragment)"
+
+/* HTML §7.2.4's hash setter step 8, "if copyURL's fragment is thisURLFragment, then return", as a value to ask:
+   IsStrictlyEqual of the hash getter over both URLs, which maps a null or empty fragment to "" and any other to
+   "#" and its units, so it is equal exactly where the fragments are with null read as "". An unknown on either
+   side makes it a predicate over that unknown; otherwise it is the Boolean `same`, step 8's answer on the bytes.
+   `copy` holds step 7's result; `val` is the assigned value (borrowed). Owned. */
+static JSValue loc_hash_bailout(JSContext *ctx, JSValueConst val, const UrlRecord *copy, bool same)
+{
+    UrlRecord here;
+    JSValue sp[2], dest;
+    const JSValue *rec;
+
+    dest = loc_destination(ctx, val, LOC_HASH, copy);
+    sp[0] = concolic_kept_operands(dest, "href", &rec) == 1 ? url_member_unknown(ctx, rec[0], URL_HASH)
+                                                            : loc_string(ctx, loc_component(copy, false));
+    JS_FreeValue(ctx, dest);
+    loc_url(ctx, &here);
+    sp[1] = loc_search_or_hash(ctx, &here, false);
+    url_record_free(&here);
+    if (!concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT)) {
+        JS_FreeValue(ctx, sp[0]);
+        JS_FreeValue(ctx, sp[1]);
+        return JS_NewBool(ctx, same);
+    }
+#if APICLIENT_DEV
+    if (concolic_is(sp[0]) && concolic_example_present(sp[0])) {
+        JSValue ex = concolic_example(ctx, sp[0]);
+        int got = JS_ToBool(ctx, ex);
+
+        JS_FreeValue(ctx, ex);
+        DCHECK(got == (int)same,
+               "§7.2.4 step 8's equality over the hash getters disagrees on its examples with the fragments step 7 "
+               "computed on the same bytes — the getter's mapping of a fragment is not the one this question "
+               "assumes");
+    }
+#endif
+    return sp[0];
+}
+
 static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                       JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    SessionHistoryFragmentNav *w = st;
+    LocSetState *s = st;
+    SessionHistoryFragmentNav *w = &s->nav;
     JSValueConst this_val = hdr->this_val, val;
     UrlRecord copy;
     const char *v;
@@ -1125,6 +1183,10 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
        below collects its own. */
     JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
+    if (!s->started) {
+        s->started = 1;
+        s->bailout = JS_UNINITIALIZED;
+    }
     session_history_fragment_nav_start(w);
     DCHECK(argc >= 1, "§7.2.4's setter body ran with no value — a step setter is delivered as a ONE-argument "
                       "call, so the assigned value is argv[0] and the declaration placed it there");
@@ -1280,6 +1342,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         const char *in = v[0] == '#' ? v + 1 : v;
         size_t n = v[0] == '#' ? vlen - 1 : vlen;
         char *before;
+        int same;
 
         DCHECK(magic == LOC_HASH, "a Location setter was declared for a member this file does not answer — the "
                                   "magic IS the member, so an unknown one means a name was installed without a "
@@ -1290,12 +1353,22 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         copy.fragment = reclaim_strdup("");
         CHECK(copy.fragment != NULL, "location: OOM emptying the fragment before the hash setter's parse");
         url_parse_override(&copy, in, n, URL_OVERRIDE_FRAGMENT);
-        /* Named residual. Not covered: over an unknown value the bailout is decided by its example, where the
-           value's domain permits both arms. Next diff builds: the comparison as a predicate over the value
-           (concolic_new_rel and solver_decide), so a sibling flow keeps the address. Absence shows as: a page
-           whose computed fragment can equal the current one navigating on every path. */
-        if (copy.fragment && strcmp(copy.fragment, before) == 0) navigate = false;
+        DCHECK(copy.fragment != NULL, "§4.4's fragment state under a state override left copyURL's fragment null "
+                                      "where step 6 set it to the empty string");
+        /* Step 8. Over an unknown the equality is a fork, and the sibling re-enters this stage and re-asks the
+           held question, so every C value above is rebuilt on the bytes and only the question is carried. */
+        if (JS_IsUninitialized(s->bailout))
+            s->bailout = loc_hash_bailout(ctx, val, &copy, strcmp(copy.fragment, before) == 0);
         free(before);
+        r = step_tobool_run(ctx, hdr, s->bailout, LOC_HASH_BAILOUT_OP, &same);
+        if (r) {
+            url_record_free(&copy);
+            JS_FreeCString(ctx, v);
+            return r;
+        }
+        JS_FreeValue(ctx, s->bailout);
+        s->bailout = JS_UNINITIALIZED;
+        if (same) navigate = false;
         break;
     }
     }
@@ -1335,7 +1408,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
 }
 
 static const IdlStepDecl LOC_SET_DECL = {
-    js_loc_set, sizeof(SessionHistoryFragmentNav), loc_nav_visit, NULL,
+    js_loc_set, sizeof(LocSetState), loc_set_visit, NULL,
     "HTML §7.2.4's Location attribute setters, over its Location-object navigate", LOC_NAV_STEPS
 };
 
