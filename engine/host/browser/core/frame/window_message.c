@@ -1025,28 +1025,6 @@ static JSValue js_window_post(JSContext *ctx, JSValueConst this_val, int argc, J
         transfer = JS_NewArray(ctx);
         if (JS_IsException(transfer)) { JS_FreeValue(ctx, tov); return JS_EXCEPTION; }
     }
-    /* A SEQUENCE MEMBER'S UNKNOWN IS A THIRD QUESTION, neither the string's carry nor the enumeration's
-       finite fork, and it is named here rather than reported as a broken conversion. §3.2.17's member loop
-       crosses `{transfer: location.hash}` as itself, so what arrives is the page's unknown and not the Array
-       §3.2.21 builds. There is no arm list to fork over: Web IDL §3.2.21 Sequences — sequence<T> step 2 is
-       "Let method be ? GetMethod(V, %Symbol.iterator%)", which over an unknown yields another unknown, and
-       §3.2.21.1 Creating a sequence from an iterable then repeats until the iterator says done — an unknown
-       LENGTH, so the feasible worlds are not enumerable the way an enumeration's are. */
-    if (concolic_is(transfer))
-        DFAIL("postMessage's `transfer` MEMBER is UNKNOWN EXTERNAL INPUT, so §3.2.21's iterator-protocol "
-              "conversion never ran and the walks below would read a `length` and indices off the page's own "
-              "unknown. It is NOT the enumeration case: §3.2.21 step 2's GetMethod over an unknown is "
-              "another unknown and §3.2.21.1 repeats to an unknown length, so there is no given arm set to "
-              "ask over. What this needs is §3.2.21 answered over unknown input at the CONVERSION — the "
-              "cursor already parks per element, so the missing piece is what the protocol answers when the "
-              "iterable itself is unknown, and until it exists no transfer list can be built from one. "
-              "AND THAT INSTRUCTION IS NECESSARY AND NOT SUFFICIENT FOR THIS SITE, which is a fact about the "
-              "ROADS rather than about the standard. The ARGUMENT road reaches that conversion and crashes "
-              "there; the MEMBER road does not reach it at all, because the dictionary member loop crosses "
-              "an unknown as itself instead of applying the member's declared sequence type. So a reader "
-              "who builds the conversion and stops will find THIS crash still firing on the same input. "
-              "What unblocks it is that a sequence-typed member stop crossing and reach the one conversion, "
-              "after which this site and its twin one directory over are the same gap in one place");
     DCHECK(JS_IsArray(transfer), "postMessage's transfer list is not the materialized sequence — "
                                  "IDL_SEQUENCE_OBJECT is what §3.2.21 builds, and reading the page's object "
                                  "again here would run its iterator a second time");

@@ -2673,27 +2673,98 @@ static int idl_seq_enum_element(JSContext *ctx, JSStepHdr *hdr, JSValueConst e, 
     return 0;
 }
 
-/* Web IDL §3.2.21 `sequence<E>`, E an enumeration, over unknown external input: §3.2.21.1 Creating a sequence
-   from an iterable over §23.1.5.2.1 %ArrayIteratorPrototype%.next, as idl_union_seq_unknown's sequence arm
-   walks it (§7.3.18 LengthOfArrayLike's per-position chain, then Get(V, index)), each element through
-   idl_seq_enum_element. The element read is held in `w->seq.value` across its conversion's fork.
-   Named residual. Not covered: §3.2.21 step 1's TypeError world for an unknown whose type facet admits a
-   primitive, and an iterable whose iterator is the page's own (idl_union_seq_unknown's residual). Next diff
-   builds: the type-facet fork at step 1 and the @@iterator member's worlds at its read. Absence shows as: a
-   member taking `cfg.usages` that never rejects on a path where the reply's member is a string.
+/* Web IDL §3.2.21 step 1 and §3.2.13 step 1, "If V is not an Object, throw a TypeError", over the unknown `v`:
+   the worlds its type facet admits, asked as `op` (borrowed, in storage the machine's state carries, since the
+   driver reads it after the return), outcome 0 an Object. The world taken is filed on the facet. Returns >0
+   (the caller returns it), or 0 with *is_object the answer. */
+static int idl_object_test_unknown(JSContext *ctx, JSStepHdr *hdr, JSValueConst v, const char *op, bool *is_object)
+{
+    const unsigned objs = CONCOLIC_TYF_OBJECT | CONCOLIC_TYF_FUNCTION;
+    unsigned ty = concolic_operand_types(v);
+    int real = JS_OUTCOME_REAL_UNSTATED, arm = 0, r;
+
+    DCHECK(concolic_is(v), "Web IDL's Object test over unknown input was asked of a value this flow determined");
+    DCHECK(ty != 0, "an unknown reached Web IDL's Object test with a type facet that admits no type — the flow "
+                    "that excluded every type is infeasible and should have been pruned there");
+    if (!(ty & ~objs) || !(ty & objs)) {
+        *is_object = (ty & objs) != 0;
+        return 0;
+    }
+    if (concolic_example_present(v)) {
+        JSValue ex = concolic_example(ctx, v);
+
+        real = JS_IsObject(ex) ? 0 : 1;
+        JS_FreeValue(ctx, ex);
+    }
+    r = step_fork_run(ctx, hdr, v, op, 2, real, &arm);
+    if (r) return r;
+    *is_object = arm == 0;
+    concolic_type_facet_file(v, *is_object ? objs : CONCOLIC_TYF_ALL & ~objs);
+    return 0;
+}
+
+/* Web IDL §3.2.21's element conversion for `sequence<object>` (§3.2.13) over the element `e` (borrowed) at
+   index `idx`: an Object crosses as itself and anything else is a TypeError, an unknown asking which it is
+   (idl_object_test_unknown) as `ask` (the caller's scratch buffer, `cap` bytes); `subj` names the position for
+   the TypeError. Returns >0 (the caller returns it), 0 with *pout the element (owned), or -1 with the TypeError
+   live. */
+static int idl_seq_object_element(JSContext *ctx, JSStepHdr *hdr, JSValueConst e, char *ask, size_t cap,
+                                  uint32_t idx, const char *subj, JSValue *pout)
+{
+    bool is_object = JS_IsObject(e);
+
+    *pout = JS_UNDEFINED;
+    if (concolic_is(e)) {
+        int r;
+
+        snprintf(ask, cap, "Web IDL §3.2.13 object step 1, element %u of %s", (unsigned)idx, subj);
+        r = idl_object_test_unknown(ctx, hdr, e, ask, &is_object);
+        if (r) return r;
+    }
+    if (!is_object) {
+        JS_ThrowTypeError(ctx, "element %u of %s is not an object", (unsigned)idx, subj);
+        return -1;
+    }
+    *pout = JS_DupValue(ctx, e);
+    return 0;
+}
+
+/* Web IDL §3.2.21 `sequence<T>`, T an enumeration (`t` IDL_SEQUENCE_ENUM, `values` its list) or `object`
+   (IDL_SEQUENCE_OBJECT, `values` NULL), over unknown external input: step 1's Object test over the type facet
+   (idl_object_test_unknown), then §3.2.21.1 Creating a sequence from an iterable over §23.1.5.2.1
+   %ArrayIteratorPrototype%.next, as idl_union_seq_unknown's sequence arm walks it (§7.3.18 LengthOfArrayLike's
+   per-position chain, then Get(V, index)), each element through idl_seq_enum_element or
+   idl_seq_object_element. The element read is held in `w->seq.value` across its conversion's fork.
+   Named residual. Not covered: an iterable whose iterator is the page's own (idl_union_seq_unknown's
+   residual). Next diff builds: the @@iterator member's worlds at its read. Absence shows as: a sequence over
+   app state whose elements carry index paths no read of the page names.
    `w->seq_phase`: 0 not started, 1 the length, 2 read the next element, 3 convert the one read. *pin is the
    request answer, consumed. Returns >0 (the caller returns it), 0 with *pv the built Array (owned), or -1 with
    a throw live. */
-static int idl_seq_enum_unknown(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w, JSValueConst v,
-                                const char *const *values, char *ask, size_t cap, const char *subj, JSValue *pin,
-                                JSValue *pv, JSValue **out_cb, int *out_argc)
+static int idl_seq_unknown(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w, JSValueConst v, IdlArgType t,
+                           const char *const *values, char *ask, size_t cap, const char *subj, JSValue *pin,
+                           JSValue *pv, JSValue **out_cb, int *out_argc)
 {
     int r;
 
-    DCHECK(concolic_is(v), "the unknown arm of a sequence<E> conversion was asked of a value that is not unknown "
+    DCHECK(concolic_is(v), "the unknown arm of a sequence<T> conversion was asked of a value that is not unknown "
                            "input — a concrete value walks its own iterator");
-    DCHECK(values != NULL, "a sequence<E> position was declared with no value list for E");
+    DCHECK((t == IDL_SEQUENCE_ENUM) == (values != NULL) && (t == IDL_SEQUENCE_ENUM || t == IDL_SEQUENCE_OBJECT),
+           "a sequence<T> over unknown input was asked for a T other than an enumeration with its value list or "
+           "object with none");
     if (w->seq_phase == 0) {
+        bool is_object;
+
+        /* Step 1, asked before anything is allocated: a sibling re-enters here and re-asks. */
+        snprintf(ask, cap, "Web IDL §3.2.21 step 1 (V is an Object), %s", subj);
+        JS_FreeValue(ctx, *pin);
+        *pin = JS_UNDEFINED;
+        r = idl_object_test_unknown(ctx, hdr, v, ask, &is_object);
+        if (r) return r;
+        if (!is_object) {
+            JS_ThrowTypeError(ctx, "%s is not a sequence", subj);
+            return -1;
+        }
         w->seq_list = JS_NewArray(ctx);
         if (JS_IsException(w->seq_list)) {
             w->seq_list = JS_UNDEFINED;
@@ -2736,7 +2807,9 @@ static int idl_seq_enum_unknown(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w,
         DCHECK(w->seq_phase == 3, "a sequence<E> conversion over unknown input resumed at a phase it never parks in");
         JS_FreeValue(ctx, *pin);
         *pin = JS_UNDEFINED;
-        r = idl_seq_enum_element(ctx, hdr, w->seq.value, values, ask, cap, w->seq_n, subj, &str);
+        r = t == IDL_SEQUENCE_ENUM
+                ? idl_seq_enum_element(ctx, hdr, w->seq.value, values, ask, cap, w->seq_n, subj, &str)
+                : idl_seq_object_element(ctx, hdr, w->seq.value, ask, cap, w->seq_n, subj, &str);
         if (r) return r;
         CHECK(w->seq_n < UINT32_MAX, "an IDL sequence outgrew the Array that represents it");
         idl_list_put(ctx, w->seq_list, w->seq_n++, str);
@@ -3319,18 +3392,19 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
         if (mt != IDL_ANY && concolic_is(w->mv) && idl_concolic_rule(mt) != IDL_CONCOLIC_FORKS &&
             !idl_type_pushes_record(mt))
             mt = IDL_ANY;
-        /* The forks this loop performs are §3.2.3's, §3.2.18's (alone and as a sequence's elements) and the
-           string-or-sequence union's, asserted where the uncrossing happens. Every other type that answers FORKS resolves at an argument position:
+        /* The forks this loop performs are §3.2.3's, §3.2.18's (alone and as a sequence's elements), §3.2.21's
+           Object tests over a sequence<object> and the string-or-sequence union's, asserted where the uncrossing happens. Every other type that answers FORKS resolves at an argument position:
            the other §3.2.25 unions and the §3.6 overload splits, whose entries are chosen at an argument index
            a member does not have. A member declared one would fall past every arm below and be placed
            unconverted. The assert asks idl_concolic_rule, so a row added there is covered the day it lands. */
         DCHECK(!concolic_is(w->mv) || idl_concolic_rule(mt) != IDL_CONCOLIC_FORKS ||
                mt == IDL_BOOLEAN || mt == IDL_BOOLEAN_NO_DEFAULT || mt == IDL_ENUM ||
                mt == IDL_DOMSTRING_OR_SEQUENCE || mt == IDL_DOMSTRING_OR_SEQUENCE_NULLABLE ||
-               mt == IDL_SEQUENCE_ENUM,
+               mt == IDL_SEQUENCE_ENUM || mt == IDL_SEQUENCE_OBJECT,
                "a dictionary member declared a type whose conversion FORKS over unknown external input, and "
-               "this member loop has an arm for four of those — Web IDL §3.2.3 boolean, §3.2.18's "
-               "enumeration, §3.2.21's sequence of one and §3.2.25's string-or-sequence union. Every other type that answers FORKS is "
+               "this member loop has an arm for five of those — Web IDL §3.2.3 boolean, §3.2.18's "
+               "enumeration, §3.2.21's sequence of one or of §3.2.13 object, and §3.2.25's string-or-sequence "
+               "union. Every other type that answers FORKS is "
                "resolved at an ARGUMENT position by the conversion above, not here, so a member declared one "
                "reaches no arm and is placed unconverted. Give the type its arm in this loop, beside those");
         /* §3.2.20 Nullable types — T? OVER A NUMERIC INNER TYPE, rewritten BEFORE the arms rather than tested
@@ -3521,14 +3595,15 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             *pushed = true;
             return 0;
         }
-        /* §3.2.21 `sequence<E>` over a member holding unknown external input, as at an argument position. */
-        else if (mt == IDL_SEQUENCE_ENUM && concolic_is(w->mv)) {
+        /* §3.2.21 `sequence<E>` or `sequence<object>` over a member holding unknown external input, as at an
+           argument position. */
+        else if ((mt == IDL_SEQUENCE_ENUM || mt == IDL_SEQUENCE_OBJECT) && concolic_is(w->mv)) {
             char subj[128];
             JSValue list = JS_UNDEFINED;
 
             snprintf(subj, sizeof subj, "member `%s` of %s", dm->name, idl_dict_where(w));
-            r = idl_seq_enum_unknown(ctx, hdr, w, w->mv, dm->values, walk->ask, sizeof walk->ask, subj, &in, &list,
-                                     out_cb, out_argc);
+            r = idl_seq_unknown(ctx, hdr, w, w->mv, mt, mt == IDL_SEQUENCE_ENUM ? dm->values : NULL, walk->ask,
+                                sizeof walk->ask, subj, &in, &list, out_cb, out_argc);
             if (r > 0) return r;
             if (r < 0) return -1;
             JS_FreeValue(ctx, w->mv);
@@ -5607,38 +5682,43 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                TypeError. Outcome 0 is the dictionary per step_fork_run's rule that outcome 0 is what a run
                with no forking policy takes: `JS_IsArray` of a crossed concolic is false, so every body of this
                shape already read one as an options bag, and a no-policy run answers exactly as it did.
-               `real` is §3.6 step 12 run on the operand's own EXAMPLE, which this machine can compute because
-               an example is a value this engine COMPUTED by running the real operators on real operands: an
-               example that is null takes step 12.3's dictionary clause exactly as a real null does, and every
-               other example is a primitive that no clause between 12.4 and 12.19 names, so it reaches step
-               12.20. The SEQUENCE world is therefore never what an example names — a materialized sequence
-               needs an Object and an example is a primitive — which is a fact about examples and not a reason
-               to drop the arm: both siblings still run and neither is marked forced.
+               `real` is §3.6 step 12 run on the operand's own example, stated at the ask.
                IT IS ASKED ONLY WHILE NO WALK IS IN FLIGHT, for the reason the two forks above give: the ask
                RELEASES this machine's outstanding request answer, so re-asking it on a RESUME would destroy
                the answer a parked member read is waiting for. */
             if (concolic_is(a) && s->dw.started) {
-                /* A WALK IN FLIGHT IS OUTCOME 0 AND THE ONLY THING THAT PARKS HERE, so the arm is re-derived
-                   rather than re-asked. The two forks above leave this to the tests that follow them, which
-                   answer IDL_DICT for a concolic; the tests below do NOT — a concolic falls past both of them
-                   into the arm resolver, which would read `%Symbol.iterator%` off the page's own unknown on
-                   every resume. */
+                /* A walk in flight is outcome 0, and it and outcome 1's list are what park here, so the arm is
+                   re-derived rather than re-asked. The two forks above leave this to the tests that
+                   follow them, which answer IDL_DICT for a concolic; the tests below do NOT — a concolic falls
+                   past both of them into the arm resolver, which would read `%Symbol.iterator%` off the page's
+                   own unknown on every resume. */
                 t = IDL_DICT;
+            } else if (concolic_is(a) && s->dw.lvl.seq_phase != 0) {
+                /* Outcome 1's list is being built by idl_seq_unknown, parked inside it. */
+                t = IDL_SEQUENCE_OBJECT;
             } else if (concolic_is(a)) {
                 JSValue ex = concolic_example(ctx, a);
-                int arm = 0, real;
+                int arm = 0, real, ex_arm;
 
                 DCHECK(idl_concolic_rule(t) == IDL_CONCOLIC_FORKS,
                        "this conversion forked §3.6's surviving overload entry for a type idl_args.h does not "
                        "declare as one it forks — the SITE and the rule are the two halves of one statement, "
                        "and a type that loses its FORKS rule while this ask stands would fork an entry the "
                        "pass-through above had already crossed the value at");
-                DCHECK(!JS_IsObject(ex),
-                       "a `(sequence<object>, dictionary)` overload split's unknown carries an OBJECT as its "
-                       "concrete example — an example is the value this engine COMPUTED, so it is a "
-                       "primitive, and §3.6 step 12 over an object one would name an entry from a value no "
-                       "run ever produced");
-                real = JS_IsUndefined(ex) ? JS_OUTCOME_REAL_UNSTATED : (JS_IsNull(ex) ? 0 : 2);
+                /* `real` is §3.6 step 12 run on the operand's own example: null and undefined take step 12.3's
+                   dictionary clause, an Object step 12.10's sequence clause where its @@iterator is callable
+                   and the dictionary's where it is absent (idl_union_object_example_arm, unstated where that
+                   would run the page's code), and any other primitive step 12.20's TypeError. */
+                ex_arm = JS_IsObject(ex) ? idl_union_object_example_arm(ctx, ex, IDL_UNION_ARM_STRING |
+                                                                                  IDL_UNION_ARM_SEQUENCE |
+                                                                                  IDL_UNION_ARM_RECORD)
+                                         : -2;
+                real = JS_IsUndefined(ex) && !concolic_example_present(a) ? JS_OUTCOME_REAL_UNSTATED
+                     : JS_IsNull(ex) || JS_IsUndefined(ex)             ? 0
+                     : ex_arm == -2                                     ? 2
+                     : ex_arm == IDL_UNION_ARM_SEQUENCE                 ? 1
+                     : ex_arm >= 0                                      ? 0
+                                                                        : JS_OUTCOME_REAL_UNSTATED;
                 JS_FreeValue(ctx, ex);
                 /* `cb_result` is this machine's outstanding answer and step_fork_run takes no `in` to hand it
                    to, so it is released HERE — the sibling's snapshot is taken at this return and nothing of
@@ -5655,29 +5735,10 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     JS_ThrowTypeError(ctx, "argument %d is neither a sequence nor a dictionary", s->i + 1);
                     return JS_STEP_ABRUPT;
                 }
-                if (arm == 1) {
-                    /* THE SEQUENCE WORLD, AND WHAT IT COSTS. §3.2.21 Sequences — sequence<T> step 2 is "Let
-                       method be ? GetMethod(V, %Symbol.iterator%)", which over an unknown is another unknown,
-                       and §3.2.21.1 Creating a sequence from an iterable repeats to an unknown length — so
-                       there is no arm set the spec writes down and the honest statement is that the
-                       conversion has no answer over unknown input yet. Rewriting `t` to IDL_SEQUENCE_OBJECT
-                       would run the protocol over the page's own unknown, which is the array-like walk this
-                       machine exists to replace, over a value that is not even an array.
-                       THE OTHER TWO WORLDS DO NOT DEPEND ON IT, which is why the arm is asked rather than
-                       dropped: outcome 0 and outcome 2 are complete, and this crash names the one capability
-                       that is not. */
-                    DFAIL("§3.6 step 12.10 selected the `sequence<object>` entry for UNKNOWN EXTERNAL INPUT "
-                          "and Web IDL §3.2.21 Sequences — sequence<T> has no answer over one: its step 2 "
-                          "GetMethod is another unknown and §3.2.21.1 Creating a sequence from an iterable "
-                          "repeats to an unknown length. idl_union_seq_unknown builds that list for a string "
-                          "element (a LengthOfArrayLike chain, then index reads); what this entry still needs is "
-                          "§3.2.13 object's own per-element fork, an Object or its TypeError, over each read. "
-                          "Until it exists this world is the page's TypeError, which is what a release build "
-                          "answers");
-                    JS_ThrowTypeError(ctx, "a sequence cannot yet be built from unknown external input");
-                    return JS_STEP_ABRUPT;
-                }
-                t = IDL_DICT;
+                /* Outcome 1 is an Object with a callable @@iterator, so it is §3.2.21's conversion over the
+                   unknown, step 1's Object test then answered by the facet filed here. */
+                if (arm == 1) concolic_type_facet_file(a, CONCOLIC_TYF_OBJECT | CONCOLIC_TYF_FUNCTION);
+                t = arm == 1 ? IDL_SEQUENCE_OBJECT : IDL_DICT;
             } else if (JS_IsNull(a) || JS_IsUndefined(a)) {
                 /* Step 12's FIRST clause ("V is undefined, and there is an entry whose list of optionality
                    values has 'optional' at index i") and its SECOND ("V is null or undefined, and there is an
@@ -6134,15 +6195,17 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         if (t == IDL_SEQUENCE_BLOBPART || t == IDL_SEQUENCE_INTERFACE || t == IDL_SEQUENCE_OBJECT ||
             t == IDL_SEQUENCE_DOMSTRING || t == IDL_SEQUENCE_DOUBLE || t == IDL_SEQUENCE_ENUM ||
             t == IDL_SEQUENCE_UNSIGNED_LONG || t == IDL_SEQUENCE_UNRESTRICTED_DOUBLE) {
-            /* `sequence<E>` over unknown external input: idl_concolic_rule answers FORKS for it, since each
-               element's §3.2.18 conversion is a fork over E's values, and the body reads the built list. */
-            if (t == IDL_SEQUENCE_ENUM && concolic_is(a)) {
+            /* `sequence<E>` and `sequence<object>` over unknown external input: idl_concolic_rule answers FORKS
+               for them, since step 1 and each element's conversion are forks over the value, and the body reads
+               the built list. */
+            if ((t == IDL_SEQUENCE_ENUM || t == IDL_SEQUENCE_OBJECT) && concolic_is(a)) {
                 char subj[96];
                 JSValue list = JS_UNDEFINED;
 
                 snprintf(subj, sizeof subj, "argument %d of %s", s->i + 1, m->name);
-                r = idl_seq_enum_unknown(ctx, &s->hdr, &s->dw.lvl, a, idl_arg_enum_values(m, ti), s->dw.ask,
-                                         sizeof s->dw.ask, subj, &cb_result, &list, out_cb, out_argc);
+                r = idl_seq_unknown(ctx, &s->hdr, &s->dw.lvl, a, t,
+                                    t == IDL_SEQUENCE_ENUM ? idl_arg_enum_values(m, ti) : NULL, s->dw.ask,
+                                    sizeof s->dw.ask, subj, &cb_result, &list, out_cb, out_argc);
                 if (r > 0) return r;
                 if (r < 0) return JS_STEP_ABRUPT;
                 *slot = list;

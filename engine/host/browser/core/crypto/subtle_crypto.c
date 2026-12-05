@@ -1900,7 +1900,7 @@ static void sc_usages_normalize(JSContext *ctx, JSValueConst list, uint32_t *out
     *out = 0;
     DCHECK(JS_IsArray(list), "§3.2.21's sequence conversion did not hand this member an Array — the position "
                              "is declared IDL_SEQUENCE_ENUM and that conversion builds one, over unknown input "
-                             "too (idl_args.c's idl_seq_enum_unknown)");
+                             "too (idl_args.c's idl_seq_unknown)");
     len_v = JS_GetPropertyStr(ctx, list, "length");
     JS_ToUint32(ctx, &n, len_v);
     JS_FreeValue(ctx, len_v);

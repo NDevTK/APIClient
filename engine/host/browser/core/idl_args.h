@@ -485,8 +485,11 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
     case IDL_DOMSTRING_OR_SEQUENCE:
     case IDL_DOMSTRING_OR_SEQUENCE_NULLABLE:
     /* §3.2.21 over §3.2.18: each element's conversion is the enumeration's fork, so the list a body reads is
-       built at both boundaries (idl_args.c's idl_seq_enum_unknown) rather than crossed for a body to walk. */
+       built at both boundaries (idl_args.c's idl_seq_unknown) rather than crossed for a body to walk. */
     case IDL_SEQUENCE_ENUM:
+    /* §3.2.21 over §3.2.13 object: step 1's Object test and each element's are forks over the value's type
+       facet, so the list is built at both boundaries by the same conversion. */
+    case IDL_SEQUENCE_OBJECT:
         return IDL_CONCOLIC_FORKS;
     /* The string, numeric and nullable-primitive conversions coerce, so opacity must survive them. */
     case IDL_DOMSTRING:
@@ -520,7 +523,6 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
     case IDL_SEQUENCE_USVSTRING:
     case IDL_SEQUENCE_INTERFACE:
     case IDL_SEQUENCE_INTERFACE_NULLABLE:
-    case IDL_SEQUENCE_OBJECT:
     case IDL_SEQUENCE_DICT:
     case IDL_SEQUENCE_STRING_OR_DICT:
     case IDL_SEQUENCE_BLOBPART:
