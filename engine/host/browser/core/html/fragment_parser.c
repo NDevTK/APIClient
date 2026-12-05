@@ -138,10 +138,13 @@ const char *fragment_parse_unforkable(const void *st)
     if (why != NULL)
         return why;
     if (s->pc != NULL)
-        return "a fragment parse is feeding its markup into §13.4's temporary document, which the parse frees "
-               "outside any delta — a fork waits for the feed to end, since after one the tree's links would be "
-               "captured into a delta that outlives it; a clone that reached this answer did not go through "
-               "flow_suspension_clone or flow_agents_fork";
+        return "a fragment parse is feeding its markup, inside HTML §8.5.5's one task: no page code runs in the "
+               "feed (fragment_parse_script_forbidden) and the parser reads the markup's example bytes, asking no "
+               "unknown a question, so no arm can fork here and an act another party performs is due at the task's "
+               "boundary — the ladder waits for the feed's end, after which a copy's re-derived tree would be "
+               "born after the fork while the original's would not, and lexbor would capture links into a tree the "
+               "parse frees outside any delta; a clone that reached this answer is a fork site that skipped "
+               "flow_suspension_clone or flow_agents_fork, whose DCHECKs refuse it";
     if (s->frag != NULL)
         return "a fragment parse is between its parse and its fragment, inside HTML §8.5.5's one operation, "
                "and this machine owns the tree the parse produced — a fork waits for FRAG_DONE (the ladder asks "
