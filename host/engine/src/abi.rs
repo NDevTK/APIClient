@@ -68,6 +68,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_paint_framed", "i32()"),
     ("qjs_paint_title", "i64()"),
     ("qjs_paint_title_bytes", "i32()"),
+    ("qjs_paint_loaded", "i32()"),
     ("qjs_paint_complete", "i32()"),
     ("qjs_paint_width", "i32()"),
     ("qjs_paint_height", "i32()"),
@@ -627,6 +628,7 @@ impl EngineInstance {
         let n = u64::from(self.u32_entry("qjs_paint_bytes"));
         let framed = self.u32_entry("qjs_paint_framed") == 1;
         let complete = self.u32_entry("qjs_paint_complete") == 1;
+        let loaded = self.u32_entry("qjs_paint_loaded") == 1;
         let width = self.u32_entry("qjs_paint_width");
         let height = self.u32_entry("qjs_paint_height");
         let rgba = if px == 0 {
@@ -658,6 +660,7 @@ impl EngineInstance {
             grade,
             framed,
             complete,
+            loaded,
             width,
             height,
             rgba,

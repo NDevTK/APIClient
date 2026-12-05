@@ -257,16 +257,16 @@ static void answer_string(const char *s, const char *entry)
     answer(K_ANSWER_BYTES, f, sizeof f, s, n);
 }
 
-/* `qjs_paint` and its registers as protocol.rs's `Picture`: the world, the title, its grade, the framed and complete
-   flags, the two sides and the run. The shape rules `Picture::check` refuses by are asserted here before the send, so a
+/* `qjs_paint` and its registers as protocol.rs's `Picture`: the world, the title, its grade, the framed, complete
+   and loaded flags, the two sides and the run. The shape rules `Picture::check` refuses by are asserted here before the send, so a
    picture the zone would refuse is this engine's defect at its origin. */
 static void answer_picture(void)
 {
     const uint8_t *px = qjs_paint();
     unsigned n = qjs_paint_bytes(), w = qjs_paint_width(), h = qjs_paint_height();
-    int framed = qjs_paint_framed(), complete = qjs_paint_complete();
+    int framed = qjs_paint_framed(), complete = qjs_paint_complete(), loaded = qjs_paint_loaded();
     const char *world = qjs_paint_world(), *forced = qjs_paint_forced(), *title = qjs_paint_title();
-    uint8_t head[FRAME_HEAD], wl[8], tl[8], mid[3 + 16 + 8];
+    uint8_t head[FRAME_HEAD], wl[8], tl[8], mid[4 + 16 + 8];
     size_t world_n = strlen(world), title_n = qjs_paint_title_bytes();
     uint64_t area = (uint64_t)w * h;
     int grade = !strcmp(forced, "baseline") ? 0 : !strcmp(forced, "unforced") ? 1 : 2;
@@ -282,9 +282,10 @@ static void answer_picture(void)
     mid[0] = (uint8_t)grade;
     mid[1] = (uint8_t)framed;
     mid[2] = (uint8_t)complete;
-    put_u64(mid + 3, w);
-    put_u64(mid + 11, h);
-    put_u64(mid + 19, n);
+    mid[3] = (uint8_t)loaded;
+    put_u64(mid + 4, w);
+    put_u64(mid + 12, h);
+    put_u64(mid + 20, n);
     CHECK(fflush(stdout) == 0 && fflush(stderr) == 0, "the engine process could not flush its streams");
     put_head(head, ACEP_HEAD + 8 + world_n + 8 + title_n + sizeof mid + n, K_PICTURE);
     v[0] = (struct iovec){ head, sizeof head };

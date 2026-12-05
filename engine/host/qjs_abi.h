@@ -212,6 +212,8 @@ QJS_EXPORT int qjs_paint_framed(void);
    the host's tab shows: a scalar value string, a pointer and a length because it may hold U+0000. */
 QJS_EXPORT const char *qjs_paint_title(void);
 QJS_EXPORT unsigned qjs_paint_title_bytes(void);
+/* Whether that document was completely loaded (HTML §7.5.8) in the world the picture was read in. */
+QJS_EXPORT int qjs_paint_loaded(void);
 
 /* AND THE FACTS THAT MAKE THOSE BYTES AN IMAGE RATHER THAN A BAG OF PIXELS. `qjs_paint_width` and
    `qjs_paint_height` are the SHAPE, which the extent does not determine — `4 * w * h` has many factorisations,

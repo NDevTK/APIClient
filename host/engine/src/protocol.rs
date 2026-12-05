@@ -304,6 +304,9 @@ pub struct Picture {
     pub framed: bool,
     /// False for a painter that stopped: a partial picture, never presented as the page.
     pub complete: bool,
+    /// Whether the document was completely loaded when the picture was read (HTML §7.5.8 Finishing the loading
+    /// process).
+    pub loaded: bool,
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
@@ -1008,6 +1011,7 @@ impl Event {
                 });
                 w.u8(u8::from(p.framed));
                 w.u8(u8::from(p.complete));
+                w.u8(u8::from(p.loaded));
                 w.u64(u64::from(p.width));
                 w.u64(u64::from(p.height));
                 w.bytes(&p.rgba);
@@ -1063,6 +1067,7 @@ impl Event {
                 };
                 let framed = flag(&mut r, "framed")?;
                 let complete = flag(&mut r, "complete")?;
+                let loaded = flag(&mut r, "loaded")?;
                 let side = |r: &mut Reader<'_>| {
                     let v = r.u64()?;
                     u32::try_from(v).map_err(|_| Malformed(format!("a picture side of {v}")))
@@ -1075,6 +1080,7 @@ impl Event {
                     grade,
                     framed,
                     complete,
+                    loaded,
                     width,
                     height,
                     rgba: r.bytes()?,
@@ -1257,6 +1263,7 @@ mod tests {
                 grade: Grade::Baseline,
                 framed: false,
                 complete: false,
+                loaded: false,
                 width: 0,
                 height: 0,
                 rgba: vec![],
@@ -1275,6 +1282,7 @@ mod tests {
             grade: Grade::Forced,
             framed: true,
             complete: true,
+            loaded: true,
             width: 2,
             height: 1,
             rgba: vec![255, 0, 0, 255, 0, 0, 255, 128],
@@ -1326,13 +1334,13 @@ mod tests {
         surrogate[7 + 8 + 6 + 8 + 2..][..3].copy_from_slice(&[0xED, 0xA0, 0x80]);
         assert!(Event::decode(&surrogate).is_err());
         let at = 7 + 8 + 6 + 8 + 5;
-        for (i, b) in [(at, 3u8), (at + 1, 2), (at + 2, 2)] {
+        for (i, b) in [(at, 3u8), (at + 1, 2), (at + 2, 2), (at + 3, 2)] {
             let mut bad = good.clone();
             bad[i] = b;
             assert!(Event::decode(&bad).is_err(), "byte {i} = {b} decoded");
         }
         let mut wide = good.clone();
-        wide[at + 3 + 4] = 1;
+        wide[at + 4 + 4] = 1;
         assert!(Event::decode(&wide).is_err());
     }
 

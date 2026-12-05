@@ -109,6 +109,7 @@ static const IdlArgType IDL_NSSTR_STR[2] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRI
 #include "core/dom/selection.h"        /* Selection API §2's per-document selection, §4.1's getSelection */
 #include "core/dom/node_interface.h"   /* the one place a Document is made; see that header */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include "core/timing/hr_time.h"
 
 /* The document's own state, held on the document, not the file. A similar-origin window agent's documents are
  * JSContexts of one runtime: HTML puts every same-origin document of one browsing-context group in one similar-origin window agent (one
@@ -2787,6 +2788,20 @@ int document_active_parser_abort_run(JSContext *realm, uint8_t *step, uint8_t *f
     return doc_ready_update_run(realm, fphase, cb, cb_cap, ev, 2, in, out_cb, out_argc);        /* step 9 */
 }
 
+bool document_completely_loaded(JSContext *ctx)
+{
+    JSValue rec = realm_value_get(ctx, g_ready_slot), v;
+    bool loaded;
+
+    DCHECK(JS_IsObject(rec), "a realm answered whether its document is completely loaded with no record");
+    v = JS_GetPropertyStr(ctx, rec, "loadedAt");
+    DCHECK(JS_IsNull(v) || JS_IsNumber(v), "a completely loaded time that is neither null nor a time");
+    loaded = !JS_IsNull(v);
+    JS_FreeValue(ctx, v);
+    JS_FreeValue(ctx, rec);
+    return loaded;
+}
+
 /* This document's readiness: 0 loading, 1 interactive, 2 complete. */
 static int document_readiness(JSContext *ctx)
 {
@@ -2854,9 +2869,9 @@ void document_page_showing_set(JSContext *ctx, bool showing)
  *      given container to fire an event named `load` at container.
  *
  * This is where an iframe's `load` comes from (`frame.onload`, `frame.addEventListener('load', …)`). */
-/* Step 2 is not here, because nothing reads it: a completely loaded time is read only by §7.2.4's location-object
- * navigate ("if location's relevant Document is not yet completely loaded … set historyHandling to 'replace'"),
- * which core/frame/location.c answers from the session history's initial-about:blank test.
+/* Step 2's time is the engine's one current time value (core/timing/hr_time.h); the host's tab reads whether it
+ * is set (document_completely_loaded). §7.2.4's location-object navigate reads it too, and core/frame/location.c
+ * answers that from the session history's initial-about:blank test.
  * This is the load event steps' caller for a document a navigation produced, and only that. §4.8.5's other caller,
  * "process the iframe attributes" with initialInsertion true over an about:blank url, is core/html/html_iframe.c's;
  * the arm below reads §7.4.4's "is initial about:blank" and returns, so a frame gets its `load` from exactly one.
@@ -2876,6 +2891,13 @@ static void completely_finish_loading(JSContext *ctx)
            "§7.5.8's completely-finish-loading was reached by a Document with no navigable — §13.2.7 \"The "
            "end\" runs for the documents of this agent's navigables, so a Document that has none has no "
            "loading process for this algorithm to finish");
+    {
+        JSValue rec = realm_value_get(ctx, g_ready_slot);                                    /* step 2 */
+
+        DCHECK(JS_IsObject(rec), "a realm finished loading its document with no readiness record");
+        JS_SetPropertyStr(ctx, rec, "loadedAt", JS_NewFloat64(ctx, hr_time_current_time_value(ctx)));
+        JS_FreeValue(ctx, rec);
+    }
     container = window_proxy_container(ctx, proxy);                                          /* step 3 */
     cn = node_of(container);
     if (!cn) { JS_FreeValue(ctx, container); return; }   /* a top-level traversable: step 5's "non-null" fails */
@@ -5015,6 +5037,7 @@ void document_install_proto(JSContext *ctx)
         JS_SetPropertyStr(ctx, rec, "load", JS_FALSE);      /* §13.2.7 step 11's task not yet queued */
         JS_SetPropertyStr(ctx, rec, "parser", JS_FALSE);    /* no load parser stands yet */
         JS_SetPropertyStr(ctx, rec, "aborted", JS_FALSE);   /* §8.4.1: "It is initially false" */
+        JS_SetPropertyStr(ctx, rec, "loadedAt", JS_NULL);   /* §7.5.8's completely loaded time, "initially null" */
         realm_value_set(ctx, g_ready_slot, rec);
     }
     /* §7.5.9: page showing is "initially false", built here so it is baseline rather than created inside whichever

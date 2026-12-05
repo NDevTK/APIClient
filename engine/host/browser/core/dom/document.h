@@ -218,6 +218,9 @@ bool document_dcl_queued(JSContext *ctx);
    fact so the two cannot disagree. A Document that is no realm's ACTIVE document — a createHTMLDocument, a
    DOMParser parse, an XHR responseXML — is "complete", which is §3.1.5's own initial value. BORROWED. */
 const char *document_readiness_of(const lxb_dom_node_t *doc);
+/* HTML §7.5.8 Finishing the loading process: whether the document of `ctx`'s realm is completely loaded, its
+   completely loaded time non-null, in the running world. */
+bool document_completely_loaded(JSContext *ctx);
 
 /* HTML §7.5.11 "Aborting a document load" step 4's active parser, for this realm's Document's own load parser
    (core/loader/document_parse_task.h stands it at its open and lowers it at its end; §8.4.1's script-created one

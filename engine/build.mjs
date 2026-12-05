@@ -7832,7 +7832,7 @@ const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_unload", "qjs_check_re
                  "qjs_paint_width", "qjs_paint_height",
                  "qjs_paint_offers", "qjs_paint_marks", "qjs_paint_complete",
                  "qjs_paint_offer_outcome", "qjs_paint_decline", "qjs_paint_elements",
-                 "qjs_paint_world", "qjs_paint_forced", "qjs_paint_framed", "qjs_paint_title", "qjs_paint_title_bytes",
+                 "qjs_paint_world", "qjs_paint_forced", "qjs_paint_framed", "qjs_paint_title", "qjs_paint_title_bytes", "qjs_paint_loaded",
                  "qjs_request_paint_every_world", "qjs_set_observed_world", "qjs_set_presented", "qjs_set_popups_allowed",
                  "qjs_person_click", "qjs_apply_view_state", "qjs_person_hit_intent"];
 

@@ -1727,21 +1727,20 @@ impl Session {
             // a picture is read after every step. Next diff builds the window's frame request carried to the
             // engine as the rendering opportunity, on the person's clock. How its absence would show: a page's
             // requestAnimationFrame loop running as fast as the engine steps rather than at the display's rate.
-            let p = self.instances[i].process.qjs_paint()?;
+            let mut p = self.instances[i].process.qjs_paint()?;
             refuse_unless(
                 p.grade != Grade::Forced,
                 "the person's own instance painted a forced world".to_owned(),
             )?;
-            // The tab loads from the person's navigation until their world's first whole picture. Named residual.
-            // Not covered: the document's load event (HTML §13.2.7 The end), which ends Chromium's spinner. Next
-            // diff builds the engine's notice of the top-level document's load. How its absence would show: a
-            // tab at rest while a page's subresources are still loading.
+            // The tab loads from the person's navigation until their document is completely loaded (HTML §7.5.8
+            // Finishing the loading process, after §13.2.7 The end's load event), as Chromium's spinner does.
+            if v.shown.loading && p.loaded {
+                v.shown.loading = false;
+                v.show_state();
+            }
             if p.framed && p.complete {
-                let title = (!p.title.is_empty()).then(|| p.title.clone());
+                let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
                 (v.show)(Some(p));
-                if v.shown.loading {
-                    v.state(&self.instances[i].url, false);
-                }
                 // The tab shows the document's title, or its address where it has none.
                 let title = title.unwrap_or_else(|| v.shown.address.clone());
                 if v.shown.title != title {

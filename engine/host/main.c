@@ -177,6 +177,10 @@ static const char          *g_paint_forced;
 static char                *g_paint_title;
 static size_t               g_paint_title_n;
 
+/* Whether that document was completely loaded (HTML §7.5.8) in the world the image was read in, read at the render
+ * from the same standing world. */
+static int                  g_paint_loaded;
+
 /* The documents that joined this agent after it was rooted (`qjs_join`'s realms and trees), held because this
  * host gives them back: `qjs_teardown` frees exactly what `qjs_*` allocated. It answers no question about the
  * agent; the world registry names documents and navigable.c owns the §7.4 child realms. An unfreed joined realm is
@@ -1687,6 +1691,7 @@ QJS_EXPORT const uint8_t *qjs_paint(void)
     g_paint_forced = paint_forced_word(f);
     frame = painted_frame_last(g_ctx);
     g_paint_framed = frame != NULL;
+    g_paint_loaded = document_completely_loaded(g_ctx);
     {
         size_t n = 0;
         const char *t = frame != NULL ? document_paint_title(frame, &n) : "";
@@ -1884,6 +1889,14 @@ QJS_EXPORT const char *qjs_paint_title(void)
     DCHECK(g_painted && g_paint_title != NULL,
            "a picture's title was asked before one was rendered — `qjs_paint` writes it beside the image");
     return g_paint_title;
+}
+
+/* Whether the document that picture is of was completely loaded when it was read (HTML §7.5.8 Finishing the loading
+   process): the host's tab stops loading on it. */
+QJS_EXPORT int qjs_paint_loaded(void)
+{
+    DCHECK(g_painted, "whether a picture's document was loaded was asked before one was rendered");
+    return g_paint_loaded;
 }
 
 QJS_EXPORT unsigned qjs_paint_title_bytes(void)
