@@ -50095,6 +50095,32 @@ TF_UNIT void box_paint_underline_selftest(JSContext *ctx, lxb_html_document_t *d
     raster_surface_free(&s);
 }
 
+/* css-text-decor-3 §2's overline: its top the face's ascent, rounded, plus its thickness above the baseline.
+   Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/decor.html in the lane scratchpad). */
+TF_UNIT void box_paint_overline_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;width:300px;height:20px;font:16px \"DejaVu Sans\";line-height:20px;color:#000000;"
+        "text-decoration:overline;text-decoration-color:#ff0000|mmmmmmmm",
+        "left:10px;top:70px;width:300px;height:40px;font:32px \"DejaVu Sans\";line-height:40px;color:#000000;"
+        "text-decoration:overline;text-decoration-color:#ff0000|mmmm",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 30, 8, 0xffffff, "the 16px overline is more than one pixel thick or a pixel too high" },
+        { 30, 9, 0xff0000, "the 16px overline's top is not round(ascent) + 1 above the baseline" },
+        { 30, 10, 0xffffff, "the 16px overline is a pixel too low" },
+        { 40, 67, 0xffffff, "the 32px overline is a pixel too high" },
+        { 40, 68, 0xff0000, "the 32px overline's top is not round(ascent) + 3 above the baseline" },
+        { 40, 70, 0xff0000, "the 32px overline is not floor(32 / 10) = 3 pixels thick" },
+        { 40, 71, 0xffffff, "the 32px overline is thicker than three pixels" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "OVERLINE");
+    raster_surface_free(&s);
+}
+
 /* css-backgrounds-3 §2.7 "Painting Area: the background-clip property" for the background colour, under §4.3's
    inner curves. Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/bgclip.html in the lane
    scratchpad); a translucent border shows whether the colour is under it. */
@@ -56199,6 +56225,7 @@ int main(int argc, char **argv) {
     box_paint_underline_selftest(ctx, dom);
     box_paint_svg_selftest(ctx, dom);
     box_paint_bgclip_selftest(ctx, dom);
+    box_paint_overline_selftest(ctx, dom);
     painted_frame_graph_selftest(ctx, dom);
     /* AND THE SAME ENTRY OVER TWO DOCUMENTS THIS FILE WRITES — the half that reaches
        `display_list_append`. It needs a RECORD on the element's document and no navigable at all; see the
