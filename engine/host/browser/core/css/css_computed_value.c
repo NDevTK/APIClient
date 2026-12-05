@@ -48,6 +48,7 @@
 #include "core/css/css_var.h"
 #include "core/css/font_metrics.h"
 #include "core/css/font_size_functions.h"
+#include "core/dom/element_language.h"
 #include "core/fonts/font_matching.h"
 #include "core/dom/document.h"
 #include "core/json_buf.h"
@@ -1040,10 +1041,13 @@ CssPx css_font_descent_px(lxb_dom_element_t *el)
 void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out)
 {
     char *family;
+    const char *lang;
+    size_t lang_len;
 
     DCHECK(el != NULL, "css-fonts-4 §5.2's family walk was asked for no element");
     family = css_computed_value(el, "font-family");
-    font_matching_resolve(family, out);
+    lang = element_language(el, &lang_len);
+    font_matching_resolve(family, lang, lang_len, out);
     free(family);
 }
 
@@ -1059,7 +1063,7 @@ void css_initial_font_fallback_list(FontFallbackList *out)
 {
     char *family = cssom_initial_value("font-family");
 
-    font_matching_resolve(family, out);
+    font_matching_resolve(family, NULL, 0, out);
     free(family);
 }
 

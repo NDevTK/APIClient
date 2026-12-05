@@ -19,6 +19,7 @@
 #include "core/css/css_unicode_range.h"
 #include "core/dom/document.h"
 #include "core/fetch/fetch.h"
+#include "core/dom/element_language.h"
 #include "core/fonts/font_matching.h"
 #include "core/frame/policy_container.h"
 #include "core/loader/script_fetch.h"   /* Fetch §2.2.3 "Statuses"' ok status */
@@ -509,7 +510,8 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
     uint32_t nrules = 0, r;
     char *family;
     bool parsed, any_web = false;
-    size_t i;
+    size_t i, lang_len;
+    const char *lang = element_language(style, &lang_len);
 
     DCHECK(style != NULL && style->node.owner_document != NULL,
            "css-fonts-4 §5.2's walk was asked for no element or one with no node document");
@@ -539,7 +541,8 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
             fam.web = true;
             any_web = true;
             sel_push_family(w, fam);
-        } else if (font_matching_installed_family(list.v[i].generic, list.v[i].name, &fam.installed)) {
+        } else if (font_matching_installed_family(list.v[i].generic, list.v[i].name, lang, lang_len,
+                                                  &fam.installed)) {
             sel_push_family(w, fam);
         }
     }

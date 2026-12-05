@@ -14,7 +14,7 @@
 
 /* Each face's two environment facts, CSS 2.1 §10.8.1's `A` and `D` (core/css/css_length.h's rows). */
 static const struct { CssEnvFact ascent, descent, line_gap; } FONT_METRICS_FACT[INSTALLED_FONT_COUNT] = {
-#define FONT_METRICS_FACT_ROW(id, family, fact, bytes) \
+#define FONT_METRICS_FACT_ROW(id, family, fact, bytes, index) \
     { CSS_ENV_FONT_ASCENT_##id, CSS_ENV_FONT_DESCENT_##id, CSS_ENV_FONT_LINE_GAP_##id },
     INSTALLED_FONT_LIST(FONT_METRICS_FACT_ROW)
 #undef FONT_METRICS_FACT_ROW

@@ -1,12 +1,14 @@
 /* css-fonts-4 §5 "Font Matching Algorithm"'s installed fonts — "The set of installed fonts available to the
- * Font Matching Algorithm is explicitly undefined", so it is this user agent's to state, and it is the four
- * faces below, compiled in from core/fonts/installed_font_data.h. Nothing is read from the host's font
- * directory: core/css/font_metrics.h states why. Which family name, generic family and alias each face answers
- * is core/fonts/font_matching.c's; this component owns only the faces and their parsed tables.
+ * Font Matching Algorithm is explicitly undefined", so it is this user agent's to state, and it is the faces
+ * below, embedded by core/fonts/installed_font_data.c. Nothing is read from the host's font directory:
+ * core/css/font_metrics.h states why. Which family name, generic family and alias each face answers, and which
+ * Noto Sans CJK region a character falls back to, is core/fonts/font_matching.c's; this component owns only the
+ * faces and their parsed tables.
  *
- * X(id, family, fact, bytes): `family` is the face's own family name (core/fonts/font_matching.c matches it
- * by css-fonts-4 §5.1 "Localized name matching"), `fact` the suffix of the face's two environment facts
- * (core/frame/viewport.c), and `bytes` the generated array. */
+ * X(id, family, fact, bytes, index): `family` is the face's own family name (core/fonts/font_matching.c matches
+ * it by css-fonts-4 §5.1 "Localized name matching"), `fact` the suffix of the face's environment facts
+ * (core/frame/viewport.c), `bytes` the embedded file and `index` the face's position in it (a font collection's
+ * TTCHeader order; 0 for a single font). */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_INSTALLED_FONT_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_INSTALLED_FONT_H
 
@@ -14,14 +16,24 @@
 
 #include "core/fonts/open_type_metrics.h"
 
-#define INSTALLED_FONT_LIST(X)                                                              \
-    X(LIBERATION_SERIF, "Liberation Serif", "liberationSerif", LIBERATION_SERIF_SFNT)       \
-    X(LIBERATION_SANS,  "Liberation Sans",  "liberationSans",  LIBERATION_SANS_SFNT)        \
-    X(DEJAVU_SANS_MONO, "DejaVu Sans Mono", "dejaVuSansMono",  DEJAVU_SANS_MONO_SFNT)       \
-    X(DEJAVU_SANS,      "DejaVu Sans",      "dejaVuSans",      DEJAVU_SANS_SFNT)
+#define INSTALLED_FONT_LIST(X)                                                                       \
+    X(LIBERATION_SERIF,   "Liberation Serif",   "liberationSerif", LIBERATION_SERIF_SFNT, 0)         \
+    X(LIBERATION_SANS,    "Liberation Sans",    "liberationSans",  LIBERATION_SANS_SFNT, 0)          \
+    X(DEJAVU_SANS_MONO,   "DejaVu Sans Mono",   "dejaVuSansMono",  DEJAVU_SANS_MONO_SFNT, 0)         \
+    X(DEJAVU_SANS,        "DejaVu Sans",        "dejaVuSans",      DEJAVU_SANS_SFNT, 0)              \
+    X(NOTO_SANS_CJK_JP,   "Noto Sans CJK JP",   "notoSansCjkJp",   NOTO_SANS_CJK_SFNT, 0)            \
+    X(NOTO_SANS_CJK_KR,   "Noto Sans CJK KR",   "notoSansCjkKr",   NOTO_SANS_CJK_SFNT, 1)            \
+    X(NOTO_SANS_CJK_SC,   "Noto Sans CJK SC",   "notoSansCjkSc",   NOTO_SANS_CJK_SFNT, 2)            \
+    X(NOTO_SANS_CJK_TC,   "Noto Sans CJK TC",   "notoSansCjkTc",   NOTO_SANS_CJK_SFNT, 3)            \
+    X(NOTO_SANS_CJK_HK,   "Noto Sans CJK HK",   "notoSansCjkHk",   NOTO_SANS_CJK_SFNT, 4)            \
+    X(NOTO_SANS_MONO_CJK_JP, "Noto Sans Mono CJK JP", "notoSansMonoCjkJp", NOTO_SANS_CJK_SFNT, 5)   \
+    X(NOTO_SANS_MONO_CJK_KR, "Noto Sans Mono CJK KR", "notoSansMonoCjkKr", NOTO_SANS_CJK_SFNT, 6)   \
+    X(NOTO_SANS_MONO_CJK_SC, "Noto Sans Mono CJK SC", "notoSansMonoCjkSc", NOTO_SANS_CJK_SFNT, 7)   \
+    X(NOTO_SANS_MONO_CJK_TC, "Noto Sans Mono CJK TC", "notoSansMonoCjkTc", NOTO_SANS_CJK_SFNT, 8)   \
+    X(NOTO_SANS_MONO_CJK_HK, "Noto Sans Mono CJK HK", "notoSansMonoCjkHk", NOTO_SANS_CJK_SFNT, 9)
 
 typedef enum {
-#define INSTALLED_FONT_ID(id, family, fact, bytes) INSTALLED_FONT_##id,
+#define INSTALLED_FONT_ID(id, family, fact, bytes, index) INSTALLED_FONT_##id,
     INSTALLED_FONT_LIST(INSTALLED_FONT_ID)
 #undef INSTALLED_FONT_ID
     INSTALLED_FONT_COUNT
@@ -34,6 +46,9 @@ const char *installed_font_family(InstalledFont f);
    process: core/platform.c's declare column calls it before any flow, and a later runtime's finds them read.
    The readers below only read. */
 void installed_font_init(void);
+
+/* The face's index in its embedded file (`index` above), which HarfBuzz's face takes too. */
+unsigned installed_font_face_index(InstalledFont f);
 
 /* The face's OpenType tables. The bytes are generated from a pinned input, so a face that
    does not parse is a CHECK. */

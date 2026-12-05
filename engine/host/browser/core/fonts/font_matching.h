@@ -8,6 +8,17 @@
  * installed face is one regular face of its family, so the family walk gives an ordered set of faces:
  * FontFallbackList, Blink's name for it. A character takes the first face whose character map contains it,
  * then §5.2's "installed font fallback procedure", then the missing glyph of the first available font. */
+/* The content language (core/dom/element_language.h) takes part as Chrome 155's does on Linux, measured with the
+ * pinned Noto Sans CJK collection as its only face for these scripts: Blink's LocaleToScriptCodeForFontSelection
+ * (core/fonts/locale_to_script_mapping.h) gives the script, and Japanese, Korean, Simplified or Traditional Han
+ * picks the matching region face (the Hong Kong one is reached only by name). That face answers `sans-serif`, the
+ * Japanese Mono face answers `monospace` for Japanese, and the installed fallback asks the region face first; for
+ * any other language it asks the Japanese face last. */
+/* Named residual. Not covered: Chrome's per-script standard font, which makes the default family (and a family
+ * list that matches nothing, such as `fantasy`) the region face for a CJK script. Next diff builds: the initial
+ * `font-family` as the standard-font generic rather than the name "Times New Roman", resolved per script here.
+ * Absence shows as: Latin text of a `lang="ja"` element with no `font-family` drawn in Liberation Serif where
+ * Chrome draws it in Noto Sans CJK JP. */
 /* NAMED RESIDUAL. Not covered: `font-weight`/`font-style`/`font-width` selection within an installed family,
  * since no installed family has a second face. Next diff builds: a bold and an italic face per family with
  * §5.2's narrowing steps. Absence shows as bold or italic text measuring at its regular face's advances in
@@ -15,6 +26,8 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_FONT_MATCHING_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_FONT_MATCHING_H
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "core/fonts/installed_font.h"
@@ -24,17 +37,22 @@
 typedef struct {
     unsigned n;
     InstalledFont face[INSTALLED_FONT_COUNT];
+    /* The Noto Sans CJK face of the content language's script, and whether that script is a CJK one (which
+       puts the face first in the installed fallback). */
+    InstalledFont cjk;
+    bool cjk_language;
 } FontFallbackList;
 
 /* §5.2's family walk over `computed_family`, an element's computed `font-family` (css-fonts-4 §2.1, "as
-   specified"), into `*out`. A value outside §2.1's grammar is this codebase's computed value having gone
-   wrong, and crashes. */
-void font_matching_resolve(const char *computed_family, FontFallbackList *out);
+   specified"), into `*out`, for content in language `lang[0, lang_len)` (NULL when unknown). A value outside
+   §2.1's grammar is this codebase's computed value having gone wrong, and crashes. */
+void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, FontFallbackList *out);
 
 /* §5.2's installed half for one item of the family list: the face a generic family resolves to, or the face
-   a family name or alias names by §5.1. Exactly one of `generic` and `name` is non-NULL (asserted). False
-   when the item names no installed face. */
-bool font_matching_installed_family(const char *generic, const char *name, InstalledFont *out);
+   a family name or alias names by §5.1, for content in `lang` (as font_matching_resolve's). Exactly one of
+   `generic` and `name` is non-NULL (asserted). False when the item names no installed face. */
+bool font_matching_installed_family(const char *generic, const char *name, const char *lang, size_t lang_len,
+                                    InstalledFont *out);
 
 /* css-fonts-4 §4.3.3.1 "Local font fallback": the installed face a `local()` item names. A face's own name
    only, by §5.1's caseless match; an alias is a `font-family` substitution and names no face. */

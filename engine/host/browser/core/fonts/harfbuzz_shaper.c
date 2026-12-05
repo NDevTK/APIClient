@@ -24,7 +24,7 @@ void harfbuzz_shaper_init(void)
         const OpenTypeMetrics *m = installed_font_metrics((InstalledFont)f);
         hb_blob_t *blob = hb_blob_create((const char *)m->sfnt, (unsigned)m->len, HB_MEMORY_MODE_READONLY, NULL,
                                          NULL);
-        hb_face_t *face = hb_face_create(blob, 0);
+        hb_face_t *face = hb_face_create(blob, installed_font_face_index((InstalledFont)f));
 
         hb_blob_destroy(blob);
         CHECKF(hb_face_get_glyph_count(face) == m->num_glyphs && hb_face_get_upem(face) == m->units_per_em,

@@ -193,7 +193,7 @@ typedef enum {
        each face has its own pair because two elements of one page that select two faces read two ascents.
        The face's line gap is a third row: `normal` adds it (core/css/font_metrics.h), so `1lh` against `1cap`
        reads it apart from the pair. */
-#define CSS_ENV_FONT_FACT_ROWS(id, family, fact, bytes) \
+#define CSS_ENV_FONT_FACT_ROWS(id, family, fact, bytes, index) \
     CSS_ENV_FONT_ASCENT_##id, CSS_ENV_FONT_DESCENT_##id, CSS_ENV_FONT_LINE_GAP_##id,
     INSTALLED_FONT_LIST(CSS_ENV_FONT_FACT_ROWS)
 #undef CSS_ENV_FONT_FACT_ROWS

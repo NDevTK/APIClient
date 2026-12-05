@@ -58,7 +58,7 @@ static OtTable ot_find(const OpenTypeMetrics *m, uint16_t num_tables, uint32_t t
     uint16_t i;
 
     for (i = 0; i < num_tables; i++) {
-        size_t rec = 12 + (size_t)16 * i;
+        size_t rec = m->dir + 12 + (size_t)16 * i;
         if (ot_u32(m, rec) != tag) continue;
         t.off = ot_u32(m, rec + 8);
         t.len = ot_u32(m, rec + 12);
@@ -359,7 +359,36 @@ static bool ot_cmap_select(OpenTypeMetrics *m, size_t cmap, size_t cmap_len)
 
 /* ---- read ------------------------------------------------------------------------------------------------- */
 
-bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_t len)
+/* OpenType "The OpenType Font File" §Font Collections' TTCHeader: 'ttcf', majorVersion 1 or 2 (version 2
+   appends DSIG fields this reader does not need), minorVersion 0, numFonts, then tableDirectoryOffsets[numFonts],
+   "Array of offsets to the TableDirectory for each font from the beginning of the file". Sets `m->dir`. */
+static bool ot_collection_member(OpenTypeMetrics *m, uint32_t face_index)
+{
+    uint16_t major;
+    uint32_t num_fonts;
+
+    if (m->len < 12 || ot_u32(m, 0) != OT_TAG('t', 't', 'c', 'f')) {
+        if (face_index != 0)
+            OT_REJECT(m, "a face index other than 0 was asked of bytes that are not a font collection; a file "
+                         "without OpenType §Font Collections' 'ttcf' TTCHeader holds one font");
+        m->dir = 0;
+        return true;
+    }
+    major = ot_u16(m, 4);
+    num_fonts = ot_u32(m, 8);
+    if (major != 1 && major != 2)
+        OT_REJECT(m, "the TTCHeader's majorVersion is neither 1 nor 2, the two OpenType §Font Collections "
+                     "defines");
+    if (face_index >= num_fonts || (size_t)num_fonts > (m->len - 12) / 4)
+        OT_REJECT(m, "the TTCHeader's numFonts does not hold the asked face, or its tableDirectoryOffsets "
+                     "array runs past the end of the file");
+    m->dir = ot_u32(m, 12 + (size_t)4 * face_index);
+    if (m->dir > m->len || m->len - m->dir < 12)
+        OT_REJECT(m, "a TTCHeader tableDirectoryOffsets entry points past the end of the file");
+    return true;
+}
+
+bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_t len, uint32_t face_index)
 {
     uint32_t sfnt_version;
     uint16_t num_tables, i;
@@ -374,26 +403,24 @@ bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_
     m->sfnt = sfnt;
     m->len = len;
 
-    if (len < 12)
+    if (!ot_collection_member(m, face_index)) return false;
+    if (len - m->dir < 12)
         OT_REJECT(m, "the bytes are shorter than an sfnt Table Directory. OpenType \"The OpenType Font File\" "
                      "§Organization of an OpenType Font puts `sfntVersion`, `numTables`, `searchRange`, "
                      "`entrySelector` and `rangeShift` in the first twelve bytes of every font file");
-    sfnt_version = ot_u32(m, 0);
+    sfnt_version = ot_u32(m, m->dir);
     if (sfnt_version != 0x00010000u && sfnt_version != OT_TAG('O', 'T', 'T', 'O'))
         OT_REJECT(m, "the bytes do not begin with an sfnt version this engine reads. OpenType §Organization of "
                      "an OpenType Font defines two — \"OpenType fonts that contain TrueType outlines should "
                      "use the value of 0x00010000 for sfntVersion. OpenType fonts containing CFF data (version "
                      "1 or 2) should use 0x4F54544F ('OTTO', when re-interpreted as a Tag)\" — and says of the "
                      "others that \"Apple's TrueType Reference Manual allows for 'true' and 'typ1' for "
-                     "sfntVersion. These version tags should not be used for OpenType fonts\". A 'ttcf' "
-                     "collection is a DIFFERENT top-level structure (§Font Collections' TTCHeader names a "
-                     "table directory per font resource) and reaching this with one is a caller that has not "
-                     "chosen which font of the collection it means");
+                     "sfntVersion. These version tags should not be used for OpenType fonts\"");
 
-    num_tables = ot_u16(m, 4);
+    num_tables = ot_u16(m, m->dir + 4);
     if (num_tables == 0)
         OT_REJECT(m, "the sfnt Table Directory declares no tables at all");
-    if ((size_t)16 * num_tables > len - 12)
+    if ((size_t)16 * num_tables > len - m->dir - 12)
         OT_REJECT(m, "the sfnt Table Directory declares more TableRecords than the file can hold. Each is "
                      "sixteen bytes (`tableTag`, `checksum`, `offset`, `length`) and they follow the "
                      "twelve-byte header — the count is the first number a hostile file inflates, which is "
@@ -402,7 +429,7 @@ bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_
                      "potentially be used as an attack vector against some implementations\"");
 
     for (i = 0; i < num_tables; i++) {
-        size_t rec = 12 + (size_t)16 * i;
+        size_t rec = m->dir + 12 + (size_t)16 * i;
         uint32_t tag = ot_u32(m, rec);
         uint32_t off = ot_u32(m, rec + 8);
         uint32_t tlen = ot_u32(m, rec + 12);

@@ -50,6 +50,7 @@
 typedef struct {
     const unsigned char *sfnt;
     size_t               len;
+    size_t               dir;      /* the face's Table Directory: 0, or a collection member's offset */
     /* NULL exactly when this face is readable. Otherwise a string literal naming the rule the bytes broke —
        a POSITIVE statement, so that a caller is never left inferring a reason from a bare false. */
     const char *reject;
@@ -104,8 +105,10 @@ typedef struct {
 /* READ a face out of `sfnt[0..len)`, validating every claim the bytes make. Returns false with `m->reject` set
    for anything that is not a face this engine can measure; `m` is otherwise untouched-by-guesswork (zeroed),
    so a caller that ignores the result reads zeros rather than plausible numbers — and every accessor asserts
-   the read succeeded, so it cannot ignore it quietly. The bytes are BORROWED: `sfnt` must outlive `m`. */
-bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_t len);
+   the read succeeded, so it cannot ignore it quietly. The bytes are BORROWED: `sfnt` must outlive `m`.
+   `face_index` selects the font of a collection (OpenType "Font Collections": a 'ttcf' TTCHeader's
+   tableDirectoryOffsets[face_index]); a file that is not a collection holds one font, index 0. */
+bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_t len, uint32_t face_index);
 
 /* THE GLYPH this face uses for a Unicode scalar value, through the 'cmap' subtable `read` selected. A codepoint
    the face does not cover is glyph 0 and NOT an error: OpenType 'cmap' §Table overview says "character codes

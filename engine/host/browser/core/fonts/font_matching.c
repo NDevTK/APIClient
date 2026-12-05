@@ -7,6 +7,7 @@
 #include "core/css/css_code_point.h"
 #include "core/css/css_font_family.h"
 #include "core/fonts/font_matching.h"
+#include "core/fonts/locale_to_script_mapping.h"
 
 /* WHICH FACE EACH GENERIC FAMILY AND EACH ALIAS ANSWERS IS THIS HOST'S FONTCONFIG ANSWER AS CHROME RENDERS IT,
  * not a universal mapping: css-fonts-4 §2.1.2 "Syntax of <generic-font-family>" leaves every generic to the
@@ -42,11 +43,24 @@ static const struct { const char *name; InstalledFont face; } FONT_ALIAS[] = {
    (core/css/css_style_declaration.c's `font-family` initial value), which is Chrome's default font here. */
 #define FONT_MATCHING_DEFAULT INSTALLED_FONT_LIBERATION_SERIF
 
-/* The installed font fallback's order: the broadest repertoire first, then the rest of the installed set. */
-static const InstalledFont FONT_FALLBACK_ORDER[INSTALLED_FONT_COUNT] = {
+/* The installed font fallback's order apart from the Noto Sans CJK face (font_matching.h places that one): the
+   broadest repertoire first, then the rest. */
+static const InstalledFont FONT_FALLBACK_ORDER[] = {
     INSTALLED_FONT_DEJAVU_SANS, INSTALLED_FONT_LIBERATION_SERIF, INSTALLED_FONT_LIBERATION_SANS,
     INSTALLED_FONT_DEJAVU_SANS_MONO,
 };
+
+/* The Noto Sans CJK face for content in `lang` (font_matching.h): true when the language's script is a CJK one. */
+static bool fm_cjk_face(const char *lang, size_t len, InstalledFont *out)
+{
+    switch (locale_to_script_code_for_font_selection(lang, lang == NULL ? 0 : len)) {
+    case USCRIPT_KATAKANA_OR_HIRAGANA: *out = INSTALLED_FONT_NOTO_SANS_CJK_JP; return true;
+    case USCRIPT_HANGUL:               *out = INSTALLED_FONT_NOTO_SANS_CJK_KR; return true;
+    case USCRIPT_SIMPLIFIED_HAN:       *out = INSTALLED_FONT_NOTO_SANS_CJK_SC; return true;
+    case USCRIPT_TRADITIONAL_HAN:      *out = INSTALLED_FONT_NOTO_SANS_CJK_TC; return true;
+    default:                           *out = INSTALLED_FONT_NOTO_SANS_CJK_JP; return false;
+    }
+}
 
 /* Unicode's case folding (CaseFolding.txt, status C and F) for the non-ASCII code points whose folding is
    ASCII. §5.1 "Localized name matching" matches "using the "Default Caseless Matching" algorithm" with "the
@@ -111,10 +125,15 @@ static bool fm_match_name(const char *name, InstalledFont *out)
     return false;
 }
 
-static bool fm_match_generic(const char *generic, InstalledFont *out)
+static bool fm_match_generic(const char *generic, const FontFallbackList *l, InstalledFont *out)
 {
     size_t i;
 
+    if (l->cjk_language && strcmp(generic, "sans-serif") == 0) { *out = l->cjk; return true; }
+    if (l->cjk == INSTALLED_FONT_NOTO_SANS_CJK_JP && l->cjk_language && strcmp(generic, "monospace") == 0) {
+        *out = INSTALLED_FONT_NOTO_SANS_MONO_CJK_JP;
+        return true;
+    }
     for (i = 0; i < sizeof(GENERIC_FONT_FAMILY_SETTINGS) / sizeof(GENERIC_FONT_FAMILY_SETTINGS[0]); i++)
         if (strcmp(generic, GENERIC_FONT_FAMILY_SETTINGS[i].generic) == 0) {
             *out = GENERIC_FONT_FAMILY_SETTINGS[i].face;
@@ -123,11 +142,21 @@ static bool fm_match_generic(const char *generic, InstalledFont *out)
     return false;
 }
 
-bool font_matching_installed_family(const char *generic, const char *name, InstalledFont *out)
+/* The CJK face of content in `lang` (font_matching.h) into `l`. */
+static void fm_language(FontFallbackList *l, const char *lang, size_t lang_len)
 {
+    l->cjk_language = fm_cjk_face(lang, lang_len, &l->cjk);
+}
+
+bool font_matching_installed_family(const char *generic, const char *name, const char *lang, size_t lang_len,
+                                    InstalledFont *out)
+{
+    FontFallbackList l;
+
     DCHECK((generic != NULL) != (name != NULL) && out != NULL,
            "css-fonts-4 §2.1's list item is exactly one of a generic family and a family name");
-    return generic != NULL ? fm_match_generic(generic, out) : fm_match_name(name, out);
+    fm_language(&l, lang, lang_len);
+    return generic != NULL ? fm_match_generic(generic, &l, out) : fm_match_name(name, out);
 }
 
 bool font_matching_installed_face_named(const char *name, InstalledFont *out)
@@ -147,7 +176,7 @@ bool font_matching_installed_face_named(const char *name, InstalledFont *out)
     return false;
 }
 
-void font_matching_resolve(const char *computed_family, FontFallbackList *out)
+void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, FontFallbackList *out)
 {
     CssFontFamilyList list = { 0 };
     bool parsed;
@@ -155,13 +184,14 @@ void font_matching_resolve(const char *computed_family, FontFallbackList *out)
 
     DCHECK(computed_family != NULL && out != NULL, "css-fonts-4 §5.2's family walk was asked of no value");
     out->n = 0;
+    fm_language(out, lang, lang_len);
     parsed = css_font_family_list(computed_family, &list);
     DCHECKF(parsed, "an element's computed `font-family` `%s` is outside css-fonts-4 §2.1's grammar. Its "
             "computed value is its specified value, which the cascade parsed by that grammar, so this is a "
             "derivation that let a value through which it should have refused", computed_family);
     for (i = 0; i < list.n; i++) {
         InstalledFont face;
-        bool found = list.v[i].generic ? fm_match_generic(list.v[i].generic, &face)
+        bool found = list.v[i].generic ? fm_match_generic(list.v[i].generic, out, &face)
                                        : fm_match_name(list.v[i].name, &face);
         unsigned k;
 
@@ -192,9 +222,12 @@ InstalledFont font_matching_font_for_character(const FontFallbackList *l, uint32
     for (i = 0; i < l->n; i++)
         if (open_type_metrics_covers(installed_font_metrics(l->face[i]), cp)) return l->face[i];
     /* §5.2: "If there are no more font families to be evaluated and no matching face has been found, then the
-       user agent performs an installed font fallback procedure to find the best match for the character". */
-    for (i = 0; i < INSTALLED_FONT_COUNT; i++)
+       user agent performs an installed font fallback procedure to find the best match for the character". The
+       Noto Sans CJK face goes first for a CJK language and last otherwise (font_matching.h). */
+    if (l->cjk_language && open_type_metrics_covers(installed_font_metrics(l->cjk), cp)) return l->cjk;
+    for (i = 0; i < sizeof(FONT_FALLBACK_ORDER) / sizeof(FONT_FALLBACK_ORDER[0]); i++)
         if (open_type_metrics_covers(installed_font_metrics(FONT_FALLBACK_ORDER[i]), cp))
             return FONT_FALLBACK_ORDER[i];
+    if (open_type_metrics_covers(installed_font_metrics(l->cjk), cp)) return l->cjk;
     return font_matching_first_available(l);
 }

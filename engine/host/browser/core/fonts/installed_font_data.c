@@ -11,7 +11,8 @@
 #include "core/fonts/installed_font_data.h"
 
 #if !__has_include("core/fonts/liberation_serif.ttf") || !__has_include("core/fonts/liberation_sans.ttf") || \
-    !__has_include("core/fonts/dejavu_sans_mono.ttf") || !__has_include("core/fonts/dejavu_sans.ttf")
+    !__has_include("core/fonts/dejavu_sans_mono.ttf") || !__has_include("core/fonts/dejavu_sans.ttf") || \
+    !__has_include("core/fonts/noto_sans_cjk_regular.ttc")
 #error "an installed face's file is missing beside core/fonts/installed_font_data.c"
 #endif
 
@@ -35,3 +36,10 @@ INSTALLED_FONT_EMBED(LIBERATION_SERIF_SFNT, "core/fonts/liberation_serif.ttf");
 INSTALLED_FONT_EMBED(LIBERATION_SANS_SFNT, "core/fonts/liberation_sans.ttf");
 INSTALLED_FONT_EMBED(DEJAVU_SANS_MONO_SFNT, "core/fonts/dejavu_sans_mono.ttf");
 INSTALLED_FONT_EMBED(DEJAVU_SANS_SFNT, "core/fonts/dejavu_sans.ttf");
+/* Noto Sans CJK 2.004's Regular OpenType Collection, unmodified and whole (no evidence picks a coverage subset):
+   ten faces, five regions in Sans and Mono, sharing one 'CFF ' table. Pinned as
+     https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTC/NotoSansCJK-Regular.ttc
+     19484784 bytes, sha256 b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a
+   the bytes of Ubuntu 24.04's fonts-noto-cjk 1:20230817+repack1-3, which Chrome renders these scripts with there.
+   SIL Open Font License 1.1, the release's LICENSE verbatim as LICENSE.noto; it names no Reserved Font Name. */
+INSTALLED_FONT_EMBED(NOTO_SANS_CJK_SFNT, "core/fonts/noto_sans_cjk_regular.ttc");
