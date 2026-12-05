@@ -5,6 +5,7 @@ name = "apiclient-zone"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+build = "../build_revision.rs"
 
 [dependencies]
 apiclient-view.workspace = true

@@ -5,6 +5,7 @@ name = "apiclient-compositor"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+build = "../build_revision.rs"
 
 [lints]
 workspace = true

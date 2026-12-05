@@ -15,6 +15,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "../build_revision.rs"]
+mod build_revision;
+
 /// Every constant src/curl.rs reads, by its name in curl.h or multi.h.
 const NAMES: &[&str] = &[
     "CURLE_OK",
@@ -277,6 +280,7 @@ fn link_file(path: &Path) {
 }
 
 fn main() {
+    build_revision::main();
     let include = PathBuf::from(var("APICLIENT_CURL_INCLUDE"));
     let lib = PathBuf::from(var("APICLIENT_CURL_LIB"));
     let libs = var("APICLIENT_CURL_LIBS");

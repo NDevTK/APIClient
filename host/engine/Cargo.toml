@@ -5,6 +5,7 @@ name = "apiclient-engine"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+build = "../build_revision.rs"
 
 [dependencies]
 apiclient-check.workspace = true

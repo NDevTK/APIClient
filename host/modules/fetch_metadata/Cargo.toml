@@ -3,6 +3,7 @@ name = "fetch_metadata"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+build = "../../build_revision.rs"
 
 [lib]
 path = "src/lib.rs"

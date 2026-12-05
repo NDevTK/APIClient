@@ -6,6 +6,7 @@ name = "apiclient-window"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+build = "../build_revision.rs"
 
 [dependencies]
 winit = { version = "=0.30.12", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }

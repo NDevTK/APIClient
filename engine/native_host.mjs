@@ -5,13 +5,23 @@
  * cargo's target directory is its own cache of the compiled dependencies (wasmtime takes minutes): it sits
  * beside the object store, named by a hash of the lock and the Rust toolchain's version text, so a build whose
  * lock and toolchain did not move recompiles only the host's own sources. CARGO_TARGET_DIR, where set, names
- * it instead, for a lane that keeps its own. */
+ * it instead, for a lane that keeps its own.
+ *
+ * The target is shared by every checkout that builds against the store, and cargo judges a workspace member's
+ * freshness by its sources' modification times, so each build passes the checkout's source revision
+ * (sourceRevision) as APICLIENT_REVISION, which every member's build script (host/build_revision.rs) makes part
+ * of its fingerprint. A build and the copy out of the target hold one lock (lockedBuild), and the installed
+ * binaries are asked which revision they were compiled from.
+ *
+ *   node engine/native_host.mjs --revision    prints this checkout's source revision */
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync }
+  from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { curlImpersonate } from "./curl_impersonate.mjs";
 import { documentRecord } from "./top_level_facts.mjs";
 
@@ -26,26 +36,108 @@ export function cargoTarget(root, store) {
   return process.env.CARGO_TARGET_DIR || join(dirname(store.dir), "cargo-host-" + id);
 }
 
-/* An oracle driver under testing/native, built as the example `name` of the workspace package `pkg` in the
-   host-dev profile (debug assertions armed), answering the binary's path. cargo decides what is stale. `env`
-   adds what the package's build script reads (host/net's names the network stack). */
-export function hostExample(root, store, pkg, name, env = {}) {
-  const target = cargoTarget(root, store);
-  const c = run("cargo", ["build", "--locked", "--profile", "host-dev", "-p", pkg, "--example", name],
-                { cwd: join(root, "host"), env: { ...process.env, ...env, CARGO_TARGET_DIR: target },
-                  stdio: ["ignore", "inherit", "inherit"] });
-  if (c.status !== 0) throw new Error("[native-host] cargo did not build the example " + name + " (rc=" + c.status + ")");
-  return join(target, "host-dev", "examples", name);
+/* The directories a workspace member's compile reads: the workspace, and the engine sources its include_str!
+   sites name (the C headers whose constants the zone's tests check against). */
+const REVISION_SCOPE = ["host", "engine/host"];
+
+/* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at REVISION_SCOPE and
+   of every path there `git status` reports changed or untracked (not ignored), with its content as it is now.
+   Two checkouts whose sources are the same answer the same revision, whichever commit or directory holds them.
+   A member's include of a file outside the scope is refused, since the revision would not cover it. */
+export function sourceRevision(root) {
+  const git = (args) => {
+    const r = run("git", ["-C", root, ...args]);
+    if (r.status !== 0) throw new Error("[native-host] git " + args.join(" ") + " failed in " + root + ": " + r.stderr);
+    return r.stdout;
+  };
+  const h = createHash("sha256");
+  for (const d of REVISION_SCOPE) h.update("tree " + d + " " + git(["rev-parse", "HEAD:" + d]).trim() + "\n");
+  /* --porcelain=v1 -z: `XY path`, and a rename's or copy's source path as the next field. */
+  const fields = git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...REVISION_SCOPE]).split("\0");
+  const paths = [];
+  for (let i = 0; i < fields.length; i++) {
+    if (fields[i] === "") continue;
+    paths.push(fields[i].slice(3));
+    if (fields[i][0] === "R" || fields[i][0] === "C") paths.push(fields[++i]);
+  }
+  for (const p of [...new Set(paths)].sort()) {
+    let what;
+    try {
+      const st = lstatSync(join(root, p));
+      what = st.isSymbolicLink() ? "link " + readlinkSync(join(root, p))
+           : "file " + createHash("sha256").update(readFileSync(join(root, p))).digest("hex");
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+      what = "absent";
+    }
+    h.update(p + "\0" + what + "\n");
+  }
+  const inScope = (abs) => REVISION_SCOPE.some((d) => abs.startsWith(join(root, d) + "/"));
+  for (const rs of git(["ls-files", "-co", "--exclude-standard", "--", "host/*.rs"]).split("\n").filter(Boolean)) {
+    const text = existsSync(join(root, rs)) ? readFileSync(join(root, rs), "utf8") : "";
+    for (const m of text.matchAll(/\binclude(?:_str|_bytes)?!\(\s*"([^"]+)"/g)) {
+      const at = resolve(dirname(join(root, rs)), m[1]);
+      if (!inScope(at))
+        throw new Error("[native-host] " + rs + " includes " + m[1] + ", outside the source revision's scope " +
+                        REVISION_SCOPE.join(", ") + "; widen REVISION_SCOPE to it");
+    }
+  }
+  return h.digest("hex");
 }
 
-/* The binary `name` of the workspace package `pkg`, built as hostExample builds an example, answering its path. */
+/* `cargo build <args>` in the workspace at `root` into `target` under `env`, then each [from, to] of `copies`
+   (paths in the target, then out of it) copied, with the target's install lock held across both, so no build
+   of another checkout replaces an artifact between its build and its copy. Answers whether both succeeded. */
+function lockedBuild(root, target, env, args, copies) {
+  mkdirSync(target, { recursive: true });
+  const script = 'set -e; cargo build "$@"' + copies.map((_, k) =>
+    `; cp -f "$APICLIENT_COPY_FROM_${k}" "$APICLIENT_COPY_TO_${k}"`).join("");
+  const copyEnv = Object.fromEntries(copies.flatMap(([from, to], k) =>
+    [["APICLIENT_COPY_FROM_" + k, from], ["APICLIENT_COPY_TO_" + k, to]]));
+  console.log("[native-host] cargo build " + args.join(" ") + " (target " + target + ", locked with its copies)");
+  const c = run("flock", [join(target, ".apiclient-install.lock"), "sh", "-c", script, "sh", ...args],
+                { cwd: join(root, "host"), env: { ...env, ...copyEnv }, stdio: ["ignore", "inherit", "inherit"] });
+  if (c.error) throw new Error("[native-host] flock could not run: " + c.error.message);
+  return c.status === 0;
+}
+
+/* Where a checkout's drivers are installed out of the shared target. */
+const driverDir = (root) => join(root, "engine", "host", "out", "native-drivers");
+
+/* An oracle driver under testing/native, built as the example `name` of the workspace package `pkg` in the
+   host-dev profile (debug assertions armed) and installed in the checkout, answering the installed path. `env`
+   adds what the package's build script reads (host/net's names the network stack). */
+export function hostExample(root, store, pkg, name, env = {}) {
+  const target = cargoTarget(root, store), to = join(driverDir(root), name);
+  mkdirSync(driverDir(root), { recursive: true });
+  if (!lockedBuild(root, target, { ...process.env, ...env, CARGO_TARGET_DIR: target,
+                                    APICLIENT_REVISION: sourceRevision(root) },
+                   ["--locked", "--profile", "host-dev", "-p", pkg, "--example", name],
+                   [[join(target, "host-dev", "examples", name), to]]))
+    throw new Error("[native-host] cargo did not build and install the example " + name);
+  return to;
+}
+
+/* The binary `name` of the workspace package `pkg`, built and installed as hostExample installs an example. */
 export function hostBin(root, store, pkg, name, env = {}) {
-  const target = cargoTarget(root, store);
-  const c = run("cargo", ["build", "--locked", "--profile", "host-dev", "-p", pkg, "--bin", name],
-                { cwd: join(root, "host"), env: { ...process.env, ...env, CARGO_TARGET_DIR: target },
-                  stdio: ["ignore", "inherit", "inherit"] });
-  if (c.status !== 0) throw new Error("[native-host] cargo did not build the binary " + name + " (rc=" + c.status + ")");
-  return join(target, "host-dev", name);
+  const target = cargoTarget(root, store), to = join(driverDir(root), name);
+  mkdirSync(driverDir(root), { recursive: true });
+  if (!lockedBuild(root, target, { ...process.env, ...env, CARGO_TARGET_DIR: target,
+                                    APICLIENT_REVISION: sourceRevision(root) },
+                   ["--locked", "--profile", "host-dev", "-p", pkg, "--bin", name],
+                   [[join(target, "host-dev", name), to]]))
+    throw new Error("[native-host] cargo did not build and install the binary " + name);
+  return to;
+}
+
+/* Asserts that the installed binary at `bin` states the source revision `revision` on `--version`. */
+function assertRevision(bin, name, revision) {
+  const v = run(bin, ["--version"]);
+  const want = name + " " + revision + "\n";
+  if (v.status !== 0 || v.stdout !== want)
+    throw new Error("[native-host] CHECK failed: the installed " + bin + " answers `--version` with " +
+                    JSON.stringify(v.stdout) + " (status " + v.status + "), not " + JSON.stringify(want) +
+                    ": it was not compiled from the revision this build installed it for");
 }
 
 /* The host crate compiled into `out` in check.h's regime (`dev`: the host-dev profile, debug assertions armed;
@@ -55,19 +147,25 @@ export function buildNativeHost(root, store, dev, out) {
   const crate = join(root, "host");
   const target = cargoTarget(root, store);
   const profile = dev ? "host-dev" : "release";
-  const env = { ...process.env, ...curlEnv(store), CARGO_TARGET_DIR: target };
+  const revision = sourceRevision(root);
+  const env = { ...process.env, ...curlEnv(store), CARGO_TARGET_DIR: target, APICLIENT_REVISION: revision };
   const pkgs = ["-p", "apiclient-host", "-p", "apiclient-net-process"];
   const steps = [["fmt", "--check"],
-                 ["clippy", "--locked", "--profile", profile, ...pkgs, "--all-targets", "--", "-D", "warnings"],
-                 ["build", "--locked", "--profile", profile, ...pkgs, "--bin", "apiclient-host", "--bin", "apiclient-net-process"]];
+                 ["clippy", "--locked", "--profile", profile, ...pkgs, "--all-targets", "--", "-D", "warnings"]];
   for (const args of steps) {
     console.log("[native-host] cargo " + args.join(" ") + " (target " + target + ")");
     const c = run("cargo", args, { cwd: crate, env, stdio: ["ignore", "inherit", "inherit"] });
     if (c.status !== 0) return { ok: false, why: "cargo " + args[0] + " rc=" + c.status };
   }
-  copyFileSync(join(target, profile, "apiclient-host"), out);
-  copyFileSync(join(target, profile, "apiclient-net-process"), netProcessBeside(out));
-  console.log("[native-host] OK -> " + out + " and " + netProcessBeside(out) + " (" + profile + ")");
+  if (!lockedBuild(root, target, env, ["--locked", "--profile", profile, ...pkgs, "--bin", "apiclient-host",
+                                       "--bin", "apiclient-net-process"],
+                   [[join(target, profile, "apiclient-host"), out],
+                    [join(target, profile, "apiclient-net-process"), netProcessBeside(out)]]))
+    return { ok: false, why: "cargo build or its install" };
+  assertRevision(out, "apiclient-host", revision);
+  assertRevision(netProcessBeside(out), "apiclient-net-process", revision);
+  console.log("[native-host] OK -> " + out + " and " + netProcessBeside(out) + " (" + profile + ", revision " +
+              revision + ")");
   return { ok: true };
 }
 
@@ -136,3 +234,11 @@ export const HOST_FIXTURE = {
         " document.title = document.getElementById('who').textContent + ':' + document.title;</script>" +
         "</body></html>",
 };
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] !== "--revision" || process.argv.length !== 3) {
+    console.error("usage: node engine/native_host.mjs --revision");
+    process.exit(2);
+  }
+  console.log(sourceRevision(resolve(dirname(fileURLToPath(import.meta.url)), "..")));
+}

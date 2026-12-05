@@ -6,6 +6,9 @@
 set -u
 out="$1"
 cd "$(dirname "$0")/../../host" || exit 2
+# The source revision every member's build script names its artifacts by (host/build_revision.rs).
+APICLIENT_REVISION="$(node ../engine/native_host.mjs --revision)" || exit 2
+export APICLIENT_REVISION
 mkdir -p "$(dirname "$out")"
 : > "$out"
 red=0

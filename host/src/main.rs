@@ -262,6 +262,12 @@ fn native_engine(program: &str) -> (EngineBinary, String) {
 }
 
 fn main() {
+    // The source revision this binary was compiled from (build_revision.rs), which engine/native_host.mjs reads
+    // back after installing it.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("apiclient-host {}", env!("APICLIENT_REVISION"));
+        return;
+    }
     apiclient_sandbox::enter_reaper_if_requested();
     if let Some(role) = std::env::args()
         .nth(1)
@@ -434,7 +440,7 @@ struct Window {
 /// `window`: the zone's end of the host's window; None headless.
 fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest";
+    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest | --version";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let arg = |name: &str| opt(name).expect(USAGE);
     // Nothing starts where no sandbox can: the refusal names what the system withholds.

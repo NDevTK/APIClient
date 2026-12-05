@@ -24,6 +24,11 @@ use apiclient_net::protocol::{self, FromProcess, ToProcess};
 use apiclient_sandbox::Channel;
 
 fn main() {
+    // The source revision this binary was compiled from (build_revision.rs), as apiclient-host states its own.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("apiclient-net-process {}", env!("APICLIENT_REVISION"));
+        return;
+    }
     apiclient_check::install();
     let args: Vec<String> = std::env::args().collect();
     let usage = || -> ! {
