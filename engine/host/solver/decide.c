@@ -1683,6 +1683,10 @@ static int dec_arrival_fork(const char *why, uint32_t asked, int held, void **si
                 "(decide_leave_path) once nothing can reach the recorded slot", why, g_c, dec_total());
         if (g_c < dec_total()) dec_leave_path();
     }
+    /* A new choice mints a sibling, and a session that does not fork mints none: each caller asks only where its
+       session explores (engine_session_forks). */
+    DCHECKF(engine_session_forks(), "the arrival `%s` minted a sibling in a session that explores nothing — the "
+            "person's own world would hold a timeline nobody observed; gate the caller on the session forking", why);
     b = reclaim_malloc(sizeof *b); CHECK(b, "decide: OOM forking a flow's decision state at a completion");
     /* The sibling stands past its own slot: it is assembled already holding its completion and never re-asks
        this question, unlike a branch's sibling, which resumes at the branch and replays its slot there. */

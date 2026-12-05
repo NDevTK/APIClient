@@ -7899,11 +7899,12 @@ static int flow_fork_homes_open(JSContext *ctx, const Flow *f, int one_home) {
 }
 
 /* The first reply whose success arm is owed (a `fetch()` answered, observed, not opaque, with a status that is not
-   ok, and neither arm taken yet), or -1 when there is none or the suspension cannot be cloned now. A read. */
+   ok, and neither arm taken yet), or -1 when there is none or the suspension cannot be cloned now. A read. A
+   session that does not fork owes none: it is the person's own world, which keeps the reply the server sent. */
 static int flow_reply_success_fork_at(JSContext *ctx, const Flow *f) {
     int n = pending_count(f->pending), i;
 
-    if (!flow_fork_homes_open(ctx, f, 1)) return -1;
+    if (!g_sess_forking || !flow_fork_homes_open(ctx, f, 1)) return -1;
     for (i = 0; i < n; i++) {
         JSValue e = pending_entry(f->pending, i), v;
         int ask = pending_get_int(e, PEND_KIND) == FLOW_PENDING_RESOLVE && pending_get_int(e, PEND_HAVE_VALUE) &&
