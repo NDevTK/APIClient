@@ -2404,9 +2404,10 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
             return bytes;
         }
         JS_FreeValue(ctx, ex);
-        /* An address unknown in its fragment alone stands for its page bytes with the fragment null: URL §4.5's
-           serializer with exclude fragment is what a load, a request and an origin read, and every reader of the
-           fragment reads the value, so the bytes claim nothing the run does not know. */
+        /* An address unknown in its fragment alone stands for its page bytes with the fragment empty where it is
+           non-null in every world and null otherwise: a load, a request and an origin read no fragment,
+           §7.4.2.2's fragment-navigation test reads only whether it is null, and every reader of its units reads
+           the value. */
         {
             char *page = url_unknown_in_fragment_alone(ctx, address);
 

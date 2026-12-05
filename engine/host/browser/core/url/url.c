@@ -2728,7 +2728,7 @@ JSValue url_location_set_unknown(JSContext *ctx, const char *op, JSValueConst ad
 
 char *url_unknown_in_fragment_alone(JSContext *ctx, JSValueConst address)
 {
-    const JSValue *rec;
+    const JSValue *rec, *ops;
     UrlRecord page;
     unsigned want = 0;
     char *out = NULL;
@@ -2736,7 +2736,13 @@ char *url_unknown_in_fragment_alone(JSContext *ctx, JSValueConst address)
     if (concolic_kept_operands(address, "href", &rec) != 1) return NULL;
     for (int m = URL_ORIGIN; m < URL_HASH; m++) want |= 1u << m;
     if ((url_record_page_decided(ctx, rec[0], &page) & want) == want) {
-        out = url_serialize(&page, /*exclude_fragment*/ true);
+        /* HTML §7.2.4's hash setter step 6 makes the fragment non-null whatever the value, and §7.4.2.2's
+           fragment-navigation test reads exactly that, so its destination keeps an empty fragment. */
+        if (concolic_kept_operands(rec[0], "Location.hash=", &ops) == 2) {
+            free(page.fragment);
+            page.fragment = xstrdup("");
+        }
+        out = url_serialize(&page, /*exclude_fragment*/ !page.fragment);
         CHECK(out != NULL, "url: OOM serializing an address unknown in its fragment alone");
     }
     url_record_free(&page);

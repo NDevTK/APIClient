@@ -219,8 +219,9 @@ JSValue url_serialize_unknown(JSContext *ctx, JSValueConst unknown, bool exclude
 JSValue url_location_set_unknown(JSContext *ctx, const char *op, JSValueConst address, JSValueConst value,
                                  const UrlRecord *example);
 /* Whether the unknown address `address` (borrowed; the href of a record url.c keeps) is unknown in its fragment
-   alone: its page bytes decide every other member. Answers URL §4.5's serialization with exclude fragment of the
-   record those bytes build (malloc'd, the caller frees), or NULL. */
+   alone: its page bytes decide every other member. Answers URL §4.5's serialization of the record those bytes
+   build with its fragment empty where the steps that wrote it make it non-null (HTML §7.2.4's hash setter), and
+   null otherwise (malloc'd, the caller frees), or NULL. */
 char *url_unknown_in_fragment_alone(JSContext *ctx, JSValueConst address);
 /* Whether the attacker's bytes in the unknown address `address` can pick the host of its parse against `base`
    (NULL for none): the page's own bytes ahead of its first unknown byte leave §4.4 URL parsing short of
