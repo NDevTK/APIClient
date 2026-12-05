@@ -626,10 +626,11 @@ static char *svg_presentation_value(const char *name, const char *value)
    presentation attributes on designated elements": ‘foreignObject’, ‘image’, ‘rect’, ‘svg’, ‘symbol’ and
    ‘use’. A presentation attribute is one that will "contribute to the author level of the cascade ... and have
    specificity 0", which is this origin.
-   Named residual: SVG 2 §6.6's other rows (`x`, `y`, `cx`, `cy`, `r`, `rx`, `ry`, `d`, `fill` and the rest
-   of its property table but `transform`, mapped below) are not mapped. The next diff maps them through svg_presentation_value
-   once a consumer reads the property (SVG painting). Their absence shows as getComputedStyle of an SVG
-   element answering a property's initial value where a browser answers the attribute's. */
+   Named residual: SVG 2 §6.6's other rows (`x`, `y`, `cx`, `cy`, `r`, `rx`, `ry`, `d` and the rest of its
+   property table but `transform` and the paint properties, mapped below) are not mapped. The next diff maps
+   them through svg_presentation_value once a consumer reads the property. Their absence shows as
+   getComputedStyle of an SVG element answering a property's initial value where a browser answers the
+   attribute's. */
 static void hint_svg_size(lxb_dom_element_t *el, const char *tag, size_t taglen, CssHintSink sink, void *ud)
 {
     static const char *const TAGS[] = { "foreignObject", "image", "rect", "svg", "symbol", "use", NULL };
@@ -646,6 +647,40 @@ static void hint_svg_size(lxb_dom_element_t *el, const char *tag, size_t taglen,
         size_t vlen = 0;
         char *text, *value;
 
+        if (a == NULL) continue;
+        v = lxb_dom_attr_value(a, &vlen);
+        text = lexbor_malloc(vlen + 1);
+        CHECK(text != NULL, "css: OOM copying an SVG presentation attribute");
+        if (vlen != 0) memcpy(text, v, vlen);
+        text[vlen] = '\0';
+        value = svg_presentation_value(NAMES[i], text);
+        sink(ud, NAMES[i], value);
+        free(value);
+        free(text);
+    }
+}
+
+/* SVG 2 §6.6 "Presentation attributes"' rows for the paint properties of §13.4 and §13.5 this engine types, on
+   "Any element in the SVG namespace"; `fill` excepts the animation elements, "which have a different ‘fill’
+   attribute". */
+static void hint_svg_paint(lxb_dom_element_t *el, const char *tag, size_t taglen, CssHintSink sink, void *ud)
+{
+    static const char *const NAMES[] = { "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width",
+                                         "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+                                         "stroke-dashoffset", "stroke-opacity" };
+    static const char *const ANIMATION[] = { "animate", "animateMotion", "animateTransform", "set", NULL };
+    bool animation = false;
+
+    for (const char *const *t = ANIMATION; *t != NULL; t++)
+        if (strlen(*t) == taglen && memcmp(*t, tag, taglen) == 0) animation = true;
+    for (unsigned i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) {
+        lxb_dom_attr_t *a;
+        const lxb_char_t *v;
+        size_t vlen = 0;
+        char *text, *value;
+
+        if (animation && i == 0) continue;
+        a = lxb_dom_element_attr_by_name(el, (const lxb_char_t *)NAMES[i], strlen(NAMES[i]));
         if (a == NULL) continue;
         v = lxb_dom_attr_value(a, &vlen);
         text = lexbor_malloc(vlen + 1);
@@ -705,6 +740,7 @@ void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, v
         DCHECK(tag != NULL, "an SVG element has no local name");
         hint_svg_size(el, (const char *)tag, taglen, sink, ud);
         hint_svg_transform(el, (const char *)tag, taglen, sink, ud);
+        hint_svg_paint(el, (const char *)tag, taglen, sink, ud);
         return;
     }
     if (node->ns != LXB_NS_HTML) return;

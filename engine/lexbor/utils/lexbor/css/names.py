@@ -311,7 +311,21 @@ styles = {
     "text-decoration-line": {"values": ["none", "underline", "overline", "line-through", "blink"], "initial": "&(lxb_css_property_text_decoration_line_t) {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}"},
     "text-decoration-style": {"values": ["solid", "double", "dotted", "dashed", "wavy"], "initial": "&(lxb_css_property_text_decoration_style_t) {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}"},
     "text-decoration-color": {"values": [], "initial": "&(lxb_css_property_text_decoration_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
-    "text-decoration": {"values": [], "longhands": ["text-decoration-line", "text-decoration-style", "text-decoration-color"], "initial": "&(lxb_css_property_text_decoration_t) {.line = {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}, .style = {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}, .color = {.type = LXB_CSS_COLOR_CURRENTCOLOR}}"}
+    "text-decoration": {"values": [], "longhands": ["text-decoration-line", "text-decoration-style", "text-decoration-color"], "initial": "&(lxb_css_property_text_decoration_t) {.line = {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}, .style = {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}, .color = {.type = LXB_CSS_COLOR_CURRENTCOLOR}}"},
+
+    # https://svgwg.org/svg2-draft/painting.html — SVG 2 §13.4 "Fill properties" and §13.5 "Stroke properties".
+    # stroke-linejoin keeps the three keywords Chrome 155 parses (`miter-clip` and `arcs` fail CSS.supports).
+
+    "fill": {"values": ["none", "context-fill", "context-stroke", "_color", "_url"], "initial": "&(lxb_css_property_fill_t) {.type = LXB_CSS_FILL__COLOR, .color = {.type = LXB_CSS_VALUE_BLACK}}"},
+    "fill-rule": {"values": ["nonzero", "evenodd"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONZERO}"},
+    "fill-opacity": {"values": ["_number", "_percentage"], "initial": "&(lxb_css_property_fill_opacity_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 1, .is_float = false}}}"},
+    "stroke": {"values": ["none", "context-fill", "context-stroke", "_color", "_url"], "initial": "&(lxb_css_property_stroke_t) {.type = LXB_CSS_VALUE_NONE}"},
+    "stroke-opacity": {"values": ["_number", "_percentage"], "initial": "&(lxb_css_property_stroke_opacity_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 1, .is_float = false}}}"},
+    "stroke-width": {"values": ["_number", "_length", "_percentage"], "initial": "&(lxb_css_property_stroke_width_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 1, .is_float = false, .unit = (lxb_css_unit_t) LXB_CSS_UNIT_PX}}}"},
+    "stroke-linecap": {"values": ["butt", "round", "square"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_BUTT}"},
+    "stroke-linejoin": {"values": ["miter", "round", "bevel"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_MITER}"},
+    "stroke-miterlimit": {"values": ["_number"], "initial": "&(lxb_css_property_stroke_miterlimit_t) {.type = LXB_CSS_VALUE__NUMBER, .number = {.num = 4, .is_float = false}}"},
+    "stroke-dashoffset": {"values": ["_number", "_length", "_percentage"], "initial": "&(lxb_css_property_stroke_dashoffset_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}"}
 }
 
 compiles = [

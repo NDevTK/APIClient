@@ -427,6 +427,24 @@ lxb_css_property_text_decoration_style_t;
 
 typedef lxb_css_value_color_t lxb_css_property_text_decoration_color_t;
 
+/* SVG 2 §13.2 "Specifying paint"'s `<paint>`: `none`, `context-fill`, `context-stroke`, a colour (`_COLOR`), or a
+   URL (`_URL`) with an optional fallback of `none` or a colour (`fallback`, LXB_CSS_VALUE__UNDEF when absent), or
+   a CSS-wide keyword. `color` holds the colour or the fallback colour; `url` the URL's string, in mraw. */
+typedef struct {
+    lxb_css_value_type_t  type;
+    lxb_css_value_color_t color;
+    lexbor_str_t          url;
+    lxb_css_value_type_t  fallback;
+}
+lxb_css_property_fill_t;
+
+typedef lxb_css_property_fill_t lxb_css_property_stroke_t;
+typedef lxb_css_value_number_percentage_t lxb_css_property_fill_opacity_t;
+typedef lxb_css_value_number_percentage_t lxb_css_property_stroke_opacity_t;
+typedef lxb_css_value_number_length_percentage_t lxb_css_property_stroke_width_t;
+typedef lxb_css_value_number_length_percentage_t lxb_css_property_stroke_dashoffset_t;
+typedef lxb_css_value_number_type_t lxb_css_property_stroke_miterlimit_t;
+
 typedef struct {
     lxb_css_property_text_decoration_line_t  line;
     lxb_css_property_text_decoration_style_t style;
@@ -1923,6 +1941,97 @@ lxb_css_property_text_decoration_color_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_text_decoration_color_serialize(const void *style,
                                                  lexbor_serialize_cb_f cb, void *ctx);
+
+/* Fill. */
+
+LXB_API void *
+lxb_css_property_fill_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_fill_destroy(lxb_css_memory_t *memory,
+                              void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_fill_serialize(const void *style,
+                                lexbor_serialize_cb_f cb, void *ctx);
+
+/* Fill-opacity. */
+
+LXB_API void *
+lxb_css_property_fill_opacity_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_fill_opacity_destroy(lxb_css_memory_t *memory,
+                                      void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_fill_opacity_serialize(const void *style,
+                                        lexbor_serialize_cb_f cb, void *ctx);
+
+/* Stroke. */
+
+LXB_API void *
+lxb_css_property_stroke_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_stroke_destroy(lxb_css_memory_t *memory,
+                                void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_serialize(const void *style,
+                                  lexbor_serialize_cb_f cb, void *ctx);
+
+/* Stroke-opacity. */
+
+LXB_API void *
+lxb_css_property_stroke_opacity_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_stroke_opacity_destroy(lxb_css_memory_t *memory,
+                                        void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_opacity_serialize(const void *style,
+                                          lexbor_serialize_cb_f cb, void *ctx);
+
+/* Stroke-width. */
+
+LXB_API void *
+lxb_css_property_stroke_width_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_stroke_width_destroy(lxb_css_memory_t *memory,
+                                      void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_width_serialize(const void *style,
+                                        lexbor_serialize_cb_f cb, void *ctx);
+
+/* Stroke-miterlimit. */
+
+LXB_API void *
+lxb_css_property_stroke_miterlimit_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_stroke_miterlimit_destroy(lxb_css_memory_t *memory,
+                                           void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_miterlimit_serialize(const void *style,
+                                             lexbor_serialize_cb_f cb, void *ctx);
+
+/* Stroke-dashoffset. */
+
+LXB_API void *
+lxb_css_property_stroke_dashoffset_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_stroke_dashoffset_destroy(lxb_css_memory_t *memory,
+                                           void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_dashoffset_serialize(const void *style,
+                                             lexbor_serialize_cb_f cb, void *ctx);
 
 /* Text-decoration. */
 

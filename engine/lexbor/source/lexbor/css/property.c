@@ -3912,3 +3912,212 @@ lxb_css_property_text_decoration_compose(lxb_css_memory_t *memory,
 
     return LXB_STATUS_OK;
 }
+
+/* SVG 2 §13.2 "Specifying paint"'s `<paint>`, serialized as Chrome 155 does: a URL as `url("…")` and its fallback
+   after one space. */
+
+static lxb_status_t
+lxb_css_property_paint_serialize(const lxb_css_property_fill_t *paint,
+                                 lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+
+    static const lexbor_str_t str_open = lexbor_str("url(\"");
+    static const lexbor_str_t str_close = lexbor_str("\")");
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+
+    switch (paint->type) {
+        case LXB_CSS_VALUE__COLOR:
+            return lxb_css_value_color_serialize(&paint->color, cb, ctx);
+
+        case LXB_CSS_VALUE__URL:
+            lexbor_serialize_write(cb, str_open.data, str_open.length, ctx, status);
+            lexbor_serialize_write(cb, paint->url.data, paint->url.length, ctx, status);
+            lexbor_serialize_write(cb, str_close.data, str_close.length, ctx, status);
+
+            if (paint->fallback == LXB_CSS_VALUE__UNDEF) {
+                return LXB_STATUS_OK;
+            }
+
+            lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+
+            if (paint->fallback == LXB_CSS_VALUE__COLOR) {
+                return lxb_css_value_color_serialize(&paint->color, cb, ctx);
+            }
+
+            return lxb_css_value_serialize(paint->fallback, cb, ctx);
+
+        default:
+            return lxb_css_value_serialize(paint->type, cb, ctx);
+    }
+}
+
+static void *
+lxb_css_property_paint_destroy(lxb_css_memory_t *memory, void *style, bool self_destroy)
+{
+    lxb_css_property_fill_t *paint = style;
+
+    if (paint == NULL) {
+        return NULL;
+    }
+
+    if (paint->url.data != NULL) {
+        (void) lexbor_str_destroy(&paint->url, memory->mraw, false);
+    }
+
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+/* Fill. */
+
+LXB_API void *
+lxb_css_property_fill_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_fill_t));
+}
+
+LXB_API void *
+lxb_css_property_fill_destroy(lxb_css_memory_t *memory,
+                              void *style, bool self_destroy)
+{
+    return lxb_css_property_paint_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_fill_serialize(const void *style,
+                                lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_paint_serialize(style, cb, ctx);
+}
+
+/* Stroke. */
+
+LXB_API void *
+lxb_css_property_stroke_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_stroke_t));
+}
+
+LXB_API void *
+lxb_css_property_stroke_destroy(lxb_css_memory_t *memory,
+                                void *style, bool self_destroy)
+{
+    return lxb_css_property_paint_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_serialize(const void *style,
+                                  lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_paint_serialize(style, cb, ctx);
+}
+
+/* Fill-opacity. */
+
+LXB_API void *
+lxb_css_property_fill_opacity_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_fill_opacity_t));
+}
+
+LXB_API void *
+lxb_css_property_fill_opacity_destroy(lxb_css_memory_t *memory,
+                                      void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_fill_opacity_serialize(const void *style,
+                                        lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_number_percentage_sr(style, cb, ctx);
+}
+
+/* Stroke-opacity. */
+
+LXB_API void *
+lxb_css_property_stroke_opacity_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_stroke_opacity_t));
+}
+
+LXB_API void *
+lxb_css_property_stroke_opacity_destroy(lxb_css_memory_t *memory,
+                                        void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_opacity_serialize(const void *style,
+                                          lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_number_percentage_sr(style, cb, ctx);
+}
+
+/* Stroke-width. */
+
+LXB_API void *
+lxb_css_property_stroke_width_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_stroke_width_t));
+}
+
+LXB_API void *
+lxb_css_property_stroke_width_destroy(lxb_css_memory_t *memory,
+                                      void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_width_serialize(const void *style,
+                                        lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_number_length_percentage_type_sr(style, cb, ctx);
+}
+
+/* Stroke-miterlimit. */
+
+LXB_API void *
+lxb_css_property_stroke_miterlimit_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_stroke_miterlimit_t));
+}
+
+LXB_API void *
+lxb_css_property_stroke_miterlimit_destroy(lxb_css_memory_t *memory,
+                                           void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_miterlimit_serialize(const void *style,
+                                             lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_number_type_sr(style, cb, ctx);
+}
+
+/* Stroke-dashoffset. */
+
+LXB_API void *
+lxb_css_property_stroke_dashoffset_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_stroke_dashoffset_t));
+}
+
+LXB_API void *
+lxb_css_property_stroke_dashoffset_destroy(lxb_css_memory_t *memory,
+                                           void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_dashoffset_serialize(const void *style,
+                                             lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_number_length_percentage_type_sr(style, cb, ctx);
+}

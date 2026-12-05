@@ -5787,3 +5787,301 @@ lxb_css_property_state_border_radius(lxb_css_parser_t *parser,
 
     return lxb_css_parser_success(parser);
 }
+
+/* SVG 2 §13 "Painting: Filling, Stroking and Marker Symbols". */
+
+static lxb_css_value_type_t
+lxb_css_property_state_css_wide(const lxb_css_syntax_token_t *token)
+{
+    lxb_css_value_type_t type;
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        return LXB_CSS_VALUE__UNDEF;
+    }
+
+    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length);
+    switch (type) {
+        case LXB_CSS_VALUE_INITIAL:
+        case LXB_CSS_VALUE_INHERIT:
+        case LXB_CSS_VALUE_UNSET:
+        case LXB_CSS_VALUE_REVERT:
+            return type;
+
+        default:
+            return LXB_CSS_VALUE__UNDEF;
+    }
+}
+
+/* A `<url>` (css-values-4 §4.5 "Resource Locators: the <url> type"): an unquoted url token, or `url(` followed by
+   a string and `)`. The string is copied into `paint->url` before its token is consumed. */
+static bool
+lxb_css_property_state_paint_url(lxb_css_parser_t *parser,
+                                 const lxb_css_syntax_token_t *token,
+                                 lxb_css_property_fill_t *paint)
+{
+    bool function;
+    const lxb_css_syntax_token_string_t *str;
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_URL) {
+        function = false;
+        str = lxb_css_syntax_token_url(token);
+    }
+    else if (token->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION
+             && lxb_css_syntax_token_function(token)->length == 3
+             && lexbor_str_data_ncasecmp(lxb_css_syntax_token_function(token)->data,
+                                         (const lxb_char_t *) "url", 3))
+    {
+        function = true;
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        if (token == NULL || token->type != LXB_CSS_SYNTAX_TOKEN_STRING) {
+            return false;
+        }
+
+        str = lxb_css_syntax_token_string(token);
+    }
+    else {
+        return false;
+    }
+
+    (void) lexbor_str_init(&paint->url, parser->memory->mraw, str->length);
+    if (paint->url.data == NULL) {
+        return false;
+    }
+
+    memcpy(paint->url.data, str->data, str->length);
+    paint->url.data[str->length] = '\0';
+    paint->url.length = str->length;
+
+    lxb_css_syntax_parser_consume(parser);
+
+    if (function) {
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        if (token == NULL || token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
+            return false;
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+    }
+
+    paint->type = LXB_CSS_VALUE__URL;
+    paint->fallback = LXB_CSS_VALUE__UNDEF;
+
+    return true;
+}
+
+/* SVG 2 §13.2 "Specifying paint": `<paint> = none | <color> | <url> [none | <color>]? | context-fill |
+   context-stroke`. */
+static bool
+lxb_css_property_state_paint(lxb_css_parser_t *parser,
+                             const lxb_css_syntax_token_t *token,
+                             lxb_css_property_fill_t *paint)
+{
+    lxb_status_t status;
+    lxb_css_value_type_t type;
+
+    type = lxb_css_property_state_css_wide(token);
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        paint->type = type;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                     lxb_css_syntax_token_ident(token)->length);
+        switch (type) {
+            case LXB_CSS_VALUE_NONE:
+            case LXB_CSS_VALUE_CONTEXT_FILL:
+            case LXB_CSS_VALUE_CONTEXT_STROKE:
+                paint->type = type;
+                lxb_css_syntax_parser_consume(parser);
+                return lxb_css_parser_success(parser);
+
+            default:
+                break;
+        }
+    }
+
+    if (lxb_css_property_state_paint_url(parser, token, paint)) {
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+
+        if (token->type == LXB_CSS_SYNTAX_TOKEN__END) {
+            return lxb_css_parser_success(parser);
+        }
+
+        if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+            && lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                     lxb_css_syntax_token_ident(token)->length) == LXB_CSS_VALUE_NONE)
+        {
+            paint->fallback = LXB_CSS_VALUE_NONE;
+            lxb_css_syntax_parser_consume(parser);
+            return lxb_css_parser_success(parser);
+        }
+
+        if (!lxb_css_property_state_color_handler(parser, token, &paint->color, &status)) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        paint->fallback = LXB_CSS_VALUE__COLOR;
+        return lxb_css_parser_success(parser);
+    }
+
+    if (!lxb_css_property_state_color_handler(parser, token, &paint->color, &status)) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    paint->type = LXB_CSS_VALUE__COLOR;
+
+    return lxb_css_parser_success(parser);
+}
+
+bool
+lxb_css_property_state_fill(lxb_css_parser_t *parser,
+                            const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_paint(parser, token, declar->u.fill);
+}
+
+bool
+lxb_css_property_state_stroke(lxb_css_parser_t *parser,
+                              const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_paint(parser, token, declar->u.stroke);
+}
+
+/* SVG 2 §13.4.3 and §13.5.2: `<'opacity'>`, a number or a percentage, which computed value time clamps. A
+   percentage is held as its number, which is how Chrome 155 serializes the specified value (`50%` reads back
+   `0.5`). */
+static bool
+lxb_css_property_state_paint_opacity(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token,
+                                     lxb_css_value_number_percentage_t *np)
+{
+    lxb_css_value_type_t type;
+
+    if (lxb_css_property_state_number_percentage(parser, token, np)) {
+        if (np->type == LXB_CSS_VALUE__PERCENTAGE) {
+            np->type = LXB_CSS_VALUE__NUMBER;
+            np->u.number.num = np->u.percentage.num / 100.0;
+            np->u.number.is_float = true;
+        }
+
+        return lxb_css_parser_success(parser);
+    }
+
+    type = lxb_css_property_state_css_wide(token);
+    if (type == LXB_CSS_VALUE__UNDEF) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    np->type = type;
+    lxb_css_syntax_parser_consume(parser);
+
+    return lxb_css_parser_success(parser);
+}
+
+bool
+lxb_css_property_state_fill_opacity(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_paint_opacity(parser, token, declar->u.fill_opacity);
+}
+
+bool
+lxb_css_property_state_stroke_opacity(lxb_css_parser_t *parser,
+                                      const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_paint_opacity(parser, token, declar->u.stroke_opacity);
+}
+
+/* `<length-percentage> | <number>`, refused below zero when `non_negative` (SVG 2 §13.5.3's stroke-width: "A
+   negative value is invalid"). */
+static bool
+lxb_css_property_state_svg_length(lxb_css_parser_t *parser,
+                                  const lxb_css_syntax_token_t *token,
+                                  lxb_css_value_number_length_percentage_t *nlp,
+                                  bool non_negative)
+{
+    lxb_css_value_type_t type;
+
+    if (lxb_css_property_state_number_length_percentage(parser, token, nlp)) {
+        if (non_negative
+            && ((nlp->type == LXB_CSS_VALUE__NUMBER && nlp->u.number.num < 0)
+                || (nlp->type == LXB_CSS_VALUE__LENGTH && nlp->u.length.num < 0)
+                || (nlp->type == LXB_CSS_VALUE__PERCENTAGE && nlp->u.percentage.num < 0)))
+        {
+            return lxb_css_parser_failed(parser);
+        }
+
+        return lxb_css_parser_success(parser);
+    }
+
+    type = lxb_css_property_state_css_wide(token);
+    if (type == LXB_CSS_VALUE__UNDEF) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    nlp->type = type;
+    lxb_css_syntax_parser_consume(parser);
+
+    return lxb_css_parser_success(parser);
+}
+
+bool
+lxb_css_property_state_stroke_width(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_svg_length(parser, token, declar->u.stroke_width, true);
+}
+
+/* SVG 2 §13.5.6's stroke-dashoffset: `<length-percentage> | <number>`, negative values allowed. */
+bool
+lxb_css_property_state_stroke_dashoffset(lxb_css_parser_t *parser,
+                                         const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_svg_length(parser, token, declar->u.stroke_dashoffset, false);
+}
+
+/* SVG 2 §13.5.5's stroke-miterlimit: a non-negative `<number>` (Chrome 155 takes 0 and 0.5 and refuses -1). */
+bool
+lxb_css_property_state_stroke_miterlimit(lxb_css_parser_t *parser,
+                                         const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_value_type_t type;
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_stroke_miterlimit_t *ml = declar->u.stroke_miterlimit;
+
+    if (lxb_css_property_state_number(parser, token, &ml->number)) {
+        if (ml->number.num < 0) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        ml->type = LXB_CSS_VALUE__NUMBER;
+        return lxb_css_parser_success(parser);
+    }
+
+    type = lxb_css_property_state_css_wide(token);
+    if (type == LXB_CSS_VALUE__UNDEF) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    ml->type = type;
+    lxb_css_syntax_parser_consume(parser);
+
+    return lxb_css_parser_success(parser);
+}

@@ -144,6 +144,16 @@ typedef enum {
     X(OPACITY,             "opacity",             LXB_CSS_PROPERTY_OPACITY,        TEXT, ALL, UNTYPED)            \
     X(TEXT_DECORATION_LINE, "text-decoration-line", LXB_CSS_PROPERTY_TEXT_DECORATION_LINE, TEXT, ALL, UNTYPED) \
     X(TEXT_DECORATION_STYLE, "text-decoration-style", LXB_CSS_PROPERTY_TEXT_DECORATION_STYLE, TEXT, ALL, UNTYPED) \
+    X(FILL,                "fill",                LXB_CSS_PROPERTY_FILL,           TEXT, ALL, UNTYPED)            \
+    X(FILL_RULE,           "fill-rule",           LXB_CSS_PROPERTY_FILL_RULE,      TEXT, ALL, UNTYPED)            \
+    X(FILL_OPACITY,        "fill-opacity",        LXB_CSS_PROPERTY_FILL_OPACITY,   TEXT, ALL, UNTYPED)            \
+    X(STROKE,              "stroke",              LXB_CSS_PROPERTY_STROKE,         TEXT, ALL, UNTYPED)            \
+    X(STROKE_WIDTH,        "stroke-width",        LXB_CSS_PROPERTY_STROKE_WIDTH,   TEXT, ALL, UNTYPED)            \
+    X(STROKE_LINECAP,      "stroke-linecap",      LXB_CSS_PROPERTY_STROKE_LINECAP, TEXT, ALL, UNTYPED)            \
+    X(STROKE_LINEJOIN,     "stroke-linejoin",     LXB_CSS_PROPERTY_STROKE_LINEJOIN, TEXT, ALL, UNTYPED)           \
+    X(STROKE_MITERLIMIT,   "stroke-miterlimit",   LXB_CSS_PROPERTY_STROKE_MITERLIMIT, TEXT, ALL, UNTYPED)         \
+    X(STROKE_DASHOFFSET,   "stroke-dashoffset",   LXB_CSS_PROPERTY_STROKE_DASHOFFSET, TEXT, ALL, UNTYPED)         \
+    X(STROKE_OPACITY,      "stroke-opacity",      LXB_CSS_PROPERTY_STROKE_OPACITY, TEXT, ALL, UNTYPED)            \
     X(FILTER,              "filter",              LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKDROP_FILTER,     "backdrop-filter",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(CLIP_PATH,           "clip-path",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \

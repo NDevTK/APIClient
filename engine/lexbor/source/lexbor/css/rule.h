@@ -229,6 +229,13 @@ struct lxb_css_rule_declaration {
         lxb_css_property_text_decoration_style_t *text_decoration_style;
         lxb_css_property_text_decoration_color_t *text_decoration_color;
         lxb_css_property_text_decoration_t       *text_decoration;
+        lxb_css_property_fill_t                  *fill;
+        lxb_css_property_fill_opacity_t          *fill_opacity;
+        lxb_css_property_stroke_t                *stroke;
+        lxb_css_property_stroke_opacity_t        *stroke_opacity;
+        lxb_css_property_stroke_width_t          *stroke_width;
+        lxb_css_property_stroke_miterlimit_t     *stroke_miterlimit;
+        lxb_css_property_stroke_dashoffset_t     *stroke_dashoffset;
         void                                     *user;
     } u;
 

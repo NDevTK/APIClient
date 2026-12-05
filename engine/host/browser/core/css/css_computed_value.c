@@ -2870,6 +2870,75 @@ static char *css_cv_opacity(lxb_dom_element_t *el, char *spec)
     return css_length_serialize_number(v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v, "");
 }
 
+/* An inherited SVG 2 §13 property's value where its specified value is invalid at computed-value time (css-values-5
+   "Resolving in Properties": the property computes as `unset`): the parent's computed value, or the initial
+   value at the root. CONSUMES `spec`. */
+static char *css_cv_svg_unset(lxb_dom_element_t *el, const char *name, char *spec)
+{
+    lxb_dom_element_t *parent = css_parent_element(el);
+
+    free(spec);
+    return parent != NULL ? css_computed_value(parent, name) : cssom_initial_value(name);
+}
+
+/* SVG 2 §13.4.3 "Fill paint opacity: the ‘fill-opacity’ property" and §13.5.2's stroke-opacity: `Computed value:
+   the specified value converted to a number, clamped to the range [0,1]`. CONSUMES `spec`. */
+static char *css_cv_svg_opacity(lxb_dom_element_t *el, const char *name, char *spec)
+{
+    size_t n = strlen(spec);
+    double v;
+    char *end = NULL;
+
+    if (strchr(spec, '(') != NULL) {
+        CssCvFontCtx slot;
+        CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+
+        if (!css_length_math_number(css_cv_realm(el), &font, spec, &v)) return css_cv_svg_unset(el, name, spec);
+    } else {
+        v = strtod(spec, &end);
+        if (end == spec + n - 1 && *end == '%') v /= 100.0;
+        else if (n == 0 || end != spec + n) return css_cv_svg_unset(el, name, spec);
+    }
+    free(spec);
+    return css_length_serialize_number(v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v, "");
+}
+
+/* SVG 2 §13.5.3's stroke-width and §13.5.6's stroke-dashoffset: `Computed value: an absolute length or percentage,
+   numbers converted to absolute lengths first`; a `<number>` is that many user units, which are px. CONSUMES
+   `spec`. */
+static char *css_cv_svg_length(lxb_dom_element_t *el, const char *name, char *spec)
+{
+    size_t n = strlen(spec);
+    char *end = NULL;
+    double v = n ? strtod(spec, &end) : 0.0;
+    CssCvFontCtx slot;
+    CssFontMetrics font;
+    CssLength len;
+
+    if (n && end == spec + n) {
+        free(spec);
+        return css_length_serialize_px(v);
+    }
+    font = css_cv_font_metrics(&slot, el, name);
+    if (!css_length_parse(css_cv_realm(el), &font, spec, CSS_KEYWORDS_NONE, &len))
+        return css_cv_svg_unset(el, name, spec);
+    free(spec);
+    switch (len.kind) {
+    case CSS_LENGTH_ABSOLUTE:
+        return css_length_serialize_px(len.px.px);
+    case CSS_LENGTH_PERCENTAGE:
+        return css_length_serialize_pct(len.pct);
+    case CSS_LENGTH_CALCULATED:
+        DCHECKF(len.tree == NULL, "`%s`'s computed calculation kept an operator tree, which css-values-4 §10.13 "
+                                  "serializes and this derivation does not: build the tree's serialization", name);
+        return css_length_serialize_calc(len.pct, len.px.px);
+    case CSS_LENGTH_KEYWORD:
+        break;
+    }
+    DFAILF("`%s` parsed with no keyword set to a keyword", name);
+    return css_cv_svg_unset(el, name, css_length_serialize_px(0));
+}
+
 double css_computed_opacity(lxb_dom_element_t *el)
 {
     char *v = css_computed_value(el, "opacity");
@@ -3145,6 +3214,26 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_TEXT_DECORATION_LINE:
     case CSS_PROPERTY_TEXT_DECORATION_STYLE:
         return spec;
+    /* SVG 2 §13.4.2, §13.5.4 and §13.5.5: `Computed value: as specified` for the three keyword rows and for
+       stroke-miterlimit's `<number>`.
+       Named residual: §13.2's `<paint>` is `Computed value: as specified, but with <color> values computed and
+       <url> values made absolute`, and fill and stroke return the specified text. The next diff computes the
+       colour through core/css/css_color.h, keeping `currentcolor` as CSS Color 4 §6.4 computes it, and resolves
+       the URL against the style sheet's base. Its absence shows as getComputedStyle answering `red` for `fill`
+       where Chrome answers `rgb(255, 0, 0)`. */
+    case CSS_PROPERTY_FILL:
+    case CSS_PROPERTY_STROKE:
+    case CSS_PROPERTY_FILL_RULE:
+    case CSS_PROPERTY_STROKE_LINECAP:
+    case CSS_PROPERTY_STROKE_LINEJOIN:
+    case CSS_PROPERTY_STROKE_MITERLIMIT:
+        return spec;
+    case CSS_PROPERTY_FILL_OPACITY:
+    case CSS_PROPERTY_STROKE_OPACITY:
+        return css_cv_svg_opacity(el, name, spec);
+    case CSS_PROPERTY_STROKE_WIDTH:
+    case CSS_PROPERTY_STROKE_DASHOFFSET:
+        return css_cv_svg_length(el, name, spec);
     /* filter-effects-1 §5 and filter-effects-2 §2, `Computed value: as specified`, which §6.2 "Computed Values
        of Filter Functions" refines for the functions. */
     case CSS_PROPERTY_FILTER:
