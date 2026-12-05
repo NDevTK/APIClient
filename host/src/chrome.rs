@@ -14,6 +14,7 @@ use apiclient_engine::protocol::{Grade, Picture};
 use apiclient_sandbox::Role;
 use apiclient_sandbox::pump::{Pump, Waker};
 
+use crate::bad_message::{self, World, received_bad_message};
 use crate::chrome_document::{self, ChromeState, Intent};
 use crate::session::{Begin, EngineBinary, refuse_unless, seat_document, top_level_facts};
 
@@ -37,85 +38,157 @@ pub struct ChromeEngine {
     pub limits: Limits,
 }
 
-/// What reaches the chrome thread: the zone's state to show, or the person's click in the chrome's band at a
-/// client point of the chrome's viewport, which is the given screen point, in CSS pixels.
+/// What reaches the chrome thread: the zone's state to show, the person's click in the chrome's band at a
+/// client point of the chrome's viewport, which is the given screen point, in CSS pixels, or the zone's end.
 pub enum ChromeInput {
     State(ChromeState),
     Click {
         client: (f64, f64),
         screen: (f64, f64),
     },
+    /// The session has ended: the instance is torn down and the thread ends.
+    End,
 }
 
-/// The chrome thread's loop: the chrome document seated once in an instance that lives as long as the thread.
-/// Each state the zone hands over is applied to it as view state and its picture handed to `show`, a state
-/// followed by a newer one before it is drawn being skipped. Each click is the person's act in the instance,
-/// whose hit test names the element's intent, handed to the zone with `zone` woken. It ends when every sender of
-/// `inputs` is gone.
+/// The chrome thread's loop: the chrome document seated in an instance that lives until the zone's end. Each
+/// state the zone hands over is applied to it as view state and its picture handed to `show`, a state followed
+/// by a newer one before it is drawn being skipped. Each click is the person's act in the instance, whose hit
+/// test names the element's intent, handed to the zone with `zone` woken. An instance that fails or answers
+/// what the zone refuses is shut down (bad_message.rs) and a fresh one seated with the zone's latest state, as
+/// Chromium kills a renderer for a bad message and the browser goes on; the zone never ends for it.
 pub fn run(
     e: ChromeEngine,
     inputs: Receiver<ChromeInput>,
     intents: Sender<Intent>,
     zone: Waker,
-    mut show: impl FnMut(Picture),
-) -> Result<(), EngineFailure> {
-    let pump = Pump::new();
-    let mut chrome: Option<EngineProcess> = None;
-    let mut shown: Option<ChromeState> = None;
+    show: impl FnMut(Picture),
+) {
+    let mut c = Chrome {
+        pump: Pump::new(),
+        e,
+        process: None,
+        latest: None,
+        shown: None,
+        show,
+    };
     let mut queued: VecDeque<ChromeInput> = VecDeque::new();
     loop {
         if queued.is_empty() {
+            // Every sender gone is the zone's end as well: the session drops its end only once it has ended.
             let Ok(first) = inputs.recv() else { break };
             queued.push_back(first);
         }
         queued.extend(inputs.try_iter());
         let input = queued.pop_front().expect("one input is queued");
-        match input {
-            ChromeInput::State(_) if matches!(queued.front(), Some(ChromeInput::State(_))) => {}
-            ChromeInput::State(state) => {
-                if shown.as_ref() == Some(&state) {
-                    continue;
-                }
-                let p = match &mut chrome {
-                    Some(p) => p,
-                    None => chrome.insert(seat(&pump, &e)?),
-                };
-                p.qjs_apply_view_state(chrome_document::records(&state).as_bytes())?;
-                rest(p)?;
-                show(picture(p)?);
-                shown = Some(state);
+        let answered = match input {
+            ChromeInput::End => break,
+            ChromeInput::State(_) if matches!(queued.front(), Some(ChromeInput::State(_))) => {
+                continue;
             }
-            // A click before the first state lands on no chrome the person saw.
-            ChromeInput::Click { .. } if chrome.is_none() => {}
-            ChromeInput::Click { client, screen } => {
-                let p = chrome.as_mut().expect("tested above");
-                p.qjs_person_click(client, screen)?;
-                rest(p)?;
-                show(picture(p)?);
-                let word = p.qjs_person_hit_intent()?;
-                if word.is_empty() {
-                    continue;
-                }
-                let intent = Intent::parse(&word).ok_or_else(|| {
-                    EngineFailure(format!(
-                        "the chrome's hit test answered the intent `{}`, which its document never wrote",
-                        String::from_utf8_lossy(&word)
-                    ))
-                })?;
+            ChromeInput::State(state) => {
+                c.latest = Some(state);
+                c.draw()
+            }
+            // A click before the first state lands on no chrome the person saw; one on a picture of an instance
+            // that has gone has no instance to hit-test it, and seats a fresh one instead.
+            ChromeInput::Click { .. } if c.latest.is_none() => continue,
+            ChromeInput::Click { .. } if c.process.is_none() => c.draw(),
+            ChromeInput::Click { client, screen } => c.click(client, screen).map(|intent| {
                 // A zone that has ended takes nothing.
-                if intents.send(intent).is_ok() {
+                if let Some(intent) = intent
+                    && intents.send(intent).is_ok()
+                {
                     zone.wake();
                 }
+            }),
+        };
+        if let Err(f) = answered {
+            c.gone(f);
+            // The zone's latest state shown by a fresh instance; one that fails as it is seated is gone too, and
+            // the next input seats another.
+            if let Err(f) = c.draw() {
+                c.gone(f);
             }
         }
     }
-    match chrome {
-        Some(p) => p.qjs_teardown(),
-        None => Ok(()),
+    if let Some(p) = c.process.take()
+        && let Err(f) = p.qjs_teardown()
+    {
+        bad_message::gone(World::Chrome, None, &f);
     }
 }
 
-/// The chrome document seated in a new instance of the chrome role, at rest on its first act.
+/// The chrome thread's instance and what it last showed.
+struct Chrome<F: FnMut(Picture)> {
+    pump: Pump,
+    e: ChromeEngine,
+    /// The instance showing the chrome; None before the first state and after one is gone.
+    process: Option<EngineProcess>,
+    /// The zone's latest state, which a fresh instance is seated with.
+    latest: Option<ChromeState>,
+    /// The state the instance last drew.
+    shown: Option<ChromeState>,
+    show: F,
+}
+
+impl<F: FnMut(Picture)> Chrome<F> {
+    /// The zone's latest state drawn and shown, seating an instance where none is.
+    fn draw(&mut self) -> Result<(), EngineFailure> {
+        let state = self
+            .latest
+            .clone()
+            .expect("the chrome draws once the zone has handed it a state");
+        if self.shown.as_ref() == Some(&state) {
+            return Ok(());
+        }
+        let p = match &mut self.process {
+            Some(p) => p,
+            None => self.process.insert(seat(&self.pump, &self.e)?),
+        };
+        p.qjs_apply_view_state(chrome_document::records(&state).as_bytes())?;
+        rest(p)?;
+        (self.show)(picture(p)?);
+        self.shown = Some(state);
+        Ok(())
+    }
+
+    /// The person's click at `client` (`screen`), and the intent of the element its hit test found, if any.
+    fn click(
+        &mut self,
+        client: (f64, f64),
+        screen: (f64, f64),
+    ) -> Result<Option<Intent>, EngineFailure> {
+        let p = self
+            .process
+            .as_mut()
+            .expect("a click is handed to a seated instance");
+        p.qjs_person_click(client, screen)?;
+        rest(p)?;
+        (self.show)(picture(p)?);
+        let word = p.qjs_person_hit_intent()?;
+        if word.is_empty() {
+            return Ok(None);
+        }
+        Intent::parse(&word).map(Some).ok_or_else(|| {
+            EngineFailure(format!(
+                "the chrome's hit test answered the intent `{}`, which its document never wrote",
+                String::from_utf8_lossy(&word)
+            ))
+        })
+    }
+
+    /// The instance, which failed with `f`, shut down and recorded; the next draw seats a fresh one. One that
+    /// failed as it was seated was shut down by `seat`.
+    fn gone(&mut self, f: EngineFailure) {
+        self.shown = None;
+        if let Some(p) = self.process.take() {
+            received_bad_message(p, World::Chrome, None, f);
+        }
+    }
+}
+
+/// The chrome document seated in a new instance of the chrome role, at rest on its first act; one that fails
+/// on the way is shut down (bad_message.rs).
 fn seat(pump: &Pump, e: &ChromeEngine) -> Result<EngineProcess, EngineFailure> {
     let limits = e.limits.clone();
     let mut p = match &e.engine {
@@ -126,13 +199,21 @@ fn seat(pump: &Pump, e: &ChromeEngine) -> Result<EngineProcess, EngineFailure> {
             EngineProcess::spawn_native_for_dev(pump, Role::Chrome, program, limits)
         }
     };
+    match prepare(&mut p, e) {
+        Ok(()) => Ok(p),
+        Err(f) => Err(received_bad_message(p, World::Chrome, None, f)),
+    }
+}
+
+/// `p` made the chrome's instance: its one world, the person's environment, and the chrome document at rest.
+fn prepare(p: &mut EngineProcess, e: &ChromeEngine) -> Result<(), EngineFailure> {
     // The chrome is one world the person sees, presented while the window is open.
     p.qjs_set_observed_world()?;
     p.qjs_adopt_environment(e.environment.as_bytes())?;
     p.qjs_set_presented()?;
     let facts = top_level_facts(ADDRESS, b"c1", HEADERS, b"N", b"none");
     seat_document(
-        &mut p,
+        p,
         chrome_document::document().as_bytes(),
         &facts,
         false,
@@ -140,8 +221,7 @@ fn seat(pump: &Pump, e: &ChromeEngine) -> Result<EngineProcess, EngineFailure> {
         None,
         &Begin::fresh(e.digest.as_bytes()),
     )?;
-    rest(&mut p)?;
-    Ok(p)
+    rest(p)
 }
 
 /// `p` stepped until it rests on the zone's next act, having asked the zone for nothing.

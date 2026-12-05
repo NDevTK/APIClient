@@ -14,6 +14,7 @@
 //! (engine/top_level_facts.mjs's documentRecord composes it), so the native engine build and this host are
 //! seated from one statement of the document and its facts. Fields are tab-separated; bytes cross base64'd.
 
+mod bad_message;
 mod chrome;
 mod chrome_document;
 mod environment;
@@ -510,6 +511,8 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     // The chrome thread runs the session's engine (chrome.rs).
     let chrome_engine = window.as_ref().map(|_| (engine.clone(), limits.clone()));
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
+    // The chrome thread and the zone's end of its inputs, joined once the session has ended.
+    let mut chrome_thread = None;
     // A solving root resumes from, and keeps its park in, the profile's park store.
     session.keep_parks(park_store::ParkStore::open(&profile.park_store()));
     if let (Some(w), Some((engine, limits))) = (window, chrome_engine) {
@@ -527,16 +530,13 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
         };
         let show_chrome = w.show_chrome;
         let zone_waker = chrome_waker;
-        // The chrome thread ends when the session drops its end; an engine failure of the chrome's ends the host,
-        // as the session's does.
-        std::thread::Builder::new()
+        // The chrome thread ends at the zone's `End`, after the session; a failure of its instance ends that
+        // instance only (chrome.rs).
+        let thread = std::thread::Builder::new()
             .name("chrome".to_owned())
-            .spawn(move || {
-                if let Err(f) = chrome::run(e, inputs, to_zone, zone_waker, show_chrome) {
-                    engine_failed(&f);
-                }
-            })
+            .spawn(move || chrome::run(e, inputs, to_zone, zone_waker, show_chrome))
             .expect("the OS refused the chrome's thread");
+        chrome_thread = Some((to_chrome.clone(), thread));
         session.show_pages(w.show, w.environment.page, w.acts, to_chrome, intents);
     }
     // A test switch: the file holds a recorded run's environment (environment.rs's `recorded`), which a
@@ -548,22 +548,33 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
         assert!(seeded.is_some(), "{USAGE}");
         session.run_web_tests();
     }
-    match seeded {
-        Some(url) => session.navigate_seed(&url),
-        None => {
-            // A document record's run seats no person's world: its one solving instance performs the page's own
-            // acts.
-            let mut inst = session.spawn(false)?;
-            let seating = seat(&mut session, &mut inst, &read_record(), digest.as_bytes())?;
-            session.add_root(
-                inst,
-                seating.seated,
-                seating.requests_oac,
-                seating.reporter,
-                (false, false),
-            )?;
+    let ended = (|| {
+        match seeded {
+            Some(url) => session.navigate_seed(&url),
+            None => {
+                // A document record's run seats no person's world: its one solving instance performs the
+                // page's own acts.
+                let mut inst = session.spawn(false)?;
+                let seating = seat(&mut session, &mut inst, &read_record(), digest.as_bytes())?;
+                session.add_root(
+                    inst,
+                    seating.seated,
+                    seating.requests_oac,
+                    seating.reporter,
+                    (false, false),
+                )?;
+            }
         }
+        session.run()?;
+        session.finish()
+    })();
+    // The chrome's instance is torn down before the host ends, whatever ended the session.
+    if let Some((to_chrome, thread)) = chrome_thread {
+        // A chrome thread that has ended takes nothing.
+        let _ = to_chrome.send(chrome::ChromeInput::End);
+        thread
+            .join()
+            .expect("a panic in the chrome's thread is fatal before it unwinds");
     }
-    session.run()?;
-    session.finish()
+    ended
 }
