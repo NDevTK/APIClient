@@ -616,6 +616,19 @@ void cold_census_release(ColdCensus *out);
  * the fixture's second spawn re-states them). A stored entry short of one is a document that resumes into an
  * environment its flows never ran in — the header list was the one that was missing. */
 
+/* The park document's growth law: linear in what the frontier holds, with no term a product of the member count and
+   an input's size.
+     - Per member: its records ('i', the flow record, 'k', 'u', 'x', 'a', 'W', 'P', 'H', 't', 'T'), each one entry
+       per item its own path holds, and one row per event its path logged ('M', 'J'/'Q', 'D', 'm', 'r', 'o').
+     - Per decision arm: nine characters in the frozen segment that first holds it ('s'), once per document.
+     - Per recorded input: twice its bytes (hex), once per document. Equal body bytes are written once ('y' and 'Y'
+       name an earlier equal one by ordinal, cold.c's park_body_text_same); a reply record ('R') once per reply,
+       its graph's born objects ('b') once per object.
+     - Restore-only state ('N', 'O', 'h', 'p', 'e', 'n'): only for a member whose shape lets it restore (cold.c's
+       park_member_shape_gaps), in proportion to its own delta; shared segments once per document.
+   So a frontier over one bundle grows with its members' paths, and the bundle's bytes are a fixed cost of the
+   document: once as a body and once inside the reply that delivered it (a residual cold.c's park_rec_reply names). */
+
 /* WRITE ONE FLOW'S RECIPE INTO THE PARK DOCUMENT — the primitive, and the unit a PARTIAL self-park is made of
    (§scheduler: "an engine self-parks its residue to the IDB cold tier under pressure"). The flow must be one
    the scheduler is not switched into, for the same reason flow_release demands it: its decision state is live
