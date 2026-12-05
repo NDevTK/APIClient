@@ -1813,8 +1813,7 @@ static int js_str_concat_join(JSContext *ctx, JSStrConcat *s, JSValue val, bool 
     if (js_value_is_concolic(val)) {
         if (first) { s->acc = val; return 0; }
         pair[0] = s->acc; pair[1] = val;
-        if (!g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT))
-            DFAIL("the concolic + hook declined a concolic concat operand");
+        g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT);
         s->acc = pair[0];
         return 0;
     }
@@ -1826,8 +1825,7 @@ static int js_str_concat_join(JSContext *ctx, JSStrConcat *s, JSValue val, bool 
     if (js_value_is_concolic(s->acc)) {
         /* the accumulator went concolic earlier: every later piece joins it the same way. */
         pair[0] = s->acc; pair[1] = str;
-        if (!g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT))
-            DFAIL("the concolic + hook declined a concolic accumulator");
+        g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT);
         s->acc = pair[0];
         return 0;
     }

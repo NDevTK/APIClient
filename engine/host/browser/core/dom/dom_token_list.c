@@ -745,41 +745,20 @@ static bool tl_shape_is(JSValueConst taint, const char *out, size_t out_len)
     return strlen(sh) == out_len && memcmp(sh, out, out_len) == 0;
 }
 
-/* ONE CONCATENATION, THROUGH THE ENGINE'S OWN `+`. `acc` JS_UNDEFINED means NOTHING ACCUMULATED YET and is
-   unambiguous: every piece is a String or a concolic and neither is undefined. Both arguments are CONSUMED,
-   which is js_add_slow's stack effect and the hook's.
-   THE HOOK NEVER DECLINES HERE AND THE DFAIL ASSERTS IT RATHER THAN HANDLING IT. It returns 0 having consumed
-   nothing when NEITHER operand is concolic, and `JS_ConcatString` is static in quickjs.c with no exported
-   twin, so a decline would have nowhere to go. The composition is ordered so it cannot happen: the leading
-   concrete run is minted as ONE string and the first hook call therefore pairs it with a source, after which
-   `acc` is a derivation and every later call has a concolic operand. So an arrival names the one cause left,
-   which is the value semantics not being installed in this host. */
-static bool tl_taint_join(JSContext *ctx, JSValue *acc, JSValue piece)
+/* One concatenation, through the engine's own `+`. `acc` JS_UNDEFINED means nothing accumulated yet and is
+   unambiguous: every piece is a String or an unknown and neither is undefined. Both are consumed, which is
+   js_add_slow's stack effect and the hook's. The hook is asked only of an unknown operand, and the composition
+   guarantees one: concrete runs are never adjacent, so every join after the first pairs a source with the
+   accumulator, which is a derivation from the first source on. */
+static void tl_taint_join(JSContext *ctx, JSValue *acc, JSValue piece)
 {
     JSValue sp[2];
 
-    if (JS_IsUndefined(*acc)) { *acc = piece; return true; }
+    if (JS_IsUndefined(*acc)) { *acc = piece; return; }
     sp[0] = *acc;                      /* the accumulator's reference moves onto the stack */
     sp[1] = piece;
-    if (!concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT)) {
-        DFAIL("§7.1's update steps composed an attribute out of a token this component has already "
-              "established is UNKNOWN and the concatenation declined both operands — the concolic value "
-              "semantics are not installed in this host, so every operator over an unknown falls through to "
-              "the ordinary-object path and the next coercion throws out of an expression the page never "
-              "wrote (solver/concolic.h: concolic_install_hooks)");
-        /* THE RELEASE ARM, AND IT IS NOT core/html/document_write.c's FOR §AND-THE-ARM-BENEATH-A-`DFAIL`'s
-           REASON: that site's result is the MARKUP a sink must receive, so it has to answer with something,
-           while this one's is a PROVENANCE the attribute may legitimately not have. A decline consumed
-           neither operand, so both are still ours — and the alternative of returning the left one is the
-           arm that matters, because it is a taint whose shape is a PREFIX of the attribute and a sink would
-           report bytes the DOM does not hold. The caller's answer is dom_cow.h's positive statement. */
-        JS_FreeValue(ctx, sp[0]);
-        JS_FreeValue(ctx, sp[1]);
-        *acc = JS_UNDEFINED;
-        return false;
-    }
+    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT);
     *acc = sp[0];
-    return true;
 }
 
 /* ONE CONCRETE RUN AS A PIECE. tl_run_faithful has already minted these exact bytes, so an arrival at the
@@ -878,15 +857,13 @@ static JSValue tl_mutation_taint(JSContext *ctx, const char *out, size_t out_len
 
     prev = 0;
     for (i = 0; i < npc; i++) {
-        if (pc[i].off > prev && !tl_taint_join(ctx, &acc, tl_taint_run(ctx, out + prev, pc[i].off - prev)))
-            break;
-        if (!tl_taint_join(ctx, &acc, JS_DupValue(ctx, pc[i].src))) break;
+        if (pc[i].off > prev) tl_taint_join(ctx, &acc, tl_taint_run(ctx, out + prev, pc[i].off - prev));
+        tl_taint_join(ctx, &acc, JS_DupValue(ctx, pc[i].src));
         prev = pc[i].off + pc[i].len;
     }
-    if (i == npc && prev < out_len)
+    if (prev < out_len)
         tl_taint_join(ctx, &acc, tl_taint_run(ctx, out + prev, out_len - prev));
     free(pc);
-    if (JS_IsUndefined(acc)) return JS_UNDEFINED;   /* the concatenation declined — see tl_taint_join */
     DCHECK(tl_shape_is(acc, out, out_len),
            "§7.1's update steps composed a provenance whose SHAPE is not the value they are about to write — "
            "core/dom/element.c's `js_el_get_attribute` answers the attribute's concolic value FIRST and hands it out "

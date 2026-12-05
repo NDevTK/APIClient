@@ -489,8 +489,7 @@ static int open_find_name(JSContext *ctx, JSIdbOpenState *s, JSValueConst entry,
 
             sp[0] = JS_DupValue(ctx, unknown);
             sp[1] = JS_DupValue(ctx, nm);
-            CHECK(concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT),
-                  "IndexedDB: step 4's equality declined a name already established as unknown");
+            concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT);
             s->pred = sp[0];
         }
         r = step_tobool_run(ctx, &s->hdr, s->pred, ask, &arm);

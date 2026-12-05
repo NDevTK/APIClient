@@ -566,7 +566,7 @@ uint32_t    concolic_utf8_units(const char *s, size_t n);
 /* Propagation through a CONCATENATION — installed as JSConcolicHooks.add (JS_SetConcolicHooks). `op` names
    which spec algorithm the caller is performing, because 13.15.3's `+` has a numeric arm and 22.1.3.5's
    String.prototype.concat does not; see JSConcolicAddOp in quickjs.h. */
-int         concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
+void        concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
 
 /* @S candidate injection for the running flow: the search identified by `src`, over the delivery root `root`,
    tries `payload`. Every read of the root's declared source returns the payload through that source's real
@@ -1138,7 +1138,7 @@ JSConcolicEqOp concolic_cmp_algo(JSValueConst v);
    answer: it composes the operator into the predicate's IDENTITY (so `x == '1'` and `x === '1'` are two
    constraint entries rather than one deciding the other), and it RUNS the comparison on the operands' concrete
    examples to give the result its own. */
-int         concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op);
+void        concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op);
 /* §7.2.14 IsStrictlyEqual ( x, y ) for a component whose own algorithm tests an equality a page can also write:
    the predicate the page's `a === b` mints (concolic_cmp_hook), so the two are one constraint entry. A Boolean
    when neither operand is unknown. Operands borrowed; owned result. */
@@ -1162,7 +1162,7 @@ JSValue     concolic_split(JSContext *ctx, JSValueConst s, char sep);
 /* JSConcolicHooks.rel for < <= > >= — the ordering twin of cmp, and it composes its operator and BOTH operands
    into the result's identity exactly as the equality hook does. It composed neither, which made every ordering
    over one source ONE predicate: `parseInt(gCS(a).width) < 700` decided `parseInt(gCS(b).width) < 300`. */
-int         concolic_rel_hook(JSContext *ctx, JSValue *sp, int op);
+void        concolic_rel_hook(JSContext *ctx, JSValue *sp, int op);
 /* JSConcolicHooks.type_of — `typeof` an unknown is an unknown string, so the comparison forks. */
 JSValue     concolic_typeof_hook(JSContext *ctx, JSValueConst v);   /* typeof of an unknown `v` */
 JSValue     concolic_isarray_hook(JSContext *ctx, JSValueConst v);  /* IsArray of an unknown `v` */
@@ -1180,7 +1180,7 @@ JSValue     concolic_chain_holds_hook(JSContext *ctx, JSValueConst link, JSValue
    by its own operation. The engine reaches that second derivation from the one sub-sequence all of them coerce
    through (step_tostring_run's JS_STEP_UNKNOWN), so there is one derivation per question rather than one hook
    per call site. */
-int         concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops);
+void        concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops);
 JSValue     concolic_tostr_hook(JSContext *ctx, JSValueConst v);
 /* JSConcolicHooks.to_bool — §7.1.2 ToBoolean ( arg ) over unknown input, and §13.5.7's Logical NOT with
    it (`negate`). Same rule as .arith and .to_str: the operator answers because the conversion boundary owes C

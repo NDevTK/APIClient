@@ -32,8 +32,7 @@ static int js_string_cat_piece(JSContext *ctx, JSValue *acc, JSValue piece)
     }
     pair[0] = *acc;
     pair[1] = piece;
-    if (!g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT))
-        DFAIL("the concolic + hook declined an unknown piece of a string-concatenation");
+    g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT);
     *acc = pair[0];
     return 0;
 }
@@ -454,7 +453,7 @@ static JSValue primargs_test_rel(JSContext *ctx, JSValueConst n, double bound, i
 {
     JSValue sp[2] = { js_dup(n), js_float64(bound) };
 
-    CHECK(g_concolic.rel(ctx, sp + 2, op), "the relational hook declined an argument test over an unknown");
+    g_concolic.rel(ctx, sp + 2, op);
     return sp[0];
 }
 
@@ -470,7 +469,7 @@ static int primargs_test_unknown(JSContext *ctx, JSPrimArgs *s, const JSArgTest 
     if (s->tp == 0) {
         JSValue sp[1] = { js_dup(s->argp[s->ti]) };
 
-        CHECK(g_concolic.arith(ctx, sp + 1, JS_CARITH_PLUS, 1), "the arithmetic hook declined an unknown's ToNumber");
+        g_concolic.arith(ctx, sp + 1, JS_CARITH_PLUS, 1);
         if (t->integer && js_value_is_concolic(sp[0])) {
             JSValue ex = js_concolic_operand(ctx, sp[0]), e = JS_UNDEFINED;
 

@@ -274,12 +274,10 @@ static JSValue console_substitute_unknown(JSContext *ctx, const char *bytes, siz
     sp[0] = JS_NewStringLen(ctx, bytes, (size_t)at);
     CHECK(!JS_IsException(sp[0]), "console: §2.2's prefix could not be interned");
     sp[1] = JS_DupValue(ctx, converted);
-    CHECK(concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT),
-          "console: §2.2's replacement declined an operand already established as unknown");
+    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT);
     sp[1] = JS_NewStringLen(ctx, bytes + at + 2, len - (size_t)at - 2);
     CHECK(!JS_IsException(sp[1]), "console: §2.2's suffix could not be interned");
-    CHECK(concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT),
-          "console: §2.2's replacement declined an operand already established as unknown");
+    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT);
     return sp[0];
 }
 
@@ -658,11 +656,7 @@ static int console_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
 
                 sp[0] = nowv;
                 sp[1] = JS_DupValue(ctx, startv);
-                if (!concolic_arith_hook(ctx, sp + 2, JS_CARITH_SUB, 2))
-                    DFAIL("§13.8.2 The Subtraction Operator ( - ) declined an operand this component has "
-                          "already established is "
-                          "UNKNOWN — the concolic value semantics are not installed in this host "
-                          "(solver/concolic.h: concolic_install_hooks)");
+                concolic_arith_hook(ctx, sp + 2, JS_CARITH_SUB, 2);
                 nowv = sp[0];
                 shape = concolic_shape_c(nowv);
                 DCHECK(shape != NULL,

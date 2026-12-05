@@ -1488,7 +1488,7 @@ static int js_ta_slice_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                 JS_ToFloat64(ctx, &b, sp[1]);
                 s->pred = js_bool(a < b);
             } else {
-                CHECK(g_concolic.rel(ctx, sp + 2, OP_lt), "the relation hook declined a slice's count test");
+                g_concolic.rel(ctx, sp + 2, OP_lt);
                 s->pred = sp[0];
             }
         }
@@ -1803,7 +1803,7 @@ static int js_ta_set_from_ta_unknown(JSContext *ctx, JSTAIdx *s, JSValue cb_resu
             /* both lengths stated (an offset is what is unknown): the test is decided */
             s->pred = js_bool((double)sp->u.array.count + (double)s->idx <= (double)p->u.array.count);
         } else {
-            CHECK(g_concolic.rel(ctx, sv + 2, OP_lte), "the relation hook declined set's range test");
+            g_concolic.rel(ctx, sv + 2, OP_lte);
             s->pred = sv[0];
         }
     }
@@ -1919,7 +1919,7 @@ static int js_ta_idx_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
 
                 sv[0] = js_int32(0);
                 sv[1] = js_dup(s->offset_v);
-                CHECK(g_concolic.rel(ctx, sv + 2, OP_lte), "the relation hook declined set's targetOffset sign test");
+                g_concolic.rel(ctx, sv + 2, OP_lte);
                 s->pred = sv[0];
             }
             r = step_tobool_run(ctx, &s->hdr, s->pred, "23.2.3.26 step 5 (targetOffset is at least 0)", &arm);
@@ -1979,7 +1979,7 @@ static int js_ta_idx_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
                                          "23.2.3.26.1 step 6 (sourceLength + targetOffset)");
                 sv[1] = JS_IsUninitialized(tp->u.typed_array->length_unknown) ? js_int64(s->len)
                       : js_dup(tp->u.typed_array->length_unknown);
-                CHECK(g_concolic.rel(ctx, sv + 2, OP_lte), "the relation hook declined set's range test");
+                g_concolic.rel(ctx, sv + 2, OP_lte);
                 s->pred = sv[0];
             }
             r = step_tobool_run(ctx, &s->hdr, s->pred, "23.2.3.26.1 step 6 range test", &arm);
@@ -2793,7 +2793,7 @@ static JSValue js_ta_ctor_offset_test(JSContext *ctx, JSTACtor *s, int size_log2
         sp[1] = js_int32(0);
         break;
     }
-    CHECK(g_concolic.rel(ctx, sp + 2, OP_lte), "the relation hook declined an unknown byteOffset");
+    g_concolic.rel(ctx, sp + 2, OP_lte);
     return sp[0];
 }
 
@@ -2965,7 +2965,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
 
                 sp[0] = s->count_fork == 0 ? js_int32(0) : js_dup(s->len_unknown);
                 sp[1] = s->count_fork == 0 ? js_dup(s->len_unknown) : js_float64(MAX_SAFE_INTEGER);
-                CHECK(g_concolic.rel(ctx, sp + 2, OP_lte), "the relation hook declined an unknown element count");
+                g_concolic.rel(ctx, sp + 2, OP_lte);
                 s->count_pred = sp[0];
             }
             r = step_tobool_run(ctx, &s->hdr, s->count_pred, asks[s->count_fork], &arm);
@@ -3078,7 +3078,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
                 sp[1] = JS_IsUninitialized(abuf->length_unknown) ? JS_NewInt64(ctx, abuf->byte_length)
                       : js_ab_length_derive(ctx, abuf, "25.1.6.1 get ArrayBuffer.prototype.byteLength", 0, 0,
                                             abuf->byte_length);
-                CHECK(g_concolic.rel(ctx, sp + 2, OP_lte), "the relation hook declined a view's unknown range");
+                g_concolic.rel(ctx, sp + 2, OP_lte);
                 s->range_pred = sp[0];
             }
             r = step_tobool_run(ctx, &s->hdr, s->range_pred, "23.2.5.1.3 steps 8-9 range test", &arm);

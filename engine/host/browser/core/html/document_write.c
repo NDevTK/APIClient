@@ -102,11 +102,7 @@ static JSValue dw_append(JSContext *ctx, JSValue acc, JSValueConst v)
         sp[0] = acc;                       /* the accumulator's reference moves onto the stack */
         sp[1] = JS_DupValue(ctx, v);
         /* The hook's stack effect is js_add_slow's: both operands freed, the result placed in sp[-2]. */
-        if (!concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT))
-            DFAIL("§8.4.3 step 3's append declined an operand this component has already established is "
-                  "UNKNOWN — the concolic value semantics are not installed in this host, so every operator "
-                  "over an unknown falls through to the ordinary-object path and the next coercion throws out "
-                  "of an expression the page never wrote (solver/concolic.h: concolic_install_hooks)");
+        concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT);
         return sp[0];
     }
     DCHECK(JS_IsString(acc) && JS_IsString(v),

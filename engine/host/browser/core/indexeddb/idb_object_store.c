@@ -1559,8 +1559,7 @@ static int os_index_find(JSContext *ctx, JSStepHdr *hdr, OsIndexState *s, JSValu
 
             sp[0] = JS_DupValue(ctx, name_v);
             sp[1] = idb_index_name(ctx, index);
-            CHECK(concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT),
-                  "IndexedDB: index's equality declined a name already established as unknown");
+            concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT);
             s->pred = sp[0];
         }
         r = step_tobool_run(ctx, hdr, s->pred, "Indexed Database §4.5 index(name) (the index named name)", &arm);

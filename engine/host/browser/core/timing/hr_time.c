@@ -271,12 +271,7 @@ static JSValue hr_duration(JSContext *ctx, JSValue from, JSValue to)
     }
     sp[0] = to;
     sp[1] = from;
-    if (!concolic_arith_hook(ctx, sp + 2, JS_CARITH_SUB, 2))
-        DFAIL("§13.8.2 The Subtraction Operator ( - ) declined an operand this component has already "
-              "established is UNKNOWN — the "
-              "concolic value semantics are not installed in this host, so every operator over an unknown "
-              "falls through to the ordinary-object path and the next coercion throws out of an expression "
-              "the page never wrote (solver/concolic.h: concolic_install_hooks)");
+    concolic_arith_hook(ctx, sp + 2, JS_CARITH_SUB, 2);
     return sp[0];
 }
 
@@ -392,8 +387,7 @@ JSValue hr_time_wall_now(JSContext *ctx)
     }
     sp[0] = start;
     sp[1] = elapsed;
-    CHECK(concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS),
-          "§13.15.3's + declined an unknown operand, so the concolic value semantics are not installed");
+    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS);
     return sp[0];
 }
 

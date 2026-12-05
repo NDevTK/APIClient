@@ -48,9 +48,7 @@ static JSValue at_arith(JSContext *ctx, JSValueConst a, JSValueConst b, int op)
     }
     sp[0] = JS_DupValue(ctx, a);
     sp[1] = JS_DupValue(ctx, b);
-    if (!concolic_arith_hook(ctx, sp + 2, op, 2))
-        DFAIL("ECMAScript §13.15.3 ApplyStringOrNumericBinaryOperator declined an operand this file has already "
-              "established is unknown — the concolic value semantics are not installed in this host");
+    concolic_arith_hook(ctx, sp + 2, op, 2);
     return sp[0];
 }
 
@@ -73,9 +71,7 @@ JSValue animation_time_add(JSContext *ctx, JSValueConst a, JSValueConst b)
     }
     sp[0] = JS_DupValue(ctx, a);
     sp[1] = JS_DupValue(ctx, b);
-    if (!concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS))
-        DFAIL("ECMAScript §13.15.3 ApplyStringOrNumericBinaryOperator declined an operand this file has already "
-              "established is unknown — the concolic value semantics are not installed in this host");
+    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS);
     return sp[0];
 }
 

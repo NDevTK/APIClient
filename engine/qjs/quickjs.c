@@ -2553,6 +2553,13 @@ static inline bool js_value_is_concolic(JSValueConst v)
     return JS_VALUE_GET_TAG(v) == JS_TAG_CONCOLIC;
 }
 
+/* Whether either operand of a binary operator's stack window, sp[-2] and sp[-1], is an unknown: the operator's
+   concolic arm, where JSConcolicHooks.add, .cmp, .rel or .arith answers the result. */
+static inline bool js_operands_hold_concolic(const JSValue *sp)
+{
+    return js_value_is_concolic(sp[-2]) || js_value_is_concolic(sp[-1]);
+}
+
 /* The value naming object cell `p`, the one way the engine turns a JSObject * back into a JSValue. A value's tag
    is a function of its cell's class, so a cell reached through a pointer (a prototype link, a getter, a home
    object, a graph walk) is re-wrapped with the tag it was minted under. */
@@ -4511,18 +4518,13 @@ void JS_SetJobDropHook(JSJobDropHook h) { js_hook_install_check("JS_SetJobDropHo
 static _Thread_local JSJobRemoveHook g_job_remove_hook = NULL;
 void JS_SetJobRemoveHook(JSJobRemoveHook h) { js_hook_install_check("JS_SetJobRemoveHook"); g_job_remove_hook = h; }
 
-/* forced-exec CONCOLIC-VALUE hooks (see JSConcolicHooks in quickjs.h): .add propagates a concolic value through
-   a concatenation — 13.15.3's `+` (js_add_slow) or 22.1.3.5's String.prototype.concat, which the caller names
-   because only it knows which — .cmp through == / === . One struct, installed by JS_SetConcolicHooks.
+/* forced-exec CONCOLIC-VALUE hooks (see JSConcolicHooks in quickjs.h). One struct, installed by
+   JS_SetConcolicHooks.
    Declared HERE, with the other engine-wide hook sets, because the string helpers a
    thousand lines below assert against unknown external input reaching them and a declaration that sits after
    its first assertion is a rule nobody can state. */
 /* The declining answer of each member of JS_CONCOLIC_ASKED_OF_ANY_VALUE, which stands wherever a host installed
    none: the engine then computes its own. */
-static int js_concolic_none_add(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) { return 0; }
-static int js_concolic_none_cmp(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op) { return 0; }
-static int js_concolic_none_rel(JSContext *ctx, JSValue *sp, int op) { return 0; }
-static int js_concolic_none_arith(JSContext *ctx, JSValue *sp, int op, int nops) { return 0; }
 static JSValue js_concolic_none_key_name(JSContext *ctx, JSValueConst key) { return JS_UNINITIALIZED; }
 static JSValue js_concolic_none_key_value(JSContext *ctx, JSValueConst name) { return JS_UNINITIALIZED; }
 static JSValue js_concolic_none_own_keys_pred(JSContext *ctx, JSValueConst record) { return JS_UNINITIALIZED; }
@@ -17577,8 +17579,10 @@ static no_inline __exception int js_unary_arith_slow(JSContext *ctx,
         int cop = op == OP_neg ? JS_CARITH_NEG : op == OP_plus ? JS_CARITH_PLUS
                 : op == OP_not ? JS_CARITH_NOT : op == OP_inc ? JS_CARITH_INC
                 : op == OP_dec ? JS_CARITH_DEC : -1;
-        if (cop >= 0 && g_concolic.arith(ctx, sp, cop, 1))
+        if (cop >= 0 && js_value_is_concolic(sp[-1])) {
+            g_concolic.arith(ctx, sp, cop, 1);
             return 0;
+        }
     }
 
     op1 = sp[-1];
@@ -17751,8 +17755,10 @@ static no_inline int js_not_slow(JSContext *ctx, JSValue *sp)
 
     /* the unary-arithmetic rule: `~x` over unknown external input has a concolic result, computed here, because
        the conversion below owes C a real number. */
-    if (g_concolic.arith(ctx, sp, JS_CARITH_NOT, 1))
+    if (js_value_is_concolic(sp[-1])) {
+        g_concolic.arith(ctx, sp, JS_CARITH_NOT, 1);
         return 0;
+    }
 
     op1 = sp[-1];
     op1 = JS_ToNumericFree(ctx, op1);
@@ -17791,8 +17797,10 @@ static no_inline __exception int js_binary_arith_slow(JSContext *ctx, JSValue *s
         int cop = op == OP_sub ? JS_CARITH_SUB : op == OP_mul ? JS_CARITH_MUL
                 : op == OP_div ? JS_CARITH_DIV : op == OP_mod ? JS_CARITH_MOD
                 : op == OP_pow ? JS_CARITH_POW : -1;
-        if (cop >= 0 && g_concolic.arith(ctx, sp, cop, 2))
+        if (cop >= 0 && js_operands_hold_concolic(sp)) {
+            g_concolic.arith(ctx, sp, cop, 2);
             return 0;
+        }
     }
 
     op1 = sp[-2];
@@ -17990,7 +17998,10 @@ static no_inline __exception int js_add_slow(JSContext *ctx, JSValue *sp)
 
     /* forced-exec: a concolic operand -> concolic result in sp[-2]. This IS 13.15.3, so step 1.c is the hook's
        to decide — over the operands' EXAMPLES, which is where this operator's concrete half lives. */
-    if (g_concolic.add(ctx, sp, JS_CONCOLIC_ADD_PLUS)) return 0;
+    if (js_operands_hold_concolic(sp)) {
+        g_concolic.add(ctx, sp, JS_CONCOLIC_ADD_PLUS);
+        return 0;
+    }
 
     op1 = sp[-2];
     op2 = sp[-1];
@@ -18124,12 +18135,11 @@ static no_inline __exception int js_binary_logic_slow(JSContext *ctx,
                 : op == OP_sar ? JS_CARITH_SAR : -1;
         DCHECK(cop >= 0, "js_binary_logic_slow reached with an opcode outside the bitwise/shift family — "
                          ">>> has its own tail in js_shr_slow and every other operator has its own slow path");
-        if (cop >= 0 && g_concolic.arith(ctx, sp, cop, 2))
+        if (cop >= 0 && js_operands_hold_concolic(sp)) {
+            g_concolic.arith(ctx, sp, cop, 2);
             return 0;
+        }
     }
-    DCHECK(!js_value_is_concolic(sp[-2]) && !js_value_is_concolic(sp[-1]),
-           "a CONCOLIC operand survived the bitwise/shift operator's own hook and is about to reach ToNumeric, "
-           "which owes C a real number — the .arith hook must answer every operand it is handed");
 
     op1 = sp[-2];
     op2 = sp[-1];
@@ -18394,22 +18404,21 @@ static no_inline int js_relational_slow(JSContext *ctx, JSValue *sp,
     tag1 = JS_VALUE_GET_NORM_TAG(op1);
     tag2 = JS_VALUE_GET_NORM_TAG(op2);
 
-    /* An ORDERING over an unknown is unknown, and asking ToPrimitive for it throws — the operand is an object
-       whose coercion answers with another concolic. The solver decides the result the way it already decides
-       equality's, so the comparison forks instead of aborting the program. */
-    if (g_concolic.rel(ctx, sp, op))
+    /* An ordering over an unknown is an unknown Boolean: the solver composes its predicate the way it composes
+       equality's, so the comparison forks. */
+    if (js_operands_hold_concolic(sp)) {
+        g_concolic.rel(ctx, sp, op);
         return 0;
+    }
 
-    /* AN OBJECT HERE IS A CONCOLIC — see js_add_slow. The dispatch routes a real object operand onto the
-       ToPrimitive trampoline so its user code runs with a flow base; js_toprim_operand excludes concolics, so
-       those alone arrive, and 7.1.1 over a concolic returns it unchanged. An unrouted real object would run
-       JS from C, which is the thing the routing exists to prevent. */
-    DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op1)) || (js_value_is_concolic(op1)),
-           "a real object operand reached the slow path — the operator dispatch must route it to the "
-           "ToPrimitive trampoline, never run valueOf from C here");
-    DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op2)) || (js_value_is_concolic(op2)),
-           "a real object operand reached the slow path — the operator dispatch must route it to the "
-           "ToPrimitive trampoline, never run valueOf from C here");
+    /* No object cell arrives: the dispatch routes a real object operand onto the ToPrimitive trampoline so its
+       user code runs with a flow base, and an unknown operand took the concolic arm above. */
+    DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op1)),
+           "an object operand reached the slow path — a real object belongs on the ToPrimitive trampoline, "
+           "never valueOf run from C here, and an unknown on the concolic arm above");
+    DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op2)),
+           "an object operand reached the slow path — a real object belongs on the ToPrimitive trampoline, "
+           "never valueOf run from C here, and an unknown on the concolic arm above");
     op1 = JS_ToPrimitiveFree(ctx, op1, HINT_NUMBER);
     if (JS_IsException(op1)) {
         JS_FreeValue(ctx, op2);
@@ -18549,7 +18558,10 @@ static no_inline __exception int js_eq_slow(JSContext *ctx, JSValue *sp,
 
     /* 7.2.13 IsLooselyEqual ( x, y ) — NAMED, because the hook has to run this comparison on the operands'
        concrete examples and 7.2.14 answers differently for the same pair (`"1" == 1` versus `"1" === 1`). */
-    if (g_concolic.cmp(ctx, sp, is_neq, JS_CONCOLIC_EQ_LOOSE)) return 0;   /* forced-exec: concolic == -> concolic bool (forks) */
+    if (js_operands_hold_concolic(sp)) {
+        g_concolic.cmp(ctx, sp, is_neq, JS_CONCOLIC_EQ_LOOSE);   /* an unknown Boolean, which forks */
+        return 0;
+    }
 
     op1 = sp[-2];
     op2 = sp[-1];
@@ -18634,16 +18646,14 @@ static no_inline __exception int js_eq_slow(JSContext *ctx, JSValue *sp,
                 (tag_is_number(tag2) || tag_is_string(tag2) || tag2 == JS_TAG_SYMBOL)) ||
                (js_tag_is_object_cell(tag2) &&
                 (tag_is_number(tag1) || tag_is_string(tag1) || tag1 == JS_TAG_SYMBOL))) {
-        /* AN OBJECT HERE IS A CONCOLIC — see js_add_slow. The dispatch routes a real object operand onto the
-           ToPrimitive trampoline so its user code runs with a flow base; js_toprim_operand excludes concolics, so
-           those alone arrive, and 7.1.1 over a concolic returns it unchanged. An unrouted real object would run
-           JS from C, which is the thing the routing exists to prevent. */
-        DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op1)) || (js_value_is_concolic(op1)),
-               "a real object operand reached the slow path — the operator dispatch must route it to the "
-               "ToPrimitive trampoline, never run valueOf from C here");
-        DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op2)) || (js_value_is_concolic(op2)),
-               "a real object operand reached the slow path — the operator dispatch must route it to the "
-               "ToPrimitive trampoline, never run valueOf from C here");
+        /* No object cell arrives: the dispatch routes a real object operand onto the ToPrimitive trampoline so its
+           user code runs with a flow base, and an unknown operand took the concolic arm above. */
+        DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op1)),
+               "an object operand reached the slow path — a real object belongs on the ToPrimitive trampoline, "
+               "never valueOf run from C here, and an unknown on the concolic arm above");
+        DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op2)),
+               "an object operand reached the slow path — a real object belongs on the ToPrimitive trampoline, "
+               "never valueOf run from C here, and an unknown on the concolic arm above");
         op1 = JS_ToPrimitiveFree(ctx, op1, HINT_NONE);
         if (JS_IsException(op1)) {
             JS_FreeValue(ctx, op2);
@@ -18684,11 +18694,10 @@ static no_inline int js_shr_slow(JSContext *ctx, JSValue *sp)
 
     /* 13.9's third operator, whose numeric result is 6.1.6.1.11 Number::unsignedRightShift ( x, y ) — the one
        that is ToUint32 on BOTH sides, which is why it has its own id rather than sharing OP_sar's. */
-    if (g_concolic.arith(ctx, sp, JS_CARITH_SHR, 2))
+    if (js_operands_hold_concolic(sp)) {
+        g_concolic.arith(ctx, sp, JS_CARITH_SHR, 2);
         return 0;
-    DCHECK(!js_value_is_concolic(sp[-2]) && !js_value_is_concolic(sp[-1]),
-           "a CONCOLIC operand survived >>>'s own hook and is about to reach ToNumeric, which owes C a real "
-           "number — the .arith hook must answer every operand it is handed");
+    }
 
     op1 = sp[-2];
     op2 = sp[-1];
@@ -18915,7 +18924,10 @@ static no_inline int js_strict_eq_slow(JSContext *ctx, JSValue *sp,
 {
     bool res;
     /* 7.2.14 IsStrictlyEqual ( x, y ) — see js_eq_slow's note for why the algorithm is named and not inferred. */
-    if (g_concolic.cmp(ctx, sp, is_neq, JS_CONCOLIC_EQ_STRICT)) return 0;   /* forced-exec: concolic === -> concolic bool (forks) */
+    if (js_operands_hold_concolic(sp)) {
+        g_concolic.cmp(ctx, sp, is_neq, JS_CONCOLIC_EQ_STRICT);   /* an unknown Boolean, which forks */
+        return 0;
+    }
     res = js_strict_eq(ctx, sp[-2], sp[-1]);
     JS_FreeValue(ctx, sp[-2]);
     JS_FreeValue(ctx, sp[-1]);
@@ -28666,8 +28678,7 @@ static JSValue js_key_partition_ask(JSContext *ctx, JSValueConst skey, JSAtom a,
         JS_FreeValue(ctx, minted);
         if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
     }
-    if (!g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_STRICT))
-        DFAIL("the concolic comparison hook declined an unknown key's equality with a key its base holds");
+    g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_STRICT);
     return pair[0];
 }
 
@@ -28888,8 +28899,7 @@ static int js_typeof_is_concolic(JSContext *ctx, JSValue *sp, JSAtom expected)
     /* The operand IS concolic (type_of answered), so the comparison hook owns this compare. */
     /* THE FUSED OPCODE IS A `===`. 13.5.3's `typeof` result is compared by the peephole against a string
        literal with strict equality, so this states 7.2.14 exactly as the unfused path does. */
-    if (!g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_STRICT))
-        DFAIL("the concolic comparison hook declined a concolic typeof result");
+    g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_STRICT);
     JS_FreeValue(ctx, sp[-1]);
     sp[-1] = pair[0];
     return 1;
@@ -28917,8 +28927,7 @@ static int js_nullish_is_concolic(JSContext *ctx, JSValue *sp, JSValue y, JSConc
         return 0;
     pair[0] = js_dup(sp[-1]);
     pair[1] = y;
-    if (!g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, op))
-        DFAIL("the concolic comparison hook declined an unknown's nullish test");
+    g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, op);
     JS_FreeValue(ctx, sp[-1]);
     sp[-1] = pair[0];
     return 1;
@@ -78458,7 +78467,7 @@ static int js_ta_clamped_bounds(JSContext *ctx, JSStepHdr *h, JSValueConst len, 
 
             sp[0] = JS_NewInt64(ctx, rel);
             sp[1] = js_dup(len);
-            CHECK(g_concolic.rel(ctx, sp + 2, OP_lte), "the relation hook declined a view's unknown length");
+            g_concolic.rel(ctx, sp + 2, OP_lte);
             *pred = sp[0];
         }
         r = step_tobool_run(ctx, h, *pred, st->within, &arm);
@@ -78938,7 +78947,7 @@ static int js_ta_search_unknown_from(JSContext *ctx, JSTACoerce *s)
             /* step 6's loop meets the occurrence when k is at or before it in the loop's direction */
             sp[0] = last ? js_int64(s->match) : js_dup(s->from_k);
             sp[1] = last ? js_dup(s->from_k) : js_int64(s->match);
-            CHECK(g_concolic.rel(ctx, sp + 2, OP_lte), "the relation hook declined a search's start test");
+            g_concolic.rel(ctx, sp + 2, OP_lte);
             s->pred = sp[0];
         }
         r = step_tobool_run(ctx, &s->hdr, s->pred, last ? "23.2.3.20 step 6 (k reaches the occurrence)"
@@ -79392,8 +79401,7 @@ static int js_array_concat_spreadable(JSContext *ctx, JSArrayConcat *s, JSValueC
         if (js_value_is_concolic(s->spread)) {
             JSValue pair[2] = { js_dup(s->spread), JS_UNDEFINED };
 
-            if (!g_concolic.cmp(ctx, pair + 2, true, JS_CONCOLIC_EQ_STRICT))
-                DFAIL("the concolic comparison hook declined an unknown @@isConcatSpreadable");
+            g_concolic.cmp(ctx, pair + 2, true, JS_CONCOLIC_EQ_STRICT);
             s->test = pair[0];
             s->spread_ph = ACAT_SP_DEFINED;
         } else {
@@ -80476,9 +80484,8 @@ static int js_array_search_step(JSContext *ctx, void *st, JSValue cb_result, JSV
                 if (JS_IsUninitialized(s->test)) {
                     JSValue pair[2] = { js_dup(target), js_dup(s->val) };
 
-                    if (!g_concolic.cmp(ctx, pair + 2, false, eq == JS_EQ_STRICT ? JS_CONCOLIC_EQ_STRICT
-                                                                                  : JS_CONCOLIC_EQ_SAME_VALUE_ZERO))
-                        DFAIL("the concolic comparison hook declined an unknown search operand");
+                    g_concolic.cmp(ctx, pair + 2, false, eq == JS_EQ_STRICT ? JS_CONCOLIC_EQ_STRICT
+                                                                             : JS_CONCOLIC_EQ_SAME_VALUE_ZERO);
                     s->test = pair[0];
                 } else {
                     DCHECK(JS_IsUndefined(cb_result), "a search re-entered its comparison with a value placed");
@@ -87574,12 +87581,8 @@ static JSValue sort_order_unknown(JSContext *ctx, JSValue a, JSValue b, OPCodeEn
     JSValue sp[2] = { a, b };
 
     DCHECK((js_value_is_concolic(a) || js_value_is_concolic(b)),
-           "a sort's order question over unknown input has no unknown operand, or no relational hook to ask");
-    if (!g_concolic.rel(ctx, sp + 2, op)) {
-        JS_FreeValue(ctx, a);
-        JS_FreeValue(ctx, b);
-        return JS_ThrowInternalError(ctx, "sort: the relational hook declined an unknown operand");
-    }
+           "a sort's order question over unknown input has no unknown operand");
+    g_concolic.rel(ctx, sp + 2, op);
     return sp[0];
 }
 
@@ -88190,8 +88193,7 @@ static int js_array_iter_next_step(JSContext *ctx, void *st, JSValue cb_result, 
 
                 sp[0] = js_int64(s->idx);
                 sp[1] = js_dup(ap->u.typed_array->length_unknown);
-                CHECK(g_concolic.rel(ctx, sp + 2, OP_lt),
-                      "the relation hook declined a typed array's unknown length");
+                g_concolic.rel(ctx, sp + 2, OP_lt);
                 s->pred = sp[0];
             }
             r = step_tobool_run(ctx, &s->hdr, s->pred, "23.1.5.1 step 1.b.iii index against len", &more);

@@ -1154,11 +1154,12 @@ static JSValue loc_hash_bailout(JSContext *ctx, JSValueConst val, const UrlRecor
     loc_url(ctx, &here);
     sp[1] = loc_search_or_hash(ctx, &here, false);
     url_record_free(&here);
-    if (!concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT)) {
+    if (!concolic_is(sp[0]) && !concolic_is(sp[1])) {
         JS_FreeValue(ctx, sp[0]);
         JS_FreeValue(ctx, sp[1]);
         return JS_NewBool(ctx, same);
     }
+    concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT);
     return sp[0];
 }
 

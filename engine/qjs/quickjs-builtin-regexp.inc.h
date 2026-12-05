@@ -259,12 +259,7 @@ static int js_step_isregexp_run(JSContext *ctx, JSStepHdr *h, JSIsRegExpAsk *a, 
         if (JS_IsUndefined(a->undef)) {
             JSValue pair[2] = { js_dup(a->matcher), JS_UNDEFINED };
 
-            if (!g_concolic.cmp(ctx, pair + 2, false, JS_CONCOLIC_EQ_STRICT)) {
-                DFAIL("the concolic comparison hook declined IsRegExp's undefined test of an unknown matcher, "
-                      "though it answers every comparison with an unknown operand");
-                JS_FreeValue(ctx, pair[0]);
-                pair[0] = JS_FALSE;
-            }
+            g_concolic.cmp(ctx, pair + 2, false, JS_CONCOLIC_EQ_STRICT);
             a->undef = pair[0];
         }
         r = step_tobool_run(ctx, h, a->undef, ISREGEXP_UNDEF_OP, &b);
@@ -2924,8 +2919,7 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             if (js_value_is_concolic(s->res)) {
                 JSValue pair[2] = { js_dup(s->res), JS_NULL };
 
-                if (!g_concolic.cmp(ctx, pair + 2, /*is_neq*/true, JS_CONCOLIC_EQ_STRICT))
-                    DFAIL("the concolic comparison hook declined an unknown RegExpExec result");
+                g_concolic.cmp(ctx, pair + 2, /*is_neq*/true, JS_CONCOLIC_EQ_STRICT);
                 s->result = pair[0];
                 return 0;
             }
@@ -2969,8 +2963,7 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             if (JS_IsUndefined(s->pred)) {
                 JSValue pair[2] = { js_dup(s->res), JS_NULL };
 
-                if (!g_concolic.cmp(ctx, pair + 2, /*is_neq*/true, JS_CONCOLIC_EQ_STRICT))
-                    DFAIL("the concolic comparison hook declined an unknown RegExpExec result");
+                g_concolic.cmp(ctx, pair + 2, /*is_neq*/true, JS_CONCOLIC_EQ_STRICT);
                 s->pred = pair[0];
             }
             r = step_tobool_run(ctx, &s->hdr, s->pred, "22.2.6.12 step 9 (if result is null, return -1)", &some);

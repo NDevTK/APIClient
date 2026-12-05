@@ -445,12 +445,7 @@ JSValue event_loop_moment_plus(JSContext *ctx, JSValueConst moment, JSValueConst
     sp[0] = JS_DupValue(ctx, moment);
     sp[1] = JS_DupValue(ctx, delta);
     /* The hook's stack effect is js_add_slow's: both operands freed, the result placed in sp[-2]. */
-    if (!concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS))
-        DFAIL("ECMAScript §13.15.3 ApplyStringOrNumericBinaryOperator declined an operand this component has "
-              "already established is UNKNOWN — the "
-              "concolic value semantics are not installed in this host, so every operator over an unknown "
-              "falls through to the ordinary-object path and the next coercion throws out of an expression "
-              "the page never wrote (solver/concolic.h: concolic_install_hooks)");
+    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS);
     return sp[0];
 }
 

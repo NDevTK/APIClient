@@ -398,7 +398,7 @@ static int js_dv_get_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
 
             sp[0] = js_float64(s->index + size);
             sp[1] = js_dup(ta->length_unknown);
-            CHECK(g_concolic.rel(ctx, sp + 2, OP_lte), "the relation hook declined a view's unknown length");
+            g_concolic.rel(ctx, sp + 2, OP_lte);
             s->pred = sp[0];
         }
         r = step_tobool_run(ctx, &s->hdr, s->pred, "25.3.1.5 GetViewValue in-range test", &arm);

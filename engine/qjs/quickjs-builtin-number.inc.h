@@ -26,12 +26,10 @@ static int js_num_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         js_value_is_concolic(arg)) {
         JSValue slot[1];
         slot[0] = JS_DupValue(ctx, arg);
-        if (g_concolic.arith(ctx, slot + 1, JS_CARITH_PLUS, 1)) {
-            JS_FreeValue(ctx, cb_result);
-            s->result = slot[0];
-            return 0;
-        }
-        JS_FreeValue(ctx, slot[0]);
+        g_concolic.arith(ctx, slot + 1, JS_CARITH_PLUS, 1);
+        JS_FreeValue(ctx, cb_result);
+        s->result = slot[0];
+        return 0;
     }
     if (!s->coerced && s->hdr.argc > 0 && js_tag_is_object_cell(JS_VALUE_GET_TAG(arg))) {
         s->coerced = 1;

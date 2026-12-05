@@ -688,8 +688,7 @@ static int conn_scope_fork(JSContext *ctx, JSStepHdr *hdr, ConnTxState *s, JSVal
 
             sp[0] = JS_DupValue(ctx, name_v);
             sp[1] = JS_DupValue(ctx, nm);
-            CHECK(concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT),
-                  "IndexedDB: the transaction scope's equality declined a name already established as unknown");
+            concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT);
             s->pred = sp[0];
         }
         r = step_tobool_run(ctx, hdr, s->pred, "Indexed Database §4.4 transaction() step 4 (a name in "

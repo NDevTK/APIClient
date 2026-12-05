@@ -7886,7 +7886,7 @@ static int strings_differ_by_class(JSContext *ctx, JSValueConst a, JSValueConst 
 static int strings_differ_by_affix(JSContext *ctx, JSValueConst a, JSValueConst b);
 static int strings_differ_by_length(JSValueConst a, JSValueConst b);
 static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b);
-int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op) {
+void concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op) {
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
     JSValueConst opq, other;
@@ -7895,7 +7895,8 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
     ConcolicLit kind = CONCOLIC_LIT_NONE;
     JSValue res;
 
-    if (!ca && !cb) return 0;
+    CHECK(ca || cb, "the equality hook was asked of two operands neither of which is unknown; the engine asks it "
+                    "only where an operand carries JS_TAG_CONCOLIC");
     /* Two Numbers whose forms differ by a constant are equal in every world or in none: §7.2.13 step 1 hands two
        Numbers to §7.2.14, which compares them by Number::equal, so both algorithms answer `a - b === 0`. */
     {
@@ -7915,7 +7916,7 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
             JS_FreeValue(ctx, ex);
             JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
             sp[-2] = JS_NewBool(ctx, holds);
-            return 1;
+            return;
         }
         aff_free(d);
     }
@@ -7933,7 +7934,7 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
         JS_FreeValue(ctx, ex);
         JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
         sp[-2] = JS_NewBool(ctx, is_neq != 0);
-        return 1;
+        return;
     }
     opq = ca ? a : b; other = ca ? b : a;
     /* A Boolean in every world compared with a Boolean: §7.2.14 step 2 and §7.2.13 step 1 both reach
@@ -7947,7 +7948,7 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
         DCHECK(!JS_IsUninitialized(res2), "a Boolean-typed unknown was refused by ToBoolean's own mint");
         JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
         sp[-2] = res2;
-        return 1;
+        return;
     }
     src = concolic_src_c(opq);
     root = concolic_root_c(opq);   /* the same operand, or concolic_alloc's assert sees two facts about two values */
@@ -8029,7 +8030,6 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
         res = neg;
     }
     sp[-2] = res;
-    return 1;
 }
 static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValueConst this_val,
                                   int argc, JSValueConst *argv, JSValue example);
@@ -8121,16 +8121,13 @@ JSValue concolic_split(JSContext *ctx, JSValueConst s, char sep)
 
 JSValue concolic_strict_equal(JSContext *ctx, JSValueConst a, JSValueConst b) {
     JSValue sp[2];
-    JSValue r;
 
+    if (!concolic_is(a) && !concolic_is(b))
+        return JS_NewBool(ctx, JS_IsStrictEqual(ctx, a, b));
     sp[0] = JS_DupValue(ctx, a);
     sp[1] = JS_DupValue(ctx, b);
-    if (concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT))
-        return sp[0];
-    r = JS_NewBool(ctx, JS_IsStrictEqual(ctx, sp[0], sp[1]));
-    JS_FreeValue(ctx, sp[0]);
-    JS_FreeValue(ctx, sp[1]);
-    return r;
+    concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT);
+    return sp[0];
 }
 
 JSValue concolic_less_than(JSContext *ctx, JSValueConst a, JSValueConst b) {
@@ -8139,15 +8136,15 @@ JSValue concolic_less_than(JSContext *ctx, JSValueConst a, JSValueConst b) {
 
     DCHECK((concolic_is(a) || !JS_IsObject(a)) && (concolic_is(b) || !JS_IsObject(b)),
            "an ordering was asked over an Object, whose ToPrimitive would run page code this caller cannot fork");
+    if (!concolic_is(a) && !concolic_is(b)) {
+        holds = JS_IsRelated(ctx, a, b, rel_op_opcode(REL_LT));
+        CHECK(holds >= 0, "§7.2.12 IsLessThan refused two operands that carry no object");
+        return JS_NewBool(ctx, holds);
+    }
     sp[0] = JS_DupValue(ctx, a);
     sp[1] = JS_DupValue(ctx, b);
-    if (concolic_rel_hook(ctx, sp + 2, rel_op_opcode(REL_LT)))
-        return sp[0];
-    holds = JS_IsRelated(ctx, sp[0], sp[1], rel_op_opcode(REL_LT));
-    CHECK(holds >= 0, "§7.2.12 IsLessThan refused two operands that carry no object");
-    JS_FreeValue(ctx, sp[0]);
-    JS_FreeValue(ctx, sp[1]);
-    return JS_NewBool(ctx, holds);
+    concolic_rel_hook(ctx, sp + 2, rel_op_opcode(REL_LT));
+    return sp[0];
 }
 
 /* Calling an unknown yields an unknown. `document.cookie.indexOf("role=admin")` reads a field off a concolic
@@ -8461,14 +8458,15 @@ static JSValue concolic_call_c_entry(JSContext *ctx, JSValueConst func_obj, JSVa
    It also states its bound, so a parameter gated by `> 5` is reported as bounded. It invents no value: what
    is recorded is the relation, the literal the page wrote and the arm taken; the emission stays a
    domain-annotated shape. */
-int concolic_rel_hook(JSContext *ctx, JSValue *sp, int op) {
+void concolic_rel_hook(JSContext *ctx, JSValue *sp, int op) {
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
     char opid[24];
     RelOp rel;
     int w;
 
-    if (!ca && !cb) return 0;
+    CHECK(ca || cb, "the relational hook was asked of two operands neither of which is unknown; the engine asks "
+                    "it only where an operand carries JS_TAG_CONCOLIC");
     /* The operator arrives as the engine's own opcode (see the hook's contract in quickjs.h). The identity keeps
        the raw opcode, since the key only has to tell the four apart; the name comes from solver/rel_op.h,
        which reads the engine's opcode table. Asked on every ordering, not only beside the branch that uses it,
@@ -8505,7 +8503,7 @@ int concolic_rel_hook(JSContext *ctx, JSValue *sp, int op) {
 #endif
             JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
             sp[-2] = JS_NewBool(ctx, holds);
-            return 1;
+            return;
         }
         aff_free(d);
     }
@@ -8576,7 +8574,6 @@ int concolic_rel_hook(JSContext *ctx, JSValue *sp, int op) {
         JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
         sp[-2] = res;
     }
-    return 1;
 }
 
 static char *cstr_dup(JSContext *ctx, JSValueConst v);   /* defined with the + hook below */
@@ -8651,7 +8648,7 @@ static unsigned carith_result_types(int op, int nops, JSValueConst a, JSValueCon
     return (a_bigint && b_bigint) ? CTY_NUMERIC : CTY_NUMBER;
 }
 
-int concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
+void concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
     JSValue a = sp[-nops], b = nops == 2 ? sp[-1] : JS_UNDEFINED;
     int ca = concolic_is(a), cb = nops == 2 && concolic_is(b);
     const char *name;
@@ -8661,7 +8658,8 @@ int concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
     JSValueConst ops[2];
     JSValue example = JS_UNDEFINED, res;
 
-    if (!ca && !cb) return 0;
+    CHECK(ca || cb, "the arithmetic hook was asked of operands none of which is unknown; the engine asks it only "
+                    "where an operand carries JS_TAG_CONCOLIC");
     DCHECK(nops == 1 || nops == 2,
            "a concolic arithmetic hook was handed an arity no ECMAScript operator has — the operand window is "
            "sp[-nops..sp[-1]] and the result is written to sp[-nops], so a third arity has no stack shape");
@@ -8743,7 +8741,7 @@ int concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
             JS_FreeValue(ctx, sp[-nops]);
             if (nops == 2) JS_FreeValue(ctx, sp[-1]);
             sp[-nops] = k;
-            return 1;
+            return;
         }
         if (got == 1) { free(ident); ident = aff_ident(af); }
         res = concolic_derived_shaped(ctx, shape, src ? src : shape, root ? root : shape,
@@ -8757,7 +8755,6 @@ int concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
     JS_FreeValue(ctx, sp[-nops]);
     if (nops == 2) JS_FreeValue(ctx, sp[-1]);
     sp[-nops] = res;
-    return 1;
 }
 
 /* Records on `r` that it is the string form of the unknown `u`, so as a property key it is `u`'s key (str_of).
@@ -12972,13 +12969,14 @@ unsigned char *concolic_shape_hole_mask(JSValueConst v)
     return m;
 }
 
-int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
+void concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
     DCHECK(op == JS_CONCOLIC_ADD_PLUS || op == JS_CONCOLIC_ADD_CONCAT,
            "a concatenation reached the concolic derivation without naming which spec algorithm it is — "
            "13.15.3 and 22.1.3.5 disagree about the numeric arm, so an unnamed caller has no answer here");
-    if (!ca && !cb) return 0;
+    CHECK(ca || cb, "the + hook was asked of two operands neither of which is unknown; the engine asks it only "
+                    "where an operand carries JS_TAG_CONCOLIC");
     /* §13.15.3 ApplyStringOrNumericBinaryOperator ( leftValue, opText, rightValue ) step 1 over the empty String
        and a String in every world: ToPrimitive and §7.1.19 ToString return a String unchanged, and the
        string-concatenation with no code units is that String, so the result is the unknown operand itself
@@ -12995,7 +12993,7 @@ int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
 
             JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
             sp[-2] = same;
-            return 1;
+            return;
         }
     }
 
@@ -13086,7 +13084,7 @@ int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
         free(ident); free(sha); free(shb); free(shape); free(root);
         JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
         sp[-2] = k;
-        return 1;
+        return;
     }
     if (got == 1) { free(ident); ident = aff_ident(af); }
 
@@ -13129,7 +13127,6 @@ int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     free(sha); free(shb); free(shape); free(root);
     JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
     sp[-2] = result;
-    return 1;
 }
 
 JSValue concolic_string_concat(JSContext *ctx, JSValue a, JSValue b)
@@ -13138,8 +13135,12 @@ JSValue concolic_string_concat(JSContext *ctx, JSValue a, JSValue b)
 
     DCHECK(JS_IsString(a) || concolic_is(a), "a component concatenated something that is not a string");
     DCHECK(JS_IsString(b) || concolic_is(b), "a component concatenated something that is not a string");
-    if (concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT)) return sp[0];
-    r = example_string_concat(ctx, a, b);
+    if (concolic_is(a) || concolic_is(b)) {
+        concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT);
+        return sp[0];
+    }
+    /* Two Strings: §13.15.3 step 1.c's string-concatenation, run by the interpreter's own `+`. */
+    r = JS_ApplyAdd(ctx, a, b);
     JS_FreeValue(ctx, a);
     JS_FreeValue(ctx, b);
     CHECK(JS_IsString(r), "concolic: a component's concatenation of two strings could not be allocated");

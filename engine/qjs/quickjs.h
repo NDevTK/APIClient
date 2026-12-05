@@ -3017,8 +3017,9 @@ JS_EXTERN void  JS_IterStateFree(JSRuntime *rt, void *blob);
 
 /* APIClient forced-execution CONCOLIC-VALUE hooks — how a concolic (symbolic + carried example) value
    PROPAGATES through the two interpreter operators that must carry it. One concern, one owner (the concolic
-   component), one registration (JS_SetConcolicHooks); not optional, a NULL argument crashes. Each returns 1 when
-   it handled a concolic operand (result already placed in sp[-2]) and 0 to let the normal operator run.
+   component), one registration (JS_SetConcolicHooks); not optional, a NULL argument crashes. add, cmp, rel and
+   arith are asked only where an operand in the window is unknown: each consumes the window and places its answer
+   in the window's first slot (sp[-2], or sp[-nops] for arith).
      - add: propagation through a CONCATENATION. A concolic operand yields the concolic result (derived shape +
             example) in sp[-2] — this is how `'/api/' + id` carries the URL shape. WHICH concatenation is the
             caller's to state (JSConcolicAddOp below); the hook never guesses it.
@@ -3075,12 +3076,9 @@ JS_EXTERN void  JS_IterStateFree(JSRuntime *rt, void *blob);
             by: `gon.current_user_id`, never a bare `current_user_id` that two namespaces would collide on.
             Called for the value's own object-valued members too, deepest-last, so a server's JSON dump is
             published whole rather than one level of it.
-     - rel: propagation through < <= > >= , the same shape as cmp and for the same reason. These coerce with
-            ToPrimitive, which a concolic cannot satisfy — it is an object whose @@toPrimitive answers with
-            another concolic — so the operator threw TypeError and took the program with it: a session check
-            like `cookie.indexOf("role=admin") >= 0` explored NEITHER arm. §solver requires opacity to survive
-            coercion precisely so control flow keeps forking, and equality already had a hook while ordering
-            did not. `op` is the OP_lt/lte/gt/gte opcode. */
+     - rel: propagation through < <= > >= , the same shape as cmp and for the same reason: an ordering over an
+            unknown is an unknown Boolean, so a session check like `cookie.indexOf("role=admin") >= 0` forks
+            rather than being decided by one example. `op` is the OP_lt/lte/gt/gte opcode. */
 /* The arithmetic operator a concolic result is derived for — quickjs speaks these to the host so the solver
    never has to know opcode numbers.
    THE UNARY ONES COME FIRST AND THE HOST READS THE ARITY FROM THAT ORDER (op <= JS_CARITH_DEC), so a new
@@ -3191,8 +3189,8 @@ typedef enum JSConcolicAbsentAnswer {
 } JSConcolicAbsentAnswer;
 
 typedef struct JSConcolicHooks {
-    int (*add)(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
-    int (*cmp)(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op);
+    void (*add)(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
+    void (*cmp)(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op);
     JSValue (*absent)(JSContext *ctx, JSValueConst obj, JSAtom name, JSConcolicAbsentAnswer answer);
     /* THE SAME MISS ON THE GLOBAL, REACHED BY AN OPERATION THAT PERFORMS NO [[Get]] AT ALL. RECORDING ONLY,
        AND THE VOID RETURN IS THE CONTRACT rather than a convenience — for EVERY member of JSConcolicAbsentOp,
@@ -3321,7 +3319,7 @@ typedef struct JSConcolicHooks {
        may be a FEATURE DETECT, and that costs the order a position and never an answer — the walk hands over
        every body regardless, so a probe ordered early is a probe taken early. */
     int (*global_member_named)(const char *base, const char *member);
-    int (*rel)(JSContext *ctx, JSValue *sp, int op);
+    void (*rel)(JSContext *ctx, JSValue *sp, int op);
     /* `typeof v` over an unknown `v`: the type string, a String where `v`'s type set fixes §13.5.3.1's row and
        an unknown String otherwise. The engine dispatches here on JS_TAG_CONCOLIC; it never answers from the
        cell's class (a callable cell would say "function" and decide `typeof x === "function"`). */
@@ -3358,8 +3356,8 @@ typedef struct JSConcolicHooks {
        concolic that keeps the source's identity, so a later branch still forks and a later sink still solves
        for the original source. The EXAMPLE propagates by RUNNING THE REAL OP on the operands' examples, which
        is what makes this the concolic triple rather than a taint label. Operands are at sp[-nops..sp[-1]] and
-       the result is written to sp[-nops], the shape .add and .cmp already use. Returns 1 when it answered. */
-    int (*arith)(JSContext *ctx, JSValue *sp, int op, int nops);
+       the result is written to sp[-nops], the shape .add and .cmp already use. */
+    void (*arith)(JSContext *ctx, JSValue *sp, int op, int nops);
     /* §7.1.19 ToString ( arg ) over unknown input, same rule: `String(x)` is unknown, with the source kept.
        Returns JS_UNINITIALIZED when the operand is not concolic.
        IT IS THE ANSWER FOR THE ONE ALGORITHM WHOSE RESULT *IS* THE COERCION — 22.1.1.1 String ( value ) — and
@@ -3611,19 +3609,19 @@ typedef struct JSConcolicHooks {
 /* ASKED OF ANY VALUE: the engine asks before it knows whether a solver is there, and a host that installs none
    gets the answer that declines (0, JS_UNINITIALIZED), on which the engine computes its own. */
 #define JS_CONCOLIC_ASKED_OF_ANY_VALUE(X) \
-    X(add) X(cmp) X(rel) X(arith) X(key_name) X(key_value)                                                     \
-    X(own_keys_pred) X(key_read) X(example_held) X(global_named) X(global_member_named)                         \
-    X(mint_ordinal)
-/* Asked of an unknown: called only on a value of JS_CLASS_CONCOLIC. A table carries all of them or none, and one
-   that carries them carries every member asked of any value; JS_NewConcolic refuses to mint under a table
-   without them, so a table without them never reaches them. */
+    X(key_name) X(key_value) X(own_keys_pred) X(key_read) X(example_held) X(global_named)                     \
+    X(global_member_named) X(mint_ordinal)
+/* Asked of an unknown: called only where an operand is a value of JS_CLASS_CONCOLIC. A table carries all of them
+   or none, and one that carries them carries every member asked of any value; JS_NewConcolic refuses to mint
+   under a table without them, so a table without them never reaches them. */
 #define JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(X) \
     X(derived) X(example) X(call) X(type_fix) X(type_facet) X(result_types) X(key_domain_holds) X(key_domain_missed)          \
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
     X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
     X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(get_value_base) X(key_owner)          \
-    X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array)
+    X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array) X(add) X(cmp) X(rel)     \
+    X(arith)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */
 JS_EXTERN void JS_SetConcolicHooks(const JSConcolicHooks *hooks);

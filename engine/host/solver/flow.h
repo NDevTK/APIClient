@@ -781,8 +781,8 @@ typedef struct Flow {
      * It is not nested inside `path_forced`. A pin on an unobserved arm leaves the grade `derived`, since every
      * value is computed from inputs and the pinned one is a literal the page's own equality spelled, so the
      * pair (derived, pinned) is an offerable example whose request the person must widen to fire.
-     * It cannot be read off the address: `pin_mint` (solver/concolic.c) returns a bare primitive and
-     * `concolic_add_hook` returns 0 when neither operand is concolic, so a URL built from a pinned value is a
+     * It cannot be read off the address: `pin_mint` (solver/concolic.c) returns a bare primitive and the
+     * engine asks `concolic_add_hook` only of an unknown operand, so a URL built from a pinned value is a
      * plain string; recovering the link would need a taint tracker. Monotone, fork-carried, never a weight
      * term. */
     int   path_pinned;
