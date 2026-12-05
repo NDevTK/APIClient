@@ -2863,6 +2863,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/uichromeedit.h"
 #include "fixture/flexgap.h"
 #include "fixture/gridminimum.h"
+#include "fixture/floatbfc.h"
 #include "fixture/floatescape.h"
 #include "fixture/clearlines.h"
 #include "fixture/absstatic.h"
@@ -3921,6 +3922,7 @@ TF_DOCS[] = {
     { "uichromeedit", HTML_UICHROMEEDIT },
     { "flexgap", HTML_FLEXGAP },
     { "gridminimum", HTML_GRIDMINIMUM },
+    { "floatbfc", HTML_FLOATBFC },
     { "floatescape", HTML_FLOATESCAPE },
     { "clearlines", HTML_CLEARLINES },
     { "absstatic", HTML_ABSSTATIC },
@@ -26295,6 +26297,29 @@ TF_UNIT void probes_gridminimum(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `floatbfc` document (fixture/floatbfc.h): each box's border box and offset in the viewport,
+   WxH@X_Y; Chrome for Testing 155.0.8059.84 gives every value they expect. */
+TF_UNIT void probes_floatbfc(const char *js, Probe *tab, int *n) {
+    static const struct { const char *key, *want, *why; } ROWS[] = {
+        { "a", "200x20@150_0", "CSS 2.2 §9.5: `auto` margins do not centre a box in the band beside a float" },
+        { "b", "200x20@200_100", "CSS 2.2 §9.5: an `auto` left margin does not push a box to the band's right" },
+        { "c", "250x20@125_200", "CSS 2.2 §9.5: `auto` margins do not centre a box in the band beside a float" },
+        { "f", "100x20@200_300", "CSS 2.2 §9.5: an `rtl` box does not touch the band's right edge" },
+        { "g", "350x20@0_450", "CSS 2.2 §9.5: a box too wide for the band does not go below the float" },
+    };
+    const char *fb_why = NULL; int fb_tt = !!strstr(js, "\"/api/floatbfc\"");
+    unsigned i;
+
+    fold_row(&fb_tt, &fb_why, fb_tt,
+             "NOT REACHED: there is no /api/floatbfc record at all, so the document aborted before its fetch");
+    for (i = 0; i < COUNTOF(ROWS); i++)
+        fold_row(&fb_tt, &fb_why, param_value_is(js, "/api/floatbfc", ROWS[i].key, ROWS[i].want), ROWS[i].why);
+    const Probe rows[] = {
+        { "float-band", fb_tt, "/api/floatbfc", SESS_EXPLORE, fb_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `floatescape` document (fixture/floatescape.h): each box's border box and offset in the
    viewport, WxH@X_Y; Chrome for Testing 155.0.8059.84 gives every value they expect. */
 TF_UNIT void probes_floatescape(const char *js, Probe *tab, int *n) {
@@ -40573,6 +40598,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_uichromeedit);
     PROBES_DOC(probes_flexgap);
     PROBES_DOC(probes_gridminimum);
+    PROBES_DOC(probes_floatbfc);
     PROBES_DOC(probes_floatescape);
     PROBES_DOC(probes_clearlines);
     PROBES_DOC(probes_absstatic);
