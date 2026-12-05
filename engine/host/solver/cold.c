@@ -2615,7 +2615,7 @@ static void park_pins(Flow *f)
    names it, keyed by its serial (a freed one's address is a later one's): `y<digest>,<decode record>,<text hex>`
    (the record of the reply decode that wrote the text, 0 for none), or for a body whose reply is still decoding
    (HTML §8.1.4.2 Fetching scripts' decode, dyn_body_read_reply) `Y<hook>,<fallback label hex|->,<record>,<reply
-   hex>`, either one's hex `=<ordinal>` where an earlier record of its kind holds the same bytes
+   hex>`, either one's hex `=<ordinal>` where an earlier 'y' or 'Y' record holds the same bytes
    (park_body_text_same), and a parser-executed script's body as its 'K' record (park_nested_shared), the three in
    one ordinal sequence, and `z<served>,<n>,<source hex>...`. A member's 'l', 'H' and 't' records follow its 'a'
    and name them by document ordinal. Every name resolves in the resuming instance: a document by its name, a
@@ -2623,13 +2623,12 @@ static void park_pins(Flow *f)
    member and writes no 'l'. */
 static ParkPtrMap g_park_bodies, g_park_cuts;
 static uint32_t g_park_body_n, g_park_cut_n;
-/* The bytes this document holds whole, by content, of a decoded body's text ('y') and of a decoding body's reply
-   ('Y'): a body whose bytes of the same kind equal one of these is written as a reference to its ordinal
-   (`=<ordinal>` in place of the hex), since equal bytes are one recorded input however many bodies hold them.
-   Found by their SHA-256 and confirmed by kind, length and the whole digest, so no two byte sequences are ever
-   taken for one. */
-typedef struct { uint64_t len; uint32_t ordinal; char kind; uint8_t sha[32]; } ParkBodyText;
-static ParkPtrMap g_park_body_texts;   /* the digest's first eight bytes and kind -> index + 1 in g_park_body_text */
+/* The bytes this document holds whole, by content: a decoded body's text ('y') and a decoding body's reply ('Y').
+   A 'y' or 'Y' record whose bytes equal one of these names its ordinal (`=<ordinal>` in place of the hex), since
+   equal bytes are one recorded input however many bodies hold them, as text or as a reply. Found by their SHA-256
+   and confirmed by length and the whole digest, so no two byte sequences are ever taken for one. */
+typedef struct { uint64_t len; uint32_t ordinal; uint8_t sha[32]; } ParkBodyText;
+static ParkPtrMap g_park_body_texts;   /* the digest's first eight bytes -> index + 1 in g_park_body_text */
 static ParkBodyText *g_park_body_text;
 static uint32_t g_park_body_text_n, g_park_body_text_cap;
 
@@ -2730,26 +2729,24 @@ static JSContext *park_realm_of_serial(uint64_t serial)
     return NULL;
 }
 
-/* The ordinal of a body this document already holds whole with `len` bytes at `bytes` of record kind `kind`, else 0,
-   with these bytes then recorded under the ordinal the caller has just given its record (g_park_body_n). */
-static uint32_t park_body_text_same(char kind, const uint8_t *bytes, size_t len)
+/* The ordinal of a body record this document already wrote whole with the `len` bytes at `bytes`, else 0, with these
+   bytes then recorded under the ordinal the caller has just given its record (g_park_body_n). */
+static uint32_t park_body_text_same(const uint8_t *bytes, size_t len)
 {
-    ParkBodyText t = { len, g_park_body_n, kind, { 0 } };
+    ParkBodyText t = { len, g_park_body_n, { 0 } };
     SecureHash h;
     uint64_t key = 0;
     uint32_t at;
 
-    DCHECK(kind == 'y' || kind == 'Y', "a body's bytes were named by content under a record kind that holds none");
     secure_hash_init(&h, SECURE_HASH_SHA256);
     secure_hash_update(&h, bytes, len);
     secure_hash_finish(&h, t.sha, sizeof t.sha);
     for (int i = 0; i < 8; i++) key = key << 8 | t.sha[i];
-    key = key << 1 | (kind == 'Y');
     at = key ? park_map_get(&g_park_body_texts, PARK_SERIAL_KEY(key)) : 0;
     if (at) {
         const ParkBodyText *e = &g_park_body_text[at - 1];
 
-        if (e->kind == kind && e->len == t.len && !memcmp(e->sha, t.sha, sizeof t.sha)) return e->ordinal;
+        if (e->len == t.len && !memcmp(e->sha, t.sha, sizeof t.sha)) return e->ordinal;
         return 0;   /* two byte sequences under one key: the later is written whole */
     }
     if (!key) return 0;
@@ -2781,7 +2778,7 @@ static void park_body_reply_rec(const DynBody *b)
     else park_str(",-");
     snprintf(head, sizeof head, ",%llu,", (unsigned long long)dyn_body_decode_done(b));
     park_str(head);
-    if ((same = park_body_text_same('Y', (const uint8_t *)raw, n)) != 0) {
+    if ((same = park_body_text_same((const uint8_t *)raw, n)) != 0) {
         snprintf(head, sizeof head, "=%u", same);
         park_str(head);
         g_parked_census.program_bodies_same++;
@@ -2868,7 +2865,7 @@ static void park_rows_shared(const Flow *f)
         park_open_rec();
         if (dyn_body_decoded(b)) {
             char head[64];
-            const uint32_t same = park_body_text_same('y', (const uint8_t *)dyn_body_text(b), dyn_body_len(b));
+            const uint32_t same = park_body_text_same((const uint8_t *)dyn_body_text(b), dyn_body_len(b));
 
             snprintf(head, sizeof head, "y%016llx,%llu,", (unsigned long long)dyn_body_digest(b),
                      (unsigned long long)dyn_body_decode_done(b));
@@ -5006,7 +5003,23 @@ static uint64_t park_body_ordinal(const char *p, const char *end, const ParkRows
     return ord;
 }
 
-static void park_body_read(const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
+/* The bytes body `ord`'s record wrote whole: a 'Y' body's reply, or a 'y' body's text. */
+static const uint8_t *park_body_bytes(JSContext *ctx, const ParkRowsIn *in, uint64_t ord, size_t *len)
+{
+    const DynBody *b = in->b[ord - 1];
+    const uint8_t *bytes;
+
+    if (!JS_IsUndefined(in->reply[ord - 1])) {
+        bytes = JS_GetArrayBuffer(ctx, len, in->reply[ord - 1]);
+        CHECK(bytes != NULL, "cold: an earlier 'Y' body's reply is no buffer");
+        return bytes;
+    }
+    CHECK(dyn_body_decoded(b), "cold: a body record names an earlier body whose bytes no 'y' or 'Y' record wrote");
+    *len = dyn_body_len(b);
+    return (const uint8_t *)dyn_body_text(b);
+}
+
+static void park_body_read(JSContext *ctx, const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
 {
     const char *q = p + 1, *t = q;
     uint64_t digest = 0, record;
@@ -5024,12 +5037,10 @@ static void park_body_read(const char *p, const char *end, ParkRowsIn *in, ColdR
     record = park_next_u64(&t, end);
     t = park_comma(t);
     if (t < end && *t == '=') {
-        /* The bytes of the earlier body this document wrote whole: a 'y' record it names, with this digest. */
-        const DynBody *same = in->b[park_body_ordinal(t + 1, end, in) - 1];
+        /* The bytes an earlier body record of this document wrote whole; the digest is checked below. */
+        const uint8_t *same = park_body_bytes(ctx, in, park_body_ordinal(t + 1, end, in), &len);
 
-        CHECK(dyn_body_decoded(same) && dyn_body_digest(same) == digest,
-              "cold: a 'y' record names an earlier body that is not decoded text with its digest");
-        b = dyn_body_new_decoded(dyn_body_text(same), dyn_body_len(same), record);
+        b = dyn_body_new_decoded((const char *)same, len, record);
     } else {
         CHECK(((end - t) & 1) == 0, "cold: a 'y' record's text is not whole bytes of hex");
         len = (size_t)(end - t) / 2;
@@ -5085,12 +5096,13 @@ static void park_body_reply_read(JSContext *ctx, const char *p, const char *end,
     record = park_next_u64(&q, end);
     t = park_comma(q);
     if (t < end && *t == '=') {
-        /* The reply bytes of the earlier 'Y' body this document wrote whole. */
+        /* The bytes an earlier body record of this document wrote whole, as the reply store holds them. */
         const uint64_t ord = park_body_ordinal(t + 1, end, in);
+        const uint8_t *same = park_body_bytes(ctx, in, ord, &len);
 
-        CHECK(!JS_IsUndefined(in->reply[ord - 1]), "cold: a 'Y' record names an earlier body that holds no reply");
-        held = JS_DupValue(ctx, in->reply[ord - 1]);
-        CHECK(JS_GetArrayBuffer(ctx, &len, held) != NULL, "cold: an earlier 'Y' body's reply is no buffer");
+        held = JS_IsUndefined(in->reply[ord - 1]) ? reply_bytes_intern(ctx, same, len)
+                                                  : JS_DupValue(ctx, in->reply[ord - 1]);
+        CHECK(!JS_IsException(held), "cold: OOM storing a decoding program body's reply");
     } else {
         CHECK(((end - t) & 1) == 0, "cold: a 'Y' record's reply is not whole bytes of hex");
         len = (size_t)(end - t) / 2;
@@ -6529,7 +6541,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "cold: a park document holds a member's gap set anywhere but right before its flow record");
             gaps_next = park_gaps_read(p, end, c);
         } else if (kind == 'y') {
-            park_body_read(p, end, &rows_in, c);
+            park_body_read(ctx, p, end, &rows_in, c);
         } else if (kind == 'Y') {
             park_body_reply_read(ctx, p, end, &rows_in, c);
         } else if (kind == 'K') {
