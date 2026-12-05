@@ -3317,11 +3317,12 @@ static char *computed_background_position(lxb_dom_element_t *el, char *spec)
         int n = cv_words(item, len, w, wl, 4);
         CssPositionValue p;
         CssLength off[2];
+        unsigned took = n > 0 ? css_position_match(w, wl, (unsigned)n, true, &p) : 0;
         char *x, *y;
 
-        DCHECKF(n > 0 && css_position_match(w, wl, (unsigned)n, true, &p) == (unsigned)n,
-                "`background-position: %s` holds an item outside §2.6's <bg-position>, which "
-                "css_background_shorthand.c validates", spec);
+        DCHECKF(took > 0 && took == (unsigned)n, "`background-position: %s` holds an item outside §2.6's "
+                "<bg-position>, which css_background_shorthand.c validates", spec);
+        if (took == 0) break;
         if (!css_position_compute(&p, css_cv_realm(el), &font, off)) {
             DFAIL("a background-position offset the grammar admitted does not absolutize; BUILD the "
                   "invalid-at-computed-value-time fallback for a list");
