@@ -31,6 +31,7 @@
 #include "core/css/css_logical.h"
 #include "core/css/css_math.h"
 #include "core/css/css_pending_substitution.h"
+#include "core/css/css_position_value.h"
 #include "core/css/css_property_registration.h"
 #include "core/css/css_property_syntax.h"
 #include "core/css/css_property_applies.h"
@@ -3141,14 +3142,37 @@ static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, Css
    `<url>` computes to itself (css-values-4 §4.5.1 "Relative URLs": it is resolved where the value was
    specified); a gradient's colours and lengths are core/css/css_gradient.h's to compute, against this element's
    font and its used `color` for currentcolor (css-color-4 §6.4), kept in its own colour space. */
-static void computed_image_item(lxb_dom_element_t *el, const char *property, const char *item, size_t len, JsonBuf *b)
+bool css_computed_gradient(lxb_dom_element_t *el, const char *property, const char *item, size_t len,
+                           CssGradient *out)
 {
     CssGradientSyntax syntax;
-    CssGradient g;
     CssGradientContext ctx;
     CssCvFontCtx slot;
-    CssFontMetrics font;
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, property);
     CssColor current;
+    bool ok;
+
+    if (!css_gradient_parse(item, len, &syntax)) return false;
+    ok = css_used_color_in_space(el, "color", &current);
+    ctx.realm = css_cv_realm(el);
+    ctx.font = &font;
+    ctx.current = &current;
+    ok = ok && css_gradient_compute(&syntax, &ctx, out);
+    css_gradient_syntax_free(&syntax);
+    return ok;
+}
+
+bool css_computed_length_text_on(lxb_dom_element_t *el, const char *text, CssLength *out)
+{
+    CssCvFontCtx slot;
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-position");
+
+    return css_length_parse(css_cv_realm(el), &font, text, CSS_KEYWORDS_NONE, out);
+}
+
+static void computed_image_item(lxb_dom_element_t *el, const char *property, const char *item, size_t len, JsonBuf *b)
+{
+    CssGradient g;
     char *text;
 
     switch (css_image_kind(item, len)) {
@@ -3156,21 +3180,13 @@ static void computed_image_item(lxb_dom_element_t *el, const char *property, con
         json_buf_raw_n(b, item, len);
         return;
     case CSS_IMAGE_GRADIENT:
-        font = css_cv_font_metrics(&slot, el, property);
-        if (!css_used_color_in_space(el, "color", &current)) break;
-        ctx.realm = css_cv_realm(el);
-        ctx.font = &font;
-        ctx.current = &current;
-        if (!css_gradient_parse(item, len, &syntax)) break;
-        if (css_gradient_compute(&syntax, &ctx, &g)) {
+        if (css_computed_gradient(el, property, item, len, &g)) {
             text = css_gradient_serialize(&g);
             json_buf_raw(b, text);
             free(text);
             css_gradient_free(&g);
-            css_gradient_syntax_free(&syntax);
             return;
         }
-        css_gradient_syntax_free(&syntax);
         /* A colour or length the grammar admitted that does not resolve is a var()-substituted value, which is
            invalid at computed-value time (css-variables-1 §3.1); the property is then unset. */
         DFAILF("`%s: %.*s`: a gradient whose colours or lengths do not resolve is invalid at computed-value time "
@@ -3239,6 +3255,135 @@ static char *computed_background_image(lxb_dom_element_t *el, char *spec)
     return json_buf_take(&b);
 }
 
+/* The next top-level comma-separated item of a computed list at `*pos`, trimmed. `*pos` starts at 0 and is
+   SIZE_MAX once the last item is taken, after which this answers false. */
+static bool cv_list_next(const char *s, size_t *pos, const char **item, size_t *len)
+{
+    size_t i = *pos, b, e;
+    int depth = 0;
+
+    if (*pos == SIZE_MAX) return false;
+    for (b = i; s[i] != '\0' && !(s[i] == ',' && depth == 0); i++) {
+        if (s[i] == '(') depth++;
+        else if (s[i] == ')' && depth > 0) depth--;
+    }
+    e = i;
+    while (b < e && s[b] == ' ') b++;
+    while (e > b && s[e - 1] == ' ') e--;
+    *item = s + b;
+    *len = e - b;
+    *pos = s[i] == '\0' ? SIZE_MAX : i + 1;
+    return true;
+}
+
+/* The space-separated component values of one item, outside parentheses; -1 past `max`. */
+static int cv_words(const char *v, size_t n, const char **w, size_t *wl, int max)
+{
+    size_t i = 0;
+    int cnt = 0;
+
+    while (i < n) {
+        size_t s;
+        int depth = 0;
+
+        while (i < n && v[i] == ' ') i++;
+        if (i >= n) break;
+        for (s = i; i < n && !(v[i] == ' ' && depth == 0); i++) {
+            if (v[i] == '(') depth++;
+            else if (v[i] == ')' && depth > 0) depth--;
+        }
+        if (cnt == max) return -1;
+        w[cnt] = v + s;
+        wl[cnt++] = i - s;
+    }
+    return cnt;
+}
+
+/* css-backgrounds-3 §2.6 "Positioning Images: the background-position property": `Computed value: a list,
+   each item a pair of offsets (horizontal and vertical) from the top left origin, each offset given as a
+   computed <length-percentage> value`. CONSUMES `spec`. */
+static char *computed_background_position(lxb_dom_element_t *el, char *spec)
+{
+    CssCvFontCtx slot;
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-position");
+    JsonBuf b = { 0 };
+    const char *item;
+    size_t len, pos = 0;
+    bool first = true;
+
+    while (cv_list_next(spec, &pos, &item, &len)) {
+        const char *w[4];
+        size_t wl[4];
+        int n = cv_words(item, len, w, wl, 4);
+        CssPositionValue p;
+        CssLength off[2];
+        char *x, *y;
+
+        DCHECKF(n > 0 && css_position_match(w, wl, (unsigned)n, true, &p) == (unsigned)n,
+                "`background-position: %s` holds an item outside §2.6's <bg-position>, which "
+                "css_background_shorthand.c validates", spec);
+        if (!css_position_compute(&p, css_cv_realm(el), &font, off)) {
+            DFAIL("a background-position offset the grammar admitted does not absolutize; BUILD the "
+                  "invalid-at-computed-value-time fallback for a list");
+            break;
+        }
+        x = css_length_serialize(&off[0]);
+        y = css_length_serialize(&off[1]);
+        if (!first) json_buf_raw(&b, ", ");
+        json_buf_raw(&b, x);
+        json_buf_raw(&b, " ");
+        json_buf_raw(&b, y);
+        free(x);
+        free(y);
+        first = false;
+    }
+    free(spec);
+    return json_buf_take(&b);
+}
+
+/* §2.9 "Sizing Images: the background-size property": `Computed value: as specified, but with lengths made
+   absolute`. CONSUMES `spec`. */
+static char *computed_background_size(lxb_dom_element_t *el, char *spec)
+{
+    CssCvFontCtx slot;
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-size");
+    JsonBuf b = { 0 };
+    const char *item;
+    size_t len, pos = 0;
+    bool first = true;
+
+    while (cv_list_next(spec, &pos, &item, &len)) {
+        const char *w[2];
+        size_t wl[2];
+        int n = cv_words(item, len, w, wl, 2), i;
+
+        DCHECKF(n == 1 || n == 2, "`background-size: %s` holds an item outside §2.9's <bg-size>", spec);
+        if (!first) json_buf_raw(&b, ", ");
+        first = false;
+        for (i = 0; i < n; i++) {
+            char *t = strndup(w[i], wl[i]), *out;
+            CssLength l;
+
+            CHECK(t != NULL, "cssom: OOM copying a background-size component");
+            if (i > 0) json_buf_raw(&b, " ");
+            if (!strcmp(t, "auto") || !strcmp(t, "cover") || !strcmp(t, "contain")) {
+                json_buf_raw(&b, t);
+            } else if (css_length_parse(css_cv_realm(el), &font, t, CSS_KEYWORDS_NONE, &l)) {
+                if (l.kind == CSS_LENGTH_ABSOLUTE) l.px = css_px_max(l.px, css_px(0.0));
+                out = css_length_serialize(&l);
+                json_buf_raw(&b, out);
+                free(out);
+            } else {
+                DFAILF("`background-size: %s`: a component the grammar admitted does not absolutize", spec);
+                json_buf_raw(&b, t);
+            }
+            free(t);
+        }
+    }
+    free(spec);
+    return json_buf_take(&b);
+}
+
 static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
 {
     const char *name = css_property_name(id);
@@ -3287,7 +3432,15 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     /* css-backgrounds-3 §2.7 "Painting Area: the background-clip property": `Computed value: list, each item a
        keyword as specified`; core/css/css_background_shorthand.c serializes the declared keywords. */
     case CSS_PROPERTY_BACKGROUND_CLIP:
+    /* §2.4, §2.5 and §2.8: `Computed value: list, each item` keywords as specified. */
+    case CSS_PROPERTY_BACKGROUND_REPEAT:
+    case CSS_PROPERTY_BACKGROUND_ATTACHMENT:
+    case CSS_PROPERTY_BACKGROUND_ORIGIN:
         return spec;
+    case CSS_PROPERTY_BACKGROUND_POSITION:
+        return computed_background_position(el, spec);
+    case CSS_PROPERTY_BACKGROUND_SIZE:
+        return computed_background_size(el, spec);
     case CSS_PROPERTY_CONTAIN:
         return computed_contain(spec);
     case CSS_PROPERTY_CONTAINER_TYPE:

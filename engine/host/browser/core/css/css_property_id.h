@@ -161,6 +161,11 @@ typedef enum {
     X(CLIP_PATH,           "clip-path",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKGROUND_IMAGE,    "background-image",    LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKGROUND_CLIP,     "background-clip",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(BACKGROUND_ORIGIN,  "background-origin",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(BACKGROUND_POSITION, "background-position",   LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(BACKGROUND_SIZE,    "background-size",       LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(BACKGROUND_REPEAT,  "background-repeat",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(BACKGROUND_ATTACHMENT, "background-attachment", LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(ANIMATION_NAME,            "animation-name",            LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_DURATION,        "animation-duration",        LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_TIMING_FUNCTION, "animation-timing-function", LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \

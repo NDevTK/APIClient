@@ -237,3 +237,75 @@ char *css_position_serialize(const CssPositionValue *p)
     out[len] = '\0';
     return out;
 }
+
+static CssLength pos_pct(double pct)
+{
+    CssLength l;
+
+    memset(&l, 0, sizeof l);
+    l.kind = CSS_LENGTH_PERCENTAGE;
+    l.px = css_px(0.0);
+    l.pct = pct;
+    l.keyword = CSS_KEYWORD_INVALID;
+    return l;
+}
+
+/* One axis of a computed <position>: a keyword is a percentage, an offset from the near edge is the
+   offset, and one from the far edge is 100% less it (Chrome 155: `at right 10px bottom 20%` computes to
+   `at calc(100% - 10px) 80%`). */
+static bool pos_axis(JSContext *realm, const CssFontMetrics *font, const char *kw, const char *off, size_t off_len,
+                     CssLength *out)
+{
+    bool far = kw != NULL && (strcmp(kw, "right") == 0 || strcmp(kw, "bottom") == 0);
+    CssLength len;
+
+    if (off == NULL) {
+        DCHECK(kw != NULL, "a <position> axis with neither a keyword nor an offset");
+        *out = pos_pct(strcmp(kw, "center") == 0 ? 50.0 : far ? 100.0 : 0.0);
+        return true;
+    }
+    {
+        char *t = lexbor_malloc(off_len + 1);
+        bool ok;
+
+        CHECK(t != NULL, "css position: OOM copying an offset");
+        memcpy(t, off, off_len);
+        t[off_len] = '\0';
+        ok = css_length_parse(realm, font, t, CSS_KEYWORDS_NONE, &len);
+        free(t);
+        if (!ok) return false;
+    }
+    if (far) {
+        switch (len.kind) {
+        case CSS_LENGTH_PERCENTAGE:
+            len.pct = 100.0 - len.pct;
+            break;
+        case CSS_LENGTH_ABSOLUTE:
+            len.kind = CSS_LENGTH_CALCULATED;
+            len.pct = 100.0;
+            len.px = css_px_scale(len.px, -1.0);
+            break;
+        case CSS_LENGTH_CALCULATED:
+            if (len.tree != NULL) {
+                DFAIL("a far-edge <position> offset is a calculation tree; subtracting it from 100% needs "
+                      "css_math.h to build a Sum node over the tree");
+                return false;
+            }
+            len.pct = 100.0 - len.pct;
+            len.px = css_px_scale(len.px, -1.0);
+            break;
+        case CSS_LENGTH_KEYWORD:
+            DFAIL("css_length_parse answered a keyword with CSS_KEYWORDS_NONE");
+            return false;
+        }
+    }
+    *out = len;
+    return true;
+}
+
+bool css_position_compute(const CssPositionValue *p, JSContext *realm, const CssFontMetrics *font, CssLength out[2])
+{
+    DCHECK(p != NULL && font != NULL && out != NULL, "css position: a computed value of no position");
+    return pos_axis(realm, font, p->h_kw, p->h_off, p->h_off_len, &out[0]) &&
+           pos_axis(realm, font, p->v_kw, p->v_off, p->v_off_len, &out[1]);
+}

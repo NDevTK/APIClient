@@ -114,6 +114,7 @@
 #include "core/css/css_grid_template_areas.h"
 #include "core/css/css_grid_track_list.h"
 #include "core/css/css_keyword.h"
+#include "core/css/css_gradient.h"
 #include "core/css/css_length.h"
 #include "core/css/css_transform_function.h"
 #include "core/css/css_transform_origin.h"
@@ -135,6 +136,16 @@ unsigned css_computed_contain(lxb_dom_element_t *el);
    §6.1's "relative length units ... in container query conditions are evaluated based on the computed values
    of the query container". False for a unit that is not a `<length>` unit. */
 bool css_computed_length_on(lxb_dom_element_t *el, double n, const char *unit, CssPx *out);
+
+/* A computed `<length-percentage>` text (`10px`, `20%`, `calc(20% + 10px)`) read back on `el`, as a painter
+   reads a background longhand's computed list. False for text that is not one. */
+bool css_computed_length_text_on(lxb_dom_element_t *el, const char *text, CssLength *out);
+
+/* The computed value of the gradient `item` (one `<image>` of `el`'s `property`), its currentcolor resolved
+   to `el`'s used `color` and its lengths on `el`'s font. False for an item that is not a gradient or whose
+   values do not resolve. `out` owns its stops: css_gradient_free. */
+bool css_computed_gradient(lxb_dom_element_t *el, const char *property, const char *item, size_t len,
+                           CssGradient *out);
 
 /* CSS Conditional 5 §5.1's computed `container-type` of `el` as core/css/css_container.h's set; `normal` is the
    empty set. */

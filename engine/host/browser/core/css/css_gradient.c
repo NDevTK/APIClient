@@ -469,18 +469,6 @@ void css_gradient_syntax_free(CssGradientSyntax *g)
 
 /* ---- the computed value ----------------------------------------------------------------------------------- */
 
-static CssLength grd_pct_length(double pct)
-{
-    CssLength l;
-
-    memset(&l, 0, sizeof l);
-    l.kind = CSS_LENGTH_PERCENTAGE;
-    l.px = css_px(0.0);
-    l.pct = pct;
-    l.keyword = CSS_KEYWORD_INVALID;
-    return l;
-}
-
 static bool grd_length(const CssGradientContext *ctx, CssGradientSpan s, CssLength *out)
 {
     char *t = grd_cstr(s.p, s.n);
@@ -576,48 +564,6 @@ static bool grd_conic_position(const CssGradientContext *ctx, CssGradientSpan s,
     return grd_dimension_deg(s, &out->deg);
 }
 
-/* One axis of `at <position>`'s computed value: a keyword is a percentage, an offset from the near edge is the
-   offset, and one from the far edge is 100% less it (Chrome 155: `at right 10px bottom 20%` computes to
-   `at calc(100% - 10px) 80%`). */
-static bool grd_axis(const CssGradientContext *ctx, const char *kw, const char *off, size_t off_len, CssLength *out)
-{
-    bool far = kw != NULL && (strcmp(kw, "right") == 0 || strcmp(kw, "bottom") == 0);
-    CssLength len;
-
-    if (off == NULL) {
-        DCHECK(kw != NULL, "a <position> axis with neither a keyword nor an offset");
-        *out = grd_pct_length(strcmp(kw, "center") == 0 ? 50.0 : far ? 100.0 : 0.0);
-        return true;
-    }
-    if (!grd_length(ctx, (CssGradientSpan){ off, off_len }, &len)) return false;
-    if (far) {
-        switch (len.kind) {
-        case CSS_LENGTH_PERCENTAGE:
-            len.pct = 100.0 - len.pct;
-            break;
-        case CSS_LENGTH_ABSOLUTE:
-            len.kind = CSS_LENGTH_CALCULATED;
-            len.pct = 100.0;
-            len.px = css_px_scale(len.px, -1.0);
-            break;
-        case CSS_LENGTH_CALCULATED:
-            if (len.tree != NULL) {
-                DFAIL("a far-edge <position> offset is a calculation tree; subtracting it from 100% needs "
-                      "css_math.h to build a Sum node over the tree");
-                return false;
-            }
-            len.pct = 100.0 - len.pct;
-            len.px = css_px_scale(len.px, -1.0);
-            break;
-        case CSS_LENGTH_KEYWORD:
-            DFAIL("css_length_parse answered a keyword with CSS_KEYWORDS_NONE");
-            return false;
-        }
-    }
-    *out = len;
-    return true;
-}
-
 bool css_gradient_compute(const CssGradientSyntax *g, const CssGradientContext *ctx, CssGradient *out)
 {
     CssGradient r;
@@ -647,8 +593,7 @@ bool css_gradient_compute(const CssGradientSyntax *g, const CssGradientContext *
     }
     if (g->has_at) {
         r.has_at = true;
-        if (!grd_axis(ctx, g->at.h_kw, g->at.h_off, g->at.h_off_len, &r.at[0])) return false;
-        if (!grd_axis(ctx, g->at.v_kw, g->at.v_off, g->at.v_off_len, &r.at[1])) return false;
+        if (!css_position_compute(&g->at, ctx->realm, ctx->font, r.at)) return false;
     }
     r.stops = lexbor_malloc(g->nstops * sizeof *r.stops);
     CHECK(r.stops != NULL, "css gradient: OOM holding computed stops");

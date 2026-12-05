@@ -24,6 +24,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "core/css/css_length.h"
+
 /* ONE POSITION, SPLIT BY AXIS. Each axis carries a keyword, an offset, or a keyword AND an offset — §8.3's
    fourth arm is `[ [ left | right ] <length-percentage> ] && [ [ top | bottom ] <length-percentage> ]`, so
    both halves of one axis can be present at once and neither can be derived from the other.
@@ -58,5 +60,10 @@ unsigned css_position_match(const char *const *w, const size_t *wl, unsigned n, 
    specified value serialization is identical to the equivalent 4-value syntax except that the omitted offset
    remains omitted"). Never NULL — a matched position always has both axes. OWNED: the caller frees. */
 char *css_position_serialize(const CssPositionValue *p);
+
+/* css-values-4 §8.3's computed <position>, horizontal then vertical: each a computed <length-percentage>
+   offset from the top-left corner, a keyword its percentage and a far-edge offset 100% less it (Chrome 155
+   computes `right 10px bottom 20%` to `calc(100% - 10px) 80%`). False where an offset does not resolve. */
+bool css_position_compute(const CssPositionValue *p, JSContext *realm, const CssFontMetrics *font, CssLength out[2]);
 
 #endif

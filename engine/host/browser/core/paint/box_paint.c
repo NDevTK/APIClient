@@ -14,6 +14,7 @@
 #include "core/css/css_computed_style.h"
 #include "core/css/css_color.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_image.h"
 #include "core/css/css_length.h"
 #include "core/css/font_metrics.h"   /* a face's underline position, from its 'post' table */
 #include "core/fonts/installed_font.h"
@@ -269,21 +270,32 @@ static bool bp_canvas_region(lxb_dom_element_t *root, CssPx out[4])
    AN ALPHA OF ZERO IS NO INK AND NOT A SMALL AMOUNT OF IT, exactly as it is for a box: a canvas whose colour
    is `transparent` is CSS 2.1 §E.2's own "The canvas is transparent if contained within another", and a fill
    that changes no pixel is a mark nothing downstream could distinguish from its absence. */
+static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_element_t *box, const CssPx rect[4],
+                                 const CssPx *canvas);
+
 static bool bp_canvas_background(BpState *st, lxb_dom_element_t *root)
 {
     DisplayMark mark;
     CssColor color;
     CssPx region[4];
 
+    lxb_dom_element_t *src = bp_canvas_background_element(st->ctx, root);
+    CssPx box[4];
+
     memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
-    if (!css_used_color(bp_canvas_background_element(st->ctx, root), "background-color", &color)) return false;
-    if (color.a == 0.0) { bp_decline(st, BOX_PAINT_DECLINE_TRANSPARENT); return true; }
+    if (!css_used_color(src, "background-color", &color)) return false;
     if (!bp_canvas_region(root, region)) return false;
-    for (int i = 0; i < 4; i++) mark.rect[i] = display_px(region[i]);
-    mark.kind = DISPLAY_MARK_FILL_CANVAS;
-    mark.color = color;
-    display_list_append(st->out, &mark);
-    return true;
+    if (color.a == 0.0) {
+        bp_decline(st, BOX_PAINT_DECLINE_TRANSPARENT);
+    } else {
+        for (int i = 0; i < 4; i++) mark.rect[i] = display_px(region[i]);
+        mark.kind = DISPLAY_MARK_FILL_CANVAS;
+        mark.color = color;
+        display_list_append(st->out, &mark);
+    }
+    /* css-backgrounds-3 §2.11.2: the canvas's image layers are positioned as for the root element. */
+    element_view_bounding_box_served_px(root, box, "core/paint/box_paint.c's box_paint_ready");
+    return bp_background_images(st, src, root, box, region);
 }
 
 /* css-backgrounds-3 §4's used outer radii of the box whose border box is `rect`, onto a FILL_RECT or BORDER mark. */
@@ -364,6 +376,34 @@ static int bp_background_clip(lxb_dom_element_t *el)
     return area;
 }
 
+/* Moves a mark laid at the border box `rect`, with its outer radii, in to background-clip area `area` (0 the
+   border box, 1 the padding box, 2 the content box): css-backgrounds-3 §4.3 "Corner Clipping"'s inner curves,
+   each radius less its side's inset, never below zero. */
+static void bp_clip_to_area(lxb_dom_element_t *el, const CssPx rect[4], int area, DisplayMark *mark)
+{
+    static const char *const PAD[4] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
+    CssPx in[4];
+
+    if (area == 0) return;
+    used_value_border_widths_px(el, in);
+    if (area == 2)
+        for (int k = 0; k < 4; k++) in[k] = css_px_add(in[k], used_value_px(el, PAD[k]));
+    mark->rect[0] = display_px(css_px_add(rect[0], in[3]));
+    mark->rect[1] = display_px(css_px_add(rect[1], in[0]));
+    mark->rect[2] = display_px(css_px_max(css_px(0), css_px_sub(rect[2], css_px_add(in[1], in[3]))));
+    mark->rect[3] = display_px(css_px_max(css_px(0), css_px_sub(rect[3], css_px_add(in[0], in[2]))));
+    /* corners top-left, top-right, bottom-right, bottom-left; each horizontal radius less its vertical side's
+       inset, each vertical radius less its horizontal side's */
+    for (int c = 0; c < 4; c++) {
+        double h = mark->radii[c][0].px - (c == 0 || c == 3 ? in[3].px : in[1].px);
+        double v = mark->radii[c][1].px - (c < 2 ? in[0].px : in[2].px);
+
+        mark->radii[c][0].px = h > 0 ? h : 0;
+        mark->radii[c][1].px = v > 0 ? v : 0;
+        if (mark->radii[c][0].px == 0 || mark->radii[c][1].px == 0) mark->radii[c][0].px = mark->radii[c][1].px = 0;
+    }
+}
+
 static bool bp_background_color_at(BpState *st, lxb_dom_element_t *el, const CssPx rect[4], bool whole_box)
 {
     DisplayMark mark;
@@ -390,33 +430,187 @@ static bool bp_background_color_at(BpState *st, lxb_dom_element_t *el, const Css
        has core/layout/line_box.h report each fragment's sides; its absence shows as a split inline box with
        `background-clip: padding-box` painting its colour under its border. */
     bp_radii(el, rect, &mark);
-    if (whole_box) {
-        int area = bp_background_clip(el);
+    if (whole_box) bp_clip_to_area(el, rect, bp_background_clip(el), &mark);
+    display_list_append(st->out, &mark);
+    return true;
+}
 
-        if (area > 0) {
+/* The `n`th item of `src`'s computed `property` list, cycled (css-backgrounds-3 §2.2: each list repeats to the
+   number of image layers). OWNED. */
+static char *bp_layer_value(lxb_dom_element_t *src, const char *property, size_t n)
+{
+    char *list = css_computed_value(src, property), *out;
+    size_t cap;
+
+    DCHECK(list != NULL, "a background list came back as no value; §2.10's rows derive one");
+    cap = strlen(list) + 1;
+    out = malloc(cap);
+    CHECK(out != NULL, "paint: OOM reading a background layer");
+    bp_list_item(list, n, out, cap);
+    free(list);
+    return out;
+}
+
+/* css-backgrounds-3 §2.4's `<repeat-style>` per axis, horizontal then vertical, from its computed keywords:
+   `repeat-x` and `repeat-y` expand to two, and one keyword names both axes. */
+static void bp_repeat_axes(const char *repeat, char kw[2][16])
+{
+    int n;
+
+    if (!strcmp(repeat, "repeat-x") || !strcmp(repeat, "repeat-y")) {
+        bool x = repeat[7] == 'x';
+
+        strcpy(kw[0], x ? "repeat" : "no-repeat");
+        strcpy(kw[1], x ? "no-repeat" : "repeat");
+        return;
+    }
+    n = sscanf(repeat, "%15s %15s", kw[0], kw[1]);
+    DCHECKF(n == 1 || n == 2, "`background-repeat` item `%s` is no <repeat-style>", repeat);
+    if (n == 1) strcpy(kw[1], kw[0]);
+}
+
+/* §2.4 and §2.6 along one axis: the tile's offset in the positioning area of extent `area`, its extent `*tile`
+   (rounded for `round`) and the step between tiles (0 where it does not repeat). */
+static void bp_layer_axis(lxb_dom_element_t *src, const char *repeat, const char *pos, double area, double *tile,
+                          double *offset, double *step)
+{
+    CssLength len;
+    double n;
+    bool ok;
+
+    if (!strcmp(repeat, "round") && *tile > 0.0) {
+        /* §2.4 `round`: "the image is scaled so that it fits a whole number of times", X' = D / round(D / X). */
+        n = round(area / *tile);
+        *tile = area / (n < 1.0 ? 1.0 : n);
+    }
+    ok = css_computed_length_text_on(src, pos, &len);
+    DCHECKF(ok, "a computed background-position offset `%s` is not a <length-percentage>", pos);
+    *offset = ok ? css_length_resolve_pct(len, css_px(area - *tile)).px : 0.0;
+    *step = 0.0;
+    if (!strcmp(repeat, "repeat") || !strcmp(repeat, "round")) {
+        *step = *tile;
+    } else if (!strcmp(repeat, "space") && *tile > 0.0) {
+        /* §2.4 `space`: as many whole tiles as fit, the first and last touching the area's edges; with room for
+           fewer than two, one tile placed by background-position. */
+        n = floor(area / *tile);
+        if (n >= 2.0) {
+            *step = *tile + (area - n * *tile) / (n - 1.0);
+            *offset = 0.0;
+        }
+    } else {
+        DCHECKF(!strcmp(repeat, "no-repeat") || !strcmp(repeat, "space"), "`%s` is not a §2.4 repeat keyword",
+                repeat);
+    }
+}
+
+/* css-backgrounds-3 §2's image layers of `src`, bottom layer first, positioned in the boxes of `box` (whose
+   border box is `rect`) and painted inside each layer's background-clip area, or over `canvas` where it is
+   non-NULL (§2.11.2: the root's background covers the canvas and is positioned against the root element).
+   Named residual: a `url()` layer is not painted. The next diff tiles the decoded image of core/html/
+   html_image.h's fetch through DISPLAY_MARK_IMAGE in this placement; its absence shows as a page's url()
+   backgrounds missing while its gradients paint. */
+static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_element_t *box, const CssPx rect[4],
+                                 const CssPx *canvas)
+{
+    char *images = css_computed_value(src, "background-image");
+    char probe[2];
+    size_t layers, i;
+
+    DCHECK(images != NULL, "a background-image came back as no value; §2.3's row derives one");
+    layers = bp_list_item(images, 0, probe, sizeof probe);
+    free(images);
+    for (i = layers; i-- > 0;) {
+        char *item = bp_layer_value(src, "background-image", i), *origin, *clip, *size, *repeat, *position,
+             *attach, pos[2][256], axes[2][16];
+        double area[4], tile[4], step[2], ins[4] = { 0, 0, 0, 0 };
+        CssGradient g;
+        DisplayGradient gr;
+        DisplayMark mark;
+        int area_kind = 0, clip_kind = 0, k;
+
+        if (!strcmp(item, "none") || css_image_kind(item, strlen(item)) != CSS_IMAGE_GRADIENT) {
+            free(item);
+            continue;
+        }
+        origin = bp_layer_value(src, "background-origin", i);
+        clip = bp_layer_value(src, "background-clip", i);
+        size = bp_layer_value(src, "background-size", i);
+        repeat = bp_layer_value(src, "background-repeat", i);
+        position = bp_layer_value(src, "background-position", i);
+        attach = bp_layer_value(src, "background-attachment", i);
+        if (!strcmp(attach, "fixed"))
+            DFAIL("css-backgrounds-3 §2.5 `background-attachment: fixed`: the positioning area is the viewport "
+                  "and the image does not scroll with the box. BUILD the viewport's positioning area here");
+        /* §2.8 background-origin and §2.7 background-clip: 0 the border box, 1 the padding box, 2 the content
+           box. */
+        area_kind = !strcmp(origin, "padding-box") ? 1 : !strcmp(origin, "content-box") ? 2 : 0;
+        clip_kind = !strcmp(clip, "padding-box") ? 1 : !strcmp(clip, "content-box") ? 2 : 0;
+        if (strcmp(clip, "border-box") && clip_kind == 0)
+            DFAILF("`background-clip: %s`: css-backgrounds-4's `text` and `border-area` are not painted. BUILD the "
+                   "glyph clip (text) and the border clip (border-area)", clip);
+        if (area_kind > 0) {
             static const char *const PAD[4] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
-            CssPx in[4];
+            CssPx bw[4];
 
-            used_value_border_widths_px(el, in);
-            if (area == 2)
-                for (int k = 0; k < 4; k++) in[k] = css_px_add(in[k], used_value_px(el, PAD[k]));
-            mark.rect[0] = display_px(css_px_add(rect[0], in[3]));
-            mark.rect[1] = display_px(css_px_add(rect[1], in[0]));
-            mark.rect[2] = display_px(css_px_max(css_px(0), css_px_sub(rect[2], css_px_add(in[1], in[3]))));
-            mark.rect[3] = display_px(css_px_max(css_px(0), css_px_sub(rect[3], css_px_add(in[0], in[2]))));
-            /* corners top-left, top-right, bottom-right, bottom-left; each horizontal radius less its vertical
-               side's inset, each vertical radius less its horizontal side's */
-            for (int c = 0; c < 4; c++) {
-                double h = mark.radii[c][0].px - (c == 0 || c == 3 ? in[3].px : in[1].px);
-                double v = mark.radii[c][1].px - (c < 2 ? in[0].px : in[2].px);
+            used_value_border_widths_px(box, bw);
+            for (k = 0; k < 4; k++)
+                ins[k] = bw[k].px + (area_kind == 2 ? used_value_px(box, PAD[k]).px : 0.0);
+        }
+        area[0] = rect[0].px + ins[3];
+        area[1] = rect[1].px + ins[0];
+        area[2] = fmax(0.0, rect[2].px - ins[1] - ins[3]);
+        area[3] = fmax(0.0, rect[3].px - ins[0] - ins[2]);
+        /* §2.9: a gradient has no natural dimensions or ratio, so `cover`, `contain` and `auto` take the
+           positioning area's extent, and a length or percentage (of the area) sets its own axis. */
+        tile[2] = area[2];
+        tile[3] = area[3];
+        if (strcmp(size, "cover") && strcmp(size, "contain")) {
+            char w[2][256];
+            int n = sscanf(size, "%255s %255s", w[0], w[1]);
 
-                mark.radii[c][0].px = h > 0 ? h : 0;
-                mark.radii[c][1].px = v > 0 ? v : 0;
-                if (mark.radii[c][0].px == 0 || mark.radii[c][1].px == 0) mark.radii[c][0].px = mark.radii[c][1].px = 0;
+            for (k = 0; k < n && k < 2; k++) {
+                CssLength len;
+
+                if (!strcmp(w[k], "auto")) continue;
+                if (css_computed_length_text_on(src, w[k], &len))
+                    tile[2 + k] = fmax(0.0, css_length_resolve_pct(len, css_px(area[2 + k])).px);
             }
         }
+        k = sscanf(position, "%255s %255s", pos[0], pos[1]);
+        DCHECKF(k == 2, "a computed background-position item `%s` is not two offsets", position);
+        bp_repeat_axes(repeat, axes);
+        bp_layer_axis(src, axes[0], pos[0], area[2], &tile[2], &tile[0], &step[0]);
+        bp_layer_axis(src, axes[1], pos[1], area[3], &tile[3], &tile[1], &step[1]);
+        tile[0] += area[0];
+        tile[1] += area[1];
+        /* §2.9: an image whose used extent is zero on either axis is not displayed. */
+        if (tile[2] > 0.0 && tile[3] > 0.0 && css_computed_gradient(src, "background-image", item, strlen(item), &g)) {
+            memset(&gr, 0, sizeof gr);
+            memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
+            css_gradient_used(&g, tile[2], tile[3], &gr.g);
+            css_gradient_free(&g);
+            for (k = 0; k < 4; k++) gr.tile[k] = display_px(css_px(tile[k]));
+            gr.step[0] = display_px(css_px(step[0]));
+            gr.step[1] = display_px(css_px(step[1]));
+            mark.kind = DISPLAY_MARK_GRADIENT;
+            if (canvas != NULL) {
+                for (k = 0; k < 4; k++) mark.rect[k] = display_px(canvas[k]);
+            } else {
+                for (k = 0; k < 4; k++) mark.rect[k] = display_px(rect[k]);
+                bp_radii(box, rect, &mark);
+                bp_clip_to_area(box, rect, clip_kind, &mark);
+            }
+            mark.gradient = display_list_add_gradient(st->out, &gr);
+            display_list_append(st->out, &mark);
+        }
+        free(item);
+        free(origin);
+        free(clip);
+        free(size);
+        free(repeat);
+        free(position);
+        free(attach);
     }
-    display_list_append(st->out, &mark);
     return true;
 }
 
@@ -432,7 +626,10 @@ static bool bp_background_color(BpState *st, lxb_dom_element_t *el)
     CssPx rect[4];
 
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
-    return bp_background_color_at(st, el, rect, true);
+    if (!bp_background_color_at(st, el, rect, true)) return false;
+    /* §2.11.2: a body whose background the canvas took paints no image layers of its own either. */
+    if (bp_background_propagates_to_canvas(st->ctx, el)) return true;
+    return bp_background_images(st, el, el, rect, NULL);
 }
 
 /* css-backgrounds-3 §3.2 "Line Patterns: the border-style properties"' computed keyword for one side, as the
