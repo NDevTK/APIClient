@@ -126,6 +126,7 @@
 #include <lexbor/css/math/parse.h>   /* css-values-4 §10.8's grammar and nesting depth */
 #include "core/css/css_numeric_value.h"   /* CSS Typed OM 1 §4.3.2's create-a-type, and §5.4.1's ratio */
 #include "core/css/css_syntax_match.h"
+#include "core/css/css_style_declaration.h"   /* cssom_initial_value: the font-family a CJK fallback row resolves */
 #include "core/rendering/rendering.h"
 #include "core/html/trusted_types.h"
 #include "core/dom/node.h"
@@ -49564,6 +49565,49 @@ TF_UNIT void box_paint_overline_selftest(JSContext *ctx, lxb_html_document_t *do
     raster_surface_free(&s);
 }
 
+/* css-fonts-4 §5.2's installed font fallback under the content language: the region face Chrome for Testing
+   155.0.8059.84 draws a Han, a kana and a Hangul character with in the default family, for each `lang`
+   (paint3-chrome/cjklang.html and cjklang-chrome155.txt in the lane scratchpad). */
+TF_UNIT void font_matching_language_selftest(void)
+{
+    static const struct { const char *lang; InstalledFont han, kana, hangul; } ROW[] = {
+#define JP INSTALLED_FONT_NOTO_SANS_CJK_JP
+#define KR INSTALLED_FONT_NOTO_SANS_CJK_KR
+#define SC INSTALLED_FONT_NOTO_SANS_CJK_SC
+#define TC INSTALLED_FONT_NOTO_SANS_CJK_TC
+        { "", JP, JP, JP }, { "fr", JP, JP, JP }, { "zh-SG", SC, SC, SC }, { "zh-MO", TC, TC, TC },
+        { "zh-Hans", SC, SC, SC }, { "zh-Hans-HK", SC, SC, SC }, { "zh-Hant-CN", TC, TC, TC },
+        { "zh-Hant", TC, TC, TC }, { "ja-JP", JP, JP, JP }, { "ko-KR", KR, KR, KR }, { "ZH-tw", TC, TC, TC },
+        { "zh_TW", TC, TC, TC }, { "cmn", SC, SC, SC }, { "yue", TC, TC, TC }, { "zh-yue", TC, TC, TC },
+        { "en-HK", JP, JP, JP }, { "zh-HK", TC, TC, TC }, { "zh-hk", TC, TC, TC }, { "zh-CN", SC, SC, SC },
+        { "und", JP, JP, JP }, { "x-foo", JP, JP, JP }, { "jp", JP, JP, JP }, { "zh-Latn", JP, JP, JP },
+        { "ko-Kore", KR, KR, KR }, { "zh-TW", TC, TC, TC },
+#undef JP
+#undef KR
+#undef SC
+#undef TC
+    };
+    char *family = cssom_initial_value("font-family");
+
+    for (size_t i = 0; i < COUNTOF(ROW); i++) {
+        FontFallbackList l;
+        InstalledFont got[3];
+
+        font_matching_resolve(family, ROW[i].lang, strlen(ROW[i].lang), &l);
+        got[0] = font_matching_font_for_character(&l, 0x9AA8);
+        got[1] = font_matching_font_for_character(&l, 0x3042);
+        got[2] = font_matching_font_for_character(&l, 0xAC00);
+        printf("@CJKLANG {\"lang\":\"%s\",\"got\":[\"%s\",\"%s\",\"%s\"]}\n", ROW[i].lang,
+               installed_font_family(got[0]), installed_font_family(got[1]), installed_font_family(got[2]));
+        CHECKF(got[0] == ROW[i].han && got[1] == ROW[i].kana && got[2] == ROW[i].hangul,
+               "lang `%s`: Han, kana and Hangul fall back to %s, %s and %s where Chrome 155 draws %s, %s and %s",
+               ROW[i].lang, installed_font_family(got[0]), installed_font_family(got[1]),
+               installed_font_family(got[2]), installed_font_family(ROW[i].han),
+               installed_font_family(ROW[i].kana), installed_font_family(ROW[i].hangul));
+    }
+    free(family);
+}
+
 /* css-text-decor-3 §2's line-through: its top lroundf(line-over + 2A/3 - T/2), A the rounded ascent and T =
    max(1, font-size / 10), int(T) pixels thick, painted after the text. Chrome for Testing 155.0.8059.84 gives
    every sample (paint2-chrome/decor.html and decor2.html in the lane scratchpad). */
@@ -55715,6 +55759,7 @@ int main(int argc, char **argv) {
     box_paint_bgclip_selftest(ctx, dom);
     box_paint_overline_selftest(ctx, dom);
     box_paint_line_through_selftest(ctx, dom);
+    font_matching_language_selftest();
     painted_frame_graph_selftest(ctx, dom);
     /* AND THE SAME ENTRY OVER TWO DOCUMENTS THIS FILE WRITES — the half that reaches
        `display_list_append`. It needs a RECORD on the element's document and no navigable at all; see the
