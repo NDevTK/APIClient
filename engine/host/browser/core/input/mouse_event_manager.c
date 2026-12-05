@@ -14,6 +14,8 @@
  * gives it, or a task a pointerdown listener queued running after the click it precedes in Chrome. */
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "check.h"
 #include "quickjs.h"
@@ -66,6 +68,37 @@ typedef struct {
 } ClickState;
 
 static int g_click_stepid = -1, g_person_click_stepid = -1;
+
+/* The `data-intent` of the person's last click's target, or of its nearest ancestor element that has one, as the
+   hit test found it; NULL before the first or when none has one. Owned (malloc'd). The zone reads it of the
+   chrome's instance, whose document marks what each element asks of the zone (qjs_person_hit_intent). */
+static char *g_person_hit_intent;
+
+/* g_person_hit_intent set from `n`, the hit target, and its ancestors. */
+static void click_record_intent(lxb_dom_node_t *n)
+{
+    free(g_person_hit_intent);
+    g_person_hit_intent = NULL;
+    for (; n != NULL; n = n->parent) {
+        const lxb_char_t *v;
+        size_t len = 0;
+
+        if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
+        v = lxb_dom_element_get_attribute(lxb_dom_interface_element(n), (const lxb_char_t *)"data-intent", 11,
+                                          &len);
+        if (v == NULL) continue;
+        g_person_hit_intent = malloc(len + 1);
+        CHECK(g_person_hit_intent != NULL, "mouse event manager: OOM recording the click's intent");
+        memcpy(g_person_hit_intent, v, len);
+        g_person_hit_intent[len] = '\0';
+        return;
+    }
+}
+
+const char *mouse_event_manager_person_hit_intent(void)
+{
+    return g_person_hit_intent ? g_person_hit_intent : "";
+}
 
 static void click_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
@@ -190,6 +223,7 @@ static int click_hit(JSContext *ctx, ClickState *s, bool *none)
     hit = hit_test_target(&s->hit);
     layout_job_free(s->job);
     s->job = NULL;
+    click_record_intent(hit ? lxb_dom_interface_node(hit) : root);
     s->target = node_wrap(ctx, hit ? lxb_dom_interface_node(hit) : root);
     CHECK(!JS_IsException(s->target), "mouse event manager: OOM wrapping the person's click target");
     s->view = JS_DupValue(ctx, document_window_of(lxb_dom_interface_node(node_of(s->target)->owner_document)));
@@ -357,6 +391,8 @@ void mouse_event_manager_free(void)
     DCHECK(g_click_stepid >= 0, "a person's click was released in an agent that never declared it");
     DCHECK(g_person_click_stepid >= 0, "the person's click was released in an agent that never declared it");
     g_click_stepid = -1;   /* the event row's release puts its slots back by hand, as event.c's own do */
+    free(g_person_hit_intent);
+    g_person_hit_intent = NULL;
     g_person_click_stepid = -1;
 }
 

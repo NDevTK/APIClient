@@ -26,6 +26,28 @@ pub struct ChromeState {
     pub editing: Option<(String, usize)>,
 }
 
+/// What an element of the chrome asks of the zone when the person acts on it, as its `data-intent` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intent {
+    Back,
+    Forward,
+    Reload,
+    Address,
+}
+
+impl Intent {
+    /// The intent a `data-intent` value names; None for a value the chrome document never writes.
+    pub fn parse(v: &[u8]) -> Option<Intent> {
+        Some(match v {
+            b"back" => Intent::Back,
+            b"forward" => Intent::Forward,
+            b"reload" => Intent::Reload,
+            b"address" => Intent::Address,
+            _ => return None,
+        })
+    }
+}
+
 const STYLE: &str = "html, body { margin: 0; padding: 0; background: #dee1e6; font-family: sans-serif; \
 font-size: 13px; color: #202124; }\
 #strip { height: 34px; display: flex; align-items: flex-end; padding-left: 8px; }\
@@ -146,6 +168,22 @@ mod tests {
         assert!(
             records(&s).contains("tab-title\t#text\t<img src=x onerror=alert(1)> x y\u{FFFD}\n")
         );
+    }
+
+    /// Each intent the document writes parses, and nothing else does.
+    #[test]
+    fn the_documents_intents() {
+        let d = document();
+        for (word, i) in [
+            ("back", Intent::Back),
+            ("forward", Intent::Forward),
+            ("reload", Intent::Reload),
+            ("address", Intent::Address),
+        ] {
+            assert!(d.contains(&format!("data-intent=\"{word}\"")));
+            assert_eq!(Intent::parse(word.as_bytes()), Some(i));
+        }
+        assert_eq!(Intent::parse(b"x"), None);
     }
 
     /// The caret splits the edit at a char boundary.

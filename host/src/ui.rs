@@ -10,6 +10,7 @@ use apiclient_compositor::{Frame, Layer, compose, split};
 use apiclient_sandbox::pump::Waker;
 use apiclient_window::{Button, Display, Input, Rect, Shell};
 
+use crate::chrome::ChromeInput;
 use crate::{chrome_document, environment};
 
 /// The height of the chrome's band across the window's top, in logical pixels; the page's area is below it.
@@ -21,13 +22,17 @@ const CANVAS: u32 = 0x00ff_ffff;
 /// An act the person performed in the page's area, which the session hands the instance presenting the
 /// person's world. Points are in CSS pixels: `client` from the viewport's origin, `screen` in the coordinate
 /// space the platform places monitors in, as CSSOM View's MouseEvent members report them.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PersonAct {
     /// A primary-button click: pressed and released over the page's area.
     Click {
         client: (f64, f64),
         screen: (f64, f64),
     },
+    /// Text the person typed, as the platform's input method composed it.
+    Text(String),
+    /// A key with no text pressed, by its UI Events `KeyboardEvent.key` value.
+    Key(String),
 }
 
 /// The zone's end of the window: where its acts arrive, and the waker the zone hands back so the window's
@@ -51,6 +56,8 @@ pub struct Ui {
     /// instance before the first starts.
     environment: Option<Sender<Environments>>,
     acts: ActLink,
+    /// Where the person's clicks in the chrome's band go: the chrome thread.
+    chrome_acts: Sender<ChromeInput>,
     /// The session's waker, once the zone has handed it over.
     zone: Option<Waker>,
     /// The person's world and the chrome as each was last painted; kept until a newer frame arrives.
@@ -71,12 +78,14 @@ impl Ui {
         chromes: Receiver<Frame>,
         environment: Sender<Environments>,
         acts: ActLink,
+        chrome_acts: Sender<ChromeInput>,
     ) -> Ui {
         Ui {
             pages,
             chromes,
             environment: Some(environment),
             acts,
+            chrome_acts,
             zone: None,
             page: None,
             chrome: None,
@@ -96,6 +105,15 @@ impl Ui {
         (cx >= 0.0 && cy >= 0.0 && cx < inner.width && cy < inner.height - band).then_some((cx, cy))
     }
 
+    /// The window pixel (x, y) as a point of the chrome's viewport, in CSS pixels, when it lies over the chrome's
+    /// band.
+    fn chrome_point(&self, (x, y): (f64, f64)) -> Option<(f64, f64)> {
+        let inner = self.inner?;
+        let (cx, cy) = (x / self.scale, y / self.scale);
+        (cx >= 0.0 && cy >= 0.0 && cx < inner.width && cy < f64::from(CHROME_HEIGHT))
+            .then_some((cx, cy))
+    }
+
     /// Hands `act` to the session and wakes its loop.
     fn act(&mut self, act: PersonAct) {
         if self.zone.is_none() {
@@ -113,7 +131,8 @@ impl Ui {
 
 impl Shell for Ui {
     /// A primary press and release over the page's area is a click at the release's point, the press and the
-    /// release being one act (core/input/mouse_event_manager.c's residual: press and release as two tasks).
+    /// release being one act (core/input/mouse_event_manager.c's residual: press and release as two tasks); over
+    /// the chrome's band it is the chrome's. Typed text and keys go to the session, which owns the omnibox's edit.
     fn input(&mut self, input: Input) {
         match input {
             Input::PointerMoved { x, y } => self.pointer = Some((x, y)),
@@ -124,15 +143,28 @@ impl Shell for Ui {
             Input::PointerButton {
                 button: Button::Primary,
                 pressed: true,
-            } => self.pressed = self.pointer.filter(|&p| self.page_point(p).is_some()),
+            } => {
+                self.pressed = self
+                    .pointer
+                    .filter(|&p| self.page_point(p).is_some() || self.chrome_point(p).is_some())
+            }
             Input::PointerButton {
                 button: Button::Primary,
                 pressed: false,
             } => {
-                let (Some(_), Some(at)) = (self.pressed.take(), self.pointer) else {
+                let (Some(down), Some(at)) = (self.pressed.take(), self.pointer) else {
                     return;
                 };
-                let (Some(client), Some(inner)) = (self.page_point(at), self.inner) else {
+                let Some(inner) = self.inner else { return };
+                if let (Some(_), Some(client)) = (self.chrome_point(down), self.chrome_point(at)) {
+                    // A chrome thread that has ended takes nothing.
+                    let _ = self.chrome_acts.send(ChromeInput::Click {
+                        client,
+                        screen: (inner.x + client.0, inner.y + client.1),
+                    });
+                    return;
+                }
+                let (Some(_), Some(client)) = (self.page_point(down), self.page_point(at)) else {
                     return;
                 };
                 let band = f64::from(CHROME_HEIGHT);
@@ -141,7 +173,9 @@ impl Shell for Ui {
                     screen: (inner.x + client.0, inner.y + band + client.1),
                 });
             }
-            Input::PointerButton { .. } | Input::Text(_) | Input::Key { .. } => {}
+            Input::Text(t) => self.act(PersonAct::Text(t)),
+            Input::Key { key, pressed: true } => self.act(PersonAct::Key(key)),
+            Input::PointerButton { .. } | Input::Key { .. } => {}
         }
     }
 

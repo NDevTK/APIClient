@@ -23,5 +23,8 @@ JSValue mouse_event_manager_click_new(JSContext *ctx);
    (`screen_x`, `screen_y`) as every event's coordinates. Owned by the caller. */
 JSValue *mouse_event_manager_person_click_flow(JSContext *ctx, double client_x, double client_y, double screen_x,
                                                double screen_y);
+/* The `data-intent` of the person's last click's hit target or its nearest ancestor element that has one; "" when
+   none has one or before the first. Borrowed until the next person's click. */
+const char *mouse_event_manager_person_hit_intent(void);
 
 #endif

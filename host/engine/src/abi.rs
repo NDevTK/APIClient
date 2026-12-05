@@ -78,6 +78,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_click", "(f64,f64,f64,f64)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_apply_view_state", "(i64)"),
+    ("qjs_person_hit_intent", "i64()"),
 ];
 
 pub struct ExportTable {
@@ -594,6 +595,13 @@ impl EngineInstance {
         let a = [self.str_arg(records)];
         self.call("qjs_apply_view_state", &a, &mut []);
         self.release_args(&a);
+    }
+
+    /// qjs_person_hit_intent: the `data-intent` the person's last click hit, empty for none.
+    pub fn qjs_person_hit_intent(&mut self) -> Vec<u8> {
+        let mut r = [Val::I64(0)];
+        self.call("qjs_person_hit_intent", &[], &mut r);
+        self.string(guest_address(&r[0]))
     }
 
     /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; answers the

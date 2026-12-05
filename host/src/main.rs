@@ -304,6 +304,8 @@ fn window_main() -> ! {
     let (to_ui, pages) = std::sync::mpsc::channel();
     let (chrome_to_ui, chromes) = std::sync::mpsc::channel();
     let (to_zone, environments) = std::sync::mpsc::channel::<ui::Environments>();
+    let (to_chrome, chrome_inputs) = std::sync::mpsc::channel::<chrome::ChromeInput>();
+    let ui_to_chrome = to_chrome.clone();
     let (to_session, acts) = std::sync::mpsc::channel();
     let (to_window, zone_waker) = std::sync::mpsc::channel();
     let mut zone = None;
@@ -336,6 +338,7 @@ fn window_main() -> ! {
                         let ended = host_main(Some(Window {
                             show: Box::new(show),
                             show_chrome: Box::new(show_chrome),
+                            chrome: (to_chrome, chrome_inputs),
                             environment,
                             acts,
                             waker: to_window,
@@ -355,6 +358,7 @@ fn window_main() -> ! {
                     acts: to_session,
                     zone: zone_waker,
                 },
+                ui_to_chrome,
             )
         },
     );
@@ -415,6 +419,11 @@ struct Window {
     /// The window's sinks for pictures of the person's world and of the chrome.
     show: Box<dyn FnMut(apiclient_engine::protocol::Picture)>,
     show_chrome: Box<dyn FnMut(apiclient_engine::protocol::Picture) + Send>,
+    /// The chrome thread's inputs: the zone's end, which hands it states, and the thread's.
+    chrome: (
+        std::sync::mpsc::Sender<chrome::ChromeInput>,
+        std::sync::mpsc::Receiver<chrome::ChromeInput>,
+    ),
     /// The person's environment lines (environment.rs).
     environment: ui::Environments,
     /// The person's acts in the page's area, and where the zone hands back its pump's waker for them.
@@ -491,6 +500,7 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     // The person's top-level traversable opens the registry's one browsing context group, and the instance
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
     let waker = pump.waker();
+    let chrome_waker = pump.waker();
     // The chrome thread runs the session's engine (chrome.rs).
     let chrome_engine = window.as_ref().map(|_| (engine.clone(), limits.clone()));
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
@@ -499,7 +509,8 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     if let (Some(w), Some((engine, limits))) = (window, chrome_engine) {
         // The window's thread wakes this loop with each act; a window that has closed takes no waker.
         let _ = w.waker.send(waker);
-        let (to_chrome, states) = std::sync::mpsc::channel();
+        let (to_chrome, inputs) = w.chrome;
+        let (to_zone, intents) = std::sync::mpsc::channel();
         let e = chrome::ChromeEngine {
             engine,
             digest: digest.clone(),
@@ -509,17 +520,18 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
             limits,
         };
         let show_chrome = w.show_chrome;
+        let zone_waker = chrome_waker;
         // The chrome thread ends when the session drops its end; an engine failure of the chrome's ends the host,
         // as the session's does.
         std::thread::Builder::new()
             .name("chrome".to_owned())
             .spawn(move || {
-                if let Err(f) = chrome::run(e, states, show_chrome) {
+                if let Err(f) = chrome::run(e, inputs, to_zone, zone_waker, show_chrome) {
                     engine_failed(&f);
                 }
             })
             .expect("the OS refused the chrome's thread");
-        session.show_pages(w.show, w.environment.page, w.acts, to_chrome);
+        session.show_pages(w.show, w.environment.page, w.acts, to_chrome, intents);
     }
     // A test switch: the file holds a recorded run's environment (environment.rs's `recorded`), which a
     // re-execution of that run on another engine build reads in place of the zone's draw.

@@ -770,6 +770,12 @@ impl EngineProcess {
         })
     }
 
+    /// The `data-intent` the person's last click hit, empty for none: the element of the zone's chrome document
+    /// the person acted on. The instance states it, so the caller checks it against the intents it wrote.
+    pub fn qjs_person_hit_intent(&mut self) -> Result<Vec<u8>, EngineFailure> {
+        self.bytes_call(Call::PersonHitIntent)
+    }
+
     /// The zone's view state for the presented document: core/frame/view_state.h's records, which the zone
     /// composed from the document it seated; between steps, after `qjs_begin`.
     pub fn qjs_apply_view_state(&mut self, records: &[u8]) -> Result<(), EngineFailure> {

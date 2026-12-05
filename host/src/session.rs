@@ -49,7 +49,8 @@ use apiclient_zone::egress_policy::{
 };
 use apiclient_zone::request_referrer::ReferrerPolicy;
 
-use crate::chrome_document::ChromeState;
+use crate::chrome::ChromeInput;
+use crate::chrome_document::{ChromeState, Intent};
 use crate::environment;
 use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Outcome, PassiveOutcome, ZoneFetch, header_block,
@@ -71,6 +72,7 @@ use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
 use apiclient_view::surface::{PassiveOutcome as ViewOutcome, PassiveRow};
+use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
 
@@ -404,26 +406,82 @@ struct PageView {
     /// the person's instance has not been handed yet: an act waits while that instance's step is out.
     acts: Receiver<PersonAct>,
     owed: VecDeque<PersonAct>,
-    /// Where the chrome's state goes: the chrome thread, which draws each one (chrome.rs).
-    chrome: Sender<ChromeState>,
+    /// Where the chrome's state goes: the chrome thread, which draws each one (chrome.rs); and the intents its
+    /// hit test found, which the zone validates against the state it showed.
+    chrome: Sender<ChromeInput>,
+    intents: Receiver<Intent>,
+    /// The chrome's state as the zone keeps it.
+    shown: ChromeState,
 }
 
 impl PageView {
     /// The chrome's state for a top-level traversable at `address`, loading or not, handed to the chrome
-    /// thread. Named residual. Not covered: the active document's title (HTML §4.2.2 The title element), and
-    /// the session history's entries before and after the current one; the tab shows its address and both
-    /// history buttons are off. Next diff builds the engine's notice of a top-level document's title and its
-    /// traversal's entries. How its absence would show: a tab titled with its address on a page with a title.
-    fn state(&self, address: &str, loading: bool) {
-        // The chrome thread ends only when the zone drops its end.
-        let _ = self.chrome.send(ChromeState {
+    /// thread; an edit of the omnibox ends. Named residual. Not covered: the active document's title (HTML
+    /// §4.2.2 The title element), and the session history's entries before and after the current one; the tab
+    /// shows its address and both history buttons are off. Next diff builds the engine's notice of a top-level
+    /// document's title and its traversal's entries. How its absence would show: a tab titled with its address
+    /// on a page with a title.
+    fn state(&mut self, address: &str, loading: bool) {
+        self.shown = ChromeState {
             title: address.to_owned(),
             address: address.to_owned(),
             loading,
             can_back: false,
             can_forward: false,
             editing: None,
-        });
+        };
+        self.show_state();
+    }
+
+    fn show_state(&self) {
+        // The chrome thread ends only when the zone drops its end.
+        let _ = self.chrome.send(ChromeInput::State(self.shown.clone()));
+    }
+
+    /// The person's key or text while the omnibox is edited, applied to the edit; the address it names once
+    /// `Enter` is pressed and the zone's omnibox reads one. Named residual. Not covered: a key or text while
+    /// nothing in the chrome is edited, which belongs to the page's focused element (UI Events §5 keyboard
+    /// events). Next diff builds the person's key as an act of the presented instance. How its absence would
+    /// show: typing into a page's form doing nothing.
+    fn edit(&mut self, act: &PersonAct) -> Option<String> {
+        let Some((text, caret)) = &mut self.shown.editing else {
+            return None;
+        };
+        let at = |t: &str, c: usize| t.char_indices().nth(c).map_or(t.len(), |(i, _)| i);
+        match act {
+            PersonAct::Text(typed) => {
+                let i = at(text, *caret);
+                text.insert_str(i, typed);
+                *caret += typed.chars().count();
+            }
+            PersonAct::Key(k) => match k.as_str() {
+                "Backspace" if *caret > 0 => {
+                    let i = at(text, *caret - 1);
+                    text.remove(i);
+                    *caret -= 1;
+                }
+                "Delete" if *caret < text.chars().count() => {
+                    let i = at(text, *caret);
+                    text.remove(i);
+                }
+                "ArrowLeft" => *caret = caret.saturating_sub(1),
+                "ArrowRight" => *caret = (*caret + 1).min(text.chars().count()),
+                "Home" => *caret = 0,
+                "End" => *caret = text.chars().count(),
+                "Escape" => self.shown.editing = None,
+                "Enter" => match omnibox::classify(text) {
+                    Typed::Navigate(u) => return Some(u.to_string()),
+                    Typed::Refused(why) => eprintln!(
+                        "[host] @OMNIBOXREFUSED {}",
+                        serde_json::json!({"text": text, "why": why})
+                    ),
+                },
+                _ => return None,
+            },
+            PersonAct::Click { .. } => unreachable!("a click is the page's, never the omnibox's"),
+        }
+        self.show_state();
+        None
     }
 }
 
@@ -759,7 +817,7 @@ impl Session {
     /// The person's navigation to the address `seed` they named, as a browser loads a typed address; its
     /// document is seated in an engine process of its own once the load ends.
     pub fn navigate_seed(&mut self, seed: &str) {
-        if let Some(v) = &self.view {
+        if let Some(v) = &mut self.view {
             v.state(seed, true);
         }
         let id = self
@@ -790,7 +848,8 @@ impl Session {
         show: Box<dyn FnMut(Picture)>,
         environment: String,
         acts: Receiver<PersonAct>,
-        chrome: Sender<ChromeState>,
+        chrome: Sender<ChromeInput>,
+        intents: Receiver<Intent>,
     ) {
         assert!(
             self.instances.is_empty(),
@@ -802,6 +861,15 @@ impl Session {
             acts,
             owed: VecDeque::new(),
             chrome,
+            intents,
+            shown: ChromeState {
+                title: String::new(),
+                address: String::new(),
+                loading: false,
+                can_back: false,
+                can_forward: false,
+                editing: None,
+            },
         });
         self.environment.push_str(&environment);
     }
@@ -1078,7 +1146,24 @@ impl Session {
         let Some(v) = &mut self.view else {
             return Ok(());
         };
-        v.owed.extend(v.acts.try_iter());
+        let mut typed = None;
+        let acts: Vec<PersonAct> = v.acts.try_iter().collect();
+        for act in acts {
+            match act {
+                PersonAct::Click { .. } => v.owed.push_back(act),
+                PersonAct::Text(_) | PersonAct::Key(_) => typed = v.edit(&act).or(typed),
+            }
+        }
+        let intents: Vec<Intent> = v.intents.try_iter().collect();
+        for intent in intents {
+            self.chrome_intent(intent);
+        }
+        if let Some(address) = typed {
+            self.navigate_person(&address);
+        }
+        let Some(v) = &mut self.view else {
+            unreachable!("tested above")
+        };
         let Some(root) = v.root else {
             return Ok(());
         };
@@ -1096,12 +1181,67 @@ impl Session {
                 PersonAct::Click { client, screen } => {
                     x.process.qjs_person_click(client, screen)?
                 }
+                PersonAct::Text(_) | PersonAct::Key(_) => {
+                    unreachable!("typing reaches the omnibox, never the owed clicks")
+                }
             }
         }
         if x.state == State::Stalled {
             x.state = State::Running;
         }
         Ok(())
+    }
+
+    /// The intent of the chrome's element the person clicked, validated against the state the zone showed: an
+    /// intent the shown state disables is refused, as a disabled control does nothing. Named residual. Not
+    /// covered: back and forward, which traverse the session history (HTML §7.4.3 Reloading and traversing);
+    /// the zone shows both off until it keeps the entries. Next diff builds the traversal of the person's
+    /// traversable. How its absence would show: both buttons off after a second navigation.
+    fn chrome_intent(&mut self, intent: Intent) {
+        let v = self
+            .view
+            .as_mut()
+            .expect("the chrome's intents reach a session a window shows");
+        let refused = |why: &str| {
+            eprintln!(
+                "[host] @CHROMEREFUSED {}",
+                serde_json::json!({"intent": format!("{intent:?}"), "why": why})
+            );
+        };
+        match intent {
+            Intent::Back if !v.shown.can_back => refused("the session history has no entry before"),
+            Intent::Forward if !v.shown.can_forward => {
+                refused("the session history has no entry after")
+            }
+            Intent::Back | Intent::Forward => unreachable!("the zone shows no history entry yet"),
+            Intent::Address => {
+                if v.shown.editing.is_none() {
+                    let a = v.shown.address.clone();
+                    let n = a.chars().count();
+                    v.shown.editing = Some((a, n));
+                    v.show_state();
+                }
+            }
+            Intent::Reload if v.shown.loading => refused("the traversable is loading"),
+            Intent::Reload => {
+                let a = v.shown.address.clone();
+                self.navigate_person(&a);
+            }
+        }
+    }
+
+    /// The person's navigation of their top-level traversable to `address`, which they typed or reloaded: its
+    /// document is seated in a new instance once the load ends, as the seed's is. Named residual. Not covered:
+    /// the document the person leaves unloaded and destroyed (HTML §7.5.9 Unloading documents, §7.5.10 Destroying
+    /// documents); it rests in its instance, no longer presented, until the session ends. Next diff builds the
+    /// person's instance unloading its document and ending. How its absence would show: one resting engine
+    /// process per navigation the person made, alive until the window closes.
+    fn navigate_person(&mut self, address: &str) {
+        if let Some(v) = &mut self.view {
+            v.root = None;
+            v.owed.clear();
+        }
+        self.navigate_seed(address);
     }
 
     /// Whether the window presents a person's world that has not ended: it rests on the person's next act, so
@@ -1378,7 +1518,9 @@ impl Session {
             // tab at rest while a page's subresources are still loading.
             if p.framed && p.complete {
                 (v.show)(p);
-                v.state(&self.instances[i].url, false);
+                if v.shown.loading {
+                    v.state(&self.instances[i].url, false);
+                }
             }
         }
         fold_passive(&mut self.store, &self.zone, &mut self.passive_seen);

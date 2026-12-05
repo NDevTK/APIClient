@@ -40,6 +40,7 @@
 #include "browser/core/loader/document_load.h"       /* §7.4.5's load-a-document: the §7.5 subsection it runs */
 #include "browser/core/mime/mime_type.h"             /* §7.4.5's computed type is a MIME type record */
 #include "browser/core/frame/navigable.h"
+#include "browser/core/input/mouse_event_manager.h"   /* the person hit register qjs_person_hit_intent reads */
 #include "browser/core/frame/navigation_params.h"
 #include "browser/core/frame/policy_container.h"   /* §7.1.7's determine-navigation-params-policy-container */
 #include "browser/core/frame/embedder_policy.h"    /* §7.1.4's item, and §7.1.4.2's check over two of them */
@@ -1329,6 +1330,16 @@ QJS_EXPORT void qjs_person_click(double client_x, double client_y, double screen
     DCHECK(g_begun && g_observed_world, "the person's click was handed to an instance that does not run the "
                                         "person's world, or before its frontier was seeded");
     engine_person_click(client_x, client_y, screen_x, screen_y);
+}
+
+/* The `data-intent` of the person's last click's target or its nearest ancestor element that has one, "" for none
+   (core/input/mouse_event_manager.h): how the zone learns which of the chrome's elements the person acted on.
+   Host time, between steps; the string is borrowed until the next click. */
+QJS_EXPORT const char *qjs_person_hit_intent(void)
+{
+    DCHECK(g_begun && g_observed_world, "the person's hit was asked of an instance that does not run the person's "
+                                        "world, or before its frontier was seeded");
+    return mouse_event_manager_person_hit_intent();
 }
 
 /* The zone's view state for the document a window presents (core/frame/view_state.h's records, NUL-terminated):

@@ -5,15 +5,16 @@
 //! pump, so no step of the session's delays a chrome frame, and its frames reach the window's thread as checked
 //! pictures, which the zone composites above the page's.
 
-use std::sync::mpsc::Receiver;
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, Sender};
 
 use apiclient_engine::abi::{ENGINE_STEP_STALLED, ENGINE_STEP_YIELD};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::protocol::{Grade, Picture};
 use apiclient_sandbox::Role;
-use apiclient_sandbox::pump::Pump;
+use apiclient_sandbox::pump::{Pump, Waker};
 
-use crate::chrome_document::{self, ChromeState};
+use crate::chrome_document::{self, ChromeState, Intent};
 use crate::session::{Begin, EngineBinary, refuse_unless, seat_document, top_level_facts};
 
 /// The chrome document's address: the host's own, under `invalid.`, which no resolver answers (RFC 6761 §6.4
@@ -36,30 +37,77 @@ pub struct ChromeEngine {
     pub limits: Limits,
 }
 
-/// The chrome thread's loop: the chrome document seated once in an instance that lives as long as the thread,
-/// and each state the zone hands over applied to it as view state and its picture handed to `show`; states
-/// handed while one is drawn are skipped for the newest. It ends when the zone drops its end.
+/// What reaches the chrome thread: the zone's state to show, or the person's click in the chrome's band at a
+/// client point of the chrome's viewport, which is the given screen point, in CSS pixels.
+pub enum ChromeInput {
+    State(ChromeState),
+    Click {
+        client: (f64, f64),
+        screen: (f64, f64),
+    },
+}
+
+/// The chrome thread's loop: the chrome document seated once in an instance that lives as long as the thread.
+/// Each state the zone hands over is applied to it as view state and its picture handed to `show`, a state
+/// followed by a newer one before it is drawn being skipped. Each click is the person's act in the instance,
+/// whose hit test names the element's intent, handed to the zone with `zone` woken. It ends when every sender of
+/// `inputs` is gone.
 pub fn run(
     e: ChromeEngine,
-    states: Receiver<ChromeState>,
+    inputs: Receiver<ChromeInput>,
+    intents: Sender<Intent>,
+    zone: Waker,
     mut show: impl FnMut(Picture),
 ) -> Result<(), EngineFailure> {
     let pump = Pump::new();
     let mut chrome: Option<EngineProcess> = None;
     let mut shown: Option<ChromeState> = None;
-    while let Ok(mut state) = states.recv() {
-        state = states.try_iter().last().unwrap_or(state);
-        if shown.as_ref() == Some(&state) {
-            continue;
+    let mut queued: VecDeque<ChromeInput> = VecDeque::new();
+    loop {
+        if queued.is_empty() {
+            let Ok(first) = inputs.recv() else { break };
+            queued.push_back(first);
         }
-        let p = match &mut chrome {
-            Some(p) => p,
-            None => chrome.insert(seat(&pump, &e)?),
-        };
-        p.qjs_apply_view_state(chrome_document::records(&state).as_bytes())?;
-        rest(p)?;
-        show(picture(p)?);
-        shown = Some(state);
+        queued.extend(inputs.try_iter());
+        let input = queued.pop_front().expect("one input is queued");
+        match input {
+            ChromeInput::State(_) if matches!(queued.front(), Some(ChromeInput::State(_))) => {}
+            ChromeInput::State(state) => {
+                if shown.as_ref() == Some(&state) {
+                    continue;
+                }
+                let p = match &mut chrome {
+                    Some(p) => p,
+                    None => chrome.insert(seat(&pump, &e)?),
+                };
+                p.qjs_apply_view_state(chrome_document::records(&state).as_bytes())?;
+                rest(p)?;
+                show(picture(p)?);
+                shown = Some(state);
+            }
+            // A click before the first state lands on no chrome the person saw.
+            ChromeInput::Click { .. } if chrome.is_none() => {}
+            ChromeInput::Click { client, screen } => {
+                let p = chrome.as_mut().expect("tested above");
+                p.qjs_person_click(client, screen)?;
+                rest(p)?;
+                show(picture(p)?);
+                let word = p.qjs_person_hit_intent()?;
+                if word.is_empty() {
+                    continue;
+                }
+                let intent = Intent::parse(&word).ok_or_else(|| {
+                    EngineFailure(format!(
+                        "the chrome's hit test answered the intent `{}`, which its document never wrote",
+                        String::from_utf8_lossy(&word)
+                    ))
+                })?;
+                // A zone that has ended takes nothing.
+                if intents.send(intent).is_ok() {
+                    zone.wake();
+                }
+            }
+        }
     }
     match chrome {
         Some(p) => p.qjs_teardown(),
