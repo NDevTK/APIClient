@@ -99,9 +99,10 @@ lxb_css_property_state_length(lxb_css_parser_t *parser,
                 return false;
             }
 
+            /* css-values-4 §6: a unitless zero is a `<length>`; it is held as 0px, which Chrome 155 writes. */
             length->num = lxb_css_syntax_token_number(token)->num;
             length->is_float = lxb_css_syntax_token_number(token)->is_float;
-            length->unit = LXB_CSS_UNIT__UNDEF;
+            length->unit = LXB_CSS_UNIT_PX;
             break;
 
         default:
@@ -179,10 +180,11 @@ lxb_css_property_state_length_percentage(lxb_css_parser_t *parser,
                 return false;
             }
 
-            lp->type = LXB_CSS_VALUE__NUMBER;
+            /* css-values-4 §6: a unitless zero is a `<length>`, held as 0px as Chrome 155 writes it. */
+            lp->type = LXB_CSS_VALUE__LENGTH;
             lp->u.length.num = lxb_css_syntax_token_number(token)->num;
             lp->u.length.is_float = lxb_css_syntax_token_number(token)->is_float;
-            lp->u.length.unit = LXB_CSS_UNIT__UNDEF;
+            lp->u.length.unit = LXB_CSS_UNIT_PX;
             break;
 
         case LXB_CSS_SYNTAX_TOKEN_PERCENTAGE:

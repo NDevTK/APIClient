@@ -92,7 +92,8 @@ color_interpolation = ["in", "shorter", "longer", "increasing", "decreasing", "h
 color_values = ["currentcolor", "transparent", "hex"] + color_named + color_system + color_function + color_spaces \
                + color_interpolation
 
-length_0 = ".u.length = {.num = 0, .is_float = false}"
+# A zero `<length>` is held as 0px, which is how Chrome 155 serializes a unitless zero (css6-chrome/zero-chrome155.txt).
+length_0 = ".u.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}"
 length_percentage_0 = "{.type = LXB_CSS_VALUE__LENGTH, %s}" % (length_0)
 radius_0 = "{.h = %s, .v = %s}" % (length_percentage_0, length_percentage_0)
 radius4_0 = ", ".join([length_percentage_0] * 4)
@@ -211,7 +212,7 @@ styles = {
     "text-align": {"values": ["start", "end", "left", "right", "center", "justify", "-webkit-left", "-webkit-right", "-webkit-center", "-webkit-match-parent", "-webkit-auto"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_START}"},
     "text-align-last": {"values": ["auto", "start", "end", "left", "right", "center", "justify"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "text-justify": {"values": ["auto", "none", "inter-word", "inter-character"], "initial": "&(lxb_css_property_text_justify_t) {.type = LXB_CSS_TEXT_JUSTIFY_AUTO}"},
-    "text-indent": {"values": ["_length", "_percentage", "_math", "hanging", "each-line"], "initial": "&(lxb_css_property_text_indent_t) {.length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}}"},
+    "text-indent": {"values": ["_length", "_percentage", "_math", "hanging", "each-line"], "initial": "&(lxb_css_property_text_indent_t) {.length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}}"},
     "white-space": {"values": ["normal", "pre", "nowrap", "pre-wrap", "break-spaces", "pre-line"], "initial": "&(lxb_css_property_white_space_t) {.type = LXB_CSS_WHITE_SPACE_NORMAL}"},
     "tab-size": {"values": ["_number", "_length"], "initial": "&(lxb_css_property_tab_size_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 8, .is_float = false}}}"},
     "word-break": {"values": ["normal", "keep-all", "break-all", "break-word"], "initial": "&(lxb_css_property_word_break_t) {.type = LXB_CSS_WORD_BREAK_NORMAL}"},
@@ -239,7 +240,7 @@ styles = {
     # `clear` does not; the two value sets are not nested, so `both` is kept beside the draft's.
     "clear": {"values": ["inline-start", "inline-end", "block-start", "block-end", "left", "right", "top", "bottom", "none", "both"], "initial": "&(lxb_css_property_clear_t) {.type = LXB_CSS_CLEAR_NONE}"},
     "float-defer": {"values": ["_integer", "last", "none"], "initial": "&(lxb_css_property_float_defer_t) {.type = LXB_CSS_FLOAT_DEFER_NONE}"},
-    "float-offset": {"values": ["_length", "_percentage", "_math"], "initial": "&(lxb_css_property_float_offset_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}"},
+    "float-offset": {"values": ["_length", "_percentage", "_math"], "initial": "&(lxb_css_property_float_offset_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}"},
 
     # https://drafts.csswg.org/css-exclusions/
 
@@ -296,7 +297,7 @@ styles = {
     "vertical-align": {"values": ["first", "last"], "initial": "&(lxb_css_property_vertical_align_t) {.type = LXB_CSS_ALIGNMENT_BASELINE_BASELINE}"},
     "baseline-source": {"values": ["auto", "first", "last"], "initial": "&(lxb_css_property_baseline_source_t) {.type = LXB_CSS_BASELINE_SOURCE_AUTO}"},
     "alignment-baseline": {"values": ["baseline", "text-bottom", "alphabetic", "ideographic", "middle", "central", "mathematical", "text-top"], "initial": "&(lxb_css_property_alignment_baseline_t) {.type = LXB_CSS_ALIGNMENT_BASELINE_BASELINE}"},
-    "baseline-shift": {"values": ["_length", "_percentage", "_math", "sub", "super", "top", "center", "bottom"], "initial": "&(lxb_css_property_baseline_shift_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}"},
+    "baseline-shift": {"values": ["_length", "_percentage", "_math", "sub", "super", "top", "center", "bottom"], "initial": "&(lxb_css_property_baseline_shift_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}"},
     "line-height": {"values": ["normal", "_number", "_length", "_percentage"], "initial": "&(lxb_css_property_line_height_t) {.type = LXB_CSS_LINE_HEIGHT_NORMAL}"},
 
     # https://drafts.csswg.org/css2/#z-index
@@ -343,7 +344,7 @@ styles = {
     "stroke-linejoin": {"values": ["miter", "round", "bevel"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_MITER}"},
     "stroke-miterlimit": {"values": ["_number"], "initial": "&(lxb_css_property_stroke_miterlimit_t) {.type = LXB_CSS_VALUE__NUMBER, .number = {.num = 4, .is_float = false}}"},
     "stroke-dasharray": {"values": ["none", "_list"], "initial": "&(lxb_css_property_stroke_dasharray_t) {.type = LXB_CSS_VALUE_NONE}"},
-    "stroke-dashoffset": {"values": ["_number", "_length", "_percentage"], "initial": "&(lxb_css_property_stroke_dashoffset_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}"}
+    "stroke-dashoffset": {"values": ["_number", "_length", "_percentage"], "initial": "&(lxb_css_property_stroke_dashoffset_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}"}
 }
 
 compiles = [

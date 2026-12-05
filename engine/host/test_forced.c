@@ -45779,6 +45779,10 @@ TF_UNIT void css_four_side_selftest(void)
         { LXB_CSS_PROPERTY_PADDING, "calc(-1px)", "calc(-1px)" },
         { LXB_CSS_PROPERTY_MARGIN, "calc(1px) 2px calc(1px) 2px", "calc(1px) 2px" },
         { LXB_CSS_PROPERTY_MARGIN, "calc(1px) calc(1px)", "calc(1px)" },
+        /* A unitless zero is the `<length>` 0px (css6-chrome/zero-chrome155.txt). */
+        { LXB_CSS_PROPERTY_MARGIN, "0", "0px" },
+        { LXB_CSS_PROPERTY_MARGIN, "0 0px", "0px" },
+        { LXB_CSS_PROPERTY_PADDING, "0 1px", "0px 1px" },
         { LXB_CSS_PROPERTY_MARGIN, "inherit 1px", NULL },
         { LXB_CSS_PROPERTY_MARGIN, "1px inherit", NULL },
         { LXB_CSS_PROPERTY_MARGIN, "1px 2px 3px 4px 5px", NULL },
