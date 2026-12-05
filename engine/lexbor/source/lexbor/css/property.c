@@ -4318,3 +4318,72 @@ lxb_css_property_stroke_dasharray_serialize(const void *style,
 
     return LXB_STATUS_OK;
 }
+
+/* Color-scheme, serialized as Chrome 155 does: the schemes in the order written, then `only`. */
+
+LXB_API void *
+lxb_css_property_color_scheme_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_color_scheme_t));
+}
+
+LXB_API void *
+lxb_css_property_color_scheme_destroy(lxb_css_memory_t *memory,
+                                      void *style, bool self_destroy)
+{
+    lxb_css_property_color_scheme_t *cs = style;
+
+    if (cs != NULL && cs->items != NULL) {
+        for (size_t i = 0; i < cs->length; i++) {
+            if (cs->items[i].ident.data != NULL) {
+                (void) lexbor_str_destroy(&cs->items[i].ident, memory->mraw, false);
+            }
+        }
+
+        (void) lexbor_mraw_free(memory->mraw, cs->items);
+        cs->items = NULL;
+    }
+
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_color_scheme_serialize(const void *style,
+                                        lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    const lxb_css_property_color_scheme_t *cs = style;
+    const lxb_css_property_color_scheme_entry_t *e;
+
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+    static const lexbor_str_t str_only = lexbor_str(" only");
+
+    if (cs->type != LXB_CSS_VALUE__LIST) {
+        return lxb_css_value_serialize(cs->type, cb, ctx);
+    }
+
+    for (size_t i = 0; i < cs->length; i++) {
+        e = &cs->items[i];
+
+        if (i > 0) {
+            lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+        }
+
+        if (e->type == LXB_CSS_VALUE__CUSTOM_IDENT) {
+            status = lxb_css_serialize_identifier(e->ident.data, e->ident.length, cb, ctx);
+        }
+        else {
+            status = lxb_css_value_serialize(e->type, cb, ctx);
+        }
+
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    if (cs->only) {
+        lexbor_serialize_write(cb, str_only.data, str_only.length, ctx, status);
+    }
+
+    return LXB_STATUS_OK;
+}

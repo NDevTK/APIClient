@@ -2780,6 +2780,8 @@ bool css_shorthand_complete_for(const char *longhand)
         /* SVG 2 §13.4's and §13.5's paint longhands; no shorthand sets them. */
         "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
         "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",
+        /* css-color-adjust-1 §2.2's `color-scheme`; no shorthand sets it. */
+        "color-scheme",
         "align-items", "align-self", "justify-items", "justify-self",
         /* css-align-3 §5.2's `place-content`, a registry row, is the only shorthand over these two, and
            none sets css-display-3 §3's `order`. */

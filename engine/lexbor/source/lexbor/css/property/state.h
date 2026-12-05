@@ -374,6 +374,9 @@ LXB_API bool
 lxb_css_property_state_stroke_dasharray(lxb_css_parser_t *parser,
                                         const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
+lxb_css_property_state_color_scheme(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
 lxb_css_property_state_stroke_dashoffset(lxb_css_parser_t *parser,
                                          const lxb_css_syntax_token_t *token, void *ctx);
 #ifdef __cplusplus

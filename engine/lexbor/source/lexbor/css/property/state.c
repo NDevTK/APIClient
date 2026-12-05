@@ -6236,3 +6236,116 @@ lxb_css_property_state_stroke_dasharray(lxb_css_parser_t *parser,
         }
     }
 }
+
+/* css-color-adjust-1 §2.2's color-scheme: `normal | [ light | dark | <custom-ident> ]+ && only?`. `normal`, `light`,
+   `dark` and `only` are not <custom-ident>s here, and css-values-4 §4.2 excludes the CSS-wide keywords and
+   `default` in every case permutation; a CSS-wide keyword is a value only alone. */
+bool
+lxb_css_property_state_color_scheme(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token, void *ctx)
+{
+    static const char *const excluded[] = {
+        "initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default"
+    };
+
+    lxb_css_value_type_t type;
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_color_scheme_t *cs = declar->u.color_scheme;
+    lxb_css_property_color_scheme_entry_t *e;
+    const lexbor_str_t *name;
+    size_t cap = 0;
+    bool only_seen = false;
+
+    type = lxb_css_property_state_css_wide(token);
+    if (type == LXB_CSS_VALUE__UNDEF && token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+        && lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length) == LXB_CSS_VALUE_NORMAL)
+    {
+        type = LXB_CSS_VALUE_NORMAL;
+    }
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        cs->type = type;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    cs->type = LXB_CSS_VALUE__LIST;
+    cs->items = NULL;
+    cs->length = 0;
+    cs->only = false;
+
+    for (;;) {
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        name = (const lexbor_str_t *) lxb_css_syntax_token_ident(token);
+        type = lxb_css_value_by_name(name->data, name->length);
+
+        if (type == LXB_CSS_VALUE_ONLY) {
+            if (only_seen) {
+                return lxb_css_parser_failed(parser);
+            }
+            only_seen = true;
+        }
+        else if (type == LXB_CSS_VALUE_NORMAL) {
+            return lxb_css_parser_failed(parser);
+        }
+        else {
+            if (type != LXB_CSS_VALUE_LIGHT && type != LXB_CSS_VALUE_DARK) {
+                for (size_t i = 0; i < sizeof(excluded) / sizeof(excluded[0]); i++) {
+                    if (name->length == strlen(excluded[i])
+                        && lexbor_str_data_ncasecmp(name->data, (const lxb_char_t *) excluded[i],
+                                                    name->length))
+                    {
+                        return lxb_css_parser_failed(parser);
+                    }
+                }
+                type = LXB_CSS_VALUE__CUSTOM_IDENT;
+            }
+
+            if (cs->length == cap) {
+                size_t ncap = cap ? cap * 2 : 4;
+                void *v = cs->items == NULL
+                          ? lexbor_mraw_alloc(parser->memory->mraw, ncap * sizeof(*e))
+                          : lexbor_mraw_realloc(parser->memory->mraw, cs->items, ncap * sizeof(*e));
+
+                if (v == NULL) {
+                    return lxb_css_parser_memory_fail(parser);
+                }
+
+                cs->items = v;
+                cap = ncap;
+            }
+
+            e = &cs->items[cs->length++];
+            e->type = type;
+            e->ident.data = NULL;
+            e->ident.length = 0;
+
+            if (type == LXB_CSS_VALUE__CUSTOM_IDENT) {
+                (void) lexbor_str_init(&e->ident, parser->memory->mraw, name->length);
+                if (e->ident.data == NULL) {
+                    return lxb_css_parser_memory_fail(parser);
+                }
+
+                memcpy(e->ident.data, name->data, name->length);
+                e->ident.data[name->length] = '\0';
+                e->ident.length = name->length;
+            }
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+
+        if (token->type == LXB_CSS_SYNTAX_TOKEN__END) {
+            if (cs->length == 0) {
+                return lxb_css_parser_failed(parser);
+            }
+
+            cs->only = only_seen;
+            return lxb_css_parser_success(parser);
+        }
+    }
+}

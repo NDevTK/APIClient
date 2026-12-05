@@ -150,6 +150,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "caption-side",              S_NONE,      0 },
     { "clear",                     S_NONE,      0 },
     { "color",                     S_NONE,      0 },
+    { "color-scheme",              S_NONE,      0 },
     { "direction",                 S_NONE,      0 },
     { "display",                   S_NONE,      0 },
     { "dominant-baseline",         S_NONE,      0 },

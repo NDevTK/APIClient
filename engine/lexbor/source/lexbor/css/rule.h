@@ -237,6 +237,7 @@ struct lxb_css_rule_declaration {
         lxb_css_property_stroke_miterlimit_t     *stroke_miterlimit;
         lxb_css_property_stroke_dashoffset_t     *stroke_dashoffset;
         lxb_css_property_stroke_dasharray_t      *stroke_dasharray;
+        lxb_css_property_color_scheme_t          *color_scheme;
         void                                     *user;
     } u;
 

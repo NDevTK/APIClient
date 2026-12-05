@@ -454,6 +454,23 @@ typedef struct {
 }
 lxb_css_property_stroke_dasharray_t;
 
+/* css-color-adjust-1 §2.2's color-scheme: `normal`, a CSS-wide keyword, or `_LIST`: `length` schemes in mraw, in
+   the order written, each `light`, `dark` or a `<custom-ident>` (`_CUSTOM_IDENT`, its name in `ident`), and
+   whether `only` was written. */
+typedef struct {
+    lxb_css_value_type_t type;
+    lexbor_str_t         ident;
+}
+lxb_css_property_color_scheme_entry_t;
+
+typedef struct {
+    lxb_css_value_type_t                   type;
+    lxb_css_property_color_scheme_entry_t *items;
+    size_t                                 length;
+    bool                                   only;
+}
+lxb_css_property_color_scheme_t;
+
 typedef struct {
     lxb_css_property_text_decoration_line_t  line;
     lxb_css_property_text_decoration_style_t style;
@@ -2053,6 +2070,19 @@ lxb_css_property_stroke_dasharray_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_stroke_dasharray_serialize(const void *style,
                                             lexbor_serialize_cb_f cb, void *ctx);
+
+/* Color-scheme. */
+
+LXB_API void *
+lxb_css_property_color_scheme_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_color_scheme_destroy(lxb_css_memory_t *memory,
+                                      void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_color_scheme_serialize(const void *style,
+                                        lexbor_serialize_cb_f cb, void *ctx);
 
 /* Stroke-dashoffset. */
 

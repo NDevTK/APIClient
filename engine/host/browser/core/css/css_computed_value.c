@@ -3504,6 +3504,10 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
         return css_cv_svg_length(el, name, spec);
     case CSS_PROPERTY_STROKE_DASHARRAY:
         return css_cv_svg_dasharray(el, spec);
+    /* css-color-adjust-1 §2.2: `Computed value: the keyword normal, or a color scheme support`, which is the
+       specified value lexbor's row serializes (Chrome 155 reads `only light` back as `light only`). */
+    case CSS_PROPERTY_COLOR_SCHEME:
+        return spec;
     /* filter-effects-1 §5 and filter-effects-2 §2, `Computed value: as specified`, which §6.2 "Computed Values
        of Filter Functions" refines for the functions. */
     case CSS_PROPERTY_FILTER:

@@ -167,6 +167,8 @@ styles = {
     # https://drafts.csswg.org/css-color/
 
     "color": {"values": color_values, "initial": "&(lxb_css_value_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
+    # css-color-adjust-1 §2.2 "Overriding the Page Color Scheme: the color-scheme property".
+    "color-scheme": {"values": ["normal", "light", "dark", "only", "_custom_ident", "_list"], "initial": "&(lxb_css_property_color_scheme_t) {.type = LXB_CSS_VALUE_NORMAL}"},
     "opacity": {"values": ["_number", "_percentage"], "initial": "&(lxb_css_property_opacity_t) {.type = LXB_CSS_OPACITY__NUMBER, .u = {.number = {.num = 1, .is_float = false}}}"},
 
     # https://drafts.csswg.org/css-position-3/
