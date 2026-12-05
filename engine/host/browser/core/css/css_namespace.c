@@ -19,6 +19,7 @@
 #include "core/realm.h"
 #include "solver/concolic.h"   /* §8.1 and §7.5 over unknown external input derive their answers */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
+#include <lexbor/css/unit.h>
 
 enum { M_ESCAPE, M_SUPPORTS, M_N };
 
@@ -83,6 +84,19 @@ static const char *const CSS_UNIT_FN[CSS_UNIT_FN_N] = {
    number, and a table edited without it would leave the tail of both arrays holding nothing. */
 _Static_assert(sizeof CSS_UNIT_FN / sizeof CSS_UNIT_FN[0] == CSS_UNIT_FN_N,
                "CSS Typed OM 1 §4.3.5's factory table and the count declared for it disagree");
+
+/* Does lexbor's unit registry, which every dimension in a stylesheet is parsed through, carry `name` in one of
+   its families? A factory row it does not carry is a unit a page can mint here and cannot write in a
+   declaration, which would drop that declaration. */
+static bool css_unit_fn_in_lexbor(const char *name)
+{
+    const lxb_char_t *n = (const lxb_char_t *)name;
+    size_t len = strlen(name);
+
+    return lxb_css_unit_absolute_relative_by_name(n, len) != NULL || lxb_css_unit_angle_by_name(n, len) != NULL ||
+           lxb_css_unit_frequency_by_name(n, len) != NULL || lxb_css_unit_resolution_by_name(n, len) != NULL ||
+           lxb_css_unit_duration_by_name(n, len) != NULL;
+}
 
 /* PRE-INITIALISED TO -1, WHICH IS core/agent_state.h's stated pre-init value for an id slot and is NOT what a
    static int array holds on its own: zero is a VALID pool entry, so a zeroed slot is indistinguishable from a
@@ -449,6 +463,13 @@ void css_namespace_init(JSContext *ctx)
         DCHECK(g_id[i] >= 0, CSS_MEMBER[i]);
     for (i = 0; i < CSS_UNIT_FN_N; i++)
         DCHECK(g_unit_fn_id[i] >= 0, CSS_UNIT_FN[i]);
+    /* `number` and `percent` are Typed OM types rather than units, and css-grid-2's `fr` is a `<flex>`, which
+       lexbor's grammar has no unit family for. Every other row is a dimension's unit. */
+    for (i = 0; i < CSS_UNIT_FN_N; i++)
+        DCHECK(strcmp(CSS_UNIT_FN[i], "number") == 0 || strcmp(CSS_UNIT_FN[i], "percent") == 0 ||
+               strcmp(CSS_UNIT_FN[i], "fr") == 0 || css_unit_fn_in_lexbor(CSS_UNIT_FN[i]),
+               "a CSS Typed OM 1 §4.3.5 factory names a unit lexbor's unit registry does not carry; add it to "
+               "engine/lexbor/utils/lexbor/css/names.py's unit lists and regenerate");
     for (i = 0; i < M_N; i++)
         agent_state_id("css_namespace", &g_id[i], "one of the CSS namespace's two operations");
     for (i = 0; i < CSS_UNIT_FN_N; i++)
