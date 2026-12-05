@@ -1,8 +1,8 @@
-//! The profile's park documents: a solving root document's residue (the engine's cold.h park document), kept
-//! across sessions so a stopped seed's next run resumes its frontier instead of starting from the seed. One file
-//! per document, named by the SHA-256 of the document's address, holding the address, the writer (the digest of
-//! the engine module that parked it, which qjs_begin takes beside it) and the document. A session's park that
-//! wrote nothing deletes the entry, since its frontier drained.
+//! The profile's park documents: each solving instance's residue (the engine's cold.h park document), kept across
+//! sessions so a stopped seed's next run resumes its frontiers instead of starting from the seed. One file per
+//! instance, named by the SHA-256 of its key (its first document's name and address, session.rs's residue_key),
+//! holding the key, the writer (the digest of the engine module that parked it, which qjs_begin takes beside it)
+//! and the document. A session's park that wrote nothing deletes the entry, since its frontier drained.
 //!
 //! Bounded: the entries together never pass the zone's disk tier budget (spill_store.rs's DiskTier), as the spill
 //! blobs never do, so the cold tier holds at most twice that budget on disk. A park that would pass it is not kept
@@ -33,19 +33,19 @@ impl ParkStore {
         }
     }
 
-    fn path(&self, url: &str) -> PathBuf {
-        let digest = Sha256::digest(url.as_bytes());
+    fn path(&self, key: &str) -> PathBuf {
+        let digest = Sha256::digest(key.as_bytes());
         let name: String = digest.iter().map(|b| format!("{b:02x}")).collect();
         self.dir.join(name)
     }
 
-    /// The residue kept for the document at `url`, if any. The file is this zone's own write, so its address
-    /// line is asserted to be `url`.
-    pub fn residue(&self, url: &str) -> Option<Residue> {
-        let bytes = match std::fs::read(self.path(url)) {
+    /// The residue kept under `key`, if any. The file is this zone's own write, so its first line is
+    /// asserted to be `key`.
+    pub fn residue(&self, key: &str) -> Option<Residue> {
+        let bytes = match std::fs::read(self.path(key)) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => panic!("the park store's entry for {url} cannot be read: {e}"),
+            Err(e) => panic!("the park store's entry for {key} cannot be read: {e}"),
         };
         let mut lines = bytes.splitn(3, |&b| b == b'\n');
         let (at, writer, recipes) = (
@@ -54,47 +54,47 @@ impl ParkStore {
             lines.next().unwrap_or_default(),
         );
         assert!(
-            at == url.as_bytes() && !recipes.is_empty(),
-            "the park store's entry for {url} names another address or holds no records"
+            at == key.as_bytes() && !recipes.is_empty(),
+            "the park store's entry for {key} names another key or holds no records"
         );
         Some(Residue {
             writer: String::from_utf8(writer.to_vec())
-                .unwrap_or_else(|e| panic!("the park store's writer for {url} is not text: {e}")),
+                .unwrap_or_else(|e| panic!("the park store's writer for {key} is not text: {e}")),
             recipes: recipes.to_vec(),
         })
     }
 
-    /// Keeps `recipes`, written by the module `writer`, as the document at `url`'s residue, or deletes its entry
+    /// Keeps `recipes`, written by the module `writer`, as the residue under `key`, or deletes its entry
     /// where `recipes` is empty. Answers false, leaving the entry as it was, where the entries would pass `budget`
     /// bytes.
-    pub fn put(&self, url: &str, writer: &str, recipes: &[u8], budget: u64) -> bool {
-        let path = self.path(url);
+    pub fn put(&self, key: &str, writer: &str, recipes: &[u8], budget: u64) -> bool {
+        let path = self.path(key);
         if recipes.is_empty() {
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => panic!("the park store's entry for {url} cannot be removed: {e}"),
+                Err(e) => panic!("the park store's entry for {key} cannot be removed: {e}"),
             }
             return true;
         }
         assert!(
-            !url.contains('\n') && !writer.contains('\n'),
-            "an address or writer holds a line break the entry's format separates on"
+            !key.contains('\n') && !writer.contains('\n'),
+            "a key or writer holds a line break the entry's format separates on"
         );
-        let entry = (url.len() + writer.len() + 2 + recipes.len()) as u64;
+        let entry = (key.len() + writer.len() + 2 + recipes.len()) as u64;
         if self.held_besides(&path) + entry > budget {
             return false;
         }
         let tmp = path.with_extension("tmp");
         let mut out = Vec::with_capacity(entry as usize);
-        out.extend_from_slice(url.as_bytes());
+        out.extend_from_slice(key.as_bytes());
         out.push(b'\n');
         out.extend_from_slice(writer.as_bytes());
         out.push(b'\n');
         out.extend_from_slice(recipes);
         std::fs::write(&tmp, &out)
             .and_then(|()| std::fs::rename(&tmp, &path))
-            .unwrap_or_else(|e| panic!("the park store's entry for {url} cannot be written: {e}"));
+            .unwrap_or_else(|e| panic!("the park store's entry for {key} cannot be written: {e}"));
         true
     }
 

@@ -61,7 +61,7 @@ use crate::notice::{
     self, Create, Effect, Open, Provision, declined, marks_ok, navigable_identity, sandbox_word,
 };
 use crate::operations::{self, Handed};
-use crate::park_store::ParkStore;
+use crate::park_store::{ParkStore, Residue};
 use crate::pay::{Paying, Payment};
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, name_parent,
@@ -379,6 +379,8 @@ struct Instance {
     /// The instance runs the person's own world (qjs_set_observed_world): one world, forking nothing.
     observed: bool,
     url: String,
+    /// The key its park is kept under in the park store: its first document's name and address (residue_key).
+    residue: String,
     /// The instance's origin as a receiving page reads a sender's (HTML §7.1.1: `null` for an opaque one).
     stamp: String,
     /// Where the instance's reply clocks start on the cluster's line (reply-schedule.js's path origin).
@@ -541,6 +543,24 @@ impl<'a> Begin<'a> {
             writer: b"",
         }
     }
+
+    /// `residue`, where there is one, else none.
+    pub fn of(digest: &'a [u8], residue: Option<&'a Residue>) -> Begin<'a> {
+        match residue {
+            Some(r) => Begin {
+                digest,
+                recipes: &r.recipes,
+                writer: r.writer.as_bytes(),
+            },
+            None => Begin::fresh(digest),
+        }
+    }
+}
+
+/// The park store's key for an instance whose first document is named `name` at `url`: the engine names a
+/// resumed instance by the root its residue was parked under (cold_resume checks it), so the name is part of it.
+fn residue_key(name: &str, url: &str) -> String {
+    format!("{name} {url}")
 }
 
 /// The record of a document created by a navigation the record `own` states, from a document whose record is
@@ -728,7 +748,7 @@ impl Session {
         );
     }
 
-    /// Resume each solving root from its document's residue in `parks`, and keep each solving root's park there.
+    /// Resume each solving instance from its first document's residue in `parks`, and keep its park there.
     pub fn keep_parks(&mut self, parks: ParkStore) {
         assert!(
             self.instances.is_empty(),
@@ -853,6 +873,7 @@ impl Session {
             process,
             observed,
             url: seated.record.url.clone(),
+            residue: residue_key(&seated.record.name, &seated.record.url),
             reporter,
             stamp,
             path_origin: 0,
@@ -1177,25 +1198,7 @@ impl Session {
         let digest = self.digest.clone();
         let (reporter, known) = self.reporter(&doc.record.origin);
         learn(&mut process, &known)?;
-        // A solving root resumes the residue its document's last run parked; the person's world runs once.
-        let residue = match (&self.parks, replays) {
-            (Some(parks), true) => parks.residue(&doc.url),
-            _ => None,
-        };
-        if let Some(r) = &residue {
-            eprintln!(
-                "[host] @RESIDUE {}",
-                serde_json::json!({"url": doc.url, "bytes": r.recipes.len(), "writer": r.writer})
-            );
-        }
-        let begin = match &residue {
-            Some(r) => Begin {
-                digest: digest.as_bytes(),
-                recipes: &r.recipes,
-                writer: r.writer.as_bytes(),
-            },
-            None => Begin::fresh(digest.as_bytes()),
-        };
+        let residue = self.residue(&residue_key(&record.name, &record.url), replays);
         seat_document(
             &mut process,
             &doc.body,
@@ -1203,7 +1206,7 @@ impl Session {
             false,
             b"observed,undriven,unpinned",
             Some(cookies.as_bytes()),
-            &begin,
+            &Begin::of(digest.as_bytes(), residue.as_ref()),
         )?;
         // A top-level document's top-level creation URL is its own.
         let oac = requests_oac(&doc.headers, secure_context(&doc.url));
@@ -1216,6 +1219,17 @@ impl Session {
             navigable: Navigable::TopLevel(None),
         };
         self.add_root(process, seated, oac, reporter, (!replays, replays))
+    }
+
+    /// The residue kept under `key` for an instance about to be seated, where it is a solving one (`solving`): the
+    /// person's world runs its page once and resumes nothing.
+    fn residue(&self, key: &str, solving: bool) -> Option<Residue> {
+        let r = self.parks.as_ref().filter(|_| solving)?.residue(key)?;
+        eprintln!(
+            "[host] @RESIDUE {}",
+            serde_json::json!({"key": key, "bytes": r.recipes.len(), "writer": r.writer})
+        );
+        Some(r)
     }
 
     /// `f`'s failure, naming instance `i`.
@@ -2446,6 +2460,8 @@ impl Session {
         let digest = self.digest.clone();
         let (reporter, known) = self.reporter(&origin);
         learn(&mut process, &known)?;
+        let key = residue_key(&name, &url);
+        let residue = self.residue(&key, !observed);
         seat_document(
             &mut process,
             &d.html,
@@ -2453,7 +2469,7 @@ impl Session {
             d.referenced,
             arrival.as_bytes(),
             d.cookies.as_deref().map(str::as_bytes),
-            &Begin::fresh(digest.as_bytes()),
+            &Begin::of(digest.as_bytes(), residue.as_ref()),
         )?;
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("a provisioned engine process ended while it was seated".to_owned())
@@ -2482,6 +2498,7 @@ impl Session {
             process,
             observed,
             url,
+            residue: key,
             reporter,
             stamp: stamp_of(&origin),
             path_origin,
@@ -2499,7 +2516,7 @@ impl Session {
     /// @PEERRESULT <head> <json>` and `[host] @PEERPARK <head> <records>` (two documents are two finding sets,
     /// never merged), and each instance of the person's world's as `[host] @OBSERVEDRESULT <head> <json>`; each
     /// solving instance's last identities folded into the record store, with its partition's size after as
-    /// `[host] @SURFACE <json>`; every instance torn down. Named residual. Not covered: the zone's acceptance of a
+    /// `[host] @SURFACE <json>`, and its park kept in the park store under its key; every instance torn down. Named residual. Not covered: the zone's acceptance of a
     /// result document by the
     /// census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
     /// engine wrote it. Next diff: the row sets generated into the host and asserted here. Its absence shows as
@@ -2547,24 +2564,27 @@ impl Session {
                     "[host] @OBSERVEDRESULT {head} {}",
                     String::from_utf8_lossy(&doc)
                 );
-            } else if first {
-                first = false;
-                put_result(&doc, &park);
+            } else {
+                if first {
+                    first = false;
+                    put_result(&doc, &park);
+                } else {
+                    eprintln!(
+                        "[host] @PEERRESULT {head} {}",
+                        String::from_utf8_lossy(&doc)
+                    );
+                    if !park.is_empty() {
+                        eprintln!("[host] @PEERPARK {head} {}", String::from_utf8_lossy(&park));
+                    }
+                }
+                // Every solving instance's park is kept, the root's and each peer's, under its own key.
                 if let Some(parks) = &parks
-                    && !parks.put(&x.url, &self.digest, &park, budget)
+                    && !parks.put(&x.residue, &self.digest, &park, budget)
                 {
                     eprintln!(
                         "[host] @PARKREFUSED {}",
-                        serde_json::json!({"url": x.url, "bytes": park.len(), "budget": budget})
+                        serde_json::json!({"key": x.residue, "bytes": park.len(), "budget": budget})
                     );
-                }
-            } else {
-                eprintln!(
-                    "[host] @PEERRESULT {head} {}",
-                    String::from_utf8_lossy(&doc)
-                );
-                if !park.is_empty() {
-                    eprintln!("[host] @PEERPARK {head} {}", String::from_utf8_lossy(&park));
                 }
             }
             x.process.qjs_teardown()?;
