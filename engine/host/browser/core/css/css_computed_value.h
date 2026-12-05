@@ -350,7 +350,8 @@ typedef enum {
     CSS_RESOLVED_USED_IF_POSITIONED,/* the insets: used, unless the element is not positioned */
     CSS_RESOLVED_LINE_HEIGHT,       /* `normal` if the computed value is normal, the used value otherwise */
     CSS_RESOLVED_TRANSFORM,         /* css-transforms §3.2: a <transform-list> resolves to one matrix() */
-    CSS_RESOLVED_BORDER_SPACING     /* CSSOM §9 "Resolved Values"' computed-value arm, over a PAIR of lengths */
+    CSS_RESOLVED_BORDER_SPACING,    /* CSSOM §9 "Resolved Values"' computed-value arm, over a PAIR of lengths */
+    CSS_RESOLVED_PAINT              /* fill, stroke: the computed <paint> with its <color> at its used value */
 } CssResolvedKind;
 
 CssResolvedKind css_resolved_kind(const char *name);

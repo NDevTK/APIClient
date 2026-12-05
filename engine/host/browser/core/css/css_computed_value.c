@@ -15,6 +15,7 @@
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/container_selector.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_paint.h"
 #include "core/css/css_contain.h"
 #include "core/css/css_container.h"
 #include "core/css/css_defaulting.h"
@@ -3479,11 +3480,11 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
         return spec;
     /* SVG 2 §13.4.2, §13.5.4 and §13.5.5: `Computed value: as specified` for the three keyword rows and for
        stroke-miterlimit's `<number>`.
-       Named residual: §13.2's `<paint>` is `Computed value: as specified, but with <color> values computed and
-       <url> values made absolute`, and fill and stroke return the specified text. The next diff computes the
-       colour through core/css/css_color.h, keeping `currentcolor` as CSS Color 4 §6.4 computes it, and resolves
-       the URL against the style sheet's base. Its absence shows as getComputedStyle answering `red` for `fill`
-       where Chrome answers `rgb(255, 0, 0)`. */
+       §13.2's `<paint>` is `Computed value: as specified, but with <color> values computed and <url> values made
+       absolute`; its colour is read through core/css/css_paint.h by the painter and the resolved value.
+       Named residual: the URL stays as specified. The next diff resolves a relative URL against the base of the
+       style sheet that declared it, as background-image needs too. Its absence shows as getComputedStyle answering
+       `url("pat.svg#p")` where Chrome answers the absolute URL; a fragment-only URL Chrome also keeps. */
     case CSS_PROPERTY_FILL:
     case CSS_PROPERTY_STROKE:
     case CSS_PROPERTY_FILL_RULE:
@@ -3745,6 +3746,9 @@ CssResolvedKind css_resolved_kind(const char *name)
        shape for: it asks `css_computed_models_length` and then `css_computed_value`, and this property answers
        neither. The row is the same accommodation `line-height` gets one line up, for the same reason. */
     if (strcmp(name, "border-spacing") == 0) return CSS_RESOLVED_BORDER_SPACING;
+    /* §9 puts them under "Any other property", and css-color-4 §15 "Resolving <color> Values" adds "The resolved
+       value of a <color> is its used value" for the colour inside a <paint>. */
+    if (strcmp(name, "fill") == 0 || strcmp(name, "stroke") == 0) return CSS_RESOLVED_PAINT;
     return CSS_RESOLVED_COMPUTED;
 }
 
@@ -4448,6 +4452,42 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         free(text);
         return out;
     }
+    case CSS_RESOLVED_PAINT: {
+        /* The computed <paint> (SVG 2 §13.2) with its colour, or a URL's fallback colour, at its used value:
+           currentcolor is the used `color` (css-color-4 §6.4), serialized by §16. Chrome 155 answers
+           `rgb(255, 0, 0)` for `fill: red` and `url("#g") rgb(18, 52, 86)` for `url(#g) currentcolor` under
+           `color: #123456` (paint5-chrome/paint.html in the lane scratchpad). */
+        char *v = css_computed_value(el, name), *text;
+        char col[CSS_COLOR_FUNCTION_MAX];
+        CssPaint paint;
+        CssColor current, used;
+        JsonBuf b = { 0 };
+        bool ok;
+
+        DCHECKF(v != NULL, "the computed `%s` came back as no value; its registry row has an initial value", name);
+        ok = css_paint_split(v, &paint);
+        DCHECKF(ok, "the computed `%s: %s` is outside SVG 2 §13.2's <paint> as lexbor's row serializes it", name, v);
+        if (!ok || paint.color_len == 0) {
+            out = JS_NewString(ctx, v);
+            free(v);
+            return out;
+        }
+        ok = css_used_color_in_space(el, "color", &current) &&
+             css_color_parse_in(paint.color, paint.color_len, &current, &used);
+        DCHECKF(ok, "the computed `%s: %s` holds a colour that does not resolve against the used `color`", name, v);
+        if (!ok) {
+            free(v);
+            break;
+        }
+        css_color_serialize_computed(&used, col);
+        json_buf_raw_n(&b, v, (size_t)(paint.color - v));
+        json_buf_raw(&b, col);
+        free(v);
+        text = json_buf_take(&b);
+        out = JS_NewString(ctx, text);
+        free(text);
+        return out;
+    }
     case CSS_RESOLVED_BORDER_SPACING: {
         /* §9 makes this property's resolved value its COMPUTED value, and CSS 2.1 §17.6.1 "The separated
            borders model" makes that "two absolute lengths" — so §6.7.2 serializes both, in §17.6.1's own order
@@ -4526,6 +4566,7 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
     case CSS_RESOLVED_USED:
     case CSS_RESOLVED_LINE_HEIGHT:
     case CSS_RESOLVED_BORDER_SPACING:
+    case CSS_RESOLVED_PAINT:
         return true;
     }
     DFAIL("§9's resolved value was asked over a kind css_resolved_kind does not answer");

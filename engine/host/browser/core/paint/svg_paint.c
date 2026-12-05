@@ -14,6 +14,7 @@
 #include "core/canvas/canvas_path.h"
 #include "core/canvas/svg_path_data.h"
 #include "core/css/css_color.h"
+#include "core/css/css_paint.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_display.h"
 #include "core/css/css_length.h"
@@ -399,35 +400,23 @@ static bool svg_paint_color(lxb_dom_element_t *el, const char *prop, const char 
 {
     char *v = css_computed_value(el, prop), *o;
     CssColor current;
+    CssPaint paint;
     bool ok;
-    size_t len;
 
     DCHECKF(v != NULL, "the computed `%s` came back as no value; its registry row has an initial value", prop);
-    if (strcmp(v, "none") == 0 || strcmp(v, "context-fill") == 0 || strcmp(v, "context-stroke") == 0) {
+    ok = css_paint_split(v, &paint);
+    DCHECKF(ok, "the computed `%s: %s` is outside SVG 2 §13.2's <paint> as lexbor's row serializes it", prop, v);
+    if (ok && paint.kind == CSS_PAINT_URL)
+        DFAILF("`%s: %s`: SVG 2 §13.2's paint servers (linear and radial gradients, patterns) are not built. BUILD "
+               "§14 \"Paint Servers\" as a display list paint; until then the fallback paints", prop, v);
+    if (!ok || paint.color_len == 0) {
         free(v);
         return false;
     }
-    if (strncmp(v, "url(", 4) == 0) {
-        DFAILF("`%s: %s`: SVG 2 §13.2's paint servers (linear and radial gradients, patterns) are not built. BUILD "
-               "§14 \"Paint Servers\" as a display list paint; until then the fallback paints", prop, v);
-        const char *fb = strstr(v, "\") ");
-        char *rest;
-
-        if (fb == NULL || strcmp(fb + 3, "none") == 0) {
-            free(v);
-            return false;
-        }
-        len = strlen(fb + 3);
-        rest = lexbor_malloc(len + 1);
-        CHECK(rest != NULL, "paint: OOM copying a paint fallback");
-        memcpy(rest, fb + 3, len + 1);
-        free(v);
-        v = rest;
-    }
     ok = css_used_color(el, "color", &current);
     DCHECK(ok, "the used `color` of an SVG element came back as none; CSSOM §9 derives one for every element");
-    ok = css_color_parse_in(v, strlen(v), &current, out);
-    DCHECKF(ok, "the computed `%s: %s` is not a <color>; lexbor's row typed it as one", prop, v);
+    ok = css_color_parse_in(paint.color, paint.color_len, &current, out);
+    DCHECKF(ok, "the computed `%s: %s` holds no <color>; lexbor's row typed it as one", prop, v);
     free(v);
     if (!ok) return false;
     css_color_convert(out, CSS_COLOR_SPACE_SRGB);
