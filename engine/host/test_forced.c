@@ -48201,11 +48201,9 @@ TF_UNIT void glyph_mark_selftest(void)
            "road from a code point to a pixel broken somewhere along it; and a full surface is a fill whose "
            "winding never closed", big.marks, big.spans, big.pixels);
 
-    /* 2. A MARK THAT LAYS NO INK IS STILL A MARK. U+0020 is glyph 3 and its 'loca' entries are EQUAL —
-       MEASURED — so core/fonts/glyph_outline.h draws it as an empty outline. THE TWO READINGS THIS SEPARATES
-       ARE THE POINT: a space that raised no `marks` would be indistinguishable from a character the painter
-       never laid, and a space that raised `pixels` would be a glyph drawn for a code point whose face says it
-       draws nothing. */
+    /* 2. A mark that lays no ink is still a mark. U+0020 is glyph 3, whose 'loca' entries are equal, so
+       core/fonts/glyph_outline.h draws an empty outline. A space that raised no `marks` would be a character
+       the painter never laid; one that raised `pixels` would be ink for a glyph whose face draws nothing. */
     display_list_init(&one);
     tf_glyph_append(&one, 0x20u, 48.0, 10.0, 52.0, black);
     (void)tf_dlr_raster(&one, 1.0, W, H, &blank);
