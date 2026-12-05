@@ -15322,7 +15322,10 @@ static int param_values_other(const char *js, const char *url, const char *pname
    control flow made (`"driven":false`), the reader for a row about WHEN the event loop ran a handler. A driven
    record is the handler called by orphan driving with no event behind it, so its value states what the
    handler computes, never the order. */
-static int param_undriven_count(const char *js, const char *url, const char *pname, const char *val) {
+#define FORCED_PROV "\"provenance\":\"forced\""
+/* The count below, over every undriven record or (`skip_forced`) over those no forced world made. */
+static int param_undriven_count_of(const char *js, const char *url, const char *pname, const char *val,
+                                   bool skip_forced) {
     EmittedRec r[EMITTED_REC_MAX];
     const char *v, *b;
     size_t n, m = val ? strlen(val) : 0;
@@ -15334,10 +15337,15 @@ static int param_undriven_count(const char *js, const char *url, const char *pna
                    "endpoint_json_array writes a record with no `driven` field — it emits one on every record");
             continue;
         }
+        if (skip_forced && memmem(r[i].b, r[i].n, FORCED_PROV, strlen(FORCED_PROV))) continue;
         for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &n)) != NULL; )
             if (!val || (n == m && memcmp(b, val, m) == 0)) k++;
     }
     return k;
+}
+
+static int param_undriven_count(const char *js, const char *url, const char *pname, const char *val) {
+    return param_undriven_count_of(js, url, pname, val, false);
 }
 
 /* The values of one param over the undriven records, comma-separated into `buf` (at most `cap` bytes,
@@ -15361,6 +15369,14 @@ static int param_undriven_values(const char *js, const char *url, const char *pn
         }
     }
     return k;
+}
+
+/* `param_value_only` over the undriven records no forced world made, of which there is at least one: the
+   observed run's answer, which is the one Chrome's is compared with. A forced world reads its own delivery. */
+static int param_value_only_observed(const char *js, const char *url, const char *pname, const char *val) {
+    const int mine = param_undriven_count_of(js, url, pname, val, true);
+
+    return mine > 0 && mine == param_undriven_count_of(js, url, pname, NULL, true);
 }
 
 /* `param_value_only` over the undriven records, of which there is at least one. */
@@ -33736,8 +33752,10 @@ TF_UNIT void probes_lochashset(const char *js, Probe *tab, int *n) {
     const char *h_why = NULL; int h_tt = 1;
     fold_row(&h_tt, &h_why, !!strstr(js, "\"/api/lochashset"),
              "NOT REACHED: there is no /api/lochashset record, so the hash setter over an unknown value aborted");
-    fold_row(&h_tt, &h_why, param_value_only_undriven(js, "/api/lochashset", "h", "x%20y"),
-             "a read after `location.hash = u.hash` did not answer Chrome's x%20y");
+    /* The observed run's records alone: the world where step 8 bails (the attacker's fragment equals u.hash)
+       reads the attacker's own fragment, `{location.hash}.slice(1)`, and is a forced world. */
+    fold_row(&h_tt, &h_why, param_value_only_observed(js, "/api/lochashset", "h", "x%20y"),
+             "a read after `location.hash = u.hash` did not answer Chrome's x%20y in the observed run");
     fold_row(&h_tt, &h_why, !!strstr(js, "\"/api/lochashlit"),
              "there is no /api/lochashlit record, so a read after `location.hash = 'n'` did not answer `#n`");
     fold_row(&h_tt, &h_why, !strstr(js, "\"/api/lochashother"),
