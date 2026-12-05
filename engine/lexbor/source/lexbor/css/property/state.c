@@ -1849,34 +1849,47 @@ lxb_css_property_state__undef(lxb_css_parser_t *parser,
     return lxb_css_parser_failed(parser);
 }
 
-/* A declaration lexbor's registry does not type, a custom property among them: its value is each token
-   re-serialized, which reads back as the same tokens.
-   Named residual: not the declared text, which a custom property's value is in Chrome 155 (`--x: url( a )`
-   reads back `url( a )`; here `url(a)`). The next diff takes the value as the source span between the
-   declaration's value offsets. Its absence shows as a custom property read back with its whitespace or escapes
-   spelled otherwise than the page wrote them. */
+/* A declaration lexbor's registry does not type, a custom property among them: its value is the declared text,
+   from the first token that is not whitespace to the end of the last such token, so comments inside it, its
+   whitespace and its escapes stay as written, and leading and trailing comments do not. Chrome 155 reads
+   `--a: url( a ) ;` back as `url( a )`, and `a` followed by a comment as `a`
+   (css6-chrome/custom-chrome155.txt). A token's base span is its source bytes in the tokenizer's input, which
+   outlives this state. */
 bool
 lxb_css_property_state__custom(lxb_css_parser_t *parser,
                                const lxb_css_syntax_token_t *token, void *ctx)
 {
-    lxb_status_t status;
     lxb_css_rule_declaration_t *declar = ctx;
     lxb_css_property__custom_t *custom = declar->u.custom;
-
-    (void) lexbor_str_init(&custom->value, parser->memory->mraw, 0);
-    if (custom->value.data == NULL) {
-        return lxb_css_parser_memory_fail(parser);
-    }
+    const lxb_char_t *first = NULL, *last = NULL;
+    const lxb_css_syntax_token_base_t *base;
 
     while (token != NULL && token->type != LXB_CSS_SYNTAX_TOKEN__END) {
-        status = lxb_css_syntax_token_serialize_str(token, &custom->value,
-                                                    parser->memory->mraw);
-        if (status != LXB_STATUS_OK) {
-            return lxb_css_parser_memory_fail(parser);
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_WHITESPACE) {
+            base = lxb_css_syntax_token_base(token);
+            if (first == NULL) {
+                first = base->begin;
+            }
+            last = base->begin + base->length;
         }
 
         lxb_css_syntax_parser_consume(parser);
         token = lxb_css_syntax_parser_token(parser);
+    }
+
+    if (token == NULL) {
+        return lxb_css_parser_memory_fail(parser);
+    }
+
+    (void) lexbor_str_init(&custom->value, parser->memory->mraw, first != NULL ? (size_t) (last - first) : 0);
+    if (custom->value.data == NULL) {
+        return lxb_css_parser_memory_fail(parser);
+    }
+
+    if (first != NULL) {
+        memcpy(custom->value.data, first, (size_t) (last - first));
+        custom->value.length = (size_t) (last - first);
+        custom->value.data[custom->value.length] = '\0';
     }
 
     return lxb_css_parser_success(parser);

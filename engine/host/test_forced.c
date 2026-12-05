@@ -45723,6 +45723,14 @@ TF_UNIT void css_serialize_url_selftest(void)
     static const struct { const char *decl; const char *ser; } CUSTOM[] = {
         { "--x: url(a\\)b)", "url(a\\)b)" },
         { "--x: url(a\\ b)", "url(a\\ b)" },
+        /* A custom property's value is its declared text (css6-chrome/custom-chrome155.txt). */
+        { "--x: url( a ) ", "url( a )" },
+        { "--x:  a  b ", "a  b" },
+        { "--x: a /* c */ b", "a /* c */ b" },
+        { "--x: a/*c*/", "a" },
+        { "--x: \\66 oo", "\\66 oo" },
+        { "--x:/*x*/ q", "q" },
+        { "--x: a !important", "a" },
     };
     size_t i;
 
