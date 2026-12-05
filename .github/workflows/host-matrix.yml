@@ -1,6 +1,7 @@
-# The native host's portability matrix (testing/ci/host_matrix.sh) on Linux, Windows and macOS. Started by hand
-# only, because the main branch takes many commits a day. Each runner's result file is committed to the
-# ci-results branch as ci/<revision>/<runner>.md, so a reader fetches that branch instead of the run's logs.
+# The native host's portability matrix (testing/ci/host_matrix.sh) on Linux, Windows and macOS, and a package of
+# the browser per platform built from the same revision. Started by hand only, because the main branch takes many
+# commits a day. Each job's result file is committed to the ci-results branch as ci/<revision>/<name>.md, so a
+# reader fetches that branch instead of the run's logs; a package result names its artifact's download address.
 name: host-matrix
 
 on:
@@ -41,18 +42,10 @@ jobs:
       - name: Matrix
         shell: bash
         run: bash testing/ci/host_matrix.sh "$RUNNER_TEMP/result/${{ matrix.os }}.md"
-      - name: Record a job that ended before the matrix ran
+      - name: Record a job that ended before its script wrote a result
         if: failure()
         shell: bash
-        env:
-          REF: ${{ inputs.ref }}
-        run: |
-          f="$RUNNER_TEMP/result/${{ matrix.os }}.md"
-          if [ ! -s "$f" ]; then
-            mkdir -p "$(dirname "$f")"
-            printf '# host matrix\nrunner: %s\nrequested: %s\nthe job ended before testing/ci/host_matrix.sh ran; read the run: %s/%s/actions/runs/%s\n' \
-              "$RUNNER_OS" "$REF" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$f"
-          fi
+        run: bash testing/ci/ended_early.sh "$RUNNER_TEMP/result/${{ matrix.os }}.md" "${{ inputs.ref }}"
       - name: Keep the result
         if: always()
         uses: actions/upload-artifact@v4
@@ -61,8 +54,183 @@ jobs:
           path: ${{ runner.temp }}/result/${{ matrix.os }}.md
           if-no-files-found: error
 
+  # The WASM engine, which is the same file on every platform, and the Linux host and network process, built by
+  # `node engine/build.mjs release native-host` (testing/ci/build_linux.sh). Ubuntu 24.04's clang is 18, the
+  # version README.md names; emsdk is the release engine/provision.sh pins.
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt
+          rustup default 1.97.0
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clang llvm cmake ninja-build
+          v=$(sed -n 's/^EMSDK_VERSION=//p' engine/provision.sh)
+          git clone -q --depth 1 https://github.com/emscripten-core/emsdk.git engine/.work/emsdk
+          engine/.work/emsdk/emsdk install "$v"
+          engine/.work/emsdk/emsdk activate "$v"
+          grep -qx "\"$v\"" engine/.work/emsdk/upstream/emscripten/emscripten-version.txt
+      - name: Build
+        shell: bash
+        run: bash testing/ci/build_linux.sh "$RUNNER_TEMP/result/build-linux-x64.md" "$RUNNER_TEMP/built"
+      - name: Record a job that ended before its script wrote a result
+        if: failure()
+        shell: bash
+        run: bash testing/ci/ended_early.sh "$RUNNER_TEMP/result/build-linux-x64.md" "${{ inputs.ref }}"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-build-linux-x64
+          path: ${{ runner.temp }}/result/build-linux-x64.md
+          if-no-files-found: error
+      - name: Keep what was built
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: built-linux-x64
+          path: ${{ runner.temp }}/built
+          if-no-files-found: ignore
+
+  # The release host on Windows and macOS (testing/ci/build_host.sh).
+  host:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+          - os: macos-latest
+            platform: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup default 1.97.0
+      - name: Build
+        shell: bash
+        run: bash testing/ci/build_host.sh "$RUNNER_TEMP/result/build-${{ matrix.platform }}.md" "$RUNNER_TEMP/built"
+      - name: Record a job that ended before its script wrote a result
+        if: failure()
+        shell: bash
+        run: bash testing/ci/ended_early.sh "$RUNNER_TEMP/result/build-${{ matrix.platform }}.md" "${{ inputs.ref }}"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-build-${{ matrix.platform }}
+          path: ${{ runner.temp }}/result/build-${{ matrix.platform }}.md
+          if-no-files-found: error
+      - name: Keep what was built
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: built-${{ matrix.platform }}
+          path: ${{ runner.temp }}/built
+          if-no-files-found: ignore
+
+  # One package per platform (testing/ci/package.sh): its built binaries with the engine, uploaded as the
+  # artifact apiclient-<platform>-<revision>, whose download address the package's result file states.
+  package:
+    needs: [engine, host]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux-x64, windows-x64, macos-arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+      - name: Engine
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: built-linux-x64
+          path: ${{ runner.temp }}/engine
+      - name: Binaries
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: built-${{ matrix.platform }}
+          path: ${{ runner.temp }}/built
+      - name: Assemble
+        id: assemble
+        shell: bash
+        run: |
+          r="$RUNNER_TEMP/result/package-${{ matrix.platform }}.md"
+          mkdir -p "$(dirname "$r")"
+          {
+            echo "# package ${{ matrix.platform }}"
+            echo "revision: $(git rev-parse HEAD)"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+          } > "$r"
+          if p=$(bash testing/ci/package.sh "${{ matrix.platform }}" "$RUNNER_TEMP/built" "$RUNNER_TEMP/engine" \
+                   "$RUNNER_TEMP/package" 2> "$RUNNER_TEMP/package.err"); then
+            echo "path=$p" >> "$GITHUB_OUTPUT"
+            echo "name=$(basename "$p" .tar.gz)" >> "$GITHUB_OUTPUT"
+            d="$RUNNER_TEMP/package/$(basename "$p" .tar.gz)"
+            { echo "artifact: $(basename "$p" .tar.gz)"; echo "file: $(basename "$p")"; echo "SHA256SUMS:"
+              echo '```'; cat "$d/SHA256SUMS"; echo '```'; } >> "$r"
+          else
+            { echo "not packaged: testing/ci/package.sh failed; read build-${{ matrix.platform }}.md and" \
+                   "build-linux-x64.md beside this file"; echo '```'; cat "$RUNNER_TEMP/package.err"; echo '```'
+            } >> "$r"
+            exit 1
+          fi
+      - name: Upload
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.assemble.outputs.name }}
+          path: ${{ steps.assemble.outputs.path }}
+          if-no-files-found: error
+      - name: Name the download
+        shell: bash
+        run: |
+          echo "download: ${{ steps.upload.outputs.artifact-url }} (a signed-in GitHub account downloads it, until" \
+               "the repository's artifact retention ends)" >> "$RUNNER_TEMP/result/package-${{ matrix.platform }}.md"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-package-${{ matrix.platform }}
+          path: ${{ runner.temp }}/result/package-${{ matrix.platform }}.md
+          if-no-files-found: error
+
   publish:
-    needs: matrix
+    needs: [matrix, engine, host, package]
     if: always()
     runs-on: ubuntu-latest
     permissions:

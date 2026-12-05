@@ -28,17 +28,30 @@ rules.
 
 ## Platforms
 
-Only Linux runs the browser today, built from source as below. There is no prebuilt download for any OS: the
-CI workflow tests the host but publishes no binaries.
+Only Linux runs the browser today. Each run of the CI workflow publishes a package per platform (see CI); a
+Linux package runs a real site in the host's window with no build of your own.
 
 | OS | What runs | What does not, and why |
 |---|---|---|
-| Linux | Everything in this file: the WASM engine, the host and its network process, a real site with or without `--window`. | A prebuilt download. |
-| Windows | The host compiles, and its tests and the sandbox probe run in CI. | It cannot load a page, so the GUI does not run. The network process links libcurl-impersonate, which `engine/curl_impersonate.mjs` builds on Linux only, and the host does not start without `--net-process`. |
-| macOS | As on Windows. | As on Windows. |
+| Linux | Everything in this file: the package `apiclient-linux-x64-<revision>`, or a build from source. | |
+| Windows | The host compiles, and its tests and the sandbox probe run in CI. The package `apiclient-windows-x64-<revision>` holds the host and the engine: `apiclient-host.exe --sandbox-selftest` starts the engine role under the Windows sandbox. | It cannot load a page, so the GUI does not run. The network process links libcurl-impersonate, which `engine/curl_impersonate.mjs` builds on Linux only, and the host does not start without `--net-process`. |
+| macOS | As on Windows, with the package `apiclient-macos-arm64-<revision>` and the Seatbelt sandbox. | As on Windows. |
 
-The WASM engine (`engine/host/out/abi/qjs.wasm`) is the same file on every OS, but `engine/build.mjs` builds it
-on Linux.
+The WASM engine (`qjs.wasm`) is the same file on every OS, but `engine/build.mjs` builds it on Linux.
+
+### Running a downloaded build on Linux
+
+1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-linux-x64.md` names the artifact and
+   its download address, which GitHub serves to a signed-in account until the repository's artifact retention
+   ends. `build-linux-x64.md` beside it states the build's own verdict and the oldest glibc the binaries run on.
+2. Unzip the download, then `tar -xzf apiclient-linux-x64-<revision>.tar.gz`, `cd` into the directory, and check
+   it with `sha256sum -c SHA256SUMS`.
+3. `./run.sh https://example.com/` opens the window on that seed. The object store and the profile are kept in
+   `~/.local/share/apiclient` (`APICLIENT_DATA` moves them), and the network process trusts the system's CA
+   bundle (`APICLIENT_CA_BUNDLE` names another PEM file). Closing the window ends the session.
+4. On a system that restricts unprivileged user namespaces (Ubuntu 23.10 and later), the host refuses to start
+   and says so, because its sandbox is built on them. Allow this directory's binaries once, as Ubuntu allows
+   Chrome: `sudo bash apparmor/install.sh "$PWD/*"`.
 
 ## Building and running
 
@@ -121,7 +134,11 @@ opens, a docked solver panel, and a timeline of the worlds that solving forked.
 
 ## CI
 
-`.github/workflows/host-matrix.yml` runs only when started by hand. Given a revision, it builds and tests the
-Rust host on Linux, Windows and macOS. It commits each runner's result to the `ci-results` branch as
-`ci/<revision>/<runner>.md`, and produces no downloadable builds. The newest result is the branch's tip commit
-(`git log origin/ci-results`): the directories are named by revision, so they sort by hash, not by time.
+`.github/workflows/host-matrix.yml` runs only when started by hand. Given a revision, it tests the Rust host on
+Linux, Windows and macOS (`testing/ci/host_matrix.sh`), builds the release WASM engine and the Linux host with
+`node engine/build.mjs release native-host` (`testing/ci/build_linux.sh`) and the Windows and macOS hosts with
+cargo (`testing/ci/build_host.sh`), and uploads one package per platform as a workflow artifact
+(`testing/ci/package.sh`). It commits each job's result to the `ci-results` branch under `ci/<revision>/`: a
+matrix runner's as `<runner>.md`, a build's as `build-<platform>.md` and a package's, with its download address,
+as `package-<platform>.md`. The newest result is the branch's tip commit (`git log origin/ci-results`): the
+directories are named by revision, so they sort by hash, not by time.
