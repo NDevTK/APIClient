@@ -763,6 +763,12 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
        its own crash at the site says which absence that is. It is the same read `bp_border` makes for each of
        CSS 2.1 §8.5's four, one property over. */
     if (!css_used_color(g->style, "color", &mark.color)) return false;
+    /* Named residual: css-text-decor-3 §2 "Line Decoration: Underline, Overline, and Strike-Through" is not
+       painted; a decorating box's computed `text-decoration-line` reaches no mark. The next diff lays each
+       decorating box's underline and overline before its glyphs on each line and its line-through after them
+       (CSS 2.1 §E.2's step 7.2.1 item 4), at the face's 'post' underline position and thickness, which
+       engine/fontsubset.mjs must then keep. Its absence shows as a link, or any `text-decoration: underline`
+       text, painted with no line under it. */
     display_list_append(st->out, &mark);
     return true;
 }

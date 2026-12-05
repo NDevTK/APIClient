@@ -2856,6 +2856,19 @@ static bool cssd_attr_is_ascii_ci(const lxb_char_t *v, size_t vlen, const char *
 /* AN ATTRIBUTE SELECTOR'S `[attr]` IS A PRESENCE TEST, asked with `lxb_dom_element_has_attribute`, so
    `<div hidden>` and `<div hidden="">` match it alike. Where a rule needs the VALUE as well (the `i`-flagged
    `[hidden=until-found i]` below), the presence is asked first and the value is read second. */
+/* Selectors 4's `:any-link`: HTML §4.16.3 "Pseudo-classes" says "All a elements that have an href attribute, and
+   all area elements that have an href attribute, must match one of :link and :visited". HTML §15.3.4 "Phrasing
+   content" styles them `:link { color: LinkText; }` and `:any-link { text-decoration: underline; }`.
+   Named residual: no link matches `:visited`, so every one takes `:link`'s colour. The next diff answers
+   `:visited` from the session's history as Chrome's privacy rules allow it to be read. Its absence shows as a
+   link the person has followed painted LinkText rather than VisitedText. */
+static bool cssd_ua_any_link(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
+{
+    if (lxb_dom_interface_node(el)->ns != LXB_NS_HTML) return false;
+    if (!((taglen == 1 && tag[0] == 'a') || (taglen == 4 && memcmp(tag, "area", 4) == 0))) return false;
+    return lxb_dom_element_has_attribute(el, (const lxb_char_t *)"href", 4);
+}
+
 static const char *cssd_ua_hidden(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
 {
     size_t vlen = 0;
@@ -3212,6 +3225,11 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
     for (j = 0; j < nform; j++)
         css_cascaded_style_add(s, form[j].prop, CSS_ORIGIN_UA, form[j].important, false, NULL, 0, seq, k++,
                                form[j].value);
+    if (cssd_ua_any_link(el, tag, n)) {
+        css_cascaded_style_add_held(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "LinkText");
+        css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
+                                    "underline");
+    }
     svg_origin = cssd_ua_svg_transform_origin(el, tag, n);
     if (svg_origin != NULL)
         css_cascaded_style_add_held(s, "transform-origin", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
