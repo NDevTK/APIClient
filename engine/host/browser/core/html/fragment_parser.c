@@ -206,6 +206,15 @@ void fragment_parse_release(JSContext *ctx, void *st)
         dom_cow_destroy_private(ctx, s->frag, /*with_children*/ true);
         s->frag = NULL;
     }
+    /* Step 16's fragment, when no delta took it: emptied by the placement on the completed path, and still
+       holding what the placement had not moved on a member torn down before it. */
+    if (s->fragment && s->fragment_baseline) {
+        DCHECK(s->fragment->parent == NULL,
+               "§13.4 step 16's fragment is in a tree at the parse's release — only its children are inserted, "
+               "so the fragment itself is in none");
+        lxb_dom_node_destroy_deep(s->fragment);
+    }
+    s->fragment = NULL;
 }
 
 /* Set the machine up for a parse of `html` into `where` around `anchor`, parsed in `context`'s tree-building
@@ -274,12 +283,13 @@ void fragment_parse_begin(JSContext *ctx, FragmentParse *s, lxb_dom_element_t *c
     CHECK(s->html != NULL, "the fragment parse could not copy its markup");
     memcpy(s->html, html, s->len + 1);
     /* §13.4 step 16, in context's node document, which is target's: a ShadowRoot's host and a template's
-       element share their target's. This flow made it, so its delta owns it. */
+       element share their target's. A flow's delta owns it; a parse outside any flow (host time, with capture
+       off) owns it itself, since the fragment is never inserted anywhere and so no tree's destroy reaches it. */
     fragment = lxb_dom_document_fragment_interface_create(lxb_dom_interface_node(context)->owner_document);
     CHECK(fragment != NULL,
           "HTML §13.4 \"Parsing HTML fragments\" step 16's DocumentFragment could not be created");
     s->fragment = lxb_dom_interface_node(fragment);
-    dom_cow_note_created(s->fragment);
+    s->fragment_baseline = !dom_cow_note_created(s->fragment);
 }
 
 /* The end of the parse, reached from the feed, §14.4's take and §8.6.4's filter: §13.4 step 17 hands what lexbor

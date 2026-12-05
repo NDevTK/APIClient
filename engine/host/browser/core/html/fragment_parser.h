@@ -134,6 +134,7 @@ typedef struct {
     lxb_dom_node_t *anchor;
     lxb_dom_node_t *frag;         /* the parse's private root (owned), until FRAG_FRAGMENT has emptied it */
     lxb_dom_node_t *fragment;     /* §13.4 step 16's DocumentFragment; the flow's delta owns it */
+    uint8_t fragment_baseline;    /* `fragment` was made with capture off, so no delta owns it and this does */
     NodeInsertState in;           /* FRAG_IN's insert */
     NodeReplaceAllState ra;       /* FRAG_RA's replace all */
     NodeReplaceState rp;          /* FRAG_RP's replace */

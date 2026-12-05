@@ -1872,8 +1872,16 @@ static int js_range_contextual_fragment(JSContext *ctx, JSStepHdr *hdr, void *st
         return JS_STEP_YIELD;
     }
     r = fragment_parse_step(ctx, hdr, s, cb_result, out_cb, out_argc);
-    /* STEP 7's RETURN: HTML §13.4 step 24's fragment, which FRAG_FRAGMENT has filled. */
-    if (r == 0) *presult = node_wrap(ctx, s->fragment);
+    /* STEP 7's RETURN: HTML §13.4 step 24's fragment, which FRAG_FRAGMENT has filled. The page holds it from here,
+       so the machine's release does not destroy it.
+       Named residual. Not covered: outside any flow (capture off) the returned fragment is owned by nothing,
+       like every detached node a host-time script creates. Next diff: a baseline creation that ends in no tree
+       owned by its node document's destroy. Absence shows as: node_heap.c's teardown count above zero after a
+       host-time script that created a node and never inserted it. */
+    if (r == 0) {
+        *presult = node_wrap(ctx, s->fragment);
+        s->fragment_baseline = 0;
+    }
     return r;
 }
 
