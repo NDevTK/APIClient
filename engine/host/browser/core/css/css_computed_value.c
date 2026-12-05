@@ -3243,6 +3243,10 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     }
     case CSS_PROPERTY_OPACITY:
         return css_cv_opacity(el, spec);
+    /* css-writing-modes-4 §2.2 "Embeddings and Overrides: the unicode-bidi property": `Computed value: specified
+       value`, over a keyword grammar lexbor's registry row parses and serializes. */
+    case CSS_PROPERTY_UNICODE_BIDI:
+        return spec;
     /* css-text-decor-3 §2.1 and §2.2: `Computed value: as specified` and `specified keyword`, over grammars
        lexbor's registry rows parse and serialize canonically. */
     case CSS_PROPERTY_TEXT_DECORATION_LINE:

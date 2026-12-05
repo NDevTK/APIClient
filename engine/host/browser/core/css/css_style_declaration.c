@@ -100,6 +100,8 @@
 #include "core/dom/element_view.h"   /* the box tests a resolved used value asks first */
 #include "core/dom/selector_match.h"
 #include "core/html/popover.h"   /* HTML §15.3.3's `:popover-open` display rules */
+#include "core/html/directionality.h"
+#include "core/html/html_form.h"   /* html_form_input_state, for §15.3.5's plaintext rows */   /* HTML §3.2.6's directionality, which `:dir()` matches */
 #include "core/html/integer_microsyntax.h"   /* §4.3.11.1's `headingoffset` runs §2.3.4.2's rules for parsing non-negative integers */
 #include "core/css/css_author_sheets.h"   /* css-cascade-5 §6.2's author origin, one set per root */
 #include "core/css/container_query.h"
@@ -2872,6 +2874,84 @@ static bool cssd_ua_any_link(lxb_dom_element_t *el, const lxb_char_t *tag, size_
     return lxb_dom_element_has_attribute(el, (const lxb_char_t *)"href", 4);
 }
 
+/* Whether `el`'s `attr` attribute is present and an ASCII case-insensitive match for `want`, as an `[attr=want i]`
+   selector asks. */
+static bool cssd_attr_eq_ci(lxb_dom_element_t *el, const char *attr, const char *want)
+{
+    size_t vlen = 0;
+    const lxb_char_t *v;
+
+    if (!lxb_dom_element_has_attribute(el, (const lxb_char_t *)attr, strlen(attr))) return false;
+    v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)attr, strlen(attr), &vlen);
+    return cssd_attr_is_ascii_ci(v, vlen, want);
+}
+
+static bool cssd_tag_in(const lxb_char_t *tag, size_t taglen, const char *const *names)
+{
+    for (; *names != NULL; names++)
+        if (strlen(*names) == taglen && memcmp(*names, tag, taglen) == 0) return true;
+    return false;
+}
+
+/* HTML §15.3.5 "Bidirectional text"'s `direction` rows, over Selectors 4's `:dir()`, which matches HTML §3.2.6's
+   directionality of the element (core/html/directionality.h):
+     [dir]:dir(ltr), bdi:dir(ltr), input[type=tel i]:dir(ltr) { direction: ltr; }
+     [dir]:dir(rtl), bdi:dir(rtl) { direction: rtl; }
+   NULL when no row matches. */
+static const char *cssd_ua_direction(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
+{
+    bool has_dir = lxb_dom_element_has_attribute(el, (const lxb_char_t *)"dir", 3);
+    bool bdi = taglen == 3 && memcmp(tag, "bdi", 3) == 0;
+    bool tel = taglen == 5 && memcmp(tag, "input", 5) == 0 && cssd_attr_eq_ci(el, "type", "tel");
+    int d;
+
+    if (lxb_dom_interface_node(el)->ns != LXB_NS_HTML) return NULL;   /* the sheet's `@namespace` is HTML's */
+    if (!has_dir && !bdi && !tel) return NULL;
+    d = directionality_of(document_realm_of(lxb_dom_interface_node(el)), el);
+    if (d == DIRECTION_RTL) return has_dir || bdi ? "rtl" : NULL;
+    return "ltr";
+}
+
+/* HTML §15.3.5's `unicode-bidi` rows, NULL when none matches:
+     address, blockquote, ..., bdi, output, [dir=ltr i], [dir=rtl i], [dir=auto i] { unicode-bidi: isolate; }
+     bdo, bdo[dir] { unicode-bidi: isolate-override; }
+     input[dir=auto i]:is([type=search i], [type=tel i], [type=url i], [type=email i]), textarea[dir=auto i],
+     pre[dir=auto i] { unicode-bidi: plaintext; }
+   and its prose: an `input` whose `dir` is in the auto state and whose type is in the Text state is "as if it had
+   a user-agent-level style sheet rule setting the 'unicode-bidi' property to 'plaintext'". The later rule wins
+   where two match, as in the sheet.
+   Named residual: the section's rules for a document whose character encoding is ISO-8859-8 (visual Hebrew,
+   `unicode-bidi: bidi-override` on every element) are not applied. The next diff reads the document's
+   encoding here. Its absence shows as an ISO-8859-8 page's Hebrew laid out in logical rather than visual
+   order. */
+static const char *cssd_ua_unicode_bidi(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
+{
+    static const char *const ISOLATE[] = {
+        "address", "blockquote", "center", "div", "figure", "figcaption", "footer", "form", "header", "hr",
+        "legend", "listing", "main", "p", "plaintext", "pre", "summary", "xmp", "article", "aside",
+        "h1", "h2", "h3", "h4", "h5", "h6", "hgroup", "nav", "search", "section", "table", "caption", "colgroup",
+        "col", "thead", "tbody", "tfoot", "tr", "td", "th", "dir", "dd", "dl", "dt", "menu", "ol", "ul", "li",
+        "bdi", "output", NULL,
+    };
+    bool dir_auto = cssd_attr_eq_ci(el, "dir", "auto");
+
+    if (lxb_dom_interface_node(el)->ns != LXB_NS_HTML) return NULL;   /* the sheet's `@namespace` is HTML's */
+    if (dir_auto) {
+        HtmlInputState st = html_form_input_state(lxb_dom_interface_node(el));
+
+        if (st == INPUT_STATE_TEXT || st == INPUT_STATE_SEARCH || st == INPUT_STATE_TEL || st == INPUT_STATE_URL ||
+            st == INPUT_STATE_EMAIL)
+            return "plaintext";
+    }
+    if (dir_auto && ((taglen == 8 && memcmp(tag, "textarea", 8) == 0) || (taglen == 3 && memcmp(tag, "pre", 3) == 0)))
+        return "plaintext";
+    if (taglen == 3 && memcmp(tag, "bdo", 3) == 0) return "isolate-override";
+    if (cssd_tag_in(tag, taglen, ISOLATE) || cssd_attr_eq_ci(el, "dir", "ltr") || cssd_attr_eq_ci(el, "dir", "rtl") ||
+        dir_auto)
+        return "isolate";
+    return NULL;
+}
+
 static const char *cssd_ua_hidden(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
 {
     size_t vlen = 0;
@@ -3180,7 +3260,7 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
 {
     size_t n = 0;
     const lxb_char_t *tag = lxb_dom_element_local_name(el, &n);
-    const char *display, *font_size, *margin_block, *svg_origin;
+    const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi;
     bool display_important = false, table_display = false;
     CssdUaDecl form[5];
     uint32_t k = 0;
@@ -3228,6 +3308,13 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
     for (j = 0; j < nform; j++)
         css_cascaded_style_add(s, form[j].prop, CSS_ORIGIN_UA, form[j].important, false, NULL, 0, seq, k++,
                                form[j].value);
+    direction = cssd_ua_direction(el, tag, n);
+    if (direction != NULL)
+        css_cascaded_style_add_held(s, "direction", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, direction);
+    unicode_bidi = cssd_ua_unicode_bidi(el, tag, n);
+    if (unicode_bidi != NULL)
+        css_cascaded_style_add_held(s, "unicode-bidi", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
+                                    unicode_bidi);
     if (cssd_ua_any_link(el, tag, n)) {
         css_cascaded_style_add_held(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "LinkText");
         css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,

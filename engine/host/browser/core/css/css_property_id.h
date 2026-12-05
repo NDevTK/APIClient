@@ -142,6 +142,7 @@ typedef enum {
     X(PERSPECTIVE_ORIGIN,  "perspective-origin",  LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(TRANSFORM_STYLE,     "transform-style",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(OPACITY,             "opacity",             LXB_CSS_PROPERTY_OPACITY,        TEXT, ALL, UNTYPED)            \
+    X(UNICODE_BIDI,        "unicode-bidi",        LXB_CSS_PROPERTY_UNICODE_BIDI,   TEXT, ALL, UNTYPED)            \
     X(TEXT_DECORATION_LINE, "text-decoration-line", LXB_CSS_PROPERTY_TEXT_DECORATION_LINE, TEXT, ALL, UNTYPED) \
     X(TEXT_DECORATION_STYLE, "text-decoration-style", LXB_CSS_PROPERTY_TEXT_DECORATION_STYLE, TEXT, ALL, UNTYPED) \
     X(FILL,                "fill",                LXB_CSS_PROPERTY_FILL,           TEXT, ALL, UNTYPED)            \
