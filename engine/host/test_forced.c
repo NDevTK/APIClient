@@ -26202,7 +26202,7 @@ TF_UNIT void probes_uichrome(const char *js, Probe *tab, int *n) {
     for (i = 0; i < COUNTOF(ROWS); i++)
         fold_row(&uc_tt, &uc_why, param_value_is(js, "/api/uichrome", ROWS[i].key, ROWS[i].want), ROWS[i].why);
     const Probe rows[] = {
-        { "ui-chrome-layout", uc_tt, "/api/uichrome", SESS_EXPLORE, uc_why },
+        { "ui-chrome-layout", uc_tt, "/api/uichrome?", SESS_EXPLORE, uc_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
