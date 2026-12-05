@@ -6085,3 +6085,70 @@ lxb_css_property_state_stroke_miterlimit(lxb_css_parser_t *parser,
 
     return lxb_css_parser_success(parser);
 }
+
+/* SVG 2 §13.5.6's stroke-dasharray: `none | [ <length-percentage> | <number> ]+#`, items separated by whitespace,
+   a comma or both (Chrome 155 takes `1 2 3`, `1,2,3` and `1 , 2`, and refuses `1,,2` and a negative item). */
+bool
+lxb_css_property_state_stroke_dasharray(lxb_css_parser_t *parser,
+                                        const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_value_type_t type;
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_stroke_dasharray_t *da = declar->u.stroke_dasharray;
+    lxb_css_value_number_length_percentage_t item;
+    size_t cap = 0;
+
+    type = lxb_css_property_state_css_wide(token);
+    if (type == LXB_CSS_VALUE__UNDEF && token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+        && lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length) == LXB_CSS_VALUE_NONE)
+    {
+        type = LXB_CSS_VALUE_NONE;
+    }
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        da->type = type;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    da->type = LXB_CSS_VALUE__LIST;
+    da->items = NULL;
+    da->length = 0;
+
+    for (;;) {
+        if (!lxb_css_property_state_number_length_percentage(parser, token, &item)
+            || item.u.number.num < 0)
+        {
+            return lxb_css_parser_failed(parser);
+        }
+
+        if (da->length == cap) {
+            size_t ncap = cap ? cap * 2 : 4;
+            void *v = da->items == NULL
+                      ? lexbor_mraw_alloc(parser->memory->mraw, ncap * sizeof item)
+                      : lexbor_mraw_realloc(parser->memory->mraw, da->items, ncap * sizeof item);
+
+            if (v == NULL) {
+                return lxb_css_parser_memory_fail(parser);
+            }
+
+            da->items = v;
+            cap = ncap;
+        }
+
+        da->items[da->length++] = item;
+
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+
+        if (token->type == LXB_CSS_SYNTAX_TOKEN__END) {
+            return lxb_css_parser_success(parser);
+        }
+
+        if (token->type == LXB_CSS_SYNTAX_TOKEN_COMMA) {
+            lxb_css_syntax_parser_consume(parser);
+            token = lxb_css_syntax_parser_token_wo_ws(parser);
+            lxb_css_property_state_check_token(parser, token);
+        }
+    }
+}

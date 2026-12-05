@@ -667,7 +667,7 @@ static void hint_svg_paint(lxb_dom_element_t *el, const char *tag, size_t taglen
 {
     static const char *const NAMES[] = { "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width",
                                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-                                         "stroke-dashoffset", "stroke-opacity" };
+                                         "stroke-dasharray", "stroke-dashoffset", "stroke-opacity" };
     static const char *const ANIMATION[] = { "animate", "animateMotion", "animateTransform", "set", NULL };
     bool animation = false;
 

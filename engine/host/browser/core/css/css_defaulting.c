@@ -91,7 +91,7 @@ static const char *const CSS_INHERITED[] = {
     "caret-color", "caret-shape", "color", "color-scheme", "cursor", "forced-color-adjust",
     "print-color-adjust", "pointer-events", "scrollbar-color", "visibility",
     /* SVG 2 §13.4 "Fill properties" and §13.5 "Stroke properties" */
-    "fill", "fill-opacity", "fill-rule", "stroke", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin",
+    "fill", "fill-opacity", "fill-rule", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin",
     "stroke-miterlimit", "stroke-opacity", "stroke-width",
     /* CSS Fonts 4 — every longhand of the `font` and `font-variant` shorthands */
     "font-family", "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing",

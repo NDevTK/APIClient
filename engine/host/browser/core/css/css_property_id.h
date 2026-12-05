@@ -152,6 +152,7 @@ typedef enum {
     X(STROKE_LINECAP,      "stroke-linecap",      LXB_CSS_PROPERTY_STROKE_LINECAP, TEXT, ALL, UNTYPED)            \
     X(STROKE_LINEJOIN,     "stroke-linejoin",     LXB_CSS_PROPERTY_STROKE_LINEJOIN, TEXT, ALL, UNTYPED)           \
     X(STROKE_MITERLIMIT,   "stroke-miterlimit",   LXB_CSS_PROPERTY_STROKE_MITERLIMIT, TEXT, ALL, UNTYPED)         \
+    X(STROKE_DASHARRAY,    "stroke-dasharray",    LXB_CSS_PROPERTY_STROKE_DASHARRAY, TEXT, ALL, UNTYPED)          \
     X(STROKE_DASHOFFSET,   "stroke-dashoffset",   LXB_CSS_PROPERTY_STROKE_DASHOFFSET, TEXT, ALL, UNTYPED)         \
     X(STROKE_OPACITY,      "stroke-opacity",      LXB_CSS_PROPERTY_STROKE_OPACITY, TEXT, ALL, UNTYPED)            \
     X(FILTER,              "filter",              LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \

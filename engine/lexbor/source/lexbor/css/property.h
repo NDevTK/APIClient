@@ -445,6 +445,15 @@ typedef lxb_css_value_number_length_percentage_t lxb_css_property_stroke_width_t
 typedef lxb_css_value_number_length_percentage_t lxb_css_property_stroke_dashoffset_t;
 typedef lxb_css_value_number_type_t lxb_css_property_stroke_miterlimit_t;
 
+/* SVG 2 §13.5.6's stroke-dasharray: `none`, a CSS-wide keyword, or `_LIST` with `length` non-negative
+   `<length-percentage> | <number>` items in mraw. */
+typedef struct {
+    lxb_css_value_type_t                      type;
+    lxb_css_value_number_length_percentage_t *items;
+    size_t                                    length;
+}
+lxb_css_property_stroke_dasharray_t;
+
 typedef struct {
     lxb_css_property_text_decoration_line_t  line;
     lxb_css_property_text_decoration_style_t style;
@@ -2019,6 +2028,19 @@ lxb_css_property_stroke_miterlimit_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_stroke_miterlimit_serialize(const void *style,
                                              lexbor_serialize_cb_f cb, void *ctx);
+
+/* Stroke-dasharray. */
+
+LXB_API void *
+lxb_css_property_stroke_dasharray_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_stroke_dasharray_destroy(lxb_css_memory_t *memory,
+                                          void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_dasharray_serialize(const void *style,
+                                            lexbor_serialize_cb_f cb, void *ctx);
 
 /* Stroke-dashoffset. */
 

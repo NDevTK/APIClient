@@ -2939,6 +2939,40 @@ static char *css_cv_svg_length(lxb_dom_element_t *el, const char *name, char *sp
     return css_cv_svg_unset(el, name, css_length_serialize_px(0));
 }
 
+/* SVG 2 §13.5.6's stroke-dasharray: `Computed value: as specified, with lengths made absolute and numbers converted
+   to absolute lengths first`, each item as css_cv_svg_length computes it, joined by a comma and a space as Chrome
+   155 serializes the list. CONSUMES `spec`. */
+static char *css_cv_svg_dasharray(lxb_dom_element_t *el, char *spec)
+{
+    char *out = NULL, *save = NULL, *tok;
+    size_t len = 0;
+
+    if (strcmp(spec, "none") == 0 || strchr(spec, '(') != NULL) {
+        if (strchr(spec, '(') != NULL)
+            DFAILF("`stroke-dasharray: %s` holds a function, which lexbor's row does not admit", spec);
+        return spec;
+    }
+    for (tok = strtok_r(spec, ", ", &save); tok != NULL; tok = strtok_r(NULL, ", ", &save)) {
+        size_t n = strlen(tok);
+        char *item = lexbor_malloc(n + 1), *v, *grown;
+
+        CHECK(item != NULL, "css: OOM copying a dash length");
+        memcpy(item, tok, n + 1);
+        v = css_cv_svg_length(el, "stroke-dasharray", item);
+        n = strlen(v);
+        grown = realloc(out, len + n + 3);
+        CHECK(grown != NULL, "css: OOM growing a computed dash list");
+        out = grown;
+        if (len) { memcpy(out + len, ", ", 2); len += 2; }
+        memcpy(out + len, v, n + 1);
+        len += n;
+        free(v);
+    }
+    free(spec);
+    DCHECK(out != NULL, "a stroke-dasharray list computed to no item; lexbor's row admits none empty");
+    return out;
+}
+
 double css_computed_opacity(lxb_dom_element_t *el)
 {
     char *v = css_computed_value(el, "opacity");
@@ -3234,6 +3268,8 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_STROKE_WIDTH:
     case CSS_PROPERTY_STROKE_DASHOFFSET:
         return css_cv_svg_length(el, name, spec);
+    case CSS_PROPERTY_STROKE_DASHARRAY:
+        return css_cv_svg_dasharray(el, spec);
     /* filter-effects-1 §5 and filter-effects-2 §2, `Computed value: as specified`, which §6.2 "Computed Values
        of Filter Functions" refines for the functions. */
     case CSS_PROPERTY_FILTER:

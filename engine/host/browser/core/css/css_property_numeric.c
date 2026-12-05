@@ -232,6 +232,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "position",                  S_NONE,      0 },
     { "right",                     S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "stroke",                    S_NONE,     0 },
+    { "stroke-dasharray",          S_COMP,     N_(NUMBER) | N_(LENGTH_PERCENTAGE) },
     { "stroke-dashoffset",         S_WHOL,     N_(NUMBER) | N_(LENGTH_PERCENTAGE) },
     { "stroke-linecap",            S_NONE,     0 },
     { "stroke-linejoin",           S_NONE,     0 },

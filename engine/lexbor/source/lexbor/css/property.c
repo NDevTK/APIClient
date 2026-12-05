@@ -4121,3 +4121,52 @@ lxb_css_property_stroke_dashoffset_serialize(const void *style,
 {
     return lxb_css_value_number_length_percentage_type_sr(style, cb, ctx);
 }
+
+/* Stroke-dasharray, serialized as Chrome 155 does: the items joined by a comma and a space. */
+
+LXB_API void *
+lxb_css_property_stroke_dasharray_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_stroke_dasharray_t));
+}
+
+LXB_API void *
+lxb_css_property_stroke_dasharray_destroy(lxb_css_memory_t *memory,
+                                          void *style, bool self_destroy)
+{
+    lxb_css_property_stroke_dasharray_t *da = style;
+
+    if (da != NULL && da->items != NULL) {
+        (void) lexbor_mraw_free(memory->mraw, da->items);
+        da->items = NULL;
+    }
+
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_stroke_dasharray_serialize(const void *style,
+                                            lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    const lxb_css_property_stroke_dasharray_t *da = style;
+
+    static const lexbor_str_t str_sep = lexbor_str(", ");
+
+    if (da->type != LXB_CSS_VALUE__LIST) {
+        return lxb_css_value_serialize(da->type, cb, ctx);
+    }
+
+    for (size_t i = 0; i < da->length; i++) {
+        if (i > 0) {
+            lexbor_serialize_write(cb, str_sep.data, str_sep.length, ctx, status);
+        }
+
+        status = lxb_css_value_number_length_percentage_type_sr(&da->items[i], cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    return LXB_STATUS_OK;
+}

@@ -454,6 +454,55 @@ static void svg_mark(SvgWalk *w, const SvgFrame *f, DisplayPath *path, const Css
     w->marks++;
 }
 
+/* SVG 2 §13.5.6 "Dashing strokes": the computed stroke-dasharray's lengths in user units after the path's ops in
+   a buffer of its own (`dp->v` is replaced, and the caller frees it), and stroke-dashoffset. A list that sums to
+   zero, or holds a length in error, strokes solid, as §13.5.6's dash positions answer for a zero sum. */
+static void svg_dashes(lxb_dom_element_t *el, const SvgFrame *f, DisplayPath *dp)
+{
+    char *list = css_computed_value(el, "stroke-dasharray"), *off = css_computed_value(el, "stroke-dashoffset");
+    char *save = NULL, *tok;
+    double *v, offset = 0, sum = 0;
+    size_t n = 0, cap = 4;
+
+    DCHECK(list != NULL && off != NULL, "the computed stroke dashes came back as no value");
+    if (strcmp(list, "none") == 0) {
+        free(list);
+        free(off);
+        return;
+    }
+    v = lexbor_malloc((dp->ops + cap) * sizeof *v);
+    CHECK(v != NULL, "paint: OOM copying a dashed path");
+    memcpy(v, dp->v, dp->ops * sizeof *v);
+    for (tok = strtok_r(list, ", ", &save); tok != NULL; tok = strtok_r(NULL, ", ", &save)) {
+        double d;
+
+        if (!svg_length(el, tok, SVG_AXIS_OTHER, f, &d) || d < 0) {
+            DFAILF("the computed stroke-dasharray item `%s` is not a non-negative length", tok);
+            n = 0;
+            break;
+        }
+        if (n == cap) {
+            double *g = lexbor_realloc(v, (dp->ops + (cap *= 2)) * sizeof *v);
+
+            CHECK(g != NULL, "paint: OOM growing a dash list");
+            v = g;
+        }
+        v[dp->ops + n++] = d;
+        sum += d;
+    }
+    if (!svg_length(el, off, SVG_AXIS_OTHER, f, &offset))
+        DFAILF("the computed stroke-dashoffset `%s` is not a length", off);
+    free(list);
+    free(off);
+    if (n == 0 || !(sum > 0)) {
+        free(v);
+        return;
+    }
+    dp->v = v;
+    dp->dash_n = (uint32_t)n;
+    dp->dash_offset = offset;
+}
+
 /* A shape: §13.8 "Controlling paint operation order"'s normal order, fill then stroke. */
 static void svg_shape(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame *f, SvgMatrix m)
 {
@@ -495,10 +544,9 @@ static void svg_shape(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame *f, SvgM
                     : svg_kw(el, "stroke-linejoin", "bevel") || limit < 1 ? RASTER_LINE_JOIN_BEVEL
                     : RASTER_LINE_JOIN_MITER;
             dp.miter_limit = limit < 1 ? 1 : limit;
-            /* Named residual: §13.5.6's stroke-dasharray is not a property yet, so every stroke is solid. The next
-               diff types it in lexbor and hands its list here; its absence shows as a dashed SVG stroke drawn
-               solid. */
+            svg_dashes(el, f, &dp);
             svg_mark(w, f, &dp, &color);
+            if (dp.v != p.v) free(dp.v);
         }
     }
     raster_path_free(&p);

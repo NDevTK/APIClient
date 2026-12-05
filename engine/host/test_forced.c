@@ -50143,7 +50143,8 @@ TF_UNIT void box_paint_svg_selftest(JSContext *ctx, lxb_html_document_t *dom)
         "<svg style=\"position:absolute;left:10px;top:150px\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\""
         " width=\"80\" height=\"80\" fill=\"none\" stroke=\"#000000\" stroke-width=\"10\""
         " transform=\"translate(50 50) scale(0.5) translate(-50 -50)\"/><ellipse cx=\"50\" cy=\"50\" rx=\"200\""
-        " ry=\"10\" fill=\"#00ff00\"/></svg>';"
+        " ry=\"10\" fill=\"#00ff00\"/><line x1=\"0\" y1=\"95\" x2=\"100\" y2=\"95\" stroke=\"#0000ff\""
+        " stroke-width=\"4\" stroke-dasharray=\"10 5\"/></svg>';"
         " document.body.appendChild(d); globalThis.svgTest = d; return 0; })()";
     static const TfPaintSample SAMPLE[] = {
         { 22, 22, 0xffffff, "SVG 2 §10.2: rx does not round the rect's corner (radius 5 at a viewBox scale of 2)" },
@@ -50162,6 +50163,9 @@ TF_UNIT void box_paint_svg_selftest(JSContext *ctx, lxb_html_document_t *dom)
         { 60, 185, 0xffffff, "css-transforms-1 §6: the transformed rect's interior is painted" },
         { 108, 200, 0x00ff00, "SVG 2 §10.4: the ellipse is not filled" },
         { 112, 200, 0xffffff, "SVG 2 §6.8: the ellipse is not clipped to its svg viewport" },
+        { 15, 245, 0x0000ff, "SVG 2 §13.5.6: the first dash of `10 5` is not painted" },
+        { 22, 245, 0xffffff, "SVG 2 §13.5.6: the first gap of `10 5` is painted" },
+        { 30, 245, 0x0000ff, "SVG 2 §13.5.6: the second dash of `10 5` is not painted" },
     };
     lxb_dom_element_t *root = lxb_dom_document_element(lxb_dom_interface_document(dom));
     DisplayList dl;

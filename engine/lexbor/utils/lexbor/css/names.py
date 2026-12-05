@@ -325,6 +325,7 @@ styles = {
     "stroke-linecap": {"values": ["butt", "round", "square"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_BUTT}"},
     "stroke-linejoin": {"values": ["miter", "round", "bevel"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_MITER}"},
     "stroke-miterlimit": {"values": ["_number"], "initial": "&(lxb_css_property_stroke_miterlimit_t) {.type = LXB_CSS_VALUE__NUMBER, .number = {.num = 4, .is_float = false}}"},
+    "stroke-dasharray": {"values": ["none", "_list"], "initial": "&(lxb_css_property_stroke_dasharray_t) {.type = LXB_CSS_VALUE_NONE}"},
     "stroke-dashoffset": {"values": ["_number", "_length", "_percentage"], "initial": "&(lxb_css_property_stroke_dashoffset_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}"}
 }
 
