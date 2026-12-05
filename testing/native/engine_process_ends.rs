@@ -23,7 +23,7 @@ const MODE: &str = "--stand-in";
 fn stand_in(mode: &str) -> ! {
     match mode {
         "dfail-sealed" => {
-            let _sealed = apiclient_engine::engine_process::enter().seal();
+            let _sealed = apiclient_engine::engine_process::enter(Role::Engine).seal();
             apiclient_check::dfail!("a sealed stand-in's DFAIL");
             std::process::exit(0);
         }

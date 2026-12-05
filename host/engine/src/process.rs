@@ -16,7 +16,7 @@ use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
 use super::abi::{InitFacts, RequestIdentity};
-use super::engine_process::SWITCH;
+use super::engine_process::switch_of;
 use super::protocol::{AnswerType, Call, Event, IDENTITY, Picture, frames_from_engine};
 use super::spill_store::{DiskTier, SpillStore};
 
@@ -45,6 +45,8 @@ impl Default for Limits {
 pub struct EngineFailure(pub String);
 
 pub struct EngineProcess {
+    /// The sandbox role the process runs in: an engine instance, or the chrome process's instance.
+    role: Role,
     /// The zone's pump, which counts the live instances the platform's room is shared among.
     pump: Pump,
     /// A test input: the most the instance's linear memory may hold (Limits::ram_ceiling), u64::MAX in the
@@ -85,17 +87,24 @@ impl ConsoleTap {
 }
 
 impl EngineProcess {
-    /// Starts an engine process of this binary in `pump` and sends it `compiled` (module_cache::compiled's
-    /// answer). It returns at once; the first call takes the process's `Ready` before its own answer, so
-    /// several processes load their modules together. `limits` bound the instance (Limits).
-    pub fn spawn(pump: &Pump, compiled: &[u8], limits: Limits) -> Result<EngineProcess, Refused> {
+    /// Starts an engine process of this binary in `pump`, in `role`'s sandbox (the engine's or the chrome's),
+    /// and sends it `compiled` (module_cache::compiled's answer). It returns at once; the first call takes the
+    /// process's `Ready` before its own answer, so several processes load their modules together. `limits`
+    /// bound the instance (Limits).
+    pub fn spawn(
+        pump: &Pump,
+        role: Role,
+        compiled: &[u8],
+        limits: Limits,
+    ) -> Result<EngineProcess, Refused> {
         let me = std::env::current_exe().unwrap_or_else(|e| {
             panic!("this binary's path, which an engine process runs, is unknown: {e}")
         });
         EngineProcess::start(
             pump,
+            role,
             &me,
-            &[OsStr::new("apiclient-engine"), OsStr::new(SWITCH)],
+            &[OsStr::new("apiclient-engine"), OsStr::new(switch_of(role))],
             compiled,
             limits,
         )
@@ -106,21 +115,26 @@ impl EngineProcess {
     /// debugger can attach to it. It runs no module, so its `Module` carries none, and it reads its memory limit
     /// itself (solver/ram_limit.h), so `limits` states no RAM ceiling. The shipped engine process is `spawn`'s.
     #[cfg(target_os = "linux")]
-    pub fn spawn_native_for_dev(pump: &Pump, program: &Path, limits: Limits) -> EngineProcess {
+    pub fn spawn_native_for_dev(
+        pump: &Pump,
+        role: Role,
+        program: &Path,
+        limits: Limits,
+    ) -> EngineProcess {
         assert!(
             limits.ram_ceiling.is_none(),
             "a RAM ceiling bounds a WASM instance's linear memory, and the native engine reads its own limit"
         );
         let (chan, child_end) = apiclient_sandbox::channel();
         let child = Sandboxed::spawn_unconfined_for_dev(Spec {
-            role: Role::Engine,
+            role,
             program,
-            args: &[program.as_os_str(), OsStr::new(SWITCH)],
+            args: &[program.as_os_str(), OsStr::new(switch_of(role))],
             env: &[],
             read: &[],
             channel: child_end,
         });
-        EngineProcess::serve(pump, child, chan, &[], limits)
+        EngineProcess::serve(pump, role, child, chan, &[], limits)
     }
 
     /// Test only: an engine process of `program`, a stand-in that speaks (or breaks) the protocol.
@@ -130,11 +144,19 @@ impl EngineProcess {
         args: &[&OsStr],
         compiled: &[u8],
     ) -> Result<EngineProcess, Refused> {
-        EngineProcess::start(pump, program, args, compiled, Limits::default())
+        EngineProcess::start(
+            pump,
+            Role::Engine,
+            program,
+            args,
+            compiled,
+            Limits::default(),
+        )
     }
 
     fn start(
         pump: &Pump,
+        role: Role,
         program: &Path,
         args: &[&OsStr],
         compiled: &[u8],
@@ -142,19 +164,22 @@ impl EngineProcess {
     ) -> Result<EngineProcess, Refused> {
         let (chan, child_end) = apiclient_sandbox::channel();
         let child = Sandboxed::spawn(Spec {
-            role: Role::Engine,
+            role,
             program,
             args,
             env: &[],
             read: &[],
             channel: child_end,
         })?;
-        Ok(EngineProcess::serve(pump, child, chan, compiled, limits))
+        Ok(EngineProcess::serve(
+            pump, role, child, chan, compiled, limits,
+        ))
     }
 
     /// `child` and the zone's end of its channel taken into `pump`, and sent its module.
     fn serve(
         pump: &Pump,
+        role: Role,
         child: Sandboxed,
         chan: apiclient_sandbox::Channel,
         compiled: &[u8],
@@ -164,10 +189,11 @@ impl EngineProcess {
         let peer = pump.add(child, chan);
         let module = Call::Module {
             compiled: compiled.to_vec(),
-            room: room_share(pump, &peer),
+            room: room_share(pump, role, &peer),
             ceiling,
         };
         let p = EngineProcess {
+            role,
             pump: pump.clone(),
             ceiling,
             spill: SpillStore::new(limits.tier),
@@ -227,9 +253,7 @@ impl EngineProcess {
     fn record_end(&self, exit: Exit) {
         if !self.pids.is_empty() {
             apiclient_check::emit(&apiclient_sandbox::ended_record(
-                Role::Engine,
-                &self.pids,
-                exit,
+                self.role, &self.pids, exit,
             ));
         }
     }
@@ -298,7 +322,7 @@ impl EngineProcess {
                 }
                 // The instance's disk tier: answered here, a suspend point for this instance alone.
                 Ok(Event::SpillWrite(blob)) => {
-                    let key = self.spill.write(&blob, self.pump.live(Role::Engine));
+                    let key = self.spill.write(&blob, self.pump.live(self.role));
                     self.send(Call::SpillWritten(key));
                 }
                 Ok(Event::SpillRead { key, off, len }) => {
@@ -320,8 +344,7 @@ impl EngineProcess {
                         let peer = self.peer.as_ref().expect("a live process has its peer");
                         self.pids = peer.pids();
                         apiclient_check::emit(&apiclient_sandbox::process_record(
-                            Role::Engine,
-                            &self.pids,
+                            self.role, &self.pids,
                         ));
                     }
                     return Ok(Some(e));
@@ -461,6 +484,7 @@ impl EngineProcess {
     pub fn qjs_step(&mut self) -> Result<i32, EngineFailure> {
         let room = room_share(
             &self.pump,
+            self.role,
             self.peer.as_ref().expect("a live process has its peer"),
         );
         let ceiling = self.ceiling;
@@ -479,6 +503,7 @@ impl EngineProcess {
         let call = Call::Step {
             room: room_share(
                 &self.pump,
+                self.role,
                 self.peer.as_ref().expect("a live process has its peer"),
             ),
             ceiling: self.ceiling,
@@ -797,14 +822,17 @@ impl EngineProcess {
     }
 }
 
-/// The platform's room the zone grants one instance, read at each grant: an equal share, among the live engine
-/// instances, of what the system could still commit to this host (apiclient_sandbox::platform::commit_room), and
-/// never more than the instance's own process may still commit under the limits the OS holds it to
+/// The platform's room the zone grants one instance, read at each grant: an equal share, among the live instances
+/// of its role in its pump, of what the system could still commit to this host (platform::commit_room), and never
+/// more than the instance's own process may still commit under the limits the OS holds it to
 /// (platform::process_commit_room, the least over its sandbox's processes), since the instance's memory, its
 /// runtime's and the process's own allocations meet the same per-process limit. The equal division is a
-/// heuristic, set by the coordinator for this host without site evidence yet.
-fn room_share(pump: &Pump, peer: &Peer) -> u64 {
-    let live = pump.live(Role::Engine);
+/// heuristic, set by the coordinator for this host without site evidence yet. Named residual. Not covered: the
+/// chrome process's instance, whose pump is the chrome thread's, and the session's instances each divide the room
+/// without counting the other. Next diff builds one count of live instances across the zone's pumps. How its
+/// absence would show: an instance granted room the chrome's already holds, under RAM pressure.
+fn room_share(pump: &Pump, role: Role, peer: &Peer) -> u64 {
+    let live = pump.live(role);
     assert!(
         live > 0,
         "the zone grants room to an instance its pump holds"

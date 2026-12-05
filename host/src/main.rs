@@ -14,6 +14,8 @@
 //! (engine/top_level_facts.mjs's documentRecord composes it), so the native engine build and this host are
 //! seated from one statement of the document and its facts. Fields are tab-separated; bytes cross base64'd.
 
+mod chrome;
+mod chrome_document;
 mod environment;
 mod fetch;
 mod level1;
@@ -261,8 +263,11 @@ fn native_engine(program: &str) -> (EngineBinary, String) {
 
 fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
-    if std::env::args().nth(1).as_deref() == Some(engine_process::SWITCH) {
-        engine_process::main();
+    if let Some(role) = std::env::args()
+        .nth(1)
+        .and_then(|a| engine_process::role_of(&a))
+    {
+        engine_process::main(role);
     }
     apiclient_check::install();
     if std::env::args().any(|a| a == "--sandbox-selftest") {
@@ -297,7 +302,8 @@ fn engine_failed(f: &EngineFailure) -> ! {
 /// host ends when both have ended.
 fn window_main() -> ! {
     let (to_ui, pages) = std::sync::mpsc::channel();
-    let (to_zone, environments) = std::sync::mpsc::channel::<String>();
+    let (chrome_to_ui, chromes) = std::sync::mpsc::channel();
+    let (to_zone, environments) = std::sync::mpsc::channel::<ui::Environments>();
     let (to_session, acts) = std::sync::mpsc::channel();
     let (to_window, zone_waker) = std::sync::mpsc::channel();
     let mut zone = None;
@@ -307,13 +313,18 @@ fn window_main() -> ! {
         },
         |waker| {
             let closer = waker.clone();
-            let show = move |p: apiclient_engine::protocol::Picture| {
-                let f = apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
-                    .expect("a picture the protocol admitted is a frame");
-                if to_ui.send(f).is_ok() {
-                    waker.wake();
+            let frames = |to: std::sync::mpsc::Sender<apiclient_compositor::Frame>,
+                          waker: apiclient_window::Waker| {
+                move |p: apiclient_engine::protocol::Picture| {
+                    let f = apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
+                        .expect("a picture the protocol admitted is a frame");
+                    if to.send(f).is_ok() {
+                        waker.wake();
+                    }
                 }
             };
+            let show_chrome = frames(chrome_to_ui, waker.clone());
+            let show = frames(to_ui, waker);
             zone = Some(
                 std::thread::Builder::new()
                     .name("zone".to_owned())
@@ -324,6 +335,7 @@ fn window_main() -> ! {
                             .expect("the window opens before its loop ends");
                         let ended = host_main(Some(Window {
                             show: Box::new(show),
+                            show_chrome: Box::new(show_chrome),
                             environment,
                             acts,
                             waker: to_window,
@@ -337,6 +349,7 @@ fn window_main() -> ! {
             );
             ui::Ui::new(
                 pages,
+                chromes,
                 to_zone,
                 ui::ActLink {
                     acts: to_session,
@@ -399,10 +412,11 @@ pub fn refused(r: &Refused) -> ! {
 
 /// The zone's end of the host's window.
 struct Window {
-    /// The window's sink for pictures of the person's world.
+    /// The window's sinks for pictures of the person's world and of the chrome.
     show: Box<dyn FnMut(apiclient_engine::protocol::Picture)>,
+    show_chrome: Box<dyn FnMut(apiclient_engine::protocol::Picture) + Send>,
     /// The person's environment lines (environment.rs).
-    environment: String,
+    environment: ui::Environments,
     /// The person's acts in the page's area, and where the zone hands back its pump's waker for them.
     acts: std::sync::mpsc::Receiver<ui::PersonAct>,
     waker: std::sync::mpsc::Sender<apiclient_sandbox::pump::Waker>,
@@ -477,13 +491,37 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     // The person's top-level traversable opens the registry's one browsing context group, and the instance
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
     let waker = pump.waker();
+    // The chrome thread runs the session's engine (chrome.rs).
+    let chrome_engine = window
+        .as_ref()
+        .map(|_| (engine.clone(), limits.ram_ceiling));
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
     // A solving root resumes from, and keeps its park in, the profile's park store.
     session.keep_parks(park_store::ParkStore::open(&profile.park_store()));
-    if let Some(w) = window {
+    if let (Some(w), Some((engine, ram_ceiling))) = (window, chrome_engine) {
         // The window's thread wakes this loop with each act; a window that has closed takes no waker.
         let _ = w.waker.send(waker);
-        session.show_pages(w.show, w.environment, w.acts);
+        let (to_chrome, states) = std::sync::mpsc::channel();
+        let e = chrome::ChromeEngine {
+            engine,
+            digest: digest.clone(),
+            // The chrome's own world reads its own clock, drawn as the session's is.
+            environment: environment::wall_clock(std::time::SystemTime::now())
+                + &w.environment.chrome,
+            ram_ceiling,
+        };
+        let show_chrome = w.show_chrome;
+        // The chrome thread ends when the session drops its end; an engine failure of the chrome's ends the host,
+        // as the session's does.
+        std::thread::Builder::new()
+            .name("chrome".to_owned())
+            .spawn(move || {
+                if let Err(f) = chrome::run(e, states, show_chrome) {
+                    engine_failed(&f);
+                }
+            })
+            .expect("the OS refused the chrome's thread");
+        session.show_pages(w.show, w.environment.page, w.acts, to_chrome);
     }
     // A test switch: the file holds a recorded run's environment (environment.rs's `recorded`), which a
     // re-execution of that run on another engine build reads in place of the zone's draw.

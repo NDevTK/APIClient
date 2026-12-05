@@ -1,7 +1,7 @@
 //! The zone's UI: the state of the host's window, kept on the window's event loop thread. The session runs
-//! on the zone's own thread and hands this side each frame of the person's world as a checked `Frame`; this
-//! side composites the frames into the window and routes the person's input to the session as the person's
-//! acts. It holds no page bytes and decodes nothing: a frame is pixels a sandboxed process painted, checked for
+//! on the zone's own thread and hands this side each frame of the person's world as a checked `Frame`, and the
+//! chrome thread each frame of the chrome (chrome.rs); this side composites the chrome's band above the page's
+//! area and routes the person's input to the session as the person's acts. It holds no page bytes and decodes nothing: a frame is pixels a sandboxed process painted, checked for
 //! shape.
 
 use std::sync::mpsc::{Receiver, Sender};
@@ -10,10 +10,10 @@ use apiclient_compositor::{Frame, Layer, compose, split};
 use apiclient_sandbox::pump::Waker;
 use apiclient_window::{Button, Display, Input, Rect, Shell};
 
-use crate::environment;
+use crate::{chrome_document, environment};
 
 /// The height of the chrome's band across the window's top, in logical pixels; the page's area is below it.
-const CHROME_HEIGHT: u32 = 0;
+const CHROME_HEIGHT: u32 = chrome_document::HEIGHT;
 
 /// CSS Color 4's `white`, the canvas a page's transparent pixels show.
 const CANVAS: u32 = 0x00ff_ffff;
@@ -37,16 +37,25 @@ pub struct ActLink {
     pub zone: Receiver<Waker>,
 }
 
+/// The person's environment as the window opened (environment.rs's lines): the page's, whose viewport is the
+/// page's area, and the chrome's, whose viewport is the chrome's band.
+pub struct Environments {
+    pub page: String,
+    pub chrome: String,
+}
+
 pub struct Ui {
     pages: Receiver<Frame>,
+    chromes: Receiver<Frame>,
     /// Where the person's environment goes once the window has opened: the zone, which states it to every
     /// instance before the first starts.
-    environment: Option<Sender<String>>,
+    environment: Option<Sender<Environments>>,
     acts: ActLink,
     /// The session's waker, once the zone has handed it over.
     zone: Option<Waker>,
-    /// The person's world as it was last painted; kept until a newer frame arrives.
+    /// The person's world and the chrome as each was last painted; kept until a newer frame arrives.
     page: Option<Frame>,
+    chrome: Option<Frame>,
     /// Window pixels per logical pixel, as the window opened.
     scale: f64,
     /// The window's inner area, in logical pixels, as the window opened.
@@ -57,13 +66,20 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn new(pages: Receiver<Frame>, environment: Sender<String>, acts: ActLink) -> Ui {
+    pub fn new(
+        pages: Receiver<Frame>,
+        chromes: Receiver<Frame>,
+        environment: Sender<Environments>,
+        acts: ActLink,
+    ) -> Ui {
         Ui {
             pages,
+            chromes,
             environment: Some(environment),
             acts,
             zone: None,
             page: None,
+            chrome: None,
             scale: 1.0,
             inner: None,
             pointer: None,
@@ -143,12 +159,19 @@ impl Shell for Ui {
             width: display.inner.width,
             height: display.inner.height - band,
         };
+        let chrome = Rect {
+            height: band,
+            ..display.inner
+        };
         let to = self
             .environment
             .take()
             .expect("the window opens once, so its environment is stated once");
         // The zone waits for this before its first instance; a zone that has ended takes nothing.
-        let _ = to.send(environment::lines(&display, viewport));
+        let _ = to.send(Environments {
+            page: environment::lines(&display, viewport),
+            chrome: environment::lines(&display, chrome),
+        });
     }
 
     fn woken(&mut self) -> bool {
@@ -157,16 +180,21 @@ impl Shell for Ui {
             self.page = Some(f);
             any = true;
         }
+        while let Ok(f) = self.chromes.try_recv() {
+            self.chrome = Some(f);
+            any = true;
+        }
         any
     }
 
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32) {
         let band = (f64::from(CHROME_HEIGHT) * self.scale).round() as u32;
-        let (_, page) = split(width, height, band);
+        let (chrome, page) = split(width, height, band);
         let layers: Vec<Layer<'_>> = self
-            .page
+            .chrome
             .iter()
-            .map(|frame| Layer { frame, at: page })
+            .map(|frame| Layer { frame, at: chrome })
+            .chain(self.page.iter().map(|frame| Layer { frame, at: page }))
             .collect();
         compose(target, width, height, CANVAS, &layers);
     }

@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Write;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use fetch_metadata::{Mode, Origin};
@@ -42,15 +42,14 @@ use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_Y
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::protocol::{Grade, Picture};
 use apiclient_net::{Header, NetProcess};
-#[cfg(not(target_os = "linux"))]
-#[cfg(target_os = "linux")]
-use apiclient_sandbox::Refused;
+use apiclient_sandbox::Role;
 use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_zone::egress_policy::{
     Actor, Admission, Body, Bytes, DocRecord, Driven, Pinned, Reach, signal_name, signal_value_name,
 };
 use apiclient_zone::request_referrer::ReferrerPolicy;
 
+use crate::chrome_document::ChromeState;
 use crate::environment;
 use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Outcome, PassiveOutcome, ZoneFetch, header_block,
@@ -93,6 +92,7 @@ const SANDBOX_PROPAGATES_TO_AUXILIARY: u16 = 1 << 10;
 
 /// The engine every instance of the session runs: the shipped WASM module, compiled, or the native program the
 /// development vehicle starts unsandboxed.
+#[derive(Clone)]
 pub enum EngineBinary {
     Wasm(Vec<u8>),
     #[cfg(target_os = "linux")]
@@ -404,6 +404,27 @@ struct PageView {
     /// the person's instance has not been handed yet: an act waits while that instance's step is out.
     acts: Receiver<PersonAct>,
     owed: VecDeque<PersonAct>,
+    /// Where the chrome's state goes: the chrome thread, which draws each one (chrome.rs).
+    chrome: Sender<ChromeState>,
+}
+
+impl PageView {
+    /// The chrome's state for a top-level traversable at `address`, loading or not, handed to the chrome
+    /// thread. Named residual. Not covered: the active document's title (HTML §4.2.2 The title element), and
+    /// the session history's entries before and after the current one; the tab shows its address and both
+    /// history buttons are off. Next diff builds the engine's notice of a top-level document's title and its
+    /// traversal's entries. How its absence would show: a tab titled with its address on a page with a title.
+    fn state(&self, address: &str, loading: bool) {
+        // The chrome thread ends only when the zone drops its end.
+        let _ = self.chrome.send(ChromeState {
+            title: address.to_owned(),
+            address: address.to_owned(),
+            loading,
+            can_back: false,
+            can_forward: false,
+            editing: None,
+        });
+    }
 }
 
 pub struct Session {
@@ -651,7 +672,7 @@ fn opener_claim(
 /// traversable's (engine/top_level_facts.mjs): its top-level creation URL is its own address; nothing is
 /// inherited, since §7.1.7 clones no creator's policy container for it; it has no parent, container or
 /// ancestor list. Its opener (`N` for none) and creation sandboxing flag set are the caller's.
-fn top_level_facts<'a>(
+pub fn top_level_facts<'a>(
     url: &'a [u8],
     doc_id: &'a [u8],
     headers: &'a [u8],
@@ -738,6 +759,9 @@ impl Session {
     /// The person's navigation to the address `seed` they named, as a browser loads a typed address; its
     /// document is seated in an engine process of its own once the load ends.
     pub fn navigate_seed(&mut self, seed: &str) {
+        if let Some(v) = &self.view {
+            v.state(seed, true);
+        }
         let id = self
             .zone
             .begin(&mut self.net, pay::seed_request(seed), None);
@@ -766,6 +790,7 @@ impl Session {
         show: Box<dyn FnMut(Picture)>,
         environment: String,
         acts: Receiver<PersonAct>,
+        chrome: Sender<ChromeState>,
     ) {
         assert!(
             self.instances.is_empty(),
@@ -776,6 +801,7 @@ impl Session {
             root: None,
             acts,
             owed: VecDeque::new(),
+            chrome,
         });
         self.environment.push_str(&environment);
     }
@@ -817,13 +843,16 @@ impl Session {
     fn spawn_process(&self) -> EngineProcess {
         match &self.engine {
             EngineBinary::Wasm(compiled) => {
-                EngineProcess::spawn(&self.pump, compiled, self.limits.clone())
+                EngineProcess::spawn(&self.pump, Role::Engine, compiled, self.limits.clone())
                     .unwrap_or_else(|r| crate::refused(&r))
             }
             #[cfg(target_os = "linux")]
-            EngineBinary::Native(program) => {
-                EngineProcess::spawn_native_for_dev(&self.pump, program, self.limits.clone())
-            }
+            EngineBinary::Native(program) => EngineProcess::spawn_native_for_dev(
+                &self.pump,
+                Role::Engine,
+                program,
+                self.limits.clone(),
+            ),
         }
     }
 
@@ -1343,8 +1372,13 @@ impl Session {
                 p.grade != Grade::Forced,
                 "the person's own instance painted a forced world".to_owned(),
             )?;
+            // The tab loads from the person's navigation until their world's first whole picture. Named residual.
+            // Not covered: the document's load event (HTML §13.2.7 The end), which ends Chromium's spinner. Next
+            // diff builds the engine's notice of the top-level document's load. How its absence would show: a
+            // tab at rest while a page's subresources are still loading.
             if p.framed && p.complete {
                 (v.show)(p);
+                v.state(&self.instances[i].url, false);
             }
         }
         fold_passive(&mut self.store, &self.zone, &mut self.passive_seen);

@@ -1,6 +1,7 @@
 //! The engine process: one sandboxed process per origin-keyed agent cluster, started by the zone
 //! (`process::EngineProcess::spawn`) as this host binary with `--type=engine`, in host/sandbox's engine role
-//! (its channel and nothing else: no file, no network, no capability). It receives the compiled module, makes
+//! (its channel and nothing else: no file, no network, no capability). The chrome process is the same program
+//! started with `--type=chrome` in the chrome role, whose instance holds only the host's chrome document. It receives the compiled module, makes
 //! its instance, seals itself, and answers the zone's calls (protocol.rs) until the zone tears it down or
 //! closes the channel. Its records and the instance's output reach the zone as `Output` events: the process
 //! has no stderr.
@@ -19,6 +20,27 @@ use super::protocol::{
 
 /// The switch that makes the host binary an engine process (Chromium's `--type=renderer`).
 pub const SWITCH: &str = "--type=engine";
+
+/// The switch that makes the host binary the chrome process: an engine process in the chrome role.
+pub const CHROME_SWITCH: &str = "--type=chrome";
+
+/// The switch that starts the host binary as an engine process in `role`, which is an engine instance's.
+pub fn switch_of(role: Role) -> &'static str {
+    match role {
+        Role::Engine => SWITCH,
+        Role::Chrome => CHROME_SWITCH,
+        Role::Network => {
+            panic!("the network role runs the network process, never an engine instance")
+        }
+    }
+}
+
+/// The role `switch` starts an engine process in; None for any other argument.
+pub fn role_of(switch: &str) -> Option<Role> {
+    [Role::Engine, Role::Chrome]
+        .into_iter()
+        .find(|&r| switch_of(r) == switch)
+}
 
 /// With SWITCH: the engine process locks down, takes its module call, seals, answers Ready and then only its
 /// teardown, instantiating nothing. The zone's sandbox self-test (`apiclient-host --sandbox-selftest`) starts
@@ -422,11 +444,11 @@ fn serve(locked: Locked) {
     }
 }
 
-/// The engine process's first act: its sandbox's lockdown, its channel taken, and its records, a panic's
-/// among them, routed to the zone over that channel, since the process has no stderr and the sealed engine
+/// The engine process's first act: its sandbox's lockdown in `role`, its channel taken, and its records, a
+/// panic's among them, routed to the zone over that channel, since the process has no stderr and the sealed
 /// role writes nothing but its channel.
-pub fn enter() -> Locked {
-    let mut locked = lockdown(Role::Engine, &[]);
+pub fn enter(role: Role) -> Locked {
+    let mut locked = lockdown(role, &[]);
     assert!(
         CHANNEL.set(locked.channel()).is_ok(),
         "the engine process's channel is set once"
@@ -436,9 +458,9 @@ pub fn enter() -> Locked {
     locked
 }
 
-/// The engine process's main: never returns.
-pub fn main() -> ! {
-    let locked = enter();
+/// The engine process's main in `role`: never returns.
+pub fn main(role: Role) -> ! {
+    let locked = enter(role);
     if std::env::args().any(|a| a == SELFTEST) {
         selftest(locked);
         std::process::exit(0);
