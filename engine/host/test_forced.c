@@ -55337,7 +55337,6 @@ int main(int argc, char **argv) {
     flow_job_selftest(ctx);         /* §8.1.7's two queues, §7.5.10 step 5, and the fork's copy-on-nothing */
     sort_merge_selftest(ctx);       /* 23.1.3.30.1 step 4 rests per element, and both schedules agree */
     module_link_fork_selftest();    /* §16.2.1.6.1.2 Link ( ) cloned mid-walk finishes in each world */
-    flow_graph_concolic_selftest(ctx);   /* a parked graph carries a Concolic record */
     concat_keyed_selftest(ctx);     /* §23.1.3.2's keyed walk rests per request, declaring no yield of its own */
 #if APICLIENT_DEV && !defined(__EMSCRIPTEN__)
     nested_entry_selftest(ctx);     /* a C activation entering the engine is named; the leaf dispatch is not */
@@ -55372,6 +55371,7 @@ int main(int argc, char **argv) {
        captured), and the two were only ever adjacent. */
     concolic_install_hooks();
     concolic_install_source_overlay();   /* a SOLVER host: attacker-controlled values are symbolic sources */
+    flow_graph_concolic_selftest(ctx);   /* a parked graph carries a Concolic record; it mints, so after the hooks */
 
     /* BASELINE setup (mark 0): the globals here must NOT be captured, so install the COW hook AFTER.
        THIS FIXTURE'S DOCUMENT IS ITS OWN TOP-LEVEL TRAVERSABLE, so §8.1.3.1's top-level creation URL is the
