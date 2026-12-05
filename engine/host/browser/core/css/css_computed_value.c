@@ -3788,8 +3788,9 @@ static bool css_cv_current_color(lxb_dom_element_t *el, const char *name, CssCol
  * which absence it is. In a release build a `false` is what each of those arms already answered by leaving
  * `css_resolved_value`'s switch, so the release arm of this algorithm is unchanged by the split.
  * `out` is written only on a true answer. */
-/* css_used_color's derivation, answering the colour in the space its value resolves to (CSS Color 4 §15). */
-static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, CssColor *out)
+/* The used value of the `<color>`-valued property `name` on `el` (css-color-4 §4.6: currentcolor resolved), in
+   the space its value resolves to (CSS Color 4 §15). Both entries below derive through it. */
+static bool cv_used_color_derive(lxb_dom_element_t *el, const char *name, CssColor *out)
 {
     CssColor current, *cur = NULL;
     char *spec;
@@ -3798,15 +3799,6 @@ static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, Css
                        "TREE, so an element is not a convenience here but the walk's own base");
     DCHECK(name != NULL, "CSSOM §9's used colour was asked for with no property name");
     DCHECK(out != NULL, "CSSOM §9's used colour was derived with nowhere to put it");
-    DCHECK(css_resolved_kind(name) == CSS_RESOLVED_USED,
-           "CSSOM §9's used colour was asked for a property §9 does not put in its unconditional used-value "
-           "list. That list is this file's own table, read from §9's text, so a name outside it is a caller "
-           "asking a question §9 answers somewhere else — `width` resolves to a used value only IF RENDERED, "
-           "`top` only IF POSITIONED, and anything else resolves to its COMPUTED value");
-    DCHECK(strcmp(name, "box-shadow") != 0,
-           "CSSOM §9's used colour was asked for `box-shadow`, which is the one member of §9's used-value list "
-           "that is not a `<color>` — see the DFAIL in `css_resolved_value`'s own arm, which names the "
-           "`<shadow>` grammar that is missing and what builds it");
     DCHECK(css_shorthand_complete_for(name),
            "a used COLOR was derived for a property whose SHORTHANDS are not all expanded by "
            "css_shorthand.c, so the cascade it reads may never have looked at the declaration that set it "
@@ -3852,10 +3844,29 @@ static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, Css
     return true;
 }
 
+/* CSSOM §9 "Resolved Values"' used colour, for a property §9's unconditional used-value list names. */
+static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, CssColor *out)
+{
+    DCHECK(name != NULL, "CSSOM §9's used colour was asked for with no property name");
+    DCHECK(css_resolved_kind(name) == CSS_RESOLVED_USED,
+           "CSSOM §9's used colour was asked for a property §9 does not put in its unconditional used-value "
+           "list. That list is this file's own table, read from §9's text, so a name outside it is a caller "
+           "asking a question §9 answers somewhere else — `width` resolves to a used value only IF RENDERED, "
+           "`top` only IF POSITIONED, and anything else resolves to its COMPUTED value");
+    DCHECK(strcmp(name, "box-shadow") != 0,
+           "CSSOM §9's used colour was asked for `box-shadow`, which is the one member of §9's used-value list "
+           "that is not a `<color>` — see the DFAIL in `css_resolved_value`'s own arm, which names the "
+           "`<shadow>` grammar that is missing and what builds it");
+    return cv_used_color_derive(el, name, out);
+}
+
 bool css_used_color(lxb_dom_element_t *el, const char *name, CssColor *out)
 {
+    DCHECKF(name != NULL && css_property_value_is_color(name),
+            "`%s`: a painter asked the used colour of a property whose value is not a `<color>`; a `<paint>` "
+            "(SVG 2 §13.2's fill and stroke) or a `<shadow>` has its own used value", name ? name : "(null)");
+    if (!cv_used_color_derive(el, name, out)) return false;
     /* §11's conversion to sRGB, the space core/paint/display_list.h's ink is stated in. */
-    if (!css_used_color_in_space(el, name, out)) return false;
     css_color_convert(out, CSS_COLOR_SPACE_SRGB);
     return true;
 }

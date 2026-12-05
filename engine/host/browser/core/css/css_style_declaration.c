@@ -698,7 +698,7 @@ static bool cssd_has_math_function(const char *value)
    Color: the color property", css-backgrounds-3 §2.2 "Base Color: the background-color property" and §3.1
    "Line Colors: the border-color properties", and css-text-decor-4 §2.3 "Text Decoration Color: the
    text-decoration-color property". */
-static bool cssd_value_is_color(const char *name)
+bool css_property_value_is_color(const char *name)
 {
     static const char *const COLOR_LONGHANDS[] = {
         "color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
@@ -768,7 +768,7 @@ static bool cssd_undef_is_declaration(const char *name, const char *value)
        `text-decoration`) is not admitted. The next diff routes those shorthands through css_shorthand.c's
        expansion asking css_color_parse for the colour component. Its absence shows as such a shorthand
        computing every longhand it sets to its initial value. */
-    if (cssd_value_is_color(name)) {
+    if (css_property_value_is_color(name)) {
         CssColor scratch;
 
         return css_color_parse(value, strlen(value), &scratch);

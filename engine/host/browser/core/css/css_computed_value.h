@@ -368,8 +368,9 @@ bool css_resolved_ask(lxb_dom_element_t *el, const char *name);
    has to do it on the components, and a serialized colour has already crossed the boundary a page reads at.
    core/paint/box_paint.h is the first such caller and §16.2's serialization above is the other, so there is
    ONE road from a cascaded declaration to a used colour and the two answers cannot drift.
-   `name` must be one §9 puts in its unconditional used-value list and must not be `box-shadow`, which is the
-   one member of that list that is not a `<color>`; both are asserted rather than answered around.
+   This is the PAINTER's entry: `name` must be a property whose whole value is `<color>`
+   (css_property_value_is_color), which is a different set from CSSOM §9's used-value list (§9 names no
+   `text-decoration-color`); §9's resolved colour is css_resolved_value's, which asserts its own list.
    ANSWERS FALSE where this engine has no used colour for the property at all — the crash at the site says
    which absence it is — and writes `out` only on a true answer. */
 bool css_used_color(lxb_dom_element_t *el, const char *name, CssColor *out);

@@ -27,6 +27,9 @@ void cssom_init(JSContext *ctx);
    the user-agent origin "is equivalent to unset" — which is answered as that keyword for §7 to resolve. */
 char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name);
 
+/* Whether the longhand `name`'s whole `Value:` line is `<color>`, over the longhands lexbor's registry types. */
+bool css_property_value_is_color(const char *name);
+
 /* Whether `el`'s style can be read now, the contract a computed-style read will take under a resting drive:
    true when the entered job's cascade record holds its author match (core/css/css_match_result.h), false
    ("not yet") when the build spent the drive's allowance and parked there, to continue at the next ask. The
