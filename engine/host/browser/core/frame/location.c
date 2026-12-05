@@ -1142,7 +1142,8 @@ static void loc_set_visit(JSContext *ctx, void *st, JSStepVisit *v)
 /* HTML §7.2.4's hash setter step 8, "if copyURL's fragment is thisURLFragment, then return", as a value to ask:
    IsStrictlyEqual of the hash getter over both URLs, which maps a null or empty fragment to "" and any other to
    "#" and its units, so it is equal exactly where the fragments are with null read as "". An unknown on either
-   side makes it a predicate over that unknown; otherwise it is the Boolean `same`, step 8's answer on the bytes.
+   side makes it a predicate over that unknown, whose example is the flow's (a pinned component read answers its
+   pin, not the address bytes); otherwise it is the Boolean `same`, step 8's answer on the bytes.
    `copy` holds step 7's result; `val` is the assigned value (borrowed). Owned. */
 static JSValue loc_hash_bailout(JSContext *ctx, JSValueConst val, const UrlRecord *copy, bool same)
 {
@@ -1162,18 +1163,6 @@ static JSValue loc_hash_bailout(JSContext *ctx, JSValueConst val, const UrlRecor
         JS_FreeValue(ctx, sp[1]);
         return JS_NewBool(ctx, same);
     }
-#if APICLIENT_DEV
-    if (concolic_is(sp[0]) && concolic_example_present(sp[0])) {
-        JSValue ex = concolic_example(ctx, sp[0]);
-        int got = JS_ToBool(ctx, ex);
-
-        JS_FreeValue(ctx, ex);
-        DCHECK(got == (int)same,
-               "§7.2.4 step 8's equality over the hash getters disagrees on its examples with the fragments step 7 "
-               "computed on the same bytes — the getter's mapping of a fragment is not the one this question "
-               "assumes");
-    }
-#endif
     return sp[0];
 }
 
