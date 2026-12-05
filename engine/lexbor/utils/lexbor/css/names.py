@@ -175,7 +175,7 @@ styles = {
     # https://drafts.csswg.org/css-text-3/
 
     "text-transform": {"values": ["none", "capitalize", "uppercase", "lowercase", "full-width", "full-size-kana"], "initial": "&(lxb_css_property_text_transform_t) {.type_case = LXB_CSS_TEXT_TRANSFORM_NONE, .full_width = LXB_CSS_PROPERTY__UNDEF, .full_size_kana = LXB_CSS_PROPERTY__UNDEF}"},
-    "text-align": {"values": ["start", "end", "left", "right", "center", "justify", "match-parent", "justify-all"], "initial": "&(lxb_css_property_text_align_t) {.type = LXB_CSS_TEXT_ALIGN_START}"},
+    "text-align": {"values": ["start", "end", "left", "right", "center", "justify", "match-parent", "justify-all"], "longhands": ["text-align-all", "text-align-last"], "initial": "&(lxb_css_property_text_align_t) {.type = LXB_CSS_TEXT_ALIGN_START}"},
     "text-align-all": {"values": ["start", "end", "left", "right", "center", "justify", "match-parent"], "initial": "&(lxb_css_property_text_align_all_t) {.type = LXB_CSS_TEXT_ALIGN_ALL_START}"},
     "text-align-last": {"values": ["auto", "start", "end", "left", "right", "center", "justify", "match-parent"], "initial": "&(lxb_css_property_text_align_last_t) {.type = LXB_CSS_TEXT_ALIGN_LAST_AUTO}"},
     "text-justify": {"values": ["auto", "none", "inter-word", "inter-character"], "initial": "&(lxb_css_property_text_justify_t) {.type = LXB_CSS_TEXT_JUSTIFY_AUTO}"},

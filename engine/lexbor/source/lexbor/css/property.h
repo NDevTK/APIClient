@@ -999,6 +999,14 @@ LXB_API lxb_status_t
 lxb_css_property_text_align_serialize(const void *style,
                                       lexbor_serialize_cb_f cb, void *ctx);
 
+LXB_API void *
+lxb_css_property_text_align_longhand(lxb_css_memory_t *memory, const void *style,
+                                     size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_text_align_compose(lxb_css_memory_t *memory,
+                                    const void *const *values, void **out);
+
 /* Text-align-all. */
 
 LXB_API void *

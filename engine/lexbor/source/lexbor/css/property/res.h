@@ -28,6 +28,11 @@ static const uintptr_t lxb_css_property_overflow_longhands[2] = {
     LXB_CSS_PROPERTY_OVERFLOW_Y
 };
 
+static const uintptr_t lxb_css_property_text_align_longhands[2] = {
+    LXB_CSS_PROPERTY_TEXT_ALIGN_ALL,
+    LXB_CSS_PROPERTY_TEXT_ALIGN_LAST
+};
+
 static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_ENTRY] = 
 {
     {(lxb_char_t *) "#undef", 6, LXB_CSS_PROPERTY__UNDEF, lxb_css_property_state__undef,
@@ -266,7 +271,8 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      &(lxb_css_property_tab_size_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 8, .is_float = false}}}, NULL, 0, NULL, NULL},
     {(lxb_char_t *) "text-align", 10, LXB_CSS_PROPERTY_TEXT_ALIGN, lxb_css_property_state_text_align,
      lxb_css_property_text_align_create, lxb_css_property_text_align_destroy, lxb_css_property_text_align_serialize,
-     &(lxb_css_property_text_align_t) {.type = LXB_CSS_TEXT_ALIGN_START}, NULL, 0, NULL, NULL},
+     &(lxb_css_property_text_align_t) {.type = LXB_CSS_TEXT_ALIGN_START},
+     lxb_css_property_text_align_longhands, 2, lxb_css_property_text_align_longhand, lxb_css_property_text_align_compose},
     {(lxb_char_t *) "text-align-all", 14, LXB_CSS_PROPERTY_TEXT_ALIGN_ALL, lxb_css_property_state_text_align_all,
      lxb_css_property_text_align_all_create, lxb_css_property_text_align_all_destroy, lxb_css_property_text_align_all_serialize,
      &(lxb_css_property_text_align_all_t) {.type = LXB_CSS_TEXT_ALIGN_ALL_START}, NULL, 0, NULL, NULL},
