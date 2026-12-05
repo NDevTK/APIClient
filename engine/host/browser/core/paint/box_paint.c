@@ -41,6 +41,7 @@
                                          the cascade does not hold for a table box under either border model */
 #include "core/paint/box_paint.h"
 #include "core/paint/display_list.h"
+#include "core/paint/svg_paint.h"
 #include "core/paint/paint_order.h"
 #include "core/layout/layout_job.h"   /* the resting drive the next offer's asks are made under */
 #include "solver/metrics.h"
@@ -669,7 +670,7 @@ static bool bp_replaced_canvas(BpState *st, lxb_dom_element_t *el)
  * the walk and keeps the prefix, and an image nobody fetched is not that — it is a box that contributed no
  * ink, exactly as a `background-color: transparent` does.
  *
- * NAMED RESIDUAL — FOUR OF THE SIX REPLACED ELEMENTS CONTRIBUTE NO INK (`svg`: no SVG painter), AS FOLLOWS.
+ * Named residual: three of the seven replaced elements contribute no ink, as follows.
  * WHAT IS NOT COVERED: an `iframe`'s replaced content is its child navigable's own rendering, which is a
  * SURFACE composed from a SECOND document's display list and is the one thing in this paragraph that
  * core/paint/display_list.h genuinely has no kind for. A `video`'s is HTML §15.4.1's "When a video element
@@ -706,10 +707,14 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
         bp_decline(st, BOX_PAINT_DECLINE_UNBUILT_REPLACED);
         return true;
     }
-    /* An outermost `svg` (SVG 2 §8.12): its content is SVG's own rendering model, which this engine does not
-       paint, so it declines for the same reason the three above do. */
+    /* An outermost `svg` (SVG 2 §8.12): its content is SVG's own rendering model, core/paint/svg_paint.h's. */
     if (n->ns == LXB_NS_SVG) {
-        bp_decline(st, BOX_PAINT_DECLINE_UNBUILT_REPLACED);
+        CssPx box[4];
+
+        bp_content_box_origin(el, &box[0], &box[1]);
+        box[2] = used_value_content_px(el, false);
+        box[3] = used_value_content_px(el, true);
+        if (svg_paint_outermost(el, box, st->out) == 0) bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
         return true;
     }
     DFAIL("CSS 2.1 §E.2 \"Painting order\"'s \"the replaced content, atomically\" was offered for an element "

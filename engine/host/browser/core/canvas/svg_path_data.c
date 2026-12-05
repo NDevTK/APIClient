@@ -12,15 +12,15 @@
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 typedef struct {
-    JSContext *ctx;
-    JSValueConst path;
+    const SvgPathSink *sink;
+    void *user;
+    double cur_x, cur_y;        /* the current point, as the sink's path would hold it */
+    double start_x, start_y;    /* the current subpath's initial point, where a closepath returns */
     const char *p;              /* the cursor; the string is NUL-terminated */
     /* SVG 2 §9.3.6's and SVG 2 §9.3.7's reflected control point: "the first control point is assumed to be the reflection
        of the second control point on the previous command relative to the current point. (If there is no
        previous command or if the previous command was not an C, c, S or s, assume the first control point is
-       coincident with the current point.)" — the same rule with Q, q, T, t for the quadratic form. This is the
-       ONLY state the parse keeps that the path does not; the current point is read back off the path's own
-       header so there is no second copy of it to disagree. */
+       coincident with the current point.)" — the same rule with Q, q, T, t for the quadratic form. */
     double ctrl_x, ctrl_y;
     bool cubic_ctrl;            /* the previous command was C, c, S or s */
     bool quad_ctrl;             /* the previous command was Q, q, T or t */
@@ -122,8 +122,15 @@ static bool sp_flag(SvgPathParser *s, bool *out)
     return false;
 }
 
-static double sp_cur_x(SvgPathParser *s) { return canvas_path_header(s->ctx, s->path, CANVAS_PATH_CUR_X); }
-static double sp_cur_y(SvgPathParser *s) { return canvas_path_header(s->ctx, s->path, CANVAS_PATH_CUR_Y); }
+static double sp_cur_x(SvgPathParser *s) { return s->cur_x; }
+static double sp_cur_y(SvgPathParser *s) { return s->cur_y; }
+
+static void sp_line(SvgPathParser *s, double x, double y)
+{
+    s->sink->line_to(s->user, x, y);
+    s->cur_x = x;
+    s->cur_y = y;
+}
 
 /* SVG 2 §B.2.4 "Conversion from endpoint to center parameterization", with SVG 2 §B.2.5 "Correction of
    out-of-range radii" ahead of it and SVG 2 §9.5.1's two degenerate arms ahead of that. Emits the segment onto the path.
@@ -147,7 +154,7 @@ static void sp_arc(SvgPathParser *s, double rx, double ry, double phi_deg, bool 
     rx = fabs(rx); ry = fabs(ry);
     /* SVG 2 §B.2.5 step 1 and SVG 2 §9.5.1: "If either rx or ry is 0, then this arc is treated as a straight line segment
        (a 'lineto') joining the endpoints." */
-    if (rx == 0 || ry == 0) { canvas_path_line_to(s->ctx, s->path, x2, y2); return; }
+    if (rx == 0 || ry == 0) { sp_line(s, x2, y2); return; }
 
     phi = phi_deg * M_PI / 180.0;
     cp = cos(phi); sp_ = sin(phi);
@@ -170,7 +177,7 @@ static void sp_arc(SvgPathParser *s, double rx, double ry, double phi_deg, bool 
        clamp is for floating-point residue at the exactly-one-solution boundary, not for a case the algorithm
        allows. */
     if (num < 0) num = 0;
-    if (den == 0) { canvas_path_line_to(s->ctx, s->path, x2, y2); return; }
+    if (den == 0) { sp_line(s, x2, y2); return; }
     co = sqrt(num / den);
     if (large == sweep) co = -co;                                       /* "+ if fA != fS, − if fA = fS" */
     cxp =  co * (rx * y1p / ry);
@@ -207,16 +214,19 @@ static void sp_arc(SvgPathParser *s, double rx, double ry, double phi_deg, bool 
     /* HTML §4.12.5.1.6's ellipse method steps add a straight line from the last point to the arc's start
        point, which for this conversion IS the current point — so that line is degenerate by construction and
        the two algorithms compose without either knowing about the other. */
-    canvas_path_ellipse(s->ctx, s->path, cx, cy, rx, ry, phi, theta1, theta1 + dtheta, dtheta < 0);
+    s->sink->ellipse(s->user, cx, cy, rx, ry, phi, theta1, theta1 + dtheta, dtheta < 0);
+    s->cur_x = x2;
+    s->cur_y = y2;
 }
 
-void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
+void svg_path_data_walk(const char *d, const SvgPathSink *sink, void *user)
 {
     SvgPathParser s;
     char cmd = 0;
 
     DCHECK(d != NULL, "the SVG path data parser was given no string — its caller converts one first");
-    s.ctx = ctx; s.path = path; s.p = d;
+    s.sink = sink; s.user = user; s.p = d;
+    s.cur_x = s.cur_y = s.start_x = s.start_y = 0;
     s.ctrl_x = s.ctrl_y = 0; s.cubic_ctrl = s.quad_ctrl = false;
 
     /* SVG 2 §9.3.9's `svg_path::= wsp* (moveto (wsp* drawto_command)*)? wsp*` — a path that does not begin with a moveto
@@ -252,7 +262,8 @@ void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
             double x, y;
             if (!sp_coord_pair(&s, &x, &y)) return;
             if (rel) { x += cx0; y += cy0; }
-            canvas_path_move_to(ctx, path, x, y);
+            sink->move_to(user, x, y);
+            s.cur_x = s.start_x = x; s.cur_y = s.start_y = y;
             s.cubic_ctrl = s.quad_ctrl = false;
             cmd = rel ? 'l' : 'L';                  /* SVG 2 §9.3.3's implicit lineto for the following pairs */
             break;
@@ -262,14 +273,15 @@ void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
                one's first point, which is SVG 2 §9.3.4's "If a 'closepath' is followed immediately by any other
                command, then the next subpath starts at the same initial point as the current subpath" — so
                the two standards' closepaths are one act here rather than two. */
-            canvas_path_close_path(ctx, path);
+            sink->close(user);
+            s.cur_x = s.start_x; s.cur_y = s.start_y;
             s.cubic_ctrl = s.quad_ctrl = false;
             break;
         case 'L': case 'l': {
             double x, y;
             if (!sp_coord_pair(&s, &x, &y)) return;
             if (rel) { x += cx0; y += cy0; }
-            canvas_path_line_to(ctx, path, x, y);
+            sp_line(&s, x, y);
             s.cubic_ctrl = s.quad_ctrl = false;
             break;
         }
@@ -277,7 +289,7 @@ void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
             double x;
             if (!sp_coord(&s, &x)) return;
             if (rel) x += cx0;
-            canvas_path_line_to(ctx, path, x, cy0);
+            sp_line(&s, x, cy0);
             s.cubic_ctrl = s.quad_ctrl = false;
             break;
         }
@@ -285,7 +297,7 @@ void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
             double y;
             if (!sp_coord(&s, &y)) return;
             if (rel) y += cy0;
-            canvas_path_line_to(ctx, path, cx0, y);
+            sp_line(&s, cx0, y);
             s.cubic_ctrl = s.quad_ctrl = false;
             break;
         }
@@ -297,7 +309,8 @@ void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
             sp_comma_wsp(&s);
             if (!sp_coord_pair(&s, &x, &y)) return;
             if (rel) { x1 += cx0; y1 += cy0; x2 += cx0; y2 += cy0; x += cx0; y += cy0; }
-            canvas_path_bezier_curve_to(ctx, path, x1, y1, x2, y2, x, y);
+            sink->cubic_to(user, x1, y1, x2, y2, x, y);
+            s.cur_x = x; s.cur_y = y;
             s.ctrl_x = x2; s.ctrl_y = y2; s.cubic_ctrl = true; s.quad_ctrl = false;
             break;
         }
@@ -311,7 +324,8 @@ void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
                the current point. */
             if (s.cubic_ctrl) { x1 = 2 * cx0 - s.ctrl_x; y1 = 2 * cy0 - s.ctrl_y; }
             else { x1 = cx0; y1 = cy0; }
-            canvas_path_bezier_curve_to(ctx, path, x1, y1, x2, y2, x, y);
+            sink->cubic_to(user, x1, y1, x2, y2, x, y);
+            s.cur_x = x; s.cur_y = y;
             s.ctrl_x = x2; s.ctrl_y = y2; s.cubic_ctrl = true; s.quad_ctrl = false;
             break;
         }
@@ -321,7 +335,8 @@ void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
             sp_comma_wsp(&s);
             if (!sp_coord_pair(&s, &x, &y)) return;
             if (rel) { x1 += cx0; y1 += cy0; x += cx0; y += cy0; }
-            canvas_path_quadratic_curve_to(ctx, path, x1, y1, x, y);
+            sink->quad_to(user, x1, y1, x, y);
+            s.cur_x = x; s.cur_y = y;
             s.ctrl_x = x1; s.ctrl_y = y1; s.quad_ctrl = true; s.cubic_ctrl = false;
             break;
         }
@@ -331,7 +346,8 @@ void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
             if (rel) { x += cx0; y += cy0; }
             if (s.quad_ctrl) { x1 = 2 * cx0 - s.ctrl_x; y1 = 2 * cy0 - s.ctrl_y; }
             else { x1 = cx0; y1 = cy0; }
-            canvas_path_quadratic_curve_to(ctx, path, x1, y1, x, y);
+            sink->quad_to(user, x1, y1, x, y);
+            s.cur_x = x; s.cur_y = y;
             s.ctrl_x = x1; s.ctrl_y = y1; s.quad_ctrl = true; s.cubic_ctrl = false;
             break;
         }
@@ -366,4 +382,52 @@ void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
         }
         sp_comma_wsp(&s);
     }
+}
+
+/* The Path2D road: each command onto a canvas_path_new array, whose own closePath and ellipse steps are HTML
+   §4.12.5.1.6's. */
+typedef struct {
+    JSContext *ctx;
+    JSValueConst path;
+} SpCanvas;
+
+static void sp_canvas_move(void *u, double x, double y)
+{
+    SpCanvas *c = u;
+    canvas_path_move_to(c->ctx, c->path, x, y);
+}
+static void sp_canvas_line(void *u, double x, double y)
+{
+    SpCanvas *c = u;
+    canvas_path_line_to(c->ctx, c->path, x, y);
+}
+static void sp_canvas_quad(void *u, double cx, double cy, double x, double y)
+{
+    SpCanvas *c = u;
+    canvas_path_quadratic_curve_to(c->ctx, c->path, cx, cy, x, y);
+}
+static void sp_canvas_cubic(void *u, double c1x, double c1y, double c2x, double c2y, double x, double y)
+{
+    SpCanvas *c = u;
+    canvas_path_bezier_curve_to(c->ctx, c->path, c1x, c1y, c2x, c2y, x, y);
+}
+static void sp_canvas_ellipse(void *u, double cx, double cy, double rx, double ry, double rot, double a0, double a1,
+                              bool ccw)
+{
+    SpCanvas *c = u;
+    canvas_path_ellipse(c->ctx, c->path, cx, cy, rx, ry, rot, a0, a1, ccw);
+}
+static void sp_canvas_close(void *u)
+{
+    SpCanvas *c = u;
+    canvas_path_close_path(c->ctx, c->path);
+}
+
+void svg_path_data_parse(JSContext *ctx, JSValueConst path, const char *d)
+{
+    static const SvgPathSink SINK = { sp_canvas_move, sp_canvas_line, sp_canvas_quad, sp_canvas_cubic,
+                                      sp_canvas_ellipse, sp_canvas_close };
+    SpCanvas c = { ctx, path };
+
+    svg_path_data_walk(d, &SINK, &c);
 }

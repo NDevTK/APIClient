@@ -26,7 +26,26 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_CANVAS_SVG_PATH_DATA_H
 #define ENGINE_HOST_BROWSER_CORE_CANVAS_SVG_PATH_DATA_H
 
+#include <stdbool.h>
+
 #include "quickjs.h"
+
+/* Where the parse puts what it matched: SVG 2 §9.3's commands in absolute coordinates, `H` and `V` as lines, `S`
+   and `T` with their reflected control points, and an arc in HTML §4.12.5.1.6's ellipse parameters (SVG 2
+   §B.2.4's centre form; the sink's ellipse starts at the current point). A closepath leaves the current point at
+   the subpath's initial point, where SVG 2 §9.3.4 starts the next subpath. */
+typedef struct {
+    void (*move_to)(void *user, double x, double y);
+    void (*line_to)(void *user, double x, double y);
+    void (*quad_to)(void *user, double cx, double cy, double x, double y);
+    void (*cubic_to)(void *user, double c1x, double c1y, double c2x, double c2y, double x, double y);
+    void (*ellipse)(void *user, double cx, double cy, double rx, double ry, double rotation, double start_angle,
+                    double end_angle, bool counterclockwise);
+    void (*close)(void *user);
+} SvgPathSink;
+
+/* Parse `d` (NUL-terminated) into `sink`, stopping before the first error as svg_path_data_parse does. */
+void svg_path_data_walk(const char *d, const SvgPathSink *sink, void *user);
 
 /* Parse `d` and build what it describes onto `path`, which must be a canvas_path_new array. `d` is
    NUL-terminated. The path is left holding every segment the grammar matched before the first error, which for

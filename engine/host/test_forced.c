@@ -50088,6 +50088,64 @@ TF_UNIT void box_paint_underline_selftest(JSContext *ctx, lxb_html_document_t *d
     raster_surface_free(&s);
 }
 
+/* SVG 2's rendering model through core/paint/svg_paint.h: viewBox scaling, a rounded rect, a circle, a stroke with
+   round caps, a polygon, a use of a rect in defs, a group's opacity, a transform, and a nested shape clipped by its
+   viewport. Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/svg.html in the lane scratchpad,
+   whose first two svg elements and third are the markup below). */
+TF_UNIT void box_paint_svg_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char SRC[] =
+        "(function () { var d = document.createElement('div');"
+        " d.setAttribute('style', 'position:absolute;left:0;top:0;width:400px;height:300px;background:#ffffff');"
+        " d.innerHTML = '<svg style=\"position:absolute;left:10px;top:10px\" width=\"200\" height=\"100\""
+        " viewBox=\"0 0 100 50\" fill=\"#0000ff\"><defs><rect id=\"sq\" width=\"8\" height=\"8\" fill=\"#ff00ff\"/>"
+        "</defs><rect x=\"5\" y=\"5\" width=\"30\" height=\"20\" rx=\"5\"/><circle cx=\"60\" cy=\"15\" r=\"10\""
+        " fill=\"#ff0000\"/><path d=\"M5 40 L45 40\" stroke=\"#00ff00\" stroke-width=\"4\" stroke-linecap=\"round\"/>"
+        "<polygon points=\"80,30 95,45 65,45\" fill=\"#000000\"/><use href=\"#sq\" x=\"85\" y=\"2\"/>"
+        "<g opacity=\"0.5\"><rect x=\"55\" y=\"35\" width=\"8\" height=\"8\" fill=\"#ff0000\"/></g></svg>"
+        "<svg style=\"position:absolute;left:10px;top:150px\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\""
+        " width=\"80\" height=\"80\" fill=\"none\" stroke=\"#000000\" stroke-width=\"10\""
+        " transform=\"translate(50 50) scale(0.5) translate(-50 -50)\"/><ellipse cx=\"50\" cy=\"50\" rx=\"200\""
+        " ry=\"10\" fill=\"#00ff00\"/></svg>';"
+        " document.body.appendChild(d); globalThis.svgTest = d; return 0; })()";
+    static const TfPaintSample SAMPLE[] = {
+        { 22, 22, 0xffffff, "SVG 2 §10.2: rx does not round the rect's corner (radius 5 at a viewBox scale of 2)" },
+        { 50, 40, 0x0000ff, "SVG 2 §8.2: the rect is not filled at its viewBox-scaled place" },
+        { 130, 40, 0xff0000, "SVG 2 §10.3: the circle is not filled in its own fill" },
+        { 113, 23, 0xffffff, "SVG 2 §10.3: the circle fills its bounding box's corner" },
+        { 17, 90, 0x00ff00, "SVG 2 §13.5.4: the round cap does not extend half the scaled width" },
+        { 14, 90, 0xffffff, "SVG 2 §13.5.4: the round cap extends past half the scaled width" },
+        { 60, 85, 0xffffff, "SVG 2 §13.5.3: the stroke is wider than 4 user units at scale 2" },
+        { 60, 90, 0x00ff00, "SVG 2 §13.5: the stroke is not painted" },
+        { 170, 95, 0x000000, "SVG 2 §10.7: the polygon is not filled" },
+        { 145, 75, 0xffffff, "SVG 2 §10.7: the polygon fills outside its outline" },
+        { 188, 22, 0xff00ff, "SVG 2 §5.6: a use element does not render the rect it references from defs" },
+        { 128, 88, 0xff7f7f, "css-color-4 §3.3: a group's opacity does not blend its content" },
+        { 40, 185, 0x000000, "css-transforms-1 §6: the transform does not scale the stroke about the centre" },
+        { 60, 185, 0xffffff, "css-transforms-1 §6: the transformed rect's interior is painted" },
+        { 108, 200, 0x00ff00, "SVG 2 §10.4: the ellipse is not filled" },
+        { 112, 200, 0xffffff, "SVG 2 §6.8: the ellipse is not clipped to its svg viewport" },
+    };
+    lxb_dom_element_t *root = lxb_dom_document_element(lxb_dom_interface_document(dom));
+    DisplayList dl;
+    DisplayListRasterCount count;
+    BoxPaintCensus census;
+    RasterSurface s;
+    bool ok;
+
+    JS_FreeValue(ctx, tf_graph_program(ctx, SRC));
+    display_list_init(&dl);
+    ok = tf_box_paint(ctx, root, &dl, &census);
+    JS_FreeValue(ctx, tf_graph_program(ctx, "(function () { var d = svgTest; d.remove(); delete globalThis.svgTest; "
+                                            TF_HOME("d") " return 0; })()"));
+    CHECK(ok, "a paint of the fixture document with an svg appended stopped short");
+    raster_surface_init(&s, 400, 300);
+    display_list_raster(&dl, 1.0, &s, &count);
+    display_list_free(&dl);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "SVG");
+    raster_surface_free(&s);
+}
+
 TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *dom)
 {
     LayoutJob *job = layout_job_new();
@@ -56098,6 +56156,7 @@ int main(int argc, char **argv) {
     box_paint_radius_selftest(ctx, dom);
     box_paint_opacity_selftest(ctx, dom);
     box_paint_underline_selftest(ctx, dom);
+    box_paint_svg_selftest(ctx, dom);
     painted_frame_graph_selftest(ctx, dom);
     /* AND THE SAME ENTRY OVER TWO DOCUMENTS THIS FILE WRITES — the half that reaches
        `display_list_append`. It needs a RECORD on the element's document and no navigable at all; see the

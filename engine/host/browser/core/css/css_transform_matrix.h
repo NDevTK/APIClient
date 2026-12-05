@@ -103,6 +103,11 @@ CssTransformMatrix css_transform_matrix_current(lxb_dom_element_t *el);
    border box corner. False ("not yet") with the question suspended for the caller's drive. */
 bool css_transform_matrix_current_ask(lxb_dom_element_t *el);
 
+/* css-transforms-1 §2's transformation matrix of an SVG element (css_transform_category CSS_TRANSFORMABLE_SVG), in
+   its parent's user coordinate system (css-transforms-1 §6.4 "User coordinate space"): its composed list
+   bracketed by its transform-origin, which SVG 2 §6.8's user agent style sheet makes 0 0. */
+CssTransformMatrix css_transform_matrix_svg_local(lxb_dom_element_t *el);
+
 /* css-transforms-1 §4 "The transform-origin Property"'s used value on transformable `el`: its horizontal and
    vertical offsets from §5's reference box corner with percentages resolved against that box, and its Z
    offset, in `out[0..2]`. It is the resolved value CSSOM §9 reports ("a resolved value special case property

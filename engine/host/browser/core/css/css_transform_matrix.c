@@ -452,6 +452,32 @@ static bool css_tm_origin_used_ask(lxb_dom_element_t *el, CssTransformOrigin o)
            (o.y.kind == CSS_LENGTH_ABSOLUTE || css_tm_reference_size_ask(el, true));
 }
 
+CssTransformMatrix css_transform_matrix_svg_local(lxb_dom_element_t *el)
+{
+    CssTransformList list;
+    CssTransformMatrix3d m, t;
+    CssPx origin[3];
+    bool read_x = false, read_y = false;
+
+    DCHECK(el != NULL && css_transform_category(el) == CSS_TRANSFORMABLE_SVG,
+           "an SVG element's own transformation matrix was asked of an element SVG 2 does not lay out");
+    if (!css_transform_composed_list(el, &list)) return css_transform_matrix_identity();
+    css_tm_list_reads(&list, &read_x, &read_y);
+    if (read_x || read_y)
+        DFAIL("css-transforms-1 §7: a percentage translation on an SVG element is relative to §5's reference box, "
+              "SVG 2's view box, object or stroke bounding box. BUILD SVG 2 §8.10 \"Bounding boxes\" and the "
+              "nearest viewport's viewBox size as that reference box");
+    m = css_tm_of_list(&list, NULL);
+    css_transform_list_free(&list);
+    css_tm_origin_used(el, css_computed_transform_origin(el), origin);
+    t = css_tm4_translation(origin[0], origin[1], origin[2]);
+    m = css_tm4_multiply(&t, &m);
+    t = css_tm4_translation(css_px_scale(origin[0], -1.0), css_px_scale(origin[1], -1.0),
+                            css_px_scale(origin[2], -1.0));
+    m = css_tm4_multiply(&m, &t);
+    return css_tm4_flatten(&m);
+}
+
 void css_transform_origin_used(lxb_dom_element_t *el, CssPx out[3])
 {
     DCHECK(el != NULL && out != NULL && css_transform_is_transformable(el),
