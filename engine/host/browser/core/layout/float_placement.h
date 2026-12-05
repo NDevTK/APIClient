@@ -25,6 +25,13 @@ bool float_placement_ask(lxb_dom_element_t *f, FlowFloatBox *out);
    which defers to the fill for such a float. */
 bool float_placement_place_at(lxb_dom_element_t *f, CssPx top, FlowFloatBox *out);
 
+/* The margin boxes of `v[0..n)`, the first `n` floats of `el`'s block formatting context, into `out`, placed as
+   `float_placement_ask` places them but with `frame_top` as `el`'s top content edge and nothing recorded: the
+   placement a caller deciding that edge tests before recording it. A float already placed keeps its record. False
+   ("not yet") when a measurement was deferred. No float not yet placed may sit on a line (asserted). */
+bool float_placement_trial(lxb_dom_element_t *el, CssPx frame_top, lxb_dom_element_t *const *v, size_t n,
+                           FlowFloatBox *out);
+
 /* The width of float `f`'s margin box. False ("not yet") when its shrink-to-fit measurement, or one on §10.1's
    chain of its containing blocks' widths, was deferred; once true, that chain's widths read without a drive. */
 bool float_placement_margin_width_ask(lxb_dom_element_t *f, CssPx *out);

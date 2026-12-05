@@ -74,9 +74,10 @@ bool float_placement_margin_width_ask(lxb_dom_element_t *f, CssPx *out)
 
 /* §9.5.1's placement of float `f`, given the margin boxes of every earlier float of its context (`placed`, `n`
    of them), from `*start` in the context root's frame when the line box fill states it, else from where §9.4.1's
-   stack stands at the float. */
+   stack stands at the float, its containing block's top content edge being `frame_at` when that block is
+   `frame_el` and the recorded one otherwise. */
 static bool get_place(lxb_dom_element_t *f, lxb_dom_element_t *root, const FlowFloatBox *placed, size_t n,
-                      const CssPx *start_at, FlowFloatBox *out)
+                      const CssPx *start_at, const lxb_dom_element_t *frame_el, CssPx frame_at, FlowFloatBox *out)
 {
     lxb_dom_element_t *cb = block_flow_static_position_containing_block(f);
     CssPx start, frame_top = css_px(0.0), cb_left, cb_right, y, w, h, ignored;
@@ -100,10 +101,14 @@ static bool get_place(lxb_dom_element_t *f, lxb_dom_element_t *root, const FlowF
         y = *start_at;
     } else {
         if (!block_flow_float_top_ask(f, &start)) return false;
-        CHECKF(flow_placement_bfc_frame_peek(cb, &frame_top),
-               "%s, in %s: the walk of this float's containing block answered the float's place and recorded no "
-               "top content edge in its formatting context; every walk with a placement record held writes one",
-               box_subject(f, fbuf, sizeof fbuf), box_subject(cb, cbuf, sizeof cbuf));
+        if (cb == frame_el) {
+            frame_top = frame_at;
+        } else {
+            CHECKF(flow_placement_bfc_frame_peek(cb, &frame_top),
+                   "%s, in %s: the walk of this float's containing block answered the float's place and recorded "
+                   "no top content edge in its formatting context; every walk with a placement record held writes "
+                   "one", box_subject(f, fbuf, sizeof fbuf), box_subject(cb, cbuf, sizeof cbuf));
+        }
         y = css_px_add(frame_top, start);
     }
     cb_left = float_placement_content_left(cb, root);
@@ -170,14 +175,14 @@ static bool get_place_through(lxb_dom_element_t *f, const CssPx *start_at, FlowF
     for (i = 0; i <= k; i++) {
         if (flow_placement_float_box_peek(v[i], &boxes[i])) continue;
         if (i == k && start_at != NULL) {
-            if (!get_place(v[i], root, boxes, i, start_at, &boxes[i])) goto not_yet;
+            if (!get_place(v[i], root, boxes, i, start_at, NULL, css_px(0.0), &boxes[i])) goto not_yet;
         } else if (block_flow_float_on_line(v[i])) {
             if (!block_flow_walk_ask(block_flow_static_position_containing_block(v[i]))) goto not_yet;
             CHECKF(flow_placement_float_box_peek(v[i], &boxes[i]),
                    "%s: its containing block's walk ran its line boxes and did not place this float on one",
                    box_subject(v[i], fbuf, sizeof fbuf));
             continue;
-        } else if (!get_place(v[i], root, boxes, i, NULL, &boxes[i])) {
+        } else if (!get_place(v[i], root, boxes, i, NULL, NULL, css_px(0.0), &boxes[i])) {
             goto not_yet;
         }
         flow_placement_float_box_record(v[i], boxes[i]);
@@ -202,6 +207,25 @@ bool float_placement_ask(lxb_dom_element_t *f, FlowFloatBox *out)
                                     "reads record their frames only there");
     if (flow_placement_float_box_peek(f, out)) return true;
     return get_place_through(f, NULL, out);
+}
+
+bool float_placement_trial(lxb_dom_element_t *el, CssPx frame_top, lxb_dom_element_t *const *v, size_t n,
+                           FlowFloatBox *out)
+{
+    lxb_dom_element_t *root;
+    size_t i;
+    char fbuf[160];
+
+    DCHECK(el != NULL && (v != NULL || n == 0) && out != NULL, "a trial placement was asked with nothing to place");
+    CHECK(flow_placement_is_held(), "§9.5.1's trial placement was asked with no placement record held");
+    root = block_flow_context_root(el);
+    for (i = 0; i < n; i++) {
+        if (flow_placement_float_box_peek(v[i], &out[i])) continue;
+        DCHECKF(!block_flow_float_on_line(v[i]), "%s sits on a line and is not placed, and a trial placement places "
+                "no line box fill; its caller refuses such a float", box_subject(v[i], fbuf, sizeof fbuf));
+        if (!get_place(v[i], root, out, i, NULL, el, frame_top, &out[i])) return false;
+    }
+    return true;
 }
 
 bool float_placement_place_at(lxb_dom_element_t *f, CssPx top, FlowFloatBox *out)
