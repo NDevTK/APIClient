@@ -873,6 +873,13 @@ int JS_HasProperty(JSContext *ctx, JSValueConst obj, JSAtom prop)
         return false;
     p = JS_VALUE_GET_OBJ(obj);
     for(;;) {
+        if (unlikely(p->class_id == JS_CLASS_CONCOLIC)) {
+            /* An unknown's [[HasProperty]] answers an unknown Boolean (the routed GP_HAS request's concolic
+               arm), which this int cannot carry. The release arm answers as the cell's representation would. */
+            DFAIL("a C membership test reached an unknown, whose [[HasProperty]] is an unknown Boolean: route this "
+                  "caller onto the GP_HAS request, as Reflect.has is");
+            return true;
+        }
         if (p->is_exotic) {
             const JSClassExoticMethods *em = ctx->rt->class_array[p->class_id].exotic;
             if (em && em->has_property) {

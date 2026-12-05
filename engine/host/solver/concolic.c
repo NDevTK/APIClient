@@ -10468,7 +10468,8 @@ JSValue concolic_has_property_hook(JSContext *ctx, JSValueConst obj, JSValueCons
     JSValue example = JS_UNDEFINED;
     ConcolicExState st;
 
-    if (!concolic_is(obj)) return JS_UNINITIALIZED;
+    CHECK(concolic_is(obj), "the `in` hook was asked of an object that is not unknown; the engine asks it only of "
+                            "a value carrying JS_TAG_CONCOLIC");
     st = concolic_example_state(obj);
     if (st == CONCOLIC_EX_HELD || st == CONCOLIC_EX_DETERMINED) {
         JSValue ex = concolic_example(ctx, obj);
@@ -10528,12 +10529,6 @@ JSValue concolic_chain_holds_hook(JSContext *ctx, JSValueConst link, JSValueCons
     r = concolic_new_derived(ctx, "[[GetPrototypeOf]] chain holds", ops, 2, example);
     concolic_type_state(r, CTY_BOOLEAN);   /* §7.3.21 and §20.1.3.3 each return a Boolean */
     return r;
-}
-
-/* `x in concolic` / property existence: a concolic collection "has" any key, so a membership gate still runs. */
-static int concolic_exotic_has(JSContext *ctx, JSValueConst obj, JSAtom atom) {
-    (void)ctx; (void)atom;
-    return JS_GetConcolicRecord(obj) != NULL;
 }
 
 /* ── The record's own surface ────────────────────────────────────────────────────────────────────────────────
@@ -11219,7 +11214,6 @@ static JSClassExoticMethods g_concolic_exotic = {
        an immutable prototype exotic object): where it is extensible its prototype is V after the set whichever
        arm step 2's SameValue takes, so the ordinary path writes V to the record's own link. */
     .prototype_slot_settable = true,
-    .has_property = concolic_exotic_has,
     /* The lookup is a slot read of this value's own example and a derivation composed in this file, so it runs
        no page code by construction, which lets the engine's accessor walk and COW slot read run it from C. */
     .get_own_property_no_user_code = true,

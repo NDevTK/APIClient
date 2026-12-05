@@ -35982,6 +35982,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         int hres;
                         DCHECK(hp->class_id != JS_CLASS_PROXY,
                                "a Proxy reaches the trap branch above, never the ordinary walk");
+                        if (js_value_is_concolic(hobj)) {
+                            /* §7.3.11 HasProperty over an unknown link, whether the request started on it or
+                               walked onto it: whether it holds the key is unknown, an unknown Boolean the one
+                               hook `k in u` asks also answers, so a branch over it forks. */
+                            JSValue hk = JS_AtomToValue(ctx, ir.gp_atom);
+
+                            if (unlikely(JS_IsException(hk))) JUMP(getprop_throw);
+                            ret_val = g_concolic.has_property(ctx, hobj, hk);
+                            JS_FreeValue(ctx, hk);
+                            if (unlikely(JS_IsException(ret_val))) JUMP(getprop_throw);
+                            JUMP(do_has_answered);
+                        }
                         if (hem && hem->has_property) {
                             /* the class defines its OWN [[HasProperty]] — a module namespace answers from
                                [[Exports]] (10.4.6.4) and must not read the binding, which is what makes an
@@ -45335,12 +45347,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JUMP(exception);
             }
             if (unlikely(js_value_is_concolic(sp[-1]))) {
-                /* Over an unknown object whether it holds the key is unknown, so a branch over the answer forks;
-                   the class's [[HasProperty]] answers true for every key, which would delete the absent arm. */
+                /* Over an unknown object whether it holds the key is unknown, so a branch over the answer forks.
+                   Asked here rather than through the routed request's arm so an unknown key reaches the hook as
+                   itself, not as the atom of its shape. */
                 JSValue hb;
 
                 hb = g_concolic.has_property(ctx, sp[-1], sp[-2]);
-                DCHECK(!JS_IsUninitialized(hb), "the `in` hook declined an operand that is unknown");
                 if (JS_IsException(hb)) JUMP(exception);
                 JS_FreeValue(ctx, sp[-2]);
                 JS_FreeValue(ctx, sp[-1]);

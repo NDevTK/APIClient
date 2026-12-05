@@ -3343,7 +3343,8 @@ typedef struct JSConcolicHooks {
     JSValue (*import_namespace)(JSContext *ctx, JSValueConst specifier);
     /* 13.10.1's `key in obj` over an unknown `obj`: whether it holds the key is the value's own fact, so the answer
        is an unknown boolean derived from both operands, whose example is HasProperty over `obj`'s example where
-       the flow holds one. JS_UNINITIALIZED when `obj` is not concolic. */
+       the flow holds one. Asked of an unknown `obj` by `in` and by the routed [[HasProperty]] (Reflect.has, a
+       walk onto an unknown link), with `key` the property key. */
     JSValue (*has_property)(JSContext *ctx, JSValueConst obj, JSValueConst key);
     /* §7.3.21 OrdinaryHasInstance ( ctor, instance ) step 6 and §20.1.3.3 Object.prototype.isPrototypeOf ( value )
        step 3 at an unknown `link`: whether `target` is `link` or on its chain is the value's own fact, so the walk's
