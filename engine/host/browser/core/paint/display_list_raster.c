@@ -1121,8 +1121,10 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
 void display_list_raster(const DisplayList *dl, double device_px_per_css_px, RasterSurface *surface,
                          DisplayListRasterCount *count)
 {
-    /* css-color-4 §3.3's offscreen images, one per open group, innermost last; `target` is where marks go. */
-    RasterSurface *group = NULL, *target = surface;
+    /* css-color-4 §3.3's offscreen images, one per open group, innermost last. A mark draws into the innermost
+       open group, else into `base`; the array moves as it grows, so no pointer into it is kept across marks. */
+    RasterSurface *const base = surface;
+    RasterSurface *group = NULL;
     double *group_opacity = NULL;
     size_t i, depth = 0, cap = 0;
 
@@ -1145,7 +1147,7 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
     for (i = 0; i < dl->n; i++) {
         const DisplayMark *m = &dl->v[i];
         double s = device_px_per_css_px;
-        RasterSurface *surface = target;
+        RasterSurface *dst = depth > 0 ? &group[depth - 1] : base;
 
         switch (m->kind) {
         case DISPLAY_MARK_GROUP_BEGIN:
@@ -1155,23 +1157,22 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
                 group_opacity = realloc(group_opacity, cap * sizeof *group_opacity);
                 CHECK(group != NULL && group_opacity != NULL, "out of memory growing the open paint groups");
             }
-            raster_surface_init(&group[depth], target->width, target->height);
+            raster_surface_init(&group[depth], base->width, base->height);
             group_opacity[depth] = m->opacity;
-            target = &group[depth++];
+            depth++;
             count->marks++;
             break;
         case DISPLAY_MARK_GROUP_END:
             DCHECKF(depth > 0, "display mark %zu closes a paint group none opened", i);
             if (depth == 0) { count->marks++; break; }
             depth--;
-            target = depth > 0 ? &group[depth - 1] : surface;
-            raster_surface_composite(target, &group[depth], group_opacity[depth]);
+            raster_surface_composite(depth > 0 ? &group[depth - 1] : base, &group[depth], group_opacity[depth]);
             raster_surface_free(&group[depth]);
             count->marks++;
             break;
         /* THE RECTANGLE KIND, WHOSE RECTANGLE IS ITS AREA. */
         case DISPLAY_MARK_FILL_RECT:
-            dlr_fill_mark(m, s, surface, count);
+            dlr_fill_mark(m, s, dst, count);
             count->marks++;
             break;
         /* THE CANVAS KIND, WHOSE RECTANGLE IS NOT READ AT ALL — display_list_raster.h's own paragraph and
@@ -1179,8 +1180,8 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
            intersection with a finite surface is the whole of that surface whatever region this user agent
            established. */
         case DISPLAY_MARK_FILL_CANVAS:
-            dlr_fill_rect(0.0, 0.0, (double)surface->width, (double)surface->height,
-                          &m->color, surface, count);
+            dlr_fill_rect(0.0, 0.0, (double)dst->width, (double)dst->height,
+                          &m->color, dst, count);
             count->marks++;
             break;
         /* THE BORDER KIND, WHICH IS UP TO FOUR FILLS AND ONE MARK. `marks` counts marks this rasterizer had
@@ -1189,7 +1190,7 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
            counted here and contributes nothing to `spans` and `pixels`, so the two numbers beside it are
            what say how much of it was drawn. */
         case DISPLAY_MARK_BORDER:
-            dlr_border(m, s, surface, count);
+            dlr_border(m, s, dst, count);
             count->marks++;
             break;
         /* THE GLYPH KIND, WHICH IS ONE FILL AND ONE MARK — and which is counted even where it lays nothing,
@@ -1197,7 +1198,7 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
            PROCESSED, so a U+0020 is a mark here that contributes to neither `spans` nor `pixels`, and those
            two beside it are what say how much of the text was drawn. */
         case DISPLAY_MARK_GLYPH:
-            dlr_glyph(m, s, surface, count);
+            dlr_glyph(m, s, dst, count);
             count->marks++;
             break;
         /* THE ONE ARM THAT NEEDS THE LIST AND NOT JUST THE MARK, which is `DisplayImage`'s ownership answer
@@ -1205,11 +1206,11 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
            here exactly as a glyph's code point is resolved against the face its mark names in the arm
            above. */
         case DISPLAY_MARK_IMAGE:
-            dlr_image(m, dl, s, surface, count);
+            dlr_image(m, dl, s, dst, count);
             count->marks++;
             break;
         case DISPLAY_MARK_PATH:
-            dlr_path(m, dl, s, surface, count);
+            dlr_path(m, dl, s, dst, count);
             count->marks++;
             break;
         }
