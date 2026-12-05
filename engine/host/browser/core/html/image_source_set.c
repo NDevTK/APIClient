@@ -732,7 +732,7 @@ static bool iss_source_size_value(JSContext *ctx, const char *text, size_t len, 
         res.length_px = iss_math_length;
         res.ctx = ctx;
         res.realm = ctx;
-        if (css_math_eval(text, len, &res, CSS_MATH_PROD_LENGTH, &v)) {
+        if (css_math_eval(text, len, &res, LXB_CSS_MATH_PRODUCTION_LENGTH, &v)) {
             /* THE FACT SET IS EMPTY HERE AND THAT IS media_query.h's LAYERING, not a drop. That header states
                it for `media_query_length_px`: "The answer is a plain `double` — the modelled EXAMPLE — ... the
                C side resolves and the concolic is minted at the JS boundary." A viewport-derived `sizes` value

@@ -72,13 +72,13 @@ typedef enum {
     CSS_NUMERIC_COMPONENT
 } CssNumericShape;
 
-/* One production, as a bit — the set is small and closed (CssMathProduction has ten members), so a bitmask is
+/* One production, as a bit — the set is small and closed (lxb_css_math_production_t has ten members), so a bitmask is
    the whole of it and there is no growth path that needs anything else. */
 #define CSS_NUMERIC_BIT(p) (1u << (unsigned)(p))
 
 /* WHICH NUMERIC PRODUCTIONS `name`'s value grammar NAMES, and where in the value they may stand. `name` is a
    property name as CSSOM serializes one — lower case, not a custom property.
-   `*productions` is a mask of CSS_NUMERIC_BIT(CssMathProduction), written on every path INCLUDING the
+   `*productions` is a mask of CSS_NUMERIC_BIT(lxb_css_math_production_t), written on every path INCLUDING the
    CSS_NUMERIC_NONE one, where it is zero. It is never left untouched: a caller that read a stale mask past a
    NONE answer would admit whatever the previous property admitted, which is the defect a written-nowhere field
    always is.

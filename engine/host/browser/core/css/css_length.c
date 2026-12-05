@@ -1350,11 +1350,11 @@ bool css_length_math_number(JSContext *realm, const CssFontMetrics *font, const 
 
     DCHECK(text != NULL && out != NULL, "a math function's number was asked of no text or into nowhere");
     n = strlen(text);
-    if (css_math_eval(text, n, &res, CSS_MATH_PROD_NUMBER, &v)) {
+    if (css_math_eval(text, n, &res, LXB_CSS_MATH_PRODUCTION_NUMBER, &v)) {
         *out = v.num.px;
         return true;
     }
-    if (!css_math_eval(text, n, &res, CSS_MATH_PROD_PERCENTAGE, &v)) return false;
+    if (!css_math_eval(text, n, &res, LXB_CSS_MATH_PRODUCTION_PERCENTAGE, &v)) return false;
     DCHECK(v.tree == NULL, "a <percentage> math function kept a calculation tree, which only a percentage "
                            "resolved against another type can need");
     *out = (v.pct_term ? v.pct : v.num.px) / 100.0;
@@ -1399,7 +1399,7 @@ bool css_length_parse(JSContext *realm, const CssFontMetrics *font, const char *
                resolves percentages against a `<length>` ("such as in width, where <percentage> is resolved
                against a <length>"), so `<length-percentage>` is the production asked for and `calc(25% + 50px)`
                is valid here for exactly the reason `width: 25%` is. */
-            if (css_math_eval(p, strlen(p), &res, CSS_MATH_PROD_LENGTH_PERCENTAGE, &v)) {
+            if (css_math_eval(p, strlen(p), &res, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE, &v)) {
                 /* §10.11 "Computed Value": "Where percentages are not resolved at computed-value time, they are
                    not resolved in math functions, e.g. calc(100% - 100% + 1px) resolves to calc(0% + 1px), not
                    to 1px." So a surviving percentage TERM is the whole test and the percentage's NUMBER is not
@@ -1473,7 +1473,7 @@ bool css_length_is_length_unit(const char *unit, size_t unit_len)
 /* §6's production over serialized text, with `want` naming which of the two questions below is being asked —
    both walks are identical apart from what a `<percentage>` and a math function answer, and writing them twice
    is how the two would come to disagree about `calc(2em)`. */
-static bool css_len_is(const char *value, CssMathProduction want)
+static bool css_len_is(const char *value, lxb_css_math_production_t want)
 {
     const char *p = value;
     char *end = NULL;
@@ -1495,18 +1495,18 @@ static bool css_len_is(const char *value, CssMathProduction want)
     if (*end == '%')
         /* §5.5's `<percentage>` is a SIBLING production of §6's `<length>` and never a `<length>`; it is one
            arm of `<length-percentage>`, which is the other question. */
-        return want == CSS_MATH_PROD_LENGTH_PERCENTAGE && end[1] == '\0';
+        return want == LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE && end[1] == '\0';
     return css_length_is_length_unit(end, strlen(end));
 }
 
 bool css_length_is_length(const char *value)
 {
-    return css_len_is(value, CSS_MATH_PROD_LENGTH);
+    return css_len_is(value, LXB_CSS_MATH_PRODUCTION_LENGTH);
 }
 
 bool css_length_is_length_percentage(const char *value)
 {
-    return css_len_is(value, CSS_MATH_PROD_LENGTH_PERCENTAGE);
+    return css_len_is(value, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE);
 }
 
 /* CSS Values §6's SNAP A LENGTH AS A LINE WIDTH, in the spec's own three steps, over the DEVICE PIXEL the realm

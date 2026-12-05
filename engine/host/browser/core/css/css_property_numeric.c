@@ -7,7 +7,7 @@
 #include "core/css/css_property_numeric.h"
 
 /* One production as a bit, spelled short so the table below is a list of GRAMMARS and not of macro names. */
-#define N_(p)  CSS_NUMERIC_BIT(CSS_MATH_PROD_##p)
+#define N_(p)  CSS_NUMERIC_BIT(LXB_CSS_MATH_PRODUCTION_##p)
 #define S_NONE CSS_NUMERIC_NONE
 #define S_WHOL CSS_NUMERIC_WHOLE
 #define S_COMP CSS_NUMERIC_COMPONENT

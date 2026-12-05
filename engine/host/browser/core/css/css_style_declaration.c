@@ -541,7 +541,7 @@ static char *cssd_math_specified(const char *name, char *value)
         char *s;
 
         if ((prods & CSS_NUMERIC_BIT(p)) == 0) continue;
-        s = css_math_specified_serialize(value, len, (CssMathProduction)p);
+        s = css_math_specified_serialize(value, len, (lxb_css_math_production_t)p);
         if (s != NULL) {
             free(value);
             return s;
@@ -599,7 +599,8 @@ static void cssd_decls_collect(CssDecls *d, const char *name, char *value, bool 
 
         (void)css_property_numeric(name, &prods);
         for (p = 0; !ok && (prods >> p) != 0; p++)
-            ok = (prods & CSS_NUMERIC_BIT(p)) != 0 && css_math_matches(value, strlen(value), (CssMathProduction)p);
+            ok = (prods & CSS_NUMERIC_BIT(p)) != 0 &&
+                 css_math_matches(value, strlen(value), (lxb_css_math_production_t)p);
         DCHECK(ok,
                "a MATH FUNCTION is entering a declaration block under a property whose grammar names no "
                "numeric production its css-values-4 §10.9 'Type Checking' type matches. css-values-4 §10 "
@@ -782,9 +783,10 @@ static bool cssd_undef_is_declaration(const char *name, const char *value)
        matches ANY of them (css-inline-3 §5.1's `line-height` is a `<number>` OR a `<length-percentage>`, and
        CSS Typed OM 1 §4.3.2 "Numeric Value Typing"'s algebra — which css-values-4 §10.9 links to by name —
        makes those disjoint). The loop is bounded by the MASK rather than by the last enum member, so a production
-       added to CssMathProduction after `CSS_MATH_PROD_LENGTH_PERCENTAGE` cannot silently fall outside it. */
+       added to lxb_css_math_production_t after `LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE` cannot silently fall
+       outside it. */
     for (p = 0; (prods >> p) != 0; p++)
-        if ((prods & CSS_NUMERIC_BIT(p)) && css_math_matches(value, strlen(value), (CssMathProduction)p))
+        if ((prods & CSS_NUMERIC_BIT(p)) && css_math_matches(value, strlen(value), (lxb_css_math_production_t)p))
             return true;
     /* THE VALUE CARRIES A MATH FUNCTION AND IS NOT ONE THAT MATCHES, and the two reasons for that are a page's
        mistake and an engine gap — so they are told apart rather than sharing an answer.

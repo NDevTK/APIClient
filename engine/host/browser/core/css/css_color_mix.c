@@ -312,7 +312,7 @@ static bool ccm_percentage(const char *text, const CcmComponent *m, double *out)
         *out = m->pct;
         return true;
     }
-    if (!m->math || !css_math_eval(text + m->start, m->end - m->start, &res, CSS_MATH_PROD_PERCENTAGE, &v))
+    if (!m->math || !css_math_eval(text + m->start, m->end - m->start, &res, LXB_CSS_MATH_PRODUCTION_PERCENTAGE, &v))
         return false;
     DCHECK(v.tree == NULL, "a <percentage> math function kept a calculation tree, which only a percentage "
                            "resolved against another type can need");

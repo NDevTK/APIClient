@@ -214,7 +214,7 @@ static bool img_is_angle(const char *w, size_t n)
 {
     size_t u;
 
-    if (css_math_is_lone_function(w, n)) return css_math_matches(w, n, CSS_MATH_PROD_ANGLE);
+    if (css_math_is_lone_function(w, n)) return css_math_matches(w, n, LXB_CSS_MATH_PRODUCTION_ANGLE);
     u = img_number_end(w, n);
     return u > 0 && u < n && css_angle_unit(w + u, n - u);
 }
@@ -235,7 +235,7 @@ static bool img_is_angle_percentage(const char *w, size_t n)
 {
     size_t u;
 
-    if (css_math_is_lone_function(w, n)) return css_math_matches(w, n, CSS_MATH_PROD_ANGLE_PERCENTAGE);
+    if (css_math_is_lone_function(w, n)) return css_math_matches(w, n, LXB_CSS_MATH_PRODUCTION_ANGLE_PERCENTAGE);
     u = img_number_end(w, n);
     if (u == 0 || u >= n) return false;
     if (n - u == 1 && w[u] == '%') return true;

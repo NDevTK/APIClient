@@ -2108,7 +2108,7 @@ static bool cv_line_height_of(lxb_dom_element_t *el, char *spec, CssLineHeight *
        the way to turn one production into the other silently: §5.1's `Value:` line is
        `<length-percentage [0,∞]>`, and `line-height: 120%` is the commonest declaration this property has. */
     if (!css_length_is_length_percentage(spec)) {
-        bool number_math = css_math_matches(spec, strlen(spec), CSS_MATH_PROD_NUMBER);
+        bool number_math = css_math_matches(spec, strlen(spec), LXB_CSS_MATH_PRODUCTION_NUMBER);
 
         free(spec);
         /* A math function of type `<number>` is in §5.1's grammar through `<number [0,∞]>`. */

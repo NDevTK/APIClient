@@ -102,7 +102,7 @@ static bool bs_angle(BsTok t)
     if (u > 0 && u < t.n && css_shorthand_number(t.s, u, &d) && css_angle_unit(t.s + u, t.n - u)) return true;
     if (memchr(t.s, '(', t.n) == NULL) return false;
     c = bs_dup(t);
-    ok = css_math_matches(c, t.n, CSS_MATH_PROD_ANGLE);
+    ok = css_math_matches(c, t.n, LXB_CSS_MATH_PRODUCTION_ANGLE);
     free(c);
     return ok;
 }

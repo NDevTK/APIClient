@@ -73,40 +73,6 @@ typedef struct CssMathTree CssMathTree;
    supports, counting the outermost function as one. */
 #define CSS_MATH_NESTING_SUPPORTED 256
 
-/* THE PRODUCTION A CALLER WANTS, which is BOTH §10.9.1's calculation context and §10.9's last rule's question.
-   They are one parameter because in the spec they are one fact: a math function "always inherits the
-   calculation context from wherever it is used", so the place that decides whether `25%` may be written is the
-   same place that decides whether the answer is a `<length>`.
-   §10.9's own note is why `<integer>` is here beside `<number>` rather than being a separate grammar:
-   "math functions that resolve to <number> can be used in any place that only accepts <integer>; the value is
-   rounded to the nearest integer as it resolves." */
-typedef enum {
-    CSS_MATH_PROD_NUMBER = 0,
-    CSS_MATH_PROD_INTEGER,
-    CSS_MATH_PROD_PERCENTAGE,
-    CSS_MATH_PROD_LENGTH,
-    CSS_MATH_PROD_ANGLE,
-    CSS_MATH_PROD_TIME,
-    CSS_MATH_PROD_FREQUENCY,
-    CSS_MATH_PROD_RESOLUTION,
-    CSS_MATH_PROD_FLEX,
-    CSS_MATH_PROD_LENGTH_PERCENTAGE,
-    /* §5.6 "Mixing Percentages and Dimensions" gives `<angle-percentage>` the same shape it gives
-       `<length-percentage>` — "Equivalent to [ <angle> | <percentage> ]" — so it is a production here for the
-       same reason that one is, and NOT a caller asking `<angle>` and `<percentage>` in turn.
-       THE REASON IS THE CONTEXT AND NOT A THIRD ALTERNATIVE, and getting that backwards is the one way to
-       misread this member. `calc(25% + 10deg)` DOES match the first disjunct: CSS Typed OM 1 §4.3.2 says a
-       type matches `<angle>` "if its only non-zero entry is «[ "angle" -> 1 ]»", and then "If the context in
-       which the value is used allows <percentage> values, and those percentages are resolved against another
-       type, then for the type to be considered matching it must either have a null percent hint, OR THE
-       PERCENT HINT MUST MATCH THE OTHER TYPE" — which in an `<angle-percentage>` position it does. What
-       DOES NOT WORK is asking `CSS_MATH_PROD_ANGLE`, because §10.9's `<percentage>` terminal reads
-       §10.9.1's calculation context to type the `25%` at all: a context that resolves percentages against
-       nothing types it "percent", and percent+angle has no consistent hint, so the CALCULATION's type is
-       failure. The banner above is the whole of it — the production a caller names IS the context. */
-    CSS_MATH_PROD_ANGLE_PERCENTAGE
-} CssMathProduction;
-
 /* §10.8's TWENTY-ONE FUNCTIONAL NOTATIONS, as one question. `rgb()` is a function and is not one of them, so a
    caller holding a FUNCTION token asks this before it asks anything else: a math function is a value of the
    numeric type its operands give it, and every other function is simply not that type. The name is the
@@ -123,7 +89,7 @@ bool css_math_is_function(const char *name, size_t len);
    knows what an `em` is on this element, and CSS Properties and Values API 1 §5.1's syntax components are
    asked at `@property` registration time where there IS no element. FALSE for a math function whose type is
    failure, for one whose type matches a different production, and for text that is not a math function. */
-bool css_math_matches(const char *text, size_t len, CssMathProduction want);
+bool css_math_matches(const char *text, size_t len, lxb_css_math_production_t want);
 
 /* §10.8 "Syntax" WITHOUT §10.9's last rule: is `text` ONE math function and nothing else, whatever type it
    resolves to? TRUE for `calc(1px + 1s)`, whose type is FAILURE and which `css_math_matches` therefore refuses
@@ -213,7 +179,7 @@ typedef struct {
    done here: NaN "is censored into a zero value" and a signed zero "does not escape a top-level calculation".
    An infinity is returned AS an infinity, for the caller's §10.12 step to clamp. */
 bool css_math_eval(const char *text, size_t len, const CssMathResolver *res,
-                   CssMathProduction want, CssMathValue *out);
+                   lxb_css_math_production_t want, CssMathValue *out);
 
 /* §10.11 "Computed Value": "The calculation tree is again simplified at used value time; with used value time
    information, a math function always simplifies down to a single numeric value." Every percentage leaf of
@@ -231,7 +197,7 @@ char *css_math_tree_serialize(const CssMathTree *tree);
    valid as `want`: §10.10.1 simplified with what is known before computed-value time, so §6.2's absolute
    units are in px and every other `<length>` unit keeps its own term (`calc(1em + 2px + 3em)` is
    `calc(4em + 2px)`). OWNED; NULL where `text` is not such a function. */
-char *css_math_specified_serialize(const char *text, size_t len, CssMathProduction want);
+char *css_math_specified_serialize(const char *text, size_t len, lxb_css_math_production_t want);
 
 /* The union of the environment facts `tree`'s leaves carry. */
 CssEnvSet css_math_tree_env(const CssMathTree *tree);

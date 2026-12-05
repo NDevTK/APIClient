@@ -84,7 +84,7 @@ static int fl_function(const char *w, size_t n, const char **args, size_t *args_
     return -1;
 }
 
-static bool fl_math(const char *w, size_t n, CssMathProduction want)
+static bool fl_math(const char *w, size_t n, lxb_css_math_production_t want)
 {
     char *copy;
     bool ok;
@@ -113,7 +113,7 @@ static bool fl_amount(const char *w, size_t n)
 
     if (css_shorthand_number(w, n, &d)) return d >= 0.0;
     if (n > 1 && w[n - 1] == '%' && css_shorthand_number(w, n - 1, &d)) return d >= 0.0;
-    return fl_math(w, n, CSS_MATH_PROD_NUMBER) || fl_math(w, n, CSS_MATH_PROD_PERCENTAGE);
+    return fl_math(w, n, LXB_CSS_MATH_PRODUCTION_NUMBER) || fl_math(w, n, LXB_CSS_MATH_PRODUCTION_PERCENTAGE);
 }
 
 static bool fl_angle(const char *w, size_t n)
@@ -124,7 +124,7 @@ static bool fl_angle(const char *w, size_t n)
     if (css_shorthand_number(w, n, &d)) return d == 0.0;
     while (u > 0 && isalpha((unsigned char)w[u - 1])) u--;
     if (u > 0 && u < n && css_shorthand_number(w, u, &d) && css_angle_unit(w + u, n - u)) return true;
-    return fl_math(w, n, CSS_MATH_PROD_ANGLE);
+    return fl_math(w, n, LXB_CSS_MATH_PRODUCTION_ANGLE);
 }
 
 static bool fl_color(const char *w, size_t n)

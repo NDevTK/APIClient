@@ -160,19 +160,20 @@ static bool css_tf_number(const char *s, const char *e, double *out)
    `<length>` leaves absolutized by the cascade's one resolver (core/css/css_length.h). `absolutize` false asks
    §10.9 "Type Checking"'s type alone and writes nothing. False is a type that does not match `want`. */
 static bool css_tf_math(JSContext *realm, const CssFontMetrics *font, bool absolutize, const char *s,
-                        const char *e, CssMathProduction want, double *out)
+                        const char *e, lxb_css_math_production_t want, double *out)
 {
     CssLengthMathLeaves leaves = { realm, font };
     CssMathResolver res = { css_length_math_leaf, &leaves, realm };
     CssMathValue v;
 
-    DCHECK(want == CSS_MATH_PROD_NUMBER || want == CSS_MATH_PROD_PERCENTAGE || want == CSS_MATH_PROD_ANGLE,
+    DCHECK(want == LXB_CSS_MATH_PRODUCTION_NUMBER || want == LXB_CSS_MATH_PRODUCTION_PERCENTAGE ||
+           want == LXB_CSS_MATH_PRODUCTION_ANGLE,
            "a transform argument asked a math function for a production css-transforms-2 §12 writes for none");
     if (!absolutize) return css_math_matches(s, (size_t)(e - s), want);
     if (!css_math_eval(s, (size_t)(e - s), &res, want, &v)) return false;
     DCHECK(v.tree == NULL, "a <number>, <percentage> or <angle> math function kept a calculation tree, which only "
                            "a percentage resolved against another type needs");
-    *out = want == CSS_MATH_PROD_PERCENTAGE && v.pct_term ? v.pct : v.num.px;
+    *out = want == LXB_CSS_MATH_PRODUCTION_PERCENTAGE && v.pct_term ? v.pct : v.num.px;
     if (v.num.env != CSS_ENV_NONE)
         DFAIL("a transform's <number> or <angle> math function derives from an environment fact (a viewport or "
               "font length divided out), and CssTransformFunction carries a plain double, so the fact would be "
@@ -261,7 +262,7 @@ static bool css_tf_length_valid(const char *s, const char *e)
     size_t ulen;
 
     if (memchr(s, '(', (size_t)(e - s)) != NULL)
-        return css_math_matches(s, (size_t)(e - s), CSS_MATH_PROD_LENGTH_PERCENTAGE);
+        return css_math_matches(s, (size_t)(e - s), LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE);
     /* The number ends where its digits, sign, dot and exponent do, as css_tf_angle splits a dimension. */
     while (p < e && (isdigit((unsigned char)*p) || *p == '+' || *p == '-' || *p == '.')) p++;
     if (p < e && (*p == 'e' || *p == 'E')) {
@@ -286,8 +287,8 @@ static bool css_tf_number_percentage(JSContext *realm, const CssFontMetrics *fon
                                      const char *s, const char *e, double *out)
 {
     if (memchr(s, '(', (size_t)(e - s)) != NULL) {
-        if (css_tf_math(realm, font, absolutize, s, e, CSS_MATH_PROD_NUMBER, out)) return true;
-        if (!css_tf_math(realm, font, absolutize, s, e, CSS_MATH_PROD_PERCENTAGE, out)) return false;
+        if (css_tf_math(realm, font, absolutize, s, e, LXB_CSS_MATH_PRODUCTION_NUMBER, out)) return true;
+        if (!css_tf_math(realm, font, absolutize, s, e, LXB_CSS_MATH_PRODUCTION_PERCENTAGE, out)) return false;
         if (absolutize) *out /= 100.0;
         return true;
     }
@@ -311,7 +312,7 @@ static bool css_tf_length_only(JSContext *realm, const CssFontMetrics *font, boo
     if (!math && e > s && e[-1] == '%') return false;
     if (!math && nonnegative && *s == '-') return false;
     if (!absolutize)
-        return math ? css_math_matches(s, (size_t)(e - s), CSS_MATH_PROD_LENGTH) : css_tf_length_valid(s, e);
+        return math ? css_math_matches(s, (size_t)(e - s), LXB_CSS_MATH_PRODUCTION_LENGTH) : css_tf_length_valid(s, e);
     if (!css_tf_length(realm, font, s, e, out)) return false;
     if (out->kind != CSS_LENGTH_ABSOLUTE) return false;
     if (nonnegative && out->px.px < 0.0) out->px = css_px(0.0);
@@ -355,7 +356,7 @@ static bool css_tf_args(JSContext *realm, const CssFontMetrics *font, bool absol
         case CSS_TF_ARG_NUMBER:
             DCHECK(n_num < CSS_TF_ARG_MAX, "a grammar row admits more numbers than CssTransformFunction holds");
             if (memchr(as, '(', (size_t)(ae - as)) != NULL
-                    ? !css_tf_math(realm, font, absolutize, as, ae, CSS_MATH_PROD_NUMBER, &fn->number[n_num])
+                    ? !css_tf_math(realm, font, absolutize, as, ae, LXB_CSS_MATH_PRODUCTION_NUMBER, &fn->number[n_num])
                     : !css_tf_number(as, ae, &fn->number[n_num]))
                 return false;
             n_num++;
@@ -389,7 +390,7 @@ static bool css_tf_args(JSContext *realm, const CssFontMetrics *font, bool absol
             DCHECK(n_ang < CSS_TF_ANGLE_MAX, "a grammar row admits more angles than CssTransformFunction holds");
             /* A math function computes to its canonical unit; a literal angle keeps the unit written. */
             if (memchr(as, '(', (size_t)(ae - as)) != NULL) {
-                if (!css_tf_math(realm, font, absolutize, as, ae, CSS_MATH_PROD_ANGLE, &fn->angle[n_ang]))
+                if (!css_tf_math(realm, font, absolutize, as, ae, LXB_CSS_MATH_PRODUCTION_ANGLE, &fn->angle[n_ang]))
                     return false;
                 memcpy(fn->angle_unit[n_ang], "deg", sizeof "deg");
             }

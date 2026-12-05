@@ -256,7 +256,7 @@ static bool val_name_is(const char *s, const char *lower)
    is a context that does not allow percentages to be mixed and the second is one that resolves them against a
    length — which CSS Typed OM 1 §4.3.2 makes the difference between a null and a hinted percent hint, and is
    why the production is passed down rather than the answers being ORed together afterwards. */
-static bool val_math_is(const ValLead *lead, const char *span, size_t span_len, CssMathProduction want)
+static bool val_math_is(const ValLead *lead, const char *span, size_t span_len, lxb_css_math_production_t want)
 {
     if (lead->type != LXB_CSS_SYNTAX_TOKEN_FUNCTION) return false;
     return css_math_matches(span, span_len, want);
@@ -266,7 +266,7 @@ static bool val_math_is(const ValLead *lead, const char *span, size_t span_len, 
 static bool val_is_number(const ValLead *lead, const char *span, size_t span_len)
 {
     if (lead->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION)
-        return val_math_is(lead, span, span_len, CSS_MATH_PROD_NUMBER);
+        return val_math_is(lead, span, span_len, LXB_CSS_MATH_PRODUCTION_NUMBER);
     return lead->type == LXB_CSS_SYNTAX_TOKEN_NUMBER;
 }
 
@@ -282,7 +282,7 @@ static bool val_is_integer(const ValLead *lead, const char *span, size_t span_le
        integer-valued operands to match this name, and `calc(1.5)` IS an `<integer>` here while the literal
        `1.5` is not — which is the spec's own asymmetry and not a looseness in this arm. */
     if (lead->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION)
-        return val_math_is(lead, span, span_len, CSS_MATH_PROD_INTEGER);
+        return val_math_is(lead, span, span_len, LXB_CSS_MATH_PRODUCTION_INTEGER);
     return lead->type == LXB_CSS_SYNTAX_TOKEN_NUMBER && !lead->is_float;
 }
 
@@ -290,7 +290,7 @@ static bool val_is_integer(const ValLead *lead, const char *span, size_t span_le
 static bool val_is_percentage(const ValLead *lead, const char *span, size_t span_len)
 {
     if (lead->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION)
-        return val_math_is(lead, span, span_len, CSS_MATH_PROD_PERCENTAGE);
+        return val_math_is(lead, span, span_len, LXB_CSS_MATH_PRODUCTION_PERCENTAGE);
     return lead->type == LXB_CSS_SYNTAX_TOKEN_PERCENTAGE;
 }
 
@@ -301,7 +301,7 @@ static bool val_is_percentage(const ValLead *lead, const char *span, size_t span
 static bool val_is_length(const ValLead *lead, const char *span, size_t span_len)
 {
     if (lead->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION)
-        return val_math_is(lead, span, span_len, CSS_MATH_PROD_LENGTH);
+        return val_math_is(lead, span, span_len, LXB_CSS_MATH_PRODUCTION_LENGTH);
     if (lead->type == LXB_CSS_SYNTAX_TOKEN_NUMBER) return lead->num == 0.0;
     if (lead->type != LXB_CSS_SYNTAX_TOKEN_DIMENSION) return false;
     return css_length_is_length_unit(val_text(lead), strlen(val_text(lead)));
@@ -323,7 +323,7 @@ static bool val_is_length(const ValLead *lead, const char *span, size_t span_len
 static bool val_is_length_percentage(const ValLead *lead, const char *span, size_t span_len)
 {
     if (lead->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION)
-        return val_math_is(lead, span, span_len, CSS_MATH_PROD_LENGTH_PERCENTAGE);
+        return val_math_is(lead, span, span_len, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE);
     return val_is_length(lead, span, span_len) || val_is_percentage(lead, span, span_len);
 }
 
@@ -333,7 +333,7 @@ static bool val_is_length_percentage(const ValLead *lead, const char *span, size
 static bool val_is_angle(const ValLead *lead, const char *span, size_t span_len)
 {
     if (lead->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION)
-        return val_math_is(lead, span, span_len, CSS_MATH_PROD_ANGLE);
+        return val_math_is(lead, span, span_len, LXB_CSS_MATH_PRODUCTION_ANGLE);
     if (lead->type != LXB_CSS_SYNTAX_TOKEN_DIMENSION) return false;
     return css_angle_unit(val_text(lead), strlen(val_text(lead)));
 }
@@ -342,7 +342,7 @@ static bool val_is_angle(const ValLead *lead, const char *span, size_t span_len)
 static bool val_is_time(const ValLead *lead, const char *span, size_t span_len)
 {
     if (lead->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION)
-        return val_math_is(lead, span, span_len, CSS_MATH_PROD_TIME);
+        return val_math_is(lead, span, span_len, LXB_CSS_MATH_PRODUCTION_TIME);
     if (lead->type != LXB_CSS_SYNTAX_TOKEN_DIMENSION) return false;
     return css_time_unit(val_text(lead), strlen(val_text(lead)));
 }
@@ -360,7 +360,7 @@ static bool val_is_resolution(const ValLead *lead, const char *span, size_t span
            the clamping "is, for math functions, only performed on the results of a TOP-LEVEL calculation", and
            a top-level result outside the range is clamped rather than making the value invalid — which is why
            §10.9's type question is the whole of the grammar question here. */
-        return val_math_is(lead, span, span_len, CSS_MATH_PROD_RESOLUTION);
+        return val_math_is(lead, span, span_len, LXB_CSS_MATH_PRODUCTION_RESOLUTION);
     if (lead->type != LXB_CSS_SYNTAX_TOKEN_DIMENSION) return false;
     if (!css_resolution_unit(val_text(lead), strlen(val_text(lead)))) return false;
     return lead->num >= 0.0;

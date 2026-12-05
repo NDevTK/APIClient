@@ -237,3 +237,176 @@ lxb_css_math_type_invert(const lxb_css_math_type_t *type)
 
     return out;
 }
+
+lxb_css_math_type_t
+lxb_css_math_type_added(const lxb_css_math_type_t *a, const lxb_css_math_type_t *b)
+{
+    lxb_css_math_type_t out;
+
+    return lxb_css_math_type_add(a, b, &out) ? out : lxb_css_math_type_failure();
+}
+
+lxb_css_math_type_t
+lxb_css_math_type_multiplied(const lxb_css_math_type_t *a, const lxb_css_math_type_t *b)
+{
+    lxb_css_math_type_t out;
+
+    return lxb_css_math_type_mul(a, b, &out) ? out : lxb_css_math_type_failure();
+}
+
+void
+lxb_css_math_type_make_consistent(lxb_css_math_type_t *base,
+                                  const lxb_css_math_type_t *input)
+{
+    /* The algorithm reads both percent hints, and a failure has none, so failure propagates before it. */
+    if (lxb_css_math_type_is_failure(base) || lxb_css_math_type_is_failure(input)) {
+        *base = lxb_css_math_type_failure();
+        return;
+    }
+
+    if (base->hint != LXB_CSS_MATH_HINT_NULL && input->hint != LXB_CSS_MATH_HINT_NULL
+        && base->hint != input->hint)
+    {
+        *base = lxb_css_math_type_failure();
+        return;
+    }
+
+    if (base->hint == LXB_CSS_MATH_HINT_NULL) {
+        base->hint = input->hint;
+    }
+}
+
+lxb_css_math_base_t
+lxb_css_math_type_percent_base(lxb_css_math_production_t want)
+{
+    switch (want) {
+        /* "If, in the context in which the math function containing this calculation is placed,
+           <percentage>s are resolved relative to another type of value (such as in width, where <percentage>
+           is resolved against a <length>), and that other type is not <number>, the type is determined as the
+           other type, but with a percent hint set to that other type." */
+        case LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE:
+            return LXB_CSS_MATH_BASE_LENGTH;
+
+        case LXB_CSS_MATH_PRODUCTION_ANGLE_PERCENTAGE:
+            return LXB_CSS_MATH_BASE_ANGLE;
+
+        /* "Otherwise, the type is «["percent" → 1]», with a percent hint of "percent"." Whether that type then
+           matches is lxb_css_math_type_matches's question. */
+        default:
+            return LXB_CSS_MATH_BASE_PERCENT;
+    }
+}
+
+bool
+lxb_css_math_type_only(const lxb_css_math_type_t *type, lxb_css_math_base_t base)
+{
+    for (unsigned i = 0; i < LXB_CSS_MATH_BASE__LAST_ENTRY; i++) {
+        if (type->exp[i] != (i == (unsigned) base ? 1 : 0)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool
+lxb_css_math_type_no_entries(const lxb_css_math_type_t *type)
+{
+    for (unsigned i = 0; i < LXB_CSS_MATH_BASE__LAST_ENTRY; i++) {
+        if (type->exp[i] != 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/* A dimension `base` in a context that resolves percentages against it may carry that base as its hint
+   (§4.3.2: "the percent hint must match the other type"); anywhere else its hint must be null. */
+static bool
+lxb_css_math_type_only_hinted(const lxb_css_math_type_t *type, lxb_css_math_base_t base,
+                              bool mixes)
+{
+    return lxb_css_math_type_only(type, base)
+           && (type->hint == LXB_CSS_MATH_HINT_NULL || (mixes && type->hint == (int) base));
+}
+
+bool
+lxb_css_math_type_matches(const lxb_css_math_type_t *type,
+                          lxb_css_math_production_t want)
+{
+    DCHECK(!lxb_css_math_type_is_failure(type),
+           "§10.9's last rule was asked to match §4.3.2's failure against a production; §10.9 makes a failure "
+           "invalid before any production is matched, so the caller skipped that rule");
+
+    switch (want) {
+        case LXB_CSS_MATH_PRODUCTION_NUMBER:
+        case LXB_CSS_MATH_PRODUCTION_INTEGER:
+            return lxb_css_math_type_no_entries(type) && type->hint == LXB_CSS_MATH_HINT_NULL;
+
+        /* "A type matches <percentage> if its only non-zero entry is «[ "percent" → 1 ]», and its percent hint
+           is either null or "percent"." */
+        case LXB_CSS_MATH_PRODUCTION_PERCENTAGE:
+            return lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_PERCENT, true);
+
+        case LXB_CSS_MATH_PRODUCTION_LENGTH:
+            return lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_LENGTH, false);
+
+        case LXB_CSS_MATH_PRODUCTION_ANGLE:
+            return lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_ANGLE, false);
+
+        case LXB_CSS_MATH_PRODUCTION_TIME:
+            return lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_TIME, false);
+
+        case LXB_CSS_MATH_PRODUCTION_FREQUENCY:
+            return lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_FREQUENCY, false);
+
+        case LXB_CSS_MATH_PRODUCTION_RESOLUTION:
+            return lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_RESOLUTION, false);
+
+        case LXB_CSS_MATH_PRODUCTION_FLEX:
+            return lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_FLEX, false);
+
+        /* "A type matches <length-percentage> if it matches <length> or matches <percentage>. Same for
+           <angle-percentage>, <time-percentage>, etc." */
+        case LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE:
+            return lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_LENGTH, true)
+                   || lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_PERCENT, true);
+
+        case LXB_CSS_MATH_PRODUCTION_ANGLE_PERCENTAGE:
+            return lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_ANGLE, true)
+                   || lxb_css_math_type_only_hinted(type, LXB_CSS_MATH_BASE_PERCENT, true);
+    }
+
+    DFAILF("a math type was matched against production %d, outside lxb_css_math_production_t", (int) want);
+
+    return false;
+}
+
+bool
+lxb_css_math_type_is_valid(const lxb_css_math_type_t *type,
+                           lxb_css_math_production_t ctx)
+{
+    static const lxb_css_math_production_t of[] = {
+        LXB_CSS_MATH_PRODUCTION_NUMBER, LXB_CSS_MATH_PRODUCTION_PERCENTAGE,
+        LXB_CSS_MATH_PRODUCTION_LENGTH, LXB_CSS_MATH_PRODUCTION_ANGLE,
+        LXB_CSS_MATH_PRODUCTION_TIME, LXB_CSS_MATH_PRODUCTION_FREQUENCY,
+        LXB_CSS_MATH_PRODUCTION_RESOLUTION, LXB_CSS_MATH_PRODUCTION_FLEX
+    };
+
+    DCHECKF(lxb_css_math_type_percent_base(ctx) == LXB_CSS_MATH_BASE_PERCENT,
+            "§10.9's validity rule was asked in context %d, which resolves percentages against a dimension; "
+            "its eight productions match under §4.3.2's no-mixing rule and would refuse every hinted type "
+            "there, so that caller asks lxb_css_math_type_matches for its production", (int) ctx);
+    DCHECK(!lxb_css_math_type_is_failure(type),
+           "§10.9's validity rule was handed §4.3.2's failure; its preceding rule makes a failure invalid and "
+           "the caller answers that first");
+
+    for (size_t i = 0; i < sizeof(of) / sizeof(of[0]); i++) {
+        if (lxb_css_math_type_matches(type, of[i])) {
+            return true;
+        }
+    }
+
+    return false;
+}
