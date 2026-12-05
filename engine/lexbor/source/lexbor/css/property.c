@@ -10,6 +10,7 @@
 #include "lexbor/css/stylesheet.h"
 #include "lexbor/css/property/state.h"
 #include "lexbor/css/property/res.h"
+#include "lexbor/css/serialize.h"
 #include "lexbor/core/serialize.h"
 #include "lexbor/core/conv.h"
 
@@ -3918,8 +3919,8 @@ lxb_css_property_text_decoration_compose(lxb_css_memory_t *memory,
     return LXB_STATUS_OK;
 }
 
-/* SVG 2 §13.2 "Specifying paint"'s `<paint>`, serialized as Chrome 155 does: a URL as `url("…")` and its fallback
-   after one space. */
+/* SVG 2 §13.2 "Specifying paint"'s `<paint>`, serialized as Chrome 155 does: a URL by CSSOM §2.1's serialize a
+   URL and its fallback after one space. */
 
 static lxb_status_t
 lxb_css_property_paint_serialize(const lxb_css_property_fill_t *paint,
@@ -3927,8 +3928,6 @@ lxb_css_property_paint_serialize(const lxb_css_property_fill_t *paint,
 {
     lxb_status_t status;
 
-    static const lexbor_str_t str_open = lexbor_str("url(\"");
-    static const lexbor_str_t str_close = lexbor_str("\")");
     static const lexbor_str_t str_ws = lexbor_str(" ");
 
     switch (paint->type) {
@@ -3936,9 +3935,10 @@ lxb_css_property_paint_serialize(const lxb_css_property_fill_t *paint,
             return lxb_css_value_color_serialize(&paint->color, cb, ctx);
 
         case LXB_CSS_VALUE__URL:
-            lexbor_serialize_write(cb, str_open.data, str_open.length, ctx, status);
-            lexbor_serialize_write(cb, paint->url.data, paint->url.length, ctx, status);
-            lexbor_serialize_write(cb, str_close.data, str_close.length, ctx, status);
+            status = lxb_css_serialize_url(paint->url.data, paint->url.length, cb, ctx);
+            if (status != LXB_STATUS_OK) {
+                return status;
+            }
 
             if (paint->fallback == LXB_CSS_VALUE__UNDEF) {
                 return LXB_STATUS_OK;

@@ -13,6 +13,7 @@
 #include "lexbor/css/syntax/token.h"
 #include "lexbor/css/syntax/state.h"
 #include "lexbor/css/syntax/token_res.h"
+#include "lexbor/css/serialize.h"
 
 #ifndef LEXBOR_DISABLE_INTERNAL_EXTERN
     LXB_EXTERN const lxb_char_t lexbor_str_res_ansi_replacement_character[4];
@@ -374,69 +375,13 @@ lxb_css_syntax_token_serialize(const lxb_css_syntax_token_t *token,
 
             return cb((lxb_char_t *) "(", 1, ctx);
 
+        /* CSSOM §2.1's serialize a string reads back as the same <string-token>; a <bad-string-token>'s value
+           is what preceded its newline, written as that string. */
         case LXB_CSS_SYNTAX_TOKEN_STRING:
-        case LXB_CSS_SYNTAX_TOKEN_BAD_STRING: {
-            status = cb((lxb_char_t *) "\"", 1, ctx);
-            if (status != LXB_STATUS_OK) {
-                return status;
-            }
+        case LXB_CSS_SYNTAX_TOKEN_BAD_STRING:
+            str = &token->types.string;
 
-            const lxb_char_t *begin = token->types.string.data;
-            const lxb_char_t *end = begin + token->types.string.length;
-
-            const lxb_char_t *ptr = begin;
-
-            for (; begin < end; begin++) {
-                /* 0x5C; '\'; Inverse/backward slash */
-                if (*begin == 0x5C) {
-                    begin += 1;
-
-                    status = cb(ptr, (begin - ptr), ctx);
-                    if (status != LXB_STATUS_OK) {
-                        return status;
-                    }
-
-                    if (begin == end) {
-                        status = cb((const lxb_char_t *) "\\", 1, ctx);
-                        if (status != LXB_STATUS_OK) {
-                            return status;
-                        }
-
-                        ptr = begin;
-
-                        break;
-                    }
-
-                    begin -= 1;
-                    ptr = begin;
-                }
-                /* 0x22; '"'; Only quotes above */
-                else if (*begin == 0x22) {
-                    if (ptr != begin) {
-                        status = cb(ptr, (begin - ptr), ctx);
-                        if (status != LXB_STATUS_OK) {
-                            return status;
-                        }
-                    }
-
-                    status = cb((const lxb_char_t *) "\\", 1, ctx);
-                    if (status != LXB_STATUS_OK) {
-                        return status;
-                    }
-
-                    ptr = begin;
-                }
-            }
-
-            if (ptr != begin) {
-                status = cb(ptr, (begin - ptr), ctx);
-                if (status != LXB_STATUS_OK) {
-                    return status;
-                }
-            }
-
-            return cb((const lxb_char_t *) "\"", 1, ctx);
-        }
+            return lxb_css_serialize_string(str->data, str->length, cb, ctx);
 
         case LXB_CSS_SYNTAX_TOKEN_URL:
         case LXB_CSS_SYNTAX_TOKEN_BAD_URL:
@@ -447,7 +392,7 @@ lxb_css_syntax_token_serialize(const lxb_css_syntax_token_t *token,
 
             str = &token->types.string;
 
-            status = cb(str->data, str->length, ctx);
+            status = lxb_css_serialize_url_token(str->data, str->length, cb, ctx);
             if (status != LXB_STATUS_OK) {
                 return status;
             }

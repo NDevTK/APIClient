@@ -45266,6 +45266,72 @@ static bool css_math_close(double got, double want)
     return (d < 0.0 ? -d : d) < 1e-9;
 }
 
+static lxb_status_t css_serialize_test_cb(const lxb_char_t *data, size_t n, void *ctx)
+{
+    char *buf = ctx;
+    size_t at = strlen(buf);
+
+    CHECK(at + n < 128, "a serialized test value outgrew its buffer");
+    memcpy(buf + at, data, n);
+    buf[at + n] = '\0';
+    return LXB_STATUS_OK;
+}
+
+/* CSSOM §2.1's serialize a URL from lexbor's `<paint>` value, and a custom property's <url-token> written so it
+   reads back as itself (CSS Syntax 3 §4.3.6), as Chrome 155.0.8059.84 gives each through style.getPropertyValue. */
+TF_UNIT void css_serialize_url_selftest(void)
+{
+    static const struct { const char *v; const char *ser; } PAINT[] = {
+        { "url(\"a\\\"b\\\\c\")", "url(\"a\\\"b\\\\c\")" },
+        { "url(a\\\"b)", "url(\"a\\\"b\")" },
+        { "url(\"a\\1 b\")", "url(\"a\\1 b\")" },
+        { "url(\"a'b\") red", "url(\"a'b\") red" },
+    };
+    static const struct { const char *decl; const char *ser; } CUSTOM[] = {
+        { "--x: url(a\\)b)", "url(a\\)b)" },
+        { "--x: url(a\\ b)", "url(a\\ b)" },
+    };
+    size_t i;
+
+    for (i = 0; i < COUNTOF(PAINT); i++) {
+        CssValueParse vp;
+        const lxb_css_rule_declaration_t *d;
+        char *ser;
+
+        css_value_parse_begin(&vp);
+        d = css_value_parse(&vp, LXB_CSS_PROPERTY_FILL, PAINT[i].v, strlen(PAINT[i].v));
+        CHECKF(d != NULL, "lexbor refused `fill: %s`", PAINT[i].v);
+        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_FILL);
+        CHECKF(strcmp(ser, PAINT[i].ser) == 0, "CSSOM §2.1: `fill: %s` serialized as `%s`, not Chrome 155's `%s`",
+               PAINT[i].v, ser, PAINT[i].ser);
+        free(ser);
+        css_value_parse_end(&vp);
+    }
+    for (i = 0; i < COUNTOF(CUSTOM); i++) {
+        lxb_css_parser_t *parser = lxb_css_parser_create();
+        lxb_css_memory_t *mem = lxb_css_memory_create();
+        lxb_css_rule_declaration_list_t *list;
+        const lxb_css_rule_declaration_t *d;
+        char buf[128] = "";
+
+        CHECK(parser != NULL && lxb_css_parser_init(parser, NULL) == LXB_STATUS_OK &&
+              mem != NULL && lxb_css_memory_init(mem, 64) == LXB_STATUS_OK, "a test CSS parser was not created");
+        lxb_css_parser_memory_set(parser, mem);
+        list = lxb_css_declaration_list_parse(parser, (const lxb_char_t *)CUSTOM[i].decl, strlen(CUSTOM[i].decl));
+        CHECKF(list != NULL && list->first != NULL, "lexbor parsed no declaration from `%s`", CUSTOM[i].decl);
+        d = (const lxb_css_rule_declaration_t *)list->first;
+        CHECKF(d->type == LXB_CSS_PROPERTY__CUSTOM, "`%s` is not a custom property declaration", CUSTOM[i].decl);
+        CHECK(lxb_css_property_serialize(d->u.user, d->type, css_serialize_test_cb, buf) == LXB_STATUS_OK,
+              "lexbor could not serialize a custom property");
+        CHECKF(strcmp(buf, CUSTOM[i].ser) == 0,
+               "CSS Syntax 3 §4.3.6: `%s` serialized as `%s`, which does not read back as the same <url-token>",
+               CUSTOM[i].decl, buf);
+        lxb_css_parser_memory_set(parser, NULL);
+        lxb_css_memory_destroy(mem, true);
+        lxb_css_parser_destroy(parser, true);
+    }
+}
+
 /* lexbor's `<length-percentage>` state reads a math function (css-values-4 §10) into a typed value, refuses
    one whose §10.9 type does not match, and serializes the tree it kept by §10.13. */
 TF_UNIT void css_math_property_selftest(void)
@@ -55016,6 +55082,7 @@ int main(int argc, char **argv) {
     csp_url_matching_selftest();
     document_policy_selftest();
     css_math_property_selftest();
+    css_serialize_url_selftest();
     css_math_selftest();   /* css-values-4 §10's grammar, §10.9's type algebra and §10.10.1's reduction —
                               BEFORE the syntax-string fixture, because EIGHT of CSS Properties and Values
                               API 1 §5.1's supported names are matched THROUGH this component (every arm of
