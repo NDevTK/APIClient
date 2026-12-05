@@ -169,8 +169,15 @@ export function buildNativeHost(root, store, dev, out) {
 const curlEnvOf = (t) => ({ APICLIENT_CURL_INCLUDE: t.include, APICLIENT_CURL_LIB: t.lib,
                             APICLIENT_CURL_LIBS: t.libs.join(" ") });
 
-/* curlEnvOf the tree in `store`, at this process's pin; built first on a miss. */
-export const curlEnv = (store) => curlEnvOf(curlImpersonate(store));
+/* curlEnvOf the tree in `store`, built first on a miss, at the store's own copy: its paths are the same for
+   every build, so net_process's build script reruns only when the tree does. The pin this process takes keeps
+   the store's prune from evicting that copy while the process lives. */
+export function curlEnv(store) {
+  curlImpersonate(store);
+  const t = curlStoredTree(store);
+  if (t === null) throw new Error("[native-host] CHECK failed: " + curlTreeName() + " is pinned and the store holds no copy");
+  return curlEnvOf(t);
+}
 
 /* The network process is installed beside the host binary that starts it. */
 const netProcessBeside = (bin) => join(dirname(bin), "apiclient-net-process");
