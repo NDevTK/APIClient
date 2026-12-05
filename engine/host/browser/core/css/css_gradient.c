@@ -768,8 +768,12 @@ char *css_gradient_serialize(const CssGradient *g)
 
 /* ---- the used value --------------------------------------------------------------------------------------- */
 
+/* A computed <length-percentage> of the gradient against `basis`: an absolute length is its own value. */
 static double grd_resolve(CssLength len, double basis)
 {
+    DCHECKF(len.kind != CSS_LENGTH_KEYWORD, "a gradient's computed <length-percentage> is the keyword `%s`",
+            css_keyword_name(len.keyword));
+    if (len.kind == CSS_LENGTH_ABSOLUTE) return len.px.px;
     return css_length_resolve_pct(len, css_px(basis)).px;
 }
 
