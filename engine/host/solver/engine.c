@@ -12864,6 +12864,16 @@ typedef struct {
     int64_t spin_slot;          /* the park NEXT_SPIN_END's parse spins on */
 } FlowNextUnit;
 
+/* Whether `f`, switched in and not waiting on a synchronous answer, stands inside a task (HTML §8.1.7.3 Processing
+   model step 2): a program frame, a parked continuation that can run, or step 2.8's microtask checkpoint still to
+   perform. A refusal's fork and a reply's success fork are taken between tasks, where a run through the task
+   takes them too: a boundary inside a task is one the slice or a parked leg placed, and a fork there would order
+   the path's decisions by the schedule. A flow waiting on a synchronous answer takes them where it waits. */
+static int flow_mid_task(JSContext *ctx, const Flow *f) {
+    return !flow_blocked(f) &&
+           (flow_frame(f) != NULL || JS_HasRunnableParkedFlow(JS_GetRuntime(ctx)) || flow_checkpoint_due(f));
+}
+
 /* The ladder, read: which rung flow_step takes next for the switched-in flow `f`, and the code that unit enters.
    It writes nothing, so the scheduler asks it after a step to stand the member at its next unit, and flow_step
    asks it at each pass and dispatches on the answer. `entry` is the step's first pass (the one rest point where
@@ -12912,8 +12922,9 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     else if (source_cut_due(f)) nu.arm = NEXT_LEAVE_SOURCE_CUT;
     else if ((nu.index = flow_answer_fork_at(f)) >= 0) nu.arm = NEXT_FORK_PEER_ANSWER;
     else if ((nu.index = flow_answer_standby_at(f)) >= 0) nu.arm = NEXT_LEAVE_STANDBY;
-    else if ((nu.index = flow_decline_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_DECLINED;
-    else if ((nu.index = flow_reply_success_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_REPLY_SUCCESS;
+    else if (!flow_mid_task(ctx, f) && (nu.index = flow_decline_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_DECLINED;
+    else if (!flow_mid_task(ctx, f) && (nu.index = flow_reply_success_fork_at(ctx, f)) >= 0)
+        nu.arm = NEXT_FORK_REPLY_SUCCESS;
     /* A flow holding an unanswered synchronous request is suspended at the read that asked it, and nothing else of
        its own runs until the answer lands. The fork rungs above copy that suspension and run while it waits; every
        rung below resumes or begins work, and resuming the asker before its answer re-enters the wait and retires a
