@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# A Windows or macOS runner's build of what its package holds: the release host. The network process is not
-# built here, because its build.rs links the libcurl-impersonate tree engine/curl_impersonate.mjs builds on
-# Linux only. The binary is checked as belonging to this revision, its engine role is started under this OS's
-# sandbox, and it is copied to the directory $2; the result file is $1 (testing/ci/report.sh).
+# A Windows or macOS runner's build of what its package holds: the release host and its network process, over
+# the libcurl-impersonate tree engine/curl_impersonate.mjs builds with the tools .github/actions/curl-toolchain
+# installs. The binaries are checked as belonging to this revision, the host's engine role is started under this
+# OS's sandbox, and both are copied to the directory $2; the result file is $1 (testing/ci/report.sh).
 set -u
 out="$1" dest="$2"
 cd "$(dirname "$0")/../../host" || exit 2
@@ -15,9 +15,13 @@ exe=""
 mkdir -p "$dest"
 
 step "toolchain" rustc -vV
-step "build" cargo build --locked --release -p apiclient-host
-step "copy" cp "target/release/apiclient-host$exe" "$dest/"
-step "apiclient-host --version" bash -c '[ "$("$1" --version | tr -d "\r")" = "apiclient-host $2" ]' - \
-  "$dest/apiclient-host$exe" "$APICLIENT_REVISION"
+step "curl-impersonate" node ../engine/curl_impersonate.mjs
+curl_env="$(node ../engine/native_host.mjs --curl-env)" && eval "$curl_env"
+step "build" cargo build --locked --release -p apiclient-host -p apiclient-net-process
+step "copy" cp "target/release/apiclient-host$exe" "target/release/apiclient-net-process$exe" "$dest/"
+for b in apiclient-host apiclient-net-process; do
+  step "$b --version" bash -c '[ "$("$1" --version | tr -d "\r")" = "$2 $3" ]' - "$dest/$b$exe" "$b" \
+    "$APICLIENT_REVISION"
+done
 step "sandbox selftest" "$dest/apiclient-host$exe" --sandbox-selftest
 report_close

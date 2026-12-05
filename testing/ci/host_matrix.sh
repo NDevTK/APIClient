@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The native host's portability matrix on one runner: each step's command, exit status and output tail, written
 # to the result file named by $1 (testing/ci/report.sh); the job's own status is the count of red steps. The
-# network process is excluded because its build.rs links the libcurl-impersonate tree
-# engine/curl_impersonate.mjs builds on Linux only.
+# network process's build.rs links the libcurl-impersonate tree engine/curl_impersonate.mjs builds, so the tree
+# is built first, with the tools .github/actions/curl-toolchain installs; where it did not build, every other
+# member is still linted and tested, and its step is the red that says why.
 set -u
 out="$1"
 cd "$(dirname "$0")/../../host" || exit 2
@@ -13,8 +14,14 @@ export APICLIENT_REVISION
 report_open "$out" "host matrix"
 
 PROFILE=(--locked --profile host-dev)
-EXCLUDE=(--workspace --exclude apiclient-net-process)
 step "toolchain" rustc -vV
+step "curl-impersonate" node ../engine/curl_impersonate.mjs
+if curl_env="$(node ../engine/native_host.mjs --curl-env)"; then
+  eval "$curl_env"
+  EXCLUDE=(--workspace)
+else
+  EXCLUDE=(--workspace --exclude apiclient-net-process)
+fi
 step "fmt" cargo fmt --check
 step "clippy" cargo clippy "${PROFILE[@]}" "${EXCLUDE[@]}" --all-targets -- -D warnings
 # A Linux runner that restricts unprivileged user namespaces gets the AppArmor profile a person's install

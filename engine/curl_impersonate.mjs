@@ -4,7 +4,7 @@
  * every dependency by version and the SHA256 of a tarball; each tarball is fetched or reproduced here and
  * checked against that hash, then handed to the superbuild as a local file, so the superbuild downloads
  * nothing and checks the same hash again. The result is the tree `curl-impersonate-<32 hex>`, named by a hash
- * of this file (which holds every pin), the compilers and cmake.
+ * of this file (which holds every pin), the platform's tools (`platform`) and cmake.
  *
  *   node engine/curl_impersonate.mjs     builds or finds the tree and prints { include, lib, libs } */
 
@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { objStore, toolIdentity } from "./obj_store.mjs";
 
@@ -82,19 +82,46 @@ function obtain(url, out, work) {
   } else throw new Error("[curl-impersonate] no route obtains " + url + "; the superbuild's pins moved");
 }
 
+/* This OS's compile of the tree, as the host's Rust target links it: the compilers, the tools whose versions name
+   the tree ([name, program, version argv, version pattern]), the superbuild's own arguments, and the static
+   library's file name. On Windows (x86_64-pc-windows-msvc) that is the superbuild's MSVC route, run inside a
+   Visual Studio x64 developer environment: clang-cl, MSVC's link.exe named by its path because Git for Windows
+   puts a coreutils `link` on PATH, the static runtime the host's .cargo/config.toml links (MultiThreaded), and
+   NASM for BoringSSL's assembly; curl names its static archive `<name>.lib` beside the DLL's `<name>_imp.lib`.
+   On macOS the deployment target is rustc's default for aarch64-apple-darwin, so neither half is newer than the
+   link. */
+function platform() {
+  const unix = (args) => ({ cc: "clang", cxx: "clang++", args, lib: "libcurl-impersonate.a",
+                            tools: [["clang", "clang", ["--version"], /clang version/],
+                                    ["clang++", "clang++", ["--version"], /clang version/]] });
+  if (process.platform === "linux") return unix([]);
+  if (process.platform === "darwin") return unix(["-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"]);
+  if (process.platform !== "win32") throw new Error("[curl-impersonate] no build for platform " + process.platform);
+  const vc = process.env.VCToolsInstallDir;
+  if (!vc) throw new Error("[curl-impersonate] VCToolsInstallDir is unset: build from a Visual Studio x64 developer " +
+                           "environment (vcvars64.bat, or an x64 Native Tools prompt)");
+  const link = join(vc, "bin", "Hostx64", "x64", "link.exe");
+  if (!existsSync(link)) throw new Error("[curl-impersonate] the developer environment has no x64 linker at " + link);
+  return { cc: "clang-cl", cxx: "clang-cl", lib: "libcurl-impersonate.lib",
+           args: ["-DCMAKE_LINKER=" + link, "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+                  "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW"],
+           tools: [["clang-cl", "clang-cl", ["--version"], /clang version/],
+                   ["link", link, ["/?"], /Incremental Linker Version/],
+                   ["nasm", "nasm", ["-v"], /NASM version/]] };
+}
+
 /* The tree's identity: every pin is in this file, so its text stands for them, beside the tools that compile. */
 function treeId() {
   const same = (s) => s;
-  return createHash("sha256").update(readFileSync(SELF))
-    .update(toolIdentity("clang", "clang", ["--version"], /clang version/, [], same))
-    .update(toolIdentity("clang++", "clang++", ["--version"], /clang version/, [], same))
-    .update(toolIdentity("cmake", "cmake", ["--version"], /cmake version/, [], same))
+  const h = createHash("sha256").update(readFileSync(SELF)).update(process.platform);
+  for (const [name, program, argv, ok] of platform().tools) h.update(toolIdentity(name, program, argv, ok, [], same));
+  return h.update(toolIdentity("cmake", "cmake", ["--version"], /cmake version/, [], same))
     .update(toolIdentity("ninja", "ninja", ["--version"], /^[0-9]+\.[0-9]+/, [], same))
     .digest("hex").slice(0, 32);
 }
 
 /* The include directory, static library and the libraries a static link adds of the tree at `home`. */
-const treePaths = (home) => ({ include: join(home, "include"), lib: join(home, "lib", "libcurl-impersonate.a"),
+const treePaths = (home) => ({ include: join(home, "include"), lib: join(home, "lib", platform().lib),
                                libs: readFileSync(join(home, "libs"), "utf8").trim().split(/\s+/)
                                  .map((l) => l.replace(/@deps/g, join(home, "lib", "deps"))) });
 
@@ -116,6 +143,7 @@ export function curlImpersonate(store) {
   const hit = store.pinTree(name);
   if (hit) { console.log("[curl-impersonate] " + id + " (stored) -> " + hit); return answer(hit); }
 
+  const os = platform();
   const work = join(dirname(store.dir), "curl-impersonate-work-" + id + "." + process.pid);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(join(work, "dl"), { recursive: true });
@@ -156,7 +184,8 @@ export function curlImpersonate(store) {
   /* libidn2 is off: the zone hands curl URLs Lexbor's URL parser has already serialized, whose hosts are ASCII
      (URL §3.3 IDNA, domain to ASCII), so curl converts no host. */
   const build = join(work, "build"), prefix = join(work, "install");
-  must(run("cmake", ["-S", src, "-B", build, "-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
+  must(run("cmake", ["-S", src, "-B", build, "-G", "Ninja", "-DCMAKE_C_COMPILER=" + os.cc,
+                     "-DCMAKE_CXX_COMPILER=" + os.cxx, ...os.args,
                      "-DUSE_LIBIDN2=OFF", "-DCURL_IMPERSONATE_VERSION=" + COMMIT.slice(0, 9),
                      "-DSUBJOBS=" + availableParallelism(), "-DCMAKE_INSTALL_PREFIX=" + prefix],
            { stdio: ["ignore", "inherit", "pipe"] }), "cmake configure");
@@ -171,14 +200,14 @@ export function curlImpersonate(store) {
   const tmp = store.tmp("curl-impersonate");
   mkdirSync(join(tmp, "lib"), { recursive: true });
   cpSync(join(prefix, "include"), join(tmp, "include"), { recursive: true });
-  cpSync(join(prefix, "lib", "libcurl-impersonate.a"), join(tmp, "lib", "libcurl-impersonate.a"));
+  cpSync(join(prefix, "lib", os.lib), join(tmp, "lib", os.lib));
   cpSync(join(prefix, "lib", "curl-impersonate"), join(tmp, "lib", "deps"), { recursive: true });
-  const deps = readdirSync(join(tmp, "lib", "deps")).filter((f) => f.endsWith(".a"));
+  const deps = readdirSync(join(tmp, "lib", "deps")).filter((f) => f.endsWith(".a") || f.endsWith(".lib"));
   if (deps.length === 0) throw new Error("[curl-impersonate] the install wrote no dependency archives");
   /* A pin moves the tree, so the stored line names the dependency directory `@deps`, which `answer` resolves. */
   const line = priv[1].replace(/\$\{libdir\}\/curl-impersonate/g, "@deps").trim().split(/\s+/);
   for (const l of line)
-    if (l.startsWith("/") || (l.startsWith("-L") && l !== "-L@deps"))
+    if (isAbsolute(l) || /^[A-Za-z]:[\\/]/.test(l) || (l.startsWith("-L") && l !== "-L@deps"))
       throw new Error("[curl-impersonate] Libs.private names " + l + ", outside the tree");
   writeFileSync(join(tmp, "libs"), line.join(" ") + "\n");
   const pin = store.publishTree(tmp, name);

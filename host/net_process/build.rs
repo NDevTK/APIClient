@@ -2,8 +2,8 @@
 //!
 //! The stack is the one engine/curl_impersonate.mjs builds from pinned sources: APICLIENT_CURL_INCLUDE is its
 //! include directory, APICLIENT_CURL_LIB its static archive, and APICLIENT_CURL_LIBS what the archive links
-//! (curl's Libs.private, whitespace-separated `-L<dir>`, `-l<name>` and file paths). A static archive is
-//! searched once, so those follow the archive on the link line, in their order.
+//! (curl's Libs.private, whitespace-separated `-L<dir>`, `-l<name>`, `-framework <name>` and file paths). A
+//! static archive is searched once, so those follow the archive on the link line, in their order.
 //!
 //! The constants src/curl.rs uses are evaluated from curl.h's and multi.h's own `#define`s, `CURLOPT(...)`
 //! entries and enum entries, so an option number is the header's and never a copy: curl-impersonate's options
@@ -258,18 +258,21 @@ fn tokens(expr: &str) -> Vec<String> {
     out
 }
 
-/// A library named by its path: its directory searched and its stem linked, a `.a` statically and unbundled so it
-/// stays at its place on the final link line, a `.so` dynamically.
+/// A library named by its path: its directory searched and its stem linked, a `.a` or MSVC `.lib` archive
+/// statically and unbundled so it stays at its place on the final link line, a `.so` dynamically. MSVC's link
+/// name is the file's stem as it is (`ssl.lib` is `ssl`, `libzs.lib` is `libzs`); a Unix one drops `lib`.
 fn link_file(path: &Path) {
     let file = path
         .file_name()
         .and_then(|f| f.to_str())
         .unwrap_or_default();
-    let (stem, kind) = match file.strip_prefix("lib") {
-        Some(f) if f.ends_with(".a") => (&f[..f.len() - 2], "static:-bundle="),
-        Some(f) if f.ends_with(".so") => (&f[..f.len() - 3], "dylib="),
+    let (stem, kind) = match (file.strip_prefix("lib"), file.strip_suffix(".lib")) {
+        (Some(f), _) if f.ends_with(".a") => (&f[..f.len() - 2], "static:-bundle="),
+        (Some(f), _) if f.ends_with(".so") => (&f[..f.len() - 3], "dylib="),
+        (_, Some(stem)) if !stem.is_empty() => (stem, "static:-bundle="),
         _ => panic!(
-            "{} is neither -L<dir>, -l<name> nor a lib<name>.a or .so path",
+            "{} is neither -L<dir>, -l<name>, -framework <name> nor a lib<name>.a, lib<name>.so or \
+             <name>.lib path",
             path.display()
         ),
     };
@@ -303,8 +306,14 @@ fn main() {
     fs::write(out.join("curl_consts.rs"), consts).expect("writing curl_consts.rs");
 
     link_file(&lib);
-    for arg in libs.split_whitespace() {
-        if let Some(d) = arg.strip_prefix("-L") {
+    let mut args = libs.split_whitespace();
+    while let Some(arg) = args.next() {
+        if arg == "-framework" {
+            let name = args
+                .next()
+                .expect("Libs.private names a framework after -framework");
+            println!("cargo::rustc-link-lib=framework={name}");
+        } else if let Some(d) = arg.strip_prefix("-L") {
             println!("cargo::rustc-link-search=native={d}");
         } else if let Some(l) = arg.strip_prefix("-l") {
             println!("cargo::rustc-link-lib={l}");

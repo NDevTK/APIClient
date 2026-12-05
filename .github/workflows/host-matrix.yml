@@ -22,7 +22,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       # actions/checkout takes no abbreviated SHA, so the dispatched ref is checked out with full history and
       # git resolves the input, whatever its spelling.
@@ -39,6 +39,7 @@ jobs:
         run: |
           rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt
           rustup default 1.97.0
+      - uses: ./.github/actions/curl-toolchain
       - name: Matrix
         shell: bash
         run: bash testing/ci/host_matrix.sh "$RUNNER_TEMP/result/${{ matrix.os }}.md"
@@ -72,13 +73,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: ./.github/actions/curl-toolchain
       - name: Toolchain
         shell: bash
         run: |
           rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt
           rustup default 1.97.0
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clang llvm cmake ninja-build
           v=$(sed -n 's/^EMSDK_VERSION=//p' engine/provision.sh)
           git clone -q --depth 1 https://github.com/emscripten-core/emsdk.git engine/.work/emsdk
           engine/.work/emsdk/emsdk install "$v"
@@ -106,7 +106,7 @@ jobs:
           path: ${{ runner.temp }}/built
           if-no-files-found: ignore
 
-  # The release host on Windows and macOS (testing/ci/build_host.sh).
+  # The release host and network process on Windows and macOS (testing/ci/build_host.sh).
   host:
     strategy:
       fail-fast: false
@@ -117,7 +117,7 @@ jobs:
           - os: macos-latest
             platform: macos-arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -132,6 +132,7 @@ jobs:
         run: |
           rustup toolchain install 1.97.0 --profile minimal
           rustup default 1.97.0
+      - uses: ./.github/actions/curl-toolchain
       - name: Build
         shell: bash
         run: bash testing/ci/build_host.sh "$RUNNER_TEMP/result/build-${{ matrix.platform }}.md" "$RUNNER_TEMP/built"
