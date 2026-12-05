@@ -49816,9 +49816,10 @@ TF_UNIT void font_matching_weight_selftest(void)
         /* A character the bold face lacks takes the first family's regular face, thickened from 600. */
         { "\"DejaVu Sans\"", 599, 0x1D5A0, INSTALLED_FONT_DEJAVU_SANS, false },
         { "\"DejaVu Sans\"", 700, 0x1D5A0, INSTALLED_FONT_DEJAVU_SANS, true },
-        /* A family face is thickened where the weight is more than 200 above its own (paint6-chrome/cjkbold.html). */
-        { "\"Noto Sans CJK JP\"", 600, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP, false },
-        { "\"Noto Sans CJK JP\"", 601, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP, true },
+        /* Noto Sans CJK with its Bold collection, under paint6-chrome/fonts.conf (cjkbold2.html, cjkbold3.html). */
+        { "\"Noto Sans CJK JP\"", 549, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP, false },
+        { "\"Noto Sans CJK JP\"", 550, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP_BOLD, false },
+        { "\"Liberation Sans\"", 700, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP, true },
     };
     InstalledFont face;
 

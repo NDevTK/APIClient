@@ -17,25 +17,53 @@
 
 #include "core/fonts/open_type_metrics.h"
 
-#define INSTALLED_FONT_LIST(X)                                                                                                  \
-    X(LIBERATION_SERIF, "Liberation Serif", "Liberation Serif", "liberationSerif", LIBERATION_SERIF_SFNT, 0)                    \
-    X(LIBERATION_SANS, "Liberation Sans", "Liberation Sans", "liberationSans", LIBERATION_SANS_SFNT, 0)                         \
-    X(DEJAVU_SANS_MONO, "DejaVu Sans Mono", "DejaVu Sans Mono", "dejaVuSansMono", DEJAVU_SANS_MONO_SFNT, 0)                     \
-    X(DEJAVU_SANS, "DejaVu Sans", "DejaVu Sans", "dejaVuSans", DEJAVU_SANS_SFNT, 0)                                             \
-    X(NOTO_SANS_CJK_JP, "Noto Sans CJK JP", "Noto Sans CJK JP", "notoSansCjkJp", NOTO_SANS_CJK_SFNT, 0)                         \
-    X(NOTO_SANS_CJK_KR, "Noto Sans CJK KR", "Noto Sans CJK KR", "notoSansCjkKr", NOTO_SANS_CJK_SFNT, 1)                         \
-    X(NOTO_SANS_CJK_SC, "Noto Sans CJK SC", "Noto Sans CJK SC", "notoSansCjkSc", NOTO_SANS_CJK_SFNT, 2)                         \
-    X(NOTO_SANS_CJK_TC, "Noto Sans CJK TC", "Noto Sans CJK TC", "notoSansCjkTc", NOTO_SANS_CJK_SFNT, 3)                         \
-    X(NOTO_SANS_CJK_HK, "Noto Sans CJK HK", "Noto Sans CJK HK", "notoSansCjkHk", NOTO_SANS_CJK_SFNT, 4)                         \
-    X(NOTO_SANS_MONO_CJK_JP, "Noto Sans Mono CJK JP", "Noto Sans Mono CJK JP", "notoSansMonoCjkJp", NOTO_SANS_CJK_SFNT, 5)      \
-    X(NOTO_SANS_MONO_CJK_KR, "Noto Sans Mono CJK KR", "Noto Sans Mono CJK KR", "notoSansMonoCjkKr", NOTO_SANS_CJK_SFNT, 6)      \
-    X(NOTO_SANS_MONO_CJK_SC, "Noto Sans Mono CJK SC", "Noto Sans Mono CJK SC", "notoSansMonoCjkSc", NOTO_SANS_CJK_SFNT, 7)      \
-    X(NOTO_SANS_MONO_CJK_TC, "Noto Sans Mono CJK TC", "Noto Sans Mono CJK TC", "notoSansMonoCjkTc", NOTO_SANS_CJK_SFNT, 8)      \
-    X(NOTO_SANS_MONO_CJK_HK, "Noto Sans Mono CJK HK", "Noto Sans Mono CJK HK", "notoSansMonoCjkHk", NOTO_SANS_CJK_SFNT, 9)      \
-    X(LIBERATION_SERIF_BOLD, "Liberation Serif", "Liberation Serif Bold", "liberationSerifBold", LIBERATION_SERIF_BOLD_SFNT, 0) \
-    X(LIBERATION_SANS_BOLD, "Liberation Sans", "Liberation Sans Bold", "liberationSansBold", LIBERATION_SANS_BOLD_SFNT, 0)      \
-    X(DEJAVU_SANS_MONO_BOLD, "DejaVu Sans Mono", "DejaVu Sans Mono Bold", "dejaVuSansMonoBold", DEJAVU_SANS_MONO_BOLD_SFNT, 0)  \
-    X(DEJAVU_SANS_BOLD, "DejaVu Sans", "DejaVu Sans Bold", "dejaVuSansBold", DEJAVU_SANS_BOLD_SFNT, 0)
+#define INSTALLED_FONT_LIST(X)                                                                                        \
+    X(LIBERATION_SERIF, "Liberation Serif", "Liberation Serif", "liberationSerif", LIBERATION_SERIF_SFNT, 0)          \
+    X(LIBERATION_SANS, "Liberation Sans", "Liberation Sans", "liberationSans", LIBERATION_SANS_SFNT, 0)               \
+    X(DEJAVU_SANS_MONO, "DejaVu Sans Mono", "DejaVu Sans Mono", "dejaVuSansMono", DEJAVU_SANS_MONO_SFNT, 0)           \
+    X(DEJAVU_SANS, "DejaVu Sans", "DejaVu Sans", "dejaVuSans", DEJAVU_SANS_SFNT, 0)                                   \
+    X(NOTO_SANS_CJK_JP, "Noto Sans CJK JP", "Noto Sans CJK JP", "notoSansCjkJp", NOTO_SANS_CJK_SFNT, 0)               \
+    X(NOTO_SANS_CJK_KR, "Noto Sans CJK KR", "Noto Sans CJK KR", "notoSansCjkKr", NOTO_SANS_CJK_SFNT, 1)               \
+    X(NOTO_SANS_CJK_SC, "Noto Sans CJK SC", "Noto Sans CJK SC", "notoSansCjkSc", NOTO_SANS_CJK_SFNT, 2)               \
+    X(NOTO_SANS_CJK_TC, "Noto Sans CJK TC", "Noto Sans CJK TC", "notoSansCjkTc", NOTO_SANS_CJK_SFNT, 3)               \
+    X(NOTO_SANS_CJK_HK, "Noto Sans CJK HK", "Noto Sans CJK HK", "notoSansCjkHk", NOTO_SANS_CJK_SFNT, 4)               \
+    X(NOTO_SANS_MONO_CJK_JP, "Noto Sans Mono CJK JP", "Noto Sans Mono CJK JP", "notoSansMonoCjkJp",                   \
+      NOTO_SANS_CJK_SFNT, 5)                                                                                          \
+    X(NOTO_SANS_MONO_CJK_KR, "Noto Sans Mono CJK KR", "Noto Sans Mono CJK KR", "notoSansMonoCjkKr",                   \
+      NOTO_SANS_CJK_SFNT, 6)                                                                                          \
+    X(NOTO_SANS_MONO_CJK_SC, "Noto Sans Mono CJK SC", "Noto Sans Mono CJK SC", "notoSansMonoCjkSc",                   \
+      NOTO_SANS_CJK_SFNT, 7)                                                                                          \
+    X(NOTO_SANS_MONO_CJK_TC, "Noto Sans Mono CJK TC", "Noto Sans Mono CJK TC", "notoSansMonoCjkTc",                   \
+      NOTO_SANS_CJK_SFNT, 8)                                                                                          \
+    X(NOTO_SANS_MONO_CJK_HK, "Noto Sans Mono CJK HK", "Noto Sans Mono CJK HK", "notoSansMonoCjkHk",                   \
+      NOTO_SANS_CJK_SFNT, 9)                                                                                          \
+    X(LIBERATION_SERIF_BOLD, "Liberation Serif", "Liberation Serif Bold", "liberationSerifBold",                      \
+      LIBERATION_SERIF_BOLD_SFNT, 0)                                                                                  \
+    X(LIBERATION_SANS_BOLD, "Liberation Sans", "Liberation Sans Bold", "liberationSansBold",                          \
+      LIBERATION_SANS_BOLD_SFNT, 0)                                                                                   \
+    X(DEJAVU_SANS_MONO_BOLD, "DejaVu Sans Mono", "DejaVu Sans Mono Bold", "dejaVuSansMonoBold",                       \
+      DEJAVU_SANS_MONO_BOLD_SFNT, 0)                                                                                  \
+    X(DEJAVU_SANS_BOLD, "DejaVu Sans", "DejaVu Sans Bold", "dejaVuSansBold", DEJAVU_SANS_BOLD_SFNT, 0)                \
+    X(NOTO_SANS_CJK_JP_BOLD, "Noto Sans CJK JP", "Noto Sans CJK JP Bold", "notoSansCjkJpBold",                        \
+      NOTO_SANS_CJK_BOLD_SFNT, 0)                                                                                     \
+    X(NOTO_SANS_CJK_KR_BOLD, "Noto Sans CJK KR", "Noto Sans CJK KR Bold", "notoSansCjkKrBold",                        \
+      NOTO_SANS_CJK_BOLD_SFNT, 1)                                                                                     \
+    X(NOTO_SANS_CJK_SC_BOLD, "Noto Sans CJK SC", "Noto Sans CJK SC Bold", "notoSansCjkScBold",                        \
+      NOTO_SANS_CJK_BOLD_SFNT, 2)                                                                                     \
+    X(NOTO_SANS_CJK_TC_BOLD, "Noto Sans CJK TC", "Noto Sans CJK TC Bold", "notoSansCjkTcBold",                        \
+      NOTO_SANS_CJK_BOLD_SFNT, 3)                                                                                     \
+    X(NOTO_SANS_CJK_HK_BOLD, "Noto Sans CJK HK", "Noto Sans CJK HK Bold", "notoSansCjkHkBold",                        \
+      NOTO_SANS_CJK_BOLD_SFNT, 4)                                                                                     \
+    X(NOTO_SANS_MONO_CJK_JP_BOLD, "Noto Sans Mono CJK JP", "Noto Sans Mono CJK JP Bold", "notoSansMonoCjkJpBold",     \
+      NOTO_SANS_CJK_BOLD_SFNT, 5)                                                                                     \
+    X(NOTO_SANS_MONO_CJK_KR_BOLD, "Noto Sans Mono CJK KR", "Noto Sans Mono CJK KR Bold", "notoSansMonoCjkKrBold",     \
+      NOTO_SANS_CJK_BOLD_SFNT, 6)                                                                                     \
+    X(NOTO_SANS_MONO_CJK_SC_BOLD, "Noto Sans Mono CJK SC", "Noto Sans Mono CJK SC Bold", "notoSansMonoCjkScBold",     \
+      NOTO_SANS_CJK_BOLD_SFNT, 7)                                                                                     \
+    X(NOTO_SANS_MONO_CJK_TC_BOLD, "Noto Sans Mono CJK TC", "Noto Sans Mono CJK TC Bold", "notoSansMonoCjkTcBold",     \
+      NOTO_SANS_CJK_BOLD_SFNT, 8)                                                                                     \
+    X(NOTO_SANS_MONO_CJK_HK_BOLD, "Noto Sans Mono CJK HK", "Noto Sans Mono CJK HK Bold", "notoSansMonoCjkHkBold",     \
+      NOTO_SANS_CJK_BOLD_SFNT, 9)
 
 typedef enum {
 #define INSTALLED_FONT_ID(id, family, full, fact, bytes, index) INSTALLED_FONT_##id,

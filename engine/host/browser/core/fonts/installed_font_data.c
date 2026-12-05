@@ -14,7 +14,7 @@
     !__has_include("core/fonts/dejavu_sans_mono.ttf") || !__has_include("core/fonts/dejavu_sans.ttf") || \
     !__has_include("core/fonts/liberation_serif_bold.ttf") || !__has_include("core/fonts/liberation_sans_bold.ttf") || \
     !__has_include("core/fonts/dejavu_sans_mono_bold.ttf") || !__has_include("core/fonts/dejavu_sans_bold.ttf") || \
-    !__has_include("core/fonts/noto_sans_cjk_regular.ttc")
+    !__has_include("core/fonts/noto_sans_cjk_regular.ttc") || !__has_include("core/fonts/noto_sans_cjk_bold.ttc")
 #error "an installed face's file is missing beside core/fonts/installed_font_data.c"
 #endif
 
@@ -49,3 +49,8 @@ INSTALLED_FONT_EMBED(DEJAVU_SANS_BOLD_SFNT, "core/fonts/dejavu_sans_bold.ttf");
    the bytes of Ubuntu 24.04's fonts-noto-cjk 1:20230817+repack1-3, which Chrome renders these scripts with there.
    SIL Open Font License 1.1, the release's LICENSE verbatim as LICENSE.noto; it names no Reserved Font Name. */
 INSTALLED_FONT_EMBED(NOTO_SANS_CJK_SFNT, "core/fonts/noto_sans_cjk_regular.ttc");
+/* Its Bold sibling, the same ten faces in the same order, unmodified and whole. Pinned as
+     https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTC/NotoSansCJK-Bold.ttc
+     20050760 bytes, sha256 faa5f3656a78b2e2d450d27fe8382c778bc2b6bb5ea29c986664a6a435056ceb
+   the bytes of the same fonts-noto-cjk package, under the same licence. */
+INSTALLED_FONT_EMBED(NOTO_SANS_CJK_BOLD_SFNT, "core/fonts/noto_sans_cjk_bold.ttc");

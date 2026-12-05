@@ -21,5 +21,7 @@ extern const unsigned char DEJAVU_SANS_BOLD_SFNT[];
 extern const unsigned int DEJAVU_SANS_BOLD_SFNT_LEN;
 extern const unsigned char NOTO_SANS_CJK_SFNT[];
 extern const unsigned int NOTO_SANS_CJK_SFNT_LEN;
+extern const unsigned char NOTO_SANS_CJK_BOLD_SFNT[];
+extern const unsigned int NOTO_SANS_CJK_BOLD_SFNT_LEN;
 
 #endif
