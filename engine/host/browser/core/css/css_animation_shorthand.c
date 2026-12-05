@@ -82,7 +82,7 @@ static bool span_time(const char *w, size_t n, double *ms)
 }
 
 /* Split `inside` (the text between a function's parentheses) on top-level commas into at most `max` spans,
-   trimmed. Answers the count, or -1 for more than `max` or an empty argument. */
+   trimmed. Answers the count, or -1 for more than `max` or an empty argument. With `a` NULL it only counts. */
 static int fn_args(const char *inside, size_t n, const char **a, size_t *al, int max)
 {
     size_t i = 0, start = 0;
@@ -94,9 +94,12 @@ static int fn_args(const char *inside, size_t n, const char **a, size_t *al, int
 
             while (s < e && isspace((unsigned char)inside[s])) s++;
             while (e > s && isspace((unsigned char)inside[e - 1])) e--;
-            if (e == s || k == max) return -1;
-            a[k] = inside + s;
-            al[k++] = e - s;
+            if (e == s || (a != NULL && k == max)) return -1;
+            if (a != NULL) {
+                a[k] = inside + s;
+                al[k] = e - s;
+            }
+            k++;
             if (i == n) return k;
             start = i + 1;
         } else if (inside[i] == '(') {
@@ -119,8 +122,8 @@ static bool span_percentage(const char *w, size_t n)
 /* CSS Easing Level 2 §2's `<easing-function>`. */
 static bool span_easing(const char *w, size_t n)
 {
-    const char *a[64], *in;
-    size_t al[64], fl, inl;
+    const char *a[4], *in;
+    size_t al[4], fl, inl;
     int k, i;
     double x;
 
@@ -150,12 +153,21 @@ static bool span_easing(const char *w, size_t n)
     }
     if (span_is(w, fl, "linear")) {
         /* §2.1: `linear( [ <number> && <percentage>{0,2} ]# )`. */
-        k = fn_args(in, inl, a, al, 64);
+        const char **la;
+        size_t *ll;
+        bool ok = true;
+
+        k = fn_args(in, inl, NULL, NULL, 0);
         if (k < 1) return false;
-        for (i = 0; i < k; i++) {
+        la = malloc((size_t)k * sizeof *la);
+        ll = malloc((size_t)k * sizeof *ll);
+        CHECK(la != NULL && ll != NULL, "animation: OOM splitting a linear() easing function");
+        if (fn_args(in, inl, la, ll, k) != k)
+            DFAIL("linear()'s arguments split differently from how they were counted over the same bytes");
+        for (i = 0; ok && i < k; i++) {
             const char *pw[4];
             size_t pl[4];
-            char *item = an_strndup(a[i], al[i]);
+            char *item = an_strndup(la[i], ll[i]);
             int m = css_shorthand_components(item, pw, pl, 3), j, nums = 0, pcts = 0;
 
             for (j = 0; j < m; j++) {
@@ -164,9 +176,11 @@ static bool span_easing(const char *w, size_t n)
                 else nums = 2;
             }
             free(item);
-            if (m < 1 || nums != 1 || pcts > 2) return false;
+            if (m < 1 || nums != 1 || pcts > 2) ok = false;
         }
-        return true;
+        free(la);
+        free(ll);
+        return ok;
     }
     return false;
 }
@@ -354,27 +368,33 @@ char *css_animation_shorthand_component(const char *value, const char *longhand)
     return b.s;
 }
 
-/* Split a longhand's list into its items, into `items` (each OWNED). Answers the count, -1 when too many. */
-static int list_items(const char *v, char **items, int max)
+/* Split a longhand's list into its items, into `*items` (the array and each item OWNED). Answers the count. */
+static int list_items(const char *v, char ***items)
 {
     size_t len = strlen(v), pos = 0, gl;
     const char *g;
-    int k = 0;
+    int k = 0, cap = 0;
 
+    *items = NULL;
     while (next_group(v, len, &pos, &g, &gl)) {
         while (gl && isspace((unsigned char)*g)) { g++; gl--; }
         while (gl && isspace((unsigned char)g[gl - 1])) gl--;
-        if (k == max) { while (k) free(items[--k]); return -1; }
-        items[k++] = an_strndup(g, gl);
+        if (k == cap) {
+            char **grown;
+
+            cap = cap ? 2 * cap : 8;
+            grown = realloc(*items, (size_t)cap * sizeof *grown);
+            CHECK(grown != NULL, "animation: OOM splitting a longhand's list");
+            *items = grown;
+        }
+        (*items)[k++] = an_strndup(g, gl);
     }
     return k;
 }
 
-#define AN_LIST_MAX 64
-
 char *css_animation_shorthand_value(const char *const *values)
 {
-    char *items[CSS_ANIMATION_SHORTHAND_N][AN_LIST_MAX];
+    char **items[CSS_ANIMATION_SHORTHAND_N];
     int count[CSS_ANIMATION_SHORTHAND_N], i, j, wide = 0;
     AnBuf b = { NULL, 0, 0 };
     bool ok = true;
@@ -389,8 +409,8 @@ char *css_animation_shorthand_value(const char *const *values)
         return wide == CSS_ANIMATION_SHORTHAND_N ? an_strndup(values[0], strlen(values[0])) : NULL;
     }
     for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++) {
-        count[i] = list_items(values[i], items[i], AN_LIST_MAX);
-        if (count[i] < 0 || count[i] != count[0]) ok = false;
+        count[i] = list_items(values[i], &items[i]);
+        if (count[i] != count[0]) ok = false;
     }
     /* §4.9 serializes every term: a default may be output in any case, and writing all eight is what keeps an
        `animation-name` that spells another property's keyword distinguishable. */
@@ -402,8 +422,10 @@ char *css_animation_shorthand_value(const char *const *values)
             buf_add(&b, items[i][j]);
         }
     }
-    for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++)
-        for (j = 0; j < (count[i] > 0 ? count[i] : 0); j++) free(items[i][j]);
+    for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++) {
+        for (j = 0; j < count[i]; j++) free(items[i][j]);
+        free(items[i]);
+    }
     if (!ok) { free(b.s); return NULL; }
     return b.s;
 }
@@ -455,7 +477,7 @@ bool css_animation_time_ms(const char *item, double *ms)
 char *css_animation_shorthand_computed(const char *longhand, char *specified)
 {
     int idx = an_index(longhand);
-    char *items[AN_LIST_MAX];
+    char **items;
     int n, i;
     AnBuf b = { NULL, 0, 0 };
 
@@ -463,7 +485,7 @@ char *css_animation_shorthand_computed(const char *longhand, char *specified)
     DCHECK(specified != NULL, "a CSS Animations longhand reached its computed value with no specified value");
     if (idx != AN_DURATION && idx != AN_DELAY) return specified;
     /* "list, each item a duration": the time, in its canonical unit. */
-    n = list_items(specified, items, AN_LIST_MAX);
+    n = list_items(specified, &items);
     DCHECK(n > 0, "a specified `<time>` list held no item — §4's grammar admits no empty list");
     buf_add(&b, "");
     for (i = 0; i < n; i++) {
@@ -479,6 +501,7 @@ char *css_animation_shorthand_computed(const char *longhand, char *specified)
         buf_add(&b, num);
         free(items[i]);
     }
+    free(items);
     free(specified);
     return b.s;
 }

@@ -50,9 +50,6 @@ static int mq_or(int a, int b)
 
 /* ---- the AST ------------------------------------------------------------------------------------------------ */
 
-#define MQ_IDENT_MAX 64
-#define MQ_RAW_MAX  160
-
 /* `<mf-comparison>` — MQ4 §3. MQ_CMP_NONE is "no bound on this side". */
 enum { MQ_CMP_NONE = 0, MQ_CMP_LT, MQ_CMP_LE, MQ_CMP_GT, MQ_CMP_GE, MQ_CMP_EQ };
 
@@ -62,8 +59,8 @@ typedef enum { MV_ABSENT = 0, MV_NUMBER, MV_DIMENSION, MV_RATIO, MV_IDENT } MqVa
 typedef struct {
     MqValueKind kind;
     double      a, b;                 /* the number, or a ratio's two terms */
-    char        unit[MQ_IDENT_MAX];
-    char        ident[MQ_IDENT_MAX];
+    const char *unit;                 /* MV_DIMENSION: lowercased; owned by the set's strings */
+    const char *ident;                /* MV_IDENT: lowercased; owned by the set's strings */
 } MqValue;
 
 /* A `<media-feature>`, NORMALISED to the general range form `lo <lo_cmp> name <hi_cmp> hi`, with `eq` for the
@@ -71,11 +68,11 @@ typedef struct {
    §4 says `(min-width: 600px)` IS `(width >= 600px)` — so they normalise into a bound here and `prefix` is kept
    only so the serialization answers what the page wrote. */
 typedef struct {
-    char    name[MQ_IDENT_MAX];       /* lowercased, prefix stripped */
+    const char *name;                 /* lowercased, prefix stripped; owned by the set's strings */
     uint8_t prefix;                   /* 0 none, 1 min-, 2 max- */
     bool    boolean;                  /* `<mf-boolean>` */
     bool    unknown;                  /* `<general-enclosed>`: parsed, not understood, evaluates to unknown */
-    char    raw[MQ_RAW_MAX];          /* a general-enclosed's own text, which is what it serializes as */
+    const char *raw;                  /* a general-enclosed's own text, which is what it serializes as */
     MqValue eq;                       /* `<mf-plain>` / `name = value` */
     uint8_t lo_cmp, hi_cmp;
     MqValue lo, hi;
@@ -93,15 +90,41 @@ struct MqCond {
 
 typedef struct {
     uint8_t  qualifier;               /* 0 none, 1 `not`, 2 `only` */
-    char     type[MQ_IDENT_MAX];      /* "" when the query is a bare `<media-condition>` */
+    const char *type;                 /* NULL when the query is a bare `<media-condition>` */
     MqCond  *cond;                    /* NULL when the query is a bare `<media-type>` */
     bool     invalid;                 /* §3.1: replaced by `not all` */
 } MqQuery;
 
+/* `strs` owns every string the queries point at: identifiers and `<general-enclosed>` spans are copied out of
+   the source at their full length while parsing, and live until the set is freed. */
 struct MediaQuerySet {
     MqQuery *q;
     int      n;
+    char   **strs;
+    size_t   nstrs, capstrs;
 };
+
+/* A copy of `len` bytes at `p`, ASCII-lowercased when `lower`, owned by `set`. */
+static const char *mq_keep(MediaQuerySet *set, const char *p, size_t len, bool lower)
+{
+    char *s;
+    size_t i;
+
+    if (set->nstrs == set->capstrs) {
+        char **grown;
+
+        set->capstrs = set->capstrs ? 2 * set->capstrs : 16;
+        grown = lexbor_realloc(set->strs, set->capstrs * sizeof *grown);
+        CHECK(grown != NULL, "media queries: OOM keeping a media query's text");
+        set->strs = grown;
+    }
+    s = lexbor_malloc(len + 1);
+    CHECK(s != NULL, "media queries: OOM keeping a media query's text");
+    for (i = 0; i < len; i++) s[i] = lower && p[i] >= 'A' && p[i] <= 'Z' ? (char)(p[i] - 'A' + 'a') : p[i];
+    s[len] = '\0';
+    set->strs[set->nstrs++] = s;
+    return s;
+}
 
 /* Frees `c` and every condition under it. The order is immaterial, so the tree is drained through a worklist
    and its nesting costs no C stack. */
@@ -191,6 +214,8 @@ void media_query_free(MediaQuerySet *set)
 
     if (!set) return;
     for (i = 0; i < set->n; i++) cond_free(set->q[i].cond);
+    for (size_t k = 0; k < set->nstrs; k++) lexbor_free(set->strs[k]);
+    lexbor_free(set->strs);
     free(set->q);
     free(set);
 }
@@ -438,7 +463,8 @@ typedef struct {
     const char *next;   /* just past `kind` */
     int         kind;
     double      num;
-    char        ident[MQ_IDENT_MAX];   /* TK_IDENT: lowercased; TK_DIM: the unit, lowercased */
+    const char *ident;                 /* TK_IDENT: lowercased; TK_DIM: the unit, lowercased; "" otherwise */
+    MediaQuerySet *owner;              /* the set whose strings `ident` and every kept span live in */
     const MfDef *features;             /* the feature table names are admitted from */
     int          nfeatures;
 } MqLex;
@@ -477,19 +503,16 @@ static size_t mq_ident_len(const MqLex *L, const char *p)
 static void mq_scan(MqLex *L)
 {
     const char *p = L->next;
-    size_t i;
 
     while (mq_is_space(*p)) p++;
     L->p = p;
-    L->ident[0] = 0;
+    L->ident = "";
     L->num = 0;
     if (!*p) { L->kind = TK_EOF; L->next = p; return; }
     if (mq_is_name_start(css_cp_at(p, L->end, NULL)) && !(*p == '-' && mq_is_digit(p[1]))) {
         size_t got = mq_ident_len(L, p);
 
-        for (i = 0; i < got; i++)
-            if (i + 1 < sizeof(L->ident)) L->ident[i] = mq_lower(p[i]);
-        L->ident[i < sizeof(L->ident) ? i : sizeof(L->ident) - 1] = 0;
+        L->ident = mq_keep(L->owner, p, got, true);
         L->kind = TK_IDENT;
         L->next = p + got;
         return;
@@ -502,9 +525,7 @@ static void mq_scan(MqLex *L)
         if (mq_is_name_start(css_cp_at(p, L->end, NULL))) {   /* a `<dimension>`: the unit rides the number */
             size_t got = mq_ident_len(L, p);
 
-            for (i = 0; i < got; i++)
-                if (i + 1 < sizeof(L->ident)) L->ident[i] = mq_lower(p[i]);
-            L->ident[i < sizeof(L->ident) ? i : sizeof(L->ident) - 1] = 0;
+            L->ident = mq_keep(L->owner, p, got, true);
             L->kind = TK_DIM;
             L->next = p + got;
         } else {
@@ -527,8 +548,9 @@ static void mq_scan(MqLex *L)
     }
 }
 
-static void mq_lex_init(MqLex *L, const char *s)
+static void mq_lex_init(MqLex *L, const char *s, MediaQuerySet *owner)
 {
+    L->owner = owner;
     L->features = MQ_FEATURES;
     L->nfeatures = MQ_NFEATURES;
     L->s = s;
@@ -569,7 +591,7 @@ static bool parse_value(MqLex *L, MqValue *v)
 {
     memset(v, 0, sizeof *v);
     if (L->kind == TK_IDENT) {
-        snprintf(v->ident, sizeof v->ident, "%s", L->ident);
+        v->ident = L->ident;
         v->kind = MV_IDENT;
         mq_scan(L);
         return true;
@@ -577,7 +599,7 @@ static bool parse_value(MqLex *L, MqValue *v)
     if (L->kind == TK_DIM) {
         v->kind = MV_DIMENSION;
         v->a = L->num;
-        snprintf(v->unit, sizeof v->unit, "%s", L->ident);
+        v->unit = L->ident;
         mq_scan(L);
         return true;
     }
@@ -648,7 +670,7 @@ static bool parse_feature_body(MqLex *L, MqFeature *f)
         /* `min-`/`max-` are §4's other spelling of a bound, so they normalise into one. */
         if (!strncmp(n, "min-", 4)) { f->prefix = 1; n += 4; }
         else if (!strncmp(n, "max-", 4)) { f->prefix = 2; n += 4; }
-        snprintf(f->name, sizeof f->name, "%s", n);
+        f->name = n;
         d = mf_lookup_in(L->features, L->nfeatures, f->name);
         if (!d) return false;                              /* not a feature: the caller retries as enclosed */
         /* A PREFIX IS A RANGE FEATURE’S SPELLING AND ONLY A RANGE FEATURE’S.
@@ -699,7 +721,7 @@ static bool parse_feature_body(MqLex *L, MqFeature *f)
         int cmp1 = parse_cmp(L), cmp2;
 
         if (cmp1 == MQ_CMP_NONE || cmp1 == MQ_CMP_EQ || L->kind != TK_IDENT) return false;
-        snprintf(f->name, sizeof f->name, "%s", L->ident);
+        f->name = L->ident;
         d = mf_lookup_in(L->features, L->nfeatures, f->name);
         if (!d || d->kind == MFK_DISCRETE) return false;
         if (!value_ok(d, &first)) return false;
@@ -749,9 +771,7 @@ static bool parse_enclosed(MqLex *L, MqFeature *f)
     }
     len = (size_t)(L->p - start);
     while (len && mq_is_space(start[len - 1])) len--;
-    if (len >= sizeof f->raw) len = sizeof f->raw - 1;
-    memcpy(f->raw, start, len);
-    f->raw[len] = 0;
+    f->raw = mq_keep(L->owner, start, len, false);
     return true;
 }
 
@@ -957,7 +977,7 @@ static void parse_query(MqLex *L, MqQuery *q)
     if (tk_is_ident(L, "not")) { q->qualifier = 1; mq_scan(L); }
     else if (tk_is_ident(L, "only")) { q->qualifier = 2; mq_scan(L); }
     if (L->kind != TK_IDENT || !is_media_type_ident(L->ident)) { q->invalid = true; return; }
-    snprintf(q->type, sizeof q->type, "%s", L->ident);
+    q->type = L->ident;
     mq_scan(L);
     if (L->kind == TK_COMMA || L->kind == TK_EOF) return;
     if (!tk_is_ident(L, "and")) { q->invalid = true; return; }
@@ -976,7 +996,7 @@ MediaQuerySet *media_query_parse(const char *text)
 
     CHECK(set != NULL, "media queries: OOM parsing a media query list");
     if (!text) text = "";
-    mq_lex_init(&L, text);
+    mq_lex_init(&L, text, set);
     /* §3.1: an EMPTY list is a list of no queries and it matches everything — `matchMedia("").matches` is true.
        That is not a special case here, it is what evaluating an empty disjunction means, so it needs only that
        nothing is appended. */
@@ -1146,7 +1166,7 @@ static void out_query(MqOut *o, const MqQuery *q)
 
     if (q->invalid) { out_put(o, "not all"); return; }     /* §3.1: the replacement IS the serialization */
     if (q->qualifier) out_put(o, q->qualifier == 1 ? "not " : "only ");
-    if (!q->type[0]) {
+    if (!q->type) {
         DCHECK(q->cond != NULL, "a media query with neither a type nor a condition survived the parser");
         out_cond(o, q->cond);
         return;
@@ -1397,7 +1417,7 @@ static double length_px(const MqValue *v, const MqEnv *e, bool *ok)
 
 bool media_query_length_px(JSContext *ctx, double n, const char *unit, size_t unit_len, double *px)
 {
-    char u[MQ_IDENT_MAX];
+    char *u;
     MqEnv e;
     size_t i;
     bool ok = false;
@@ -1410,11 +1430,13 @@ bool media_query_length_px(JSContext *ctx, double n, const char *unit, size_t un
        `<number>` can be where a `<length>` is wanted. Answered here rather than by the table, which is a table
        of UNITS and has no row for the absence of one. */
     if (unit_len == 0) { *px = n; return n == 0.0; }
-    if (unit_len >= sizeof u) return false;         /* longer than any unit §6 defines; not one of them */
+    u = lexbor_malloc(unit_len + 1);
+    CHECK(u != NULL, "media queries: OOM lowercasing a `<length>`'s unit");
     for (i = 0; i < unit_len; i++) u[i] = mq_lower(unit[i]);
     u[unit_len] = '\0';
     mq_env(ctx, &e);
     *px = mq_unit_px(u, n, &e, &ok);
+    lexbor_free(u);
     return ok;
 }
 
@@ -1426,17 +1448,18 @@ MediaQuerySet *media_query_parse_condition(const char *text)
 
     DCHECK(text != NULL, "a `<media-condition>` was parsed from no text — an absent condition is a caller that "
                          "never had one, and the EMPTY string is a condition that does not match the grammar");
-    mq_lex_init(&L, text);
+    set = lexbor_calloc(1, sizeof *set);
+    CHECK(set != NULL, "media queries: OOM holding a parsed media condition");
+    mq_lex_init(&L, text, set);
     /* §3's `<media-condition>`, with `or` allowed — the production HTML §4.8.4.3.11 step 3.5 names, which is
        NOT `<media-query>`: a bare `<media-type>` (`screen`) is a valid media query and is not a condition, so
        parsing this as a query would accept a sizes entry no browser accepts. It must consume the WHOLE text;
        a trailing token is a condition with something after it, which is not one. */
     if (!parse_condition(&L, true, &cond) || L.kind != TK_EOF) {
         cond_free(cond);
+        media_query_free(set);
         return NULL;
     }
-    set = lexbor_calloc(1, sizeof *set);
-    CHECK(set != NULL, "media queries: OOM holding a parsed media condition");
     set->q = lexbor_calloc(1, sizeof *set->q);
     CHECK(set->q != NULL, "media queries: OOM holding a parsed media condition's query");
     set->n = 1;
@@ -1590,7 +1613,7 @@ static bool query_matches(const MqQuery *q, const MqEnv *e)
     int r;
 
     if (q->invalid) return false;                         /* `not all` */
-    r = q->type[0] ? (type_matches(q->type) ? MQ_TRUE : MQ_FALSE) : MQ_TRUE;
+    r = q->type ? (type_matches(q->type) ? MQ_TRUE : MQ_FALSE) : MQ_TRUE;
     if (q->cond) r = mq_and(r, eval_cond(q->cond, e));
     if (q->qualifier == 1) r = mq_not(r);                 /* `only` is not an operator: §2.2 makes it a no-op */
     return r == MQ_TRUE;                                  /* §3.1: unknown does not match */
@@ -1620,7 +1643,9 @@ MediaQuerySet *media_query_parse_container(const char *text)
     DCHECK(text != NULL && text[0] != '\0',
            "a `<container-query>` was parsed from no text — a condition that declares none selects by name alone "
            "and is never parsed");
-    mq_lex_init(&L, text);
+    set = lexbor_calloc(1, sizeof *set);
+    CHECK(set != NULL, "container queries: OOM holding a parsed container query");
+    mq_lex_init(&L, text, set);
     /* The first token is scanned; the table is first read at a feature name. */
     L.features = CQ_FEATURES;
     L.nfeatures = CQ_NFEATURES;
@@ -1628,10 +1653,9 @@ MediaQuerySet *media_query_parse_container(const char *text)
        whole text, as the `sizes` condition above must. */
     if (!parse_condition(&L, true, &cond) || L.kind != TK_EOF) {
         cond_free(cond);
+        media_query_free(set);
         return NULL;
     }
-    set = lexbor_calloc(1, sizeof *set);
-    CHECK(set != NULL, "container queries: OOM holding a parsed container query");
     set->q = lexbor_calloc(1, sizeof *set->q);
     CHECK(set->q != NULL, "container queries: OOM holding a parsed container query");
     set->n = 1;
@@ -1748,7 +1772,7 @@ static int query_constant(const MqQuery *q)
     unsigned r;
 
     if (q->invalid) return 0;
-    if (!q->type[0] || !strcmp(q->type, "all")) r = 1u << MQ_TRUE;
+    if (!q->type || !strcmp(q->type, "all")) r = 1u << MQ_TRUE;
     else if (!strcmp(q->type, "screen") || !strcmp(q->type, "print")) r = (1u << MQ_FALSE) | (1u << MQ_TRUE);
     else r = 1u << MQ_FALSE;
     if (q->cond) r = mq_range_lift(mq_and, r, cond_range(q->cond));

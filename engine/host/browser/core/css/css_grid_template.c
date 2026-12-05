@@ -75,20 +75,41 @@ typedef struct {
     GtTokKind   kind;
 } GtTok;
 
-#define GT_TOK_MAX 256
+/* The tokens of the `n` bytes at `v` into `*out` (owned by the caller, NULL when there are none), or -1 with
+   `*out` NULL for text no grammar here admits (an unbalanced group, an unterminated string). */
+static int gt_tokens_into(const char *v, size_t n, GtTok **out);
 
-/* The tokens of the `n` bytes at `v`, or -1 for text no grammar here admits (an unbalanced group, an
-   unterminated string, more tokens than GT_TOK_MAX). */
-static int gt_tokens(const char *v, size_t n, GtTok *t)
+static int gt_tokens(const char *v, size_t n, GtTok **out)
+{
+    int k = gt_tokens_into(v, n, out);
+
+    if (k < 0) {
+        free(*out);
+        *out = NULL;
+    }
+    return k;
+}
+
+static int gt_tokens_into(const char *v, size_t n, GtTok **out)
 {
     const char *end = v + n;
-    int k = 0;
+    GtTok *t = NULL;
+    int k = 0, cap = 0;
 
+    *out = NULL;
     while (v < end) {
         const char *s;
 
         if (isspace((unsigned char)*v)) { v++; continue; }
-        if (k == GT_TOK_MAX) return -1;
+        if (k == cap) {
+            GtTok *grown;
+
+            cap = cap ? 2 * cap : 16;
+            grown = realloc(t, (size_t)cap * sizeof *grown);
+            CHECK(grown != NULL, "grid: OOM tokenizing a grid value");
+            t = grown;
+            *out = t;
+        }
         s = v;
         if (*v == '/') {
             t[k].kind = GT_TOK_SLASH;
@@ -149,17 +170,16 @@ static bool gt_dimension(const char *s, size_t n, double *v, const char **unit, 
 static bool gt_breadth(const char *s, size_t n, bool inflexible, GtBuf *out, bool *fixed)
 {
     static const char *const KEYWORDS[] = { "auto", "min-content", "max-content" };
-    char copy[128], unit[16];
+    char *copy, *unit;
     const char *u;
     size_t un, i;
     double v;
+    bool lp;
 
     *fixed = false;
     for (i = 0; i < sizeof KEYWORDS / sizeof KEYWORDS[0]; i++)
         if (gt_word_is(s, n, KEYWORDS[i])) { gt_puts(out, KEYWORDS[i]); return true; }
-    if (n == 0 || n >= sizeof copy) return false;
-    memcpy(copy, s, n);
-    copy[n] = '\0';
+    if (n == 0) return false;
     if (gt_dimension(s, n, &v, &u, &un) && un == 2 && strncasecmp(u, "fr", 2) == 0) {
         char *num;
 
@@ -173,7 +193,11 @@ static bool gt_breadth(const char *s, size_t n, bool inflexible, GtBuf *out, boo
     }
     /* `<length-percentage [0,∞]>`: a negative literal is outside the range; a unitless number is a length only
        where it is zero (css-values-4 §6: "For zero lengths the unit identifier is optional"). */
-    if (!css_length_is_length_percentage(copy)) return false;
+    copy = strndup(s, n);
+    CHECK(copy != NULL, "grid: OOM copying a track breadth");
+    lp = css_length_is_length_percentage(copy);
+    free(copy);
+    if (!lp) return false;
     *fixed = true;
     if (css_shorthand_number(s, n, &v)) {
         if (v != 0.0) return false;
@@ -183,10 +207,12 @@ static bool gt_breadth(const char *s, size_t n, bool inflexible, GtBuf *out, boo
     if (gt_dimension(s, n, &v, &u, &un)) {
         char *num;
 
-        if (v < 0.0 || un >= sizeof unit) return false;
-        for (i = 0; i < un; i++) unit[i] = (char)tolower((unsigned char)u[i]);
-        unit[un] = '\0';
+        if (v < 0.0) return false;
+        unit = strndup(u, un);
+        CHECK(unit != NULL, "grid: OOM copying a track breadth's unit");
+        for (i = 0; i < un; i++) unit[i] = (char)tolower((unsigned char)unit[i]);
         num = css_length_serialize_number(v, unit);
+        free(unit);
         gt_puts(out, num);
         free(num);
         return true;
@@ -276,7 +302,8 @@ static bool gt_line_names(const char *s, size_t n, GtBuf *out, bool bare)
     while (p < end) {
         const char *w;
         size_t wn;
-        char word[64];
+        char *word;
+        bool wide;
 
         if (isspace((unsigned char)*p)) { p++; continue; }
         w = p;
@@ -284,10 +311,11 @@ static bool gt_line_names(const char *s, size_t n, GtBuf *out, bool bare)
         wn = (size_t)(p - w);
         if (!(isalpha((unsigned char)w[0]) || w[0] == '_' || w[0] == '-' || (unsigned char)w[0] >= 0x80))
             return false;
-        if (wn >= sizeof word) return false;
-        memcpy(word, w, wn);
-        word[wn] = '\0';
-        if (css_wide_keyword(word) || gt_word_is(w, wn, "default") || gt_word_is(w, wn, "span") ||
+        word = strndup(w, wn);
+        CHECK(word != NULL, "grid: OOM copying a line name");
+        wide = css_wide_keyword(word);
+        free(word);
+        if (wide || gt_word_is(w, wn, "default") || gt_word_is(w, wn, "span") ||
             gt_word_is(w, wn, "auto"))
             return false;
         if (!first || (bare && out->n > 0 && out->p[out->n - 1] != '[')) gt_puts(out, " ");
@@ -314,7 +342,7 @@ static bool gt_repeat(const char *s, size_t n, GtBuf *out, bool *autorep, bool *
 {
     const char *a = s + 7, *comma = gt_comma(s + 7, n - 8), *body;
     size_t an, bn, i;
-    GtTok t[GT_TOK_MAX];
+    GtTok *t;
     GtBuf inner = { NULL, 0, 0 };
     int k;
     bool ok;
@@ -337,8 +365,8 @@ static bool gt_repeat(const char *s, size_t n, GtBuf *out, bool *autorep, bool *
         gt_put(out, a[0] == '+' ? a + 1 : a, a[0] == '+' ? an - 1 : an);
     }
     gt_puts(out, ", ");
-    k = gt_tokens(body, bn, t);
-    if (k <= 0) return false;
+    k = gt_tokens(body, bn, &t);
+    if (k <= 0) { free(t); return false; }
     /* The body is an `<explicit-track-list>`'s shape; whether its sizes are fixed is asked per size. */
     *fixed = true;
     for (i = 0; i < (size_t)k; i++) {
@@ -349,6 +377,7 @@ static bool gt_repeat(const char *s, size_t n, GtBuf *out, bool *autorep, bool *
         free(probe.p);
     }
     ok = gt_track_list(t, 0, k, GT_LIST_EXPLICIT, &inner);
+    free(t);
     if (ok) gt_puts(out, inner.p);
     free(inner.p);
     if (!ok) return false;
@@ -505,32 +534,51 @@ bool css_grid_template_validates_longhand(const char *longhand)
     return gt_longhand_index(longhand) >= 0;
 }
 
+/* `grid-template-areas` over tokens `t[0, k)`: `none`, or strings only. */
+static char *gt_areas_longhand(const GtTok *t, int k)
+{
+    int *idx, i;
+    char *v;
+
+    if (k == 1 && t[0].kind == GT_TOK_WORD && gt_word_is(t[0].s, t[0].n, "none")) return gt_dup("none");
+    for (i = 0; i < k; i++)
+        if (t[i].kind != GT_TOK_STRING) return NULL;
+    idx = malloc((size_t)k * sizeof *idx);
+    CHECK(idx != NULL, "grid: OOM indexing grid-template-areas");
+    for (i = 0; i < k; i++) idx[i] = i;
+    v = gt_areas_value(t, idx, k);
+    free(idx);
+    return v;
+}
+
 char *css_grid_template_longhand_value(const char *longhand, const char *value)
 {
-    GtTok t[GT_TOK_MAX];
-    int which = gt_longhand_index(longhand), k, i, idx[GT_TOK_MAX];
+    GtTok *t;
+    int which = gt_longhand_index(longhand), k;
     bool column, dense;
+    char *v;
 
     DCHECK(which >= 0 && value != NULL, "a longhand this component does not own was routed to its grammar");
-    k = gt_tokens(value, strlen(value), t);
-    if (k <= 0) return NULL;
+    k = gt_tokens(value, strlen(value), &t);
+    if (k <= 0) { free(t); return NULL; }
     switch (which) {
     case 0:
     case 1:
-        return gt_track_list_value(t, 0, k, GT_LIST_TRACK, true);
+        v = gt_track_list_value(t, 0, k, GT_LIST_TRACK, true);
+        break;
     case 2:
-        if (k == 1 && t[0].kind == GT_TOK_WORD && gt_word_is(t[0].s, t[0].n, "none")) return gt_dup("none");
-        for (i = 0; i < k; i++) {
-            if (t[i].kind != GT_TOK_STRING) return NULL;
-            idx[i] = i;
-        }
-        return gt_areas_value(t, idx, k);
+        v = gt_areas_longhand(t, k);
+        break;
     case 3:
     case 4:
-        return gt_track_list_value(t, 0, k, GT_LIST_AUTO, false);
+        v = gt_track_list_value(t, 0, k, GT_LIST_AUTO, false);
+        break;
     default:
-        return gt_flow(t, 0, k, &column, &dense) ? gt_dup(gt_flow_name(column, dense)) : NULL;
+        v = gt_flow(t, 0, k, &column, &dense) ? gt_dup(gt_flow_name(column, dense)) : NULL;
+        break;
     }
+    free(t);
+    return v;
 }
 
 /* ---- §7.4's expansion ------------------------------------------------------------------------------------- */
@@ -539,7 +587,7 @@ char *css_grid_template_longhand_value(const char *longhand, const char *value)
    for a value outside §7.4's grammar. */
 static bool gt_template_expand(const GtTok *t, int from, int to, char *out[CSS_GRID_TEMPLATE_N])
 {
-    int i, slash = -1, strings = 0, idx[GT_TOK_MAX];
+    int i, slash = -1, strings = 0, *idx = NULL;
     GtBuf rows = { NULL, 0, 0 };
     bool pending_names = false;
 
@@ -572,6 +620,8 @@ static bool gt_template_expand(const GtTok *t, int from, int to, char *out[CSS_G
        each size. Sets grid-template-columns to the track listing specified after the slash (or none, if not
        specified)." A row's trailing names and the next row's leading ones are one line, so they are spliced
        into one list. */
+    idx = malloc((size_t)strings * sizeof *idx);
+    CHECK(idx != NULL, "grid: OOM indexing a grid-template's strings");
     strings = 0;
     i = from;
     while (i < (slash >= 0 ? slash : to)) {
@@ -613,8 +663,10 @@ static bool gt_template_expand(const GtTok *t, int from, int to, char *out[CSS_G
     out[2] = gt_areas_value(t, idx, strings);
     if (out[2] == NULL) goto bad;
     out[0] = rows.p;
+    free(idx);
     return true;
 bad:
+    free(idx);
     free(rows.p);
     free(out[1]);
     free(out[2]);
@@ -686,7 +738,7 @@ static bool gt_grid_expand(const GtTok *t, int k, char *out[CSS_GRID_N])
 
 char *css_grid_template_component(bool grid, const char *value, const char *longhand)
 {
-    GtTok t[GT_TOK_MAX];
+    GtTok *t;
     char *out[CSS_GRID_N] = { NULL, NULL, NULL, NULL, NULL, NULL }, *mine;
     int which = gt_longhand_index(longhand), k, i;
     bool ok;
@@ -696,9 +748,10 @@ char *css_grid_template_component(bool grid, const char *value, const char *long
     /* css-cascade-5 §3 "Shorthand Properties": a CSS-wide keyword "sets all of its sub-properties to that
        keyword". */
     if (css_wide_keyword(value)) return gt_dup(value);
-    k = gt_tokens(value, strlen(value), t);
-    if (k <= 0) return NULL;
+    k = gt_tokens(value, strlen(value), &t);
+    if (k <= 0) { free(t); return NULL; }
     ok = grid ? gt_grid_expand(t, k, out) : gt_template_expand(t, 0, k, out);
+    free(t);
     mine = ok ? out[which] : NULL;
     for (i = 0; i < CSS_GRID_N; i++)
         if (i != which || !ok) free(out[i]);
@@ -712,10 +765,25 @@ static bool gt_is(const char *v, const char *word) { return strcasecmp(v, word) 
 /* §7.4's ASCII-art form from canonical rows, columns and areas, or NULL where the rows are not one size per
    string with names only between them, or the columns hold a repeat(). Line names between two sizes are written
    after the earlier row's size, the position the expansion splices them from. */
+static char *gt_template_art_of(const GtTok *rt, int rk, const GtTok *at, int ak, const char *rows,
+                                const char *cols);
+
 static char *gt_template_art(const char *rows, const char *cols, const char *areas)
 {
-    GtTok rt[GT_TOK_MAX], at[GT_TOK_MAX], ct[GT_TOK_MAX];
-    int rk = gt_tokens(rows, strlen(rows), rt), ak = gt_tokens(areas, strlen(areas), at), i, s = 0, r = 0;
+    GtTok *rt, *at;
+    int rk = gt_tokens(rows, strlen(rows), &rt), ak = gt_tokens(areas, strlen(areas), &at);
+    char *v = gt_template_art_of(rt, rk, at, ak, rows, cols);
+
+    free(rt);
+    free(at);
+    return v;
+}
+
+static char *gt_template_art_of(const GtTok *rt, int rk, const GtTok *at, int ak, const char *rows,
+                                const char *cols)
+{
+    GtTok *ct;
+    int i, s = 0, r = 0;
     GtBuf b = { NULL, 0, 0 };
 
     if (rk <= 0 || ak <= 0 || gt_is(rows, "none")) return NULL;
@@ -743,10 +811,15 @@ static char *gt_template_art(const char *rows, const char *cols, const char *are
     }
     if (s != ak) { free(b.p); return NULL; }
     if (!gt_is(cols, "none")) {
-        int ck = gt_tokens(cols, strlen(cols), ct);
+        int ck = gt_tokens(cols, strlen(cols), &ct);
 
         for (i = 0; i < ck; i++)
-            if (ct[i].kind == GT_TOK_WORD && strncasecmp(ct[i].s, "repeat(", 7) == 0) { free(b.p); return NULL; }
+            if (ct[i].kind == GT_TOK_WORD && strncasecmp(ct[i].s, "repeat(", 7) == 0) {
+                free(ct);
+                free(b.p);
+                return NULL;
+            }
+        free(ct);
         gt_puts(&b, " / ");
         gt_puts(&b, cols);
     }
