@@ -84,11 +84,10 @@ lxb_html_tree_insertion_position_t;
 /*
  * HTML 13.2.6 "Tree construction" -- ITS DOM WRITES, AS ONE INTERPOSABLE INTERFACE.
  *
- * Tree construction reached the DOM through the `_wo_events` primitives at eight sites and, for the character
- * merge of 13.2.6.1 "Creating and inserting nodes", through `lexbor_str_append` into a Text node's own
- * `char_data.data` -- which is not a mutator call at all and so has no interception point in any version. An
- * embedder that keeps per-flow undo state over this document cannot see any of it, and neither can the
- * document's own `mutation` table, which those sites opt out of by construction.
+ * Tree construction reached the DOM through the `_wo_events` primitives at eight sites. An embedder that keeps
+ * per-flow undo state over this document could see none of them, and neither could the document's own
+ * `mutation` table, which those sites opt out of by construction. The character merge of 13.2.6.1 "Creating
+ * and inserting nodes" is not a member: it writes a Text node's data, which lexbor/dom/capture.h records.
  *
  * THE `_wo_events` USE IS ALSO A SPEC DEVIATION ON ITS OWN, INDEPENDENTLY OF ANY EMBEDDER. 13.2.6.4.7 'The "in
  * body" insertion mode's adoption agency algorithm says "Append lastNode to node", "If lastNode's parent is
@@ -98,13 +97,6 @@ lxb_html_tree_insertion_position_t;
  * the insertion and removing steps. 13.2.6.4.1 'The "initial" insertion mode' appends the DocumentType to the
  * Document the same way, and 13.2.6.1's foster-parented insert is an ordinary insert at a position. So the
  * DEFAULT implementation below is the public mutator, and the interface is what an embedder replaces.
- *
- * `append_data` IS SEPARATE FROM `insert_child` BECAUSE THE STANDARD MAKES IT SEPARATE. 13.2.6.1's "insert a
- * character" step 3 says "If there is a Text node immediately before insertionLocation, then append data to
- * that Text node's data" -- and "data" there links DOM's CharacterData `data` concept, NOT 4.10 "Interface
- * CharacterData"'s "replace data" algorithm. So the merge queues no "characterData" mutation record (that is
- * replace data's step 4) and adjusts no live range: it is a direct write of the node's data, and an interface
- * that routed it through a replace would be a fidelity bug in both directions.
  *
  * ONE POINTER, NEVER A CHOICE AT THE WRITE SITE. There is no NULL branch and no per-site test: the pointer
  * starts at lexbor's own table and an embedder swaps it whole. A site that could pick between two
@@ -149,9 +141,6 @@ typedef struct {
     void (*insert_before)(lxb_html_tree_t *tree, lxb_dom_node_t *to,
                           lxb_dom_node_t *node);
     void (*remove)(lxb_html_tree_t *tree, lxb_dom_node_t *node);
-    lxb_status_t (*append_data)(lxb_html_tree_t *tree,
-                                lxb_dom_character_data_t *chrs,
-                                const lxb_char_t *data, size_t len);
     lxb_dom_node_t *(*declarative_shadow_root)(lxb_html_tree_t *tree, lxb_dom_node_t *host,
                                                lxb_dom_element_t *template_element);
 }

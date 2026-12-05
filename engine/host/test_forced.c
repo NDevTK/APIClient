@@ -46746,19 +46746,15 @@ TF_UNIT void file_reader_package_selftest(JSContext *ctx)
  * correct verdict, arrived at by the pin's own semantics.
  * BOTH SPELLINGS OF THE DEMAND ARE ONE DEMAND, which is the half a src-keyed rule would have missed:
  * `String(e.origin) === X` pins a DERIVED identity, and the attacker's principal is what both are about. */
-/* ---- BEGIN tree-construction-write lane: HTML §13.2.6's DOM writes go through solver/dom_cow.h ------------
+/* ---- BEGIN tree-construction-write lane: HTML §13.2.6's DOM writes ------------------------------------------
  *
- * §13.2.6.1 "Creating and inserting nodes"' "insert a character" step 3 — "If there is a Text node immediately
- * before insertionLocation, then append data to that Text node's data" — was a `lexbor_str_append` straight
- * into the node's own storage, with no interception point at any version, and it is what produces most of a
- * page's text. It goes through this engine's writer now, and the risk that change carries is not subtle: a
- * merge that appends the wrong bytes silently corrupts every document, and every gate in this repo would stay
- * green because the tree SHAPE is unaffected. So the fixture is over the BYTES.
+ * HTML §13.2.6.1 "Creating and inserting nodes" puts parsed characters into the Text node immediately before
+ * the insertion location when there is one, which is lexbor's own merge (it captures through
+ * lexbor/dom/capture.h). A merge that appends the wrong bytes corrupts every document while the tree's shape
+ * stays right, so the fixture is over the bytes.
  *
- * THE FIXTURE FORCES MULTIPLE CHARACTER TOKENS INTO ONE Text NODE, which is the only way to reach step 3 at
- * all: a character reference is tokenized as its own run, so `a&amp;b` is three character tokens and one Text
- * node, and `&#65;&#66;` is two references that must coalesce to `AB`. A single-token text would take step 3's
- * "Otherwise" arm and never merge. */
+ * A character reference is tokenized as its own run, so `a&amp;b` is three character tokens and one Text node,
+ * and `&#65;&#66;` is two references that must coalesce to `AB`: the merge is reached only by several tokens. */
 TF_UNIT void tree_construction_write_selftest(void)
 {
     static const char *SRC = "<html><body><p>a&amp;b &#65;&#66; c</p></body></html>";
@@ -46783,28 +46779,15 @@ TF_UNIT void tree_construction_write_selftest(void)
     text = p->first_child;
     CHECK(text != NULL && text->type == LXB_DOM_NODE_TYPE_TEXT,
           "the tree-construction fixture's <p> has no Text child — §13.2.6.1's insert-a-character built none");
-    /* ONE Text NODE, NOT FIVE. Coalescing is step 3 itself: if the routed append_data ever failed to write
-       into the EXISTING node, the "Otherwise" arm would create a sibling per token and this would be false
-       with every byte still present somewhere in the tree. */
+    /* One Text node, not five: a merge that failed to write into the existing node would create a sibling per
+       token with every byte still present somewhere in the tree. */
     CHECK(text->next == NULL,
           "§13.2.6.1's insert-a-character did not coalesce its character tokens into one Text node — the "
-          "routed append_data is creating a node per token instead of appending to the previous one");
+          "merge is creating a node per token instead of appending to the previous one");
     cd = lxb_dom_interface_character_data(text);
     CHECK(cd->data.length == want_len && !memcmp(cd->data.data, WANT, want_len),
-          "§13.2.6.1's character merge produced the wrong bytes — the routed append_data must be byte-identical "
-          "to the `lexbor_str_append` it replaced, or every parsed document's text is silently corrupt");
+          "§13.2.6.1's character merge produced the wrong bytes, so every parsed document's text is corrupt");
 
-    /* AND THE ENTRY POINT ITSELF, on the node the parse just built. Capture is off in this harness, so what
-       this exercises is the append half and its four DCHECKs; the delta half is the same kind-3 record
-       dom_cow_set_text writes, whose unapply replaces the node's whole data with the captured baseline and so
-       truncates the appended tail with the node's identity and position untouched. */
-    dom_cow_append_text_data(text, "!!", 2);
-    CHECK(cd->data.length == want_len + 2 && !memcmp(cd->data.data + want_len, "!!", 2),
-          "dom_cow_append_text_data did not append to the Text node's data — §13.2.6.1 step 3 appends, and a "
-          "write that replaced instead would drop every character token that came before it");
-    CHECK(cd->data.data[want_len + 2] == 0x00,
-          "dom_cow_append_text_data left the Text node's storage unterminated — lexbor's own readers take the "
-          "NUL as well as the length, so a page's text would run into whatever follows it in the arena");
     dom_document_destroy(dom);
 }
 /* ---- END tree-construction-write lane -------------------------------------------------------------------- */

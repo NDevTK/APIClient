@@ -169,37 +169,9 @@ void dom_cow_append_baseline(lxb_dom_node_t *parent, lxb_dom_node_t *child);
 /* The removal's twin, which also destroys `node` and its subtree: a baseline node is owned only by the tree it is
    in, since no delta recorded its creation, so a baseline node taken out of its tree has no other owner. */
 void dom_cow_discard_baseline(lxb_dom_node_t *node);
-/* A character-data node's VALUE (§4.10 `data`) — the third thing a flow can change about the tree, on a node
-   whose identity must survive the write, so it cannot be a remove+insert of a replacement. */
+/* A character-data node's value (§4.10 `data`), written whole after replace data's mutation-record hook. The
+   capture is lexbor's own (lexbor/dom/capture.h), as for the parser's character merge. */
 void dom_cow_set_text(lxb_dom_node_t *node, const char *val, size_t val_len);
-/* HTML §13.2.6.1 "Creating and inserting nodes"'s "insert a character" step 3 — "If there is a Text node
-   immediately before insertionLocation, then append data to that Text node's data".
- *
- * IT IS ITS OWN ENTRY BECAUSE THE STANDARD MAKES IT ONE, not because tree construction is a special caller.
- * That step writes DOM §4.10 "Interface CharacterData"'s `data` CONCEPT directly — the spec's own link — and
- * NOT §4.10's "replace data" algorithm, whose step 4 queues a "characterData" mutation record and whose steps
- * 7-10 move every live range that straddles the write. So this fires no cdata hook and touches no range: an
- * entry that routed the merge through dom_cow_set_text would report a mutation the page must not observe and
- * move ranges the parser must not move. The two are the same DELTA record (a character-data node's whole
- * value, restored over the node) and two different DOM operations.
- *
- * AND UNAPPLYING IT IS NOT DELETING A NODE, which is the whole reason it cannot ride the insert entry that
- * covers every other thing tree construction does. The merge target is a Text node that EXISTED before the
- * write — §13.2.6.1's own worked example is "A<script>…document.body.appendChild(text)…</script>C", which the
- * standard annotates "the parser appends to the Text node created by the script" — so the node is not the
- * flow's to remove and the append is not a creation to undo. What reverts is the node's VALUE: the entry holds
- * the bytes the node had BEFORE the append, and an unapply writes them back over the whole of the node's
- * current data, which truncates the appended tail with the node's identity, its parent and its position
- * untouched. N merges into one Text node push N entries holding progressively longer prefixes; the head is
- * unapplied newest-first, so it walks back down to the baseline, and applied oldest-first, so it walks back up
- * to the flow's value. There is no dedup — "this entry says the same thing as an earlier one" is a seen-set,
- * and the cost is one entry per MERGE rather than per node.
- *
- * THE ARENA IS THE NODE'S OWN DOCUMENT'S TEXT ARENA, which is what `lexbor_str_append` in §13.2.6.1 used and
- * what `lxb_dom_character_data_replace` reaches for on the restore, so the capture and its undo allocate out
- * of one place. */
-void dom_cow_append_text_data(lxb_dom_node_t *node, const char *data, size_t len);
-
 /* HTML §13.2.6 "Tree construction" — WHOSE TREE A PARSE IS BUILDING, DECLARED BY WHOEVER OPENS THE PARSE.
  *
  * §13.2.6's writes arrive at this file with ONE piece of context: the `lxb_html_tree_t` doing the parsing. The
@@ -246,10 +218,9 @@ void dom_cow_parse_release(lxb_html_tree_t *tree);
 /* …AND INSTALL THIS FILE AS THE PARSER'S DOM WRITER. §13.2.6 runs inside lexbor and writes the document
  * without one call to the chokepoint above. The vendored parser makes every one of those writes through a
  * single interposable table (`lxb_html_tree_dom_cb_t`, html/tree.h) instead of through the raw `_wo_events`
- * primitives and a `lexbor_str_append` into a Text node's storage, and this installs the implementation.
- * The character merge is the one member that captures whatever the declaration says — see
- * dom_cow_append_text_data.
- * FOUR OF THE FIVE MEMBERS ARE MUTATIONS AND THE FIFTH IS NOT. `create` is called where §13.2.6 MAKES a node,
+ * primitives, and this installs the implementation. The character merge is not a member: it writes a Text
+ * node's data, which lexbor captures itself (lexbor/dom/capture.h).
+ * The insert and remove members are mutations and `create` is not. `create` is called where §13.2.6 MAKES a node,
  * before it is anywhere, and it is what makes a SHARED parse safe to run inside a flow: the mutation members
  * say what to put back when a delta is unapplied, and only the creation record says what to DESTROY when that
  * delta is discarded. Without it a `document.write()` into the page's own tree left every node it built

@@ -34,6 +34,7 @@
 #include "core/html/nonce_attribute.h"   /* §2.5.6's pair, over every HTML element and not one tag */
 #include <lexbor/core/avl.h>   /* the node->node map: a pointer map with no structure to invent */
 #include <lexbor/dom/dom.h>
+#include <lexbor/dom/capture.h>   /* lexbor's mutators record their writes through this file */
 #include "solver/bookkeeping.h"   /* what a switch walks, in dev builds */
 
 typedef struct DomUndo {
@@ -195,7 +196,7 @@ static void dom_note_created_attr(lxb_dom_attr_t *a);   /* fwd: the chokepoint i
  * anyone noticing, so it is held by the DCHECK at dom_install_chain rather than restated at twelve read sites.
  * AND IT IS THE DEREFERENCE THAT IS AT STAKE, NOT ONLY THE POINTER, which is what makes reordering these sites
  * buy nothing: dom_attr_capture resolves the attribute and its value bytes BEFORE it allocates and then
- * memcpy's out of them AFTER, and dom_cow_set_text takes the length before and the bytes after — so the
+ * memcpy's out of them AFTER, and lxb_dom_capture_character_data takes the length before and the bytes after — so the
  * allocation stands between the read and the use in every one of them by construction. The consequence here is
  * worse than the heap's wrong value: a dying segment DESTROYS the nodes its entries created
  * (dom_release_created_all), so a read that spans a chain move can copy out of freed tree, and the entry it
@@ -2140,83 +2141,45 @@ void dom_cow_set_node_document(lxb_dom_node_t *node, lxb_dom_document_t *doc) {
 }
 
 void dom_cow_set_text(lxb_dom_node_t *node, const char *val, size_t val_len) {
-    DOM_WRITE_OUTSIDE_LAYOUT();
     lxb_dom_character_data_t *cd;
     if (!node) return;
     DCHECK(node_is_chardata(node), "dom_cow_set_text on a node that holds no character data");
     cd = lxb_dom_interface_character_data(node);
-    /* BEFORE the write and before the capture, because §4.10's replace data queues its record with the node's
-       CURRENT data and there is no answer to that once the bytes are gone. */
+    /* Before the write, because §4.10's replace data queues its record with the node's current data. */
     DCHECK(!g_cdata_hook || g_cow_ctx, CDATA_HOOK_NO_CTX);
     if (g_cdata_hook)
         g_cdata_hook(g_cow_ctx, node, (const char *)cd->data.data, cd->data.length);
-    if (g_dom_capture) {
-        DomUndo u; memset(&u, 0, sizeof u);
-        /* `cd->data` is the node's own storage: the LENGTH is read before the allocation and the BYTES are
-           copied out after it, so the sale stands between the two (see the scope's comment). */
-        dom_capture_begin();
-        u.kind = 3; u.node = node; u.sh_old = u.sh_cur = JS_UNDEFINED;
-        u.had = 1; u.old_len = cd->data.length;
-        u.old = reclaim_malloc(u.old_len ? u.old_len : 1);
-        CHECK(u.old != NULL, "dom-cow-oom: the character-data baseline snapshot failed — unapply would lose the "
-                             "text the baseline had");
-        memcpy(u.old, cd->data.data, u.old_len);
-        dom_undo_push(u);
-        dom_capture_end();
-    }
-    lxb_dom_character_data_replace(cd, (const lxb_char_t *)val, val_len, 0, cd->data.length);
+    CHECK(lxb_dom_character_data_replace(cd, (const lxb_char_t *)val, val_len, 0, cd->data.length)
+              == LXB_STATUS_OK,
+          "dom-cow-oom: DOM §4.10's replace data could not grow the node's storage");
 }
 
-/* HTML §13.2.6.1 "Creating and inserting nodes"'s "insert a character" step 3 — see dom_cow.h for why this is
-   its own entry point and why unapplying it is a value restore rather than a node removal. */
-void dom_cow_append_text_data(lxb_dom_node_t *node, const char *data, size_t len) {
-    DOM_WRITE_OUTSIDE_LAYOUT();
-    lxb_dom_character_data_t *cd;
-    lexbor_mraw_t *text;
+/* lexbor/dom/capture.h: every write of an existing node's data (DOM §4.10's replace data, HTML §13.2.6.1's
+   character merge) is recorded as the node's whole value before the write, and an unapply writes those bytes
+   back over the node. The capture is unconditional under the gate: over-capturing a Text node the running flow
+   built costs one entry that reverts to the same bytes, while under-capturing one the baseline owns leaves a
+   write one flow made visible to every other, and no property of the node tells the two apart. The delta's own
+   restore is a write no flow makes. */
+void lxb_dom_capture_character_data(lxb_dom_character_data_t *cd) {
+    DomUndo u;
 
-    DCHECK(node != NULL, "§13.2.6.1's insert-a-character was asked to append to no node — step 3 reaches here "
-                         "only having FOUND a Text node immediately before the insertion location");
-    DCHECK(node->type == LXB_DOM_NODE_TYPE_TEXT,
-           "§13.2.6.1's insert-a-character merged into a node that is not a Text node — step 3's test is "
-           "`there is a Text node immediately before insertionLocation`, so anything else means the parser "
-           "found the previous sibling and never asked what it was");
-    DCHECK(node->owner_document != NULL,
-           "a character merge reached a Text node with no node document — its data is allocated out of that "
-           "document's text arena, so there is nowhere for the appended bytes to live");
-    cd = lxb_dom_interface_character_data(node);
-    /* THE CAPTURE IS UNCONDITIONAL UNDER THE GATE, exactly like dom_cow_set_text's, and that is the SOUND
-       direction rather than the lazy one: over-capturing a Text node the running flow itself built costs one
-       entry and reverts to the same bytes, while under-capturing a node the baseline owns leaves a page's text
-       written by one flow and visible to every other. §13.2.6.1's own example — "the parser appends to the
-       Text node created by the script" — is the second case, and no property of the node distinguishes them.
-       `cd->data.length` is read BEFORE the allocation and `cd->data.data` copied out AFTER it, so the sale
-       that allocation can trigger stands between the read and the use (see the capture scope's comment). */
-    if (g_dom_capture) {
-        DomUndo u; memset(&u, 0, sizeof u);
-        dom_capture_begin();
-        u.kind = 3; u.node = node; u.sh_old = u.sh_cur = JS_UNDEFINED;
-        u.had = 1; u.old_len = cd->data.length;
-        u.old = reclaim_malloc(u.old_len ? u.old_len : 1);
-        CHECK(u.old != NULL, "dom-cow-oom: the character-merge baseline snapshot failed — unapply would leave "
-                             "the parser's appended text in a Text node the baseline owns");
-        /* A Text node whose storage was never allocated has a NULL `data` and a zero length, and memcpy from a
-           null source is undefined however small the count — the allocation above is still made, so the entry
-           holds an empty baseline rather than a missing one and the unapply arm needs no case for it. */
-        if (u.old_len) memcpy(u.old, cd->data.data, u.old_len);
-        dom_undo_push(u);
-        dom_capture_end();
-    }
-    /* The append itself, out of the node's OWN document's text arena — the one §13.2.6.1 used and the one
-       lxb_dom_character_data_replace reaches for on the restore, so a captured node and its undo allocate from
-       one place. The empty arm is a Text node whose storage was never allocated: initialise at `len` and the
-       append below fills it. */
-    text = node->owner_document->text;
-    if (cd->data.data == NULL) {
-        CHECK(lexbor_str_init(&cd->data, text, len) != NULL,
-              "dom-cow-oom: §13.2.6.1's character merge could not initialise the Text node's storage");
-    }
-    CHECK(lexbor_str_append(&cd->data, text, (const lxb_char_t *)data, len) != NULL,
-          "dom-cow-oom: §13.2.6.1's character merge could not append to the Text node's data");
+    if (dom_cow_restoring()) return;
+    DOM_WRITE_OUTSIDE_LAYOUT();
+    if (!g_dom_capture) return;
+    memset(&u, 0, sizeof u);
+    /* The length is read before the allocation and the bytes copied after it, so the sale stands between the
+       two (see the capture scope's comment). */
+    dom_capture_begin();
+    u.kind = 3; u.node = lxb_dom_interface_node(cd); u.sh_old = u.sh_cur = JS_UNDEFINED;
+    u.had = 1; u.old_len = cd->data.length;
+    u.old = reclaim_malloc(u.old_len ? u.old_len : 1);
+    CHECK(u.old != NULL, "dom-cow-oom: the character-data baseline snapshot failed — unapply would lose the "
+                         "text the baseline had");
+    /* A node whose storage was never allocated has a NULL `data` and a zero length; the entry still holds an
+       empty baseline, so the unapply arm needs no case for it. */
+    if (u.old_len) memcpy(u.old, cd->data.data, u.old_len);
+    dom_undo_push(u);
+    dom_capture_end();
 }
 
 /* ---- HTML §13.2.6 "Tree construction"'s DOM writes, as this file's own — see dom_cow.h ---------------------
@@ -2493,27 +2456,6 @@ static void cow_tc_remove(lxb_html_tree_t *tree, lxb_dom_node_t *node)
     lxb_dom_node_remove(node);
 }
 
-static lxb_status_t cow_tc_append_data(lxb_html_tree_t *tree, lxb_dom_character_data_t *chrs,
-                                       const lxb_char_t *data, size_t len)
-{
-    lxb_dom_node_t *node = lxb_dom_interface_node(chrs);
-    DomParseDecl *d = cow_tc_decl(tree);
-
-    /* NO KIND SPLIT, and that is the difference this member exists to state: the merge captures whichever tree
-       it lands in, so a live parse on the page's own document makes nothing here unsound. Over-capturing a
-       Text node the parse itself built costs one entry that reverts to the same bytes; under-capturing one the
-       baseline owns leaves a page's text written by one flow and visible to every other.
-       WHAT THE DECLARATION IS STILL FOR HERE IS WHERE THE MERGE LANDED. §13.2.6.1's "insert a character" step
-       3 appends to "a Text node immediately before insertionLocation", which is a node of the tree this parse
-       is building — so a target outside the declared root is a parse writing a document it never named. */
-    DCHECK(dom_parse_declares(d, node),
-           "§13.2.6.1's character merge appended to a Text node outside the tree its parse declared — step 3's "
-           "target is the node immediately before the insertion location, so a node in another tree means the "
-           "insertion location itself belongs to a document this parse never named");
-    dom_cow_append_text_data(node, (const char *)data, len);
-    return LXB_STATUS_OK;
-}
-
 /* HTML §13.2.6.4.4's template start tag for a parse whose allow declarative shadow roots is true, which only a
    Document's own load sets (core/html/html_parse.h). The template the standard never inserts is owned by its
    creation record, which cow_tc_create took on the running flow's delta. */
@@ -2537,7 +2479,6 @@ static const lxb_html_tree_dom_cb_t g_cow_tc_ops = {
     cow_tc_insert_child,
     cow_tc_insert_before,
     cow_tc_remove,
-    cow_tc_append_data,
     cow_tc_declarative_shadow_root
 };
 
@@ -2702,7 +2643,7 @@ static void dom_unapply_entry_body(DomUndo *u) {
         u->cur = reclaim_malloc(u->cur_len ? u->cur_len : 1);
         CHECK(u->cur != NULL, "dom-cow-oom: the parked character-data snapshot failed — apply would lose the "
                               "flow's text write");
-        memcpy(u->cur, cd->data.data, u->cur_len);
+        if (u->cur_len) memcpy(u->cur, cd->data.data, u->cur_len);
         lxb_dom_character_data_replace(cd, u->old, u->old_len, 0, cd->data.length);   /* baseline back */
     } else if (u->kind == 8) {
         /* Stash the flow's node document, restore the baseline's — the same shape every other kind has, and the

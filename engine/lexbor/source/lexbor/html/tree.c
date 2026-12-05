@@ -8,6 +8,7 @@
 #include "lexbor/dom/interfaces/document_type.h"
 #include "lexbor/dom/interfaces/comment.h"
 #include "lexbor/dom/interfaces/text.h"
+#include "lexbor/dom/capture.h"
 
 #include "lexbor/html/tree.h"
 #include "lexbor/html/tree_res.h"
@@ -90,31 +91,6 @@ lxb_html_tree_dom_default_remove(lxb_html_tree_t *tree, lxb_dom_node_t *node)
     lxb_dom_node_remove(node);
 }
 
-/*
- * 13.2.6.1 "Creating and inserting nodes"' "insert a character" step 3 -- "append data to that Text node's
- * data". The empty-node arm is lexbor's own: a Text node whose storage has never been allocated is initialised
- * at the appended length rather than appended into.
- */
-static lxb_status_t
-lxb_html_tree_dom_default_append_data(lxb_html_tree_t *tree,
-                                      lxb_dom_character_data_t *chrs,
-                                      const lxb_char_t *data, size_t len)
-{
-    lexbor_mraw_t *text = tree->document->dom_document.text;
-
-    if (chrs->data.data == NULL) {
-        if (lexbor_str_init(&chrs->data, text, len) == NULL) {
-            return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-        }
-    }
-
-    if (lexbor_str_append(&chrs->data, text, data, len) == NULL) {
-        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-    }
-
-    return LXB_STATUS_OK;
-}
-
 /* Lexbor alone cannot attach a shadow root, so every template is inserted as an element. */
 static lxb_dom_node_t *
 lxb_html_tree_dom_default_declarative_shadow_root(lxb_html_tree_t *tree, lxb_dom_node_t *host,
@@ -133,7 +109,6 @@ static const lxb_html_tree_dom_cb_t lxb_html_tree_dom_default = {
     lxb_html_tree_dom_default_insert_child,
     lxb_html_tree_dom_default_insert_before,
     lxb_html_tree_dom_default_remove,
-    lxb_html_tree_dom_default_append_data,
     lxb_html_tree_dom_default_declarative_shadow_root
 };
 
@@ -846,7 +821,6 @@ lxb_html_tree_insert_character_for_data(lxb_html_tree_t *tree,
                                         lexbor_str_t *str,
                                         lxb_dom_node_t **ret_node)
 {
-    lxb_status_t status;
     lxb_dom_node_t *pos;
     lxb_dom_character_data_t *chrs = NULL;
     lxb_html_tree_insertion_position_t ipos;
@@ -889,17 +863,24 @@ lxb_html_tree_insert_character_for_data(lxb_html_tree_t *tree,
 
     if (chrs != NULL) {
         /*
-         * 13.2.6.1 "Creating and inserting nodes"' "insert a character" step 3 -- "If there is a Text node
-         * immediately before insertionLocation, then append data to that Text node's data". This was a
-         * `lexbor_str_append` straight into the node's own storage, which is not a mutator call, so it had no
-         * interception point of any kind: an embedder holding per-flow undo state over this document could not
-         * see the write that produces most of a page's text. It goes through the table now, like every other
-         * write tree construction makes.
+         * 13.2.6.1 "Creating and inserting nodes": a Text node immediately before the insertion location takes
+         * the characters. Its data is allocated out of its own node document's text arena, the one
+         * `lxb_dom_character_data_replace` uses, and the write is captured like every other write of data.
          */
-        status = lxb_html_tree_dom()->append_data(tree, chrs, str->data,
-                                                  str->length);
-        if (status != LXB_STATUS_OK) {
-            return status;
+        lexbor_mraw_t *text = lxb_dom_interface_node(chrs)->owner_document->text;
+
+        lxb_dom_capture_character_data(chrs);
+
+        if (chrs->data.data == NULL
+            && lexbor_str_init(&chrs->data, text, str->length) == NULL)
+        {
+            return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+        }
+
+        if (lexbor_str_append(&chrs->data, text, str->data,
+                              str->length) == NULL)
+        {
+            return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
         }
 
         goto destroy_str;

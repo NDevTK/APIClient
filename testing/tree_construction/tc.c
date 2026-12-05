@@ -19,9 +19,13 @@
 #include "lexbor/dom/dom.h"
 #include "lexbor/html/html.h"
 #include "lexbor/html/interfaces/template_element.h"
+#include "lexbor/dom/capture.h"
 
 /* Lexbor's case-preserving interning, declared at its call site as Lexbor's own files do. */
 const lxb_tag_data_t *lxb_tag_append(lexbor_hash_t *hash, lxb_tag_id_t tag_id, const lxb_char_t *name, size_t length);
+
+/* This runner keeps no undo state over the documents it parses, so a write records nothing. */
+void lxb_dom_capture_character_data(lxb_dom_character_data_t *ch_data) { (void)ch_data; }
 
 typedef struct {
     char   *p;

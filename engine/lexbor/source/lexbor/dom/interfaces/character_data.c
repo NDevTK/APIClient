@@ -6,6 +6,7 @@
 
 #include "lexbor/dom/interfaces/character_data.h"
 #include "lexbor/dom/interfaces/document.h"
+#include "lexbor/dom/capture.h"
 
 
 lxb_dom_character_data_t *
@@ -91,6 +92,8 @@ lxb_dom_character_data_replace(lxb_dom_character_data_t *ch_data,
                                const lxb_char_t *data, size_t len,
                                size_t offset, size_t count)
 {
+    lxb_dom_capture_character_data(ch_data);
+
     if (ch_data->data.data == NULL) {
         lexbor_str_init(&ch_data->data, ch_data->node.owner_document->text, len);
         if (ch_data->data.data == NULL) {
