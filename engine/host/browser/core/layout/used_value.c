@@ -5681,8 +5681,10 @@ void used_value_border_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height
         } else {
             css_computed_border_radius(el, c, r);
         }
-        out[c][0] = css_px_max(css_length_resolve_pct(r[0], width), css_px(0.0));
-        out[c][1] = css_px_max(css_length_resolve_pct(r[1], height), css_px(0.0));
+        out[c][0] = css_px_max(r[0].kind == CSS_LENGTH_ABSOLUTE ? r[0].px : css_length_resolve_pct(r[0], width),
+                               css_px(0.0));
+        out[c][1] = css_px_max(r[1].kind == CSS_LENGTH_ABSOLUTE ? r[1].px : css_length_resolve_pct(r[1], height),
+                               css_px(0.0));
         /* §4.1: "If either length is zero, the corner is square, not rounded." */
         if (out[c][0].px == 0.0 || out[c][1].px == 0.0) out[c][0] = out[c][1] = css_px(0.0);
     }
