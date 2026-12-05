@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include <lexbor/css/css.h>
+#include <lexbor/css/math/parse.h>
 
 #include "check.h"
 #include "core/css/css_color.h"
@@ -135,8 +136,9 @@ static CssColorMixResult ccm_split(const char *text, size_t len, CcmSegment **se
                 open->type = type;
                 if (type == LXB_CSS_SYNTAX_TOKEN_PERCENTAGE) open->pct = lxb_css_syntax_token_percentage(t)->num;
                 if (type == LXB_CSS_SYNTAX_TOKEN_FUNCTION)
-                    open->math = css_math_is_function((const char *)lxb_css_syntax_token_function(t)->data,
-                                                      lxb_css_syntax_token_function(t)->length);
+                    open->math = lxb_css_math_function_by_name(lxb_css_syntax_token_function(t)->data,
+                                                               lxb_css_syntax_token_function(t)->length) !=
+                                 LXB_CSS_MATH_FUNCTION__UNDEF;
             }
             if (ccm_opens(type)) depth++;
         }

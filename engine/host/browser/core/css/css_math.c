@@ -12,72 +12,19 @@
 #include <string.h>
 #include <strings.h>
 
-#include <lexbor/css/syntax/token.h>
-#include <lexbor/css/syntax/tokenizer.h>
+#include <lexbor/css/math/parse.h>
 
 #include "check.h"
 #include "core/agent_state.h"
 #include "core/css/css_dimension.h"
 #include "core/css/css_length.h"
 #include "core/css/css_math.h"
+#include "core/css/css_value_parse.h"
 #include "core/realm.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-/* §10.7.1 "Numeric Constants: e, pi", to the digits that section itself prints: e is "approximately equal to
-   2.7182818284590452354" and pi "approximately equal to 3.1415926535897932". Written out rather than taken
-   from `M_E`/`M_PI`, which are POSIX rather than C and whose value is the platform's rather than the spec's. */
-#define MTH_E  2.7182818284590452354
-#define MTH_PI 3.1415926535897932
-
-
-/* ---- §10.9 Type Checking over CSS Typed OM 1 §4.3.2's algebra (lexbor/css/math/type.h) -------------- */
-
-/* Named residual: lexbor/css/math/type's propagation is §10.9's algebra and not every type rule §10 states.
-   THE LINE IS §10.8'S OWN AND IS NOT DRAWN HERE: after its grammar css-values-4 §10.8 "Syntax" says "Several of the math functions
-   above have ADDITIONAL CONSTRAINTS on what their <calc-sum> arguments can contain. Check the definitions of
-   the individual functions for details." So the algebra above is §10.9's and belongs to every calculation,
-   and those constraints belong to one function each.
-   NOT COVERED: a constraint a FUNCTION'S OWN SECTION puts on its arguments is still a refusal by the walk
-   rather than a failure type — css-values-4 §10.4 "Trigonometric Functions: sin(), cos(), tan(), asin(),
-   acos(), atan(), and atan2()" says sin/cos/tan "must resolve to either a <number> or an <angle>" and the arc
-   functions "contain a single calculation which must resolve to a <number>"; §10.5's same sentence covers
-   pow/log/sqrt/exp, and §10.3's
-   `line-width` length requirement and its rule for when B may be omitted, and §10.9's "anything else: The
-   calculation's type is failure" for a dimension whose unit names no base type. Each of those texts IS one
-   math function by §10.8's grammar, so this component still reports some of them as not a math function at
-   all — which is the same conflation the algebra had, surviving in the places §10.9 does not own.
-   THE NEXT DIFF makes those refusals produce a failure TYPE exactly as the algebra now does, so that the walk
-   reaches EOF for every text §10.8's grammar admits and §10.8's rung answers TRUE for all of it. What that
-   then buys is the invariant this file cannot assert until it holds: that the SYNTAX rung's answer is
-   independent of `want`, which today is true of every text the algebra decides and false of these.
-   HOW ITS ABSENCE WOULD SHOW: core/css/css_style_declaration.c's multi-component DFAIL is reached for a value
-   whose only defect is a per-function argument type, and its message is about a math function standing as ONE
-   COMPONENT OF A MULTI-COMPONENT VALUE — so it fires naming a value that has no second component in it. */
 
 /* ---- what a calculation has simplified to (see css_math.h) ----------------------------------------------- */
-
-/* WHY A VALUE HAS NO NUMBER, WHICH IS TWO DIFFERENT ABSENCES AND MUST NOT BE ONE FLAG. Both are carried to the
-   top rather than crashed at once, because the calculation may still turn out to be INVALID CSS — `calc(50% *
-   50%)` types to «["percent" → 2]» and `width: calc(1fr)` to «["flex" → 1]», and neither matches a production,
-   so both are refused as an author's mistake and never reach a crash. What they must not share is the MESSAGE:
-   a `1fr` aborting with a message about a Product of percentages is the stale-`DFAIL` failure, sending the next
-   reader to build a calculation tree when what is missing is a grid track sizer. */
-typedef enum {
-    MTH_RESOLVED = 0,
-    /* §10.10.1 cannot run this function's operation yet — a Min whose children cannot be compared because
-       "percentages might resolve against a negative basis" — so mth_function_apply keeps it as an operator
-       node of the calculation tree. Transient: no value leaves that function carrying it. */
-    MTH_LIVE_NODE,
-    /* css-grid-2 §7.2.4's `fr`, whose value exists only inside css-grid-2 §12's track sizing. */
-    MTH_UNRESOLVED_FLEX
-} MthUnresolved;
-
-/* The FIRST reason wins, so the innermost absence is the one reported — a `min(1fr, 50% * 50%)` names the track
-   sizer rather than the tree, because the `fr` is what the reader meets first when they open the value. */
-static MthUnresolved mth_worse(MthUnresolved a, MthUnresolved b)
-{
-    return a != MTH_RESOLVED ? a : b;
-}
 
 /* §10.10's calc-operator nodes and the function node, kept where §10.10.1 stops. */
 typedef enum { MTH_NODE_SUM, MTH_NODE_NEGATE, MTH_NODE_PRODUCT, MTH_NODE_INVERT, MTH_NODE_FUNCTION } MthNodeOp;
@@ -86,7 +33,7 @@ typedef enum { MTH_NODE_SUM, MTH_NODE_NEGATE, MTH_NODE_PRODUCT, MTH_NODE_INVERT,
    `num_term` records that the Sum has a non-percentage term even when its number is zero, which §10.13's
    serialization of a node's operands reads (`min(50%, 200px)` against `min(50% + 0px, 200px)`). */
 typedef struct {
-    lxb_css_math_type_t          type;
+    lxb_css_math_type_t  type;
     CssPx                num;      /* the non-percentage term, in §5.4.1's canonical unit for `type` */
     double               pct;      /* the `<percentage>` term, as a number of percent */
     bool                 pct_term; /* §10.10.1: a zero-valued Sum term is not removable, so this is not `pct != 0` */
@@ -94,7 +41,9 @@ typedef struct {
     /* Non-empty only at specified-value time: `num` is in this relative `<length>` unit, lowercased, because
        §10.10.1 converts a dimension to its canonical unit only "if there is enough information available". */
     char                 unit[8];
-    MthUnresolved        blocked;
+    /* §10.10.1 cannot run this function's operation yet (a Min whose children "might resolve against a
+       negative basis"), so mth_function_apply keeps it as a node; no value leaves that function carrying it. */
+    bool                 live;
     struct CssMathTree  *node;     /* non-NULL: the value is this operator node; the four fields above unused */
 } MthVal;
 
@@ -108,151 +57,49 @@ static MthVal mth_val(lxb_css_math_type_t type, double n)
     v.pct_term = false;
     v.num_term = true;
     v.unit[0] = '\0';
-    v.blocked = MTH_RESOLVED;
+    v.live = false;
     v.node = NULL;
     return v;
 }
 
-/* Record that this value has no number, keeping whichever reason was recorded first (see `mth_worse`). */
-static void mth_block(MthVal *v, MthUnresolved why)
-{
-    v->blocked = mth_worse(v->blocked, why);
-}
-
-/* ---- the parse (§10.8's grammar), simplifying as it goes (§10.10.1's eager reduction) -------------------- */
+/* ---- §10.10.1's simplification over lexbor's calculation tree (lexbor/css/math/parse.h) ------------------ */
 
 typedef struct {
-    lxb_css_syntax_tokenizer_t *tkz;
-    const CssMathResolver      *res;      /* NULL is §10.9's TYPE-ONLY question — no leaf is resolved */
-    int                         pct_base; /* §10.9.1's calculation context */
-    unsigned                    depth;
-    /* §10.8's WHITESPACE RULE, CARRIED RATHER THAN RE-DERIVED FROM THE CURSOR — true exactly when whitespace
-       immediately precedes the current token. It is a field and not a return value because `<calc-sum>` asks
-       the question about a position `<calc-product>` has already walked past: that production must skip
-       whitespace to look for its own `*` or `/`, so by the time the sum sees the `+` the whitespace before it
-       has been CONSUMED, and a sum that asked the tokenizer would find none and refuse `calc(100vw - 20px)`.
-       That is CLAUDE.md's own named defect — an operation whose input is read back off the object it acts on
-       is read at the wrong TIME — and the fix is the same one: the input travels with the operation. */
-    bool                        ws_before;
-    /* Every operator node this parse made, freed when it ends; a tree that survives it is interned first. */
-    struct CssMathTree         *arena;
+    const CssMathResolver *res;
+    /* Every operator node this simplification made, freed when it ends; a tree that survives it is interned
+       first. */
+    struct CssMathTree    *arena;
     /* The specified value is asked for: a relative length keeps its unit (MthVal.unit). */
-    bool                        specified;
+    bool                   specified;
 } Mth;
 
 /* An operator node: a Sum or Product over `n` children, a Negate or Invert over one, or a math function over
-   its arguments in order (`fn` names it, its rounding strategy and its `none` arms). Each child is a simplified
-   Sum of numeric terms or another node. A parse's nodes are owned by its arena (`arena_next`); an interned
+   its arguments in order (`fn`, its rounding strategy and its `none` arms). Each child is a simplified Sum of
+   numeric terms or another node. A simplification's nodes are owned by its arena (`arena_next`); an interned
    tree's by its realm's table, children included. */
 struct CssMathTree {
-    MthNodeOp           op;
-    lxb_css_math_type_t         type;
-    MthVal             *kid;
-    unsigned            n;
-    char                name[16];
-    size_t              nlen;
-    int                 shape;        /* MthShape */
-    int                 how;          /* MthRounding */
-    bool                none[3];
-    MthUnresolved       blocked;
-    JSContext          *realm;        /* an interned tree's owning realm; NULL in a parse's arena */
-    struct CssMathTree *arena_next;
+    MthNodeOp               op;
+    lxb_css_math_type_t     type;
+    MthVal                 *kid;
+    unsigned                n;
+    lxb_css_math_function_t fn;
+    lxb_css_math_rounding_t how;
+    bool                    none[3];
+    JSContext              *realm;        /* an interned tree's owning realm; NULL in an arena */
+    struct CssMathTree     *arena_next;
 };
 
 struct MthFn;
 static MthVal mth_node(Mth *m, MthNodeOp op, lxb_css_math_type_t type, const MthVal *kids, unsigned n,
                        const struct MthFn *fn);
 
-static lxb_css_syntax_token_t *mth_peek(Mth *m) { return lxb_css_syntax_token(m->tkz); }
-
-/* Consume one NON-WHITESPACE token, which clears the flag above because whitespace no longer precedes the
-   cursor. That whitespace is never consumed here is the two-sided half of the invariant: `mth_skip_ws` is the
-   ONLY place a whitespace token is taken, so a production that grew its own skip — which is exactly how
-   `calc(100vw - 20px)` came to be refused — trips this rather than silently erasing the evidence §10.8's rule
-   is about. */
-static void mth_take(Mth *m)
-{
-    lxb_css_syntax_token_t *t = mth_peek(m);
-
-    DCHECK(t == NULL || t->type != LXB_CSS_SYNTAX_TOKEN_WHITESPACE,
-           "a WHITESPACE token was consumed through the math parser's non-whitespace take. css-values-4 §10.8 "
-           "'Syntax' requires whitespace on both sides of `+` and `-`, and the only record that it was there "
-           "is the flag `mth_skip_ws` sets — so a second place that eats whitespace destroys that record for "
-           "whichever production asks next, which is a REFUSAL of valid CSS and not a crash. Route the skip "
-           "through `mth_skip_ws`");
-    lxb_css_syntax_token_consume(m->tkz);
-    m->ws_before = false;
-}
-
-/* Skip whitespace, reporting whether any immediately precedes the cursor NOW — which includes whitespace an
-   enclosing production already stepped over, for the reason the `ws_before` field carries. §10.8: "whitespace
-   is required on both sides of the + and - operators. (The * and / operators can be used without white space
-   around them.)" */
-static bool mth_skip_ws(Mth *m)
-{
-    lxb_css_syntax_token_t *t = mth_peek(m);
-
-    while (t != NULL && t->type == LXB_CSS_SYNTAX_TOKEN_WHITESPACE) {
-        m->ws_before = true;
-        lxb_css_syntax_token_consume(m->tkz);   /* not `mth_take`, which is the entry that CLEARS the flag */
-        t = mth_peek(m);
-    }
-    return m->ws_before;
-}
-
-static bool mth_is_delim(lxb_css_syntax_token_t *t, char c)
-{
-    return t != NULL && t->type == LXB_CSS_SYNTAX_TOKEN_DELIM &&
-           lxb_css_syntax_token_delim_char(t) == (lxb_codepoint_t)(unsigned char)c;
-}
-
-/* An ASCII case-insensitive compare of a token's own text against a lower-case literal — CSS Syntax 3 §4 makes
-   an ident sequence's identity case-insensitive and §10.7.2 says so again for these keywords in particular
-   ("As usual for CSS keywords, these are ASCII case-insensitive. Thus, calc(InFiNiTy) is perfectly valid"). */
-static bool mth_name_is(const char *s, size_t len, const char *lower)
-{
-    size_t i;
-
-    for (i = 0; i < len; i++) {
-        char c = s[i];
-
-        if (lower[i] == '\0') return false;
-        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-        if (c != lower[i]) return false;
-    }
-    return lower[len] == '\0';
-}
-
-/* §10.8's twenty-one functional notations, in that section's own order. */
-static const char *const MTH_FUNCTIONS[] = {
-    "calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan",
-    "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign",
-};
-
-bool css_math_is_function(const char *name, size_t len)
-{
-    unsigned i;
-
-    DCHECK(name != NULL || len == 0,
-           "§10.8's function set was asked about through a NULL span with a non-zero length — a FUNCTION token "
-           "names its own text inside the buffer it was tokenized from, so an absent pointer is a caller that "
-           "lost the buffer");
-    for (i = 0; i < sizeof(MTH_FUNCTIONS) / sizeof(MTH_FUNCTIONS[0]); i++)
-        if (mth_name_is(name, len, MTH_FUNCTIONS[i])) return true;
-    return false;
-}
-
 /* §10.10.1's "express the resulting numeric value in the appropriate canonical unit", for the four families
    whose conversion is an exact ratio (§7.1 deg, §7.2 s, §7.3 hz, §7.4 dppx). §6's `<length>` is the caller's
-   (see css_math.h) and `<flex>` has no conversion in this engine at all. */
+   (see css_math.h). */
 static CssPx mth_canonical(const Mth *m, lxb_css_math_base_t base, double n, const char *unit, size_t len)
 {
     double out = 0.0;
 
-    DCHECK(m->res != NULL,
-           "a math function's leaf was converted to its canonical unit in §10.9's TYPE-ONLY mode. `calc(5px + "
-           "1em)` is a `<length>` whether or not anything knows what an `em` is here, which is the whole reason "
-           "that mode exists, so a conversion reached from it is a type question that started resolving");
     switch (base) {
     case LXB_CSS_MATH_BASE_LENGTH:     return m->res->length_px(m->res->ctx, n, unit, len);
     case LXB_CSS_MATH_BASE_ANGLE:      if (css_angle_deg(unit, len, n, &out))     return css_px(out); break;
@@ -260,17 +107,15 @@ static CssPx mth_canonical(const Mth *m, lxb_css_math_base_t base, double n, con
     case LXB_CSS_MATH_BASE_FREQUENCY:  if (css_frequency_hz(unit, len, n, &out))  return css_px(out); break;
     case LXB_CSS_MATH_BASE_RESOLUTION: if (css_resolution_dppx(unit, len, n, &out)) return css_px(out); break;
     case LXB_CSS_MATH_BASE_FLEX:
-        DFAIL("a `<flex>` leaf reached the canonical-unit conversion. It has no conversion at all — css-grid-2 "
-              "§7.2.4's `fr` is \"a fraction of the leftover space in the grid container\" and gets a number "
-              "only from css-grid-2 §12's track sizing — so `<calc-value>`'s own dimension arm marks it "
-              "unresolved and never calls this, which is what lets `width: calc(1fr)` be REFUSED as invalid "
-              "CSS rather than aborted on. One arriving here is that arm having stopped deciding");
-        break;
+        DFAIL("a valid math function holds a `<flex>` leaf and this engine has no grid track sizer to give it a "
+              "number. css-grid-2 §7.2.4 'Flexible Lengths: the fr unit' makes `1fr` \"a fraction of the "
+              "leftover space in the grid container\", so its value exists only inside css-grid-2 §12 'Grid "
+              "Sizing'. Build that track sizing algorithm and resolve an `fr` from the free space it computes");
+        return css_px(0.0);
     case LXB_CSS_MATH_BASE_PERCENT:
     case LXB_CSS_MATH_BASE__LAST_ENTRY:
-        DFAIL("a `<percentage>` reached the DIMENSION canonical-unit conversion. CSS Syntax 3 §4 tokenizes a "
-              "percentage as its own token type and §10.9 gives it its own terminal rule, so it never carries "
-              "a unit identifier and can never be converted by a unit table");
+        DFAIL("a `<percentage>` reached the dimension canonical-unit conversion; lexbor's tree keeps a "
+              "percentage as its own leaf kind, which carries no unit");
         break;
     }
     DFAIL("a dimension whose unit lexbor's unit registry puts in one of css-values-4 §7's families has no "
@@ -279,116 +124,61 @@ static CssPx mth_canonical(const Mth *m, lxb_css_math_base_t base, double n, con
     return css_px(0.0);
 }
 
-/* §10.8's supported nesting (CSS_MATH_NESTING_SUPPORTED), applied where either of §10.1's equivalent nestings,
-   a parenthesis or a math function, enters a level. False is "treated as if it were invalid": a grammar rule
-   the spec states, not a cap on work. */
-static bool mth_nest_enter(Mth *m)
+/* The base type a dimension leaf's type names: lexbor types it «[ base → 1 ]» from its unit's registry row. */
+static lxb_css_math_base_t mth_leaf_base(const lxb_css_math_node_t *leaf)
 {
-    if (m->depth >= CSS_MATH_NESTING_SUPPORTED) return false;
-    m->depth++;
-    return true;
+    unsigned i;
+
+    for (i = 0; i < LXB_CSS_MATH_BASE__LAST_ENTRY; i++)
+        if (lxb_css_math_type_only(&leaf->type, (lxb_css_math_base_t)i)) return (lxb_css_math_base_t)i;
+    DFAIL("a dimension leaf of a valid calculation tree has a type that is not one base type to the power one");
+    return LXB_CSS_MATH_BASE_LENGTH;
 }
 
-/* §10.8's `<calc-value>` — "<number> | <dimension> | <percentage> | <calc-keyword> | ( <calc-sum> )" — at the
-   cursor, for its leaves. A `(` or a math function opens a nesting level instead, which mth_function's walk
-   owns: §10.1's "Parentheses and nesting additional calc() functions are equivalent" is why one production
-   serves both, and §10.10's "If leaf is a math function, replace leaf with the internal representation of that
-   math function" is the function's own frame there. */
-typedef enum { MTH_LEAF_VALUE, MTH_LEAF_REFUSED, MTH_LEAF_PAREN, MTH_LEAF_FUNCTION } MthLeaf;
-
-static MthLeaf mth_leaf(Mth *m, MthVal *out)
+/* §10.10.1's first steps over one leaf: a dimension is converted to its canonical unit where the information is
+   available, and a percentage stays a percentage term, because css-values-4 §10.11 says "Where percentages
+   are not resolved at computed-value time, they are not resolved in math functions". */
+static MthVal mth_leaf(const Mth *m, const lxb_css_math_node_t *leaf)
 {
-    lxb_css_syntax_token_t *t;
+    MthVal out = mth_val(leaf->type, 0.0);
+    const char *unit;
+    size_t i, len;
+    double px;
 
-    mth_skip_ws(m);
-    t = mth_peek(m);
-    if (t == NULL) return MTH_LEAF_REFUSED;
-    switch (t->type) {
-    case LXB_CSS_SYNTAX_TOKEN_NUMBER:
-        /* §10.9: "<number> / <integer>: the type is «[ ]» (empty map)". Its own note is why a bare `0` is not a
-           length here: "Because <number-token>s are always interpreted as <number>s or <integer>s, "unitless
-           zero" <length>s aren't supported in math functions. That is, width: calc(0 + 5px); is invalid". */
-        *out = mth_val(lxb_css_math_type_number(), lxb_css_syntax_token_number(t)->num);
-        mth_take(m);
-        return MTH_LEAF_VALUE;
-    case LXB_CSS_SYNTAX_TOKEN_PERCENTAGE: {
-        /* §10.9's `<percentage>` terminal rule, under §10.9.1's calculation context. The number is NOT resolved
-           — §10.11: "Where percentages are not resolved at computed-value time, they are not resolved in math
-           functions" — so it survives as the Sum's percentage term and the hint records what it will become. */
-        lxb_css_math_type_t ty = lxb_css_math_type_number();
-
-        if (m->pct_base == LXB_CSS_MATH_BASE_PERCENT) {
-            ty.exp[LXB_CSS_MATH_BASE_PERCENT] = 1;
-            ty.hint = LXB_CSS_MATH_BASE_PERCENT;
-        } else {
-            ty.exp[m->pct_base] = 1;
-            ty.hint = m->pct_base;
-        }
-        *out = mth_val(ty, 0.0);
-        out->pct = lxb_css_syntax_token_number(t)->num;
-        out->pct_term = true;
-        out->num_term = false;
-        mth_take(m);
-        return MTH_LEAF_VALUE;
-    }
-    case LXB_CSS_SYNTAX_TOKEN_DIMENSION: {
-        const lxb_css_syntax_token_string_t *u = lxb_css_syntax_token_dimension_string(t);
-        double n = lxb_css_syntax_token_dimension(t)->num.num;
-        lxb_css_math_base_t base;
-
-        /* The unit span points into the tokenizer's own buffer and is read BEFORE the token is consumed —
-           lexbor keeps a token's cooked string only until the next one is requested. */
-        if (!lxb_css_math_type_base_by_unit(u->data, u->length, &base)) return MTH_LEAF_REFUSED;
-        *out = mth_val(lxb_css_math_type_of(base), 0.0);
-        /* §10.9's TYPE is answered for every family; only the VALUE splits. css-grid-2 §7.2.4's `fr` has no
-           number outside css-grid-2 §12's track sizing, so it is marked unresolved and carried — the type
-           still says `<flex>`, so `width: calc(1fr)` is refused by §10.9's last rule as invalid CSS and the
-           crash below is reached only by a caller that genuinely asked for a `<flex>` value. */
-        if (m->res != NULL) {
-            double px;
-
-            if (base == LXB_CSS_MATH_BASE_FLEX) out->blocked = MTH_UNRESOLVED_FLEX;
-            else if (m->specified && base == LXB_CSS_MATH_BASE_LENGTH &&
-                     !css_length_absolute_px((const char *)u->data, u->length, n, &px)) {
-                size_t i;
-
-                DCHECK(u->length < sizeof out->unit, "a `<length>` unit outgrew MthVal's unit field; §6's "
-                                                     "longest is five bytes");
-                for (i = 0; i < u->length; i++) out->unit[i] = (char)tolower(u->data[i]);
-                out->unit[u->length] = '\0';
-                out->num = css_px(n);
-            }
-            else if (m->specified && base == LXB_CSS_MATH_BASE_LENGTH) out->num = css_px(px);
-            else out->num = mth_canonical(m, base, n, (const char *)u->data, u->length);
-        }
-        mth_take(m);
-        return MTH_LEAF_VALUE;
-    }
-    case LXB_CSS_SYNTAX_TOKEN_IDENT: {
-        /* §10.7's numeric keywords. §10.7.1: "Both of these keywords are <number>s, and resolve at parse time";
-           §10.7.2 says the same of the three degenerate ones. §10.8's `<calc-keyword>` is exactly these five. */
-        const lxb_css_syntax_token_string_t *s = lxb_css_syntax_token_ident(t);
-        const char *k = (const char *)s->data;
-        size_t n = s->length;
-        double v;
-
-        if (mth_name_is(k, n, "e"))              v = MTH_E;
-        else if (mth_name_is(k, n, "pi"))        v = MTH_PI;
-        else if (mth_name_is(k, n, "infinity"))  v = INFINITY;
-        else if (mth_name_is(k, n, "-infinity")) v = -INFINITY;
-        else if (mth_name_is(k, n, "nan"))       v = NAN;
-        else return MTH_LEAF_REFUSED;
-        *out = mth_val(lxb_css_math_type_number(), v);
-        mth_take(m);
-        return MTH_LEAF_VALUE;
-    }
-    case LXB_CSS_SYNTAX_TOKEN_L_PARENTHESIS:
-        return MTH_LEAF_PAREN;
-    case LXB_CSS_SYNTAX_TOKEN_FUNCTION:
-        return MTH_LEAF_FUNCTION;
+    switch (leaf->kind) {
+    case LXB_CSS_MATH_NODE_NUMBER:
+        out.num = css_px(leaf->number);
+        return out;
+    case LXB_CSS_MATH_NODE_PERCENTAGE:
+        out.pct = leaf->number;
+        out.pct_term = true;
+        out.num_term = false;
+        return out;
+    case LXB_CSS_MATH_NODE_NONE:
+        return out;
+    case LXB_CSS_MATH_NODE_DIMENSION:
+        break;
     default:
-        return MTH_LEAF_REFUSED;
+        DFAIL("an operator node of lexbor's calculation tree was read as a leaf");
+        return out;
     }
+    DCHECK(leaf->unit != NULL, "a dimension leaf whose unit names no base type reached simplification; its type "
+                               "is failure, which §10.9 makes invalid before any value is asked");
+    unit = (const char *)leaf->unit->name;
+    len = leaf->unit->length;
+    if (m->specified && mth_leaf_base(leaf) == LXB_CSS_MATH_BASE_LENGTH) {
+        if (css_length_absolute_px(unit, len, leaf->number, &px)) {
+            out.num = css_px(px);
+            return out;
+        }
+        DCHECK(len < sizeof out.unit, "a `<length>` unit outgrew MthVal's unit field; §6's longest is five bytes");
+        for (i = 0; i < len; i++) out.unit[i] = (char)tolower((unsigned char)unit[i]);
+        out.unit[len] = '\0';
+        out.num = css_px(leaf->number);
+        return out;
+    }
+    out.num = mth_canonical(m, mth_leaf_base(leaf), leaf->number, unit, len);
+    return out;
 }
 
 /* ---- §10.10.1's operator reductions ---------------------------------------------------------------------- */
@@ -411,7 +201,7 @@ static void mth_add(Mth *m, const MthVal *a, const MthVal *b, MthVal *out)
     out->pct_term = a->pct_term || b->pct_term;
     out->num_term = a->num_term || b->num_term;
     memcpy(out->unit, a->unit, sizeof out->unit);
-    out->blocked = mth_worse(a->blocked, b->blocked);
+    out->live = a->live || b->live;
     out->node = NULL;
 }
 
@@ -443,7 +233,7 @@ static MthVal mth_negate(Mth *m, const MthVal *a)
    contains only numeric values and/or Invert nodes containing numeric values, and multiplying the types ...")
    and the rule above it ("If root contains only two children, one of which is a number ... and the other of
    which is a Sum whose children are all numeric values, multiply all of the Sum's children by the number").
-   Anything else leaves a live Product node, which is `blocked`. */
+   Anything else leaves a live Product node. */
 static void mth_multiply(Mth *m, const MthVal *a, const MthVal *b, MthVal *out)
 {
     lxb_css_math_type_t ty = lxb_css_math_type_multiplied(&a->type, &b->type);
@@ -484,14 +274,14 @@ static void mth_multiply(Mth *m, const MthVal *a, const MthVal *b, MthVal *out)
             *out = *d;
             out->type = ty;
             out->num = css_px_mul(d->num, k->num);
-            out->blocked = mth_worse(a->blocked, b->blocked);
+            out->live = a->live || b->live;
             return;
         }
         *out = mth_node(m, MTH_NODE_PRODUCT, ty, kids, 2, NULL);
         return;
     }
     out->type = ty;
-    out->blocked = mth_worse(a->blocked, b->blocked);
+    out->live = a->live || b->live;
     out->node = NULL;
     out->num_term = true;
     out->unit[0] = '\0';
@@ -534,30 +324,21 @@ static CssPx mth_atom(const char *name, size_t nlen, const char *qual, const Css
     return css_px_atom(op, args, nargs, px);
 }
 
-/* §10.8's `/`, as §10.9 states it: "let left type be the result of finding the types of its left argument, and
-   right type be the result of finding the types of its right argument AND THEN INVERTING IT. The
-   sub-expression's type is the result of multiplying the left type and right type." §10.10.1's Invert reduces
-   only "if root's child is a number (not a percentage or dimension)", so a divisor carrying a percentage term
-   leaves a live Invert node under the Product — which the multiply above then reports as blocked. */
-static void mth_divide(Mth *m, const MthVal *a, const MthVal *b, MthVal *out)
+/* §10.10.1's Invert: "If root's child is a number (not a percentage or dimension) return the reciprocal of the
+   child's value". Any other child leaves a live Invert node, which a Product over it then keeps. */
+static MthVal mth_invert(Mth *m, const MthVal *b)
 {
-    MthVal inv;
+    MthVal inv = *b;
 
-    /* THE RECIPROCAL IS TAKEN RAW AND NOT THROUGH `css_px_div`, which asserts a non-zero divisor. That assert
-       is right for its own callers — Intersection Observer §3.2.10 step 12 states its non-zero branch itself —
-       and wrong here, because §10.9.2 DEFINES division by zero: "Dividing a value by zero produces either +∞
-       or −∞, according to the standard sign rules", which is IEEE-754's answer and is what `calc(1 / 0)` must
-       give rather than a crash. The environment facts still ride the operand, so the union is unaffected. */
-    inv = *b;
     inv.type = lxb_css_math_type_invert(&b->type);
-    if (b->pct_term || b->node != NULL || b->unit[0] != '\0') {
-        inv = mth_node(m, MTH_NODE_INVERT, inv.type, b, 1, NULL);
-    } else {
-        inv.num = mth_atom("inv", 3, NULL, &b->num, 1, 1.0 / b->num.px);
-        inv.pct = 0.0;
-        inv.pct_term = false;
-    }
-    mth_multiply(m, a, &inv, out);
+    if (b->pct_term || b->node != NULL || b->unit[0] != '\0') return mth_node(m, MTH_NODE_INVERT, inv.type, b, 1, NULL);
+    /* The reciprocal is taken raw and not through `css_px_div`, which asserts a non-zero divisor: §10.9.2
+       defines division by zero ("Dividing a value by zero produces either +∞ or −∞, according to the standard
+       sign rules"). The environment facts still ride the operand. */
+    inv.num = mth_atom("inv", 3, NULL, &b->num, 1, 1.0 / b->num.px);
+    inv.pct = 0.0;
+    inv.pct_term = false;
+    return inv;
 }
 
 /* ---- §10.2 to §10.6's functions ------------------------------------------------------------------------- */
@@ -567,24 +348,9 @@ static void mth_divide(Mth *m, const MthVal *a, const MthVal *b, MthVal *out)
    that property (`Math.hypot(Infinity, NaN)` is the example the note itself gives). */
 static bool mth_is_nan(const MthVal *v) { return v->num.px != v->num.px; }
 
-/* §10.3's `<rounding-strategy> = nearest | up | down | to-zero | line-width`, and §10.3's own default: "If
-   <rounding-strategy> is omitted, it defaults to nearest." */
-typedef enum { MTH_ROUND_NEAREST = 0, MTH_ROUND_UP, MTH_ROUND_DOWN, MTH_ROUND_TO_ZERO, MTH_ROUND_LINE_WIDTH }
-MthRounding;
-
-static bool mth_rounding_of(const char *s, size_t len, MthRounding *out)
-{
-    if (mth_name_is(s, len, "nearest"))    { *out = MTH_ROUND_NEAREST;    return true; }
-    if (mth_name_is(s, len, "up"))         { *out = MTH_ROUND_UP;         return true; }
-    if (mth_name_is(s, len, "down"))       { *out = MTH_ROUND_DOWN;       return true; }
-    if (mth_name_is(s, len, "to-zero"))    { *out = MTH_ROUND_TO_ZERO;    return true; }
-    if (mth_name_is(s, len, "line-width")) { *out = MTH_ROUND_LINE_WIDTH; return true; }
-    return false;
-}
-
 /* §10.3's round(), with §10.3.1 "Argument Ranges"'s degenerate cases first because that section says they come
    first ("If A is infinite but B is finite, the result is the same infinity"). */
-static double mth_round_value(MthRounding how, double a, double b)
+static double mth_round_value(lxb_css_math_rounding_t how, double a, double b)
 {
     double lower, upper, c1, c2;
 
@@ -595,10 +361,10 @@ static double mth_round_value(MthRounding how, double a, double b)
     if (isinf(b)) {
         /* §10.3.1's table for a finite A and an infinite B, which depends on the strategy and the sign of A. */
         switch (how) {
-        case MTH_ROUND_UP:
+        case LXB_CSS_MATH_ROUNDING_UP:
             if (a > 0.0) return INFINITY;
             return (a == 0.0 && !signbit(a)) ? 0.0 : -0.0;
-        case MTH_ROUND_DOWN:
+        case LXB_CSS_MATH_ROUNDING_DOWN:
             if (a < 0.0) return -INFINITY;
             return (a == 0.0 && signbit(a)) ? -0.0 : 0.0;
         default:
@@ -625,16 +391,19 @@ static double mth_round_value(MthRounding how, double a, double b)
     if (lower == 0.0) lower = fabs(lower);
     if (upper == 0.0) upper = -fabs(upper);
     switch (how) {
-    case MTH_ROUND_UP:      return upper;
-    case MTH_ROUND_DOWN:    return lower;
-    case MTH_ROUND_TO_ZERO: return fabs(lower) <= fabs(upper) ? lower : upper;
-    case MTH_ROUND_LINE_WIDTH:
+    case LXB_CSS_MATH_ROUNDING_UP:      return upper;
+    case LXB_CSS_MATH_ROUNDING_DOWN:    return lower;
+    case LXB_CSS_MATH_ROUNDING_TO_ZERO: return fabs(lower) <= fabs(upper) ? lower : upper;
+    case LXB_CSS_MATH_ROUNDING_LINE_WIDTH:
         /* "if one of lower B or upper B is zero, the non-zero one is chosen" — the snap itself is applied by
            the caller, which is the half that needs a device pixel and therefore a realm. */
         if (lower == 0.0) return upper;
         if (upper == 0.0) return lower;
         break;
-    case MTH_ROUND_NEAREST: break;
+    case LXB_CSS_MATH_ROUNDING_NEAREST: break;
+    case LXB_CSS_MATH_ROUNDING__LAST_ENTRY:
+        DFAIL("a rounding strategy outside §10.8's five reached round()'s value");
+        break;
     }
     /* nearest: "Choose whichever of lower B and upper B that has the smallest absolute difference from A. If
        both have an equal difference (A is exactly between the two values), choose upper B." */
@@ -673,7 +442,7 @@ static double mth_rem_value(double a, double b)
    conversion is here and the argument's own type says whether it is needed. */
 static double mth_to_radians(const MthVal *a, bool is_angle)
 {
-    return is_angle ? a->num.px * MTH_PI / 180.0 : a->num.px;
+    return is_angle ? a->num.px * LXB_CSS_MATH_PI / 180.0 : a->num.px;
 }
 
 /* §10.5's pow(), with §10.5.1's tables. C's `pow` IS IEEE-754 `pow` and agrees with every row of them; what it
@@ -699,28 +468,16 @@ static double mth_log_value(double a, double b, bool have_b)
     return have_b ? log(a) / log(b) : log(a);
 }
 
-/* ---- the twenty-one functions' argument shapes and §10.9's type table ------------------------------------ */
+/* ---- the math functions' values ---------------------------------------------------------------------- */
 
-/* The argument list §10.8 gives each function, as mth_function's walk reads it. */
-typedef enum {
-    MTH_SHAPE_ONE,          /* calc() and the functions of one calculation */
-    MTH_SHAPE_TWO,          /* mod(), rem() and atan2() */
-    MTH_SHAPE_ONE_OR_TWO,   /* pow() and log(); pow()'s second calculation is required, which its arm checks */
-    MTH_SHAPE_LIST,         /* min(), max() and hypot(): `<calc-sum>#` */
-    MTH_SHAPE_CLAMP,        /* clamp( [ <calc-sum> | none ], <calc-sum>, [ <calc-sum> | none ] ) */
-    MTH_SHAPE_ROUND         /* round( <rounding-strategy>?, <calc-sum>, <calc-sum>? ) */
-} MthShape;
-
-/* One math function being read: its name, its shape, and one calculation per argument position read so far
-   (`arg`, OWNED). A clamp() `none` holds a placeholder and is marked in `none`. */
+/* One math function node of lexbor's tree being simplified: its notation, round()'s strategy, its arguments'
+   values in order (`arg`, borrowed), and which of clamp()'s arguments are `none`. */
 typedef struct MthFn {
-    char        name[16];
-    size_t      nlen;
-    MthShape    shape;
-    MthVal     *arg;
-    unsigned    n, cap;
-    bool        none[3];
-    MthRounding how;
+    lxb_css_math_function_t fn;
+    lxb_css_math_rounding_t how;
+    const MthVal           *arg;
+    unsigned                n;
+    bool                    none[3];
 } MthFn;
 
 /* ---- §10.10's calculation tree, where §10.10.1 stops ------------------------------------------------------ */
@@ -750,11 +507,6 @@ static MthVal mth_node(Mth *m, MthNodeOp op, lxb_css_math_type_t type, const Mth
     unsigned cnt = 0, cap = 0, i, j;
     int linear = -1;
 
-    /* §10.9's type-only mode reads only the type, which every node's maker has already computed. */
-    if (m->res == NULL) {
-        out = mth_val(type, 0.0);
-        return out;
-    }
     if (op == MTH_NODE_NEGATE && kids[0].node != NULL && kids[0].node->op == MTH_NODE_NEGATE)
         return kids[0].node->kid[0];
     for (i = 0; i < n; i++) {
@@ -795,19 +547,14 @@ static MthVal mth_node(Mth *m, MthNodeOp op, lxb_css_math_type_t type, const Mth
     t->type = type;
     t->kid = v;
     t->n = cnt;
-    t->blocked = MTH_RESOLVED;
-    for (i = 0; i < cnt; i++) t->blocked = mth_worse(t->blocked, v[i].blocked);
     if (fn != NULL) {
-        memcpy(t->name, fn->name, fn->nlen);
-        t->nlen = fn->nlen;
-        t->shape = (int)fn->shape;
-        t->how = (int)fn->how;
+        t->fn = fn->fn;
+        t->how = fn->how;
         memcpy(t->none, fn->none, sizeof t->none);
     }
     t->arena_next = m->arena;
     m->arena = t;
     out = mth_val(type, 0.0);
-    out.blocked = t->blocked;
     out.node = t;
     return out;
 }
@@ -822,72 +569,6 @@ static void mth_tree_free(struct CssMathTree *t)
     free(t);
 }
 
-/* `name`'s shape, false for a name that is none of §10.8's twenty-one. */
-static bool mth_shape_of(const char *name, size_t nlen, MthShape *out)
-{
-    static const struct { const char *name; MthShape shape; } SHAPES[] = {
-        { "calc", MTH_SHAPE_ONE },        { "min", MTH_SHAPE_LIST },    { "max", MTH_SHAPE_LIST },
-        { "clamp", MTH_SHAPE_CLAMP },     { "round", MTH_SHAPE_ROUND }, { "mod", MTH_SHAPE_TWO },
-        { "rem", MTH_SHAPE_TWO },         { "sin", MTH_SHAPE_ONE },     { "cos", MTH_SHAPE_ONE },
-        { "tan", MTH_SHAPE_ONE },         { "asin", MTH_SHAPE_ONE },    { "acos", MTH_SHAPE_ONE },
-        { "atan", MTH_SHAPE_ONE },        { "atan2", MTH_SHAPE_TWO },   { "pow", MTH_SHAPE_ONE_OR_TWO },
-        { "sqrt", MTH_SHAPE_ONE },        { "hypot", MTH_SHAPE_LIST },  { "log", MTH_SHAPE_ONE_OR_TWO },
-        { "exp", MTH_SHAPE_ONE },         { "abs", MTH_SHAPE_ONE },     { "sign", MTH_SHAPE_ONE },
-    };
-    unsigned i;
-
-    for (i = 0; i < sizeof SHAPES / sizeof SHAPES[0]; i++)
-        if (mth_name_is(name, nlen, SHAPES[i].name)) {
-            *out = SHAPES[i].shape;
-            return true;
-        }
-    DCHECK(!css_math_is_function(name, nlen),
-           "one of css-values-4 §10.8's twenty-one functional notations has no argument shape. "
-           "`css_math_is_function`'s table and this one are one list read twice, so a name in the first and not "
-           "the second is a function that types as valid and evaluates as nothing");
-    return false;
-}
-
-/* Records `v` as argument position `f->n`. */
-static void mth_fn_push(MthFn *f, MthVal v)
-{
-    if (f->n == f->cap) {
-        MthVal *grown;
-
-        f->cap = f->cap ? 2 * f->cap : 4;
-        grown = lexbor_realloc(f->arg, f->cap * sizeof *grown);
-        CHECK(grown != NULL, "css_math: OOM keeping a math function's operands");
-        f->arg = grown;
-    }
-    f->arg[f->n++] = v;
-}
-
-/* After the argument just recorded, whose list ended with `)` when `last`: whether another follows (`*more`).
-   False refuses the list as §10.8's grammar for `f`'s shape does. */
-static bool mth_fn_next(const MthFn *f, bool last, bool *more)
-{
-    switch (f->shape) {
-    case MTH_SHAPE_ONE:
-        *more = false;
-        return last;
-    case MTH_SHAPE_TWO:
-        *more = f->n < 2;
-        return last == (f->n == 2);
-    case MTH_SHAPE_ONE_OR_TWO:
-    case MTH_SHAPE_ROUND:
-        *more = f->n < 2 && !last;
-        return f->n < 2 || last;
-    case MTH_SHAPE_LIST:
-        *more = !last;
-        return true;
-    case MTH_SHAPE_CLAMP:
-        *more = f->n < 3;
-        return last == (f->n == 3);
-    }
-    DFAIL("a math function's argument shape is none of the six mth_shape_of assigns");
-    return false;
-}
-
 /* mth_variadic's value over its `n` operands. */
 static CssPx mth_variadic_result(int kind, const CssPx *args, int n, bool saw_nan, bool saw_inf, double fold,
                                  CssPx best)
@@ -900,100 +581,63 @@ static CssPx mth_variadic_result(int kind, const CssPx *args, int n, bool saw_na
     return best;
 }
 
-/* §10.2's min()/max() and §10.5's hypot(), which share one shape: "one or more comma-separated calculations",
-   a type that is "the result of adding the types of its comma-separated calculations", and a fold over the
-   values. `kind` is 0 for min, 1 for max, 2 for hypot. */
-static void mth_variadic(Mth *m, int kind, const MthVal *argv, unsigned argc, MthVal *out)
+/* §10.2's min()/max() and §10.5's hypot(), which share one shape: "one or more comma-separated calculations"
+   and a fold over the values. `kind` is 0 for min, 1 for max, 2 for hypot. */
+static void mth_variadic(int kind, const MthVal *argv, unsigned argc, MthVal *out)
 {
-    MthVal acc = mth_val(lxb_css_math_type_number(), 0.0);
-    unsigned n = 0;
+    unsigned n;
     bool saw_nan = false, saw_inf = false, any_pct = false;
     double fold = 0.0;
-    CssPx best = css_px(0.0), *args = NULL;
+    CssPx best = css_px(0.0), *args;
 
-    while (n < argc) {
-        const MthVal a = argv[n];
+    DCHECK(argc > 0, "a variadic math function was folded with no arguments; §10.8 gives min(), max() and hypot() "
+                     "a `<calc-sum>#` argument, whose `#` has no zero-length arm");
+    args = lexbor_malloc(argc * sizeof *args);
+    CHECK(args != NULL, "css_math: OOM keeping a math function's operands");
+    for (n = 0; n < argc; n++) {
+        const MthVal *a = &argv[n];
 
-        if (n == 0) {
-            acc = a;
-        } else {
-            /* §10.9: the type is "the result of adding the types of its comma-separated calculations". Only the
-               TYPES add here — the VALUE is a fold and not a sum, which is why this is not `mth_add`. */
-            acc.type = lxb_css_math_type_added(&acc.type, &a.type);
-        }
-        if (a.pct_term) any_pct = true;
-        acc.blocked = mth_worse(acc.blocked, a.blocked);
-        if (m->res != NULL) {
-            args = lexbor_realloc(args, (size_t)(n + 1) * sizeof *args);
-            CHECK(args, "css_math: OOM keeping a math function's operands");
-            args[n] = a.num;
-            if (mth_is_nan(&a)) saw_nan = true;
-            else if (isinf(a.num.px)) saw_inf = true;
-            if (kind == 2) fold += a.num.px * a.num.px;
-            /* §10.5.1's note makes NaN INFECTIOUS in every function, so once one has been seen the result is
-               decided and NO ORDERING IS ASKED. That is not an optimisation: the ordering asserts it is never
-               handed a NaN, because a comparison that quietly answered false would be JS's `Math.min` behavior,
-               and `min(1px, calc(NaN * 1px))` is a page's own value rather than a broken invariant. */
-            else if (saw_nan) { /* the result below is superseded by §10.5.1's NaN */ }
-            /* The length's own extreme, which keeps the winner's form where the facts' ranges decide it. */
-            else if (n == 0) best = a.num;
-            else best = kind == 0 ? css_px_min(best, a.num) : css_px_max(best, a.num);
-        }
-        n++;
+        if (a->pct_term) any_pct = true;
+        args[n] = a->num;
+        if (mth_is_nan(a)) saw_nan = true;
+        else if (isinf(a->num.px)) saw_inf = true;
+        if (kind == 2) fold += a->num.px * a->num.px;
+        /* §10.5.1's note makes NaN infectious in every function, so once one is seen no ordering is asked: the
+           ordering asserts it never sees one, and `min(1px, calc(NaN * 1px))` is a page's own value. */
+        else if (saw_nan) { /* the result below is superseded by §10.5.1's NaN */ }
+        /* The length's own extreme, which keeps the winner's form where the facts' ranges decide it. */
+        else if (n == 0) best = a->num;
+        else best = kind == 0 ? css_px_min(best, a->num) : css_px_max(best, a->num);
     }
-    DCHECK(n > 0, "a variadic math function was folded with no arguments read — §10.8 gives min(), max() and "
-                  "hypot() a `<calc-sum>#` argument, whose `#` multiplier has no zero-length arm, and the walk "
-                  "cannot close one without having read one");
-    *out = acc;
-    if (m->res == NULL) return;
-    /* §10.10.1: a percentage "will usually block simplification of the node, since it needs to be resolved
-       against another value using information not currently available ... This includes operations such as
-       "min", since percentages might resolve against a negative basis, and thus end up with an opposite
-       comparative relationship than the raw percentage value would seem to indicate." min()/max() with ONE
-       argument are the exception the same section states — "If root has only one child, return the child" — so
-       `min(50%)` is `50%` and needs no comparison at all. hypot() has no such arm: with one argument it "gives
-       the ABSOLUTE VALUE of its input" (§10.5), which is a sign question a percentage cannot answer either. */
+    *out = argv[0];
+    /* §10.10.1: a percentage "will usually block simplification of the node ... This includes operations such
+       as "min", since percentages might resolve against a negative basis". min()/max() of one argument are
+       that section's "If root has only one child, return the child"; hypot() of one is an absolute value
+       (§10.5), a sign question a percentage cannot answer either. */
     if (any_pct) {
         free(args);
-        if (n > 1 || kind == 2) mth_block(out, MTH_LIVE_NODE);
+        if (argc > 1 || kind == 2) out->live = true;
         return;
     }
     out->pct = 0.0;
     out->pct_term = false;
-    out->num = mth_variadic_result(kind, args, (int)n, saw_nan, saw_inf, fold, best);
+    out->num = mth_variadic_result(kind, args, (int)argc, saw_nan, saw_inf, fold, best);
     free(args);
 }
 
 /* §10.2's clamp(MIN, VAL, MAX), whose min/max arms may each be the keyword `none`: §10.8 gives it
    `clamp( [ <calc-sum> | none ], <calc-sum>, [ <calc-sum> | none ] )`. */
-static void mth_clamp(Mth *m, const MthVal *arg, const bool *none, MthVal *out)
+static void mth_clamp(const MthVal *arg, const bool *none, MthVal *out)
 {
-    bool present[3];
-    unsigned i;
-    lxb_css_math_type_t ty = lxb_css_math_type_number();
-    bool have_ty = false;
+    bool present[3] = { !none[0], !none[1], !none[2] };
 
-    for (i = 0; i < 3; i++) present[i] = !none[i];
-    /* §10.9: clamp()'s type is "the result of adding the types of its comma-separated calculations". `none` is
-       a keyword and not a calculation, so it contributes none. */
-    for (i = 0; i < 3; i++) {
-        if (!present[i]) continue;
-        if (!have_ty) { ty = arg[i].type; have_ty = true; continue; }
-        ty = lxb_css_math_type_added(&ty, &arg[i].type);
-    }
-    DCHECK(have_ty, "clamp()'s central calculation is absent — §10.8's grammar makes only the FIRST and THIRD "
-                    "arms admit `none`, and mth_fn_before_arg refuses the keyword in the second position, so a "
-                    "clamp with no calculation at all could not have parsed");
+    DCHECK(present[1], "clamp()'s central argument is `none`; §10.8 admits the keyword only first and third");
     *out = arg[1];
-    out->type = ty;
-    out->blocked = mth_worse(arg[1].blocked, mth_worse(present[0] ? arg[0].blocked : MTH_RESOLVED,
-                                                       present[2] ? arg[2].blocked : MTH_RESOLVED));
-    if (m->res == NULL) return;
     /* §10.2: "clamp(MIN, VAL, MAX) ... represents exactly the same value as max(MIN, min(VAL, MAX))", so the
-       minimum wins over the maximum when the two are in the wrong order — which §10.2 states as a rule and not
-       as a consequence ("clamp(100px, ..., 50px) will resolve to 100px, exceeding its stated 'max' value"). */
+       minimum wins over the maximum when the two are in the wrong order ("clamp(100px, ..., 50px) will resolve
+       to 100px, exceeding its stated 'max' value"). */
     if (arg[1].pct_term || (present[0] && arg[0].pct_term) || (present[2] && arg[2].pct_term)) {
-        if (present[0] || present[2]) mth_block(out, MTH_LIVE_NODE);
+        if (present[0] || present[2]) out->live = true;
         return;
     }
     {
@@ -1018,43 +662,30 @@ static void mth_clamp(Mth *m, const MthVal *arg, const bool *none, MthVal *out)
     }
 }
 
-/* §10.3's round(<rounding-strategy>?, A, B?). */
-static bool mth_round(Mth *m, MthRounding how, const MthVal *argv, unsigned argc, MthVal *out)
+/* §10.3's round(<rounding-strategy>?, A, B?). Which arguments may be omitted is §10.3's type rule, which lexbor
+   answers as failure, so a tree reaching here satisfies it. */
+static void mth_round(Mth *m, lxb_css_math_rounding_t how, const MthVal *argv, unsigned argc, MthVal *out)
 {
     MthVal a = argv[0];
     MthVal b = argc == 2 ? argv[1] : mth_val(lxb_css_math_type_number(), 0.0);
     bool have_b = argc == 2;
-    lxb_css_math_type_t ty;
 
-    /* §10.3: "If <rounding-strategy> is line-width, the type of A must match <length>." */
-    if (how == MTH_ROUND_LINE_WIDTH && !lxb_css_math_type_only(&a.type, LXB_CSS_MATH_BASE_LENGTH)) return false;
-    /* §10.3: "If the type of A matches <number>, then B may be omitted, and defaults to 1. If
-       <rounding-strategy> is line-width, B may also be omitted ... In all other cases, omitting B is invalid." */
-    if (!have_b && how != MTH_ROUND_LINE_WIDTH && !lxb_css_math_type_no_entries(&a.type)) return false;
-    ty = a.type;
-    if (have_b) ty = lxb_css_math_type_added(&a.type, &b.type);
     *out = a;
-    out->type = ty;
-    out->blocked = mth_worse(a.blocked, have_b ? b.blocked : MTH_RESOLVED);
-    if (m->res == NULL) return true;
     if (a.pct_term || (have_b && b.pct_term)) {
-        mth_block(out, MTH_LIVE_NODE);
-        return true;
+        out->live = true;
+        return;
     }
-    /* §10.3's `line-width` strategy ends in css-values-4 §6's SNAP A LENGTH AS A LINE WIDTH — with B omitted
-       that is the whole of it ("If B is omitted, A is snapped as a line width"), and with B present it is
-       applied to the rounded result ("the final result is snapped as a line width"). The snap is defined over
-       the DEVICE PIXEL, which core/frame/viewport.h makes a per-realm environment fact, so it is the one
-       production here that needs a realm at all. */
-    if (how == MTH_ROUND_LINE_WIDTH && m->res->realm == NULL)
+    /* §10.3's `line-width` strategy: "If B is omitted, A is snapped as a line width", and otherwise "the final
+       result is snapped as a line width", by §6's snap a length as a line width. The snap is over the device
+       pixel, which core/frame/viewport.h makes a per-realm environment fact, so only this production needs a
+       realm. */
+    if (how == LXB_CSS_MATH_ROUNDING_LINE_WIDTH && m->res->realm == NULL)
         DFAIL("`round(line-width, ...)` was evaluated through a resolver carrying no realm. css-values-4 §10.3 "
               "'Stepped Value Functions: round(), mod(), and rem()' ends that strategy in css-values-4 §6's "
-              "snap a length as a line width, which is defined over the DEVICE PIXEL — and "
-              "core/frame/viewport.h makes `devicePixelRatio` a PICKED per-realm environment fact, so there is "
-              "no device pixel without a realm and a snapped width that lost it would read as a number the "
-              "author's own declaration determined. Give the CssMathResolver the realm whose document this "
-              "declaration belongs to, which every caller inside a cascade already holds");
-    if (how == MTH_ROUND_LINE_WIDTH && !have_b) {
+              "snap a length as a line width, which is defined over the device pixel, a per-realm environment "
+              "fact. Give the CssMathResolver the realm whose document this declaration belongs to, which every "
+              "caller inside a cascade already holds");
+    if (how == LXB_CSS_MATH_ROUNDING_LINE_WIDTH && !have_b) {
         out->num = css_length_snap_line_width(m->res->realm, a.num);
     } else {
         CssPx ab[2] = { a.num, b.num };
@@ -1063,230 +694,124 @@ static bool mth_round(Mth *m, MthRounding how, const MthVal *argv, unsigned argc
         snprintf(qual, sizeof qual, "%d", (int)how);
         out->num = mth_atom("round", 5, qual, ab, have_b ? 2 : 1,
                             mth_round_value(how, a.num.px, have_b ? b.num.px : 1.0));
-        if (how == MTH_ROUND_LINE_WIDTH) out->num = css_length_snap_line_width(m->res->realm, out->num);
+        if (how == LXB_CSS_MATH_ROUNDING_LINE_WIDTH) out->num = css_length_snap_line_width(m->res->realm, out->num);
     }
     out->pct = 0.0;
     out->pct_term = false;
-    return true;
 }
 
-/* §10.10: "The internal representation is an operator node with the same name as the function, whose children
-   are the result of parsing a calculation from each of the function's arguments." Dispatch on the name, with
-   §10.9's own type table as the return type of each. */
-static bool mth_function_value(Mth *m, const MthFn *fn, MthVal *out)
+/* The value of math function `fn` over its arguments' simplified values, whose §10.9 type is `type`. lexbor's
+   tree has typed every function, its argument constraints included, and only a valid tree is simplified, so
+   each arm computes a value and never refuses. A percentage argument leaves `live` set where the operation
+   needs the basis first. */
+static void mth_function_value(Mth *m, const MthFn *fn, const lxb_css_math_type_t *type, MthVal *out)
 {
-    const char *name = fn->name;
-    size_t nlen = fn->nlen;
     const MthVal *arg = fn->arg;
-    bool ok = false;
+    size_t nlen;
+    const char *name = (const char *)lxb_css_math_function_name(fn->fn, &nlen);
+    bool have_b = fn->n == 2;
+    double v, r;
 
-    if (mth_name_is(name, nlen, "calc")) {
-        /* §10.9: calc()'s type is "the type of its contained calculation". */
+    switch (fn->fn) {
+    case LXB_CSS_MATH_FUNCTION_MIN:   mth_variadic(0, arg, fn->n, out); break;
+    case LXB_CSS_MATH_FUNCTION_MAX:   mth_variadic(1, arg, fn->n, out); break;
+    case LXB_CSS_MATH_FUNCTION_HYPOT: mth_variadic(2, arg, fn->n, out); break;
+    case LXB_CSS_MATH_FUNCTION_CLAMP: mth_clamp(arg, fn->none, out); break;
+    case LXB_CSS_MATH_FUNCTION_ROUND: mth_round(m, fn->how, arg, fn->n, out); break;
+    case LXB_CSS_MATH_FUNCTION_MOD:
+    case LXB_CSS_MATH_FUNCTION_REM:
+    case LXB_CSS_MATH_FUNCTION_ATAN2:
+    case LXB_CSS_MATH_FUNCTION_POW:
+    case LXB_CSS_MATH_FUNCTION_LOG:
         *out = arg[0];
-        ok = true;
-    } else if (mth_name_is(name, nlen, "min")) {
-        mth_variadic(m, 0, arg, fn->n, out);
-        ok = true;
-    } else if (mth_name_is(name, nlen, "max")) {
-        mth_variadic(m, 1, arg, fn->n, out);
-        ok = true;
-    } else if (mth_name_is(name, nlen, "hypot")) {
-        mth_variadic(m, 2, arg, fn->n, out);
-        ok = true;
-    } else if (mth_name_is(name, nlen, "clamp")) {
-        mth_clamp(m, arg, fn->none, out);
-        ok = true;
-    } else if (mth_name_is(name, nlen, "round")) {
-        ok = mth_round(m, fn->how, arg, fn->n, out);
-    } else if (mth_name_is(name, nlen, "mod") || mth_name_is(name, nlen, "rem")) {
-        /* §10.3: "The argument calculations can resolve to any <number>, <dimension>, or <percentage>, but must
-           have the same type ... the result will have the same type as the arguments." */
-        lxb_css_math_type_t ty;
+        if (arg[0].pct_term || (have_b && arg[1].pct_term)) { out->live = true; break; }
+        {
+            CssPx ab[2] = { arg[0].num, have_b ? arg[1].num : css_px(0.0) };
+            double a = arg[0].num.px, b = ab[1].px;
 
-        ty = lxb_css_math_type_added(&arg[0].type, &arg[1].type);
-        *out = arg[0];
-        out->type = ty;
-        out->blocked = mth_worse(arg[0].blocked, arg[1].blocked);
-        if (m->res != NULL) {
-            if (arg[0].pct_term || arg[1].pct_term) { mth_block(out, MTH_LIVE_NODE); ok = true; goto done; }
-            CssPx ab[2] = { arg[0].num, arg[1].num };
-
-            out->num = mth_atom(name, nlen, NULL, ab, 2, mth_name_is(name, nlen, "mod")
-                                                          ? mth_mod_value(arg[0].num.px, arg[1].num.px)
-                                                          : mth_rem_value(arg[0].num.px, arg[1].num.px));
-            out->pct = 0.0;
-            out->pct_term = false;
+            /* §10.3's mod()/rem(), §10.4's atan2() (whose §10.4.1 table is C's own `atan2`, in §7.1's canonical
+               `deg`), and §10.5's pow()/log() with §10.5.1's cases. */
+            if (fn->fn == LXB_CSS_MATH_FUNCTION_MOD) r = mth_mod_value(a, b);
+            else if (fn->fn == LXB_CSS_MATH_FUNCTION_REM) r = mth_rem_value(a, b);
+            else if (fn->fn == LXB_CSS_MATH_FUNCTION_ATAN2) r = (a != a || b != b) ? NAN : atan2(a, b) * 180.0 / LXB_CSS_MATH_PI;
+            else if (fn->fn == LXB_CSS_MATH_FUNCTION_POW) r = mth_pow_value(a, b);
+            else r = mth_log_value(a, b, have_b);
+            out->num = mth_atom(name, nlen, NULL, ab, have_b ? 2 : 1, r);
         }
-        ok = true;
-    } else if (mth_name_is(name, nlen, "sin") || mth_name_is(name, nlen, "cos") ||
-               mth_name_is(name, nlen, "tan")) {
-        /* §10.4: sin/cos/tan "must resolve to either a <number> or an <angle> ... They all represent a
-           <number>, with the return type made consistent with the input calculation's type." */
-        bool is_angle;
-        lxb_css_math_type_t ty = lxb_css_math_type_number();
+        out->pct = 0.0;
+        out->pct_term = false;
+        break;
+    case LXB_CSS_MATH_FUNCTION_SIN:
+    case LXB_CSS_MATH_FUNCTION_COS:
+    case LXB_CSS_MATH_FUNCTION_TAN: {
+        /* §10.4: sin/cos/tan interpret "the result of their argument as radians"; an `<angle>` argument is in
+           §7.1's canonical `deg`. §10.4.1: "if A is infinite, the result is NaN", which C's own functions give
+           too; the guard keeps the rule where the reader looks for it. */
+        bool is_angle = lxb_css_math_type_only(&arg[0].type, LXB_CSS_MATH_BASE_ANGLE);
 
-        is_angle = lxb_css_math_type_only(&arg[0].type, LXB_CSS_MATH_BASE_ANGLE);
-        if (!is_angle && !lxb_css_math_type_no_entries(&arg[0].type)) goto done;
-        lxb_css_math_type_make_consistent(&ty, &arg[0].type);
         *out = arg[0];
-        out->type = ty;
-        if (m->res != NULL) {
-            double r;
-
-            if (arg[0].pct_term) { mth_block(out, MTH_LIVE_NODE); ok = true; goto done; }
-            r = mth_to_radians(&arg[0], is_angle);
-            /* §10.4.1: "In sin(A), cos(A), or tan(A), if A is infinite, the result is NaN." C's `sin` already
-               answers NaN there, and its NaN propagation is the same; the guard is written so the rule is
-               visible where the reader looks for it rather than left to a library's conformance. */
-            if (r != r || isinf(r)) r = NAN;
-            else if (mth_name_is(name, nlen, "sin")) r = sin(r);
-            else if (mth_name_is(name, nlen, "cos")) r = cos(r);
-            else r = tan(r);
-            out->num = mth_atom(name, nlen, is_angle ? "angle" : "number", &arg[0].num, 1, r);
-            out->pct = 0.0;
-            out->pct_term = false;
-        }
-        ok = true;
-    } else if (mth_name_is(name, nlen, "asin") || mth_name_is(name, nlen, "acos") ||
-               mth_name_is(name, nlen, "atan")) {
-        /* §10.4: the arc functions "contain a single calculation which must resolve to a <number>, and compute
-           their corresponding function, interpreting their result as a number of radians, representing an
-           <angle>". §10.9 gives all three the type «["angle" → 1]». */
-        lxb_css_math_type_t ty = lxb_css_math_type_of(LXB_CSS_MATH_BASE_ANGLE);
-
-        if (!lxb_css_math_type_no_entries(&arg[0].type)) goto done;
-        lxb_css_math_type_make_consistent(&ty, &arg[0].type);
-        *out = arg[0];
-        out->type = ty;
-        if (m->res != NULL) {
-            double v = arg[0].num.px, r;
-
-            if (arg[0].pct_term) { mth_block(out, MTH_LIVE_NODE); ok = true; goto done; }
-            if (v != v) r = NAN;
-            else if (mth_name_is(name, nlen, "asin")) r = asin(v);   /* §10.4.1: |A| > 1 is NaN, which C gives */
-            else if (mth_name_is(name, nlen, "acos")) r = acos(v);
-            else r = atan(v);                                        /* §10.4.1: ±∞ is ±90deg, which C gives */
-            /* §7.1's canonical unit for an `<angle>` is `deg` */
-            out->num = mth_atom(name, nlen, NULL, &arg[0].num, 1, r * 180.0 / MTH_PI);
-            out->pct = 0.0;
-            out->pct_term = false;
-        }
-        ok = true;
-    } else if (mth_name_is(name, nlen, "atan2")) {
-        /* §10.4: "A and B can resolve to any <number>, <dimension>, or <percentage>, but must have a consistent
-           type" and the result is an `<angle>` "with the return type made consistent with the input
-           calculation's type". §10.4.1's whole table of unusual argument combinations is C's own `atan2`. */
-        lxb_css_math_type_t sum, ty = lxb_css_math_type_of(LXB_CSS_MATH_BASE_ANGLE);
-
-        sum = lxb_css_math_type_added(&arg[0].type, &arg[1].type);
-        lxb_css_math_type_make_consistent(&ty, &sum);
-        *out = arg[0];
-        out->type = ty;
-        out->blocked = mth_worse(arg[0].blocked, arg[1].blocked);
-        if (m->res != NULL) {
-            if (arg[0].pct_term || arg[1].pct_term) { mth_block(out, MTH_LIVE_NODE); ok = true; goto done; }
-            CssPx ab[2] = { arg[0].num, arg[1].num };
-
-            out->num = mth_atom(name, nlen, NULL, ab, 2, (mth_is_nan(&arg[0]) || mth_is_nan(&arg[1]))
-                                         ? NAN : atan2(arg[0].num.px, arg[1].num.px) * 180.0 / MTH_PI);
-            out->pct = 0.0;
-            out->pct_term = false;
-        }
-        ok = true;
-    } else if (mth_name_is(name, nlen, "pow") || mth_name_is(name, nlen, "log")) {
-        /* §10.5: pow()'s two calculations and log()'s one-or-two "must resolve to <number>s", and the result is
-           a `<number>` "with the return type made consistent with the input calculation's type". */
-        lxb_css_math_type_t ty = lxb_css_math_type_number();
-        bool is_pow = mth_name_is(name, nlen, "pow");
-        bool have_b = fn->n == 2;
-
-        if (is_pow && !have_b) goto done;              /* §10.8: `<pow()> = pow( <calc-sum>, <calc-sum> )` */
-        if (!lxb_css_math_type_no_entries(&arg[0].type)) goto done;
-        if (have_b && !lxb_css_math_type_no_entries(&arg[1].type)) goto done;
-        lxb_css_math_type_make_consistent(&ty, &arg[0].type);
-        if (have_b) lxb_css_math_type_make_consistent(&ty, &arg[1].type);
-        *out = arg[0];
-        out->type = ty;
-        out->blocked = mth_worse(arg[0].blocked, have_b ? arg[1].blocked : MTH_RESOLVED);
-        if (m->res != NULL) {
-            if (arg[0].pct_term || (have_b && arg[1].pct_term)) {
-                mth_block(out, MTH_LIVE_NODE);
-                ok = true;
-                goto done;
-            }
-            CssPx ab[2] = { arg[0].num, arg[1].num };
-
-            out->num = mth_atom(name, nlen, NULL, ab, have_b ? 2 : 1,
-                                is_pow ? mth_pow_value(arg[0].num.px, arg[1].num.px)
-                                       : mth_log_value(arg[0].num.px, have_b ? arg[1].num.px : 0.0, have_b));
-            out->pct = 0.0;
-            out->pct_term = false;
-        }
-        ok = true;
-    } else if (mth_name_is(name, nlen, "sqrt") || mth_name_is(name, nlen, "exp")) {
-        /* §10.5: both "contain a single calculation which must resolve to a <number>". §10.5.1's cases for both
-           — `sqrt(+∞)` is `+∞`, `sqrt(0⁻)` is `0⁻`, `sqrt(A < 0)` is NaN, `exp(+∞)` is `+∞`, `exp(−∞)` is `0⁺`
-           — are IEEE-754's own and are C's `sqrt` and `exp` unchanged. */
-        lxb_css_math_type_t ty = lxb_css_math_type_number();
-
-        if (!lxb_css_math_type_no_entries(&arg[0].type)) goto done;
-        lxb_css_math_type_make_consistent(&ty, &arg[0].type);
-        *out = arg[0];
-        out->type = ty;
-        if (m->res != NULL) {
-            if (arg[0].pct_term) { mth_block(out, MTH_LIVE_NODE); ok = true; goto done; }
-            out->num = mth_atom(name, nlen, NULL, &arg[0].num, 1,
-                                mth_name_is(name, nlen, "sqrt") ? sqrt(arg[0].num.px) : exp(arg[0].num.px));
-            out->pct = 0.0;
-            out->pct_term = false;
-        }
-        ok = true;
-    } else if (mth_name_is(name, nlen, "abs")) {
-        /* §10.6: abs(A) "returns the absolute value of A, as the same type as the input", which §10.9 states
-           again as "The type of its contained calculation". */
-        *out = arg[0];
-        if (m->res != NULL) {
-            /* §10.6's own note: "an expression like 10% might be positive or negative once it's resolved,
-               depending on what value it's resolved against", so a surviving percentage blocks the sign. */
-            if (arg[0].pct_term) mth_block(out, MTH_LIVE_NODE);
-            else out->num = mth_atom(name, nlen, NULL, &arg[0].num, 1, fabs(arg[0].num.px));
-        }
-        ok = true;
-    } else if (mth_name_is(name, nlen, "sign")) {
-        /* §10.6: sign(A) "returns -1 if A's numeric value is negative, +1 if ... positive, 0⁺ if ... 0⁺, and
-           0⁻ if ... 0⁻. The return type is a <number>, made consistent with the input calculation's type." */
-        lxb_css_math_type_t ty = lxb_css_math_type_number();
-
-        lxb_css_math_type_make_consistent(&ty, &arg[0].type);
-        *out = arg[0];
-        out->type = ty;
-        if (m->res != NULL) {
-            double v = arg[0].num.px;
-
-            if (arg[0].pct_term) { mth_block(out, MTH_LIVE_NODE); ok = true; goto done; }
-            out->num = mth_atom(name, nlen, NULL, &arg[0].num, 1,
-                                v != v ? NAN : v < 0.0 ? -1.0 : v > 0.0 ? 1.0 : signbit(v) ? -0.0 : 0.0);
-            out->pct = 0.0;
-            out->pct_term = false;
-        }
-        ok = true;
-    } else {
-        DFAIL("a math function whose argument shape mth_shape_of answered reached the dispatch above and no "
-              "arm claimed it; the two read one list of §10.8's twenty-one names");
+        if (arg[0].pct_term) { out->live = true; break; }
+        r = mth_to_radians(&arg[0], is_angle);
+        if (r != r || isinf(r)) r = NAN;
+        else if (fn->fn == LXB_CSS_MATH_FUNCTION_SIN) r = sin(r);
+        else if (fn->fn == LXB_CSS_MATH_FUNCTION_COS) r = cos(r);
+        else r = tan(r);
+        out->num = mth_atom(name, nlen, is_angle ? "angle" : "number", &arg[0].num, 1, r);
+        out->pct = 0.0;
+        out->pct_term = false;
+        break;
     }
-
-done:
-    return ok;
+    case LXB_CSS_MATH_FUNCTION_ASIN:
+    case LXB_CSS_MATH_FUNCTION_ACOS:
+    case LXB_CSS_MATH_FUNCTION_ATAN:
+    case LXB_CSS_MATH_FUNCTION_SQRT:
+    case LXB_CSS_MATH_FUNCTION_EXP:
+    case LXB_CSS_MATH_FUNCTION_ABS:
+    case LXB_CSS_MATH_FUNCTION_SIGN:
+        *out = arg[0];
+        /* §10.6's own note on abs() and sign(): "an expression like 10% might be positive or negative once it's
+           resolved", so a surviving percentage blocks every one of these. */
+        if (arg[0].pct_term) { out->live = true; break; }
+        v = arg[0].num.px;
+        switch (fn->fn) {
+        /* §10.4: the arc functions' result is "a number of radians, representing an <angle>", in §7.1's `deg`;
+           §10.4.1's |A| > 1 NaN and atan(±∞) = ±90deg are C's own. */
+        case LXB_CSS_MATH_FUNCTION_ASIN: r = v != v ? NAN : asin(v) * 180.0 / LXB_CSS_MATH_PI; break;
+        case LXB_CSS_MATH_FUNCTION_ACOS: r = v != v ? NAN : acos(v) * 180.0 / LXB_CSS_MATH_PI; break;
+        case LXB_CSS_MATH_FUNCTION_ATAN: r = v != v ? NAN : atan(v) * 180.0 / LXB_CSS_MATH_PI; break;
+        /* §10.5.1's sqrt() and exp() cases are IEEE-754's own, so C's functions unchanged. */
+        case LXB_CSS_MATH_FUNCTION_SQRT: r = sqrt(v); break;
+        case LXB_CSS_MATH_FUNCTION_EXP:  r = exp(v); break;
+        case LXB_CSS_MATH_FUNCTION_ABS:  r = fabs(v); break;
+        /* §10.6: "-1 if A's numeric value is negative, +1 if ... positive, 0⁺ if ... 0⁺, and 0⁻ if ... 0⁻". */
+        case LXB_CSS_MATH_FUNCTION_SIGN: r = v != v ? NAN : v < 0.0 ? -1.0 : v > 0.0 ? 1.0 : signbit(v) ? -0.0 : 0.0;
+                                         break;
+        default:
+            DFAIL("a math function outside the one-argument arm reached its inner dispatch");
+            r = NAN;
+        }
+        out->num = mth_atom(name, nlen, NULL, &arg[0].num, 1, r);
+        out->pct = 0.0;
+        out->pct_term = false;
+        break;
+    case LXB_CSS_MATH_FUNCTION_CALC:
+    case LXB_CSS_MATH_FUNCTION__UNDEF:
+    case LXB_CSS_MATH_FUNCTION__LAST_ENTRY:
+        DFAILF("math function %d reached the value dispatch; lexbor's tree makes calc() its argument and holds "
+               "no other id", (int)fn->fn);
+        *out = arg[0];
+        break;
+    }
+    out->type = *type;
 }
 
 /* A math function over its arguments, or its operator node where §10.10.1 cannot run it yet: an argument that is
    itself a node ("If root is an operator node that's not one of the calc-operator nodes, and all of its
    calculation children are numeric values with enough information to compute the operation root represents,
-   return the result"; a node child is not one), or an operation a percentage argument blocks. The node's type
-   is §10.9's, from the same dispatch run over the types alone. calc() is its argument and never a node. */
-static bool mth_function_apply(Mth *m, const MthFn *fn, MthVal *out)
+   return the result"; a node child is not one), or an operation a percentage argument blocks. */
+static void mth_function_apply(Mth *m, const MthFn *fn, const lxb_css_math_type_t *type, MthVal *out)
 {
-    bool live = false, ok;
+    bool live = false;
     const char *unit = NULL;
     unsigned i, first = 0;
 
@@ -1294,21 +819,16 @@ static bool mth_function_apply(Mth *m, const MthFn *fn, MthVal *out)
        then each is the same multiple of one unknown, and every function §10.8 defines over a `<length>` is
        homogeneous in it. Any other mix waits for the units' values, as a node. */
     for (i = 0; i < fn->n; i++) {
-        if (fn->shape == MTH_SHAPE_CLAMP && i < 3 && fn->none[i]) continue;
+        if (i < 3 && fn->none[i]) continue;
         if (fn->arg[i].node != NULL) live = true;
         if (unit == NULL) { unit = fn->arg[i].unit; first = i; }
         else if (strcmp(unit, fn->arg[i].unit) != 0) live = true;
     }
-    if (m->res != NULL && live && !mth_name_is(fn->name, fn->nlen, "calc")) {
-        Mth typed = *m;
-
-        typed.res = NULL;
-        ok = mth_function_value(&typed, fn, out);
-        if (ok) *out = mth_node(m, MTH_NODE_FUNCTION, out->type, fn->arg, fn->n, fn);
-        return ok;
+    if (live) {
+        *out = mth_node(m, MTH_NODE_FUNCTION, *type, fn->arg, fn->n, fn);
+        return;
     }
-    ok = mth_function_value(m, fn, out);
-    if (!ok || m->res == NULL) return ok;
+    mth_function_value(m, fn, type, out);
     if (unit != NULL && unit[0] != '\0' && out->node == NULL) {
         bool same = true;
 
@@ -1318,278 +838,114 @@ static bool mth_function_apply(Mth *m, const MthFn *fn, MthVal *out)
         if (same) memcpy(out->unit, fn->arg[first].unit, sizeof out->unit);
         else out->unit[0] = '\0';
     }
-    if (out->blocked == MTH_LIVE_NODE) {
-        lxb_css_math_type_t ty = out->type;
-
-        *out = mth_node(m, MTH_NODE_FUNCTION, ty, fn->arg, fn->n, fn);
-    } else if (out->node == NULL && !out->pct_term) {
-        out->num_term = true;
-    }
-    return ok;
+    if (out->live) *out = mth_node(m, MTH_NODE_FUNCTION, *type, fn->arg, fn->n, fn);
+    else if (out->node == NULL && !out->pct_term) out->num_term = true;
 }
 
-/* ---- the walk over §10.8's nesting ---------------------------------------------------------------------- */
+/* ---- §10.10.1 over lexbor's tree, children before parents --------------------------------------------- */
 
-/* One nesting level the walk is in: a math function being read (`is_fn`), or a `<calc-sum>` — the inside of a
-   `( … )` (`paren`) or an argument of the function frame below it — with the sum so far and the
-   `<calc-product>` being read into it. */
+/* One node of lexbor's tree being simplified, with the values of its first `next` children. */
 typedef struct {
-    bool   is_fn;
-    bool   paren, have_sum, minus, have_prod, div;
-    MthVal sum, prod;
-    MthFn  fn;
-} MthFrame;
+    const lxb_css_math_node_t *node;
+    size_t                     next;
+    MthVal                    *kid;   /* `node->length` long; owned */
+} MthStep;
 
-typedef struct {
-    MthFrame *v;
-    size_t    n, cap;
-} MthWalk;
-
-static MthFrame *mth_walk_push(MthWalk *w)
+/* `node` simplified by §10.10.1, its children's simplified values being `kid`. A Sum folds its children with
+   §10.10.1's Sum rule and a Product with its Product rule; a Negate and an Invert reduce where their child is a
+   number. */
+static MthVal mth_reduce(Mth *m, const lxb_css_math_node_t *node, const MthVal *kid)
 {
-    MthFrame *f;
-
-    if (w->n == w->cap) {
-        MthFrame *grown;
-
-        w->cap = w->cap ? 2 * w->cap : 8;
-        grown = lexbor_realloc(w->v, w->cap * sizeof *grown);
-        CHECK(grown != NULL, "css_math: OOM growing a math function's nesting");
-        w->v = grown;
-    }
-    f = &w->v[w->n++];
-    memset(f, 0, sizeof *f);
-    return f;
-}
-
-static void mth_walk_free(MthWalk *w)
-{
+    MthVal acc, out;
+    MthFn fn;
     size_t i;
 
-    for (i = 0; i < w->n; i++)
-        if (w->v[i].is_fn) free(w->v[i].fn.arg);
-    free(w->v);
-}
-
-/* Opens the math function whose FUNCTION token is at the cursor into `f`. False refuses it: a name that is
-   none of §10.8's, or a nesting level past §10.8's supported depth. */
-static bool mth_fn_open(Mth *m, MthFn *f)
-{
-    lxb_css_syntax_token_t *t = mth_peek(m);
-    const lxb_css_syntax_token_string_t *s;
-
-    DCHECK(t != NULL && t->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION,
-           "a math function was opened with the cursor off a FUNCTION token — §10.8's grammar reaches a function "
-           "only through `<calc-value>`'s leaf, which has just answered one");
-    s = lxb_css_syntax_token_function(t);
-    if (s->length >= sizeof f->name) return false;   /* longer than any of §10.8's twenty-one names */
-    /* The name is copied before the token is consumed: lexbor keeps a token's cooked string only until the
-       next token is requested. */
-    f->nlen = s->length;
-    memcpy(f->name, s->data, f->nlen);
-    if (!mth_nest_enter(m)) return false;
-    mth_take(m);
-    f->how = MTH_ROUND_NEAREST;
-    return mth_shape_of(f->name, f->nlen, &f->shape);
-}
-
-typedef enum { MTH_ARG_READ, MTH_ARG_FILLED, MTH_ARG_DONE, MTH_ARG_REFUSED } MthArgStep;
-
-/* What precedes argument position `f->n`. clamp()'s `none` is the whole argument and its separator (FILLED,
-   or DONE when it was the last); round()'s `<rounding-strategy>` precedes its first. READ: a `<calc-sum>` is
-   next. */
-static MthArgStep mth_fn_before_arg(Mth *m, MthFn *f)
-{
-    lxb_css_syntax_token_t *t;
-    unsigned i = f->n;
-
-    if (f->shape != MTH_SHAPE_CLAMP && !(f->shape == MTH_SHAPE_ROUND && i == 0)) return MTH_ARG_READ;
-    mth_skip_ws(m);
-    t = mth_peek(m);
-    if (t == NULL) return MTH_ARG_REFUSED;
-    if (f->shape == MTH_SHAPE_ROUND) {
-        /* §10.3's default: "If <rounding-strategy> is omitted, it defaults to nearest." */
-        if (t->type == LXB_CSS_SYNTAX_TOKEN_IDENT &&
-            mth_rounding_of((const char *)lxb_css_syntax_token_ident(t)->data,
-                            lxb_css_syntax_token_ident(t)->length, &f->how)) {
-            mth_take(m);
-            mth_skip_ws(m);
-            t = mth_peek(m);
-            if (t == NULL || t->type != LXB_CSS_SYNTAX_TOKEN_COMMA) return MTH_ARG_REFUSED;
-            mth_take(m);
+    DCHECK(!lxb_css_math_type_is_failure(&node->type),
+           "a calculation tree node whose type is failure reached simplification; §10.9 carries a failure to "
+           "the root, which makes the math function invalid before any value is asked of it");
+    switch (node->kind) {
+    case LXB_CSS_MATH_NODE_NUMBER:
+    case LXB_CSS_MATH_NODE_PERCENTAGE:
+    case LXB_CSS_MATH_NODE_DIMENSION:
+    case LXB_CSS_MATH_NODE_NONE:
+        return mth_leaf(m, node);
+    case LXB_CSS_MATH_NODE_SUM:
+    case LXB_CSS_MATH_NODE_PRODUCT:
+        acc = kid[0];
+        for (i = 1; i < node->length; i++) {
+            if (node->kind == LXB_CSS_MATH_NODE_SUM) mth_add(m, &acc, &kid[i], &out);
+            else mth_multiply(m, &acc, &kid[i], &out);
+            acc = out;
         }
-        return MTH_ARG_READ;
+        return acc;
+    case LXB_CSS_MATH_NODE_NEGATE:
+        return mth_negate(m, &kid[0]);
+    case LXB_CSS_MATH_NODE_INVERT:
+        return mth_invert(m, &kid[0]);
+    case LXB_CSS_MATH_NODE_FUNCTION:
+        memset(&fn, 0, sizeof fn);
+        fn.fn = node->function;
+        fn.how = node->rounding;
+        fn.arg = kid;
+        fn.n = (unsigned)node->length;
+        for (i = 0; i < node->length && i < 3; i++) fn.none[i] = node->child[i]->kind == LXB_CSS_MATH_NODE_NONE;
+        mth_function_apply(m, &fn, &node->type, &out);
+        return out;
     }
-    if ((i == 0 || i == 2) && t->type == LXB_CSS_SYNTAX_TOKEN_IDENT &&
-        mth_name_is((const char *)lxb_css_syntax_token_ident(t)->data, lxb_css_syntax_token_ident(t)->length,
-                    "none")) {
-        mth_take(m);
-        f->none[i] = true;
-        mth_fn_push(f, mth_val(lxb_css_math_type_number(), 0.0));
-        mth_skip_ws(m);
-        t = mth_peek(m);
-        if (t == NULL) return MTH_ARG_REFUSED;
-        if (t->type != (i < 2 ? LXB_CSS_SYNTAX_TOKEN_COMMA : LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS))
-            return MTH_ARG_REFUSED;
-        mth_take(m);
-        return i < 2 ? MTH_ARG_FILLED : MTH_ARG_DONE;
-    }
-    return MTH_ARG_READ;
+    DFAILF("lexbor's calculation tree holds node kind %d, outside lxb_css_math_node_kind_t", (int)node->kind);
+    return mth_val(node->type, 0.0);
 }
 
-/* The math function at the cursor, simplified as §10.10.1 reduces it. Its nesting — §10.1's parentheses and
-   nested functions, which §10.8 bounds only by the depth a UA supports — is walked on a heap stack of frames,
-   so it costs no C stack. Every refusal refuses the whole function: the grammar has no alternative to back up
-   to. */
-static bool mth_function(Mth *m, MthVal *out)
+static void mth_step_push(MthStep **stack, size_t *n, size_t *cap, const lxb_css_math_node_t *node)
 {
-    MthWalk w = { NULL, 0, 0 };
-    MthFrame *f;
-    MthVal v = mth_val(lxb_css_math_type_number(), 0.0), rhs, res;
-    lxb_css_syntax_token_t *t;
-    bool last, more, ws_before, ok;
-    enum { MTH_OPEN, MTH_ARG, MTH_VALUE, MTH_GOT_VALUE, MTH_GOT_PAREN, MTH_GOT_ARG, MTH_CLOSE } step = MTH_OPEN;
+    MthStep *s;
 
+    if (*n == *cap) {
+        *cap = *cap ? 2 * *cap : 16;
+        s = lexbor_realloc(*stack, *cap * sizeof *s);
+        CHECK(s != NULL, "css_math: OOM growing a calculation tree's simplification stack");
+        *stack = s;
+    }
+    s = &(*stack)[(*n)++];
+    s->node = node;
+    s->next = 0;
+    s->kid = NULL;
+    if (node->length != 0) {
+        s->kid = lexbor_malloc(node->length * sizeof *s->kid);
+        CHECK(s->kid != NULL, "css_math: OOM keeping a calculation node's simplified children");
+    }
+}
+
+/* §10.10.1 over the valid tree `root`, walked on a heap stack, so the tree's depth costs no C stack. */
+static MthVal mth_simplify(Mth *m, const lxb_css_math_node_t *root)
+{
+    MthStep *stack = NULL, *top;
+    size_t n = 0, cap = 0;
+    MthVal v;
+
+    DCHECK(m->res != NULL, "a calculation tree was simplified with no resolver for its `<length>` leaves");
+    mth_step_push(&stack, &n, &cap, root);
     for (;;) {
-        switch (step) {
-        case MTH_OPEN:
-            f = mth_walk_push(&w);
-            f->is_fn = true;
-            if (!mth_fn_open(m, &f->fn)) goto refused;
-            step = MTH_ARG;
-            break;
-        case MTH_ARG:
-            switch (mth_fn_before_arg(m, &w.v[w.n - 1].fn)) {
-            case MTH_ARG_READ:   mth_walk_push(&w); step = MTH_VALUE; break;
-            case MTH_ARG_FILLED: break;
-            case MTH_ARG_DONE:   step = MTH_CLOSE; break;
-            case MTH_ARG_REFUSED: goto refused;
-            }
-            break;
-        case MTH_VALUE:
-            switch (mth_leaf(m, &v)) {
-            case MTH_LEAF_VALUE:    step = MTH_GOT_VALUE; break;
-            case MTH_LEAF_FUNCTION: step = MTH_OPEN; break;
-            case MTH_LEAF_REFUSED:  goto refused;
-            case MTH_LEAF_PAREN:
-                if (!mth_nest_enter(m)) goto refused;
-                mth_take(m);
-                mth_walk_push(&w)->paren = true;
-                break;
-            }
-            break;
-        case MTH_GOT_VALUE:
-            f = &w.v[w.n - 1];
-            DCHECK(!f->is_fn, "a `<calc-value>` was handed to a function frame rather than to the sum it is in");
-            /* §10.8's `<calc-product> = <calc-value> [ [ '*' | / ] <calc-value> ]*`. */
-            if (!f->have_prod) {
-                f->prod = v;
-                f->have_prod = true;
-            } else {
-                if (f->div) mth_divide(m, &f->prod, &v, &res);
-                else mth_multiply(m, &f->prod, &v, &res);
-                f->prod = res;
-            }
-            mth_skip_ws(m);
-            t = mth_peek(m);
-            if (mth_is_delim(t, '*') || mth_is_delim(t, '/')) {
-                f->div = mth_is_delim(t, '/');
-                mth_take(m);
-                step = MTH_VALUE;
-                break;
-            }
-            /* §10.8's `<calc-sum> = <calc-product> [ [ '+' | '-' ] <calc-product> ]*`. */
-            if (!f->have_sum) {
-                f->sum = f->prod;
-                f->have_sum = true;
-            } else {
-                rhs = f->minus ? mth_negate(m, &f->prod) : f->prod;
-                mth_add(m, &f->sum, &rhs, &res);
-                f->sum = res;
-            }
-            f->have_prod = false;
-            ws_before = mth_skip_ws(m);
-            t = mth_peek(m);
-            if (mth_is_delim(t, '+') || mth_is_delim(t, '-')) {
-                f->minus = mth_is_delim(t, '-');
-                /* §10.8's whitespace rule — "whitespace is required on both sides of the + and - operators" —
-                   over the state before the operator is consumed and the state after: the `mth_take` between
-                   them is what clears the flag, so the two reads are of the two positions the rule names. */
-                mth_take(m);
-                if (!ws_before || !mth_skip_ws(m)) goto refused;
-                step = MTH_VALUE;
-                break;
-            }
-            v = f->sum;
-            step = f->paren ? MTH_GOT_PAREN : MTH_GOT_ARG;
-            w.n--;
-            break;
-        case MTH_GOT_PAREN:
-            mth_skip_ws(m);
-            t = mth_peek(m);
-            if (t == NULL || t->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) goto refused;
-            mth_take(m);
-            m->depth--;
-            step = MTH_GOT_VALUE;
-            break;
-        case MTH_GOT_ARG:
-            /* One comma-separated argument ends at a comma, or at the closing `)` (`last`). */
-            mth_skip_ws(m);
-            t = mth_peek(m);
-            if (t == NULL) goto refused;
-            if (t->type == LXB_CSS_SYNTAX_TOKEN_COMMA) last = false;
-            else if (t->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) last = true;
-            else goto refused;
-            mth_take(m);
-            f = &w.v[w.n - 1];
-            DCHECK(f->is_fn, "a math function's argument ended into a frame that is not its function");
-            mth_fn_push(&f->fn, v);
-            if (!mth_fn_next(&f->fn, last, &more)) goto refused;
-            step = more ? MTH_ARG : MTH_CLOSE;
-            break;
-        case MTH_CLOSE:
-            f = &w.v[w.n - 1];
-            ok = mth_function_apply(m, &f->fn, &v);
-            free(f->fn.arg);
-            w.n--;
-            m->depth--;
-            if (!ok) goto refused;
-            if (w.n == 0) {
-                free(w.v);
-                *out = v;
-                return true;
-            }
-            step = MTH_GOT_VALUE;
-            break;
+        top = &stack[n - 1];
+        if (top->next < top->node->length) {
+            mth_step_push(&stack, &n, &cap, top->node->child[top->next]);
+            continue;
         }
+        v = mth_reduce(m, top->node, top->kid);
+        free(top->kid);
+        if (--n == 0) {
+            free(stack);
+            return v;
+        }
+        top = &stack[n - 1];
+        top->kid[top->next++] = v;
     }
-
-refused:
-    mth_walk_free(&w);
-    return false;
 }
 
-/* HOW MUCH OF §10 IS PART OF THE ANSWER, which is §10's own division into sections and not a convenience:
-   §10.8 "Syntax" gives the grammar, and §10.9 "Type Checking" gives first a FAILURE rule ("For each of the
-   above, if the type is failure, the math function is invalid") and then ONE sentence that is its validity
-   and its resolution at once ("A math function resolves to <number>, <length>, <angle>, <time>, <frequency>,
-   <resolution>, <flex>, or <percentage> according to which of those productions its type matches ... If it
-   can't match any of these, the math function is invalid").
-   THE LAST TWO RUNGS ARE TWO READINGS OF THAT ONE SENTENCE AND NOT TWO SENTENCES, which this enum was landed
-   without: the VALID rung reads it with no production in hand, over §10.9's own eight, and the PRODUCTION rung
-   reads it against `want`. Asking BOTH of a caller that named one asked CSS Typed OM 1 §4.3.2's
-   CONTEXT-RELATIVE matching a second time in a context the walk is not in — see `lxb_css_math_type_is_valid`, which
-   now asserts the context it may be read in.
-   THE RUNGS NEST WITHIN ONE CONTEXT and only there: each admits strictly fewer texts than the one above it,
-   and the three public entries below are one rung each. ACROSS contexts they cannot, and §10.9.1 is why — a
-   percentage's type is a fact about where the value sits, so `calc(25% + 10deg)` is VALID in an
-   `<angle-percentage>` position and INVALID where percentages resolve against nothing. That is not a gap in
-   the nesting; it is what the middle rung means, and it is why `css_math_is_valid_function` names its own
-   context rather than taking one from a caller that by definition has no production to name.
-   IT IS ONE WALK AND NOT THREE, which is the point: a second scan written to answer "is this one math
-   function" would have to re-derive §10.8's nesting, its comma arities and its `<calc-value>` productions,
-   and the day the two disagreed a caller would be told a value is not a math function by one and refused by
-   the other. */
+/* Which of §10's questions a caller asks: §10.8's grammar alone, then §10.9's validity ("if the type is
+   failure, the math function is invalid" and "If it can't match any of these, the math function is
+   invalid"), or that last rule against the caller's production. One lexbor parse answers all three, so the
+   rungs cannot drift apart; they nest within one calculation context (§10.9.1), and only there. */
 typedef enum {
     MTH_GATE_SYNTAX = 0,   /* §10.8 alone */
     MTH_GATE_VALID,        /* ... and §10.9's validity */
@@ -1719,8 +1075,8 @@ static void mth_key(MthBuf *b, const MthVal *v)
                        (const void *)v->num.form, v->pct, v->pct_term, v->num_term);
         return;
     }
-    mth_buf_printf(b, "o%d,%.*s,%d,%d%d%d,%u:", (int)v->node->op, (int)v->node->nlen, v->node->name,
-                   v->node->how, v->node->none[0], v->node->none[1], v->node->none[2], v->node->n);
+    mth_buf_printf(b, "o%d,%d,%d,%d%d%d,%u:", (int)v->node->op, (int)v->node->fn, (int)v->node->how,
+                   v->node->none[0], v->node->none[1], v->node->none[2], v->node->n);
     for (i = 0; i < v->node->n; i++) mth_key(b, &v->node->kid[i]);
     mth_buf_puts(b, "}");
 }
@@ -1810,10 +1166,9 @@ static CssPx mth_tree_no_unit(void *ctx, double n, const char *unit, size_t unit
 static MthVal mth_tree_value(Mth *m, const MthVal *v, CssPx basis)
 {
     const struct CssMathTree *t = v->node;
-    MthVal *r, out, acc, one;
+    MthVal *r, out, acc;
     MthFn f;
     unsigned i;
-    bool ok;
 
     if (t == NULL) {
         DCHECK(v->unit[0] == '\0', "a computed calculation tree holds a relative-unit term");
@@ -1842,20 +1197,16 @@ static MthVal mth_tree_value(Mth *m, const MthVal *v, CssPx basis)
         out = mth_negate(m, &r[0]);
         break;
     case MTH_NODE_INVERT:
-        one = mth_val(lxb_css_math_type_number(), 1.0);
-        mth_divide(m, &one, &r[0], &out);
+        out = mth_invert(m, &r[0]);
         break;
     case MTH_NODE_FUNCTION:
         memset(&f, 0, sizeof f);
-        memcpy(f.name, t->name, t->nlen);
-        f.nlen = t->nlen;
-        f.shape = (MthShape)t->shape;
-        f.how = (MthRounding)t->how;
+        f.fn = t->fn;
+        f.how = t->how;
         memcpy(f.none, t->none, sizeof f.none);
         f.arg = r;
-        f.n = f.cap = t->n;
-        ok = mth_function_value(m, &f, &out);
-        DCHECK(ok, "a calculation node's function refused operands of the types it was built over");
+        f.n = t->n;
+        mth_function_value(m, &f, &t->type, &out);
         break;
     default:
         DFAIL("a calculation node carries an operation §10.10 does not define");
@@ -1863,7 +1214,7 @@ static MthVal mth_tree_value(Mth *m, const MthVal *v, CssPx basis)
         break;
     }
     free(r);
-    DCHECK(out.node == NULL && !out.pct_term && out.blocked == MTH_RESOLVED,
+    DCHECK(out.node == NULL && !out.pct_term && !out.live,
            "a calculation tree did not simplify to a single numeric value at used-value time, though §10.11 says "
            "\"with used value time information, a math function always simplifies down to a single numeric "
            "value\" and every percentage leaf has just been resolved");
@@ -2082,17 +1433,15 @@ static void mth_ser(MthBuf *b, const MthVal *v)
         mth_buf_puts(b, ")");
         free(terms);
         return;
-    case MTH_NODE_FUNCTION:
-        for (i = 0; i < t->nlen; i++) {
-            char ch = (char)tolower((unsigned char)t->name[i]);
+    case MTH_NODE_FUNCTION: {
+        size_t len;
+        const char *name = (const char *)lxb_css_math_function_name(t->fn, &len);
 
-            mth_buf_put(b, &ch, 1);
-        }
+        mth_buf_put(b, name, len);
         mth_buf_puts(b, "(");
-        if (t->how != MTH_ROUND_NEAREST && mth_name_is(t->name, t->nlen, "round")) {
-            static const char *const HOW[] = { "nearest", "up", "down", "to-zero", "line-width" };
-
-            mth_buf_puts(b, HOW[t->how]);
+        if (t->how != LXB_CSS_MATH_ROUNDING_NEAREST && t->fn == LXB_CSS_MATH_FUNCTION_ROUND) {
+            name = (const char *)lxb_css_math_rounding_name(t->how, &len);
+            mth_buf_put(b, name, len);
             mth_buf_puts(b, ", ");
         }
         for (i = 0; i < t->n; i++) {
@@ -2102,6 +1451,7 @@ static void mth_ser(MthBuf *b, const MthVal *v)
         }
         mth_buf_puts(b, ")");
         return;
+    }
     }
     DFAIL("a calculation node carries an operation §10.13 does not serialize");
 }
@@ -2134,106 +1484,61 @@ char *css_math_tree_serialize(const CssMathTree *tree)
 
 /* ---- the three public questions -------------------------------------------------------------------------- */
 
-/* Parse the whole of `text` as ONE math function, in §10.9's type-only mode when `res` is NULL. `gate` says
-   which of §10's three rungs the answer is; see MthGate.
-   `want` IS READ UNDER EVERY GATE, including MTH_GATE_SYNTAX, because it names §10.9.1's calculation context
-   and the `<percentage>` terminal types a percentage as the base that context resolves it against. What the
-   gate decides is whether that TYPE can then refuse — the walk itself is total over §4.3.2's failure (see
-   `lxb_css_math_type_added`), so no type it can compute stops it reaching EOF, and the syntax rung's answer is
-   therefore the same under every `want`. It was not always: while the algebra refused, `calc(25% + 10deg)`
-   was ONE math function under `<angle-percentage>` and not a math function at all under anything else, and
-   the caller that asked had to invent the context it was answered in. */
+/* `text` as one math function, parsed by lexbor with percentages typed in the calculation context `want` names
+   (§10.9.1), answered at the rung `gate` names; then, where `res` is given, §10.10.1 simplified. The syntax
+   rung's answer does not depend on `want`: §10.9's algebra is total over failure, so no type stops the parse. */
 static bool mth_top(const char *text, size_t len, const CssMathResolver *res, lxb_css_math_production_t want,
                     MthGate gate, CssMathValue *out, char **specified)
 {
-    Mth m = { NULL, res, LXB_CSS_MATH_HINT_NULL, 0, false };
-    lxb_css_syntax_token_t *t;
-    MthVal v = mth_val(lxb_css_math_type_number(), 0.0);
+    Mth m = { res, NULL, specified != NULL };
+    CssValueParse vp;
+    lxb_css_math_node_t *root = NULL;
+    lxb_status_t status;
+    MthVal v;
     bool ok = false;
 
     DCHECK(text != NULL || len == 0,
-           "a math function was read from a NULL span with a non-zero length — the caller holds the value's own "
-           "bytes by the time it can know a FUNCTION token starts them, so an absent pointer is a caller that "
-           "lost the buffer");
+           "a math function was read from a NULL span with a non-zero length; the caller lost the value's buffer");
     DCHECK(res == NULL || res->length_px != NULL,
-           "a math function was evaluated through a resolver with no `<length>` conversion. css_math.h makes "
-           "that callback the ONE question this component asks its caller, so a resolver without it is one "
-           "assembled field-by-field rather than by the caller that owns the unit table — and the first `2em` "
-           "would call through a NULL");
+           "a math function was evaluated through a resolver with no `<length>` conversion, the one question "
+           "css_math.h asks its caller; the first `2em` would call through a NULL");
     DCHECK(specified == NULL || (res != NULL && out == NULL),
            "a specified value was asked for with no resolver for its absolute units, or with a computed one");
-    m.specified = specified != NULL;
-    m.pct_base = lxb_css_math_type_percent_base(want);
-    m.tkz = lxb_css_syntax_tokenizer_create();
-    CHECK(m.tkz != NULL, "css math: the math function tokenizer allocation failed");
-    if (lxb_css_syntax_tokenizer_init(m.tkz) != LXB_STATUS_OK) {
-        lxb_css_syntax_tokenizer_destroy(m.tkz);
-        return false;
-    }
-    lxb_css_syntax_tokenizer_buffer_set(m.tkz, (const lxb_char_t *)text, len);
-    mth_skip_ws(&m);
-    t = mth_peek(&m);
-    if (t == NULL || t->type != LXB_CSS_SYNTAX_TOKEN_FUNCTION) goto done;
-    if (!css_math_is_function((const char *)lxb_css_syntax_token_function(t)->data,
-                              lxb_css_syntax_token_function(t)->length)) goto done;
-    if (!mth_function(&m, &v)) goto done;
-    DCHECK(m.depth == 0,
-           "the math-function parse returned with an unbalanced nesting depth — every production that "
-           "increments it decrements it on both its success and its failure path, so a non-zero count here is "
-           "one that returns without doing so and would refuse a later sibling for depth it is not using");
-    /* A math function is ONE component value. Anything after it means the caller handed more than one, which no
-       grammar here can answer for; it is refused rather than asserted because the entry takes arbitrary text. */
-    mth_skip_ws(&m);
-    t = mth_peek(&m);
-    if (t == NULL || t->type != LXB_CSS_SYNTAX_TOKEN__EOF) goto done;
-    /* §10.9's FAILURE RULE, which is a rule of its OWN and stands in front of BOTH gates below: "For each of
-       the above, if the type is failure, the math function is invalid." An INVALID math function is still ONE
-       math function, so §10.8's grammar has already been satisfied by the time control is here; and this step
-       has to precede every match, because `lxb_css_math_type_matches` asserts it is never handed a failure —
-       an assert that is LIVE rather than decorative only because the algebra above now PRODUCES a failure type where it
-       used to refuse the walk. */
-    if (gate != MTH_GATE_SYNTAX && lxb_css_math_type_is_failure(&v.type)) goto done;
-    /* §10.9's LAST RULE, ASKED ONCE AND IN THE CONTEXT THE CALLER NAMED: "A math function resolves to
-       <number>, <length>, ... according to which of those productions its type matches ... If it can't match
-       any of these, the math function is invalid." The two lines below are two READINGS of that sentence and
-       never two sentences — against `want` where a production is named, over §10.9's own eight where none is
-       — so exactly one of them runs. Running the eight-way one FIRST, under every gate, asked CSS Typed OM 1
-       §4.3.2's matching in a context the walk was not in: it carries that section's percent-hint-must-be-null
-       bullet, so it refused every type a `<length-percentage>` or `<angle-percentage>` context produces, and
-       `css_math_matches` answered false for `calc(100% - 20px)` and `calc(25% + 10deg)` in the one position
-       §5.6 defines them for. `lxb_css_math_type_is_valid` now asserts the context it may be read in. */
-    if (gate == MTH_GATE_VALID && !lxb_css_math_type_is_valid(&v.type, want)) goto done;
-    if (gate == MTH_GATE_PRODUCTION && !lxb_css_math_type_matches(&v.type, want)) goto done;
+    css_value_parse_begin(&vp);
+    lxb_css_parser_memory_set(vp.parser, vp.mem);
+    status = lxb_css_math_parse_value(vp.parser, (const lxb_char_t *)text, len, want, &root);
+    lxb_css_parser_memory_set(vp.parser, NULL);
+    CHECK(status == LXB_STATUS_OK, "css math: lexbor's math function parse failed as a run (memory, stage or "
+                                   "arguments), which is not text that is no math function");
+    if (root == NULL) goto done;
+    /* §10.9: "For each of the above, if the type is failure, the math function is invalid", which precedes
+       every match because lxb_css_math_type_matches is never handed a failure. */
+    if (gate != MTH_GATE_SYNTAX && lxb_css_math_type_is_failure(&root->type)) goto done;
+    /* §10.9's last rule, asked once and in the context the caller named: against `want` where a production is
+       named, over §10.9's own eight where none is (lxb_css_math_type_is_valid asserts that context). */
+    if (gate == MTH_GATE_VALID && !lxb_css_math_type_is_valid(&root->type, want)) goto done;
+    if (gate == MTH_GATE_PRODUCTION && !lxb_css_math_type_matches(&root->type, want)) goto done;
     ok = true;
+    if (specified == NULL && (res == NULL || out == NULL)) goto done;
+    v = mth_simplify(&m, root);
     if (specified != NULL) {
         *specified = mth_ser_root(&v);
         goto done;
     }
-    if (res == NULL || out == NULL) goto done;
-    if (v.blocked == MTH_UNRESOLVED_FLEX)
-        DFAIL("a VALID math function resolves to a `<flex>` and this engine has no grid track sizer to give one "
-              "a number. css-grid-2 §7.2.4 'Flexible Lengths: the fr unit' makes `1fr` \"a fraction of the "
-              "leftover space in the grid container\", so its value exists only inside css-grid-2 §12 'Grid "
-              "Sizing' once the free space of a track list is known — it is not a length and must not be built "
-              "out of one. TYPING it is right and is done: §10.9's base types include \"flex\" and "
-              "`calc(1fr + 1fr)` IS a `<flex>`, which is why every caller that asks for a `<length>` refuses "
-              "one before reaching here. BUILD css-grid-2 §12's track sizing algorithm, and resolve an `fr` "
-              "from the free space it computes");
-    DCHECK(v.blocked == MTH_RESOLVED, "a math function's top-level value carries a block its function node "
-                                      "was meant to absorb");
+    DCHECK(!v.live, "a math function's top-level value carries a block its function node was meant to absorb");
     out->tree = NULL;
     if (v.node != NULL) {
         /* §10.11: the calculation tree is the computed value until used-value time supplies the basis. */
         DCHECK(res->realm != NULL, "a math function that keeps its calculation tree was evaluated through a "
                                    "resolver with no realm to own the tree");
-        out->type = v.type;
+        out->type = root->type;
         out->num = css_px(0.0);
         out->pct = 0.0;
         out->pct_term = false;
         out->tree = mth_tree_intern(res->realm, &v);
         goto done;
     }
-    out->type = v.type;
+    out->type = root->type;
     out->num = v.num;
     out->pct = v.pct;
     out->pct_term = v.pct_term;
@@ -2260,7 +1565,7 @@ static bool mth_top(const char *text, size_t len, const CssMathResolver *res, lx
        value is rounded to the nearest integer as it resolves." */
     if (gate == MTH_GATE_PRODUCTION && want == LXB_CSS_MATH_PRODUCTION_INTEGER)
         out->num = mth_atom("integer", 7, NULL, &out->num, 1,
-                            mth_round_value(MTH_ROUND_NEAREST, out->num.px, 1.0));
+                            mth_round_value(LXB_CSS_MATH_ROUNDING_NEAREST, out->num.px, 1.0));
 
 done:
     while (m.arena != NULL) {
@@ -2270,7 +1575,7 @@ done:
         free(m.arena);
         m.arena = next;
     }
-    lxb_css_syntax_tokenizer_destroy(m.tkz);
+    css_value_parse_end(&vp);
     return ok;
 }
 
@@ -2295,15 +1600,8 @@ bool css_math_is_valid_function(const char *text, size_t len)
 
 bool css_math_is_lone_function(const char *text, size_t len)
 {
-    /* `want` IS READ on this path and the ANSWER does not depend on it, which are two different facts and
-       only the second is this entry's contract. §10.9's `<percentage>` terminal types a percentage as the base
-       §10.9.1's calculation context resolves it against, and `want` is where that context comes from — so a
-       walk whose TYPE STEP could refuse would answer a different question for every production a caller named,
-       and did: `calc(25% + 10deg)` typed angle+angle under `<angle-percentage>` and percent+angle here, and
-       only the second failed. The type algebra is TOTAL now (see `lxb_css_math_type_added`), so no type this walk can
-       compute stops it reaching EOF, and `LXB_CSS_MATH_PRODUCTION_NUMBER` names the context whose percentages resolve
-       against nothing — the one a caller that has not yet decided what it is asking for would mean.
-       `res` is NULL, so §10.9's rounding step — the other reader of `want` — is not reached either. */
+    /* The answer does not depend on the context named: §10.9's algebra is total over failure, so no type stops
+       lexbor's parse. `<number>`'s context is the one whose percentages resolve against nothing. */
     return mth_top(text, len, NULL, LXB_CSS_MATH_PRODUCTION_NUMBER, MTH_GATE_SYNTAX, NULL, NULL);
 }
 
@@ -2320,8 +1618,8 @@ bool css_math_eval(const char *text, size_t len, const CssMathResolver *res, lxb
 static CssPx mth_specified_length(void *ctx, double n, const char *unit, size_t unit_len)
 {
     (void)ctx; (void)n; (void)unit; (void)unit_len;
-    DFAIL("a `<length>` was converted through the specified-value resolver. The specified walk converts §6.2's "
-          "absolute units itself and keeps every other unit, so nothing asks this");
+    DFAIL("a `<length>` was converted through the specified-value resolver. The specified simplification "
+          "converts §6.2's absolute units itself and keeps every other unit, so nothing asks this");
     return css_px(0.0);
 }
 

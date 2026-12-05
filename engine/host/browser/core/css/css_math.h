@@ -1,6 +1,5 @@
-/* CSS Values and Units 4 §10 "Mathematical Expressions" — the math functions, their §10.8 "Syntax" grammar,
- * the §10.9 "Type Checking" algebra that decides what one IS, and §10.10.1 "Simplification"'s reduction of one
- * to a value.
+/* CSS Values and Units 4 §10 "Mathematical Expressions" — the math functions, asked through lexbor's §10.8
+ * "Syntax" tree and §10.9 "Type Checking", and §10.10.1 "Simplification"'s reduction of one to a value.
  *
  * WHY IT IS A COMPONENT AND NOT A HELPER INSIDE WHOEVER NEEDED IT FIRST. §10's opening sentence is the whole
  * reason: "A math function represents a numeric value, one of: <length>, <frequency>, <angle>, <time>, <flex>,
@@ -12,11 +11,11 @@
  * attributes"'s `<source-size-value>` (core/html/image_source_set.c). One grammar answered from three places
  * is the defect CLAUDE.md §per-realm names; one answered from one place is this file.
  *
- * What lexbor provides and what is ported here. Lexbor supplies CSS Syntax 3's tokenizer and, in
- * lexbor/css/math/type.h, CSS Typed OM 1 §4.3.2 "Numeric Value Typing": the type map, its percent hint and the
- * add, multiply and invert §10.9 links to by name. §10.8's grammar and §10.10.1's simplification are ported
- * here. Which base type a unit names is lexbor's unit registry; its conversion to the canonical unit is
- * core/css/css_length.h's (§6's `<length>`) and core/css/css_dimension.h's (§7's other families).
+ * What lexbor provides and what is here. lexbor/css/math/parse.h reads §10.8's grammar into §10.10's
+ * calculation tree from lexbor's tokens, each node typed by §10.9 with CSS Typed OM 1 §4.3.2's algebra
+ * (lexbor/css/math/type.h). §10.10.1's simplification of that tree is here. Which base type a unit names is
+ * lexbor's unit registry; its conversion to the canonical unit is core/css/css_length.h's (§6's `<length>`)
+ * and core/css/css_dimension.h's (§7's other families).
  *
  * The type algebra is not arithmetic on numbers. `100vw - 20px` is valid because adding «["length" → 1]» to
  * itself succeeds; `100vw * 20px` resolves to «["length" → 2]», which §10.9's last rule refuses because it
@@ -40,8 +39,8 @@
  * as `50vw` is, and a math component that dropped the set at its own subtraction would delete the mobile arm
  * that `css_px_sub` exists to keep.
  *
- * What a math function simplifies to here, and where that stops. §10.10.1 simplifies eagerly and bottom-up,
- * so this file simplifies as it parses: each production returns a Sum of at most two terms — a number in the
+ * What a math function simplifies to here, and where that stops. §10.10.1 simplifies bottom-up, so this file
+ * reduces lexbor's tree children first: each node becomes a Sum of at most two terms — a number in the
  * canonical unit and a `<percentage>` that §10.11 "Computed Value" leaves unresolved ("calc(100% - 100% + 1px)
  * resolves to calc(0% + 1px), not to 1px") — or, where §10.10.1 cannot combine operands yet, an operator node
  * of §10.10's calculation tree over such Sums: a Product of two percentage-carrying operands, or a Min whose
@@ -68,18 +67,6 @@
 /* §10.10's calculation tree, as css_math.c keeps it where §10.10.1 stops (see CssMathValue). */
 typedef struct CssMathTree CssMathTree;
 
-/* css-values-4 §10.8 "Syntax": "UAs must support calculations of ... at least 32 levels of nesting (parentheses
-   and/or functions)", and one nested deeper "must be treated as if it were invalid". The levels this user agent
-   supports, counting the outermost function as one. */
-#define CSS_MATH_NESTING_SUPPORTED 256
-
-/* §10.8's TWENTY-ONE FUNCTIONAL NOTATIONS, as one question. `rgb()` is a function and is not one of them, so a
-   caller holding a FUNCTION token asks this before it asks anything else: a math function is a value of the
-   numeric type its operands give it, and every other function is simply not that type. The name is the
-   FUNCTION token's own text, neither NUL-terminated nor lowercased — CSS Syntax 3 §4 makes a function name an
-   ident sequence and CSS compares those ASCII case-insensitively. */
-bool css_math_is_function(const char *name, size_t len);
-
 /* §10.9's LAST RULE, answered over the text of one math function: "A math function resolves to <number>,
    <length>, <angle>, <time>, <frequency>, <resolution>, <flex>, or <percentage> according to which of those
    productions its type matches. (These categories are mutually exclusive.) If it can't match any of these, the
@@ -98,8 +85,8 @@ bool css_math_matches(const char *text, size_t len, lxb_css_math_production_t wa
    value is not a lone math function at all" (which may be a longer value with a math function INSIDE it, and
    so a grammar this component cannot judge) cannot get that from `css_math_matches`, which answers false to
    both and to `calc(2em) hanging` besides.
-   IT IS THE SAME WALK, which is the point: §10.8's nesting, comma arities and `<calc-value>` productions are
-   answered once and the type gate is simply not applied, so there is no second parser to drift. */
+   It is the same lexbor parse as the other two questions with the type gate not applied, so there is no second
+   parser to drift. */
 bool css_math_is_lone_function(const char *text, size_t len);
 
 /* THE RUNG BETWEEN THE TWO ABOVE, and §10.9's own word for it: is `text` one math function that is VALID —

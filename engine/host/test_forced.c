@@ -125,7 +125,8 @@
 #include "core/css/css_var.h"   /* css-variables-1 §3's var() substitution, the syntax half */
 #include "core/css/css_pending_substitution.h"   /* css-values-5 "Substitution in Shorthand Properties" */
 #include "core/css/css_shorthand.h"   /* …and the grammar its resolution step re-expands through */
-#include "core/css/css_math.h"   /* css-values-4 §10's grammar, §10.9's type algebra and §10.10.1's reduction */
+#include "core/css/css_math.h"   /* css-values-4 §10.10.1's reduction over lexbor's §10.8 tree */
+#include <lexbor/css/math/parse.h>   /* css-values-4 §10.8's grammar and nesting depth */
 #include "core/css/css_numeric_value.h"   /* CSS Typed OM 1 §4.3.2's create-a-type, and §5.4.1's ratio */
 #include "core/css/css_syntax_match.h"
 #include "core/rendering/rendering.h"
@@ -45485,6 +45486,12 @@ TF_UNIT void css_math_selftest(void)
         { "rgb(1, 2, 3)", false, false,
           "a FUNCTION token that is not one of §10.8's twenty-one, so it fails the syntax rung for a reason "
           "that has nothing to do with any type at all" },
+        { "sin(1px)", true, false,
+          "§10.4: sin()'s calculation \"must resolve to either a <number> or an <angle>\". That is a type rule, "
+          "so §10.8's grammar admits the bytes and the function's type is failure" },
+        { "calc(1foo)", true, false,
+          "§10.9: a dimension whose unit names no base type is \"anything else\", whose type is failure; "
+          "`<calc-value>` admits any `<dimension>`" },
     };
     unsigned i;
 
@@ -45567,15 +45574,15 @@ TF_UNIT void css_math_selftest(void)
     {
         CssMathResolver res;
         CssMathValue v;
-        char text[8 * CSS_MATH_NESTING_SUPPORTED + 32];
+        char text[8 * LXB_CSS_MATH_NESTING_SUPPORTED + 32];
         int depth, k;
         size_t n;
 
-        CHECK(CSS_MATH_NESTING_SUPPORTED >= 32, "§10.8 requires at least 32 levels of nesting");
+        CHECK(LXB_CSS_MATH_NESTING_SUPPORTED >= 32, "§10.8 requires at least 32 levels of nesting");
         res.length_px = css_math_fixture_length;
         res.ctx = NULL;
         res.realm = (JSContext *)(void *)&css_math_fixture_realm_token;
-        for (depth = CSS_MATH_NESTING_SUPPORTED; depth <= CSS_MATH_NESTING_SUPPORTED + 1; depth++) {
+        for (depth = LXB_CSS_MATH_NESTING_SUPPORTED; depth <= LXB_CSS_MATH_NESTING_SUPPORTED + 1; depth++) {
             n = 0;
             for (k = 0; k < depth; k++) {
                 const char *open = k % 2 ? "(" : "calc(";
@@ -45586,7 +45593,7 @@ TF_UNIT void css_math_selftest(void)
             text[n++] = '1';
             for (k = 0; k < depth; k++) text[n++] = ')';
             CHECK(css_math_eval(text, n, &res, LXB_CSS_MATH_PRODUCTION_NUMBER, &v) ==
-                  (depth <= CSS_MATH_NESTING_SUPPORTED),
+                  (depth <= LXB_CSS_MATH_NESTING_SUPPORTED),
                   "§10.8: a calculation nested to the supported depth must be valid, and one level deeper invalid");
         }
     }

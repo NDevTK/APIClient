@@ -52,10 +52,12 @@ lxb_css_math_type_is_failure(const lxb_css_math_type_t *type)
     return type->hint == LXB_CSS_MATH_HINT_FAILURE;
 }
 
-bool
+const lxb_css_data_t *
 lxb_css_math_type_base_by_unit(const lxb_char_t *name, size_t length,
                                lxb_css_math_base_t *base)
 {
+    const lxb_css_data_t *row;
+
     static const struct {
         const lxb_css_data_t *(*by_name)(const lxb_char_t *, size_t);
         lxb_css_math_base_t  base;
@@ -75,17 +77,19 @@ lxb_css_math_type_base_by_unit(const lxb_char_t *name, size_t length,
 
     /* The empty string names no unit, and the registry's hash reads a key's first and last bytes. */
     if (length == 0) {
-        return false;
+        return NULL;
     }
 
     for (size_t i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
-        if (groups[i].by_name(name, length) != NULL) {
+        row = groups[i].by_name(name, length);
+
+        if (row != NULL) {
             *base = groups[i].base;
-            return true;
+            return row;
         }
     }
 
-    return false;
+    return NULL;
 }
 
 /* §4.3.2 "To apply the percent hint hint to a type without a percent hint". */

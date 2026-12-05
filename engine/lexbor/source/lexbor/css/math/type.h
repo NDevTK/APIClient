@@ -80,10 +80,10 @@ lxb_css_math_type_failure(void);
 LXB_API bool
 lxb_css_math_type_is_failure(const lxb_css_math_type_t *type);
 
-/* css-values-4 §10.9 Type Checking's rule for a dimension: the base type its unit names, matched ASCII
-   case-insensitively over lexbor's unit registry (lexbor/css/unit). False is §10.9's "anything else", whose
-   type is failure. The span is the dimension token's own unit, not NUL-terminated. */
-LXB_API bool
+/* css-values-4 §10.9 Type Checking's rule for a dimension: the registry row of its unit, matched ASCII
+   case-insensitively over lexbor's unit registry (lexbor/css/unit), with the base type that row names in
+   `*base`. NULL is §10.9's "anything else", whose type is failure. The span is not NUL-terminated. */
+LXB_API const lxb_css_data_t *
 lxb_css_math_type_base_by_unit(const lxb_char_t *name, size_t length,
                                lxb_css_math_base_t *base);
 

@@ -83,6 +83,7 @@
 #include <stdint.h>
 
 #include <lexbor/css/css.h>
+#include <lexbor/css/math/parse.h>
 
 #include "check.h"
 #include "quickjs.h"
@@ -674,7 +675,9 @@ static bool cssd_has_math_function(const char *value)
            `isalpha` that would cut `atan2` in half and ask about `atan`. */
         while (start > value &&
                (isalnum((unsigned char)start[-1]) || start[-1] == '-' || start[-1] == '_')) start--;
-        if (start < p && css_math_is_function(start, (size_t)(p - start))) return true;
+        if (start < p && lxb_css_math_function_by_name((const lxb_char_t *)start, (size_t)(p - start)) !=
+                         LXB_CSS_MATH_FUNCTION__UNDEF)
+            return true;
     }
     return false;
 }
