@@ -1315,38 +1315,54 @@ static void form_planned_set(JSContext *ctx, JSValueConst form, JSValue v)
 }
 
 /* The queued task's steps, plan to navigate step 4: "Set the form's planned navigation to null. Navigate
-   targetNavigable to url using the form element's node document, with historyHandling …, referrerPolicy set to
-   referrerPolicy, documentResource set to postResource …". Arguments: the form, targetNavigable's WindowProxy,
-   the serialized url, referrerPolicy, and postResource as [ArrayBuffer body, content-type] or JS_NULL.
-   Named residual. Not covered: step 4.2's historyHandling (steps 24-25), userInvolvement, sourceElement and
-   formDataEntryList, which navigable_navigate has no step to read: its cross-document arm holds no session
-   history entry to push or replace, fires no navigate event (§7.4.2.2 step 22) and runs no CSP §4.2.4 check at
-   §7.4.5. Next diff builds: those steps on navigable_navigate's cross-document arm, each with its operand.
-   Absence shows as: a form's navigation firing no `navigate` event and a CSP `form-action` not blocking it. */
+   targetNavigable to url using the form element's node document, with historyHandling …, userInvolvement …,
+   sourceElement set to submitter, referrerPolicy set to referrerPolicy, documentResource set to postResource …".
+   Arguments: the form, targetNavigable's WindowProxy, the serialized url, referrerPolicy, postResource as
+   [ArrayBuffer body, content-type] or JS_NULL, and the submitter. The navigate runs §7.4.2.2's cross-document
+   navigate event (navigable.h's navigate record), so the task rests across the page's `navigate` listeners.
+   userInvolvement is "none": every submission this build starts is `submit()` or `requestSubmit()`, which Chrome
+   155 reports as `userInitiated` false (a submit button's activation behaviour, which Chrome reports as true even
+   for a script `click()`, is not built).
+   Named residual. Not covered: CSP §4.2.4's navigation check, which §7.4.5 runs for a navigation whose
+   cspNavigationType is "form-submission". Next diff builds: that check at the load, with the navigation type the
+   form states. Absence shows as: a CSP `form-action` not blocking a submission. */
 #define PLAN_STAGES(X) \
     X(PLAN_NAVIGATE, "HTML §4.10.22.3 Form submission algorithm, plan to navigate step 4 (the queued element " \
-                     "task: set the form's planned navigation to null and navigate targetNavigable to url)")
+                     "task: set the form's planned navigation to null and navigate targetNavigable to url)") \
+    X(PLAN_EVENT,    "HTML §7.4.2.2 navigate's cross-document navigate event, then the load")
 enum { PLAN_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const plan_steps[] = { PLAN_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
     JSStepHdr hdr;   /* FIRST — the driver writes the def and the operand bounds through it */
+    uint8_t started;
+    NavigableNavigateWork nav;
 } PlanTask;
 
 static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     PlanTask *s = stp;
     JSValueConst form = step_arg(&s->hdr, 0), target = step_arg(&s->hdr, 1);
-    const char *url, *refpol;
-    JSValue r;
+    const char *url, *refpol, *handling;
+    JSValue r = JS_UNDEFINED;
+    bool owed;
+    int rc;
 
-    (void)out_cb; (void)out_argc;
+    STEP_DISPATCH(PLAN_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(PLAN_NAVIGATE);
     JS_FreeValue(ctx, cb_result);
+    s->started = 1;
+    navigable_navigate_start(&s->nav);
     DCHECK(window_proxy_is(target) && JS_IsString(step_arg(&s->hdr, 2)) && JS_IsString(step_arg(&s->hdr, 3)) &&
-           (JS_IsNull(step_arg(&s->hdr, 4)) || JS_IsArray(step_arg(&s->hdr, 4))),
-           "a form's planned navigation was queued without targetNavigable, its url, its referrer policy or its "
-           "postResource — submit_plan_navigation writes all five arguments");
+           (JS_IsNull(step_arg(&s->hdr, 4)) || JS_IsArray(step_arg(&s->hdr, 4))) && JS_IsObject(step_arg(&s->hdr, 5)),
+           "a form's planned navigation was queued without targetNavigable, its url, its referrer policy, its "
+           "postResource or its submitter — submit_plan_navigation writes all six arguments");
     form_planned_set(ctx, form, JS_UNDEFINED);                                  /* step 4.1 */
+    /* Steps 24-25's historyHandling: "replace" when the form document is targetNavigable's active document and
+       has not yet completely loaded, else "auto". */
+    handling = JS_VALUE_GET_PTR(target) == JS_VALUE_GET_PTR(document_window_proxy(ctx)) &&
+               !document_completely_loaded(ctx) ? "replace" : "auto";
     url = JS_ToCString(ctx, step_arg(&s->hdr, 2));
     refpol = JS_ToCString(ctx, step_arg(&s->hdr, 3));
     CHECK(url != NULL && refpol != NULL, "form: OOM reading a planned navigation's url");
@@ -1360,18 +1376,30 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
         DCHECK(JS_IsString(pt) && (post.body != NULL || post.body_len == 0),
                "a planned navigation's postResource is not the [ArrayBuffer, content-type] pair it was queued with");
         CHECK(ctype != NULL, "form: OOM reading a planned navigation's request content-type");
-        r = navigable_navigate(ctx, target, url, /*documentResource*/ NULL, &post, refpol);   /* step 4.2 */
+        owed = navigable_navigate_begin(ctx, &s->nav, target, url, &post, refpol, handling,      /* step 4.2 */
+                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), &r);
         JS_FreeCString(ctx, ctype);
         JS_FreeValue(ctx, pt);
         JS_FreeValue(ctx, pb);
     } else {
-        r = navigable_navigate(ctx, target, url, /*documentResource*/ NULL, /*post*/ NULL, refpol);   /* step 4.2 */
+        owed = navigable_navigate_begin(ctx, &s->nav, target, url, /*post*/ NULL, refpol, handling, /* step 4.2 */
+                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), &r);
     }
     JS_FreeCString(ctx, refpol);
     JS_FreeCString(ctx, url);
+    if (owed) {
+        STEP_GOTO(s->hdr.stage, PLAN_EVENT, NULL);
+        return JS_STEP_YIELD;
+    }
     /* The url is the serialization of a parse, so HTML §7.4 "Navigation and session history"'s SyntaxError arm
        cannot answer it. */
     DCHECK(window_proxy_is(r), "a form's planned navigation to a serialized URL was answered as unparsable");
+    JS_FreeValue(ctx, r);
+    return JS_STEP_DONE;
+
+    STEP_ARM(PLAN_EVENT);
+    rc = navigable_navigate_run(ctx, &s->nav, cb_result, out_cb, out_argc, &r);
+    if (rc != 0) return rc;
     JS_FreeValue(ctx, r);
     return JS_STEP_DONE;
 }
@@ -1379,7 +1407,9 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
 /* The task's state owns nothing: its five operands are the call's arguments, held by the driver. */
 static void plan_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 {
-    (void)ctx; (void)stp; (void)v;
+    PlanTask *s = stp;
+
+    if (s->started) navigable_navigate_visit(ctx, &s->nav, v);
 }
 
 static const JSTrampStepDef plan_def = {
@@ -1394,9 +1424,9 @@ static const JSTrampStepDef plan_def = {
    WindowProxy (borrowed), `url` the serialized parsed action, and `body` of `body_n` bytes with `mime` the POST
    resource's request body and content-type, or NULL for none (all borrowed). */
 static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueConst target, const char *url,
-                                   const char *body, size_t body_n, const char *mime)
+                                   const char *body, size_t body_n, const char *mime, JSValueConst submitter)
 {
-    JSValueConst argv[5];
+    JSValueConst argv[6];
     JSValue fn, planned, urlv, refv, postv = JS_NULL;
     JSTaskHandle handle;
     uint64_t h;
@@ -1416,7 +1446,7 @@ static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueCon
         JS_FreeValue(ctx, planned);
     }
     /* Step 4. The callee is minted in the form's realm, which is the element task's document. */
-    fn = JS_NewCFunction2(ctx, NULL, "plannedNavigation", 5, JS_CFUNC_step, g_plan_stepid);
+    fn = JS_NewCFunction2(ctx, NULL, "plannedNavigation", 6, JS_CFUNC_step, g_plan_stepid);
     urlv = JS_NewString(ctx, url);
     CHECK(!JS_IsException(fn) && !JS_IsException(urlv) && !JS_IsException(refv),
           "form: OOM queueing a planned navigation");
@@ -1436,7 +1466,8 @@ static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueCon
     argv[2] = urlv;
     argv[3] = refv;
     argv[4] = postv;
-    handle = JS_EnqueueCallTask(ctx, fn, 5, argv, TASK_SOURCE_DOM_MANIPULATION);
+    argv[5] = submitter;   /* step 4.2's sourceElement */
+    handle = JS_EnqueueCallTask(ctx, fn, 6, argv, TASK_SOURCE_DOM_MANIPULATION);
     form_planned_set(ctx, form, JS_NewBigUint64(ctx, (uint64_t)handle));        /* step 5 */
     JS_FreeValue(ctx, postv);
     JS_FreeValue(ctx, refv);
@@ -1902,11 +1933,11 @@ static int submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *par
         submit_record_unnavigated(ctx, parsed, method, enctype, NULL, 0);
     } else if (method == FORM_METHOD_POST) {
         /* A noopener destination's create already navigated with the resource. */
-        if (!at_destination) submit_plan_navigation(ctx, form, nav, url, body, body_n, mime);
+        if (!at_destination) submit_plan_navigation(ctx, form, nav, url, body, body_n, mime, s->submitter);
         free(body);
         free(mime);
     } else if (!at_destination) {
-        submit_plan_navigation(ctx, form, nav, url, NULL, 0, NULL);
+        submit_plan_navigation(ctx, form, nav, url, NULL, 0, NULL, s->submitter);
     }
     JS_FreeValue(ctx, nav);
     free(url);

@@ -3087,6 +3087,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
 #include "fixture/loaddelay.h"
+#include "fixture/navxdoc.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -4164,6 +4165,7 @@ TF_DOCS[] = {
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
     { "loaddelay", HTML_LOADDELAY },
+    { "navxdoc", HTML_NAVXDOC },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },
@@ -34160,6 +34162,42 @@ TF_UNIT void probes_loaddelay(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 4);
 }
 
+/* The rows of the `navxdoc` document (fixture/navxdoc.h): HTML §7.4.2.2's cross-document navigate event for
+   `location.href`, a script `click()` on a link and `requestSubmit()`, with Chrome 155's members, each canceled
+   so the document stays. */
+TF_UNIT void probes_navxdoc(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *url, *src; } nav[] = {
+        { "navxdoc-location", "/api/nxd-loc", "null" },
+        { "navxdoc-link", "/api/nxd-link", "nxdLink" },
+        { "navxdoc-form", "/api/nxd-form", "nxdForm" },
+    };
+    Probe rows[4];
+
+    for (int i = 0; i < 3; i++) {
+        const char *w = NULL; int tt = 1;
+
+        fold_row(&tt, &w, !!strstr(js, nav[i].url),
+                 "NOT REACHED: no navigate event was heard for this navigation, so §7.4.2.2 fired none");
+        fold_row(&tt, &w, param_value_only(js, nav[i].url, "src", nav[i].src),
+                 "the navigate event's sourceElement is not Chrome's");
+        fold_row(&tt, &w, param_value_only(js, nav[i].url, "ui", "false") &&
+                 param_value_only(js, nav[i].url, "sd", "false") && param_value_only(js, nav[i].url, "c", "true"),
+                 "the navigate event's userInitiated, destination.sameDocument or cancelable is not Chrome's "
+                 "false, false, true");
+        rows[i] = (Probe){ nav[i].row, tt, nav[i].url, SESS_EXPLORE, w };
+    }
+    {
+        const char *w = NULL; int tt = 1;
+
+        fold_row(&tt, &w, !!strstr(js, "\"/api/nxd-done"),
+                 "NOT REACHED: there is no /api/nxd-done record, so the document did not survive to its timer");
+        fold_row(&tt, &w, param_value_only(js, "/api/nxd-done", "same", "true"),
+                 "a canceled cross-document navigation moved the document");
+        rows[3] = (Probe){ "navxdoc-cancel", tt, "/api/nxd-done", SESS_EXPLORE, w };
+    }
+    probes_append(tab, n, rows, 4);
+}
+
 /* The row of the `lochashbail` document (fixture/lochashbail.h): HTML §7.2.4's hash setter step 8 over a reply's
    value is a question over the reply, so the observed run navigates as Chrome does with {"hash":"h"} and a
    world where the computed fragment equals the address's bails out as Chrome does with {"hash":""}. */
@@ -40978,6 +41016,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
     PROBES_DOC(probes_loaddelay);
+    PROBES_DOC(probes_navxdoc);
     PROBES_DOC(probes_lochashbail);
     PROBES_DOC(probes_lochashunk);
     PROBES_DOC(probes_cfchl);

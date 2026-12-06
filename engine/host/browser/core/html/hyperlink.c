@@ -446,8 +446,8 @@ static bool link_cannot_navigate(JSContext *ctx, JSValueConst el)
 }
 
 /* link_run_activation's sub-stages in its `phase` byte: §7.3.1.7 steps 2-7, step 8's popup blocker, step 8's
-   create, and §4.6.5 step 11's navigate parked in §7.4.2.2 step 16's fragment arm. */
-enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_CONSUME, LINK_FRAGMENT };
+   create, and §4.6.5 step 11's navigate parked in §7.4.2.2 step 16's fragment arm or in its navigate door. */
+enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_CONSUME, LINK_FRAGMENT, LINK_DOCUMENT };
 
 /* §4.6.5 step 4's encoding-parse of `href` relative to this realm's document, serialized (step 9's urlString),
    or NULL where it is failure. Owned. */
@@ -479,6 +479,14 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
         int rc = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, 0, NULL,
                                                    USER_NAVIGATION_INVOLVEMENT_NONE, JS_NULL, in, out_cb,
                                                    out_argc);
+
+        if (rc > 0) return rc;
+        *phase = LINK_CHOOSE;
+        return rc < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+    }
+    if (*phase == LINK_DOCUMENT) {
+        int rc = navigable_navigate_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, NULL, NULL,
+                                         USER_NAVIGATION_INVOLVEMENT_NONE, JS_NULL, in, out_cb, out_argc);
 
         if (rc > 0) return rc;
         *phase = LINK_CHOOSE;
@@ -665,7 +673,6 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
        the parked entry disagreeing about the same address. */
     if (!at_destination && window_proxy_is(r) && href != NULL) {
         char *url_string = link_url_string(ctx, href);
-        JSValue nav;
 
         /* §7.4.2.2 navigate step 16: no documentResource and no response, so a destination that equals this
            navigable's active entry's URL with exclude fragments and has a fragment is navigated to as a
@@ -695,10 +702,24 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
         }
         free(url_string);
         /* NO §7.4.2.2 `documentResource`: §4.6.5's follow the hyperlink states none, and the string arm of
-           that argument is §4.8.5's `srcdoc` alone. */
-        nav = navigable_navigate(ctx, r, href, /*documentResource*/ NULL, /*post*/ NULL, referrer_policy);
-        JS_FreeValue(ctx, r);
-        r = nav;
+           that argument is §4.8.5's `srcdoc` alone. The navigate runs the page's `navigate` listeners
+           (§7.4.2.2's cross-document navigate event), so the behaviour parks on its door. */
+        {
+            int rc;
+
+            *phase = LINK_DOCUMENT;
+            rc = navigable_navigate_call(ctx, call_phase, cb, cb_cap, r, href, referrer_policy,
+                                         user_navigation_involvement_of_event(ctx, ev), el, JS_UNDEFINED, out_cb,
+                                         out_argc);
+            JS_FreeValue(ctx, r);
+            JS_FreeCString(ctx, href);
+            JS_FreeValue(ctx, hrefv);
+            free(target);
+            (void)req;
+            if (rc > 0) return rc;
+            *phase = LINK_CHOOSE;
+            return rc < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+        }
     }
     if (href) JS_FreeCString(ctx, href);
     JS_FreeValue(ctx, hrefv);

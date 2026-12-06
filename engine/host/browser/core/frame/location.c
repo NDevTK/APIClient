@@ -815,17 +815,38 @@ static JSValue js_loc_to_string(JSContext *ctx, JSValueConst this_val, int argc,
  * one Document per realm), so "push" and "replace" leave byte-identical state there. */
 
 
-/* §7.2.4 step 4 / §7.4.2.2, PERFORMED. Answers TRUE when the destination took §7.4.2.2's SAME-DOCUMENT arm and
- * `w` now holds a begun §7.4.2.3.3 over `dest`, the destination as an address value (borrowed), and `dest_nav`,
- * its provenance per component (core/dom/document.h's document_url_nav). The caller's next stage drives it,
- * because that algorithm runs the page's `navigate`, `currententrychange`, `dispose` and `popstate` listeners
- * and therefore suspends. FALSE means the cross-document arm enqueued the load and the member is finished.
+/* §7.2.4 step 4 / §7.4.2.2, PERFORMED. Answers which arm `w` now holds, begun over `dest`, the destination as an
+ * address value (borrowed), and `dest_nav`, its provenance per component (core/dom/document.h's document_url_nav):
+ * LOC_ARM_FRAGMENT for §7.4.2.3.3, LOC_ARM_DOCUMENT for a cross-document destination whose navigate event is
+ * owed. Both run the page's listeners, so the caller's next stage drives the record. LOC_ARM_NONE means the
+ * navigation was performed (or, for an unknown destination, not) and the member is finished.
  *
  * §7.4.2.2's FIRST TWO CONJUNCTS ARE STRUCTURAL AT THIS CALL AND SAY SO: `documentResource` is a POST resource
  * that only §4.10.22's form submission produces, and `response` is what §7.4.2.3.1's cross-document case
  * carries — a Location has neither, which is why the predicate takes neither. */
-static bool loc_navigate_begin(JSContext *ctx, SessionHistoryFragmentNav *w, const UrlRecord *target,
-                               JSValueConst dest, unsigned dest_nav, const char *requested_handling)
+/* The two arms of §7.4.2.2 a Location-object navigate parks in, and the record each drives: §7.4.2.3.3's for a
+   fragment destination, and navigable.h's navigate record for a cross-document one whose navigate event is owed.
+   One member entry begins at most one. */
+typedef enum { LOC_ARM_NONE = 0, LOC_ARM_FRAGMENT, LOC_ARM_DOCUMENT } LocArm;
+typedef struct {
+    SessionHistoryFragmentNav frag;
+    NavigableNavigateWork doc;
+} LocNavigate;
+
+static void loc_navigate_start(LocNavigate *w)
+{
+    session_history_fragment_nav_start(&w->frag);
+    navigable_navigate_start(&w->doc);
+}
+
+static void loc_navigate_visit(JSContext *ctx, LocNavigate *w, JSStepVisit *v)
+{
+    session_history_fragment_nav_visit(ctx, &w->frag, v);
+    navigable_navigate_visit(ctx, &w->doc, v);
+}
+
+static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord *target,
+                                 JSValueConst dest, unsigned dest_nav, const char *requested_handling)
 {
     const char *history_handling;
     char *addr;
@@ -841,10 +862,10 @@ static bool loc_navigate_begin(JSContext *ctx, SessionHistoryFragmentNav *w, con
     /* The initiator is this realm's document (loc_assert_this_realm), which navigable_history_handling assumes. */
     history_handling = navigable_history_handling(ctx, addr, requested_handling);
     if (session_history_is_fragment_navigation(ctx, addr)) {
-        session_history_fragment_nav_begin(ctx, w, dest, dest_nav, history_handling,
+        session_history_fragment_nav_begin(ctx, &w->frag, dest, dest_nav, history_handling,
                                            USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL);
         free(addr);
-        return true;
+        return LOC_ARM_FRAGMENT;
     }
     /* Named residual. Not covered: §7.4.2.2's cross-document arm to a destination the run computed from unknown
        input (`location.search = x`); the exploring flow keeps its document, as §7.2.2.1's window open steps keep
@@ -853,20 +874,26 @@ static bool loc_navigate_begin(JSContext *ctx, SessionHistoryFragmentNav *w, con
        contributing no records from exploration. */
     if (concolic_is(dest)) {
         free(addr);
-        return false;
+        return LOC_ARM_NONE;
     }
     /* §7.4.2.2's other arm. navigable_navigate answers JS_UNDEFINED only for an address that does not parse,
        and this one is a SERIALIZATION of a record the parser produced, so a failure here is this file's bug. */
     /* NO §7.4.2.2 `documentResource`: the `Location` members reach that algorithm with a URL and state none —
        the string arm of that argument belongs to §4.8.5's `srcdoc` and to nothing a page can reach here. */
-    /* §7.2.4's Location-object navigate states no referrerPolicy, so §7.4.2.2's default, the empty string. */
-    r = navigable_navigate(ctx, document_window_proxy(ctx), addr, /*documentResource*/ NULL, /*post*/ NULL, "");
+    /* §7.2.4's Location-object navigate states no referrerPolicy, so §7.4.2.2's default, the empty string. Its
+       cross-document navigate event runs the page's `navigate` listeners, so the member parks on the record. */
+    if (navigable_navigate_begin(ctx, &w->doc, document_window_proxy(ctx), addr, /*post*/ NULL, "",
+                                 requested_handling, USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL,
+                                 &r)) {
+        free(addr);
+        return LOC_ARM_DOCUMENT;
+    }
     free(addr);
     CHECK(!JS_IsUndefined(r),
           "§7.4.2.2's navigate refused a URL this component serialized out of a parsed record — a serialized "
           "URL re-parses, so this is a round-trip the URL component broke rather than anything a page did");
     JS_FreeValue(ctx, r);
-    return false;
+    return LOC_ARM_NONE;
 }
 
 /* WHICH OF §7.2.4's TWELVE ALGORITHMS IS A CODE-EXECUTION SINK, AND IT IS A PARTITION THE STANDARD DRAWS
@@ -1070,17 +1097,19 @@ static bool loc_encoding_parse(JSContext *ctx, const char *v, size_t vlen, UrlRe
                         "url that the member is), ending at §7.2.4's Location-object navigate step 4")         \
     X(LOC_NAV_FRAGMENT, "HTML §7.4.2.2 beginning navigation step 15 (navigate to a fragment given navigable, " \
                         "url, historyHandling, userInvolvement, sourceElement, navigationAPIState and "        \
-                        "navigationId — §7.4.2.3.3, whose own steps its work record names)")
+                        "navigationId — §7.4.2.3.3, whose own steps its work record names)")                  \
+    X(LOC_NAV_DOCUMENT, "HTML §7.4.2.2 beginning navigation's cross-document navigate event, then the load "   \
+                        "(navigable.h's navigate record names its steps)")
 enum { IDL_STEP_STAGE_BASE(LOC_NAV_STAGES) LOC_NAV_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const LOC_NAV_STEPS[] = { LOC_NAV_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 /* WHAT THE MEMBER HOLDS ACROSS THE SUSPENSION, and it is nothing of its own. Every value the head computes is
-   consumed by the head — the URL record is freed where it was made, and the destination goes onto §7.4.2.3.3's
-   own record as the address value that parks. So the state IS that record, and the ownership is declared once,
-   by the visit below, which forwards to the one list that names it. */
+   consumed by the head — the URL record is freed where it was made, and the destination goes onto the arm's
+   own record as the value that parks. So the state IS the two records (LocNavigate), and the ownership is
+   declared once, by the visit below, which forwards to the lists that name them. */
 static void loc_nav_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    session_history_fragment_nav_visit(ctx, st, v);
+    loc_navigate_visit(ctx, st, v);
 }
 
 /* THERE IS NO `release`. Everything this state holds is a JSValue the visit above names, so the teardown frees
@@ -1091,7 +1120,7 @@ static void loc_nav_visit(JSContext *ctx, void *st, JSStepVisit *v)
    that asks it, since the C frame that minted it is gone when the answer lands. `bailout` is owned once
    `started`, JS_UNINITIALIZED when no question is held. */
 typedef struct {
-    SessionHistoryFragmentNav nav;
+    LocNavigate nav;
     uint8_t started;
     JSValue bailout;
 } LocSetState;
@@ -1100,7 +1129,7 @@ static void loc_set_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     LocSetState *s = st;
 
-    session_history_fragment_nav_visit(ctx, &s->nav, v);
+    loc_navigate_visit(ctx, &s->nav, v);
     if (s->started) v->val(ctx, &s->bailout);
 }
 
@@ -1137,7 +1166,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
                       JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
     LocSetState *s = st;
-    SessionHistoryFragmentNav *w = &s->nav;
+    LocNavigate *w = &s->nav;
     JSValueConst this_val = hdr->this_val, val;
     UrlRecord copy;
     const char *v;
@@ -1146,7 +1175,8 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
        throwing clear it — and `fragment` is which ARM of §7.4.2.2 the destination took. They are two different
        questions and were briefly one variable, which reads as "did we navigate" answering "is a suspension in
        flight". */
-    bool navigate = true, fragment = false;
+    bool navigate = true;
+    LocArm arm = LOC_ARM_NONE;
     int magic = idl_step_magic(hdr), r;
 
     STEP_DISPATCH(LOC_NAV_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
@@ -1160,7 +1190,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         s->started = 1;
         s->bailout = JS_UNINITIALIZED;
     }
-    session_history_fragment_nav_start(w);
+    loc_navigate_start(w);
     DCHECK(argc >= 1, "§7.2.4's setter body ran with no value — a step setter is delivered as a ONE-argument "
                       "call, so the assigned value is argv[0] and the declaration placed it there");
     val = argv[0];
@@ -1198,11 +1228,12 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         }
         JS_FreeCString(ctx, v);
         dest = loc_destination(ctx, val, magic, &target);
-        fragment = loc_navigate_begin(ctx, w, &target, dest, nav, "auto");
+        arm = loc_navigate_begin(ctx, w, &target, dest, nav, "auto");
         JS_FreeValue(ctx, dest);
         url_record_free(&target);
-        if (!fragment) return JS_STEP_DONE;
-        STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
+        if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
+        if (arm == LOC_ARM_DOCUMENT) STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
+        else STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
         return JS_STEP_YIELD;
     }
 
@@ -1353,16 +1384,17 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
                                                  : magic == LOC_HASH ? DOCUMENT_URL_NAV_FRAGMENT : 0u);
         JSValue dest = loc_destination(ctx, val, magic, &copy);
 
-        fragment = loc_navigate_begin(ctx, w, &copy, dest, nav, "auto");
+        arm = loc_navigate_begin(ctx, w, &copy, dest, nav, "auto");
         JS_FreeValue(ctx, dest);
     }
     url_record_free(&copy);
-    if (!fragment) return JS_STEP_DONE;
+    if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
     /* THE PHASE LIST STEP_GOTO WOULD ASSERT OVER IS EMPTY BY CONSTRUCTION, not by inspection: the work record
        was started at the top of THIS entry and nothing has issued a request since, so there is no sub-sequence
        for the next stage's request site to collect the answer of. Reaching into the record's own phases from
        here would be this file reading fields session_history.h says nobody outside it reads. */
-    STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
+    if (arm == LOC_ARM_DOCUMENT) STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
+    else STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
     return JS_STEP_YIELD;
 
     STEP_ARM(LOC_NAV_FRAGMENT);
@@ -1371,11 +1403,24 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
        so a resume here runs none of the member's own steps again. A navigation a `navigate` listener CANCELED
        answers 0 exactly as a completed one does, and the member returns undefined either way: §7.2.4's setters
        have no return value and §7.4.2.3.3 step 5's return is not an error. */
-    r = session_history_fragment_nav_run(ctx, hdr, w, cb_result, out_cb, out_argc);
+    r = session_history_fragment_nav_run(ctx, hdr, &w->frag, cb_result, out_cb, out_argc);
     if (r != 0) return r;
     /* SET ON THE ENTRY THAT FINISHES, not once in the head: `presult` is an out-parameter of EACH entry, so a
        member that wrote it before it parked would leave the resumed entry's answer as whatever the driver's
        slot held. */
+    *presult = JS_UNDEFINED;
+    return JS_STEP_DONE;
+
+    STEP_ARM(LOC_NAV_DOCUMENT);
+    {
+        JSValue nav_result = JS_UNDEFINED;
+
+        /* §7.4.2.2's cross-document navigate event and then the load, driven; a canceled navigation answers as a
+           completed one does, since the member returns undefined either way. */
+        r = navigable_navigate_run(ctx, &w->doc, cb_result, out_cb, out_argc, &nav_result);
+        if (r != 0) return r;
+        JS_FreeValue(ctx, nav_result);
+    }
     *presult = JS_UNDEFINED;
     return JS_STEP_DONE;
 }
@@ -1400,7 +1445,7 @@ static const IdlStepDecl LOC_SET_DECL = {
 static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                                  JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    SessionHistoryFragmentNav *w = st;
+    LocNavigate *w = st;
     JSValueConst this_val = hdr->this_val;
     UrlRecord target;
     const char *v;
@@ -1408,14 +1453,14 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     int magic = idl_step_magic(hdr), r;
     unsigned nav;
     JSValue dest;
-    bool fragment;
+    LocArm arm;
 
     STEP_DISPATCH(LOC_NAV_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(LOC_NAV_COMPUTE);
     JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
-    session_history_fragment_nav_start(w);
+    loc_navigate_start(w);
     if (!loc_brand(ctx, this_val)) return JS_STEP_ABRUPT;
     loc_assert_this_realm(ctx, this_val);
     DCHECK(argc >= 1, "§7.2.4's assign/replace ran with no argument — `USVString url` is required, so §3.6's "
@@ -1442,25 +1487,39 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     }
     JS_FreeCString(ctx, v);
     dest = loc_string(ctx, url_serialize(&target, /*exclude_fragment*/ false));
-    fragment = loc_navigate_begin(ctx, w, &target, dest, nav, magic == LOC_ASSIGN ? "auto" : "replace");
+    arm = loc_navigate_begin(ctx, w, &target, dest, nav, magic == LOC_ASSIGN ? "auto" : "replace");
     JS_FreeValue(ctx, dest);
     url_record_free(&target);
-    if (!fragment) return JS_STEP_DONE;
-    STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
+    if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
+    if (arm == LOC_ARM_DOCUMENT) STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
+    else STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
     return JS_STEP_YIELD;
 
     STEP_ARM(LOC_NAV_FRAGMENT);
-    r = session_history_fragment_nav_run(ctx, hdr, w, cb_result, out_cb, out_argc);
+    r = session_history_fragment_nav_run(ctx, hdr, &w->frag, cb_result, out_cb, out_argc);
     if (r != 0) return r;
     /* SET ON THE ENTRY THAT FINISHES, not once in the head: `presult` is an out-parameter of EACH entry, so a
        member that wrote it before it parked would leave the resumed entry's answer as whatever the driver's
        slot held. */
     *presult = JS_UNDEFINED;
     return JS_STEP_DONE;
+
+    STEP_ARM(LOC_NAV_DOCUMENT);
+    {
+        JSValue nav_result = JS_UNDEFINED;
+
+        /* §7.4.2.2's cross-document navigate event and then the load, driven; a canceled navigation answers as a
+           completed one does, since the member returns undefined either way. */
+        r = navigable_navigate_run(ctx, &w->doc, cb_result, out_cb, out_argc, &nav_result);
+        if (r != 0) return r;
+        JS_FreeValue(ctx, nav_result);
+    }
+    *presult = JS_UNDEFINED;
+    return JS_STEP_DONE;
 }
 
 static const IdlStepDecl LOC_ASSIGN_DECL = {
-    js_loc_assign_replace, sizeof(SessionHistoryFragmentNav), loc_nav_visit, NULL,
+    js_loc_assign_replace, sizeof(LocNavigate), loc_nav_visit, NULL,
     "HTML §7.2.4's `assign` and `replace`, over its Location-object navigate", LOC_NAV_STEPS
 };
 

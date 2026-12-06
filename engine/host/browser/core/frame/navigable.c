@@ -2487,8 +2487,8 @@ const char *navigable_history_handling(JSContext *ctx, const char *url, const ch
     return resolved;
 }
 
-JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
-                           const PostResource *post, const char *referrer_policy)
+static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
+                                 const PostResource *post, const char *referrer_policy)
 {
     char *addr = NULL;
     const Origin *origin = NULL;
@@ -2725,6 +2725,267 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
                            document_resource, post, referrer_policy);
     free(addr);
     return JS_DupValue(ctx, proxy);
+}
+
+/* §7.4.2.2's condition for the cross-document navigate event, over the serialized destination `addr` of a
+   navigation this realm's script began (sourceDocument is this realm's document): userInvolvement is never
+   "browser UI" here, and this realm's own navigable's active document is same origin-domain with itself.
+   Named residual. Not covered: a navigable other than this realm's own (an `<iframe>`'s `src`, `open(url, name)`
+   into a frame), whose event fires at that navigable's Navigation in its own realm. Next diff builds: the door
+   running §7.2.6.10.4 in the target's realm, with §7.1.1's same origin-domain test asked of the target. How its
+   absence would show: a same-origin frame's `navigate` listener never hearing a navigation its parent began. */
+static bool nav_event_owed(JSContext *ctx, JSValueConst proxy, const char *addr)
+{
+    static const char *const FETCH_SCHEMES[] = { "about:", "blob:", "data:", "file:", "http:", "https:" };
+    bool fetch_scheme = false;
+
+    if (JS_VALUE_GET_PTR(proxy) != JS_VALUE_GET_PTR(document_window_proxy(ctx))) return false;
+    if (session_history_is_initial_about_blank(ctx)) return false;
+    for (size_t i = 0; i < COUNTOF(FETCH_SCHEMES); i++)   /* Fetch §2.1's fetch scheme, of the serialization */
+        fetch_scheme |= strncmp(addr, FETCH_SCHEMES[i], strlen(FETCH_SCHEMES[i])) == 0;
+    return fetch_scheme;
+}
+
+/* The serialized destination of `url` for a navigation of `proxy`, or NULL where it does not parse or is a
+   `javascript:` URL (§7.4.2.2 serves that scheme before the event). Owned. */
+static char *nav_event_destination(JSContext *ctx, JSValueConst proxy, const char *url)
+{
+    char *addr = NULL;
+    const Origin *origin = NULL;
+    bool is_javascript = false;
+
+    if (!child_address(ctx, url, window_proxy_creation_sandbox_flags(proxy), &addr, &origin, &is_javascript) ||
+        is_javascript) {
+        free(addr);
+        return NULL;
+    }
+    return addr;
+}
+
+/* See navigable.h. A caller that is not a machine cannot run the navigate event, so where §7.4.2.2 owes one it
+   crashes here rather than navigating without it. */
+JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
+                           const PostResource *post, const char *referrer_policy)
+{
+    if (window_proxy_is(proxy) && !window_proxy_is_remote(proxy)) {
+        char *addr = nav_event_destination(ctx, proxy, url);
+        bool owed = addr != NULL && document_resource == NULL && nav_event_owed(ctx, proxy, addr);
+
+        free(addr);
+        if (owed)
+            DFAIL("§7.4.2.2 navigate owes this cross-document navigation of this realm's own navigable a navigate "
+                  "event, and its caller cannot suspend for the page's listeners. Route the caller through "
+                  "navigable_navigate_begin/_run (a machine's own record) or navigable_navigate_call (a door), as "
+                  "hyperlink.c's activation behaviour and location.c's members do");
+    }
+    return nav_navigate_load(ctx, proxy, url, document_resource, post, referrer_policy);
+}
+
+/* ---- §7.4.2.2's navigate with its cross-document navigate event --------------------------------------------- */
+#define NAV_NAVIGATE_STAGES(X)                                                                                  \
+    X(NAV_NAVIGATE_EVENT, "HTML §7.4.2.2 navigate (fire a push/replace/reload navigate event with isSameDocument " \
+                          "false; if continue is false, return), then the load")
+enum { NAV_NAVIGATE_STAGES(JS_STEP_STAGE_ENUM) };
+#define NAV_NAVIGATE_ALGORITHM "HTML §7.4.2.2 navigate's cross-document navigate event"
+
+void navigable_navigate_start(NavigableNavigateWork *w)
+{
+    w->stage = NAV_NAVIGATE_EVENT;
+    w->proxy = w->url = w->referrer_policy = w->post = JS_UNDEFINED;
+    navigate_event_fire_work_start(&w->fire);
+}
+
+/* Everything the record holds is a JSValue this visit names, so the teardown frees them through the one list. */
+void navigable_navigate_visit(JSContext *ctx, NavigableNavigateWork *w, JSStepVisit *v)
+{
+    v->val(ctx, &w->proxy);
+    v->val(ctx, &w->url);
+    v->val(ctx, &w->referrer_policy);
+    v->val(ctx, &w->post);
+    navigate_event_fire_work_visit(ctx, &w->fire, v);
+}
+
+bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
+                              const PostResource *post, const char *referrer_policy, const char *requested_handling,
+                              UserNavigationInvolvement user_involvement, JSValueConst source_element,
+                              JSValue *presult)
+{
+    char *addr;
+    StructuredData undef = { 0 };
+    JSValue state;
+
+    DCHECK(JS_IsUndefined(w->url), NAV_NAVIGATE_ALGORITHM " was begun twice over one work record");
+    DCHECK(window_proxy_is(proxy), "something that is not a WindowProxy was navigated");
+    addr = window_proxy_is_remote(proxy) ? NULL : nav_event_destination(ctx, proxy, url);
+    if (addr == NULL || !nav_event_owed(ctx, proxy, addr)) {
+        free(addr);
+        *presult = nav_navigate_load(ctx, proxy, url, /*documentResource*/ NULL, post, referrer_policy);
+        return false;
+    }
+    /* §7.4.2.2: "Let entryListForFiring be formDataEntryList if documentResource is a POST resource". */
+    if (post != NULL)
+        DFAIL("§7.4.2.2's navigate event for a POST resource carries the form's entry list as the event's "
+              "`formData` (Chrome 155: a POST form's `e.formData` holds its entries), and "
+              "navigate_event_fire_push_replace_reload_begin has no formDataEntryList operand. BUILD it there and "
+              "carry §4.10.22.3's entry list in the planned navigation");
+    w->proxy = JS_DupValue(ctx, proxy);
+    w->url = JS_NewString(ctx, addr);
+    w->referrer_policy = JS_NewString(ctx, referrer_policy);
+    CHECK(!JS_IsException(w->url) && !JS_IsException(w->referrer_policy),
+          "navigation: OOM holding a navigation's destination across its navigate event");
+    if (post) {
+        JSValue pb = JS_NewArrayBufferCopy(ctx, post->body, post->body_len), pt = JS_NewString(ctx, post->content_type);
+
+        w->post = JS_NewArray(ctx);
+        CHECK(!JS_IsException(pb) && !JS_IsException(pt) && !JS_IsException(w->post),
+              "navigation: OOM holding a navigation's POST resource across its navigate event");
+        JS_SetPropertyUint32(ctx, w->post, 0, pb);
+        JS_SetPropertyUint32(ctx, w->post, 1, pt);
+    } else {
+        w->post = JS_NULL;
+    }
+    /* "Let navigationAPIStateForFiring be navigationAPIState if navigationAPIState is not null; otherwise,
+       StructuredSerializeForStorage(undefined)": every caller here passes null. */
+    CHECK(structured_serialize(ctx, JS_UNDEFINED, &undef) == 0, "navigation: undefined did not serialize");
+    state = JS_NewArrayBufferCopy(ctx, undef.buf, undef.len);
+    structured_data_free(ctx, &undef);
+    CHECK(!JS_IsException(state), "navigation: OOM holding the serialization of undefined");
+    navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, navigable_history_handling(ctx, addr, requested_handling),
+                                                  w->url, /*is_same_document*/ false, /*classic_state*/ NULL, state,
+                                                  user_involvement, source_element);
+    JS_FreeValue(ctx, state);
+    free(addr);
+    return true;
+}
+
+int navigable_navigate_run(JSContext *ctx, NavigableNavigateWork *w, JSValue in, JSValue **out_cb, int *out_argc,
+                           JSValue *presult)
+{
+    bool proceed = false;
+    const char *url, *refpol;
+    int r;
+
+    STEP_DISPATCH(NAV_NAVIGATE_STAGES, w->stage, NAV_NAVIGATE_ALGORITHM, JS_STEP_ABRUPT);
+
+    STEP_ARM(NAV_NAVIGATE_EVENT);
+    DCHECK(JS_IsString(w->url), NAV_NAVIGATE_ALGORITHM " was driven over a record nothing began");
+    r = navigate_event_fire_run(ctx, &w->fire, in, out_cb, out_argc, &proceed);
+    if (r != 0) return r;
+    if (!proceed) {                                     /* "If continue is false, then return." */
+        *presult = JS_DupValue(ctx, w->proxy);
+        return 0;
+    }
+    url = JS_ToCString(ctx, w->url);
+    refpol = JS_ToCString(ctx, w->referrer_policy);
+    CHECK(url != NULL && refpol != NULL, "navigation: OOM reading a navigation's destination");
+    if (JS_IsArray(w->post)) {
+        JSValue pb = JS_GetPropertyUint32(ctx, w->post, 0), pt = JS_GetPropertyUint32(ctx, w->post, 1);
+        const char *ctype = JS_ToCString(ctx, pt);
+        PostResource post = { NULL, 0, ctype };
+
+        CHECK(ctype != NULL, "navigation: OOM reading a POST resource's content-type");
+        post.body = JS_GetArrayBuffer(ctx, &post.body_len, pb);
+        *presult = nav_navigate_load(ctx, w->proxy, url, /*documentResource*/ NULL, &post, refpol);
+        JS_FreeCString(ctx, ctype);
+        JS_FreeValue(ctx, pt);
+        JS_FreeValue(ctx, pb);
+    } else {
+        *presult = nav_navigate_load(ctx, w->proxy, url, /*documentResource*/ NULL, NULL, refpol);
+    }
+    JS_FreeCString(ctx, refpol);
+    JS_FreeCString(ctx, url);
+    return 0;
+}
+
+/* The door: `navigate(proxy, url, referrerPolicy, userInvolvement, sourceElement)`, its state the record. */
+#define NAV_DOOR_STAGES(X)                                                                                      \
+    X(NAV_DOOR_BEGIN, "HTML §7.4.2.2 navigate (resolve the destination and decide the navigate event)")         \
+    X(NAV_DOOR_RUN,   "HTML §7.4.2.2 navigate's cross-document navigate event (its own steps are its record's)")
+enum { IDL_STEP_STAGE_BASE(NAV_DOOR_STAGES) NAV_DOOR_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const NAV_DOOR_STEPS[] = { NAV_DOOR_STAGES(JS_STEP_STAGE_LABEL) NULL };
+static int g_navigate_door_id = -1;
+
+static void nav_door_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    navigable_navigate_visit(ctx, st, v);
+}
+
+static int js_nav_door(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
+                       JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    NavigableNavigateWork *w = st;
+    uint32_t involvement = 0;
+    const char *url, *refpol;
+    bool owed;
+
+    STEP_DISPATCH(NAV_DOOR_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(NAV_DOOR_BEGIN);
+    JS_FreeValue(ctx, cb_result);
+    *presult = JS_UNDEFINED;
+    navigable_navigate_start(w);
+    DCHECK(argc == 5 && window_proxy_is(argv[0]) && JS_IsString(argv[1]) && JS_IsString(argv[2]) &&
+           JS_IsNumber(argv[3]) && (JS_IsNull(argv[4]) || JS_IsObject(argv[4])),
+           "§7.4.2.2's navigate door was called without its navigable, url, referrer policy, user involvement and "
+           "source element — navigable_navigate_call is its one caller and states all five");
+    CHECK(JS_ToUint32(ctx, &involvement, argv[3]) == 0, "navigation: a navigate door's involvement is no Number");
+    DCHECK(involvement < USER_NAVIGATION_INVOLVEMENT_BROWSER_UI,
+           "§7.4.2.2's navigate door was given a user navigation involvement its callers do not produce");
+    url = JS_ToCString(ctx, argv[1]);
+    refpol = JS_ToCString(ctx, argv[2]);
+    CHECK(url != NULL && refpol != NULL, "navigation: OOM reading a navigate door's operands");
+    owed = navigable_navigate_begin(ctx, w, argv[0], url, /*post*/ NULL, refpol, "auto",
+                                    (UserNavigationInvolvement)involvement, argv[4], presult);
+    JS_FreeCString(ctx, refpol);
+    JS_FreeCString(ctx, url);
+    if (!owed) return JS_STEP_DONE;
+    STEP_GOTO(hdr->stage, NAV_DOOR_RUN, NULL);
+    return JS_STEP_YIELD;
+
+    STEP_ARM(NAV_DOOR_RUN);
+    {
+        int r = navigable_navigate_run(ctx, w, cb_result, out_cb, out_argc, presult);
+
+        return r != 0 ? r : JS_STEP_DONE;
+    }
+}
+
+static const IdlStepDecl NAV_DOOR_DECL = {
+    js_nav_door, sizeof(NavigableNavigateWork), nav_door_visit, NULL,
+    "HTML §7.4.2.2 navigate, over its cross-document navigate event", NAV_DOOR_STEPS
+};
+
+int navigable_navigate_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst proxy,
+                            const char *url, const char *referrer_policy, UserNavigationInvolvement user_involvement,
+                            JSValueConst source_element, JSValue in, JSValue **out_cb, int *out_argc)
+{
+    JSValue out = JS_UNDEFINED;
+    int r;
+
+    DCHECK(cb_cap >= NAVIGABLE_NAVIGATE_CB_SLOTS,
+           "§7.4.2.2's navigate door was handed a request buffer narrower than step_call_run's [this, func, proxy, "
+           "url, referrerPolicy, userInvolvement, sourceElement] shape");
+    if (*phase == 0) {
+        JSValue fn, argv[5];
+
+        DCHECK(g_navigate_door_id >= 0, "§7.4.2.2's navigate door was called before navigable_declare declared it");
+        fn = idl_step_function(ctx, "navigate", g_navigate_door_id);
+        CHECK(!JS_IsException(fn), "navigation: the navigate door could not be allocated");
+        argv[0] = JS_DupValue(ctx, proxy);
+        argv[1] = JS_NewString(ctx, url);
+        argv[2] = JS_NewString(ctx, referrer_policy);
+        argv[3] = JS_NewUint32(ctx, (uint32_t)user_involvement);
+        argv[4] = JS_DupValue(ctx, source_element);
+        CHECK(!JS_IsException(argv[1]) && !JS_IsException(argv[2]), "navigation: OOM naming a navigate door's url");
+        r = step_call_run(ctx, phase, cb, cb_cap, fn, JS_UNDEFINED, 5, argv, in, &out, out_cb, out_argc);
+        JS_FreeValue(ctx, fn);
+        for (int i = 0; i < 5; i++) JS_FreeValue(ctx, argv[i]);
+        if (r <= 0) JS_FreeValue(ctx, out);
+        return r;
+    }
+    r = step_call_run(ctx, phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, 5, NULL, in, &out, out_cb, out_argc);
+    JS_FreeValue(ctx, out);
+    return r;
 }
 
 /* ---- HTML §7.4.3 "Reloading and traversing"'s RELOAD ------------------------------------------------------
@@ -4959,6 +5220,11 @@ void navigable_init(JSContext *ctx)
 
     g_id_open = idl_method_id_step(ctx, OPEN_ARGS, 3, NULL, 0, &OPEN_DECL, 0);
     idl_optional_from(0);
+    {
+        static const IdlArgType FIVE_ANY[5] = { IDL_ANY, IDL_ANY, IDL_ANY, IDL_ANY, IDL_ANY };
+
+        g_navigate_door_id = idl_method_id_step(ctx, FIVE_ANY, 5, NULL, 0, &NAV_DOOR_DECL, 0);
+    }
     /* The document-load job, registered with the agent rather than at the first load a flow enqueues. */
     g_nav_load_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_nav_load_def);
     CHECK(g_nav_load_stepid >= 0, "the document-load job could not be registered with this runtime");

@@ -362,6 +362,50 @@ void navigable_reload_begin(JSContext *ctx, NavigableReloadWork *w);
    enqueued, or a `navigate` listener cancelled it — the caller cannot tell those apart and must not, because
    §7.2.4's `reload()` has no return value and a cancellation is not an error), JS_STEP_ABRUPT = it threw. */
 int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSValue **out_cb, int *out_argc);
+
+/* HTML §7.4.2.2 "Beginning navigation"'s navigate past its fragment arm, for a destination whose step the caller
+ * reaches running the page's code: the cross-document navigate event ("If all of the following are true:
+ * userInvolvement is not `browser UI`; navigable's active document's origin is same origin-domain with
+ * sourceDocument's origin; navigable's active document's is initial about:blank is false; and url's scheme is a
+ * fetch scheme, then … fire a push/replace/reload navigate event … If continue is false, then return"), then the
+ * load navigable_navigate enqueues. A record a machine holds across the event's listeners, as NavigableReloadWork
+ * is for §7.4.3; navigable_navigate_call is the same record behind a door for a caller that can only park. */
+typedef struct {
+    uint8_t stage;                /* NAV_NAVIGATE_STAGES in navigable.c */
+    JSValue proxy;                /* the navigable (owned) */
+    /* The destination, parsed and serialized before the event as §7.4.2.2 parses it, so a listener that moves
+       the document's base URL cannot move it; with the referrer policy and documentResource's POST arm
+       ([ArrayBuffer body, content-type] or JS_NULL), the operation's inputs (owned). */
+    JSValue url;
+    JSValue referrer_policy;
+    JSValue post;
+    NavigateEventFireWork fire;
+} NavigableNavigateWork;
+
+void navigable_navigate_start(NavigableNavigateWork *w);
+void navigable_navigate_visit(JSContext *ctx, NavigableNavigateWork *w, JSStepVisit *v);
+/* Begins §7.4.2.2's navigate of `proxy` to `url` (resolved against this realm's document) with `post` (or NULL),
+   `referrer_policy`, the requested NavigationHistoryBehavior ("auto" or "replace"), `user_involvement` and
+   `source_element` (an Element of this realm's document, or JS_NULL; borrowed). Answers true when the navigate
+   event is owed and `w` holds it, for navigable_navigate_run to drive; false when the navigation was performed
+   without one, with navigable_navigate's answer in `*presult` (owned). The caller has routed a fragment
+   navigation to §7.4.2.3.3 first. */
+bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
+                              const PostResource *post, const char *referrer_policy, const char *requested_handling,
+                              UserNavigationInvolvement user_involvement, JSValueConst source_element,
+                              JSValue *presult);
+/* Drives the event, then the load when it answered continue. JS_STEP_CALL/JS_STEP_YIELD = return it, 0 = done
+   (`*presult` the navigable, owned, also when a `navigate` listener canceled it), JS_STEP_ABRUPT = it threw. */
+int navigable_navigate_run(JSContext *ctx, NavigableNavigateWork *w, JSValue in, JSValue **out_cb, int *out_argc,
+                           JSValue *presult);
+/* navigable_navigate_begin and _run as a request the caller's machine parks on, for "auto" history handling and no
+   documentResource: a call into a door whose state is the record, in the request buffer `cb` (at least
+   NAVIGABLE_NAVIGATE_CB_SLOTS) under `phase`. The first leg answers JS_STEP_CALL or 0 when nothing was owed; the
+   resume consumes `in` and answers 0, or a negative code when it threw. For a link's activation behaviour. */
+#define NAVIGABLE_NAVIGATE_CB_SLOTS 7
+int navigable_navigate_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst proxy,
+                            const char *url, const char *referrer_policy, UserNavigationInvolvement user_involvement,
+                            JSValueConst source_element, JSValue in, JSValue **out_cb, int *out_argc);
 /* Enqueues the document-load job of a fresh open of this page at `addr`, on this realm's navigable (see
    core/frame/open_again.h and the residual at the definition). */
 void navigable_open_again_load(JSContext *ctx, const char *addr);
