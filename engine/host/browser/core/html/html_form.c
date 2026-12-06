@@ -1581,8 +1581,6 @@ static int submit_cell_for(const char *scheme, int method)
     X(SUBMIT_ACTIVATION, "HTML §4.10.22.3 step 22, §7.3.1.7 Navigable target names step 8's first option (does " \
                         "currentNavigable's active window have transient activation, the popup blocker being " \
                         "enabled)") \
-    X(SUBMIT_CONSUME,   "HTML §4.10.22.3 step 22, §7.3.1.7 step 8's third option (consume user activation of " \
-                        "currentNavigable's active window, then create a new top-level traversable)") \
     X(SUBMIT_DIALOG,    "HTML §4.10.22.3 step 11.6 (close the dialog subject with result and null) — §4.11.4's " \
                         "own algorithm, which fires `beforetoggle` at the dialog and so rests here")
 enum { SUBMIT_STAGES(JS_STEP_STAGE_ENUM, "") };
@@ -1607,7 +1605,7 @@ enum { SUBMIT_FROM_METHOD = 0, SUBMIT_FROM_REQUEST };
 typedef struct JSSubmitState {
     JSStepHdr hdr;         /* FIRST — the driver writes the def and the operand bounds through it */
     uint8_t   fphase;      /* the submit-event fire request's own phase */
-    uint8_t   ua_phase;    /* user_activation_transient_run's and _consume_run's sub-sequence (step 22) */
+    uint8_t   ua_phase;    /* user_activation_transient_run's sub-sequence (step 22) */
     uint8_t   firing_set;  /* THIS run set the form's firing-submission-events, so THIS run must clear it */
     uint32_t  i;           /* the cursor of whichever per-control walk is running (steps 5.3 and 5.4) */
     JSValue   ev;          /* the SubmitEvent, minted once and held across the suspension (owned) */
@@ -1863,8 +1861,8 @@ static char *submit_entity_body(JSContext *ctx, JSSubmitState *s, int enctype, s
 /* Steps 18-23 and plan to navigate for an http(s) action, after step 26's cell has written the entries into
    `parsed`. Steps 18-20 are form_element_target, step 21 is §4.6.5's get an element's noopener over the form, and
    step 22 is §7.3.1.7's rules, which do not read the url: steps 2-7 at SUBMIT_REQUEST, and step 8's popup blocker
-   (a question over §6.4.1's transient activation, which forks) and its create (after §6.4.2's consumption) at
-   SUBMIT_ACTIVATION and SUBMIT_CONSUME; step 23 returns when they choose no navigable. Every entry re-derives the
+   (a question over §6.4.1's transient activation, which forks) at SUBMIT_ACTIVATION, and its create after
+   §6.4.2's consumption; step 23 returns when they choose no navigable. Every entry re-derives the
    arguments, which no page code can change between the stages. A noopener traversable is created at its
    destination by step 22 (navigable.h) and owes no navigate. Answers a step code.
    Named residual. Not covered: a destination holding an unknown entry, which has no bytes for §7.4.2.2 to fetch,
@@ -1884,6 +1882,8 @@ static int submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *par
     PostResource post;
     JSValue nav = JS_UNDEFINED;
     int rc = 0;
+    /* §7.3.1.7 step 8's third option is taken: consume user activation and create a top-level traversable. */
+    bool create = false;
 
     target = lexbor_malloc(tlen + 1);
     CHECK(target != NULL, "form: OOM copying a submission's target");
@@ -1907,7 +1907,7 @@ static int submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *par
         else if (JS_IsUndefined(nav) && navigable_open_sandboxed(ctx))
             nav = JS_NULL;
         else if (JS_IsUndefined(nav))
-            STEP_GOTO(s->hdr.stage, SUBMIT_CONSUME, &s->fphase, &s->ua_phase, NULL);
+            create = true;
     }
     if (s->hdr.stage == SUBMIT_ACTIVATION) {
         bool activated = false;
@@ -1916,12 +1916,11 @@ static int submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *par
         /* Step 8's first option (no transient activation, popups blocked) and its second (the sandboxed
            auxiliary navigation browsing context flag) both leave chosen null and consume nothing. */
         if (!rc && (!activated || navigable_open_sandboxed(ctx))) nav = JS_NULL;
-        else if (!rc) STEP_GOTO(s->hdr.stage, SUBMIT_CONSUME, &s->fphase, &s->ua_phase, NULL);
+        else if (!rc) create = true;
     }
-    if (!rc && s->hdr.stage == SUBMIT_CONSUME) {
-        rc = user_activation_consume_run(ctx, &s->hdr, &s->ua_phase);
-        if (!rc)
-            nav = navigable_open_create(ctx, url, target, &feat, &window_type, &at_destination,
+    if (create) {
+        user_activation_consume(ctx);   /* step 8's third option, before it creates */
+        nav = navigable_open_create(ctx, url, target, &feat, &window_type, &at_destination,
                                         body ? &post : NULL, feat.noreferrer ? "no-referrer" : "");
     }
     free(target);
@@ -2284,7 +2283,7 @@ static int js_submit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
         if (form_cannot_navigate(ctx, s->hdr.this_val)) return JS_STEP_DONE;
         STEP_GOTO(s->hdr.stage, SUBMIT_REQUEST, &s->fphase, NULL);
     }
-    if (s->hdr.stage == SUBMIT_REQUEST || s->hdr.stage == SUBMIT_ACTIVATION || s->hdr.stage == SUBMIT_CONSUME) {
+    if (s->hdr.stage == SUBMIT_REQUEST || s->hdr.stage == SUBMIT_ACTIVATION) {
         JS_FreeValue(ctx, cb_result);
         return submit_request(ctx, s);
     }

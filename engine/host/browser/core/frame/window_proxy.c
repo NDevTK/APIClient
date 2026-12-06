@@ -2146,7 +2146,7 @@ void window_proxy_set_deferred_activation(JSContext *ctx, JSValueConst proxy, JS
     DCHECK(p != NULL && p->realm == NULL && world_doc_hosted(p->doc) && !p->destroyed,
            "a deferred Window's activation values were written for a navigable whose realm is built, whose active "
            "document is a peer's, or which §7.5.10 destroyed — only a hosted deferred Window has them");
-    DCHECK(history <= 3 && (JS_IsUndefined(last) || JS_IsNumber(last) || concolic_is(last)),
+    DCHECK(history <= 7 && (JS_IsUndefined(last) || JS_IsNumber(last) || concolic_is(last)),
            "a deferred Window's activation values are neither unwritten, a moment nor negative infinity");
     p->deferred_history = history;
     wp_set(ctx, proxy, p, &p->deferred_activation, last);
@@ -4468,7 +4468,7 @@ static bool proxy_record_valid(const void *rec)
     return p->doc != 0 && p->origin != NULL && p->name_known <= 1 && p->is_popup <= 1 && p->is_auxiliary <= 1 &&
            p->opened_by_page <= 1 &&
            p->ever_navigated <= 1 && p->created_by_web_content <= 1 && p->closing <= 1 && p->destroyed <= 1 &&
-           p->bc_discarded <= 1 && p->deferred_history <= 3 && (p->realm != NULL) == JS_IsObject(p->window);
+           p->bc_discarded <= 1 && p->deferred_history <= 7 && (p->realm != NULL) == JS_IsObject(p->window);
 }
 static const JSRecordLayout PROXY_LAYOUT = {
     .size = sizeof(ProxyData), .val_off = PROXY_VALS, .n_val = PROXY_N_VALS, .fields = PROXY_FIELDS,

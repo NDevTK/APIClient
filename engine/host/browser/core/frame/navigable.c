@@ -5191,9 +5191,8 @@ static bool url_matches_about_blank(JSContext *ctx, const char *url)
  * it reads as authoritative and sends the reader somewhere that does not say this. The steps below are
  * §7.2.2.1's; the choice they delegate is §7.3.1.7's. Only this block is corrected — the rest of this file's
  * §7.4 citations are a separate reading, and a sweep would be a diff nobody can check. */
-/* Where this machine rests: §7.3.1.7 step 8, whose popup blocker asks §6.4.1's transient activation (a fork) and
-   whose create consumes user activation (§6.4.2), and step 16.1's navigate event; the load is the load job's to
-   suspend. Every entry re-derives the arguments, which the IDL layer has already converted. */
+/* Where this machine rests: §7.3.1.7 step 8, whose popup blocker asks §6.4.1's transient activation (a fork), and
+   step 16.1's navigate event; the load is the load job's to suspend. Every entry re-derives the arguments, which the IDL layer has already converted. */
 #define OPEN_STAGES(X) \
     X(OPEN_CHOOSE = IDL_STEP_FIRST, \
       "HTML §7.2.2.1 Opening and closing windows — the window open steps (the features, §7.3.1.7's rules for " \
@@ -5205,9 +5204,6 @@ static bool url_matches_about_blank(JSContext *ctx, const char *url)
     X(OPEN_ACTIVATION, \
       "HTML §7.3.1.7 Navigable target names step 8's first option — does currentNavigable's active window " \
       "have transient activation (§6.4.1), the popup blocker being enabled") \
-    X(OPEN_CONSUME, \
-      "HTML §7.3.1.7 step 8's third option — consume user activation of currentNavigable's active window " \
-      "(§6.4.2), then create a new top-level traversable") \
     X(OPEN_NAVIGATE, \
       "HTML §7.2.2.1 step 16.1's navigate of the existing navigable, through §7.4.2.2's cross-document " \
       "navigate event")
@@ -5217,7 +5213,7 @@ static const char *const OPEN_STEPS[] = { OPEN_STAGES(JS_STEP_STAGE_LABEL) NULL 
 typedef struct {
     JSValue result;   /* the chosen navigable's proxy (owned) */
     uint8_t noopener; /* §7.2.2.1 step 18 needs it after the navigable is made */
-    uint8_t ua_phase; /* user_activation_transient_run's and _consume_run's sub-sequence */
+    uint8_t ua_phase; /* user_activation_transient_run's sub-sequence */
     NavigableNavigateWork nav;   /* step 16.1's navigate, held across the page's `navigate` listeners */
 } OpenState;
 
@@ -5248,6 +5244,8 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        string and FALSE of an address the run does not know, and a single flag would answer whichever of those
        two questions the next reader happened to ask. */
     bool url_is_unknown;
+    /* §7.3.1.7 step 8's third option is taken: consume user activation and create a new top-level traversable. */
+    bool create = false;
 
     /* Only step 16.1's navigate consumes a resumption's value: it is the answer of a `navigate` listener call. */
     if (hdr->stage != OPEN_NAVIGATE) {
@@ -5255,7 +5253,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         cb_result = JS_UNDEFINED;
     }
     DCHECK(hdr->stage == OPEN_CHOOSE || hdr->stage == OPEN_FIND_ACTIVATION || hdr->stage == OPEN_ACTIVATION ||
-           hdr->stage == OPEN_CONSUME || hdr->stage == OPEN_NAVIGATE,
+           hdr->stage == OPEN_NAVIGATE,
            "window.open resumed at a stage OPEN_STAGES does not name");
     if (hdr->stage == OPEN_CHOOSE) {
         s->result = JS_UNDEFINED;
@@ -5404,14 +5402,14 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             s->result = JS_UNDEFINED;
         }
     }
-    /* Step 8, entered where steps 4-7 answered nothing. */
+    /* Step 8, entered where steps 4-7 answered nothing. Its third option creates. */
     if (hdr->stage == OPEN_CHOOSE || hdr->stage == OPEN_FIND_ACTIVATION) {
         if (JS_IsUndefined(s->result) && navigable_popup_blocker())
             STEP_GOTO(hdr->stage, OPEN_ACTIVATION, &s->ua_phase, NULL);
         else if (JS_IsUndefined(s->result) && navigable_open_sandboxed(ctx))
             s->result = JS_NULL;
         else if (JS_IsUndefined(s->result))
-            STEP_GOTO(hdr->stage, OPEN_CONSUME, &s->ua_phase, NULL);
+            create = true;
     }
     if (hdr->stage == OPEN_ACTIVATION) {
         bool activated = false;
@@ -5427,17 +5425,10 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
            Chrome's is by default; its second: the sandboxed auxiliary navigation browsing context flag. Both
            leave chosen null, and neither consumes. */
         if ((!activated && navigable_popup_blocker()) || navigable_open_sandboxed(ctx)) s->result = JS_NULL;
-        else STEP_GOTO(hdr->stage, OPEN_CONSUME, &s->ua_phase, NULL);
+        else create = true;
     }
-    if (hdr->stage == OPEN_CONSUME) {
-        int rc = user_activation_consume_run(ctx, hdr, &s->ua_phase);
-
-        if (rc) {
-            if (features) JS_FreeCString(ctx, features);
-            if (url) JS_FreeCString(ctx, url);
-            if (target) JS_FreeCString(ctx, target);
-            return rc;
-        }
+    if (create) {
+        user_activation_consume(ctx);   /* step 8's third option, before it creates */
         s->result = navigable_open_create(ctx, url, (target && *target) ? target : "_blank", &feat, &window_type,
                                           &at_destination, /*post*/ NULL, feat.noreferrer ? "no-referrer" : "");
     }

@@ -20,6 +20,7 @@
 #include "core/html/user_activation.h"
 #include "core/timing/hr_time.h"
 #include "core/timing/event_loop.h"   /* the unsafe moment a deferred Window's notification is stored at */
+#include "solver/compose.h"
 #include "solver/concolic.h"
 #include "solver/decide.h"
 #include "solver/engine.h"   /* the routed record a remote ancestor's notification crosses as */
@@ -41,7 +42,7 @@
 #define UA_HISTORY "hasHistoryActionActivation"
 #define UA_STICKY  "hasStickyActivation"
 /* The unknown the record was born holding, kept after a notification overwrites UA_LAST, so the answer a flow
-   settled about it can still be read (user_activation_assumed). Written once, at the realm's install. */
+   settled about it can still be read (user_activation_assumed). Written once, at the Window's document install. */
 #define UA_SOURCE  "activationSource"
 
 /* §6.4.1's TRANSIENT ACTIVATION DURATION — "a constant number indicating how long a user activation is
@@ -54,15 +55,19 @@
 
 /* THE UNKNOWN, AND THE TWO PREDICATES OVER IT — see the header for why the initial timestamp is a source and
    not a constant. The shape is what an @H record would display it as; the source identity is what the flow's
-   path constraint is keyed by, so every Window of this agent shares ONE fact ("did the user interact with this
-   page") rather than one per frame, which is also what a real interaction does: §6.4.2's notification activates
-   an ancestor chain and a same-origin subtree in one go.
+   path constraint is keyed by, and it is the Window's: §6.4.1 gives each Window its own last activation
+   timestamp, and §6.4.2's notification activates a subset of the page's Windows (an ancestor chain and a
+   same-origin subtree), so a click in one frame leaves its sibling unactivated. UA_SRC followed by `@` and the
+   Window's document name (one realm per document in this engine) is that identity.
    The OPERATION strings are the other half of the key (decide.c keys an outcome fork by source-then-operation),
-   so the two questions stay independent facts about the one source. */
+   so the two questions stay independent facts about one Window's source. */
 #define UA_SHAPE       "{user has interacted}"
 #define UA_SRC         "window.userActivation"
 #define UA_OP_STICKY    "HTML §6.4.1 sticky activation"
 #define UA_OP_TRANSIENT "HTML §6.4.1 transient activation"
+/* A deferred Window that a consumption reached while nothing had been written for it: its realm adopts negative
+   infinity as the last activation timestamp and keeps its own unknown as has sticky activation. */
+#define UA_DEFERRED_CONSUMED_UNKNOWN 4
 
 /* THE TWO QUESTIONS user_activation_transient_run ASKS IN SEQUENCE, as the caller's phase byte spells them.
    Zero is "ask the first", which is what a zeroed byte already reads as and what every answered question
@@ -144,11 +149,21 @@ static void ua_set(JSContext *rctx, const char *field, JSValue v)
    plain arithmetic, so test262 sees the standard's own answers and forks nothing.
    An arm that answers sticky activation true over this unknown assumes §6.4.2's activation notification steps
    ran for this Window at a moment before the question; the close watcher manager hears that notification
-   through user_activation_assumed, which reads the answer this flow settled. */
-static JSValue ua_never_activated(JSContext *ctx)
+   through user_activation_assumed, which reads the answer this flow settled.
+   Named residual: not covered is the rest of that notification's set, the Window's ancestors and same-origin
+   descendants, which a real activation of this Window activates too. The next diff writes this Window's source
+   into each of their records still holding its own unknown, on the activated arm. Its absence shows as a world
+   in which a frame reads navigator.userActivation.hasBeenActive true while its parent reads false. */
+static JSValue ua_never_activated(JSContext *ctx, uint32_t doc)
 {
+    char *src = composef("%s@%s", UA_SRC, world_doc_name(doc));
+    JSValue v;
+
+    CHECK(src != NULL, "user activation: OOM composing a Window's activation source identity");
     /* A timestamp or an infinity: a Number. */
-    return concolic_source_wrap(ctx, UA_SHAPE, UA_SRC, CONCOLIC_TYF_NUMBER, JS_NewFloat64(ctx, INFINITY));
+    v = concolic_source_wrap(ctx, UA_SHAPE, src, CONCOLIC_TYF_NUMBER, JS_NewFloat64(ctx, INFINITY));
+    free(src);
+    return v;
 }
 
 /* ONE QUESTION OVER THE UNKNOWN, through the seam a step machine forks at. The operand is BORROWED for the
@@ -359,7 +374,8 @@ static JSContext *ua_activate_navigable(JSContext *ctx, JSValueConst proxy)
 
         window_proxy_deferred_activation(proxy, &last, &flags);
         window_proxy_set_deferred_activation(ctx, proxy, event_loop_now(ctx),
-                                             (uint8_t)((flags | UA_DEFERRED_NOTIFIED) & ~UA_DEFERRED_HISTORY_SPENT));
+                                             (uint8_t)((flags | UA_DEFERRED_NOTIFIED) &
+                                                       ~(UA_DEFERRED_HISTORY_SPENT | UA_DEFERRED_CONSUMED_UNKNOWN)));
         return NULL;
     }
     rctx = window_proxy_realm(ctx, proxy);
@@ -515,14 +531,11 @@ void user_activation_route(JSContext *rctx, const char *tail)
    is a security property.
    The transient consumption's step 5 condition, "if window's last activation timestamp is not positive
    infinity", is that Window's has sticky activation (the record's invariant). Where the boolean still holds the
-   activation source, `sticky` is the answer the caller got to the sticky question over it, asked once before the
-   walk: every Window of this agent shares the one source, so the walk itself asks nothing and cannot suspend.
-   `probe` reports whether any Window in the set still holds the source, WITHOUT writing anything — it is how
-   the caller knows whether the question is worth asking at all, so a page every Window of which this engine
-   activated or consumed forks nothing. */
-static bool ua_consume_page(JSContext *ctx, bool history, bool sticky, bool probe)
+   Window's unknown, both answers leave the Window without transient activation, so the walk writes negative
+   infinity and keeps the unknown as has sticky activation: a later transient question asks the sticky one
+   first and finds the timestamp consumed in its activated arm. So the walk asks nothing and cannot suspend. */
+static void ua_consume_page(JSContext *ctx, bool history)
 {
-    bool any_unknown = false;
     JSValueConst self = document_window_proxy(ctx);
     JSValue stack, top;
     uint32_t ntop = 0;
@@ -560,27 +573,21 @@ static bool ua_consume_page(JSContext *ctx, bool history, bool sticky, bool prob
             uint8_t flags;
 
             window_proxy_deferred_activation(nav, &last, &flags);
-            if (history) {
-                if (!probe)
-                    window_proxy_set_deferred_activation(ctx, nav, JS_DupValue(ctx, last),
-                                                         (uint8_t)(flags | UA_DEFERRED_HISTORY_SPENT));
-            } else {
-                JSValue src = ua_ts(ctx, UA_SOURCE);
-                bool unknown = JS_IsUndefined(last) && concolic_is(src);
-                bool activated = !JS_IsUndefined(last) || (unknown && sticky);
-
-                JS_FreeValue(ctx, src);
-                if (unknown) any_unknown = true;
-                if (!probe && activated)
-                    window_proxy_set_deferred_activation(ctx, nav, JS_NewFloat64(ctx, -INFINITY), flags);
-            }
+            if (history)
+                window_proxy_set_deferred_activation(ctx, nav, JS_DupValue(ctx, last),
+                                                     (uint8_t)(flags | UA_DEFERRED_HISTORY_SPENT));
+            else if (!JS_IsUndefined(last))
+                window_proxy_set_deferred_activation(ctx, nav, JS_NewFloat64(ctx, -INFINITY), flags);
+            else
+                window_proxy_set_deferred_activation(ctx, nav, JS_UNDEFINED,
+                                                     (uint8_t)(flags | UA_DEFERRED_CONSUMED_UNKNOWN));
             JS_FreeValue(ctx, nav);
             continue;
         }
         nctx = window_proxy_realm(ctx, nav);
         if (history) {
             /* "set window's has history-action activation to false" */
-            if (!probe) ua_set(nctx, UA_HISTORY, JS_FALSE);
+            ua_set(nctx, UA_HISTORY, JS_FALSE);
         } else {
             /* "if window's last activation timestamp is not positive infinity, then set it to negative
                infinity" — a Window that was never activated STAYS never-activated, so a consumption cannot
@@ -588,7 +595,7 @@ static bool ua_consume_page(JSContext *ctx, bool history, bool sticky, bool prob
             JSValue rec = ua_record(nctx), flag = JS_GetPropertyStr(nctx, rec, UA_STICKY);
             JSValue last = ua_ts(nctx, UA_LAST);
             bool unknown = !JS_IsBool(flag);
-            bool activated = unknown ? sticky : JS_VALUE_GET_BOOL(flag);
+            bool activated = !unknown && JS_VALUE_GET_BOOL(flag);
 
             JS_FreeValue(nctx, rec);
             DCHECK(!unknown || ua_is_source(nctx, flag),
@@ -599,8 +606,7 @@ static bool ua_consume_page(JSContext *ctx, bool history, bool sticky, bool prob
                    "positive infinity");
             JS_FreeValue(nctx, flag);
             JS_FreeValue(nctx, last);
-            if (unknown) any_unknown = true;
-            if (!probe && activated) ua_set(nctx, UA_LAST, JS_NewFloat64(nctx, -INFINITY));
+            if (unknown || activated) ua_set(nctx, UA_LAST, JS_NewFloat64(nctx, -INFINITY));
         }
         n = iframe_child_navigable_count(nctx);
         for (i = n - 1; i >= 0; i--)
@@ -608,31 +614,16 @@ static bool ua_consume_page(JSContext *ctx, bool history, bool sticky, bool prob
         JS_FreeValue(ctx, nav);
     }
     JS_FreeValue(ctx, stack);
-    return any_unknown;
 }
 
-int user_activation_consume_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase)
+void user_activation_consume(JSContext *ctx)
 {
-    bool sticky = false;
-
-    /* THE PROBE FIRST, AND ONLY THEN THE QUESTION. A page whose every Window carries a timestamp this engine
-       wrote has nothing unknown in it, and asking §6.4.1's sticky question there would park a sibling flow
-       exploring a world the known state contradicts. The probe runs the same walk with the same set — one
-       algorithm, not a second one that could disagree about which navigables are in it — and writes nothing. */
-    if (ua_consume_page(ctx, false, false, /*probe*/ true)) {
-        int rc;
-
-        DCHECK(*phase == UA_PH_STICKY, "§6.4.2's consumption asked its question on a phase byte left mid-question");
-        rc = ua_ask(ctx, h, ua_ts(ctx, UA_SOURCE), UA_OP_STICKY, &sticky);
-        if (rc) return rc;
-    }
-    ua_consume_page(ctx, false, sticky, /*probe*/ false);
-    return 0;
+    ua_consume_page(ctx, false);
 }
 
 void user_activation_consume_history_action(JSContext *ctx)
 {
-    ua_consume_page(ctx, true, /*sticky, unread by the copy*/ false, /*probe*/ false);
+    ua_consume_page(ctx, true);
 }
 
 void user_activation_adopt(JSContext *rctx, JSValueConst last, uint8_t flags)
@@ -640,10 +631,14 @@ void user_activation_adopt(JSContext *rctx, JSValueConst last, uint8_t flags)
     bool notified = (flags & UA_DEFERRED_NOTIFIED) != 0;
     bool consumed = JS_IsNumber(last) && !concolic_is(last) && ua_number(rctx, last) == -INFINITY;
 
-    DCHECK(flags <= (UA_DEFERRED_NOTIFIED | UA_DEFERRED_HISTORY_SPENT) &&
-           (JS_IsUndefined(last) ? !notified : notified || consumed),
+    DCHECK(flags <= (UA_DEFERRED_NOTIFIED | UA_DEFERRED_HISTORY_SPENT | UA_DEFERRED_CONSUMED_UNKNOWN) &&
+           (JS_IsUndefined(last) ? !notified : notified || consumed) &&
+           (!(flags & UA_DEFERRED_CONSUMED_UNKNOWN) || JS_IsUndefined(last)),
            "a deferred Window's §6.4.1 values are inconsistent — a stored timestamp is a notification's moment or "
-           "a consumption's negative infinity, and only a notification sets the notified flag");
+           "a consumption's negative infinity, only a notification sets the notified flag, and a consumption of "
+           "an unknown Window stores no timestamp");
+    if (flags & UA_DEFERRED_CONSUMED_UNKNOWN)   /* has sticky activation stays the Window's unknown */
+        ua_set(rctx, UA_LAST, JS_NewFloat64(rctx, -INFINITY));
     if (!JS_IsUndefined(last)) {
         /* Step 5.1's "current high resolution time" given this Window at the notification's moment, or the
            consumption's negative infinity; step 5.3's sticky activation holds either way. */
@@ -858,19 +853,8 @@ static void user_activation_install_realm(JSContext *ctx)
     UserActivationRec *r;
 
     CHECK(!JS_IsException(rec), "user activation: OOM building a realm's §6.4.1 record");
-    /* THE UNKNOWN IS BAKED INTO THE BASELINE, which is where it belongs: whether the user has interacted with
-       this page is not a fact any flow established, so a value minted on the first READ would make whichever
-       flow asked first the source of every sibling's answer. The two booleans start as that same unknown, or
-       as false where a host with no source overlay gives the plain positive infinity. */
-    {
-        JSValue src = ua_never_activated(ctx);
-        bool unknown = concolic_is(src);
-
-        JS_SetPropertyStr(ctx, rec, UA_SOURCE, JS_DupValue(ctx, src));
-        JS_SetPropertyStr(ctx, rec, UA_HISTORY, unknown ? JS_DupValue(ctx, src) : JS_FALSE);
-        JS_SetPropertyStr(ctx, rec, UA_STICKY, unknown ? JS_DupValue(ctx, src) : JS_FALSE);
-        JS_SetPropertyStr(ctx, rec, UA_LAST, src);
-    }
+    /* The record's four values are written by user_activation_install_document, which knows the Window's
+       document name its source identity is composed from. */
     realm_value_set(ctx, g_slot, rec);
 
     prev = JS_GetClassProto(ctx, g_ua_class);
@@ -945,6 +929,27 @@ void user_activation_init(JSContext *ctx)
     agent_state_realm_slot("element", &g_obj_slot,
                            "HTML §6.4.4's per-realm associated UserActivation slot");
     realm_declare_intrinsic(user_activation_install_realm);
+}
+
+void user_activation_install_document(JSContext *ctx, uint32_t doc)
+{
+    JSValue rec = ua_record(ctx), had = JS_GetPropertyStr(ctx, rec, UA_SOURCE);
+    /* The unknown is baked into the baseline: whether the user has interacted with this Window is not a fact any
+       flow established, so a value minted on the first read would make whichever flow asked first the source of
+       every sibling's answer. The two booleans start as that same unknown, or as false where a host with no
+       source overlay gives the plain positive infinity. */
+    JSValue src = ua_never_activated(ctx, doc);
+    bool unknown = concolic_is(src);
+
+    DCHECK(JS_IsUndefined(had), "a realm's §6.4.1 record was given its values by a second document install — a "
+                                "realm hosts one document here, so the second Window would answer from the first's "
+                                "source");
+    JS_FreeValue(ctx, had);
+    JS_SetPropertyStr(ctx, rec, UA_SOURCE, JS_DupValue(ctx, src));
+    JS_SetPropertyStr(ctx, rec, UA_HISTORY, unknown ? JS_DupValue(ctx, src) : JS_FALSE);
+    JS_SetPropertyStr(ctx, rec, UA_STICKY, unknown ? JS_DupValue(ctx, src) : JS_FALSE);
+    JS_SetPropertyStr(ctx, rec, UA_LAST, src);
+    JS_FreeValue(ctx, rec);
 }
 
 void user_activation_free(void)

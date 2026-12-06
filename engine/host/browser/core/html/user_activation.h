@@ -79,6 +79,11 @@
 void user_activation_init(JSContext *ctx);
 void user_activation_free(void);
 
+/* §6.4.1's initial values of the Window whose realm is `ctx` and whose document the world registry names `doc`:
+   the Window's own activation unknown, whose identity is composed from that name. Once per realm, from core/
+   platform.c's document column. */
+void user_activation_install_document(JSContext *ctx, uint32_t doc);
+
 /* §6.4.1's THREE BOOLEAN STATES, each asked of the Window whose realm is `ctx`. Sticky and history-action
    activation are the record's two booleans; transient activation is computed from the last activation timestamp
    at the moment of the question, because "has the transient state expired" is a comparison against the current
@@ -137,13 +142,12 @@ void user_activation_route(JSContext *rctx, const char *tail);
                           navigate event): the history-action state becomes false, and only another interaction
                           brings it back.
 
-   ONLY THE FIRST IS A REQUEST, and the asymmetry is the two algorithms' own. §6.4.2's consume asks a question
-   per Window — "if window's last activation timestamp is not positive infinity" — which is that Window's has
-   sticky activation, so where the boolean is still the unknown it is asked once through the same seam and every
-   such Window in the walk is written under the one answer. The history-action consumption asks NOTHING: it sets
-   has history-action activation to false, which is correct in every world without deciding which world this
-   is. */
-int  user_activation_consume_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase);
+   NEITHER ASKS A QUESTION. §6.4.2's consume tests each Window's "last activation timestamp is not positive
+   infinity", which is that Window's has sticky activation; where that is still the Window's unknown, both answers
+   leave it without transient activation, so the walk writes negative infinity and keeps the unknown as has sticky
+   activation. The history-action consumption sets has history-action activation to false, which is correct in
+   every world. */
+void user_activation_consume(JSContext *ctx);
 
 /* What the running flow has settled about an activation of `wctx`'s Window outside the notifications this
    engine performs: 1 where §6.4.1's sticky question over the unknown answered activated (that world assumes

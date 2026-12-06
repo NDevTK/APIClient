@@ -445,9 +445,9 @@ static bool link_cannot_navigate(JSContext *ctx, JSValueConst el)
     return !(qn == 1 && q[0] == 'a') && !node_is_connected(n);
 }
 
-/* link_run_activation's sub-stages in its `phase` byte: §7.3.1.7 steps 2-7, step 8's popup blocker, step 8's
-   create, and §4.6.5 step 11's navigate parked in §7.4.2.2 step 16's fragment arm or in its navigate door. */
-enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_CONSUME, LINK_FRAGMENT, LINK_DOCUMENT };
+/* link_run_activation's sub-stages in its `phase` byte: §7.3.1.7 steps 2-7 and step 8's create, step 8's popup
+   blocker, and §4.6.5 step 11's navigate parked in §7.4.2.2 step 16's fragment arm or in its navigate door. */
+enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_FRAGMENT, LINK_DOCUMENT };
 
 /* §4.6.5 step 4's encoding-parse of `href` relative to this realm's document, serialized (step 9's urlString),
    or NULL where it is failure. Owned. */
@@ -508,6 +508,7 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
     /* §4.6.5 step 6 takes only the FIRST return value of §7.3.1.7's rules; the second is written and not read. */
     WindowType window_type;
     bool at_destination = false;   /* a noopener traversable, created at its destination (navigable.h) */
+    bool create = false;           /* §7.3.1.7 step 8's third option is taken */
 
     /* §4.6.5 step 1: "if subject cannot navigate, then return." Asked at the behaviour's first entry, before
        step 4 parses the href, so an element that cannot navigate announces no URL sink. */
@@ -599,8 +600,8 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
     referrer_policy = feat.noreferrer ? "no-referrer"
                                       : referrer_policy_attribute_keyword(lxb_dom_interface_element(node_of(el)));
     /* §7.3.1.7's rules: steps 2-7 at the first entry, and step 8's popup blocker (a question over §6.4.1's
-       transient activation, which forks) and its create (after consuming user activation, §6.4.2) each at a
-       sub-stage of their own, since one stage holds one outstanding question. */
+       transient activation, which forks) at a sub-stage of its own, since one stage holds one outstanding
+       question; its create follows consuming user activation (§6.4.2), which asks nothing. */
     r = JS_UNDEFINED;
     window_type = WINDOW_TYPE_EXISTING_OR_NONE;
     if (*phase == LINK_CHOOSE) {
@@ -608,7 +609,7 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
         if (JS_IsUndefined(r)) {
             if (navigable_popup_blocker()) *phase = LINK_ACTIVATION;
             else if (navigable_open_sandboxed(ctx)) r = JS_NULL;
-            else *phase = LINK_CONSUME;
+            else create = true;
         }
     }
     if (*phase == LINK_ACTIVATION) {
@@ -624,17 +625,10 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
         /* Step 8's first option (no transient activation, popups blocked) and its second (the sandboxed
            auxiliary navigation browsing context flag) both leave chosen null and consume nothing. */
         if (!activated || navigable_open_sandboxed(ctx)) r = JS_NULL;
-        else *phase = LINK_CONSUME;
+        else create = true;
     }
-    if (*phase == LINK_CONSUME) {
-        int rc = user_activation_consume_run(ctx, h, ua_phase);
-
-        if (rc) {
-            if (href) JS_FreeCString(ctx, href);
-            JS_FreeValue(ctx, hrefv);
-            free(target);
-            return rc;
-        }
+    if (create) {
+        user_activation_consume(ctx);   /* step 8's third option, before it creates */
         r = navigable_open_create(ctx, href, target, &feat, &window_type, &at_destination, /*post*/ NULL,
                                   referrer_policy);
     }

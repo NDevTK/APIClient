@@ -117,10 +117,9 @@ static void picker_fire_cancel(JSContext *ctx, JSValueConst element)
     X(SP_ALLOWED,   "HTML §4.10.5.4 showPicker() step 3 (this's relevant global object has TRANSIENT " \
                     "ACTIVATION — unknown external state, so the NotAllowedError arm and the picker arm are " \
                     "two worlds and this is where the flow forks)") \
-    X(SP_APPLICABLE, "HTML §4.10.5.4 show the picker, if applicable steps 1-2 (the transient-activation test " \
-                    "the shared algorithm makes for itself, then `element is not mutable`)") \
-    X(SP_CONSUME,   "HTML §4.10.5.4 show the picker, if applicable steps 3-4 (CONSUME USER ACTIVATION given " \
-                    "element's relevant global object, then `element does not support a picker`)") \
+    X(SP_APPLICABLE, "HTML §4.10.5.4 show the picker, if applicable steps 1-4 (the transient-activation test " \
+                    "the shared algorithm makes for itself, `element is not mutable`, consume user activation " \
+                    "given element's relevant global object, then `element does not support a picker`)") \
     X(SP_DIALOG,    "HTML §4.10.5.4 show the picker, if applicable steps 5.2-5.5 (the file dialog's outcome, " \
                     "then either the queued `cancel` or update the file selection)")
 enum { IDL_STEP_STAGE_BASE(SHOWPICKER_STAGES) SHOWPICKER_STAGES(JS_STEP_STAGE_ENUM) };
@@ -137,7 +136,7 @@ typedef struct {
        with every conversion from a call to a job. The two mutability tests below are NOT this: the standard
        makes them twice, at two of its own steps, so each is a read the algorithm asks for. */
     uint8_t  type_state;
-    /* THE FILE DIALOG'S UNKNOWN (owned), minted at the end of SP_CONSUME and held across SP_DIALOG's request.
+    /* The file dialog's unknown (owned), minted at the end of SP_APPLICABLE and held across SP_DIALOG's request.
        It is the machine's own value rather than a borrowed one because nothing else holds a reference to it —
        step_fork_run borrows the operand for the length of the request, and the owner has to be somewhere the
        fork's SNAPSHOT carries. */
@@ -226,17 +225,12 @@ static int picker_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
         /* Steps 1 and 2 RETURN rather than throw — this algorithm's callers include an activation behavior,
            which has nowhere to throw to. */
         if (!ok || !html_form_input_is_mutable(ctx, hdr->this_val)) return JS_STEP_DONE;   /* step 2 */
-        STEP_GOTO(hdr->stage, SP_CONSUME, &s->ua_phase, NULL);
-    }
-
-    if (hdr->stage == SP_CONSUME) {
         /* STEP 3 — "Consume user activation given element's relevant global object", which is §6.4.2's
            EXHAUSTIVE walk over every navigable in the page: the transient state becomes false everywhere while
            the sticky state stays true, so a second showPicker() on the same interaction throws. That is the
            abuse §6.4.2's note names the walk to prevent, and it is what makes this member the first real
            consumer of it. */
-        rc = user_activation_consume_run(ctx, hdr, &s->ua_phase);
-        if (rc) return rc;
+        user_activation_consume(ctx);
         /* Step 4 — and a control this agent has no picker for stops HERE, with its activation already spent. */
         if (!input_supports_picker((HtmlInputState)s->type_state)) return JS_STEP_DONE;
         DCHECK((HtmlInputState)s->type_state == INPUT_STATE_FILE,

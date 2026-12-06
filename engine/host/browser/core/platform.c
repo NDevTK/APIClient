@@ -103,6 +103,7 @@
 #include "core/html/ensure_can_compile_strings.h"
 #include "core/html/trusted_type_policy_factory.h"
 #include "core/html/unhandled_rejection.h"
+#include "core/html/user_activation.h"
 #include "core/html/xml_serializer.h"
 #include "core/idl_args.h"
 #include "core/indexeddb/idb_connection.h"
@@ -695,6 +696,7 @@ static void i_document(JSContext *c, JSValueConst g, const PlatformDocument *d)
     document_install(c, g, d->dom, d->url, d->kind, d->policy, d->permissions_policy, d->sandbox_flags,
                      d->doc_id, d->nav_proxy, d->about_base_url, d->is_iframe_srcdoc);
 }
+static void i_user_activation(JSContext *c, JSValueConst g, const PlatformDocument *d) { (void)g; user_activation_install_document(c, d->doc_id); }
 static void i_xml_serializer(JSContext *c, JSValueConst g, const PlatformDocument *d) { (void)d; xml_serializer_install(c, g); }
 
 /* The list, in dependency order, one order for both halves, which keeps a component to one row. A declaration that
@@ -1147,6 +1149,9 @@ static const PlatformComponent PLATFORM[] = {
        EventTarget.prototype. */
     { "cookie_store",        d_cookie_store,        NULL,        r_cookie_store },
     { "document",            d_document,            i_document,  r_document },
+    /* HTML §6.4.1's per-Window values, after `document`: the Window's activation unknown is named after the
+       document its realm hosts. The record itself is a realm intrinsic declared from `element`'s html_form. */
+    { "user_activation",     NULL,                  i_user_activation, NULL },
     /* HTML §8.9.1's simple dialogs, after `document`: its install is three methods on the global, but every member
        opens on §8.9.1's "we cannot show simple dialogs", whose forced step reads the Document's active sandboxing
        flag set, so the members are declared against the component that owns Documents. */
