@@ -25,8 +25,8 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n);
 /* DOM §4.4 "string replace all" with `val` within `n` (a node with children as text): steps 1-2 here, and step
    3's replace all started at `base` of the caller's machine, which moves on to `after` (core/dom/node_replace.h).
    `val` is a String, unknown external input (its shape is the Text node's data and its provenance is kept in the
-   element's "textContent" shadow, which the text getters read back), or undefined for the empty string. -1 when
-   the String could not be read. */
+   element's "textContent" internal slot, which the text getters read back), or undefined for the empty string.
+   -1 when the String could not be read. */
 int node_string_replace_all_start(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAllState *s, JSValueConst val,
                                   lxb_dom_node_t *n, int base, int after);
 /* A getter id over DOM §4.11's child text content, the textContent getter's element arm walking Text children
@@ -44,6 +44,15 @@ JSValueConst node_wrap_peek(const lxb_dom_node_t *n);
 JSValueConst node_internal_slots(lxb_dom_node_t *n);
 /* The same object if it exists, or JS_UNDEFINED, without creating anything. BORROWED. */
 JSValueConst node_internal_slots_peek(const lxb_dom_node_t *n);
+/* Internal slot `name` of `n`, read off its internal-slot record without creating one: the value, OWNED (free it
+   with the agent's runtime or any of its contexts), or JS_UNINITIALIZED when nothing wrote it. */
+JSValue node_internal_slot(const lxb_dom_node_t *n, const char *name);
+/* Writes internal slot `name` of `n`, which must not be JS_UNDEFINED or JS_UNINITIALIZED (node_internal_slot_clear
+   is the third state). `v` is BORROWED; the record dups it. The write is the running flow's, captured by its
+   delta. */
+void node_internal_slot_set(JSContext *ctx, lxb_dom_node_t *n, const char *name, JSValueConst v);
+/* Removes internal slot `name` of `n`, so node_internal_slot answers JS_UNINITIALIZED again. */
+void node_internal_slot_clear(JSContext *ctx, lxb_dom_node_t *n, const char *name);
 /* The Lexbor node behind any wrapper, or NULL if `v` is not one. */
 lxb_dom_node_t *node_of(JSValueConst v);
 /* Web IDL §3.7 step 3's "implements Node" and "implements DocumentFragment" (a ShadowRoot is one): every node

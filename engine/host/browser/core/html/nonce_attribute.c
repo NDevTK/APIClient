@@ -7,8 +7,8 @@
 
 #include "check.h"
 #include "quickjs.h"
-#include "solver/attr_shadow.h"   /* the per-flow named-slot map [[CryptographicNonce]] lives in */
-#include "solver/dom_cow.h"       /* and the write that captures it into the running flow's delta */
+#include "solver/concolic.h"
+#include "solver/dom_cow.h"       /* the `nonce` attribute's concolic value (dom_cow_attr_taint_ns) */
 /* DOM §4.9 Interface Element's own key — the (null, `nonce`) attribute these steps are defined over. */
 #include "core/dom/attr_list.h"
 #include "core/dom/node.h"
@@ -17,9 +17,9 @@
 #include "core/idl_args.h"
 #include "core/html/nonce_attribute.h"
 
-/* §2.5.6's INTERNAL SLOT, under the standard's own name. It is a solver/attr_shadow.h PROPERTY slot, whose
-   namespace is DOM property names (`value`, `textContent`) — a name in double square brackets cannot collide
-   with one, and spelling it the way §2.5.6 spells it is what makes a reader who greps the standard land here. */
+/* §2.5.6's INTERNAL SLOT, under the standard's own name, in the element's internal-slot record
+   (node_internal_slot), whose names (`value`, `textContent`) a name in double square brackets cannot collide
+   with; spelling it the way §2.5.6 spells it is what makes a reader who greps the standard land here. */
 #define NONCE_SLOT "[[CryptographicNonce]]"
 
 /* §2.5.6's `nonce` setter, declared once per AGENT — see nonce_attribute_init. */
@@ -85,13 +85,13 @@ static JSValue nonce_get_slot(JSContext *ctx, lxb_dom_element_t *el)
            "this through a brand check or an interface cast, so a node of another type here means the pointer "
            "names freed or foreign memory and the attribute walk below is about to read a structure that is "
            "not an attribute list");
-    int i = attr_shadow_find(el, ATTR_SLOT_PROPERTY, NULL, NONCE_SLOT);
+    JSValue slot = node_internal_slot(lxb_dom_interface_node(el), NONCE_SLOT);
     lxb_dom_attr_t *a;
     JSValue taint;
     const lxb_char_t *v;
     size_t vl = 0;
 
-    if (i >= 0) return JS_DupValue(ctx, attr_shadow_opaque(i));
+    if (!JS_IsUninitialized(slot)) return slot;
     if (!html_or_svg_or_mathml_element_node_is(lxb_dom_interface_node(el))) return JS_NewStringLen(ctx, "", 0);
     a = dom_attr_get_ns(el, NULL, "nonce");
     /* NOW the standard's own sentence applies, and it is the only place it does: an element with no
@@ -118,20 +118,16 @@ static JSValue nonce_get_slot(JSContext *ctx, lxb_dom_element_t *el)
     return JS_NewStringLen(ctx, (const char *)v, vl);
 }
 
-/* THE SLOT, WRITTEN — through the COW write, so a nonce one arm of a fork assigned is that arm's alone and its
-   sibling still reads the markup's. `v` is BORROWED; the shadow dups it. */
+/* THE SLOT, WRITTEN — captured by the running flow's delta, so a nonce one arm of a fork assigned is that arm's
+   alone and its sibling still reads the markup's. `v` is BORROWED; the record dups it. §2.5.6 has no step that
+   clears the slot (its two writes are "the empty string" and "value"), so every caller passes a string or a
+   concolic. */
 static void nonce_set_slot(JSContext *ctx, lxb_dom_element_t *el, JSValueConst v)
 {
-    /* solver/dom_cow.h gives JS_UNDEFINED the meaning "clear this entry", and §2.5.6 has no step that clears
-       the slot — its two writes are "the empty string" and "value", and a cleared entry would read back as the
-       empty string by a DIFFERENT route (the absent-entry default above) that a later restore cannot tell from
-       a slot nobody ever wrote. Every caller here passes a string or a concolic, so this is an invariant of
-       this file rather than a case to handle. */
-    DCHECK(!JS_IsUndefined(v),
-           "§2.5.6's [[CryptographicNonce]] was written with undefined — the section's only two writes are the "
-           "empty string and the given value, and the shadow reads undefined as CLEAR, which is a third state "
-           "the standard does not have");
-    dom_cow_set_prop_taint(ctx, el, NONCE_SLOT, v);
+    DCHECK(JS_IsString(v) || concolic_is(v),
+           "§2.5.6's [[CryptographicNonce]] was written with a value that is neither a string nor a concolic — "
+           "the section's only two writes are the empty string and the given value");
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), NONCE_SLOT, v);
 }
 
 /* WEB IDL §3.7.6's brand check, a THROW and not an assert: the member sits on HTMLElement.prototype and
@@ -231,8 +227,8 @@ void nonce_attribute_cloned(JSContext *ctx, lxb_dom_node_t *src, lxb_dom_node_t 
        initial value and there is no slot to clear, so an unwritten source has nothing to do — and the copy's
        OWN attribute change steps have already run for the attribute the clone carried across, which is exactly
        the answer this overwrites when the two have stopped agreeing. */
-    if (attr_shadow_find(lxb_dom_interface_element(src), ATTR_SLOT_PROPERTY, NULL, NONCE_SLOT) < 0) return;
-    v = nonce_get_slot(ctx, lxb_dom_interface_element(src));
+    v = node_internal_slot(src, NONCE_SLOT);
+    if (JS_IsUninitialized(v)) return;
     nonce_set_slot(ctx, lxb_dom_interface_element(copy), v);
     JS_FreeValue(ctx, v);
 }

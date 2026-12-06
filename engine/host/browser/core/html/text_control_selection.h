@@ -11,8 +11,8 @@
  * THE STATE IS PER ELEMENT AND PER FLOW. "All input elements to which these APIs apply, and all textarea
  * elements, have either a selection or a text entry cursor position AT ALL TIMES (even for elements that are
  * not being rendered)" — so this is real modelled state and not a rendering artifact, which is why a headless
- * agent owes the page a real answer here rather than a shrug. It lives in the per-flow property shadow the
- * control's value already uses (solver/attr_shadow.h through solver/dom_cow.h), so a forked arm that moved the
+ * agent owes the page a real answer here rather than a shrug. It lives in the internal-slot record the
+ * control's value already uses (core/dom/node.h's node_internal_slot), so a forked arm that moved the
  * cursor and its sibling that did not are two timelines, and a parked flow resumes with the offsets it had.
  *
  * WHY THE GAP WAS SILENT RATHER THAN ABSENT, which is what made it worth taking. A member missing from a

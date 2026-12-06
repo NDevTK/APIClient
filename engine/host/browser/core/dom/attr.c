@@ -112,7 +112,7 @@ JSValue attr_value(JSContext *ctx, JSValueConst attr)
        shadow on itself (attr_shadow.h): `createAttribute` returns one that never had an element and
        `removeAttributeNode` hands one back, and a source written into either is still a source. */
     attr_key_of(a, &k);
-    si = attr_shadow_find(a->owner ? (const void *)a->owner : (const void *)a, ATTR_SLOT_ATTRIBUTE, k.ns, k.local);
+    si = attr_shadow_find(a->owner ? (const void *)a->owner : (const void *)a, k.ns, k.local);
     attr_key_free(&k);
     if (si >= 0) return JS_DupValue(ctx, attr_shadow_opaque(si));
     s = lxb_dom_attr_value(a, &len);
@@ -536,7 +536,7 @@ static int js_attr_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int a
                value — so the taint the node is already carrying has to survive it. The concolic arm's answer
                IS the value, which is what that paragraph needs, so only the concrete one is replaced. */
             if (!concolic_is(s->verified)) {
-                si = attr_shadow_find(a, ATTR_SLOT_ATTRIBUTE, k.ns, k.local);
+                si = attr_shadow_find(a, k.ns, k.local);
                 if (si >= 0) keep = JS_DupValue(ctx, attr_shadow_opaque(si));
             }
             /* STEP 5. The length is the encoder's: step 1 read this attribute's current value back out of

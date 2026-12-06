@@ -39,19 +39,15 @@
 #include "solver/bookkeeping.h"   /* what a switch walks, in dev builds */
 
 typedef struct DomUndo {
-    /* kind 0 covers a NAMED STRING SLOT on an element, and `slot` says which kind of slot it is:
-       ATTR_SLOT_ATTRIBUTE (a content attribute, whose VALUE lives in the Lexbor tree and whose TAINT lives in
-       the shadow) or ATTR_SLOT_PROPERTY (a DOM property like textContent, whose value is already captured as
-       Text NODES by kinds 1/2, so only its taint is here). One entry kind because it is one concept — without
-       it a `el.textContent = location.hash` in one arm was visible to every other arm, since the shadow write
-       bypassed the delta entirely.
+    /* kind 0 covers a content attribute on an element, whose VALUE lives in the Lexbor tree and whose TAINT
+       lives in the shadow.
        AN ATTRIBUTE ENTRY NAMES THE ATTRIBUTE THE WAY §4.9 DOES: (ns, name) is (namespace, LOCAL name), which is
        the identity every namespace-aware algorithm is keyed on, and `prefix` is what a restore needs to rebuild
        the qualified name when it has to CREATE the attribute again. Keyed on the qualified name instead, a
        revert of `xlink:href` could only write a qualified name back — producing a SECOND attribute in the null
        namespace wearing that name, which is not the attribute the baseline had. `ns`/`prefix` are NULL for the
-       null namespace and for a PROPERTY slot, which has neither. */
-    int kind; int slot; lxb_dom_element_t *el; char *ns; char *prefix; char *name;
+       null namespace. */
+    int kind; lxb_dom_element_t *el; char *ns; char *prefix; char *name;
     lxb_char_t *old; size_t old_len; int had;                 /* kind 0: baseline attr VALUE */
     /* kind 0: THE ATTRIBUTE NODE ITSELF, and where in the list it sat. §9.4.7's "remove an attribute" clears
        the attribute's element and NOTHING ELSE — the node survives, and `removeAttributeNode` returns it — so a
@@ -287,16 +283,15 @@ static void (*g_cdata_hook)(JSContext *ctx, lxb_dom_node_t *node, const char *ol
 void dom_cow_set_cdata_hook(void (*fn)(JSContext *ctx, lxb_dom_node_t *node, const char *old, size_t old_len))
 { g_cdata_hook = fn; }
 
-/* the current taint shadow for this slot identity, dup'd (JS_UNDEFINED + *had=0 if none) */
-static JSValue shadow_snapshot(const void *owner, int slot, const char *ns, const char *name, int *had) {
-    int si = attr_shadow_find(owner, slot, ns, name);
+/* the current taint shadow for this attribute identity, dup'd (JS_UNDEFINED + *had=0 if none) */
+static JSValue shadow_snapshot(const void *owner, const char *ns, const char *name, int *had) {
+    int si = attr_shadow_find(owner, ns, name);
     *had = (si >= 0);
     return (si >= 0 && g_cow_ctx) ? JS_DupValue(g_cow_ctx, attr_shadow_opaque(si)) : JS_UNDEFINED;
 }
-/* set this slot identity's taint shadow to `v` (borrowed; attr_shadow_set dups it), or clear it when !had */
-static void shadow_restore(const void *owner, int slot, const char *ns, const char *name,
-                           JSValueConst v, int had) {
-    if (g_cow_ctx) attr_shadow_set(g_cow_ctx, owner, slot, ns, name, had ? v : JS_UNDEFINED);
+/* set this attribute identity's taint shadow to `v` (borrowed; attr_shadow_set dups it), or clear it when !had */
+static void shadow_restore(const void *owner, const char *ns, const char *name, JSValueConst v, int had) {
+    if (g_cow_ctx) attr_shadow_set(g_cow_ctx, owner, ns, name, had ? v : JS_UNDEFINED);
 }
 
 /* THE DELTA'S TWO ATTRIBUTE PRIMITIVES, over the identity an entry holds. Both go through §4.9's attribute-list
@@ -962,7 +957,7 @@ static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *
     cur = a ? lxb_dom_attr_value(a, &vl) : NULL;
     prefix = a ? dom_attr_prefix(a, &pl) : NULL;
     memset(&u, 0, sizeof u);
-    u.kind = 0; u.slot = ATTR_SLOT_ATTRIBUTE; u.el = el; u.had = a ? 1 : 0;
+    u.kind = 0; u.el = el; u.had = a ? 1 : 0;
     u.attr = a; u.attr_next = a ? a->next : NULL;   /* the node, and the index it sat at */
     u.sh_owner = el;
     u.name = reclaim_strdup(local);
@@ -974,31 +969,12 @@ static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *
         memcpy(u.prefix, prefix, pl); u.prefix[pl] = 0;
     }
     if (cur) { u.old = reclaim_malloc(vl ? vl : 1); CHECK(u.old, "dom-cow-oom: baseline attr snapshot malloc failed — the delta could not restore its baseline"); memcpy(u.old, cur, vl); u.old_len = vl; }
-    u.sh_old = shadow_snapshot(el, ATTR_SLOT_ATTRIBUTE, ns, local, &u.sh_had);   /* baseline TAINT reverts with the value */
+    u.sh_old = shadow_snapshot(el, ns, local, &u.sh_had);   /* baseline TAINT reverts with the value */
     u.sh_cur = JS_UNDEFINED;
     dom_undo_push(u);
     dom_capture_end();
 }
 
-/* The PROPERTY-slot twin of dom_attr_capture: a DOM property's taint, whose value half is already captured as
-   Text nodes. Same entry kind, same revert/unapply/apply arms — only the Lexbor value work is skipped. */
-static void dom_prop_taint_capture(lxb_dom_element_t *el, const char *name) {
-    if (!g_dom_capture) return;
-    DomUndo u; memset(&u, 0, sizeof u);
-    dom_capture_begin();
-    u.kind = 0; u.slot = ATTR_SLOT_PROPERTY; u.el = el; u.sh_owner = el; u.name = reclaim_strdup(name); u.had = 0;
-    CHECK(u.name, "dom-cow-oom: property name strdup failed");
-    u.sh_old = shadow_snapshot(el, ATTR_SLOT_PROPERTY, NULL, name, &u.sh_had);
-    u.sh_cur = JS_UNDEFINED;
-    dom_undo_push(u);
-    dom_capture_end();
-}
-
-/* THE PROPERTY-TAINT CHOKEPOINT — capture-then-set, like every other DOM write. `opaque` JS_UNDEFINED clears. */
-void dom_cow_set_prop_taint(JSContext *ctx, lxb_dom_element_t *el, const char *name, JSValueConst opaque) {
-    dom_prop_taint_capture(el, name);
-    attr_shadow_set(ctx, el, ATTR_SLOT_PROPERTY, NULL, name, opaque);
-}
 /* §4.9 "get an attribute by name" RESOLVED TO AN IDENTITY: which attribute a qualified name means is a question
    about the element's current attribute list, so it is asked HERE, once, rather than by each caller inventing a
    key that the delta and the taint shadow then have to agree about.
@@ -1072,11 +1048,11 @@ static void dom_attr_node_value_capture(lxb_dom_attr_t *a, const AttrIdent *id) 
     /* AND ITS TAINT, which is keyed on the NODE while it has no element — the value and its provenance are one
        piece of state and a restore that put one back without the other hands a sink either clean bytes that
        are attacker input or a stale provenance on a value that never had it. */
-    u.slot = ATTR_SLOT_ATTRIBUTE; u.sh_owner = a;
+    u.sh_owner = a;
     if (id->ns) { u.ns = reclaim_strdup(id->ns); CHECK(u.ns, "dom-cow-oom: detached attr namespace strdup failed"); }
     u.name = reclaim_strdup(id->local);
     CHECK(u.name, "dom-cow-oom: detached attr local-name strdup failed");
-    u.sh_old = shadow_snapshot(a, ATTR_SLOT_ATTRIBUTE, id->ns, id->local, &u.sh_had);
+    u.sh_old = shadow_snapshot(a, id->ns, id->local, &u.sh_had);
     dom_undo_push(u);
     dom_capture_end();
 }
@@ -1102,7 +1078,7 @@ void dom_cow_set_attribute_ns(lxb_dom_element_t *el, const char *ns, const char 
         /* AN ATTRIBUTE A FLOW CREATES IS THE FLOW'S, and the write is the one place that knows it made one. */
         if (created) dom_note_created_attr(a);
     }
-    if (g_cow_ctx) attr_shadow_set(g_cow_ctx, el, ATTR_SLOT_ATTRIBUTE, ns, local, taint);
+    if (g_cow_ctx) attr_shadow_set(g_cow_ctx, el, ns, local, taint);
     /* AFTER the write — §9.4.6 step 2 stores the value and step 3 handles the change, in that order, so a
        page's attributeChangedCallback reading the attribute back sees the value it was told about and
        §4.2.2's slot steps re-derive a slottable's name from the attribute that is now there. It used to fire
@@ -1150,9 +1126,9 @@ void dom_cow_remove_attribute_node(lxb_dom_attr_t *a) {
        page an object still holding the source that was written into it, and a later `el.setAttributeNode(x)`
        puts that source back into the DOM — so the provenance is re-keyed onto the node rather than dropped. */
     if (g_cow_ctx) {
-        int si = attr_shadow_find(el, ATTR_SLOT_ATTRIBUTE, id.ns, id.local);
-        if (si >= 0) attr_shadow_set(g_cow_ctx, a, ATTR_SLOT_ATTRIBUTE, id.ns, id.local, attr_shadow_opaque(si));
-        attr_shadow_set(g_cow_ctx, el, ATTR_SLOT_ATTRIBUTE, id.ns, id.local, JS_UNDEFINED);
+        int si = attr_shadow_find(el, id.ns, id.local);
+        if (si >= 0) attr_shadow_set(g_cow_ctx, a, id.ns, id.local, attr_shadow_opaque(si));
+        attr_shadow_set(g_cow_ctx, el, id.ns, id.local, JS_UNDEFINED);
     }
     /* §9.4.7 step 4: handle attribute changes with the attribute's value as the OLD one and NULL as the new,
        AFTER step 2 took it out of the list. The value is still on the detached node, which is what §9.4.7
@@ -1202,8 +1178,8 @@ void dom_cow_put_attribute_node(lxb_dom_element_t *el, lxb_dom_attr_t *a, JSValu
                what this identity carries afterwards — the caller's `taint` is only for an attribute that never
                had one. It is not cleared off the node: a revert detaches `a` again, and its provenance has to
                still be there when it does. */
-            int si = attr_shadow_find(a, ATTR_SLOT_ATTRIBUTE, id.ns, id.local);
-            attr_shadow_set(g_cow_ctx, el, ATTR_SLOT_ATTRIBUTE, id.ns, id.local,
+            int si = attr_shadow_find(a, id.ns, id.local);
+            attr_shadow_set(g_cow_ctx, el, id.ns, id.local,
                             si >= 0 ? attr_shadow_opaque(si) : taint);
         }
     }
@@ -1227,7 +1203,7 @@ void dom_cow_set_detached_attr_value(lxb_dom_attr_t *a, const char *val, size_t 
                              "value is keyed state there, and the write has to go through the identity");
     dom_attr_set_value(a, val, val_len);
     attr_ident_of_node(a, &id);
-    if (g_cow_ctx) attr_shadow_set(g_cow_ctx, a, ATTR_SLOT_ATTRIBUTE, id.ns, id.local, taint);
+    if (g_cow_ctx) attr_shadow_set(g_cow_ctx, a, id.ns, id.local, taint);
     attr_ident_free(&id);
 }
 
@@ -1251,7 +1227,7 @@ void dom_cow_remove_attribute(lxb_dom_element_t *el, const char *name) {
    attribute carries none. The read's twin of the fused write: it resolves the identity the same way, so a
    qualified-name read finds what a qualified-name write stored. */
 JSValue dom_cow_attr_taint_ns(lxb_dom_element_t *el, const char *ns, const char *local) {
-    int si = attr_shadow_find(el, ATTR_SLOT_ATTRIBUTE, ns, local);
+    int si = attr_shadow_find(el, ns, local);
     return si >= 0 ? attr_shadow_opaque(si) : JS_UNDEFINED;
 }
 JSValue dom_cow_attr_taint(lxb_dom_element_t *el, const char *name) {
@@ -2557,22 +2533,18 @@ static void dom_unapply_entry(DomUndo *u) { g_dom_restoring++; dom_unapply_entry
 static void dom_unapply_entry_body(DomUndo *u) {
     g_dom_version++;
     if (u->kind == 0) {
-        if (u->slot == ATTR_SLOT_ATTRIBUTE) {
-            lxb_dom_attr_t *a = dom_attr_get_ns(u->el, u->ns, u->name);
-            size_t vl = 0; const lxb_char_t *c = a ? lxb_dom_attr_value(a, &vl) : NULL;
-            free(u->cur); u->cur = NULL; u->cur_len = 0; u->cur_had = a ? 1 : 0;   /* stash the flow's attr value */
-            /* AND THE NODE, for the same reason the baseline side holds one: the attribute the FLOW put here
-               may be a different Attr from the baseline's, and the page may be holding it. */
-            u->cur_attr = a; u->cur_attr_next = a ? a->next : NULL;
-            if (c) { u->cur = reclaim_malloc(vl ? vl : 1); CHECK(u->cur, "dom-cow-oom: parked flow attr snapshot malloc failed — apply would lose the flow's DOM write"); memcpy(u->cur, c, vl); u->cur_len = vl; }
-        }
+        lxb_dom_attr_t *a = dom_attr_get_ns(u->el, u->ns, u->name);
+        size_t vl = 0; const lxb_char_t *c = a ? lxb_dom_attr_value(a, &vl) : NULL;
+        free(u->cur); u->cur = NULL; u->cur_len = 0; u->cur_had = a ? 1 : 0;   /* stash the flow's attr value */
+        /* AND THE NODE, for the same reason the baseline side holds one: the attribute the FLOW put here
+           may be a different Attr from the baseline's, and the page may be holding it. */
+        u->cur_attr = a; u->cur_attr_next = a ? a->next : NULL;
+        if (c) { u->cur = reclaim_malloc(vl ? vl : 1); CHECK(u->cur, "dom-cow-oom: parked flow attr snapshot malloc failed — apply would lose the flow's DOM write"); memcpy(u->cur, c, vl); u->cur_len = vl; }
         if (g_cow_ctx) JS_FreeValue(g_cow_ctx, u->sh_cur);
-        u->sh_cur = shadow_snapshot(u->sh_owner, u->slot, u->ns, u->name, &u->sh_cur_had);   /* stash the flow's taint shadow */
-        if (u->slot == ATTR_SLOT_ATTRIBUTE) {
-            if (u->had) attr_put(u, u->attr, u->attr_next, u->old, u->old_len);
-            else attr_drop(u);
-        }
-        shadow_restore(u->sh_owner, u->slot, u->ns, u->name, u->sh_old, u->sh_had);   /* restore the baseline taint */
+        u->sh_cur = shadow_snapshot(u->sh_owner, u->ns, u->name, &u->sh_cur_had);   /* stash the flow's taint shadow */
+        if (u->had) attr_put(u, u->attr, u->attr_next, u->old, u->old_len);
+        else attr_drop(u);
+        shadow_restore(u->sh_owner, u->ns, u->name, u->sh_old, u->sh_had);   /* restore the baseline taint */
     } else if (u->kind == 7) {
         lxb_dom_attr_t *a = lxb_dom_interface_attr(u->node);
         size_t vl = 0; const lxb_char_t *c = lxb_dom_attr_value(a, &vl);
@@ -2581,9 +2553,9 @@ static void dom_unapply_entry_body(DomUndo *u) {
                  CHECK(u->cur, "dom-cow-oom: parked detached-attribute snapshot malloc failed");
                  memcpy(u->cur, c, vl); u->cur_len = vl; }
         if (g_cow_ctx) JS_FreeValue(g_cow_ctx, u->sh_cur);
-        u->sh_cur = shadow_snapshot(u->sh_owner, u->slot, u->ns, u->name, &u->sh_cur_had);
+        u->sh_cur = shadow_snapshot(u->sh_owner, u->ns, u->name, &u->sh_cur_had);
         dom_attr_set_value(a, (const char *)(u->old ? u->old : (lxb_char_t *)""), u->old_len);   /* baseline back */
-        shadow_restore(u->sh_owner, u->slot, u->ns, u->name, u->sh_old, u->sh_had);
+        shadow_restore(u->sh_owner, u->ns, u->name, u->sh_old, u->sh_had);
     } else if (u->kind == 3) {
         lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(u->node);
         free(u->cur); u->cur_len = cd->data.length; u->cur_had = 1;       /* stash the flow's text */
@@ -2635,15 +2607,13 @@ static void dom_apply_entry(DomUndo *u) { g_dom_restoring++; dom_apply_entry_bod
 static void dom_apply_entry_body(DomUndo *u) {
     g_dom_version++;
     if (u->kind == 0) {
-        if (u->slot == ATTR_SLOT_ATTRIBUTE) {
-            if (u->cur_had) attr_put(u, u->cur_attr, u->cur_attr_next, u->cur, u->cur_len);
-            else attr_drop(u);
-        }
-        shadow_restore(u->sh_owner, u->slot, u->ns, u->name, u->sh_cur, u->sh_cur_had);   /* restore the flow's taint */
+        if (u->cur_had) attr_put(u, u->cur_attr, u->cur_attr_next, u->cur, u->cur_len);
+        else attr_drop(u);
+        shadow_restore(u->sh_owner, u->ns, u->name, u->sh_cur, u->sh_cur_had);   /* restore the flow's taint */
     } else if (u->kind == 7 && u->cur_had) {
         dom_attr_set_value(lxb_dom_interface_attr(u->node),
                            (const char *)(u->cur ? u->cur : (lxb_char_t *)""), u->cur_len);
-        shadow_restore(u->sh_owner, u->slot, u->ns, u->name, u->sh_cur, u->sh_cur_had);
+        shadow_restore(u->sh_owner, u->ns, u->name, u->sh_cur, u->sh_cur_had);
     } else if (u->kind == 3 && u->cur_had) {
         lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(u->node);
         lxb_dom_character_data_replace(cd, u->cur, u->cur_len, 0, cd->data.length);   /* the flow's text back */
@@ -3405,7 +3375,6 @@ static void dx_entry(DomXW *w, const DomUndo *u)
     }
     switch (u->kind) {
     case 0:
-        if (!w->survey) dx_num(o, (uint64_t)u->slot);
         dx_node(w, lxb_dom_interface_node(u->el));
         dx_attr(w, u->attr); dx_attr(w, u->attr_next); dx_attr(w, u->cur_attr); dx_attr(w, u->cur_attr_next);
         if (w->survey) break;
@@ -3423,7 +3392,7 @@ static void dx_entry(DomXW *w, const DomUndo *u)
     case 7:
         dx_node(w, u->node);
         if (w->survey) break;
-        if (u->kind == 7) { dx_num(o, (uint64_t)u->slot); dx_cstr(o, u->ns); dx_cstr(o, u->name); }
+        if (u->kind == 7) { dx_cstr(o, u->ns); dx_cstr(o, u->name); }
         dx_run(o, u->old, u->old_len, u->old != NULL); dx_num(o, (uint64_t)u->had);
         dx_run(o, u->cur, u->cur_len, u->cur != NULL); dx_num(o, (uint64_t)u->cur_had);
         if (u->kind == 7) { dx_num(o, (uint64_t)u->sh_had); dx_num(o, (uint64_t)u->sh_cur_had); }
@@ -3756,7 +3725,6 @@ void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below,
         if (u->sited) u->site = dxi_num(&in);
         switch (u->kind) {
         case 0:
-            u->slot = (int)dxi_num(&in);
             u->el = lxb_dom_interface_element(dxi_node(&in, x));
             u->sh_owner = u->el;
             u->attr = dxi_attr(&in, x); u->attr_next = dxi_attr(&in, x);
@@ -3776,7 +3744,7 @@ void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below,
         case 7:
             u->node = dxi_node(&in, x);
             if (u->kind == 7) {
-                u->slot = (int)dxi_num(&in); u->ns = dxi_run(&in, &l); u->name = dxi_run(&in, &l);
+                u->ns = dxi_run(&in, &l); u->name = dxi_run(&in, &l);
                 u->sh_owner = u->node;
             }
             u->old = (lxb_char_t *)dxi_run(&in, &u->old_len); u->had = (int)dxi_num(&in);

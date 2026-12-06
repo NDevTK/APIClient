@@ -12,7 +12,7 @@
  * THE VALUE IS NOT THE ATTRIBUTE, which is the thing a naive implementation gets wrong. HTML keeps a control's
  * `value` MODE STATE apart from its `value` content attribute on purpose: the attribute is the DEFAULT (what
  * `defaultValue` reflects), and assigning changes only the state, which is why a form reset restores the
- * attribute. So the state lives in the element's per-flow PROPERTY slot — the one textContent already uses —
+ * attribute. So the state lives in the element's internal-slot record (node_internal_slot) —
  * and two things follow for free. It TIME-TRAVELS, so `input.value = x` in one forked arm is invisible to its
  * sibling. And because that slot holds a JSValue rather than bytes, a CONCOLIC assigned to it survives into the
  * submission: `input.value = location.hash` then submit() is an endpoint carrying an attacker source, which is
@@ -58,7 +58,6 @@
 #include "core/html/text_control_selection.h"
 #include "core/html/user_activation.h"
 #include "core/url/url.h"
-#include "solver/attr_shadow.h"
 #include "solver/concolic.h"
 #include "solver/dom_cow.h"
 #include "solver/endpoint.h"
@@ -504,12 +503,11 @@ bool html_form_is_textarea(const lxb_dom_node_t *n)
    written as a CDATA section read back as the empty string. */
 static JSValue textarea_raw_value(JSContext *ctx, lxb_dom_element_t *el)
 {
-    int i = attr_shadow_find(el, ATTR_SLOT_PROPERTY, NULL, "value");
+    JSValue r = node_internal_slot(lxb_dom_interface_node(el), "value");
     size_t len = 0;
     char *txt;
-    JSValue r;
 
-    if (i >= 0) return JS_DupValue(ctx, attr_shadow_opaque(i));   /* the dirty raw value the page assigned */
+    if (!JS_IsUninitialized(r)) return r;   /* the dirty raw value the page assigned */
     txt = dom_child_text_content(lxb_dom_interface_node(el), &len);
     r = JS_NewStringLen(ctx, txt, len);
     free(txt);
@@ -576,7 +574,7 @@ static JSValue js_ctrl_get_value(JSContext *ctx, JSValueConst this_val, int magi
     lxb_dom_element_t *el = form_elem_of(this_val);
     size_t len = 0;
     const char *a;
-    int i;
+    JSValue own;
 
     if (!el) return JS_NewStringLen(ctx, "", 0);
     /* §4.10.11's `value` IDL attribute "must, on getting, return the element's API value" — which is NOT the
@@ -588,8 +586,8 @@ static JSValue js_ctrl_get_value(JSContext *ctx, JSValueConst this_val, int magi
         if (JS_IsException(bad)) return bad;
         return html_form_textarea_api_value(ctx, this_val);
     }
-    i = attr_shadow_find(el, ATTR_SLOT_PROPERTY, NULL, "value");
-    if (i >= 0) return JS_DupValue(ctx, attr_shadow_opaque(i));   /* the state the page assigned */
+    own = node_internal_slot(lxb_dom_interface_node(el), "value");
+    if (!JS_IsUninitialized(own)) return own;   /* the state the page assigned */
 
     /* §4.10.10: "The value of an option element is the value of the `value` content attribute, if there is one,
        or, if there is not, the result of COLLECT OPTION TEXT given this and false." */
@@ -612,7 +610,7 @@ void html_form_textarea_set_raw_value(JSContext *ctx, JSValueConst wrap, JSValue
        the flag is true exactly when the element holds a raw value of its own instead of reading its child text
        content, and stored twice they would be two facts that stop agreeing (input_value.c's `iv_dirty` states
        the same identity for §4.10.5.1's value). */
-    dom_cow_set_prop_taint(ctx, el, "value", val);
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), "value", val);
 }
 
 /* §4.10.11 step 4's "IF THE NEW API VALUE IS DIFFERENT FROM oldAPIValue" — a comparison of two strings this
@@ -671,7 +669,7 @@ static JSValue js_ctrl_set_value(JSContext *ctx, JSValueConst this_val, JSValueC
        attribute — no cursor, because an option is not a text control. */
     DCHECK(magic == CTRL_OPTION || magic == CTRL_ATTRIBUTE,
            "§4.10's shared value setter was installed for a control it names no algorithm for");
-    dom_cow_set_prop_taint(ctx, el, "value", val);
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), "value", val);
     return JS_UNDEFINED;
 }
 
@@ -707,13 +705,11 @@ static JSValue js_input_set_value(JSContext *ctx, JSValueConst this_val, JSValue
 /* §4.10.5.1.15 checkedness, defaulting to the `checked` content attribute. */
 bool html_form_input_checkedness(const lxb_dom_element_t *el)
 {
-    int i;
     JSValue v;
 
     DCHECK(el != NULL, "§4.10.5.1.15's checkedness was asked of no element");
-    i = attr_shadow_find(el, ATTR_SLOT_PROPERTY, NULL, "checked");
-    if (i < 0) return has_attr((lxb_dom_element_t *)el, "checked");
-    v = attr_shadow_opaque(i);
+    v = node_internal_slot(lxb_dom_interface_node(el), "checked");
+    if (JS_IsUninitialized(v)) return has_attr((lxb_dom_element_t *)el, "checked");
     DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_BOOL,
            "an input's checkedness slot holds something other than a boolean — js_ctrl_set_checked writes the "
            "ToBoolean of the page's value, so another writer of the slot stored an unconverted one");
@@ -737,7 +733,7 @@ static JSValue js_ctrl_set_checked(JSContext *ctx, JSValueConst this_val, JSValu
     (void)magic;
     if (!el) return JS_UNDEFINED;
     b = JS_NewBool(ctx, JS_ToBool(ctx, val));
-    dom_cow_set_prop_taint(ctx, el, "checked", b);   /* BORROWED by the shadow, which dups it */
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), "checked", b);
     JS_FreeValue(ctx, b);
     return JS_UNDEFINED;
 }
@@ -2178,7 +2174,7 @@ static int js_submit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
             JSValue el = JS_GetPropertyUint32(ctx, s->controls, s->i++);
             lxb_dom_element_t *e = form_elem_of(el);
 
-            if (e) dom_cow_set_prop_taint(ctx, e, "userValidity", JS_TRUE);
+            if (e) node_internal_slot_set(ctx, lxb_dom_interface_node(e), "userValidity", JS_TRUE);
             JS_FreeValue(ctx, el);
             return JS_STEP_YIELD;   /* a walk of the PAGE's size offers a suspend point per element */
         }

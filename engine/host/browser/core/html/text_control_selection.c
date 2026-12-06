@@ -17,12 +17,10 @@
 #include "core/html/input_value.h"
 #include "core/html/text_control_selection.h"
 #include "core/idl_args.h"
-#include "solver/attr_shadow.h"
 #include "solver/concolic.h"
-#include "solver/dom_cow.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
-/* THE THREE PER-ELEMENT SLOTS, in the per-flow property shadow the control's value already uses — so the
+/* The three per-element slots, in the internal-slot record the control's value already uses — so the
    cursor time-travels with the value it points into. Their ABSENCE is §4.10.20's own initial state and is read
    as the positive statement it is: "The initial state must consist of a text entry cursor at the beginning of
    the control", so no entry means offset 0, and "The initial selection direction must be \"none\" if the
@@ -204,31 +202,33 @@ static uint32_t tcs_relevant_length(JSContext *ctx, JSValueConst wrap, const Tcs
 
 static uint32_t tcs_slot_offset(JSContext *ctx, lxb_dom_element_t *el, const char *slot)
 {
-    int i = attr_shadow_find(el, ATTR_SLOT_PROPERTY, NULL, slot);
+    JSValue n = node_internal_slot(lxb_dom_interface_node(el), slot);
     uint32_t v = 0;
 
-    if (i < 0) return 0;   /* §4.10.20's initial text entry cursor, at the beginning of the control */
-    JS_ToUint32(ctx, &v, attr_shadow_opaque(i));
+    if (JS_IsUninitialized(n)) return 0;   /* §4.10.20's initial text entry cursor, at the beginning of the control */
+    DCHECK(JS_IsNumber(n), "a text control's stored selection offset is not a number — tcs_store_offset is its "
+                           "one writer and writes a Uint32");
+    JS_ToUint32(ctx, &v, n);
     return v;
 }
 
-/* The stored direction, BORROWED. JS_UNDEFINED when nothing has set one, which IS "none" — see the slot
+/* The stored direction, OWNED. JS_UNDEFINED when nothing has set one, which IS "none" — see the slot
    comment at the top of this file. It is a JSValue rather than a token because an UNKNOWN direction stays
    unknown: `el.selectionDirection = location.hash` narrows to one of three tokens and the engine does not know
    which, so the slot holds the unknown and a later `=== "forward"` forks through the ordinary machinery
    instead of being decided here against a shape. */
-static JSValueConst tcs_slot_direction(lxb_dom_element_t *el)
+static JSValue tcs_slot_direction(lxb_dom_element_t *el)
 {
-    int i = attr_shadow_find(el, ATTR_SLOT_PROPERTY, NULL, TCS_DIR);
+    JSValue d = node_internal_slot(lxb_dom_interface_node(el), TCS_DIR);
 
-    return i < 0 ? JS_UNDEFINED : attr_shadow_opaque(i);
+    return JS_IsUninitialized(d) ? JS_UNDEFINED : d;
 }
 
 static void tcs_store_offset(JSContext *ctx, lxb_dom_element_t *el, const char *slot, uint32_t v)
 {
     JSValue n = JS_NewUint32(ctx, v);
 
-    dom_cow_set_prop_taint(ctx, el, slot, n);   /* BORROWED by the shadow, which dups it */
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), slot, n);
     JS_FreeValue(ctx, n);
 }
 
@@ -357,8 +357,7 @@ static void tcs_set_selection_range(JSContext *ctx, JSValueConst wrap, const Tcs
 {
     uint32_t len = tcs_relevant_length(ctx, wrap, c);
     uint32_t s, e, old_s, old_e;
-    JSValueConst old_dir;
-    JSValue dir;
+    JSValue old_dir, dir;
     bool changed;
 
     DCHECK(!start.infinity,
@@ -428,8 +427,9 @@ static void tcs_set_selection_range(JSContext *ctx, JSValueConst wrap, const Tcs
 
     tcs_store_offset(ctx, c->el, TCS_START, s);
     tcs_store_offset(ctx, c->el, TCS_END, e);
-    dom_cow_set_prop_taint(ctx, c->el, TCS_DIR, dir);
+    node_internal_slot_set(ctx, lxb_dom_interface_node(c->el), TCS_DIR, dir);
     JS_FreeValue(ctx, dir);
+    JS_FreeValue(ctx, old_dir);
     if (changed) tcs_queue_select_event(ctx, wrap);
 }
 
@@ -489,7 +489,7 @@ void text_control_selection_move_to_end(JSContext *ctx, JSValueConst wrap)
     tcs_store_offset(ctx, c.el, TCS_END, len);
     none = JS_NewString(ctx, TCS_DIR_NONE);
     CHECK(!JS_IsException(none), "text control selection: the `none` direction could not be allocated");
-    dom_cow_set_prop_taint(ctx, c.el, TCS_DIR, none);
+    node_internal_slot_set(ctx, lxb_dom_interface_node(c.el), TCS_DIR, none);
     JS_FreeValue(ctx, none);
 }
 
@@ -530,7 +530,7 @@ void text_control_selection_type_changed(JSContext *ctx, lxb_dom_element_t *el, 
     none = JS_NewString(ctx, TCS_DIR_NONE);
     CHECK(!JS_IsException(none), "text control selection: the `none` direction could not be allocated for "
                                  "§4.10.5's type change step 9");
-    dom_cow_set_prop_taint(ctx, el, TCS_DIR, none);
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), TCS_DIR, none);
     JS_FreeValue(ctx, none);
 }
 
@@ -571,10 +571,10 @@ static JSValue js_tcs_get(JSContext *ctx, JSValueConst this_val, int magic)
        never asks — the standard's condition names input elements, and every textarea has these members. */
     if (!c.is_textarea && !tcs_offsets_apply(c.st)) return JS_NULL;
     if (m == TCS_M_DIRECTION) {
-        JSValueConst d = tcs_slot_direction(c.el);
+        JSValue d = tcs_slot_direction(c.el);
 
         /* "Return this element's selection direction", whose initial value is "none". */
-        return JS_IsUndefined(d) ? JS_NewString(ctx, TCS_DIR_NONE) : JS_DupValue(ctx, d);
+        return JS_IsUndefined(d) ? JS_NewString(ctx, TCS_DIR_NONE) : d;
     }
     DCHECK(m == TCS_M_START || m == TCS_M_END,
            "§4.10.20's shared offset getter was installed for a member that is not one of its three");
@@ -589,6 +589,7 @@ static JSValue js_tcs_set_start(JSContext *ctx, JSValueConst this_val, JSValueCo
 {
     TcsControl c;
     uint32_t start, end;
+    JSValue dir;
 
     if (!tcs_receiver(ctx, this_val, magic, "selectionStart", &c)) return JS_EXCEPTION;
     if (!c.is_textarea && !tcs_offsets_apply(c.st))
@@ -597,7 +598,9 @@ static JSValue js_tcs_set_start(JSContext *ctx, JSValueConst this_val, JSValueCo
     start = tcs_offset_operand(ctx, val);
     end = tcs_slot_offset(ctx, c.el, TCS_END);
     if (end < start) end = start;
-    tcs_set_selection_range(ctx, this_val, &c, tcs_off(start), tcs_off(end), tcs_slot_direction(c.el));
+    dir = tcs_slot_direction(c.el);
+    tcs_set_selection_range(ctx, this_val, &c, tcs_off(start), tcs_off(end), dir);
+    JS_FreeValue(ctx, dir);
     return JS_UNDEFINED;
 }
 
@@ -608,13 +611,16 @@ static JSValue js_tcs_set_start(JSContext *ctx, JSValueConst this_val, JSValueCo
 static JSValue js_tcs_set_end(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     TcsControl c;
+    JSValue dir;
 
     if (!tcs_receiver(ctx, this_val, magic, "selectionEnd", &c)) return JS_EXCEPTION;
     if (!c.is_textarea && !tcs_offsets_apply(c.st))
         return JS_ThrowDOMException(ctx, "InvalidStateError",
                                     "`selectionEnd` does not apply to an `input` in this state");
+    dir = tcs_slot_direction(c.el);
     tcs_set_selection_range(ctx, this_val, &c, tcs_off(tcs_slot_offset(ctx, c.el, TCS_START)),
-                            tcs_off(tcs_offset_operand(ctx, val)), tcs_slot_direction(c.el));
+                            tcs_off(tcs_offset_operand(ctx, val)), dir);
+    JS_FreeValue(ctx, dir);
     return JS_UNDEFINED;
 }
 

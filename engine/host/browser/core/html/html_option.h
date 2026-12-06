@@ -18,8 +18,8 @@
  * So `new Option("a", "b", true, false)` is an option whose `defaultSelected` is true, whose serialized markup
  * carries `selected`, and whose `selected` is FALSE — a state one boolean cannot hold.
  *
- * THE SLOT AND THE ATTRIBUTE ARE ONE READ, NOT TWO. Selectedness lives in the element's per-flow PROPERTY slot
- * (solver/attr_shadow.h's ATTR_SLOT_PROPERTY, the same place §4.10.5.1.15's checkedness and §4.10.18.1's dirty
+ * The slot and the attribute are one read, not two. Selectedness lives in the element's internal-slot record
+ * (core/dom/node.h's node_internal_slot, the same place §4.10.5.1.15's checkedness and §4.10.18.1's dirty
  * value flag live), and an ABSENT slot is the positive statement "nothing has overridden the attribute yet" —
  * so the read falls through to the attribute rather than to a default this file invented. That is what makes
  * the parser's `<option selected>` right with no write anywhere, and it is why a write that would not change

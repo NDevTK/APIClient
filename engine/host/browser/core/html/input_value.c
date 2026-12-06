@@ -93,8 +93,8 @@
 #include "solver/dom_cow.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-/* The two per-element slots this component keeps, in the per-flow property shadow the control's value already
-   used — so both TIME-TRAVEL: a forked arm's assignment and the files it selected are that flow's, and its
+/* The two per-element slots this component keeps, in the element's internal-slot record (node_internal_slot),
+   whose writes the flow's delta captures — so both TIME-TRAVEL: a forked arm's assignment and the files it selected are that flow's, and its
    sibling sees the markup's.
    THERE WAS A THIRD, recording the `type` state the value was sanitized in. It existed to let the getter
    compose a type change's two algorithms LAZILY, at read time, because §4.10.5's type change steps had no site
@@ -114,11 +114,11 @@ static int g_id_files_set = -1;
    back to the `value` content attribute (the reset algorithm, and the type-change branch that re-reads the
    attribute) — both of which drop the element's own value in the same step. So "the element holds a value" and
    "the dirty value flag is true" are one predicate, and stored twice they would be two that stop agreeing.
-   Answers the INDEX of that value in the property shadow, or -1 while the flag is false: one lookup, because
-   the flag and the value it guards are one entry and a second lookup could only disagree with the first. */
-static int iv_dirty(lxb_dom_element_t *el)
+   Answers that value, OWNED, or JS_UNINITIALIZED while the flag is false: one read, because the flag and the
+   value it guards are one internal slot and a second read could only disagree with the first. */
+static JSValue iv_dirty(lxb_dom_element_t *el)
 {
-    return attr_shadow_find(el, ATTR_SLOT_PROPERTY, NULL, IV_VALUE);
+    return node_internal_slot(lxb_dom_interface_node(el), IV_VALUE);
 }
 
 HtmlInputValueMode input_value_mode(HtmlInputState st)
@@ -150,7 +150,7 @@ static JSValue iv_content_attr(JSContext *ctx, lxb_dom_element_t *el, const char
     int si;
 
     if (!dom_attr_get_ns(el, NULL, "value")) return JS_NewString(ctx, fallback);
-    si = attr_shadow_find(el, ATTR_SLOT_ATTRIBUTE, NULL, "value");
+    si = attr_shadow_find(el, NULL, "value");
     if (si >= 0) return JS_DupValue(ctx, attr_shadow_opaque(si));
     a = (const char *)lxb_dom_element_get_attribute(el, (const lxb_char_t *)"value", 5, &len);
     return a ? JS_NewStringLen(ctx, a, len) : JS_NewStringLen(ctx, "", 0);
@@ -463,7 +463,7 @@ JSValue input_value_get(JSContext *ctx, JSValueConst wrap)
 {
     lxb_dom_element_t *el;
     HtmlInputState st = iv_state_of(wrap, &el);
-    int i;
+    JSValue own;
 
     DCHECK(st != INPUT_STATE_NONE, "§4.10.5.4's `value` getter ran on something that is not an `input` — the "
                                    "member is HTMLInputElement's and its brand check is the caller's");
@@ -472,7 +472,7 @@ JSValue input_value_get(JSContext *ctx, JSValueConst wrap)
     case INPUT_VALUE_MODE_VALUE:
         /* "On getting, return the CURRENT VALUE of the element" — and the DIRTY VALUE FLAG is what decides
            which of the two candidates that is. */
-        i = iv_dirty(el);
+        own = iv_dirty(el);
         /* THE STORED VALUE IS RETURNED AS IT STANDS, with no algorithm run over it. Every operation that gives
            the element a value of its own sanitizes AT THE ASSIGNMENT under the state it is assigned in
            (§4.10.5.4's setter step 4), and §4.10.5's type change steps re-sanitize it under the new state at
@@ -480,7 +480,7 @@ JSValue input_value_get(JSContext *ctx, JSValueConst wrap)
            has run, and sanitizing again here could only re-run the current state's algorithm over its own
            output. This used to be a lazy re-sanitize keyed off a recorded state, which was the composition
            performed at READ time because moment 3 had no site; the hook is that site. */
-        if (i >= 0) return JS_DupValue(ctx, attr_shadow_opaque(i));
+        if (!JS_IsUninitialized(own)) return own;
         /* The flag is false, so §4.10.5.1's `value` CONTENT ATTRIBUTE steps decide the element's value: it IS
            that attribute (or the empty string), sanitized — which is what those steps store at every change to
            it, and therefore what the element's value is at every moment between them. */
@@ -551,7 +551,7 @@ void input_value_set_relevant(JSContext *ctx, JSValueConst wrap, JSValueConst va
     /* Storing the element's own value IS setting the dirty value flag — see iv_dirty — which is §4.10.20's
        step 2. The sanitization the `value` setter runs at its step 4 is deliberately NOT run here; see the
        header. */
-    dom_cow_set_prop_taint(ctx, el, IV_VALUE, val);
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_VALUE, val);
 }
 
 bool input_value_user_types(JSContext *ctx, JSValueConst wrap)
@@ -588,7 +588,7 @@ void input_value_user_edit(JSContext *ctx, JSValueConst wrap, const char *src, c
     typed = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, idl_member_types("HTMLInputElement", "value"),
                          JS_UNDEFINED);
     now = iv_sanitize(ctx, el, st, typed, NULL);
-    dom_cow_set_prop_taint(ctx, el, IV_VALUE, now);
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_VALUE, now);
     JS_FreeValue(ctx, now);
     /* §4.10.20's clamp runs whenever the relevant value changes; the cursor stands after the last character
        typed. Every free-text state has a text entry cursor. */
@@ -618,7 +618,7 @@ JSValue input_value_set(JSContext *ctx, JSValueConst wrap, JSValueConst val)
            source. */
         if (has_cursor) old = input_value_get(ctx, wrap);              /* step 1 */
         now = iv_sanitize(ctx, el, st, JS_DupValue(ctx, val), NULL);
-        dom_cow_set_prop_taint(ctx, el, IV_VALUE, now);
+        node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_VALUE, now);
         JS_FreeValue(ctx, now);
         if (has_cursor) {
             /* §4.10.20's clamp, which runs "whenever the relevant value changes" and preserves a selection
@@ -730,9 +730,9 @@ static HtmlInputState iv_type_state_of(const char *val, size_t len)
  * candidates are §4.10.5.1's, chosen by the dirty value flag, exactly as the getter chooses them. OWNED. */
 static JSValue iv_value_under(JSContext *ctx, lxb_dom_element_t *el, HtmlInputState was)
 {
-    int i = iv_dirty(el);
+    JSValue own = iv_dirty(el);
 
-    if (i >= 0) return JS_DupValue(ctx, attr_shadow_opaque(i));
+    if (!JS_IsUninitialized(own)) return own;
     return iv_sanitize(ctx, el, was, iv_content_attr(ctx, el, ""), NULL);
 }
 
@@ -741,7 +741,7 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
 {
     HtmlInputState was, now;
     HtmlInputValueMode mwas, mnow;
-    int i;
+    JSValue own;
 
     if (ns != NULL || !local || strcmp(local, "type") != 0) return;
     now = html_form_input_state(lxb_dom_interface_node(el));
@@ -792,9 +792,8 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
            answers sanitize(state, `value` content attribute or ""), which is what the first half of this step
            just stored. Storing it as well would be the second copy that stops agreeing: it would also stop the
            value tracking later writes to that attribute, which a false dirty value flag is exactly what makes
-           it do. `JS_UNDEFINED` through the property-taint chokepoint is that clear, captured for the flow's
-           delta like every other DOM write. */
-        dom_cow_set_prop_taint(ctx, el, IV_VALUE, JS_UNDEFINED);
+           it do. Clearing the internal slot is that write, captured for the flow's delta like every other. */
+        node_internal_slot_clear(ctx, lxb_dom_interface_node(el), IV_VALUE);
     } else if (mwas != INPUT_VALUE_MODE_FILENAME && mnow == INPUT_VALUE_MODE_FILENAME) {
         /* STEP 3: "Otherwise, if the previous state of the element's type attribute put the value IDL attribute
            in any mode other than the filename mode, and the new state of the element's type attribute puts the
@@ -805,7 +804,7 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
         JSValue empty = JS_NewStringLen(ctx, "", 0);
 
         CHECK(!JS_IsException(empty), "input: the empty string could not be allocated for §4.10.5's step 3");
-        dom_cow_set_prop_taint(ctx, el, IV_VALUE, empty);
+        node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_VALUE, empty);
         JS_FreeValue(ctx, empty);
     }
 
@@ -816,12 +815,12 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
        same composition arriving at the moment the standard's own step 2 says it should. iv_sanitize answers a
        value unchanged for every state that defines no algorithm, so "if one is defined" is its own switch and
        not a condition restated here. */
-    i = iv_dirty(el);
-    if (i >= 0) {
+    own = iv_dirty(el);
+    if (!JS_IsUninitialized(own)) {
         bool changed = false;
-        JSValue now_v = iv_sanitize(ctx, el, now, JS_DupValue(ctx, attr_shadow_opaque(i)), &changed);
+        JSValue now_v = iv_sanitize(ctx, el, now, own, &changed);
 
-        if (changed) dom_cow_set_prop_taint(ctx, el, IV_VALUE, now_v);
+        if (changed) node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_VALUE, now_v);
         JS_FreeValue(ctx, now_v);
     }
     /* STEPS 7-9 — the text entry cursor, which belongs to §4.10.20 and is that component's to answer: whether
@@ -837,7 +836,7 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
 /* ---- §4.10.5.1.17's LIST OF SELECTED FILES, and §4.10.5.4's `files` ------------------------------------------
  *
  * "The input element represents a list of selected files, each file consisting of a filename, a file type, and
- * a file body." The list is per-element state and lives in the same per-flow property shadow as the value, so a
+ * a file body." The list is per-element state and lives in the same internal-slot record as the value, so a
  * flow that drives a selection has one and its sibling has the markup's empty one.
  *
  * IT IS HELD AS THE FileList ITSELF, not as a list this file would wrap on each read, because §4.10.5.4 makes
@@ -845,13 +844,13 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
  * must be returned until the list of selected files changes." A fresh wrapper per read would make
  * `input.files === input.files` false. */
 
-/* The element's list, BORROWED from the shadow, or JS_UNDEFINED when nothing has ever given this element one —
-   which is the empty list, and is why every reader below asks file_list_* rather than branching on it. */
+/* The element's list, OWNED, or JS_UNDEFINED when nothing has ever given this element one — which is the empty
+   list, and is why every reader below asks file_list_* rather than branching on it. */
 static JSValue iv_files_slot(lxb_dom_element_t *el)
 {
-    int i = attr_shadow_find(el, ATTR_SLOT_PROPERTY, NULL, IV_FILES);
+    JSValue v = node_internal_slot(lxb_dom_interface_node(el), IV_FILES);
 
-    return i < 0 ? JS_UNDEFINED : attr_shadow_opaque(i);
+    return JS_IsUninitialized(v) ? JS_UNDEFINED : v;
 }
 
 /* REPLACE the element's list. The per-flow chokepoint, so the selection reverts with every other write this
@@ -862,7 +861,7 @@ static void iv_files_store(JSContext *ctx, lxb_dom_element_t *el, JSValueConst f
            "an input's list of selected files was set to something that is not a FileList — §4.10.5.4's setter "
            "and §4.10.5.1.17's update the file selection are the only two writers and both brand what they are "
            "given");
-    dom_cow_set_prop_taint(ctx, el, IV_FILES, files);
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_FILES, files);
 }
 
 /* THE ELEMENT, asserted to be in the state whose algorithms these are. NULL for anything else, which is the
@@ -881,15 +880,26 @@ static lxb_dom_element_t *iv_file_control(JSValueConst wrap)
 uint32_t input_files_count(JSContext *ctx, JSValueConst wrap)
 {
     lxb_dom_element_t *el = iv_file_control(wrap);
+    JSValue held;
+    uint32_t n;
 
-    return el ? file_list_length(ctx, iv_files_slot(el)) : 0;
+    if (!el) return 0;
+    held = iv_files_slot(el);
+    n = file_list_length(ctx, held);
+    JS_FreeValue(ctx, held);
+    return n;
 }
 
 JSValue input_files_item(JSContext *ctx, JSValueConst wrap, uint32_t i)
 {
     lxb_dom_element_t *el = iv_file_control(wrap);
+    JSValue held, item;
 
-    return el ? file_list_item(ctx, iv_files_slot(el), i) : JS_UNDEFINED;
+    if (!el) return JS_UNDEFINED;
+    held = iv_files_slot(el);
+    item = file_list_item(ctx, held, i);
+    JS_FreeValue(ctx, held);
+    return item;
 }
 
 JSValue input_files_get(JSContext *ctx, JSValueConst wrap)
@@ -904,7 +914,7 @@ JSValue input_files_get(JSContext *ctx, JSValueConst wrap)
        state and to no other, and a page tells that null from an empty list. */
     if (st != INPUT_STATE_FILE || !el) return JS_NULL;
     held = iv_files_slot(el);
-    if (!JS_IsUndefined(held)) return JS_DupValue(ctx, held);
+    if (!JS_IsUndefined(held)) return held;
     /* THE EMPTY LIST IS AN OBJECT TOO, and it is minted once and STORED — "the same object must be returned
        until the list of selected files changes", so a control nothing has selected into still answers the same
        FileList on every read. Storing it on a READ is the [SameObject] cache every live collection in this
@@ -917,13 +927,17 @@ JSValue input_files_get(JSContext *ctx, JSValueConst wrap)
 void input_files_clear(JSContext *ctx, JSValueConst wrap)
 {
     lxb_dom_element_t *el = iv_file_control(wrap);
-    JSValue fresh;
+    JSValue held, fresh;
+    uint32_t n;
 
     if (!el) return;
     /* EMPTYING AN EMPTY LIST CHANGES NOTHING, and §4.10.5.4 makes that observable: storing a fresh empty list
        here would change the object `input.files` answers with across an assignment that selected and
        deselected nothing. */
-    if (file_list_length(ctx, iv_files_slot(el)) == 0) return;
+    held = iv_files_slot(el);
+    n = file_list_length(ctx, held);
+    JS_FreeValue(ctx, held);
+    if (n == 0) return;
     fresh = file_list_new_empty(ctx);
     iv_files_store(ctx, el, fresh);
     JS_FreeValue(ctx, fresh);

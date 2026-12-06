@@ -200,9 +200,6 @@ void dom_cow_parse_release(lxb_html_tree_t *tree);
    place; a shared tree's under capture is unlinked, captured, and stays its creation record's. It runs none of
    DOM §4.2.3 remove's steps, as tree construction ran no insert for it. */
 void dom_cow_parse_discard(lxb_dom_node_t *node, DomParseRootKind kind);
-/* A DOM PROPERTY's taint (textContent and its kind): the value half is already captured as Text nodes by the
-   insert/remove chokepoints, so this captures the taint shadow so it reverts with them. JS_UNDEFINED clears. */
-void dom_cow_set_prop_taint(JSContext *ctx, lxb_dom_element_t *el, const char *name, JSValueConst opaque);
 
 /* FLOW-PRIVATE TREE OPERATIONS — writes to a tree a parse or a document creation built and nothing else has seen,
    which its own destroyer frees outside any delta. Lexbor captures none of them because every node in the tree

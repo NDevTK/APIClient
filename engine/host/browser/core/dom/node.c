@@ -5343,11 +5343,12 @@ static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
         }
         if (!node_has_children_as_text(n)) return JS_STEP_DONE;
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) {
-            int si = attr_shadow_find(lxb_dom_interface_element(n), ATTR_SLOT_PROPERTY, NULL, "textContent");
-            if (si >= 0) {
+            JSValue parked = node_internal_slot(n, "textContent");
+
+            if (!JS_IsUninitialized(parked)) {
                 /* A source parked here as TEXT comes back as the same concolic, not as the bytes its shape
                    wrote into the tree — that is what keeps it solvable at a later sink. */
-                *presult = JS_DupValue(ctx, attr_shadow_opaque(si));
+                *presult = parked;
                 return JS_STEP_DONE;
             }
         }
@@ -5458,14 +5459,15 @@ int node_string_replace_all_start(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAll
     lxb_dom_node_t *text = NULL;
 
     DCHECK(n != NULL && node_has_children_as_text(n), "string replace all was asked within no parent");
-    if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
-        dom_cow_set_prop_taint(ctx, lxb_dom_interface_element(n), "textContent",
-                               concolic_is(val) ? val : JS_UNDEFINED);
+    if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && concolic_is(val))
+        node_internal_slot_set(ctx, n, "textContent", val);
+    else if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
+        node_internal_slot_clear(ctx, n, "textContent");
     if (JS_IsUndefined(val)) {
         str = "";
     } else if (concolic_is(val)) {
-        /* Unknown external input has no bytes: the SHAPE is what the Text node carries while the shadow above
-           carries the value. */
+        /* Unknown external input has no bytes: the SHAPE is what the Text node carries while the internal slot
+           above carries the value. */
         str = concolic_shape_c(val);
         if (!str) str = "";
         len = strlen(str);
@@ -5714,6 +5716,54 @@ JSValueConst node_internal_slots(lxb_dom_node_t *n)
         CHECK(!JS_IsException(w->slots), "a node's internal-slot record could not be allocated");
     }
     return w->slots;
+}
+
+JSValue node_internal_slot(const lxb_dom_node_t *n, const char *name)
+{
+    JSValueConst slots = node_internal_slots_peek(n);
+    JSContext *realm;
+    JSValue v;
+    JSAtom at;
+    int r;
+
+    DCHECK(name != NULL && *name, "an internal slot was read with no name");
+    if (!JS_IsObject(slots)) return JS_UNINITIALIZED;
+    realm = node_wrap_rec(n)->realm;
+    at = JS_NewAtom(realm, name);
+    CHECK(at != JS_ATOM_NULL, "an internal slot's name could not be interned");
+    r = JS_GetOwnSlot(realm, &v, slots, at);
+    JS_FreeAtom(realm, at);
+    DCHECKF(r >= 0, "reading internal slot %s threw — the record has no prototype, accessor or Proxy", name);
+    return r == 1 ? v : JS_UNINITIALIZED;
+}
+
+void node_internal_slot_set(JSContext *ctx, lxb_dom_node_t *n, const char *name, JSValueConst v)
+{
+    JSValueConst slots = node_internal_slots(n);
+    JSAtom at;
+
+    DCHECK(name != NULL && *name, "an internal slot was written with no name");
+    DCHECK(!JS_IsUndefined(v) && !JS_IsUninitialized(v),
+           "an internal slot was written with undefined — clearing is node_internal_slot_clear, a separate state");
+    at = JS_NewAtom(ctx, name);
+    CHECK(at != JS_ATOM_NULL, "an internal slot's name could not be interned");
+    CHECK(JS_DefinePropertyValue(ctx, slots, at, JS_DupValue(ctx, v), JS_PROP_C_W_E) >= 0,
+          "an internal slot could not be written to its record, which nothing but this engine can reach, freeze "
+          "or give a prototype");
+    JS_FreeAtom(ctx, at);
+}
+
+void node_internal_slot_clear(JSContext *ctx, lxb_dom_node_t *n, const char *name)
+{
+    JSValueConst slots = node_internal_slots_peek(n);
+    JSAtom at;
+
+    DCHECK(name != NULL && *name, "an internal slot was cleared with no name");
+    if (!JS_IsObject(slots)) return;
+    at = JS_NewAtom(ctx, name);
+    CHECK(at != JS_ATOM_NULL, "an internal slot's name could not be interned");
+    CHECK(JS_DeleteProperty(ctx, slots, at, 0) >= 0, "an internal slot could not be removed from its record");
+    JS_FreeAtom(ctx, at);
 }
 
 /* Releases node `n`'s wrapper record: neuters the wrapper, drops the record's references through `rt`, and
@@ -6359,21 +6409,10 @@ void node_install_protos(JSContext *ctx)
             /* §4.12 `interface CDATASection : Text` — no members of its own.
                §4.13 Interface ProcessingInstruction — `target` and the SEVEN attribute-map members, which is
                everything §4.13 declares on the prototype. The map itself is the component above.
-               WHAT THE RESIDUAL THAT STOOD HERE GOT WRONG, recorded because its reasoning is what the next
-               reader would otherwise copy. Its WHAT-IS-NOT-COVERED clause was exactly right, quotation
-               included, and its WHAT-THE-NEXT-DIFF-BUILDS clause was two claims of which one was true and one
-               was a wrong conclusion drawn from it. TRUE: solver/dom_cow.h's `dom_cow_set_prop_taint` takes an
-               `lxb_dom_element_t *`, so a processing instruction cannot reach it. FALSE: that no store existed.
-               Per-node platform state in this engine is a hidden slot on the node's WRAPPER — the store
-               core/html/html_script.c keeps HTML §4.12.1.1's three flags in and core/html/custom_elements.c keeps
-               DOM §4.9's is value in — and a JS value in a slot is a property write the per-flow COW delta
-               captures already, which is the whole of what the clause asked a new mechanism to provide.
-               ITS SECOND CLAIM WAS THAT THE MAP MUST BE MATERIALIZED AT EVERY CREATION SITE, and that is
-               unbuildable from this file and would have been wrong if it were not: a processing instruction is
-               created by the Lexbor factory at three places, and two of them — core/xml/xml_tree.c's XML parse
-               and document.c's createProcessingInstruction — are outside this component. A map materialized
-               only where §4.13's own constructor runs would answer the EMPTY map for every PI a document was
-               parsed with, which is the entire population these members exist for. The component above states
+               The map is per-node state held as a JS value on a hidden slot, which the per-flow delta captures
+               like any property write. It is not materialized at creation: a processing instruction is created
+               by the Lexbor factory at three places, two of them (core/xml/xml_tree.c's XML parse and
+               document.c's createProcessingInstruction) outside this component, so the component above states
                the invariant that makes an absent slot exact instead.
                WHAT IS STILL NOT COVERED, and is a residual of its own at the interface object below:
                §4.13's `constructor(DOMString target, optional DOMString data = "")`. It is NOT blocked on

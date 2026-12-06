@@ -15,7 +15,6 @@
 #include "core/dom/node.h"
 #include "core/html/html_form.h"
 #include "core/html/html_option.h"
-#include "solver/attr_shadow.h"
 #include "solver/concolic.h"
 #include "solver/dom_cow.h"
 
@@ -46,14 +45,12 @@ static bool opt_tag_is(const lxb_dom_node_t *n, const char *name)
    that would answer `true` for it. */
 static bool opt_slot(const lxb_dom_element_t *opt, const char *name, bool *out)
 {
-    int i = attr_shadow_find(opt, ATTR_SLOT_PROPERTY, NULL, name);
-    JSValue v;
+    JSValue v = node_internal_slot(lxb_dom_interface_node(opt), name);
 
-    if (i < 0) return false;
-    v = attr_shadow_opaque(i);
+    if (JS_IsUninitialized(v)) return false;
     DCHECK(JS_IsBool(v), "§4.10.10's selectedness or dirtiness slot holds something that is not a boolean — "
                          "this component is the only writer of either, so a value of another type means a "
-                         "second writer exists or the (element, property) shadow handed back another slot's");
+                         "second writer exists or the internal-slot record handed back another slot's");
     *out = JS_VALUE_GET_BOOL(v) != 0;
     return true;
 }
@@ -85,7 +82,7 @@ void html_option_set_selectedness(JSContext *ctx, lxb_dom_element_t *opt, bool o
        size is the number of times the page looked rather than the number of things it changed. */
     if (html_option_selectedness(opt) == on) return;
     b = JS_NewBool(ctx, on);
-    dom_cow_set_prop_taint(ctx, opt, OPT_SELECTEDNESS, b);   /* BORROWED by the shadow, which dups it */
+    node_internal_slot_set(ctx, lxb_dom_interface_node(opt), OPT_SELECTEDNESS, b);
     JS_FreeValue(ctx, b);
 }
 
@@ -100,7 +97,7 @@ bool html_option_dirtiness(const lxb_dom_element_t *opt)
 static void option_set_dirtiness(JSContext *ctx, lxb_dom_element_t *opt)
 {
     if (html_option_dirtiness(opt)) return;
-    dom_cow_set_prop_taint(ctx, opt, OPT_DIRTINESS, JS_TRUE);
+    node_internal_slot_set(ctx, lxb_dom_interface_node(opt), OPT_DIRTINESS, JS_TRUE);
 }
 
 /* §4.10.10's attribute change steps — see the header for the sentence they are. */
@@ -317,14 +314,14 @@ static JSValue js_option_factory(JSContext *ctx, JSValueConst this_val, int argc
            "option element is");
 
     /* Step 3. THE TEXT CROSSES AS THE VALUE: `new Option(row.label, row.id)` over an API reply carries what the
-       run learned, so an unknown external input keeps its provenance in the (element, "textContent") shadow
+       run learned, so an unknown external input keeps its provenance in the element's "textContent" internal slot
        while the Text node holds the shape — the same pair DOM §4.4's `textContent` setter writes, and the same
        one core/dom/node.c's getter reads back. */
     if (concolic_is(argv[0])) {
         str = concolic_shape_c(argv[0]);
         if (!str) str = "";
         len = strlen(str);
-        if (len) dom_cow_set_prop_taint(ctx, el, "textContent", argv[0]);
+        if (len) node_internal_slot_set(ctx, lxb_dom_interface_node(el), "textContent", argv[0]);
     } else {
         DCHECK(JS_IsString(argv[0]),
                "§4.10.10's `text` argument reached the body unconverted — the IDL declaration is what converts "

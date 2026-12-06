@@ -20,13 +20,10 @@
  * attacker string can be stashed in (`s.nonce = location.hash.slice(1)`), which is why the slot holds a JS
  * VALUE and not bytes: the triple has to survive the round trip like every other DOM string slot's does.
  *
- * WHERE THE SLOT LIVES, AND WHY IT IS NOT THE WRAPPER. It is the per-flow named-slot shadow
- * (solver/attr_shadow.h's ATTR_SLOT_PROPERTY), written through solver/dom_cow.h — the same place §4.10.5.1's
- * element's value lives, and for the same three reasons: the value is a STRING a source can be stashed in, it
- * must TIME-TRAVEL so a forked arm's assignment is that arm's alone, and the shadow is keyed on the Lexbor
- * element so the attribute change steps below can write it with no wrapper in hand. A slot on the wrapper is
- * right for a BOOLEAN nothing can taint (HTML §4.12.1.1's `already started` is one); it is the wrong home for a value
- * a page computes. */
+ * Where the slot lives: in the element's internal-slot record (core/dom/node.h's node_internal_slot), the same
+ * place §4.10.5.1's element's value lives, and for the same three reasons: the value is a STRING a source can be
+ * stashed in, it must TIME-TRAVEL so a forked arm's assignment is that arm's alone, and the record needs no
+ * wrapper, so the attribute change steps below can write it with only the element in hand. */
 #ifndef ENGINE_HOST_BROWSER_CORE_HTML_NONCE_ATTRIBUTE_H
 #define ENGINE_HOST_BROWSER_CORE_HTML_NONCE_ATTRIBUTE_H
 
