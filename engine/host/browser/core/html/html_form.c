@@ -2974,6 +2974,14 @@ bool html_form_input_is_mutable(JSContext *ctx, JSValueConst wrap)
     return !(input_readonly_applies(st) && has_attr(lxb_dom_interface_element(n), "readonly"));
 }
 
+bool html_form_textarea_is_mutable(JSContext *ctx, JSValueConst wrap)
+{
+    lxb_dom_node_t *n = node_of(wrap);
+
+    DCHECK(html_form_is_textarea(n), "§4.10.11's mutability was asked of something that is not a `textarea`");
+    return !html_form_control_is_disabled(ctx, wrap) && !has_attr(lxb_dom_interface_element(n), "readonly");
+}
+
 /* ---- what the entry list reads off a control ---------------------------------------------------------------
  * §4.10.22.4 walks controls it never received as a receiver, so the two pieces of state a control's entry is
  * made of are reachable by ELEMENT rather than only through the IDL accessor installed on its prototype. The

@@ -48,6 +48,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <lexbor/dom/dom.h>
@@ -64,6 +65,7 @@
 #include "core/dom/element_view.h"
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
+#include "core/dom/slot.h"
 #include "core/events/event_target.h"
 #include "core/events/focus_event.h"
 #include "core/frame/navigation.h"
@@ -1780,6 +1782,315 @@ JSValue focus_focused_element(JSContext *ctx)
         return JS_NULL;
     }
     return area;
+}
+
+JSValue focus_key_event_target(JSContext *ctx)
+{
+    JSValue area;
+    lxb_dom_node_t *doc, *el;
+    int kind;
+
+    DCHECK(g_ready, "a key event's target was asked for before focus_init declared §6.6");
+    currently_focused_area(ctx, &kind, &area);
+    if (kind == FA_ELEMENT) return area;
+    if (kind == FA_NONE) return JS_NULL;
+    /* The viewport, whose DOM anchor is its Document. */
+    doc = node_of(area);
+    DCHECK(doc != NULL && doc->type == LXB_DOM_NODE_TYPE_DOCUMENT,
+           "a focused viewport answered with a DOM anchor that is not its Document");
+    el = document_body_of(doc);
+    if (!el) el = document_document_element_of(doc);
+    JS_FreeValue(ctx, area);
+    return el ? node_wrap(document_active_realm_of(doc), el) : JS_NULL;
+}
+
+/* ---- HTML §6.6.5 Sequential focus navigation ---------------------------------------------------------------
+ *
+ * The order is HTML §6.6.2 Data model's flattened tabindex-ordered focus navigation scope of the Document, built
+ * per request from the tree as the running flow sees it: it is derived, so nothing is cached across a write.
+ * Named residual. Not covered: a popover trigger as a focus navigation scope owner (this engine records no
+ * popover trigger), the sequential focus navigation starting point (never set: a click and a fragment navigation
+ * do not set it), a content navigable another instance holds (searched as holding no candidate), and the
+ * algorithm's last step for a null candidate (focus moves to the user agent's own controls). Next diff builds the
+ * starting point, set by the person's click and by navigating to a fragment. Absence shows as: Tab after a
+ * click on a non-focusable spot starting from the focused element rather than from the click. */
+
+typedef struct { lxb_dom_node_t **v; size_t n, cap; } SfnList;
+
+static void sfn_push(SfnList *l, lxb_dom_node_t *n)
+{
+    if (l->n == l->cap) {
+        size_t cap = l->cap ? 2 * l->cap : 16;
+        lxb_dom_node_t **grown = realloc(l->v, cap * sizeof *grown);
+
+        CHECK(grown != NULL, "focus: OOM building HTML §6.6.5's sequential focus navigation order");
+        l->v = grown;
+        l->cap = cap;
+    }
+    l->v[l->n++] = n;
+}
+
+/* §6.6.2's focus navigation scope owner: a Document, a shadow host or a slot. */
+static bool sfn_is_scope_owner(JSContext *ctx, lxb_dom_node_t *n)
+{
+    if (n->type == LXB_DOM_NODE_TYPE_DOCUMENT) return true;
+    return n->type == LXB_DOM_NODE_TYPE_ELEMENT &&
+           (slot_is(n) || shadow_root_of_element(ctx, lxb_dom_interface_element(n)) != NULL);
+}
+
+/* The next element of `root`'s tree after `n` in tree order, not entering a shadow host's children: those are
+   slotted, so §6.6.2's associated focus navigation owner of each is its assigned slot (step 2), never the owner
+   of the host. */
+static lxb_dom_node_t *sfn_next(JSContext *ctx, lxb_dom_node_t *n, lxb_dom_node_t *root)
+{
+    if (n->first_child && (n->type != LXB_DOM_NODE_TYPE_ELEMENT ||
+                           shadow_root_of_element(ctx, lxb_dom_interface_element(n)) == NULL))
+        return n->first_child;
+    for (; n != root; n = n->parent) {
+        if (n->next) return n->next;
+    }
+    return NULL;
+}
+
+/* §6.6.2's focus navigation scope of `owner`, in tree order: the elements whose associated focus navigation owner
+   it is. A Document's are below its document element (whose own parent is no element), a shadow host's are its
+   shadow tree's, and a slot's are the elements assigned to it and the elements below them. */
+static void sfn_scope(JSContext *ctx, lxb_dom_node_t *owner, SfnList *out)
+{
+    lxb_dom_node_t *roots[1], *root, *n;
+    size_t i, nroots;
+
+    if (owner->type == LXB_DOM_NODE_TYPE_DOCUMENT) {
+        roots[0] = document_document_element_of(owner);
+        nroots = roots[0] ? 1 : 0;
+    } else if (slot_is(owner)) {
+        nroots = slot_assigned_count(ctx, owner);
+        for (i = 0; i < nroots; i++) {
+            root = slot_assigned_at(ctx, owner, i);
+            if (root->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
+            for (n = root; n; n = sfn_next(ctx, n, root))
+                if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) sfn_push(out, n);
+        }
+        return;
+    } else {
+        roots[0] = shadow_root_of_element(ctx, lxb_dom_interface_element(owner));
+        nroots = 1;
+    }
+    for (i = 0; i < nroots; i++) {
+        root = roots[i];
+        for (n = sfn_next(ctx, root, root); n; n = sfn_next(ctx, n, root))
+            if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) sfn_push(out, n);
+    }
+}
+
+/* §6.6.2's tabindex-ordered focus navigation scope of `owner`: the scope owners and focusable areas of its scope
+   whose tabindex value is not negative, those with a positive value first by value (§6.6.3's rules for a value
+   greater than zero, ties in shadow-including tree order), then the rest in shadow-including tree order. */
+static void sfn_tabindex_ordered(JSContext *ctx, lxb_dom_node_t *owner, SfnList *out)
+{
+    SfnList scope = { 0 };
+    size_t i, j, first_rest;
+
+    sfn_scope(ctx, owner, &scope);
+    for (i = 0; i < scope.n; i++) {
+        lxb_dom_node_t *n = scope.v[i];
+        JSValue wrap;
+        long long ti;
+        bool has = tabindex_value(n, &ti), keep;
+
+        if (has && ti < 0) continue;
+        keep = sfn_is_scope_owner(ctx, n);
+        if (!keep) {
+            wrap = node_wrap(ctx, n);
+            keep = el_is_focusable_area(ctx, wrap);
+            JS_FreeValue(ctx, wrap);
+        }
+        if (keep) sfn_push(out, n);
+    }
+    free(scope.v);
+    /* A stable insertion sort of the positive values to the front, which keeps tree order among equal values. */
+    first_rest = 0;
+    for (i = 0; i < out->n; i++) {
+        long long ti;
+        lxb_dom_node_t *n = out->v[i];
+
+        if (!tabindex_value(n, &ti) || ti <= 0) continue;
+        for (j = i; j > first_rest; j--) {
+            long long tj;
+
+            if (tabindex_value(out->v[j - 1], &tj) && tj > 0 && tj <= ti) break;
+            out->v[j] = out->v[j - 1];
+        }
+        out->v[j] = n;
+        first_rest++;
+    }
+}
+
+/* §6.6.2's flattened tabindex-ordered focus navigation scope of the Document `doc`, its algorithm's recursion on
+   an explicit stack of levels: an owner that is not a focusable area is replaced by its own flattened scope, and
+   one that is is followed by it. */
+typedef struct { SfnList items; size_t at; } SfnLevel;
+
+static SfnLevel *sfn_enter(JSContext *ctx, SfnLevel *stack, size_t *depth, size_t *cap, lxb_dom_node_t *owner)
+{
+    if (*depth == *cap) {
+        *cap = *cap ? 2 * *cap : 4;
+        stack = realloc(stack, *cap * sizeof *stack);
+        CHECK(stack != NULL, "focus: OOM flattening HTML §6.6.2's focus navigation scopes");
+    }
+    stack[*depth] = (SfnLevel){ { 0 }, 0 };
+    sfn_tabindex_ordered(ctx, owner, &stack[*depth].items);
+    (*depth)++;
+    return stack;
+}
+
+static void sfn_flattened(JSContext *ctx, lxb_dom_node_t *doc, SfnList *out)
+{
+    size_t depth = 0, cap = 0;
+    SfnLevel *stack = sfn_enter(ctx, NULL, &depth, &cap, doc);
+
+    while (depth) {
+        SfnLevel *l = &stack[depth - 1];
+        lxb_dom_node_t *item;
+        JSValue wrap;
+
+        if (l->at == l->items.n) {
+            free(l->items.v);
+            depth--;
+            continue;
+        }
+        item = l->items.v[l->at++];
+        if (!sfn_is_scope_owner(ctx, item)) {
+            sfn_push(out, item);
+            continue;
+        }
+        wrap = node_wrap(ctx, item);
+        if (el_is_focusable_area(ctx, wrap)) sfn_push(out, item);
+        JS_FreeValue(ctx, wrap);
+        stack = sfn_enter(ctx, stack, &depth, &cap, item);
+    }
+    free(stack);
+}
+
+/* §6.6.5's suitable sequentially focusable area: a focusable area whose DOM anchor is not inert and is
+   sequentially focusable (el_is_sequentially_focusable reads inertness through el_is_focusable_area). */
+static bool sfn_suitable(JSContext *ctx, lxb_dom_node_t *n)
+{
+    JSValue wrap;
+    bool ok;
+
+    if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
+    wrap = node_wrap(ctx, n);
+    ok = el_is_sequentially_focusable(ctx, wrap);
+    JS_FreeValue(ctx, wrap);
+    return ok;
+}
+
+/* §6.6.5's sequential navigation search algorithm's table, for a starting point in `realm`'s active document:
+   `start` the starting point's DOM anchor, or NULL for "starting point is a navigable". Answers the candidate's
+   node or NULL; its step 2 (a navigable container candidate) is the caller's. */
+static lxb_dom_node_t *sfn_search(JSContext *realm, lxb_dom_node_t *start, bool forward)
+{
+    lxb_dom_node_t *doc = lxb_dom_interface_node(document_associated(realm)), *found = NULL, *n;
+    SfnList order = { 0 };
+    size_t i, at = SIZE_MAX;
+
+    sfn_flattened(realm, doc, &order);
+    for (i = 0; start && i < order.n; i++)
+        if (order.v[i] == start) at = i;
+    if (!start || at != SIZE_MAX) {
+        /* The navigable row, and the sequential selection mechanism. */
+        size_t from = !start ? 0 : at + 1;
+
+        if (forward) {
+            for (i = from; i < order.n && !found; i++)
+                if (sfn_suitable(realm, order.v[i])) found = order.v[i];
+        } else {
+            for (i = !start ? order.n : at; i > 0 && !found; i--)
+                if (sfn_suitable(realm, order.v[i - 1])) found = order.v[i - 1];
+        }
+        free(order.v);
+        return found;
+    }
+    free(order.v);
+    /* The DOM selection mechanism: the suitable area nearest after (before) the starting point in
+       shadow-including tree order. */
+    if (forward) {
+        for (n = shadow_root_next_in_shadow_including(realm, start, doc); n;
+             n = shadow_root_next_in_shadow_including(realm, n, doc))
+            if (sfn_suitable(realm, n)) return n;
+        return NULL;
+    }
+    for (n = doc; n && n != start; n = shadow_root_next_in_shadow_including(realm, n, doc))
+        if (sfn_suitable(realm, n)) found = n;
+    return found;
+}
+
+/* The algorithm's loop over its starting points, with the search's step 2 on one stack of (realm, navigable
+   container) pairs: the containers the focused area is nested through, then the ones a candidate is searched
+   into. A search that answers null in a container's document goes on past that container in its parent's. */
+typedef struct { JSContext *realm; lxb_dom_node_t *container; } SfnUp;
+
+static SfnUp *sfn_up(SfnUp *up, size_t *n, JSContext *realm, lxb_dom_node_t *container)
+{
+    up = realloc(up, (*n + 1) * sizeof *up);
+    CHECK(up != NULL, "focus: OOM recording a navigable container of HTML §6.6.5's search");
+    up[*n] = (SfnUp){ realm, container };
+    (*n)++;
+    return up;
+}
+
+JSValue focus_sequential_navigation(JSContext *ctx, bool forward, JSContext **prealm)
+{
+    SfnUp *up = NULL;
+    size_t depth = 0;
+    JSContext *realm = top_traversable_realm(ctx), *inner;
+    lxb_dom_node_t *start, *candidate;
+    int kind;
+    JSValue area;
+
+    DCHECK(g_ready, "HTML §6.6.5's sequential focus navigation ran before focus_init declared §6.6");
+    DCHECK(realm != NULL, "the person's sequential focus navigation reached a document whose top-level "
+                          "traversable another instance holds — the person's keys go to the top-level document");
+    /* Step 1: the currently focused area of the top-level traversable. */
+    for (;;) {
+        area = focused_area_of(realm, &kind);
+        inner = kind == FA_ELEMENT ? content_navigable_realm(realm, area) : NULL;
+        if (!inner) break;
+        up = sfn_up(up, &depth, realm, node_of(area));
+        JS_FreeValue(realm, area);
+        realm = inner;
+    }
+    /* The viewport's DOM anchor is the Document, which is in no sequential focus navigation order, so the DOM
+       selection mechanism takes the search from the start of the tree. */
+    start = kind == FA_ELEMENT ? node_of(area) : lxb_dom_interface_node(document_associated(realm));
+    JS_FreeValue(realm, area);
+    for (;;) {
+        JSValue wrap;
+
+        candidate = sfn_search(realm, start, forward);
+        if (candidate) {
+            wrap = node_wrap(realm, candidate);
+            inner = content_navigable_realm(realm, wrap);
+            if (!inner) {
+                free(up);
+                *prealm = realm;
+                return wrap;
+            }
+            JS_FreeValue(realm, wrap);
+            up = sfn_up(up, &depth, realm, candidate);
+            realm = inner;
+            start = NULL;
+            continue;
+        }
+        if (depth == 0) break;
+        depth--;
+        realm = up[depth].realm;
+        start = up[depth].container;
+    }
+    free(up);
+    *prealm = NULL;
+    return JS_NULL;
 }
 
 /* HTML §4.16.3 Pseudo-classes, ":focus": "an element has the focus when: it is not itself a navigable container;

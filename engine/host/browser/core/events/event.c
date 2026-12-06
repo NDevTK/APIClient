@@ -67,6 +67,7 @@
 #include "core/events/keyboard_event.h"
 #include "core/events/focus_event.h"
 #include "core/events/input_event.h"
+#include "core/input/keyboard_event_manager.h"
 #include "core/events/event_path.h"
 #include "core/frame/window_proxy.h"   /* a Window target is handed to script as its WindowProxy */
 #include "core/timing/hr_time.h"
@@ -1122,8 +1123,10 @@ static void event_declare_subclasses(JSContext *ctx)
     keyboard_event_init(ctx);
     focus_event_init(ctx);
     input_event_init(ctx);   /* `InputEvent : UIEvent` */
-    /* A person's click mints PointerEvents and MouseEvents, so it declares after both interfaces. */
+    /* A person's click mints PointerEvents and MouseEvents, so it declares after both interfaces; a person's key
+       mints KeyboardEvents and InputEvents. */
     mouse_event_manager_init(ctx);
+    keyboard_event_manager_init(ctx);
 }
 
 /* REVERSE DECLARATION ORDER, which is the rule core/platform.c's release column runs by and is the rule here
@@ -1134,6 +1137,7 @@ static void event_declare_subclasses(JSContext *ctx)
    one it needs, decided by a rule instead of by two authors happening to agree. */
 static void event_free_subclasses(JSRuntime *rt)
 {
+    keyboard_event_manager_free();
     mouse_event_manager_free();
     input_event_free(rt);
     focus_event_free(rt);

@@ -130,6 +130,19 @@ JSValue focus_focused_area_dom_anchor(JSContext *docctx);
    Document, and a Document is not an element. OWNED. */
 JSValue focus_focused_element(JSContext *ctx);
 
+/* UI Events §3.5.5 Keyboard Event Order's target of a key event: the element that is the DOM anchor of the
+   currently focused area of `ctx`'s top-level traversable, else that area's document's body element if available,
+   otherwise its root element; JS_NULL for a document with neither. OWNED. */
+JSValue focus_key_event_target(JSContext *ctx);
+
+/* HTML §6.6.5 Sequential focus navigation's algorithm for the person's request to move the focus from the currently
+   focused area of `ctx`'s top-level traversable to the next (`forward`) or the previous focusable area, up to its
+   "run the focusing steps for candidate": the candidate element, OWNED, with `*prealm` the realm whose active
+   document holds it; JS_NULL with `*prealm` NULL when the search found none from any starting point. Runs no page
+   code. It reads being rendered, so the caller has entered a layout job (focus_focusable_area_exists's
+   residual). */
+JSValue focus_sequential_navigation(JSContext *ctx, bool forward, JSContext **prealm);
+
 /* HTML §4.16.3 Pseudo-classes' "has the focus", which `:focus` matches: the focused element, or a shadow host
    whose shadow tree holds an element that has the focus, and never a navigable container. `ctx` is a realm of
    the element's agent; `el` is an element (asserted). Runs none of the page's code. */

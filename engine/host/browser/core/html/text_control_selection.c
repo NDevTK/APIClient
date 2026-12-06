@@ -858,6 +858,69 @@ static JSValue js_tcs_set_range_text(JSContext *ctx, JSValueConst this_val, int 
     return JS_UNDEFINED;
 }
 
+/* ---- a person's edit -------------------------------------------------------------------------------------- */
+
+void text_control_selection_edit_range(JSContext *ctx, JSValueConst wrap, TcsEdit edit, uint32_t *start,
+                                       uint32_t *end)
+{
+    TcsControl c;
+    uint32_t s, e, len;
+    JSValue v, text;
+    const uint16_t *u = NULL;
+    size_t units = 0;
+
+    CHECK(tcs_control_of(wrap, &c), "a person's edit was asked of an element with no text entry cursor position");
+    s = tcs_slot_offset(ctx, c.el, TCS_START);
+    e = tcs_slot_offset(ctx, c.el, TCS_END);
+    len = tcs_relevant_length(ctx, wrap, &c);
+    DCHECK(s <= e && e <= len, "a text control's stored selection is outside its relevant value — every write of "
+                               "the value clamps it");
+    *start = s;
+    *end = e;
+    if (s != e || edit == TCS_EDIT_INSERT) return;
+    v = tcs_relevant_value(ctx, wrap, &c);
+    text = concolic_is(v) ? concolic_example(ctx, v) : JS_DupValue(ctx, v);
+    JS_FreeValue(ctx, v);
+    if (JS_IsString(text)) {
+        u = JS_ToCStringLenUTF16(ctx, &units, text);
+        CHECK(u != NULL, "text control selection: a relevant value could not be read in code units");
+    }
+    if (edit == TCS_EDIT_DELETE_BACKWARD && s > 0) {
+        *start = s - 1;
+        if (*start > 0 && u[*start] >= 0xDC00 && u[*start] <= 0xDFFF && u[*start - 1] >= 0xD800 &&
+            u[*start - 1] <= 0xDBFF)
+            (*start)--;
+    } else if (edit == TCS_EDIT_DELETE_FORWARD && e < units) {
+        *end = e + 1;
+        if (*end < units && u[e] >= 0xD800 && u[e] <= 0xDBFF && u[*end] >= 0xDC00 && u[*end] <= 0xDFFF)
+            (*end)++;
+    }
+    if (u) JS_FreeCStringUTF16(ctx, u);
+    JS_FreeValue(ctx, text);
+}
+
+void text_control_selection_user_replace(JSContext *ctx, JSValueConst wrap, uint32_t start, uint32_t end,
+                                         JSValueConst text)
+{
+    TcsControl c;
+    uint32_t new_len;
+    JSValue value, spliced, none;
+
+    CHECK(tcs_control_of(wrap, &c), "a person's edit was applied to an element with no text entry cursor position");
+    DCHECK(JS_IsString(text), "a person's edit inserts a string");
+    value = tcs_relevant_value(ctx, wrap, &c);
+    spliced = tcs_splice(ctx, value, start, end, text, &new_len);
+    JS_FreeValue(ctx, value);
+    tcs_set_relevant_value(ctx, wrap, &c, spliced);
+    JS_FreeValue(ctx, spliced);
+    tcs_store_offset(ctx, c.el, TCS_START, start + new_len);
+    tcs_store_offset(ctx, c.el, TCS_END, start + new_len);
+    none = JS_NewString(ctx, TCS_DIR_NONE);
+    CHECK(!JS_IsException(none), "text control selection: the `none` direction could not be allocated");
+    node_internal_slot_set(ctx, lxb_dom_interface_node(c.el), TCS_DIR, none);
+    JS_FreeValue(ctx, none);
+}
+
 /* ---- declaration and install ------------------------------------------------------------------------------ */
 
 /* TWELVE IDS AND NOT SIX. The magic carries the declaring interface (see its enum above) and the magic is baked

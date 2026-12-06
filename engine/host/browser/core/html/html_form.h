@@ -170,6 +170,9 @@ bool html_element_actually_disabled(JSContext *realm, lxb_dom_node_t *n, bool *k
    drag-and-drop selection is only allowed while it holds — and a second copy is the one-fact-two-answers defect
    that lets a readonly date control open a picker in one algorithm and not the other. */
 bool html_form_input_is_mutable(JSContext *ctx, JSValueConst wrap);
+/* HTML §4.10.11 The textarea element: "A textarea element is mutable if it is neither disabled nor has a readonly
+   attribute specified." `wrap` is a textarea's (asserted). */
+bool html_form_textarea_is_mutable(JSContext *ctx, JSValueConst wrap);
 
 /* ---- §4.10.2's CATEGORIES, and what the entry list asks of them --------------------------------------------
  *

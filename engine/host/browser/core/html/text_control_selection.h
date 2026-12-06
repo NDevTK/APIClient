@@ -25,6 +25,7 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_HTML_TEXT_CONTROL_SELECTION_H
 #define ENGINE_HOST_BROWSER_CORE_HTML_TEXT_CONTROL_SELECTION_H
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <lexbor/dom/dom.h>
 
@@ -91,5 +92,20 @@ void text_control_selection_type_changed(JSContext *ctx, lxb_dom_element_t *el, 
    because HTML §4.10.5.4's value setter has to know whether the element HAS a text entry cursor position before it
    runs its step 5 ("...and the element has a text entry cursor position"), and that is this question. */
 bool text_control_selection_applies(const lxb_dom_node_t *n);
+
+/* The range a person's edit of `wrap`'s text replaces, in code units of its relevant value: a selection that is
+   not collapsed; else the empty range at the cursor for an insertion, and the code point before (after) the
+   cursor for TCS_EDIT_DELETE_BACKWARD (TCS_EDIT_DELETE_FORWARD), a surrogate pair being one, or the empty range
+   at the cursor when the cursor is at that end. `wrap` is an element text_control_selection_applies answers true
+   for (asserted). */
+typedef enum { TCS_EDIT_INSERT, TCS_EDIT_DELETE_BACKWARD, TCS_EDIT_DELETE_FORWARD } TcsEdit;
+void text_control_selection_edit_range(JSContext *ctx, JSValueConst wrap, TcsEdit edit, uint32_t *start,
+                                       uint32_t *end);
+/* The person's edit: [`start`, `end`) of `wrap`'s relevant value replaced by `text` (a string, borrowed) through
+   setRangeText's splice, the dirty value flag set, and the cursor after the inserted text with the direction
+   "none". It fires no `select` event: §4.10.20's set the selection range is the APIs' algorithm, and a person's
+   typing moves the cursor directly. */
+void text_control_selection_user_replace(JSContext *ctx, JSValueConst wrap, uint32_t start, uint32_t end,
+                                         JSValueConst text);
 
 #endif

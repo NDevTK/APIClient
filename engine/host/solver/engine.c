@@ -8,6 +8,7 @@
 #include "core/clipboard/data_transfer.h"   /* a drop act's drag data store */
 #include "core/events/drag_event.h"        /* a drop act's DragEvent */
 #include "core/input/mouse_event_manager.h"   /* a click act: a person's click at the listener's target */
+#include "core/input/keyboard_event_manager.h"   /* the person's key act */
 #include "core/frame/view_state.h"              /* a presented act: the zone's view state */
 #include "core/frame/session_history.h"         /* a presented act: the person's history traversal */
 #include "core/css/css_cascade_pass.h"           /* a presented act: the person's resize moves a cascade input */
@@ -9876,7 +9877,7 @@ static JSContext *engine_click_realm(JSContext *ctx, uint32_t doc) {
 
 /* The oldest presented act, taken by `f` at a task boundary as its task source's next task (HTML §8.1.7.1 Generic
    task sources): a person's click on the user interaction task source, its call core/input/mouse_event_manager.h's
-   person click; the zone's view state on the DOM manipulation task source, its call core/frame/view_state.h's. The
+   person click, and a key, its call core/input/keyboard_event_manager.h's; the zone's view state on the DOM manipulation task source, its call core/frame/view_state.h's. The
    call is installed as the flow's frame. A resize runs no code: the top-level traversable shows the next display
    reading, a cascade input, and HTML §8.1.7.3's next rendering opportunity runs CSSOM View §13.1's resize steps
    and evaluates media queries over it (core/frame/viewport.h's viewport_resize_pending makes one due). The act
@@ -9914,8 +9915,7 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         flow_install_base(f, doc, session_history_traverse_flow(doc, c.delta));
         break;
     case PRESENTED_KEY:
-        DFAIL("the person's key reached its task boundary, and no keyboard event manager fires its events — build "
-              "core/input/keyboard_event_manager.c");
+        flow_install_base(f, doc, keyboard_event_manager_person_key_flow(doc, &c.key));
         presented_key_free(&c.key);
         break;
     case PRESENTED_RESIZE:
