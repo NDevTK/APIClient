@@ -28,14 +28,19 @@ rules.
 
 ## Platforms
 
-Only Linux runs the browser today. Each run of the CI workflow publishes a package per platform (see CI); a
-Linux package runs a real site in the host's window with no build of your own.
+Linux and macOS run the browser from a package each run of the CI workflow publishes (see CI), a real site in the
+host's window with no build of your own; CI's smoke job runs each package on its own platform's runner. The
+Windows package builds and starts but cannot load a page yet.
 
 | OS | What runs | What does not, and why |
 |---|---|---|
-| Linux | Everything in this file: the package `apiclient-linux-x64-<revision>`, or a build from source. | |
-| Windows | The host compiles, and its tests and the sandbox probe run in CI. The package `apiclient-windows-x64-<revision>` holds the host and the engine: `apiclient-host.exe --sandbox-selftest` starts the engine role under the Windows sandbox. | It cannot load a page, so the GUI does not run. The network process links libcurl-impersonate, which `engine/curl_impersonate.mjs` builds on Linux only, and the host does not start without `--net-process`. |
-| macOS | As on Windows, with the package `apiclient-macos-arm64-<revision>` and the Seatbelt sandbox. | As on Windows. |
+| Linux (x64) | Everything in this file: the package `apiclient-linux-x64-<revision>`, or a build from source. | |
+| macOS (Apple silicon) | The package `apiclient-macos-arm64-<revision>`, in its window, under the Seatbelt sandbox. | Building the engine from source, which `engine/build.mjs` does on Linux. |
+| Windows (x64) | The package `apiclient-windows-x64-<revision>` builds, and `apiclient-host.exe --sandbox-selftest`, the host's tests and the sandbox probe pass in CI. | Loading a page: the network process's sandbox is refused a socket, so the seed is never fetched (`smoke-windows-x64.md` on `ci-results` states the current reading). |
+
+The host presents the OS it runs on, as a person's Chrome there does: the user agent, client hints and navigator
+values are the followed Chrome's, measured on that OS (`engine/followed_chromium.json`). On an OS with no
+measured row, such as an Intel Mac or Windows on Arm, it refuses to start and names the measurement it lacks.
 
 The WASM engine (`qjs.wasm`) is the same file on every OS, but `engine/build.mjs` builds it on Linux.
 
@@ -55,6 +60,25 @@ The WASM engine (`qjs.wasm`) is the same file on every OS, but `engine/build.mjs
 4. On a system that restricts unprivileged user namespaces (Ubuntu 23.10 and later), the host refuses to start
    and says so, because its sandbox is built on them. Allow this directory's binaries once, as Ubuntu allows
    Chrome: `sudo bash apparmor/install.sh "$PWD/*"`.
+
+### Running a downloaded build on macOS
+
+The package `apiclient-macos-arm64-<revision>` runs on Apple silicon Macs. It holds `apiclient-host` (the
+browser and its window), `apiclient-net-process` (the network process), `qjs.wasm` and `qjs.mjs.build.json` (the
+engine and its build stamp), `chrome-root-store.pem` (the followed Chrome's root store, the network process's CA
+bundle), `run.sh` and `SHA256SUMS`.
+
+1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-macos-arm64.md` names the artifact and
+   its download address; `smoke-macos-arm64.md` beside it records the package running a real seed on a macOS
+   runner.
+2. Unzip the download, then `tar -xzf apiclient-macos-arm64-<revision>.tar.gz`, `cd` into the directory, and
+   check it with `shasum -a 256 -c SHA256SUMS`.
+3. macOS quarantines what a browser downloads, and Gatekeeper refuses to start an unsigned program that carries
+   the quarantine attribute; these binaries are not signed by a developer. Lift it from this directory once:
+   `xattr -dr com.apple.quarantine .`
+4. `./run.sh https://example.com/` opens the window on that seed. The object store and the profile are kept in
+   `~/Library/Application Support/APIClient` (`APICLIENT_DATA` moves them); behind a TLS-intercepting proxy,
+   `APICLIENT_CA_BUNDLE` names a PEM file holding its CA. Closing the window ends the session.
 
 ## Building and running
 
