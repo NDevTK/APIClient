@@ -1593,7 +1593,15 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
                 CHECK(group != NULL && group_opacity != NULL, "out of memory growing the open paint groups");
             }
             dlr_group_surface(m, s, dst, &group[depth]);
-            group_opacity[depth] = m->opacity;
+            /* The group's opacity as an 8-bit alpha, rounded: Chrome 155 composites a 0.5 group of black over
+               white at 127 and a 0.3 one at 178, 255 - round(255 × opacity) at each of ten opacities from 0.01
+               to 0.99 (paint7-pages/paint9-alpha.html's divs, paint9-chrome/alpha-chrome155.png, lane
+               scratchpad). css-color-4 §3.3 states the blend and no precision.
+               Named residual. Not covered: a same-origin iframe's group, which Chrome 155 composites one step
+               darker than a div's at the same opacity (126 for 0.5 black over white; the same file's iframe
+               row). Next diff builds: the iframe's own composited layer, measured against that row. Absence
+               shows as: a same-origin iframe at opacity reading one unit lighter than Chrome's. */
+            group_opacity[depth] = floor(m->opacity * 255.0 + 0.5) / 255.0;
             depth++;
             count->marks++;
             break;
