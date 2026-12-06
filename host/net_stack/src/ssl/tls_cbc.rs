@@ -265,6 +265,33 @@ impl TlsCbcSha1 {
         }
     }
 
+    /// AES-CBC encryption of whole blocks in place (NIST SP 800-38A §6.2), chained from `iv`.
+    pub(crate) fn cbc_encrypt(&self, iv: &[u8; AES_BLOCK_SIZE], buf: &mut [u8]) {
+        debug_assert!(buf.len().is_multiple_of(AES_BLOCK_SIZE), "whole blocks");
+        let mut prev = *iv;
+        for block in buf.chunks_mut(AES_BLOCK_SIZE) {
+            for (b, p) in block.iter_mut().zip(&prev) {
+                *b ^= p;
+            }
+            self.encrypt_block(block);
+            prev.copy_from_slice(block);
+        }
+    }
+
+    /// AES-CBC decryption of whole blocks in place, chained from `iv`.
+    pub(crate) fn cbc_decrypt(&self, iv: &[u8; AES_BLOCK_SIZE], buf: &mut [u8]) {
+        debug_assert!(buf.len().is_multiple_of(AES_BLOCK_SIZE), "whole blocks");
+        let mut prev = *iv;
+        for block in buf.chunks_mut(AES_BLOCK_SIZE) {
+            let saved: [u8; AES_BLOCK_SIZE] = (&*block).try_into().expect("one block");
+            self.decrypt_block(block);
+            for (b, p) in block.iter_mut().zip(&prev) {
+                *b ^= p;
+            }
+            prev = saved;
+        }
+    }
+
     /// The ciphertext length aead_tls_seal produces for `len` bytes: the MAC, then padding to the next whole
     /// block (always at least one byte), after the explicit IV.
     pub fn sealed_len(len: usize) -> usize {
@@ -285,14 +312,7 @@ impl TlsCbcSha1 {
         buf.extend_from_slice(&hmac::Mac::finalize(mac).into_bytes());
         let pad_len = AES_BLOCK_SIZE - ((input.len() + SHA_DIGEST_LENGTH) & (AES_BLOCK_SIZE - 1));
         buf.resize(buf.len() + pad_len, (pad_len - 1) as u8);
-        let mut prev = *iv;
-        for block in buf.chunks_mut(AES_BLOCK_SIZE) {
-            for (b, p) in block.iter_mut().zip(&prev) {
-                *b ^= p;
-            }
-            self.encrypt_block(block);
-            prev.copy_from_slice(block);
-        }
+        self.cbc_encrypt(iv, &mut buf);
         let mut out = iv.to_vec();
         out.extend_from_slice(&buf);
         out
@@ -311,15 +331,7 @@ impl TlsCbcSha1 {
             return Err(BadDecrypt);
         }
         let mut buf = ciphertext.to_vec();
-        let mut prev = *iv;
-        for block in buf.chunks_mut(AES_BLOCK_SIZE) {
-            let saved: [u8; AES_BLOCK_SIZE] = (&*block).try_into().expect("one block");
-            self.decrypt_block(block);
-            for (b, p) in block.iter_mut().zip(&prev) {
-                *b ^= p;
-            }
-            prev = saved;
-        }
+        self.cbc_decrypt(iv, &mut buf);
         let total = buf.len();
         // The plaintext ends at least the MAC and at most 256 bytes of padding before the record's end.
         let trailer_len = total.min(SHA_DIGEST_LENGTH + 256);

@@ -193,6 +193,7 @@ dependencies = [
  "p521",
  "rand_core",
  "rsa",
+ "serde_json",
  "sha1",
  "sha2 0.11.3",
  "subtle",

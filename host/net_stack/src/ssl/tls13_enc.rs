@@ -43,7 +43,7 @@ impl Digest {
     }
 
     /// RFC 5869 §2.2 HKDF-Extract.
-    fn extract(self, salt: &[u8], ikm: &[u8]) -> Vec<u8> {
+    pub(crate) fn extract(self, salt: &[u8], ikm: &[u8]) -> Vec<u8> {
         match self {
             Digest::Sha256 => Hkdf::<Sha256>::extract(Some(salt), ikm).0.to_vec(),
             Digest::Sha384 => Hkdf::<Sha384>::extract(Some(salt), ikm).0.to_vec(),
@@ -51,7 +51,7 @@ impl Digest {
     }
 
     /// RFC 5869 §2.3 HKDF-Expand of `prk`, which is always a secret of this digest's length.
-    fn expand(self, prk: &[u8], info: &[u8], len: usize) -> Vec<u8> {
+    pub(crate) fn expand(self, prk: &[u8], info: &[u8], len: usize) -> Vec<u8> {
         debug_assert_eq!(
             prk.len(),
             self.output_len(),

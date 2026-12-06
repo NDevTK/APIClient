@@ -5,3 +5,6 @@
 //! the send that may use it.
 
 pub mod ssl;
+
+#[cfg(test)]
+mod vectors;

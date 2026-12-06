@@ -1,0 +1,643 @@
+//! Gate G3: every crypto primitive the stack uses, run on Wycheproof's vectors (C2SP/wycheproof testvectors_v1)
+//! and NIST ACVP's (usnistgov/ACVP-Server gen-val/json-files) through the calls the stack makes: the record
+//! AEADs, AES-CBC and HMAC, HKDF, X25519 and ECDH as SslKeyShare, ECDSA, RSA PKCS#1 v1.5 and PSS, and ML-DSA as
+//! ssl_parse_peer_subject_public_key_info and ssl_public_key_verify, and ML-KEM-768 as the hybrid share runs it.
+//! testing/net_stack_vectors.sh fetches the files at pinned commits, checks their digests, and runs these
+//! ignored tests with NET_STACK_VECTORS naming the directory.
+//!
+//! A vector "valid" must pass and "invalid" must fail; "acceptable" ones are counted by outcome. A vector for a
+//! parameter the stack never uses is excluded with its reason. Each test prints its census and fails on any
+//! disagreement.
+
+use std::collections::BTreeMap;
+
+use aes_gcm::aead::{AeadInOut, KeyInit};
+use serde_json::Value;
+
+use crate::ssl::key_share::SslKeyShare;
+use crate::ssl::ssl_config::{TLS1_2_VERSION, TLS1_3_VERSION};
+use crate::ssl::ssl_privkey::{ssl_parse_peer_subject_public_key_info, ssl_public_key_verify};
+use crate::ssl::tls_cbc::TlsCbcSha1;
+use crate::ssl::tls13_enc::Digest;
+
+fn hex(s: &str) -> Vec<u8> {
+    assert!(s.len().is_multiple_of(2), "{s}");
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
+        .collect()
+}
+
+fn load(dir: &str, file: &str) -> Value {
+    let root = std::env::var("NET_STACK_VECTORS")
+        .expect("NET_STACK_VECTORS names the directory testing/net_stack_vectors.sh fetched");
+    let path = format!("{root}/{dir}/{file}");
+    serde_json::from_slice(&std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}")))
+        .unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+fn field(v: &Value, name: &str) -> Vec<u8> {
+    hex(v[name]
+        .as_str()
+        .unwrap_or_else(|| panic!("{name} is a hex string in {v}")))
+}
+
+/// One file's census: passes and failures by expected result, acceptable vectors by outcome, exclusions by
+/// reason. A failure is a vector whose outcome contradicts its expected result.
+#[derive(Default)]
+struct Census {
+    name: String,
+    passed: BTreeMap<String, usize>,
+    failed: Vec<String>,
+    acceptable: BTreeMap<String, usize>,
+    excluded: BTreeMap<String, usize>,
+}
+
+impl Census {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    /// Records a Wycheproof vector whose stack outcome is `ok` (accepted and, where the vector carries an
+    /// output, equal to it); acceptable vectors by outcome and flags.
+    fn record(&mut self, test: &Value, ok: bool) {
+        let result = test["result"].as_str().expect("a result");
+        let id = test["tcId"].as_u64().expect("a tcId");
+        match (result, ok) {
+            ("valid", true) | ("invalid", false) => {
+                *self.passed.entry(result.into()).or_default() += 1
+            }
+            ("acceptable", _) => {
+                let outcome = if ok { "accepted" } else { "refused" };
+                *self
+                    .acceptable
+                    .entry(format!("{outcome} {}", test["flags"]))
+                    .or_default() += 1;
+            }
+            _ => self.failed.push(format!(
+                "tcId {id} ({result}, {}, flags {}): the stack {}",
+                test["comment"],
+                test["flags"],
+                if ok { "accepted it" } else { "refused it" }
+            )),
+        }
+    }
+
+    fn exclude(&mut self, reason: &str, n: usize) {
+        *self.excluded.entry(reason.into()).or_default() += n;
+    }
+
+    /// Prints the census and fails on any disagreement.
+    fn finish(self) {
+        let passed: usize = self.passed.values().sum();
+        let excluded: usize = self.excluded.values().sum();
+        let acceptable: usize = self.acceptable.values().sum();
+        let total = passed + self.failed.len() + acceptable + excluded;
+        println!(
+            "{}: {passed} of {} run pass {:?}, {} fail; acceptable {:?}; {excluded} excluded {:?}; {total} in all",
+            self.name,
+            passed + self.failed.len() + acceptable,
+            self.passed,
+            self.failed.len(),
+            self.acceptable,
+            self.excluded,
+        );
+        assert!(
+            self.failed.is_empty(),
+            "{}:\n{}",
+            self.name,
+            self.failed.join("\n")
+        );
+    }
+}
+
+/// Every test of a Wycheproof file with its group.
+fn wycheproof_tests(file: &str) -> Vec<(Value, Value)> {
+    let doc = load("wycheproof", file);
+    let mut out = Vec::new();
+    for group in doc["testGroups"].as_array().expect("testGroups") {
+        for test in group["tests"].as_array().expect("tests") {
+            out.push((group.clone(), test.clone()));
+        }
+    }
+    assert_eq!(
+        out.len() as u64,
+        doc["numberOfTests"].as_u64().expect("numberOfTests"),
+        "{file}'s count"
+    );
+    out
+}
+
+/// The record AEADs as ssl_aead_ctx.rs keys them: AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305 with 96-bit
+/// nonces and 128-bit tags, sealed and opened in place.
+fn aead(file: &str) {
+    fn run<A: KeyInit + AeadInOut>(
+        key: &[u8],
+        iv: &[u8],
+        aad: &[u8],
+        msg: &[u8],
+        ct: &[u8],
+    ) -> bool {
+        let a = A::new_from_slice(key).expect("the key length was checked");
+        let mut sealed = msg.to_vec();
+        let encrypted = a
+            .encrypt_in_place(iv.try_into().expect("96 bits"), aad, &mut sealed)
+            .is_ok();
+        let mut opened = ct.to_vec();
+        let decrypted = a.decrypt_in_place(iv.try_into().expect("96 bits"), aad, &mut opened);
+        encrypted && sealed == ct && decrypted.is_ok() && opened == msg
+    }
+    let mut c = Census::new(file);
+    for (g, t) in wycheproof_tests(file) {
+        let (key_bits, iv_bits, tag_bits) = (
+            g["keySize"].as_u64().unwrap(),
+            g["ivSize"].as_u64().unwrap(),
+            g["tagSize"].as_u64().unwrap(),
+        );
+        if iv_bits != 96 || tag_bits != 128 {
+            c.exclude(
+                "a nonce other than 96 bits or a tag other than 128, which no TLS suite uses",
+                1,
+            );
+            continue;
+        }
+        let (key, iv, aad, msg) = (
+            field(&t, "key"),
+            field(&t, "iv"),
+            field(&t, "aad"),
+            field(&t, "msg"),
+        );
+        let ct = [field(&t, "ct"), field(&t, "tag")].concat();
+        let ok = match (file, key_bits) {
+            ("aes_gcm_test.json", 128) => run::<aes_gcm::Aes128Gcm>(&key, &iv, &aad, &msg, &ct),
+            ("aes_gcm_test.json", 256) => run::<aes_gcm::Aes256Gcm>(&key, &iv, &aad, &msg, &ct),
+            ("aes_gcm_test.json", _) => {
+                c.exclude("AES-192, which no TLS suite uses", 1);
+                continue;
+            }
+            _ => run::<chacha20poly1305::ChaCha20Poly1305>(&key, &iv, &aad, &msg, &ct),
+        };
+        c.record(&t, ok);
+    }
+    c.finish();
+}
+
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_aes_gcm() {
+    aead("aes_gcm_test.json");
+}
+
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_chacha20_poly1305() {
+    aead("chacha20_poly1305_test.json");
+}
+
+/// tls_cbc.rs's AES-CBC chaining over AES-128 and AES-256, the vector's PKCS#5 padding applied by the test. The
+/// invalid vectors test PKCS#5 padding, which TLS's CBC records do not use (tls_cbc.rs's padding check is run
+/// on BoringSSL's own TLS vectors).
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_aes_cbc() {
+    let mut c = Census::new("aes_cbc_pkcs5_test.json");
+    for (g, t) in wycheproof_tests("aes_cbc_pkcs5_test.json") {
+        if !matches!(g["keySize"].as_u64(), Some(128 | 256)) {
+            c.exclude("AES-192, which no TLS suite uses", 1);
+            continue;
+        }
+        if t["result"] != "valid" {
+            c.exclude("PKCS#5 padding checks, which TLS records do not use", 1);
+            continue;
+        }
+        let (key, iv, msg, ct) = (
+            field(&t, "key"),
+            field(&t, "iv"),
+            field(&t, "msg"),
+            field(&t, "ct"),
+        );
+        let cbc = TlsCbcSha1::new(&[0; 20], &key);
+        let iv: [u8; 16] = iv.try_into().expect("a 16-byte IV");
+        let pad = 16 - msg.len() % 16;
+        let mut sealed = msg.clone();
+        sealed.resize(msg.len() + pad, pad as u8);
+        cbc.cbc_encrypt(&iv, &mut sealed);
+        let mut opened = ct.clone();
+        cbc.cbc_decrypt(&iv, &mut opened);
+        c.record(&t, sealed == ct && opened[..msg.len()] == msg[..]);
+    }
+    c.finish();
+}
+
+/// HMAC as the stack computes it: Digest::hmac for SHA-256 and SHA-384, and tls_cbc.rs's HMAC-SHA1 (the hmac
+/// crate over sha1, as seal computes the record MAC). Only full-length tags are ever compared.
+fn hmac(file: &str, digest: Option<Digest>) {
+    use hmac::{KeyInit as _, Mac as _};
+    let mut c = Census::new(file);
+    for (g, t) in wycheproof_tests(file) {
+        let (key, msg, tag) = (field(&t, "key"), field(&t, "msg"), field(&t, "tag"));
+        let full = match digest {
+            Some(d) => d.output_len(),
+            None => 20,
+        };
+        if g["tagSize"].as_u64() != Some(8 * full as u64) {
+            c.exclude("a truncated tag, which TLS never compares", 1);
+            continue;
+        }
+        let mac = match digest {
+            Some(d) => d.hmac(&key, &msg),
+            None => {
+                let mut m = hmac::Hmac::<sha1::Sha1>::new_from_slice(&key).expect("any key");
+                m.update(&msg);
+                m.finalize().into_bytes().to_vec()
+            }
+        };
+        c.record(&t, mac == tag);
+    }
+    c.finish();
+}
+
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_hmac() {
+    hmac("hmac_sha1_test.json", None);
+    hmac("hmac_sha256_test.json", Some(Digest::Sha256));
+    hmac("hmac_sha384_test.json", Some(Digest::Sha384));
+}
+
+/// HKDF as tls13_enc.rs's key schedule runs it: Extract, then Expand of the PRK.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_hkdf() {
+    for (file, digest) in [
+        ("hkdf_sha256_test.json", Digest::Sha256),
+        ("hkdf_sha384_test.json", Digest::Sha384),
+    ] {
+        let mut c = Census::new(file);
+        for (_, t) in wycheproof_tests(file) {
+            let size = t["size"].as_u64().expect("a size") as usize;
+            if size > 255 * digest.output_len() {
+                c.exclude(
+                    "an output longer than HKDF allows, which TLS never asks for",
+                    1,
+                );
+                continue;
+            }
+            let prk = digest.extract(&field(&t, "salt"), &field(&t, "ikm"));
+            let okm = digest.expand(&prk, &field(&t, "info"), size);
+            c.record(&t, okm == field(&t, "okm"));
+        }
+        c.finish();
+    }
+}
+
+/// X25519 as SslKeyShare::decap runs it, refusing the all-zero shared secret as BoringSSL does.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_x25519() {
+    let mut c = Census::new("x25519_test.json");
+    for (_, t) in wycheproof_tests("x25519_test.json") {
+        let private: [u8; 32] = field(&t, "private").try_into().expect("32 bytes");
+        let share = SslKeyShare::X25519(x25519_dalek::StaticSecret::from(private));
+        let ok = share.decap(&field(&t, "public")).ok() == Some(field(&t, "shared"));
+        c.record(&t, ok);
+    }
+    c.finish();
+}
+
+/// ECDH over P-256 and P-384 as SslKeyShare::decap runs it: an uncompressed point on the curve, the shared
+/// point's x-coordinate.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_ecdh() {
+    for (file, len) in [
+        ("ecdh_secp256r1_ecpoint_test.json", 32),
+        ("ecdh_secp384r1_ecpoint_test.json", 48),
+    ] {
+        let mut c = Census::new(file);
+        for (_, t) in wycheproof_tests(file) {
+            let mut private = field(&t, "private");
+            while private.len() > len && private[0] == 0 {
+                private.remove(0);
+            }
+            let mut scalar = vec![0u8; len - private.len()];
+            scalar.extend(&private);
+            let share = if len == 32 {
+                SslKeyShare::P256(
+                    p256::NonZeroScalar::try_from(scalar.as_slice()).expect("a scalar"),
+                )
+            } else {
+                SslKeyShare::P384(
+                    p384::NonZeroScalar::try_from(scalar.as_slice()).expect("a scalar"),
+                )
+            };
+            let ok = share.decap(&field(&t, "public")).ok() == Some(field(&t, "shared"));
+            c.record(&t, ok);
+        }
+        c.finish();
+    }
+}
+
+/// A signature file through ssl_parse_peer_subject_public_key_info and ssl_public_key_verify at `version`,
+/// with `sigalg` for the group's hash, or the group excluded when `sigalg` answers None.
+fn signatures(file: &str, version: u16, sigalg: impl Fn(&Value) -> Result<u16, &'static str>) {
+    let mut c = Census::new(file);
+    for (g, t) in wycheproof_tests(file) {
+        let alg = match sigalg(&g) {
+            Ok(alg) => alg,
+            Err(reason) => {
+                c.exclude(reason, 1);
+                continue;
+            }
+        };
+        let Some(key) = ssl_parse_peer_subject_public_key_info(&field(&g, "publicKeyDer")) else {
+            c.failed.push(format!(
+                "tcId {}: the group's key does not parse",
+                t["tcId"]
+            ));
+            continue;
+        };
+        let ok = ssl_public_key_verify(&key, alg, version, &field(&t, "sig"), &field(&t, "msg"));
+        c.record(&t, ok);
+    }
+    c.finish();
+}
+
+/// ECDSA as Chrome verifies it: P-256 with SHA-256 (ecdsa_secp256r1_sha256), P-384 with SHA-384, and at TLS
+/// 1.2, where the algorithm does not fix the curve, P-384 with SHA-256. DER signatures.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_ecdsa() {
+    signatures("ecdsa_secp256r1_sha256_test.json", TLS1_3_VERSION, |_| {
+        Ok(0x0403)
+    });
+    signatures("ecdsa_secp384r1_sha384_test.json", TLS1_3_VERSION, |_| {
+        Ok(0x0503)
+    });
+    signatures("ecdsa_secp384r1_sha256_test.json", TLS1_2_VERSION, |_| {
+        Ok(0x0403)
+    });
+}
+
+/// A P-521 key parses (ssl_cert_parse_pubkey keeps it), but no signature algorithm Chrome verifies names
+/// P-521, and TLS 1.2's ssl_check_leaf_certificate refuses the curve, so its vectors check the key only.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_ecdsa_p521_keys() {
+    let mut keys = 0;
+    for (g, _) in wycheproof_tests("ecdsa_secp521r1_sha512_test.json") {
+        assert!(
+            ssl_parse_peer_subject_public_key_info(&field(&g, "publicKeyDer"))
+                .and_then(|k| k.ec_group())
+                .is_some(),
+            "a P-521 key parses as EC"
+        );
+        keys += 1;
+    }
+    println!(
+        "ecdsa_secp521r1_sha512_test.json: {keys} tests' keys parse; signatures excluded: no algorithm Chrome verifies names P-521"
+    );
+}
+
+fn hash_of(g: &Value) -> &str {
+    g["sha"].as_str().expect("a sha")
+}
+
+/// RSA PKCS#1 v1.5 at TLS 1.2 (rsa_pkcs1_sha256/384/512).
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_rsa_pkcs1() {
+    let alg = |g: &Value| match hash_of(g) {
+        "SHA-256" => Ok(0x0401),
+        "SHA-384" => Ok(0x0501),
+        "SHA-512" => Ok(0x0601),
+        _ => Err("a hash no PKCS#1 algorithm Chrome verifies uses"),
+    };
+    for file in [
+        "rsa_signature_2048_sha256_test.json",
+        "rsa_signature_2048_sha384_test.json",
+        "rsa_signature_2048_sha512_test.json",
+        "rsa_signature_3072_sha384_test.json",
+        "rsa_signature_4096_sha512_test.json",
+    ] {
+        signatures(file, TLS1_2_VERSION, alg);
+    }
+}
+
+/// RSA-PSS as rsa_pss_rsae_* at TLS 1.3: MGF1 with the message hash and a salt of the hash's length.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_rsa_pss() {
+    let alg = |g: &Value| {
+        let (alg, len) = match hash_of(g) {
+            "SHA-256" => (0x0804, 32),
+            "SHA-384" => (0x0805, 48),
+            "SHA-512" => (0x0806, 64),
+            _ => return Err("a hash no PSS algorithm Chrome verifies uses"),
+        };
+        if g["mgfSha"] != g["sha"] || g["sLen"].as_u64() != Some(len) {
+            return Err("MGF1 or salt parameters TLS's rsae algorithms do not use");
+        }
+        Ok(alg)
+    };
+    for file in [
+        "rsa_pss_2048_sha256_mgf1_32_test.json",
+        "rsa_pss_2048_sha384_mgf1_48_test.json",
+        "rsa_pss_3072_sha256_mgf1_32_test.json",
+        "rsa_pss_4096_sha512_mgf1_64_test.json",
+    ] {
+        signatures(file, TLS1_3_VERSION, alg);
+    }
+}
+
+/// ML-DSA-44, -65 and -87 as Chrome verifies them in TLS 1.3, with the empty context; a vector with a context
+/// runs on the ml-dsa crate's verify_with_context, the call the stack makes.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_mldsa() {
+    for (file, alg) in [
+        ("mldsa_44_verify_test.json", 0x0904),
+        ("mldsa_65_verify_test.json", 0x0905),
+        ("mldsa_87_verify_test.json", 0x0906),
+    ] {
+        let mut c = Census::new(file);
+        for (g, t) in wycheproof_tests(file) {
+            let ctx = t.get("ctx").map(|_| field(&t, "ctx")).unwrap_or_default();
+            let Some(key) = ssl_parse_peer_subject_public_key_info(&field(&g, "publicKeyDer"))
+            else {
+                // A key that does not parse is refused before any signature is read.
+                c.record(&t, false);
+                continue;
+            };
+            let (msg, sig) = (field(&t, "msg"), field(&t, "sig"));
+            let ok = if ctx.is_empty() {
+                ssl_public_key_verify(&key, alg, TLS1_3_VERSION, &sig, &msg)
+            } else {
+                mldsa_verify_with_context(alg, &field(&g, "publicKey"), &msg, &ctx, &sig)
+            };
+            c.record(&t, ok);
+        }
+        c.finish();
+    }
+}
+
+/// ML-DSA's external, pure verification with `ctx` (FIPS 204 §5.3), for the parameter set `alg` names.
+fn mldsa_verify_with_context(alg: u16, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+    fn run<P: ml_dsa::MlDsaParams>(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+        let (Ok(pk), Ok(sig)) = (
+            ml_dsa::EncodedVerifyingKey::<P>::try_from(pk),
+            ml_dsa::EncodedSignature::<P>::try_from(sig),
+        ) else {
+            return false;
+        };
+        let key = ml_dsa::VerifyingKey::<P>::decode(&pk);
+        ml_dsa::Signature::<P>::decode(&sig).is_some_and(|s| key.verify_with_context(msg, ctx, &s))
+    }
+    match alg {
+        0x0904 => run::<ml_dsa::MlDsa44>(pk, msg, ctx, sig),
+        0x0905 => run::<ml_dsa::MlDsa65>(pk, msg, ctx, sig),
+        _ => run::<ml_dsa::MlDsa87>(pk, msg, ctx, sig),
+    }
+}
+
+/// ML-KEM-768 as the X25519MLKEM768 share runs it: the decapsulation key from its 64-byte seed, the
+/// encapsulation key the hello carries, and decapsulation of the server's ciphertext, which a ciphertext of
+/// the wrong length never reaches (SslKeyShare::decap checks it first).
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_mlkem768() {
+    use ml_kem::{Decapsulate, KeyExport, MlKem768};
+    let mut c = Census::new("mlkem_768_test.json");
+    for (_, t) in wycheproof_tests("mlkem_768_test.json") {
+        let seed = field(&t, "seed");
+        let Ok(seed) = ml_kem::array::Array::try_from(seed.as_slice()) else {
+            c.record(&t, false);
+            continue;
+        };
+        let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(seed);
+        let ek_ok = dk.encapsulation_key().to_bytes().as_slice() == field(&t, "ek").as_slice();
+        let ct = field(&t, "c");
+        let k = if ct.len() == 1088 {
+            dk.decapsulate_slice(&ct).ok().map(|k| k.to_vec())
+        } else {
+            None
+        };
+        c.record(&t, ek_ok && k == Some(field(&t, "K")));
+    }
+    c.finish();
+}
+
+/// NIST ACVP ML-KEM-768: keyGen from (d, z), and decapsulation (the expanded key decoding only feeds the
+/// test: the stack decapsulates with a key made from its seed). Encapsulation and the key checks are a
+/// server's, never a client's, and ML-KEM-512 and -1024 are not in Chrome's groups.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+#[allow(deprecated)]
+fn acvp_mlkem768() {
+    // The expanded key encoding (ExpandedKeyEncoding) is deprecated in ml-kem 0.3 in favour of seeds; ACVP's
+    // keyGen and decapsulation vectors carry it.
+    use ml_kem::{Decapsulate, ExpandedKeyEncoding, KeyExport, MlKem768};
+    let mut c = Census::new("ML-KEM-keyGen-FIPS203 and ML-KEM-encapDecap-FIPS203 (ACVP)");
+    let record = |c: &mut Census, ok: bool, id: &Value| {
+        if ok {
+            *c.passed.entry("expected".into()).or_default() += 1;
+        } else {
+            c.failed.push(format!("tcId {id}"));
+        }
+    };
+    for doc in [
+        load("acvp", "ML-KEM-keyGen-FIPS203.json"),
+        load("acvp", "ML-KEM-encapDecap-FIPS203.json"),
+    ] {
+        for g in doc["testGroups"].as_array().expect("testGroups") {
+            let tests = g["tests"].as_array().expect("tests");
+            if g["parameterSet"] != "ML-KEM-768" {
+                c.exclude(
+                    "ML-KEM-512 and ML-KEM-1024, not in Chrome's groups",
+                    tests.len(),
+                );
+                continue;
+            }
+            match g["function"].as_str() {
+                None => {
+                    for t in tests {
+                        let seed = [field(t, "d"), field(t, "z")].concat();
+                        let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(
+                            seed.as_slice().try_into().expect("64 bytes"),
+                        );
+                        let ok = dk.encapsulation_key().to_bytes().as_slice()
+                            == field(t, "ek").as_slice()
+                            && dk.to_expanded_bytes().as_slice() == field(t, "dk").as_slice();
+                        record(&mut c, ok, &t["tcId"]);
+                    }
+                }
+                Some("decapsulation") => {
+                    for t in tests {
+                        let dk_bytes = field(t, "dk");
+                        let dk = ml_kem::DecapsulationKey::<MlKem768>::from_expanded(
+                            dk_bytes
+                                .as_slice()
+                                .try_into()
+                                .expect("the expanded key's length"),
+                        )
+                        .expect("ACVP's decapsulation keys are well formed");
+                        let k = dk
+                            .decapsulate_slice(&field(t, "c"))
+                            .expect("a whole ciphertext");
+                        record(&mut c, k.as_slice() == field(t, "k").as_slice(), &t["tcId"]);
+                    }
+                }
+                Some(_) => c.exclude(
+                    "encapsulation and key checks, which only a server performs",
+                    tests.len(),
+                ),
+            }
+        }
+    }
+    c.finish();
+}
+
+/// NIST ACVP ML-DSA sigVer, external pure interface with its context: the verification TLS uses. The internal
+/// and HashML-DSA interfaces are never called.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn acvp_mldsa() {
+    let mut c = Census::new("ML-DSA-sigVer-FIPS204 (ACVP)");
+    let doc = load("acvp", "ML-DSA-sigVer-FIPS204.json");
+    for g in doc["testGroups"].as_array().expect("testGroups") {
+        let tests = g["tests"].as_array().expect("tests");
+        if g["signatureInterface"] != "external" || g["preHash"] != "pure" {
+            c.exclude(
+                "the internal or HashML-DSA interface, which TLS never calls",
+                tests.len(),
+            );
+            continue;
+        }
+        let alg = match g["parameterSet"].as_str() {
+            Some("ML-DSA-44") => 0x0904,
+            Some("ML-DSA-65") => 0x0905,
+            _ => 0x0906,
+        };
+        for t in tests {
+            let ok = mldsa_verify_with_context(
+                alg,
+                &field(t, "pk"),
+                &field(t, "message"),
+                &field(t, "context"),
+                &field(t, "signature"),
+            );
+            if ok == t["testPassed"].as_bool().expect("testPassed") {
+                *c.passed
+                    .entry(format!("testPassed {}", t["testPassed"]))
+                    .or_default() += 1;
+            } else {
+                c.failed
+                    .push(format!("tcId {} ({})", t["tcId"], t["reason"]));
+            }
+        }
+    }
+    c.finish();
+}
