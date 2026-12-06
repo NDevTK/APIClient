@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>route seed: two pushState routes</title>
+<!-- What it predicts, for one headless host run with no widening:
+     HTML §7.2.5 The History interface's pushState runs §7.4.4's URL and history update steps, which move the
+     document to a new URL and load nothing. Each of the two calls below declares one route of this page, so
+     each world that runs it (the person's instance and the solving one) posts two `document.seed` notices:
+     four `@ROUTESEED` lines, two naming `/route_seed/a` and two `/route_seed/b`. The load of a route is the
+     tool's act, not the page's, so the unconfigured default records each and sends none: four `@DECLINED`
+     lines naming `blocked-signal:actor=tool`, and the server's access log holds `GET /route_seed.html` only. -->
+<p id="at">loaded</p>
+<script>
+history.pushState({ n: 1 }, "", "/route_seed/a");
+history.pushState({ n: 2 }, "", "/route_seed/b");
+document.getElementById("at").textContent = location.pathname;
+</script>

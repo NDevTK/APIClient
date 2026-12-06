@@ -50,10 +50,12 @@ pub fn observed_record(name: &str, url: &str) -> Result<DocumentRecord, String> 
     })
 }
 
-/// The seed's document: its record, the response's header list and header block (`name: value` lines) and its
-/// bytes.
+/// A top-level document a load ended with (the seed's, or a route's): its record, the response's status,
+/// computed MIME type, header list and header block (`name: value` lines) and its bytes.
 pub struct SeedDocument {
     pub url: String,
+    pub status: u16,
+    pub computed_type: String,
     pub headers: Vec<(Vec<u8>, Vec<u8>)>,
     pub header_block: Vec<u8>,
     pub body: Vec<u8>,
@@ -96,11 +98,33 @@ pub fn seed_request(seed: &str, cache_mode: CacheMode) -> FetchRequest {
 
 /// The seed's document, from the outcome of its navigation (`seed_request`); Err says why there is none.
 pub fn seed_document(seed: &str, outcome: Outcome) -> Result<SeedDocument, String> {
+    let observed = DocRecord {
+        reach: Reach::Observed,
+        driven: false,
+        pinned: false,
+    };
+    let doc = loaded_document(seed, ROOT_NAME, observed, outcome)?;
+    eprintln!(
+        "[host] @SEED {}",
+        serde_json::json!({"seed": seed, "url": doc.url, "status": doc.status, "computedType": doc.computed_type,
+                           "bytes": doc.body.len()})
+    );
+    Ok(doc)
+}
+
+/// The top-level document named `name` that a load of `address` ended with, its zone record `record` at the
+/// response URL; Err says why there is none.
+pub fn loaded_document(
+    address: &str,
+    name: &str,
+    record: DocRecord,
+    outcome: Outcome,
+) -> Result<SeedDocument, String> {
     let r = match outcome {
         Outcome::Response(r) => r,
-        Outcome::Declined(why) => return Err(format!("the zone refused the seed {seed}: {why}")),
+        Outcome::Declined(why) => return Err(format!("the zone refused {address}: {why}")),
         Outcome::NetworkError { why, .. } => {
-            return Err(format!("the seed {seed} is a network error: {why}"));
+            return Err(format!("{address} is a network error: {why}"));
         }
     };
     let url = r
@@ -109,12 +133,8 @@ pub fn seed_document(seed: &str, outcome: Outcome) -> Result<SeedDocument, Strin
         .expect("a response's URL list is never empty")
         .clone();
     let header_block = crate::fetch::header_block(&r.headers);
-    eprintln!(
-        "[host] @SEED {}",
-        serde_json::json!({"seed": seed, "url": url, "status": r.status, "computedType": r.computed_type,
-                           "bytes": r.body.len()})
-    );
-    let record = observed_record(ROOT_NAME, &url)?;
+    let mut doc_record = observed_record(name, &url)?;
+    doc_record.record = record;
     Ok(SeedDocument {
         url,
         headers: r
@@ -123,8 +143,10 @@ pub fn seed_document(seed: &str, outcome: Outcome) -> Result<SeedDocument, Strin
             .map(|h| (h.name.clone(), h.value.clone()))
             .collect(),
         header_block,
+        status: r.status,
+        computed_type: r.computed_type,
         body: r.body,
-        record,
+        record: doc_record,
     })
 }
 

@@ -16,6 +16,10 @@ use apiclient_engine::process::EngineFailure;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
+use fetch_metadata::Origin;
+use url::Url;
+
+use crate::fetch::DocumentRecord;
 use crate::registry::{InstanceId, Registry, name_parent};
 
 /// navigable_notice.h's provision record: the split length, and each field's position in it.
@@ -191,11 +195,24 @@ pub struct Provision {
     pub post: Option<(String, Vec<u8>)>,
 }
 
+/// solver/route_seed.h's `document.seed` record: the address HTML §7.4.4's URL and history update steps moved
+/// the issuing document to without a load, with the declaring flow's marks.
+pub struct RouteSeed {
+    pub address: Url,
+    pub provenance: Reach,
+    pub driven: Driven,
+    pub pinned: Pinned,
+    /// The zone's own record of the declaring document, never the engine's claim about it.
+    pub issuer: DocumentRecord,
+}
+
 /// What a notice asks of the session beyond this instance.
 pub enum Effect {
     None,
     Create(Box<Create>),
     Open(Box<Open>),
+    /// `document.seed`: an address the page declared one of its pages, judged by its issuer's record.
+    Seed(Box<RouteSeed>),
     /// `windowproxy.post`: the routed record (the notice up to its clock), the target document, the sending
     /// timeline's world vector and marks, the sending document named by that world, and the posting flow's clock.
     Post {
@@ -451,6 +468,50 @@ pub fn world_document(world: &str) -> Option<&str> {
     (!doc.is_empty() && digits(session) && digits(serial)).then_some(doc)
 }
 
+/// A `document.seed` notice of instance `at` (solver/route_seed.h), judged by the zone's record of its issuer.
+/// §7.4.4's steps only reach an address the document can have its URL rewritten to, and HTML §7.2.5 The History
+/// interface refuses a target URL whose scheme, username, password, host or port differ from the document's,
+/// so an address of another origin than the issuer's record, or no absolute URL, is a statement no page makes.
+fn judge_route_seed(
+    reg: &Registry,
+    at: InstanceId,
+    f: &[&str],
+    line: &str,
+) -> Result<Effect, EngineFailure> {
+    let bad = |what: &str| EngineFailure(format!("a document.seed notice states {what}: {line:?}"));
+    if f.len() != 6 {
+        return Err(bad(&format!("{} fields where the record has 6", f.len())));
+    }
+    let Some(issuer) = reg.asker(at, f[5]) else {
+        declined(
+            &format!("document.seed {}", f[1]),
+            "blocked-asker:issuer-unprovisioned",
+        );
+        return Ok(Effect::None);
+    };
+    let address = Url::parse(f[1]).map_err(|e| bad(&format!("an address that is no URL ({e})")))?;
+    let origin = crate::fetch::origin_of_url(&address);
+    if !matches!(origin, Origin::Tuple { .. }) || origin != issuer.record.origin {
+        return Err(bad(
+            "an address of another origin than its issuer's, which §7.4.4 never moves a document to",
+        ));
+    }
+    let seed = RouteSeed {
+        address,
+        provenance: reach_of(f[2]).ok_or_else(|| bad("an unknown provenance"))?,
+        driven: driven_of(f[3]).ok_or_else(|| bad("an unknown drive mark"))?,
+        pinned: pinned_of(f[4]).ok_or_else(|| bad("an unknown witness mark"))?,
+        issuer: issuer.record.clone(),
+    };
+    let m = Marks {
+        provenance: seed.provenance,
+        driven: seed.driven,
+        pinned: seed.pinned,
+    };
+    stated_marks(reg, at, Stated::Document, m, &[issuer.record.record], line)?;
+    Ok(Effect::Seed(Box::new(seed)))
+}
+
 pub fn declined(notice: &str, token: &str) {
     eprintln!(
         "[host] @DECLINED {}",
@@ -565,6 +626,9 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         } else {
             Effect::RemoteRetracted(f[1].to_owned())
         });
+    }
+    if verb == "document.seed" {
+        return judge_route_seed(reg, at, &f, line);
     }
     if verb == "navigable.open" {
         let open = parse_open(&f, line)?;
@@ -735,6 +799,57 @@ mod tests {
         }
         let seen = ["observed", "undriven", "unpinned"];
         assert!(judge(&r, InstanceId(2), &open("d1", seen)).is_err());
+    }
+
+    /// A route seed is judged by the zone's record of its issuer: an address of another origin is a bad message,
+    /// an issuer the instance does not hold is declined, and the person's world states no forced route.
+    #[test]
+    fn route_seeds_answer_to_the_issuer_record() {
+        let r = two_worlds();
+        let seed = |address: &str, prov: &str, issuer: &str| {
+            line(&[
+                "document.seed",
+                address,
+                prov,
+                "undriven",
+                "unpinned",
+                issuer,
+            ])
+        };
+        let Ok(Effect::Seed(s)) = judge(
+            &r,
+            InstanceId(2),
+            &seed("https://a.test/b", "derived", "d1"),
+        ) else {
+            panic!("a same-origin route of a seated issuer is a seed");
+        };
+        assert_eq!(
+            (s.address.as_str(), s.issuer.name.as_str()),
+            ("https://a.test/b", "d1")
+        );
+        assert!(judge(&r, InstanceId(2), &seed("https://b.test/", "derived", "d1")).is_err());
+        assert!(judge(&r, InstanceId(2), &seed("not a url", "derived", "d1")).is_err());
+        assert!(
+            judge(
+                &r,
+                InstanceId(2),
+                &seed("https://a.test/b", "observed", "d1")
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            judge(
+                &r,
+                InstanceId(2),
+                &seed("https://a.test/b", "derived", "p1")
+            ),
+            Ok(Effect::None)
+        ));
+        assert!(judge(&r, InstanceId(1), &seed("https://a.test/b", "forced", "p1")).is_err());
+        assert!(matches!(
+            judge(&r, InstanceId(2), &seed("https://a.test/b", "forced", "d1")),
+            Ok(Effect::Seed(_))
+        ));
     }
 
     #[test]

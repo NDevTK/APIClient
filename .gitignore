@@ -21,6 +21,8 @@ testing/reports/
 # re-include a path whose parent directory is excluded; excluding the entries has the same effect and leaves the
 # negation reachable.
 testing/fixtures/*
+# The route seed fixture: a page whose two pushState routes predict the zone's records and refusals.
+!testing/fixtures/route_seed.html
 # The §8.1.4.2 script-status conformance fixture and the two bodies it serves. It asserts a spec-defined
 # observable of an unmodified page (a non-ok `<script src>` fires `error`, not `load`, and its body never
 # becomes a program), so it is not one run's scratch — it is the artifact a before/after is taken ON.

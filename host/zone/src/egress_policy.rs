@@ -400,11 +400,12 @@ const ARMS: [DefaultArm; 2] = [
 /// The stated facts of an act on the page's own unforced run, from a document that run reached. A solving
 /// instance's act holding every one re-executes an act of the person's world (Answerer::Record); one failing any
 /// is the tool's own (Answerer::Tool), and its refusal names the first it fails that the origin does not permit.
-/// Each conjunct parts one population of the tool's acts from the person's, so none may be dropped.
+/// Each conjunct parts one population of the tool's acts from the person's, so none may be dropped: a load the
+/// zone composes in a solving world (`actor=tool`) is no act of the page's run.
 const UNFORCED: [(Signal, &[&str]); 4] = [
     (Signal::Provenance, &["observed", "derived"]),
     (Signal::DocReach, &["observed", "derived"]),
-    (Signal::Actor, &["page", "tool"]),
+    (Signal::Actor, &["page"]),
     (Signal::Witness, &["unpinned"]),
 ];
 
@@ -986,6 +987,16 @@ mod tests {
             );
             assert!(!replay.may_leave());
         }
+        let composed = Facts {
+            actor: Actor::Tool,
+            ..own_act(Role::Solving, "document")
+        };
+        let d = decided(&zone, &composed);
+        assert_eq!(
+            (d.answerer, d.admitted),
+            (Answerer::Tool, Admission::Refused(Signal::Actor)),
+            "a load the zone composes for a solving world is the tool's own act"
+        );
         let forced = Facts {
             provenance: Reach::Forced,
             ..own_act(Role::Solving, "iframe")

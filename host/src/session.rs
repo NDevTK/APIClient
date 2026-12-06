@@ -36,6 +36,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use fetch_metadata::{Mode, Origin};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
@@ -62,7 +63,7 @@ use crate::fetch::{
 use crate::level1::{self, Level1};
 use crate::navigation_controller::{NavigationController, NavigationId};
 use crate::notice::{
-    self, Create, Effect, Open, Provision, declined, navigable_identity, sandbox_word,
+    self, Create, Effect, Open, Provision, RouteSeed, declined, navigable_identity, sandbox_word,
     world_document,
 };
 use crate::operations::{self, Handed};
@@ -265,6 +266,12 @@ enum Then {
     Provision(Box<Provisioning>),
     /// Seats a top-level traversable's document.
     TopLevel(Box<TopLevel>),
+    /// Seats a route's document (`route_seed`) as a new solving root: its name, address and record.
+    Route {
+        name: String,
+        address: String,
+        record: DocRecord,
+    },
     /// Seats the person's top-level document in a new engine process: the seed, or a navigation of the person's
     /// traversable the window's session history began.
     Seed {
@@ -603,6 +610,8 @@ pub struct Session {
     instances: Vec<Instance>,
     /// The documents the zone refused to make, by name, with the refusal: a post naming one is declined with it.
     unmade: BTreeMap<String, String>,
+    /// How many route documents of each address this session has named (`route_name`).
+    routes: BTreeMap<String, u64>,
     /// The foreign world vectors each instance's park carried to its residue (engine.c's
     /// engine_notify_worlds_parked).
     parked_worlds: Vec<(InstanceId, String)>,
@@ -904,6 +913,7 @@ impl Session {
             held: Held::default(),
             instances: Vec::new(),
             unmade: BTreeMap::new(),
+            routes: BTreeMap::new(),
             parked_worlds: Vec::new(),
             operations: operations::Table::default(),
             waiting: BTreeMap::new(),
@@ -1617,6 +1627,7 @@ impl Session {
             .all(|x| !x.observed || x.state != State::Running)
             && !self.waiting.values().any(|t| match t {
                 Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) => true,
+                Then::Route { .. } => false,
                 Then::Pay { at, .. } | Then::Rendezvous { at, .. } => observed(at),
             })
     }
@@ -1624,7 +1635,7 @@ impl Session {
     /// Whether a fetch that is out answers the seed, a load, or an instance that has not finished.
     fn owes(&self) -> bool {
         self.waiting.values().any(|t| match t {
-            Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) => true,
+            Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) | Then::Route { .. } => true,
             Then::Pay { at, .. } | Then::Rendezvous { at, .. } => {
                 !self.instances[self.index_of(*at)].state.ended()
             }
@@ -1668,6 +1679,11 @@ impl Session {
                     Then::Seed { seed, navigation } => {
                         self.seat_seed(&seed, navigation, outcome)?
                     }
+                    Then::Route {
+                        name,
+                        address,
+                        record,
+                    } => self.seat_route(&name, &address, record, outcome)?,
                 }
             }
         }
@@ -1809,7 +1825,7 @@ impl Session {
             &doc.body,
             &facts,
             false,
-            b"observed,undriven,unpinned",
+            arrival_word(record.record).as_bytes(),
             Some(cookies.as_bytes()),
             &Begin::of(digest.as_bytes(), residue),
         )?;
@@ -2088,6 +2104,10 @@ impl Session {
             Effect::None => Ok(()),
             Effect::Create(c) => self.provision(i, *c),
             Effect::Open(o) => self.open(i, *o),
+            Effect::Seed(r) => {
+                self.route_seed(i, *r);
+                Ok(())
+            }
             Effect::Post {
                 record,
                 target,
@@ -2436,6 +2456,76 @@ impl Session {
                     declined(what, &format!("blocked-asker:{role}-readdressed"));
                 }
                 true
+            }
+        }
+    }
+
+    /// A route instance `i`'s page declared (solver/route_seed.h), put on the frontier as a new top-level
+    /// document in a solving instance, at the issuer's site. Its load is the tool's act, whichever world declared
+    /// it: the page changed its URL and loaded nothing, so the zone composes the request a person typing the
+    /// address would send (`seed_request`) under the solving role and the tool as actor, and the egress decision
+    /// records it and sends it only where the person widened the origin, or answers it from the person's
+    /// identical act. A repeat is not deduplicated: Level 1 ranks what it newly produces.
+    fn route_seed(&mut self, i: usize, r: RouteSeed) {
+        let address = r.address.to_string();
+        let name = self.route_name(&address);
+        // The tool reached the document, so its record is driven: none of its acts re-executes the person's world.
+        let record = join(
+            r.issuer.record,
+            DocRecord {
+                reach: r.provenance,
+                driven: true,
+                pinned: r.pinned == Pinned::Pinned,
+            },
+        );
+        let mut request = pay::seed_request(&address, CacheMode::Default);
+        request.provenance = r.provenance;
+        request.driven = r.driven;
+        request.pinned = r.pinned;
+        request.role = Role::Solving;
+        let id = self.zone.begin(&mut self.net, request, None);
+        eprintln!(
+            "[host] @ROUTESEED {}",
+            serde_json::json!({"from": self.instances[i].id.0, "issuer": r.issuer.name, "address": address,
+                               "document": name, "fetch": id.number()})
+        );
+        self.waiting.insert(
+            id,
+            Then::Route {
+                name,
+                address,
+                record,
+            },
+        );
+    }
+
+    /// The name of the next route document at `address`: `r`, the first sixteen hex digits of the address's
+    /// SHA-256, `-` and how many came before it this session, so a park residue is kept under the address it
+    /// is about and never under a position in this session's stream. It holds no `.`, so it names a root.
+    fn route_name(&mut self, address: &str) -> String {
+        let digest = Sha256::digest(address.as_bytes());
+        let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+        let k = self.routes.entry(address.to_owned()).or_insert(0);
+        *k += 1;
+        format!("r{hex}-{k}")
+    }
+
+    /// A route's load ended with `outcome`: its document seated as a new solving root, or the refusal recorded.
+    fn seat_route(
+        &mut self,
+        name: &str,
+        address: &str,
+        record: DocRecord,
+        outcome: Outcome,
+    ) -> Result<(), EngineFailure> {
+        match pay::loaded_document(address, name, record, outcome) {
+            Ok(doc) => {
+                let r = doc.record.clone();
+                self.seat_root(&doc, r, Role::Solving)
+            }
+            Err(why) => {
+                declined(&format!("document.seed {address}"), &why);
+                Ok(())
             }
         }
     }
