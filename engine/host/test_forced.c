@@ -46416,6 +46416,54 @@ TF_UNIT void css_light_dark_selftest(void)
     }
 }
 
+/* css-lists-3 §3.4's `list-style-type` as a lexbor registry row over css-counter-styles-3 §5's `<counter-style>`,
+   parsed and serialized as Chrome 155.0.8059.84's style.listStyleType gives each (css8-chrome/ls-chrome155.txt,
+   ls2-chrome155.txt); `ser` NULL is a value Chrome drops. */
+TF_UNIT void css_list_style_type_selftest(void)
+{
+    static const struct { const char *v; const char *ser; } ROW[] = {
+        { "disc", "disc" }, { "DISC", "disc" }, { "upper-ROMAN", "upper-roman" },
+        { "ethiopic-numeric", "ethiopic-numeric" }, { "HANGUL", "hangul" }, { "NKO-ORDINAL", "NKO-ORDINAL" },
+        { "MyStyle", "MyStyle" }, { "Upper-Alpha-Legal", "Upper-Alpha-Legal" }, { "--foo", "--foo" },
+        { "inside", "inside" }, { "AUTO", "AUTO" }, { "NONE", "none" }, { "inherit", "inherit" },
+        { "\\61 bc", "abc" }, { "DIS\\43", "disc" }, { "\\31 a", "\\31 a" }, { "a\\ b", "a\\ b" },
+        { "symbols(cyclic \"*\")", "symbols(cyclic \"*\")" }, { "SYMBOLS(CYCLIC '*')", "symbols(cyclic \"*\")" },
+        { "symbols(\"a\" \"b\")", "symbols(\"a\" \"b\")" }, { "symbols(symbolic \"a\")", "symbols(\"a\")" },
+        { "symbols(numeric \"0\" \"1\" )", "symbols(numeric \"0\" \"1\")" },
+        { "symbols(fixed \"a\")", "symbols(fixed \"a\")" },
+        { "symbols(alphabetic \"a\" \"b\")", "symbols(alphabetic \"a\" \"b\")" },
+        { "symbols(\"\\41\")", "symbols(\"A\")" }, { "symbols(/**/cyclic/**/\"*\")", "symbols(cyclic \"*\")" },
+        { "symbols(\"a\"", "symbols(\"a\")" }, { "'x'", "\"x\"" }, { "\"\"", "\"\"" },
+        { "\"a\\\"b\"", "\"a\\\"b\"" }, { "\"unterminated", "\"unterminated\"" }, { "default", NULL },
+        { "DEFAULT", NULL }, { "symbols(numeric \"0\")", NULL }, { "symbols(alphabetic \"a\")", NULL },
+        { "symbols(url(a.png))", NULL }, { "symbols()", NULL }, { "symbols(cyclic)", NULL },
+        { "symbols(\"a\" cyclic)", NULL }, { "symbols(cyclic cyclic \"a\")", NULL }, { "symbols(foo \"a\")", NULL },
+        { "symbols(\"a\",\"b\")", NULL }, { "\"a\" \"b\"", NULL }, { "disc decimal", NULL }, { "1", NULL },
+        { "-", NULL }, { "\"x\" none", NULL },
+    };
+    size_t i;
+
+    for (i = 0; i < COUNTOF(ROW); i++) {
+        CssValueParse vp;
+        const lxb_css_rule_declaration_t *d;
+        char *ser;
+
+        css_value_parse_begin(&vp);
+        d = css_value_parse(&vp, LXB_CSS_PROPERTY_LIST_STYLE_TYPE, ROW[i].v, strlen(ROW[i].v));
+        if (ROW[i].ser == NULL) {
+            CHECKF(d == NULL, "lexbor typed `list-style-type: %s`, which Chrome 155 drops", ROW[i].v);
+            css_value_parse_end(&vp);
+            continue;
+        }
+        CHECKF(d != NULL, "lexbor refused `list-style-type: %s`", ROW[i].v);
+        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_LIST_STYLE_TYPE);
+        CHECKF(strcmp(ser, ROW[i].ser) == 0, "`list-style-type: %s` serialized as `%s`, not Chrome 155's `%s`",
+               ROW[i].v, ser, ROW[i].ser);
+        free(ser);
+        css_value_parse_end(&vp);
+    }
+}
+
 /* lexbor's `<length-percentage>` state reads a math function (css-values-4 §10) into a typed value, refuses
    one whose §10.9 type does not match, and serializes the tree it kept by §10.13. */
 TF_UNIT void css_math_property_selftest(void)
@@ -56639,6 +56687,7 @@ int main(int argc, char **argv) {
     css_gap_selftest();
     css_font_synthesis_selftest();
     css_color_scheme_selftest();
+    css_list_style_type_selftest();
     css_light_dark_selftest();
     css_math_selftest();   /* css-values-4 §10's grammar, §10.9's type algebra and §10.10.1's reduction —
                               BEFORE the syntax-string fixture, because EIGHT of CSS Properties and Values

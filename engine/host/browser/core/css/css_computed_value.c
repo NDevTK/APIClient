@@ -3651,8 +3651,8 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     /* css-display-3 §3 "Display Order: the order property", `Computed value: specified integer`, an
        `<integer>` carried as text; core/layout/flex_line.c parses it for order-modified document order. */
     case CSS_PROPERTY_ORDER:
-    /* css-lists-3 §3.4 "Text-based Markers: the list-style-type property" (`Computed value: specified value`;
-       a `<counter-style-name>` arrives canonicalized by core/css/css_shorthand.c). core/layout/list_marker.h
+    /* css-lists-3 §3.4 "Text-based Markers: the list-style-type property" (`Computed value: specified value`,
+       which lexbor's row serializes). core/layout/list_marker.h
        reads it off the originating element, after `list-style-image`, which §3.2 "Generating Marker
        Contents" orders first. */
     case CSS_PROPERTY_LIST_STYLE_TYPE:

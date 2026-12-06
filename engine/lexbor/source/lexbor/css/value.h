@@ -258,6 +258,20 @@ typedef struct {
 }
 lxb_css_value_color_mix_t;
 
+/* css-counter-styles-3 §5 "Extending list-style-type, counter(), and counters()"' `<counter-style>`. `type` is a
+   member of LXB_CSS_VALUE_SET_COUNTER_STYLE_NAME (§2.1 "Counter Style Names"' names, held lowercased),
+   LXB_CSS_VALUE__CUSTOM_IDENT with `name` the ident's value, or LXB_CSS_VALUE_SYMBOLS for §4's symbols(): `system`
+   (`symbolic` where omitted) and `length` strings in `symbols`. `name.data` and `symbols` are in mraw and owned by
+   the value (lxb_css_value_counter_style_destroy). */
+typedef struct {
+    lxb_css_value_type_t type;
+    lexbor_str_t         name;
+    lxb_css_value_type_t system;
+    lexbor_str_t         *symbols;
+    size_t               length;
+}
+lxb_css_value_counter_style_t;
+
 struct lxb_css_value_color {
     lxb_css_value_type_t type;
 
@@ -357,6 +371,21 @@ lxb_css_value_color_destroy(lexbor_mraw_t *mraw, lxb_css_value_color_t *color);
 LXB_API lxb_status_t
 lxb_css_value_color_copy(lexbor_mraw_t *mraw, lxb_css_value_color_t *dst,
                          const lxb_css_value_color_t *src);
+
+/* Is `type` one of css-counter-styles-3 §2.1's names this engine lowercases on parse? */
+LXB_API bool
+lxb_css_value_counter_style_name_is_predefined(lxb_css_value_type_t type);
+
+/* CSSOM §6.7.2 for a `<counter-style>`: a name lowercased or by CSSOM §2.1 "Common Serializing Idioms"' serialize an
+   identifier, a symbols() with its system unless `symbolic` and each string serialized as a string, as Chrome 155
+   writes them. */
+LXB_API lxb_status_t
+lxb_css_value_counter_style_serialize(const lxb_css_value_counter_style_t *cs,
+                                      lexbor_serialize_cb_f cb, void *ctx);
+
+/* Frees what `cs` owns, not `cs` itself. */
+LXB_API void
+lxb_css_value_counter_style_destroy(lexbor_mraw_t *mraw, lxb_css_value_counter_style_t *cs);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -12,6 +12,7 @@ extern "C" {
 #endif
 
 #include "lexbor/css/base.h"
+#include "lexbor/css/value.h"
 
 
 LXB_API bool
@@ -391,6 +392,17 @@ lxb_css_property_state_color_scheme(lxb_css_parser_t *parser,
 LXB_API bool
 lxb_css_property_state_stroke_dashoffset(lxb_css_parser_t *parser,
                                          const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
+lxb_css_property_state_list_style_type(lxb_css_parser_t *parser,
+                                       const lxb_css_syntax_token_t *token, void *ctx);
+
+/* css-counter-styles-3 §5's `<counter-style>` at `token`, into `cs`, its strings in the parser's mraw. True with
+   the value's tokens consumed; false where `token` starts no `<counter-style>`, and then tokens of a symbols() may
+   have been consumed, so the caller fails its declaration. */
+LXB_API bool
+lxb_css_property_state_counter_style(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token,
+                                     lxb_css_value_counter_style_t *cs);
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

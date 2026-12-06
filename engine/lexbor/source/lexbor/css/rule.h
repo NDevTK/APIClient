@@ -242,6 +242,7 @@ struct lxb_css_rule_declaration {
         lxb_css_property_stroke_dashoffset_t     *stroke_dashoffset;
         lxb_css_property_stroke_dasharray_t      *stroke_dasharray;
         lxb_css_property_color_scheme_t          *color_scheme;
+        lxb_css_property_list_style_type_t       *list_style_type;
         void                                     *user;
     } u;
 

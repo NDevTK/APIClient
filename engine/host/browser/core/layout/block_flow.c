@@ -760,8 +760,8 @@ static BlockFlowChildKind bf_marker_child(lxb_dom_element_t *parent, BoxTreeChil
            "start of the list item’s contents\", which is an in-flow inline box on this item's first line, and "
            "§3.2's third arm fills it with \"a text sequence consisting of the specified marker string\". BUILD "
            "that string — css-counter-styles-3 §3.1 \"Counter algorithms: the system descriptor\" over the "
-           "css-lists-3 §4.6 \"The Implicit list-item Counter\" value, which core/css/css_counter_style.h assigns "
-           "to a later component — and a core/layout/line_box.c text item whose characters are not a DOM Text "
+           "css-lists-3 §4.6 \"The Implicit list-item Counter\" value and the item's `<counter-style>` (lexbor's "
+           "`list-style-type` row) — and a core/layout/line_box.c text item whose characters are not a DOM Text "
            "node's. The release arm lays the marker out as `outside`, contributing nothing in flow",
            box_subject(parent, pbuf, sizeof pbuf));
     (void) pbuf;

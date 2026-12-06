@@ -9,6 +9,7 @@
 #include "lexbor/css/css.h"
 #include "lexbor/css/value/res.h"
 #include "lexbor/css/math/serialize.h"
+#include "lexbor/css/serialize.h"
 
 #include "lexbor/core/serialize.h"
 #include "lexbor/core/conv.h"
@@ -1068,4 +1069,85 @@ lxb_css_value_color_leaf_sr(const lxb_css_value_color_t *color,
     }
 
     return LXB_STATUS_OK;
+}
+
+
+bool
+lxb_css_value_counter_style_name_is_predefined(lxb_css_value_type_t type)
+{
+    switch (type) {
+#define LXB_CSS_VALUE_COUNTER_STYLE_CASE(v) case v:
+        LXB_CSS_VALUE_SET_COUNTER_STYLE_NAME(LXB_CSS_VALUE_COUNTER_STYLE_CASE)
+#undef LXB_CSS_VALUE_COUNTER_STYLE_CASE
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+lxb_status_t
+lxb_css_value_counter_style_serialize(const lxb_css_value_counter_style_t *cs,
+                                      lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+
+    static const lexbor_str_t str_symbols = lexbor_str("symbols(");
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+    static const lexbor_str_t str_close = lexbor_str(")");
+
+    if (cs->type == LXB_CSS_VALUE__CUSTOM_IDENT) {
+        return lxb_css_serialize_identifier(cs->name.data, cs->name.length, cb, ctx);
+    }
+
+    if (cs->type != LXB_CSS_VALUE_SYMBOLS) {
+        return lxb_css_value_serialize(cs->type, cb, ctx);
+    }
+
+    lexbor_serialize_write(cb, str_symbols.data, str_symbols.length, ctx, status);
+
+    /* §4 makes `symbolic` the system "if the system was omitted", and Chrome 155 writes `symbols(symbolic "a")`
+       back as `symbols("a")`. */
+    if (cs->system != LXB_CSS_VALUE_SYMBOLIC) {
+        status = lxb_css_value_serialize(cs->system, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+
+        lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+    }
+
+    for (size_t i = 0; i < cs->length; i++) {
+        if (i > 0) {
+            lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+        }
+
+        status = lxb_css_serialize_string(cs->symbols[i].data, cs->symbols[i].length, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    lexbor_serialize_write(cb, str_close.data, str_close.length, ctx, status);
+
+    return LXB_STATUS_OK;
+}
+
+void
+lxb_css_value_counter_style_destroy(lexbor_mraw_t *mraw, lxb_css_value_counter_style_t *cs)
+{
+    if (cs->name.data != NULL) {
+        (void) lexbor_str_destroy(&cs->name, mraw, false);
+    }
+
+    for (size_t i = 0; i < cs->length; i++) {
+        (void) lexbor_str_destroy(&cs->symbols[i], mraw, false);
+    }
+
+    if (cs->symbols != NULL) {
+        (void) lexbor_mraw_free(mraw, cs->symbols);
+        cs->symbols = NULL;
+    }
+
+    cs->length = 0;
 }

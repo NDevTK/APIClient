@@ -6751,6 +6751,27 @@ lxb_css_property_state_stroke_dasharray(lxb_css_parser_t *parser,
     }
 }
 
+/* css-values-4 §4.2 "Unprefixed Author-defined Identifiers: the <custom-ident> type": "The CSS-wide keywords are not
+   valid <custom-ident>s. The default keyword is reserved and is also not a valid <custom-ident>", in any ASCII case.
+   The CSS-wide keywords are css-cascade-5 §7.3 "Explicit Defaulting"'s. */
+static bool
+lxb_css_property_state_custom_ident_excluded(const lexbor_str_t *name)
+{
+    static const char *const excluded[] = {
+        "initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default"
+    };
+
+    for (size_t i = 0; i < sizeof(excluded) / sizeof(excluded[0]); i++) {
+        if (name->length == strlen(excluded[i])
+            && lexbor_str_data_ncasecmp(name->data, (const lxb_char_t *) excluded[i], name->length))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /* css-color-adjust-1 §2.2's color-scheme: `normal | [ light | dark | <custom-ident> ]+ && only?`. `normal`, `light`,
    `dark` and `only` are not <custom-ident>s here, and css-values-4 §4.2 excludes the CSS-wide keywords and
    `default` in every case permutation; a CSS-wide keyword is a value only alone. */
@@ -6758,10 +6779,6 @@ bool
 lxb_css_property_state_color_scheme(lxb_css_parser_t *parser,
                                     const lxb_css_syntax_token_t *token, void *ctx)
 {
-    static const char *const excluded[] = {
-        "initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default"
-    };
-
     lxb_css_value_type_t type;
     lxb_css_rule_declaration_t *declar = ctx;
     lxb_css_property_color_scheme_t *cs = declar->u.color_scheme;
@@ -6807,13 +6824,8 @@ lxb_css_property_state_color_scheme(lxb_css_parser_t *parser,
         }
         else {
             if (type != LXB_CSS_VALUE_LIGHT && type != LXB_CSS_VALUE_DARK) {
-                for (size_t i = 0; i < sizeof(excluded) / sizeof(excluded[0]); i++) {
-                    if (name->length == strlen(excluded[i])
-                        && lexbor_str_data_ncasecmp(name->data, (const lxb_char_t *) excluded[i],
-                                                    name->length))
-                    {
-                        return lxb_css_parser_failed(parser);
-                    }
+                if (lxb_css_property_state_custom_ident_excluded(name)) {
+                    return lxb_css_parser_failed(parser);
                 }
                 type = LXB_CSS_VALUE__CUSTOM_IDENT;
             }
@@ -6862,6 +6874,185 @@ lxb_css_property_state_color_scheme(lxb_css_parser_t *parser,
             return lxb_css_parser_success(parser);
         }
     }
+}
+
+/* css-counter-styles-3 §4 "Defining Anonymous Counter Styles: the symbols() function": `symbols( <symbols-type>?
+   [ <string> | <image> ]+ )`, from the token after the function token. "If the system is alphabetic or numeric,
+   there must be at least two <string>s or <image>s, or else the function is invalid." Chrome 155.0.8059.84 refuses
+   every <image> argument (css8-chrome/ls2-chrome155.txt: `symbols(url(a.png))`, `symbols(fixed url(a.png))`), so
+   the arguments are strings. CSS Syntax §5.5.10 "Consume a function" ends a function at its `)` or at EOF. */
+static bool
+lxb_css_property_state_symbols(lxb_css_parser_t *parser,
+                               lxb_css_value_counter_style_t *cs)
+{
+    size_t cap = 0;
+    lexbor_str_t *grown;
+    lxb_css_value_type_t type;
+    const lxb_css_syntax_token_t *token;
+    const lxb_css_syntax_token_string_t *str;
+
+    lxb_css_syntax_parser_consume(parser);
+    token = lxb_css_syntax_parser_token_wo_ws(parser);
+    lxb_css_property_state_check_token(parser, token);
+
+    cs->type = LXB_CSS_VALUE_SYMBOLS;
+    cs->system = LXB_CSS_VALUE_SYMBOLIC;
+    cs->symbols = NULL;
+    cs->length = 0;
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                     lxb_css_syntax_token_ident(token)->length);
+        switch (type) {
+            case LXB_CSS_VALUE_CYCLIC:
+            case LXB_CSS_VALUE_NUMERIC:
+            case LXB_CSS_VALUE_ALPHABETIC:
+            case LXB_CSS_VALUE_SYMBOLIC:
+            case LXB_CSS_VALUE_FIXED:
+                cs->system = type;
+                break;
+
+            default:
+                return false;
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+
+    while (token->type == LXB_CSS_SYNTAX_TOKEN_STRING) {
+        if (cs->length == cap) {
+            cap = cap ? cap * 2 : 4;
+            grown = cs->symbols == NULL
+                    ? lexbor_mraw_alloc(parser->memory->mraw, cap * sizeof(lexbor_str_t))
+                    : lexbor_mraw_realloc(parser->memory->mraw, cs->symbols, cap * sizeof(lexbor_str_t));
+            if (grown == NULL) {
+                return lxb_css_parser_memory_fail(parser);
+            }
+
+            cs->symbols = grown;
+        }
+
+        str = lxb_css_syntax_token_string(token);
+        if (lexbor_str_init_append(&cs->symbols[cs->length], parser->memory->mraw, str->data, str->length) == NULL) {
+            return lxb_css_parser_memory_fail(parser);
+        }
+
+        cs->length++;
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
+        lxb_css_syntax_parser_consume(parser);
+    }
+    else if (token->type != LXB_CSS_SYNTAX_TOKEN__END) {
+        return false;
+    }
+
+    if (cs->system == LXB_CSS_VALUE_ALPHABETIC || cs->system == LXB_CSS_VALUE_NUMERIC) {
+        return cs->length >= 2;
+    }
+
+    return cs->length >= 1;
+}
+
+bool
+lxb_css_property_state_counter_style(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token,
+                                     lxb_css_value_counter_style_t *cs)
+{
+    lxb_css_value_type_t type;
+    const lexbor_str_t *name;
+
+    memset(cs, 0, sizeof(*cs));
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION) {
+        name = (const lexbor_str_t *) lxb_css_syntax_token_function(token);
+        if (name->length != 7
+            || !lexbor_str_data_ncasecmp(name->data, (const lxb_char_t *) "symbols", 7))
+        {
+            return false;
+        }
+
+        return lxb_css_property_state_symbols(parser, cs);
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        return false;
+    }
+
+    /* §2.1 "Counter Style Names": a <counter-style-name> is a <custom-ident>, "The keyword none (including any
+       ASCII case-insensitive permutation of it) is not a valid <counter-style-name>", and "the names defined in
+       this specification are ASCII lowercased on parse". The ident's value is already unescaped, so Chrome 155's
+       `DIS\43` is `disc`. */
+    name = (const lexbor_str_t *) lxb_css_syntax_token_ident(token);
+    type = lxb_css_value_by_name(name->data, name->length);
+
+    if (type == LXB_CSS_VALUE_NONE || lxb_css_property_state_custom_ident_excluded(name)) {
+        return false;
+    }
+
+    if (lxb_css_value_counter_style_name_is_predefined(type)) {
+        cs->type = type;
+    }
+    else {
+        cs->type = LXB_CSS_VALUE__CUSTOM_IDENT;
+        if (lexbor_str_init_append(&cs->name, parser->memory->mraw, name->data, name->length) == NULL) {
+            return lxb_css_parser_memory_fail(parser);
+        }
+    }
+
+    lxb_css_syntax_parser_consume(parser);
+
+    return true;
+}
+
+/* css-lists-3 §3.4 "Text-based Markers: the list-style-type property": `<counter-style> | <string> | none`. */
+bool
+lxb_css_property_state_list_style_type(lxb_css_parser_t *parser,
+                                       const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_value_type_t type;
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_list_style_type_t *lst = declar->u.list_style_type;
+    const lxb_css_syntax_token_string_t *str;
+
+    if (lxb_css_property_state_global(token, &type)) {
+        lst->type = type;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_STRING) {
+        str = lxb_css_syntax_token_string(token);
+        if (lexbor_str_init_append(&lst->string, parser->memory->mraw, str->data, str->length) == NULL) {
+            return lxb_css_parser_memory_fail(parser);
+        }
+
+        lst->type = LXB_CSS_VALUE__STRING;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+        && lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length) == LXB_CSS_VALUE_NONE)
+    {
+        lst->type = LXB_CSS_VALUE_NONE;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    lst->type = LXB_CSS_VALUE__COUNTER_STYLE;
+    if (!lxb_css_property_state_counter_style(parser, token, &lst->counter_style)) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    return lxb_css_parser_success(parser);
 }
 
 /* CSS Gaps 1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties": one gap, `normal |

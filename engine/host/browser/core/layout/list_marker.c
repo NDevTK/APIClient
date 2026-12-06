@@ -4,14 +4,12 @@
 #include <string.h>
 
 #include <lexbor/dom/dom.h>
-/* Lexbor's property registry, only for the premise check of §3.2's first arm (`lxb_css_property_by_name`). As
-   core/layout/box_tree.c argues for its generated enum, a layout unit takes a lookup, not the parser header. */
+/* Lexbor's property registry: `lxb_css_property_by_name` for the premise check of §3.2's first arm. */
 #include <lexbor/css/property.h>
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
-#include "core/css/css_counter_style.h"
-#include "core/css/css_shorthand.h"
+#include "core/css/css_value_parse.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/list_marker.h"
 
@@ -87,30 +85,30 @@ static void lm_require_marker_image_is_decidable(lxb_dom_element_t *el, const ch
 #endif
 }
 
-/* Refuses a `list-style-type` outside css-lists-3 §3.4 "Text-based Markers: the list-style-type property"'s
-   `Value:` line, `<counter-style> | <string> | none`: a guard, since core/css/css_shorthand.c's
-   `list_style_longhand_value` is that grammar and drops anything else. Each arm is asked of its owning
-   production (core/css/css_counter_style.h; css-values-4 §4.4 "Quoted Strings: the <string> type"'s
-   predicate). It makes the entry below sound: "defines a marker string" is read as "is not `none`", true only
-   while every other value of the line defines one. */
+/* Refuses a `list-style-type` lexbor's css-lists-3 §3.4 "Text-based Markers: the list-style-type property" row
+   does not type as `<counter-style> | <string> | none`: a consumer-side check, since every producer of the
+   cascaded value (a declaration, core/css/css_shorthand.c's `list-style`) writes that row's serialization. It
+   makes the entry below sound: "defines a marker string" is read as "is not `none`", true only while every
+   other value of the line defines one. */
 static void lm_require_type_is_in_the_grammar(lxb_dom_element_t *el, const char *type)
 {
 #if APICLIENT_DEV
-    size_t n = strlen(type);
+    const lxb_css_rule_declaration_t *d;
+    CssValueParse vp;
     char bbuf[160];
+    bool typed;
 
-    if (strcmp(type, "none") == 0 || css_counter_style_is_counter_style(type, n) ||
-        css_shorthand_string(type, n))
-        return;
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_LIST_STYLE_TYPE, type, strlen(type));
+    typed = d != NULL && (d->u.list_style_type->type == LXB_CSS_VALUE_NONE ||
+                          d->u.list_style_type->type == LXB_CSS_VALUE__COUNTER_STYLE ||
+                          d->u.list_style_type->type == LXB_CSS_VALUE__STRING);
+    css_value_parse_end(&vp);
+    if (typed) return;
     DFAILF("%s has `list-style-type: %s`: a cascaded value reached css-lists-3 §3.2 \"Generating Marker "
-           "Contents\"' third arm that is outside css-lists-3 §3.4 \"Text-based Markers: the list-style-type "
-           "property\"' own `Value:` line of `<counter-style> | <string> | none` — so it is neither the keyword "
-           "nor a value css-counter-styles-3 §5 \"Extending list-style-type, counter(), and counters()\"' "
-           "`<counter-style>` admits nor one css-values-4 §4.4 \"Quoted Strings: the <string> type\" does. "
-           "`css_shorthand_validates_longhand` answers TRUE for this property and this engine's grammar for it "
-           "is core/css/css_shorthand.c's, which admits nothing else — so the declaration a page wrote was "
-           "DROPPED and this value did not come from one. Find what put it in the cascade; §3.2's condition is "
-           "not the defect",
+           "Contents\"' third arm that lexbor's §3.4 row does not type as `<counter-style> | <string> | none`. "
+           "Every producer writes that row's serialization, so find what put this value in the cascade; §3.2's "
+           "condition is not the defect",
            box_subject(el, bbuf, sizeof bbuf), type);
 #else
     (void) el;

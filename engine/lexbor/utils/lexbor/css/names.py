@@ -92,6 +92,30 @@ color_interpolation = ["in", "shorter", "longer", "increasing", "decreasing", "h
 color_values = ["currentcolor", "transparent", "hex"] + color_named + color_system + color_function + color_spaces \
                + color_interpolation
 
+# css-counter-styles-3 §2.1 "Counter Style Names": "the names defined in this specification are ASCII lowercased on
+# parse wherever they are used as counter styles". The set is the one Chrome 155.0.8059.84 lowercases
+# (css8-chrome/names-chrome155.txt): §6's and §7's names without §7.3's nko-ordinal, which Chrome keeps as
+# written, plus Chrome's own ethiopic-halehame, -am, -ti-er, -ti-et, hangul, hangul-consonant and urdu.
+counter_style_names = ["arabic-indic", "armenian", "bengali", "cambodian", "circle", "cjk-decimal",
+                       "cjk-earthly-branch", "cjk-heavenly-stem", "cjk-ideographic", "decimal",
+                       "decimal-leading-zero", "devanagari", "disc", "disclosure-closed", "disclosure-open",
+                       "ethiopic-halehame", "ethiopic-halehame-am", "ethiopic-halehame-ti-er",
+                       "ethiopic-halehame-ti-et", "ethiopic-numeric", "georgian", "gujarati", "gurmukhi", "hangul",
+                       "hangul-consonant", "hebrew", "hiragana", "hiragana-iroha", "japanese-formal",
+                       "japanese-informal", "kannada", "katakana", "katakana-iroha", "khmer", "korean-hangul-formal",
+                       "korean-hanja-formal", "korean-hanja-informal", "lao", "lower-alpha", "lower-armenian",
+                       "lower-greek", "lower-latin", "lower-roman", "malayalam", "mongolian", "myanmar", "oriya",
+                       "persian", "simp-chinese-formal", "simp-chinese-informal", "square", "tamil", "telugu", "thai",
+                       "tibetan", "trad-chinese-formal", "trad-chinese-informal", "upper-alpha", "upper-armenian",
+                       "upper-latin", "upper-roman", "urdu"]
+
+# css-counter-styles-3 §4 "Defining Anonymous Counter Styles: the symbols() function"'s `<symbols-type>`.
+symbols_type = ["cyclic", "numeric", "alphabetic", "symbolic", "fixed"]
+
+# Value sets a production asks membership of: each is written to value/const.h as an X-macro over its
+# LXB_CSS_VALUE_* names, so the list here is the only copy.
+value_sets = {"counter_style_name": counter_style_names}
+
 # A zero `<length>` is held as 0px, which is how Chrome 155 serializes a unitless zero (css6-chrome/zero-chrome155.txt).
 length_0 = ".u.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}"
 length_percentage_0 = "{.type = LXB_CSS_VALUE__LENGTH, %s}" % (length_0)
@@ -327,6 +351,10 @@ styles = {
     "writing-mode": {"values": ["horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr"], "initial": "&(lxb_css_property_writing_mode_t) {.type = LXB_CSS_WRITING_MODE_HORIZONTAL_TB}"},
     "text-orientation": {"values": ["mixed", "upright", "sideways"], "initial": "&(lxb_css_property_text_orientation_t) {.type = LXB_CSS_TEXT_ORIENTATION_MIXED}"},
     "text-combine-upright": {"values": ["none", "all", "digits"], "initial": "&(lxb_css_property_text_combine_upright_t) {.type = LXB_CSS_TEXT_COMBINE_UPRIGHT_NONE}"},
+
+    # https://drafts.csswg.org/css-lists-3/ §3.4 "Text-based Markers: the list-style-type property":
+    # `<counter-style> | <string> | none`, with css-counter-styles-3 §5's `<counter-style>`.
+    "list-style-type": {"values": ["none", "_string", "_counter_style", "_custom_ident", "symbols"] + counter_style_names + symbols_type, "initial": "&(lxb_css_property_list_style_type_t) {.type = LXB_CSS_VALUE__COUNTER_STYLE, .counter_style = {.type = LXB_CSS_VALUE_DISC}}"},
 
     # https://drafts.csswg.org/css-overflow/
 
@@ -840,6 +868,10 @@ class Pseudo:
             os.mkdir(path, 0o755)
 
         body = ['\n'.join(res[0])]
+
+        for set_name in sorted(value_sets):
+            members = " \\\n    ".join("X({})".format(self.make_enum_name("value", v)) for v in value_sets[set_name])
+            body.append("#define {}(X) \\\n    {}".format(self.make_enum_name("value_set", set_name), members))
 
         # for lines in res[1]:
         #     body.append('\n'.join(lines))

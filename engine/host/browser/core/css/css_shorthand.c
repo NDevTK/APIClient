@@ -13,7 +13,6 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_contain.h"
 #include "core/css/css_container.h"
-#include "core/css/css_counter_style.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_font_shorthand.h"
 #include "core/css/css_grid_template.h"
@@ -805,17 +804,13 @@ static bool flex_triple(const char *value, CssShSpan out[3])
  * the distribution as "put it wherever it fits, else ignore it" admits that value and sets two longhands a
  * browser leaves untouched.
  *
- * `inside` AND `outside` ARE NEVER THE TYPE TERM HERE AND ARE VALID `list-style-type` VALUES, and the
- * asymmetry is a sentence rather than an oversight. A `<counter-style-name>` is a `<custom-ident>`, so it would
- * otherwise claim either word, and css-counter-styles-3 §3 "Defining Custom Counter Styles: the @counter-style
- * rule" settles it outright: "In addition, some names, like inside, are valid as counter style names, but
- * conflict with the existing values of properties like list-style, and so won’t be usable there." §3.6's own
- * Note points at the same rule from the other end ("The <counter-style> values of list-style-type can also
- * create grammatical ambiguities. As such values are ultimately <custom-ident> values, the parsing rules in
- * [CSS-VALUES-3] apply"). The LONGHAND has no position term for them to conflict with, so `list-style-type:
- * inside` is a counter style named `inside` — which is why the two directions ask the PRODUCTIONS and not one
- * shared classifier: one predicate answering both would be deciding §3.6's `||` assignment and §3.4's own
- * `Value:` line with one bit, and the stricter question would silently decide the looser one. */
+ * Named residual: `inside` and `outside` are never the type term here. css-values-4 §4.2 "Unprefixed
+ * Author-defined Identifiers: the <custom-ident> type" lets a <custom-ident> "claim the keyword if no other
+ * unfulfilled production can claim it", so `list-style: inside outside` sets position `inside` and type
+ * `outside`, as Chrome 155.0.8059.84 does (css8-chrome/ls-chrome155.txt); css-counter-styles-3 §2.1 "Counter
+ * Style Names"' note that such names "won’t be usable there" is not normative. The next diff, `list-style` as a
+ * lexbor shorthand row, assigns a position keyword to the type term once position is taken. Its absence shows as
+ * `list-style: inside outside` dropped where Chrome sets both longhands. */
 /* §3.6's `Value:` line order — POSITION, IMAGE, TYPE — which is the order the serialization reads positionally
    and the expansion writes, with each longhand's own `Initial:` line beside it: §3.5 "Positioning Markers: The
    list-style-position property"' `outside`, §3.3 "Image Markers: the list-style-image property"' `none` and
@@ -823,40 +818,55 @@ static bool flex_triple(const char *value, CssShSpan out[3])
 static const char *const LH_LIST_STYLE[] = { "list-style-position", "list-style-image", "list-style-type" };
 static const char *const LIST_STYLE_INITIAL[] = { "outside", "none", "disc" };
 
-/* IS `longhand` ONE OF §3.6's THREE? One predicate rather than three comparisons at each of the four sites
-   that ask, because the list and the grammar behind it are one statement: a name added to `LH_LIST_STYLE` with
-   no arm in `list_style_longhand_value` is the silent shape css_shorthand.h's completeness entry describes. */
-static bool list_style_owns(const char *longhand)
+/* Is `longhand` one of §3.6's three whose grammar this file owns, §3.5's position or §3.3's image? §3.4's
+   `list-style-type` is a lexbor registry row. One predicate for the two sites that ask, because the list and
+   the grammar behind it are one statement: a name answered here with no arm in `list_style_longhand_value` is
+   the silent shape css_shorthand.h's completeness entry describes. */
+static bool list_style_host_owns(const char *longhand)
 {
-    unsigned i;
+    return strcmp(longhand, "list-style-position") == 0 || strcmp(longhand, "list-style-image") == 0;
+}
 
-    for (i = 0; i < CSS_SH_N(LH_LIST_STYLE); i++)
-        if (strcmp(LH_LIST_STYLE[i], longhand) == 0) return true;
-    return false;
+/* §3.4's `<counter-style> | <string>` arms over ONE component value, asked of lexbor's `list-style-type` row: its
+   serialization, or NULL where the row does not type the span as one of the two. OWNED. `none` and a CSS-wide
+   keyword are no type term here: the caller answers `none`, and a CSS-wide keyword is a whole value. */
+static char *list_style_type_term(const char *w, size_t n)
+{
+    const lxb_css_rule_declaration_t *d;
+    char *out = NULL;
+    CssValueParse vp;
+
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_LIST_STYLE_TYPE, w, n);
+    if (d != NULL && (d->u.list_style_type->type == LXB_CSS_VALUE__COUNTER_STYLE ||
+                      d->u.list_style_type->type == LXB_CSS_VALUE__STRING))
+        out = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_LIST_STYLE_TYPE);
+    css_value_parse_end(&vp);
+    return out;
 }
 
 /* §3.6's `||` ASSIGNMENT for ONE component value: which of the three terms admits it, 3 for the `none` that
    two of them admit and whose term §3.6's disambiguation decides, and -1 for a value no term admits — which is
-   a declaration CSS Syntax drops. `*canon` receives the CANONICAL spelling where the grammar has one and NULL
-   where the specified value is the author's own bytes (an `<image>`, a `<string>`, a `symbols()` and an
-   author's own counter-style name are each the second case, for the reason core/css/css_image.h states).
+   a declaration CSS Syntax drops. `*canon` receives the term's specified value, OWNED, or NULL where it is the
+   author's own bytes (an `<image>`, for the reason core/css/css_image.h states).
    THE ORDER OF THE ARMS IS THE GRAMMAR AND NOT AN OPTIMISATION: position's two keywords are tried before
-   `<counter-style>` because §3's sentence above takes them off the type term entirely, and `none` is answered
-   before `<image>` and `<counter-style>` because neither production admits it (core/css/css_image.h refuses it
-   by name and css-counter-styles-3 §3 excludes it from a `<counter-style-name>`), so an arm order that reached
-   them first would answer -1 for §3.6's own examples. */
-static int list_style_term_of(const char *w, size_t n, const char **canon)
+   `<counter-style>` (the named residual above says where that is narrower than §4.2), and `none` is answered before
+   `<image>` and `<counter-style>` because neither production admits it (core/css/css_image.h refuses it by name
+   and css-counter-styles-3 §2.1 excludes it from a `<counter-style-name>`), so an arm order that reached them
+   first would answer -1 for §3.6's own examples. */
+static int list_style_term_of(const char *w, size_t n, char **canon)
 {
-    *canon = css_sh_keyword_in(CSS_KEYWORDS_LIST_STYLE_POSITION, w, n);
-    if (*canon != NULL) return 0;
-    if (css_word_is(w, n, "none")) { *canon = "none"; return 3; }
-    if (css_image_is_image(w, n)) return 1;
-    if (css_counter_style_is_counter_style(w, n)) {
-        *canon = css_counter_style_canonical_name(w, n);
-        return 2;
+    const char *kw = css_sh_keyword_in(CSS_KEYWORDS_LIST_STYLE_POSITION, w, n);
+
+    *canon = NULL;
+    if (kw != NULL) {
+        *canon = css_sh_strdup(kw);
+        return 0;
     }
-    if (css_shorthand_string(w, n)) return 2;
-    return -1;
+    if (css_word_is(w, n, "none")) return 3;
+    if (css_image_is_image(w, n)) return 1;
+    *canon = list_style_type_term(w, n);
+    return *canon != NULL ? 2 : -1;
 }
 
 /* §3.6's WHOLE VALUE, expanded into the longhand at `term`. NULL is the dropped declaration.
@@ -866,32 +876,35 @@ static int list_style_term_of(const char *w, size_t n, const char **canon)
    `flex_triple` has and for the same reason. */
 static char *list_style_component(const char *value, int term)
 {
-    const char *w[3], *span[3] = { NULL, NULL, NULL };
-    size_t wl[3], spanlen[3] = { 0, 0, 0 };
+    const char *w[3];
+    char *span[3] = { NULL, NULL, NULL }, *out = NULL;
+    size_t wl[3];
     int n, i, nones = 0, free_terms;
 
     n = css_shorthand_components(value, w, wl, (int)CSS_SH_N(w));
     if (n < 1) return NULL;
     for (i = 0; i < n; i++) {
-        const char *canon = NULL;
+        char *canon;
         int t = list_style_term_of(w[i], wl[i], &canon);
 
-        if (t < 0) return NULL;
+        if (t < 0) goto done;
         if (t == 3) { nones++; continue; }
         /* A `||` ADMITS EACH TERM AT MOST ONCE, so a second `inside`, a second `<image>` or a second
            `<counter-style>` is a declaration outside §3.6's grammar and sets nothing. */
-        if (span[t] != NULL) return NULL;
-        span[t] = canon ? canon : w[i];
-        spanlen[t] = canon ? strlen(canon) : wl[i];
+        if (span[t] != NULL) {
+            free(canon);
+            goto done;
+        }
+        span[t] = canon != NULL ? canon : css_sh_dupn(w[i], wl[i]);
     }
     /* §3.6's disambiguation, over the two terms `none` is a value of. "whichever of the two properties aren’t
        otherwise set by the shorthand" is PLURAL where both are free, which is the `list-style: none` example
        setting both; and a `none` with no free term left is §3.6's fourth example, the syntax error. */
     free_terms = (span[1] == NULL) + (span[2] == NULL);
-    if (nones > free_terms) return NULL;
+    if (nones > free_terms) goto done;
     if (nones > 0) {
-        if (span[1] == NULL) { span[1] = "none"; spanlen[1] = 4; }
-        if (span[2] == NULL) { span[2] = "none"; spanlen[2] = 4; }
+        if (span[1] == NULL) span[1] = css_sh_strdup("none");
+        if (span[2] == NULL) span[2] = css_sh_strdup("none");
     }
     /* css-cascade-5 §3 "Shorthand Properties": "when values are omitted from a shorthand form, unless
        otherwise defined, each missing sub-property is assigned its initial value", so a term §3.6's grammar
@@ -901,57 +914,45 @@ static char *list_style_component(const char *value, int term)
        between the two: `list-style: none` leaves the type term unwritten and §3.4's initial is `disc`, so the
        ordering above is what makes that value `none` rather than "unless otherwise defined" reaching for the
        initial. §3.6 IS that otherwise. */
-    if (span[term] == NULL) return css_sh_strdup(LIST_STYLE_INITIAL[term]);
-    return css_sh_dupn(span[term], spanlen[term]);
+    out = span[term] != NULL ? span[term] : css_sh_strdup(LIST_STYLE_INITIAL[term]);
+    span[term] = NULL;
+done:
+    for (i = 0; i < 3; i++) free(span[i]);
+    return out;
 }
 
-/* §3.6's three longhands' OWN value grammars — the `Value:` lines of §3.5, §3.3 and §3.4, asked of the
-   productions that own them rather than restated here. The answer is the SPECIFIED value: canonicalized where
-   the grammar is a keyword or a name css-counter-styles-3 defines, verbatim where it is an `<image>`, a
-   `<string>`, a `symbols()` or an author's own counter-style name. NULL for a value the grammar does not admit,
-   which is a declaration CSS Syntax drops. Only ever reached for a name `css_shorthand_validates_longhand`
-   answers TRUE for, and CSS Cascade §7.3's keywords have already been taken by the caller.
+/* §3.6's two longhands whose OWN value grammars are this file's — the `Value:` lines of §3.5 and §3.3; §3.4's
+   `list-style-type` is a lexbor registry row. The answer is the SPECIFIED value: canonicalized where the grammar
+   is a keyword, verbatim where it is an `<image>`. NULL for a value the grammar does not admit, which is a
+   declaration CSS Syntax drops. Only ever reached for a name `css_shorthand_validates_longhand` answers TRUE
+   for, and CSS Cascade §7.3's keywords have already been taken by the caller.
    Named residual: these grammars, and §3.6's shorthand above, are the host's, where lexbor's registry should
    type `list-style` as a shorthand row over the three as it does `margin`. That row needs §3.3's `<image>`
-   (core/css/css_image.h) and §3.4's `<counter-style>` (core/css/css_counter_style.h) in lexbor first; the next
-   diffs move those two productions, then add the row and delete this function and `list_style_component`. Its
-   absence shows as every list-style declaration reaching the cascade as an untyped declaration this file
-   re-judges, never as one lexbor typed. */
+   (core/css/css_image.h) in lexbor first; the next diffs move that production, then add the row and delete
+   this function and `list_style_component`. Its absence shows as a list-style-position or list-style-image
+   declaration reaching the cascade as an untyped declaration this file re-judges, never as one lexbor typed. */
 static char *list_style_longhand_value(const char *longhand, const char *value)
 {
-    const char *w[1], *kw;
+    const char *w[1];
     size_t wl[1];
 
-    /* Each of the three `Value:` lines is a single component value with NO multiplier over it, so a second one
+    /* Each of the two `Value:` lines is a single component value with NO multiplier over it, so a second one
        is an invalid declaration, which the split reports by refusing to write past `max`. */
     if (css_shorthand_components(value, w, wl, 1) != 1) return NULL;
-    /* §3.5 "Positioning Markers: The list-style-position property": `inside | outside`, asked first because
-       `none` is no value of it. */
+    /* §3.5 "Positioning Markers: The list-style-position property": `inside | outside`. */
     if (strcmp(longhand, "list-style-position") == 0) {
         if (css_word_is(w[0], wl[0], "inside")) return css_sh_strdup("inside");
         if (css_word_is(w[0], wl[0], "outside")) return css_sh_strdup("outside");
         return NULL;
     }
-    /* §3.3's and §3.4's `none` is each property's own term and is answered before either production, because
-       neither admits it: core/css/css_image.h refuses `none` by name and css-counter-styles-3 §3 excludes it
-       from a `<counter-style-name>`. */
+    DCHECK(strcmp(longhand, "list-style-image") == 0,
+           "a longhand outside css-lists-3 §3.6's host-owned two reached the list-style grammar. This function "
+           "and `list_style_host_owns` are one list and have come apart, and the failure is silent in the "
+           "direction that matters: a property with a grammar of its own would have that grammar replaced by "
+           "`<image> | none`");
+    /* §3.3's `none` is answered before the production, because core/css/css_image.h refuses `none` by name. */
     if (css_word_is(w[0], wl[0], "none")) return css_sh_strdup("none");
-    if (strcmp(longhand, "list-style-image") == 0)
-        return css_image_is_image(w[0], wl[0]) ? css_sh_dupn(w[0], wl[0]) : NULL;
-    DCHECK(strcmp(longhand, "list-style-type") == 0,
-           "a longhand outside css-lists-3 §3.6's three reached the list-style grammar. This function and "
-           "`css_shorthand_validates_longhand`'s §3.6 arm are one list and have come apart, and the failure is "
-           "silent in the direction that matters: a property with a grammar of its own would have that grammar "
-           "replaced by `<counter-style> | <string> | none`");
-    /* §3.4's `<counter-style>` ARM IS ASKED BEFORE ITS `<string>` ONE and the two are disjoint by construction
-       — a `<counter-style-name>` is an ident sequence and a `<string>` begins with a quote — so the order is
-       readability and not grammar. `inside` IS admitted here, which §3's own sentence permits and §3.6's `||`
-       does not: see the paragraph above `LH_LIST_STYLE`. */
-    if (css_counter_style_is_counter_style(w[0], wl[0])) {
-        kw = css_counter_style_canonical_name(w[0], wl[0]);
-        return kw ? css_sh_strdup(kw) : css_sh_dupn(w[0], wl[0]);
-    }
-    return css_shorthand_string(w[0], wl[0]) ? css_sh_dupn(w[0], wl[0]) : NULL;
+    return css_image_is_image(w[0], wl[0]) ? css_sh_dupn(w[0], wl[0]) : NULL;
 }
 
 static bool css_sh_lexbor_expands(const char *shorthand, const char *value, const char *longhand, char **out);
@@ -1213,14 +1214,10 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (css_background_shorthand_validates_longhand(longhand)) return true;
     /* CSS Animations 1 §4's eight, none of which lexbor types: core/css/css_animation_shorthand.h's grammars. */
     if (css_animation_shorthand_validates_longhand(longhand)) return true;
-    /* css-lists-3 §3.6's THREE, whose registry gap is the §17 table's and is the one these rows' own initial
-       values in core/css/css_style_declaration.c are recorded under: lexbor's property registry carries NO
-       `list-style` anything, so each of the three reaches the cascade as a `__CUSTOM` holding the name and the
-       RAW TOKENS, with nothing having validated them against §3.5's, §3.3's or §3.4's `Value:` line and nothing
-       having lower-cased them. The derivation rather than a count, because the vendored parser moves:
-       `grep -rniE 'list.style' engine/lexbor/source/lexbor/css/` exits 1 with no output, against a `z.index`
-       control over the same path that exits 0 and prints. */
-    if (list_style_owns(longhand)) return true;
+    /* css-lists-3 §3.5's position and §3.3's image, whose rows' initial values core/css/css_style_declaration.c
+       records: lexbor's property registry carries neither, so each reaches the cascade as a `__CUSTOM` holding
+       the name and the RAW TOKENS, with nothing having validated them against its `Value:` line. */
+    if (list_style_host_owns(longhand)) return true;
     /* css-grid-1 §7's six template and implicit-grid longhands, which lexbor's registry does not carry;
        core/css/css_grid_template.h owns their grammars. */
     if (css_grid_template_validates_longhand(longhand)) return true;
@@ -1271,9 +1268,8 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     if (strcmp(longhand, "filter") == 0 || strcmp(longhand, "backdrop-filter") == 0)
         return css_filter_specified(value);
     if (strcmp(longhand, "clip-path") == 0) return css_clip_path_specified(value);
-    /* css-lists-3 §3.6's three, AFTER §7.3's keywords, because `list-style-type: inherit` is not a
-       `<counter-style>` and a `<counter-style-name>` is an ident sequence that would admit it. */
-    if (list_style_owns(longhand)) return list_style_longhand_value(longhand, value);
+    /* css-lists-3 §3.5's and §3.3's grammars, AFTER §7.3's keywords, which neither `Value:` line names. */
+    if (list_style_host_owns(longhand)) return list_style_longhand_value(longhand, value);
     if (css_grid_template_validates_longhand(longhand)) return css_grid_template_longhand_value(longhand, value);
     /* `<line-width>` is ONE component value — no multiplier — so a second one is an invalid declaration, which
        the split reports by refusing to write past `max`. */
@@ -2304,10 +2300,10 @@ void css_shorthand_init(void)
                the assignment is exercised without depending on a term's position. */
             { "upper-roman inside",    { "inside", "none", "upper-roman" }, true },
             { "circle outside",        { "outside", "none", "circle" }, true },
-            /* css-counter-styles-3 §3's case rule — "the names defined in this specification are ASCII
-               lowercased on parse wherever they are used as counter styles, e.g. in the list-style set of
-               properties" — against the sentence directly before it, "Counter style names are case-sensitive",
-               which leaves an author's own name exactly as written. The two are one rule and two answers. */
+            /* css-counter-styles-3 §2.1 "Counter Style Names"' case rule — "the names defined in this
+               specification are ASCII lowercased on parse wherever they are used as counter styles, e.g. in the
+               list-style set of properties" — against the sentence directly before it, "Counter style names are
+               generally case-sensitive", which leaves an author's own name exactly as written. */
             { "UPPER-ROMAN",           { "outside", "none", "upper-roman" }, true },
             { "MyStyle",               { "outside", "none", "MyStyle" }, true },
             /* §3.4's `<string>` arm, carrying a SPACE — the component value CSS Syntax §4's split answers as
@@ -2317,11 +2313,15 @@ void css_shorthand_init(void)
             /* css-counter-styles-3 §4 "Defining Anonymous Counter Styles: the symbols() function", whose two
                worked examples are these two: a `symbols()` with its `<symbols-type>` omitted and one with
                `cyclic`. Both are ONE component value with THREE spaces inside, so each exercises the function
-               arm of the split as well as §4's grammar. */
+               arm of the split as well as §4's grammar. Each string is serialized by CSSOM §2.1, its escapes
+               written as the characters they are, as Chrome 155 does (css8-chrome/ls3-chrome155.txt). */
             { "symbols(\"*\" \"\\2020\" \"\\2021\" \"\\A7\")",
-              { "outside", "none", "symbols(\"*\" \"\\2020\" \"\\2021\" \"\\A7\")" }, true },
+              { "outside", "none", "symbols(\"*\" \"\u2020\" \"\u2021\" \"\u00a7\")" }, true },
             { "symbols(cyclic \"*\" \"\\2020\")",
-              { "outside", "none", "symbols(cyclic \"*\" \"\\2020\")" }, true },
+              { "outside", "none", "symbols(cyclic \"*\" \"\u2020\")" }, true },
+            /* CSS Syntax §4.3.5 "Consume a string token" returns the token at EOF, so the escaped quote leaves
+               a string ending in `"`, which Chrome 155 accepts. */
+            { "\"unterminated\\\"", { "outside", "none", "\"unterminated\\\"\"" }, true },
         };
         /* Values §3.6's grammar does not admit. Each is a DROPPED declaration setting none of the three, and
            each is one this file would have got wrong in a different way. */
@@ -2339,10 +2339,9 @@ void css_shorthand_init(void)
             /* A value no term's production admits. The first is an ident sequence `<counter-style-name>` would
                claim and `!` is not an ident code point; the second is a `<length>`, which is no term of §3.6
                at all; the third is css-counter-styles-3 §4's own invalid arm ("If the system is alphabetic or
-               numeric, there must be at least two <string>s or <image>s"); the fourth is a `symbols()` whose
-               one argument is neither a `<string>` nor an `<image>`; and the last is CSS Syntax §4.3.5's
-               `<bad-string-token>`, whose closing quote the escape in front of it consumes. */
-            "bogus!", "1px", "symbols(numeric \"a\")", "symbols(bogus)", "\"unterminated\\\"",
+               numeric, there must be at least two <string>s or <image>s"); and the last is a `symbols()` whose
+               one argument is neither a `<string>` nor an `<image>`. */
+            "bogus!", "1px", "symbols(numeric \"a\")", "symbols(bogus)",
         };
 
         for (i = 0; i < CSS_SH_N(LIST_STYLE_CASES); i++) {

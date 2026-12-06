@@ -489,6 +489,15 @@ typedef struct {
 }
 lxb_css_property_color_scheme_t;
 
+/* css-lists-3 §3.4 "Text-based Markers: the list-style-type property": `none`, a CSS-wide keyword,
+   LXB_CSS_VALUE__COUNTER_STYLE with `counter_style`, or LXB_CSS_VALUE__STRING with `string`, its value in mraw. */
+typedef struct {
+    lxb_css_value_type_t          type;
+    lxb_css_value_counter_style_t counter_style;
+    lexbor_str_t                  string;
+}
+lxb_css_property_list_style_type_t;
+
 typedef struct {
     lxb_css_property_text_decoration_line_t  line;
     lxb_css_property_text_decoration_style_t style;
@@ -2162,6 +2171,19 @@ lxb_css_property_color_scheme_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_color_scheme_serialize(const void *style,
                                         lexbor_serialize_cb_f cb, void *ctx);
+
+/* List-style-type. */
+
+LXB_API void *
+lxb_css_property_list_style_type_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_list_style_type_destroy(lxb_css_memory_t *memory,
+                                         void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_list_style_type_serialize(const void *style,
+                                           lexbor_serialize_cb_f cb, void *ctx);
 
 /* Stroke-dashoffset. */
 

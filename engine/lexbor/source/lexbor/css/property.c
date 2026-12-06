@@ -4650,3 +4650,46 @@ lxb_css_property_color_scheme_serialize(const void *style,
 
     return LXB_STATUS_OK;
 }
+
+/* List-style-type, serialized as Chrome 155 writes it (css8-chrome/ls-chrome155.txt). */
+
+LXB_API void *
+lxb_css_property_list_style_type_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_list_style_type_t));
+}
+
+LXB_API void *
+lxb_css_property_list_style_type_destroy(lxb_css_memory_t *memory,
+                                         void *style, bool self_destroy)
+{
+    lxb_css_property_list_style_type_t *lst = style;
+
+    if (lst != NULL) {
+        lxb_css_value_counter_style_destroy(memory->mraw, &lst->counter_style);
+
+        if (lst->string.data != NULL) {
+            (void) lexbor_str_destroy(&lst->string, memory->mraw, false);
+        }
+    }
+
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_list_style_type_serialize(const void *style,
+                                           lexbor_serialize_cb_f cb, void *ctx)
+{
+    const lxb_css_property_list_style_type_t *lst = style;
+
+    switch (lst->type) {
+        case LXB_CSS_VALUE__COUNTER_STYLE:
+            return lxb_css_value_counter_style_serialize(&lst->counter_style, cb, ctx);
+
+        case LXB_CSS_VALUE__STRING:
+            return lxb_css_serialize_string(lst->string.data, lst->string.length, cb, ctx);
+
+        default:
+            return lxb_css_value_serialize(lst->type, cb, ctx);
+    }
+}
