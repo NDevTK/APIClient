@@ -1,7 +1,8 @@
 //! The record layer (ssl/tls_record.rs, s3_both.rs, s3_pkt.rs) reading server bytes. The first input byte picks
 //! the reader's state; the rest is the server's byte stream. In the sealed states the stream is a list of
 //! records `type, version, length, inner plaintext` that the harness seals under the reader's keys first, so
-//! the checks after decryption (padding, inner type, limits, alerts) are reached.
+//! the checks after decryption (padding, inner type, limits, alerts) are reached. Sealed TLS 1.2 uses the suite
+//! the input's high bits pick, CBC (tls_cbc.rs) among them.
 //!
 //! Each call checks the layer's own contract: a partial read asks for more bytes than it was given, a read that
 //! makes progress takes bytes it was given, and a refusal's alert is one the client may send.
@@ -47,6 +48,36 @@ fn seal_frames(mut frames: &[u8]) -> Vec<u8> {
     out
 }
 
+/// TLS 1.2's suites, in Chrome's order.
+const TLS12_SUITES: [u16; 12] = [
+    0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014, 0x009c, 0x009d, 0x002f, 0x0035,
+];
+
+fn tls12_aead(suite: u16) -> SslAeadContext {
+    let (k, m, f) = SslAeadContext::tls12_key_lengths(suite);
+    SslAeadContext::tls12(suite, &vec![0x42; k], &vec![0x43; m], &vec![0x24; f])
+}
+
+/// As seal_frames, under a TLS 1.2 suite: the header's length is the sealed body's.
+fn seal_frames_tls12(mut frames: &[u8], suite: u16) -> Vec<u8> {
+    let mut sealer = tls12_aead(suite);
+    let mut out = Vec::new();
+    while let [outer, v0, v1, l0, l1, rest @ ..] = frames {
+        let len = usize::from(u16::from_be_bytes([*l0, *l1])).min(rest.len());
+        let body = sealer
+            .seal_tls12(*outer, u16::from_be_bytes([*v0, *v1]), &rest[..len])
+            .expect("the sequence is far from exhausted");
+        let Ok(body_len) = u16::try_from(body.len()) else {
+            break;
+        };
+        out.extend_from_slice(&[*outer, *v0, *v1]);
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend(body);
+        frames = &rest[len..];
+    }
+    out
+}
+
 fn check<T>(open: &Open<T>, available: usize) {
     match *open {
         Open::Partial(n) => assert!(
@@ -82,6 +113,11 @@ fuzz_target!(|data: &[u8]| {
         s.set_write_state(RecordCipher::Tls13(aead()))
             .expect("nothing is queued");
     }
+    let suite = TLS12_SUITES[usize::from(mode >> 4) % TLS12_SUITES.len()];
+    if phase == 1 && sealed {
+        s.set_read_state(RecordCipher::Tls12(tls12_aead(suite)))
+            .expect("no handshake data is buffered");
+    }
     if phase == 3 {
         s.on_handshake_complete();
     }
@@ -89,11 +125,14 @@ fuzz_target!(|data: &[u8]| {
     let mut input = if sealed && phase >= 2 {
         owned = seal_frames(stream);
         &owned[..]
+    } else if sealed && phase == 1 {
+        owned = seal_frames_tls12(stream, suite);
+        &owned[..]
     } else {
         stream
     };
     loop {
-        let consumed = if phase == 3 {
+        let consumed = if phase == 3 || (phase == 1 && sealed && mode & 8 != 0) {
             let r = s.open_app_data(input);
             check(&r, input.len());
             match r {
@@ -110,7 +149,7 @@ fuzz_target!(|data: &[u8]| {
                 }
                 Open::Partial(_) | Open::CloseNotify(_) => break,
             }
-        } else if phase == 1 && mode & 8 != 0 {
+        } else if phase == 1 && !sealed && mode & 8 != 0 {
             let r = s.open_change_cipher_spec(input);
             check(&r, input.len());
             match r {

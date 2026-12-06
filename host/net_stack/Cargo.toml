@@ -28,6 +28,10 @@ sha2 = "=0.11.3"
 # ChaCha20-Poly1305 (RFC 8439).
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc"] }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+# TLS 1.2's CBC suites, AES-CBC with HMAC-SHA1 (RFC 5246 §6.2.3.2): the AES block cipher, whose CBC chaining
+# is written here, and SHA-1, whose compression function the constant-time MAC check drives (tls_cbc.cc).
+aes = { version = "=0.9.4", default-features = false }
+sha1 = { version = "=0.11.0", default-features = false }
 # A peer's CertificateVerify and ServerKeyExchange signatures, verified with the public key only: RSA PKCS#1 v1.5
 # and PSS (RFC 8017), ECDSA over P-256, P-384 and P-521 (FIPS 186-5), and ML-DSA-44/65/87 (FIPS 204).
 rsa = { version = "=0.10.0", default-features = false, features = ["std", "pkcs1v15"] }

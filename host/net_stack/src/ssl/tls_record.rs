@@ -147,10 +147,12 @@ enum ReadAlert {
     CloseNotify,
 }
 
-/// One direction's record protection: none before keys are installed (the null cipher), or TLS 1.3's AEAD.
+/// One direction's record protection: none before keys are installed (the null cipher), TLS 1.3's AEAD, or a
+/// TLS 1.2 suite's.
 pub enum RecordCipher {
     Null,
     Tls13(SslAeadContext),
+    Tls12(SslAeadContext),
 }
 
 /// ssl_shutdown_t for one direction.
@@ -266,13 +268,23 @@ impl Ssl3State {
         self.hs_buf = Vec::new();
     }
 
+    /// Keys are installed for the negotiated version only.
+    fn check_cipher_version(&self, cipher: &RecordCipher) {
+        debug_assert!(
+            match cipher {
+                RecordCipher::Null => true,
+                RecordCipher::Tls13(_) => self.is_tls13(),
+                RecordCipher::Tls12(_) => self.version == Some(TLS1_2_VERSION),
+            },
+            "keys for one version installed under {:?}",
+            self.version
+        );
+    }
+
     /// tls_set_read_state: installs the next read keys. A cipher change with handshake bytes left over from the
     /// current epoch is the peer's error.
     pub fn set_read_state(&mut self, cipher: RecordCipher) -> Result<(), SslError> {
-        debug_assert!(
-            matches!(cipher, RecordCipher::Null) || self.is_tls13(),
-            "TLS 1.3 keys are installed once TLS 1.3 is negotiated"
-        );
+        self.check_cipher_version(&cipher);
         if self.has_unprocessed_handshake_data() {
             return Err(SslError::alert(
                 Reason::EXCESS_HANDSHAKE_DATA,
@@ -285,10 +297,7 @@ impl Ssl3State {
 
     /// tls_set_write_state: seals what is queued under the current keys, then installs the next.
     pub fn set_write_state(&mut self, cipher: RecordCipher) -> Result<(), SslError> {
-        debug_assert!(
-            matches!(cipher, RecordCipher::Null) || self.is_tls13(),
-            "TLS 1.3 keys are installed once TLS 1.3 is negotiated"
-        );
+        self.check_cipher_version(&cipher);
         self.flush_pending_hs_data()?;
         self.write_cipher = cipher;
         Ok(())
@@ -363,6 +372,18 @@ impl Ssl3State {
         let mut out = match &mut self.read_cipher {
             RecordCipher::Null => body.to_vec(),
             RecordCipher::Tls13(aead) => match aead.open(&header, body) {
+                Ok(plaintext) => plaintext,
+                Err(OpenError::BadRecordMac(_)) => {
+                    return Open::Error(SslError::alert(
+                        Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+                        SSL_AD_BAD_RECORD_MAC,
+                    ));
+                }
+                Err(OpenError::SequenceExhausted(_)) => {
+                    return Open::Error(SslError::alert(Reason::OVERFLOW, SSL_AD_INTERNAL_ERROR));
+                }
+            },
+            RecordCipher::Tls12(aead) => match aead.open_tls12(content_type, version, body) {
                 Ok(plaintext) => plaintext,
                 Err(OpenError::BadRecordMac(_)) => {
                     return Open::Error(SslError::alert(
@@ -518,6 +539,20 @@ impl Ssl3State {
                 })?;
                 self.write_buffer.extend_from_slice(&header);
                 self.write_buffer.extend_from_slice(&sealed);
+            }
+            RecordCipher::Tls12(aead) => {
+                let body = aead
+                    .seal_tls12(content_type, u16::from_be_bytes(record_version), input)
+                    .map_err(|_| SslError {
+                        reason: Reason::OVERFLOW,
+                        alert: None,
+                    })?;
+                let len =
+                    u16::try_from(body.len()).expect("a sealed fragment's length fits the header");
+                self.write_buffer.push(content_type);
+                self.write_buffer.extend_from_slice(&record_version);
+                self.write_buffer.extend_from_slice(&len.to_be_bytes());
+                self.write_buffer.extend_from_slice(&body);
             }
         }
         Ok(())
@@ -764,5 +799,36 @@ mod tests {
             r.open_record(&out),
             Open::Success(out.len(), (22, b"abc".to_vec()))
         );
+    }
+
+    /// TLS 1.2 records carry their type outside (no inner type or padding) and authenticate it: a CBC and a
+    /// GCM suite round-trip through the record layer, and a record re-labelled with another type fails.
+    #[test]
+    fn tls12_records() {
+        for suite in [0xc013, 0xc02f] {
+            let (k, m, f) = SslAeadContext::tls12_key_lengths(suite);
+            let make = || SslAeadContext::tls12(suite, &vec![1; k], &vec![2; m], &vec![3; f]);
+            let (mut w, mut r) = (Ssl3State::new(), Ssl3State::new());
+            for s in [&mut w, &mut r] {
+                s.set_version(TLS1_2_VERSION);
+            }
+            w.set_write_state(RecordCipher::Tls12(make())).unwrap();
+            r.set_read_state(RecordCipher::Tls12(make())).unwrap();
+            w.seal_record(SSL3_RT_HANDSHAKE, b"abc").unwrap();
+            w.seal_record(SSL3_RT_HANDSHAKE, b"def").unwrap();
+            let out = w.take_output();
+            assert_eq!(out[..3], [22, 3, 3]);
+            let n = 5 + usize::from(u16::from_be_bytes([out[3], out[4]]));
+            assert_eq!(r.open_record(&out), Open::Success(n, (22, b"abc".to_vec())));
+            let mut relabelled = out[n..].to_vec();
+            relabelled[0] = SSL3_RT_APPLICATION_DATA;
+            assert_eq!(
+                r.open_record(&relabelled),
+                err(
+                    Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+                    SSL_AD_BAD_RECORD_MAC
+                )
+            );
+        }
     }
 }

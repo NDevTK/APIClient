@@ -19,6 +19,7 @@ pub mod ssl_transcript;
 pub mod tls13_both;
 pub mod tls13_client;
 pub mod tls13_enc;
+pub mod tls_cbc;
 pub mod tls_record;
 
 /// Named vectors in a testdata file: one `name hex` pair per line, `#` lines commenting.
