@@ -1,9 +1,10 @@
-//! The chrome process: the host's tab strip and toolbar, drawn by an engine instance of their own in
-//! host/sandbox's chrome role from the chrome document (chrome_document.rs), to which the zone hands its view
-//! state as records. The instance is never handed page bytes: its one document is the zone's, at the host's own address,
-//! and a policy that runs no script and loads nothing beside it. It runs on a zone thread of its own with its own
-//! pump, so no step of the session's delays a chrome frame, and its frames reach the window's thread as checked
-//! pictures, which the zone composites above the page's.
+//! The chrome process: a surface of the host's own UI (the tab strip and toolbar, chrome_document.rs, or the
+//! solver panel, panel_document.rs), drawn by an engine instance of its own in host/sandbox's chrome role from a
+//! script-free document, to which the zone hands its view state as records. The instance is never handed page
+//! bytes as markup: its one document is the zone's, at the host's own address, under a policy that runs no script
+//! and loads nothing beside it, and a page-derived string reaches it only as a record's text. Each surface runs on
+//! a zone thread of its own with its own pump, so no step of the session's delays its frames, which reach the
+//! window's thread as checked pictures the zone composites beside the page's.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender};
@@ -17,7 +18,6 @@ use apiclient_sandbox::pump::{Pump, Waker};
 use crate::bad_message::{self, World, received_bad_message};
 use apiclient_window::Modifiers;
 
-use crate::chrome_document::{self, ChromeState, Intent};
 use crate::session::{Begin, EngineBinary, refuse_unless, seat_document, top_level_facts};
 
 /// The chrome document's address: the host's own, under `invalid.`, which no resolver answers (RFC 6761 §6.4
@@ -26,24 +26,43 @@ use crate::session::{Begin, EngineBinary, refuse_unless, seat_document, top_leve
 const ADDRESS: &[u8] = b"https://chrome.invalid/";
 
 /// The chrome document's response headers: an HTML document whose policy admits its inline style and nothing
-/// else, so a byte that escaped `chrome_document::text` could still run no script and load nothing.
+/// else, so a byte that escaped a record's text could still run no script and load nothing.
 const HEADERS: &[u8] = b"Content-Type: text/html; charset=utf-8\n\
 Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'";
 
-/// What the chrome thread runs on: the session's engine, its digest, the environment lines it states (the
-/// display's with the chrome's band as the viewport), and the session's limits, whose disk tier is the zone's one
-/// account of room and disk among its instances.
+/// A state a chrome surface shows: the view-state records that make its document show it, and the intents its
+/// document's `data-intent` values name.
+pub trait Shown: Clone + PartialEq + Send + 'static {
+    type Intent: Send + 'static;
+    /// What of the drawn state the zone validates an intent against, handed back beside the intent.
+    type Seen: Send + 'static;
+    fn records(&self) -> String;
+    /// The intent a `data-intent` value names; None for a value the document never writes.
+    fn intent(word: &[u8]) -> Option<Self::Intent>;
+    fn seen(&self) -> Self::Seen;
+}
+
+/// What a chrome thread runs on: the session's engine, its digest, the environment lines it states (the
+/// display's with the surface's area as the viewport), the session's limits, whose disk tier is the zone's one
+/// account of room and disk among its instances, and the surface's document.
 pub struct ChromeEngine {
     pub engine: EngineBinary,
     pub digest: String,
     pub environment: String,
     pub limits: Limits,
+    pub document: String,
 }
 
-/// What reaches the chrome thread: the zone's state to show, the person's click in the chrome's band at a
-/// client point of the chrome's viewport, which is the given screen point, in CSS pixels, or the zone's end.
-pub enum ChromeInput {
-    State(ChromeState),
+/// An intent the person's click found, with the modifiers held and what the zone validates it against.
+pub type Found<S> = (<S as Shown>::Intent, Modifiers, <S as Shown>::Seen);
+
+/// The intent a click's hit test found, with what the drawn state shows.
+type Hit<S> = (<S as Shown>::Intent, <S as Shown>::Seen);
+
+/// What reaches a chrome thread: the zone's state to show, the person's click in the surface's area at a
+/// client point of its viewport, which is the given screen point, in CSS pixels, or the zone's end.
+pub enum ChromeInput<S> {
+    State(S),
     Click {
         client: (f64, f64),
         screen: (f64, f64),
@@ -54,16 +73,17 @@ pub enum ChromeInput {
     End,
 }
 
-/// The chrome thread's loop: the chrome document seated in an instance that lives until the zone's end. Each
+/// A chrome thread's loop: the surface's document seated in an instance that lives until the zone's end. Each
 /// state the zone hands over is applied to it as view state and its picture handed to `show`, a state followed
 /// by a newer one before it is drawn being skipped. Each click is the person's act in the instance, whose hit
-/// test names the element's intent, handed to the zone with `zone` woken. An instance that fails or answers
-/// what the zone refuses is shut down (bad_message.rs), as Chromium kills a renderer for a bad message and the
-/// browser goes on; the zone never ends for it, and the next input seats a fresh one with the zone's latest state.
-pub fn run(
+/// test names the element's intent, handed to the zone with what the drawn state shows and `zone` woken. An
+/// instance that fails or answers what the zone refuses is shut down (bad_message.rs), as Chromium kills a
+/// renderer for a bad message and the browser goes on; the zone never ends for it, and the next input seats a
+/// fresh one with the zone's latest state.
+pub fn run<S: Shown>(
     e: ChromeEngine,
-    inputs: Receiver<ChromeInput>,
-    intents: Sender<(Intent, Modifiers)>,
+    inputs: Receiver<ChromeInput<S>>,
+    intents: Sender<Found<S>>,
     zone: Waker,
     show: impl FnMut(Picture),
 ) {
@@ -75,7 +95,7 @@ pub fn run(
         shown: None,
         show,
     };
-    let mut queued: VecDeque<ChromeInput> = VecDeque::new();
+    let mut queued: VecDeque<ChromeInput<S>> = VecDeque::new();
     loop {
         if queued.is_empty() {
             // Every sender gone is the zone's end as well: the session drops its end only once it has ended.
@@ -103,8 +123,8 @@ pub fn run(
                 modifiers,
             } => c.click(client, screen).map(|intent| {
                 // A zone that has ended takes nothing.
-                if let Some(intent) = intent
-                    && intents.send((intent, modifiers)).is_ok()
+                if let Some((intent, seen)) = intent
+                    && intents.send((intent, modifiers, seen)).is_ok()
                 {
                     zone.wake();
                 }
@@ -124,20 +144,20 @@ pub fn run(
     }
 }
 
-/// The chrome thread's instance and what it last showed.
-struct Chrome<F: FnMut(Picture)> {
+/// A chrome thread's instance and what it last showed.
+struct Chrome<S, F: FnMut(Picture)> {
     pump: Pump,
     e: ChromeEngine,
-    /// The instance showing the chrome; None before the first state and after one is gone.
+    /// The instance showing the surface; None before the first state and after one is gone.
     process: Option<EngineProcess>,
     /// The zone's latest state, which a fresh instance is seated with.
-    latest: Option<ChromeState>,
+    latest: Option<S>,
     /// The state the instance last drew.
-    shown: Option<ChromeState>,
+    shown: Option<S>,
     show: F,
 }
 
-impl<F: FnMut(Picture)> Chrome<F> {
+impl<S: Shown, F: FnMut(Picture)> Chrome<S, F> {
     /// The zone's latest state drawn and shown, seating an instance where none is.
     fn draw(&mut self) -> Result<(), EngineFailure> {
         let state = self
@@ -147,23 +167,32 @@ impl<F: FnMut(Picture)> Chrome<F> {
         if self.shown.as_ref() == Some(&state) {
             return Ok(());
         }
-        let p = match &mut self.process {
-            Some(p) => p,
-            None => self.process.insert(seat(&self.pump, &self.e)?),
+        let records = state.records();
+        // A seated instance has drawn `shown`, so only the records that differ from its are applied.
+        let changed = match &self.shown {
+            Some(old) if self.process.is_some() => changed(&old.records(), &records),
+            _ => records,
         };
-        p.qjs_apply_view_state(chrome_document::records(&state).as_bytes())?;
-        rest(p)?;
-        (self.show)(picture(p)?);
+        if !changed.is_empty() {
+            let p = match &mut self.process {
+                Some(p) => p,
+                None => self.process.insert(seat(&self.pump, &self.e)?),
+            };
+            p.qjs_apply_view_state(changed.as_bytes())?;
+            rest(p)?;
+            (self.show)(picture(p)?);
+        }
         self.shown = Some(state);
         Ok(())
     }
 
-    /// The person's click at `client` (`screen`), and the intent of the element its hit test found, if any.
+    /// The person's click at `client` (`screen`), and the intent of the element its hit test found, if any,
+    /// with what the state the person clicked on shows.
     fn click(
         &mut self,
         client: (f64, f64),
         screen: (f64, f64),
-    ) -> Result<Option<Intent>, EngineFailure> {
+    ) -> Result<Option<Hit<S>>, EngineFailure> {
         let p = self
             .process
             .as_mut()
@@ -175,7 +204,12 @@ impl<F: FnMut(Picture)> Chrome<F> {
         if word.is_empty() {
             return Ok(None);
         }
-        Intent::parse(&word).map(Some).ok_or_else(|| {
+        let seen = self
+            .shown
+            .as_ref()
+            .expect("a seated instance has drawn a state")
+            .seen();
+        S::intent(&word).map(|i| Some((i, seen))).ok_or_else(|| {
             EngineFailure(format!(
                 "the chrome's hit test answered the intent `{}`, which its document never wrote",
                 String::from_utf8_lossy(&word)
@@ -193,7 +227,20 @@ impl<F: FnMut(Picture)> Chrome<F> {
     }
 }
 
-/// The chrome document seated in a new instance of the chrome role, at rest on its first act; one that fails
+/// The lines of `new` that differ from `old`'s at the same place, where both list the same number of records
+/// (a surface writes its records in one order for one document); all of `new` otherwise.
+fn changed(old: &str, new: &str) -> String {
+    if old.lines().count() != new.lines().count() {
+        return new.to_owned();
+    }
+    old.lines()
+        .zip(new.lines())
+        .filter(|(o, n)| o != n)
+        .map(|(_, n)| format!("{n}\n"))
+        .collect()
+}
+
+/// The surface's document seated in a new instance of the chrome role, at rest on its first act; one that fails
 /// on the way is shut down (bad_message.rs).
 fn seat(pump: &Pump, e: &ChromeEngine) -> Result<EngineProcess, EngineFailure> {
     let limits = e.limits.clone();
@@ -211,7 +258,7 @@ fn seat(pump: &Pump, e: &ChromeEngine) -> Result<EngineProcess, EngineFailure> {
     }
 }
 
-/// `p` made the chrome's instance: its one world, the person's environment, and the chrome document at rest.
+/// `p` made the surface's instance: its one world, the person's environment, and the document at rest.
 fn prepare(p: &mut EngineProcess, e: &ChromeEngine) -> Result<(), EngineFailure> {
     // The chrome is one world the person sees, presented while the window is open.
     p.qjs_set_observed_world()?;
@@ -220,7 +267,7 @@ fn prepare(p: &mut EngineProcess, e: &ChromeEngine) -> Result<(), EngineFailure>
     let facts = top_level_facts(ADDRESS, b"c1", HEADERS, b"N", b"none");
     seat_document(
         p,
-        chrome_document::document().as_bytes(),
+        e.document.as_bytes(),
         &facts,
         false,
         b"observed,undriven,unpinned",
@@ -265,4 +312,22 @@ fn picture(p: &mut EngineProcess) -> Result<Picture, EngineFailure> {
         ),
     )?;
     Ok(picture)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changed;
+
+    #[test]
+    fn only_changed_records_are_applied() {
+        assert_eq!(
+            changed("a\tclass\tx\nb\t#text\ty\n", "a\tclass\tx\nb\t#text\tz\n"),
+            "b\t#text\tz\n"
+        );
+        assert_eq!(changed("a\tclass\tx\n", "a\tclass\tx\n"), "");
+        assert_eq!(
+            changed("a\tclass\tx\n", "a\tclass\tx\nb\tclass\t\n"),
+            "a\tclass\tx\nb\tclass\t\n"
+        );
+    }
 }

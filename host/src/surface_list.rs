@@ -1,0 +1,604 @@
+//! The solver panel's Surface list as the zone keeps it: the record store's record rows (API, entry-point and
+//! finding rows) folded from its feed as they land, grouped by CLAUDE.md's four record classes, filtered by the
+//! class and the computed facts the person turned on, sorted by the column they chose, and shown from a scroll
+//! offset the zone owns. The list holds only the rows the filters pass, ordered, and is updated per change, so a
+//! fold costs the changes and a view the rows before the offset plus the slots, never a sort of the whole list.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap};
+
+use apiclient_view::identity::Identity;
+use apiclient_view::surface::{
+    ApiRow, Change, EntryRow, Feed, FindingRow, InputClass, Performer, Provenance, RecordClass,
+    Row, RowKey, Verification,
+};
+
+use crate::panel_document::{CLASSES, FACTS, Fact, PanelIntent, PanelState, RowView, SORTS, Sort};
+
+type Key = (String, Identity);
+
+/// A sort column's value of one record.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Value {
+    Text(String),
+    Number(u64),
+}
+
+/// A sort value in the chosen direction; one list holds one direction only.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Directed {
+    Ascending(Value),
+    Descending(Reverse<Value>),
+}
+
+/// A record's place in the list: its class's position in CLAUDE.md's order, its sort value, and the record.
+type Place = (usize, Directed, Key);
+
+/// What the list knows of one record.
+#[derive(Debug)]
+struct Record {
+    view: RowView,
+    /// The order the product learned it in, from the fold's first sight of it.
+    learned: u64,
+    /// Per fact in FACTS' order, whether it holds.
+    facts: [bool; 5],
+    /// The strongest minimal input class it needs of its attacker sources: 0 for none needed, 1 to 4 from any
+    /// to exact, 5 where no flow stated one.
+    input: u64,
+    /// The best verification a witness reached: 0 fire-verified, 1 a candidate, 2 no candidate, 3 no witness.
+    verification: u64,
+}
+
+/// What a panel intent did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Acted {
+    /// The list's state changed: the panel is shown again.
+    Changed,
+    /// The person closed the panel.
+    Close,
+}
+
+#[derive(Debug)]
+pub struct SurfaceList {
+    /// The feed revision folded.
+    seen: u64,
+    learned: u64,
+    records: HashMap<Key, Record>,
+    /// Per class, how many records the store holds.
+    counts: [usize; 4],
+    classes: [bool; 4],
+    facts: [bool; 5],
+    sort: Sort,
+    descending: bool,
+    /// The records the filters pass, in list order.
+    list: BTreeSet<Place>,
+    first: usize,
+    selected: Option<Key>,
+}
+
+impl Default for SurfaceList {
+    fn default() -> SurfaceList {
+        SurfaceList {
+            seen: 0,
+            learned: 0,
+            records: HashMap::new(),
+            counts: [0; 4],
+            classes: [true; 4],
+            facts: [false; 5],
+            sort: Sort::Learned,
+            descending: false,
+            list: BTreeSet::new(),
+            first: 0,
+            selected: None,
+        }
+    }
+}
+
+fn class_index(c: RecordClass) -> usize {
+    CLASSES
+        .iter()
+        .position(|(k, _, _)| *k == c)
+        .expect("CLASSES lists every record class")
+}
+
+fn fact_index(f: Fact) -> usize {
+    FACTS
+        .iter()
+        .position(|(k, _, _)| *k == f)
+        .expect("FACTS lists every fact")
+}
+
+fn provenance(p: Provenance) -> &'static str {
+    match p {
+        Provenance::Observed => "observed",
+        Provenance::Derived => "derived",
+        Provenance::Forced => "forced",
+    }
+}
+
+fn input_word(c: InputClass) -> &'static str {
+    match c {
+        InputClass::Any => "any",
+        InputClass::Type => "type",
+        InputClass::Domain => "domain",
+        InputClass::Exact => "exact",
+    }
+}
+
+fn input_rank(c: InputClass) -> u64 {
+    match c {
+        InputClass::Any => 1,
+        InputClass::Type => 2,
+        InputClass::Domain => 3,
+        InputClass::Exact => 4,
+    }
+}
+
+/// Unique values in first-seen order.
+fn unique(items: impl Iterator<Item = String>) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for i in items {
+        if !v.contains(&i) {
+            v.push(i);
+        }
+    }
+    v
+}
+
+fn api(a: &ApiRow) -> Record {
+    let verification = a
+        .witnesses
+        .iter()
+        .flatten()
+        .map(|w| match w.verification {
+            Verification::Verified => 0,
+            Verification::Candidate => 1,
+            Verification::NoCandidate => 2,
+        })
+        .min()
+        .unwrap_or(3);
+    let credentialed = a
+        .credentials
+        .iter()
+        .any(|c| c.as_deref() == Some("include"));
+    let victim = a.attacker.as_ref().is_some_and(|r| r.victim_act);
+    // Every minimal assumption set non-empty: no way to the record rests on observed state alone.
+    let assumes = a
+        .assumes
+        .as_ref()
+        .is_some_and(|sets| !sets.is_empty() && sets.iter().all(|s| !s.is_empty()));
+    let mut facts = vec![provenance(a.provenance).to_owned()];
+    if a.driven {
+        facts.push("orphan drive".to_owned());
+    }
+    if let Some(r) = &a.attacker {
+        let roots = unique(
+            r.address
+                .iter()
+                .cloned()
+                .chain(r.headers.iter().map(|(_, root)| root.clone()))
+                .chain(r.body.iter().cloned()),
+        );
+        facts.push(format!("rooted by {}", roots.join(", ")));
+    }
+    match &a.input_class {
+        None => {}
+        Some(s) if s.is_empty() => facts.push("no attacker input".to_owned()),
+        Some(s) => facts.extend(
+            s.iter()
+                .map(|i| format!("{}: {}", i.source, input_word(i.class))),
+        ),
+    }
+    let modes = unique(a.credentials.iter().flatten().cloned());
+    if !modes.is_empty() {
+        facts.push(format!("credentials {}", modes.join("/")));
+    }
+    if let apiclient_view::surface::UrlAuthority::Found(m) = &a.url_authority {
+        facts.push(format!("authority in URL: {m}"));
+    }
+    if assumes {
+        facts.push("assumes state".to_owned());
+    }
+    facts.push(
+        ["fire-verified", "candidate", "no candidate", "no witness"][verification as usize]
+            .to_owned(),
+    );
+    Record {
+        view: RowView {
+            partition: a.partition.clone(),
+            identity: a.identity,
+            class: a.class,
+            method: a.method.clone(),
+            address: a.address.clone(),
+            facts: facts.join(" \u{B7} "),
+        },
+        learned: 0,
+        facts: [verification == 0, credentialed, a.driven, victim, assumes],
+        input: a.input_class.as_ref().map_or(5, |s| {
+            s.iter().map(|i| input_rank(i.class)).max().unwrap_or(0)
+        }),
+        verification,
+    }
+}
+
+fn entry(e: &EntryRow) -> Record {
+    let victim = e.by == Performer::Victim;
+    let mut facts = vec![if victim { "by victim" } else { "by attacker" }.to_owned()];
+    if let Some(r) = &e.route {
+        facts.push(format!("route {r}"));
+    }
+    if let Some(h) = &e.handler {
+        facts.push(format!("handler {h}"));
+    }
+    facts.extend(e.sources.iter().map(|s| match &s.value {
+        apiclient_view::surface::EntryValue::Js(types) => {
+            format!("{}: {}", s.name, types.join("|"))
+        }
+        apiclient_view::surface::EntryValue::Bytes => format!("{}: bytes", s.name),
+    }));
+    // The weakest path's need: each path needs its strongest class, and the entry point the least of those.
+    let input = e
+        .paths
+        .iter()
+        .map(|p| p.iter().map(|c| input_rank(*c)).max().unwrap_or(0))
+        .min()
+        .unwrap_or(5);
+    Record {
+        view: RowView {
+            partition: e.partition.clone(),
+            identity: e.identity,
+            class: e.class,
+            method: e.act.clone(),
+            address: format!("{} at {}", e.event_type, e.target),
+            facts: facts.join(" \u{B7} "),
+        },
+        learned: 0,
+        facts: [false, false, false, victim, false],
+        input,
+        verification: 3,
+    }
+}
+
+fn finding(f: &FindingRow) -> Record {
+    let mut facts = vec![
+        format!("source {}", f.source),
+        format!("fires on {}", f.fires_on),
+    ];
+    if let Some(c) = &f.csp_blocks {
+        facts.push(format!("CSP blocks: {c}"));
+    }
+    if let Some(t) = &f.trusted_types {
+        facts.push(format!("Trusted Types: {t}"));
+    }
+    if let Some(p) = &f.delivery.precondition {
+        facts.push(format!("precondition {p}"));
+    }
+    facts.push("fire-verified".to_owned());
+    Record {
+        view: RowView {
+            partition: f.partition.clone(),
+            identity: f.identity,
+            class: f.class,
+            method: "sink".to_owned(),
+            address: f.sink.clone(),
+            facts: facts.join(" \u{B7} "),
+        },
+        learned: 0,
+        facts: [
+            true,
+            false,
+            false,
+            f.acts.is_some(),
+            f.delivery.precondition.is_some(),
+        ],
+        input: 5,
+        verification: 0,
+    }
+}
+
+impl SurfaceList {
+    /// The record's place under the current sort.
+    fn place(&self, key: &Key, r: &Record) -> Place {
+        let value = match self.sort {
+            Sort::Learned => Value::Number(r.learned),
+            Sort::Address => Value::Text(r.view.address.clone()),
+            Sort::Method => Value::Text(r.view.method.clone()),
+            Sort::Origin => Value::Text(r.view.partition.clone()),
+            Sort::Input => Value::Number(r.input),
+            Sort::Verification => Value::Number(r.verification),
+        };
+        let directed = if self.descending {
+            Directed::Descending(Reverse(value))
+        } else {
+            Directed::Ascending(value)
+        };
+        (class_index(r.view.class), directed, key.clone())
+    }
+
+    fn passes(&self, r: &Record) -> bool {
+        self.classes[class_index(r.view.class)]
+            && self
+                .facts
+                .iter()
+                .zip(r.facts)
+                .all(|(on, holds)| !on || holds)
+    }
+
+    /// The record of `key` out of the list and the counts.
+    fn take(&mut self, key: &Key) -> Option<Record> {
+        let r = self.records.remove(key)?;
+        let place = self.place(key, &r);
+        self.list.remove(&place);
+        self.counts[class_index(r.view.class)] -= 1;
+        Some(r)
+    }
+
+    fn put(&mut self, key: Key, r: Record) {
+        self.counts[class_index(r.view.class)] += 1;
+        if self.passes(&r) {
+            let place = self.place(&key, &r);
+            self.list.insert(place);
+        }
+        self.records.insert(key, r);
+    }
+
+    /// The list rebuilt from the records, after the filters or the sort changed; the view returns to the top.
+    fn rebuild(&mut self) {
+        self.list = self
+            .records
+            .iter()
+            .filter(|(_, r)| self.passes(r))
+            .map(|(k, r)| self.place(k, r))
+            .collect();
+        self.first = 0;
+    }
+
+    /// The feed's changes since the last fold folded in; whether any reached the list.
+    pub fn fold(&mut self, feed: &Feed) -> bool {
+        if feed.revision() == self.seen {
+            return false;
+        }
+        let mut any = false;
+        for change in feed.changes_since(self.seen) {
+            let (key, record) = match &change {
+                Change::Upsert(Row::Api(a)) => ((a.partition.clone(), a.identity), Some(api(a))),
+                Change::Upsert(Row::Entry(e)) => {
+                    ((e.partition.clone(), e.identity), Some(entry(e)))
+                }
+                Change::Upsert(Row::Finding(f)) => {
+                    ((f.partition.clone(), f.identity), Some(finding(f)))
+                }
+                Change::Removed(RowKey::Record(p, i)) => ((p.clone(), *i), None),
+                Change::Upsert(Row::Gap(_) | Row::Passive(_))
+                | Change::Removed(RowKey::Gap(..) | RowKey::Passive(_)) => continue,
+            };
+            any = true;
+            let old = self.take(&key);
+            match record {
+                Some(mut r) => {
+                    r.learned = match old {
+                        Some(o) => o.learned,
+                        None => {
+                            self.learned += 1;
+                            self.learned
+                        }
+                    };
+                    self.put(key, r);
+                }
+                None if self.selected.as_ref() == Some(&key) => self.selected = None,
+                None => {}
+            }
+        }
+        self.seen = feed.revision();
+        // A shrinking list keeps its last page in view.
+        if self.first >= self.list.len() {
+            self.first = self.list.len().saturating_sub(1);
+        }
+        any
+    }
+
+    /// How many records the store holds, and how many of them are findings.
+    pub fn counts(&self) -> (usize, usize) {
+        (
+            self.counts.iter().sum(),
+            self.counts[class_index(RecordClass::RequestFinding)]
+                + self.counts[class_index(RecordClass::SinkFinding)],
+        )
+    }
+
+    /// The panel's state with `slots` row slots.
+    pub fn view(&self, slots: usize) -> PanelState {
+        let rows: Vec<RowView> = self
+            .list
+            .iter()
+            .skip(self.first)
+            .take(slots)
+            .map(|(_, _, k)| self.records[k].view.clone())
+            .collect();
+        let selected = self.selected.as_ref().and_then(|(p, i)| {
+            rows.iter()
+                .position(|v| v.partition == *p && v.identity == *i)
+        });
+        let mut classes = [(false, 0); 4];
+        for (k, c) in classes.iter_mut().enumerate() {
+            *c = (self.classes[k], self.counts[k]);
+        }
+        PanelState {
+            classes,
+            facts: self.facts,
+            sort: self.sort,
+            descending: self.descending,
+            rows,
+            selected,
+            first: self.first,
+            total: self.list.len(),
+        }
+    }
+
+    /// The person's `intent` on the panel that showed `seen` in `slots` slots, validated against it: a slot
+    /// names the record it showed, and a pager acts only where the shown state enabled it. A refusal says why.
+    pub fn act(
+        &mut self,
+        intent: PanelIntent,
+        seen: &PanelState,
+        slots: usize,
+    ) -> Result<Acted, String> {
+        match intent {
+            PanelIntent::Close => return Ok(Acted::Close),
+            PanelIntent::Class(c) => {
+                let k = class_index(c);
+                self.classes[k] = !self.classes[k];
+                self.rebuild();
+            }
+            PanelIntent::Fact(f) => {
+                let k = fact_index(f);
+                self.facts[k] = !self.facts[k];
+                self.rebuild();
+            }
+            PanelIntent::Sort(s) => {
+                debug_assert!(SORTS.iter().any(|(k, _, _)| *k == s));
+                self.descending = s == self.sort && !self.descending;
+                self.sort = s;
+                self.rebuild();
+            }
+            PanelIntent::Row(k) => {
+                let v = seen
+                    .rows
+                    .get(k)
+                    .ok_or_else(|| format!("slot {k} showed no record"))?;
+                let key = (v.partition.clone(), v.identity);
+                if !self.records.contains_key(&key) {
+                    return Err("the record the slot showed is no longer in the store".to_owned());
+                }
+                self.selected = if self.selected.as_ref() == Some(&key) {
+                    None
+                } else {
+                    Some(key)
+                };
+            }
+            PanelIntent::PageUp if seen.first == 0 => {
+                return Err("the list showed its first row".to_owned());
+            }
+            PanelIntent::PageUp => self.first = seen.first - seen.first.min(slots),
+            PanelIntent::PageDown if seen.first + seen.rows.len() >= seen.total => {
+                return Err("the list showed its last row".to_owned());
+            }
+            PanelIntent::PageDown => {
+                self.first = (seen.first + seen.rows.len()).min(self.list.len().saturating_sub(1));
+            }
+        }
+        Ok(Acted::Changed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apiclient_view::identity::Kind;
+    use apiclient_view::surface::{AddressRoot, UrlAuthority, Witness};
+
+    fn api(digest: u128, class: RecordClass, address: &str) -> Row {
+        Row::Api(Box::new(ApiRow {
+            partition: "https://a.test".to_owned(),
+            identity: Identity {
+                kind: Kind::Endpoint,
+                digest,
+            },
+            class,
+            method: "GET".to_owned(),
+            address: address.to_owned(),
+            address_spans: vec![],
+            provenance: Provenance::Observed,
+            driven: false,
+            door: "fetch".to_owned(),
+            address_class: "concrete".to_owned(),
+            witness_class: "observed".to_owned(),
+            address_root: AddressRoot::Concrete,
+            attacker: None,
+            credentials: vec![Some("include".to_owned())],
+            destinations: vec![],
+            url_authority: UrlAuthority::Unknown,
+            needs: None,
+            assumes: None,
+            input_class: None,
+            params: vec![],
+            headers: vec![],
+            body: None,
+            witnesses: vec![Some(Witness {
+                verification: Verification::Candidate,
+                world: "w".to_owned(),
+                work: 1,
+                acts: None,
+                assumed: vec![],
+                proof: None,
+            })],
+        }))
+    }
+
+    fn addresses(s: &PanelState) -> Vec<&str> {
+        s.rows.iter().map(|r| r.address.as_str()).collect()
+    }
+
+    /// Rows stream in grouped by class, learned order within each; a replaced row keeps its place, and a
+    /// removed one leaves the list and the counts.
+    #[test]
+    fn rows_fold_from_the_feed() {
+        let (mut feed, mut l) = (Feed::default(), SurfaceList::default());
+        feed.upsert(api(1, RecordClass::SecurityApi, "/s"));
+        feed.upsert(api(2, RecordClass::PlainApi, "/b"));
+        feed.upsert(api(3, RecordClass::PlainApi, "/a"));
+        assert!(l.fold(&feed));
+        assert!(!l.fold(&feed), "an unchanged feed is no change");
+        assert_eq!(addresses(&l.view(10)), ["/b", "/a", "/s"]);
+        assert_eq!(l.counts(), (3, 0));
+        feed.upsert(api(2, RecordClass::PlainApi, "/z"));
+        feed.remove(&api(3, RecordClass::PlainApi, "/a").key());
+        l.fold(&feed);
+        assert_eq!(addresses(&l.view(10)), ["/z", "/s"]);
+        assert_eq!(l.view(10).classes[0], (true, 1));
+    }
+
+    /// The person's filters and sort, validated against what the panel showed.
+    #[test]
+    fn intents_against_what_was_shown() {
+        let (mut feed, mut l) = (Feed::default(), SurfaceList::default());
+        for (d, a) in [(1, "/c"), (2, "/a"), (3, "/b")] {
+            feed.upsert(api(d, RecordClass::PlainApi, a));
+        }
+        l.fold(&feed);
+        let shown = l.view(2);
+        assert_eq!(
+            l.act(PanelIntent::Sort(Sort::Address), &shown, 2),
+            Ok(Acted::Changed)
+        );
+        assert_eq!(addresses(&l.view(3)), ["/a", "/b", "/c"]);
+        l.act(PanelIntent::Sort(Sort::Address), &shown, 2).unwrap();
+        assert_eq!(addresses(&l.view(3)), ["/c", "/b", "/a"]);
+        let shown = l.view(2);
+        assert!(l.act(PanelIntent::PageUp, &shown, 2).is_err());
+        assert!(
+            l.act(PanelIntent::Row(2), &shown, 2).is_err(),
+            "slot 2 showed nothing"
+        );
+        l.act(PanelIntent::Row(1), &shown, 2).unwrap();
+        assert_eq!(l.view(2).selected, Some(1));
+        l.act(PanelIntent::PageDown, &shown, 2).unwrap();
+        let shown = l.view(2);
+        assert_eq!(
+            (addresses(&shown), shown.first, shown.selected),
+            (vec!["/a"], 2, None)
+        );
+        assert!(l.act(PanelIntent::PageDown, &shown, 2).is_err());
+        // The verified filter passes none: every witness is a candidate.
+        l.act(PanelIntent::Fact(Fact::Verified), &shown, 2).unwrap();
+        assert_eq!(l.view(2).total, 0);
+        l.act(PanelIntent::Fact(Fact::Verified), &shown, 2).unwrap();
+        l.act(PanelIntent::Fact(Fact::Credentialed), &shown, 2)
+            .unwrap();
+        assert_eq!(l.view(2).total, 3);
+        l.act(PanelIntent::Class(RecordClass::PlainApi), &shown, 2)
+            .unwrap();
+        assert_eq!(l.view(2).total, 0);
+        assert_eq!(l.act(PanelIntent::Close, &shown, 2), Ok(Acted::Close));
+    }
+}

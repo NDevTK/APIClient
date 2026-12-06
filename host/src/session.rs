@@ -52,7 +52,7 @@ use apiclient_zone::egress_policy::{
 use apiclient_zone::request_referrer::ReferrerPolicy;
 
 use crate::bad_message::{self, World, received_bad_message};
-use crate::chrome::ChromeInput;
+use crate::chrome::{ChromeInput, Found};
 use crate::chrome_document::{ChromeState, Intent};
 use crate::environment;
 use crate::fetch::{
@@ -66,6 +66,7 @@ use crate::notice::{
     world_document,
 };
 use crate::operations::{self, Handed};
+use crate::panel_document::Panel;
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
 use crate::registry::{
@@ -73,6 +74,7 @@ use crate::registry::{
     requests_oac, serialized_origin,
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
+use crate::surface_list::{Acted, SurfaceList};
 use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
@@ -432,12 +434,44 @@ struct PageView {
     owed: VecDeque<PersonAct>,
     /// Where the chrome's state goes: the chrome thread, which draws each one (chrome.rs); and the intents its
     /// hit test found, which the zone validates against the state it showed.
-    chrome: Sender<ChromeInput>,
-    intents: Receiver<(Intent, Modifiers)>,
+    chrome: Sender<ChromeInput<ChromeState>>,
+    intents: Receiver<Found<ChromeState>>,
     /// The chrome's state as the zone keeps it.
     shown: ChromeState,
     /// The session history of the person's top-level traversable.
     history: NavigationController,
+    panel: PanelView,
+}
+
+/// The zone's end of the solver panel: the panel thread that draws it (chrome.rs over panel_document.rs) and
+/// the intents its hit test found, the window's layout, which docks the panel while it is open, and the Surface
+/// list the zone keeps from the record store's feed.
+pub struct PanelLink {
+    pub to: Sender<ChromeInput<Panel>>,
+    pub intents: Receiver<Found<Panel>>,
+    /// The window's sink for whether the panel is docked.
+    pub layout: Box<dyn FnMut(bool)>,
+    /// How many row slots the panel's document holds.
+    pub slots: usize,
+}
+
+struct PanelView {
+    link: PanelLink,
+    open: bool,
+    list: SurfaceList,
+}
+
+impl PanelView {
+    /// The list's state handed to the panel thread while the panel is open.
+    fn show(&self) {
+        if self.open {
+            // The panel thread ends only when the zone drops its end.
+            let _ = self.link.to.send(ChromeInput::State(Panel {
+                slots: self.link.slots,
+                state: self.list.view(self.link.slots),
+            }));
+        }
+    }
 }
 
 impl PageView {
@@ -454,6 +488,9 @@ impl PageView {
             can_back: self.history.can_go_back(),
             can_forward: self.history.can_go_forward(),
             editing: None,
+            panel_open: self.shown.panel_open,
+            records: self.shown.records,
+            findings: self.shown.findings,
         };
         self.show_state();
     }
@@ -477,6 +514,17 @@ impl PageView {
         self.shown.loading = false;
         self.shown.crashed = true;
         (self.show)(None);
+        self.show_state();
+    }
+
+    /// The solver panel opened or closed: the window docks it, the toolbar's toggle shows it, and an opened panel
+    /// is handed the list.
+    fn toggle_panel(&mut self) {
+        let p = &mut self.panel;
+        p.open = !p.open;
+        (p.link.layout)(p.open);
+        p.show();
+        self.shown.panel_open = p.open;
         self.show_state();
     }
 
@@ -913,8 +961,9 @@ impl Session {
         show: Box<dyn FnMut(Option<Picture>)>,
         environment: String,
         acts: Receiver<PersonAct>,
-        chrome: Sender<ChromeInput>,
-        intents: Receiver<(Intent, Modifiers)>,
+        chrome: Sender<ChromeInput<ChromeState>>,
+        intents: Receiver<Found<ChromeState>>,
+        panel: PanelLink,
     ) {
         assert!(
             self.instances.is_empty(),
@@ -935,8 +984,16 @@ impl Session {
                 can_back: false,
                 can_forward: false,
                 editing: None,
+                panel_open: false,
+                records: 0,
+                findings: 0,
             },
             history: NavigationController::new(),
+            panel: PanelView {
+                link: panel,
+                open: false,
+                list: SurfaceList::default(),
+            },
         });
         self.environment.push_str(&environment);
     }
@@ -1372,12 +1429,40 @@ impl Session {
         for act in acts {
             match act {
                 PersonAct::Click { .. } => v.owed.push_back(act),
+                // Chromium binds F12 to the developer tools' toggle, which the browser handles before the page or
+                // the omnibox (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 155.0.8059.84);
+                // the solver panel stands where the developer tools dock.
+                PersonAct::Key(ref k) if k == "F12" => v.toggle_panel(),
                 PersonAct::Text(_) | PersonAct::Key(_) => typed = v.edit(&act).or(typed),
             }
         }
-        let intents: Vec<(Intent, Modifiers)> = v.intents.try_iter().collect();
+        let intents: Vec<(Intent, Modifiers)> =
+            v.intents.try_iter().map(|(i, m, ())| (i, m)).collect();
         for (intent, modifiers) in intents {
             self.chrome_intent(intent, modifiers);
+        }
+        let v = self.view.as_mut().expect("tested above");
+        let panel: Vec<_> = v.panel.link.intents.try_iter().collect();
+        for (intent, _, seen) in panel {
+            match v.panel.list.act(intent, &seen, v.panel.link.slots) {
+                Ok(Acted::Changed) => v.panel.show(),
+                Ok(Acted::Close) if v.panel.open => v.toggle_panel(),
+                Ok(Acted::Close) => {}
+                Err(why) => eprintln!(
+                    "[host] @PANELREFUSED {}",
+                    serde_json::json!({"intent": format!("{intent:?}"), "why": why})
+                ),
+            }
+        }
+        // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
+        if v.panel.list.fold(self.store.feed()) {
+            let (records, findings) = v.panel.list.counts();
+            if (records, findings) != (v.shown.records, v.shown.findings) {
+                v.shown.records = records;
+                v.shown.findings = findings;
+                v.show_state();
+            }
+            v.panel.show();
         }
         if let Some(address) = typed {
             let v = self.view.as_mut().expect("tested above");
@@ -1459,6 +1544,7 @@ impl Session {
                     v.show_state();
                 }
             }
+            Intent::Panel => v.toggle_panel(),
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
             // Chromium's reload button reloads bypassing the cache when Shift or Control is held
             // (chrome/browser/ui/views/toolbar/reload_button.cc, 155.0.8059.84), and validates otherwise.

@@ -5,6 +5,10 @@
 //! are engine/host/fixture/uichrome.h's and uichromeedit.h's, whose rows Chrome for Testing 155.0.8059.84
 //! measured, so the fixtures are this document's layout oracle; the omnibox holds its text in two spans around
 //! the caret. An element the person can act on carries `data-intent`, naming what acting on it asks of the zone.
+//! The solver panel's toggle after the omnibox is a fixed-size flex item as the history buttons are, a construct
+//! the fixtures' rows cover.
+
+use crate::chrome::Shown;
 
 /// The chrome's height in CSS pixels: the strip's 34, the bar's 40 and its 1px bottom border.
 pub const HEIGHT: u32 = 75;
@@ -27,6 +31,11 @@ pub struct ChromeState {
     pub can_forward: bool,
     /// The omnibox's edit: its text and the caret's position in it, in chars; None while not editing.
     pub editing: Option<(String, usize)>,
+    /// Whether the solver panel is open, and the record store's count of records and of findings, which its
+    /// toggle shows as they land.
+    pub panel_open: bool,
+    pub records: usize,
+    pub findings: usize,
 }
 
 /// What an element of the chrome asks of the zone when the person acts on it, as its `data-intent` names it.
@@ -36,19 +45,31 @@ pub enum Intent {
     Forward,
     Reload,
     Address,
+    /// The solver panel opened or closed.
+    Panel,
 }
 
-impl Intent {
-    /// The intent a `data-intent` value names; None for a value the chrome document never writes.
-    pub fn parse(v: &[u8]) -> Option<Intent> {
+impl Shown for ChromeState {
+    type Intent = Intent;
+    /// The toolbar's intents are validated against the zone's own latest state.
+    type Seen = ();
+
+    fn records(&self) -> String {
+        records(self)
+    }
+
+    fn intent(v: &[u8]) -> Option<Intent> {
         Some(match v {
             b"back" => Intent::Back,
             b"forward" => Intent::Forward,
             b"reload" => Intent::Reload,
             b"address" => Intent::Address,
+            b"panel" => Intent::Panel,
             _ => return None,
         })
     }
+
+    fn seen(&self) {}
 }
 
 const STYLE: &str = "html, body { margin: 0; padding: 0; background: #dee1e6; font-family: sans-serif; \
@@ -70,7 +91,12 @@ border-bottom: 1px solid #dadce0; }\
 background: #f1f3f4; border-radius: 15px; white-space: nowrap; overflow: hidden; }\
 #omnibox.editing { background: #ffffff; border: 2px solid #1a73e8; line-height: 26px; }\
 #caret { display: inline-block; width: 1px; height: 16px; vertical-align: top; background: #1a73e8; }\
-#caret.off { display: none; }";
+#caret.off { display: none; }\
+#panel { height: 28px; line-height: 28px; margin-left: 8px; padding: 0 10px; border-radius: 14px; \
+white-space: nowrap; color: #3c4043; background: #f1f3f4; }\
+#panel.open { background: #d3e3fd; color: #041e49; }\
+#panel-findings { margin-left: 6px; color: #d93025; }\
+#panel-findings.off { display: none; }";
 
 /// The chrome document, whose elements the records of `records` name by ID.
 pub fn document() -> String {
@@ -81,7 +107,8 @@ pub fn document() -> String {
          <div id=\"forward\" class=\"button\" data-intent=\"forward\">&#x2192;</div>\
          <div id=\"reload\" class=\"button\" data-intent=\"reload\">&#x21BB;</div>\
          <div id=\"omnibox\" data-intent=\"address\"><span id=\"address\"></span><span id=\"caret\"></span>\
-         <span id=\"address-after\"></span></div></div></body></html>"
+         <span id=\"address-after\"></span></div><div id=\"panel\" data-intent=\"panel\"><span id=\"panel-records\">\
+         </span><span id=\"panel-findings\" class=\"off\"></span></div></div></body></html>"
     )
 }
 
@@ -95,6 +122,15 @@ fn field(s: &str) -> String {
             c => c,
         })
         .collect()
+}
+
+/// `n` things, as the panel's toggle counts them.
+fn count(n: usize, thing: &str) -> String {
+    if n == 1 {
+        format!("1 {thing}")
+    } else {
+        format!("{n} {thing}s")
+    }
 }
 
 /// The view-state records that make the chrome document show `state`: every bound element's text or class.
@@ -130,6 +166,14 @@ pub fn records(state: &ChromeState) -> String {
         ("address", "#text", &before),
         ("caret", "class", caret),
         ("address-after", "#text", &after),
+        ("panel", "class", if state.panel_open { "open" } else { "" }),
+        ("panel-records", "#text", &count(state.records, "record")),
+        (
+            "panel-findings",
+            "class",
+            if state.findings == 0 { "off" } else { "" },
+        ),
+        ("panel-findings", "#text", &count(state.findings, "finding")),
     ]
     .iter()
     .map(|(id, name, value)| format!("{id}\t{name}\t{value}\n"))
@@ -149,6 +193,9 @@ mod tests {
             can_back: false,
             can_forward: false,
             editing: None,
+            panel_open: false,
+            records: 0,
+            findings: 0,
         }
     }
 
@@ -173,7 +220,9 @@ mod tests {
             "spinner\tclass\tidle\ntab-title\t#text\tExample Domain\ncrashed\tclass\toff\n\
              back\tclass\tbutton off\n\
              forward\tclass\tbutton off\nomnibox\tclass\t\naddress\t#text\thttps://example.com/\n\
-             caret\tclass\toff\naddress-after\t#text\t\n"
+             caret\tclass\toff\naddress-after\t#text\t\npanel\tclass\t\n\
+             panel-records\t#text\t0 records\npanel-findings\tclass\toff\n\
+             panel-findings\t#text\t0 findings\n"
         );
     }
 
@@ -196,11 +245,12 @@ mod tests {
             ("forward", Intent::Forward),
             ("reload", Intent::Reload),
             ("address", Intent::Address),
+            ("panel", Intent::Panel),
         ] {
             assert!(d.contains(&format!("data-intent=\"{word}\"")));
-            assert_eq!(Intent::parse(word.as_bytes()), Some(i));
+            assert_eq!(ChromeState::intent(word.as_bytes()), Some(i));
         }
-        assert_eq!(Intent::parse(b"x"), None);
+        assert_eq!(ChromeState::intent(b"x"), None);
     }
 
     /// A crashed tab shows the crashed dot and the notice, whatever its load.

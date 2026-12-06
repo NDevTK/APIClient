@@ -23,12 +23,14 @@ mod level1;
 mod navigation_controller;
 mod notice;
 mod operations;
+mod panel_document;
 mod park_store;
 mod pay;
 mod profile;
 mod registry;
 mod requests;
 mod session;
+mod surface_list;
 mod ui;
 mod web_test;
 
@@ -317,8 +319,14 @@ fn window_main() -> ! {
     let (to_ui, pages) = std::sync::mpsc::channel();
     let (chrome_to_ui, chromes) = std::sync::mpsc::channel();
     let (to_zone, environments) = std::sync::mpsc::channel::<ui::Environments>();
-    let (to_chrome, chrome_inputs) = std::sync::mpsc::channel::<chrome::ChromeInput>();
+    let (to_chrome, chrome_inputs) =
+        std::sync::mpsc::channel::<chrome::ChromeInput<chrome_document::ChromeState>>();
     let ui_to_chrome = to_chrome.clone();
+    let (panel_to_ui, panel_frames) = std::sync::mpsc::channel();
+    let (to_panel, panel_inputs) =
+        std::sync::mpsc::channel::<chrome::ChromeInput<panel_document::Panel>>();
+    let ui_to_panel = to_panel.clone();
+    let (dock, docked) = std::sync::mpsc::channel();
     let (to_session, acts) = std::sync::mpsc::channel();
     let (to_window, zone_waker) = std::sync::mpsc::channel();
     let mut zone = None;
@@ -339,6 +347,16 @@ fn window_main() -> ! {
                 }
             };
             let show_chrome = frames(chrome_to_ui, waker.clone());
+            let show_panel = frames(panel_to_ui, waker.clone());
+            // Whether the zone docks the solver panel, which the window composites and routes clicks by.
+            let layout = {
+                let waker = waker.clone();
+                move |open: bool| {
+                    if dock.send(open).is_ok() {
+                        waker.wake();
+                    }
+                }
+            };
             // The person's world's pictures, or None while it has none (a crashed tab).
             let show = {
                 let (to, waker) = (to_ui, waker);
@@ -364,6 +382,9 @@ fn window_main() -> ! {
                             show: Box::new(show),
                             show_chrome: Box::new(show_chrome),
                             chrome: (to_chrome, chrome_inputs),
+                            show_panel: Box::new(show_panel),
+                            panel: (to_panel, panel_inputs),
+                            layout: Box::new(layout),
                             environment,
                             acts,
                             waker: to_window,
@@ -384,6 +405,11 @@ fn window_main() -> ! {
                     zone: zone_waker,
                 },
                 ui_to_chrome,
+                ui::PanelLink {
+                    frames: panel_frames,
+                    docked,
+                    acts: ui_to_panel,
+                },
             )
         },
     );
@@ -446,9 +472,16 @@ struct Window {
     show_chrome: Box<dyn FnMut(apiclient_engine::protocol::Picture) + Send>,
     /// The chrome thread's inputs: the zone's end, which hands it states, and the thread's.
     chrome: (
-        std::sync::mpsc::Sender<chrome::ChromeInput>,
-        std::sync::mpsc::Receiver<chrome::ChromeInput>,
+        std::sync::mpsc::Sender<chrome::ChromeInput<chrome_document::ChromeState>>,
+        std::sync::mpsc::Receiver<chrome::ChromeInput<chrome_document::ChromeState>>,
     ),
+    /// The same for the solver panel, and the window's sink for whether it is docked.
+    show_panel: Box<dyn FnMut(apiclient_engine::protocol::Picture) + Send>,
+    panel: (
+        std::sync::mpsc::Sender<chrome::ChromeInput<panel_document::Panel>>,
+        std::sync::mpsc::Receiver<chrome::ChromeInput<panel_document::Panel>>,
+    ),
+    layout: Box<dyn FnMut(bool)>,
     /// The person's environment lines (environment.rs).
     environment: ui::Environments,
     /// The person's acts in the page's area, and where the zone hands back its pump's waker for them.
@@ -526,11 +559,13 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
     let waker = pump.waker();
     let chrome_waker = pump.waker();
-    // The chrome thread runs the session's engine (chrome.rs).
+    let panel_waker = pump.waker();
+    // The chrome and panel threads run the session's engine (chrome.rs).
     let chrome_engine = window.as_ref().map(|_| (engine.clone(), limits.clone()));
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
-    // The chrome thread and the zone's end of its inputs, joined once the session has ended.
+    // The chrome and panel threads and the zone's ends of their inputs, joined once the session has ended.
     let mut chrome_thread = None;
+    let mut panel_thread = None;
     // A solving root resumes from, and keeps its park in, the profile's park store.
     session.keep_parks(park_store::ParkStore::open(&profile.park_store()));
     if let (Some(w), Some((engine, limits))) = (window, chrome_engine) {
@@ -538,13 +573,22 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
         let _ = w.waker.send(waker);
         let (to_chrome, inputs) = w.chrome;
         let (to_zone, intents) = std::sync::mpsc::channel();
+        // Each surface's own world reads its own clock, drawn as the session's is.
+        let now = environment::wall_clock(std::time::SystemTime::now());
+        let slots = w.environment.panel_slots;
+        let panel = chrome::ChromeEngine {
+            engine: engine.clone(),
+            digest: digest.clone(),
+            environment: now.clone() + &w.environment.panel,
+            limits: limits.clone(),
+            document: panel_document::document(slots),
+        };
         let e = chrome::ChromeEngine {
             engine,
             digest: digest.clone(),
-            // The chrome's own world reads its own clock, drawn as the session's is.
-            environment: environment::wall_clock(std::time::SystemTime::now())
-                + &w.environment.chrome,
+            environment: now + &w.environment.chrome,
             limits,
+            document: chrome_document::document(),
         };
         let show_chrome = w.show_chrome;
         let zone_waker = chrome_waker;
@@ -555,7 +599,27 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
             .spawn(move || chrome::run(e, inputs, to_zone, zone_waker, show_chrome))
             .expect("the OS refused the chrome's thread");
         chrome_thread = Some((to_chrome.clone(), thread));
-        session.show_pages(w.show, w.environment.page, w.acts, to_chrome, intents);
+        let (to_panel, panel_inputs) = w.panel;
+        let (panel_to_zone, panel_intents) = std::sync::mpsc::channel();
+        let show_panel = w.show_panel;
+        let thread = std::thread::Builder::new()
+            .name("panel".to_owned())
+            .spawn(move || chrome::run(panel, panel_inputs, panel_to_zone, panel_waker, show_panel))
+            .expect("the OS refused the panel's thread");
+        panel_thread = Some((to_panel.clone(), thread));
+        session.show_pages(
+            w.show,
+            w.environment.page,
+            w.acts,
+            to_chrome,
+            intents,
+            session::PanelLink {
+                to: to_panel,
+                intents: panel_intents,
+                layout: w.layout,
+                slots,
+            },
+        );
     }
     // A test switch: the file holds a recorded run's environment (environment.rs's `recorded`), which a
     // re-execution of that run on another engine build reads in place of the zone's draw.
@@ -586,7 +650,14 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
         session.run()?;
         session.finish()
     })();
-    // The chrome's instance is torn down before the host ends, whatever ended the session.
+    // The panel's and the chrome's instances are torn down before the host ends, whatever ended the session.
+    if let Some((to_panel, thread)) = panel_thread {
+        // A panel thread that has ended takes nothing.
+        let _ = to_panel.send(chrome::ChromeInput::End);
+        thread
+            .join()
+            .expect("a panic in the panel's thread is fatal before it unwinds");
+    }
     if let Some((to_chrome, thread)) = chrome_thread {
         // A chrome thread that has ended takes nothing.
         let _ = to_chrome.send(chrome::ChromeInput::End);

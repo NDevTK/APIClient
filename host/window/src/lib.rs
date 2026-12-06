@@ -323,6 +323,7 @@ fn named_key(n: winit::keyboard::NamedKey) -> Option<&'static str> {
         K::ArrowDown => "ArrowDown",
         K::Home => "Home",
         K::End => "End",
+        K::F12 => "F12",
         _ => return None,
     })
 }

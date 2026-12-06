@@ -1,0 +1,474 @@
+//! The solver panel's document: the Surface list beside the page, a script-free HTML document the panel's chrome
+//! process seats once (chrome.rs), and the view-state records the zone hands it for each state it keeps. As the
+//! toolbar's, the document is a constant for its number of row slots: every page-derived string (an address, a
+//! method, an origin, a source's name) becomes one element's Text node through the DOM's own textContent setter,
+//! and every attribute value is the zone's own word. The list is virtual: the document holds as many row slots as
+//! the panel's height fits, and the zone shows the rows from its scroll offset in them. Each element the person
+//! can act on carries `data-intent`.
+
+use apiclient_view::identity::Identity;
+use apiclient_view::surface::RecordClass;
+
+use crate::chrome::Shown;
+
+/// The panel's width in CSS pixels, docked at the right of the page's area.
+pub const WIDTH: u32 = 440;
+
+/// The heights the document's style gives its fixed parts and one row slot, in CSS pixels.
+const HEAD: u32 = 28 + 26 + 26 + 24 + 26;
+const ROW: u32 = 34;
+
+/// How many row slots a panel `height` CSS pixels tall holds below its fixed parts; at least one.
+pub fn slots(height: u32) -> usize {
+    (height.saturating_sub(HEAD) / ROW).max(1) as usize
+}
+
+/// The four record classes in CLAUDE.md's order, which groups the list, with the words the document names them by.
+pub const CLASSES: [(RecordClass, &str, &str); 4] = [
+    (RecordClass::PlainApi, "plain", "Plain API"),
+    (RecordClass::SecurityApi, "security", "Security API"),
+    (RecordClass::RequestFinding, "request", "Request findings"),
+    (RecordClass::SinkFinding, "sink", "Sink findings"),
+];
+
+/// A computed fact the list filters by: a row is shown only when every fact turned on holds of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Fact {
+    /// A witness was fire-verified (a finding always is).
+    Verified,
+    /// A producer stated the credentials mode `include`.
+    Credentialed,
+    /// The sighting was minted in a drive of a function the page never called.
+    Orphan,
+    /// The path needs a victim's act.
+    VictimAct,
+    /// A sighting's path rested on an assumption about absent state.
+    Assumes,
+}
+
+pub const FACTS: [(Fact, &str, &str); 5] = [
+    (Fact::Verified, "verified", "verified"),
+    (Fact::Credentialed, "credentialed", "credentialed"),
+    (Fact::Orphan, "orphan", "orphan drive"),
+    (Fact::VictimAct, "victim", "victim act"),
+    (Fact::Assumes, "assumes", "assumes state"),
+];
+
+/// A column the list sorts by within each class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Sort {
+    /// The order the product learned the rows in.
+    Learned,
+    Address,
+    Method,
+    Origin,
+    /// The strongest of the minimal input classes the record needs of its attacker sources.
+    Input,
+    Verification,
+}
+
+pub const SORTS: [(Sort, &str, &str); 6] = [
+    (Sort::Learned, "learned", "learned"),
+    (Sort::Address, "address", "address"),
+    (Sort::Method, "method", "method"),
+    (Sort::Origin, "origin", "origin"),
+    (Sort::Input, "input", "input class"),
+    (Sort::Verification, "verification", "verification"),
+];
+
+/// One row as a slot shows it, and the record it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowView {
+    pub partition: String,
+    pub identity: Identity,
+    pub class: RecordClass,
+    /// The request's method, or what stands in its column for an entry point (its act) or a finding (`sink`).
+    pub method: String,
+    /// The request's address, an entry point's event at its target, or a finding's sink.
+    pub address: String,
+    /// The computed facts, as one line.
+    pub facts: String,
+}
+
+/// What the panel shows: the Surface list's controls, the rows in its slots and where they stand in the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelState {
+    /// Per class in CLAUDE.md's order: whether it is shown, and how many records of it the store holds.
+    pub classes: [(bool, usize); 4],
+    /// Per fact in FACTS' order: whether the filter requires it.
+    pub facts: [bool; 5],
+    pub sort: Sort,
+    pub descending: bool,
+    /// The rows in the slots, from the first; never more than the document's slots.
+    pub rows: Vec<RowView>,
+    /// The slot of the selected record, where it is in view.
+    pub selected: Option<usize>,
+    /// The list's position of the first slot's row, and how many rows the filters pass.
+    pub first: usize,
+    pub total: usize,
+}
+
+/// What an element of the panel asks of the zone, as its `data-intent` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelIntent {
+    Close,
+    Class(RecordClass),
+    Fact(Fact),
+    Sort(Sort),
+    /// The record in a slot, by the slot's number.
+    Row(usize),
+    PageUp,
+    PageDown,
+}
+
+const STYLE: &str = "html, body { margin: 0; padding: 0; background: #ffffff; font-family: sans-serif; \
+font-size: 12px; color: #202124; }\
+body { border-left: 1px solid #dadce0; }\
+#head { height: 28px; display: flex; align-items: center; padding: 0 8px; background: #f1f3f4; \
+border-bottom: 1px solid #dadce0; }\
+#title { flex-grow: 1; font-weight: bold; }\
+#close { width: 24px; height: 24px; line-height: 24px; text-align: center; font-size: 16px; color: #5f6368; }\
+.chips { height: 26px; display: flex; align-items: center; padding: 0 6px; }\
+.chip { height: 20px; line-height: 20px; margin-right: 4px; padding: 0 7px; border-radius: 10px; \
+font-size: 11px; white-space: nowrap; color: #5f6368; border: 1px solid #dadce0; }\
+.chip.on { color: #041e49; background: #d3e3fd; border-color: #d3e3fd; }\
+#sorts { height: 24px; border-bottom: 1px solid #dadce0; }\
+#sort-label { margin-right: 4px; font-size: 11px; color: #5f6368; }\
+.sort { margin-right: 8px; font-size: 11px; color: #5f6368; white-space: nowrap; }\
+.sort.on { color: #1a73e8; font-weight: bold; }\
+#empty { padding: 12px 10px; color: #5f6368; }\
+#empty.off { display: none; }\
+.row { height: 33px; padding: 1px 8px 0 8px; border-bottom: 1px solid #f1f3f4; }\
+.row.selected { background: #e8f0fe; }\
+.row.off { display: none; }\
+.line { height: 16px; line-height: 16px; display: flex; white-space: nowrap; }\
+.tag { width: 34px; flex-shrink: 0; font-size: 10px; font-weight: bold; }\
+.tag.plain { color: #5f6368; }\
+.tag.security { color: #b06000; }\
+.tag.request { color: #8430ce; }\
+.tag.sink { color: #d93025; }\
+.method { width: 58px; flex-shrink: 0; color: #3c4043; overflow: hidden; }\
+.address { flex-grow: 1; overflow: hidden; }\
+.sub { color: #5f6368; font-size: 11px; }\
+.origin { flex-shrink: 0; margin-left: 34px; margin-right: 8px; }\
+.facts { flex-grow: 1; overflow: hidden; }\
+#foot { height: 25px; display: flex; align-items: center; padding: 0 8px; border-top: 1px solid #dadce0; \
+background: #f1f3f4; }\
+#range { flex-grow: 1; color: #5f6368; }\
+.pager { width: 24px; height: 22px; line-height: 22px; text-align: center; color: #3c4043; }\
+.pager.off { color: #bdc1c6; }";
+
+/// The panel's document with `slots` row slots, whose elements the records of `records` name by ID. The foot
+/// follows the slots, so it stands below the last row shown.
+pub fn document(slots: usize) -> String {
+    let chips = |id: &str, chips: &mut dyn Iterator<Item = (&str, &str, &str)>| {
+        let mut s = format!("<div id=\"{id}\" class=\"chips\">");
+        for (prefix, word, label) in chips {
+            s.push_str(&format!(
+                "<div id=\"{prefix}-{word}\" class=\"chip\" data-intent=\"{prefix}-{word}\">{label}</div>"
+            ));
+        }
+        s + "</div>"
+    };
+    let classes = chips(
+        "classes",
+        &mut CLASSES.iter().map(|(_, w, l)| ("class", *w, *l)),
+    );
+    let facts = chips("facts", &mut FACTS.iter().map(|(_, w, l)| ("fact", *w, *l)));
+    let mut sorts =
+        String::from("<div id=\"sorts\" class=\"chips\"><div id=\"sort-label\">sort</div>");
+    for (_, word, label) in SORTS {
+        sorts.push_str(&format!(
+            "<div id=\"sort-{word}\" class=\"sort\" data-intent=\"sort-{word}\">{label}</div>"
+        ));
+    }
+    sorts.push_str("</div>");
+    let mut rows = String::new();
+    for k in 0..slots {
+        rows.push_str(&format!(
+            "<div id=\"r{k}\" class=\"row off\" data-intent=\"row-{k}\"><div class=\"line\">\
+             <div id=\"r{k}-tag\" class=\"tag\"></div><div id=\"r{k}-method\" class=\"method\"></div>\
+             <div id=\"r{k}-address\" class=\"address\"></div></div><div class=\"line sub\">\
+             <div id=\"r{k}-origin\" class=\"origin\"></div><div id=\"r{k}-facts\" class=\"facts\"></div></div></div>"
+        ));
+    }
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}</style></head>\
+         <body><div id=\"head\"><div id=\"title\">Surface</div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
+         </div>{classes}{facts}{sorts}<div id=\"empty\" class=\"off\"></div>{rows}<div id=\"foot\">\
+         <div id=\"range\"></div><div id=\"page-up\" class=\"pager off\" data-intent=\"page-up\">&#x25B2;</div>\
+         <div id=\"page-down\" class=\"pager off\" data-intent=\"page-down\">&#x25BC;</div></div></body></html>"
+    )
+}
+
+/// `s` as a record's value: a tab or a line break, which end a record's field, becomes a space, and a NUL, which
+/// the ABI's string cannot carry, U+FFFD.
+fn field(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\t' | '\n' | '\r' => ' ',
+            '\0' => '\u{FFFD}',
+            c => c,
+        })
+        .collect()
+}
+
+fn class_word(c: RecordClass) -> &'static str {
+    CLASSES
+        .iter()
+        .find(|(k, _, _)| *k == c)
+        .map(|(_, w, _)| *w)
+        .expect("CLASSES lists every record class")
+}
+
+/// The tag a row's class shows.
+fn tag(c: RecordClass) -> &'static str {
+    match c {
+        RecordClass::PlainApi => "API",
+        RecordClass::SecurityApi => "SEC",
+        RecordClass::RequestFinding => "REQ",
+        RecordClass::SinkFinding => "SINK",
+    }
+}
+
+/// The view-state records that make a panel document of `slots` slots show `state`.
+pub fn records(state: &PanelState, slots: usize) -> String {
+    assert!(
+        state.rows.len() <= slots,
+        "the zone shows {} rows in {slots} slots",
+        state.rows.len()
+    );
+    let on = |b: bool, base: &str| {
+        if b {
+            format!("{base} on")
+        } else {
+            base.to_owned()
+        }
+    };
+    let mut r: Vec<(String, &str, String)> = Vec::new();
+    for (k, (_, word, label)) in CLASSES.iter().enumerate() {
+        let (shown, n) = state.classes[k];
+        r.push((format!("class-{word}"), "class", on(shown, "chip")));
+        r.push((format!("class-{word}"), "#text", format!("{label} {n}")));
+    }
+    for (k, (_, word, _)) in FACTS.iter().enumerate() {
+        r.push((format!("fact-{word}"), "class", on(state.facts[k], "chip")));
+    }
+    for (sort, word, label) in SORTS {
+        let active = sort == state.sort;
+        r.push((format!("sort-{word}"), "class", on(active, "sort")));
+        let arrow = match (active, state.descending) {
+            (false, _) => "",
+            (true, false) => " \u{2191}",
+            (true, true) => " \u{2193}",
+        };
+        r.push((format!("sort-{word}"), "#text", format!("{label}{arrow}")));
+    }
+    let records: usize = state.classes.iter().map(|(_, n)| n).sum();
+    let empty = match (state.total, records) {
+        (0, 0) => "No records yet. Solving fills this list as the product learns them.",
+        (0, _) => "No record passes the filters.",
+        _ => "",
+    };
+    r.push((
+        "empty".into(),
+        "class",
+        if empty.is_empty() { "off" } else { "" }.to_owned(),
+    ));
+    r.push(("empty".into(), "#text", empty.to_owned()));
+    for k in 0..slots {
+        let row = state.rows.get(k);
+        let class = match (row, state.selected == Some(k)) {
+            (None, _) => "row off",
+            (Some(_), true) => "row selected",
+            (Some(_), false) => "row",
+        };
+        r.push((format!("r{k}"), "class", class.to_owned()));
+        let (tag_class, tag_text, method, address, origin, facts) = match row {
+            None => (
+                "tag".to_owned(),
+                "",
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ),
+            Some(v) => (
+                format!("tag {}", class_word(v.class)),
+                tag(v.class),
+                field(&v.method),
+                field(&v.address),
+                field(&v.partition),
+                field(&v.facts),
+            ),
+        };
+        r.push((format!("r{k}-tag"), "class", tag_class));
+        r.push((format!("r{k}-tag"), "#text", tag_text.to_owned()));
+        r.push((format!("r{k}-method"), "#text", method));
+        r.push((format!("r{k}-address"), "#text", address));
+        r.push((format!("r{k}-origin"), "#text", origin));
+        r.push((format!("r{k}-facts"), "#text", facts));
+    }
+    let range = if state.total == 0 {
+        String::new()
+    } else {
+        format!(
+            "{}\u{2013}{} of {}",
+            state.first + 1,
+            state.first + state.rows.len(),
+            state.total
+        )
+    };
+    r.push(("range".into(), "#text", range));
+    let pager = |on: bool| if on { "pager" } else { "pager off" }.to_owned();
+    r.push(("page-up".into(), "class", pager(state.first > 0)));
+    r.push((
+        "page-down".into(),
+        "class",
+        pager(state.first + state.rows.len() < state.total),
+    ));
+    r.iter()
+        .map(|(id, name, value)| format!("{id}\t{name}\t{value}\n"))
+        .collect()
+}
+
+/// The intent a `data-intent` value of the panel's document names: a slot by its decimal number, which the zone
+/// validates against the rows it showed.
+pub fn intent(v: &[u8]) -> Option<PanelIntent> {
+    let v = std::str::from_utf8(v).ok()?;
+    let named = |prefix: &str| v.strip_prefix(prefix);
+    Some(match v {
+        "close" => PanelIntent::Close,
+        "page-up" => PanelIntent::PageUp,
+        "page-down" => PanelIntent::PageDown,
+        _ => {
+            if let Some(w) = named("class-") {
+                PanelIntent::Class(CLASSES.iter().find(|(_, x, _)| *x == w)?.0)
+            } else if let Some(w) = named("fact-") {
+                PanelIntent::Fact(FACTS.iter().find(|(_, x, _)| *x == w)?.0)
+            } else if let Some(w) = named("sort-") {
+                PanelIntent::Sort(SORTS.iter().find(|(_, x, _)| *x == w)?.0)
+            } else {
+                let n = named("row-")?;
+                let canonical = !n.is_empty()
+                    && n.bytes().all(|b| b.is_ascii_digit())
+                    && (n == "0" || !n.starts_with('0'));
+                PanelIntent::Row(n.parse().ok().filter(|_| canonical)?)
+            }
+        }
+    })
+}
+
+/// The state a panel shows, with its document's number of slots, which every record names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Panel {
+    pub slots: usize,
+    pub state: PanelState,
+}
+
+impl Shown for Panel {
+    type Intent = PanelIntent;
+    /// A panel intent is validated against the state the person clicked on: a slot names the record it showed.
+    type Seen = PanelState;
+
+    fn records(&self) -> String {
+        records(&self.state, self.slots)
+    }
+
+    fn intent(word: &[u8]) -> Option<PanelIntent> {
+        intent(word)
+    }
+
+    fn seen(&self) -> PanelState {
+        self.state.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apiclient_view::identity::Kind;
+
+    fn row(address: &str) -> RowView {
+        RowView {
+            partition: "https://a.test".to_owned(),
+            identity: Identity {
+                kind: Kind::Endpoint,
+                digest: 1,
+            },
+            class: RecordClass::SecurityApi,
+            method: "GET".to_owned(),
+            address: address.to_owned(),
+            facts: "observed".to_owned(),
+        }
+    }
+
+    fn state(rows: Vec<RowView>) -> PanelState {
+        PanelState {
+            classes: [(true, 0), (true, rows.len()), (true, 0), (true, 0)],
+            facts: [false; 5],
+            sort: Sort::Learned,
+            descending: false,
+            total: rows.len(),
+            rows,
+            selected: None,
+            first: 0,
+        }
+    }
+
+    /// The document writes no script, and every `data-intent` it writes parses to the intent it names.
+    #[test]
+    fn the_documents_intents() {
+        let d = document(3);
+        assert!(!d.contains("<script"));
+        let words: Vec<&str> = d
+            .split("data-intent=\"")
+            .skip(1)
+            .map(|s| s.split('"').next().unwrap())
+            .collect();
+        assert_eq!(words.len(), 1 + 4 + 5 + 6 + 3 + 2);
+        for w in &words {
+            assert!(intent(w.as_bytes()).is_some(), "{w}");
+        }
+        assert_eq!(intent(b"row-2"), Some(PanelIntent::Row(2)));
+        assert_eq!(
+            intent(b"class-sink"),
+            Some(PanelIntent::Class(RecordClass::SinkFinding))
+        );
+        assert_eq!(intent(b"sort-input"), Some(PanelIntent::Sort(Sort::Input)));
+        for refused in [&b"row-02"[..], b"row-", b"row-+1", b"class-x", b"x"] {
+            assert_eq!(intent(refused), None);
+        }
+    }
+
+    /// Every record names an ID the document holds, and a page-chosen address is a record's text whatever it
+    /// spells; a field's separators cannot enter it.
+    #[test]
+    fn records_name_the_documents_ids() {
+        let d = document(2);
+        let r = records(&state(vec![row("<img src=x onerror=alert(1)>\tx\ny")]), 2);
+        for line in r.lines() {
+            let id = line.split('\t').next().unwrap();
+            assert!(d.contains(&format!("id=\"{id}\"")), "{id}");
+        }
+        assert!(r.contains("r0-address\t#text\t<img src=x onerror=alert(1)> x y\n"));
+        assert!(r.contains("r0\tclass\trow\n") && r.contains("r1\tclass\trow off\n"));
+        assert!(r.contains("range\t#text\t1\u{2013}1 of 1\n"));
+        assert!(r.contains("page-down\tclass\tpager off\n"));
+    }
+
+    /// An empty store says so, and a list the filters empty says that instead.
+    #[test]
+    fn the_empty_list() {
+        let mut s = state(vec![]);
+        assert!(records(&s, 1).contains("empty\t#text\tNo records yet."));
+        s.classes[0] = (false, 4);
+        assert!(records(&s, 1).contains("empty\t#text\tNo record passes the filters.\n"));
+    }
+
+    #[test]
+    fn slots_fit_the_height() {
+        assert_eq!(slots(HEAD + 3 * ROW + 5), 3);
+        assert_eq!(slots(10), 1);
+    }
+}
