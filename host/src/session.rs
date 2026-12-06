@@ -2445,6 +2445,8 @@ impl Session {
     /// initial about:blank document (HTML §7.3.2.1 Creating browsing contexts: the creator's origin) is seated
     /// in the creating instance under the record §7.3.1.7's rules compose from the creator's, with the opener
     /// HTML §7.3.2.1's create a new auxiliary browsing context and document gives it: the creator, or none.
+    /// It reaches no other party, so no egress decision is asked: its navigation away is a fetch, judged under
+    /// the creating instance's role as every load is.
     fn open(&mut self, i: usize, o: Open) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
         let what = format!("navigable.open {}", o.child);
