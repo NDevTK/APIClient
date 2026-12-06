@@ -26,9 +26,10 @@ static const CssPropertyRow CSS_PROPERTY_ROWS[CSS_PROPERTY_COUNT] = {
 /* The name index: a power-of-two open-addressed table over the rows, at most half full, built from the immutable
    row table by the platform's declare column, which runs once per process before any flow, so no flow writes it.
    A slot holds a row's id plus one, so a zeroed slot is empty. */
-#define CSS_PROPERTY_INDEX_CAP 256u
+#define CSS_PROPERTY_INDEX_CAP 512u
 _Static_assert(CSS_PROPERTY_COUNT * 2 <= CSS_PROPERTY_INDEX_CAP,
                "the property name index must stay at most half full; double CSS_PROPERTY_INDEX_CAP");
+_Static_assert(CSS_PROPERTY_COUNT < UINT8_MAX, "a name index slot holds a row's id plus one in a byte; widen g_index");
 static uint8_t g_index[CSS_PROPERTY_INDEX_CAP];
 static bool    g_index_built;
 
