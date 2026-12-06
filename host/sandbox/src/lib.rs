@@ -13,7 +13,7 @@
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub mod frame;
@@ -199,6 +199,13 @@ pub struct Refused(pub String);
 /// nothing.
 pub fn available() -> Result<(), Refused> {
     backend::available()
+}
+
+/// The path a sandboxed program opens `p` by once its spawn grants `p` in `Spec::read`: on macOS its canonical
+/// path, since Seatbelt grants the path a vnode resolves to and a program reaching it through a symbolic link
+/// (`/var` is one) is refused the link; `p` itself elsewhere. Err where `p` does not resolve.
+pub fn granted_path(p: &Path) -> std::io::Result<PathBuf> {
+    backend::granted_path(p)
 }
 
 /// A running sandboxed process. Dropping one that was not ended kills and reaps it.

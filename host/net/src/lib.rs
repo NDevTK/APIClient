@@ -156,6 +156,10 @@ impl NetProcess {
     ) -> Result<NetProcess, Refused> {
         let proxies = proxy::ProxyConfig::from_env(|n| std::env::var(n).ok())
             .map_err(|why| Refused(format!("the proxy configuration: {why}")))?;
+        // The process opens the CA bundle by the path its sandbox grants.
+        let ca_bundle = apiclient_sandbox::granted_path(ca_bundle)
+            .map_err(|e| Refused(format!("the CA bundle {}: {e}", ca_bundle.display())))?;
+        let ca_bundle = ca_bundle.as_path();
         let (chan, child_end) = apiclient_sandbox::channel();
         let mut args = vec![
             binary.as_os_str(),

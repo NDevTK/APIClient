@@ -69,6 +69,11 @@ fn kept(role: Role) -> &'static [RawFd] {
     }
 }
 
+/// The canonical path, which lockdown grants (realpath(3)).
+pub(crate) fn granted_path(p: &Path) -> std::io::Result<std::path::PathBuf> {
+    std::fs::canonicalize(p)
+}
+
 pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     available()?;
     // `spec.read` is granted by the program's own lockdown, which names the same paths to its profile.

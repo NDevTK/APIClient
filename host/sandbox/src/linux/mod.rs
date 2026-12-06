@@ -67,6 +67,11 @@ pub(crate) fn available() -> Result<(), crate::Refused> {
     }
 }
 
+/// Landlock grants a path's object however it is reached, so a program opens a granted path as it was named.
+pub(crate) fn granted_path(p: &Path) -> std::io::Result<std::path::PathBuf> {
+    Ok(p.to_path_buf())
+}
+
 pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     available()?;
     // `spec.read` is granted by the program's own lockdown, which names the same files to Landlock.

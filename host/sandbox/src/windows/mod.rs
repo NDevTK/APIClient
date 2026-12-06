@@ -310,6 +310,12 @@ pub(crate) fn seal(_role: Role) {
     assert!(r != 0, "prohibiting dynamic code failed: {}", last_error());
 }
 
+/// The token's grants hold for a path's object however it is reached, so a program opens a granted path as it
+/// was named.
+pub(crate) fn granted_path(p: &Path) -> std::io::Result<std::path::PathBuf> {
+    Ok(p.to_path_buf())
+}
+
 pub(crate) fn available() -> Result<(), crate::Refused> {
     Ok(())
 }
