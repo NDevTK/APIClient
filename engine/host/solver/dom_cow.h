@@ -97,7 +97,8 @@ JSValue dom_cow_attr_taint_ns(lxb_dom_element_t *el, const char *ns, const char 
 /* DOM §4.2.3 remove's per-node primitives, for core/dom/node_remove.h's machine, which runs the steps around
    them. `_index_element` takes one element of the subtree out of `doc`'s name index while the subtree is still
    linked, captured; `_detach` is step 7's unlink, captured, which then walks no index. Capture comes first, so
-   a subtree a flow removes comes back on unapply. */
+   a subtree a flow removes comes back on unapply; an unlink of the flow's own tree, which is not captured, gives
+   the node a creation claim instead, since no tree owns it after. */
 void dom_cow_remove_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el);
 void dom_cow_remove_detach(lxb_dom_node_t *node);
 /* DOM §4.2.3 insert's, for core/dom/node_insert.h's machine: `_link` is steps 7.2-7.3, captured, which walks no

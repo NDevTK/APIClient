@@ -405,7 +405,7 @@ static void dom_claim_rehash(void)
 }
 
 /* Record that a kind-4 entry now claims `n`. */
-static void dom_claim_note(const lxb_dom_node_t *n)
+static void dom_claim_index_note(const lxb_dom_node_t *n)
 {
     size_t mask, i, reuse;
 
@@ -430,7 +430,7 @@ static void dom_claim_note(const lxb_dom_node_t *n)
 }
 
 /* The claim on `n` has been spent — its entry is about to be nulled and the node destroyed. */
-static void dom_claim_forget(const lxb_dom_node_t *n)
+static void dom_claim_index_forget(const lxb_dom_node_t *n)
 {
     const lxb_dom_node_t **slot = dom_claim_find(n);
 
@@ -446,10 +446,29 @@ static bool dom_claim_holds(const lxb_dom_node_t *n) { return dom_claim_find(n) 
 #else
 /* Release: the index exists only to answer a DCHECK, which is compiled out with it. The query survives as a
    definition because a compiled-out DCHECK still type-checks its condition. */
-static void dom_claim_note(const lxb_dom_node_t *n) { (void)n; }
-static void dom_claim_forget(const lxb_dom_node_t *n) { (void)n; }
+static void dom_claim_index_note(const lxb_dom_node_t *n) { (void)n; }
+static void dom_claim_index_forget(const lxb_dom_node_t *n) { (void)n; }
 static bool dom_claim_holds(const lxb_dom_node_t *n) { (void)n; return false; }
 #endif
+
+/* The claim as the node carries it, `lxb_dom_node_t.claimed`: the fact a release build reads, set where a kind-4
+   entry is pushed or read back and cleared where it is spent or handed to the root it hangs under. Like the index
+   it is switch-invariant, since a claim is made and spent by entries, never by a swap. */
+static void dom_claim_note(lxb_dom_node_t *n)
+{
+    DCHECK(!n->claimed, "a node already marked as owned by a creation entry was claimed again — two entries "
+                        "destroy it twice at discard");
+    dom_claim_index_note(n);
+    n->claimed = true;
+}
+
+static void dom_claim_forget(lxb_dom_node_t *n)
+{
+    DCHECK(n->claimed, "a creation claim was spent on a node not marked as claimed — the mark and the entries "
+                       "disagree about who owns it");
+    dom_claim_index_forget(n);
+    n->claimed = false;
+}
 
 /* ── WHICH OF THE PAGE'S OWN LINES CHANGED THE DOCUMENT ──────────────────────────────────────────────────────
  *
@@ -1231,11 +1250,19 @@ void dom_cow_insert_link(lxb_dom_node_t *parent, lxb_dom_node_t *node, lxb_dom_n
     DCHECK(node->parent == parent && node->next == ref, "an insert's link did not land where it was aimed");
 }
 
+/* DOM §4.2.3 remove step 7's unlink. When the link is the running flow's own (dom_link_is_flows), the delta does
+   not capture it, so the node leaves its tree in every world and the root that owned it no longer reaches it:
+   standing alone, it takes a creation claim of its own unless it holds one (a node a private parse or a deep clone
+   made is owned through its root until it leaves it). */
 void dom_cow_remove_detach(lxb_dom_node_t *node) {
+    bool own;
+
     DCHECK(node != NULL && node->parent != NULL, "a removal's unlink was asked for no node or a node with no parent");
+    own = g_dom_capture && dom_cow_link_is_flows(node->parent, node);
     g_dom_index_apart++;
     lxb_dom_node_remove(node);
     g_dom_index_apart--;
+    if (own && !node->claimed) dom_cow_note_created(node);
 }
 
 /* A PRIVATE TREE — the DOM's half of the invariant the heap COW already keeps: a delta captures only SHARED

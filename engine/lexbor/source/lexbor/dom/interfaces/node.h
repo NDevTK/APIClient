@@ -101,6 +101,7 @@ struct lxb_dom_node {
 
     lxb_dom_node_type_t    type;
     uint32_t               generation; /* lxb_dom_capture_generation() at creation */
+    bool                   claimed;    /* a live creation entry of a flow's delta owns it (solver/dom_cow.c) */
 
 #ifdef LXB_DOM_NODE_USER_VARIABLES
     LXB_DOM_NODE_USER_VARIABLES
