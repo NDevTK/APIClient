@@ -3551,14 +3551,12 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
        optional"); core/css/css_computed_value.h's entry turns it into the two absolute lengths §17.6.1's
        `Computed value:` line asks for. Lexbor's registry carries no `border-spacing`. */
     { "border-spacing", "0" },
-    /* css-lists-3 §3.3 "Image Markers: the list-style-image property", whose `Initial:` line is `none`, and
-       css-lists-3 §3.5 "Positioning Markers: The list-style-position property", whose `Initial:` line is
-       `outside`. Lexbor's registry carries neither, so these rows are css-cascade-5 §7.1 "Initial Values"'
-       answer and the base case of §7.2 "Inheritance" for both (`Inherited: yes`; core/css/css_defaulting.c
-       carries the names); §3.4's `list-style-type` is a registry row. core/css/css_shorthand.c owns the two
-       `Value:` grammars, so a declared value has been canonicalized before it is stored. core/layout/list_marker.h
-       reads the image for css-lists-3 §3.2 "Generating Marker Contents" and the position for §3.5. */
-    { "list-style-image", "none" }, { "list-style-position", "outside" },
+    /* css-lists-3 §3.3 "Image Markers: the list-style-image property", whose `Initial:` line is `none`. Lexbor's
+       registry does not carry it (§3.4's and §3.5's longhands are registry rows), so this row is css-cascade-5
+       §7.1 "Initial Values"' answer and the base case of §7.2 "Inheritance" (`Inherited: yes`;
+       core/css/css_defaulting.c carries the name). core/css/css_shorthand.c owns its `Value:` grammar, and
+       core/layout/list_marker.h reads it for css-lists-3 §3.2 "Generating Marker Contents". */
+    { "list-style-image", "none" },
     /* css-grid-1 §7.2, §7.3, §7.6 and §7.7's `Initial:` lines: `none` for the three template longhands, `auto`
        for the two implicit track sizes and `row` for the flow. Lexbor's registry carries none of the six;
        core/css/css_grid_template.h owns their grammars and the two shorthands that set them. */

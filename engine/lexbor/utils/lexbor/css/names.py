@@ -352,7 +352,9 @@ styles = {
     "text-orientation": {"values": ["mixed", "upright", "sideways"], "initial": "&(lxb_css_property_text_orientation_t) {.type = LXB_CSS_TEXT_ORIENTATION_MIXED}"},
     "text-combine-upright": {"values": ["none", "all", "digits"], "initial": "&(lxb_css_property_text_combine_upright_t) {.type = LXB_CSS_TEXT_COMBINE_UPRIGHT_NONE}"},
 
-    # https://drafts.csswg.org/css-lists-3/ §3.4 "Text-based Markers: the list-style-type property":
+    # https://drafts.csswg.org/css-lists-3/ §3.5 "Positioning Markers: The list-style-position property".
+    "list-style-position": {"values": ["inside", "outside"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_OUTSIDE}"},
+    # css-lists-3 §3.4 "Text-based Markers: the list-style-type property":
     # `<counter-style> | <string> | none`, with css-counter-styles-3 §5's `<counter-style>`.
     "list-style-type": {"values": ["none", "_string", "_counter_style", "_custom_ident", "symbols"] + counter_style_names + symbols_type, "initial": "&(lxb_css_property_list_style_type_t) {.type = LXB_CSS_VALUE__COUNTER_STYLE, .counter_style = {.type = LXB_CSS_VALUE_DISC}}"},
 

@@ -209,6 +209,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "letter-spacing",            S_WHOL,     N_(LENGTH) },
     { "line-break",                S_NONE,      0 },
     { "line-height",               S_WHOL,     N_(NUMBER) | N_(LENGTH_PERCENTAGE) },
+    { "list-style-position",       S_NONE,      0 },
     { "list-style-type",           S_NONE,      0 },
     { "margin",                    S_COMP, N_(LENGTH_PERCENTAGE) },
     { "margin-bottom",             S_WHOL,     N_(LENGTH_PERCENTAGE) },

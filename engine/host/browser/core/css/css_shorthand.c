@@ -818,13 +818,13 @@ static bool flex_triple(const char *value, CssShSpan out[3])
 static const char *const LH_LIST_STYLE[] = { "list-style-position", "list-style-image", "list-style-type" };
 static const char *const LIST_STYLE_INITIAL[] = { "outside", "none", "disc" };
 
-/* Is `longhand` one of §3.6's three whose grammar this file owns, §3.5's position or §3.3's image? §3.4's
-   `list-style-type` is a lexbor registry row. One predicate for the two sites that ask, because the list and
-   the grammar behind it are one statement: a name answered here with no arm in `list_style_longhand_value` is
-   the silent shape css_shorthand.h's completeness entry describes. */
+/* Is `longhand` the one of §3.6's three whose grammar this file owns, §3.3's image? §3.4's type and §3.5's
+   position are lexbor registry rows. One predicate for the two sites that ask, because the name and the
+   grammar behind it are one statement: a name answered here with no arm in `list_style_longhand_value` is the
+   silent shape css_shorthand.h's completeness entry describes. */
 static bool list_style_host_owns(const char *longhand)
 {
-    return strcmp(longhand, "list-style-position") == 0 || strcmp(longhand, "list-style-image") == 0;
+    return strcmp(longhand, "list-style-image") == 0;
 }
 
 /* §3.4's `<counter-style> | <string>` arms over ONE component value, asked of lexbor's `list-style-type` row: its
@@ -921,32 +921,26 @@ done:
     return out;
 }
 
-/* §3.6's two longhands whose OWN value grammars are this file's — the `Value:` lines of §3.5 and §3.3; §3.4's
-   `list-style-type` is a lexbor registry row. The answer is the SPECIFIED value: canonicalized where the grammar
-   is a keyword, verbatim where it is an `<image>`. NULL for a value the grammar does not admit, which is a
-   declaration CSS Syntax drops. Only ever reached for a name `css_shorthand_validates_longhand` answers TRUE
-   for, and CSS Cascade §7.3's keywords have already been taken by the caller.
-   Named residual: these grammars, and §3.6's shorthand above, are the host's, where lexbor's registry should
+/* §3.3's `list-style-image: <image> | none`, the one longhand of §3.6 whose value grammar is this file's (§3.4's
+   and §3.5's are lexbor registry rows). The answer is the SPECIFIED value: `none`, or the `<image>` verbatim.
+   NULL for a value the grammar does not admit, which is a declaration CSS Syntax drops. Only ever reached for
+   a name `css_shorthand_validates_longhand` answers TRUE for, and CSS Cascade §7.3's keywords have already been
+   taken by the caller.
+   Named residual: this grammar, and §3.6's shorthand above, are the host's, where lexbor's registry should
    type `list-style` as a shorthand row over the three as it does `margin`. That row needs §3.3's `<image>`
    (core/css/css_image.h) in lexbor first; the next diffs move that production, then add the row and delete
-   this function and `list_style_component`. Its absence shows as a list-style-position or list-style-image
-   declaration reaching the cascade as an untyped declaration this file re-judges, never as one lexbor typed. */
+   this function and `list_style_component`. Its absence shows as a list-style-image declaration reaching the
+   cascade as an untyped declaration this file re-judges, never as one lexbor typed. */
 static char *list_style_longhand_value(const char *longhand, const char *value)
 {
     const char *w[1];
     size_t wl[1];
 
-    /* Each of the two `Value:` lines is a single component value with NO multiplier over it, so a second one
-       is an invalid declaration, which the split reports by refusing to write past `max`. */
+    /* §3.3's `Value:` line is a single component value with NO multiplier over it, so a second one is an
+       invalid declaration, which the split reports by refusing to write past `max`. */
     if (css_shorthand_components(value, w, wl, 1) != 1) return NULL;
-    /* §3.5 "Positioning Markers: The list-style-position property": `inside | outside`. */
-    if (strcmp(longhand, "list-style-position") == 0) {
-        if (css_word_is(w[0], wl[0], "inside")) return css_sh_strdup("inside");
-        if (css_word_is(w[0], wl[0], "outside")) return css_sh_strdup("outside");
-        return NULL;
-    }
     DCHECK(strcmp(longhand, "list-style-image") == 0,
-           "a longhand outside css-lists-3 §3.6's host-owned two reached the list-style grammar. This function "
+           "a longhand other than css-lists-3 §3.3's reached the list-style-image grammar. This function "
            "and `list_style_host_owns` are one list and have come apart, and the failure is silent in the "
            "direction that matters: a property with a grammar of its own would have that grammar replaced by "
            "`<image> | none`");
@@ -1214,9 +1208,9 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (css_background_shorthand_validates_longhand(longhand)) return true;
     /* CSS Animations 1 §4's eight, none of which lexbor types: core/css/css_animation_shorthand.h's grammars. */
     if (css_animation_shorthand_validates_longhand(longhand)) return true;
-    /* css-lists-3 §3.5's position and §3.3's image, whose rows' initial values core/css/css_style_declaration.c
-       records: lexbor's property registry carries neither, so each reaches the cascade as a `__CUSTOM` holding
-       the name and the RAW TOKENS, with nothing having validated them against its `Value:` line. */
+    /* css-lists-3 §3.3's image, whose initial value core/css/css_style_declaration.c records: lexbor's property
+       registry does not carry it, so it reaches the cascade as a `__CUSTOM` holding the name and the RAW
+       TOKENS, with nothing having validated them against its `Value:` line. */
     if (list_style_host_owns(longhand)) return true;
     /* css-grid-1 §7's six template and implicit-grid longhands, which lexbor's registry does not carry;
        core/css/css_grid_template.h owns their grammars. */
@@ -1268,7 +1262,7 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     if (strcmp(longhand, "filter") == 0 || strcmp(longhand, "backdrop-filter") == 0)
         return css_filter_specified(value);
     if (strcmp(longhand, "clip-path") == 0) return css_clip_path_specified(value);
-    /* css-lists-3 §3.5's and §3.3's grammars, AFTER §7.3's keywords, which neither `Value:` line names. */
+    /* css-lists-3 §3.3's grammar, AFTER §7.3's keywords, which its `Value:` line does not name. */
     if (list_style_host_owns(longhand)) return list_style_longhand_value(longhand, value);
     if (css_grid_template_validates_longhand(longhand)) return css_grid_template_longhand_value(longhand, value);
     /* `<line-width>` is ONE component value — no multiplier — so a second one is an invalid declaration, which
