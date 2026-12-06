@@ -379,25 +379,38 @@ typedef struct {
     JSValue url;
     JSValue referrer_policy;
     JSValue post;
+    /* While §7.4.2.4 waits on the source's transient activation (stage NAV_NAVIGATE_SANDBOX), `url` is the
+       caller's unresolved url and these are the rest of navigable_navigate_begin's operands: sourceElement
+       (owned, JS_NULL for none), the requested history handling ("replace" or "auto"), the user navigation
+       involvement and exceptionsEnabled. */
+    JSValue source_element;
+    uint8_t handling_replace;
+    uint8_t user_involvement;
+    uint8_t exceptions_enabled;
+    uint8_t ua_phase;             /* user_activation_transient_run's sub-sequence */
     NavigateEventFireWork fire;
 } NavigableNavigateWork;
 
 void navigable_navigate_start(NavigableNavigateWork *w);
 void navigable_navigate_visit(JSContext *ctx, NavigableNavigateWork *w, JSStepVisit *v);
 /* Begins §7.4.2.2's navigate of `proxy` to `url` (resolved against this realm's document) with `post` (or NULL),
-   `referrer_policy`, the requested NavigationHistoryBehavior ("auto" or "replace"), `user_involvement` and
-   `source_element` (an Element of this realm's document, or JS_NULL; borrowed). Answers true when the navigate
-   event is owed and `w` holds it, for navigable_navigate_run to drive; false when the navigation was performed
-   without one, with navigable_navigate's answer in `*presult` (owned). The caller has routed a fragment
-   navigation to §7.4.2.3.3 first. */
+   `referrer_policy`, the requested NavigationHistoryBehavior ("auto" or "replace"), `user_involvement`,
+   `source_element` (an Element of this realm's document, or JS_NULL; borrowed) and exceptionsEnabled, sourceDocument
+   being this realm's document. Answers true when `w` holds work for navigable_navigate_run to drive (§7.4.2.4's
+   transient activation question, the navigate event, or both); false when the navigation was performed or refused
+   without either, with navigable_navigate's answer in `*presult` (owned): the navigable for a navigation step 6
+   refused with exceptionsEnabled false, and JS_EXCEPTION with a SecurityError pending for one refused with it true.
+   The caller has routed a fragment navigation to §7.4.2.3.3 first. */
 bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
                               const PostResource *post, const char *referrer_policy, const char *requested_handling,
                               UserNavigationInvolvement user_involvement, JSValueConst source_element,
-                              JSValue *presult);
-/* Drives the event, then the load when it answered continue. JS_STEP_CALL/JS_STEP_YIELD = return it, 0 = done
-   (`*presult` the navigable, owned, also when a `navigate` listener canceled it), JS_STEP_ABRUPT = it threw. */
-int navigable_navigate_run(JSContext *ctx, NavigableNavigateWork *w, JSValue in, JSValue **out_cb, int *out_argc,
-                           JSValue *presult);
+                              bool exceptions_enabled, JSValue *presult);
+/* Drives the activation question and the event, then the load when it answered continue; `h` is the calling
+   machine's header, which the activation question forks through. JS_STEP_CALL/JS_STEP_YIELD/JS_STEP_FORK = return
+   it, 0 = done (`*presult` the navigable, owned, also when a `navigate` listener canceled it or §7.4.2.4 refused
+   it with exceptionsEnabled false), JS_STEP_ABRUPT = it threw. */
+int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *w, JSValue in, JSValue **out_cb,
+                           int *out_argc, JSValue *presult);
 /* navigable_navigate_begin and _run as a request the caller's machine parks on, for "auto" history handling and no
    documentResource: a call into a door whose state is the record, in the request buffer `cb` (at least
    NAVIGABLE_NAVIGATE_CB_SLOTS) under `phase`. The first leg answers JS_STEP_CALL or 0 when nothing was owed; the

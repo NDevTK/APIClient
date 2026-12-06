@@ -1,0 +1,48 @@
+/* The sandboxed navigation document: HTML §7.4.2.4 Preventing navigation's "allowed by sandboxing to navigate",
+   which §7.4.2.2 navigate step 6 asks of sourceDocument's node navigable. Same-origin frames (allow-same-origin,
+   so the parent reads each) try three navigations under the sandboxed navigation and top-level navigation flags:
+   `open(url, '_top')`, `open(url, 'sib')` naming a sibling, and a script click on a `target=_top` link; a frame
+   with allow-top-navigation-by-user-activation clicks one too, so the observed run has no transient activation
+   and steps 3.2-3.3 ask for it. An unsandboxed frame's `open(url, 'sib2')` is the control. The parent reports one
+   record after a timer, which a navigated top-level document would never reach.
+   test_forced.c's probes_sbxnavigate holds Chrome 155.0.8059.84's answer for each key.
+   One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
+   defines before including it. */
+#ifndef ENGINE_HOST_FIXTURE_SBXNAVIGATE_H
+#define ENGINE_HOST_FIXTURE_SBXNAVIGATE_H
+#ifndef TF_CANVAS_INK
+#error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
+#endif
+
+static const char HTML_SBXNAVIGATE[] =
+    "<!doctype html><html><body><script>var R = {};</script>"
+    "<iframe name=sib id=sib srcdoc=\"<p id=mark>m</p>\"></iframe>"
+    "<iframe name=sib2 id=sib2 srcdoc=\"<p id=mark>m</p>\"></iframe>"
+    "<iframe id=f0 srcdoc=\"<script>var w = open('/api/sbxland?k=sib2', 'sib2');"
+    " parent.R.sib2 = w === null ? 'null' : w === parent.frames.sib2 ? 'sib2' : 'other';</script>\"></iframe>"
+    "<iframe id=f1 sandbox='allow-scripts allow-same-origin' srcdoc=\"<a id=a href='/api/sbxland?k=link'"
+    " target=_top>a</a><script>var w;"
+    " try { w = open('/api/sbxland?k=top', '_top'); parent.R.top = w === null ? 'null' : 'win'; }"
+    " catch (e) { parent.R.top = e.name; }"
+    " try { w = open('/api/sbxland?k=sib', 'sib'); parent.R.sib = w === null ? 'null' : 'win'; }"
+    " catch (e) { parent.R.sib = e.name; }"
+    " document.getElementById('a').click(); parent.R.link = 'clicked';</script>\"></iframe>"
+    "<iframe id=f2 sandbox='allow-scripts allow-same-origin allow-top-navigation-by-user-activation'"
+    " srcdoc=\"<a id=a href='/api/sbxland?k=tlact' target=_top>a</a>"
+    "<script>document.getElementById('a').click(); parent.R.tlact = 'clicked';</script>\"></iframe>"
+    "<script>"
+    "function marked(id) { return document.getElementById(id).contentDocument.getElementById('mark'); }"
+    "window.onload = function () {"
+    "  setTimeout(function () {"
+    "    R.sibdoc = marked('sib') ? 'kept' : 'replaced';"
+    "    R.sib2doc = marked('sib2') ? 'kept' : 'replaced';"
+    "    var q = [];"
+    "    for (var k in R) q.push(k + '=' + R[k]);"
+    "    fetch('/api/sbxnav?' + q.join('&'));"
+    "  }, 50);"
+    "};"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+#endif

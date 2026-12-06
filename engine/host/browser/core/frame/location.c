@@ -884,7 +884,7 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
        cross-document navigate event runs the page's `navigate` listeners, so the member parks on the record. */
     if (navigable_navigate_begin(ctx, &w->doc, document_window_proxy(ctx), addr, /*post*/ NULL, "",
                                  requested_handling, USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL,
-                                 &r)) {
+                                 /*exceptionsEnabled*/ true, &r)) {
         free(addr);
         return LOC_ARM_DOCUMENT;
     }
@@ -1418,7 +1418,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
 
         /* §7.4.2.2's cross-document navigate event and then the load, driven; a canceled navigation answers as a
            completed one does, since the member returns undefined either way. */
-        r = navigable_navigate_run(ctx, &w->doc, cb_result, out_cb, out_argc, &nav_result);
+        r = navigable_navigate_run(ctx, hdr, &w->doc, cb_result, out_cb, out_argc, &nav_result);
         if (r != 0) return r;
         JS_FreeValue(ctx, nav_result);
     }
@@ -1511,7 +1511,7 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
 
         /* §7.4.2.2's cross-document navigate event and then the load, driven; a canceled navigation answers as a
            completed one does, since the member returns undefined either way. */
-        r = navigable_navigate_run(ctx, &w->doc, cb_result, out_cb, out_argc, &nav_result);
+        r = navigable_navigate_run(ctx, hdr, &w->doc, cb_result, out_cb, out_argc, &nav_result);
         if (r != 0) return r;
         JS_FreeValue(ctx, nav_result);
     }

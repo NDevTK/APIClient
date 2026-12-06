@@ -1377,13 +1377,15 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
                "a planned navigation's postResource is not the [ArrayBuffer, content-type] pair it was queued with");
         CHECK(ctype != NULL, "form: OOM reading a planned navigation's request content-type");
         owed = navigable_navigate_begin(ctx, &s->nav, target, url, &post, refpol, handling,      /* step 4.2 */
-                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), &r);
+                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), /*exceptionsEnabled*/ false,
+                                        &r);
         JS_FreeCString(ctx, ctype);
         JS_FreeValue(ctx, pt);
         JS_FreeValue(ctx, pb);
     } else {
         owed = navigable_navigate_begin(ctx, &s->nav, target, url, /*post*/ NULL, refpol, handling, /* step 4.2 */
-                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), &r);
+                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), /*exceptionsEnabled*/ false,
+                                        &r);
     }
     JS_FreeCString(ctx, refpol);
     JS_FreeCString(ctx, url);
@@ -1393,12 +1395,13 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
     }
     /* The url is the serialization of a parse, so HTML §7.4 "Navigation and session history"'s SyntaxError arm
        cannot answer it. */
-    DCHECK(window_proxy_is(r), "a form's planned navigation to a serialized URL was answered as unparsable");
+    DCHECK(window_proxy_is(r) || JS_IsNull(r),
+           "a form's planned navigation to a serialized URL was answered as unparsable");
     JS_FreeValue(ctx, r);
     return JS_STEP_DONE;
 
     STEP_ARM(PLAN_EVENT);
-    rc = navigable_navigate_run(ctx, &s->nav, cb_result, out_cb, out_argc, &r);
+    rc = navigable_navigate_run(ctx, &s->hdr, &s->nav, cb_result, out_cb, out_argc, &r);
     if (rc != 0) return rc;
     JS_FreeValue(ctx, r);
     return JS_STEP_DONE;

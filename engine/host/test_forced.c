@@ -2834,6 +2834,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
+#include "fixture/sbxnavigate.h"
 #include "fixture/deepnest.h"
 #include "fixture/contain.h"
 #include "fixture/cqunits.h"
@@ -3898,6 +3899,7 @@ TF_DOCS[] = {
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
+    { "sbxnavigate", HTML_SBXNAVIGATE },
     { "deepnest", HTML_DEEPNEST },
     { "contain", HTML_CONTAIN },
     { "cqunits", HTML_CQUNITS },
@@ -24364,6 +24366,25 @@ TF_UNIT void probes_imgorient(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 1);
 }
 
+/* The rows of the `sbxnavigate` document (fixture/sbxnavigate.h): each value Chrome 155 answered for it. Its report
+   is reached only on a run whose top-level document no frame navigated. */
+TF_UNIT void probes_sbxnavigate(const char *js, Probe *tab, int *n) {
+    static const char *const want[][2] = {
+        { "sib2", "sib2" }, { "top", "null" }, { "sib", "null" }, { "link", "clicked" }, { "tlact", "clicked" },
+        { "sibdoc", "kept" }, { "sib2doc", "replaced" },
+    };
+    const char *why = NULL;
+    int tt = 1;
+
+    fold_row(&tt, &why, !!strstr(js, "\"/api/sbxnav"),
+             "NOT REACHED: there is no /api/sbxnav record, so the parent's report timer never ran");
+    for (size_t i = 0; i < COUNTOF(want); i++)
+        fold_row(&tt, &why, param_value_only(js, "/api/sbxnav", want[i][0], want[i][1]),
+                 "an /api/sbxnav value is not the one Chrome 155 answered (fixture/sbxnavigate.h)");
+    const Probe rows[] = { { "sandboxed-navigation", tt, "/api/sbxnav", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, 1);
+}
+
 /* The rows of the `sbxscripts` document (fixture/sbxscripts.h): each value Chrome 155 answered for it. */
 TF_UNIT void probes_sbxscripts(const char *js, Probe *tab, int *n) {
     static const char *const want[][2] = {
@@ -41201,6 +41222,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_paintdecode);
     PROBES_DOC(probes_imgorient);
     PROBES_DOC(probes_sbxscripts);
+    PROBES_DOC(probes_sbxnavigate);
     PROBES_DOC(probes_deepnest);
     PROBES_DOC(probes_contain);
     PROBES_DOC(probes_cqunits);

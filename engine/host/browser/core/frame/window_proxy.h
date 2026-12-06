@@ -111,6 +111,11 @@ const Origin *window_proxy_top_level_origin(JSValueConst proxy);
 bool window_proxy_is_popup(JSValueConst proxy);
 /* HTML §7.3.2 "Browsing contexts"' is auxiliary for this navigable's browsing context, in the running flow. */
 bool window_proxy_is_auxiliary(JSValueConst proxy);
+/* HTML §7.3.2's one permitted sandboxed navigator: §7.3.1.7 step 8 sets it on a top-level traversable a
+   document under the sandboxed navigation browsing context flag opened (`navigator` borrowed, dup'd; per flow),
+   and §7.4.2.4 step 4.1 asks whether a source navigable is it. */
+void window_proxy_set_one_permitted_sandboxed_navigator(JSContext *ctx, JSValueConst proxy, JSValueConst navigator);
+bool window_proxy_is_one_permitted_sandboxed_navigator(JSValueConst proxy, JSValueConst navigator);
 /* HTML §7.3.2.1 "Creating browsing contexts"' create a new auxiliary browsing context, for a top-level navigable
    that already exists: set is auxiliary and make `opener` (borrowed) its opener browsing context. Captured into
    the running flow's delta, with HTML §7.3.1.2's legacy-clone of the opener's traversable's storage shed.

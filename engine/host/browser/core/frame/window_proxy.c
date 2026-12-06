@@ -102,6 +102,10 @@ typedef struct {
        timeline. A creation fact, interned; NULL for every other navigable. */
     const char *peer_parent;
     JSValue opener;    /* §7.2.2.4's opener: the navigable that opened this one, or JS_NULL */
+    /* HTML §7.3.2's one permitted sandboxed navigator of the active browsing context: the navigable whose
+       sandboxed document opened this top-level traversable (§7.3.1.7 step 8), or JS_NULL. Per flow, like
+       `opener`. */
+    JSValue sandboxed_navigator;
     /* HTML §7.3.1.3's container: the navigable container element this navigable is presented by, as its wrapper,
        or JS_NULL for one nested through nothing. §7.3.1.3 defines it as a derived relation ("the navigable
        container whose content navigable is navigable"), which a browser answers with a stored back pointer;
@@ -364,7 +368,8 @@ static int g_wp_location_setter_id = -1;
 
 
 #define WP_OFF(f) (uint16_t)offsetof(ProxyData, f)
-static const uint16_t PROXY_VALS[] = { WP_OFF(window), WP_OFF(parent), WP_OFF(opener), WP_OFF(container),
+static const uint16_t PROXY_VALS[] = { WP_OFF(window), WP_OFF(parent), WP_OFF(opener),
+                                       WP_OFF(sandboxed_navigator), WP_OFF(container),
                                        WP_OFF(name_val), WP_OFF(created), WP_OFF(session_shed),
                                        WP_OFF(deferred_activation) };
 #define PROXY_N_VALS ((int)(sizeof PROXY_VALS / sizeof PROXY_VALS[0]))
@@ -1347,6 +1352,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
            "is a browsing context's, and §7.3.2.2's familiarity walk climbs the slot as a navigable");
     p->parent = JS_DupValue(ctx, parent);
     p->opener = JS_DupValue(ctx, opener);
+    p->sandboxed_navigator = JS_NULL;
     p->is_auxiliary = !JS_IsNull(opener);   /* §7.3.2.1: only the auxiliary create is given an opener */
     p->opened_by_page = p->is_auxiliary;
     /* §7.3.1.3: a navigable is created with no container and then given one ("Let navigable be a new navigable …
@@ -1502,6 +1508,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
            "is a browsing context's, and §7.3.2.2's familiarity walk climbs the slot as a navigable");
     p->parent = JS_DupValue(ctx, parent);
     p->opener = JS_DupValue(ctx, opener);
+    p->sandboxed_navigator = JS_NULL;
     p->is_auxiliary = !JS_IsNull(opener);   /* §7.3.2.1: only the auxiliary create is given an opener */
     p->opened_by_page = p->is_auxiliary;
     p->container = JS_NULL;   /* §7.3.1.3's link is written by the create, exactly as it is for a local one */
@@ -2048,6 +2055,26 @@ void window_proxy_set_opener(JSContext *ctx, JSValueConst proxy, JSValueConst op
        different observable (no own property is defined), and has its own entry point above; null here would make
        two spellings of "no opener" that could disagree. */
     wp_set(ctx, proxy, p, &p->opener, JS_DupValue(ctx, opener));
+}
+
+void window_proxy_set_one_permitted_sandboxed_navigator(JSContext *ctx, JSValueConst proxy, JSValueConst navigator)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    DCHECK(p != NULL && window_proxy_is(navigator),
+           "§7.3.1.7 step 8 set a one permitted sandboxed navigator on, or to, something that is not a WindowProxy");
+    DCHECK(!proxy_has_parent(p),
+           "§7.3.1.7 step 8 set a one permitted sandboxed navigator on a child navigable; it creates top-level "
+           "traversables only");
+    wp_set(ctx, proxy, p, &p->sandboxed_navigator, JS_DupValue(ctx, navigator));
+}
+
+bool window_proxy_is_one_permitted_sandboxed_navigator(JSValueConst proxy, JSValueConst navigator)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "the one permitted sandboxed navigator of something that is not a WindowProxy was asked");
+    return JS_VALUE_GET_PTR(p->sandboxed_navigator) == JS_VALUE_GET_PTR(navigator) && window_proxy_is(navigator);
 }
 
 bool window_proxy_is_auxiliary(JSValueConst proxy)
