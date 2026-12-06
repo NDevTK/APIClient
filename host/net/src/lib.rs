@@ -20,7 +20,7 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 use protocol::{FromProcess, ToProcess};
 
 /// One header field, its name as the wire spells it and its value, both byte sequences (Fetch §2.2.2 Headers).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Header {
     pub name: Vec<u8>,
     pub value: Vec<u8>,
@@ -29,7 +29,7 @@ pub struct Header {
 /// One request, fully computed by the zone. `headers` is in wire order; `body` is None for a request with no
 /// body. `priority_weight` is the HTTP/2 stream weight (RFC 9113 §6.2 HEADERS) the followed Chrome derives from
 /// the request's priority, 1 to 256.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Request {
     pub method: String,
     pub url: String,

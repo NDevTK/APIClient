@@ -31,8 +31,8 @@ use apiclient_zone::cors::{
 };
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
-    Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Facts, Pinned, Reach,
-    Role, Zone, signal_name, signal_usable, signal_value_name,
+    ALL_SIGNALS, Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Facts,
+    Pinned, Reach, Role, Vector, Zone, signal_name, signal_usable, signal_value_name,
 };
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
@@ -271,7 +271,7 @@ impl Answer {
 /// credential-state signal. An observed answer's record answers a request whose act is equal in every field
 /// (CLAUDE.md's "a forced world's request identical to one the unforced run had answered is served from that
 /// answer's record"); a re-execution composes the same act whatever the store holds when it asks.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Act {
     request: Request,
     credentialed: bool,
@@ -346,13 +346,15 @@ fn now_micros() -> i64 {
 }
 
 /// The egress decision's refusal of a hop's act: the refusing signal and its value, as the registry names them,
-/// whether the hop is a redirect's, and the facts it was judged on, which a proposed grant is judged on again.
+/// whether the hop is a redirect's, and the facts and signal vector it was judged on, which a proposed grant is
+/// judged on again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
     pub signal: &'static str,
     pub value: &'static str,
     pub redirect: bool,
     facts: RecordedFacts,
+    vector: Vector,
 }
 
 /// An owned copy of the facts one request was judged on (egress_policy's Facts).
@@ -412,11 +414,12 @@ impl RecordedFacts {
 }
 
 /// What granting one signal value at one origin would do to the refused requests: no grant may name the value
-/// (the registry's reason), or the zone order of each recorded request the policy would then let leave.
+/// (the registry's reason), or each refused request the policy would then let leave, by the zone's order, with
+/// the indices of its witnesses that would leave.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Release {
     NotGrantable(&'static str),
-    Releases(Vec<u64>),
+    Releases(Vec<(u64, Vec<usize>)>),
 }
 
 impl Refusal {
@@ -439,6 +442,7 @@ fn refusal_of(d: &Decision, hop: usize, facts: &Facts<'_>) -> Option<Refusal> {
             value: signal_value_name(s, d.vector[s as usize]),
             redirect: hop > 0,
             facts: RecordedFacts::of(facts),
+            vector: d.vector,
         }),
         Admission::Default(..) | Admission::Widened(_) => None,
     }
@@ -461,16 +465,54 @@ pub struct PassiveSend {
     pub outcome: PassiveOutcome,
 }
 
-/// A request a solving world asked that the egress decision refused: recorded, not sent.
-pub struct RefusedSend {
-    pub fetch: FetchId,
-    pub leg: &'static str,
+/// A request solving worlds asked that the egress decision refused, recorded and not sent, once per identity:
+/// its act (the zone's one request identity, by which an identical observed act's record answers a forced
+/// world's request) and the refusing signal value. A repeat adds a sighting, and a witness only where it was
+/// judged on a signal vector, leg or hop no earlier sighting was. The decision reads only the URL's origin and
+/// host, which the act fixes, and the vector, so the witnesses are bounded by the registry's value spaces and
+/// never grow with repeats.
+pub struct RefusedRequest {
     pub method: String,
     pub url: String,
+    pub signal: &'static str,
+    pub value: &'static str,
+    pub sightings: u64,
+    pub witnesses: Vec<RefusalWitness>,
+    /// The revision of its last change.
+    changed: u64,
+}
+
+/// One distinct way a refused request was judged, as the first sighting judged that way stated it.
+pub struct RefusalWitness {
+    pub fetch: FetchId,
+    pub leg: &'static str,
+    pub redirect: bool,
     pub destination: String,
     /// The zone's record of the requesting document; None for a request no document made.
     pub requester: Option<DocumentRecord>,
-    pub refusal: Refusal,
+    facts: RecordedFacts,
+    vector: Vector,
+}
+
+impl RefusalWitness {
+    /// The signal vector it was judged on, as `signal=value` words in the registry's order.
+    pub fn signals(&self) -> String {
+        ALL_SIGNALS
+            .iter()
+            .map(|&s| {
+                format!(
+                    "{}={}",
+                    signal_name(s),
+                    signal_value_name(s, self.vector[s as usize])
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn same_judgement(&self, other: &RefusalWitness) -> bool {
+        self.vector == other.vector && self.leg == other.leg && self.redirect == other.redirect
+    }
 }
 
 /// How the zone answered one exchange of the person's world.
@@ -639,8 +681,14 @@ pub struct ZoneFetch {
     observed: Vec<(Act, Answer)>,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
-    /// Every request a solving world asked that the egress decision refused, in the order it was refused.
-    refused: Vec<RefusedSend>,
+    /// Every request solving worlds asked that the egress decision refused, one per identity, in the order each
+    /// was first refused.
+    refused: Vec<RefusedRequest>,
+    /// Each refused act's requests in `refused`, one per refusing signal value.
+    refused_at: HashMap<Act, Vec<usize>>,
+    /// Each refused request by the revision of its last change, and the last revision.
+    refused_order: BTreeMap<u64, usize>,
+    refused_revision: u64,
     next: u64,
     fetches: BTreeMap<FetchId, Fetch>,
     /// The sends out, by the network process's id.
@@ -668,6 +716,9 @@ impl ZoneFetch {
             observed: Vec::new(),
             passive: Vec::new(),
             refused: Vec::new(),
+            refused_at: HashMap::new(),
+            refused_order: BTreeMap::new(),
+            refused_revision: 0,
             next: 1,
             fetches: BTreeMap::new(),
             sends: HashMap::new(),
@@ -783,9 +834,9 @@ impl ZoneFetch {
         &self.passive[n.min(self.passive.len())..]
     }
 
-    /// What a grant of `signal`=`value` at `origin` would release: each refused request the policy, with that
-    /// grant added and nothing else changed, would let leave (Decision::may_leave), judged on the facts it was
-    /// refused on. The grant is tried on a copy; the zone's own policy is unchanged.
+    /// What a grant of `signal`=`value` at `origin` would release: each refused request a witness of which the
+    /// policy, with that grant added and nothing else changed, would let leave (Decision::may_leave), judged on
+    /// the facts it was refused on. The grant is tried on a copy; the zone's own policy is unchanged.
     pub fn released(&self, origin: &str, signal: &str, value: &str) -> Release {
         if let Some(why) = signal_usable(signal, value) {
             return Release::NotGrantable(why);
@@ -796,20 +847,35 @@ impl ZoneFetch {
             self.refused
                 .iter()
                 .enumerate()
-                .filter(|(_, r)| {
-                    trial
-                        .decide(&r.refusal.facts.facts())
-                        .expect("a refused request's URL parsed when it was refused")
-                        .may_leave()
+                .filter_map(|(seq, r)| {
+                    let leave: Vec<usize> = r
+                        .witnesses
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, w)| {
+                            trial
+                                .decide(&w.facts.facts())
+                                .expect("a refused request's URL parsed when it was refused")
+                                .may_leave()
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    (!leave.is_empty()).then_some((seq as u64, leave))
                 })
-                .map(|(seq, _)| seq as u64)
                 .collect(),
         )
     }
 
-    /// The requests the egress decision refused to send since the first `n`, in the order they were refused.
-    pub fn refused_since(&self, n: usize) -> &[RefusedSend] {
-        &self.refused[n.min(self.refused.len())..]
+    /// The refused requests changed after `revision`, oldest change first, each by the zone's order of its first
+    /// refusal; `refused_revision` is the revision they bring a reader to.
+    pub fn refused_since(&self, revision: u64) -> impl Iterator<Item = (u64, &RefusedRequest)> {
+        self.refused_order
+            .range(revision + 1..)
+            .map(|(_, &i)| (i as u64, &self.refused[i]))
+    }
+
+    pub fn refused_revision(&self) -> u64 {
+        self.refused_revision
     }
 
     /// Exchange `x` of fetch `id`, the tool's act, recorded as refused by `refusal`: a request recorded with
@@ -824,18 +890,64 @@ impl ZoneFetch {
             .fetches
             .get(&id)
             .expect("an exchange is answered while its fetch is being made");
-        self.refused.push(RefusedSend {
+        let witness = RefusalWitness {
             fetch: id,
             leg: match leg {
                 Leg::Preflight => "preflight",
                 Leg::Actual => "actual",
             },
-            method: x.act.request.method.clone(),
-            url: x.act.request.url.clone(),
+            redirect: refusal.redirect,
             destination: f.r.destination.clone(),
             requester: f.r.client.clone(),
-            refusal,
+            facts: refusal.facts,
+            vector: refusal.vector,
+        };
+        self.file_refusal(&x.act, refusal.signal, refusal.value, witness);
+    }
+
+    /// A sighting of `act` refused by `signal`=`value`, judged as `w` states, filed under its identity.
+    fn file_refusal(
+        &mut self,
+        act: &Act,
+        signal: &'static str,
+        value: &'static str,
+        w: RefusalWitness,
+    ) {
+        self.refused_revision += 1;
+        let revision = self.refused_revision;
+        let known = self.refused_at.get(act).and_then(|ids| {
+            ids.iter()
+                .copied()
+                .find(|&i| self.refused[i].signal == signal && self.refused[i].value == value)
         });
+        let i = match known {
+            Some(i) => {
+                let r = &mut self.refused[i];
+                r.sightings += 1;
+                if !r.witnesses.iter().any(|k| k.same_judgement(&w)) {
+                    r.witnesses.push(w);
+                }
+                let moved = self.refused_order.remove(&r.changed);
+                debug_assert_eq!(moved, Some(i), "a refused request's revision indexes it");
+                r.changed = revision;
+                i
+            }
+            None => {
+                let i = self.refused.len();
+                self.refused.push(RefusedRequest {
+                    method: act.request.method.clone(),
+                    url: act.request.url.clone(),
+                    signal,
+                    value,
+                    sightings: 1,
+                    witnesses: vec![w],
+                    changed: revision,
+                });
+                self.refused_at.entry(act.clone()).or_default().push(i);
+                i
+            }
+        };
+        self.refused_order.insert(revision, i);
     }
 
     /// Exchange `x` of fetch `id`, the observed world's, recorded as answered by `outcome`.
@@ -1752,6 +1864,107 @@ mod tests {
         assert_eq!(
             z.released("https://a.test", "destination", "value"),
             Release::Releases(vec![])
+        );
+    }
+
+    /// The refusal of a solving world's GET with `provenance` and `doc` as `z`'s policy decides it.
+    fn refusal_of_get(z: &ZoneFetch, provenance: Reach, doc: Reach) -> Refusal {
+        let f = Facts {
+            role: Role::Solving,
+            url: "https://a.test/x",
+            destination: "document",
+            provenance,
+            doc: DocRecord {
+                reach: doc,
+                driven: false,
+                pinned: false,
+            },
+            pinned: Pinned::Unpinned,
+            actor: Actor::Page,
+            driven: Driven::Undriven,
+            address: Bytes::Concrete,
+            body: Body::None,
+            method: "GET",
+            credentialed: true,
+            headers: None,
+        };
+        let d = z.policy.decide(&f).unwrap();
+        refusal_of(&d, 0, &f).expect("the empty table refuses a forced request")
+    }
+
+    fn witness_of(r: &Refusal, n: u64) -> RefusalWitness {
+        RefusalWitness {
+            fetch: FetchId(n),
+            leg: "actual",
+            redirect: r.redirect,
+            destination: "document".to_owned(),
+            requester: None,
+            facts: r.facts.clone(),
+            vector: r.vector,
+        }
+    }
+
+    /// A refused request is kept once per act and refusing value: a repeat is a sighting, a new judgement a
+    /// witness, and only the changed request is handed to a reader of the revision before it.
+    #[test]
+    fn refusals_are_kept_by_identity() {
+        let mut z = ZoneFetch::new();
+        let act = Act {
+            request: request(&[("Accept", "*/*")]),
+            credentialed: true,
+        };
+        let forced = refusal_of_get(&z, Reach::Forced, Reach::Observed);
+        let in_forced_doc = refusal_of_get(&z, Reach::Forced, Reach::Forced);
+        assert_eq!((forced.signal, forced.value), ("provenance", "forced"));
+        assert_eq!(
+            (in_forced_doc.signal, in_forced_doc.value),
+            ("provenance", "forced")
+        );
+        assert_ne!(forced.vector, in_forced_doc.vector);
+        for n in 0..1000 {
+            z.file_refusal(&act, forced.signal, forced.value, witness_of(&forced, n));
+        }
+        let seen = z.refused_revision();
+        z.file_refusal(
+            &act,
+            in_forced_doc.signal,
+            in_forced_doc.value,
+            witness_of(&in_forced_doc, 1000),
+        );
+        let mut other = act.clone();
+        other.request.url.push('y');
+        z.file_refusal(
+            &other,
+            forced.signal,
+            forced.value,
+            witness_of(&forced, 1001),
+        );
+        let all: Vec<(u64, u64, usize)> = z
+            .refused_since(0)
+            .map(|(seq, r)| (seq, r.sightings, r.witnesses.len()))
+            .collect();
+        assert_eq!(all, [(0, 1001, 2), (1, 1, 1)]);
+        let changed: Vec<u64> = z.refused_since(seen).map(|(seq, _)| seq).collect();
+        assert_eq!(changed, [0, 1]);
+        assert_eq!(
+            z.released("https://a.test", "provenance", "forced"),
+            Release::Releases(vec![]),
+            "a request leaves only once every gating value of it is permitted"
+        );
+        for s in ALL_SIGNALS {
+            let (name, value) = (
+                signal_name(s),
+                signal_value_name(s, forced.vector[s as usize]),
+            );
+            if name != "provenance" && signal_usable(name, value).is_none() {
+                z.policy.permit("https://a.test", name, value, true);
+            }
+        }
+        assert_eq!(
+            z.released("https://a.test", "provenance", "forced"),
+            Release::Releases(vec![(0, vec![0]), (1, vec![0])]),
+            "a forced request from an observed document leaves once forced provenance is granted; one from a \
+             forced document is still refused by its document's reach"
         );
     }
 

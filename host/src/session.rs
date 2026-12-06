@@ -81,7 +81,9 @@ use crate::surface_list::SurfaceList;
 use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
-use apiclient_view::surface::{Feed, PassiveOutcome as ViewOutcome, PassiveRow, RefusedRow};
+use apiclient_view::surface::{
+    Feed, PassiveOutcome as ViewOutcome, PassiveRow, RefusedRow, RefusedWitness,
+};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
@@ -642,8 +644,8 @@ pub struct Session {
     parks: Option<ParkStore>,
     /// How many of the zone's passive records (ZoneFetch::passive_since) the store holds.
     passive_seen: usize,
-    /// How many of the zone's refused requests (ZoneFetch::refused_since) the store holds.
-    refused_seen: usize,
+    /// The zone's revision of its refused requests (ZoneFetch::refused_since) the store holds.
+    refused_seen: u64,
     /// The order solving instances are stepped in, one step at a time.
     level1: Level1,
     held: Held,
@@ -3642,33 +3644,41 @@ fn fold_gaps(store: &mut RecordStore, x: &mut Instance, doc: &[u8]) -> Result<()
     Ok(())
 }
 
-/// The person's world's exchanges the zone recorded since `*seen` (fetch.rs's PassiveSend) added to `store`'s
-/// Passive rows, beside the solver's rows and never absorbed into them.
-/// The requests the zone's egress decision refused since the first `seen`, recorded in `store` as refused rows,
-/// each keyed by its place in the zone's order.
-fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut usize) {
-    for s in zone.refused_since(*seen) {
+/// The requests the zone's egress decision refused that changed after revision `*seen`, recorded or restated in
+/// `store` as refused rows, each keyed by the zone's order of its first refusal.
+fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
+    for (seq, s) in zone.refused_since(*seen) {
         let url = Url::parse(&s.url).expect("the zone's egress decision parsed the URL it refused");
         store.refused(RefusedRow {
-            seq: *seen as u64,
-            fetch: s.fetch.number(),
-            leg: s.leg.to_owned(),
+            seq,
             method: s.method.clone(),
             url: s.url.clone(),
             origin: url.origin().ascii_serialization(),
-            destination: s.destination.clone(),
-            requester: s
-                .requester
-                .as_ref()
-                .map(|d| (d.url.clone(), serialized_origin(&d.origin))),
-            signal: s.refusal.signal.to_owned(),
-            value: s.refusal.value.to_owned(),
-            redirect: s.refusal.redirect,
+            signal: s.signal.to_owned(),
+            value: s.value.to_owned(),
+            sightings: s.sightings,
+            witnesses: s
+                .witnesses
+                .iter()
+                .map(|w| RefusedWitness {
+                    fetch: w.fetch.number(),
+                    leg: w.leg.to_owned(),
+                    redirect: w.redirect,
+                    destination: w.destination.clone(),
+                    requester: w
+                        .requester
+                        .as_ref()
+                        .map(|d| (d.url.clone(), serialized_origin(&d.origin))),
+                    signals: w.signals(),
+                })
+                .collect(),
         });
-        *seen += 1;
     }
+    *seen = zone.refused_revision();
 }
 
+/// The person's world's exchanges the zone recorded since `*seen` (fetch.rs's PassiveSend) added to `store`'s
+/// Passive rows, beside the solver's rows and never absorbed into them.
 fn fold_passive(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut usize) {
     for s in zone.passive_since(*seen) {
         store.passive(PassiveRow {

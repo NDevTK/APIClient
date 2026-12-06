@@ -637,13 +637,21 @@ impl RecordStore {
         self.feed.upsert(Row::Passive(Box::new(row)));
     }
 
-    /// A request the zone's egress decision refused (fetch.rs's RefusedSend), recorded beside the solver's rows.
+    /// A request the zone's egress decision refused (fetch.rs's RefusedRequest), recorded beside the solver's
+    /// rows, or restated with its sightings and witnesses since; its identity and its first refusal's order never
+    /// change.
     pub fn refused(&mut self, row: RefusedRow) {
-        assert!(
-            self.feed.get(&RowKey::Refused(row.seq)).is_none(),
-            "refused row {} was recorded twice; the zone numbers each refusal once",
-            row.seq
-        );
+        if let Some(Row::Refused(was)) = self.feed.get(&RowKey::Refused(row.seq)) {
+            assert!(
+                (&was.method, &was.url, &was.signal, &was.value)
+                    == (&row.method, &row.url, &row.signal, &row.value)
+                    && was.sightings < row.sightings
+                    && row.witnesses.starts_with(&was.witnesses),
+                "refused row {} was restated as another request, or with fewer sightings or witnesses; the zone \
+                 keeps each refused request under its first refusal's order and only adds to it",
+                row.seq
+            );
+        }
         self.feed.upsert(Row::Refused(Box::new(row)));
     }
 

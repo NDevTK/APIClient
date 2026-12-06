@@ -460,29 +460,40 @@ pub struct PassiveRow {
     pub solver_match: Vec<(String, Identity)>,
 }
 
-/// A request a solving world asked that the zone's egress decision refused (Egress): recorded with what the zone
-/// computed about it and not sent, shown in its own panel and never merged into the passive rows, which are the
-/// observed world's own traffic.
+/// A request solving worlds asked that the zone's egress decision refused (Egress), once per identity (its act
+/// and the refusing signal value): recorded with what the zone computed about it and not sent, shown in its own
+/// panel and never merged into the passive rows, which are the observed world's own traffic.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RefusedRow {
-    /// The zone's order of the refusal, which keys the row.
+    /// The zone's order of its first refusal, which keys the row.
     pub seq: u64,
-    /// The zone's number of the fetch it is an exchange of.
-    pub fetch: u64,
-    /// `preflight` or `actual`.
-    pub leg: String,
     pub method: String,
     pub url: String,
     /// The origin the request reaches, in the URL serializer's ASCII form (an IDN as punycode).
     pub origin: String,
+    /// The refusing signal and its value, as the egress registry names them.
+    pub signal: String,
+    pub value: String,
+    /// How many times solving worlds asked it.
+    pub sightings: u64,
+    /// Each distinct way it was judged, as the first sighting judged that way stated it.
+    pub witnesses: Vec<RefusedWitness>,
+}
+
+/// One distinct judgement of a refused request.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RefusedWitness {
+    /// The zone's number of the fetch it was an exchange of.
+    pub fetch: u64,
+    /// `preflight` or `actual`.
+    pub leg: String,
+    /// Whether a redirect's hop was refused.
+    pub redirect: bool,
     pub destination: String,
     /// The requesting document's URL and origin; None for a request no document made.
     pub requester: Option<(String, String)>,
-    /// The refusing signal and its value, as the egress registry names them, and whether a redirect's hop was
-    /// refused.
-    pub signal: String,
-    pub value: String,
-    pub redirect: bool,
+    /// The signal vector it was judged on, as `signal=value` words in the registry's order.
+    pub signals: String,
 }
 
 /// A gap's construct: the DFAIL site's file and its literal message (solver/gap_report.h's identity).

@@ -1,9 +1,9 @@
-//! The solver panel's Egress list as the zone keeps it: the requests the egress decision refused to send,
-//! folded from the record store's feed as they land and grouped by the origin they reach and the signal value
-//! that refused them, since a grant names one origin and one signal value. A group's detail lists every recorded
-//! request in it, and what a grant of the group's signal value at its origin would release, as the policy itself
-//! computes it on a copy with the grant added (fetch.rs's ZoneFetch::released). Refused requests are recorded
-//! requests, never the observed world's passive traffic.
+//! The solver panel's Egress list as the zone keeps it: the requests the egress decision refused to send, one
+//! per identity, folded from the record store's feed as they land and grouped by the origin they reach and the
+//! signal value that refused them, since a grant names one origin and one signal value. A group's detail lists
+//! every refused request in it with its sightings and witnesses, and what a grant of the group's signal value at
+//! its origin would release, as the policy itself computes it on a copy with the grant added (fetch.rs's
+//! ZoneFetch::released). Refused requests are recorded requests, never the observed world's passive traffic.
 
 use std::collections::BTreeMap;
 
@@ -26,6 +26,7 @@ pub struct EgressList {
     seen: u64,
     /// Each group's refused requests by the zone's order.
     groups: BTreeMap<Group, BTreeMap<u64, RefusedRow>>,
+    /// How many refused requests the groups hold.
     count: usize,
     first: usize,
     /// The group whose detail is shown, and its first line in view.
@@ -83,22 +84,30 @@ impl EgressList {
         l.field("origin", &g.0);
         l.field("refused by", &format!("{}={}", g.1, g.2));
         let rows = self.groups.get(g).map_or(0, BTreeMap::len);
+        let sightings: u64 = self
+            .groups
+            .get(g)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+            .map(|r| r.sightings)
+            .sum();
         l.field("requests", &rows.to_string());
+        l.field("sightings", &sightings.to_string());
         let release = released(&g.0, &g.1, &g.2);
         l.heading("A grant of this value at this origin");
-        let freed: Vec<u64> = match &release {
+        let freed: BTreeMap<u64, Vec<usize>> = match &release {
             Release::NotGrantable(why) => {
                 l.field("grant", &format!("no grant may name it: {why}"));
-                Vec::new()
+                BTreeMap::new()
             }
-            Release::Releases(seqs) => seqs.clone(),
+            Release::Releases(seqs) => seqs.iter().cloned().collect(),
         };
         let in_group = self
             .groups
             .get(g)
             .into_iter()
             .flat_map(BTreeMap::keys)
-            .filter(|s| freed.contains(s))
+            .filter(|s| freed.contains_key(s))
             .count();
         if matches!(release, Release::Releases(_)) {
             l.field("releases", &format!("{in_group} of these {rows} requests"));
@@ -108,22 +117,25 @@ impl EgressList {
             );
         }
         for r in self.groups.get(g).into_iter().flat_map(BTreeMap::values) {
-            l.heading(&format!("{} {}", r.method, r.leg));
+            l.heading(&r.method);
             l.field("url", &r.url);
-            l.field("destination", &r.destination);
-            if let Some((url, origin)) = &r.requester {
-                l.field("requester", &format!("{url} ({origin})"));
-            }
-            if r.redirect {
-                l.field("hop", "a redirect's");
-            }
-            if matches!(release, Release::Releases(_)) {
-                let after = if freed.contains(&r.seq) {
-                    "leaves"
-                } else {
-                    "still refused: another signal"
-                };
-                l.field("after a grant", after);
+            l.field("sightings", &r.sightings.to_string());
+            for (i, w) in r.witnesses.iter().enumerate() {
+                l.field(&format!("witness {}", i + 1), &w.signals);
+                let hop = if w.redirect { ", a redirect's hop" } else { "" };
+                l.field("asked as", &format!("{} {}{hop}", w.destination, w.leg));
+                if let Some((url, origin)) = &w.requester {
+                    l.field("first by", &format!("{url} ({origin})"));
+                }
+                if matches!(release, Release::Releases(_)) {
+                    let leaves = freed.get(&r.seq).is_some_and(|ws| ws.contains(&i));
+                    let after = if leaves {
+                        "leaves"
+                    } else {
+                        "still refused: another signal"
+                    };
+                    l.field("after a grant", after);
+                }
             }
         }
         l.0
@@ -149,7 +161,13 @@ impl EgressList {
                     origin: g.0.clone(),
                     method: last.method.clone(),
                     address: last.url.clone(),
-                    facts: format!("refused by {}={} \u{B7} {} requests", g.1, g.2, reqs.len()),
+                    facts: format!(
+                        "refused by {}={} \u{B7} {} requests \u{B7} {} sightings",
+                        g.1,
+                        g.2,
+                        reqs.len(),
+                        reqs.values().map(|r| r.sightings).sum::<u64>()
+                    ),
                 }
             })
             .collect();
@@ -225,20 +243,25 @@ impl EgressList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_view::surface::RefusedWitness;
 
     fn refused(seq: u64, origin: &str, value: &str) -> Row {
         Row::Refused(Box::new(RefusedRow {
             seq,
-            fetch: seq,
-            leg: "actual".to_owned(),
             method: "POST".to_owned(),
             url: format!("{origin}/api/{seq}"),
             origin: origin.to_owned(),
-            destination: "empty".to_owned(),
-            requester: None,
             signal: "method".to_owned(),
             value: value.to_owned(),
-            redirect: false,
+            sightings: seq + 1,
+            witnesses: vec![RefusedWitness {
+                fetch: seq,
+                leg: "actual".to_owned(),
+                redirect: false,
+                destination: "empty".to_owned(),
+                requester: None,
+                signals: format!("method={value}"),
+            }],
         }))
     }
 
@@ -252,7 +275,7 @@ mod tests {
         feed.upsert(refused(2, "https://b.test", "POST"));
         feed.upsert(refused(3, "https://b.test", "PUT"));
         assert!(l.fold(&feed));
-        let shown = l.view(5, &|_, _, _| Release::Releases(vec![0]));
+        let shown = l.view(5, &|_, _, _| Release::Releases(vec![(0, vec![0])]));
         let origins: Vec<(&str, &str)> = shown
             .rows
             .iter()
@@ -261,9 +284,18 @@ mod tests {
         assert_eq!(
             origins,
             [
-                ("https://a.test", "refused by method=POST \u{B7} 1 requests"),
-                ("https://b.test", "refused by method=POST \u{B7} 2 requests"),
-                ("https://b.test", "refused by method=PUT \u{B7} 1 requests"),
+                (
+                    "https://a.test",
+                    "refused by method=POST \u{B7} 1 requests \u{B7} 2 sightings"
+                ),
+                (
+                    "https://b.test",
+                    "refused by method=POST \u{B7} 2 requests \u{B7} 4 sightings"
+                ),
+                (
+                    "https://b.test",
+                    "refused by method=PUT \u{B7} 1 requests \u{B7} 4 sightings"
+                ),
             ]
         );
         assert_eq!((l.count(), shown.total), (4, 3));
@@ -273,7 +305,7 @@ mod tests {
         );
         l.act(PanelIntent::Row(1), &shown, 5).unwrap();
         let d = l
-            .view(40, &|_, _, _| Release::Releases(vec![0]))
+            .view(40, &|_, _, _| Release::Releases(vec![(0, vec![0])]))
             .detail
             .unwrap();
         let grant: Vec<(&str, &str)> = d
@@ -297,12 +329,21 @@ mod tests {
             .map(|x| x.value.as_str())
             .collect();
         assert_eq!(urls, ["https://b.test/api/0", "https://b.test/api/2"]);
+        // A restated request (a new sighting) replaces its row and adds no request.
+        let Row::Refused(mut again) = refused(2, "https://b.test", "POST") else {
+            unreachable!()
+        };
+        again.sightings += 1;
+        feed.upsert(Row::Refused(again));
+        assert!(l.fold(&feed));
+        assert_eq!(l.count(), 4);
         feed.remove(&refused(1, "https://a.test", "POST").key());
         l.fold(&feed);
         assert_eq!(
             (
                 l.count(),
-                l.view(5, &|_, _, _| Release::Releases(vec![0])).total
+                l.view(5, &|_, _, _| Release::Releases(vec![(0, vec![0])]))
+                    .total
             ),
             (3, 2)
         );
