@@ -1886,21 +1886,35 @@ typedef struct {
     ParkPtrMap cell_map;
 } ParkBorn;
 static ParkBorn g_park_born;
+/* The rebuild's born table while park_rebuild reads a document, NULL otherwise. */
+static ParkBorn *g_park_born_read;
+/* A cross callback's opaque is one of the two born tables: JSFlowGraphCross hands every callback the same opaque,
+   so a cross built over another record would be read here as a born table. */
+#define PARK_BORN_CHECK(b)                                                                                           \
+    DCHECKF((b) == &g_park_born || ((b) != NULL && (b) == g_park_born_read),                                        \
+            "a cold tier cross callback was handed %p, which is neither the writer's born table %p nor the "       \
+            "rebuild's %p", (const void *)(b), (const void *)&g_park_born, (const void *)g_park_born_read)
 static uint32_t park_born_name(JSValueConst v, void *opaque)
 {
     ParkBorn *b = opaque;
-    uint32_t n = park_map_get(&b->map, JS_VALUE_GET_PTR(v));
+    uint32_t n;
+
+    PARK_BORN_CHECK(b);
+    n = park_map_get(&b->map, JS_VALUE_GET_PTR(v));
     return n <= b->limit ? n : 0;
 }
 static JSValue park_born_value(uint32_t name, void *opaque)
 {
     ParkBorn *b = opaque;
+
+    PARK_BORN_CHECK(b);
     return name >= 1 && name <= b->limit ? JS_DupValue(pending_ctx(), b->objs[name - 1]) : JS_UNDEFINED;
 }
 static void park_born_built(JSValueConst obj, void *opaque)
 {
     ParkBorn *b = opaque;
 
+    PARK_BORN_CHECK(b);
     if (b->n == b->cap) {
         b->cap = b->cap ? b->cap * 2 : 64;
         b->objs = realloc(b->objs, sizeof *b->objs * b->cap);
@@ -1913,13 +1927,17 @@ static void park_born_built(JSValueConst obj, void *opaque)
 static uint32_t park_born_cell_name(const void *cell, void *opaque)
 {
     ParkBorn *b = opaque;
-    uint32_t n = park_map_get(&b->cell_map, cell);
+    uint32_t n;
+
+    PARK_BORN_CHECK(b);
+    n = park_map_get(&b->cell_map, cell);
     return n <= b->cell_limit ? n : 0;
 }
 static void *park_born_cell(uint32_t name, void *opaque)
 {
     ParkBorn *b = opaque;
 
+    PARK_BORN_CHECK(b);
     if (name < 1 || name > b->cell_limit) return NULL;
     JS_VarRefRef(b->cells[name - 1]);
     return b->cells[name - 1];
@@ -1928,6 +1946,7 @@ static void park_born_cell_built(void *cell, void *opaque)
 {
     ParkBorn *b = opaque;
 
+    PARK_BORN_CHECK(b);
     if (b->n_cells == b->cap_cells) {
         b->cap_cells = b->cap_cells ? b->cap_cells * 2 : 16;
         b->cells = realloc(b->cells, sizeof *b->cells * b->cap_cells);
@@ -2213,14 +2232,17 @@ static void park_blob_buffer_name(JSValueConst buf)
     park_born_built(buf, &g_park_born);
     g_parked_census.born++;
 }
-/* A survey's born_name that names what the born table names and gathers, into `opaque` (a ParkVals), each reply store
-   buffer it meets unnamed, which park_blob_buffer_name then names. */
+/* The reply store buffers a gathering survey (park_blob_buffer_find) has met unnamed, while one runs. */
+static ParkVals *g_park_blob_gather;
+/* A survey's born_name that names what the born table `opaque` names and gathers, into g_park_blob_gather, each reply
+   store buffer it meets unnamed, which park_blob_buffer_name then names. */
 static uint32_t park_blob_buffer_find(JSValueConst v, void *opaque)
 {
-    uint32_t n = park_born_name(v, &g_park_born);
+    uint32_t n = park_born_name(v, opaque);
 
+    DCHECK(g_park_blob_gather != NULL, "a gathering survey's born_name ran with no gathering list installed");
     if (!n && reply_bytes_holds(v)) {
-        ParkVals *bufs = opaque;
+        ParkVals *bufs = g_park_blob_gather;
 
         for (int i = 0; i < bufs->n; i++)
             if (JS_VALUE_GET_PTR(bufs->v[i]) == JS_VALUE_GET_PTR(v)) return 0;
@@ -2268,12 +2290,17 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
            its record names each and never holds its bytes. */
         {
             ParkVals bufs = { 0 };
-            const JSFlowGraphCross find = { park_blob_buffer_find, NULL, NULL, &bufs, true, park_script_name, NULL,
-                                            park_host_name, NULL, park_timeline_name, NULL, park_born_cell_name,
-                                            NULL, NULL };
+            const JSFlowGraphCross find = { park_blob_buffer_find, NULL, NULL, &g_park_born, true, park_script_name,
+                                            NULL, park_host_name, NULL, park_timeline_name, NULL,
+                                            park_born_cell_name, NULL, NULL };
 
             if (reply_bytes_holds(fresh.v[i])) park_vals_put(&bufs, JS_DupValue(ctx, fresh.v[i]));
-            else JS_FlowGraphFree(ctx, JS_FlowGraphCrossSurvey(ctx, &fresh.v[i], 1, 0, &find));
+            else {
+                DCHECK(g_park_blob_gather == NULL, "a gathering survey began inside another");
+                g_park_blob_gather = &bufs;
+                JS_FlowGraphFree(ctx, JS_FlowGraphCrossSurvey(ctx, &fresh.v[i], 1, 0, &find));
+                g_park_blob_gather = NULL;
+            }
             for (int j = 0; j < bufs.n; j++) park_blob_buffer_name(bufs.v[j]);
             park_vals_free(&bufs);
             if (park_born_name(fresh.v[i], &g_park_born)) continue;
@@ -6160,6 +6187,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     DCHECK(dom_born_at == 0, "a park document was rebuilt while this session's own document names nodes — the "
                              "records name theirs from the first born name");
     g_park_programs = &programs;
+    g_park_born_read = &born;
     g_park_worlds_in = &worlds;
     while (*p) {
         const char *end = strchr(p, ';');
@@ -7091,6 +7119,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
        whose counter is short is the one whose row does not account for the gap. */
     park_heap_segs_free(ctx, &heap_segs);
     park_born_free(&born);
+    g_park_born_read = NULL;
     for (long i = 0; i < pins.n; i++) concolic_pins_seg_release(pins.seg[i]);
     free(pins.seg);
     c->bodies += programs.bodies;
