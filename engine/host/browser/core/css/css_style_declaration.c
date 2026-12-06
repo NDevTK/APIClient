@@ -2820,6 +2820,10 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        the same defect as the headings' and is visible in the same picture. */
     { "big", "font-size", "larger" },   { "small", "font-size", "smaller" },
     { "sub", "font-size", "smaller" },  { "sup", "font-size", "smaller" },
+    /* HTML §15.3.4 Phrasing content's `b, strong { font-weight: bolder; }` and §15.3.8 Tables' `th { font-weight:
+       bold; }`, read by core/fonts/font_matching.h's face selection. */
+    { "b", "font-weight", "bolder" },   { "strong", "font-weight", "bolder" },
+    { "th", "font-weight", "bold" },
 };
 
 /* HTML §15.3.1's `hidden` RULES, which are ATTRIBUTE selectors and therefore outrank every type selector in the
@@ -3147,10 +3151,10 @@ static unsigned cssd_ua_heading_level(lxb_dom_element_t *el, const lxb_char_t *t
  * core/paint/box_paint.c writes into a glyph mark's `em` for core/paint/display_list_raster.c to size the
  * outline with. So a missing `font-size` row is not an absent declaration, it is every heading on every page
  * laid out and PAINTED at body size — which is what this engine did.
- *   §15.3.6's `:heading { font-weight: bold }` and §15.3.4's `b, strong { font-weight: bolder }` and
- *   `cite, dfn, em, i, var { font-style: italic }` are DELIBERATELY ABSENT by that same test: `font-weight`
- *   and `font-style` are carried by the cascade and read by nothing, since every installed face is one regular
- *   face (core/fonts/font_matching.h's residual), so a row for one is a declaration with no reader.
+ *   §15.3.4's `cite, dfn, em, i, var { font-style: italic }` is DELIBERATELY ABSENT by that same test:
+ *   `font-style` is carried by the cascade and read by nothing, since no installed family has an italic face
+ *   (core/fonts/font_matching.h's residual). `font-weight` is read by face selection, so §15.3.6's
+ *   `:heading { font-weight: bold }` is added beside the heading sizes and §15.3.4's and §15.3.8's are rows.
  *   `font-family` has its reader in core/fonts/font_matching.h, and §15.3.4's `code, kbd, samp, tt` rows are in
  *   the type table above.
  *   §15.3.4's `sub, sup { line-height: normal }` IS read (core/layout/line_box.c takes
@@ -3284,8 +3288,11 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
                                     display);
     else if (!table_display)
         css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "inline");
-    if (font_size != NULL)
+    if (font_size != NULL) {
         css_cascaded_style_add_held(s, "font-size", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, font_size);
+        /* §15.3.6's `:heading { font-weight: bold; }`: the elements with a heading level are its matches. */
+        css_cascaded_style_add_held(s, "font-weight", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "bold");
+    }
     if (margin_block != NULL) {
         css_cascaded_style_add_held(s, "margin-block-start", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     margin_block);
