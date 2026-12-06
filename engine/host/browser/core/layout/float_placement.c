@@ -86,11 +86,10 @@ static bool get_place(lxb_dom_element_t *f, lxb_dom_element_t *root, const FlowF
     char fbuf[160], cbuf[160];
 
     if (!float_placement_margin_width_ask(f, &w)) return false;
-    /* The margin box's height is §10.6.7's, measured first where it reads the float's content so a resting drive
-       can stop there. */
-    if (block_flow_display_is_block_container(css_computed_display(f)) && used_value_height_behaves_as_auto(f) &&
-        !block_flow_auto_height_ask(f, &ignored))
-        return false;
+    /* The border box's height, read below, is asked first so a resting drive can stop where it reads the float's
+       content: §10.6.7's for a block container, and css-grid-1 §5.2's or css-flexbox-1's for a floated grid or
+       flex container, which is no block container. */
+    if (!used_value_border_edge_ask(f, true, &ignored)) return false;
     /* "A floating box's outer top may not be higher than the top of its containing block. When the float occurs
        between two collapsing margins, the float is positioned as if it had an otherwise empty anonymous block
        parent taking part in the flow", which is where §9.4.1's stack stands at the float's place
