@@ -30,9 +30,8 @@ bool scroll_container_is(lxb_dom_element_t *el);
  *
  * It differs from `scroll_container_is` in one value, `clip`, which is non-scrollable but clips, and in
  * css-contain-2 §3.5's paint containment, which clips whatever `overflow` says. The box precondition, the
- * `Applies to:` line and §3.1.4's used value are shared. This answers whether the clip is the
- * padding box, never what it is (core/layout/flow_position.h's `flow_padding_box_origin` and
- * core/layout/used_value.h's `used_value_padding_edge_px`). */
+ * `Applies to:` line and §3.1.4's used value are shared. This answers whether there is a clip, never what it
+ * is (core/dom/element_view.h's `element_view_overflow_clip_rect_px`). */
 bool scroll_container_content_clip_is(lxb_dom_element_t *el);
 
 /* The same clip on one axis (`vertical` selects y). One axis can clip alone only with `clip` beside `visible`:

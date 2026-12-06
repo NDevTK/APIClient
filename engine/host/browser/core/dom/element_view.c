@@ -29,6 +29,7 @@
 #include "core/geometry/dom_rect.h"
 #include "core/geometry/dom_rect_list.h"
 #include "core/idl_args.h"
+#include "core/layout/block_flow.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/replaced_element.h"
@@ -1835,6 +1836,58 @@ void element_view_bounding_box_served_px(lxb_dom_element_t *el, CssPx out[4], co
     layout_job_served_begin(&s, asker);
     element_view_bounding_box_px(el, out);
     layout_job_served_end(&s);
+}
+
+/* The clip rectangle in the initial containing block's space, then mapped as a border area is. A table's
+   `overflow` is its wrapper's (css-tables-3 §3.6.1 Overrides applying in all modes), and Chrome 155 clips a
+   table with a caption at the wrapper's border box and one without at the table box's padding box (rows ta to
+   tg of fixture/ioclip.h).
+   Named residual. Not covered: css-overflow-3 §3.2 "Expanding Clipping Bounds: the overflow-clip-margin
+   property", which moves the clip edge of an `overflow: clip` or paint-contained box outward; the CSS parser
+   drops the declaration. Next diff builds: the property's computed value, added to this rectangle for those
+   two kinds of clip. Absence shows as: a target inside an `overflow-clip-margin` band reported clipped. */
+void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4])
+{
+    ElementViewFragments kind;
+    EvTarget t;
+    FlowPoint o;
+    CssPx r[4];
+
+    DCHECK(el != NULL && element_view_has_box(lxb_dom_interface_node(el)),
+           "an overflow clip rectangle was asked of an element that generates no box; css-overflow-3 §3.1's "
+           "content clip is a box's");
+    ev_target_of_element(el, &t);
+    DCHECK(!ev_has_svg_layout_box(t.node),
+           "an overflow clip rectangle was asked of an SVG layout box, which has no padding box");
+    kind = element_view_fragment_kind(el);
+    DCHECK(kind != ELEMENT_VIEW_FRAGMENTS_LINE_BOXES,
+           "an overflow clip rectangle was asked of an inline box, which css-overflow-3 §3.1's Applies to "
+           "excludes, so no content clip can name it");
+    if (kind == ELEMENT_VIEW_FRAGMENTS_TABLE) {
+        lxb_dom_element_t **caps = NULL;
+        size_t ncaps = table_box_captions(el, &caps);
+
+        free(caps);
+        if (ncaps > 0) {
+            o = flow_border_box_origin(el);
+            r[0] = o.x;
+            r[1] = o.y;
+            r[2] = used_value_border_edge_px(el, false);
+            r[3] = block_flow_table_wrapper_height(el);
+            ev_client_rect_px(&t, el, r, out);
+            return;
+        }
+        o = flow_table_box_origin(el);
+        o.x = css_px_add(o.x, used_value_leading_border_px(el, false));
+        o.y = css_px_add(o.y, used_value_leading_border_px(el, true));
+    } else {
+        o = flow_padding_box_origin(el);
+    }
+    r[0] = o.x;
+    r[1] = o.y;
+    r[2] = used_value_padding_edge_px(el, false);
+    r[3] = used_value_padding_edge_px(el, true);
+    ev_client_rect_px(&t, el, r, out);
 }
 
 /* §6's get the bounding box over step 1's `n` client rectangles, minted. §6's `[NewObject]` holds because the

@@ -27,6 +27,11 @@ static ScOverflow sc_axis_overflow(lxb_dom_element_t *el, bool vertical)
     switch (v) {
     case CSS_KEYWORD_SCROLL:
     case CSS_KEYWORD_AUTO:
+        /* css-tables-3 §3.6.1 Overrides applying in all modes: "The overflow property on the table-root and
+           table-wrapper box, when its value is not either visible, clip or hidden, is ignored and treated as
+           if its value was visible." */
+        if (element_view_fragment_kind(el) == ELEMENT_VIEW_FRAGMENTS_TABLE) return SC_OVERFLOW_VISIBLE;
+        return SC_OVERFLOW_SCROLLABLE;
     case CSS_KEYWORD_HIDDEN:  return SC_OVERFLOW_SCROLLABLE;
     case CSS_KEYWORD_CLIP:    return SC_OVERFLOW_CLIP;
     case CSS_KEYWORD_VISIBLE: return SC_OVERFLOW_VISIBLE;

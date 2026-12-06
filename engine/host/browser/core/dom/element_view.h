@@ -292,6 +292,12 @@ void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4]);
    (core/layout/layout_job.h's LayoutJobServed). */
 void element_view_bounding_box_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker);
 
+/* The rectangle `el`'s content clip clips to (CSSOM View's content clip, css-overflow-3 §3.1), in client
+   coordinates as the entry above answers, x, y, width and height into `out`: the padding box, which
+   Intersection Observer §2.2 names the padding area. A table's is Chrome 155's (element_view.c).
+   Precondition, asserted: `el` generates a box that is not an inline box. */
+void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4]);
+
 /* The smallest rectangle enclosing all `n` > 0 rectangles of `r` (each x, y, width, height), into `out` in the
    same order. Each rectangle's edges are Geometry Interfaces §3's derived ones, the minimum and maximum of its
    origin and origin plus extent, so a negative extent encloses correctly. The extremes are chosen on the

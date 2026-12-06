@@ -1,5 +1,6 @@
 /* INTERSECTION OBSERVER — §2.2's interface and §3.2's processing model. See intersection_observer.h for what
  * this is for, why delivery is a task and why every piece of state here is a JS value. */
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -27,8 +28,8 @@
 #include "core/idl_args.h"
 #include "core/intersection_observer/intersection_observer.h"
 #include "core/intersection_observer/intersection_observer_entry.h"
+#include "core/layout/layout_unit.h"
 #include "core/layout/scroll_container.h"
-#include "core/layout/table_wrapper.h"
 #include "core/layout/used_value.h"
 #include "core/realm.h"
 #include "core/timing/hr_time.h"
@@ -431,24 +432,6 @@ static IoRect io_viewport_rect(JSContext *ctx)
     return r;
 }
 
-/* CSSOM VIEW's CONTENT CLIP is asked of core/layout/scroll_container.h and is not read out of the cascade
-   here. WHAT STOOD IN ITS PLACE WAS A SECOND ANSWER TO THAT COMPONENT'S QUESTION, and it was wrong in three
-   ways that all pointed the same direction — it reported a clip where there is none:
-     - it read the computed `overflow-x`/`overflow-y` with NO `Applies to:` line, which is the mistake
-       core/css/css_transform.h's header names in as many words. css-overflow-3 §3.1's line is "block
-       containers [CSS2], flex containers [CSS-FLEXBOX-1], grid containers [CSS-GRID-1], and table grid boxes
-       [CSS-TABLES-3]" — the sibling spelling core/layout/scroll_container.c already carries — so
-       `overflow: hidden` on a `display: inline` element has a computed value and clips nothing;
-     - it ignored §3.1.4 "Overflow Viewport Propagation", under which the root element — or the body, for the
-       ordinary `<html>` whose own overflow is `visible` — has a USED overflow of `visible` because the value
-       was given to the VIEWPORT. `<html style="overflow-x:hidden">` and `body { overflow-x: hidden }` are two
-       of the commonest declarations on the web, and both were read here as a content clip on an ancestor of
-       every target in the document;
-     - it asked nothing about whether the element generates a BOX, so a `display: none` ancestor clipped too.
-   The consequence was not a wrong number: §3.2.7's walk CRASHES at a container with a content clip, so each
-   false positive took the whole document down, and the first two are ordinary page-authoring rather than edge
-   cases. The predicate is one component's to own for exactly the reason that header gives. */
-
 /* §6's get-the-bounding-box for `n`, in this engine's own vocabulary. */
 static IoRect io_bounding_box(lxb_dom_node_t *n)
 {
@@ -460,98 +443,127 @@ static IoRect io_bounding_box(lxb_dom_node_t *n)
     return r;
 }
 
-/* §2.2's ROOT INTERSECTION RECTANGLE, with §2.2's rootMargin dilation applied.
-   THE DILATION IS UNCONDITIONAL HERE, and that is a derivation rather than a shortcut past §2.2's "these
-   offsets are only applied when handling SAME-ORIGIN-DOMAIN targets". A target reaches this component only
-   through `observe(Element target)`, whose argument is an element of THIS agent's heap — and an agent is one
-   origin-keyed agent cluster (CLAUDE.md §Security), so a cross-origin-domain target is in another WASM instance
-   and its element cannot cross. Every target this file can be given is same-origin-domain, which is also why
-   `rootBounds` is never the null §2.3 gives a cross-origin-domain target. */
-static IoRect io_root_bounds(JSContext *ctx, JSValueConst state)
+/* The rectangle `el`'s content clip clips to (core/dom/element_view.h). */
+static IoRect io_clip_rect(lxb_dom_element_t *el)
 {
-    JSValue root = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ROOT);
-    JSValue margin = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ROOT_MARGIN);
+    CssPx b[4];
     IoRect r;
+
+    element_view_overflow_clip_rect_px(el, b);
+    r.x = b[0]; r.y = b[1]; r.w = b[2]; r.h = b[3];
+    return r;
+}
+
+/* One margin offset: a length, or a percentage of `reference`. Chrome 155 resolves a percentage to whole pixels
+   truncated toward zero and a length to LayoutUnit (intersection_geometry.cc's ComputeMargin; the
+   `static_cast<int>` is visible in row v of layout11-chrome/io2.html, where 5% of 126px dilates by 6px). */
+static CssPx io_margin_offset(double kind, double v, CssPx reference)
+{
+    CssPx pct;
+
+    if (kind != IO_MARGIN_PCT) return layout_unit_truncate(css_px(v));
+    pct = css_px_scale(reference, v / 100.0);
+    return css_px_atom_enclosed("Blink IntersectionObserver ComputeMargin: static_cast<int>(x)", pct, -1.0, 1.0,
+                                trunc(pct.px));
+}
+
+/* §2.2's dilation of a rectangle by `margin` ([[rootMargin]], or [[scrollMargin]] for apply scroll margin to a
+   scrollport): the four values offset the top, right, bottom and left edges outward. Both definitions resolve
+   a percentage against the undilated rectangle's width; Chrome 155 resolves the top and bottom offsets against
+   its height (ResolveMargin; rows r, t and u of layout11-chrome/io2.html), which a page observes in
+   `rootBounds`, so this follows Chrome. */
+static IoRect io_dilate(JSContext *ctx, IoRect r, JSValueConst margin)
+{
     CssPx off[IO_MARGIN_SIDES];
     uint32_t i;
 
+    for (i = 0; i < IO_MARGIN_SIDES; i++)
+        off[i] = io_margin_offset(io_num_at(ctx, margin, i * 2), io_num_at(ctx, margin, i * 2 + 1),
+                                  i == IO_MARGIN_TOP || i == IO_MARGIN_BOTTOM ? r.h : r.w);
+    r.x = css_px_sub(r.x, off[IO_MARGIN_LEFT]);
+    r.y = css_px_sub(r.y, off[IO_MARGIN_TOP]);
+    r.w = css_px_add(r.w, css_px_add(off[IO_MARGIN_LEFT], off[IO_MARGIN_RIGHT]));
+    r.h = css_px_add(r.h, css_px_add(off[IO_MARGIN_TOP], off[IO_MARGIN_BOTTOM]));
+    return r;
+}
+
+/* An observer's root, as §3.2.10 step 2.1 reads it once per update: `bounds` is §2.2's root intersection
+   rectangle, which an entry reports as `rootBounds`, and `clip` is what step 5 intersects with. They differ
+   for a scrollable root: §2.2's note says "both the scrollMargin and the rootMargin are applied to a scrollable
+   intersection root's rectangle", and Chrome 155 applies the scroll margin to the intersection only, resolved
+   against the root-margin-dilated rectangle (ApplyClip; rows m, n and t of layout11-chrome/io2.html). */
+typedef struct {
+    IoRect bounds, clip;
+} IoRoot;
+
+/* §2.2's root intersection rectangle with its rootMargin dilation, and its clip. The dilation is unconditional
+   although §2.2 applies it only to same-origin-domain targets: a target reaches this component through
+   `observe(Element target)`, an element of this agent's heap, and an agent is one origin-keyed agent cluster,
+   so every target it can be given is same-origin-domain. An element root clips on both axes or not at all:
+   Chrome 155 takes the border box of a root that clips on one axis only (InitializeRootRect's
+   ShouldClipOverflowAlongBothAxis; row a of layout11-chrome/io3.html). */
+static IoRoot io_root_bounds(JSContext *ctx, JSValueConst state)
+{
+    JSValue root = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ROOT);
+    JSValue margin = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ROOT_MARGIN);
+    JSValue scroll_margin = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_SCROLL_MARGIN);
+    IoRoot out;
+    IoRect r;
+    bool scrollable;
+
     if (JS_IsNull(root)) {
         r = io_viewport_rect(ctx);                                  /* the implicit root */
+        scrollable = true;                                          /* the viewport's scrolling box */
     } else {
         lxb_dom_node_t *n = node_of(root);
 
         if (n->type == LXB_DOM_NODE_TYPE_DOCUMENT) {
             /* §2.2: "if the intersection root is a DOCUMENT, it's the size of the document's viewport." That
-               document is THIS one — `io_root_in_tree` has already refused an observer whose Document root is
-               not this realm's — so the viewport asked for is `ctx`'s, and the assert is what keeps that a
-               derivation rather than a second lookup free to disagree. */
+               document is this one: `io_root_in_tree` has already refused an observer whose Document root is
+               not this realm's. */
             DCHECK(n == lxb_dom_interface_node(document_associated(ctx)),
                    "§2.2's root intersection rectangle was asked for a DOCUMENT root that is not the document "
                    "being walked — §3.2.10 step 1 collects only observers whose root is in this tree");
             r = io_viewport_rect(ctx);
-        } else if (scroll_container_content_clip_is(lxb_dom_interface_element(n))) {
-            DFAIL("INTERSECTION OBSERVER §2.2's root intersection rectangle for an EXPLICIT ELEMENT ROOT WITH "
-                  "A CONTENT CLIP is 'the element's PADDING AREA' — one box's padding extent at that box's "
-                  "padding-edge POSITION. BOTH HALVES ARE BUILT AND THIS CRASH USED TO SAY OTHERWISE: it told "
-                  "its reader to compose the position as 'its border-box origin plus §8.1's leading border "
-                  "width', and core/layout/flow_position.h's `flow_padding_box_origin` IS that composition "
-                  "already, derived from `flow_border_box_origin` so that a box this engine cannot place "
-                  "crashes there by its own section first. The extent is core/layout/used_value.h's "
-                  "`used_value_padding_edge_px` on each axis. WHAT IS MISSING IS ONE ENTRY joining them in "
-                  "CLIENT coordinates — the same subtraction of core/frame/viewport.h's "
-                  "`viewport_window_scroll` that core/dom/element_view.c's border area makes — and it belongs "
-                  "BESIDE `element_view_bounding_box_px` in element_view.c, not at a caller: that function "
-                  "carries the transform refusal, the multi-fragment inline refusal and the no-box arm that "
-                  "any box area owes, and this root is read at §3.2.10 step 2.1 before any target's step 1 has "
-                  "run those guards for it. core/layout/scrolling_area.c and core/dom/element_scrolling.c "
-                  "already compose the padding box privately, so that entry has three callers waiting rather "
-                  "than one. An unclipped root takes get-the-bounding-box below and is already answered");
-            r = io_bounding_box(n);
+            scrollable = true;
         } else {
-            r = io_bounding_box(n);
+            lxb_dom_element_t *el = lxb_dom_interface_element(n);
+
+            r = scroll_container_content_clip_axis_is(el, false) && scroll_container_content_clip_axis_is(el, true)
+                    ? io_clip_rect(el) : io_bounding_box(n);
+            scrollable = scroll_container_is(el);
         }
     }
-    /* §2.2's dilation: the four values offset the top, right, bottom and left edges OUTWARD, and a percentage
-       is "resolved relative to the WIDTH of the undilated rectangle" — all four of them, which is what the
-       section says and is not the CSS `margin` rule for a vertical percentage. */
-    for (i = 0; i < IO_MARGIN_SIDES; i++) {
-        double kind = io_num_at(ctx, margin, i * 2), v = io_num_at(ctx, margin, i * 2 + 1);
-
-        off[i] = kind == IO_MARGIN_PCT ? css_px_scale(r.w, v / 100.0) : css_px(v);
-    }
-    r.x = css_px_sub(r.x, off[IO_MARGIN_LEFT]);
-    r.y = css_px_sub(r.y, off[IO_MARGIN_TOP]);
-    r.w = css_px_add(r.w, css_px_add(off[IO_MARGIN_LEFT], off[IO_MARGIN_RIGHT]));
-    r.h = css_px_add(r.h, css_px_add(off[IO_MARGIN_TOP], off[IO_MARGIN_BOTTOM]));
+    out.bounds = io_dilate(ctx, r, margin);
+    out.clip = scrollable ? io_dilate(ctx, out.bounds, scroll_margin) : out.bounds;
+    JS_FreeValue(ctx, scroll_margin);
     JS_FreeValue(ctx, margin);
     JS_FreeValue(ctx, root);
-    return r;
-}
-
-/* THE INTERSECTION OF TWO RECTANGLES, on the examples, carrying both operands' facts. A degenerate result is
-   floored at zero rather than reported negative, which is what "the portion of target that intersects" means
-   and what every edge comparison below then reads. */
-static IoRect io_intersect(IoRect a, IoRect b)
-{
-    CssPx l = css_px_max(a.x, b.x);
-    CssPx t = css_px_max(a.y, b.y);
-    CssPx rr = css_px_min(css_px_add(a.x, a.w), css_px_add(b.x, b.w));
-    CssPx bb = css_px_min(css_px_add(a.y, a.h), css_px_add(b.y, b.h));
-    IoRect out;
-
-    out.x = l;
-    out.y = t;
-    out.w = css_px_max(css_px(0.0), css_px_sub(rr, l));
-    out.h = css_px_max(css_px(0.0), css_px_sub(bb, t));
     return out;
 }
 
-/* css-tables-3 §3.6.1: of a table's `overflow` values only `clip` and `hidden` take effect ("when its value is
-   not either visible, clip or hidden, is ignored and treated as if its value was visible"). */
-static bool io_overflow_kept_on_table(lxb_dom_element_t *table, const char *axis)
+/* Intersect `*r` with `clip` on the axes selected, edge-inclusively: false when the two do not even touch on
+   one of them, which is Chrome's gfx::RectF::InclusiveIntersect, so a zero-area touch still intersects. The
+   extremes are chosen on the examples and carry both operands' facts. */
+static bool io_clip(IoRect *r, IoRect clip, bool x_axis, bool y_axis)
 {
-    return css_computed_keyword_is(table, axis, CSS_KEYWORD_HIDDEN) ||
-           css_computed_keyword_is(table, axis, CSS_KEYWORD_CLIP);
+    if (x_axis) {
+        CssPx l = css_px_max(r->x, clip.x);
+        CssPx rr = css_px_min(css_px_add(r->x, r->w), css_px_add(clip.x, clip.w));
+
+        if (l.px > rr.px) return false;
+        r->x = l;
+        r->w = css_px_sub(rr, l);
+    }
+    if (y_axis) {
+        CssPx t = css_px_max(r->y, clip.y);
+        CssPx bb = css_px_min(css_px_add(r->y, r->h), css_px_add(clip.y, clip.h));
+
+        if (t.px > bb.px) return false;
+        r->y = t;
+        r->h = css_px_sub(bb, t);
+    }
+    return true;
 }
 
 /* §3.2.7 "COMPUTE THE INTERSECTION of a target target and an intersection root root":
@@ -563,136 +575,74 @@ static bool io_overflow_kept_on_table(lxb_dom_element_t *table, const char *axis
      4. Map intersectionRect to the coordinate space of root.
      5. Update intersectionRect by intersecting it with the root intersection rectangle.
      6. Map intersectionRect to the coordinate space of the viewport of the document containing target.
-   STEP 3's BODY IS FOUR CONDITIONS AND THIS ENGINE HAS NONE OF THEM, so the walk asks each one and CRASHES at
-   the first container that answers yes, naming what that container needs. A container that answers no to all
-   four contributes NOTHING to the rectangle — that is the loop body doing nothing, not a step being skipped —
-   so an unclipped chain is a real derivation and not a shrug.
-   STEPS 4 AND 6 ARE IDENTITIES IN THIS MODEL and are written as the derivation rather than omitted: every
-   rectangle in this file is already in CLIENT COORDINATES (core/dom/element_view.c reports the border area
-   there, subtracting the viewport's CURRENT scroll position — which CSSOM VIEW §3.1's perform a scroll can now
-   move, so this is a live subtraction and no longer the derived zero it once was), and the mapping between two
-   boxes' spaces is
-   the translation a TRANSFORM would carry — which element_view.c crashes for by name before any rectangle with
-   a box in it reaches here. */
-static IoRect io_compute_intersection(JSContext *ctx, lxb_dom_node_t *target, JSValueConst state, IoRect root)
+   Answers whether the target intersects, writing the rectangle to `*out`. A clip the rectangle does not even
+   touch ends the walk with false and a zero rectangle: Chrome 155 reports `isIntersecting` false and a zero
+   `intersectionRect` for a target an ancestor clips away, where §3.2.10 step 2.2.11 compares the target with
+   rootBounds alone (ClipToRoot; row b of layout11-chrome/io3.html, WPT scroll-margin-dynamic.html). A target
+   that generates no box has no containing block and Chrome reports it the same way (row a of io7.html).
+   Steps 3.2, 4 and 6 are identities: every rectangle here is in client coordinates (core/dom/element_view.c
+   maps through transforms and subtracts the scroll positions there). */
+static bool io_compute_intersection(JSContext *ctx, lxb_dom_node_t *target, JSValueConst state, IoRoot root,
+                                    IoRect *out)
 {
     lxb_dom_element_t *container;
     UsedValueCbLink link;
     JSValue rootv = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ROOT);
+    JSValue scroll_margin = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_SCROLL_MARGIN);
     lxb_dom_node_t *rootn = JS_IsNull(rootv) ? NULL : node_of(rootv);
     JSContext *tctx = document_active_realm_of(lxb_dom_interface_node(target->owner_document));
     IoRect r = io_bounding_box(target);                                   /* step 1 */
+    bool hit = element_view_has_box(target);
 
     JS_FreeValue(ctx, rootv);
-    /* A TARGET THAT GENERATES NO BOX HAS NO CONTAINING BLOCK, so step 2 has nothing to bind and step 3's walk
-       cannot start — CSS 2.1 §10.1 is defined over BOXES, and core/dom/element_view.h's one predicate is what
-       decides whether there is one. Step 1's rectangle is then §6's own zero rectangle (get-the-bounding-box
-       step 2, "a DOMRect object whose x, y, width and height members are zero", which every user agent computes
-       identically for such an element), and steps 4 to 6 map and intersect it. That is the loop body doing
-       nothing rather than a step being skipped, and it is the case a lazy-loading bundle spends most of its
-       observations in: a target it has not inserted yet, or one its own CSS has set to `display: none`. */
-    if (!element_view_has_box(target)) {
-        r = io_intersect(r, root);                                        /* step 5 */
-        return r;
-    }
-    link = used_value_containing_block_link(lxb_dom_interface_element(target));   /* step 2 */
-    for (;;) {                                                            /* step 3 */
+    link = hit ? used_value_containing_block_link(lxb_dom_interface_element(target)) : (UsedValueCbLink){ 0 };
+    while (hit) {                                                         /* step 3 */
         container = link.element;
         if (container == NULL) {
-            /* THE CHAIN HAS REACHED §10.1's INITIAL CONTAINING BLOCK, which is step 3.5's "if container is the
-               root element of a browsing context, update container to be the browsing context's DOCUMENT".
-               That document ends the walk when it IS the intersection root — the implicit root is the
-               top-level browsing context's document (§2.2), and an explicit Document root is this one.
-               Otherwise the next container is step 3.1's nested-browsing-context case. */
+            /* The chain has reached the initial containing block, which is step 3.5's "if container is the
+               root element of a browsing context, update container to be the browsing context's document".
+               That document ends the walk when it is the intersection root: the implicit root is the top-level
+               browsing context's document (§2.2), and an explicit Document root is this one. */
             if (rootn == NULL) {
                 if (window_proxy_is_top_level(document_window_proxy(tctx))) break;
             } else if (rootn->type == LXB_DOM_NODE_TYPE_DOCUMENT) {
                 if (rootn == lxb_dom_interface_node(target->owner_document)) break;
             } else {
-                /* An ELEMENT root the chain never met — step 2.2.6 already refused that target and skipped to
-                   step 11, so this walk was never entered for it. */
                 DFAIL("INTERSECTION OBSERVER §3.2.7's walk reached the initial containing block without meeting "
                       "an ELEMENT intersection root — §3.2.10 step 2.2.6 skips a target that is not a descendant "
                       "of the root in the containing block chain, so this walk cannot have been entered");
             }
-            DFAIL("INTERSECTION OBSERVER §3.2.7 step 3.1: the walk has reached 'the DOCUMENT of a NESTED "
-                  "BROWSING CONTEXT', which clips the rectangle to that document's VIEWPORT and then continues "
-                  "at the BROWSING CONTEXT CONTAINER — so the walk crosses a document boundary and the "
-                  "rectangle crosses with it, into the parent's coordinate space. This engine has the second "
-                  "document (an instance is an origin-keyed agent cluster) and has NO MAPPING between two "
-                  "navigables' client frames: that mapping is the iframe element's own border-box origin "
-                  "(core/layout/flow_position.h) plus CSS 2.1 §8.1's leading border and padding. BUILD it, "
-                  "clip to core/frame/viewport.h's rectangle for the inner document, and continue the walk at "
-                  "the container element — and note that a CROSS-ORIGIN parent is a different instance again, "
-                  "so the mapping is a cross-instance read of the kind SECURITY.md's boundary already carries");
+            DFAIL("INTERSECTION OBSERVER §3.2.7 step 3.1: the walk has reached the document of a nested "
+                  "browsing context, which clips the rectangle to that document's viewport and continues at the "
+                  "browsing context container, in the parent's coordinate space. Build that mapping (the "
+                  "iframe's padding-box origin, core/dom/element_view.h, in the parent's client space), clip "
+                  "to core/frame/viewport.h's rectangle for the inner document and continue the walk; a "
+                  "cross-origin parent is a cross-instance read");
             break;
         }
         if (lxb_dom_interface_node(container) == rootn) break;            /* step 3's own condition */
-        /* A table wrapper link carries the table element's `overflow` (css-tables-3 §3.6.1 Overrides applying
-           in all modes lists it among the properties "used on the table-wrapper box and not the table grid
-           box"), and the same section ignores every value but three: "The overflow property on the table-root
-           and table-wrapper box, when its value is not either visible, clip or hidden, is ignored and treated
-           as if its value was visible." So a wrapper whose two axes are neither `clip` nor `hidden` takes
-           neither step 3.3 nor step 3.4; one that is takes them below, over the element that carries the
-           value. */
-        if (link.table_wrapper) {
-            DCHECK(table_wrapper_owns_property("overflow-x") && table_wrapper_owns_property("overflow-y"),
-                   "css-tables-3 §3.6.1's declaration split no longer gives `overflow` to the table WRAPPER, "
-                   "and this walk reads the table element's `overflow` as the wrapper's");
-            if (!io_overflow_kept_on_table(container, "overflow-x") &&
-                !io_overflow_kept_on_table(container, "overflow-y")) {
-                link = used_value_containing_block_link(container);       /* step 3.5 */
-                continue;
-            }
+        if (scroll_container_is(container)) {
+            /* Step 3.3, then 3.4: a scroll container clips on both axes (css-overflow-3 §3.1: a `visible` beside
+               a scrollable value computes to `auto`), and apply scroll margin to a scrollport dilates the clip
+               rect it applies. */
+            hit = io_clip(&r, io_dilate(ctx, io_clip_rect(container), scroll_margin), true, true);
+        } else if (scroll_container_content_clip_is(container)) {
+            /* Step 3.4's content clip, per axis: `overflow: clip` beside `visible` clips one axis only. */
+            hit = io_clip(&r, io_clip_rect(container), scroll_container_content_clip_axis_is(container, false),
+                          scroll_container_content_clip_axis_is(container, true));
         }
-        /* STEPS 3.3 AND 3.4 ARE TWO QUESTIONS AND NOT ONE, AND THIS FILE USED TO SAY THEY WERE ONE. The
-           retired claim was that "CSSOM VIEW defines a SCROLL CONTAINER by the same overflow properties a
-           CONTENT CLIP is defined by", so one predicate could stand for both. `overflow: clip` refutes it:
-           css-overflow-3 §3.1 puts `clip` among the NON-scrollable values, so such a box is NOT a scroll
-           container and takes no `[[scrollMargin]]` — and it clips its content to the padding edge, so
-           §3.2.7's own step 3.4 applies to it in full. That is the value css-overflow added so an author could
-           clip WITHOUT a scroll container, which is precisely the case the fused predicate could not express.
-           (Every bare sub-number in this paragraph is INTERSECTION OBSERVER §3.2.7's, not the css-overflow-3
-           section named beside it.) Both questions are now asked of core/layout/scroll_container.h, which
-           reads ONE computed keyword and answers each over it, so they cannot drift apart. */
-        if (scroll_container_is(container))                               /* step 3.3 */
-            DFAIL("INTERSECTION OBSERVER §3.2.7 step 3.3: this container IS a css-overflow-3 §3.1 SCROLL "
-                  "CONTAINER, so the observer's [[scrollMargin]] — which §3.2.1 parses and §2.2 serializes — "
-                  "is applied to its clip rect, by §2.2's 'apply scroll margin to a scrollport'. THIS IS THE "
-                  "ONE PLACE SCROLLMARGIN IS EVER APPLIED, so a reader looking for where it is spent finds it "
-                  "here and nowhere else. The clip rect it dilates is the container's PADDING AREA, which step "
-                  "3.4 below needs too and which this engine can now nearly compose: "
-                  "core/layout/flow_position.h's `flow_padding_box_origin` IS the padding-box origin (it "
-                  "already moves the border-box origin inward by §8.1's leading border, so do not re-derive "
-                  "that) and core/layout/used_value.h's `used_value_padding_edge_px` is the extent on each "
-                  "axis. WHAT IS MISSING IS ONE ENTRY answering the padding area in CLIENT coordinates, and it "
-                  "belongs beside `element_view_bounding_box_px` in core/dom/element_view.c rather than here, "
-                  "because that is where the three guards a box area needs already stand — the transform "
-                  "refusal, the multi-fragment inline refusal and the has-box arm — and composing it at a "
-                  "caller would be a fourth private copy of a composition core/layout/scrolling_area.c and "
-                  "core/dom/element_scrolling.c already carry. Then dilate it by [[scrollMargin]] with the "
-                  "same four-sided arithmetic `io_root_bounds` already applies to [[rootMargin]], and "
-                  "intersect");
-        if (scroll_container_content_clip_is(container))                  /* step 3.4 */
-            DFAIL("INTERSECTION OBSERVER §3.2.7 step 3.4: this container has a CONTENT CLIP, so the rectangle "
-                  "is updated 'by applying container's clip' — CSSOM VIEW's clip to the element's PADDING "
-                  "EDGE. It needs the same one entry step 3.3 above names, and nothing else: the two halves "
-                  "of the padding area are built (`flow_padding_box_origin`, `used_value_padding_edge_px`) "
-                  "and only the client-coordinate entry that joins them is not. THE OTHER HALF OF THIS STEP "
-                  "IS A `clip-path` AND IS FURTHER AWAY: core/css/css_computed_value.c crashes for that "
-                  "property's computed value, so this engine cannot yet ask whether one is even declared — "
-                  "which means a container with a clip-path and no content clip walks past here today and its "
-                  "clip is silently not applied. That is the narrower half of this crash and it is stated so "
-                  "the next reader does not mistake this DFAIL for covering it");
-        /* STEP 3.2 — "map intersectionRect to the coordinate space of container" — is an IDENTITY in this
-           model and is written as the derivation rather than omitted: every rectangle here is already in
-           CLIENT coordinates (element_view.c reports the border area there), and what would make two boxes'
-           spaces differ is a TRANSFORM, which element_view.c crashes for by name before any rectangle with a
-           box in it reaches this function. */
+        /* Named residual. Not covered: step 3.4's css clip-path; core/css/css_computed_value.c refuses the
+           property's computed value, so whether a container declares one cannot be asked. Next diff builds:
+           the `clip-path` computed value and its reference box's bounding rectangle, intersected here and
+           with the scroll container's clip rect before the dilation. Absence shows as: a target hidden by an
+           ancestor's clip-path reported intersecting. */
         link = used_value_containing_block_link(container);               /* step 3.5 */
     }
-    r = io_intersect(r, root);                                            /* step 5 */
-    return r;                                       /* steps 4 and 6: identities, for step 3.2's reason */
+    if (hit) hit = io_clip(&r, root.clip, true, true);                    /* step 5 */
+    JS_FreeValue(ctx, scroll_margin);
+    if (!hit) r.x = r.y = r.w = r.h = css_px(0.0);
+    *out = r;
+    return hit;                                     /* steps 4 and 6: identities, for step 3.2's reason */
 }
 
 /* INTERSECTION OBSERVER §3.2.8 "Compute whether a Target is unoccluded, untransformed, unfiltered, and
@@ -866,12 +816,12 @@ static bool io_in_containing_chain(lxb_dom_node_t *target, lxb_dom_node_t *root)
    `3.N` sub-numbers elsewhere in this file are CORRECT and untouched: each of those sections really does have
    a step 3 that holds exactly one list. */
 static void io_update_target(JSContext *ctx, JSValueConst observer, JSValueConst state, JSValueConst target,
-                             IoRect root, JSValueConst frame_ts)
+                             IoRoot root, JSValueConst frame_ts)
 {
     JSValue reg = io_registration(ctx, target, observer);                 /* step 2.2.1 */
     JSValue thresholds;
     lxb_dom_node_t *tn = node_of(target), *rootn;
-    IoRect target_rect, inter;
+    IoRect target_rect, inter, root_bounds = root.bounds;
     CssPx target_area, inter_area, ratio;
     double delay, last, prev_index, ts;
     uint32_t nth, k, threshold_index = 0;
@@ -931,21 +881,18 @@ static void io_update_target(JSContext *ctx, JSValueConst observer, JSValueConst
         skipped = true;                                                   /* step 2.2.6 */
     if (!skipped) {
         target_rect = io_bounding_box(tn);                                /* step 2.2.7 */
-        inter = io_compute_intersection(ctx, tn, state, root);            /* step 2.2.8 */
+        /* step 2.2.8, and step 2.2.11's isIntersecting: "true if targetRect and rootBounds intersect or are
+           edge-adjacent". Chrome 155 answers whether the intersection survived every clip edge-inclusively
+           instead, so a target a scroll container clips away is not intersecting (io_compute_intersection). */
+        is_intersecting = io_compute_intersection(ctx, tn, state, root, &inter);
     }
+    /* Chrome 155 reports a zero rootBounds for a target steps 2.2.5 and 2.2.6 skip or that generates no box
+       (rows a, b and c of layout11-chrome/io7.html), where the section reports the root intersection
+       rectangle. */
+    if (skipped || !element_view_has_box(tn))
+        root_bounds.x = root_bounds.y = root_bounds.w = root_bounds.h = css_px(0.0);
     target_area = css_px_mul(target_rect.w, target_rect.h);               /* step 2.2.9 */
     inter_area = css_px_mul(inter.w, inter.h);                            /* step 2.2.10 */
-    /* STEP 2.2.11 — "isIntersecting is true if targetRect and rootBounds INTERSECT OR ARE EDGE-ADJACENT, even if
-       the intersection has zero area (because rootBounds or targetRect have zero area)". The comparison is on
-       the EXAMPLES: this is C and cannot fork, and the examples are what css_length.h says C compares.
-       IT IS ASKED OF targetRect AND rootBounds and NOT of the intersection, which is the section's own wording
-       and is what makes a zero-area target that touches the root report true — §2.3's `isIntersecting` prose
-       states that case explicitly ("a transition from not-intersecting to intersecting with a zero-area
-       intersection rect … or when the boundingClientRect has zero area"). */
-    is_intersecting = target_rect.x.px <= root.x.px + root.w.px &&
-                      target_rect.x.px + target_rect.w.px >= root.x.px &&
-                      target_rect.y.px <= root.y.px + root.h.px &&
-                      target_rect.y.px + target_rect.h.px >= root.y.px;
     /* step 2.2.12 */
     ratio = target_area.px != 0.0 ? css_px_div(inter_area, target_area)
                                   : css_px(is_intersecting ? 1.0 : 0.0);
@@ -972,7 +919,7 @@ static void io_update_target(JSContext *ctx, JSValueConst observer, JSValueConst
     JS_FreeValue(ctx, v);
     if ((double)threshold_index != prev_index || is_intersecting != prev_intersecting ||
         is_visible != prev_visible)                                       /* step 2.2.18 */
-        io_queue_entry(ctx, observer, state, frame_ts, root, target_rect, inter, is_intersecting, is_visible,
+        io_queue_entry(ctx, observer, state, frame_ts, root_bounds, target_rect, inter, is_intersecting, is_visible,
                        ratio, target);
     JS_SetPropertyUint32(ctx, reg, IOR_PREV_THRESHOLD, JS_NewFloat64(ctx, (double)threshold_index)); /* 2.2.19 */
     JS_SetPropertyUint32(ctx, reg, IOR_PREV_INTERSECTING, JS_NewBool(ctx, is_intersecting));         /* 2.2.20 */
@@ -992,7 +939,7 @@ uint32_t intersection_observer_count(JSContext *ctx)
 void intersection_observer_update(JSContext *ctx, uint32_t i, JSValueConst frame_ts)
 {
     JSValue list = io_doc_list(ctx), observer, state, targets;
-    IoRect root;
+    IoRoot root;
     uint32_t n, k;
 
     DCHECK(i < io_len(ctx, list), "§3.2.10 step 2 was asked for an observer past the end of the document's "
