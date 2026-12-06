@@ -228,8 +228,8 @@ background: #f1f3f4; }\
 .pager.off { color: #bdc1c6; }";
 
 /// The panel's document with `slots` row slots, whose elements the records of `records` name by ID. The list
-/// and the detail, which takes the chips' place too, are as tall as the slots, so the foot stands at the
-/// panel's bottom whatever either shows.
+/// is as tall as the slots, and the Egress list and a detail, which take the chips' place too, as tall as both,
+/// so the foot stands at the panel's bottom whatever is shown.
 pub fn document(slots: usize) -> String {
     let chips = |id: &str, chips: &mut dyn Iterator<Item = (&str, &str, &str)>| {
         let mut s = format!("<div id=\"{id}\" class=\"chips\">");
@@ -275,7 +275,7 @@ pub fn document(slots: usize) -> String {
     rows.push_str("</div>");
     let list = slots as u32 * ROW;
     let heights = format!(
-        "#list {{ height: {list}px; overflow: hidden; }}#detail {{ height: {}px; overflow: hidden; }}",
+        "#list {{ height: {list}px; overflow: hidden; }}#list.tall, #detail {{ height: {}px; overflow: hidden; }}",
         list + CHIPS
     );
     format!(
@@ -352,11 +352,13 @@ pub fn records(state: &PanelState, slots: usize) -> String {
             if chips { "chips" } else { "chips off" }.to_owned(),
         ));
     }
-    r.push((
-        "list".to_owned(),
-        "class",
-        if list { "" } else { "off" }.to_owned(),
-    ));
+    // The Egress list takes the chips' place too, so the foot stays at the bottom.
+    let list_class = match (list, surface) {
+        (false, _) => "off",
+        (true, true) => "",
+        (true, false) => "tall",
+    };
+    r.push(("list".to_owned(), "class", list_class.to_owned()));
     r.push((
         "detail".to_owned(),
         "class",
