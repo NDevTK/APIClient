@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-/* A dev-only assert expression that writes. Release does not evaluate a DCHECK's or DCHECKF's condition and message
-   or a DFAILF's arguments (check.h), so what they write release never writes. This reads the program engine/build.mjs
-   `native audit` compiles: each such expression an IR region between two markers (quickjs-dcheck-audit.h), in one
-   module whose functions carry LLVM function-attrs' inferred memory effects. A region is reported when it stores to
-   memory that outlives it, computes a value read after it, or calls a function that may write a global, the heap,
-   an allocator's state, or through a non-readonly pointer argument to memory that outlives it; an indirect call and
-   an undeclared callee are reported as undecidable. Fix: make the computation a statement and assert its result.
-   Floor: the native configuration only (no `__EMSCRIPTEN__` arm), and `#if APICLIENT_DEV` statements are no region.
-   Each run first reads engine/tests/dcheckgate_control.c and refuses its verdict unless every positive line is
-   reported and no negative line is.
-   Usage: node engine/dcheckgate.mjs [<audit program>], defaulting to this tree's installed one; or --rev <revision>
-   --lane <lane>, which freezes the revision, builds its audit program in that lane's slot and reads it.
-   Exit 0 with no finding, 1 with findings, 2 when the instrument or its input is refused. */
+/* A dev-only assert expression that writes. Release evaluates no DCHECK or DCHECKF condition or message and no DFAILF
+   argument (check.h); dev evaluates a condition on every pass and a message only before it aborts. This reads the
+   program engine/build.mjs `native audit` compiles, each such expression an IR region between two markers
+   (quickjs-dcheck-audit.h), in one module whose functions carry LLVM function-attrs' memory effects and this
+   gate's own fixpoint of which parameters each function writes through. Refused: a region computing a value read
+   after it, or writing (by a store or through a callee's parameter) a local read after it; a condition writing
+   any other memory that outlives it. Counted (--census lists them): a condition calling code that may write
+   memory no argument of the call reaches, or calling through a pointer. Floor: the native configuration only (no
+   `__EMSCRIPTEN__` arm), and `#if APICLIENT_DEV` statements are no region. Each run first reads
+   engine/tests/dcheckgate_control.c and refuses its verdict unless its positive lines are reported and its
+   negative ones are not. Usage: node engine/dcheckgate.mjs [--census] [<audit program>], defaulting to this tree's
+   installed one; or --rev <revision> --lane <lane>, which freezes the revision, builds its audit program in that
+   lane's slot and reads it. Exit 0 with nothing refused, 1 with findings, 2 when the instrument is refused. */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
