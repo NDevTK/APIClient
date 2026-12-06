@@ -124,9 +124,9 @@ bool block_flow_display_is_block_container(CssDisplay display);
    generate any anonymous inline boxes". False is a run its element's `white-space` collapses away; true is a run
    that generates an anonymous inline box. It classifies and measures nothing.
    It is exact between block-level boxes, where no line holds the run: §9.2.1.1's run enumeration, css-tables-3's
-   table children and CSSOM View §2's scrolling area ask it. A walk inside an inline formatting context (core/layout/line_box.c,
-   core/layout/intrinsic_size.c) does not, because there css-text-3 §4.1.1's collapsing and §4.1.2's trimming
-   decide over the whole context, and a space between two inline-blocks survives.
+   table children and CSSOM View §2's scrolling area ask it. A walk inside an inline formatting context
+   (core/layout/line_box.c, core/layout/intrinsic_size.c) does not, because there css-text-3 §4.1.1's collapsing
+   and §4.1.2's trimming decide over the whole context, and a space between two inline-blocks survives.
    It takes no element: the `white-space` it reads is the text node's flat-tree parent's, which css-display-3 §2.5
    "Box Generation: the none and contents keywords" makes differ from the box-tree container a walk enumerates
    when a `display: contents` element stands between them ("property inheritance [is] not affected"). */
