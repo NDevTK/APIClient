@@ -98,8 +98,10 @@ function obtain(url, out, work) {
    library's file name, and the environment cmake runs in. On Windows (x86_64-pc-windows-msvc) that is the
    superbuild's MSVC route in the x64 developer environment of the newest Visual Studio with the x64 C++ tools,
    which this finds and enters itself (vswhere, vcvars64.bat) as upstream's win/build.bat does, so the caller's
-   environment stays one cargo can link in: clang-cl, MSVC's link.exe named by its path because Git for Windows
-   puts a coreutils `link` on PATH, the static runtime the host's .cargo/config.toml links (MultiThreaded), and
+   environment stays one cargo can link in: that install's own clang-cl (its "C++ Clang tools", VC.Llvm.Clang),
+   named by its path because MSVC's STL accepts only the Clang versions its own release supports and another
+   LLVM may come first on PATH, MSVC's link.exe named by its path because Git for Windows puts a coreutils
+   `link` on PATH, the static runtime the host's .cargo/config.toml links (MultiThreaded), and
    NASM for BoringSSL's assembly; curl names its static archive `<name>.lib` beside the DLL's `<name>_imp.lib`.
    On macOS the deployment target is rustc's default for aarch64-apple-darwin, so neither half is newer than the
    link. */
@@ -116,22 +118,28 @@ function platformOf() {
   if (!vc) throw new Error("[curl-impersonate] vcvars64.bat set no VCToolsInstallDir");
   const link = join(vc, "bin", "Hostx64", "x64", "link.exe");
   if (!existsSync(link)) throw new Error("[curl-impersonate] the developer environment has no x64 linker at " + link);
-  return { cc: "clang-cl", cxx: "clang-cl", lib: "libcurl-impersonate.lib", env,
+  if (!env.VCINSTALLDIR) throw new Error("[curl-impersonate] vcvars64.bat set no VCINSTALLDIR");
+  const clang = join(env.VCINSTALLDIR, "Tools", "Llvm", "x64", "bin", "clang-cl.exe");
+  if (!existsSync(clang)) throw new Error("[curl-impersonate] the Visual Studio install has no clang-cl at " + clang);
+  return { cc: cmakePath(clang), cxx: cmakePath(clang), lib: "libcurl-impersonate.lib", env,
            args: ["-DCMAKE_LINKER=" + cmakePath(link), "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
                   "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW"],
-           tools: [["clang-cl", "clang-cl", ["--version"], /clang version/],
+           tools: [["clang-cl", clang, ["--version"], /clang version/],
                    ["link", link, ["/?"], /Incremental Linker Version/],
                    ["nasm", "nasm", ["-v"], /NASM version/]] };
 }
 
-/* The environment vcvars64.bat of the newest Visual Studio with the x64 C++ tools sets, as `set` prints it. */
+/* The environment vcvars64.bat of the newest Visual Studio with the x64 C++ tools and their Clang sets, as `set`
+   prints it. */
 function msvcEnvironment() {
   const vswhere = join(process.env["ProgramFiles(x86)"] || "", "Microsoft Visual Studio", "Installer", "vswhere.exe");
   if (!existsSync(vswhere)) throw new Error("[curl-impersonate] no Visual Studio installer at " + vswhere);
   const install = must(run(vswhere, ["-latest", "-products", "*", "-requires",
-                                     "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property",
+                                     "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                                     "Microsoft.VisualStudio.Component.VC.Llvm.Clang", "-property",
                                      "installationPath"]), "vswhere").trim();
-  if (!install) throw new Error("[curl-impersonate] no Visual Studio holds the x64 C++ tools (VC.Tools.x86.x64)");
+  if (!install) throw new Error("[curl-impersonate] no Visual Studio holds the x64 C++ tools and their Clang " +
+                                "(VC.Tools.x86.x64, VC.Llvm.Clang)");
   const vcvars = join(install, "VC", "Auxiliary", "Build", "vcvars64.bat");
   /* cmd's /s /c drops the outer quotes and runs the rest as written. */
   const out = must(run("cmd.exe", ["/d", "/s", "/c", "\"\"" + vcvars + "\" >nul && set\""],
