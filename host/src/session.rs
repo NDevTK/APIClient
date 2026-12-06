@@ -437,6 +437,8 @@ struct Instance {
     reporter: Reporter,
     /// Its origin's site (HTML §7.1.1.1 Sites), the Level 1 tree's node above it.
     site: String,
+    /// The person navigated away from its document (person_left): it is handed no act after that.
+    left: bool,
     /// Its worlds a peer may hold a segment of: each field of a world vector its posts, operations and answers
     /// carried that names one of its own documents, less those it announced gone (`world.gone`).
     crossed: BTreeSet<String>,
@@ -1458,6 +1460,7 @@ impl Session {
             last_partial: Instant::now(),
             inbox: Vec::new(),
             site,
+            left: false,
             crossed: BTreeSet::new(),
         });
         self.reg.seat(id, seated);
@@ -1477,6 +1480,7 @@ impl Session {
         if self.instances[i].state.ended() {
             return;
         }
+        self.instances[i].left = true;
         if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave()) {
             self.fail_instance(i, f);
             return;
@@ -1855,15 +1859,21 @@ impl Session {
         }
         // In the person's order: an act waits while its instance's step is out, and those after it wait too.
         let root = self.root_document();
+        let group = self
+            .view
+            .as_ref()
+            .and_then(|v| v.root)
+            .and_then(|r| self.reg.group(r));
         while let Some((doc, act)) = self.view.as_mut().and_then(|v| v.owed.pop_front()) {
-            let Some(doc) = doc.or_else(|| root.clone()) else {
+            let (Some(doc), Some(group)) = (doc.clone().or_else(|| root.clone()), group) else {
                 // No document is seated yet: the act waits for the root's.
                 let v = self.view.as_mut().expect("an act was owed to it");
-                v.owed.push_front((None, act));
+                v.owed.push_front((doc, act));
                 return;
             };
-            // An act on a document no instance holds any more, or on a crashed one, reaches nothing.
-            let Some(at) = self.reg.holder(&doc) else {
+            // An act on a document no instance of the page's group holds any more, or on a crashed one, reaches
+            // nothing.
+            let Some(at) = self.reg.holder_in(group, &doc) else {
                 continue;
             };
             let i = self.index_of(at);
@@ -1874,6 +1884,10 @@ impl Session {
             if self.instances[i].state.ended() {
                 continue;
             }
+            debug_assert!(
+                !self.instances[i].left,
+                "the zone routed the person's act {act:?} to {doc}, whose instance the person left"
+            );
             if out.values().any(|&k| k == i) {
                 let v = self.view.as_mut().expect("an act was owed to it");
                 v.owed.push_front((Some(doc), act));
@@ -3801,6 +3815,7 @@ impl Session {
             last_partial: Instant::now(),
             inbox: Vec::new(),
             site,
+            left: false,
             crossed: BTreeSet::new(),
         });
         Ok(())

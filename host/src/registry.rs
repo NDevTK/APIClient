@@ -246,12 +246,23 @@ impl Registry {
     /// The instance holding the document `name`: the one a document seated under that name, or under the
     /// nearest name it was minted from, is in. None for a name no seated document accounts for.
     pub fn holder(&self, name: &str) -> Option<InstanceId> {
+        self.holder_where(name, |_| true)
+    }
+
+    /// holder within browsing context group `group`: a document name is unique within its group only (two
+    /// top-level traversables' first documents can share one), so the person's acts on the presented page are
+    /// resolved against the page's own group.
+    pub fn holder_in(&self, group: GroupId, name: &str) -> Option<InstanceId> {
+        self.holder_where(name, |i| i.group == group)
+    }
+
+    fn holder_where(&self, name: &str, keep: impl Fn(&Instance) -> bool) -> Option<InstanceId> {
         let mut n = name;
         loop {
             if let Some((id, _)) = self
                 .instances
                 .iter()
-                .find(|(_, i)| i.documents.iter().any(|d| d.record.name == n))
+                .find(|(_, i)| keep(i) && i.documents.iter().any(|d| d.record.name == n))
             {
                 return Some(*id);
             }
