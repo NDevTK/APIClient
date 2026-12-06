@@ -8,6 +8,33 @@
 enum { NUMCTOR_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_num_ctor_steps[] = { NUMCTOR_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
+/* §21.1.1.1 Number ( value ) over unknown external input, at whichever value step 1's ToNumeric is about to
+   convert: the argument, or the primitive step 1's ToPrimitive request delivered (`Number(date)` whose valueOf
+   answers the clock). The plain call's result is ToNumber of the unknown, derived by §13.5.4.1 unary `+`, the
+   operator that computes it, so `Number(x)` and `+x` are one identity and keep x's affine form. Step 4's
+   wrapper is derived whole, as `new Boolean(x)` is, under that constructor's named residual.
+   Named residual: not covered is step 2's BigInt world, where `+` throws and step 2 converts. The next diff
+   forks step 2's type test over the unknown's type facet. Its absence shows as `Number(x)` over an unknown
+   whose example is a BigInt carrying no example. JS_UNINITIALIZED = an ordinary operand. */
+static JSValue js_num_ctor_unknown(JSContext *ctx, JSValueConst nt, JSValueConst v)
+{
+    JSValue c;
+
+    if (!js_value_is_concolic(v))
+        return JS_UNINITIALIZED;
+    if (JS_IsUndefined(nt)) {
+        JSValue slot[1] = { js_dup(v) };
+
+        g_concolic.arith(ctx, slot + 1, JS_CARITH_PLUS, 1);
+        return slot[0];
+    }
+    c = js_concolic_derive(ctx, v, "new Number", JS_UNDEFINED);
+    DCHECK(!JS_IsUninitialized(c),
+           "new Number(unknown external input) declined an operand this engine had already recognised as "
+           "unknown — the value semantics were installed without their derivation hook");
+    return c;
+}
+
 static int js_num_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     JSNumCtor *s = st;
@@ -19,17 +46,14 @@ static int js_num_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     /* the value is computed and parked on the state; only the wrapper's prototype read is left */
     if (s->hdr.stage == NUMCTOR_CREATE)
         goto made_value;
-    /* 21.1.1.1 over UNKNOWN INPUT: Number(x) of unknown external input is unknown, source kept — the operator
-       answers, because the ToNumber boundary owes C a real number. `new Number(x)` is a wrapper and is not this
-       case. The derived value IS the number-hint coercion, so .arith's identity operator is what names it. */
-    if (!s->coerced && s->hdr.argc > 0 && JS_IsUndefined(nt) &&
-        js_value_is_concolic(arg)) {
-        JSValue slot[1];
-        slot[0] = JS_DupValue(ctx, arg);
-        g_concolic.arith(ctx, slot + 1, JS_CARITH_PLUS, 1);
-        JS_FreeValue(ctx, cb_result);
-        s->result = slot[0];
-        return 0;
+    /* Asked before the coercion request below, and again of what it delivered (js_num_ctor_unknown). */
+    if (!s->coerced && s->hdr.argc > 0) {
+        JSValue c = js_num_ctor_unknown(ctx, nt, arg);
+        if (!JS_IsUninitialized(c)) {
+            JS_FreeValue(ctx, cb_result);
+            s->result = c;
+            return 0;
+        }
     }
     if (!s->coerced && s->hdr.argc > 0 && js_tag_is_object_cell(JS_VALUE_GET_TAG(arg))) {
         s->coerced = 1;
@@ -39,6 +63,12 @@ static int js_num_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         return 5;
     }
     if (s->coerced) {
+        JSValue c = js_num_ctor_unknown(ctx, nt, cb_result);
+        if (!JS_IsUninitialized(c)) {
+            JS_FreeValue(ctx, cb_result);
+            s->result = c;
+            return 0;
+        }
         val = JS_ToNumericFree(ctx, cb_result);   /* a primitive now: this runs nothing */
     } else {
         JS_FreeValue(ctx, cb_result);
