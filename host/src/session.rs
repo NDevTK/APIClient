@@ -55,6 +55,7 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 use crate::bad_message::{self, World, received_bad_message};
 use crate::chrome::{ChromeInput, Found};
 use crate::chrome_document::{ChromeState, Intent};
+use crate::egress_list::EgressList;
 use crate::environment;
 use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Outcome, PassiveOutcome, ZoneFetch, header_block,
@@ -68,6 +69,7 @@ use crate::notice::{
 };
 use crate::operations::{self, Handed};
 use crate::panel_document::Panel;
+use crate::panel_document::{PanelIntent, PanelState, Tab};
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
 use crate::registry::{
@@ -75,11 +77,11 @@ use crate::registry::{
     requests_oac, serialized_origin,
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
-use crate::surface_list::{Acted, SurfaceList};
+use crate::surface_list::SurfaceList;
 use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
-use apiclient_view::surface::{Feed, PassiveOutcome as ViewOutcome, PassiveRow};
+use apiclient_view::surface::{Feed, PassiveOutcome as ViewOutcome, PassiveRow, RefusedRow};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
@@ -465,18 +467,45 @@ pub struct PanelLink {
 struct PanelView {
     link: PanelLink,
     open: bool,
+    tab: Tab,
     list: SurfaceList,
+    egress: EgressList,
 }
 
 impl PanelView {
-    /// The list's state, a detail read from `feed`, handed to the panel thread while the panel is open.
+    /// The shown tab's state, a detail read from `feed`, handed to the panel thread while the panel is open.
     fn show(&self, feed: &Feed) {
         if self.open {
+            let slots = self.link.slots;
+            let mut state = match self.tab {
+                Tab::Surface => self.list.view(slots, feed),
+                Tab::Egress => self.egress.view(slots),
+            };
+            state.refused = self.egress.count();
             // The panel thread ends only when the zone drops its end.
-            let _ = self.link.to.send(ChromeInput::State(Panel {
-                slots: self.link.slots,
-                state: self.list.view(self.link.slots, feed),
-            }));
+            let _ = self
+                .link
+                .to
+                .send(ChromeInput::State(Panel { slots, state }));
+        }
+    }
+
+    /// The person's `intent` on the panel that showed `seen`, validated against it: one made on another tab
+    /// than the zone's is refused, and the rest are the shown tab's list's. Close is the caller's.
+    fn act(&mut self, intent: PanelIntent, seen: &PanelState) -> Result<(), String> {
+        let slots = self.link.slots;
+        match intent {
+            PanelIntent::Close => unreachable!("the panel's close toggles the PageView's panel"),
+            _ if seen.tab != self.tab => Err("the panel showed another tab".to_owned()),
+            PanelIntent::Tab(t) if t == self.tab => Err("the panel showed that tab".to_owned()),
+            PanelIntent::Tab(t) => {
+                self.tab = t;
+                Ok(())
+            }
+            _ => match self.tab {
+                Tab::Surface => self.list.act(intent, seen, slots),
+                Tab::Egress => self.egress.act(intent, seen, slots),
+            },
         }
     }
 }
@@ -604,6 +633,8 @@ pub struct Session {
     parks: Option<ParkStore>,
     /// How many of the zone's passive records (ZoneFetch::passive_since) the store holds.
     passive_seen: usize,
+    /// How many of the zone's refused requests (ZoneFetch::refused_since) the store holds.
+    refused_seen: usize,
     /// The order solving instances are stepped in, one step at a time.
     level1: Level1,
     held: Held,
@@ -909,6 +940,7 @@ impl Session {
             store,
             parks: None,
             passive_seen: 0,
+            refused_seen: 0,
             level1: Level1::default(),
             held: Held::default(),
             instances: Vec::new(),
@@ -1018,7 +1050,9 @@ impl Session {
             panel: PanelView {
                 link: panel,
                 open: false,
+                tab: Tab::Surface,
                 list: SurfaceList::default(),
+                egress: EgressList::default(),
             },
         });
         self.environment.push_str(&environment);
@@ -1472,10 +1506,16 @@ impl Session {
         let panel: Vec<_> = v.panel.link.intents.try_iter().collect();
         let feed = self.store.feed();
         for (intent, _, seen) in panel {
-            match v.panel.list.act(intent, &seen, v.panel.link.slots) {
-                Ok(Acted::Changed) => v.panel.show(feed),
-                Ok(Acted::Close) if v.panel.open => v.toggle_panel(feed),
-                Ok(Acted::Close) => {}
+            let acted = match intent {
+                PanelIntent::Close if v.panel.open => {
+                    v.toggle_panel(feed);
+                    Ok(())
+                }
+                PanelIntent::Close => Err("the panel is closed".to_owned()),
+                _ => v.panel.act(intent, &seen).map(|()| v.panel.show(feed)),
+            };
+            match acted {
+                Ok(()) => {}
                 Err(why) => eprintln!(
                     "[host] @PANELREFUSED {}",
                     serde_json::json!({"intent": format!("{intent:?}"), "why": why})
@@ -1483,7 +1523,8 @@ impl Session {
             }
         }
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
-        if v.panel.list.fold(feed) {
+        let refused = v.panel.egress.fold(feed);
+        if v.panel.list.fold(feed) || refused {
             let (records, findings) = v.panel.list.counts();
             if (records, findings) != (v.shown.records, v.shown.findings) {
                 v.shown.records = records;
@@ -1969,6 +2010,7 @@ impl Session {
             }
         }
         fold_passive(&mut self.store, &self.zone, &mut self.passive_seen);
+        fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
         let paid_at = self.store.profile_size();
         let me = &mut self.instances[i];
@@ -3311,6 +3353,8 @@ impl Session {
         let (parks, budget) = (self.parks, self.limits.tier.budget());
         let mut seen = self.passive_seen;
         fold_passive(&mut store, &self.zone, &mut seen);
+        let mut seen = self.refused_seen;
+        fold_refused(&mut store, &self.zone, &mut seen);
         for mut x in self.instances {
             // The solving root is the first solving instance seated; a gone one keeps its slot, and its record
             // was written as it went.
@@ -3482,6 +3526,31 @@ fn fold_gaps(store: &mut RecordStore, x: &mut Instance, doc: &[u8]) -> Result<()
 
 /// The person's world's exchanges the zone recorded since `*seen` (fetch.rs's PassiveSend) added to `store`'s
 /// Passive rows, beside the solver's rows and never absorbed into them.
+/// The requests the zone's egress decision refused since the first `seen`, recorded in `store` as refused rows,
+/// each keyed by its place in the zone's order.
+fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut usize) {
+    for s in zone.refused_since(*seen) {
+        let url = Url::parse(&s.url).expect("the zone's egress decision parsed the URL it refused");
+        store.refused(RefusedRow {
+            seq: *seen as u64,
+            fetch: s.fetch.number(),
+            leg: s.leg.to_owned(),
+            method: s.method.clone(),
+            url: s.url.clone(),
+            origin: url.origin().ascii_serialization(),
+            destination: s.destination.clone(),
+            requester: s
+                .requester
+                .as_ref()
+                .map(|d| (d.url.clone(), serialized_origin(&d.origin))),
+            signal: s.refusal.signal.to_owned(),
+            value: s.refusal.value.to_owned(),
+            redirect: s.refusal.redirect,
+        });
+        *seen += 1;
+    }
+}
+
 fn fold_passive(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut usize) {
     for s in zone.passive_since(*seen) {
         store.passive(PassiveRow {

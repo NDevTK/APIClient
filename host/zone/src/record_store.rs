@@ -20,7 +20,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use apiclient_view::identity::{Identity, Line};
-use apiclient_view::surface::{ApiRow, Construct, Feed, GapRow, PassiveRow, Row, RowKey};
+use apiclient_view::surface::{
+    ApiRow, Construct, Feed, GapRow, PassiveRow, RefusedRow, Row, RowKey,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -633,6 +635,16 @@ impl RecordStore {
             .map_or(Vec::new(), |s| s.iter().cloned().collect());
         self.passive_by_request.entry(k).or_default().push(row.seq);
         self.feed.upsert(Row::Passive(Box::new(row)));
+    }
+
+    /// A request the zone's egress decision refused (fetch.rs's RefusedSend), recorded beside the solver's rows.
+    pub fn refused(&mut self, row: RefusedRow) {
+        assert!(
+            self.feed.get(&RowKey::Refused(row.seq)).is_none(),
+            "refused row {} was recorded twice; the zone numbers each refusal once",
+            row.seq
+        );
+        self.feed.upsert(Row::Refused(Box::new(row)));
     }
 
     /// The solver panel's rows and their changes.

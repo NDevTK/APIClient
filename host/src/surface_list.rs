@@ -15,7 +15,7 @@ use apiclient_view::surface::{
 };
 
 use crate::panel_document::{
-    self, CLASSES, Detail, FACTS, Fact, PanelIntent, PanelState, RowView, SORTS, Sort,
+    self, CLASSES, Detail, FACTS, Fact, PanelIntent, PanelState, RowRef, RowView, SORTS, Sort, Tab,
 };
 use crate::record_detail;
 
@@ -41,6 +41,7 @@ type Place = (usize, Directed, Key);
 /// What the list knows of one record.
 #[derive(Debug)]
 struct Record {
+    class: RecordClass,
     view: RowView,
     /// The order the product learned it in, from the fold's first sight of it.
     learned: u64,
@@ -53,13 +54,49 @@ struct Record {
     verification: u64,
 }
 
-/// What a panel intent did.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Acted {
-    /// The list's state changed: the panel is shown again.
-    Changed,
-    /// The person closed the panel.
-    Close,
+/// Where a pager moved the view it showed: the list's first row, or the detail's first line.
+pub enum Paged {
+    List(usize),
+    Detail(usize),
+}
+
+/// The pager `intent` on the panel that showed `seen` in `slots` slots, over a list of `len` rows now: the
+/// view it showed moved by a page, refused where the shown state disabled that pager.
+pub fn page(
+    intent: PanelIntent,
+    seen: &PanelState,
+    slots: usize,
+    len: usize,
+) -> Result<Paged, String> {
+    let up = match intent {
+        PanelIntent::PageUp => true,
+        PanelIntent::PageDown => false,
+        i => unreachable!("{i:?} is no pager"),
+    };
+    let (first, shown, total, n) = match &seen.detail {
+        Some(d) => (
+            d.first,
+            d.lines.len(),
+            d.total,
+            panel_document::lines(slots),
+        ),
+        None => (seen.first, seen.rows.len(), seen.total, slots),
+    };
+    if up && first == 0 {
+        return Err("the view showed its first row".to_owned());
+    }
+    if !up && first + shown >= total {
+        return Err("the view showed its last row".to_owned());
+    }
+    let moved = if up {
+        first - first.min(n)
+    } else {
+        first + shown
+    };
+    Ok(match seen.detail {
+        Some(_) => Paged::Detail(moved),
+        None => Paged::List(moved.min(len.saturating_sub(1))),
+    })
 }
 
 #[derive(Debug)]
@@ -213,10 +250,12 @@ fn api(a: &ApiRow) -> Record {
             .to_owned(),
     );
     Record {
+        class: a.class,
         view: RowView {
-            partition: a.partition.clone(),
-            identity: a.identity,
-            class: a.class,
+            key: RowRef::Record(a.partition.clone(), a.identity),
+            tag: panel_document::tag(a.class),
+            tag_class: panel_document::class_word(a.class),
+            origin: a.partition.clone(),
             method: a.method.clone(),
             address: a.address.clone(),
             facts: facts.join(" \u{B7} "),
@@ -253,10 +292,12 @@ fn entry(e: &EntryRow) -> Record {
         .min()
         .unwrap_or(5);
     Record {
+        class: e.class,
         view: RowView {
-            partition: e.partition.clone(),
-            identity: e.identity,
-            class: e.class,
+            key: RowRef::Record(e.partition.clone(), e.identity),
+            tag: panel_document::tag(e.class),
+            tag_class: panel_document::class_word(e.class),
+            origin: e.partition.clone(),
             method: e.act.clone(),
             address: format!("{} at {}", e.event_type, e.target),
             facts: facts.join(" \u{B7} "),
@@ -284,10 +325,12 @@ fn finding(f: &FindingRow) -> Record {
     }
     facts.push("fire-verified".to_owned());
     Record {
+        class: f.class,
         view: RowView {
-            partition: f.partition.clone(),
-            identity: f.identity,
-            class: f.class,
+            key: RowRef::Record(f.partition.clone(), f.identity),
+            tag: panel_document::tag(f.class),
+            tag_class: panel_document::class_word(f.class),
+            origin: f.partition.clone(),
             method: "sink".to_owned(),
             address: f.sink.clone(),
             facts: facts.join(" \u{B7} "),
@@ -312,7 +355,7 @@ impl SurfaceList {
             Sort::Learned => Value::Number(r.learned),
             Sort::Address => Value::Text(r.view.address.clone()),
             Sort::Method => Value::Text(r.view.method.clone()),
-            Sort::Origin => Value::Text(r.view.partition.clone()),
+            Sort::Origin => Value::Text(r.view.origin.clone()),
             Sort::Input => Value::Number(r.input),
             Sort::Verification => Value::Number(r.verification),
         };
@@ -321,11 +364,11 @@ impl SurfaceList {
         } else {
             Directed::Ascending(value)
         };
-        (class_index(r.view.class), directed, key.clone())
+        (class_index(r.class), directed, key.clone())
     }
 
     fn passes(&self, r: &Record) -> bool {
-        self.classes[class_index(r.view.class)]
+        self.classes[class_index(r.class)]
             && self
                 .facts
                 .iter()
@@ -338,12 +381,12 @@ impl SurfaceList {
         let r = self.records.remove(key)?;
         let place = self.place(key, &r);
         self.list.remove(&place);
-        self.counts[class_index(r.view.class)] -= 1;
+        self.counts[class_index(r.class)] -= 1;
         Some(r)
     }
 
     fn put(&mut self, key: Key, r: Record) {
-        self.counts[class_index(r.view.class)] += 1;
+        self.counts[class_index(r.class)] += 1;
         if self.passes(&r) {
             let place = self.place(&key, &r);
             self.list.insert(place);
@@ -378,8 +421,10 @@ impl SurfaceList {
                     ((f.partition.clone(), f.identity), Some(finding(f)))
                 }
                 Change::Removed(RowKey::Record(p, i)) => ((p.clone(), *i), None),
-                Change::Upsert(Row::Gap(_) | Row::Passive(_))
-                | Change::Removed(RowKey::Gap(..) | RowKey::Passive(_)) => continue,
+                Change::Upsert(Row::Gap(_) | Row::Passive(_) | Row::Refused(_))
+                | Change::Removed(RowKey::Gap(..) | RowKey::Passive(_) | RowKey::Refused(_)) => {
+                    continue;
+                }
             };
             any = true;
             let old = self.take(&key);
@@ -454,14 +499,16 @@ impl SurfaceList {
             .map(|(_, _, k)| self.records[k].view.clone())
             .collect();
         let selected = self.selected.as_ref().and_then(|(p, i)| {
-            rows.iter()
-                .position(|v| v.partition == *p && v.identity == *i)
+            let key = RowRef::Record(p.clone(), *i);
+            rows.iter().position(|v| v.key == key)
         });
         let mut classes = [(false, 0); 4];
         for (k, c) in classes.iter_mut().enumerate() {
             *c = (self.classes[k], self.counts[k]);
         }
         PanelState {
+            tab: Tab::Surface,
+            refused: 0,
             classes,
             facts: self.facts,
             sort: self.sort,
@@ -482,7 +529,7 @@ impl SurfaceList {
         intent: PanelIntent,
         seen: &PanelState,
         slots: usize,
-    ) -> Result<Acted, String> {
+    ) -> Result<(), String> {
         let list_shown = seen.detail.is_none();
         match intent {
             PanelIntent::Class(_)
@@ -497,21 +544,6 @@ impl SurfaceList {
                 return Err("the panel showed the list".to_owned());
             }
             PanelIntent::List => self.detail = false,
-            PanelIntent::PageUp | PanelIntent::PageDown if !list_shown => {
-                let d = seen.detail.as_ref().expect("tested above");
-                let n = panel_document::lines(slots);
-                self.detail_first = match intent {
-                    PanelIntent::PageUp if d.first == 0 => {
-                        return Err("the detail showed its first line".to_owned());
-                    }
-                    PanelIntent::PageUp => d.first - d.first.min(n),
-                    _ if d.first + d.lines.len() >= d.total => {
-                        return Err("the detail showed its last line".to_owned());
-                    }
-                    _ => d.first + d.lines.len(),
-                };
-            }
-            PanelIntent::Close => return Ok(Acted::Close),
             PanelIntent::Class(c) => {
                 let k = class_index(c);
                 self.classes[k] = !self.classes[k];
@@ -533,7 +565,10 @@ impl SurfaceList {
                     .rows
                     .get(k)
                     .ok_or_else(|| format!("slot {k} showed no record"))?;
-                let key = (v.partition.clone(), v.identity);
+                let RowRef::Record(p, i) = &v.key else {
+                    return Err(format!("slot {k} showed no record"));
+                };
+                let key = (p.clone(), *i);
                 if !self.records.contains_key(&key) {
                     return Err("the record the slot showed is no longer in the store".to_owned());
                 }
@@ -541,18 +576,17 @@ impl SurfaceList {
                 self.detail = true;
                 self.detail_first = 0;
             }
-            PanelIntent::PageUp if seen.first == 0 => {
-                return Err("the list showed its first row".to_owned());
+            PanelIntent::PageUp | PanelIntent::PageDown => {
+                match page(intent, seen, slots, self.list.len())? {
+                    Paged::List(first) => self.first = first,
+                    Paged::Detail(first) => self.detail_first = first,
+                }
             }
-            PanelIntent::PageUp => self.first = seen.first - seen.first.min(slots),
-            PanelIntent::PageDown if seen.first + seen.rows.len() >= seen.total => {
-                return Err("the list showed its last row".to_owned());
-            }
-            PanelIntent::PageDown => {
-                self.first = (seen.first + seen.rows.len()).min(self.list.len().saturating_sub(1));
+            PanelIntent::Close | PanelIntent::Tab(_) => {
+                unreachable!("the panel's close and tabs are the session's PanelView's to answer")
             }
         }
-        Ok(Acted::Changed)
+        Ok(())
     }
 }
 
@@ -632,10 +666,7 @@ mod tests {
         }
         l.fold(&feed);
         let shown = l.view(2, &feed);
-        assert_eq!(
-            l.act(PanelIntent::Sort(Sort::Address), &shown, 2),
-            Ok(Acted::Changed)
-        );
+        assert_eq!(l.act(PanelIntent::Sort(Sort::Address), &shown, 2), Ok(()));
         assert_eq!(addresses(&l.view(3, &feed)), ["/a", "/b", "/c"]);
         l.act(PanelIntent::Sort(Sort::Address), &shown, 2).unwrap();
         assert_eq!(addresses(&l.view(3, &feed)), ["/c", "/b", "/a"]);
@@ -660,7 +691,6 @@ mod tests {
         l.act(PanelIntent::Class(RecordClass::PlainApi), &shown, 2)
             .unwrap();
         assert_eq!(l.view(2, &feed).total, 0);
-        assert_eq!(l.act(PanelIntent::Close, &shown, 2), Ok(Acted::Close));
     }
 
     /// A slot opens its record's detail in place of the list; the detail pages, refuses the list's intents, says

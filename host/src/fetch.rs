@@ -282,7 +282,7 @@ struct Act {
 struct Exchange {
     act: Act,
     answerer: Answerer,
-    refusal: Option<String>,
+    refusal: Option<Refusal>,
     key: Option<Key>,
     partition: String,
     hop: usize,
@@ -345,15 +345,35 @@ fn now_micros() -> i64 {
     i64::try_from(us).expect("microseconds since the epoch fit i64")
 }
 
-/// The egress decision's refusal of a hop's act, in solver/pending_index.h's PEND_DECLINE_RULES vocabulary.
-fn refusal_token(d: &Decision, hop: usize) -> Option<String> {
-    match d.admitted {
-        Admission::Refused(s) => Some(format!(
+/// The egress decision's refusal of a hop's act: the refusing signal and its value, as the registry names them,
+/// and whether the hop is a redirect's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub signal: &'static str,
+    pub value: &'static str,
+    pub redirect: bool,
+}
+
+impl Refusal {
+    /// The refusal in solver/pending_index.h's PEND_DECLINE_RULES vocabulary, as the engine is answered.
+    fn token(&self) -> String {
+        format!(
             "blocked-signal{}:{}={}",
-            if hop > 0 { "-redirect" } else { "" },
-            signal_name(s),
-            signal_value_name(s, d.vector[s as usize])
-        )),
+            if self.redirect { "-redirect" } else { "" },
+            self.signal,
+            self.value
+        )
+    }
+}
+
+/// The egress decision `d`'s refusal of hop `hop`'s act, if it refused it.
+fn refusal_of(d: &Decision, hop: usize) -> Option<Refusal> {
+    match d.admitted {
+        Admission::Refused(s) => Some(Refusal {
+            signal: signal_name(s),
+            value: signal_value_name(s, d.vector[s as usize]),
+            redirect: hop > 0,
+        }),
         Admission::Default(..) | Admission::Widened(_) => None,
     }
 }
@@ -373,6 +393,18 @@ pub struct PassiveSend {
     /// The zone's record of the requesting document; None for a navigation the person typed.
     pub requester: Option<DocumentRecord>,
     pub outcome: PassiveOutcome,
+}
+
+/// A request a solving world asked that the egress decision refused: recorded, not sent.
+pub struct RefusedSend {
+    pub fetch: FetchId,
+    pub leg: &'static str,
+    pub method: String,
+    pub url: String,
+    pub destination: String,
+    /// The zone's record of the requesting document; None for a request no document made.
+    pub requester: Option<DocumentRecord>,
+    pub refusal: Refusal,
 }
 
 /// How the zone answered one exchange of the person's world.
@@ -416,7 +448,7 @@ struct Hop {
     top_level_navigation: bool,
     body_length: Option<usize>,
     answerer: Answerer,
-    refusal: Option<String>,
+    refusal: Option<Refusal>,
     key: Option<Key>,
     /// The preflight's answerer, where §4.4 asks one.
     preflight_answerer: Option<Answerer>,
@@ -541,6 +573,8 @@ pub struct ZoneFetch {
     observed: Vec<(Act, Answer)>,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
+    /// Every request a solving world asked that the egress decision refused, in the order it was refused.
+    refused: Vec<RefusedSend>,
     next: u64,
     fetches: BTreeMap<FetchId, Fetch>,
     /// The sends out, by the network process's id.
@@ -567,6 +601,7 @@ impl ZoneFetch {
             preflights: PreflightCache::new(),
             observed: Vec::new(),
             passive: Vec::new(),
+            refused: Vec::new(),
             next: 1,
             fetches: BTreeMap::new(),
             sends: HashMap::new(),
@@ -680,6 +715,37 @@ impl ZoneFetch {
     /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
     pub fn passive_since(&self, n: usize) -> &[PassiveSend] {
         &self.passive[n.min(self.passive.len())..]
+    }
+
+    /// The requests the egress decision refused to send since the first `n`, in the order they were refused.
+    pub fn refused_since(&self, n: usize) -> &[RefusedSend] {
+        &self.refused[n.min(self.refused.len())..]
+    }
+
+    /// Exchange `x` of fetch `id`, the tool's act, recorded as refused by `refusal`: a request recorded with
+    /// what the zone computed about it, and not sent.
+    fn record_refused(&mut self, id: FetchId, leg: Leg, x: &Exchange, refusal: Refusal) {
+        debug_assert!(
+            x.answerer == Answerer::Tool,
+            "a refused request is the tool's act: the person's refusal is a passive record, and a record's act is \
+             answered from its record, never decided again"
+        );
+        let f = self
+            .fetches
+            .get(&id)
+            .expect("an exchange is answered while its fetch is being made");
+        self.refused.push(RefusedSend {
+            fetch: id,
+            leg: match leg {
+                Leg::Preflight => "preflight",
+                Leg::Actual => "actual",
+            },
+            method: x.act.request.method.clone(),
+            url: x.act.request.url.clone(),
+            destination: f.r.destination.clone(),
+            requester: f.r.client.clone(),
+            refusal,
+        });
     }
 
     /// Exchange `x` of fetch `id`, the observed world's, recorded as answered by `outcome`.
@@ -881,9 +947,12 @@ impl ZoneFetch {
                 return;
             }
         }
-        if let Some(token) = x.refusal.clone() {
+        if let Some(refusal) = x.refusal.clone() {
+            let token = refusal.token();
             if x.answerer == Answerer::Person {
                 self.record_passive(id, leg, &x, PassiveOutcome::Declined(token.clone()));
+            } else {
+                self.record_refused(id, leg, &x, refusal);
             }
             return self.answered(net, id, leg, Err(Stop::Declined(token)));
         }
@@ -1148,7 +1217,7 @@ impl ZoneFetch {
             why: format!("the zone's URL parser refuses {current}: {e}"),
         };
         let decision = self.policy.decide(&facts).map_err(refused_url)?;
-        let refusal = refusal_token(&decision, index);
+        let refusal = refusal_of(&decision, index);
         let answerer = decision.answerer;
         let site_fn = |h: &str| public_suffix::registrable_domain(h).map(str::to_owned);
         let url_origins: Vec<Origin> = f.url_list.iter().map(origin_of_url).collect();
@@ -1259,7 +1328,7 @@ impl ZoneFetch {
                         credentialed: false,
                     },
                     answerer: d.answerer,
-                    refusal: refusal_token(&d, index),
+                    refusal: refusal_of(&d, index),
                     key: key.clone(),
                     partition: partition.clone(),
                     hop: index,

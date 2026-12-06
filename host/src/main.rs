@@ -17,6 +17,7 @@
 mod bad_message;
 mod chrome;
 mod chrome_document;
+mod egress_list;
 mod environment;
 mod fetch;
 mod level1;

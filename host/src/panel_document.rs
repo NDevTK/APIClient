@@ -87,12 +87,36 @@ pub const SORTS: [(Sort, &str, &str); 6] = [
     (Sort::Verification, "verification", "verification"),
 ];
 
-/// One row as a slot shows it, and the record it is.
+/// What a row slot shows: a record of the store, or the refused requests at one origin that one signal value
+/// refused.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RowRef {
+    Record(String, Identity),
+    Refusal {
+        origin: String,
+        signal: String,
+        value: String,
+    },
+}
+
+/// Which list the panel shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    /// The solver's records in CLAUDE.md's four classes.
+    Surface,
+    /// The requests the egress decision refused, recorded and not sent.
+    Egress,
+}
+
+/// One row as a slot shows it, and what it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowView {
-    pub partition: String,
-    pub identity: Identity,
-    pub class: RecordClass,
+    pub key: RowRef,
+    /// The tag's text and its class's word.
+    pub tag: &'static str,
+    pub tag_class: &'static str,
+    /// The origin the row is at.
+    pub origin: String,
     /// The request's method, or what stands in its column for an entry point (its act) or a finding (`sink`).
     pub method: String,
     /// The request's address, an entry point's event at its target, or a finding's sink.
@@ -118,6 +142,9 @@ pub struct Detail {
 /// or a selected record's detail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PanelState {
+    pub tab: Tab,
+    /// How many requests the egress decision refused, which the Egress tab counts.
+    pub refused: usize,
     /// Per class in CLAUDE.md's order: whether it is shown, and how many records of it the store holds.
     pub classes: [(bool, usize); 4],
     /// Per fact in FACTS' order: whether the filter requires it.
@@ -139,6 +166,7 @@ pub struct PanelState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelIntent {
     Close,
+    Tab(Tab),
     Class(RecordClass),
     Fact(Fact),
     Sort(Sort),
@@ -155,8 +183,11 @@ font-size: 12px; color: #202124; }\
 body { border-left: 1px solid #dadce0; }\
 #head { height: 28px; display: flex; align-items: center; padding: 0 8px; background: #f1f3f4; \
 border-bottom: 1px solid #dadce0; }\
-#title { flex-grow: 1; font-weight: bold; }\
 #close { width: 24px; height: 24px; line-height: 24px; text-align: center; font-size: 16px; color: #5f6368; }\
+.tab { margin-right: 12px; color: #5f6368; }\
+.tab.on { color: #202124; font-weight: bold; }\
+#tabs { flex-grow: 1; display: flex; }\
+.tag.refused { color: #b06000; }\
 .chips { height: 26px; display: flex; align-items: center; padding: 0 6px; }\
 .chip { height: 20px; line-height: 20px; margin-right: 4px; padding: 0 7px; border-radius: 10px; \
 font-size: 11px; white-space: nowrap; color: #5f6368; border: 1px solid #dadce0; }\
@@ -243,7 +274,9 @@ pub fn document(slots: usize) -> String {
     rows.push_str("</div>");
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}</style></head>\
-         <body><div id=\"head\"><div id=\"title\">Surface</div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
+         <body><div id=\"head\"><div id=\"tabs\"><div id=\"tab-surface\" \
+         class=\"tab on\" data-intent=\"tab-surface\">Surface</div><div id=\"tab-egress\" class=\"tab\" \
+         data-intent=\"tab-egress\">Egress</div></div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
          </div>{classes}{facts}{sorts}<div id=\"empty\" class=\"off\"></div>{rows}<div id=\"foot\">\
          <div id=\"range\"></div><div id=\"page-up\" class=\"pager off\" data-intent=\"page-up\">&#x25B2;</div>\
          <div id=\"page-down\" class=\"pager off\" data-intent=\"page-down\">&#x25BC;</div></div></body></html>"
@@ -262,7 +295,7 @@ fn field(s: &str) -> String {
         .collect()
 }
 
-fn class_word(c: RecordClass) -> &'static str {
+pub fn class_word(c: RecordClass) -> &'static str {
     CLASSES
         .iter()
         .find(|(k, _, _)| *k == c)
@@ -271,7 +304,7 @@ fn class_word(c: RecordClass) -> &'static str {
 }
 
 /// The tag a row's class shows.
-fn tag(c: RecordClass) -> &'static str {
+pub fn tag(c: RecordClass) -> &'static str {
     match c {
         RecordClass::PlainApi => "API",
         RecordClass::SecurityApi => "SEC",
@@ -295,12 +328,22 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         }
     };
     let mut r: Vec<(String, &str, String)> = Vec::new();
+    let surface = state.tab == Tab::Surface;
+    r.push(("tab-surface".to_owned(), "class", on(surface, "tab")));
+    r.push(("tab-egress".to_owned(), "class", on(!surface, "tab")));
+    r.push((
+        "tab-egress".to_owned(),
+        "#text",
+        format!("Egress {}", state.refused),
+    ));
     let list = state.detail.is_none();
+    // The chips filter the Surface list.
+    let chips = list && surface;
     for id in ["classes", "facts", "sorts"] {
         r.push((
             id.to_owned(),
             "class",
-            if list { "chips" } else { "chips off" }.to_owned(),
+            if chips { "chips" } else { "chips off" }.to_owned(),
         ));
     }
     r.push((
@@ -355,9 +398,15 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         r.push((format!("sort-{word}"), "#text", format!("{label}{arrow}")));
     }
     let records: usize = state.classes.iter().map(|(_, n)| n).sum();
-    let empty = match (state.total, records) {
-        (0, 0) => "No records yet. Solving fills this list as the product learns them.",
-        (0, _) => "No record passes the filters.",
+    let empty = match (state.tab, state.total, records) {
+        (Tab::Egress, 0, _) => {
+            "No request has been refused. A request the egress decision refuses is listed here, \
+                                not sent."
+        }
+        (Tab::Surface, 0, 0) => {
+            "No records yet. Solving fills this list as the product learns them."
+        }
+        (Tab::Surface, 0, _) => "No record passes the filters.",
         _ => "",
     };
     r.push((
@@ -384,11 +433,11 @@ pub fn records(state: &PanelState, slots: usize) -> String {
                 String::new(),
             ),
             Some(v) => (
-                format!("tag {}", class_word(v.class)),
-                tag(v.class),
+                format!("tag {}", v.tag_class),
+                v.tag,
                 field(&v.method),
                 field(&v.address),
-                field(&v.partition),
+                field(&v.origin),
                 field(&v.facts),
             ),
         };
@@ -402,7 +451,8 @@ pub fn records(state: &PanelState, slots: usize) -> String {
     // The pager pages the view shown: the detail's lines, or the list's rows.
     let (first, shown, total, unit) = match &state.detail {
         Some(d) => (d.first, d.lines.len(), d.total, "lines"),
-        None => (state.first, state.rows.len(), state.total, "records"),
+        None if surface => (state.first, state.rows.len(), state.total, "records"),
+        None => (state.first, state.rows.len(), state.total, "groups"),
     };
     let range = if total == 0 {
         String::new()
@@ -425,6 +475,8 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
     let named = |prefix: &str| v.strip_prefix(prefix);
     Some(match v {
         "close" => PanelIntent::Close,
+        "tab-surface" => PanelIntent::Tab(Tab::Surface),
+        "tab-egress" => PanelIntent::Tab(Tab::Egress),
         "list" => PanelIntent::List,
         "page-up" => PanelIntent::PageUp,
         "page-down" => PanelIntent::PageDown,
@@ -478,12 +530,16 @@ mod tests {
 
     fn row(address: &str) -> RowView {
         RowView {
-            partition: "https://a.test".to_owned(),
-            identity: Identity {
-                kind: Kind::Endpoint,
-                digest: 1,
-            },
-            class: RecordClass::SecurityApi,
+            key: RowRef::Record(
+                "https://a.test".to_owned(),
+                Identity {
+                    kind: Kind::Endpoint,
+                    digest: 1,
+                },
+            ),
+            tag: "SEC",
+            tag_class: "security",
+            origin: "https://a.test".to_owned(),
             method: "GET".to_owned(),
             address: address.to_owned(),
             facts: "observed".to_owned(),
@@ -492,6 +548,8 @@ mod tests {
 
     fn state(rows: Vec<RowView>) -> PanelState {
         PanelState {
+            tab: Tab::Surface,
+            refused: 0,
             classes: [(true, 0), (true, rows.len()), (true, 0), (true, 0)],
             facts: [false; 5],
             sort: Sort::Learned,
@@ -514,7 +572,7 @@ mod tests {
             .skip(1)
             .map(|s| s.split('"').next().unwrap())
             .collect();
-        assert_eq!(words.len(), 1 + 4 + 5 + 6 + 3 + 1 + 2);
+        assert_eq!(words.len(), 2 + 1 + 4 + 5 + 6 + 3 + 1 + 2);
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");
         }

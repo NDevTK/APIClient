@@ -460,6 +460,31 @@ pub struct PassiveRow {
     pub solver_match: Vec<(String, Identity)>,
 }
 
+/// A request a solving world asked that the zone's egress decision refused (Egress): recorded with what the zone
+/// computed about it and not sent, shown in its own panel and never merged into the passive rows, which are the
+/// observed world's own traffic.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RefusedRow {
+    /// The zone's order of the refusal, which keys the row.
+    pub seq: u64,
+    /// The zone's number of the fetch it is an exchange of.
+    pub fetch: u64,
+    /// `preflight` or `actual`.
+    pub leg: String,
+    pub method: String,
+    pub url: String,
+    /// The origin the request reaches, in the URL serializer's ASCII form (an IDN as punycode).
+    pub origin: String,
+    pub destination: String,
+    /// The requesting document's URL and origin; None for a request no document made.
+    pub requester: Option<(String, String)>,
+    /// The refusing signal and its value, as the egress registry names them, and whether a redirect's hop was
+    /// refused.
+    pub signal: String,
+    pub value: String,
+    pub redirect: bool,
+}
+
 /// A gap's construct: the DFAIL site's file and its literal message (solver/gap_report.h's identity).
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct Construct {
@@ -486,6 +511,8 @@ pub enum RowKey {
     Record(String, Identity),
     /// An exchange of the person's world, by the zone's order.
     Passive(u64),
+    /// A refused request, by the zone's order.
+    Refused(u64),
 }
 
 /// A row of a panel.
@@ -496,6 +523,7 @@ pub enum Row {
     Finding(Box<FindingRow>),
     Entry(Box<EntryRow>),
     Passive(Box<PassiveRow>),
+    Refused(Box<RefusedRow>),
 }
 
 impl Row {
@@ -506,6 +534,7 @@ impl Row {
             Row::Finding(f) => RowKey::Record(f.partition.clone(), f.identity),
             Row::Entry(e) => RowKey::Record(e.partition.clone(), e.identity),
             Row::Passive(p) => RowKey::Passive(p.seq),
+            Row::Refused(r) => RowKey::Refused(r.seq),
         }
     }
 }

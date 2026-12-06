@@ -65,10 +65,10 @@ pub fn escaped(s: &str) -> String {
 
 /// The detail being built.
 #[derive(Default)]
-struct Lines(Vec<DetailLine>);
+pub struct Lines(pub Vec<DetailLine>);
 
 impl Lines {
-    fn heading(&mut self, h: &str) {
+    pub fn heading(&mut self, h: &str) {
         self.0.push(DetailLine {
             heading: true,
             label: h.to_owned(),
@@ -77,7 +77,7 @@ impl Lines {
     }
 
     /// `label` and `value`, escaped and broken into lines of COLUMNS columns.
-    fn field(&mut self, label: &str, value: &str) {
+    pub fn field(&mut self, label: &str, value: &str) {
         let value = escaped(value);
         let mut chunks: Vec<String> = vec![String::new()];
         let mut used = 0;
@@ -512,7 +512,7 @@ pub fn lines(row: &Row) -> Vec<DetailLine> {
         Row::Api(a) => api(&mut l, a),
         Row::Entry(e) => entry(&mut l, e),
         Row::Finding(f) => finding(&mut l, f),
-        Row::Gap(_) | Row::Passive(_) => {}
+        Row::Gap(_) | Row::Passive(_) | Row::Refused(_) => {}
     }
     l.0
 }
