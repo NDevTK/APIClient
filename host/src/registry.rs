@@ -325,15 +325,38 @@ impl Registry {
     }
 
     /// The names of the documents instance `id` holds that are child navigables' (HTML §7.3.1.3 Child
-    /// navigables), in the order the zone seated them.
+    /// navigables) embedded by another instance's document, in the order the zone seated them. A child whose
+    /// creator is a document of the same instance is painted by its embedder's instance.
     pub fn child_documents(&self, id: InstanceId) -> Vec<String> {
         self.instances.get(&id).map_or_else(Vec::new, |i| {
             i.documents
                 .iter()
                 .filter(|d| matches!(d.navigable, Navigable::Child(_)))
+                .filter(|d| name_parent(&d.record.name).is_none_or(|p| self.asker(id, p).is_none()))
                 .map(|d| d.record.name.clone())
                 .collect()
         })
+    }
+
+    /// The navigable a document `name` instance `id` states is the document of, as the zone recorded it: the
+    /// record of the nearest name on the walk up from `name` that the zone seated in `id`'s browsing context
+    /// group, since a navigation mints its document from the one it supersedes and a child or auxiliary
+    /// navigable's first document is seated when the engine states it. None where the walk reaches no seated
+    /// document of the group.
+    pub fn navigable_of(&self, id: InstanceId, name: &str) -> Option<&Navigable> {
+        let group = self.group(id)?;
+        let mut n = name;
+        loop {
+            let held = self
+                .instances
+                .values()
+                .filter(|i| i.group == group)
+                .find_map(|i| i.documents.iter().find(|d| d.record.name == n));
+            if let Some(d) = held {
+                return Some(&d.navigable);
+            }
+            n = name_parent(n)?;
+        }
     }
 
     /// The name of instance `id`'s first document, the one its qjs_paint paints.
@@ -387,12 +410,13 @@ impl Registry {
     /// inherited policy of the seated document it was minted below; and for any other name minted below a
     /// seated document, that document's inherited policy alone. None for a name the instance's records do not
     /// account for.
-    /// Named residual. Not covered: the declared policies of a minted document's frame ancestors within the
-    /// instance, and of a document no fetch created (an initial about:blank, an `about:` or srcdoc load, a
-    /// `javascript:` result), which the instance does not state. Next diff: the engine states each navigable it
-    /// creates and each document no fetch made, and the zone answers a name only from what was stated. Its
-    /// absence shows as a child holding a feature a same-instance ancestor's header disabled, under an instance
-    /// that misstates §9.5.
+    /// A child navigable the instance holds is seated with its inherited policy floored by its creator's
+    /// (session.rs's child), so a frame ancestor's declared policy bounds every document below it.
+    /// Named residual. Not covered: a document no fetch created (an `about:` or srcdoc load, a `javascript:`
+    /// result), which the instance does not state, so a name below a seated document is answered whether or
+    /// not the instance created it. Next diff: the engine states each document no fetch made, and the zone
+    /// answers a name only from what was stated. Its absence shows as a fetch recorded under a name whose
+    /// parent no document of the instance ever had, under an instance that misstates its documents.
     pub fn policies(&self, id: InstanceId, name: &str) -> Option<Vec<(Origin, DocumentPolicy)>> {
         let seated = self.asker(id, name)?;
         if seated.record.name == name {

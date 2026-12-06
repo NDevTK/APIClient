@@ -821,6 +821,13 @@ async function drainNotices(e) {
       if (f.length !== O.parts || !f[O.child] || !f[O.creator] || !f[O.opener])
         fail(`a navigable.open notice does not match navigable_notice.h's open table: ${n}`);
     }
+    /* `navigable.child`, navigable_notice.h's child table — a child navigable the engine holds, which only a zone
+       that judges its later navigations records; this driver checks the grammar. */
+    else if (f[0] === 'navigable.child') {
+      const K = NAVIGABLE_NOTICE.child;
+      if (f.length !== K.parts || !f[K.child] || !f[K.creator] || !f[K.containerPolicy])
+        fail(`a navigable.child notice does not match navigable_notice.h's child table: ${n}`);
+    }
     else throw new Error('a notice this host does not act on: ' + f[0]);
   }
 }

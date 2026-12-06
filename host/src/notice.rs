@@ -44,6 +44,18 @@ mod p {
     pub const SANDBOX_FLAGS: usize = 14;
 }
 
+/// navigable_notice.h's child record: the split length, and each field's position in it.
+const CHILD_PARTS: usize = 8;
+mod k {
+    pub const CHILD: usize = 1;
+    pub const CREATOR: usize = 2;
+    pub const CONTAINER_POLICY: usize = 3;
+    pub const SANDBOX_FLAGS: usize = 4;
+    pub const PROVENANCE: usize = 5;
+    pub const DRIVEN: usize = 6;
+    pub const PINNED: usize = 7;
+}
+
 /// navigable_notice.h's open record: the split length, and each field's position in it.
 const OPEN_PARTS: usize = 8;
 mod o {
@@ -166,6 +178,19 @@ pub struct Create {
     pub post: Option<(String, Vec<u8>)>,
 }
 
+/// A `navigable.child` notice: a child navigable (HTML §7.3.1.3) the creating document's agent created and holds,
+/// with the engine's statements about it.
+pub struct Child {
+    pub child: String,
+    pub creator: String,
+    /// Permissions Policy §9.5's answer the engine states for the child's initial about:blank.
+    pub container_policy: InheritedPolicy,
+    pub sandbox: u16,
+    pub provenance: Reach,
+    pub driven: Driven,
+    pub pinned: Pinned,
+}
+
 /// A `navigable.open` notice: an auxiliary navigable the creating document's agent created and holds (HTML
 /// §7.3.1.7 Navigable target names' rules for choosing a navigable), with the engine's statements about it.
 pub struct Open {
@@ -219,6 +244,7 @@ pub struct RouteSeed {
 pub enum Effect {
     None,
     Create(Box<Create>),
+    Child(Box<Child>),
     Open(Box<Open>),
     /// `document.seed`: an address the page declared one of its pages, judged by its issuer's record.
     Seed(Box<RouteSeed>),
@@ -389,6 +415,34 @@ fn parse_create(f: &[&str], line: &str) -> Result<Create, EngineFailure> {
         pinned: pinned_of(f[c::PINNED]).ok_or_else(|| bad("an unknown witness mark"))?,
         clock: clock_of(f[c::CLOCK]).ok_or_else(|| bad("a clock that is not a count"))?,
         post,
+    })
+}
+
+fn parse_child(f: &[&str], line: &str) -> Result<Child, EngineFailure> {
+    let bad =
+        |what: &str| EngineFailure(format!("a navigable.child notice states {what}: {line:?}"));
+    if f.len() != CHILD_PARTS {
+        return Err(bad(&format!(
+            "{} fields where the record has {CHILD_PARTS}",
+            f.len()
+        )));
+    }
+    if f[k::CHILD].is_empty() || f[k::CREATOR].is_empty() {
+        return Err(bad("an empty child or creator"));
+    }
+    // HTML §7.3.1.3: a child navigable has a container, so §9.5 was asked of one.
+    let container_policy = InheritedPolicy::parse(f[k::CONTAINER_POLICY])
+        .map_err(|why| bad(&format!("a container permissions policy with {why}")))?
+        .ok_or_else(|| bad("no container for a child navigable"))?;
+    Ok(Child {
+        child: f[k::CHILD].to_owned(),
+        creator: f[k::CREATOR].to_owned(),
+        container_policy,
+        sandbox: sandbox_mask(f[k::SANDBOX_FLAGS])
+            .ok_or_else(|| bad("a creation sandboxing flag set outside §7.1.5's flags"))?,
+        provenance: reach_of(f[k::PROVENANCE]).ok_or_else(|| bad("an unknown provenance"))?,
+        driven: driven_of(f[k::DRIVEN]).ok_or_else(|| bad("an unknown drive mark"))?,
+        pinned: pinned_of(f[k::PINNED]).ok_or_else(|| bad("an unknown witness mark"))?,
     })
 }
 
@@ -722,6 +776,26 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
     if verb == "document.seed" {
         return judge_route_seed(reg, at, &f, line);
     }
+    if verb == "navigable.child" {
+        let child = parse_child(&f, line)?;
+        // The creator is a document of this instance and the child's name is minted from it, whatever the
+        // engine states; a creator no document accounts for is declined where the child is seated.
+        if name_parent(&child.child) != Some(child.creator.as_str()) {
+            declined(
+                &format!("{verb} {}", child.child),
+                "blocked-asker:child-not-minted",
+            );
+            return Ok(Effect::None);
+        }
+        let creator = reg.asker(at, &child.creator).map(|s| s.record.record);
+        let m = Marks {
+            provenance: child.provenance,
+            driven: child.driven,
+            pinned: child.pinned,
+        };
+        stated_marks(reg, at, Stated::Document, m, creator.as_slice(), line)?;
+        return Ok(Effect::Child(Box::new(child)));
+    }
     if verb == "navigable.open" {
         let open = parse_open(&f, line)?;
         // A creator no document of this instance accounts for is declined where the open is seated.
@@ -820,6 +894,51 @@ mod tests {
             super::provision_record("document.fetch\tx"),
             Ok(None)
         ));
+    }
+
+    /// An instance stating a child navigable it did not mint from the creator it names, or one with no
+    /// container, is not seated; one minted from its creator is.
+    #[test]
+    fn dishonest_child() {
+        let r = two_worlds();
+        let child = |name: &str, creator: &str, policy: &str| {
+            line(&[
+                "navigable.child",
+                name,
+                creator,
+                policy,
+                "none",
+                "derived",
+                "undriven",
+                "unpinned",
+            ])
+        };
+        let all = "autoplay=Enabled;cross-origin-isolated=Disabled;focus-without-user-activation=Enabled;\
+                   fullscreen=Enabled";
+        assert!(matches!(
+            judge(
+                &r,
+                InstanceId(2),
+                &child("d1.1-0123456789abcdef", "d1", all)
+            ),
+            Ok(Effect::Child(_))
+        ));
+        assert!(matches!(
+            judge(
+                &r,
+                InstanceId(2),
+                &child("p1.1-0123456789abcdef", "d1", all)
+            ),
+            Ok(Effect::None)
+        ));
+        assert!(
+            judge(
+                &r,
+                InstanceId(2),
+                &child("d1.1-0123456789abcdef", "d1", "null")
+            )
+            .is_err()
+        );
     }
 
     /// A registry holding the person's instance 1 (document `p1`) and a solving instance 2 (document `d1`).
@@ -1054,6 +1173,19 @@ mod tests {
                 ("CONTENT_TYPE", p::CONTENT_TYPE),
                 ("BODY", p::BODY),
                 ("SANDBOX_FLAGS", p::SANDBOX_FLAGS),
+            ],
+        );
+        check(
+            "NAVIGABLE_CHILD_FIELDS",
+            CHILD_PARTS,
+            &[
+                ("CHILD", k::CHILD),
+                ("CREATOR", k::CREATOR),
+                ("CONTAINER_POLICY", k::CONTAINER_POLICY),
+                ("SANDBOX_FLAGS", k::SANDBOX_FLAGS),
+                ("PROVENANCE", k::PROVENANCE),
+                ("DRIVEN", k::DRIVEN),
+                ("PINNED", k::PINNED),
             ],
         );
         check(

@@ -69,12 +69,13 @@ function sandboxVocabulary() {
 function headerTable() {
   const h = readFileSync(HEADER, "utf8");
   return { create: parseList(h, "NAVIGABLE_CREATE_FIELDS"), provision: parseList(h, "NAVIGABLE_PROVISION_FIELDS"),
-           open: parseList(h, "NAVIGABLE_OPEN_FIELDS"), sandbox: sandboxVocabulary() };
+           open: parseList(h, "NAVIGABLE_OPEN_FIELDS"), child: parseList(h, "NAVIGABLE_CHILD_FIELDS"),
+           sandbox: sandboxVocabulary() };
 }
 
 /* A field's value: a `token` as written, a `base64` field's bytes (RFC 4648 §4, the engine's JS_Base64Encode)
    decoded as UTF-8, the encoding the notice channel carries its text in. `table` is NAVIGABLE_NOTICE.create,
-   .provision or .open and `f` a record split on TAB.
+   .provision, .open or .child and `f` a record split on TAB.
    Named residual. Not covered: a CSP byte outside UTF-8 decodes to U+FFFD, where CSP's parse isomorphic-decodes
    header bytes. Next diff builds: the inherited CSP texts as `array<uint8>` parameters of Init and Join, relayed
    undecoded. Absence shows as: a report's original-policy differing from the delivered header's bytes. */

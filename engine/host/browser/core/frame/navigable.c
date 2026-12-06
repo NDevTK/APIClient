@@ -542,6 +542,40 @@ static void navigable_announce_open(JSContext *ctx, uint32_t child, JSValueConst
     free(opener_id);
 }
 
+/* `navigable.child` for a child navigable this agent created and holds (HTML §7.3.1.3), whose container is
+   `container` in this document and whose initial about:blank has `origin`, with its creation sandboxing flag set
+   and the creating path's marks (navigable_notice.h). */
+static void navigable_announce_child(JSContext *ctx, uint32_t child, JSValueConst container, const Origin *origin,
+                                     SandboxFlags flags, const char *provenance, const char *driven,
+                                     const char *pinned)
+{
+    PermissionsPolicy *policy = document_permissions_policy_for_container(container, origin);
+    char *container_policy = permissions_policy_serialize(policy);
+    char *sandbox = sandbox_flags_serialize(flags);
+    char *op;
+
+    permissions_policy_free(policy);
+    CHECK(container_policy != NULL && sandbox != NULL,
+          "navigable: OOM stating a child navigable's §9.5 policy or §7.1.5 flag set for the zone");
+    {
+        const char *const fields[NAVIGABLE_CHILD_N] = {
+            [NAVIGABLE_CHILD_CHILD] = world_doc_name(child),
+            [NAVIGABLE_CHILD_CREATOR] = world_doc_name(document_doc(ctx)),
+            [NAVIGABLE_CHILD_CONTAINER_POLICY] = container_policy,
+            [NAVIGABLE_CHILD_SANDBOX_FLAGS] = sandbox,
+            [NAVIGABLE_CHILD_PROVENANCE] = provenance,
+            [NAVIGABLE_CHILD_DRIVEN] = driven,
+            [NAVIGABLE_CHILD_PINNED] = pinned,
+        };
+
+        op = engine_notice_build("navigable.child", fields, NAVIGABLE_CHILD_N);
+    }
+    engine_host_notify(ctx, op);
+    free(op);
+    free(sandbox);
+    free(container_policy);
+}
+
 /* A TOP-LEVEL traversable's navigation `navigation_id` whose response origin is another agent's, with §7.1.3.2
    having kept the browsing context: the incoming Document is created in a peer instance of this browsing
    context group, and once the zone seats it the navigable here becomes a remote one presenting it
@@ -4253,6 +4287,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         /* An auxiliary navigable this agent holds is announced, so the zone records who created it and can
            bound the opener a later navigation of it into a peer claims (navigable_notice.h). */
         if (!is_child) navigable_announce_open(ctx, child, proxy, creation_flags, provenance, driven, pinned);
+        else navigable_announce_child(ctx, child, container, origin, creation_flags, provenance, driven, pinned);
         /* §7.4 STEP 14: NAVIGATE THE NEW NAVIGABLE TO url — and navigating is what makes the document RUN. It
            is a JOB rather than a call, for the reason js_nav_load_step states, but it is ENQUEUED here and
            unconditionally: a navigable's own scripts are an observable that owes nothing to the creator, and a

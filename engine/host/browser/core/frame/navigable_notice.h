@@ -80,17 +80,33 @@
     X(DRIVEN, driven, TOKEN)                   /* the drive mark (PENDING_DRIVEN_*) */                           \
     X(PINNED, pinned, TOKEN)                   /* the witness mark (PENDING_PINNED_*) */
 
+/* `navigable.child`: a child navigable this agent created and holds (HTML §7.3.1.3 create a new child navigable),
+   so the zone records it before any of its documents asks for a fetch: the document a navigation of it supersedes
+   is then one the zone knows to be a child navigable's, not its creator's. Each field's grammar is the create
+   notice's. */
+#define NAVIGABLE_CHILD_FIELDS(X)                                                                          \
+    X(CHILD, child, TOKEN)                     /* the new navigable's document's world name */                   \
+    X(CREATOR, creator, TOKEN)                 /* the creating document's world name, the container's */         \
+    X(CONTAINER_POLICY, containerPolicy, TOKEN) /* Permissions Policy §9.5's answer for the child's origin */     \
+    X(SANDBOX_FLAGS, sandboxFlags, TOKEN)      /* HTML §7.1.5's creation sandboxing flag set, the engine's */    \
+    X(PROVENANCE, provenance, TOKEN)           /* what the creating path is evidence of (PENDING_PROVENANCE_*) */ \
+    X(DRIVEN, driven, TOKEN)                   /* the drive mark (PENDING_DRIVEN_*) */                           \
+    X(PINNED, pinned, TOKEN)                   /* the witness mark (PENDING_PINNED_*) */
+
 enum { NAVIGABLE_NOTICE_TOKEN, NAVIGABLE_NOTICE_BASE64 };
 
 #define NAVIGABLE_NOTICE_ENUM_CREATE(id, js, enc) NAVIGABLE_CREATE_##id,
 #define NAVIGABLE_NOTICE_ENUM_PROVISION(id, js, enc) NAVIGABLE_PROVISION_##id,
 #define NAVIGABLE_NOTICE_ENUM_OPEN(id, js, enc) NAVIGABLE_OPEN_##id,
+#define NAVIGABLE_NOTICE_ENUM_CHILD(id, js, enc) NAVIGABLE_CHILD_##id,
 enum { NAVIGABLE_CREATE_FIELDS(NAVIGABLE_NOTICE_ENUM_CREATE) NAVIGABLE_CREATE_N };
 enum { NAVIGABLE_PROVISION_FIELDS(NAVIGABLE_NOTICE_ENUM_PROVISION) NAVIGABLE_PROVISION_N };
 enum { NAVIGABLE_OPEN_FIELDS(NAVIGABLE_NOTICE_ENUM_OPEN) NAVIGABLE_OPEN_N };
+enum { NAVIGABLE_CHILD_FIELDS(NAVIGABLE_NOTICE_ENUM_CHILD) NAVIGABLE_CHILD_N };
 #undef NAVIGABLE_NOTICE_ENUM_CREATE
 #undef NAVIGABLE_NOTICE_ENUM_PROVISION
 #undef NAVIGABLE_NOTICE_ENUM_OPEN
+#undef NAVIGABLE_NOTICE_ENUM_CHILD
 
 /* A create field's encoding, NAVIGABLE_NOTICE_TOKEN or NAVIGABLE_NOTICE_BASE64; -1 for a position the table
    does not declare, which a caller asserts against. */

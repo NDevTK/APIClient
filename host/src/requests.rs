@@ -26,7 +26,7 @@ use apiclient_zone::xhr_send::XhrSend;
 use crate::fetch::{FetchId, FetchRequest, Outcome, ZoneFetch, isomorphic, origin_of_url};
 use crate::pay::{reach_word, referrer_of};
 use crate::permissions_policy::DeclaredPolicy;
-use crate::registry::{InstanceId, Registry, Seated, serialized_origin};
+use crate::registry::{InstanceId, Navigable, Registry, Seated, serialized_origin};
 
 /// An answer the zone owes an instance, written before its next step: a rendezvous's reply, answer or refusal
 /// (qjs_host_reply, qjs_host_answer, qjs_host_decline), or a pending request's reply or refusal (qjs_provide,
@@ -334,11 +334,13 @@ pub fn answer(
     contract(d.provenance, d.driven, d.pinned)?;
     // The response is recorded under the name the instance states for the Document it creates, which must be
     // minted below one of its documents and not be one the zone seated.
-    if !reg.mintable(at, d.document) {
-        let token = "blocked-asker:document-not-minted";
-        say(req, verb, d.url, "declined", token);
-        return Ok(Asked::Now(decline(req, token)));
-    }
+    let top_level_navigable = match navigation_judged(reg, at, d.document, d.destination) {
+        Ok(t) => t,
+        Err(token) => {
+            say(req, verb, d.url, "declined", token);
+            return Ok(Asked::Now(decline(req, token)));
+        }
+    };
     let doc = &seated.record;
     let reach = reach_word(doc.record.reach);
     // HTML §7.4.2.2 Beginning navigation's request: mode `navigate`, credentials `include`, its referrer the
@@ -357,7 +359,7 @@ pub fn answer(
             "POST",
         ),
     };
-    let top_level = (d.destination != "document").then(|| seated.top_level_site.clone());
+    let top_level = (!top_level_navigable).then(|| seated.top_level_site.clone());
     let id = zone.begin(
         net,
         FetchRequest {
@@ -393,6 +395,27 @@ pub fn answer(
             kind: Kind::Document(d.document.to_owned()),
         },
     ))
+}
+
+/// Whether instance `at`'s `document.fetch` naming the incoming Document `document` is a top-level traversable's
+/// navigation, or the refusal token. The response is recorded under that name, which must be minted below one of
+/// the instance's documents and not be one the zone seated. HTML §7.4.5's request destination is `document`
+/// exactly for a top-level traversable's navigation (Fetch §2.2.5), and it keys the cookie partition, so the
+/// zone's record of the navigable the superseded document belongs to decides it, never the instance's word.
+fn navigation_judged(
+    reg: &Registry,
+    at: InstanceId,
+    document: &str,
+    destination: &str,
+) -> Result<bool, &'static str> {
+    if !reg.mintable(at, document) {
+        return Err("blocked-asker:document-not-minted");
+    }
+    let top_level = matches!(reg.navigable_of(at, document), Some(Navigable::TopLevel(_)));
+    if (destination == "document") != top_level {
+        return Err("blocked-asker:destination-not-the-navigable's");
+    }
+    Ok(top_level)
 }
 
 /// The answer the fetch for rendezvous `r` of instance `at` ended with.
@@ -631,6 +654,51 @@ mod tests {
                 "d\tderived\tdriven\tunpinned\tdocument\t\tGET\tx\t-\thttps://a.test/"
             )
             .is_err()
+        );
+    }
+
+    /// An instance stating destination `document` for a navigation of a child navigable it holds, to be sent
+    /// first-party cookies, is refused, as is a child destination for its top-level traversable's navigation.
+    #[test]
+    fn dishonest_destination() {
+        use crate::pay::observed_record;
+        use crate::permissions_policy::{DeclaredPolicy, InheritedPolicy};
+        use crate::registry::Navigable;
+        use apiclient_zone::egress_policy::Role;
+        let u = Url::parse("https://a.test/").unwrap();
+        let mut r = Registry::new();
+        let g = r.new_group(Role::Solving);
+        let k = r.agent_cluster_key(g, &u, true);
+        let at = InstanceId(1);
+        r.add_instance(at, g, k, crate::fetch::origin_of_url(&u));
+        let seat = |r: &mut Registry, name: &str, navigable| {
+            r.seat(
+                at,
+                Seated {
+                    record: observed_record(name, "https://a.test/").unwrap(),
+                    top_level_site: "https://a.test".to_owned(),
+                    sandbox: 0,
+                    navigable,
+                    declared: DeclaredPolicy::default(),
+                },
+            )
+        };
+        seat(&mut r, "d1", Navigable::TopLevel(None));
+        let frame = "d1.1-0123456789abcdef";
+        seat(&mut r, frame, Navigable::Child(InheritedPolicy::TOP_LEVEL));
+        let in_frame = format!("{frame}.1-0123456789abcdef");
+        let deeper = format!("{in_frame}.2-0123456789abcdef");
+        let in_top = "d1.2-0123456789abcdef";
+        assert_eq!(navigation_judged(&r, at, &in_frame, "iframe"), Ok(false));
+        assert_eq!(navigation_judged(&r, at, &deeper, "iframe"), Ok(false));
+        assert_eq!(navigation_judged(&r, at, in_top, "document"), Ok(true));
+        let refused = Err("blocked-asker:destination-not-the-navigable's");
+        assert_eq!(navigation_judged(&r, at, &in_frame, "document"), refused);
+        assert_eq!(navigation_judged(&r, at, &deeper, "document"), refused);
+        assert_eq!(navigation_judged(&r, at, in_top, "iframe"), refused);
+        assert_eq!(
+            navigation_judged(&r, at, frame, "iframe"),
+            Err("blocked-asker:document-not-minted")
         );
     }
 

@@ -69,8 +69,8 @@ use crate::fetch::{
 use crate::level1::{self, Level1};
 use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
 use crate::notice::{
-    self, Create, Effect, Open, Provision, RouteSeed, declined, navigable_identity, sandbox_word,
-    world_document,
+    self, Child, Create, Effect, Open, Provision, RouteSeed, declined, navigable_identity,
+    sandbox_word, world_document,
 };
 use crate::operations::{self, Handed};
 use crate::panel_document::Panel;
@@ -2635,6 +2635,7 @@ impl Session {
         match effect {
             Effect::None => Ok(()),
             Effect::Create(c) => self.provision(i, *c),
+            Effect::Child(c) => self.child(i, *c),
             Effect::Open(o) => self.open(i, *o),
             Effect::Seed(r) => {
                 self.route_seed(i, *r);
@@ -3114,6 +3115,52 @@ impl Session {
                 Ok(())
             }
         }
+    }
+
+    /// A `navigable.child` of instance `i`: a child navigable its agent created and holds (HTML §7.3.1.3), seated
+    /// with its initial about:blank (HTML §7.3.2.1: the creator's origin, no response, so §9.1 declares nothing)
+    /// so the documents a navigation of it supersedes are known to be a child navigable's. Its creation sandboxing
+    /// flag set and §9.5 policy are floored by the zone's record of the creator, as a peer child's are.
+    fn child(&mut self, i: usize, c: Child) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let what = format!("navigable.child {}", c.child);
+        let Some(creator) = self.reg.asker(at, &c.creator).cloned() else {
+            declined(&what, "blocked-asker:creator-unprovisioned");
+            return Ok(());
+        };
+        if self.reg.seated(&c.child).is_some() || self.unmade.contains_key(&c.child) {
+            return Ok(());
+        }
+        let origin = creator.record.origin.clone();
+        let creator_policies = self
+            .reg
+            .policies(at, &c.creator)
+            .expect("the zone answers the policies of a document it judged the creator");
+        let inherited = container_floor(c.container_policy, &creator_policies, &origin);
+        let record = join(
+            creator.record.record,
+            DocRecord {
+                reach: c.provenance,
+                driven: c.driven == Driven::Driven,
+                pinned: c.pinned == Pinned::Pinned,
+            },
+        );
+        self.reg.seat(
+            at,
+            Seated {
+                top_level_site: creator.top_level_site.clone(),
+                record: DocumentRecord {
+                    name: c.child,
+                    url: "about:blank".to_owned(),
+                    origin,
+                    record,
+                },
+                sandbox: c.sandbox | creator.sandbox,
+                navigable: Navigable::Child(inherited),
+                declared: DeclaredPolicy::default(),
+            },
+        );
+        Ok(())
     }
 
     /// A `navigable.open` of instance `i`: an auxiliary navigable its agent created and holds, recorded so a
