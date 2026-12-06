@@ -226,6 +226,10 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
     /* css-fonts-4 §6.3 "Kerning: the font-kerning property": `auto | normal | none`. */
     case CSS_KEYWORDS_FONT_KERNING:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_NONE;
+    /* css-fonts-4 §2.8.1 "Controlling synthesized bold: The font-synthesis-weight property" and §2.8.3's
+       small caps, `auto | none`; §2.8.2's style adds `oblique-only`, which Chrome 155 refuses. */
+    case CSS_KEYWORDS_FONT_SYNTHESIS:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_NONE;
     /* css-inline-3 §4.2.2 "Alignment Baseline Type: the alignment-baseline longhand": `baseline |
        <baseline-metric>`, `<baseline-metric> = text-bottom | alphabetic | ideographic | middle | central |
        mathematical | hanging | text-top`. NAMED RESIDUAL: lexbor's longhand parser has no `hanging`, so a

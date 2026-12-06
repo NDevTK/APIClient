@@ -2800,6 +2800,9 @@ bool css_shorthand_complete_for(const char *longhand)
         /* css-gaps-1 §2.2's `gap`, a registry row, is the only shorthand over these two (§2.4's `grid-gap` is a
            name of it). */
         "row-gap", "column-gap",
+        /* css-fonts-4 §2.8.5's `font-synthesis`, a registry row, is the only shorthand over these three; Chrome 155's
+           `font` does not reset them. */
+        "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps",
         "align-items", "align-self", "justify-items", "justify-self",
         /* css-align-3 §5.2's `place-content`, a registry row, is the only shorthand over these two, and
            none sets css-display-3 §3's `order`. */

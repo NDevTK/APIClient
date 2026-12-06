@@ -261,6 +261,12 @@ styles = {
     "pointer-events": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     # css-fonts-4 §6.3 "Kerning: the font-kerning property".
     "font-kerning": {"values": ["auto", "normal", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    # css-fonts-4 §2.8.1-§2.8.3's synthesis longhands and §2.8.5's `font-synthesis` shorthand over them. Chrome 155
+    # implements neither §2.8.4's font-synthesis-position nor §2.8.2's `oblique-only`, and refuses both.
+    "font-synthesis-weight": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "font-synthesis-style": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "font-synthesis-small-caps": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "font-synthesis": {"values": ["none", "weight", "style", "small-caps"], "longhands": ["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps"], "initial": "&(lxb_css_property_font_synthesis_t) {.weight = LXB_CSS_VALUE_AUTO, .style = LXB_CSS_VALUE_AUTO, .small_caps = LXB_CSS_VALUE_AUTO}"},
     # compositing-2 §3.4.1 "The mix-blend-mode property" and §3.4.2 "The isolation property".
     "mix-blend-mode": {"values": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NORMAL}"},
     "isolation": {"values": ["auto", "isolate"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},

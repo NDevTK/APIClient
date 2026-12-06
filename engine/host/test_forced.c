@@ -45970,6 +45970,120 @@ TF_UNIT void css_gap_selftest(void)
            COUNTOF(ALIAS));
 }
 
+/* css-fonts-4 §2.8's synthesis longhands and §2.8.5's `font-synthesis` shorthand as lexbor registry rows, as Chrome
+   155.0.8059.84 gives each (css7-chrome/fs-chrome155.txt, fso-chrome155.txt): a shorthand value through its three
+   longhands and back, a longhand triple composed, and each longhand's own grammar. `ser` NULL is a value or
+   triple Chrome does not write as `font-synthesis`. */
+TF_UNIT void css_font_synthesis_selftest(void)
+{
+    static const struct { const char *v, *w, *s, *sc, *ser; } FS[] = {
+        { "none", "none", "none", "none", "none" }, { "weight", "auto", "none", "none", "weight" },
+        { "style", "none", "auto", "none", "style" }, { "small-caps", "none", "none", "auto", "small-caps" },
+        { "style weight", "auto", "auto", "none", "weight style" }, { "WEIGHT", "auto", "none", "none", "weight" },
+        { "small-caps style weight", "auto", "auto", "auto", "weight style small-caps" },
+        { "inherit", "inherit", "inherit", "inherit", "inherit" },
+        { "position", NULL, NULL, NULL, NULL }, { "weight style small-caps position", NULL, NULL, NULL, NULL },
+        { "weight weight", NULL, NULL, NULL, NULL }, { "none weight", NULL, NULL, NULL, NULL },
+        { "auto", NULL, NULL, NULL, NULL }, { "weight, style", NULL, NULL, NULL, NULL },
+        { "weight inherit", NULL, NULL, NULL, NULL }, { "oblique-only", NULL, NULL, NULL, NULL },
+    };
+    static const struct { const char *w, *s, *sc, *ser; } TRIPLE[] = {
+        { "none", "auto", "auto", "style small-caps" }, { "none", "none", "none", "none" },
+        { "auto", "auto", "auto", "weight style small-caps" }, { "auto", "none", "auto", "weight small-caps" },
+        { "NONE", "Auto", "auto", "style small-caps" }, { "inherit", "inherit", "inherit", "inherit" },
+        { "initial", "auto", "auto", NULL }, { "inherit", "none", "none", NULL },
+    };
+    static const struct { uintptr_t id; const char *v; bool ok; } LONGHAND[] = {
+        { LXB_CSS_PROPERTY_FONT_SYNTHESIS_WEIGHT, "auto", true },
+        { LXB_CSS_PROPERTY_FONT_SYNTHESIS_WEIGHT, "NONE", true },
+        { LXB_CSS_PROPERTY_FONT_SYNTHESIS_WEIGHT, "auto none", false },
+        { LXB_CSS_PROPERTY_FONT_SYNTHESIS_WEIGHT, "bold", false },
+        { LXB_CSS_PROPERTY_FONT_SYNTHESIS_STYLE, "oblique-only", false },
+        { LXB_CSS_PROPERTY_FONT_SYNTHESIS_SMALL_CAPS, "normal", false },
+    };
+    const lxb_css_entry_data_t *e = lxb_css_property_by_id(LXB_CSS_PROPERTY_FONT_SYNTHESIS);
+    size_t i, k;
+
+    CHECK(e->longhands_length == 3 && e->longhands[0] == LXB_CSS_PROPERTY_FONT_SYNTHESIS_WEIGHT &&
+              e->longhands[1] == LXB_CSS_PROPERTY_FONT_SYNTHESIS_STYLE &&
+              e->longhands[2] == LXB_CSS_PROPERTY_FONT_SYNTHESIS_SMALL_CAPS,
+          "font-synthesis is no registry row over its three longhands");
+    for (i = 0; i < COUNTOF(FS); i++) {
+        const lxb_css_rule_declaration_t *d;
+        const void *parsed[3];
+        char *lh[3], *ser;
+        void *whole = NULL;
+        CssValueParse vp;
+
+        css_value_parse_begin(&vp);
+        d = css_value_parse(&vp, LXB_CSS_PROPERTY_FONT_SYNTHESIS, FS[i].v, strlen(FS[i].v));
+        if (FS[i].ser == NULL) {
+            CHECKF(d == NULL, "lexbor typed `font-synthesis: %s`, which Chrome 155 drops", FS[i].v);
+            css_value_parse_end(&vp);
+            continue;
+        }
+        CHECKF(d != NULL, "lexbor refused `font-synthesis: %s`", FS[i].v);
+        for (k = 0; k < 3; k++) {
+            const char *want = k == 0 ? FS[i].w : k == 1 ? FS[i].s : FS[i].sc;
+            const lxb_css_rule_declaration_t *ld;
+
+            lh[k] = css_value_parse_serialize(&vp, e->longhand(vp.mem, d->u.user, k), e->longhands[k]);
+            CHECKF(strcmp(lh[k], want) == 0, "`font-synthesis: %s` set longhand %zu to `%s`, not `%s`", FS[i].v, k,
+                   lh[k], want);
+            ld = css_value_parse(&vp, e->longhands[k], lh[k], strlen(lh[k]));
+            CHECKF(ld != NULL, "the longhand value `%s` of `font-synthesis: %s` does not parse back", lh[k], FS[i].v);
+            parsed[k] = ld->u.user;
+        }
+        CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK && whole != NULL,
+              "the longhands of one font-synthesis value did not compose");
+        ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_FONT_SYNTHESIS);
+        CHECKF(strcmp(ser, FS[i].ser) == 0, "`font-synthesis: %s` composed back as `%s`, not Chrome 155's `%s`",
+               FS[i].v, ser, FS[i].ser);
+        free(ser);
+        for (k = 0; k < 3; k++) free(lh[k]);
+        css_value_parse_end(&vp);
+    }
+    for (i = 0; i < COUNTOF(TRIPLE); i++) {
+        const char *v[3] = { TRIPLE[i].w, TRIPLE[i].s, TRIPLE[i].sc };
+        const void *parsed[3];
+        void *whole = NULL;
+        CssValueParse vp;
+
+        css_value_parse_begin(&vp);
+        for (k = 0; k < 3; k++) {
+            const lxb_css_rule_declaration_t *ld = css_value_parse(&vp, e->longhands[k], v[k], strlen(v[k]));
+
+            CHECKF(ld != NULL, "lexbor refused the font-synthesis longhand value `%s`", v[k]);
+            parsed[k] = ld->u.user;
+        }
+        CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK, "font-synthesis's composer ran out of memory");
+        if (TRIPLE[i].ser == NULL) {
+            CHECKF(whole == NULL, "`%s %s %s` composed into a font-synthesis Chrome 155 does not write", v[0], v[1],
+                   v[2]);
+        } else {
+            char *ser;
+
+            CHECKF(whole != NULL, "`%s %s %s` did not compose", v[0], v[1], v[2]);
+            ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_FONT_SYNTHESIS);
+            CHECKF(strcmp(ser, TRIPLE[i].ser) == 0, "`%s %s %s` composed as `%s`, not `%s`", v[0], v[1], v[2], ser,
+                   TRIPLE[i].ser);
+            free(ser);
+        }
+        css_value_parse_end(&vp);
+    }
+    for (i = 0; i < COUNTOF(LONGHAND); i++) {
+        CssValueParse vp;
+        bool typed;
+
+        css_value_parse_begin(&vp);
+        typed = css_value_parse(&vp, LONGHAND[i].id, LONGHAND[i].v, strlen(LONGHAND[i].v)) != NULL;
+        CHECKF(typed == LONGHAND[i].ok, "`%s: %s` was %s, where Chrome 155 %s it",
+               (const char *)lxb_css_property_by_id(LONGHAND[i].id)->name, LONGHAND[i].v,
+               typed ? "typed" : "refused", LONGHAND[i].ok ? "takes" : "drops");
+        css_value_parse_end(&vp);
+    }
+}
+
 /* css-color-adjust-1 §2.2's `color-scheme` as a lexbor registry row, parsed and serialized as Chrome
    155.0.8059.84's style.colorScheme gives each (css5-chrome/m1-light.txt); `ser` NULL is a value Chrome drops. */
 TF_UNIT void css_color_scheme_selftest(void)
@@ -56205,6 +56319,7 @@ int main(int argc, char **argv) {
     css_serialize_url_selftest();
     css_four_side_selftest();
     css_gap_selftest();
+    css_font_synthesis_selftest();
     css_color_scheme_selftest();
     css_light_dark_selftest();
     css_math_selftest();   /* css-values-4 §10's grammar, §10.9's type algebra and §10.10.1's reduction —

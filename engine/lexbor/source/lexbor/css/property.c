@@ -950,6 +950,110 @@ lxb_css_property_padding_compose(lxb_css_memory_t *memory, const void *const *va
     return LXB_STATUS_OK;
 }
 
+/* Font-synthesis: css-fonts-4 §2.8.5, over the three longhands Chrome 155 implements. */
+
+void *
+lxb_css_property_font_synthesis_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_font_synthesis_t));
+}
+
+void *
+lxb_css_property_font_synthesis_destroy(lxb_css_memory_t *memory,
+                                        void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+/* §2.8.5's table run backwards, as Chrome 155 writes it: the terms whose longhand is `auto` in canonical order,
+   or `none` when none is. A CSS-wide keyword is the whole value. */
+lxb_status_t
+lxb_css_property_font_synthesis_serialize(const void *property,
+                                          lexbor_serialize_cb_f cb, void *ctx)
+{
+    size_t i;
+    bool any = false;
+    lxb_status_t status;
+    const lxb_css_property_font_synthesis_t *fs = property;
+    const lxb_css_value_type_t set[3] = {fs->weight, fs->style, fs->small_caps};
+
+    static const lxb_css_value_type_t terms[3] = {LXB_CSS_VALUE_WEIGHT, LXB_CSS_VALUE_STYLE,
+                                                  LXB_CSS_VALUE_SMALL_CAPS};
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+
+    if (lxb_css_property_value_is_wide(fs->weight)) {
+        return lxb_css_value_serialize(fs->weight, cb, ctx);
+    }
+
+    for (i = 0; i < 3; i++) {
+        DCHECK(set[i] == LXB_CSS_VALUE_AUTO || set[i] == LXB_CSS_VALUE_NONE,
+               "a font-synthesis longhand holds neither `auto` nor `none` beside a value that is no CSS-wide keyword");
+
+        if (set[i] != LXB_CSS_VALUE_AUTO) {
+            continue;
+        }
+
+        if (any) {
+            lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+        }
+
+        status = lxb_css_value_serialize(terms[i], cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+
+        any = true;
+    }
+
+    return any ? LXB_STATUS_OK : lxb_css_value_serialize(LXB_CSS_VALUE_NONE, cb, ctx);
+}
+
+/* `index` 0, 1 and 2 are font-synthesis-weight, -style and -small-caps, each a keyword row. */
+LXB_API void *
+lxb_css_property_font_synthesis_longhand(lxb_css_memory_t *memory, const void *style, size_t index)
+{
+    const lxb_css_property_font_synthesis_t *fs = style;
+    lxb_css_property__keyword_t *kw = lxb_css_property__keyword_create(memory);
+
+    DCHECK(index < 3, "the font-synthesis shorthand was asked for a fourth longhand");
+
+    if (kw != NULL) {
+        kw->type = index == 0 ? fs->weight : index == 1 ? fs->style : fs->small_caps;
+    }
+
+    return kw;
+}
+
+/* Every pair of `auto`/`none` longhands is some `font-synthesis` value; a CSS-wide keyword composes only when all
+   three hold the same one. */
+LXB_API lxb_status_t
+lxb_css_property_font_synthesis_compose(lxb_css_memory_t *memory, const void *const *values, void **out)
+{
+    const lxb_css_property__keyword_t *w = values[0], *s = values[1], *sc = values[2];
+    lxb_css_property_font_synthesis_t *fs;
+
+    *out = NULL;
+
+    if (!lxb_css_property_values_compose(w->type, s->type)
+        || !lxb_css_property_values_compose(w->type, sc->type)
+        || !lxb_css_property_values_compose(s->type, sc->type))
+    {
+        return LXB_STATUS_OK;
+    }
+
+    fs = lxb_css_property_font_synthesis_create(memory);
+    if (fs == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    fs->weight = w->type;
+    fs->style = s->type;
+    fs->small_caps = sc->type;
+    *out = fs;
+
+    return LXB_STATUS_OK;
+}
+
 /* Row-gap and column-gap: CSS Gaps 1 §2.1, `normal | <length-percentage [0,∞]>`. */
 
 void *

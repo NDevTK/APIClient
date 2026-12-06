@@ -210,6 +210,7 @@ struct lxb_css_rule_declaration {
         lxb_css_property_row_gap_t               *row_gap;
         lxb_css_property_column_gap_t            *column_gap;
         lxb_css_property_gap_t                   *gap;
+        lxb_css_property_font_synthesis_t        *font_synthesis;
         lxb_css_property_dominant_baseline_t     *dominant_baseline;
         lxb_css_property_vertical_align_t        *vertical_align;
         lxb_css_property_baseline_source_t       *baseline_source;

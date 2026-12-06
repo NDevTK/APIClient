@@ -89,6 +89,15 @@ typedef struct {
 }
 lxb_css_property_padding_t;
 
+/* css-fonts-4 §2.8.5's `font-synthesis`: each longhand's keyword, `auto` or `none`, or one CSS-wide keyword in
+   all three. */
+typedef struct {
+    lxb_css_value_type_t weight;
+    lxb_css_value_type_t style;
+    lxb_css_value_type_t small_caps;
+}
+lxb_css_property_font_synthesis_t;
+
 /* CSS Gaps 1 §2.2's `gap`: `column` is __UNDEF when the value omits it. */
 typedef struct {
     lxb_css_property_row_gap_t    row;
@@ -1883,6 +1892,23 @@ lxb_css_property_padding_longhand(lxb_css_memory_t *memory, const void *style, s
 
 LXB_API lxb_status_t
 lxb_css_property_padding_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
+
+LXB_API void *
+lxb_css_property_font_synthesis_longhand(lxb_css_memory_t *memory, const void *style, size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_font_synthesis_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
+
+LXB_API void *
+lxb_css_property_font_synthesis_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_font_synthesis_destroy(lxb_css_memory_t *memory,
+                                        void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_font_synthesis_serialize(const void *style,
+                                          lexbor_serialize_cb_f cb, void *ctx);
 
 LXB_API void *
 lxb_css_property_gap_longhand(lxb_css_memory_t *memory, const void *style, size_t index);

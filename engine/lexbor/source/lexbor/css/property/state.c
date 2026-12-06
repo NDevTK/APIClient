@@ -6895,3 +6895,77 @@ lxb_css_property_state_gap(lxb_css_parser_t *parser,
     return token->type == LXB_CSS_SYNTAX_TOKEN__END ? lxb_css_parser_success(parser)
                                                     : lxb_css_parser_failed(parser);
 }
+
+/* css-fonts-4 §2.8.5 "Controlling synthetic faces: the font-synthesis shorthand": `none | [ weight || style ||
+   small-caps ]`, as Chrome 155 implements it (no `position`, no `oblique-only`). A named longhand is `auto` and
+   an omitted one `none`; a CSS-wide keyword is the whole value. */
+bool
+lxb_css_property_state_font_synthesis(lxb_css_parser_t *parser,
+                                      const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_font_synthesis_t *fs = declar->u.font_synthesis;
+    lxb_css_value_type_t type = lxb_css_property_state_css_wide(token);
+    lxb_css_value_type_t *slot;
+
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        fs->weight = fs->style = fs->small_caps = type;
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    fs->weight = fs->style = fs->small_caps = LXB_CSS_VALUE_NONE;
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    if (lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                              lxb_css_syntax_token_ident(token)->length) == LXB_CSS_VALUE_NONE)
+    {
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+
+        return token->type == LXB_CSS_SYNTAX_TOKEN__END ? lxb_css_parser_success(parser)
+                                                        : lxb_css_parser_failed(parser);
+    }
+
+    while (token->type != LXB_CSS_SYNTAX_TOKEN__END) {
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        switch (lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                      lxb_css_syntax_token_ident(token)->length))
+        {
+            case LXB_CSS_VALUE_WEIGHT:
+                slot = &fs->weight;
+                break;
+
+            case LXB_CSS_VALUE_STYLE:
+                slot = &fs->style;
+                break;
+
+            case LXB_CSS_VALUE_SMALL_CAPS:
+                slot = &fs->small_caps;
+                break;
+
+            default:
+                return lxb_css_parser_failed(parser);
+        }
+
+        /* `||` admits each term once. */
+        if (*slot == LXB_CSS_VALUE_AUTO) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        *slot = LXB_CSS_VALUE_AUTO;
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+
+    return lxb_css_parser_success(parser);
+}

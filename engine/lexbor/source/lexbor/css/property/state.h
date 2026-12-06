@@ -295,6 +295,9 @@ LXB_API bool
 lxb_css_property_state_gap(lxb_css_parser_t *parser,
                            const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
+lxb_css_property_state_font_synthesis(lxb_css_parser_t *parser,
+                                      const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
 lxb_css_property_state_z_index(lxb_css_parser_t *parser,
                                const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
