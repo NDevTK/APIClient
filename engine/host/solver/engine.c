@@ -11699,6 +11699,8 @@ static int preempt_hook(int kind) {
     /* A read parked for a snapshot standing before it (solver/source_cut.h): the ladder's first rung takes the
        snapshot at the flow's next step, before the frame resumes into the read. */
     if (cur && source_cut_due(cur)) return 1;
+    /* A proposal still to compose (concolic_propose): the flow's next step composes it before the frame resumes. */
+    if (cur && concolic_propose_pending()) return 1;
     /* Both sides are evaluated here, which makes this the question the pick answers: the cache holds which flow
        the rival is, and this computes what both are worth now.
        Nothing but the aging moved under the cached rival, asserted here, where the interval has elapsed: neither
@@ -12970,7 +12972,7 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
         nu.arm = NEXT_RETIRE;
         return nu;
     }
-    if (f->compose) {
+    if (f->compose || concolic_propose_pending()) {
         DCHECK(!task_done, "a flow continued a task while its delivery was still to compose");
         nu.arm = NEXT_COMPOSE_DELIVERY;
         return nu;
@@ -13213,17 +13215,25 @@ static int flow_resume_parked(JSContext *ctx, Flow *f) {
    1 when installed, 0 when the policy took the thread first. The work is charged to the instance, its service and
    its slice, and to no clock of the path (g_compose_work), since the delivery is composed before the page it is
    delivered to runs: a composition's length moves no reply's due point, no timer and no event loop moment, and a
-   replay that holds the composed delivery from its recipe stands where the recording stood. */
+   replay that holds the composed delivery from its recipe stands where the recording stood. A proposal
+   (concolic_propose) is the example of a source the page has read, composed as the world's input, and is
+   charged as a delivery is: a replay re-reaches its arm and composes it again at the same coordinate. */
 static int engine_compose_delivery(JSContext *ctx, Flow *f) {
     const int64_t at = g_service_work + (int64_t)JS_FlowPeekRetiredWork();
     uint64_t left;
     int done;
 
-    DCHECK(f == flow_running() && g_in_step > 0 && f->compose != NULL && !g_composing,
-           "a delivery was composed for a member that is not stepping, composes none, or is composing already");
+    DCHECK(f == flow_running() && g_in_step > 0 && (f->compose != NULL) != concolic_propose_pending() &&
+               !g_composing,
+           "a delivery was composed for a member that is not stepping, composes none or two, or is composing "
+           "already");
     g_composing = 1;
-    done = delivery_compose_step(f->compose);
-    if (done) solve_flow_composed(f);
+    if (f->compose) {
+        done = delivery_compose_step(f->compose);
+        if (done) solve_flow_composed(f);
+    } else {
+        done = concolic_propose_step();
+    }
     left = JS_FlowTakeRetiredWork();
     if (left != 0) engine_work_bank(ctx, left);
     g_composing = 0;

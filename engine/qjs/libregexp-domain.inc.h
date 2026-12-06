@@ -53,6 +53,7 @@ struct LREDomain {
     int ntok;
     uint32_t lead;
     bool open_tail;
+    bool nonempty;        /* a whole value holds a unit past the lead: the String is not "" */
     uint32_t *alpha;      /* candidate units, preference order; owned */
     int nalpha;
     uint32_t *rep;        /* one representative of each class of `alpha` the members cannot tell apart */
@@ -106,6 +107,12 @@ LREDomain *lre_domain_new(uint32_t lead, bool open_tail)
     d->open_tail = open_tail;
     d->found = -1;
     return d;
+}
+
+void lre_domain_set_nonempty(LREDomain *d)
+{
+    DCHECK(!d->classed, "a string domain was told its value is not empty after its search began");
+    d->nonempty = true;
 }
 
 void lre_domain_free(LREDomain *d)
@@ -595,6 +602,7 @@ static bool lre_dom_accepting(LREDomain *d, const uint32_t *s)
 
     if (d->lead != LRE_DOMAIN_NO_LEAD && nread == 1 && !d->open_tail) return false;   /* the lead alone reads "" */
     if (d->lead != LRE_DOMAIN_NO_LEAD && nread == 0 && d->open_tail) return false;
+    if (d->nonempty && !d->open_tail && nread == 0) return false;
     for (int i = 0; i < d->nprog; i++) {
         const LREDomProg *p = &d->prog[i];
         uint32_t st = s[at], n = s[at + 1];
@@ -901,7 +909,7 @@ int lre_domain_write(const LREDomain *d, uint8_t **buf, size_t *len)
     DCHECK(!d->oom, "a string domain that ran out of memory was written as a state a resume could continue");
     lre_dom_put32(&o, 0x4D4F444Cu);   /* "LDOM" */
     lre_dom_put32(&o, d->lead);
-    lre_dom_put32(&o, d->open_tail | (uint32_t)d->classed << 1);
+    lre_dom_put32(&o, d->open_tail | (uint32_t)d->classed << 1 | (uint32_t)d->nonempty << 2);
     lre_dom_put32(&o, (uint32_t)d->nprog);
     for (int i = 0; i < d->nprog; i++) {
         const LREDomProg *p = &d->prog[i];
@@ -990,6 +998,7 @@ LREDomain *lre_domain_read(const uint8_t **p, const uint8_t *end, int *err)
     flags = lre_dom_get32(&in);
     d->open_tail = (flags & 1) != 0;
     d->classed = (flags & 2) != 0;
+    d->nonempty = (flags & 4) != 0;
     n = lre_dom_get32(&in);
     for (uint32_t i = 0; i < n && !in.bad && !*err; i++) {
         uint32_t bl = lre_dom_get32(&in), want;

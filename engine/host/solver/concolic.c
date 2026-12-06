@@ -1142,6 +1142,7 @@ typedef struct { char *key; char *val; signed char valkind; signed char val_assu
                  ConcolicPrincipalPin *ppin; int nppin; char **ptok; int nptok;
                  signed char truth; signed char truth_seen; signed char ex_contra;
                  char *adec; int adec_arm; signed char adec_what; signed char adec_neg; char *tostr;
+                 char *prop;   /* the example the source at this key's string domain proposed (concolic_propose_step) */
                  unsigned short types_out, lang_in, lang_out;
                  SearchRange *srange; SubFacet *sub; int nsub; RxFacet *rx; int nrx; } Cons;
 
@@ -1179,6 +1180,7 @@ static void cons_entry_free(Cons *e) {
     free(e->ptok);
     free(e->adec);
     free(e->tostr);
+    free(e->prop);
     if (e->srange) { free(e->srange->ex); free(e->srange); }
     for (i = 0; i < e->nsub; i++) { free(e->sub[i].tok); free(e->sub[i].vid); }
     free(e->sub);
@@ -1212,6 +1214,7 @@ static long cons_entry_bytes(const Cons *e) {
     for (i = 0; i < e->nptok; i++) n += (long)strlen(e->ptok[i]) + 1;
     if (e->adec) n += (long)strlen(e->adec) + 1;
     if (e->tostr) n += (long)strlen(e->tostr) + 1;
+    if (e->prop) n += (long)strlen(e->prop) + 1;
     if (e->srange) n += (long)sizeof(SearchRange) + (long)e->srange->nex * (long)sizeof(double);
     n += (long)e->nsub * (long)sizeof(SubFacet);
     for (i = 0; i < e->nsub; i++)
@@ -1307,6 +1310,13 @@ static int g_ex_contra_any;
 static int g_pin_any;
 /* …and the type facet latch (tyf_out_of). */
 static int g_type_facet_any;
+/* …and the proposal latch: this path has filed a `prop` (concolic_propose_step). */
+static int g_prop_any;
+/* The running flow's proposal still to compose (concolic_propose) and the base row's source it is for, both
+   owned. Per flow, carried by the blob, so it is composed in the world that asked for it. */
+static ConcolicCompose *g_prop_pending;
+static char *g_prop_src;
+static ConcolicCompose *prop_pending_copy(const ConcolicCompose *c);
 
 /* FNV-1a over a constraint key. */
 static uint32_t cons_hash(const char *k) {
@@ -1590,6 +1600,8 @@ static Cons *cons_entry(const char *key) {
     g_pins[g_pins_n].tostr = (below && below->tostr) ? reclaim_strdup(below->tostr) : NULL;
     CHECK(!(below && below->tostr) || g_pins[g_pins_n].tostr,
           "concolic: OOM copying an inherited ToString determination");
+    g_pins[g_pins_n].prop = (below && below->prop) ? reclaim_strdup(below->prop) : NULL;
+    CHECK(!(below && below->prop) || g_pins[g_pins_n].prop, "concolic: OOM copying an inherited proposal");
     g_pins[g_pins_n].types_out = below ? below->types_out : 0;
     g_pins[g_pins_n].lang_in = below ? below->lang_in : 0;
     g_pins[g_pins_n].lang_out = below ? below->lang_out : 0;
@@ -2201,7 +2213,11 @@ void concolic_clear_pins(void) {
     g_mint_ord = 0;
     g_env_read = 0;
     memset(g_env_calls, 0, sizeof g_env_calls);
-    g_ex_contra_any = g_pin_any = g_type_facet_any = 0;
+    g_ex_contra_any = g_pin_any = g_type_facet_any = g_prop_any = 0;
+    concolic_compose_free(g_prop_pending);
+    free(g_prop_src);
+    g_prop_pending = NULL;
+    g_prop_src = NULL;
     mint_examples_clear();
 }
 
@@ -2216,7 +2232,8 @@ unsigned concolic_env_read(void) { return g_env_read; }
    is named after flow.h's `pin_blob` slot; its content is this component's. `head` is a parked flow's head
    (NULL in a fork's blob), with its `head_bytes` as the census counts them. */
 typedef struct {
-    ConsSeg *seg; int delivered; uint32_t mint_ord, env_calls[CONCOLIC_ENV_CALL_N]; unsigned env_read; uint8_t ex_contra_any, pin_any, type_facet_any;
+    ConsSeg *seg; int delivered; uint32_t mint_ord, env_calls[CONCOLIC_ENV_CALL_N]; unsigned env_read; uint8_t ex_contra_any, pin_any, type_facet_any, prop_any;
+    ConcolicCompose *prop_pending; char *prop_src;   /* the pending proposal, owned (concolic_propose) */
     Cons *head; int head_n, head_cap; int *head_hash; int head_hash_cap; long head_bytes;
     int *head_wit; int head_wit_n, head_wit_cap;   /* the head's witness list, with the head */
     int rest;   /* a written stub's: it holds no reach on `seg` (concolic_pins_blob_rest) */
@@ -2225,7 +2242,8 @@ typedef struct {
 size_t concolic_pins_blob_blocks(const void *blob) {
     const PinBlob *b = blob;
 
-    return c_alloc_block(b) + c_alloc_block(b->head) + c_alloc_block(b->head_hash) + c_alloc_block(b->head_wit);
+    return c_alloc_block(b) + c_alloc_block(b->head) + c_alloc_block(b->head_hash) + c_alloc_block(b->head_wit) +
+           (b->prop_pending ? concolic_compose_bytes(b->prop_pending) : 0) + c_alloc_block(b->prop_src);
 }
 
 void *concolic_pins_suspend(void) {
@@ -2242,7 +2260,10 @@ void *concolic_pins_suspend(void) {
     memcpy(b->env_calls, g_env_calls, sizeof b->env_calls);
     b->env_read = g_env_read;
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
-    b->type_facet_any = (uint8_t)g_type_facet_any;
+    b->type_facet_any = (uint8_t)g_type_facet_any; b->prop_any = (uint8_t)g_prop_any;
+    b->prop_pending = prop_pending_copy(g_prop_pending);
+    b->prop_src = NULL;
+    if (g_prop_src) { b->prop_src = reclaim_strdup(g_prop_src); CHECK(b->prop_src, "concolic: OOM forking a proposal"); }
     if (g_pins_n == 0) {
         /* Nothing learned since the last freeze: the blob is one more reference on the chain the flow
            already stands on, so two forks with no write between push no empty segment. */
@@ -2305,7 +2326,9 @@ void *concolic_pins_park(void) {
     memcpy(b->env_calls, g_env_calls, sizeof b->env_calls);
     b->env_read = g_env_read;
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
-    b->type_facet_any = (uint8_t)g_type_facet_any;
+    b->type_facet_any = (uint8_t)g_type_facet_any; b->prop_any = (uint8_t)g_prop_any;
+    b->prop_pending = g_prop_pending; b->prop_src = g_prop_src;   /* moved */
+    g_prop_pending = NULL; g_prop_src = NULL;
     DCHECK(g_pins != NULL || (g_pins_n == 0 && g_pins_hash == NULL),
            "the running flow's constraint head holds entries or an index with no entry array");
     b->seg = g_pins_base;                      /* the flow's reference and reach on its chain, moved */
@@ -2347,6 +2370,10 @@ void concolic_pins_resume(void *blob) {
     memcpy(g_env_calls, b->env_calls, sizeof g_env_calls);
     g_env_read = b->env_read;
     g_ex_contra_any = b->ex_contra_any; g_pin_any = b->pin_any; g_type_facet_any = b->type_facet_any;
+    g_prop_any = b->prop_any;
+    /* Copied, as `seg` keeps its reference: a fork's blob is resumed by each flow it seeds. */
+    g_prop_pending = prop_pending_copy(b->prop_pending);
+    if (b->prop_src) { g_prop_src = reclaim_strdup(b->prop_src); CHECK(g_prop_src, "concolic: OOM resuming a proposal"); }
     mint_examples_install(b->mx);   /* the blob keeps its own reference until it is freed, as it does `seg` */
 }
 /* A constraint that has learned nothing, for a flow that resumes without having run in this session (the cold
@@ -2364,7 +2391,8 @@ void *concolic_pins_blob_empty(void) {
     /* Nothing delivered either: the flow replays from the baseline and the substitution happens again in this
        session. */
     b->delivered = 0;
-    b->ex_contra_any = b->pin_any = b->type_facet_any = 0;   /* the replay raises them again */
+    b->ex_contra_any = b->pin_any = b->type_facet_any = b->prop_any = 0;   /* the replay raises them again */
+    b->prop_pending = NULL; b->prop_src = NULL;   /* …and proposes again at the arm that asked */
     /* Nothing minted: the replay re-creates every value it named in the same order, so a carried count would
        shift every name off the one it recorded and every replayed question would miss its key. */
     b->mint_ord = 0;
@@ -2381,6 +2409,8 @@ void concolic_pins_blob_free(void *blob) {
     if (b->seg && !b->rest) cons_seg_reach_drop(b->seg);
     cons_seg_unref(b->seg);
     mint_examples_release(b->mx);
+    concolic_compose_free(b->prop_pending);
+    free(b->prop_src);
     free(b);
 }
 
@@ -2438,6 +2468,7 @@ static void pin_cons(PinBytes *o, const Cons *e) {
     PIN_PUT(o, e->truth); PIN_PUT(o, e->truth_seen); PIN_PUT(o, e->ex_contra);
     pin_str(o, e->adec); PIN_PUT(o, e->adec_arm); PIN_PUT(o, e->adec_what); PIN_PUT(o, e->adec_neg);
     pin_str(o, e->tostr);
+    pin_str(o, e->prop);
     PIN_PUT(o, e->types_out); PIN_PUT(o, e->lang_in); PIN_PUT(o, e->lang_out);
     has = e->srange != NULL; PIN_PUT(o, has);
     if (has) {
@@ -2538,6 +2569,7 @@ static void pin_gcons(PinIn *in, Cons *e) {
     PIN_GET(in, e->truth); PIN_GET(in, e->truth_seen); PIN_GET(in, e->ex_contra);
     e->adec = pin_gstr(in); PIN_GET(in, e->adec_arm); PIN_GET(in, e->adec_what); PIN_GET(in, e->adec_neg);
     e->tostr = pin_gstr(in);
+    e->prop = pin_gstr(in);
     PIN_GET(in, e->types_out); PIN_GET(in, e->lang_in); PIN_GET(in, e->lang_out);
     PIN_GET(in, has);
     if (has && !in->bad) {
@@ -2620,6 +2652,20 @@ uint8_t *concolic_pins_blob_write(const void *blob, size_t *len) {
     PinBytes o = { 0 };
     PIN_PUT(&o, b->delivered); PIN_PUT(&o, b->mint_ord); PIN_PUT(&o, b->env_calls); PIN_PUT(&o, b->env_read);
     PIN_PUT(&o, b->ex_contra_any); PIN_PUT(&o, b->pin_any); PIN_PUT(&o, b->type_facet_any);
+    PIN_PUT(&o, b->prop_any);
+    pin_str(&o, b->prop_src);
+    if (b->prop_pending) {
+        uint8_t *cb = NULL;
+        size_t cn = 0;
+        uint32_t l;
+
+        concolic_compose_write(b->prop_pending, &cb, &cn);
+        l = (uint32_t)cn;
+        CHECK((size_t)l == cn, "concolic: a pending proposal is too large to write");
+        PIN_PUT(&o, l);
+        pin_put(&o, cb, cn);
+        free(cb);
+    }
     PIN_PUT(&o, b->head_cap);
     pin_entries(&o, b->head, b->head_n, b->head_hash, b->head_hash_cap);
     CHECK(!o.bad, "concolic: OOM writing a path constraint in the cross-session form");
@@ -2745,10 +2791,27 @@ void *concolic_pins_blob_read(const uint8_t *bytes, size_t len, void *seg) {
     memset(b, 0, sizeof *b);
     PIN_GET(&in, b->delivered); PIN_GET(&in, b->mint_ord); PIN_GET(&in, b->env_calls); PIN_GET(&in, b->env_read);
     PIN_GET(&in, b->ex_contra_any); PIN_GET(&in, b->pin_any); PIN_GET(&in, b->type_facet_any);
+    PIN_GET(&in, b->prop_any);
+    b->prop_src = pin_gstr(&in);
+    if (b->prop_src && !in.bad) {
+        uint32_t l = 0;
+        const uint8_t *cp;
+
+        PIN_GET(&in, l);
+        if (in.bad || (size_t)(in.end - in.p) < l) {
+            in.bad = 1;
+        } else {
+            cp = in.p;
+            b->prop_pending = concolic_compose_read(&cp, in.p + l);
+            in.p += l;
+        }
+    }
     PIN_GET(&in, b->head_cap);
     e = pin_gentries(&in, &n, &hash, &cap);
     if (in.bad || in.p != in.end || b->head_cap < n) {
         if (e) { for (int i = 0; i < n; i++) cons_entry_free(&e[i]); free(e); free(hash); }
+        concolic_compose_free(b->prop_pending);
+        free(b->prop_src);
         free(b);
         return NULL;
     }
@@ -4744,7 +4807,8 @@ static void head_reserve(HeadBuf *h, size_t n)
    ASCII. Next diff builds: lookarounds as alternating members of the product, and an alphabet of the class
    representatives of every unit the source carries. Absence shows as: a verification of a witness gated by
    such a program never raised to verified. */
-static LREDomain *domain_of(const char *recv, uint32_t lead, int open_tail, const uint32_t *pairs, int npairs)
+static LREDomain *domain_of(const char *recv, uint32_t lead, int open_tail, const uint32_t *pairs, int npairs,
+                            int *unread)
 {
     static const char pref[] = "xabcdefghijklmnopqrstuvwyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const SubFacet *fs = NULL;
@@ -4755,9 +4819,12 @@ static LREDomain *domain_of(const char *recv, uint32_t lead, int open_tail, cons
 
     CHECK(d, "concolic: OOM beginning a string domain");
     if (recv) { fs = sub_read(recv, &n); rx = rx_read(recv, &nr); }
-    for (int i = 0; i < nr; i++)
-        CHECK(lre_domain_add_program(d, rx[i].prog, (int)rx[i].len, rx[i].holds) >= 0,
-              "concolic: OOM adding a program to a string domain");
+    for (int i = 0; i < nr; i++) {
+        int r = lre_domain_add_program(d, rx[i].prog, (int)rx[i].len, rx[i].holds);
+
+        CHECK(r >= 0, "concolic: OOM adding a program to a string domain");
+        if (!r && unread) (*unread)++;
+    }
     for (int i = 0; i < n; i++) {
         uint32_t u[256], k = 0;
         const unsigned char *t = (const unsigned char *)fs[i].tok;
@@ -4784,6 +4851,14 @@ static LREDomain *domain_of(const char *recv, uint32_t lead, int open_tail, cons
             if (carried && !seen && c >= 0x20) alpha[na++] = c;
         }
     CHECK(lre_domain_set_alphabet(d, alpha, na) >= 0, "concolic: OOM setting a string domain's alphabet");
+    /* An equality's failing arm against "" is the one exclusion the product holds as a member. */
+    if (recv) {
+        int ne = 0;
+        const char *const *ex = concolic_excluded(recv, &ne);
+
+        for (int i = 0; i < ne; i++)
+            if (!*ex[i]) { lre_domain_set_nonempty(d); break; }
+    }
     return d;
 }
 
@@ -4876,14 +4951,14 @@ void concolic_compose_free(ConcolicCompose *c)
    the facets the path filed on the value get(name) answered (`vid`), else a filler. With a `root` the payload
    rides this base, so a tuple the delivery itself carries is left out (tuple_delivered); with none, every held
    tuple is composed. NULL where a member holds a unit the alphabet cannot spell, which admits no value. */
-static ConcolicCompose *compose_capture(int row, const char *root, int open_tail)
+static ConcolicCompose *compose_capture(int row, const char *root, int open_tail, int *unread)
 {
     int nt = 0;
     const SubFacet *ts;
     char pre = g_srcs[row].prefix, *ident = base_read_ident(row);
     uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
     LREDomain *d = domain_of(ident, pre ? (uint32_t)(unsigned char)pre : LRE_DOMAIN_NO_LEAD, open_tail, pairs,
-                             row_units(row, pairs));
+                             row_units(row, pairs), unread);
     ConcolicCompose *c;
 
     free(ident);
@@ -4918,7 +4993,7 @@ static ConcolicCompose *compose_capture(int row, const char *root, int open_tail
             /* The serializer encodes every unit, so the value's own alphabet is every printable one. */
             const uint32_t any[2] = { 0x20, 0x7E };
 
-            if (!(t->dom = domain_of(ts[i].vid, LRE_DOMAIN_NO_LEAD, 0, any, 1))) {
+            if (!(t->dom = domain_of(ts[i].vid, LRE_DOMAIN_NO_LEAD, 0, any, 1, unread))) {
                 concolic_compose_free(c);
                 return NULL;
             }
@@ -5192,6 +5267,199 @@ size_t concolic_compose_bytes(const ConcolicCompose *c)
     return n;
 }
 
+/* A copy of the pending proposal `c` (NULL for none), through its written state. */
+static ConcolicCompose *prop_pending_copy(const ConcolicCompose *c)
+{
+    uint8_t *b = NULL;
+    size_t n = 0;
+    const uint8_t *p;
+    ConcolicCompose *out;
+
+    if (!c) return NULL;
+    concolic_compose_write(c, &b, &n);
+    p = b;
+    out = concolic_compose_read(&p, b + n);
+    CHECK(p == b + n, "concolic: a proposal's state read back short of what was written");
+    free(b);
+    return out;
+}
+
+/* Whether base row `row` is a component of the victim's own address that a getter reads (§7.2.4's search and
+   hash): the rows whose string domain proposes. */
+static int propose_base(int row)
+{
+    return row >= 0 && !g_srcs[row].parent && g_srcs[row].deliver == SRC_DELIVER_ADDRESS && g_srcs[row].prefix &&
+           facet_row(row) != row;
+}
+
+/* The base row whose getter read is the value with identity `read`, or -1. */
+static int propose_row(const char *read)
+{
+    for (int row = 0; row < g_srcs_n; row++) {
+        char *ident;
+        int hit;
+
+        if (!propose_base(row)) continue;
+        ident = base_read_ident(row);
+        hit = !strcmp(ident, read);
+        free(ident);
+        if (hit) return row;
+    }
+    return -1;
+}
+
+/* A candidate's or a verification's world answers its source with the delivery, which is its input: no proposal
+   is made there. */
+char *concolic_propose_read(JSValueConst v)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+    const Flow *f = flow_running();
+    const char *base;
+    int row;
+
+    if (!c || !c->root || !f || f->cand_src || root_declared_count(c->root) != 1) return NULL;
+    base = concolic_delivery_base(c->root);
+    row = base ? src_row(base, strlen(base)) : -1;
+    return propose_base(row) ? base_read_ident(row) : NULL;
+}
+
+int concolic_read_facets(const char *read)
+{
+    int ns = 0, nr = 0;
+
+    sub_read(read, &ns);
+    rx_read(read, &nr);
+    return ns + nr;
+}
+
+/* The proposal this path filed for `src`, dropped. */
+static void prop_drop(const char *src)
+{
+    const Cons *e = cons_lookup(src);
+    Cons *w;
+
+    if (!e || !e->prop) return;
+    w = cons_entry(src);
+    free(w->prop);
+    w->prop = NULL;
+}
+
+/* `val` (consumed) filed as `src`'s proposal. */
+static void prop_file(const char *src, char *val)
+{
+    Cons *e = cons_entry(src);
+
+    free(e->prop);
+    e->prop = val;
+}
+
+/* The composition is captured here, from every facet this path filed on the read, and searched later as the flow's
+   own work. Named residual. Not covered: a program the domain cannot read (a lookaround, a backreference), and a
+   facet this path filed on a derivation of the read (`location.hash.slice(1)`), neither of which the witness is
+   checked against without re-running the program that read it. Next diff builds: the proposal delivered at the
+   component from the baseline, so the page's own operations decide every arm. Absence shows as: a read with such a
+   facet answers no example on the arm, and core/dom/document.c's unknown-address DFAIL names an address over it. */
+void concolic_propose(const char *read, int nonempty)
+{
+    int row = propose_row(read), unread = 0;
+    ConcolicCompose *c;
+
+    DCHECKF(row >= 0, "a proposal was asked over `%s`, which is no getter read of an address component", read);
+    if (row < 0) return;
+    prop_drop(g_srcs[row].src);
+    prop_drop(g_srcs[facet_row(row)].src);
+    concolic_compose_free(g_prop_pending);
+    free(g_prop_src);
+    g_prop_pending = NULL;
+    g_prop_src = NULL;
+    c = compose_capture(row, NULL, 0, &unread);
+    if (c && nonempty) lre_domain_set_nonempty(c->base);
+    if (!c || unread) {
+        concolic_compose_free(c);
+        return;
+    }
+    g_prop_pending = c;
+    g_prop_src = reclaim_strdup(g_srcs[row].src);
+    CHECK(g_prop_src, "concolic: OOM naming a proposal's component");
+}
+
+int concolic_propose_pending(void) { return g_prop_pending != NULL; }
+
+/* The getter answers the component's prefix and value, or "" for an empty one (§7.2.4's search and hash getters
+   step 2). A witness the path excluded by an equality is refused: the domain holds no member for a whole value
+   the String must not be, "" apart. Filing it is the engine choosing bytes, so the path is marked pinned as a
+   pin's is. */
+int concolic_propose_step(void)
+{
+    char *val, *got, *read;
+    const char *const *ex;
+    int row, n = 0, excluded = 0;
+    size_t vn;
+
+    DCHECK(g_prop_pending != NULL && g_prop_src != NULL, "a proposal was stepped with none pending");
+    if (!concolic_compose_step(g_prop_pending)) return 0;
+    val = concolic_compose_result(g_prop_pending);
+    concolic_compose_free(g_prop_pending);
+    g_prop_pending = NULL;
+    row = src_row(g_prop_src, strlen(g_prop_src));
+    DCHECKF(propose_base(row), "a proposal composed for `%s`, which is no getter-read address component",
+            g_prop_src);
+    if (val && propose_base(row)) {
+        vn = strlen(val);
+        got = reclaim_malloc(vn + 2);
+        CHECK(got, "concolic: OOM spelling a proposal's getter read");
+        got[0] = vn ? g_srcs[row].prefix : 0;
+        memcpy(got + (vn ? 1 : 0), val, vn + 1);
+        read = base_read_ident(row);
+        ex = concolic_excluded(read, &n);
+        for (int i = 0; i < n; i++) excluded |= !strcmp(ex[i], got);
+        free(read);
+        if (!excluded) {
+            prop_file(g_srcs[row].src, val);
+            prop_file(g_srcs[facet_row(row)].src, got);
+            val = got = NULL;
+            g_prop_any = 1;
+            flow_mark_pinned_value();
+        }
+        free(got);
+    }
+    free(val);
+    free(g_prop_src);
+    g_prop_src = NULL;
+    return 1;
+}
+
+#if APICLIENT_DEV
+/* Whether `a` and `b` are both Strings of the same code units. */
+static int str_value_eq(JSContext *ctx, JSValueConst a, JSValueConst b)
+{
+    const char *x, *y;
+    size_t xn, yn;
+    int eq;
+
+    if (!JS_IsString(a) || !JS_IsString(b)) return 0;
+    x = JS_ToCStringLen(ctx, &xn, a);
+    y = JS_ToCStringLen(ctx, &yn, b);
+    CHECK(x && y, "concolic: OOM comparing two Strings");
+    eq = xn == yn && !memcmp(x, y, xn);
+    JS_FreeCString(ctx, x);
+    JS_FreeCString(ctx, y);
+    return eq;
+}
+#endif
+
+/* The example `src`'s proposal gives a read of it, or JS_UNINITIALIZED where this path filed none. */
+static JSValue prop_of(JSContext *ctx, const char *src)
+{
+    const Cons *e;
+    JSValue v;
+
+    if (!g_prop_any || !src || !(e = cons_lookup(src)) || !e->prop) return JS_UNINITIALIZED;
+    v = JS_NewString(ctx, e->prop);
+    CHECK(!JS_IsException(v), "concolic: OOM spelling a proposal");
+    return v;
+}
+
 char *concolic_compose_ident(const ConcolicCompose *c)
 {
     static const char hex[] = "0123456789abcdef";
@@ -5243,14 +5511,14 @@ ConcolicCompose *concolic_compose_head(const char *root)
 {
     int row = url_base_row(root);
 
-    return row >= 0 && base_faceted(row, NULL) ? compose_capture(row, root, 1) : NULL;
+    return row >= 0 && base_faceted(row, NULL) ? compose_capture(row, root, 1, NULL) : NULL;
 }
 
 ConcolicCompose *concolic_compose_value(const char *root)
 {
     int row = url_base_row(root), prog = 0;
 
-    return row >= 0 && base_faceted(row, &prog) && prog ? compose_capture(row, NULL, 0) : NULL;
+    return row >= 0 && base_faceted(row, &prog) && prog ? compose_capture(row, NULL, 0, NULL) : NULL;
 }
 
 
@@ -5513,7 +5781,7 @@ int concolic_path_heads(const char *root, void (*cb)(void *ud, const char *src, 
         if (c && c->val) continue;   /* …or one on the getter row the page compared */
         /* A base row's gate is its component's bytes, which its composition answers. */
         found++;
-        cb(ud, g_srcs[i].src, compose_capture(i, NULL, 1));
+        cb(ud, g_srcs[i].src, compose_capture(i, NULL, 1, NULL));
     }
     return found;
 }
@@ -11340,7 +11608,11 @@ void concolic_free(JSContext *ctx)
     free(g_keynames);      g_keynames = NULL;      g_keynames_n = g_keynames_cap = 0;
     free(g_keynames_hash); g_keynames_hash = NULL; g_keynames_hash_cap = 0;
     /* The running flow's three latches and its mint examples, which no flow holds once the agent ends. */
-    g_ex_contra_any = g_pin_any = g_type_facet_any = 0;
+    g_ex_contra_any = g_pin_any = g_type_facet_any = g_prop_any = 0;
+    concolic_compose_free(g_prop_pending);
+    free(g_prop_src);
+    g_prop_pending = NULL;
+    g_prop_src = NULL;
     mint_examples_clear();
 }
 
@@ -11500,9 +11772,9 @@ static int mint_example_pinned(const char *src, const char *root) {
     size_t n;
     const Cons *e;
 
-    if (!g_pin_any) return 0;
+    if (!g_pin_any && !g_prop_any) return 0;
     if (!root) return 1;   /* no member to ask about, so any pin on the path may be one of its operands' */
-    if (src && (e = cons_find(src)) && e->val) return 1;
+    if (src && (e = cons_find(src)) && (e->val || e->prop)) return 1;
     for (int i = 0; root_member(root, i, &p, &n); i++) {
         char *one = malloc(n + 1);
         int pinned;
@@ -11510,7 +11782,7 @@ static int mint_example_pinned(const char *src, const char *root) {
         CHECK(one, "concolic: OOM naming a root member for the mint-example record");
         memcpy(one, p, n);
         one[n] = '\0';
-        pinned = (e = cons_find(one)) && e->val;
+        pinned = (e = cons_find(one)) && (e->val || e->prop);
         free(one);
         if (pinned) return 1;
     }
@@ -11691,6 +11963,22 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
         if (!JS_IsUninitialized(pv)) {
             JS_FreeValue(ctx, example);
             return pv;
+        }
+        /* A proposed source stays unknown and reads its proposal as its example. A getter computed its example
+           from its component's read, which answered the component's proposal: the two are one witness. */
+        pv = prop_of(ctx, src);
+        if (!JS_IsUninitialized(pv)) {
+#if APICLIENT_DEV
+            APICLIENT_UNPRICED_BLOCK {
+                int row = src_row(src, strlen(src));
+
+                DCHECKF(row < 0 || !g_srcs[row].getter || str_value_eq(ctx, pv, example),
+                        "the getter `%s` computed an example from its component's proposal that is not the "
+                        "proposal the string domain filed for its read", src);
+            }
+#endif
+            JS_FreeValue(ctx, example);
+            example = pv;
         }
         /* A co-source of the candidate's search answers the bytes it holds in this world: the value an
            attacker's reproduction leaves it at. Pinned, so every later read and branch agrees with them, and so
@@ -11947,6 +12235,13 @@ static ConcolicExState example_state_of(const Concolic *c, const Cons **ppin)
            arm without writing a value, so an entry is often present with nothing pinned (`pin_of`'s test). */
         if (p && p->val) { *ppin = p; return CONCOLIC_EX_DETERMINED; }
     }
+    /* A source this path's string domain proposed an example for answers it in place of the one it contradicted
+       (concolic_propose_step), handed back as the entry holding it. */
+    if (g_prop_any && c->src_self && CSRC(c)) {
+        const Cons *p = cons_lookup(CSRC(c));
+
+        if (p && p->prop) { *ppin = p; return CONCOLIC_EX_HELD; }
+    }
     if (!c->ex_has) return CONCOLIC_EX_NONE;
     if (g_ex_contra_any && c->ident) {
         const Cons *e = cons_lookup(c->ident);
@@ -11994,6 +12289,12 @@ static int record_example(JSContext *ctx, const Concolic *c, JSValue *out)
                "the example state answered HELD for a value that carries no concolic record — HELD is a claim "
                "about a record's own `example` field, so an operand with no record can only be NONE and this "
                "arm would be reading one that does not exist");
+        if (pin) {
+            DCHECK(pin->prop != NULL, "the example state answered HELD with an entry that holds no proposal");
+            *out = JS_NewString(ctx, pin->prop);
+            CHECK(!JS_IsException(*out), "concolic: OOM spelling a proposal");
+            return 1;
+        }
         *out = JS_DupValue(ctx, c->example);
         return 1;
     /* No bytes to show. NONE (nothing was computed) and CONTRADICTED (a gate on this path disproved it) owe a

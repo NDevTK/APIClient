@@ -2342,8 +2342,8 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
                          const char *site) {
     const char *src = NULL, *tok = NULL;
     ConcolicLit tok_kind = CONCOLIC_LIT_NONE;
-    char *key;
-    int op, forked = 0, arm, real, neg, eq_holds, eq_fails, forced_arm, pinned = 0, refined, slot;
+    char *key, *pread;
+    int op, forked = 0, arm, real, neg, eq_holds, eq_fails, forced_arm, pinned = 0, refined, slot, pfacets;
 
     if (!g_running || !concolic_is(cond)) return -1;   /* not a forced-exec branch on a concolic value */
     DCHECK(!JS_FlowInCompileStint(),
@@ -2384,6 +2384,9 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
                          "does, and that is a Boolean");
         refined = 1;
     }
+    /* The address component whose string domain answers this question, and the facets its read held before it. */
+    pread = concolic_propose_read(cond);
+    pfacets = pread ? concolic_read_facets(pread) : 0;
     slot = g_c;
     arm = decide_arm(ctx, key, cond, NULL, -1, restartable, nonforking, real, refined, &forked, site);
     /* Whether that fork was taken over a subject this flow had already proved (see the counter). Raised here,
@@ -2503,6 +2506,24 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     concolic_search_facet(cond, arm);
     /* A branch over a RegExp match's result files what the match fixes on its subject. */
     concolic_match_facet(cond, arm);
+    /* An arm the component's observed example contradicts, over a question whose answer this path filed on the
+       component's read (an equality's failing arm, the read's own truthy arm, a substring or program facet), has
+       the read's string domain propose the component's example before the flow's next opcode (CLAUDE.md's solver
+       half: the domain proposes an example for each arm at the unknown's source).
+       Named residual. Not covered: a ToBoolean over the read's negation (`if (!location.hash)`), whose subject is
+       the negation's value. Next diff builds: the negation's operand named as the read. Absence shows as: an
+       address over the read on that arm answers no example. */
+    if (pread) {
+        const char *sid = concolic_cmp_subject_ident(cond), *vid = concolic_ident_c(cond);
+        int truthy = op == OPCMP_NONE && neg == 0 && arm == 1 && vid && !strcmp(vid, pread);
+        int on_read = (eq_fails && sid && !strcmp(sid, pread)) || truthy || concolic_read_facets(pread) > pfacets;
+
+        if (forced_arm && on_read) {
+            concolic_propose(pread, truthy);
+            if (concolic_propose_pending()) JS_RequestFlowYield();
+        }
+        free(pread);
+    }
     /* Named residual: a bare truthiness gate narrows and is recorded under a key the @H surface cannot look up.
        Not covered: a condition that is the unknown itself (`if (cfg.admin)`), for which concolic_cmp,
        concolic_rel and concolic_strpred all answer nothing, though §7.1.2 "ToBoolean ( arg )" narrows it. The

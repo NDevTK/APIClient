@@ -103,6 +103,8 @@ LREDomain *lre_domain_new(uint32_t lead, bool open_tail);
 int lre_domain_add_program(LREDomain *d, const uint8_t *bc_buf, int bc_len, bool match);
 int lre_domain_add_token(LREDomain *d, const uint32_t *units, int n, bool holds, bool last, uint32_t start,
                          uint32_t lo, uint32_t hi);
+/* A whole value the String may not be empty: no witness is "" (with a lead, the lead alone already is none). */
+void lre_domain_set_nonempty(LREDomain *d);
 /* The candidate units in preference order; set once, after every member. */
 int lre_domain_set_alphabet(LREDomain *d, const uint32_t *units, int n);
 int lre_domain_step(LREDomain *d);

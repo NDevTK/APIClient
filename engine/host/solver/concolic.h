@@ -303,7 +303,7 @@ unsigned    concolic_operand_types(JSValueConst v);
  * under-claim is the direction nobody discovers by acting on it. */
 typedef enum {
     CONCOLIC_EX_NONE = 0,       /* no example, or the operand is not a concolic — both arms stay open */
-    CONCOLIC_EX_HELD,           /* an example this flow has not contradicted */
+    CONCOLIC_EX_HELD,           /* an example this flow has not contradicted, or its source's proposal */
     CONCOLIC_EX_DETERMINED,     /* concretize-on-pin: this flow's own equality proved the value */
     CONCOLIC_EX_CONTRADICTED    /* an example THIS path's own arm proved wrong */
 } ConcolicExState;
@@ -1630,6 +1630,22 @@ void        concolic_exclude(const char *ident, const char *tok);
    and keeps it; only reads TAKEN AFTER the gate degrade, which is what makes the sentence above true of
    gate-dependent values and false of gate-independent ones. */
 void        concolic_contradict_example(const char *ident);
+/* The identity of the read whose string domain answers for `v`: the getter read of the one URL-carried address
+   component `v`'s root declares, when no candidate delivers that component in this world. Owned; NULL otherwise. */
+char       *concolic_propose_read(JSValueConst v);
+/* How many substring and program facets this flow has filed on the read whose identity is `read`. */
+int         concolic_read_facets(const char *read);
+/* This flow took an arm its source's example contradicts, over the read whose identity is `read`
+   (concolic_propose_read), and every fact that arm proved about the read is filed on it: the string domain of
+   that read proposes the component's example, composed as the flow's next work (concolic_propose_step) before
+   its next opcode; `nonempty` where the arm proved the read is not "". Clears the example an earlier proposal
+   gave the component. */
+void        concolic_propose(const char *read, int nonempty);
+int         concolic_propose_pending(void);
+/* Runs the pending proposal's next units as the running flow's work: 1 once composed and installed, 0 when the
+   policy took the thread. Installed, every read of the component and of its getter, and every value this flow
+   holds of either, answers the proposal as its example (CONCOLIC_EX_HELD). */
+int         concolic_propose_step(void);
 /* What this flow has proven the value whose identity is `ident` is not — borrowed, valid until the running flow's
    constraint next grows, and `*n` is 0 with a NULL return when the flow proved nothing about it. That is a
    positive statement (no equality gate over this value took its false arm on the path that built this request). */
