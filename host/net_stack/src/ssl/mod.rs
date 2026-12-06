@@ -9,6 +9,23 @@ pub mod key_share;
 pub mod s3_both;
 pub mod s3_pkt;
 pub mod ssl_aead_ctx;
+pub mod ssl_cert;
 pub mod ssl_config;
+pub mod ssl_privkey;
+pub mod ssl_transcript;
 pub mod tls13_enc;
 pub mod tls_record;
+
+/// Named vectors in a testdata file: one `name hex` pair per line, `#` lines commenting.
+#[cfg(test)]
+pub(crate) fn test_vector(file: &str, name: &str) -> Vec<u8> {
+    let line = file
+        .lines()
+        .find(|l| l.split(' ').next() == Some(name))
+        .unwrap_or_else(|| panic!("{name} is not in the file"));
+    let hex = line.split(' ').nth(1).expect("a vector has bytes");
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+        .collect()
+}

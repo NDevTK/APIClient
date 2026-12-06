@@ -77,7 +77,168 @@ impl<'a> Cbs<'a> {
     pub fn get_u24_length_prefixed(&mut self) -> Option<Cbs<'a>> {
         self.get_length_prefixed(3)
     }
+
+    /// CBS_get_last_u8.
+    pub fn get_last_u8(&mut self) -> Option<u8> {
+        let (&last, rest) = self.data.split_last()?;
+        self.data = rest;
+        Some(last)
+    }
+
+    /// CBS_get_asn1_oid_component: one base-128 component, minimally encoded and at most 64 bits.
+    fn get_asn1_oid_component(&mut self) -> Option<u64> {
+        let saved = *self;
+        let mut v: u64 = 0;
+        loop {
+            let Some(b) = self.get_u8() else {
+                *self = saved;
+                return None;
+            };
+            if v >> (64 - 7) != 0 || (v == 0 && b == 0x80) {
+                *self = saved;
+                return None;
+            }
+            v = (v << 7) | u64::from(b & 0x7f);
+            if b & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+    }
+
+    /// parse_asn1_tag: an identifier octet and, for tag numbers of 31 or more, the high-tag-number form
+    /// (X.690 §8.1.2 Identifier octets). Tag [UNIVERSAL 0] is reserved and refused.
+    fn parse_asn1_tag(&mut self) -> Option<Asn1Tag> {
+        let tag_byte = self.get_u8()?;
+        let mut tag = (u32::from(tag_byte) & 0xe0) << CBS_ASN1_TAG_SHIFT;
+        let mut number = u32::from(tag_byte & 0x1f);
+        if number == 0x1f {
+            let v = self.get_asn1_oid_component()?;
+            if v > u64::from(CBS_ASN1_TAG_NUMBER_MASK) || v < 0x1f {
+                return None;
+            }
+            number = v as u32;
+        }
+        tag |= number;
+        if tag & !CBS_ASN1_CONSTRUCTED == 0 {
+            return None;
+        }
+        Some(tag)
+    }
+
+    /// CBS_get_any_asn1_element under DER (X.690 §10.1 Length forms): the whole element, its tag and its
+    /// header length. Indefinite and non-minimal lengths, and lengths of more than four octets, are refused.
+    pub fn get_any_asn1_element(&mut self) -> Option<(Cbs<'a>, Asn1Tag, usize)> {
+        let mut header = *self;
+        let tag = header.parse_asn1_tag()?;
+        let length_byte = header.get_u8()?;
+        let mut header_len = self.len() - header.len();
+        let len = if length_byte & 0x80 == 0 {
+            usize::from(length_byte)
+        } else {
+            let num_bytes = usize::from(length_byte & 0x7f);
+            if num_bytes == 0 || num_bytes > 4 {
+                return None;
+            }
+            let len = header.get_be(num_bytes)? as usize;
+            if len < 128 || len >> ((num_bytes - 1) * 8) == 0 {
+                return None;
+            }
+            header_len += num_bytes;
+            len
+        };
+        let element = self.get_bytes(header_len.checked_add(len)?)?;
+        Some((Cbs::new(element), tag, header_len))
+    }
+
+    /// cbs_get_asn1: the next element if its tag is `tag`, with or without its header.
+    fn get_asn1_impl(&mut self, tag: Asn1Tag, skip_header: bool) -> Option<Cbs<'a>> {
+        let saved = *self;
+        match self.get_any_asn1_element() {
+            Some((mut element, t, header_len)) if t == tag => {
+                if skip_header {
+                    element.get_bytes(header_len).expect("the header was read");
+                }
+                Some(element)
+            }
+            _ => {
+                *self = saved;
+                None
+            }
+        }
+    }
+
+    /// CBS_get_asn1: the contents of the next element, which must have tag `tag`.
+    pub fn get_asn1(&mut self, tag: Asn1Tag) -> Option<Cbs<'a>> {
+        self.get_asn1_impl(tag, true)
+    }
+
+    /// CBS_get_asn1_element: the next element with its header, which must have tag `tag`.
+    pub fn get_asn1_element(&mut self, tag: Asn1Tag) -> Option<Cbs<'a>> {
+        self.get_asn1_impl(tag, false)
+    }
+
+    /// CBS_peek_asn1_tag.
+    pub fn peek_asn1_tag(&self, tag: Asn1Tag) -> bool {
+        let mut copy = *self;
+        copy.parse_asn1_tag() == Some(tag)
+    }
+
+    /// CBS_get_optional_asn1: the contents of the next element if it has tag `tag`, Some(None) if the next
+    /// element has another tag, and None if an element with that tag does not parse.
+    pub fn get_optional_asn1(&mut self, tag: Asn1Tag) -> Option<Option<Cbs<'a>>> {
+        if self.peek_asn1_tag(tag) {
+            self.get_asn1(tag).map(Some)
+        } else {
+            Some(None)
+        }
+    }
+
+    /// CBS_is_valid_asn1_bitstring: a BIT STRING's contents, whose unused bits number at most 7 and are zero.
+    pub fn is_valid_asn1_bitstring(&self) -> bool {
+        let mut c = *self;
+        match c.get_u8() {
+            Some(0) => true,
+            Some(unused @ 1..=7) => c
+                .get_last_u8()
+                .is_some_and(|last| last & ((1 << unused) - 1) == 0),
+            _ => false,
+        }
+    }
+
+    /// CBS_asn1_bitstring_has_bit: whether bit `bit` (0 the most significant of the first octet) is set.
+    pub fn asn1_bitstring_has_bit(&self, bit: usize) -> bool {
+        let byte_num = (bit >> 3) + 1;
+        let bit_num = 7 - (bit & 7);
+        self.is_valid_asn1_bitstring()
+            && byte_num < self.len()
+            && self.data[byte_num] & (1 << bit_num) != 0
+    }
+
+    /// CBS_is_unsigned_asn1_integer: an INTEGER's contents that are minimal (X.690 §8.3.2) and not negative.
+    pub fn is_unsigned_asn1_integer(&self) -> bool {
+        match self.data {
+            [] => false,
+            [first, ..] if first & 0x80 != 0 => false,
+            [0, second, ..] => second & 0x80 != 0,
+            _ => true,
+        }
+    }
 }
+
+/// A DER tag as BoringSSL's CBS_ASN1_TAG represents it: the class and constructed bits of the identifier
+/// octet shifted to the top byte, over the tag number.
+pub type Asn1Tag = u32;
+const CBS_ASN1_TAG_SHIFT: u32 = 24;
+const CBS_ASN1_TAG_NUMBER_MASK: u32 = (1 << (5 + CBS_ASN1_TAG_SHIFT)) - 1;
+pub const CBS_ASN1_CONSTRUCTED: Asn1Tag = 0x20 << CBS_ASN1_TAG_SHIFT;
+pub const CBS_ASN1_CONTEXT_SPECIFIC: Asn1Tag = 0x80 << CBS_ASN1_TAG_SHIFT;
+pub const CBS_ASN1_BOOLEAN: Asn1Tag = 0x1;
+pub const CBS_ASN1_INTEGER: Asn1Tag = 0x2;
+pub const CBS_ASN1_BITSTRING: Asn1Tag = 0x3;
+pub const CBS_ASN1_OCTETSTRING: Asn1Tag = 0x4;
+pub const CBS_ASN1_NULL: Asn1Tag = 0x5;
+pub const CBS_ASN1_OBJECT: Asn1Tag = 0x6;
+pub const CBS_ASN1_SEQUENCE: Asn1Tag = 0x10 | CBS_ASN1_CONSTRUCTED;
 
 /// A byte string under construction. A length-prefixed child is written through a closure, so its prefix is
 /// filled when the closure returns and no child outlives its parent.
@@ -178,6 +339,56 @@ mod tests {
             c.add_u24_length_prefixed(|c| c.add_u32(0x0102_0304));
         });
         assert_eq!(c.into_bytes(), [0, 10, 2, b'h', b'2', 0, 0, 4, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn der() {
+        use super::*;
+        let mut c = Cbs::new(&[0x30, 0x03, 0x02, 0x01, 0x05, 0xff]);
+        let mut seq = c.get_asn1(CBS_ASN1_SEQUENCE).unwrap();
+        assert_eq!(c.data(), [0xff]);
+        assert!(!seq.peek_asn1_tag(CBS_ASN1_SEQUENCE));
+        assert_eq!(seq.get_asn1(CBS_ASN1_INTEGER).unwrap().data(), [5]);
+        let long = [&[0x04, 0x81, 0x80][..], &[0u8; 128]].concat();
+        assert_eq!(
+            Cbs::new(&long)
+                .get_asn1(CBS_ASN1_OCTETSTRING)
+                .unwrap()
+                .len(),
+            128
+        );
+        for bad in [
+            &[0x04, 0x81, 0x05, 0, 0, 0, 0, 0][..], // a short length in long form
+            &[0x04, 0x82, 0x00, 0x80],              // a leading zero length octet
+            &[0x04, 0x80],                          // indefinite
+            &[0x00, 0x00],                          // [UNIVERSAL 0]
+            &[0x1f, 0x05, 0x00],                    // a low tag number in high form
+            &[0x04, 0x02, 0x00],                    // truncated
+        ] {
+            let mut c = Cbs::new(bad);
+            assert_eq!(c.get_any_asn1_element(), None, "{bad:x?}");
+            assert_eq!(c.len(), bad.len(), "a failed read consumes nothing");
+        }
+        let mut high = Cbs::new(&[0x9f, 0x81, 0x00, 0x00]);
+        assert_eq!(
+            high.get_any_asn1_element().map(|e| e.1),
+            Some(CBS_ASN1_CONTEXT_SPECIFIC | 128)
+        );
+        let mut opt = Cbs::new(&[0x02, 0x01, 0x00]);
+        assert_eq!(opt.get_optional_asn1(CBS_ASN1_CONTEXT_SPECIFIC), Some(None));
+        assert!(Cbs::new(&[0x00]).is_unsigned_asn1_integer());
+        assert!(Cbs::new(&[0x00, 0x80]).is_unsigned_asn1_integer());
+        assert!(!Cbs::new(&[0x00, 0x7f]).is_unsigned_asn1_integer());
+        assert!(!Cbs::new(&[0x80]).is_unsigned_asn1_integer());
+        // KeyUsage digitalSignature (bit 0) and keyEncipherment (bit 2): 03 02 05 a0.
+        let ku = Cbs::new(&[0x05, 0xa0]);
+        assert!(
+            ku.asn1_bitstring_has_bit(0)
+                && ku.asn1_bitstring_has_bit(2)
+                && !ku.asn1_bitstring_has_bit(1)
+        );
+        assert!(!Cbs::new(&[0x05, 0xa1]).is_valid_asn1_bitstring());
+        assert!(!Cbs::new(&[0x08]).is_valid_asn1_bitstring());
     }
 
     #[test]

@@ -16,6 +16,7 @@ use crate::ssl::bytestring::Cbb;
 use crate::ssl::cipher_suites::{tls12_cipher_suites, tls13_cipher_suites};
 use crate::ssl::key_share::SslKeyShare;
 use crate::ssl::ssl_config::{SslConfig, SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION};
+use crate::ssl::ssl_privkey::VERIFY_PREFS;
 
 /// RFC 8446 §4 HandshakeType client_hello.
 const SSL3_MT_CLIENT_HELLO: u8 = 1;
@@ -129,12 +130,6 @@ enum GreaseIndex {
     EchConfigId = 6,
     SignatureAlgorithm,
 }
-
-/// The signature algorithms Chrome verifies (SSLClientSocketImpl::Init's kVerifyPrefs, set with
-/// SSL_set_verify_algorithm_prefs): ML-DSA-44/65/87, then ECDSA P-256, RSA-PSS and PKCS#1 at SHA-256, -384, -512.
-const VERIFY_PREFS: [u16; 11] = [
-    0x0904, 0x0905, 0x0906, 0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601,
-];
 
 /// RFC 8879 §3 CertificateCompressionAlgorithm brotli: the one decompressor net/ssl/cert_compression.cc adds.
 const TLSEXT_CERT_COMPRESSION_BROTLI: u16 = 2;
