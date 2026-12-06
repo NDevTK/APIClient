@@ -2,20 +2,25 @@
 //! names (RFC 8446 §4.2.8 Key Share), keeping the private key until the server's share arrives.
 
 use ml_kem::array::Array;
-use ml_kem::{KeyExport, MlKem768};
+use ml_kem::{Decapsulate, KeyExport, MlKem768};
 use rand_core::CryptoRng;
-use x25519_dalek::{EphemeralSecret, PublicKey};
+use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::ssl::ssl_config::{SSL_GROUP_X25519, SSL_GROUP_X25519_MLKEM768};
+use crate::ssl::tls_record::{Reason, SSL_AD_ILLEGAL_PARAMETER, SslError};
+
+/// FIPS 203's ML-KEM-768 ciphertext and RFC 7748's X25519 public value.
+const MLKEM768_CIPHERTEXT_BYTES: usize = 1088;
+const X25519_PUBLIC_VALUE_LEN: usize = 32;
 
 /// A generated key share and its private key.
 pub enum SslKeyShare {
-    X25519(EphemeralSecret),
+    X25519(StaticSecret),
     /// draft-ietf-tls-ecdhe-mlkem X25519MLKEM768: ML-KEM-768 then X25519 on the wire. The decapsulation key's
     /// expanded form is kilobytes, so it is boxed.
     X25519MlKem768 {
         mlkem: Box<ml_kem::DecapsulationKey<MlKem768>>,
-        x25519: EphemeralSecret,
+        x25519: StaticSecret,
     },
 }
 
@@ -25,7 +30,7 @@ impl SslKeyShare {
     pub fn generate<R: CryptoRng + ?Sized>(group_id: u16, rng: &mut R) -> (Self, Vec<u8>) {
         match group_id {
             SSL_GROUP_X25519 => {
-                let secret = EphemeralSecret::random_from_rng(rng);
+                let secret = StaticSecret::random_from_rng(rng);
                 let public = PublicKey::from(&secret).to_bytes().to_vec();
                 (SslKeyShare::X25519(secret), public)
             }
@@ -34,7 +39,7 @@ impl SslKeyShare {
                 let mut seed = Array::default();
                 rng.fill_bytes(&mut seed);
                 let mlkem = Box::new(ml_kem::DecapsulationKey::<MlKem768>::from_seed(seed));
-                let x25519 = EphemeralSecret::random_from_rng(rng);
+                let x25519 = StaticSecret::random_from_rng(rng);
                 let mut public = mlkem.encapsulation_key().to_bytes().to_vec();
                 public.extend_from_slice(PublicKey::from(&x25519).as_bytes());
                 (SslKeyShare::X25519MlKem768 { mlkem, x25519 }, public)
@@ -43,6 +48,38 @@ impl SslKeyShare {
                 "no key share is built for group {group_id:#06x}: P-256 and P-384 shares arrive with \
                  HelloRetryRequest, which asks for them"
             ),
+        }
+    }
+
+    /// SSLKeyShare::Decap: the shared secret from the server's key_exchange `ciphertext`. A share of the wrong
+    /// length, or an X25519 result of all zeros (RFC 7748 §6.1 Curve25519's check), is illegal_parameter.
+    pub fn decap(&self, ciphertext: &[u8]) -> Result<Vec<u8>, SslError> {
+        let bad_point = SslError::alert(Reason::BAD_ECPOINT, SSL_AD_ILLEGAL_PARAMETER);
+        let x25519 = |secret: &StaticSecret, public: &[u8]| {
+            let public: [u8; X25519_PUBLIC_VALUE_LEN] = public.try_into().map_err(|_| bad_point)?;
+            let shared = secret.diffie_hellman(&PublicKey::from(public));
+            if !shared.was_contributory() {
+                return Err(bad_point);
+            }
+            Ok(shared.to_bytes())
+        };
+        match self {
+            SslKeyShare::X25519(secret) => Ok(x25519(secret, ciphertext)?.to_vec()),
+            SslKeyShare::X25519MlKem768 {
+                mlkem,
+                x25519: secret,
+            } => {
+                if ciphertext.len() != MLKEM768_CIPHERTEXT_BYTES + X25519_PUBLIC_VALUE_LEN {
+                    return Err(bad_point);
+                }
+                let (ct, public) = ciphertext.split_at(MLKEM768_CIPHERTEXT_BYTES);
+                let mut out = mlkem
+                    .decapsulate_slice(ct)
+                    .expect("the ciphertext's length was checked")
+                    .to_vec();
+                out.extend_from_slice(&x25519(secret, public)?);
+                Ok(out)
+            }
         }
     }
 
@@ -67,5 +104,57 @@ mod tests {
         assert_eq!((k.group_id(), b.len()), (SSL_GROUP_X25519_MLKEM768, 1216));
         let (k, b) = SslKeyShare::generate(SSL_GROUP_X25519, &mut rng);
         assert_eq!((k.group_id(), b.len()), (SSL_GROUP_X25519, 32));
+    }
+
+    /// RFC 7748 §6.1's Alice and Bob: each side's decap of the other's public value is the shared secret it
+    /// prints; the all-zero result of a low-order point is refused.
+    #[test]
+    fn x25519_decap() {
+        let hex = |s: &str| -> Vec<u8> {
+            (0..s.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+                .collect()
+        };
+        let alice: [u8; 32] =
+            hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+                .try_into()
+                .unwrap();
+        let bob_public = hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+        let share = SslKeyShare::X25519(StaticSecret::from(alice));
+        assert_eq!(
+            share.decap(&bob_public).unwrap(),
+            hex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
+        );
+        let refused = Err(SslError::alert(
+            Reason::BAD_ECPOINT,
+            SSL_AD_ILLEGAL_PARAMETER,
+        ));
+        assert_eq!(share.decap(&[0; 32]), refused);
+        assert_eq!(share.decap(&bob_public[1..]), refused);
+    }
+
+    /// The hybrid's secret is ML-KEM-768's shared key then X25519's, from a server encapsulating to the share.
+    #[test]
+    fn x25519_mlkem768_decap() {
+        use ml_kem::{Encapsulate, EncapsulationKey};
+        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+        let (share, public) = SslKeyShare::generate(SSL_GROUP_X25519_MLKEM768, &mut rng);
+        let ek = EncapsulationKey::<MlKem768>::new(public[..1184].try_into().unwrap()).unwrap();
+        let (ct, kem_secret) = ek.encapsulate_with_rng(&mut rng);
+        let server = StaticSecret::random_from_rng(&mut rng);
+        let client_x: [u8; 32] = public[1184..].try_into().unwrap();
+        let mut ciphertext = ct.to_vec();
+        ciphertext.extend_from_slice(PublicKey::from(&server).as_bytes());
+        let mut expected = kem_secret.to_vec();
+        expected.extend_from_slice(server.diffie_hellman(&PublicKey::from(client_x)).as_bytes());
+        assert_eq!(share.decap(&ciphertext).unwrap(), expected);
+        assert_eq!(
+            share.decap(&ciphertext[1..]),
+            Err(SslError::alert(
+                Reason::BAD_ECPOINT,
+                SSL_AD_ILLEGAL_PARAMETER
+            ))
+        );
     }
 }

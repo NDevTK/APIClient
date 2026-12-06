@@ -3,6 +3,8 @@
 pub mod bytestring;
 pub mod cipher_suites;
 pub mod client_hello;
+pub mod handshake;
+pub mod handshake_client;
 pub mod key_share;
 pub mod s3_both;
 pub mod s3_pkt;

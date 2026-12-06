@@ -13,6 +13,9 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "=0.4.13"
 apiclient-net-stack = { path = ".." }
+# The key shares a target generates draw from the stack's own CSPRNG, the versions apiclient-net-stack pins.
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+rand_core = "=0.10.1"
 
 [workspace]
 members = ["."]
@@ -20,6 +23,13 @@ members = ["."]
 [[bin]]
 name = "tls_record"
 path = "fuzz_targets/tls_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server_hello"
+path = "fuzz_targets/server_hello.rs"
 test = false
 doc = false
 bench = false

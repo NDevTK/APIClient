@@ -57,7 +57,9 @@ name = "apiclient-net-stack-fuzz"
 version = "0.0.0"
 dependencies = [
  "apiclient-net-stack",
+ "getrandom",
  "libfuzzer-sys",
+ "rand_core",
 ]
 
 [[package]]

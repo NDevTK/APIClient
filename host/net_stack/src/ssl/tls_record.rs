@@ -41,6 +41,7 @@ pub const SSL_AD_DECRYPT_ERROR: u8 = 51;
 pub const SSL_AD_PROTOCOL_VERSION: u8 = 70;
 pub const SSL_AD_INTERNAL_ERROR: u8 = 80;
 pub const SSL_AD_USER_CANCELLED: u8 = 90;
+pub const SSL_AD_UNSUPPORTED_EXTENSION: u8 = 110;
 
 /// The consecutive empty records (kMaxEmptyRecords) and warning alerts (kMaxWarningAlerts) a peer may send
 /// before the connection ends, so a peer cannot keep the reader looping without making progress.
@@ -54,19 +55,26 @@ const K_MAX_WARNING_ALERTS: u8 = 4;
 pub enum Reason {
     BAD_ALERT,
     BAD_CHANGE_CIPHER_SPEC,
+    BAD_ECPOINT,
     DATA_LENGTH_TOO_LONG,
+    DECODE_ERROR,
     DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+    DUPLICATE_EXTENSION,
     ENCRYPTED_LENGTH_TOO_LONG,
     EXCESS_HANDSHAKE_DATA,
     EXCESSIVE_MESSAGE_SIZE,
     INTERNAL_ERROR,
     INVALID_OUTER_RECORD_TYPE,
     OVERFLOW,
+    PARSE_TLSEXT,
     PROTOCOL_IS_SHUTDOWN,
     TOO_MANY_EMPTY_FRAGMENTS,
     TOO_MANY_WARNING_ALERTS,
+    UNEXPECTED_EXTENSION,
+    UNEXPECTED_MESSAGE,
     UNEXPECTED_RECORD,
     UNKNOWN_ALERT_TYPE,
+    UNSUPPORTED_PROTOCOL,
     WRONG_VERSION_NUMBER,
     /// The peer's fatal alert with this description (SSL_AD_REASON_OFFSET + description).
     PeerAlert(u8),
