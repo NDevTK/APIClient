@@ -287,6 +287,19 @@ fn unexpected() -> SslError {
     SslError::alert(Reason::UNEXPECTED_EXTENSION, SSL_AD_UNSUPPORTED_EXTENSION)
 }
 
+/// ext_ems_parse_serverhello's renegotiation rule: whether extended_master_secret is negotiated may not change.
+fn check_renegotiation_ems(hs: &SslHandshake, s3: &Ssl3State) -> Result<(), SslError> {
+    match &s3.established_session {
+        Some(established) if hs.extended_master_secret != established.extended_master_secret => {
+            Err(SslError::alert(
+                Reason::RENEGOTIATION_EMS_MISMATCH,
+                SSL_AD_ILLEGAL_PARAMETER,
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// One kExtensions entry's parse_serverhello at the negotiated `version`, `contents` None when the server did
 /// not send it.
 fn parse_serverhello(
@@ -298,9 +311,24 @@ fn parse_serverhello(
 ) -> Result<(), SslError> {
     use Extension::*;
     let tls13 = version >= TLS1_3_VERSION;
+    // RFC 5746 §3.5 and §4.2: a server may not start or stop binding renegotiations to the connection.
+    if e == Renegotiate
+        && !tls13
+        && s3.initial_handshake_complete
+        && contents.is_some() != s3.send_connection_binding
+    {
+        return Err(SslError::alert(
+            Reason::RENEGOTIATION_MISMATCH,
+            SSL_AD_HANDSHAKE_FAILURE,
+        ));
+    }
+    if e == ExtendedMasterSecret && contents.is_none() {
+        check_renegotiation_ems(hs, s3)?;
+    }
     let Some(mut contents) = contents else {
         // Absent, each entry Chrome sends is satisfied: ALPN is optional outside QUIC, and a server without
-        // renegotiation_info is accepted under SSL_OP_LEGACY_SERVER_CONNECT, which Chrome sets.
+        // renegotiation_info is accepted under SSL_OP_LEGACY_SERVER_CONNECT, which Chrome sets, unless it
+        // bound the connection before (checked above).
         return Ok(());
     };
     match e {
@@ -317,7 +345,7 @@ fn parse_serverhello(
         }
         ExtendedMasterSecret => {
             hs.extended_master_secret = true;
-            Ok(())
+            check_renegotiation_ems(hs, s3)
         }
         Renegotiate if tls13 => Err(parse_error(SSL_AD_ILLEGAL_PARAMETER)),
         Renegotiate => {
@@ -341,6 +369,7 @@ fn parse_serverhello(
                     SSL_AD_HANDSHAKE_FAILURE,
                 ));
             }
+            s3.send_connection_binding = true;
             Ok(())
         }
         // Some servers echo supported_groups, which is not enforced.

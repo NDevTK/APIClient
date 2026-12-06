@@ -42,6 +42,7 @@ pub const SSL_AD_DECRYPT_ERROR: u8 = 51;
 pub const SSL_AD_PROTOCOL_VERSION: u8 = 70;
 pub const SSL_AD_INTERNAL_ERROR: u8 = 80;
 pub const SSL_AD_USER_CANCELLED: u8 = 90;
+pub const SSL_AD_NO_RENEGOTIATION: u8 = 100;
 pub const SSL_AD_MISSING_EXTENSION: u8 = 109;
 pub const SSL_AD_UNSUPPORTED_EXTENSION: u8 = 110;
 pub const SSL_AD_CERTIFICATE_REQUIRED: u8 = 116;
@@ -84,16 +85,19 @@ pub enum Reason {
     MISSING_EXTENSION,
     MISSING_KEY_SHARE,
     NEGOTIATED_ALPS_WITHOUT_ALPN,
+    NO_RENEGOTIATION,
     OLD_SESSION_CIPHER_NOT_RETURNED,
     OVERFLOW,
     PARSE_TLSEXT,
     PEER_DID_NOT_RETURN_A_CERTIFICATE,
     PROTOCOL_IS_SHUTDOWN,
+    RENEGOTIATION_EMS_MISMATCH,
     RENEGOTIATION_ENCODING_ERR,
     RENEGOTIATION_MISMATCH,
     RESUMED_EMS_SESSION_WITHOUT_EMS_EXTENSION,
     RESUMED_NON_EMS_SESSION_WITH_EMS_EXTENSION,
     SECOND_SERVERHELLO_VERSION_MISMATCH,
+    SERVER_CERT_CHANGED,
     SERVER_ECHOED_INVALID_SESSION_ID,
     TLS13_DOWNGRADE,
     TOO_MANY_EMPTY_FRAGMENTS,
@@ -111,6 +115,7 @@ pub enum Reason {
     WRONG_CIPHER_RETURNED,
     WRONG_CURVE,
     WRONG_SIGNATURE_TYPE,
+    WRONG_SSL_VERSION,
     WRONG_VERSION_NUMBER,
     /// The peer's fatal alert with this description (SSL_AD_REASON_OFFSET + description).
     PeerAlert(u8),
@@ -215,6 +220,13 @@ pub struct Ssl3State {
     pub(super) previous_server_finished: Vec<u8>,
     /// The server resumed the offered session (session_reused).
     pub(super) session_reused: bool,
+    /// The first handshake completed, so any later one is a renegotiation (initial_handshake_complete), and
+    /// whether the server sent renegotiation_info in it, which every renegotiation must repeat
+    /// (send_connection_binding).
+    pub(super) initial_handshake_complete: bool,
+    pub(super) send_connection_binding: bool,
+    /// Renegotiations begun on this connection (total_renegotiations).
+    pub(super) total_renegotiations: u32,
 }
 
 impl Default for Ssl3State {
@@ -250,6 +262,9 @@ impl Ssl3State {
             previous_client_finished: Vec::new(),
             previous_server_finished: Vec::new(),
             session_reused: false,
+            initial_handshake_complete: false,
+            send_connection_binding: false,
+            total_renegotiations: 0,
         }
     }
 
@@ -276,6 +291,18 @@ impl Ssl3State {
 
     fn is_tls13(&self) -> bool {
         self.version == Some(TLS1_3_VERSION)
+    }
+
+    /// A renegotiation's handshake begins over the established connection: the record layer is in a handshake
+    /// again, and nothing is resumed yet.
+    pub fn begin_renegotiation(&mut self) {
+        debug_assert!(
+            self.initial_handshake_complete && !self.in_init,
+            "a renegotiation follows a completed handshake"
+        );
+        self.in_init = true;
+        self.session_reused = false;
+        self.total_renegotiations += 1;
     }
 
     /// tls_on_handshake_complete: the handshake consumed its last message and left nothing unread.

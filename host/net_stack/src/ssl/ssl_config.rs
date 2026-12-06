@@ -141,12 +141,17 @@ pub struct SslConfig {
     /// The session the zone's cache found for this connection (SSL_set_session from SSLClientSessionCache's
     /// Lookup), already judged unexpired by the zone, which owns the clock.
     pub session: Option<super::ssl_session::SslSession>,
+    /// IsRenegotiationAllowed's inputs: whether a connection without an ALPN protocol, and which protocols,
+    /// may renegotiate (renego_allowed_default, renego_allowed_for_protos).
+    pub renego_allowed_default: bool,
+    pub renego_allowed_for_protos: Vec<NextProto>,
 }
 
 impl SslConfig {
     /// An HTTPS connection's configuration, as net/http/http_network_session.cc builds next_protos_ and
     /// application_settings_: h2 then http/1.1, and ALPS for h2 with empty settings (kAlpsForHttp2, enabled by
-    /// default); ECH enabled.
+    /// default); ECH enabled. HttpStreamPool::AttemptManager allows renegotiation for HTTP/1.1 and without
+    /// ALPN, where a server asks for a client certificate on a request it has already read.
     pub fn https() -> Self {
         Self {
             alpn_protos: vec![NextProto::Http2, NextProto::Http11],
@@ -154,6 +159,8 @@ impl SslConfig {
             ech_enabled: true,
             send_client_cert: false,
             session: None,
+            renego_allowed_default: true,
+            renego_allowed_for_protos: vec![NextProto::Http11],
         }
     }
 }

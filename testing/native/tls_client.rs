@@ -94,6 +94,9 @@ fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession
             })? {
                 ReadStatus::Data(d) => reply.extend(d),
                 ReadStatus::CloseNotify => break,
+                ReadStatus::WantClientCertificate => {
+                    return Ok("{\"result\":\"client certificate requested\"}".into());
+                }
                 ReadStatus::WantRead => unreachable!("pump reads until data"),
             }
         }
@@ -109,7 +112,7 @@ fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession
                 "{{\"result\":\"ok\",\"version\":\"{:#06x}\",\"cipher\":\"{:#06x}\",\"group\":{},",
                 "\"sigalg\":\"{:#06x}\",\"alpn\":\"{}\",\"ems\":{},\"false_start\":{},",
                 "\"session_id_len\":{},\"ticket_len\":{},\"ocsp_len\":{},\"sct\":{},",
-                "\"new_sessions\":{},\"reused\":{},\"certs\":{},\"keylog\":\"CLIENT_RANDOM {} {}\",",
+                "\"new_sessions\":{},\"reused\":{},\"renegotiations\":{},\"certs\":{},\"keylog\":\"CLIENT_RANDOM {} {}\",",
                 "\"reply\":{:?}}}"
             ),
             session.ssl_version,
@@ -125,6 +128,7 @@ fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession
             session.signed_cert_timestamp_list.is_some(),
             new_sessions.len(),
             ssl.session_reused(),
+            ssl.total_renegotiations(),
             session.certs.len(),
             hex(&client_random),
             hex(&session.secret),

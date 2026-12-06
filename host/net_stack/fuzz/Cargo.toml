@@ -56,3 +56,10 @@ path = "fuzz_targets/tls12_client.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tls12_renegotiation"
+path = "fuzz_targets/tls12_renegotiation.rs"
+test = false
+doc = false
+bench = false

@@ -104,6 +104,18 @@ for (const [name, ciphers, secureOptions] of [['ticket', 'ECDHE-RSA-AES128-GCM-S
                                               ['ticket, no extended_master_secret', 'AES128-GCM-SHA256', 1],
                                               ['session ID', 'AES256-GCM-SHA384', 0x4000]])
   rows.push({ name: 'resume by ' + name, resume: true, server: { ciphers, ...RSA, secureOptions }, expect: {} });
+// Renegotiation: the server sends a HelloRequest once the request arrives, and answers after the new handshake.
+// Chrome renegotiates on HTTP/1.1 or with no ALPN protocol and refuses on h2 with no_renegotiation; a
+// renegotiation that asks for a client certificate stops for the person's choice.
+rows.push({ name: 'renegotiation on HTTP/1.1', renegotiate: {}, server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA },
+            expect: { renegotiations: 1 } });
+rows.push({ name: 'renegotiation without ALPN', alpn: null, renegotiate: {},
+            server: { ciphers: 'AES128-SHA', ...RSA }, expect: { renegotiations: 1, alpn: '', false_start: false } });
+rows.push({ name: 'renegotiation refused on h2', alpnProtocols: ['h2'], renegotiate: {},
+            server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA }, expect: { error: 'NO_RENEGOTIATION', alert: 100 } });
+rows.push({ name: 'renegotiation asking for a client certificate', renegotiate: { requestCert: true },
+            server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA },
+            expect: { result: 'client certificate requested' } });
 const runClient = (port, resume) => new Promise((resolve) => {
   const argv = [String(port), 'oracle.test', ...(resume ? ['resume'] : [])];
   const c = spawn(client, argv, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -117,12 +129,19 @@ let failed = 0;
 for (const row of rows) {
   const seen = { keylog: [] };
   const opts = { minVersion: 'TLSv1.2', maxVersion: row.maxVersion || 'TLSv1.2', ...row.server };
-  if (row.alpn !== null) opts.ALPNProtocols = ['http/1.1'];
+  if (row.alpn !== null) opts.ALPNProtocols = row.alpnProtocols || ['http/1.1'];
   const server = createServer(opts, (sock) => {
     seen.protocol = sock.getProtocol();
     seen.cipher = sock.getCipher().standardName;
     (seen.reused ??= []).push(sock.isSessionReused());
-    sock.on('data', () => sock.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'));
+    const reply = 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok';
+    sock.once('data', () => {
+      if (!row.renegotiate) return sock.end(reply);
+      sock.renegotiate({ rejectUnauthorized: false, ...row.renegotiate }, (err) => {
+        seen.renegotiated = err ? err.code || err.message : 'ok';
+        if (!err) sock.end(reply);
+      });
+    });
     sock.on('error', () => {});
   });
   server.on('keylog', (line) => seen.keylog.push(line.toString().trim()));
@@ -146,14 +165,20 @@ for (const row of rows) {
       problems.push('the resumed connection differs from the server\'s or the first');
   }
   const e = row.expect;
-  if (e.error) {
+  if (e.result) {
+    if (got.result !== e.result) problems.push('expected ' + e.result);
+  } else if (e.error) {
     if (got.result !== 'error' || got.reason !== e.error || got.alert !== e.alert)
       problems.push('expected ' + e.error + ' with alert ' + e.alert);
   } else {
     if (got.result !== 'ok') problems.push('the client failed');
     if (got.version !== '0x0303' || seen.protocol !== 'TLSv1.2') problems.push('not TLS 1.2 on both sides');
     if (e.cipher && got.cipher !== e.cipher) problems.push('suite ' + got.cipher + ', expected ' + e.cipher);
-    if (!seen.keylog.includes(got.keylog)) problems.push('the master secret differs from the server\'s');
+    // After a renegotiation the established session is the new handshake's, whose master secret is the
+    // server's latest; the client's line keeps the first client random.
+    const master = (line) => line.split(' ')[2];
+    if (row.renegotiate ? master(got.keylog) !== master(seen.keylog.at(-1)) : !seen.keylog.includes(got.keylog))
+      problems.push('the master secret differs from the server\'s');
     if (got.reply !== 'HTTP/1.1 200 OK') problems.push('reply ' + JSON.stringify(got.reply));
     if ('false_start' in e && got.false_start !== e.false_start) problems.push('false_start ' + got.false_start);
     if ('ems' in e && got.ems !== e.ems) problems.push('ems ' + got.ems);
@@ -162,10 +187,13 @@ for (const row of rows) {
     if ('session_id_len' in e && got.session_id_len !== e.session_id_len) problems.push('session ID ' + got.session_id_len);
     if (got.new_sessions !== 1) problems.push(got.new_sessions + ' sessions for the cache');
     if ('alpn' in e && got.alpn !== e.alpn) problems.push('alpn ' + got.alpn);
-    if (row.alpn !== null && !('alpn' in e) && got.alpn !== 'http/1.1') problems.push('alpn ' + got.alpn);
+    if (row.alpn !== null && !('alpn' in e) && got.alpn !== (row.alpnProtocols || ['http/1.1'])[0])
+      problems.push('alpn ' + got.alpn);
     if (e.group && got.group !== e.group) problems.push('group ' + got.group);
     if (e.sigalg && got.sigalg !== e.sigalg) problems.push('sigalg ' + got.sigalg);
     if (e.ocsp_len && got.ocsp_len !== e.ocsp_len) problems.push('ocsp ' + got.ocsp_len);
+    if ((e.renegotiations || 0) !== got.renegotiations) problems.push(got.renegotiations + ' renegotiations');
+    if (e.renegotiations && seen.renegotiated !== 'ok') problems.push('the server saw ' + seen.renegotiated);
   }
   if (problems.length) failed++;
   console.log((problems.length ? 'FAIL ' : 'ok   ') + row.name +

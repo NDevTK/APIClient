@@ -64,6 +64,7 @@ fn rfc_hello() -> ClientHello {
         extension_permutation: std::array::from_fn(|i| i as u8),
         ech_outer: None,
         extensions_sent,
+        previous_client_finished: vec![],
     }
 }
 
@@ -122,6 +123,7 @@ fuzz_target!(|data: &[u8]| {
         match ssl.read() {
             Ok(ReadStatus::Data(_)) => {}
             Ok(ReadStatus::WantRead | ReadStatus::CloseNotify) => break,
+            Ok(ReadStatus::WantClientCertificate) => unreachable!("TLS 1.3 does not renegotiate"),
             Err(e) => {
                 assert!(
                     e.alert.is_some() || matches!(e.reason, Reason::PeerAlert(_)),

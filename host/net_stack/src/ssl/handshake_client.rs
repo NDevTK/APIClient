@@ -1,12 +1,10 @@
 //! The client handshake as BoringSSL's ssl/handshake_client.cc runs it: the ClientHello is sent, the ServerHello
 //! (RFC 8446 §4.1.3 Server Hello) picks the protocol version, TLS 1.3 continues in tls13_client.rs, and TLS 1.2
-//! (RFC 5246 §7.3 Handshake Protocol Overview) runs here to the established session: the server's Certificate,
-//! CertificateStatus, ServerKeyExchange and CertificateRequest, the ECDHE (RFC 8422) or static RSA key exchange,
-//! extended_master_secret (RFC 7627), a NewSessionTicket (RFC 5077), and False Start (RFC 7918) as Chrome enables
-//! it. Also tls13_client.cc's checks of a TLS 1.3 ServerHello's legacy fields.
-//!
-//! A TLS 1.2 session the zone handed in is resumed when the server echoes its session ID: the abbreviated
-//! handshake (RFC 5246 §7.3, RFC 5077 §3.1) reads the server's ChangeCipherSpec and Finished first.
+//! (RFC 5246 §7.3 Handshake Protocol Overview) runs here: Certificate, CertificateStatus, ServerKeyExchange and
+//! CertificateRequest, the ECDHE (RFC 8422) or static RSA key exchange, extended_master_secret (RFC 7627), a
+//! NewSessionTicket (RFC 5077), False Start (RFC 7918) as Chrome enables it; a resumption of the zone's session,
+//! whose server finishes first; and renegotiation (RFC 5746), the same states over the established connection,
+//! whose server keeps its version, binding, extended_master_secret and certificate.
 //!
 //! Named residual. Not covered: verification of the server's chain (ssl_verify_peer_cert, and on resumption
 //! ssl_reverify_peer_cert, which Chrome's SSL_CTX_set_reverify_on_resume asks for), as in tls13_client.rs. Next
@@ -221,7 +219,17 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
     };
     let server_hello = ssl_parse_server_hello(&msg)?;
     let version = parse_server_version(&server_hello, &hs.context)?;
-    s3.set_version(version);
+    if s3.initial_handshake_complete {
+        // A renegotiation keeps the connection's version.
+        if s3.version() != Some(version) {
+            return Err(SslError::alert(
+                Reason::WRONG_SSL_VERSION,
+                SSL_AD_PROTOCOL_VERSION,
+            ));
+        }
+    } else {
+        s3.set_version(version);
+    }
     if version >= TLS1_3_VERSION {
         // Only TLS 1.2 sessions are offered, and TLS 1.3 never resumes one.
         hs.session = None;
@@ -232,7 +240,7 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
     // The TLS 1.3 shares are no longer needed.
     hs.hello.key_shares.clear();
     s3.server_random.copy_from_slice(server_hello.random);
-    if hs.context.version_max >= TLS1_3_VERSION {
+    if !s3.initial_handshake_complete && hs.context.version_max >= TLS1_3_VERSION {
         let suffix = &s3.server_random[24..];
         if [
             K_TLS12_DOWNGRADE_RANDOM,
@@ -386,9 +394,26 @@ fn do_read_certificate_status(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Resu
     Ok(Wait::Ok)
 }
 
-/// do_verify_server_certificate: ssl_verify_peer_cert, the module's named residual; no verdict refuses the
-/// chain yet.
-fn do_verify_server_certificate(hs: &mut SslHandshake) -> Result<Wait, SslError> {
+/// do_verify_server_certificate: ssl_verify_peer_cert. In a renegotiation the server may not change its
+/// certificate (the triple handshake attack, mitls.org/pages/attacks/3SHAKE), and the established session's
+/// OCSP response and SCTs stand for the identical chain. Otherwise the module's named residual: no verdict
+/// refuses the chain yet.
+fn do_verify_server_certificate(s3: &Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    if let Some(previous) = &s3.established_session {
+        if hs.new_session.as_ref().expect("made at ServerHello").certs != previous.certs {
+            return Err(SslError::alert(
+                Reason::SERVER_CERT_CHANGED,
+                SSL_AD_ILLEGAL_PARAMETER,
+            ));
+        }
+        let (ocsp, sct) = (
+            previous.ocsp_response.clone(),
+            previous.signed_cert_timestamp_list.clone(),
+        );
+        let session = hs.new_session();
+        session.ocsp_response = ocsp;
+        session.signed_cert_timestamp_list = sct;
+    }
     hs.state = ClientState::ReadServerKeyExchange;
     Ok(Wait::Ok)
 }
@@ -621,7 +646,8 @@ fn do_finish_flight(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, S
         return Ok(Wait::Ok);
     }
     hs.state = ClientState::ReadSessionTicket;
-    if can_false_start(s3, new_cipher(hs)) {
+    // No False Start on renegotiation.
+    if !s3.initial_handshake_complete && can_false_start(s3, new_cipher(hs)) {
         hs.in_false_start = true;
         hs.can_early_write = true;
         return Ok(Wait::EarlyReturn);
@@ -717,7 +743,9 @@ fn unexpected_message() -> SslError {
 /// the resumed one when no ticket renewed it.
 fn do_finish_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
     s3.on_handshake_complete();
-    hs.has_new_session = hs.new_session.is_some();
+    // Renegotiations do not participate in session resumption.
+    hs.has_new_session = hs.new_session.is_some() && !s3.initial_handshake_complete;
+    s3.initial_handshake_complete = true;
     s3.established_session = Some(
         hs.new_session
             .take()
@@ -745,7 +773,7 @@ pub fn ssl_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result
             ClientState::ReverifyServerCertificate => do_reverify_server_certificate(hs)?,
             ClientState::ReadServerCertificate => do_read_server_certificate(s3, hs)?,
             ClientState::ReadCertificateStatus => do_read_certificate_status(s3, hs)?,
-            ClientState::VerifyServerCertificate => do_verify_server_certificate(hs)?,
+            ClientState::VerifyServerCertificate => do_verify_server_certificate(s3, hs)?,
             ClientState::ReadServerKeyExchange => do_read_server_key_exchange(s3, hs)?,
             ClientState::ReadCertificateRequest => do_read_certificate_request(s3, hs)?,
             ClientState::ReadServerHelloDone => do_read_server_hello_done(s3, hs)?,
@@ -912,7 +940,7 @@ mod tls12_tests {
     use crate::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
     use crate::ssl::t1_enc::tls1_prf;
     use crate::ssl::test_vector;
-    use crate::ssl::tls_record::SSL_AD_UNSUPPORTED_EXTENSION;
+    use crate::ssl::tls_record::{SSL_AD_NO_RENEGOTIATION, SSL_AD_UNSUPPORTED_EXTENSION};
     use rand_core::CryptoRng;
     use rsa::BoxedUint;
     use x25519_dalek::{PublicKey, StaticSecret};
@@ -1041,6 +1069,9 @@ mod tls12_tests {
         server_random: [u8; 32],
         ecdhe: StaticSecret,
         transcript: Vec<u8>,
+        /// After finish: the opener of the client's records, and both sides' verify_data.
+        client_opener: Option<SslAeadContext>,
+        verify_data: (Vec<u8>, Vec<u8>),
     }
 
     impl Peer {
@@ -1075,6 +1106,8 @@ mod tls12_tests {
                 server_random,
                 ecdhe: StaticSecret::from([9u8; 32]),
                 transcript,
+                client_opener: None,
+                verify_data: (Vec::new(), Vec::new()),
             }
         }
 
@@ -1263,6 +1296,8 @@ mod tls12_tests {
             if tamper {
                 server_verify[11] ^= 1;
             }
+            self.client_opener = Some(client);
+            self.verify_data = (client_verify, server_verify.clone());
             let mut server = SslAeadContext::tls12(suite, sk, &[], siv);
             let fin = handshake_message(SSL3_MT_FINISHED, |c| c.add_bytes(&server_verify));
             flight.extend([20, 3, 3, 0, 1, 1]);
@@ -1481,6 +1516,169 @@ mod tls12_tests {
         assert_eq!(p.handshake(&finished), Ok(HandshakeStatus::Complete));
         assert!(!p.ssl.session_reused());
         assert_eq!(p.ssl.session().unwrap().session_id, [0x33; 32]);
+    }
+
+    /// `records` (plaintext) sealed under the server's keys, record by record.
+    fn sealed(server: &mut SslAeadContext, mut records: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        while !records.is_empty() {
+            let len = usize::from(u16::from_be_bytes([records[3], records[4]]));
+            let (content_type, payload) = (records[0], &records[5..5 + len]);
+            out.extend(record(
+                content_type,
+                &server
+                    .seal_tls12(content_type, TLS1_2_VERSION, payload)
+                    .unwrap(),
+            ));
+            records = &records[5 + len..];
+        }
+        out
+    }
+
+    /// A completed ECDHE_RSA handshake without ALPN, whose ServerHello carried `extensions`; returns the client
+    /// and the server's sealer.
+    fn established(extensions: &[(u16, &[u8])]) -> (Peer, SslAeadContext) {
+        let mut p = Peer::new(false);
+        let flight = p.rsa_flight(extensions);
+        p.handshake(&flight).unwrap();
+        let ems = extensions.iter().any(|(t, _)| *t == 23);
+        let (finished, server) = p.finish(ems, 0xc02f, false, None);
+        assert_eq!(p.handshake(&finished), Ok(HandshakeStatus::Complete));
+        (p, server)
+    }
+
+    /// The server's HelloRequest: the client answers with a renegotiation ClientHello under its keys, which
+    /// this returns opened, and the peer's transcript restarts from it.
+    fn renegotiation_hello(p: &mut Peer, server: &mut SslAeadContext) -> Vec<u8> {
+        let request = sealed(server, &record(22, &[0, 0, 0, 0]));
+        p.ssl.provide_input(&request);
+        assert_eq!(p.ssl.read(), Ok(ReadStatus::WantRead));
+        let out = p.ssl.take_output();
+        let len = usize::from(u16::from_be_bytes([out[3], out[4]]));
+        assert_eq!(
+            (out[0], out.len()),
+            (22, 5 + len),
+            "one sealed handshake record"
+        );
+        let hello = p
+            .client_opener
+            .as_mut()
+            .unwrap()
+            .open_tls12(22, TLS1_2_VERSION, &out[5..])
+            .unwrap();
+        p.transcript = hello.clone();
+        p.server_random = [0x77; 32];
+        hello
+    }
+
+    /// A renegotiation's ClientHello binds the previous client verify_data in renegotiation_info, sends no
+    /// session ID, and offers no ALPN.
+    #[test]
+    fn renegotiation_client_hello() {
+        let (mut p, mut server) = established(&[(23, &[]), (0xff01, &[0])]);
+        let hello = renegotiation_hello(&mut p, &mut server);
+        assert_eq!(hello[38], 0, "an empty session ID");
+        let ext_body = |t: u16| {
+            let i = hello
+                .windows(2)
+                .position(|w| w == t.to_be_bytes())
+                .map(|i| i + 4);
+            i.map(|i| hello[i..i + usize::from(hello[i - 1])].to_vec())
+        };
+        let mut binding = vec![12];
+        binding.extend(&p.verify_data.0);
+        assert_eq!(ext_body(0xff01), Some(binding));
+        assert_eq!(p.ssl.total_renegotiations(), 1);
+    }
+
+    /// A server's flight written for a renegotiation, given the renegotiation_info it binds.
+    type ServerFlight = fn(&mut Peer, &[u8]) -> Vec<u8>;
+
+    /// A renegotiation's server must keep binding the connection with the previous verify_data, keep
+    /// extended_master_secret, keep TLS 1.2, and keep its certificate.
+    #[test]
+    fn renegotiation_refusals() {
+        let ri = |p: &Peer| {
+            let mut v = vec![24];
+            v.extend(&p.verify_data.0);
+            v.extend(&p.verify_data.1);
+            v
+        };
+        let initial: &[(u16, &[u8])] = &[(23, &[]), (0xff01, &[0])];
+        let cases: [(&str, ServerFlight, SslError); 5] = [
+            (
+                "no renegotiation_info",
+                |p, _| p.server_hello(0xc02f, &[(23, &[])]),
+                SslError::alert(Reason::RENEGOTIATION_MISMATCH, SSL_AD_HANDSHAKE_FAILURE),
+            ),
+            (
+                "an initial handshake's renegotiation_info",
+                |p, _| p.server_hello(0xc02f, &[(23, &[]), (0xff01, &[0])]),
+                SslError::alert(Reason::RENEGOTIATION_MISMATCH, SSL_AD_HANDSHAKE_FAILURE),
+            ),
+            (
+                "no extended_master_secret",
+                |p, ri| p.server_hello(0xc02f, &[(0xff01, ri)]),
+                SslError::alert(Reason::RENEGOTIATION_EMS_MISMATCH, SSL_AD_ILLEGAL_PARAMETER),
+            ),
+            (
+                "another certificate",
+                |p, ri| {
+                    let other = p256_cert(false);
+                    [
+                        p.server_hello(0xc02b, &[(23, &[]), (0xff01, ri)]),
+                        p.certificate(&[&other]),
+                    ]
+                    .concat()
+                },
+                SslError::alert(Reason::SERVER_CERT_CHANGED, SSL_AD_ILLEGAL_PARAMETER),
+            ),
+            (
+                "TLS 1.3",
+                |p, _| p.server_hello(0x1301, &[(43, &[3, 4])]),
+                SslError::alert(Reason::WRONG_SSL_VERSION, SSL_AD_PROTOCOL_VERSION),
+            ),
+        ];
+        for (name, flight, expected) in cases {
+            let (mut p, mut server) = established(initial);
+            renegotiation_hello(&mut p, &mut server);
+            let binding = ri(&p);
+            let records = flight(&mut p, &binding);
+            p.ssl.provide_input(&sealed(&mut server, &records));
+            assert_eq!(p.ssl.read(), Err(expected), "{name}");
+        }
+    }
+
+    /// Where Chrome does not allow renegotiation (an h2 connection) a HelloRequest is answered with
+    /// no_renegotiation; a HelloRequest with a body is decode_error.
+    #[test]
+    fn hello_request_refusals() {
+        let mut p = Peer::new(true);
+        let alpn = [0, 3, 2, b'h', b'2'];
+        let flight = p.rsa_flight(&[(16, &alpn)]);
+        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::Complete));
+        let (finished, mut server) = p.finish(false, 0xc02f, false, None);
+        p.ssl.provide_input(&finished);
+        p.ssl
+            .provide_input(&sealed(&mut server, &record(22, &[0, 0, 0, 0])));
+        assert_eq!(
+            p.ssl.read(),
+            Err(SslError::alert(
+                Reason::NO_RENEGOTIATION,
+                SSL_AD_NO_RENEGOTIATION
+            ))
+        );
+
+        let (mut p, mut server) = established(&[]);
+        p.ssl
+            .provide_input(&sealed(&mut server, &record(22, &[0, 0, 0, 1, 0])));
+        assert_eq!(
+            p.ssl.read(),
+            Err(SslError::alert(
+                Reason::BAD_HELLO_REQUEST,
+                SSL_AD_DECODE_ERROR
+            ))
+        );
     }
 
     fn refused(reason: Reason, alert: u8) -> Result<HandshakeStatus, SslError> {

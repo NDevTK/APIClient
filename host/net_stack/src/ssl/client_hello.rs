@@ -109,6 +109,9 @@ pub struct ClientHello {
     /// The kExtensions entries the latest ClientHello carries, one bit per index (hs->extensions.sent): what a
     /// server may answer.
     pub extensions_sent: u32,
+    /// A renegotiation's previous client verify_data (s3->previous_client_finished), which renegotiation_info
+    /// carries; empty in an initial handshake.
+    pub previous_client_finished: Vec<u8>,
 }
 
 /// ssl_get_grease_value: 0x?A?A from the seed's high nibble, the two extension values kept distinct.
@@ -174,6 +177,7 @@ struct Hello<'a> {
     ech_outer: Option<&'a [u8]>,
     /// The HelloRetryRequest's cookie, echoed in the second ClientHello; empty otherwise.
     cookie: &'a [u8],
+    previous_client_finished: &'a [u8],
 }
 
 impl Hello<'_> {
@@ -212,10 +216,11 @@ impl Hello<'_> {
             ExtendedMasterSecret if pre_tls13 => {
                 extension(out, ext::EXTENDED_MASTER_SECRET, |_| {})
             }
-            // RFC 5746 §3.4: an initial handshake's renegotiated_connection is empty.
-            Renegotiate if pre_tls13 => {
-                extension(out, ext::RENEGOTIATE, |c| c.add_u8_length_prefixed(|_| {}))
-            }
+            // RFC 5746 §3.4 and §3.5: renegotiated_connection is the previous client verify_data, empty in an
+            // initial handshake.
+            Renegotiate if pre_tls13 => extension(out, ext::RENEGOTIATE, |c| {
+                c.add_u8_length_prefixed(|c| c.add_bytes(self.previous_client_finished))
+            }),
             SupportedGroups => extension(out, ext::SUPPORTED_GROUPS, |c| {
                 c.add_u16_length_prefixed(|c| {
                     c.add_u16(grease_value(self.grease_seed, GreaseIndex::Group));
@@ -237,13 +242,18 @@ impl Hello<'_> {
                     c.add_bytes(&s.ticket);
                 }
             }),
-            Alpn if !self.config.alpn_protos.is_empty() => extension(out, ext::ALPN, |c| {
-                c.add_u16_length_prefixed(|c| {
-                    for p in &self.config.alpn_protos {
-                        c.add_u8_length_prefixed(|c| c.add_bytes(p.wire()));
-                    }
+            // A renegotiation keeps the connection's protocol, so neither ALPN nor ALPS is offered again.
+            Alpn if !self.config.alpn_protos.is_empty()
+                && self.previous_client_finished.is_empty() =>
+            {
+                extension(out, ext::ALPN, |c| {
+                    c.add_u16_length_prefixed(|c| {
+                        for p in &self.config.alpn_protos {
+                            c.add_u8_length_prefixed(|c| c.add_bytes(p.wire()));
+                        }
+                    })
                 })
-            }),
+            }
             // SSL_enable_ocsp_stapling: RFC 6066 §8 ocsp, no responder IDs, no request extensions.
             StatusRequest => extension(out, ext::STATUS_REQUEST, |c| {
                 c.add_u8(1);
@@ -290,7 +300,11 @@ impl Hello<'_> {
             }),
             // SSL_set_alps_use_new_codepoint under kUseNewAlpsCodepointHttp2 (enabled by default): the new
             // codepoint, in ALPN's order.
-            ApplicationSettings if tls13 && !self.config.alpn_protos.is_empty() => {
+            ApplicationSettings
+                if tls13
+                    && !self.config.alpn_protos.is_empty()
+                    && self.previous_client_finished.is_empty() =>
+            {
                 let alps: Vec<_> = self
                     .config
                     .alpn_protos
@@ -372,6 +386,42 @@ pub fn client_hello<R: CryptoRng + ?Sized>(
     platform: Platform,
     rng: &mut R,
 ) -> ClientHello {
+    build_client_hello(host, context, config, platform, Vec::new(), rng)
+}
+
+/// A TLS 1.2 renegotiation's ClientHello, sealed under the connection's keys: the full version range still,
+/// renegotiation_info binding `previous_client_finished`, no session ID and no session (no session is
+/// offered on renegotiation), and no ALPN or ALPS.
+pub fn client_hello_for_renegotiation<R: CryptoRng + ?Sized>(
+    host: &str,
+    context: &SslContextConfig,
+    config: &SslConfig,
+    platform: Platform,
+    previous_client_finished: &[u8],
+    rng: &mut R,
+) -> ClientHello {
+    assert!(
+        !previous_client_finished.is_empty() && config.session.is_none(),
+        "a renegotiation follows a handshake and offers no session"
+    );
+    build_client_hello(
+        host,
+        context,
+        config,
+        platform,
+        previous_client_finished.to_vec(),
+        rng,
+    )
+}
+
+fn build_client_hello<R: CryptoRng + ?Sized>(
+    host: &str,
+    context: &SslContextConfig,
+    config: &SslConfig,
+    platform: Platform,
+    previous_client_finished: Vec<u8>,
+    rng: &mut R,
+) -> ClientHello {
     assert!(
         context.version_min >= TLS1_2_VERSION && context.version_min <= context.version_max,
         "SSLClientSocketImpl::Init refuses a version range below TLS 1.2 or inverted: {:#06x}..{:#06x}",
@@ -388,7 +438,9 @@ pub fn client_hello<R: CryptoRng + ?Sized>(
     // compatibility mode sends a random one.
     let offered = ssl_offered_session(context, config).map(SslSession::session_type);
     let mut session_id = Vec::new();
-    if offered == Some(SslSessionType::Id) {
+    if !previous_client_finished.is_empty() {
+        // ssl_write_client_hello_without_extensions sends no session ID on renegotiation.
+    } else if offered == Some(SslSessionType::Id) {
         session_id = config.session.as_ref().expect("offered").session_id.clone();
     } else if offered == Some(SslSessionType::Ticket) || tls13 {
         session_id.resize(32, 0);
@@ -410,6 +462,7 @@ pub fn client_hello<R: CryptoRng + ?Sized>(
         extension_permutation,
         ech_outer,
         extensions_sent: 0,
+        previous_client_finished,
     };
     let inputs = HelloInputs {
         host,
@@ -517,6 +570,7 @@ impl ClientHello {
             key_share_bytes: &self.key_share_bytes,
             ech_outer: self.ech_outer.as_deref(),
             cookie,
+            previous_client_finished: &self.previous_client_finished,
         };
         let mut sent = 0u32;
         let mut message = Cbb::new();

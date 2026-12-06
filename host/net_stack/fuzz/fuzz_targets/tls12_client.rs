@@ -15,38 +15,12 @@ use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
 use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, Ssl};
 use apiclient_net_stack::ssl::ssl_session::SslSession;
 use apiclient_net_stack::ssl::tls_record::{Reason, SslError};
-use rand_core::{TryCryptoRng, TryRng};
 
 use libfuzzer_sys::fuzz_target;
 
-/// SplitMix64 from a fixed seed: every run draws the same client random, GREASE, permutation and shares.
-struct FixedRng(u64);
-
-impl TryRng for FixedRng {
-    type Error = core::convert::Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        Ok(self.try_next_u64()? as u32)
-    }
-
-    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        Ok(z ^ (z >> 31))
-    }
-
-    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-        for chunk in dst.chunks_mut(8) {
-            let v = self.try_next_u64()?.to_le_bytes();
-            chunk.copy_from_slice(&v[..chunk.len()]);
-        }
-        Ok(())
-    }
-}
-
-impl TryCryptoRng for FixedRng {}
+#[path = "../common/fixed_rng.rs"]
+mod fixed_rng;
+use fixed_rng::FixedRng;
 
 fuzz_target!(|data: &[u8]| {
     let Some((&mode, rest)) = data.split_first() else {
@@ -64,7 +38,7 @@ fuzz_target!(|data: &[u8]| {
         });
     }
     let platform = Platform { aes_hardware: true };
-    let mut rng = FixedRng(0x7431_3220_6675_7a7a);
+    let mut rng = FixedRng(fixed_rng::SEED);
     let hello = client_hello("server", &context, &config, platform, &mut rng);
     let mut ssl =
         Ssl::connect_with_hello("server", context, config, platform, hello, Box::new(rng));

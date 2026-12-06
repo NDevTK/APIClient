@@ -6,15 +6,17 @@
 
 use rand_core::CryptoRng;
 
-use super::client_hello::{ClientHello, Platform, client_hello, ssl_offered_session};
+use super::client_hello::{
+    ClientHello, Platform, client_hello, client_hello_for_renegotiation, ssl_offered_session,
+};
 use super::handshake::{SslHandshake, Wait};
 use super::handshake_client::{SSL3_MT_HELLO_REQUEST, ssl_client_handshake};
 use super::ssl_config::TLS1_3_VERSION;
 use super::ssl_config::{SslConfig, SslContextConfig};
 use super::ssl_session::SslSession;
 use super::tls_record::{
-    Open, Reason, SSL_AD_CLOSE_NOTIFY, SSL_AD_DECODE_ERROR, SSL3_AL_FATAL, SSL3_AL_WARNING,
-    Ssl3State, SslError,
+    Open, Reason, SSL_AD_CLOSE_NOTIFY, SSL_AD_DECODE_ERROR, SSL_AD_NO_RENEGOTIATION, SSL3_AL_FATAL,
+    SSL3_AL_WARNING, Shutdown, Ssl3State, SslError,
 };
 use super::tls13_both::tls13_post_handshake;
 
@@ -37,8 +39,33 @@ pub enum ReadStatus {
     /// One record's application data.
     Data(Vec<u8>),
     WantRead,
+    /// SSL_ERROR_WANT_X509_LOOKUP in a renegotiation: the server asked for a client certificate, as
+    /// HandshakeStatus::WantClientCertificate.
+    WantClientCertificate,
     /// The peer's close_notify (SSL_ERROR_ZERO_RETURN): no more data will come.
     CloseNotify,
+}
+
+/// What SSL_write answered when it did not fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteStatus {
+    /// The data was sealed and flushed.
+    Written,
+    /// A renegotiation is in progress and needs the server's bytes before the write can go out
+    /// (SSL_ERROR_WANT_READ); write again after handing them in.
+    WantRead,
+    /// A renegotiation's server asked for a client certificate, as HandshakeStatus::WantClientCertificate.
+    WantClientCertificate,
+}
+
+/// SSL_CONFIG: what every handshake of the connection is made from, kept between handshakes because Chrome
+/// may renegotiate (ssl_maybe_shed_handshake_config never sheds it while ssl_can_renegotiate).
+struct HandshakeConfig {
+    host: String,
+    context: SslContextConfig,
+    config: SslConfig,
+    platform: Platform,
+    rng: Box<dyn CryptoRng + Send>,
 }
 
 /// SSL for a client.
@@ -46,6 +73,8 @@ pub struct Ssl {
     s3: Ssl3State,
     /// The handshake in progress; None once it completed.
     hs: Option<Box<SslHandshake>>,
+    /// The connection's configuration while no handshake holds it.
+    config: Option<HandshakeConfig>,
     /// Bytes read from the socket and not yet consumed as records (s3->read_buffer).
     read_buffer: Vec<u8>,
     /// Flushed bytes for the socket, in order.
@@ -86,6 +115,7 @@ impl Ssl {
         Self {
             s3: Ssl3State::new(),
             hs: Some(hs),
+            config: None,
             read_buffer: Vec::new(),
             output: Vec::new(),
             error: None,
@@ -118,6 +148,11 @@ impl Ssl {
         self.s3.session_reused
     }
 
+    /// SSL_total_renegotiations.
+    pub fn total_renegotiations(&self) -> u32 {
+        self.s3.total_renegotiations
+    }
+
     /// SSL_in_false_start: the handshake reported completion early and has not ended.
     pub fn in_false_start(&self) -> bool {
         self.hs.as_ref().is_some_and(|hs| hs.in_false_start)
@@ -129,38 +164,49 @@ impl Ssl {
         std::mem::take(&mut self.new_sessions)
     }
 
-    /// SSL_read through ssl_read_impl once the handshake completed or returned early for False Start: a False
-    /// Start handshake is finished first; then post-handshake messages as they complete, then the next
-    /// record's application data. A record with no data to return (an empty record, a handshake fragment, a
-    /// skipped alert) is consumed and the next one read.
+    /// SSL_read through ssl_read_impl once the handshake completed or returned early for False Start: a
+    /// handshake in progress (False Start's, or a renegotiation's) is finished first; then post-handshake
+    /// messages as they complete, any of which may begin a renegotiation; then the next record's application
+    /// data. A record with no data to return (an empty record, a handshake fragment, a skipped alert) is
+    /// consumed and the next one read.
     pub fn read(&mut self) -> Result<ReadStatus, SslError> {
         if let Some(e) = self.error {
             return Err(e);
         }
         assert!(
-            self.hs.as_ref().is_none_or(|hs| hs.in_false_start),
+            self.hs
+                .as_ref()
+                .is_none_or(|hs| hs.in_false_start || self.s3.initial_handshake_complete),
             "SSL_read follows a completed handshake or False Start"
         );
-        while self.hs.is_some() {
-            match self.do_handshake()? {
-                HandshakeStatus::WantRead => return Ok(ReadStatus::WantRead),
-                HandshakeStatus::WantClientCertificate => {
-                    unreachable!("False Start follows any CertificateRequest")
-                }
-                HandshakeStatus::Complete => {}
-            }
-        }
         loop {
+            if self.hs.is_some() {
+                match self.do_handshake()? {
+                    HandshakeStatus::WantRead => return Ok(ReadStatus::WantRead),
+                    HandshakeStatus::WantClientCertificate => {
+                        return Ok(ReadStatus::WantClientCertificate);
+                    }
+                    HandshakeStatus::Complete if self.hs.is_some() => {
+                        unreachable!("False Start returns early once, and a read finishes it")
+                    }
+                    HandshakeStatus::Complete => {}
+                }
+            }
             if let Some(msg) = self.s3.get_message() {
                 let result = if self.s3.version() >= Some(TLS1_3_VERSION) {
                     tls13_post_handshake(&mut self.s3, &msg, &mut self.new_sessions)
                 } else {
-                    ssl_do_post_handshake_tls12(&msg)
+                    ssl_check_hello_request(&msg)
                 };
                 if let Err(e) = result {
                     return Err(self.fail(e));
                 }
                 self.s3.next_message();
+                if self.s3.version() < Some(TLS1_3_VERSION)
+                    && let Err(e) = self.ssl_renegotiate()
+                {
+                    return Err(self.fail(e));
+                }
                 continue;
             }
             match self.s3.open_app_data(&self.read_buffer) {
@@ -182,23 +228,93 @@ impl Ssl {
         }
     }
 
-    /// SSL_write once the handshake completed or returned early for False Start (ssl_can_write): any queued
-    /// handshake flight (a KeyUpdate acknowledgment) and then `data` as application data records, all flushed.
-    /// A write clears key_update_pending.
-    pub fn write(&mut self, data: &[u8]) -> Result<(), SslError> {
+    /// A HelloRequest under Chrome's policy. Chrome sets ssl_renegotiate_explicit and, once the first handshake
+    /// ends, ssl_renegotiate_never unless IsRenegotiationAllowed. Where renegotiation is not allowed,
+    /// ssl_do_post_handshake's SSL_renegotiate fails with no_renegotiation. Where it is allowed, SSL_read reports
+    /// SSL_ERROR_WANT_RENEGOTIATE and Chrome calls SSL_renegotiate at once. That needs an idle write side, and
+    /// begins a new handshake over the connection.
+    fn ssl_renegotiate(&mut self) -> Result<(), SslError> {
+        let config = self
+            .config
+            .as_ref()
+            .expect("a completed handshake returned the configuration");
+        let alpn = &self.s3.alpn_selected;
+        let allowed = if alpn.is_empty() {
+            config.config.renego_allowed_default
+        } else {
+            config
+                .config
+                .renego_allowed_for_protos
+                .iter()
+                .any(|p| p.wire() == alpn.as_slice())
+        };
+        if !allowed {
+            return Err(SslError::alert(
+                Reason::NO_RENEGOTIATION,
+                SSL_AD_NO_RENEGOTIATION,
+            ));
+        }
+        if self.s3.write_shutdown != Shutdown::None {
+            return Err(SslError {
+                reason: Reason::NO_RENEGOTIATION,
+                alert: None,
+            });
+        }
+        debug_assert!(
+            self.s3.write_buffer.is_empty() && self.s3.pending_hs_data.is_empty(),
+            "every write flushes"
+        );
+        let HandshakeConfig {
+            host,
+            context,
+            mut config,
+            platform,
+            mut rng,
+        } = self.config.take().expect("checked above");
+        config.session = None;
+        let hello = client_hello_for_renegotiation(
+            &host,
+            &context,
+            &config,
+            platform,
+            &self.s3.previous_client_finished,
+            &mut *rng,
+        );
+        self.s3.begin_renegotiation();
+        self.hs = Some(Box::new(SslHandshake::new(
+            &host, context, config, platform, hello, rng,
+        )));
+        Ok(())
+    }
+
+    /// SSL_write once the handshake completed or returned early for False Start: a renegotiation in progress
+    /// is finished first (ssl_can_write); then any queued handshake flight (a KeyUpdate acknowledgment) and
+    /// `data` as application data records, all flushed. A write clears key_update_pending.
+    pub fn write(&mut self, data: &[u8]) -> Result<WriteStatus, SslError> {
         if let Some(e) = self.error {
             return Err(e);
         }
         assert!(
-            self.hs.as_ref().is_none_or(|hs| hs.can_early_write),
+            self.hs
+                .as_ref()
+                .is_none_or(|hs| hs.can_early_write || self.s3.initial_handshake_complete),
             "SSL_write follows a completed handshake or False Start"
         );
+        if self.hs.as_ref().is_some_and(|hs| !hs.can_early_write) {
+            match self.do_handshake()? {
+                HandshakeStatus::WantRead => return Ok(WriteStatus::WantRead),
+                HandshakeStatus::WantClientCertificate => {
+                    return Ok(WriteStatus::WantClientCertificate);
+                }
+                HandshakeStatus::Complete => {}
+            }
+        }
         if let Err(e) = self.s3.write_app_data(data) {
             return Err(self.fail(e));
         }
         self.s3.key_update_pending = false;
         self.output.extend(self.s3.take_output());
-        Ok(())
+        Ok(WriteStatus::Written)
     }
 
     /// SSL_shutdown's first stage: a close_notify after anything queued, flushed. During a handshake nothing
@@ -303,8 +419,15 @@ impl Ssl {
             hs.wait = Wait::Ok;
             match ssl_client_handshake(&mut self.s3, hs) {
                 Ok(Wait::Ok) => {
+                    let hs = *self.hs.take().expect("checked above");
                     let has_new_session = hs.has_new_session;
-                    self.hs = None;
+                    self.config = Some(HandshakeConfig {
+                        host: hs.host,
+                        context: hs.context,
+                        config: hs.config,
+                        platform: hs.platform,
+                        rng: hs.rng,
+                    });
                     if has_new_session {
                         self.ssl_update_cache();
                     }
@@ -318,25 +441,15 @@ impl Ssl {
 }
 
 /// ssl_do_post_handshake below TLS 1.3, where the only post-handshake message is an empty HelloRequest (RFC
-/// 5246 §7.4.1.1).
-///
-/// Named residual. Not covered: renegotiation. Chrome sets ssl_renegotiate_explicit, and once the handshake ends
-/// keeps it only where IsRenegotiationAllowed: HTTP/1.1 or no ALPN protocol (HttpStreamPool::AttemptManager sets
-/// renego_allowed_for_protos and renego_allowed_default). There a HelloRequest starts a new handshake over the
-/// connection; elsewhere SSL_renegotiate fails without an alert. Next diff: the renegotiation handshake, the
-/// caller saying whether the protocol allows it. Absence shows as a TLS 1.2 HTTP/1.1 server that renegotiates
-/// (for a client certificate) failing the connection where Chrome continues.
-fn ssl_do_post_handshake_tls12(msg: &super::s3_both::SslMessage) -> Result<(), SslError> {
+/// 5246 §7.4.1.1), which asks for a renegotiation.
+fn ssl_check_hello_request(msg: &super::s3_both::SslMessage) -> Result<(), SslError> {
     if msg.msg_type != SSL3_MT_HELLO_REQUEST || !msg.body().is_empty() {
         return Err(SslError::alert(
             Reason::BAD_HELLO_REQUEST,
             SSL_AD_DECODE_ERROR,
         ));
     }
-    Err(SslError {
-        reason: Reason::NotBuilt("renegotiation, ssl_do_post_handshake_tls12's named residual"),
-        alert: None,
-    })
+    Ok(())
 }
 
 #[cfg(test)]
@@ -439,6 +552,7 @@ mod tests {
             extension_permutation,
             ech_outer: None,
             extensions_sent,
+            previous_client_finished: vec![],
         }
     }
 

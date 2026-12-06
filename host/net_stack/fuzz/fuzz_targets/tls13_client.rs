@@ -63,6 +63,7 @@ fn rfc_hello() -> ClientHello {
         extension_permutation: std::array::from_fn(|i| i as u8),
         ech_outer: None,
         extensions_sent,
+        previous_client_finished: vec![],
     }
 }
 
