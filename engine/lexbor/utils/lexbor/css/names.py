@@ -261,8 +261,10 @@ styles = {
     "pointer-events": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     # css-fonts-4 §6.3 "Kerning: the font-kerning property".
     "font-kerning": {"values": ["auto", "normal", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
-    # css-fonts-4 §2.8.1-§2.8.3's synthesis longhands and §2.8.5's `font-synthesis` shorthand over them. Chrome 155
-    # implements neither §2.8.4's font-synthesis-position nor §2.8.2's `oblique-only`, and refuses both.
+    # css-fonts-4 §2.8.1-§2.8.3's synthesis longhands and §2.8.5's `font-synthesis` shorthand over them. A measured
+    # difference from §2.8.4 and §2.8.2: Chrome 155.0.8059.84 has no font-synthesis-position (no style member,
+    # CSS.supports false, `font-synthesis: position` dropped) and drops `oblique-only` in the longhand and the
+    # shorthand, so these rows refuse both.
     "font-synthesis-weight": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "font-synthesis-style": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "font-synthesis-small-caps": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
