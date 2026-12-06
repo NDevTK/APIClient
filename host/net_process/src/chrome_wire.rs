@@ -100,8 +100,10 @@ pub(crate) fn apply(p: &Easy) {
     p.set_long(CURLOPT_TLS_STATUS_REQUEST, 1);
     p.set_long(CURLOPT_TLS_GREASE, 1);
     p.set_long(CURLOPT_SSL_PERMUTE_EXTENSIONS, 1);
-    // Chrome 155 sends no encrypted_client_hello GREASE (three captures).
-    p.set_static_str(CURLOPT_ECH, c"false");
+    // The encrypted_client_hello extension (0xfe0d) as GREASE, which Chrome 155 sends in every ClientHello
+    // on Linux, Windows and macOS (host-matrix's measure job). A machine whose Chrome policy sets
+    // EncryptedClientHelloEnabled to false captures it without one.
+    p.set_static_str(CURLOPT_ECH, c"grease");
     // GREASE in signature_algorithms, the server_padding request and the trust anchor order, which no
     // curl-impersonate option reaches, are set on each connection's SSL_CTX.
     p.set_ssl_ctx_callback(on_ssl_ctx);
