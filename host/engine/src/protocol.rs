@@ -166,6 +166,10 @@ pub enum Call {
     SetPresented,
     /// qjs_set_popups_allowed: the profile's popups content setting allows popups; stated before Init.
     SetPopupsAllowed,
+    /// qjs_person_resize: the person resized the presenting window, the display's next reading as one
+    /// `viewport-size k` and one `window-rect k` line; answers the record's refusal, empty when adopted; after
+    /// Begin.
+    PersonResize(Vec<u8>),
     /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; stated before
     /// Init and answered by the record's refusal, empty when adopted.
     AdoptEnvironment(Vec<u8>),
@@ -228,6 +232,7 @@ impl Call {
             | Call::ParkNext
             | Call::Request(_)
             | Call::AdoptEnvironment(_)
+            | Call::PersonResize(_)
             | Call::PersonHitIntent
             | Call::ParkBlob(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
@@ -420,6 +425,7 @@ const PERSON_HIT_INTENT: u8 = 48;
 const PARK_BLOB: u8 = 49;
 const PARK_BLOB_PUT: u8 = 50;
 const PERSON_TRAVERSE: u8 = 51;
+const PERSON_RESIZE: u8 = 52;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -648,6 +654,7 @@ impl Call {
             Call::SetPresented => bare(SET_PRESENTED),
             Call::SetPopupsAllowed => bare(SET_POPUPS_ALLOWED),
             Call::AdoptEnvironment(b) => one(ADOPT_ENVIRONMENT, b),
+            Call::PersonResize(b) => one(PERSON_RESIZE, b),
             Call::PersonClick {
                 client_x,
                 client_y,
@@ -888,6 +895,7 @@ impl Call {
             SET_PRESENTED => Call::SetPresented,
             SET_POPUPS_ALLOWED => Call::SetPopupsAllowed,
             ADOPT_ENVIRONMENT => Call::AdoptEnvironment(r.bytes()?),
+            PERSON_RESIZE => Call::PersonResize(r.bytes()?),
             PERSON_CLICK => Call::PersonClick {
                 client_x: f64::from_bits(r.u64()?),
                 client_y: f64::from_bits(r.u64()?),
@@ -1268,6 +1276,7 @@ mod tests {
             Call::SetPresented,
             Call::SetPopupsAllowed,
             Call::AdoptEnvironment(b"viewport-size 0 1280,720".to_vec()),
+            Call::PersonResize(b"viewport-size 1 800,600\nwindow-rect 1 0,0,800,674\n".to_vec()),
             Call::PersonClick {
                 client_x: 12.5,
                 client_y: 30.0,

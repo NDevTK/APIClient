@@ -84,6 +84,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_click", "(f64,f64,f64,f64)"),
     ("qjs_person_traverse", "(i32)"),
     ("qjs_adopt_environment", "i64(i64)"),
+    ("qjs_person_resize", "i64(i64)"),
     ("qjs_apply_view_state", "(i64)"),
     ("qjs_person_hit_intent", "i64()"),
 ];
@@ -640,6 +641,17 @@ impl EngineInstance {
         let mut r = [Val::I64(0)];
         self.call("qjs_person_hit_intent", &[], &mut r);
         self.string(guest_address(&r[0]))
+    }
+
+    /// qjs_person_resize: the person resized the presenting window, the display's next reading's lines;
+    /// answers the record's refusal, empty when adopted.
+    pub fn qjs_person_resize(&mut self, lines: &[u8]) -> Vec<u8> {
+        let a = [self.str_arg(lines)];
+        let mut r = [Val::I64(0)];
+        self.call("qjs_person_resize", &a, &mut r);
+        let text = self.string(guest_address(&r[0]));
+        self.release_args(&a);
+        text
     }
 
     /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; answers the

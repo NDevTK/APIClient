@@ -43,7 +43,7 @@ pub trait Shown: Clone + PartialEq + Send + 'static {
 }
 
 /// What a chrome thread runs on: the session's engine, its digest, the environment lines it states (the
-/// display's with the surface's area as the viewport), the session's limits, whose disk tier is the zone's one
+/// display's with the surface's area as the viewport, and each later reading a resize adds), the session's limits, whose disk tier is the zone's one
 /// account of room and disk among its instances, and the surface's document.
 pub struct ChromeEngine {
     pub engine: EngineBinary,
@@ -69,6 +69,9 @@ pub enum ChromeInput<S> {
         /// The modifier keys held at the release, which the zone reads beside the intent.
         modifiers: Modifiers,
     },
+    /// The person resized the window: the surface's next display reading, one `viewport-size k` and one
+    /// `window-rect k` line (environment.rs's `reading`), k one past the last.
+    Resize(String),
     /// The session has ended: the instance is torn down and the thread ends.
     End,
 }
@@ -115,6 +118,11 @@ pub fn run<S: Shown>(
             }
             // A click before the first state lands on no chrome the person saw; one on a picture of an instance
             // that has gone has no instance to hit-test it, and seats a fresh one instead.
+            // A reading joins the environment a fresh instance is seated under, and a seated one is resized to it.
+            ChromeInput::Resize(reading) => {
+                c.e.environment.push_str(&reading);
+                c.resize(&reading)
+            }
             ChromeInput::Click { .. } if c.latest.is_none() => continue,
             ChromeInput::Click { .. } if c.process.is_none() => c.draw(),
             ChromeInput::Click {
@@ -183,6 +191,17 @@ impl<S: Shown, F: FnMut(Picture)> Chrome<S, F> {
             (self.show)(picture(p)?);
         }
         self.shown = Some(state);
+        Ok(())
+    }
+
+    /// The seated instance, if any, resized to `reading` and its picture shown.
+    fn resize(&mut self, reading: &str) -> Result<(), EngineFailure> {
+        let Some(p) = &mut self.process else {
+            return Ok(());
+        };
+        p.qjs_person_resize(reading.as_bytes())?;
+        rest(p)?;
+        (self.show)(picture(p)?);
         Ok(())
     }
 

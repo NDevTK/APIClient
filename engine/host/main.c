@@ -1325,6 +1325,8 @@ QJS_EXPORT void qjs_set_presented(void)
     DCHECK(g_observed_world, "a window was said to present an instance that does not run the person's world — "
                              "only the person's own world is shown to them");
     DCHECK(!g_begun, "a window's presentation was stated after the frontier was seeded");
+    DCHECK(g_ctx == NULL, "a window's presentation was stated after qjs_init, whose root navigable was minted "
+                          "showing no display reading of the window's");
     for (int a = ENV_VIEWPORT_SIZE; a <= ENV_SCREEN_DEPTH; a++)
         DCHECKF(env_record_stated((EnvApi)a), "a window presents an instance whose display entry %d the host did not state "
                 "before qjs_init, so the page ran under the modelled display rather than the window's", (int)a);
@@ -1350,6 +1352,24 @@ QJS_EXPORT void qjs_person_traverse(int delta)
     DCHECK(g_begun && g_observed_world, "the person's history traversal was handed to an instance that does not run "
                                         "the person's world, or before its frontier was seeded");
     engine_person_traverse((int32_t)delta);
+}
+
+/* The person resized the window presenting this instance: `lines` are the display's next reading, one
+   `viewport-size k` and one `window-rect k` line (solver/env_record.h), adopted into the record and queued as the
+   act moving the top-level traversable to reading k at its next task boundary (engine_person_resize). Answers ""
+   or why the lines are not the next reading, adopting nothing; a zone that sent refused lines fails the instance.
+   Host time, between steps, after qjs_begin. */
+QJS_EXPORT const char *qjs_person_resize(const char *lines)
+{
+    uint32_t call;
+    const char *why;
+
+    DCHECK(g_begun && g_observed_world, "the person's resize was handed to an instance that does not run the "
+                                        "person's world, or before its frontier was seeded");
+    CHECK(lines != NULL, "qjs_person_resize was handed no text");
+    if ((why = env_record_adopt_display_reading(lines, &call))) return why;
+    engine_person_resize(call);
+    return "";
 }
 
 /* The `data-intent` of the person's last click's target or its nearest ancestor element that has one, "" for none

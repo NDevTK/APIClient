@@ -58,34 +58,50 @@ static char *wall_clock_draw(void) {
     return s;
 }
 
-/* The APIs by name, in EnvApi order: the recipe's and the host document's spelling, its form, its draw, and
-   whether the draw reads host state (a modelled draw answers one value in every instance). */
+/* The APIs by name, in EnvApi order: the recipe's and the host document's spelling, its form, its draw, whether
+   the draw reads host state (a modelled draw answers one value in every instance), and whether the zone states
+   later readings of it (env_record.h). */
 static const struct {
     const char *name;
     const char *(*form)(const char *value);
     char *(*draw)(void);
     int reads_host;
+    int later;
 } ENV_APIS[ENV_API_N] = {
-    [ENV_WALL_CLOCK] = { "wall-clock", wall_clock_form, wall_clock_draw, 1 },
-    [ENV_VIEWPORT_SIZE] = { "viewport-size", display_size_form, display_draw_viewport_size, 0 },
-    [ENV_DEVICE_SCALE_FACTOR] = { "device-scale-factor", display_scale_form, display_draw_device_scale_factor, 0 },
-    [ENV_WINDOW_RECT] = { "window-rect", display_rect_form, display_draw_window_rect, 0 },
+    [ENV_WALL_CLOCK] = { "wall-clock", wall_clock_form, wall_clock_draw, 1, 0 },
+    [ENV_VIEWPORT_SIZE] = { "viewport-size", display_size_form, display_draw_viewport_size, 0, 1 },
+    [ENV_DEVICE_SCALE_FACTOR] = { "device-scale-factor", display_scale_form, display_draw_device_scale_factor, 0, 0 },
+    [ENV_WINDOW_RECT] = { "window-rect", display_rect_form, display_draw_window_rect, 0, 1 },
     [ENV_SCREEN_RECT] = { "screen-rect", display_rect_form, display_draw_screen_rect, 0 },
     [ENV_SCREEN_AVAILABLE_RECT] = { "screen-available-rect", display_rect_form,
-                                    display_draw_screen_available_rect, 0 },
-    [ENV_SCREEN_DEPTH] = { "screen-depth", display_depth_form, display_draw_screen_depth, 0 },
-    [ENV_PLATFORM] = { "platform", navigator_platform_form, navigator_platform_draw, 1 },
+                                    display_draw_screen_available_rect, 0, 0 },
+    [ENV_SCREEN_DEPTH] = { "screen-depth", display_depth_form, display_draw_screen_depth, 0, 0 },
+    [ENV_PLATFORM] = { "platform", navigator_platform_form, navigator_platform_draw, 1, 0 },
 };
 
+/* The index of the first entry at or after (api, call) in (API, call) order. A binary search, since every resize
+   the person makes adds a reading and a display read asks the record at every viewport length. */
+static int env_lower_bound(EnvApi api, uint32_t call) {
+    int lo = 0, hi = g_env_n;
+
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+
+        if (g_env[mid].api < api || (g_env[mid].api == api && g_env[mid].call < call)) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
 static EnvEntry *env_find(EnvApi api, uint32_t call) {
-    for (int i = 0; i < g_env_n; i++)
-        if (g_env[i].api == api && g_env[i].call == call) return &g_env[i];
-    return NULL;
+    int at = env_lower_bound(api, call);
+
+    return at < g_env_n && g_env[at].api == api && g_env[at].call == call ? &g_env[at] : NULL;
 }
 
 /* Inserts an entry for (api, call), which the record does not hold, keeping (API, call) order. */
 static EnvEntry *env_insert(EnvApi api, uint32_t call, char *value) {
-    int at = g_env_n;
+    int at = env_lower_bound(api, call);
 
     DCHECK(env_find(api, call) == NULL, "an environment draw was recorded twice");
     if (g_env_n == g_env_cap) {
@@ -95,7 +111,6 @@ static EnvEntry *env_insert(EnvApi api, uint32_t call, char *value) {
         CHECK(g != NULL, "env_record: OOM growing the record");
         g_env = g; g_env_cap = cap;
     }
-    while (at > 0 && (g_env[at - 1].api > api || (g_env[at - 1].api == api && g_env[at - 1].call > call))) at--;
     memmove(&g_env[at + 1], &g_env[at], (size_t)(g_env_n - at) * sizeof *g_env);
     g_env_n++;
     g_env[at] = (EnvEntry){ .api = api, .call = call, .value = value };
@@ -110,7 +125,8 @@ const char *env_record_answer(EnvApi api, uint32_t call) {
     if (!(e = env_find(api, call))) {
         char *v;
 
-        DCHECK(call == 0, "an environment API with one reading was asked for a later call");
+        DCHECKF(call == 0, "a later reading of `%s` was asked that the zone never stated — it states each one "
+                "with the act that makes a flow read it", ENV_APIS[api].name);
         DCHECKF(!g_host_states || !ENV_APIS[api].reads_host,
                 "this instance runs under the environment the zone stated and drew `%s` itself, so the person's "
                 "instance and the solving one re-executing it read two values where one was stated",
@@ -136,7 +152,9 @@ const char *env_record_refusal(const char *api, uint32_t call, const char *value
     const EnvEntry *e;
 
     if (a < 0) return "an environment entry names an API this build does not record";
-    if (call != 0) return "an environment entry names a later call of an API with one reading";
+    if (call != 0 && !ENV_APIS[a].later) return "an environment entry names a later call of an API with one reading";
+    if (call != 0 && !env_find((EnvApi)a, call - 1))
+        return "an environment entry states a later reading whose reading before it the record does not hold";
     if ((why = ENV_APIS[a].form(value))) return why;
     e = env_find((EnvApi)a, call);
     return e && strcmp(e->value, value) ? "an environment entry disagrees with the value this instance runs under"
@@ -152,6 +170,14 @@ void env_record_adopt(const char *api, uint32_t call, const char *value) {
     v = reclaim_strdup(value);
     CHECK(v != NULL, "env_record: OOM adopting an entry");
     env_insert((EnvApi)env_api_of(api), call, v)->stated = 1;
+}
+
+uint32_t env_record_latest(EnvApi api) {
+    int at;
+
+    DCHECK((unsigned)api < ENV_API_N, "the latest reading of an environment API the record does not enumerate");
+    at = env_lower_bound((EnvApi)(api + 1), 0);
+    return at > 0 && g_env[at - 1].api == api ? g_env[at - 1].call : 0;
 }
 
 void env_record_host_states(void) {
@@ -201,6 +227,30 @@ const char *env_record_adopt_lines(const char *text) {
         if ((why = env_record_refusal(api, call, value))) return why;
         env_record_adopt(api, call, value);
     }
+    return NULL;
+}
+
+const char *env_record_adopt_display_reading(const char *text, uint32_t *call) {
+    char api[2][64], value[2][64];
+    uint32_t c[2];
+    const char *at = text, *why;
+    uint32_t k;
+
+    DCHECK(text != NULL && call != NULL, "a display reading was adopted from no text, or into no call");
+    k = env_record_latest(ENV_VIEWPORT_SIZE) + 1;
+    DCHECK(k > 1 || env_find(ENV_VIEWPORT_SIZE, 0), "a later display reading was stated to an instance whose "
+                                                     "display the zone never stated");
+    for (int i = 0; i < 2; i++)
+        if (env_line(&at, api[i], sizeof api[i], &c[i], value[i], sizeof value[i]) != 1)
+            return "a display reading is not two `api call value` lines";
+    if (*at) return "a display reading holds more than its two lines";
+    if (strcmp(api[0], ENV_APIS[ENV_VIEWPORT_SIZE].name) || strcmp(api[1], ENV_APIS[ENV_WINDOW_RECT].name))
+        return "a display reading is not the viewport's size and then the window's rectangle";
+    if (c[0] != k || c[1] != k) return "a display reading is not the call after the latest the record holds";
+    for (int i = 0; i < 2; i++)
+        if ((why = env_record_refusal(api[i], c[i], value[i]))) return why;
+    for (int i = 0; i < 2; i++) env_record_adopt(api[i], c[i], value[i]);
+    *call = k;
     return NULL;
 }
 

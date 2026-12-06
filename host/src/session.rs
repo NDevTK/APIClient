@@ -441,6 +441,11 @@ struct PageView {
     /// the person's instance has not been handed yet: an act waits while that instance's step is out.
     acts: Receiver<PersonAct>,
     owed: VecDeque<PersonAct>,
+    /// The display's latest reading the window stated (environment.rs's `reading`), which the session's
+    /// environment holds, and the one the root's top-level traversable shows: the latest its instance adopted,
+    /// and each resize handed to it since.
+    display_call: u32,
+    root_call: u32,
     /// Where the chrome's state goes: the chrome thread, which draws each one (chrome.rs); and the intents its
     /// hit test found, which the zone validates against the state it showed.
     chrome: Sender<ChromeInput<ChromeState>>,
@@ -611,7 +616,9 @@ impl PageView {
                 },
                 _ => return None,
             },
-            PersonAct::Click { .. } => unreachable!("a click is the page's, never the omnibox's"),
+            PersonAct::Click { .. } | PersonAct::Resize { .. } => {
+                unreachable!("a click or a resize is the page's, never the omnibox's")
+            }
         }
         self.show_state();
         None
@@ -1034,6 +1041,8 @@ impl Session {
             root: None,
             acts,
             owed: VecDeque::new(),
+            display_call: 0,
+            root_call: 0,
             chrome,
             intents,
             shown: ChromeState {
@@ -1179,6 +1188,8 @@ impl Session {
             && observed
         {
             v.root = Some(id);
+            // Seated in the turn that spawned it, under the session's environment as it stood.
+            v.root_call = v.display_call;
         }
         if let Some((_, root)) = &mut self.web_test {
             assert!(
@@ -1496,6 +1507,18 @@ impl Session {
         for act in acts {
             match act {
                 PersonAct::Click { .. } => v.owed.push_back(act),
+                // A reading joins the environment every later instance adopts, so the person's next instance
+                // shows it from the start; the root is handed it in its place among the person's acts.
+                PersonAct::Resize { call, ref reading } => {
+                    assert_eq!(
+                        call,
+                        v.display_call + 1,
+                        "the window states its display readings in order"
+                    );
+                    v.display_call = call;
+                    self.environment.push_str(reading);
+                    v.owed.push_back(act);
+                }
                 // Chromium binds F12 to the developer tools' toggle, which the browser handles before the page or
                 // the omnibox (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 155.0.8059.84);
                 // the solver panel stands where the developer tools dock.
@@ -1572,6 +1595,21 @@ impl Session {
                 match act {
                     PersonAct::Click { client, screen } => {
                         s.instances[i].process.qjs_person_click(client, screen)?
+                    }
+                    PersonAct::Resize { call, reading } => {
+                        let v = s.view.as_mut().expect("tested above");
+                        // A reading the root's instance adopted before it started is no act of its own.
+                        if call > v.root_call {
+                            debug_assert_eq!(
+                                call,
+                                v.root_call + 1,
+                                "the root is handed each reading after the one it shows"
+                            );
+                            v.root_call = call;
+                            s.instances[i]
+                                .process
+                                .qjs_person_resize(reading.as_bytes())?;
+                        }
                     }
                     PersonAct::Text(_) | PersonAct::Key(_) => {
                         unreachable!("typing reaches the omnibox, never the owed clicks")

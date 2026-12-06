@@ -322,6 +322,10 @@ bool window_proxy_is_top_level(JSValueConst proxy);
  * (core/frame/document_lifecycle.c). */
 void window_proxy_set_destroyed(JSContext *ctx, JSValueConst proxy);
 bool window_proxy_destroyed(JSValueConst proxy);
+/* Which reading of the person's display a top-level traversable's documents see (see the field in window_proxy.c),
+   and the person's resize to the next one. Per flow. */
+uint32_t window_proxy_display_call(JSValueConst proxy);
+void window_proxy_set_display_call(JSValueConst proxy, uint32_t call);
 /* Which Document this navigable shows (see the field in window_proxy.c): equal answers at two instants of one
    flow mean the active document was not replaced between them. Per flow. */
 uint32_t window_proxy_active_document(JSValueConst proxy);

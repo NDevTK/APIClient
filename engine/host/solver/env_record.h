@@ -21,7 +21,13 @@ typedef enum {
     ENV_WALL_CLOCK,
     /* The display a document is presented on, in CSS pixels (core/frame/display.h, their reader and the
        modelled display's draw): the viewport's size, the device pixel ratio, the client window's rectangle,
-       the output device's area and available area, and its colour depth. Call 0 is the one reading of each. */
+       the output device's area and available area, and its colour depth. Call 0 is the display as the instance
+       started, drawn or stated; the viewport's size and the window's rectangle also have later readings, call k
+       being the person's k-th resize of the window presenting the instance, which the zone states with the act
+       and the record never draws. Named residual. Not covered: later readings of the device pixel ratio and the
+       screen's rectangles, which a window moved to another monitor changes. Next diff builds them as the same
+       stated readings. Absence shows as `screen.width` and `devicePixelRatio` keeping the first monitor's after
+       the window moves to another. */
     ENV_VIEWPORT_SIZE,
     ENV_DEVICE_SCALE_FACTOR,
     ENV_WINDOW_RECT,
@@ -35,8 +41,16 @@ typedef enum {
     ENV_API_N
 } EnvApi;
 
-/* Draw `call` of `api`: the record's value, else the host's draw, recorded. Borrowed for the instance's life. */
+/* Draw `call` of `api`: the record's value, else the host's draw, recorded. Borrowed for the instance's life. A
+   later call is only ever stated, so it is asserted held. */
 const char *env_record_answer(EnvApi api, uint32_t call);
+/* The latest call of `api` the record holds: 0 until a later reading is stated. */
+uint32_t env_record_latest(EnvApi api);
+/* Adopts the person's next reading of the window's display, `text` being one `viewport-size k <size>` line and one
+   `window-rect k <rect>` line with k one past the record's latest viewport reading: answers NULL with `*call` set
+   to k, or why `text` is not that reading, having adopted nothing. The text is the zone's, so a refusal is
+   answered, never asserted on. */
+const char *env_record_adopt_display_reading(const char *text, uint32_t *call);
 /* Why `value` cannot be adopted as draw `call` of the API named `api`, or NULL when it can: a name this build does
    not have, a value outside that API's form, or a value other than the one the record already holds. The three
    are input (a residue, a recipe, a host's document), so they are refused, never asserted on. */

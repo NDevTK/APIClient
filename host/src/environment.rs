@@ -76,19 +76,26 @@ pub fn of_result(doc: &[u8]) -> String {
         .collect()
 }
 
+/// A length or coordinate in whole CSS pixels, as CSSOM View's members report them (`long`).
+fn px(v: f64) -> i64 {
+    debug_assert!(v.is_finite(), "a display length that is not finite: {v}");
+    v.round() as i64
+}
+
+/// A length, which is positive.
+fn len(v: f64) -> i64 {
+    let n = px(v);
+    assert!(n > 0, "a display length that rounds to {n} CSS pixels");
+    n
+}
+
+fn rect(r: &Rect) -> String {
+    format!("{},{},{},{}", px(r.x), px(r.y), len(r.width), len(r.height))
+}
+
 /// The lines for `display`, whose page area (the top-level traversable's viewport) is `viewport`, in logical
 /// pixels. CSSOM View's members report whole CSS pixels (`long`), so each length is rounded to one.
 pub fn lines(display: &Display, viewport: Rect) -> String {
-    let px = |v: f64| {
-        debug_assert!(v.is_finite(), "a display length that is not finite: {v}");
-        v.round() as i64
-    };
-    let len = |v: f64| {
-        let n = px(v);
-        assert!(n > 0, "a display length that rounds to {n} CSS pixels");
-        n
-    };
-    let rect = |r: &Rect| format!("{},{},{},{}", px(r.x), px(r.y), len(r.width), len(r.height));
     let ratio = (display.scale_factor * 1e6).round() / 1e6;
     assert!(
         ratio > 0.0 && ratio <= 64.0,
@@ -100,15 +107,33 @@ pub fn lines(display: &Display, viewport: Rect) -> String {
         display.depth
     );
     format!(
-        "viewport-size 0 {},{}\ndevice-scale-factor 0 {ratio}\nwindow-rect 0 {}\nscreen-rect 0 {}\n\
+        "{}device-scale-factor 0 {ratio}\n{}screen-rect 0 {}\n\
          screen-available-rect 0 {}\nscreen-depth 0 {}\n",
-        len(viewport.width),
-        len(viewport.height),
-        rect(&display.outer),
+        viewport_line(0, viewport),
+        window_line(0, display),
         rect(&display.monitor),
         rect(&display.work_area),
         display.depth
     )
+}
+
+/// Reading `call` of the display after the person's `call`-th resize, as `lines` states reading 0: the viewport's
+/// size and the client window's rectangle, the two values a resize changes (engine/host/solver/env_record.h).
+pub fn reading(call: u32, display: &Display, viewport: Rect) -> String {
+    assert!(call > 0, "reading 0 is the display the window opened on");
+    viewport_line(call, viewport) + &window_line(call, display)
+}
+
+fn viewport_line(call: u32, viewport: Rect) -> String {
+    format!(
+        "viewport-size {call} {},{}\n",
+        len(viewport.width),
+        len(viewport.height)
+    )
+}
+
+fn window_line(call: u32, display: &Display) -> String {
+    format!("window-rect {call} {}\n", rect(&display.outer))
 }
 
 #[cfg(test)]
@@ -144,6 +169,22 @@ mod tests {
             lines(&d, r(0.0, 0.0, 1400.4, 869.6)),
             "viewport-size 0 1400,870\ndevice-scale-factor 0 1.25\nwindow-rect 0 0,0,1400,900\n\
              screen-rect 0 0,0,1400,900\nscreen-available-rect 0 0,0,1400,860\nscreen-depth 0 24\n"
+        );
+    }
+
+    #[test]
+    fn a_later_reading_states_the_viewport_and_the_window() {
+        let d = Display {
+            inner: r(10.0, 40.0, 900.0, 600.0),
+            outer: r(10.0, 10.0, 900.0, 630.0),
+            monitor: r(0.0, 0.0, 1400.0, 900.0),
+            work_area: r(0.0, 0.0, 1400.0, 900.0),
+            scale_factor: 1.0,
+            depth: 24,
+        };
+        assert_eq!(
+            reading(3, &d, r(10.0, 114.0, 900.0, 526.0)),
+            "viewport-size 3 900,526\nwindow-rect 3 10,10,900,630\n"
         );
     }
 

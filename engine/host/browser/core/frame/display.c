@@ -104,27 +104,27 @@ char *display_draw_screen_rect(void)            { return display_draw("0,0,1920,
 char *display_draw_screen_available_rect(void)  { return display_draw("0,0,1920,1040"); }
 char *display_draw_screen_depth(void)           { return display_draw("24"); }
 
-/* The record's value of `api`, read by the running path. */
-static const char *display_answer(EnvApi api)
+/* The record's value of reading `call` of `api`, read by the running path. */
+static const char *display_answer(EnvApi api, uint32_t call)
 {
     env_record_note_read(api);
-    return env_record_answer(api, 0);
+    return env_record_answer(api, call);
 }
 
-static DisplayRect display_rect_of(EnvApi api)
+static DisplayRect display_rect_of(EnvApi api, uint32_t call)
 {
     long n[4];
-    const char *v = display_answer(api);
+    const char *v = display_answer(api, call);
 
     /* The parse is the value, so it runs in release too; adoption held the record to display_rect_form. */
     CHECK(display_ints(v, 4, 2, n), "the environment record holds a display rectangle outside its form");
     return (DisplayRect){ (double)n[0], (double)n[1], (double)n[2], (double)n[3] };
 }
 
-DisplayRect display_viewport(void)
+DisplayRect display_viewport(uint32_t call)
 {
     long n[2];
-    const char *v = display_answer(ENV_VIEWPORT_SIZE);
+    const char *v = display_answer(ENV_VIEWPORT_SIZE, call);
 
     /* The parse is the value, so it runs in release too; adoption held the record to display_size_form. */
     CHECK(display_ints(v, 2, 0, n), "the environment record holds a viewport size outside its form");
@@ -133,14 +133,14 @@ DisplayRect display_viewport(void)
 
 double display_device_scale_factor(void)
 {
-    return strtod(display_answer(ENV_DEVICE_SCALE_FACTOR), NULL);
+    return strtod(display_answer(ENV_DEVICE_SCALE_FACTOR, 0), NULL);
 }
 
-DisplayRect display_window(void)            { return display_rect_of(ENV_WINDOW_RECT); }
-DisplayRect display_screen(void)            { return display_rect_of(ENV_SCREEN_RECT); }
-DisplayRect display_screen_available(void)  { return display_rect_of(ENV_SCREEN_AVAILABLE_RECT); }
+DisplayRect display_window(uint32_t call)   { return display_rect_of(ENV_WINDOW_RECT, call); }
+DisplayRect display_screen(void)            { return display_rect_of(ENV_SCREEN_RECT, 0); }
+DisplayRect display_screen_available(void)  { return display_rect_of(ENV_SCREEN_AVAILABLE_RECT, 0); }
 
 int display_screen_depth(void)
 {
-    return atoi(display_answer(ENV_SCREEN_DEPTH));
+    return atoi(display_answer(ENV_SCREEN_DEPTH, 0));
 }

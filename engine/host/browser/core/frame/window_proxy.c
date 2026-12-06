@@ -34,6 +34,7 @@
 #include "core/idl_lang_types.h"
 #include "solver/world.h"
 #include "solver/engine.h"
+#include "solver/env_record.h"   /* the display reading a presented traversable is minted showing */
 #include "solver/flow.h"
 #include "solver/quantum.h"   /* the slice precondition the navigation asserts rather than branches on */
 #include "core/idl_args.h"
@@ -259,6 +260,12 @@ typedef struct {
        makes with it. Per flow, through proxy_of, so two arms that each began a navigation keep their own. */
     uint32_t ongoing_navigation;
     uint32_t navigation_ids;
+    /* Which reading of the person's display (solver/env_record.h's `viewport-size` and `window-rect`) this
+       top-level traversable's documents see: CSSOM View §13.1's "the user resizing the browser window" changes
+       the viewport, and call k is the window after the person's k-th resize. Read only on a top-level
+       traversable. The mint states the reading the window shows (window_proxy_new_self), and the person's resize
+       act writes it, per flow through proxy_for_write. */
+    uint32_t display_call;
     /* HTML §7.3's "is created by web content", a top-level traversable's, one of the two disjuncts of §7.2.2.1's
        script-closable. §7.3's create-a-new-top-level-traversable is reached from `window.open()` (navigable_open),
        so every navigable window_proxy_new mints was created by web content, and the one window_proxy_new_self
@@ -1447,6 +1454,9 @@ JSValue window_proxy_new_self(JSContext *ctx, uint32_t doc, const char *name, Op
     /* The one navigable §7.4 did not create. A NULL name is the host saying it does not know this navigable's
        name, which is right for a page the browser navigated to (see the field). */
     p->name_known = name != NULL;
+    /* A window presenting this instance shows the latest display reading the zone stated, since it states every
+       reading before the instance starts and each later one with its act (engine_set_presented runs first). */
+    p->display_call = engine_presented() ? env_record_latest(ENV_VIEWPORT_SIZE) : 0;
     proxy_adopt_realm(ctx, obj, ctx);
     return obj;
 }
@@ -1890,6 +1900,26 @@ bool window_proxy_familiar_with(JSContext *ctx, JSValueConst proxy)
     }
     JS_FreeValue(ctx, b);
     return ok;
+}
+
+uint32_t window_proxy_display_call(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL && !proxy_has_parent(p),
+           "the display reading of something that is not a top-level traversable's WindowProxy was asked for");
+    return p->display_call;
+}
+
+void window_proxy_set_display_call(JSValueConst proxy, uint32_t call)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    DCHECK(p != NULL && !proxy_has_parent(p),
+           "a display reading was written on something that is not a top-level traversable's WindowProxy");
+    DCHECKF(call == p->display_call + 1, "the person's resize to display reading %u reached a traversable showing "
+            "reading %u — the zone states each reading once, in order", call, p->display_call);
+    p->display_call = call;
 }
 
 uint32_t window_proxy_active_document(JSValueConst proxy)

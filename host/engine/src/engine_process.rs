@@ -306,6 +306,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             Event::Unit
         }
         Call::AdoptEnvironment(lines) => Event::Bytes(inst.qjs_adopt_environment(&lines)),
+        Call::PersonResize(lines) => Event::Bytes(inst.qjs_person_resize(&lines)),
         Call::PersonHitIntent => Event::Bytes(inst.qjs_person_hit_intent()),
         Call::ApplyViewState(records) => {
             inst.qjs_apply_view_state(&records);

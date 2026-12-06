@@ -9,6 +9,7 @@
 #include "core/input/mouse_event_manager.h"   /* a click act: a person's click at the listener's target */
 #include "core/frame/view_state.h"              /* a presented act: the zone's view state */
 #include "core/frame/session_history.h"         /* a presented act: the person's history traversal */
+#include "core/css/css_cascade_pass.h"           /* a presented act: the person's resize moves a cascade input */
 #include "core/file/file_system.h"         /* a drop act's user file */
 #include "core/dom/user_scroll.h"           /* a scroll act's task */
 #include "core/intersection_observer/intersection_observer.h"   /* a scroll act's target */
@@ -1216,17 +1217,19 @@ int engine_held_open(void) { return g_referenced || g_presented; }
 int engine_presented(void) { return g_presented; }
 
 /* The acts the zone handed this presented instance that no timeline has taken yet, oldest first: the person's
-   clicks (engine_person_click), the zone's view state (engine_view_state) and the person's history traversals
-   (engine_person_traverse). Input waiting for its task source's next task, not state of any flow, so it is held
-   here until a timeline takes it into its own frame. A session that does not fork has one timeline per document,
-   so each act is taken once. `records` is owned (malloc'd) until the act is taken. */
-typedef enum { PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE } PresentedActKind;
+   clicks (engine_person_click), the zone's view state (engine_view_state), the person's history traversals
+   (engine_person_traverse) and resizes of the window (engine_person_resize). Input waiting for its task source's
+   next task, not state of any flow, so it is held here until a timeline takes it into its own frame. A session
+   that does not fork has one timeline per document, so each act is taken once. `records` is owned (malloc'd)
+   until the act is taken. */
+typedef enum { PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE } PresentedActKind;
 typedef struct {
     PresentedActKind kind;
     double client_x, client_y, screen_x, screen_y;   /* a click */
     char  *records;                                  /* view state */
     size_t records_len;
     int32_t delta;                                   /* a traversal */
+    uint32_t display_call;                           /* a resize: the display reading it moves to */
 } PresentedAct;
 static PresentedAct *g_presented_acts;
 static int g_presented_acts_n, g_presented_acts_cap;
@@ -9851,8 +9854,11 @@ static JSContext *engine_act_realm(JSContext *ctx);
 /* The oldest presented act, taken by `f` at a task boundary as its task source's next task (HTML §8.1.7.1 Generic
    task sources): a person's click on the user interaction task source, its call core/input/mouse_event_manager.h's
    person click; the zone's view state on the DOM manipulation task source, its call core/frame/view_state.h's. The
-   call is installed as the flow's frame. The act is the person's or the zone's own, so it is no fork and marks
-   nothing: the window shows this world. Answers whether an act was taken. */
+   call is installed as the flow's frame. A resize runs no code: the top-level traversable shows the next display
+   reading, a cascade input, and HTML §8.1.7.3's next rendering opportunity runs CSSOM View §13.1's resize steps
+   and evaluates media queries over it (core/frame/viewport.h's viewport_resize_pending makes one due). The act
+   is the person's or the zone's own, so it is no fork and marks nothing: the window shows this world. Answers
+   whether an act was taken. */
 static bool engine_person_act(JSContext *ctx, Flow *f) {
     JSContext *doc;
     PresentedAct c;
@@ -9878,6 +9884,12 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         break;
     case PRESENTED_TRAVERSE:
         flow_install_base(f, doc, session_history_traverse_flow(doc, c.delta));
+        break;
+    case PRESENTED_RESIZE:
+        DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)),
+               "the person resized the window of an instance whose session page is not in a top-level traversable");
+        window_proxy_set_display_call(document_window_proxy(ctx), c.display_call);
+        css_cascade_input_written();
         break;
     default:
         DFAIL("a presented act of a kind engine_presented_act_queue's writers do not produce");
@@ -9923,6 +9935,13 @@ void engine_view_state(const char *records, size_t len) {
     CHECK(own != NULL, "engine: OOM queueing the zone's view state");
     memcpy(own, records, len);
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_VIEW_STATE, .records = own, .records_len = len });
+}
+
+void engine_person_resize(uint32_t display_call) {
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person's resize was handed to an instance no window presents, or one whose session ended or forks — "
+           "the zone hands the person's acts to the presented instance only");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_RESIZE, .display_call = display_call });
 }
 
 void engine_person_traverse(int32_t delta) {

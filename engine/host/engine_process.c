@@ -46,7 +46,7 @@ enum {
     K_SET_OBSERVED_WORLD, K_SET_PRESENTED,
     K_NOVELTY_LEARN = 40, K_NOVELTY_TAKE, K_RECORD_TAKE, K_LEVEL1_ACCOUNT,
     K_SET_POPUPS_ALLOWED = 44, K_ADOPT_ENVIRONMENT, K_PERSON_CLICK, K_APPLY_VIEW_STATE, K_PERSON_HIT_INTENT,
-    K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE,
+    K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE, K_PERSON_RESIZE,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -590,6 +590,9 @@ int engine_process_main(void)
         }
         case K_APPLY_VIEW_STATE: qjs_apply_view_state(take_str(&c, "view-state records")); answer_unit(); break;
         case K_PERSON_HIT_INTENT: answer_string(qjs_person_hit_intent(), "qjs_person_hit_intent"); break;
+        case K_PERSON_RESIZE:
+            answer_string(qjs_person_resize(take_str(&c, "display reading lines")), "qjs_person_resize");
+            break;
         case K_ADOPT_ENVIRONMENT:
             answer_string(qjs_adopt_environment(take_str(&c, "environment lines")), "qjs_adopt_environment");
             break;

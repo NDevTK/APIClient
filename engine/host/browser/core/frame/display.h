@@ -6,18 +6,22 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_FRAME_DISPLAY_H
 #define ENGINE_HOST_BROWSER_CORE_FRAME_DISPLAY_H
 
+#include <stdint.h>
+
 /* A rectangle with its origin at the top left, x and y growing rightwards and downwards (CSSOM View §2.3
    Web-exposed screen information's convention). */
 typedef struct {
     double x, y, width, height;
 } DisplayRect;
 
-/* The top-level traversable's viewport size (`viewport-size`, `width,height`): the origin is (0, 0). */
-DisplayRect display_viewport(void);
+/* The top-level traversable's viewport size (`viewport-size`, `width,height`) at reading `call` (env_record.h; the
+   traversable's WindowProxy record names the reading its documents see): the origin is (0, 0). */
+DisplayRect display_viewport(uint32_t call);
 /* CSSOM View §4's device pixel ratio of the output device (`device-scale-factor`). */
 double display_device_scale_factor(void);
-/* The client window's rectangle in the screen's coordinates (`window-rect`, `x,y,width,height`). */
-DisplayRect display_window(void);
+/* The client window's rectangle in the screen's coordinates (`window-rect`, `x,y,width,height`) at reading `call`,
+   as display_viewport's. */
+DisplayRect display_window(uint32_t call);
 /* The output device's area (`screen-rect`) and its available area (`screen-available-rect`), in one coordinate
    space with the window's. */
 DisplayRect display_screen(void);

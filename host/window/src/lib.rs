@@ -134,6 +134,8 @@ pub trait Shell {
     fn woken(&mut self) -> bool;
     /// The window opened on `display`, before any other call but `woken`.
     fn opened(&mut self, display: Display);
+    /// The window was resized or moved, or its scale factor changed: the display it is now on.
+    fn resized(&mut self, display: Display);
     /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major.
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32);
     /// The person closed the window; the loop ends after this.
@@ -249,7 +251,14 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                     .unwrap_or_else(|e| panic!("the window's buffer was not presented: {e}"));
                 return;
             }
-            WindowEvent::Resized(_) => {
+            WindowEvent::Resized(_)
+            | WindowEvent::Moved(_)
+            | WindowEvent::ScaleFactorChanged { .. } => {
+                let on = o.window.current_monitor().or_else(|| el.primary_monitor());
+                // A window on no monitor the platform reports shows nothing to state.
+                if let Some(on) = on {
+                    self.shell.resized(display_of(&o.window, &on));
+                }
                 o.window.request_redraw();
                 return;
             }

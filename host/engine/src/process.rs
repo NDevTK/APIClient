@@ -802,6 +802,21 @@ impl EngineProcess {
         self.unit_call(Call::ApplyViewState(records.to_vec()))
     }
 
+    /// The person resized the window presenting the instance: the display's next reading, one `viewport-size k`
+    /// and one `window-rect k` line (engine/host/solver/env_record.h), k one past the instance's latest; between
+    /// steps, after `qjs_begin`. The zone composed the lines, so a refusal is the engine's failure.
+    pub fn qjs_person_resize(&mut self, lines: &[u8]) -> Result<(), EngineFailure> {
+        let why = self.bytes_call(Call::PersonResize(lines.to_vec()))?;
+        if why.is_empty() {
+            Ok(())
+        } else {
+            Err(EngineFailure(format!(
+                "qjs_person_resize refused the zone's display reading: {}",
+                String::from_utf8_lossy(&why)
+            )))
+        }
+    }
+
     /// The environment the instance runs under, `api call value` lines (engine/host/solver/env_record.h);
     /// stated before `qjs_init`. The zone composed the lines, so a refusal is the engine's failure.
     pub fn qjs_adopt_environment(&mut self, lines: &[u8]) -> Result<(), EngineFailure> {

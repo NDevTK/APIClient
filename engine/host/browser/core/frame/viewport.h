@@ -291,5 +291,9 @@ extern const int VIEWPORT_SCROLL_TO_OPTIONS_N;
    there is no viewport to seed from, and seeding it later inside whichever flow got there first would make that
    flow's baseline everyone's. */
 bool viewport_resize_changed(JSContext *ctx);
+/* The same question without the latch: whether the viewport measures other than when the resize steps last ran,
+   false before their first run. HTML §8.1.7.3 Processing model's Unnecessary rendering step asks it as a visible
+   effect, so a resize alone makes the document's rendering opportunity due. */
+bool viewport_resize_pending(JSContext *ctx);
 
 #endif

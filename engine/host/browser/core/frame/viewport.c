@@ -70,7 +70,13 @@
    document sits. `window_proxy_top_navigable` answers the top-level traversable's proxy in every case
    INCLUDING the caller's own (window_proxy.h's note: `top` would answer the Window there, and a walk handed
    that reaches something that is not a proxy). */
-static bool viewport_is_top(JSContext *ctx)
+/* `*display_call` is the display reading the top-level traversable shows (window_proxy_display_call): what its
+   viewport and the client window measure.
+   Named residual. Not covered: a top-level traversable whose document a peer instance holds answers the reading
+   its remote record was minted with, the first, since the zone states the person's resize to the presented
+   instance alone. Next diff builds the resize stated to every instance of the person's world. Absence shows as
+   `outerWidth` in a cross-origin frame keeping the window's first width after the person resizes it. */
+static bool viewport_top(JSContext *ctx, uint32_t *display_call)
 {
     JSValueConst self = document_window_proxy(ctx);
     JSValue top;
@@ -83,8 +89,18 @@ static bool viewport_is_top(JSContext *ctx)
     DCHECK(window_proxy_is(top),
            "a navigable answered its top-level traversable with something that is not a WindowProxy");
     is_top = window_proxy_doc(top) == window_proxy_doc(self);
+    *display_call = window_proxy_display_call(top);
     JS_FreeValue(ctx, top);
     return is_top;
+}
+
+/* The display reading the client window this realm's document is in shows. */
+static uint32_t viewport_display_call(JSContext *ctx)
+{
+    uint32_t call;
+
+    (void)viewport_top(ctx, &call);
+    return call;
 }
 
 bool viewport_exists(JSContext *ctx)
@@ -94,12 +110,16 @@ bool viewport_exists(JSContext *ctx)
 
 double viewport_width(JSContext *ctx)
 {
-    return viewport_is_top(ctx) ? display_viewport().width : used_value_default_replaced_size(false).px;
+    uint32_t call;
+
+    return viewport_top(ctx, &call) ? display_viewport(call).width : used_value_default_replaced_size(false).px;
 }
 
 double viewport_height(JSContext *ctx)
 {
-    return viewport_is_top(ctx) ? display_viewport().height : used_value_default_replaced_size(true).px;
+    uint32_t call;
+
+    return viewport_top(ctx, &call) ? display_viewport(call).height : used_value_default_replaced_size(true).px;
 }
 
 double viewport_device_pixel_ratio(JSContext *ctx)
@@ -704,6 +724,12 @@ static JSValue vp_env_long(JSContext *ctx, const char *member, double v)
     return viewport_env_value(ctx, member, idl_member_types("Window", member), vp_long(ctx, v));
 }
 
+/* The client window this realm's document is in, at the reading its top-level traversable shows. */
+static DisplayRect vp_window(JSContext *ctx)
+{
+    return display_window(viewport_display_call(ctx));
+}
+
 static JSValue js_vp_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
     /* §4 conditions six of these on there being a viewport or a client window, and the two absences are the
@@ -727,8 +753,8 @@ static JSValue js_vp_get(JSContext *ctx, JSValueConst this_val, int magic)
     /* "The outerWidth attribute must return the width of the client window. If there is no client window this
        attribute must return zero." A separate source from the viewport's own size, which is what makes
        `outerHeight - innerHeight`, how much chrome this UA wears, a question with two answers. */
-    case VP_OUTER_W:  return presented ? vp_env_long(ctx, "outerWidth", display_window().width) : vp_long(ctx, 0.0);
-    case VP_OUTER_H:  return presented ? vp_env_long(ctx, "outerHeight", display_window().height)
+    case VP_OUTER_W:  return presented ? vp_env_long(ctx, "outerWidth", vp_window(ctx).width) : vp_long(ctx, 0.0);
+    case VP_OUTER_H:  return presented ? vp_env_long(ctx, "outerHeight", vp_window(ctx).height)
                                        : vp_long(ctx, 0.0);
     /* "The scrollX attribute must return the x-coordinate, relative to the initial containing block origin, of
        the left of the viewport, or zero if there is no viewport." An `unrestricted double`, not a `long`.
@@ -747,9 +773,9 @@ static JSValue js_vp_get(JSContext *ctx, JSValueConst this_val, int magic)
        Web-exposed screen area, of the left of the client window as number of CSS pixels, or zero if there is
        no such thing." Where the window sits is the person's (or the modelled display's) placement, so each
        coordinate is a source of its own, and the no-client-window zero stays concrete because §4 states it. */
-    case VP_SCREEN_X: return presented ? vp_env_long(ctx, "screenX", display_window().x - display_screen().x)
+    case VP_SCREEN_X: return presented ? vp_env_long(ctx, "screenX", vp_window(ctx).x - display_screen().x)
                                        : vp_long(ctx, 0.0);
-    case VP_SCREEN_Y: return presented ? vp_env_long(ctx, "screenY", display_window().y - display_screen().y)
+    case VP_SCREEN_Y: return presented ? vp_env_long(ctx, "screenY", vp_window(ctx).y - display_screen().y)
                                        : vp_long(ctx, 0.0);
     /* §4's DETERMINE THE DEVICE PIXEL RATIO: with no output device return 1; otherwise the CSS pixel size
        divided by the device pixel size. This engine models an output device (screen.c), so it is the ratio —
@@ -778,34 +804,46 @@ static JSValue js_vp_get(JSContext *ctx, JSValueConst this_val, int magic)
 
 static JSClassID g_resize_slot = JS_INVALID_CLASS_ID;
 
-bool viewport_resize_changed(JSContext *ctx)
+/* Whether the record's dimensions differ from (`w`, `h`), with `*had_run` set to whether the steps ran before. */
+static bool vp_resize_differs(JSContext *ctx, JSValueConst rec, double w, double h, bool *had_run)
 {
-    JSValue rec = realm_value_get(ctx, g_resize_slot);
     JSValue ran = JS_GetPropertyStr(ctx, rec, VP_RESIZE_RAN);
-    double w = viewport_width(ctx), h = viewport_height(ctx);
-    bool had_run, changed;
+    JSValue lw, lh;
+    double dw = 0.0, dh = 0.0;
 
     DCHECK(JS_IsBool(ran),
            "the §13.1 resize-steps record's `has been run` field is not a boolean — nothing but these steps "
            "ever writes this record, and they write exactly the three fields the algorithm names");
-    had_run = JS_ToBool(ctx, ran);
+    *had_run = JS_ToBool(ctx, ran);
     JS_FreeValue(ctx, ran);
+    if (!*had_run) return false;
+    lw = JS_GetPropertyStr(ctx, rec, VP_RESIZE_W);
+    lh = JS_GetPropertyStr(ctx, rec, VP_RESIZE_H);
+    DCHECK(JS_IsNumber(lw) && JS_IsNumber(lh),
+           "the §13.1 resize-steps record holds a dimension that is not a number — a run that latched one "
+           "latched both, so this is a write from outside the algorithm");
+    JS_ToFloat64(ctx, &dw, lw);
+    JS_ToFloat64(ctx, &dh, lh);
+    JS_FreeValue(ctx, lw);
+    JS_FreeValue(ctx, lh);
+    return dw != w || dh != h;
+}
 
-    changed = false;
-    if (had_run) {
-        JSValue lw = JS_GetPropertyStr(ctx, rec, VP_RESIZE_W);
-        JSValue lh = JS_GetPropertyStr(ctx, rec, VP_RESIZE_H);
-        double dw = 0.0, dh = 0.0;
+bool viewport_resize_pending(JSContext *ctx)
+{
+    JSValue rec = realm_value_get(ctx, g_resize_slot);
+    bool had_run, differs = vp_resize_differs(ctx, rec, viewport_width(ctx), viewport_height(ctx), &had_run);
 
-        DCHECK(JS_IsNumber(lw) && JS_IsNumber(lh),
-               "the §13.1 resize-steps record holds a dimension that is not a number — a run that latched one "
-               "latched both, so this is a write from outside the algorithm");
-        JS_ToFloat64(ctx, &dw, lw);
-        JS_ToFloat64(ctx, &dh, lh);
-        JS_FreeValue(ctx, lw);
-        JS_FreeValue(ctx, lh);
-        changed = dw != w || dh != h;
-    }
+    JS_FreeValue(ctx, rec);
+    return differs;
+}
+
+bool viewport_resize_changed(JSContext *ctx)
+{
+    JSValue rec = realm_value_get(ctx, g_resize_slot);
+    double w = viewport_width(ctx), h = viewport_height(ctx);
+    bool had_run, changed = vp_resize_differs(ctx, rec, w, h, &had_run);
+
     /* WRITTEN ONLY WHEN IT MOVES, because each write is captured into the running flow's COW delta and a frame
        that re-latches an unchanged pair would grow every flow's delta once per rendering opportunity for
        nothing. Re-writing the same numbers is not observable, so not writing them is the same algorithm. */

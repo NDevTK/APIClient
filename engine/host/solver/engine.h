@@ -408,6 +408,10 @@ void engine_view_state(const char *records, size_t len);
    where its timeline runs §7.4.3 from the browser UI (core/frame/session_history.h). Host time, between steps;
    only for a presented instance (asserted). */
 void engine_person_traverse(int32_t delta);
+/* The person resized the window presenting this instance to display reading `display_call` (solver/env_record.h),
+   which the record holds: queued for the document's next task boundary, where its timeline's top-level traversable
+   moves to it. Host time, between steps; only for a presented instance (asserted). */
+void engine_person_resize(uint32_t display_call);
 /* Whether a peer's reference or a window's presentation keeps this instance's last timeline from finishing. */
 int  engine_held_open(void);
 /* Whether a window presents this instance's top-level traversable (engine_set_presented). */

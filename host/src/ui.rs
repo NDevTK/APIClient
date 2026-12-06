@@ -36,6 +36,9 @@ pub enum PersonAct {
     Text(String),
     /// A key with no text pressed, by its UI Events `KeyboardEvent.key` value.
     Key(String),
+    /// The page's area changed size or the window moved: the display's reading `call` (environment.rs's
+    /// `reading`), whose viewport is the page's area, the person's `call`-th since the window opened.
+    Resize { call: u32, reading: String },
 }
 
 /// The zone's end of the window: where its acts arrive, and the waker the zone hands back so the window's
@@ -53,6 +56,16 @@ pub struct Environments {
     pub chrome: String,
     pub panel: String,
     pub panel_slots: usize,
+}
+
+/// The areas of one display reading, in logical pixels: the page's, the chrome's and the panel's viewports, and
+/// the client window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Areas {
+    page: Rect,
+    chrome: Rect,
+    panel: Rect,
+    window: Rect,
 }
 
 /// The window's end of the solver panel: its frames, the zone's word on whether it is docked, and where the
@@ -86,8 +99,13 @@ pub struct Ui {
     chrome: Option<Frame>,
     /// Window pixels per logical pixel, as the window opened.
     scale: f64,
-    /// The window's inner area, in logical pixels, as the window opened.
+    /// The window's inner area, in logical pixels, as the platform last reported it.
     inner: Option<Rect>,
+    /// The display as the platform last reported it, the areas the last reading stated (the page's, the
+    /// chrome's and the panel's viewports, and the client window), and how many readings followed the first.
+    display: Option<Display>,
+    stated: Option<Areas>,
+    readings: u32,
     /// The pointer's last position, in window pixels, and where the primary button went down, if it is down.
     pointer: Option<(f64, f64)>,
     pressed: Option<(f64, f64)>,
@@ -117,6 +135,9 @@ impl Ui {
             chrome: None,
             scale: 1.0,
             inner: None,
+            display: None,
+            stated: None,
+            readings: 0,
             pointer: None,
             pressed: None,
         }
@@ -155,6 +176,81 @@ impl Ui {
         let (cx, cy) = (x / self.scale, y / self.scale);
         (cx >= 0.0 && cy >= 0.0 && cx < inner.width && cy < f64::from(CHROME_HEIGHT))
             .then_some((cx, cy))
+    }
+
+    /// The viewports of the page, the chrome and the panel on `display`, and the client window: the chrome's band
+    /// across the inner area's top, the page's area below it, less the panel's at its right while it is docked.
+    /// The panel is at most half the window's width.
+    fn areas(&mut self, display: &Display) -> Areas {
+        let inner = display.inner;
+        let band = f64::from(CHROME_HEIGHT);
+        self.panel_width = f64::from(panel_document::WIDTH)
+            .min((inner.width / 2.0).floor())
+            .max(1.0);
+        let below = Rect {
+            x: inner.x,
+            y: inner.y + band,
+            width: inner.width,
+            height: inner.height - band,
+        };
+        Areas {
+            page: Rect {
+                width: self.page_width(&inner),
+                ..below
+            },
+            chrome: Rect {
+                height: band,
+                ..inner
+            },
+            panel: Rect {
+                x: inner.x + inner.width - self.panel_width,
+                width: self.panel_width,
+                ..below
+            },
+            window: display.outer,
+        }
+    }
+
+    /// The display's next reading, stated to the person's world, the chrome and the panel when the areas moved
+    /// since the last one: CSSOM View §13.1's resize steps observe each viewport that changed. Areas too small to
+    /// hold a whole CSS pixel state nothing, and each document keeps the last reading until the window grows.
+    /// Named residual. Not covered: the panel's row slots, which keep the count the height the window opened at
+    /// holds. Next diff states them with the reading. Absence shows as the docked panel listing as many rows as the
+    /// first height held after the window grows or shrinks.
+    fn state_reading(&mut self) {
+        let Some(display) = self.display else { return };
+        let areas = self.areas(&display);
+        let whole = |r: &Rect| r.width.round() >= 1.0 && r.height.round() >= 1.0;
+        if self.stated == Some(areas)
+            || ![areas.page, areas.chrome, areas.panel, areas.window]
+                .iter()
+                .all(whole)
+        {
+            return;
+        }
+        self.readings += 1;
+        let call = self.readings;
+        // A chrome or panel thread that has ended takes nothing.
+        let _ = self
+            .chrome_acts
+            .send(ChromeInput::Resize(environment::reading(
+                call,
+                &display,
+                areas.chrome,
+            )));
+        let _ = self
+            .panel_link
+            .acts
+            .send(ChromeInput::Resize(environment::reading(
+                call,
+                &display,
+                areas.panel,
+            )));
+        self.act(PersonAct::Resize {
+            call,
+            reading: environment::reading(call, &display, areas.page),
+        });
+        self.stated = Some(areas);
     }
 
     /// Hands `act` to the session and wakes its loop.
@@ -239,44 +335,44 @@ impl Shell for Ui {
     }
 
     /// The page's area is the window's inner area below the chrome's band: the top-level traversable's
-    /// viewport. Named residual: not covered, a resize after open, and the panel docking, which narrows the
-    /// page's area, both of which CSSOM View §13.1's resize steps would observe; the next diff states the new
-    /// size to the person's instance at its next rendering opportunity; its absence shows as a page laid out for
-    /// the size the window opened at, its right part under the docked panel. The panel's area is the page's
-    /// area's right part, at most half the window's width.
+    /// viewport (`areas`). Each later change of it, by a resize or the panel docking, is a reading of its own
+    /// (`state_reading`).
     fn opened(&mut self, display: Display) {
         self.scale = display.scale_factor;
         self.inner = Some(display.inner);
-        let band = f64::from(CHROME_HEIGHT);
-        let viewport = Rect {
-            x: display.inner.x,
-            y: display.inner.y + band,
-            width: display.inner.width,
-            height: display.inner.height - band,
-        };
-        let chrome = Rect {
-            height: band,
-            ..display.inner
-        };
-        self.panel_width = f64::from(panel_document::WIDTH)
-            .min((display.inner.width / 2.0).floor())
-            .max(1.0);
-        let panel = Rect {
-            x: display.inner.x + display.inner.width - self.panel_width,
-            width: self.panel_width,
-            ..viewport
-        };
+        self.display = Some(display);
+        let areas = self.areas(&display);
+        self.stated = Some(areas);
         let to = self
             .environment
             .take()
             .expect("the window opens once, so its environment is stated once");
         // The zone waits for this before its first instance; a zone that has ended takes nothing.
         let _ = to.send(Environments {
-            page: environment::lines(&display, viewport),
-            chrome: environment::lines(&display, chrome),
-            panel: environment::lines(&display, panel),
-            panel_slots: panel_document::slots(viewport.height.floor() as u32),
+            page: environment::lines(&display, areas.page),
+            chrome: environment::lines(&display, areas.chrome),
+            panel: environment::lines(&display, areas.panel),
+            panel_slots: panel_document::slots(areas.page.height.floor() as u32),
         });
+    }
+
+    /// The window was resized or moved: the page's area follows the inner area, and its new size is a reading.
+    /// Named residual. Not covered: a change of the scale factor, which a window moved to another monitor makes;
+    /// the next diff states the device pixel ratio's later readings (engine/host/solver/env_record.h's residual)
+    /// and paints at the new scale. Absence shows as a debug build crashing here, and a release one compositing
+    /// frames at the first monitor's scale.
+    fn resized(&mut self, display: Display) {
+        debug_assert!(
+            display.scale_factor == self.scale,
+            "the window's scale factor moved from {} to {}, which no reading states",
+            self.scale,
+            display.scale_factor
+        );
+        self.inner = Some(display.inner);
+        self.display = Some(display);
+        // A press that began on an area the layout has since moved lands nowhere.
+        self.pressed = None;
+        self.state_reading();
     }
 
     fn woken(&mut self) -> bool {
@@ -299,6 +395,8 @@ impl Shell for Ui {
             self.pressed = None;
             any = true;
         }
+        // Docking the panel narrows the page's area, which is a reading as a resize is.
+        self.state_reading();
         any
     }
 

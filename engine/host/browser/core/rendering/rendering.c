@@ -114,11 +114,12 @@ typedef struct { long none, hidden, blocked, idle; } RenderingExclusions;
 static bool doc_has_rendering_work(JSContext *docctx)
 {
     /* visual_update_pending is the step's "would have no visible effect" for a document whose tree changed
-       since its last update (core/rendering/visual_update.h). */
+       since its last update (core/rendering/visual_update.h), and viewport_resize_pending for one whose viewport
+       the person resized since CSSOM View §13.1's resize steps last ran (core/frame/viewport.h). */
     return page_reveal_pending(docctx) || visual_update_pending(docctx) || animation_frame_pending(docctx)
         || document_animations_pending(docctx)
         || media_query_list_pending(docctx) || intersection_observer_pending(docctx)
-        || scroll_events_pending(docctx);
+        || scroll_events_pending(docctx) || viewport_resize_pending(docctx);
 }
 
 /* Steps 2-5, as ONE walk, and the fusion is the spec's rather than a shortcut: step 2 collects the fully
