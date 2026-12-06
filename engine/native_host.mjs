@@ -88,6 +88,17 @@ function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
+/* Removes the plain-file install lock `lock` that flock(1) held before installLock's scheme, answering true, or
+   answers false while a build holds it. flock(1) exists wherever that file was made, since it made it. */
+function legacyLockRemoved(lock) {
+  const r = run("flock", ["-n", "-E", "75", lock, "rm", "-f", "--", lock]);
+  if (r.error) throw new Error("[native-host] flock(1) could not run on the legacy install lock " + lock + ": " +
+                               r.error.message);
+  if (r.status === 0) return true;
+  if (r.status === 75) return false;
+  throw new Error("[native-host] removing the legacy install lock " + lock + " failed (" + r.status + "): " + r.stderr);
+}
+
 /* Takes `target`'s install lock and answers its release. The lock is a directory published by one rename, with
    its holder's process id already inside, so it appears whole or not at all on every OS (flock(1) is Linux's
    alone). A waiter takes over a lock whose holder's process is gone, by moving it aside and checking that what it
@@ -103,7 +114,15 @@ function installLock(target) {
       renameSync(mine, lock);
       return () => rmSync(lock, { recursive: true });
     } catch (e) {
-      /* POSIX refuses a rename onto a non-empty directory with EEXIST or ENOTEMPTY, Windows with EPERM. */
+      /* POSIX refuses a rename onto a non-empty directory with EEXIST or ENOTEMPTY, Windows with EPERM, and onto
+         a file with ENOTDIR: the plain file flock(1) locked before this scheme, which a build at an older revision
+         still makes. That file is removed under its own flock, so a holder is waited for and never displaced. */
+      if (e.code === "ENOTDIR") {
+        if (legacyLockRemoved(lock)) continue;
+        if (!waited) console.log("[native-host] waiting for an older build's flock(1) install lock on " + target);
+        Atomics.wait(nap, 0, 0, 500);
+        continue;
+      }
       if (!["EEXIST", "ENOTEMPTY", "EPERM"].includes(e.code)) throw e;
     }
     let pid;
