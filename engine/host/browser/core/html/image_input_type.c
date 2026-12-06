@@ -169,7 +169,7 @@ static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint
 /* processResponseEndOfBody, a step machine because the header decode walks bytes the server chose: it rests at
    each decode unit (image_decoder_header_step) inside the one networking task. A network error is the JSON
    `null`, whose body is the empty byte sequence, so it takes the error arm with every reply no header reader
-   measures. Captured: [wrapper, gen]; argv = [the reply record or null]. */
+   measures. Captured: [wrapper, gen, the fetch's load-event delay token]; argv = [the reply record or null]. */
 #define II_DELIVER_STAGES(X) \
     X(IID_HEADER, "HTML §4.10.5.1.19 Image Button state — processResponseEndOfBody, the image's width and " \
                   "height decoded from its header at one rest unit per activation")
@@ -227,6 +227,8 @@ static int ii_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     JS_ToInt32(ctx, &gen, JS_StepClosureData(&s->hdr, 1));
     ii_settle(ctx, JS_StepClosureData(&s->hdr, 0), gen, bytes, blen, answer == IMAGE_HEADER_SIZED ? &hdr : NULL,
               answer == IMAGE_HEADER_SIZED && fetch_reply_type(ctx, reply) != FETCH_REPLY_OPAQUE);
+    if (!JS_IsNull(JS_StepClosureData(&s->hdr, 2)))   /* the fetch's load-event delay, raised at ii_fetch */
+        document_load_event_delay_lower(ctx, JS_DupValue(ctx, JS_StepClosureData(&s->hdr, 2)));
     return JS_STEP_DONE;
 }
 
@@ -273,12 +275,17 @@ static JSValue ii_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValue
         JS_ToInt32(ctx, &gen, func_data[2]);
         ii_settle(ctx, func_data[0], gen, NULL, 0, NULL, false);   /* a network error: "fails without a response" */
     } else {
-        JSValueConst data[2] = { func_data[0], func_data[2] };
+        /* "Fetching the image must delay the load event of the element's node document until the task that is
+           queued by the networking task source once the resource has been fetched … has been run": the
+           delivery below is that task, and it lowers the delay this fetch raises. */
+        JSValue delay = document_load_event_delay_raise(ctx, node_of(func_data[0]));
+        JSValueConst data[3] = { func_data[0], func_data[2], delay };
         JSValue deliver;
         FetchRequest req = {0};
 
         DCHECK(g_deliver_stepid >= 0, "an Image Button fetched before image_input_declare registered its delivery");
-        deliver = JS_NewStepClosure(ctx, g_deliver_stepid, 1, 2, data);
+        deliver = JS_NewStepClosure(ctx, g_deliver_stepid, 1, 3, data);
+        JS_FreeValue(ctx, delay);
 
         CHECK(!JS_IsException(deliver), "§4.10.5.1.19: OOM allocating an Image Button's completion steps");
         req.method = "GET";

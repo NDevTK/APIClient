@@ -33,7 +33,8 @@
 #include "core/fetch/port_blocking.h"
 #include "core/frame/policy_container.h"
 #include "core/html/html_image.h"
-#include "core/html/image_source_set.h"   /* §4.8.4.3.7-.12: what source this element selects, and from what */
+#include "core/html/image_source_set.h"
+#include "core/html/lazy_loading_attribute.h"   /* §4.8.4.3.5's delay load event */   /* §4.8.4.3.7-.12: what source this element selects, and from what */
 #include "core/html/referrer_policy_attribute.h" /* HTML §2.5.5: the element's referrer policy */
 #include "core/html/cors_settings_attribute.h" /* §4.8.4.3.5 creates a POTENTIAL-CORS request, whose
                                                     credentials mode is HTML §2.5.1's over this attribute */
@@ -143,6 +144,9 @@ static JSValue img_state(JSContext *ctx, JSValueConst el)
        request's fetch, so a reply is applied only while its request is still the one it was issued as. */
     JS_SetPropertyStr(ctx, st, "currentReq", JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, st, "pendingReq", JS_NewInt32(ctx, 0));
+    /* The load-event delay each request's fetch holds (img_req_set), JS_NULL for none. */
+    JS_SetPropertyStr(ctx, st, "currentDelay", JS_NULL);
+    JS_SetPropertyStr(ctx, st, "pendingDelay", JS_NULL);
     JS_DefinePropertyValue(ctx, (JSValue)el, g_atom_state, JS_DupValue(ctx, st),
                            JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return st;
@@ -194,6 +198,22 @@ static void st_set_str(JSContext *ctx, JSValueConst st, const char *name, const 
     JS_SetPropertyStr(ctx, (JSValue)st, name, s);
 }
 
+/* Names the fetch the current (or pending) request waits on, `gen` 0 for none. The fetch it replaces has ended,
+   so the load-event delay that fetch held is lowered: §4.8.4.3.5's "When delay load event is true, fetching the
+   image must delay the load event of element's node document until the task that is queued by the networking
+   task source once the resource has been fetched … has been run", and an aborted fetch queues no task. */
+static void img_req_set(JSContext *ctx, JSValueConst st, bool pending, int32_t gen)
+{
+    const char *dk = pending ? "pendingDelay" : "currentDelay";
+    JSValue d = JS_GetPropertyStr(ctx, st, dk);
+
+    if (!JS_IsNull(d)) {
+        document_load_event_delay_lower(ctx, d);
+        JS_SetPropertyStr(ctx, st, dk, JS_NULL);
+    }
+    st_set_int(ctx, st, pending ? "pendingReq" : "currentReq", gen);
+}
+
 /* See html_image.h: the current request's state and whether it has a URL, WITHOUT minting the record. The
    absence of the record IS §4.8.4.3's initial pair, so the two answers below are the standard's own words
    rather than a default this reader chose — which is the distinction CLAUDE.md draws between a positive
@@ -222,8 +242,11 @@ static void img_upgrade_pending(JSContext *ctx, JSValueConst st)
     DCHECK(JS_IsString(url), "§4.8.4.3's pending request was upgraded while it is null");
     JS_SetPropertyStr(ctx, st, "currentURL", url);
     JS_SetPropertyStr(ctx, st, "pendingURL", JS_NULL);
-    JS_SetPropertyStr(ctx, st, "currentReq", JS_NewInt32(ctx, st_int(ctx, st, "pendingReq")));
-    JS_SetPropertyStr(ctx, st, "pendingReq", JS_NewInt32(ctx, 0));
+    /* The pending request's fetch and its delay become the current request's. */
+    img_req_set(ctx, st, false, st_int(ctx, st, "pendingReq"));
+    JS_SetPropertyStr(ctx, st, "currentDelay", JS_GetPropertyStr(ctx, st, "pendingDelay"));
+    JS_SetPropertyStr(ctx, st, "pendingDelay", JS_NULL);
+    st_set_int(ctx, st, "pendingReq", 0);
     st_set_int(ctx, st, "state", HTML_IMAGE_UNAVAILABLE);
     img_forget_data(ctx, st);
 }
@@ -232,8 +255,8 @@ static void img_upgrade_pending(JSContext *ctx, JSValueConst st)
    pending request to null". */
 static void img_abort_both(JSContext *ctx, JSValueConst st)
 {
-    JS_SetPropertyStr(ctx, st, "currentReq", JS_NewInt32(ctx, 0));
-    JS_SetPropertyStr(ctx, st, "pendingReq", JS_NewInt32(ctx, 0));
+    img_req_set(ctx, st, false, 0);
+    img_req_set(ctx, st, true, 0);
     JS_SetPropertyStr(ctx, st, "pendingURL", JS_NULL);
     img_forget_data(ctx, st);
 }
@@ -729,7 +752,9 @@ static int img_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValu
        Upgrade the pending request to the current request", and the unsupported arm's "upgrade the pending
        request to the current request if image request is the pending request". Its fetch has now settled. */
     if (pending) img_upgrade_pending(ctx, st);
-    JS_SetPropertyStr(ctx, st, "currentReq", JS_NewInt32(ctx, 0));
+    /* This is the networking task the delay waits for. The header decode below rests inside it, with this
+       flow's frame live, so §13.2.7 step 10 is not asked before the task ends. */
+    img_req_set(ctx, st, false, 0);
     JS_FreeValue(ctx, st);
     s->body = fetch_reply_body(ctx, reply);
     STEP_GOTO(s->hdr.stage, IMGD_HEADER, NULL);
@@ -979,15 +1004,15 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
     /* "Abort the image request for the pending request. Set image request to a new image request whose current
        URL is urlString. If the current request's state is unavailable or broken, then set the current request
        to image request. Otherwise, set the pending request to image request." */
-    JS_SetPropertyStr(ctx, st, "pendingReq", JS_NewInt32(ctx, 0));
+    img_req_set(ctx, st, true, 0);
     JS_SetPropertyStr(ctx, st, "pendingURL", JS_NULL);
     as_pending = img_state_available(st_int(ctx, st, "state"));
     if (as_pending) {
         st_set_str(ctx, st, "pendingURL", abs);
-        st_set_int(ctx, st, "pendingReq", started);
+        img_req_set(ctx, st, true, started);
     } else {
         st_set_str(ctx, st, "currentURL", abs);
-        st_set_int(ctx, st, "currentReq", started);
+        img_req_set(ctx, st, false, started);
         st_set_int(ctx, st, "state", HTML_IMAGE_UNAVAILABLE);
         img_forget_data(ctx, st);
     }
@@ -1074,7 +1099,7 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
            request for the current request and the pending request, upgrade the pending request to the current
            request if image request is the pending request". */
         if (as_pending) img_upgrade_pending(ctx, st);
-        JS_SetPropertyStr(ctx, st, "currentReq", JS_NewInt32(ctx, 0));
+        img_req_set(ctx, st, false, 0);
         st_set_int(ctx, st, "state", HTML_IMAGE_BROKEN);
         img_queue_fire(ctx, elv, "error");
         free(abs);
@@ -1164,6 +1189,18 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
            FLOW_PENDING_RESOURCE. Everything `fetch_owe` ran before the provider, `pending_park_request` runs
            at the consumer; the destination ENUMERATION is asserted at the new entry. */
         engine_pending_resource_url(ctx, deliver, &req);
+        /* "Let delay load event be true if the img's lazy loading attribute is in the Eager state, or if
+           scripting is disabled for the img": every document whose images this agent fetches runs script.
+           The request's slot was named above with no delay, and its fetch now holds one until it ends. */
+        if (!lazy_loading_attribute_is_lazy(el)) {
+            const char *dk = as_pending ? "pendingDelay" : "currentDelay";
+            JSValue held = JS_GetPropertyStr(ctx, st, dk);
+
+            DCHECK(JS_IsNull(held), "an image request's fetch was issued while its slot still held the delay of "
+                                    "the fetch it replaced; img_req_set lowers it when the slot is renamed");
+            JS_FreeValue(ctx, held);
+            JS_SetPropertyStr(ctx, st, dk, document_load_event_delay_raise(ctx, lxb_dom_interface_node(el)));
+        }
         JS_FreeValue(ctx, deliver);
         JS_FreeValue(ctx, uv);
         JS_FreeValue(ctx, gv);

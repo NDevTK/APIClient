@@ -3124,6 +3124,52 @@ static void document_load_task_queue(JSContext *realm)
     JS_FreeValue(realm, fn);
 }
 
+/* The count of the delays document_load_event_delay_raise holds against this realm's Document, moved by `by`. */
+static int32_t document_load_delays_add(JSContext *realm, int by)
+{
+    JSValue rec = realm_value_get(realm, g_ready_slot), v;
+    int32_t n = -1;
+
+    DCHECK(JS_IsObject(rec), "a realm answered for its load-event delays with no readiness record");
+    v = JS_GetPropertyStr(realm, rec, "delays");
+    DCHECK(JS_IsNumber(v), "a document's readiness record holds no load-event delay count");
+    JS_ToInt32(realm, &n, v);
+    JS_FreeValue(realm, v);
+    DCHECKF(n + by >= 0, "a Document's load-event delay count went from %d to %d: a source lowered a delay it "
+                         "never raised, or lowered one token twice", (int)n, (int)(n + by));
+    if (by != 0) JS_SetPropertyStr(realm, rec, "delays", JS_NewInt32(realm, n + by));
+    JS_FreeValue(realm, rec);
+    return n + by;
+}
+
+/* See document.h. A realm holds one Document for its life (document_install asserts it), so the token's Document
+   names the record its delay was counted in. A token whose Document is no longer active names a realm whose load
+   event is no longer asked about, so its lowering has nothing to change. */
+JSValue document_load_event_delay_raise(JSContext *ctx, const lxb_dom_node_t *node)
+{
+    const lxb_dom_node_t *doc;
+    JSContext *realm;
+
+    DCHECK(node != NULL, "a load-event delay was raised for no node");
+    doc = node->type == LXB_DOM_NODE_TYPE_DOCUMENT ? node : lxb_dom_interface_node(node->owner_document);
+    realm = document_active_realm_of(doc);
+    if (!realm) return JS_NULL;
+    document_load_delays_add(realm, 1);
+    return JS_DupValue(ctx, doc_here(realm)->doc_obj);
+}
+
+void document_load_event_delay_lower(JSContext *ctx, JSValue token)
+{
+    lxb_dom_node_t *doc = node_of(token);
+    JSContext *realm;
+
+    DCHECK(doc != NULL && doc->type == LXB_DOM_NODE_TYPE_DOCUMENT,
+           "a load-event delay was lowered with a token document_load_event_delay_raise did not return");
+    realm = document_active_realm_of(doc);
+    if (realm) document_load_delays_add(realm, -1);
+    JS_FreeValue(ctx, token);
+}
+
 /* HTML §13.2.7 "The end" step 10, "Spin the event loop until there is nothing that delays the load event in the
  * Document", as a predicate over this agent's navigable tree, asked of one document. The scheduler's quiescence is
  * not this gate: it is a fact about one flow (so a parent could finish ahead of its frames), and HTML makes nothing
@@ -3149,6 +3195,8 @@ static bool document_load_event_delayed(JSContext *ctx, JSValueConst docs, uint3
 {
     uint32_t j;
 
+    if (document_load_delays_add(window_proxy_realm(ctx, self), 0) > 0)   /* the per-element sources */
+        return true;
     for (j = 0; j < n; j++) {
         JSValue other = JS_GetPropertyUint32(ctx, docs, j);
         JSValue up;
@@ -3273,11 +3321,11 @@ int document_lifecycle_step(JSContext *ctx)
            cannot express. A `script` element's own delaying-the-load-event flag is not a source here: it is set
            only while the element is fetching, and a fetching script is on one of the lists step 7 or step 9
            waits for until it has run.
-           Named residual. Not covered: `img` (§4.8.4.3.5 "Updating the image data": "When delay load event is true,
-           fetching the image must delay the load event of element's node document"), the Image Button
-           (§4.10.5.1.19: "Fetching the image must delay the load event of the element's node document") and the
-           media elements' §4.8.11.5 "Loading the media resource" delaying-the-load-event flag. Next diff builds:
-           each as a flag its own element component raises and this predicate reads. How its absence would show:
+           Named residual. Not covered: the link element's external resources (§4.2.4 "the element must delay the
+           load event of the element's node document until all the attempts to fetch and process the linked
+           resource and its critical subresources are complete"), the media elements' §4.8.11.5 "Loading the
+           media resource" delaying-the-load-event flag, and the fonts Chrome 155 also waits for. Next diff
+           builds: each as a document_load_event_delay_raise its own component holds. How its absence would show:
            a document reaching `load` before such an element finished. */
         /* Step 9, the spin over the two as-soon-as-possible lists, asked before step 10's. */
         if (document_readiness(realm) == 1 && document_dcl_queued(realm) && !ready_flag(realm, "load") &&
@@ -5026,6 +5074,7 @@ void document_install_proto(JSContext *ctx)
         JS_SetPropertyStr(ctx, rec, "parser", JS_FALSE);    /* no load parser stands yet */
         JS_SetPropertyStr(ctx, rec, "aborted", JS_FALSE);   /* §8.4.1: "It is initially false" */
         JS_SetPropertyStr(ctx, rec, "loadedAt", JS_NULL);   /* §7.5.8's completely loaded time, "initially null" */
+        JS_SetPropertyStr(ctx, rec, "delays", JS_NewInt32(ctx, 0));   /* document_load_event_delay_raise's count */
         realm_value_set(ctx, g_ready_slot, rec);
     }
     /* §7.5.9: page showing is "initially false", built here so it is baseline rather than created inside whichever

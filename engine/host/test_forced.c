@@ -1033,6 +1033,11 @@ static const TfServed TF_SERVED[] = {
     /* HTML_DWSPIN's written parsing-blocking script (fixture/dwspin.h). */
     { "https://x.test/chunk/dwspin.js", "text/javascript", "dso.push('W');" },
     { "https://x.test/img/p.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
+    /* HTML_LOADDELAY's three images and its fetch (fixture/loaddelay.h). */
+    { "https://x.test/img/ld1.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
+    { "https://x.test/img/ld2.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
+    { "https://x.test/img/ld3.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
+    { "https://x.test/data/ld.txt", "text/plain", "d" },
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-s.json", "application/json", JSONREST_BODY },
@@ -3080,6 +3085,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/arrlenrec.h"
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
+#include "fixture/loaddelay.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -4156,6 +4162,7 @@ TF_DOCS[] = {
     { "arrlenrec", HTML_ARRLENREC },
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
+    { "loaddelay", HTML_LOADDELAY },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },
@@ -34127,6 +34134,30 @@ TF_UNIT void probes_lochashset(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `loaddelay` document (fixture/loaddelay.h): in the observed run each image's `load` listener ran
+   before the window's, because HTML §13.2.7 step 10 waits for the image fetches. */
+TF_UNIT void probes_loaddelay(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *param, *what; } img[] = {
+        { "loaddelay-img", "a", "the markup <img>" },
+        { "loaddelay-new-image", "b", "the `new Image()`" },
+        { "loaddelay-image-button", "c", "the Image Button" },
+    };
+    Probe rows[3];
+    static char why[3][256];
+
+    for (int i = 0; i < 3; i++) {
+        const char *w = NULL; int tt = 1;
+
+        fold_row(&tt, &w, !!strstr(js, "\"/api/ldload"),
+                 "NOT REACHED: there is no /api/ldload record, so the window's `load` listener never ran");
+        snprintf(why[i], sizeof why[i], "the window's `load` ran before %s fired its own `load` in the observed "
+                 "run: its fetch did not delay the load event", img[i].what);
+        fold_row(&tt, &w, param_value_only_observed(js, "/api/ldload", img[i].param, "1"), why[i]);
+        rows[i] = (Probe){ img[i].row, tt, "/api/ldload", SESS_EXPLORE, w };
+    }
+    probes_append(tab, n, rows, 3);
+}
+
 /* The row of the `lochashbail` document (fixture/lochashbail.h): HTML §7.2.4's hash setter step 8 over a reply's
    value is a question over the reply, so the observed run navigates as Chrome does with {"hash":"h"} and a
    world where the computed fragment equals the address's bails out as Chrome does with {"hash":""}. */
@@ -40944,6 +40975,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_arrlenrec);
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
+    PROBES_DOC(probes_loaddelay);
     PROBES_DOC(probes_lochashbail);
     PROBES_DOC(probes_lochashunk);
     PROBES_DOC(probes_cfchl);
