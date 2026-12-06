@@ -148,7 +148,8 @@ JSValue cookie_jar_cookie_string(JSContext *ctx, const UrlRecord *uri);
 
    The shape is a JS array of « name, value, identity » arrays, in §5.8.3 step 4's order, the identity being the
    cookie's §5.7 step 23 (name, domain, host-only-flag, path) spelled as its Set-Cookie attributes; it names the
-   cookie for the source a CookieListItem's value is minted under and is no member §7.1 returns. It is a JS value for
+   cookie for the source a CookieListItem's value is minted under and is no member §7.1 returns. It is null for
+   a value this flow's script stored through a "non-HTTP" API, which is the page's own act and no source. It is a JS value for
    the reason the store itself is one (see above): it crosses no C lifetime, and a flow that parks between
    building it and reading it parks with it. It carries the two fields §7.1's "create a CookieListItem" reads
    and NOT the other fields §5.7 stores, because that algorithm's step 3 returns exactly «[ "name" → name,

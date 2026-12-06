@@ -386,16 +386,27 @@ static void cj_entry_parse(JSContext *ctx, const char *e, size_t elen, bool *sec
     *vlen = (size_t)(end - p);
 }
 
-/* A jar entry: the pair of cj_entry's string (`text`, `tlen` bytes) and `value` (consumed). Owned. */
-static JSValue cj_entry_pair(JSContext *ctx, const char *text, size_t tlen, JSValue value)
+/* A jar entry: cj_entry's string (`text`, `tlen` bytes), `value` (consumed) and whether an HTTP API stored it,
+   which makes the value the observed world's rather than this flow's script's. Owned. */
+static JSValue cj_entry_pair(JSContext *ctx, const char *text, size_t tlen, JSValue value, bool http_api)
 {
     JSValue pair = JS_NewArray(ctx), t = JS_NewStringLen(ctx, text, tlen);
 
     CHECK(!JS_IsException(pair) && !JS_IsException(t), "OOM building a cookie store entry");
     CHECK(JS_DefinePropertyValueUint32(ctx, pair, 0, t, JS_PROP_C_W_E) >= 0 &&
-          JS_DefinePropertyValueUint32(ctx, pair, 1, value, JS_PROP_C_W_E) >= 0,
-          "a cookie store entry refused its own text and value");
+          JS_DefinePropertyValueUint32(ctx, pair, 1, value, JS_PROP_C_W_E) >= 0 &&
+          JS_DefinePropertyValueUint32(ctx, pair, 2, JS_NewBool(ctx, http_api), JS_PROP_C_W_E) >= 0,
+          "a cookie store entry refused its own text, value and writer");
     return pair;
+}
+
+/* Whether an HTTP API stored `entry`'s value (cj_entry_pair). */
+static bool cj_entry_by_http(JSContext *ctx, JSValueConst entry)
+{
+    JSValue h = JS_GetPropertyUint32(ctx, entry, 2);
+
+    DCHECK(JS_IsBool(h), "a cookie store entry has no writer — cj_entry_pair writes one beside every value");
+    return JS_ToBool(ctx, h) == 1;
 }
 
 /* An entry's cj_entry string (JS_FreeCString it) and, where `value` is not NULL, its value (owned). The entry is
@@ -967,7 +978,7 @@ static void cj_store_cookie(JSContext *ctx, const UrlRecord *uri, const char *na
         char *entry = cj_entry(attrs->secure, http_api && attrs->http_only, expiry,
                                attrs->have_expiry, value, value_len, &elen);
         bool immediately_evicted = attrs->have_expiry && expiry <= now;
-        JSValue v = cj_entry_pair(ctx, entry, elen, JS_DupValue(ctx, value_js));
+        JSValue v = cj_entry_pair(ctx, entry, elen, JS_DupValue(ctx, value_js), http_api);
 
         if (immediately_evicted) {
             JS_DeleteProperty(ctx, jar, atom, 0);
@@ -1015,6 +1026,7 @@ typedef struct {
     const char *dom;   size_t dlen;
     const char *path;  bool host_only;
     JSValue     val;              /* OWNED — the value as the JS string it was set from */
+    bool        by_http;          /* an HTTP API stored it (cj_entry_pair) */
     size_t      plen;             /* step 4's sort key: the cookie-path's length */
 } CjHit;
 
@@ -1113,16 +1125,18 @@ static CjHit *cj_collect(JSContext *ctx, const UrlRecord *uri, uint32_t *out_nhi
             JS_DeleteProperty(ctx, jar, tab[i].atom, 0);
             cj_record_change(ctx, k, klen, v, COOKIE_CHANGE_DELETED);
         }
-        JS_FreeValue(ctx, v);
         if (!keep) {
             JS_FreeCString(ctx, k);
             JS_FreeCString(ctx, e);
             JS_FreeValue(ctx, val);
+            JS_FreeValue(ctx, v);
             continue;
         }
         hits[nhit].key = k;
         hits[nhit].entry = e;
         hits[nhit].val = val;
+        hits[nhit].by_http = cj_entry_by_http(ctx, v);
+        JS_FreeValue(ctx, v);
         hits[nhit].name = name;   hits[nhit].nlen = nlen;
         hits[nhit].value = value; hits[nhit].vlen = vlen;
         hits[nhit].dom = dom;     hits[nhit].dlen = dlen;
@@ -1249,8 +1263,11 @@ JSValue cookie_jar_cookie_list(JSContext *ctx, const UrlRecord *uri)
         CHECK(JS_DefinePropertyValueUint32(ctx, pair, 0, name, JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 1, value, JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 2,
-                                           cj_identity(ctx, hits[i].name, hits[i].nlen, hits[i].dom, hits[i].dlen,
-                                                       hits[i].host_only, hits[i].path, hits[i].plen),
+                                           hits[i].by_http
+                                               ? cj_identity(ctx, hits[i].name, hits[i].nlen, hits[i].dom,
+                                                             hits[i].dlen, hits[i].host_only, hits[i].path,
+                                                             hits[i].plen)
+                                               : JS_NULL,
                                            JS_PROP_C_W_E) >= 0,
               "a cookie-list entry refused its own name, value and identity");
         CHECK(JS_DefinePropertyValueUint32(ctx, list, i, pair, JS_PROP_C_W_E) >= 0,
@@ -1282,7 +1299,7 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
         const char *k, *e;
         const char *name, *dom, *path, *value;
         size_t nlen, dlen, plen, vlen;
-        bool secure, host_only, http_only, expired;
+        bool secure, host_only, http_only, expired, by_http;
         int32_t type = 0;
 
         CHECK(JS_IsArray(rec), "a member of §7.4's change set is not a « key, entry, type » record — every "
@@ -1293,6 +1310,7 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
         JS_FreeValue(ctx, rec);
         k = JS_ToCStringLen(ctx, &klen, kv);
         e = cj_entry_text(ctx, ev, &elen, &valueval);
+        by_http = cj_entry_by_http(ctx, ev);
         CHECK(k != NULL && JS_ToInt32(ctx, &type, tv) >= 0,
               "a cookie change could not be read back as the key, entry and type it was recorded with");
         JS_FreeValue(ctx, kv);
@@ -1320,7 +1338,8 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
         CHECK(JS_DefinePropertyValueUint32(ctx, pair, 0, nameval, JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 1, valueval, JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 2,
-                                           cj_identity(ctx, name, nlen, dom, dlen, host_only, path, plen),
+                                           by_http ? cj_identity(ctx, name, nlen, dom, dlen, host_only, path, plen)
+                                                   : JS_NULL,
                                            JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 3, JS_NewInt32(ctx, type), JS_PROP_C_W_E) >= 0,
               "an observable change refused its own name, value, identity and type");

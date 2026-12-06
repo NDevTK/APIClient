@@ -208,11 +208,12 @@ JSValue cookie_store_list_item(JSContext *ctx, JSValueConst pair)
     name = JS_GetPropertyUint32(ctx, pair, 0);
     value = JS_GetPropertyUint32(ctx, pair, 1);
     identity = JS_GetPropertyUint32(ctx, pair, 2);
-    CHECK(!JS_IsException(name) && !JS_IsException(value) && JS_IsString(identity),
-          "a cookie-list entry did not carry the three strings cookie_jar_cookie_list puts on it");
-    /* A value this flow stored from an unknown is that unknown, as document.cookie reads it (cookie_jar.c's
-       cookie-string); a stored value the observed jar holds is its cookie's own source. */
-    if (!concolic_is(value)) value = cs_value_source(ctx, identity, value);
+    CHECK(!JS_IsException(name) && !JS_IsException(value) && (JS_IsString(identity) || JS_IsNull(identity)),
+          "a cookie-list entry did not carry the name, value and identity cookie_jar_cookie_list puts on it");
+    /* A value this flow's script stored is its own act and reads as itself, an unknown it was set from included,
+       as document.cookie reads it (cookie_jar.c's cookie-string); a value an HTTP API stored is the observed
+       jar's, and its cookie's own source. */
+    if (JS_IsString(identity) && !concolic_is(value)) value = cs_value_source(ctx, identity, value);
     JS_FreeValue(ctx, identity);
     {
         JSValue vals[] = { name, value };
