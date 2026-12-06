@@ -209,7 +209,7 @@ static bool sa_descendant_edge(lxb_dom_element_t *d, bool vertical, bool ending_
     return true;
 }
 
-/* CSS 2 §8.1's CONTENT BOX ORIGIN on one axis — the placed padding box moved inward by the leading padding.
+/* Where `b`'s in-flow content starts on one axis (core/layout/flow_position.h's content origin).
    It is the rectangle CSS 2.2 §9.4.2 gives a block container's LINE BOXES ("the width of a line box is
    determined by a containing block", and §10.1's second case makes that the CONTENT edge), so it is the origin
    core/layout/line_box.h's span is measured from and the one place the two components have to agree. */
@@ -217,9 +217,8 @@ static bool sa_content_origin(lxb_dom_element_t *b, bool vertical, CssPx *out)
 {
     FlowPoint o;
 
-    if (!flow_border_box_origin_ask(b, &o)) return false;
-    *out = css_px_add(css_px_add(vertical ? o.y : o.x, used_value_leading_border_px(b, vertical)),
-                      used_value_px(b, vertical ? "padding-top" : "padding-left"));
+    if (!flow_content_origin_ask(b, &o)) return false;
+    *out = vertical ? o.y : o.x;
     return true;
 }
 

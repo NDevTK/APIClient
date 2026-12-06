@@ -16,6 +16,7 @@
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
+#include "core/layout/button_layout.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_position.h"
@@ -407,7 +408,6 @@ bool flow_inline_fragment_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_
     LineBoxFragment *frags = NULL;
     FlowRect *rects;
     FlowPoint o;
-    CssPx left, top;
     char ebuf[160], sbuf[160];
     size_t n, i;
 
@@ -422,21 +422,19 @@ bool flow_inline_fragment_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_
            "having been broken between the two files",
            box_subject(el, ebuf, sizeof ebuf), box_subject(style, sbuf, sizeof sbuf), n,
            frags == NULL ? " and no fragment array" : "");
-    /* §10.1's second case, as the block-level arm composes it: the establishing box's origin (where a float, an
-       out-of-flow ancestor or a vertical mode crashes by its own section) plus §8.1's leading border and
-       padding, the gap between its border edge and the content edge line_box.h measures from. */
-    if (!flow_border_box_origin_ask(style, &o)) {
+    /* §10.1's second case, as the block-level arm composes it: where the establishing box's in-flow content
+       starts (its origin, where a float, an out-of-flow ancestor or a vertical mode crashes by its own section),
+       which line_box.h measures from. */
+    if (!flow_content_origin_ask(style, &o)) {
         free(frags);
         return false;
     }
-    left = css_px_add(o.x, used_value_leading_edge_px(style, false));
-    top = css_px_add(o.y, used_value_leading_edge_px(style, true));
     rects = lexbor_malloc(n * sizeof *rects);
     CHECK(rects != NULL, "out of memory placing CSS 2 §9.4.2's box fragments — one entry per fragment of one "
                          "inline box, so a failure here is the physical floor");
     for (i = 0; i < n; i++) {
-        rects[i].x = css_px_add(left, frags[i].inline_start);
-        rects[i].y = css_px_add(top, frags[i].block_start);
+        rects[i].x = css_px_add(o.x, frags[i].inline_start);
+        rects[i].y = css_px_add(o.y, frags[i].block_start);
         rects[i].width = css_px_sub(frags[i].inline_end, frags[i].inline_start);
         rects[i].height = css_px_sub(frags[i].block_end, frags[i].block_start);
     }
@@ -453,24 +451,21 @@ bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, ui
     LineBoxFragment *frags = NULL;
     FlowRect *rects;
     FlowPoint o;
-    CssPx left, top;
     size_t n, i;
 
     DCHECK(text != NULL && out != NULL && count != NULL,
            "CSSOM View §9's text rectangles were asked for with no Text node or nowhere to report them");
     if (!line_box_text_fragments_ask(text, start, end, &style, &frags, &n)) return false;
     /* §10.1's second case over the establishing box, as `flow_inline_fragment_rects_ask` composes it. */
-    if (!flow_border_box_origin_ask(style, &o)) {
+    if (!flow_content_origin_ask(style, &o)) {
         free(frags);
         return false;
     }
-    left = css_px_add(o.x, used_value_leading_edge_px(style, false));
-    top = css_px_add(o.y, used_value_leading_edge_px(style, true));
     rects = lexbor_malloc((n ? n : 1) * sizeof *rects);
     CHECK(rects != NULL, "out of memory placing CSSOM View §9's text rectangles");
     for (i = 0; i < n; i++) {
-        rects[i].x = css_px_add(left, frags[i].inline_start);
-        rects[i].y = css_px_add(top, frags[i].block_start);
+        rects[i].x = css_px_add(o.x, frags[i].inline_start);
+        rects[i].y = css_px_add(o.y, frags[i].block_start);
         rects[i].width = css_px_sub(frags[i].inline_end, frags[i].inline_start);
         rects[i].height = css_px_sub(frags[i].block_end, frags[i].block_start);
     }
@@ -538,16 +533,14 @@ static bool fp_grid_item_origin(lxb_dom_element_t *el, FlowPoint *out)
     FlowPoint o;
     CssPx ax, ay, aw, ah, dx, dy, ml, mt;
 
-    if (!flow_border_box_origin_ask(container, &o) || !grid_item_area_origin_ask(container, el, &ax, &ay) ||
+    if (!flow_content_origin_ask(container, &o) || !grid_item_area_origin_ask(container, el, &ax, &ay) ||
         !grid_item_area_extents_ask(container, el, &aw, &ah) ||
         !grid_item_self_alignment_offset_ask(container, el, aw, false, &dx) ||
         !grid_item_self_alignment_offset_ask(container, el, ah, true, &dy) ||
         !used_value_px_ask(el, "margin-left", &ml) || !used_value_px_ask(el, "margin-top", &mt))
         return false;
-    out->x = css_px_add(css_px_add(o.x, used_value_leading_edge_px(container, false)),
-                        css_px_add(css_px_add(ax, dx), ml));
-    out->y = css_px_add(css_px_add(o.y, used_value_leading_edge_px(container, true)),
-                        css_px_add(css_px_add(ay, dy), mt));
+    out->x = css_px_add(o.x, css_px_add(css_px_add(ax, dx), ml));
+    out->y = css_px_add(o.y, css_px_add(css_px_add(ay, dy), mt));
     return true;
 }
 
@@ -560,10 +553,10 @@ static bool fp_flex_item_origin(lxb_dom_element_t *el, FlowPoint *out)
     FlowPoint o;
     CssPx dx, dy;
 
-    if (!flow_border_box_origin_ask(container, &o) || !flex_position_operands_ask(container)) return false;
+    if (!flow_content_origin_ask(container, &o) || !flex_position_operands_ask(container)) return false;
     flex_position_item_offset(container, el, &dx, &dy);
-    out->x = css_px_add(css_px_add(o.x, used_value_leading_edge_px(container, false)), dx);
-    out->y = css_px_add(css_px_add(o.y, used_value_leading_edge_px(container, true)), dy);
+    out->x = css_px_add(o.x, dx);
+    out->y = css_px_add(o.y, dy);
     return true;
 }
 
@@ -692,6 +685,40 @@ bool flow_padding_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
     return true;
 }
 
+bool flow_content_inset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
+{
+    CssPx offset;
+
+    DCHECK(el != NULL && out != NULL, "an in-flow content inset was asked for with no element or no out");
+    if (!button_layout_content_offset_ask(el, vertical, &offset)) return false;
+    *out = css_px_add(used_value_leading_edge_px(el, vertical), offset);
+    return true;
+}
+
+CssPx flow_content_inset(lxb_dom_element_t *el, bool vertical)
+{
+    LayoutJobDrive d;
+    CssPx px;
+
+    layout_job_drive_begin(&d);
+    while (!flow_content_inset_ask(el, vertical, &px)) (void)block_flow_drive_deferred(&d);
+    layout_job_drive_end(&d);
+    return px;
+}
+
+bool flow_content_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
+{
+    FlowPoint p;
+    CssPx dx, dy;
+
+    if (!flow_border_box_origin_ask(el, &p) || !flow_content_inset_ask(el, false, &dx) ||
+        !flow_content_inset_ask(el, true, &dy))
+        return false;
+    out->x = css_px_add(p.x, dx);
+    out->y = css_px_add(p.y, dy);
+    return true;
+}
+
 /* §10.1's third and fourth cases as a coordinate: the leading edge, on the axis asked, of the rectangle an
    absolutely positioned box's offsets are stated against, in the ICB's space. The extent is the caller's
    (`used_value_containing_block_width`, or §10.6.4's block-axis twin). False ("not yet") when the fourth
@@ -756,9 +783,8 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, bool for
         UsedValueInlineCb r;
         FlowPoint o;
 
-        if (!used_value_inline_cb_ask(anc, &est, &r) || !flow_border_box_origin_ask(est, &o)) return false;
-        *out = vertical ? css_px_add(css_px_add(o.y, used_value_leading_edge_px(est, true)), r.top)
-                        : css_px_add(css_px_add(o.x, used_value_leading_edge_px(est, false)), r.left);
+        if (!used_value_inline_cb_ask(anc, &est, &r) || !flow_content_origin_ask(est, &o)) return false;
+        *out = vertical ? css_px_add(o.y, r.top) : css_px_add(o.x, r.left);
         return true;
     }
     }
@@ -771,7 +797,7 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, bool for
 bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositionEdge edge, CssPx *out)
 {
     lxb_dom_element_t *spcb;
-    FlowPoint o;
+    FlowPoint o, c;
     CssPx edge_at, cb_edge, cb_extent, top;
     char nbuf[160];
 
@@ -793,14 +819,14 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositi
         *out = css_px(0.0);
         return true;
     }
-    if (!flow_border_box_origin_ask(spcb, &o)) return false;
     if (!fp_abs_cb_leading_ask(el, vertical, true, &cb_edge)) return false;
     if (block_flow_is_flex_or_grid_container(spcb)) {
         /* css-position-3 §3.5.3's Flex and Grid Layout: the margin box is aligned in the static-position
            rectangle, so the position is the rectangle's edge or centre that `edge` names. */
         CssPx lo, extent;
 
-        if (!static_position_rect_ask(el, spcb, vertical, &lo, &extent)) return false;
+        if (!flow_border_box_origin_ask(spcb, &o) || !static_position_rect_ask(el, spcb, vertical, &lo, &extent))
+            return false;
         edge_at = css_px_add(vertical ? o.y : o.x, lo);
         if (edge == STATIC_POSITION_CENTER) edge_at = css_px_add(edge_at, css_px_scale(extent, 0.5));
         if (edge == STATIC_POSITION_AFTER) edge_at = css_px_add(edge_at, extent);
@@ -816,31 +842,31 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositi
                 "%s: CSS 2.1 §10.3.7's `rtl` static position was asked of a hypothetical box on a line. BUILD "
                 "the inline-start position of a right-to-left line from the fill's placeholder",
                 box_subject(el, nbuf, sizeof nbuf));
-        if (!line_box_static_position_ask(el, &establishing, &lx, &ly)) return false;
+        if (!line_box_static_position_ask(el, &establishing, &lx, &ly) || !flow_content_origin_ask(spcb, &c))
+            return false;
         DCHECKF(establishing == spcb,
                 "%s: the line holding its placeholder is in a different block container from CSS 2.1 §10.3.7's "
                 "static-position containing block; both are the nearest block container ancestor",
                 box_subject(el, nbuf, sizeof nbuf));
-        edge_at = vertical ? css_px_add(css_px_add(o.y, used_value_leading_edge_px(spcb, true)), ly)
-                           : css_px_add(css_px_add(o.x, used_value_leading_edge_px(spcb, false)), lx);
+        edge_at = vertical ? css_px_add(c.y, ly) : css_px_add(c.x, lx);
     } else if (vertical) {
         DCHECKF(edge == STATIC_POSITION_BEFORE,
                 "%s: CSS 2.1 §10.6.4 states a static position for `top` only, and a block container's "
                 "hypothetical box was asked another", box_subject(el, nbuf, sizeof nbuf));
-        if (!block_flow_static_child_top_ask(el, &top)) return false;
-        /* §9.4.1's vertical rule from the walk that implements it, measured from the static-position containing
-           block's top content edge, so its §8.1 leading border and padding are added here, as §10.1's second
-           case does for an in-flow box. */
-        edge_at = css_px_add(css_px_add(o.y, used_value_leading_edge_px(spcb, true)), top);
+        /* §9.4.1's vertical rule from the walk that implements it, measured from where the static-position
+           containing block's in-flow content starts, as §10.1's second case does for an in-flow box. */
+        if (!block_flow_static_child_top_ask(el, &top) || !flow_content_origin_ask(spcb, &c)) return false;
+        edge_at = css_px_add(c.y, top);
     } else if (edge == STATIC_POSITION_BEFORE) {
         /* §9.4.1's horizontal rule: "each box's left outer edge touches the left edge of the containing block".
            The outer edge is §8.1's margin edge, what §10.3.7 asks for, so it is the block's left content edge. */
-        edge_at = css_px_add(o.x, used_value_leading_edge_px(spcb, false));
+        if (!flow_content_origin_ask(spcb, &c)) return false;
+        edge_at = c.x;
     } else {
         /* "(for right-to-left formatting, right edges touch)": the right margin edge is at the block's right
            content edge, its left one plus its content width. */
-        edge_at = css_px_add(css_px_add(o.x, used_value_leading_edge_px(spcb, false)),
-                             used_value_content_px(spcb, false));
+        if (!flow_content_origin_ask(spcb, &c)) return false;
+        edge_at = css_px_add(c.x, used_value_content_px(spcb, false));
     }
     if (edge != STATIC_POSITION_AFTER) {
         *out = css_px_sub(edge_at, cb_edge);
@@ -932,6 +958,8 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
     CssPx     top, x, y;
 
     if (cb == NULL) return true;
+    /* A button's content offset is an ask (core/layout/button_layout.h), which this peek may not make. */
+    if (button_layout_flow_root((lxb_dom_element_t *)cb)) return true;
     if (!flow_placement_origin_peek(cb, &o, NULL)) return true;
     if (!flow_placement_peek(el, &top)) return true;
     x = css_px_add(css_px_add(o.x, used_value_leading_edge_px((lxb_dom_element_t *)cb, false)),
@@ -960,11 +988,9 @@ static bool fp_float_origin(lxb_dom_element_t *el, FlowPoint *out)
     DCHECKF(parent != NULL && parent->type == LXB_DOM_NODE_TYPE_ELEMENT, "%s floats with no element parent",
             box_subject(el, nbuf, sizeof nbuf));
     root = block_flow_context_root(lxb_dom_interface_element(parent));
-    if (!float_placement_ask(el, &b) || !flow_border_box_origin_ask(root, &o)) return false;
-    out->x = css_px_add(css_px_add(o.x, used_value_leading_edge_px(root, false)),
-                        css_px_add(b.left, used_value_px(el, "margin-left")));
-    out->y = css_px_add(css_px_add(o.y, used_value_leading_edge_px(root, true)),
-                        css_px_add(b.top, used_value_px(el, "margin-top")));
+    if (!float_placement_ask(el, &b) || !flow_content_origin_ask(root, &o)) return false;
+    out->x = css_px_add(o.x, css_px_add(b.left, used_value_px(el, "margin-left")));
+    out->y = css_px_add(o.y, css_px_add(b.top, used_value_px(el, "margin-top")));
     for (n = parent; n != lxb_dom_interface_node(root); n = flat_tree_parent(n)) {
         out->x = css_px_add(out->x, fp_relative_offset(lxb_dom_interface_element(n), false));
         out->y = css_px_add(out->y, fp_relative_offset(lxb_dom_interface_element(n), true));
@@ -1057,12 +1083,11 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
            "not the root. The two tests are the same test (a node whose parent is the Document), so they have "
            "come apart",
            box_subject(el, nbuf, sizeof nbuf), box_subject_node(n->parent, vbuf, sizeof vbuf));
-    if (!flow_border_box_origin_ask(cb, &o) || !block_flow_child_top_ask(el, &top) ||
+    if (!flow_content_origin_ask(cb, &o) || !block_flow_child_top_ask(el, &top) ||
         !used_value_offset_operands_ask(el, false))
         return false;
-    p.x = css_px_add(css_px_add(o.x, used_value_leading_edge_px(cb, false)),
-                     fp_left_offset(el, used_value_containing_block_width(el)));
-    p.y = css_px_add(css_px_add(o.y, used_value_leading_edge_px(cb, true)), top);
+    p.x = css_px_add(o.x, fp_left_offset(el, used_value_containing_block_width(el)));
+    p.y = css_px_add(o.y, top);
     /* The one arm with a second route to its number, reported through `*cb_out`; the others leave it NULL. */
     *cb_out = cb;
     *out = p;

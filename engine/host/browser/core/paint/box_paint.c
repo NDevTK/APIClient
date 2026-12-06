@@ -752,6 +752,17 @@ static void bp_content_box_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
     *y = css_px_add(box[1], css_px_add(width[0], used_value_px(el, "padding-top")));
 }
 
+/* Where `el`'s in-flow content starts, which its line boxes and the fragments they hold are measured from: its
+   border box moved inward by core/layout/flow_position.h's content inset. */
+static void bp_in_flow_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
+{
+    CssPx box[4];
+
+    element_view_bounding_box_served_px(el, box, BP_ASKER);
+    *x = css_px_add(box[0], flow_content_inset(el, false));
+    *y = css_px_add(box[1], flow_content_inset(el, true));
+}
+
 /* ONE BITMAP, COMPOSITED INTO `el`'s CONTENT BOX — the single place CSS 2.1 §E.2 "Painting order"'s replaced
  * content becomes ink, whatever kind of element produced the pixels.
  *
@@ -1128,7 +1139,7 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
            "core/layout/line_box.h reported an inline box's fragments with no block container to measure them "
            "from — its own contract is that `*establishing` receives that container in both of CSS 2.2 "
            "§9.2.1.1's shapes, so a NULL here is that entry and this caller disagreeing about the frame");
-    bp_content_box_origin(establishing, &ox, &oy);
+    bp_in_flow_content_origin(establishing, &ox, &oy);
     for (i = 0; i < n && ok; i++) {
         CssPx rect[4];
 
@@ -1709,12 +1720,12 @@ static bool bp_context_step_7_2_1(BpState *st, lxb_dom_element_t *style, BlockFl
  * two overlap, which needs a negative margin to be visible at all — both runs are on the same line and the
  * span sits between them, so their rectangles are disjoint without one.
  * RETIREMENT: this record goes when a run of text is delimited by its own node rather than by its parent. */
-/* The origin `el`'s own line boxes are laid from: its content box origin, less its own scroll position, because
-   a scroll container's content scrolls within it (CSS Overflow 3 §2.3 "Scrolling Overflow"). An element that
-   is not a scroll container holds no position and reads zero. */
+/* The origin `el`'s own line boxes are laid from: where its in-flow content starts, less its own scroll position,
+   because a scroll container's content scrolls within it (CSS Overflow 3 §2.3 "Scrolling Overflow"). An element
+   that is not a scroll container holds no position and reads zero. */
 static void bp_scrolled_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
 {
-    bp_content_box_origin(el, x, y);
+    bp_in_flow_content_origin(el, x, y);
     *x = css_px_sub(*x, css_px(element_scroll_position(el, /*vertical*/ false)));
     *y = css_px_sub(*y, css_px(element_scroll_position(el, /*vertical*/ true)));
 }

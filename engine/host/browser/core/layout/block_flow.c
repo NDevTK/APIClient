@@ -17,6 +17,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
 #include "core/layout/box_tree.h"
+#include "core/layout/button_layout.h"
 #include "core/layout/button_label.h"
 #include "core/layout/flex_container_baseline.h"
 #include "core/layout/flex_cross_size.h"
@@ -229,6 +230,9 @@ static bool bf_establishes_block_formatting_context(lxb_dom_element_t *el)
     /* css-flexbox-1 §4 "Flex Items": "A flex item establishes an independent formatting context for its
        contents", and css-grid-1 §6.1 "Grid Item Display" says the same of a grid item. */
     if (bf_is_flex_or_grid_item(el)) return true;
+    /* HTML §15.5.3 "Button layout": "The element is expected to establish a new formatting context for its
+       contents". */
+    if (button_layout_flow_root(el)) return true;
     d = css_computed_display(el);
     bfc = css_display_spells(d, CSS_KEYWORD_INLINE_BLOCK) || css_display_spells(d, CSS_KEYWORD_FLOW_ROOT) ||
           css_display_spells(d, CSS_KEYWORD_TABLE_CELL) || css_display_spells(d, CSS_KEYWORD_TABLE_CAPTION) ||
@@ -3086,6 +3090,13 @@ static bool bf_walk(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
     if (!bf_require_entry(el)) return false;
     if (!bf_question_ask(q, out)) return false;
     if (pass != BF_BASELINE_NONE && containment_layout(el)) out->has_line_box = false;
+    /* A button's line boxes sit its content offset below the top content edge the baseline is measured from. */
+    if (pass != BF_BASELINE_NONE && out->has_line_box) {
+        CssPx dy;
+
+        if (!button_layout_content_offset_ask(el, true, &dy)) return false;
+        out->baseline = css_px_add(out->baseline, dy);
+    }
     return true;
 }
 
@@ -3289,6 +3300,19 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
                "its own module states as an arm of this entry",
                box_subject(el, nbuf, sizeof nbuf));
     }
+    if (!bf_walk(el, BF_BASELINE_NONE, &b)) return false;
+    *out = b.content_h;
+    return true;
+}
+
+bool block_flow_laid_out_height_ask(lxb_dom_element_t *el, CssPx *out)
+{
+    BfBox b;
+    char nbuf[160];
+
+    DCHECKF(block_flow_display_is_block_container(css_computed_display(el)),
+            "%s: §9.4.1's stack height was asked of a box that is not a block container",
+            box_subject(el, nbuf, sizeof nbuf));
     if (!bf_walk(el, BF_BASELINE_NONE, &b)) return false;
     *out = b.content_h;
     return true;

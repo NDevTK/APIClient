@@ -66,6 +66,20 @@ FlowPoint flow_border_box_origin(lxb_dom_element_t *el);
    `flow_border_box_origin` is this ask inside a drive that computes what it deferred. */
 bool flow_border_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out);
 
+/* Where `el`'s in-flow content starts, measured inward from its border edge on the physical axis `vertical`
+   names: CSS 2 §8.1's leading border and padding, plus HTML §15.5.3's button content offset
+   (core/layout/button_layout.h). §9.4.1's stack, §9.4.2's line boxes, the floats of a context `el` roots and
+   the static positions it holds are all measured from here; the content box itself (a reference box, a
+   replaced element's image) starts at the leading edge alone. False ("not yet") when the offset was deferred,
+   with `*out` unwritten. */
+bool flow_content_inset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
+/* The same inset inside a drive of its own. */
+CssPx flow_content_inset(lxb_dom_element_t *el, bool vertical);
+
+/* The point `el`'s in-flow content starts: its border-box origin moved inward by `flow_content_inset_ask` on
+   each axis. False ("not yet") as `flow_border_box_origin_ask` answers it. */
+bool flow_content_origin_ask(lxb_dom_element_t *el, FlowPoint *out);
+
 /* CSS 2.2 §9.4.1's horizontal rule for in-flow block-level `el`: the distance from its containing block's left
    content edge to its left border edge, over that block's used width and `direction`. */
 CssPx flow_block_inline_offset(lxb_dom_element_t *el);

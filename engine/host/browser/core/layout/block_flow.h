@@ -573,6 +573,11 @@ CssPx block_flow_auto_height(lxb_dom_element_t *el);
    a drive. */
 bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out);
 
+/* §10.6.3's distance (§10.6.7's for a context root) over `el`'s laid-out content, as the walk above measures it
+   and before css-contain-2 §3.1's sizing as if empty: where the content ends below the top content edge.
+   `el` is a block container (asserted). False ("not yet") when the walk deferred, with `*out` unwritten. */
+bool block_flow_laid_out_height_ask(lxb_dom_element_t *el, CssPx *out);
+
 /* CSS 2 §9.4.1's vertical placement of `el`: the distance from the top content edge of `el`'s containing block
    to `el`'s top border edge, in CSS pixels; the caller adds the containing block's origin plus its top border
    and padding. `el` must be an in-flow block-level box whose containing block is §10.1's second case
