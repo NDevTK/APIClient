@@ -31779,6 +31779,10 @@ TF_UNIT void probes_scope(const char *js, Probe *tab, int *n) {
                             "_1px2px1px2px3px2px"),
              "the nested declarations rules' CSSOM, insertRule fallback or cascade answers differ from Chrome "
              "155's: compare the reported `d` field by field with fixture/scope.h's order");
+    fold_row(&sc_tt, &sc_why, param_value_is(js, "/api/atscope", "w", "TTTTT"),
+             "a nested pseudo-class at a descendant, subsequent-sibling or `:has()` combinator refused one candidate "
+             "and the walk did not go on to the next (Chrome 155 answers `w` TTTTT): see "
+             "lxb_selectors_switch_to_not_found");
     const Probe rows[] = {
         { "css-scope", sc_tt, "/api/atscope", SESS_EXPLORE, sc_why },
     };

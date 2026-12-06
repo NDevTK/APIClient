@@ -4,7 +4,9 @@
    in and out of scope: limits, a root its own `<scope-end>` matches, scope proximity across nested roots, nested
    `@scope` rules, `@scope` inside a style rule, `&`, a relative selector, specificity against an unscoped rule and
    an implicit root; and one sheet of CSS Nesting 1 §5 nested declarations rules in a style rule, a nested `@media`
-   and an `@scope`, with insertRule's declaration fallback. The expected answers are Chrome 155.0.8059.84's on the
+   and an `@scope`, with insertRule's declaration fallback; and `matches()` of a nested pseudo-class at a combinator
+   that walks candidates (descendant, subsequent-sibling, `:has()`'s), past a candidate it refuses, which every
+   `@scope` and nested rule's `:is()` anchor relies on. The expected answers are Chrome 155.0.8059.84's on the
    same page (css10 lane, profile paint6-chrome/fonts.conf).
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
@@ -91,7 +93,11 @@ static const char HTML_SCOPE[] =
     "['c1','c1o','c2','c2l','c3','c4','q1','q2','q4','q5','q6',\n"
     " 'sb','sb3','nc','nco','amp','rel1','rel2','imp','impp','impo'].forEach(function (id) {\n"
     "  o.push(id + '=' + z(id)); });\n"
-    "fetch('/api/atscope?r=' + encodeURIComponent(o.join('_')) + '&d=' + encodeURIComponent(d.join('_')));\n"
+    "var w = [], q2 = document.getElementById('q2'), M = function (e, s) { w.push(e.matches(s) ? 'T' : 'F'); };\n"
+    "M(q2, ':is(.pm) p'); M(q2, ':not(.pa) p'); M(document.getElementById('impo'), ':is(.rel) ~ p');\n"
+    "M(document.querySelector('.k'), ':has(:is(.t4))'); M(document.getElementById('scMain'), ':has(> :is(.sb2))');\n"
+    "fetch('/api/atscope?r=' + encodeURIComponent(o.join('_')) + '&d=' + encodeURIComponent(d.join('_')) +\n"
+    "      '&w=' + w.join(''));\n"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
