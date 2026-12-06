@@ -1220,12 +1220,13 @@ int engine_presented(void) { return g_presented; }
 /* The acts the zone handed this instance of the person's world that no timeline has taken yet, oldest first: the
    person's clicks (engine_person_click), which need no presented instance, and the zone's view state
    (engine_view_state), the person's history traversals (engine_person_traverse), resizes of the window
-   (engine_person_resize) and keys (engine_person_key). Input waiting for its task source's
-   next task, not state of any flow, so it is held here until a timeline takes it into its own frame. A session
+   (engine_person_resize), keys (engine_person_key) and the navigation away (engine_person_leave). Input waiting
+   for its task source's next task, not state of any flow, so it is held here until a timeline takes it into its own frame. A session
    that does not fork has one timeline per document, so each act is taken once. `records` is owned (malloc'd)
    until the act is taken, as are a key's strings. */
-typedef enum { PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY }
-    PresentedActKind;
+typedef enum {
+    PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_LEAVE
+} PresentedActKind;
 typedef struct {
     PresentedActKind kind;
     uint32_t doc;                                    /* a click's document */
@@ -9918,6 +9919,13 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         flow_install_base(f, doc, keyboard_event_manager_person_key_flow(doc, &c.key));
         presented_key_free(&c.key);
         break;
+    case PRESENTED_LEAVE:
+        /* HTML §7.4.6.1 Updating the traversable's unload of the displayed document: §7.5.9 runs as its queued
+           task; nothing presents this instance any more, so its last timeline finishes once that task has run. */
+        DCHECK(g_presented_acts_n == 0, "the zone handed a presented instance an act after its person left it");
+        document_lifecycle_unload_replaced(doc);
+        g_presented = 0;
+        break;
     case PRESENTED_RESIZE:
         DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)),
                "the person resized the window of an instance whose session page is not in a top-level traversable");
@@ -9988,6 +9996,13 @@ void engine_person_key(const EngineKey *k) {
     own.text = strdup(k->text);
     CHECK(own.key && own.code && own.text, "engine: OOM queueing the person's key");
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_KEY, .key = own });
+}
+
+void engine_person_leave(void) {
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person left an instance no window presents, or one whose session ended or forks — the zone hands "
+           "the person's acts to the presented instance only");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_LEAVE });
 }
 
 void engine_person_traverse(int32_t delta) {
@@ -18318,8 +18333,8 @@ void engine_set_referenced(int referenced) {
 int engine_referenced(void) { return g_referenced; }
 
 void engine_set_presented(void) {
-    /* Raised once, before the frontier is seeded, since it decides whether the last timeline finishes. The window
-       closing ends the session with a park, so nothing lowers it. */
+    /* Raised once, before the frontier is seeded, since it decides whether the last timeline finishes; lowered by
+       the person's navigation away (engine_person_leave). */
     DCHECK(!g_presented, "a window was said to present this instance's top-level traversable twice — the host "
                          "opens one window per traversable");
     DCHECK(!g_sess_live, "a window's presentation was stated after the frontier was seeded — the last timeline "

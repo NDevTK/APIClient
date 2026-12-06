@@ -430,6 +430,11 @@ typedef struct {
 /* The person's key `k`, copied and queued for the document's next task boundary, where its timeline runs
    core/input/keyboard_event_manager.h's key. Host time, between steps; only for a presented instance (asserted). */
 void engine_person_key(const EngineKey *k);
+/* The person navigated the presented top-level traversable to a document another instance holds: queued for the
+   document's next task boundary, where its timeline unloads the document it leaves (HTML §7.4.6.1's deactivate a
+   document for a cross-document navigation) and the window presents this instance no more, so its last timeline
+   may finish. The last act the zone hands a presented instance. Host time, between steps (asserted). */
+void engine_person_leave(void);
 /* Whether a peer's reference or a window's presentation keeps this instance's last timeline from finishing. */
 int  engine_held_open(void);
 /* Whether a window presents this instance's top-level traversable (engine_set_presented). */

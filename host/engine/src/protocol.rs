@@ -190,6 +190,9 @@ pub enum Call {
     PersonTraverse(i32),
     /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
     PersonKey(PersonKey),
+    /// qjs_person_leave: the person navigated the presented traversable to another instance's document; the
+    /// last act an instance is handed; after Begin.
+    PersonLeave,
     /// qjs_apply_view_state: the zone's view state for the presented document, core/frame/view_state.h's
     /// records; after Begin.
     ApplyViewState(Vec<u8>),
@@ -285,6 +288,7 @@ impl Call {
             | Call::PersonClick { .. }
             | Call::PersonTraverse(_)
             | Call::PersonKey(_)
+            | Call::PersonLeave
             | Call::ApplyViewState(_)
             | Call::ParkBlobPut(_)
             | Call::RequestPark => AnswerType::Unit,
@@ -519,6 +523,7 @@ const PERSON_TRAVERSE: u8 = 51;
 const PERSON_RESIZE: u8 = 52;
 const PAINT_DOCUMENT: u8 = 53;
 const PERSON_KEY: u8 = 54;
+const PERSON_LEAVE: u8 = 55;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -768,6 +773,7 @@ impl Call {
                 w.u64(i64::from(*delta) as u64);
                 w.frame()
             }
+            Call::PersonLeave => bare(PERSON_LEAVE),
             Call::PersonKey(k) => {
                 let mut w = Writer::new(PERSON_KEY);
                 w.u8(u8::from(k.pressed));
@@ -1012,6 +1018,7 @@ impl Call {
                 screen_x: f64::from_bits(r.u64()?),
                 screen_y: f64::from_bits(r.u64()?),
             },
+            PERSON_LEAVE => Call::PersonLeave,
             PERSON_KEY => {
                 let flag = |r: &mut Reader<'_>, what: &str| match r.u8()? {
                     0 => Ok(false),
@@ -1471,6 +1478,7 @@ mod tests {
             Call::SetPopupsAllowed,
             Call::AdoptEnvironment(b"viewport-size 0 1280,720".to_vec()),
             Call::PersonResize(b"viewport-size 1 800,600\nwindow-rect 1 0,0,800,674\n".to_vec()),
+            Call::PersonLeave,
             Call::PersonKey(PersonKey {
                 pressed: true,
                 key: b"q".to_vec(),

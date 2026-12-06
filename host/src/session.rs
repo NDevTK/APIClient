@@ -448,6 +448,10 @@ struct PageView {
     /// The window's sink for the person's world's pictures: None while it has none to show, as a crashed tab.
     show: Box<dyn FnMut(Option<Picture>)>,
     root: Option<InstanceId>,
+    /// The instance whose document the person navigated away from, until the navigation's document is seated:
+    /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
+    /// applied leaves it in place.
+    leaving: Option<InstanceId>,
     /// The person's acts in the page's area, as the window's thread hands them, and those taken from it that no
     /// instance has been handed yet, each with the document it goes to: a click's, as the zone's hit test routed
     /// it, or None for the root's document when it is handed. An act waits while its instance's step is out.
@@ -1255,6 +1259,7 @@ impl Session {
         self.view = Some(PageView {
             show,
             root: None,
+            leaving: None,
             acts,
             owed: VecDeque::new(),
             display_call: 0,
@@ -1404,6 +1409,7 @@ impl Session {
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("the engine process ended while it was seated".to_owned())
         })?);
+        let mut left = None;
         if let Some(v) = &mut self.view
             && v.root.is_none()
             && observed
@@ -1411,6 +1417,7 @@ impl Session {
             v.root = Some(id);
             // Seated in the turn that spawned it, under the session's environment as it stood.
             v.root_call = v.display_call;
+            left = v.leaving.take();
         }
         if let Some((_, root)) = &mut self.web_test {
             assert!(
@@ -1454,7 +1461,30 @@ impl Session {
             crossed: BTreeSet::new(),
         });
         self.reg.seat(id, seated);
+        if let Some(old) = left {
+            self.person_left(old);
+        }
         Ok(())
+    }
+
+    /// The person's navigation away from instance `old`'s document applied: the instance unloads it and, presented
+    /// no more, ends once its timelines finish. Named residual. Not covered: HTML §7.4.2.4's check if unloading is
+    /// canceled before the navigation starts (Chrome 155 fires `beforeunload` at the page the person leaves). Next
+    /// diff builds the check as the instance's answer the zone waits on before it fetches. Absence shows as: a
+    /// page's `beforeunload` listener never running when the person types an address.
+    fn person_left(&mut self, old: InstanceId) {
+        let i = self.index_of(old);
+        if self.instances[i].state.ended() {
+            return;
+        }
+        if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave()) {
+            self.fail_instance(i, f);
+            return;
+        }
+        let x = &mut self.instances[i];
+        if x.state == State::Stalled {
+            x.state = State::Running;
+        }
     }
 
     /// Steps every running instance and serves the zone's fetches until no instance runs and no fetch is owed
@@ -1964,7 +1994,9 @@ impl Session {
             .view
             .as_mut()
             .expect("the person navigates a traversable a window shows");
-        v.root = None;
+        if let Some(root) = v.root.take() {
+            v.leaving = Some(root);
+        }
         v.owed.clear();
         v.history.document_gone();
         self.navigate(address, cache_mode, Some(id));

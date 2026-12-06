@@ -1383,6 +1383,16 @@ QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, c
     engine_person_key(&k);
 }
 
+/* The person navigated the window's top-level traversable to a document another instance holds: the document
+   this instance presents is unloaded at its next task boundary and the window presents this instance no more
+   (engine_person_leave). Host time, between steps, after qjs_begin; the last act the zone hands it. */
+QJS_EXPORT void qjs_person_leave(void)
+{
+    DCHECK(g_begun && g_observed_world, "the person left an instance that does not run the person's world, or "
+                                        "before its frontier was seeded");
+    engine_person_leave();
+}
+
 /* The person resized the window presenting this instance: `lines` are the display's next reading, one
    `viewport-size k` and one `window-rect k` line (solver/env_record.h), adopted into the record and queued as the
    act moving the top-level traversable to reading k at its next task boundary (engine_person_resize). Answers ""

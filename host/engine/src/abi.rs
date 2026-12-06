@@ -89,6 +89,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
     ("qjs_person_key", "(i32,i64,i64,i64,i32,i32,i32,i32)"),
+    ("qjs_person_leave", "()"),
     ("qjs_apply_view_state", "(i64)"),
     ("qjs_person_hit_intent", "i64()"),
 ];
@@ -660,6 +661,11 @@ impl EngineInstance {
         let mut r = [Val::I64(0)];
         self.call("qjs_person_hit_intent", &[], &mut r);
         self.string(guest_address(&r[0]))
+    }
+
+    /// qjs_person_leave: the person navigated the presented traversable to another instance's document.
+    pub fn qjs_person_leave(&mut self) {
+        self.call("qjs_person_leave", &[], &mut []);
     }
 
     /// qjs_person_key: the person pressed or released a key in the presented window.

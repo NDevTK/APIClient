@@ -775,6 +775,12 @@ impl EngineProcess {
         self.unit_call(Call::PersonKey(key.clone()))
     }
 
+    /// The person navigated the window's traversable to a document another instance holds: the instance unloads
+    /// the document it presented and is presented no more; between steps, after `qjs_begin`.
+    pub fn qjs_person_leave(&mut self) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PersonLeave)
+    }
+
     /// The person clicked the instance's document named `doc` at a client point of its viewport, in CSS pixels,
     /// which is the given screen point; between steps, after `qjs_begin`.
     pub fn qjs_person_click(

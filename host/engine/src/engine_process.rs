@@ -315,6 +315,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             Event::Unit
         }
         Call::AdoptEnvironment(lines) => Event::Bytes(inst.qjs_adopt_environment(&lines)),
+        Call::PersonLeave => {
+            inst.qjs_person_leave();
+            Event::Unit
+        }
         Call::PersonKey(k) => {
             inst.qjs_person_key(&k);
             Event::Unit
