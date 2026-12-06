@@ -340,7 +340,7 @@ struct NewDocument<'a> {
     what: &'a str,
 }
 
-/// A `windowproxy.post` to a child whose load is out, routed once its document is seated or refused.
+/// A routed record (`route`) to a child whose load is out, routed once its document is seated or refused.
 struct HeldPost {
     from: InstanceId,
     record: String,
@@ -479,6 +479,21 @@ struct PageView {
     surfaces: BTreeMap<String, Picture>,
     /// Device pixels per CSS pixel, the scale of every picture the zone composes (environment.rs).
     ratio: f64,
+    /// The person's presses the zone handed each document, which bound the activations routed to its ancestors.
+    presses: BTreeMap<String, Presses>,
+}
+
+/// HTML §6.4.2's activation triggering input events one press of the person's dispatches: `pointerdown` with
+/// pointerType "mouse" and `mousedown`, each notified before it is dispatched (mouse_event_manager.c).
+const ACTIVATION_EVENTS_PER_PRESS: u32 = 2;
+
+/// The person's presses handed to one document, in activation triggering input events, and the activations the
+/// zone routed for each of its ancestors since: one per event, so an instance holding the document activates
+/// another instance's document only as often as the person's input notified it.
+#[derive(Default)]
+struct Presses {
+    events: u32,
+    routed: BTreeMap<String, u32>,
 }
 
 /// The page area's display as the window opened: its environment lines and the device pixel ratio they state.
@@ -1293,6 +1308,7 @@ impl Session {
             last: None,
             surfaces: BTreeMap::new(),
             ratio: display.ratio,
+            presses: BTreeMap::new(),
         });
         self.environment.push_str(&display.environment);
     }
@@ -1895,9 +1911,14 @@ impl Session {
             }
             let handed = self.named(i, |s| {
                 match act {
-                    PersonAct::Click { client, screen } => s.instances[i]
-                        .process
-                        .qjs_person_click(&doc, client, screen)?,
+                    PersonAct::Click { client, screen } => {
+                        s.instances[i]
+                            .process
+                            .qjs_person_click(&doc, client, screen)?;
+                        let v = s.view.as_mut().expect("tested above");
+                        v.presses.entry(doc.clone()).or_default().events +=
+                            ACTIVATION_EVENTS_PER_PRESS;
+                    }
                     PersonAct::Resize { call, reading } => {
                         let v = s.view.as_mut().expect("tested above");
                         // A reading the root's instance adopted before it started is no act of its own.
@@ -2631,6 +2652,24 @@ impl Session {
                 self.route(i, &record, &target, &marks, &sender, clock);
                 Ok(())
             }
+            Effect::Activation {
+                record,
+                target,
+                world,
+                marks,
+                sender,
+                child,
+                activated,
+                clock,
+            } => {
+                self.crossed(i, &world);
+                if let Err(token) = self.activation_admitted(i, &target, &child, &activated) {
+                    declined(&format!("useractivation.notify -> {target}"), token);
+                    return Ok(());
+                }
+                self.route(i, &record, &target, &marks, &sender, clock);
+                Ok(())
+            }
             Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
             Effect::WorldGone(world) => {
                 self.instances[i].crossed.remove(&world);
@@ -2727,10 +2766,41 @@ impl Session {
         }
     }
 
-    /// HTML §9.3.3 Posting messages across instances: the record is judged by the one firing rule under the
-    /// sending document's record and the sending timeline's marks, and routed whole to the instance holding the
-    /// target, due a latency after the posting flow's point on the cluster's line (reply-schedule.js's
-    /// replyPeerDue).
+    /// HTML §6.4.2's activation notification for an ancestor instance `i` does not hold, judged against the zone's
+    /// frame-tree record (Registry::activation_ancestor) and, in the person's world, against the presses the zone
+    /// handed `activated`, one routed activation per ancestor for each activation triggering input event: only
+    /// the person's input in a descendant activates an ancestor, as Chromium's browser process propagates a
+    /// frame's activation through the frame tree it holds. Err is the refusal token.
+    fn activation_admitted(
+        &mut self,
+        i: usize,
+        target: &str,
+        child: &str,
+        activated: &str,
+    ) -> Result<(), &'static str> {
+        let from = self.instances[i].id;
+        self.reg
+            .activation_ancestor(from, target, child, activated)?;
+        if self.reg.role(from) == Role::Solving {
+            return Ok(());
+        }
+        let p = self
+            .view
+            .as_mut()
+            .and_then(|v| v.presses.get_mut(activated))
+            .ok_or("blocked-activation:no-person-press")?;
+        let routed = p.routed.entry(target.to_owned()).or_default();
+        if *routed >= p.events {
+            return Err("blocked-activation:no-person-press");
+        }
+        *routed += 1;
+        Ok(())
+    }
+
+    /// A record crossing instances (HTML §9.3.3 Posting messages, §6.4.2's activation notification): it is judged
+    /// by the one firing rule under the sending document's record and the sending timeline's marks, and routed
+    /// whole to the instance holding the target, due a latency after the posting flow's point on the cluster's
+    /// line (reply-schedule.js's replyPeerDue).
     fn route(
         &mut self,
         i: usize,
@@ -2740,7 +2810,11 @@ impl Session {
         sender: &str,
         clock: u64,
     ) {
-        let what = format!("windowproxy.post -> {target}");
+        let verb = record
+            .split('\t')
+            .next()
+            .expect("a split yields a first field");
+        let what = format!("{verb} -> {target}");
         if let Some(held) = self.loading.get_mut(target) {
             held.push(HeldPost {
                 from: self.instances[i].id,

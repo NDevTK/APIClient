@@ -421,6 +421,39 @@ impl Registry {
         })
     }
 
+    /// HTML §6.4.2 activation notification step 3's ancestor relation as the zone records it, for a notification
+    /// instance `id` posts to `parent`: `child` is a child navigable's document `id` holds whose name parent (its
+    /// container's document when it was created) is `parent`, and `child` is `activated` or a name on the walk up
+    /// from `activated` that ends at a top-level traversable's document. Err is the refusal token.
+    pub fn activation_ancestor(
+        &self,
+        id: InstanceId,
+        parent: &str,
+        child: &str,
+        activated: &str,
+    ) -> Result<(), &'static str> {
+        let held = self.asker(id, child).filter(|s| s.record.name == child);
+        if !matches!(held.map(|s| &s.navigable), Some(Navigable::Child(_))) {
+            return Err("blocked-activation:child-not-held");
+        }
+        if name_parent(child) != Some(parent) {
+            return Err("blocked-activation:not-parent");
+        }
+        let mut n = activated;
+        while n != child {
+            let top = self.instances.values().any(|i| {
+                i.documents
+                    .iter()
+                    .any(|d| d.record.name == n && matches!(d.navigable, Navigable::TopLevel(_)))
+            });
+            if top {
+                return Err("blocked-activation:not-ancestor");
+            }
+            n = name_parent(n).ok_or("blocked-activation:not-ancestor")?;
+        }
+        Ok(())
+    }
+
     /// The opener the zone's record allows a navigation minting `minted` in instance `id` to carry: the record of
     /// the nearest top-level document on the walk up from minted's name parent (its navigable's current
     /// document, or the one that document was minted from). Err is the refusal token: a walk that leaves the
@@ -587,6 +620,68 @@ mod tests {
         assert_eq!(
             r.opener_of(InstanceId(2), &nav),
             Err("blocked-asker:opener-elsewhere")
+        );
+    }
+
+    /// HTML §6.4.2's ancestors of a cross-instance child, as the zone's record answers them: the child's container
+    /// document, for an activation in the child or in a document minted under it, and nothing past a top-level
+    /// traversable's document on the walk.
+    #[test]
+    fn activation_ancestors() {
+        let mut r = Registry::new();
+        let g = r.new_group(Role::Person);
+        for (id, url) in [(1, "https://a.test/"), (2, "https://b.test/")] {
+            let u = Url::parse(url).unwrap();
+            let k = r.agent_cluster_key(g, &u, true);
+            r.add_instance(InstanceId(id), g, k, origin_of_url(&u));
+        }
+        let seat = |r: &mut Registry, id, name: &str, navigable| {
+            r.seat(
+                InstanceId(id),
+                Seated {
+                    record: observed_record(name, "https://a.test/").unwrap(),
+                    top_level_site: "https://a.test".to_owned(),
+                    sandbox: 0,
+                    navigable,
+                    declared: DeclaredPolicy::default(),
+                },
+            )
+        };
+        let child = "d1.1-0123456789abcdef";
+        let popup = format!("{child}.2-0123456789abcdef");
+        seat(&mut r, 1, "d1", Navigable::TopLevel(None));
+        seat(
+            &mut r,
+            2,
+            child,
+            Navigable::Child(InheritedPolicy::TOP_LEVEL),
+        );
+        seat(&mut r, 2, &popup, Navigable::TopLevel(None));
+        let grandchild = format!("{child}.3-0123456789abcdef");
+        assert_eq!(
+            r.activation_ancestor(InstanceId(2), "d1", child, child),
+            Ok(())
+        );
+        assert_eq!(
+            r.activation_ancestor(InstanceId(2), "d1", child, &grandchild),
+            Ok(())
+        );
+        assert_eq!(
+            r.activation_ancestor(InstanceId(1), "d1", child, child),
+            Err("blocked-activation:child-not-held")
+        );
+        assert_eq!(
+            r.activation_ancestor(InstanceId(2), "d2", child, child),
+            Err("blocked-activation:not-parent")
+        );
+        assert_eq!(
+            r.activation_ancestor(InstanceId(2), "d1", child, "d9"),
+            Err("blocked-activation:not-ancestor")
+        );
+        // A popup the child opened is no descendant of the child's container.
+        assert_eq!(
+            r.activation_ancestor(InstanceId(2), "d1", child, &popup),
+            Err("blocked-activation:not-ancestor")
         );
     }
 

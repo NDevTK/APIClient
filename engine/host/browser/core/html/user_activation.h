@@ -120,6 +120,13 @@ int user_activation_history_action_run(JSContext *ctx, JSStepHdr *h, uint8_t *ph
    navigable's — the asymmetry with consumption below is the standard's and is deliberate. */
 void user_activation_notify(JSContext *ctx);
 
+/* §6.4.2's notification crossing an instance: the routed record's verb (user_activation.c's ua_post_ancestor),
+   and the receiving half, given the realm of the ancestor's active document the record names and the record's
+   fields after its marks (`<child's document>\t<activated document>`). It performs step 5 for that Window and
+   step 3's walk on from it. */
+#define USER_ACTIVATION_ROUTED_OP "useractivation.notify"
+void user_activation_route(JSContext *rctx, const char *tail);
+
 /* §6.4.2's TWO CONSUMPTIONS, given the Window whose realm is `ctx`. Both walk the INCLUSIVE DESCENDANT
    NAVIGABLES of the top-level traversable's active document — every browsing context in the page, cross-origin
    ones included, which is what stops a deep iframe hierarchy from spending one interaction many times.

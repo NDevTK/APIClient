@@ -66,6 +66,7 @@
 #include "core/loader/import_map.h"   /* HTML §8.1.4.2's resolve a module integrity metadata */
 #include "core/loader/document_scripts.h"   /* §4.12.1.1's schedule, for engine_run's caller that states none */
 #include "core/frame/window_message.h"   /* the receiving half of a routed `windowproxy.post` */
+#include "core/html/user_activation.h"   /* the receiving half of a routed `useractivation.notify` */
 #include "core/frame/policy_container.h"
 #include "core/url/origin.h"
 #include "core/events/message_event.h"   /* the event an attacker post hands a driven `message` listener */
@@ -3909,8 +3910,8 @@ static void routed_rec_arrived(const char *record) {
     r->routed++;
 }
 
-/* One a timeline admitted, raised at the delivery beside `g_routed_delivered`, the line that knows a record
-   became §9.3.3 step 8's task. */
+/* One a timeline admitted, raised at the delivery: the line that knows a record became §9.3.3 step 8's task or
+   §6.4.2's step 5. */
 static void routed_rec_admitted(const char *record) {
     RoutedRec *r = routed_rec_find(record);
 
@@ -4220,20 +4221,29 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     {
         /* Read on its own line and voided below, because the DCHECK that reads it vanishes in release. */
         int jobs0 = flow_jobs_held(f);
-        flow_job_external_begin(entry);
-        if (!strcmp(dup, "windowproxy.post"))
+
+        if (!strcmp(dup, "windowproxy.post")) {
+            flow_job_external_begin(entry);
             window_message_route(rctx, record, tail, world_doc_name(w.doc), origin);
-        else
+            flow_job_external_end();
+            DCHECK(flow_jobs_held(f) == jobs0 + 1,
+                   "a routed delivery did not become exactly one task on the receiving timeline's queue — HTML "
+                   "§9.3.3 \"Posting messages\" step 8 queues one global task on the posted message task source");
+            /* The delivery is counted where it happened, one per task queued, which is one per handler
+               invocation (engine.h). */
+            g_routed_delivered++;
+        } else if (!strcmp(dup, USER_ACTIVATION_ROUTED_OP)) {
+            /* HTML §6.4.2's step 5 is performed here, at the record's arrival, as a renderer applies the activation
+               state its browser process propagates when the message arrives: the notification queues no task. */
+            user_activation_route(rctx, tail);
+            DCHECK(flow_jobs_held(f) == jobs0,
+                   "a routed activation notification queued work — HTML §6.4.2's steps write a Window's activation "
+                   "values and queue no task");
+        } else {
             DFAIL("a record was routed with an op no component receives — the sending half emits it, so the "
                   "receiving half is the unbuilt one; build it rather than dropping the delivery");
-        flow_job_external_end();
-        DCHECK(flow_jobs_held(f) == jobs0 + 1,
-               "a routed delivery did not become exactly one task on the receiving timeline's queue — HTML §9.3.3 "
-               "\"Posting messages\" step 8 queues one global task on the posted message task source");
+        }
         (void)jobs0;
-        /* The delivery is counted where it happened, one per task queued, which is one per handler invocation
-           (engine.h). */
-        g_routed_delivered++;
         /* And the record is marked as heard by some timeline of this document: the fact a lost message is
            answered by. `record` is the exact text engine_route registered; this function split a copy. */
         routed_rec_admitted(record);

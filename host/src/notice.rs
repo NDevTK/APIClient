@@ -1,7 +1,8 @@
 //! The engine's one-way notices (qjs_host_notices), read as untrusted input and handed to the session
 //! (session.rs) as what they ask: a `navigable.create` (a navigable whose document another agent cluster
 //! hosts), a `navigable.open` (an auxiliary navigable the instance holds), a `windowproxy.post` (HTML §9.3.3
-//! Posting messages across instances), a `world.gone` and the performing instance's `remoteop.*`. A load any of
+//! Posting messages across instances), a `useractivation.notify` (HTML §6.4.2's activation notification for an
+//! ancestor another instance holds), a `world.gone` and the performing instance's `remoteop.*`. A load any of
 //! them needs is the zone's fetch, which asks the egress decision as every act does. A presented instance's
 //! `history.step` states a history step its document applied (core/frame/session_history.c's sh_notify_applied).
 //!
@@ -229,6 +230,19 @@ pub enum Effect {
         world: String,
         marks: String,
         sender: String,
+        clock: u64,
+    },
+    /// `useractivation.notify`: HTML §6.4.2's activation notification for the parent navigable's document
+    /// `target`, routed as a post is, with the child navigable's document the sending instance holds under it
+    /// and the document the activation triggering input event was dispatched in.
+    Activation {
+        record: String,
+        target: String,
+        world: String,
+        marks: String,
+        sender: String,
+        child: String,
+        activated: String,
         clock: u64,
     },
     /// `world.gone`: a world of this instance every peer may release.
@@ -605,6 +619,36 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             clock,
         });
     }
+    if verb == "useractivation.notify" {
+        // `useractivation.notify <parent doc> <world> <marks> <child doc> <activated doc> <clock>`.
+        let (record, clock) = line.rsplit_once('\t').expect("a split line holds a TAB");
+        let (Some(clock), true, Some(marks)) = (
+            clock_of(clock),
+            f.len() == 7 && f[1..6].iter().all(|x| !x.is_empty()),
+            Marks::of_word(f.get(3).unwrap_or(&"")),
+        ) else {
+            return Err(EngineFailure(format!(
+                "a useractivation.notify notice is not its seven fields ending in a clock: {line:?}"
+            )));
+        };
+        let Some(sender) = world_document(f[2]) else {
+            return Err(EngineFailure(format!(
+                "a useractivation.notify notice's world names no document: {line:?}"
+            )));
+        };
+        let sent = reg.asker(at, sender).map(|s| s.record.record);
+        stated_marks(reg, at, Stated::Act, marks, sent.as_slice(), line)?;
+        return Ok(Effect::Activation {
+            record: record.to_owned(),
+            target: f[1].to_owned(),
+            world: f[2].to_owned(),
+            marks: f[3].to_owned(),
+            sender: sender.to_owned(),
+            child: f[4].to_owned(),
+            activated: f[5].to_owned(),
+            clock,
+        });
+    }
     if verb == "history.step" {
         // `history.step <push|replace|traverse> <delta> <url>`.
         let step = match f.get(1) {
@@ -832,11 +876,42 @@ mod tests {
                 "0",
             ])
         };
+        let activation = |sender: &str, marks: &str| {
+            line(&[
+                "useractivation.notify",
+                "x1",
+                &format!("{sender}:1:1"),
+                marks,
+                sender,
+                sender,
+                "0",
+            ])
+        };
         let plain = ["derived", "undriven", "unpinned"];
         assert!(matches!(
             judge(&r, InstanceId(1), &open("p1", plain)),
             Ok(Effect::Open(_))
         ));
+        assert!(matches!(
+            judge(&r, InstanceId(1), &activation("p1", &plain.join(","))),
+            Ok(Effect::Activation { .. })
+        ));
+        // Short of its activated document.
+        assert!(
+            judge(
+                &r,
+                InstanceId(1),
+                &line(&[
+                    "useractivation.notify",
+                    "x1",
+                    "p1:1:1",
+                    &plain.join(","),
+                    "p1",
+                    "0"
+                ])
+            )
+            .is_err()
+        );
         for marks in [
             ["forced", "undriven", "unpinned"],
             ["derived", "driven", "unpinned"],
@@ -849,6 +924,7 @@ mod tests {
             ));
             let word = marks.join(",");
             assert!(judge(&r, InstanceId(1), &post("p1", &word)).is_err());
+            assert!(judge(&r, InstanceId(1), &activation("p1", &word)).is_err());
             assert!(matches!(
                 judge(&r, InstanceId(2), &post("d1", &word)),
                 Ok(Effect::Post { .. })

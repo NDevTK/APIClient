@@ -1,9 +1,11 @@
 /* USER ACTIVATION — HTML §6.4. See user_activation.h for why this is state and not a constant. */
 #include <math.h>
+#include <stdio.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "check.h"
 #include "quickjs.h"
@@ -20,6 +22,9 @@
 #include "core/timing/event_loop.h"   /* the unsafe moment a deferred Window's notification is stored at */
 #include "solver/concolic.h"
 #include "solver/decide.h"
+#include "solver/engine.h"   /* the routed record a remote ancestor's notification crosses as */
+#include "solver/flow.h"
+#include "solver/world.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* HTML §6.4.1 Data model's three per-Window values: a last activation timestamp ("either a DOMHighResTimeStamp,
@@ -345,9 +350,9 @@ static JSContext *ua_activate_navigable(JSContext *ctx, JSValueConst proxy)
     JSContext *rctx;
 
     DCHECK(!window_proxy_is_remote(proxy),
-           "§6.4.2's activation walk reached a navigable whose active window is a peer instance's — its §6.4.1 "
-           "values live in that instance's heap, so post the write to the instance holding that document "
-           "(window_proxy_doc names which one) as a cross-instance read is posted");
+           "§6.4.2's step 5 was performed here for a navigable whose active window is a peer instance's — the "
+           "ancestor walk posts that window's notification (ua_post_ancestor) and the descendant walk filters a "
+           "peer's navigable out as cross-origin");
     if (!window_proxy_materialized(proxy)) {
         JSValueConst last;
         uint8_t flags;
@@ -362,21 +367,56 @@ static JSContext *ua_activate_navigable(JSContext *ctx, JSValueConst proxy)
     return rctx;
 }
 
+/* §6.4.2 step 3 across an instance boundary. `parent` is a peer instance's navigable, the parent of this agent's
+   navigable `below`, so its active window and every ancestor above it are the peer's to activate. The notification
+   crosses as the routed record `useractivation.notify <parent's document> <world> <marks> <below's document>
+   <activated>` and the posting flow's clock, where `activated` names the Document the input event is dispatched in.
+   The zone routes it only after checking its own frame-tree record (host/src/session.rs's route_activation), and
+   the instance holding the parent performs step 5 there and walks on (user_activation_route), as Chromium's browser
+   process propagates a frame's activation to the frame tree's other renderer processes. */
+static void ua_post_ancestor(JSContext *ctx, JSValueConst parent, JSValueConst below, const char *activated)
+{
+    Flow *f = flow_running();
+    const char *below_doc = world_doc_name(window_proxy_doc(below));
+    char clock[ENGINE_CLOCK_TOKEN_CAP], *head, *notice;
+    size_t cap;
+
+    CHECK(f != NULL, "§6.4.2's activation notification crossed an instance outside a flow — there would be no "
+                     "world to carry and no point on a path to place its arrival by");
+    head = engine_record_head(USER_ACTIVATION_ROUTED_OP, world_doc_name(window_proxy_doc(parent)), f);
+    engine_notice_clock(clock);
+    cap = strlen(head) + strlen(below_doc) + strlen(activated) + sizeof clock + 4;
+    notice = lexbor_malloc(cap);
+    CHECK(notice != NULL, "user activation: OOM building the cross-instance notification — a dropped one leaves "
+                          "the embedding page reporting no interaction after the person's click in its frame");
+    snprintf(notice, cap, "%s\t%s\t%s\t%s", head, below_doc, activated, clock);
+    engine_host_notify(ctx, notice);
+    free(notice);
+    free(head);
+}
+
 /* STEP 3 — "Extend windows with the active window of each of document's ancestor navigables". NO ORIGIN FILTER:
    a cross-origin ancestor is activated too, which is what makes a click inside an advertisement's frame count
-   as an interaction with the page that embeds it. */
-static void ua_notify_ancestors(JSContext *ctx, JSValueConst self)
+   as an interaction with the page that embeds it. The walk is this agent's while the ancestors are; the first
+   ancestor a peer holds takes the rest of it. `activated` names the Document the event is dispatched in. */
+static void ua_notify_ancestors(JSContext *ctx, JSValueConst self, const char *activated)
 {
-    JSValue p = window_proxy_parent_navigable(ctx, self);
+    JSValue below = JS_DupValue(ctx, self), p = window_proxy_parent_navigable(ctx, self);
 
     while (window_proxy_is(p)) {
         JSValue next;
 
+        if (window_proxy_is_remote(p)) {
+            ua_post_ancestor(ctx, p, below, activated);
+            break;
+        }
         (void)ua_activate_navigable(ctx, p);
         next = window_proxy_parent_navigable(ctx, p);
-        JS_FreeValue(ctx, p);
+        JS_FreeValue(ctx, below);
+        below = p;
         p = next;
     }
+    JS_FreeValue(ctx, below);
     JS_FreeValue(ctx, p);   /* JS_UNDEFINED at the top of the tree — window_proxy.h's engine-walk spelling */
 }
 
@@ -414,9 +454,16 @@ static void ua_notify_descendants(JSContext *ctx, JSContext *from)
             JS_FreeValue(ctx, kid);
             continue;
         }
-        DCHECK(!window_proxy_is_remote(kid),
-               "§6.4.2 step 4's walk reached a navigable whose active document is a peer instance's — a "
-               "same-origin descendant under it lives in that instance's walk, so post the notification there");
+        /* A peer instance's navigable is cross-origin with this document (a child is held in this agent exactly
+           when it is same origin with it, navigable.c's child_in_this_agent), so the filter leaves it out.
+           Named residual. Not covered: this agent's own same-origin documents nested under a cross-origin child,
+           which the walk reaches only through that child. Next diff builds: their notification, posted through
+           the zone, whose frame-tree record names the documents under the peer's navigable. Absence shows as: a
+           frame same origin with the clicked document, nested in a cross-origin frame, reporting no activation. */
+        if (window_proxy_is_remote(kid)) {
+            JS_FreeValue(ctx, kid);
+            continue;
+        }
         same = window_proxy_same_origin_of(kid);
         DCHECK(same,
                "a navigable THIS agent holds answered cross-origin — an instance is an origin-keyed agent "
@@ -446,8 +493,19 @@ void user_activation_notify(JSContext *ctx)
            "a trusted input event is dispatched into the navigable's active document and nothing else");
     DCHECK(window_proxy_is(self), "§6.4.2's activation notification ran in a realm with no navigable");
     ua_activate(ctx);                             /* step 2: « document's relevant global object » */
-    ua_notify_ancestors(ctx, self);               /* step 3 */
+    ua_notify_ancestors(ctx, self, world_doc_name(window_proxy_doc(self)));   /* step 3 */
     ua_notify_descendants(ctx, ctx);              /* step 4 */
+}
+
+void user_activation_route(JSContext *rctx, const char *tail)
+{
+    const char *activated = strchr(tail, '\t');
+
+    DCHECK(activated != NULL && activated[1] != 0,
+           "a routed activation notification carried no activated document — the zone parses the record "
+           "ua_post_ancestor writes, its parent's document, world, marks, child's document and activated document");
+    ua_activate(rctx);   /* step 5 for this ancestor's active window */
+    ua_notify_ancestors(rctx, document_window_proxy(rctx), activated + 1);   /* step 3, the ancestors above it */
 }
 
 /* THE TWO CONSUMPTIONS' SHARED SET — steps 1-4 of both: "If W's navigable is null, then return"; the top-level
