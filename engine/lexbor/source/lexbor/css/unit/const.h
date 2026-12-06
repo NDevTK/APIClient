@@ -26,13 +26,13 @@ lxb_css_unit_t;
 
 typedef enum {
     LXB_CSS_UNIT_ABSOLUTE__BEGIN      = 0x0001,
-    LXB_CSS_UNIT_Q                    = 0x0001,
-    LXB_CSS_UNIT_CM                   = 0x0002,
-    LXB_CSS_UNIT_IN                   = 0x0003,
-    LXB_CSS_UNIT_MM                   = 0x0004,
-    LXB_CSS_UNIT_PC                   = 0x0005,
-    LXB_CSS_UNIT_PT                   = 0x0006,
-    LXB_CSS_UNIT_PX                   = 0x0007,
+    LXB_CSS_UNIT_CM                   = 0x0001,
+    LXB_CSS_UNIT_IN                   = 0x0002,
+    LXB_CSS_UNIT_MM                   = 0x0003,
+    LXB_CSS_UNIT_PC                   = 0x0004,
+    LXB_CSS_UNIT_PT                   = 0x0005,
+    LXB_CSS_UNIT_PX                   = 0x0006,
+    LXB_CSS_UNIT_Q                    = 0x0007,
     LXB_CSS_UNIT_ABSOLUTE__LAST_ENTRY = 0x0008
 }
 lxb_css_unit_absolute_t;

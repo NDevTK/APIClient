@@ -21,13 +21,13 @@
 static const lxb_css_data_t lxb_css_unit_data[LXB_CSS_UNIT__LAST_ENTRY] = 
 {
     {(lxb_char_t *) "#undef", 6, LXB_CSS_UNIT__UNDEF},
-    {(lxb_char_t *) "Q", 1, LXB_CSS_UNIT_Q},
     {(lxb_char_t *) "cm", 2, LXB_CSS_UNIT_CM},
     {(lxb_char_t *) "in", 2, LXB_CSS_UNIT_IN},
     {(lxb_char_t *) "mm", 2, LXB_CSS_UNIT_MM},
     {(lxb_char_t *) "pc", 2, LXB_CSS_UNIT_PC},
     {(lxb_char_t *) "pt", 2, LXB_CSS_UNIT_PT},
     {(lxb_char_t *) "px", 2, LXB_CSS_UNIT_PX},
+    {(lxb_char_t *) "q", 1, LXB_CSS_UNIT_Q},
     {(lxb_char_t *) "cap", 3, LXB_CSS_UNIT_CAP},
     {(lxb_char_t *) "ch", 2, LXB_CSS_UNIT_CH},
     {(lxb_char_t *) "cqb", 3, LXB_CSS_UNIT_CQB},

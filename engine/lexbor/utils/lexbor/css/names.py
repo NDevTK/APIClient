@@ -375,7 +375,7 @@ global_values = {
 # Units
 
 unit_absolute = {
-    "cm": [], "mm": [], "Q": [], "in": [], "pc": [],
+    "cm": [], "mm": [], "q": [], "in": [], "pc": [],
     "pt": [], "px": []
 }
 
