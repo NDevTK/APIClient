@@ -12,6 +12,11 @@ pub const SSL_GROUP_SECP384R1: u16 = 24;
 pub const SSL_GROUP_X25519: u16 = 29;
 pub const SSL_GROUP_X25519_MLKEM768: u16 = 0x11ec;
 
+/// ssl/extensions.cc's is_post_quantum_group, over the groups Chrome configures.
+pub fn is_post_quantum_group(id: u16) -> bool {
+    id == SSL_GROUP_X25519_MLKEM768
+}
+
 /// A group Chrome offers, and whether its first ClientHello carries a key share for it (SSLNamedGroupInfo).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NamedGroup {
@@ -127,6 +132,12 @@ pub struct SslConfig {
     pub application_settings: Vec<(NextProto, Vec<u8>)>,
     /// EchMode::kOpportunistic (the EncryptedClientHelloEnabled policy unset) rather than kDisabled.
     pub ech_enabled: bool,
+    /// SSLConfig::send_client_cert: the person chose what to answer a CertificateRequest with. Without a
+    /// choice the handshake stops to ask (ERR_SSL_CLIENT_AUTH_CERT_NEEDED); with one it sends no certificate.
+    /// Named residual. Not covered: a chosen certificate and its CertificateVerify. Next diff: client
+    /// certificates as zone state, whose key signs in the zone. Absence shows as a site that requires a client
+    /// certificate refusing a handshake Chrome completes with the person's certificate.
+    pub send_client_cert: bool,
 }
 
 impl SslConfig {
@@ -138,6 +149,7 @@ impl SslConfig {
             alpn_protos: vec![NextProto::Http2, NextProto::Http11],
             application_settings: vec![(NextProto::Http2, Vec::new())],
             ech_enabled: true,
+            send_client_cert: false,
         }
     }
 }

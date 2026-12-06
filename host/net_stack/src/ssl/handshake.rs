@@ -1,10 +1,156 @@
-//! What BoringSSL's ssl/handshake.cc shares between handshake messages: the extensions block parser (RFC 8446
-//! §4.2 Extensions).
+//! What BoringSSL's ssl/handshake.cc shares between handshake messages: SSL_HANDSHAKE, the state of one
+//! handshake in progress; the extensions block parser (RFC 8446 §4.2 Extensions); and the message type check.
+
+use rand_core::CryptoRng;
 
 use super::bytestring::Cbs;
+use super::client_hello::{ClientHello, Platform};
+use super::s3_both::SslMessage;
+use super::ssl_config::{SslConfig, SslContextConfig};
+use super::ssl_privkey::PeerKey;
+use super::ssl_session::SslSession;
+use super::ssl_transcript::SslTranscript;
 use super::tls_record::{
-    Reason, SSL_AD_DECODE_ERROR, SSL_AD_ILLEGAL_PARAMETER, SSL_AD_UNSUPPORTED_EXTENSION, SslError,
+    Reason, SSL_AD_DECODE_ERROR, SSL_AD_ILLEGAL_PARAMETER, SSL_AD_UNEXPECTED_MESSAGE,
+    SSL_AD_UNSUPPORTED_EXTENSION, SslError,
 };
+use super::tls13_enc::KeySchedule;
+
+/// ssl_hs_wait_t: what the handshake waits on before its state machine runs again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    /// Run the next state.
+    Ok,
+    /// Hand the flight written so far to the socket.
+    Flush,
+    /// Read a handshake record into the message buffer.
+    ReadMessage,
+    /// ssl_hs_x509_lookup: the server asked for a client certificate and the configuration has made no choice.
+    X509Lookup,
+}
+
+/// handshake_client.cc's client_hs_state_t, for the states this client reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientState {
+    StartConnect,
+    ReadServerHello,
+    Tls13,
+    FinishClientHandshake,
+    Done,
+}
+
+/// tls13_client.cc's client_hs_state_t. A client that offers no early data and holds no certificate never
+/// reaches send_end_of_early_data, server_certificate_reverify or send_client_certificate_verify.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tls13State {
+    ReadHelloRetryRequest,
+    SendSecondClientHello,
+    ReadServerHello,
+    ReadEncryptedExtensions,
+    ReadCertificateRequest,
+    ReadServerCertificate,
+    ReadServerCertificateVerify,
+    ReadServerFinished,
+    SendClientEncryptedExtensions,
+    SendClientCertificate,
+    CompleteSecondFlight,
+    Done,
+}
+
+/// SSL_HANDSHAKE for a client: everything one handshake holds until it completes or fails.
+pub struct SslHandshake {
+    pub(super) host: String,
+    pub(super) context: SslContextConfig,
+    pub(super) config: SslConfig,
+    pub(super) platform: Platform,
+    /// The CSPRNG a second ClientHello's key share draws from.
+    pub(super) rng: Box<dyn CryptoRng + Send>,
+    pub(super) state: ClientState,
+    pub(super) tls13_state: Tls13State,
+    pub(super) wait: Wait,
+    pub(super) transcript: SslTranscript,
+    /// The ClientHello sent, its shares (hs->key_shares, cleared once one is used) and its randomness.
+    pub(super) hello: ClientHello,
+    /// The HelloRetryRequest's cookie, and the group it asked for (None when it carried only a cookie, so the
+    /// second ClientHello keeps the first one's shares).
+    pub(super) cookie: Vec<u8>,
+    pub(super) retry_group: Option<u16>,
+    /// The cipher suite the server chose (hs->new_cipher).
+    pub(super) new_cipher: Option<u16>,
+    pub(super) key_schedule: Option<KeySchedule>,
+    pub(super) client_handshake_secret: Vec<u8>,
+    pub(super) server_handshake_secret: Vec<u8>,
+    pub(super) client_traffic_secret_0: Vec<u8>,
+    pub(super) server_traffic_secret_0: Vec<u8>,
+    pub(super) new_session: Option<SslSession>,
+    /// The leaf certificate's key, which the server's CertificateVerify is checked against.
+    pub(super) peer_pubkey: Option<PeerKey>,
+    /// A CertificateRequest arrived, with its signature algorithms and certificate authorities.
+    pub(super) cert_request: bool,
+    pub(super) peer_sigalgs: Vec<u16>,
+    pub(super) ca_names: Vec<Vec<u8>>,
+    /// The leaf's empty trust_anchors extension, and the server's EncryptedExtensions list
+    /// (draft-ietf-tls-trust-anchor-ids).
+    pub(super) peer_matched_trust_anchor: bool,
+    pub(super) peer_available_trust_anchors: Vec<u8>,
+}
+
+impl SslHandshake {
+    pub(super) fn new(
+        host: &str,
+        context: SslContextConfig,
+        config: SslConfig,
+        platform: Platform,
+        hello: ClientHello,
+        rng: Box<dyn CryptoRng + Send>,
+    ) -> Self {
+        Self {
+            host: host.to_owned(),
+            context,
+            config,
+            platform,
+            rng,
+            state: ClientState::StartConnect,
+            tls13_state: Tls13State::ReadHelloRetryRequest,
+            wait: Wait::Ok,
+            transcript: SslTranscript::new(),
+            hello,
+            cookie: Vec::new(),
+            retry_group: None,
+            new_cipher: None,
+            key_schedule: None,
+            client_handshake_secret: Vec::new(),
+            server_handshake_secret: Vec::new(),
+            client_traffic_secret_0: Vec::new(),
+            server_traffic_secret_0: Vec::new(),
+            new_session: None,
+            peer_pubkey: None,
+            cert_request: false,
+            peer_sigalgs: Vec::new(),
+            ca_names: Vec::new(),
+            peer_matched_trust_anchor: false,
+            peer_available_trust_anchors: Vec::new(),
+        }
+    }
+
+    /// The session being negotiated, which exists from ServerHello on.
+    pub(super) fn new_session(&mut self) -> &mut SslSession {
+        self.new_session
+            .as_mut()
+            .expect("the new session is made at ServerHello")
+    }
+}
+
+/// ssl_check_message_type: a message of another type than the state expects is unexpected_message.
+pub fn ssl_check_message_type(msg: &SslMessage, msg_type: u8) -> Result<(), SslError> {
+    if msg.msg_type != msg_type {
+        return Err(SslError::alert(
+            Reason::UNEXPECTED_MESSAGE,
+            SSL_AD_UNEXPECTED_MESSAGE,
+        ));
+    }
+    Ok(())
+}
 
 /// An extension a message may carry: its type, and whether this message allows it (SSLExtension). A type
 /// listed but not allowed is refused as unsolicited, as one not listed is unless unknown types are ignored.

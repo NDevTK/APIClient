@@ -3,6 +3,7 @@
 pub mod bytestring;
 pub mod cipher_suites;
 pub mod client_hello;
+pub mod extensions;
 pub mod handshake;
 pub mod handshake_client;
 pub mod key_share;
@@ -11,8 +12,12 @@ pub mod s3_pkt;
 pub mod ssl_aead_ctx;
 pub mod ssl_cert;
 pub mod ssl_config;
+pub mod ssl_lib;
 pub mod ssl_privkey;
+pub mod ssl_session;
 pub mod ssl_transcript;
+pub mod tls13_both;
+pub mod tls13_client;
 pub mod tls13_enc;
 pub mod tls_record;
 

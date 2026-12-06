@@ -1,0 +1,752 @@
+//! A client connection (BoringSSL's SSL from ssl/ssl_lib.cc) over a byte stream the caller owns, and its
+//! handshake driver, ssl/handshake.cc's ssl_run_handshake: the caller hands in what the socket read and writes
+//! out what the connection flushed.
+//!
+//! Named residual. Not covered: application data after the handshake and the post-handshake messages it
+//! carries (NewSessionTicket, KeyUpdate), SSL_read and SSL_write. Next diff: those, with tickets handed out as
+//! zone state. Absence shows as a completed connection that cannot yet carry a request.
+
+use rand_core::CryptoRng;
+
+use super::client_hello::{ClientHello, Platform, client_hello};
+use super::handshake::{SslHandshake, Wait};
+use super::handshake_client::ssl_client_handshake;
+use super::ssl_config::{SslConfig, SslContextConfig};
+use super::ssl_session::SslSession;
+use super::tls_record::{Open, Reason, SSL3_AL_FATAL, Ssl3State, SslError};
+
+/// What SSL_do_handshake answered when it did not fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandshakeStatus {
+    /// SSL_ERROR_WANT_READ: hand in more bytes from the socket.
+    WantRead,
+    /// SSL_ERROR_WANT_X509_LOOKUP: the server asked for a client certificate and the configuration has no
+    /// choice, so the connection fails as Chrome's does, ERR_SSL_CLIENT_AUTH_CERT_NEEDED.
+    WantClientCertificate,
+    Complete,
+}
+
+/// SSL for a client.
+pub struct Ssl {
+    s3: Ssl3State,
+    /// The handshake in progress; None once it completed.
+    hs: Option<Box<SslHandshake>>,
+    /// Bytes read from the socket and not yet consumed as records (s3->read_buffer).
+    read_buffer: Vec<u8>,
+    /// Flushed bytes for the socket, in order.
+    output: Vec<u8>,
+    /// The first fatal error, which every later call answers (hs->error, ssl_set_read_error).
+    error: Option<SslError>,
+}
+
+impl Ssl {
+    /// SSL_new and SSL_set_connect_state for a connection to `host`, with its ClientHello built at once
+    /// (do_start_connect) from `rng`, which the handshake keeps for a second ClientHello.
+    pub fn connect(
+        host: &str,
+        context: SslContextConfig,
+        config: SslConfig,
+        platform: Platform,
+        mut rng: Box<dyn CryptoRng + Send>,
+    ) -> Self {
+        let hello = client_hello(host, &context, &config, platform, &mut *rng);
+        Self::connect_with_hello(host, context, config, platform, hello, rng)
+    }
+
+    /// A connection whose first ClientHello is `hello`, built for this host and configuration.
+    pub fn connect_with_hello(
+        host: &str,
+        context: SslContextConfig,
+        config: SslConfig,
+        platform: Platform,
+        hello: ClientHello,
+        rng: Box<dyn CryptoRng + Send>,
+    ) -> Self {
+        Self {
+            s3: Ssl3State::new(),
+            hs: Some(Box::new(SslHandshake::new(
+                host, context, config, platform, hello, rng,
+            ))),
+            read_buffer: Vec::new(),
+            output: Vec::new(),
+            error: None,
+        }
+    }
+
+    /// Bytes the socket read, in order.
+    pub fn provide_input(&mut self, data: &[u8]) {
+        self.read_buffer.extend_from_slice(data);
+    }
+
+    /// The bytes flushed for the socket since the last call.
+    pub fn take_output(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.output)
+    }
+
+    /// The negotiated ALPN protocol, empty when none (SSL_get0_alpn_selected).
+    pub fn alpn_selected(&self) -> &[u8] {
+        &self.s3.alpn_selected
+    }
+
+    /// The session the completed handshake established (SSL_get_session).
+    pub fn session(&self) -> Option<&SslSession> {
+        self.s3.established_session.as_ref()
+    }
+
+    /// Fails the connection with `e`: its alert, if any, is the last record flushed.
+    fn fail(&mut self, e: SslError) -> SslError {
+        if let Some(alert) = e.alert {
+            self.s3.send_alert(SSL3_AL_FATAL, alert);
+        }
+        self.output.extend(self.s3.take_output());
+        self.error = Some(e);
+        e
+    }
+
+    /// SSL_do_handshake through ssl_run_handshake: resolves what the handshake waits on, reading one record
+    /// at a time from the bytes handed in, and runs the state machine until it needs more input or completes.
+    pub fn do_handshake(&mut self) -> Result<HandshakeStatus, SslError> {
+        if let Some(e) = self.error {
+            return Err(e);
+        }
+        loop {
+            let Some(hs) = self.hs.as_mut() else {
+                return Ok(HandshakeStatus::Complete);
+            };
+            match hs.wait {
+                Wait::Ok => {}
+                Wait::Flush => {
+                    if let Err(e) = self.s3.flush() {
+                        return Err(self.fail(e));
+                    }
+                    self.output.extend(self.s3.take_output());
+                }
+                Wait::ReadMessage => {
+                    // ssl_open_handshake and ssl_handle_open_record: a record that only advances the read
+                    // state (a skipped ChangeCipherSpec or warning alert) is retried at once.
+                    match self.s3.open_handshake(&self.read_buffer) {
+                        Open::Partial(_) => return Ok(HandshakeStatus::WantRead),
+                        Open::Discard(n) => {
+                            self.read_buffer.drain(..n);
+                            continue;
+                        }
+                        Open::Success(n, ()) => {
+                            self.read_buffer.drain(..n);
+                        }
+                        Open::CloseNotify(n) => {
+                            self.read_buffer.drain(..n);
+                            return Err(self.fail(SslError {
+                                reason: Reason::ZeroReturn,
+                                alert: None,
+                            }));
+                        }
+                        Open::Error(e) => return Err(self.fail(e)),
+                    }
+                }
+                Wait::X509Lookup => return Ok(HandshakeStatus::WantClientCertificate),
+            }
+            let hs = self.hs.as_mut().expect("checked above");
+            hs.wait = Wait::Ok;
+            match ssl_client_handshake(&mut self.s3, hs) {
+                Ok(Wait::Ok) => {
+                    self.hs = None;
+                    return Ok(HandshakeStatus::Complete);
+                }
+                Ok(wait) => hs.wait = wait,
+                Err(e) => return Err(self.fail(e)),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ssl::bytestring::Cbs;
+    use crate::ssl::client_hello::ext;
+    use crate::ssl::extensions::{K_NUM_EXTENSIONS, tls_extension_find};
+    use crate::ssl::key_share::SslKeyShare;
+    use crate::ssl::ssl_aead_ctx::{SslAeadContext, TLS1_3_AES_128_GCM_SHA256};
+    use crate::ssl::ssl_transcript::SslTranscript;
+    use crate::ssl::test_vector;
+    use crate::ssl::tls_record::{
+        SSL_AD_DECODE_ERROR, SSL_AD_DECRYPT_ERROR, SSL_AD_ILLEGAL_PARAMETER,
+        SSL_AD_UNEXPECTED_MESSAGE, SSL_AD_UNSUPPORTED_EXTENSION,
+    };
+    use crate::ssl::tls13_both::{handshake_message, server_cert_verify_signature_input};
+    use crate::ssl::tls13_enc::{
+        CLIENT_HANDSHAKE_TRAFFIC, Digest, EXPORTER_MASTER, KeySchedule, SERVER_HANDSHAKE_TRAFFIC,
+        traffic_key, verify_data,
+    };
+    use rsa::BoxedUint;
+    use sha2::Digest as _;
+
+    const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
+    const RECORDS: &str = include_str!("testdata/rfc8448_simple_1rtt_records.txt");
+    const CCS: [u8; 6] = [20, 3, 3, 0, 1, 1];
+
+    /// RFC 8448 §3's x25519 shared secret (its "extract secret handshake" IKM).
+    const RFC_SHARED_SECRET: &str =
+        "8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d";
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn rfc(name: &str) -> Vec<u8> {
+        test_vector(MESSAGES, name)
+    }
+
+    fn record(content_type: u8, version: u16, payload: &[u8]) -> Vec<u8> {
+        let mut r = vec![content_type];
+        r.extend(version.to_be_bytes());
+        r.extend((payload.len() as u16).to_be_bytes());
+        r.extend(payload);
+        r
+    }
+
+    fn rng() -> Box<dyn CryptoRng + Send> {
+        Box::new(rand_core::UnwrapErr(getrandom::SysRng))
+    }
+
+    /// Extension (type, body) pairs of a ClientHello message.
+    fn hello_extensions(message: &[u8]) -> Vec<(u16, Vec<u8>)> {
+        let mut c = Cbs::new(&message[4..]);
+        c.get_bytes(2 + 32).unwrap();
+        c.get_u8_length_prefixed().unwrap();
+        c.get_u16_length_prefixed().unwrap();
+        c.get_u8_length_prefixed().unwrap();
+        let mut exts = c.get_u16_length_prefixed().unwrap();
+        let mut out = vec![];
+        while !exts.is_empty() {
+            out.push((
+                exts.get_u16().unwrap(),
+                exts.get_u16_length_prefixed().unwrap().data().to_vec(),
+            ));
+        }
+        out
+    }
+
+    /// RFC 8448 §3's ClientHello as this client's first hello, with the RFC's x25519 private key.
+    fn rfc_hello() -> ClientHello {
+        let message = rfc("client_hello");
+        let mut extensions_sent = 0;
+        for (t, _) in hello_extensions(&message) {
+            if let Some(i) = tls_extension_find(t) {
+                extensions_sent |= 1 << i;
+            }
+        }
+        let key: [u8; 32] = rfc("client_private_key").try_into().unwrap();
+        let mut extension_permutation = [0u8; K_NUM_EXTENSIONS];
+        for (i, p) in extension_permutation.iter_mut().enumerate() {
+            *p = i as u8;
+        }
+        ClientHello {
+            client_random: message[6..38].try_into().unwrap(),
+            message,
+            session_id: vec![],
+            key_shares: vec![SslKeyShare::X25519(x25519_dalek::StaticSecret::from(key))],
+            key_share_bytes: vec![],
+            grease_seed: [0; 8],
+            extension_permutation,
+            ech_outer: None,
+            extensions_sent,
+        }
+    }
+
+    fn connect(hello: ClientHello) -> Ssl {
+        Ssl::connect_with_hello(
+            "server",
+            SslContextConfig::chrome(),
+            SslConfig::https(),
+            Platform { aes_hardware: true },
+            hello,
+            rng(),
+        )
+    }
+
+    /// RFC 8448 §2's server RSA key.
+    fn server_key() -> rsa::PrivateKey {
+        let n = |name| BoxedUint::from_be_slice_vartime(&rfc(name));
+        rsa::PrivateKey::from_components(
+            n("server_rsa_modulus"),
+            n("server_rsa_public_exponent"),
+            n("server_rsa_private_exponent"),
+            vec![n("server_rsa_prime1"), n("server_rsa_prime2")],
+        )
+        .unwrap()
+    }
+
+    fn seal(secret: &[u8], inner: &[u8]) -> Vec<u8> {
+        let (key, iv) = traffic_key(Digest::Sha256, secret, 16);
+        let mut aead = SslAeadContext::tls13(TLS1_3_AES_128_GCM_SHA256, &key, &iv);
+        let header = [23, 3, 3, 0, 0];
+        let mut header = header;
+        header[3..].copy_from_slice(&((inner.len() + 16) as u16).to_be_bytes());
+        let mut out = header.to_vec();
+        out.extend(aead.seal(&header, inner).unwrap());
+        out
+    }
+
+    /// The server's encrypted flight after ServerHello, for a transcript through ServerHello and the shared
+    /// secret: `ee`, RFC 8448's Certificate, a CertificateVerify by its RSA key and the server's Finished,
+    /// in one record. Returns that record, the client's expected second flight after `client_messages`, and
+    /// the exporter secret.
+    struct Flight {
+        server_record: Vec<u8>,
+        client_record: Vec<u8>,
+        exporter: Vec<u8>,
+    }
+
+    /// A server mistake a flight carries.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Tamper {
+        None,
+        Signature,
+        Finished,
+        /// The Certificate as an RFC 8879 CompressedCertificate of this algorithm and declared length delta.
+        Compressed(u16, i32),
+    }
+
+    /// A Brotli stream (RFC 7932) holding `data` in one uncompressed meta-block: a 16-bit window (WBITS 0),
+    /// ISLAST 0, four MLEN nibbles, ISUNCOMPRESSED 1 and padding to the byte, the data, then an empty last
+    /// meta-block (ISLAST 1, ISLASTEMPTY 1).
+    fn brotli_stored(data: &[u8]) -> Vec<u8> {
+        assert!(!data.is_empty() && data.len() <= 1 << 16);
+        let header = (((data.len() - 1) as u32) << 4) | (1 << 20);
+        let mut out = header.to_le_bytes()[..3].to_vec();
+        out.extend(data);
+        out.push(0x03);
+        out
+    }
+
+    fn server_flight(t: SslTranscript, shared: &[u8], ee: &[u8], client_messages: &[u8]) -> Flight {
+        tampered_flight(t, shared, ee, client_messages, Tamper::None)
+    }
+
+    fn tampered_flight(
+        mut t: SslTranscript,
+        shared: &[u8],
+        ee: &[u8],
+        client_messages: &[u8],
+        tamper: Tamper,
+    ) -> Flight {
+        let mut ks = KeySchedule::new(Digest::Sha256, None);
+        ks.advance(shared);
+        let hash = t.get_hash();
+        let (client_hs, server_hs) = (
+            ks.derive_secret(CLIENT_HANDSHAKE_TRAFFIC, &hash),
+            ks.derive_secret(SERVER_HANDSHAKE_TRAFFIC, &hash),
+        );
+        let mut certificate = rfc("certificate");
+        if let Tamper::Compressed(alg, delta) = tamper {
+            let body = certificate[4..].to_vec();
+            certificate = handshake_message(25, |c| {
+                c.add_u16(alg);
+                let len = (body.len() as i32 + delta) as u32;
+                c.add_bytes(&len.to_be_bytes()[1..]);
+                c.add_u24_length_prefixed(|c| c.add_bytes(&brotli_stored(&body)));
+            });
+        }
+        t.update(ee);
+        t.update(&certificate);
+        let hashed = sha2::Sha256::digest(server_cert_verify_signature_input(&t.get_hash()));
+        let mut r = rand_core::UnwrapErr(getrandom::SysRng);
+        let mut signature = server_key()
+            .sign_with_rng(&mut r, rsa::Pss::<sha2::Sha256>::new(), &hashed)
+            .unwrap();
+        if tamper == Tamper::Signature {
+            signature[9] ^= 1;
+        }
+        let cv = handshake_message(15, |c| {
+            c.add_u16(0x0804);
+            c.add_u16_length_prefixed(|c| c.add_bytes(&signature));
+        });
+        t.update(&cv);
+        let mut verify = verify_data(Digest::Sha256, &server_hs, &t.get_hash());
+        if tamper == Tamper::Finished {
+            verify[31] ^= 1;
+        }
+        let fin = handshake_message(20, |c| c.add_bytes(&verify));
+        t.update(&fin);
+        let server_finished_hash = t.get_hash();
+        ks.advance_to_master();
+        let exporter = ks.derive_secret(EXPORTER_MASTER, &server_finished_hash);
+        t.update(client_messages);
+        let client_fin = handshake_message(20, |c| {
+            c.add_bytes(&verify_data(Digest::Sha256, &client_hs, &t.get_hash()))
+        });
+        let inner = [ee, &certificate, &cv, &fin, &[22]].concat();
+        let client_inner = [client_messages, &client_fin, &[22]].concat();
+        Flight {
+            server_record: seal(&server_hs, &inner),
+            client_record: seal(&client_hs, &client_inner),
+            exporter,
+        }
+    }
+
+    fn server_hello_record() -> Vec<u8> {
+        record(22, 0x0303, &rfc("server_hello"))
+    }
+
+    /// RFC 8448 §3's own flight, byte for byte: the ServerHello is taken and its handshake keys open the
+    /// server's encrypted record, whose EncryptedExtensions carries record_size_limit (RFC 8449), an extension
+    /// BoringSSL's kExtensions has no entry for. The client refuses it as Chrome does, with unsupported_extension
+    /// under its handshake key, after the ChangeCipherSpec queued for its next flight.
+    #[test]
+    fn rfc8448_refuses_record_size_limit() {
+        let mut ssl = connect(rfc_hello());
+        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+        assert_eq!(ssl.take_output(), record(22, 0x0301, &rfc("client_hello")));
+        ssl.provide_input(&server_hello_record());
+        ssl.provide_input(&test_vector(RECORDS, "server_handshake_record"));
+        let refused = Err(SslError::alert(
+            Reason::UNEXPECTED_EXTENSION,
+            SSL_AD_UNSUPPORTED_EXTENSION,
+        ));
+        assert_eq!(ssl.do_handshake(), refused);
+        assert_eq!(ssl.do_handshake(), refused, "the error is sticky");
+        let out = ssl.take_output();
+        assert_eq!(out[..6], CCS);
+        // RFC 8448 §3's client_handshake_traffic_secret.
+        let secret = hex("b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746a0e27a55a21");
+        let (key, iv) = traffic_key(Digest::Sha256, &secret, 16);
+        let mut aead = SslAeadContext::tls13(TLS1_3_AES_128_GCM_SHA256, &key, &iv);
+        let alert = &out[6..];
+        assert_eq!(alert.len(), 5 + 3 + 16);
+        assert_eq!(
+            aead.open(alert[..5].try_into().unwrap(), &alert[5..])
+                .unwrap(),
+            [2, 110, 21]
+        );
+    }
+
+    /// RFC 8448 §3's flight with record_size_limit removed from EncryptedExtensions, so the CertificateVerify
+    /// is re-signed with §2's RSA key and the Finished recomputed: the client completes, its second flight is
+    /// the queued ChangeCipherSpec and its Finished, and the transcript through ServerHello hashes to the RFC's.
+    #[test]
+    fn rfc8448_flight_without_record_size_limit() {
+        let mut t = SslTranscript::new();
+        t.update(&rfc("client_hello"));
+        t.init_hash(Digest::Sha256);
+        t.update(&rfc("server_hello"));
+        assert_eq!(
+            t.get_hash(),
+            hex("860c06edc07858ee8e78f0e7428c58edd6b43f2ca3e6e95f02ed063cf0e1cad8")
+        );
+        // supported_groups and the empty server_name stay; record_size_limit (00 1c 00 02 40 01) goes.
+        let ee = rfc("encrypted_extensions");
+        let exts = [&ee[6..6 + 24], &ee[6 + 30..]].concat();
+        let ee = handshake_message(8, |c| c.add_u16_length_prefixed(|c| c.add_bytes(&exts)));
+        let shared = hex(RFC_SHARED_SECRET);
+        let flight = server_flight(t, &shared, &ee, &[]);
+
+        let mut ssl = connect(rfc_hello());
+        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+        ssl.take_output();
+        ssl.provide_input(&server_hello_record());
+        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+        ssl.provide_input(&flight.server_record);
+        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::Complete));
+        assert_eq!(
+            ssl.take_output(),
+            [&CCS[..], &flight.client_record].concat()
+        );
+        assert_eq!(ssl.s3.exporter_secret, flight.exporter);
+        let session = ssl.session().unwrap();
+        assert_eq!(
+            (
+                session.cipher,
+                session.group_id,
+                session.peer_signature_algorithm
+            ),
+            (0x1301, 29, 0x0804)
+        );
+        assert_eq!(session.certs.len(), 1);
+        assert!(ssl.alpn_selected().is_empty());
+        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::Complete));
+    }
+
+    /// A signature or Finished that does not verify is decrypt_error; a message out of order is
+    /// unexpected_message.
+    #[test]
+    fn tampered_flights() {
+        let mut t = SslTranscript::new();
+        t.update(&rfc("client_hello"));
+        t.init_hash(Digest::Sha256);
+        t.update(&rfc("server_hello"));
+        let shared = hex(RFC_SHARED_SECRET);
+        let ee = handshake_message(8, |c| c.add_u16_length_prefixed(|_| {}));
+        for (tamper, reason) in [
+            (Tamper::Signature, Reason::BAD_SIGNATURE),
+            (Tamper::Finished, Reason::DIGEST_CHECK_FAILED),
+        ] {
+            let flight = tampered_flight(t.clone(), &shared, &ee, &[], tamper);
+            let mut ssl = connect(rfc_hello());
+            ssl.do_handshake().unwrap();
+            ssl.provide_input(&server_hello_record());
+            ssl.provide_input(&flight.server_record);
+            assert_eq!(
+                ssl.do_handshake(),
+                Err(SslError::alert(reason, SSL_AD_DECRYPT_ERROR))
+            );
+        }
+        // An unexpected message where EncryptedExtensions belongs.
+        let flight = server_flight(t, &shared, &handshake_message(11, |_| {}), &[]);
+        let mut ssl = connect(rfc_hello());
+        ssl.do_handshake().unwrap();
+        ssl.provide_input(&server_hello_record());
+        ssl.provide_input(&flight.server_record);
+        assert_eq!(
+            ssl.do_handshake(),
+            Err(SslError::alert(
+                Reason::UNEXPECTED_MESSAGE,
+                SSL_AD_UNEXPECTED_MESSAGE
+            ))
+        );
+    }
+
+    /// RFC 8879: a brotli CompressedCertificate is decompressed to exactly its declared length and enters the
+    /// transcript as sent; another algorithm, or a declared length the stream does not fill, is refused.
+    #[test]
+    fn compressed_certificate() {
+        let mut t = SslTranscript::new();
+        t.update(&rfc("client_hello"));
+        t.init_hash(Digest::Sha256);
+        t.update(&rfc("server_hello"));
+        let shared = hex(RFC_SHARED_SECRET);
+        let ee = handshake_message(8, |c| c.add_u16_length_prefixed(|_| {}));
+        let run = |tamper| {
+            let flight = tampered_flight(t.clone(), &shared, &ee, &[], tamper);
+            let mut ssl = connect(rfc_hello());
+            ssl.do_handshake().unwrap();
+            ssl.take_output();
+            ssl.provide_input(&server_hello_record());
+            ssl.provide_input(&flight.server_record);
+            ssl.do_handshake()
+                .map(|s| (s, ssl.take_output()[6..] == flight.client_record))
+        };
+        assert_eq!(
+            run(Tamper::Compressed(2, 0)),
+            Ok((HandshakeStatus::Complete, true))
+        );
+        assert_eq!(
+            run(Tamper::Compressed(1, 0)),
+            Err(SslError::alert(
+                Reason::UNKNOWN_CERT_COMPRESSION_ALG,
+                SSL_AD_ILLEGAL_PARAMETER
+            ))
+        );
+        for delta in [-1, 1] {
+            assert_eq!(
+                run(Tamper::Compressed(2, delta)),
+                Err(SslError::alert(
+                    Reason::CERT_DECOMPRESSION_FAILED,
+                    SSL_AD_DECODE_ERROR
+                ))
+            );
+        }
+    }
+
+    /// A server that chooses a suite the client did not offer.
+    #[test]
+    fn wrong_cipher() {
+        let mut sh = rfc("server_hello");
+        sh[4 + 2 + 32 + 1] = 0x13;
+        sh[4 + 2 + 32 + 2] = 0x04;
+        let mut ssl = connect(rfc_hello());
+        ssl.do_handshake().unwrap();
+        ssl.provide_input(&record(22, 0x0303, &sh));
+        assert_eq!(
+            ssl.do_handshake(),
+            Err(SslError::alert(
+                Reason::WRONG_CIPHER_RETURNED,
+                SSL_AD_ILLEGAL_PARAMETER
+            ))
+        );
+    }
+
+    /// Chrome's own hello through a HelloRetryRequest for P-256 with a cookie: the second ClientHello keeps the
+    /// random, session ID and extension order, shares only P-256 with no GREASE share, and echoes the cookie;
+    /// then ALPN h2 and ALPS are negotiated, so the client's second flight carries its EncryptedExtensions.
+    #[test]
+    fn hello_retry_request_and_alps() {
+        let mut ssl = Ssl::connect(
+            "hrr.test",
+            SslContextConfig::chrome(),
+            SslConfig::https(),
+            Platform { aes_hardware: true },
+            rng(),
+        );
+        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+        let ch1 = ssl.take_output()[5..].to_vec();
+        let session_id = ch1[4 + 2 + 32 + 1..4 + 2 + 32 + 1 + 32].to_vec();
+        let hrr = handshake_message(2, |c| {
+            c.add_u16(0x0303);
+            c.add_bytes(&crate::ssl::handshake_client::K_HELLO_RETRY_REQUEST);
+            c.add_u8_length_prefixed(|c| c.add_bytes(&session_id));
+            c.add_u16(0x1301);
+            c.add_u8(0);
+            c.add_u16_length_prefixed(|c| {
+                c.add_u16(ext::SUPPORTED_VERSIONS);
+                c.add_u16_length_prefixed(|c| c.add_u16(0x0304));
+                c.add_u16(ext::KEY_SHARE);
+                c.add_u16_length_prefixed(|c| c.add_u16(23));
+                c.add_u16(ext::COOKIE);
+                c.add_u16_length_prefixed(|c| c.add_u16_length_prefixed(|c| c.add_bytes(b"abc")));
+            });
+        });
+        ssl.provide_input(&record(22, 0x0303, &hrr));
+        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+        let out = ssl.take_output();
+        assert_eq!(out[..6], CCS);
+        let ch2 = out[6 + 5..].to_vec();
+        assert_eq!(out.len(), 6 + 5 + ch2.len());
+        assert_eq!(ch1[4..4 + 2 + 32 + 1 + 32], ch2[4..4 + 2 + 32 + 1 + 32]);
+        let (e1, e2) = (hello_extensions(&ch1), hello_extensions(&ch2));
+        let types = |e: &[(u16, Vec<u8>)]| {
+            e.iter()
+                .map(|x| x.0)
+                .filter(|&t| t != ext::COOKIE)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            types(&e1),
+            types(&e2),
+            "the same extensions in the same order, and the cookie"
+        );
+        let body = |e: &[(u16, Vec<u8>)], t| e.iter().find(|x| x.0 == t).map(|x| x.1.clone());
+        assert_eq!(body(&e2, ext::COOKIE).unwrap(), b"\x00\x03abc");
+        assert_eq!(
+            body(&e1, ext::ENCRYPTED_CLIENT_HELLO),
+            body(&e2, ext::ENCRYPTED_CLIENT_HELLO)
+        );
+        let ks = body(&e2, ext::KEY_SHARE).unwrap();
+        assert_eq!(
+            ks[..6],
+            [0, 69, 0, 23, 0, 65],
+            "one P-256 share, no GREASE share"
+        );
+        let client_point = p256::PublicKey::from_sec1_bytes(&ks[6..]).unwrap();
+
+        use elliptic_curve::Generate;
+        let server =
+            p256::NonZeroScalar::generate_from_rng(&mut rand_core::UnwrapErr(getrandom::SysRng));
+        let shared = p256::ecdh::diffie_hellman(server, client_point.as_affine());
+        use elliptic_curve::sec1::ToSec1Point;
+        let server_point = p256::PublicKey::from_secret_scalar(&server).to_sec1_point(false);
+        let sh = handshake_message(2, |c| {
+            c.add_u16(0x0303);
+            c.add_bytes(&[7; 32]);
+            c.add_u8_length_prefixed(|c| c.add_bytes(&session_id));
+            c.add_u16(0x1301);
+            c.add_u8(0);
+            c.add_u16_length_prefixed(|c| {
+                c.add_u16(ext::KEY_SHARE);
+                c.add_u16_length_prefixed(|c| {
+                    c.add_u16(23);
+                    c.add_u16_length_prefixed(|c| c.add_bytes(server_point.as_bytes()));
+                });
+                c.add_u16(ext::SUPPORTED_VERSIONS);
+                c.add_u16_length_prefixed(|c| c.add_u16(0x0304));
+            });
+        });
+        let mut t = SslTranscript::new();
+        t.update(&ch1);
+        t.init_hash(Digest::Sha256);
+        t.update_for_hello_retry_request();
+        t.update(&hrr);
+        t.update(&ch2);
+        t.update(&sh);
+        let ee = handshake_message(8, |c| {
+            c.add_u16_length_prefixed(|c| {
+                c.add_u16(ext::ALPN);
+                c.add_u16_length_prefixed(|c| {
+                    c.add_u16_length_prefixed(|c| c.add_u8_length_prefixed(|c| c.add_bytes(b"h2")))
+                });
+                c.add_u16(ext::APPLICATION_SETTINGS);
+                c.add_u16_length_prefixed(|c| c.add_bytes(b"server settings"));
+            })
+        });
+        let client_ee = handshake_message(8, |c| {
+            c.add_u16_length_prefixed(|c| {
+                c.add_u16(ext::APPLICATION_SETTINGS);
+                c.add_u16_length_prefixed(|_| {});
+            })
+        });
+        let flight = server_flight(t, &shared.raw_secret_bytes()[..], &ee, &client_ee);
+        ssl.provide_input(&record(22, 0x0303, &sh));
+        ssl.provide_input(&flight.server_record);
+        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::Complete));
+        assert_eq!(
+            ssl.take_output(),
+            flight.client_record,
+            "no second ChangeCipherSpec"
+        );
+        assert_eq!(ssl.alpn_selected(), b"h2");
+        let session = ssl.session().unwrap();
+        assert_eq!(session.group_id, 23);
+        assert_eq!(session.peer_application_settings, b"server settings");
+        assert!(ssl.s3.used_hello_retry_request);
+    }
+
+    /// A second HelloRetryRequest, and a retry for a group the first hello already shared.
+    #[test]
+    fn hello_retry_request_refusals() {
+        let run = |group: u16, second: bool| {
+            let mut ssl = Ssl::connect(
+                "hrr.test",
+                SslContextConfig::chrome(),
+                SslConfig::https(),
+                Platform { aes_hardware: true },
+                rng(),
+            );
+            ssl.do_handshake().unwrap();
+            let ch1 = ssl.take_output()[5..].to_vec();
+            let session_id = ch1[4 + 2 + 32 + 1..4 + 2 + 32 + 1 + 32].to_vec();
+            let hrr = handshake_message(2, |c| {
+                c.add_u16(0x0303);
+                c.add_bytes(&crate::ssl::handshake_client::K_HELLO_RETRY_REQUEST);
+                c.add_u8_length_prefixed(|c| c.add_bytes(&session_id));
+                c.add_u16(0x1301);
+                c.add_u8(0);
+                c.add_u16_length_prefixed(|c| {
+                    c.add_u16(ext::SUPPORTED_VERSIONS);
+                    c.add_u16_length_prefixed(|c| c.add_u16(0x0304));
+                    c.add_u16(ext::KEY_SHARE);
+                    c.add_u16_length_prefixed(|c| c.add_u16(group));
+                });
+            });
+            ssl.provide_input(&record(22, 0x0303, &hrr));
+            if second {
+                ssl.do_handshake().unwrap();
+                ssl.provide_input(&record(22, 0x0303, &hrr));
+            }
+            ssl.do_handshake()
+        };
+        assert_eq!(
+            run(29, false),
+            Err(SslError::alert(
+                Reason::WRONG_CURVE,
+                SSL_AD_ILLEGAL_PARAMETER
+            ))
+        );
+        assert_eq!(
+            run(25, false),
+            Err(SslError::alert(
+                Reason::WRONG_CURVE,
+                SSL_AD_ILLEGAL_PARAMETER
+            ))
+        );
+        assert_eq!(
+            run(24, true),
+            Err(SslError::alert(
+                Reason::UNEXPECTED_MESSAGE,
+                SSL_AD_UNEXPECTED_MESSAGE
+            ))
+        );
+    }
+}

@@ -34,6 +34,7 @@ pub const SSL3_AL_FATAL: u8 = 2;
 pub const SSL_AD_CLOSE_NOTIFY: u8 = 0;
 pub const SSL_AD_UNEXPECTED_MESSAGE: u8 = 10;
 pub const SSL_AD_BAD_RECORD_MAC: u8 = 20;
+pub const SSL_AD_HANDSHAKE_FAILURE: u8 = 40;
 pub const SSL_AD_RECORD_OVERFLOW: u8 = 22;
 pub const SSL_AD_ILLEGAL_PARAMETER: u8 = 47;
 pub const SSL_AD_DECODE_ERROR: u8 = 50;
@@ -41,7 +42,9 @@ pub const SSL_AD_DECRYPT_ERROR: u8 = 51;
 pub const SSL_AD_PROTOCOL_VERSION: u8 = 70;
 pub const SSL_AD_INTERNAL_ERROR: u8 = 80;
 pub const SSL_AD_USER_CANCELLED: u8 = 90;
+pub const SSL_AD_MISSING_EXTENSION: u8 = 109;
 pub const SSL_AD_UNSUPPORTED_EXTENSION: u8 = 110;
+pub const SSL_AD_CERTIFICATE_REQUIRED: u8 = 116;
 
 /// The consecutive empty records (kMaxEmptyRecords) and warning alerts (kMaxWarningAlerts) a peer may send
 /// before the connection ends, so a peer cannot keep the reader looping without making progress.
@@ -56,28 +59,54 @@ pub enum Reason {
     BAD_ALERT,
     BAD_CHANGE_CIPHER_SPEC,
     BAD_ECPOINT,
+    BAD_SIGNATURE,
+    CANNOT_PARSE_LEAF_CERT,
+    CA_DN_TOO_LONG,
+    CERT_DECOMPRESSION_FAILED,
+    CERT_LENGTH_MISMATCH,
     DATA_LENGTH_TOO_LONG,
     DECODE_ERROR,
     DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+    DIGEST_CHECK_FAILED,
     DUPLICATE_EXTENSION,
+    EMPTY_HELLO_RETRY_REQUEST,
     ENCRYPTED_LENGTH_TOO_LONG,
-    EXCESS_HANDSHAKE_DATA,
+    ERROR_PARSING_EXTENSION,
     EXCESSIVE_MESSAGE_SIZE,
+    EXCESS_HANDSHAKE_DATA,
     INTERNAL_ERROR,
+    INVALID_ALPN_PROTOCOL,
     INVALID_OUTER_RECORD_TYPE,
+    KEY_USAGE_BIT_INCORRECT,
+    LENGTH_MISMATCH,
+    MISSING_EXTENSION,
+    MISSING_KEY_SHARE,
+    NEGOTIATED_ALPS_WITHOUT_ALPN,
     OVERFLOW,
     PARSE_TLSEXT,
+    PEER_DID_NOT_RETURN_A_CERTIFICATE,
     PROTOCOL_IS_SHUTDOWN,
+    SECOND_SERVERHELLO_VERSION_MISMATCH,
     TOO_MANY_EMPTY_FRAGMENTS,
     TOO_MANY_WARNING_ALERTS,
+    UNCOMPRESSED_CERT_TOO_LARGE,
     UNEXPECTED_EXTENSION,
     UNEXPECTED_MESSAGE,
     UNEXPECTED_RECORD,
     UNKNOWN_ALERT_TYPE,
+    UNKNOWN_CERT_COMPRESSION_ALG,
     UNSUPPORTED_PROTOCOL,
+    WRONG_CIPHER_RETURNED,
+    WRONG_CURVE,
+    WRONG_SIGNATURE_TYPE,
     WRONG_VERSION_NUMBER,
     /// The peer's fatal alert with this description (SSL_AD_REASON_OFFSET + description).
     PeerAlert(u8),
+    /// The peer's close_notify during the handshake (SSL_ERROR_ZERO_RETURN).
+    ZeroReturn,
+    /// A server choice whose handling this stack has not built, named at the site that refuses it; this
+    /// stack's own reason, not BoringSSL's.
+    NotBuilt(&'static str),
 }
 
 /// A refused record or write: why, and the fatal alert to send the peer, if any (none after the peer's own
@@ -152,6 +181,13 @@ pub struct Ssl3State {
     /// waiting for the socket (pending_flight and write_buffer, which a stream transport need not tell apart).
     pub(super) pending_hs_data: Vec<u8>,
     pub(super) write_buffer: Vec<u8>,
+    /// What the handshake fixed for the connection: the server's random, the ALPN protocol (empty when none),
+    /// whether a HelloRetryRequest came, TLS 1.3's exporter_master_secret, and the established session.
+    pub(super) server_random: [u8; 32],
+    pub(super) alpn_selected: Vec<u8>,
+    pub(super) used_hello_retry_request: bool,
+    pub(super) exporter_secret: Vec<u8>,
+    pub(super) established_session: Option<super::ssl_session::SslSession>,
 }
 
 impl Default for Ssl3State {
@@ -175,6 +211,11 @@ impl Ssl3State {
             has_message: false,
             pending_hs_data: Vec::new(),
             write_buffer: Vec::new(),
+            server_random: [0; 32],
+            alpn_selected: Vec::new(),
+            used_hello_retry_request: false,
+            exporter_secret: Vec::new(),
+            established_session: None,
         }
     }
 

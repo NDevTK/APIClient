@@ -31,10 +31,14 @@ chacha20poly1305 = { version = "=0.11.0", default-features = false, features = [
 # A peer's CertificateVerify and ServerKeyExchange signatures, verified with the public key only: RSA PKCS#1 v1.5
 # and PSS (RFC 8017), ECDSA over P-256, P-384 and P-521 (FIPS 186-5), and ML-DSA-44/65/87 (FIPS 204).
 rsa = { version = "=0.10.0", default-features = false, features = ["std", "pkcs1v15"] }
-p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
-p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
 p521 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 ml-dsa = { version = "=0.1.2", default-features = false }
+# RFC 7932 Brotli, decode only: the one CompressedCertificate algorithm Chrome registers (RFC 8879).
+brotli-decompressor = { version = "=6.4.2", default-features = false, features = ["std"] }
+# Constant-time comparison of a peer's Finished (CRYPTO_memcmp), the version x25519-dalek locks.
+subtle = { version = "=2.6.1", default-features = false }
 # The curve-generic ECDSA verification the three curves share, the versions p256/p384/p521 lock.
 ecdsa = { version = "=0.17.0", default-features = false }
 elliptic-curve = { version = "=0.14.3", default-features = false }

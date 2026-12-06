@@ -14,8 +14,11 @@ use x25519_dalek::{EphemeralSecret, PublicKey};
 
 use crate::ssl::bytestring::Cbb;
 use crate::ssl::cipher_suites::{tls12_cipher_suites, tls13_cipher_suites};
+use crate::ssl::extensions::{Extension, K_EXTENSIONS, K_NUM_EXTENSIONS};
 use crate::ssl::key_share::SslKeyShare;
-use crate::ssl::ssl_config::{SslConfig, SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION};
+use crate::ssl::ssl_config::{
+    SslConfig, SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION, is_post_quantum_group,
+};
 use crate::ssl::ssl_privkey::VERIFY_PREFS;
 
 /// RFC 8446 §4 HandshakeType client_hello.
@@ -33,90 +36,18 @@ pub mod ext {
     pub const EXTENDED_MASTER_SECRET: u16 = 23;
     pub const CERT_COMPRESSION: u16 = 27;
     pub const SESSION_TICKET: u16 = 35;
+    pub const PRE_SHARED_KEY: u16 = 41;
     pub const SUPPORTED_VERSIONS: u16 = 43;
     pub const PSK_KEY_EXCHANGE_MODES: u16 = 45;
+    pub const COOKIE: u16 = 44;
     pub const KEY_SHARE: u16 = 51;
+    pub const CERTIFICATE_AUTHORITIES: u16 = 47;
+    pub const PAKE: u16 = 0x8a3b;
     pub const APPLICATION_SETTINGS: u16 = 17613;
     pub const TRUST_ANCHORS: u16 = 0xca34;
     pub const ENCRYPTED_CLIENT_HELLO: u16 = 0xfe0d;
     pub const RENEGOTIATE: u16 = 0xff01;
 }
-
-/// BoringSSL's kExtensions table, in its order: the extension permutation shuffles these indices, so an entry
-/// Chrome never sends still occupies its slot. ClientHello builders exist for the entries Chrome's configuration
-/// reaches; the others write nothing, for the reason at each.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Extension {
-    ServerName,
-    EncryptedClientHello,
-    ExtendedMasterSecret,
-    Renegotiate,
-    SupportedGroups,
-    EcPointFormats,
-    SessionTicket,
-    Alpn,
-    StatusRequest,
-    SignatureAlgorithms,
-    NextProtoNeg,
-    CertificateTimestamp,
-    ChannelId,
-    Srtp,
-    KeyShare,
-    PskKeyExchangeModes,
-    EarlyData,
-    SupportedVersions,
-    Cookie,
-    QuicTransportParameters,
-    QuicTransportParametersLegacy,
-    CertCompression,
-    DelegatedCredential,
-    ApplicationSettings,
-    ApplicationSettingsOld,
-    CertificateAuthorities,
-    Pake,
-    TrustAnchors,
-    ClientCertType,
-    ServerCertType,
-    ServerPadding,
-}
-
-const K_EXTENSIONS: [Extension; 31] = {
-    use Extension::*;
-    [
-        ServerName,
-        EncryptedClientHello,
-        ExtendedMasterSecret,
-        Renegotiate,
-        SupportedGroups,
-        EcPointFormats,
-        SessionTicket,
-        Alpn,
-        StatusRequest,
-        SignatureAlgorithms,
-        NextProtoNeg,
-        CertificateTimestamp,
-        ChannelId,
-        Srtp,
-        KeyShare,
-        PskKeyExchangeModes,
-        EarlyData,
-        SupportedVersions,
-        Cookie,
-        QuicTransportParameters,
-        QuicTransportParametersLegacy,
-        CertCompression,
-        DelegatedCredential,
-        ApplicationSettings,
-        ApplicationSettingsOld,
-        CertificateAuthorities,
-        Pake,
-        TrustAnchors,
-        ClientCertType,
-        ServerCertType,
-        ServerPadding,
-    ]
-};
-const K_NUM_EXTENSIONS: usize = K_EXTENSIONS.len();
 
 /// ssl_grease_index_t: which GREASE value a seed byte draws (RFC 8701 §3 Client-Initiated Extension Points).
 #[derive(Clone, Copy)]
@@ -148,6 +79,15 @@ pub struct Platform {
     pub aes_hardware: bool,
 }
 
+/// What every ClientHello of a connection is written for: the host and the configuration (hs->config).
+#[derive(Clone, Copy)]
+pub struct HelloInputs<'a> {
+    pub host: &'a str,
+    pub context: &'a SslContextConfig,
+    pub config: &'a SslConfig,
+    pub platform: Platform,
+}
+
 /// What a connection's handshake keeps of its first ClientHello: the bytes that enter the transcript, the private
 /// keys of its shares, and the per-handshake randomness a second ClientHello reuses.
 pub struct ClientHello {
@@ -157,11 +97,17 @@ pub struct ClientHello {
     /// The legacy_session_id sent: 32 random bytes in TLS 1.3 compatibility mode (RFC 8446 Appendix D.4).
     pub session_id: Vec<u8>,
     pub key_shares: Vec<SslKeyShare>,
+    /// The key_share extension's client_shares list for those shares (hs->key_share_bytes).
+    pub key_share_bytes: Vec<u8>,
     /// SSL_HANDSHAKE's grease_seed and extension_permutation.
     pub grease_seed: [u8; 8],
     pub extension_permutation: [u8; K_NUM_EXTENSIONS],
-    /// Whether the hello carries the ECH GREASE extension, so the server's retry configs are read.
-    pub ech_grease: bool,
+    /// The ECH GREASE extension's body after its type byte (hs->ech_client_outer), which a second ClientHello
+    /// repeats; None when ECH is off.
+    pub ech_outer: Option<Vec<u8>>,
+    /// The kExtensions entries the latest ClientHello carries, one bit per index (hs->extensions.sent): what a
+    /// server may answer.
+    pub extensions_sent: u32,
 }
 
 /// ssl_get_grease_value: 0x?A?A from the seed's high nibble, the two extension values kept distinct.
@@ -209,7 +155,6 @@ fn ech_grease_body<R: CryptoRng + ?Sized>(
     let mut payload = vec![0u8; payload_len];
     rng.fill_bytes(&mut payload);
     let mut c = Cbb::new();
-    c.add_u8(ECH_CLIENT_OUTER);
     c.add_u16(EVP_HPKE_HKDF_SHA256);
     c.add_u16(aead);
     c.add_u8(seed[GreaseIndex::EchConfigId as usize]);
@@ -226,6 +171,8 @@ struct Hello<'a> {
     grease_seed: &'a [u8; 8],
     key_share_bytes: &'a [u8],
     ech_outer: Option<&'a [u8]>,
+    /// The HelloRetryRequest's cookie, echoed in the second ClientHello; empty otherwise.
+    cookie: &'a [u8],
 }
 
 impl Hello<'_> {
@@ -255,7 +202,10 @@ impl Hello<'_> {
             }
             EncryptedClientHello => {
                 if let Some(body) = self.ech_outer {
-                    extension(out, ext::ENCRYPTED_CLIENT_HELLO, |c| c.add_bytes(body));
+                    extension(out, ext::ENCRYPTED_CLIENT_HELLO, |c| {
+                        c.add_u8(ECH_CLIENT_OUTER);
+                        c.add_bytes(body);
+                    });
                 }
             }
             ExtendedMasterSecret if pre_tls13 => {
@@ -355,6 +305,10 @@ impl Hello<'_> {
                     });
                 }
             }
+            // RFC 8446 §4.2.2: the HelloRetryRequest's cookie, unchanged.
+            Cookie if !self.cookie.is_empty() => extension(out, ext::COOKIE, |c| {
+                c.add_u16_length_prefixed(|c| c.add_bytes(self.cookie))
+            }),
             // ShouldAdvertiseTrustAnchorIDs: only a non-empty list is sent.
             TrustAnchors if !self.context.trust_anchor_ids.is_empty() => {
                 extension(out, ext::TRUST_ANCHORS, |c| {
@@ -364,7 +318,7 @@ impl Hello<'_> {
             // Chrome configures none of these on a TCP connection's first hello: NPN, Channel ID, SRTP, delegated
             // credentials, certificate_authorities, PAKEs and raw-key certificate types are never set; early data
             // is off (kEnableTLS13EarlyData is disabled by default); a cookie exists only after a
-            // HelloRetryRequest; QUIC transport parameters belong to QUIC; the old ALPS codepoint is replaced by
+            // HelloRetryRequest that carries one; QUIC transport parameters belong to QUIC; the old ALPS codepoint is replaced by
             // the new; server_padding is requested only under kAddTLSServerHandshakePadding, disabled by default.
             ServerName
             | ExtendedMasterSecret
@@ -402,11 +356,6 @@ fn extension(out: &mut Cbb, ty: u16, body: impl FnOnce(&mut Cbb)) {
     out.add_u16_length_prefixed(body);
 }
 
-/// ssl/extensions.cc's is_post_quantum_group, over the groups Chrome configures.
-fn is_post_quantum_group(id: u16) -> bool {
-    id == crate::ssl::ssl_config::SSL_GROUP_X25519_MLKEM768
-}
-
 /// The first ClientHello for a connection to `host` (the URL's host, an IP literal without brackets or a DNS
 /// name), drawing every random value from `rng`.
 pub fn client_hello<R: CryptoRng + ?Sized>(
@@ -434,89 +383,157 @@ pub fn client_hello<R: CryptoRng + ?Sized>(
         rng.fill_bytes(&mut session_id);
     }
 
-    // ssl_setup_key_shares: Chrome names its shares (SSL_set1_client_key_shares), which must be a subsequence
-    // of its groups; a GREASE share of one zero byte leads.
-    let mut key_shares = Vec::new();
-    let mut key_share_bytes = Cbb::new();
-    if tls13 {
-        let groups = context.supported_groups(false);
-        let shares = context.supported_groups(true);
-        debug_assert!(
-            !shares.is_empty() && shares.iter().all(|s| groups.contains(s)),
-            "the key share groups {shares:?} are not among the supported groups {groups:?}"
-        );
-        key_share_bytes.add_u16(grease_value(&grease_seed, GreaseIndex::Group));
-        key_share_bytes.add_u16_length_prefixed(|c| c.add_u8(0));
-        for group in shares {
-            let (share, public) = SslKeyShare::generate(group, rng);
-            key_share_bytes.add_u16(group);
-            key_share_bytes.add_u16_length_prefixed(|c| c.add_bytes(&public));
-            key_shares.push(share);
-        }
-    }
-    let key_share_bytes = key_share_bytes.into_bytes();
-
+    let (key_shares, key_share_bytes) = ssl_setup_key_shares(context, &grease_seed, None, rng);
     let extension_permutation = extension_permutation(rng);
     let ech_outer =
         (config.ech_enabled && tls13).then(|| ech_grease_body(&grease_seed, platform, rng));
 
-    let hello = Hello {
-        host,
-        context,
-        config,
-        grease_seed: &grease_seed,
-        key_share_bytes: &key_share_bytes,
-        ech_outer: ech_outer.as_deref(),
-    };
-    let mut message = Cbb::new();
-    message.add_u8(SSL3_MT_CLIENT_HELLO);
-    message.add_u24_length_prefixed(|body| {
-        // ssl_write_client_hello_without_extensions: legacy_version is TLS 1.2 whenever TLS 1.2 is offered.
-        body.add_u16(TLS1_2_VERSION);
-        body.add_bytes(&client_random);
-        body.add_u8_length_prefixed(|c| c.add_bytes(&session_id));
-        body.add_u16_length_prefixed(|c| {
-            c.add_u16(grease_value(&grease_seed, GreaseIndex::Cipher));
-            if tls13 {
-                for s in tls13_cipher_suites(platform.aes_hardware) {
-                    c.add_u16(s);
-                }
-            }
-            if context.version_min < TLS1_3_VERSION {
-                for s in tls12_cipher_suites(platform.aes_hardware) {
-                    c.add_u16(s);
-                }
-            }
-        });
-        body.add_u8_length_prefixed(|c| c.add_u8(0)); // null compression
-        // ssl_add_clienthello_tlsext: an empty GREASE extension, the table in permuted order, a one-byte GREASE
-        // extension. BoringSSL's padding extension (crbug.com/363583) is added only after an empty last
-        // extension, so it never follows the non-empty GREASE one.
-        body.add_u16_length_prefixed(|exts| {
-            extension(
-                exts,
-                grease_value(&grease_seed, GreaseIndex::Extension1),
-                |_| {},
-            );
-            for &i in &extension_permutation {
-                hello.add(K_EXTENSIONS[usize::from(i)], exts);
-            }
-            extension(
-                exts,
-                grease_value(&grease_seed, GreaseIndex::Extension2),
-                |c| c.add_u8(0),
-            );
-        });
-    });
-
-    ClientHello {
-        message: message.into_bytes(),
+    let mut hello = ClientHello {
+        message: Vec::new(),
         client_random,
         session_id,
         key_shares,
+        key_share_bytes,
         grease_seed,
         extension_permutation,
-        ech_grease: ech_outer.is_some(),
+        ech_outer,
+        extensions_sent: 0,
+    };
+    let inputs = HelloInputs {
+        host,
+        context,
+        config,
+        platform,
+    };
+    hello.write(&inputs, &[]);
+    hello
+}
+
+/// ssl_setup_key_shares: the shares a ClientHello carries and their key_share list. The first hello shares
+/// Chrome's named groups (SSL_set1_client_key_shares, a subsequence of its groups) after a GREASE share of one
+/// zero byte; after a HelloRetryRequest only `override_group` is shared, with no GREASE share.
+fn ssl_setup_key_shares<R: CryptoRng + ?Sized>(
+    context: &SslContextConfig,
+    grease_seed: &[u8; 8],
+    override_group: Option<u16>,
+    rng: &mut R,
+) -> (Vec<SslKeyShare>, Vec<u8>) {
+    let mut key_shares = Vec::new();
+    let mut key_share_bytes = Cbb::new();
+    if context.version_max < TLS1_3_VERSION {
+        return (key_shares, key_share_bytes.into_bytes());
+    }
+    let groups = context.supported_groups(false);
+    let shares = match override_group {
+        Some(g) => {
+            debug_assert!(groups.contains(&g), "a retry names a supported group");
+            vec![g]
+        }
+        None => {
+            key_share_bytes.add_u16(grease_value(grease_seed, GreaseIndex::Group));
+            key_share_bytes.add_u16_length_prefixed(|c| c.add_u8(0));
+            context.supported_groups(true)
+        }
+    };
+    debug_assert!(
+        !shares.is_empty() && shares.iter().all(|s| groups.contains(s)),
+        "the key share groups {shares:?} are not among the supported groups {groups:?}"
+    );
+    for group in shares {
+        let (share, public) = SslKeyShare::generate(group, rng);
+        key_share_bytes.add_u16(group);
+        key_share_bytes.add_u16_length_prefixed(|c| c.add_bytes(&public));
+        key_shares.push(share);
+    }
+    (key_shares, key_share_bytes.into_bytes())
+}
+
+impl ClientHello {
+    /// The second ClientHello after a HelloRetryRequest (RFC 8446 §4.1.2): the same random, session ID, GREASE
+    /// values, extension order and ECH GREASE, one fresh share in the requested `group` (which replaces the
+    /// old shares) or, for a retry that asked only for its cookie, the same shares, and the cookie if any.
+    pub fn retry<R: CryptoRng + ?Sized>(
+        &mut self,
+        inputs: &HelloInputs,
+        group: Option<u16>,
+        cookie: &[u8],
+        rng: &mut R,
+    ) {
+        if let Some(group) = group {
+            let (key_shares, key_share_bytes) =
+                ssl_setup_key_shares(inputs.context, &self.grease_seed, Some(group), rng);
+            self.key_shares = key_shares;
+            self.key_share_bytes = key_share_bytes;
+        }
+        self.write(inputs, cookie);
+    }
+
+    /// ssl_add_client_hello's message (ssl_write_client_hello_without_extensions and
+    /// ssl_add_clienthello_tlsext) from this handshake's randomness, recording which entries it carries.
+    fn write(&mut self, inputs: &HelloInputs, cookie: &[u8]) {
+        let HelloInputs {
+            host,
+            context,
+            config,
+            platform,
+        } = *inputs;
+        let tls13 = context.version_max >= TLS1_3_VERSION;
+        let hello = Hello {
+            host,
+            context,
+            config,
+            grease_seed: &self.grease_seed,
+            key_share_bytes: &self.key_share_bytes,
+            ech_outer: self.ech_outer.as_deref(),
+            cookie,
+        };
+        let mut sent = 0u32;
+        let mut message = Cbb::new();
+        message.add_u8(SSL3_MT_CLIENT_HELLO);
+        message.add_u24_length_prefixed(|body| {
+            // ssl_write_client_hello_without_extensions: legacy_version is TLS 1.2 whenever TLS 1.2 is offered.
+            body.add_u16(TLS1_2_VERSION);
+            body.add_bytes(&self.client_random);
+            body.add_u8_length_prefixed(|c| c.add_bytes(&self.session_id));
+            body.add_u16_length_prefixed(|c| {
+                c.add_u16(grease_value(&self.grease_seed, GreaseIndex::Cipher));
+                if tls13 {
+                    for s in tls13_cipher_suites(platform.aes_hardware) {
+                        c.add_u16(s);
+                    }
+                }
+                if context.version_min < TLS1_3_VERSION {
+                    for s in tls12_cipher_suites(platform.aes_hardware) {
+                        c.add_u16(s);
+                    }
+                }
+            });
+            body.add_u8_length_prefixed(|c| c.add_u8(0)); // null compression
+            // ssl_add_clienthello_tlsext: an empty GREASE extension, the table in permuted order, a one-byte
+            // GREASE extension. BoringSSL's padding extension (crbug.com/363583) is added only after an empty
+            // last extension, so it never follows the non-empty GREASE one.
+            body.add_u16_length_prefixed(|exts| {
+                extension(
+                    exts,
+                    grease_value(&self.grease_seed, GreaseIndex::Extension1),
+                    |_| {},
+                );
+                for &i in &self.extension_permutation {
+                    let before = exts.len();
+                    hello.add(K_EXTENSIONS[usize::from(i)], exts);
+                    if exts.len() > before {
+                        sent |= 1 << i;
+                    }
+                }
+                extension(
+                    exts,
+                    grease_value(&self.grease_seed, GreaseIndex::Extension2),
+                    |c| c.add_u8(0),
+                );
+            });
+        });
+        self.message = message.into_bytes();
+        self.extensions_sent = sent;
     }
 }
 
@@ -620,7 +637,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             VERIFY_PREFS
         );
-        assert!(h.ech_grease && h.key_shares.len() == 2 && h.session_id.len() == 32);
+        assert!(h.ech_outer.is_some() && h.key_shares.len() == 2 && h.session_id.len() == 32);
     }
 
     /// The two GREASE extensions never share a value (ssl_get_grease_value), whatever the seed.

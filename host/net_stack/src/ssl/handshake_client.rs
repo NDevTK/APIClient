@@ -1,15 +1,23 @@
-//! The client handshake's version-independent start, as BoringSSL's ssl/handshake_client.cc reads a ServerHello
-//! (RFC 8446 §4.1.3 Server Hello) and picks the protocol version, and tls13_client.cc's checks of a TLS 1.3
+//! The client handshake's version-independent start, as BoringSSL's ssl/handshake_client.cc runs it: the
+//! ClientHello is sent, the ServerHello (RFC 8446 §4.1.3 Server Hello) picks the protocol version, and the
+//! version's handshake runs to the established session; and tls13_client.cc's checks of a TLS 1.3
 //! ServerHello's legacy fields.
+//!
+//! Named residual. Not covered: the TLS 1.2 handshake (handshake_client.cc's states from
+//! read_server_certificate on, with the ECDHE and static RSA key exchanges, the CBC suites and False Start).
+//! Next diff: those states. Absence shows as a server that chooses TLS 1.2 failing here with internal_error
+//! where Chrome completes.
 
 use super::bytestring::Cbs;
 use super::client_hello::ext;
-use super::handshake::{SslExtension, ssl_parse_extensions};
+use super::handshake::{ClientState, SslExtension, SslHandshake, Wait, ssl_parse_extensions};
 use super::s3_both::SslMessage;
-use super::ssl_config::{SslContextConfig, TLS1_2_VERSION};
+use super::ssl_config::{SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION};
 use super::tls_record::{
-    Reason, SSL_AD_DECODE_ERROR, SSL_AD_PROTOCOL_VERSION, SSL_AD_UNEXPECTED_MESSAGE, SslError,
+    Reason, SSL_AD_DECODE_ERROR, SSL_AD_INTERNAL_ERROR, SSL_AD_PROTOCOL_VERSION,
+    SSL_AD_UNEXPECTED_MESSAGE, Ssl3State, SslError,
 };
+use super::tls13_client::tls13_client_handshake;
 
 /// RFC 8446 §4 HandshakeType server_hello.
 pub const SSL3_MT_SERVER_HELLO: u8 = 2;
@@ -144,6 +152,67 @@ pub fn parse_server_hello_tls13<'a>(
         return Err(decode_error());
     }
     Ok(sh)
+}
+
+/// do_start_connect, after the ClientHello was built: it enters the transcript and the first flight.
+fn do_start_connect(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    hs.transcript.update(&hs.hello.message);
+    s3.add_message(&hs.hello.message)?;
+    hs.state = ClientState::ReadServerHello;
+    Ok(Wait::Flush)
+}
+
+/// do_read_server_hello: the server's version choice fixes the record version and the handshake to run. The
+/// message stays held for the version's own first state.
+fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    let Some(msg) = s3.get_message() else {
+        return Ok(Wait::ReadMessage);
+    };
+    let server_hello = ssl_parse_server_hello(&msg)?;
+    let version = parse_server_version(&server_hello, &hs.context)?;
+    s3.set_version(version);
+    if version >= TLS1_3_VERSION {
+        hs.state = ClientState::Tls13;
+        return Ok(Wait::Ok);
+    }
+    Err(SslError::alert(
+        Reason::NotBuilt("the TLS 1.2 client handshake, the module's named residual"),
+        SSL_AD_INTERNAL_ERROR,
+    ))
+}
+
+/// do_finish_client_handshake: the record layer leaves the handshake and the new session is established.
+fn do_finish_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    s3.on_handshake_complete();
+    s3.established_session = Some(
+        hs.new_session
+            .take()
+            .expect("a completed handshake made a session"),
+    );
+    hs.state = ClientState::Done;
+    Ok(Wait::Ok)
+}
+
+/// ssl_client_handshake: runs states until one waits; Ok(Wait::Ok) once the handshake is done.
+pub fn ssl_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    loop {
+        let wait = match hs.state {
+            ClientState::StartConnect => do_start_connect(s3, hs)?,
+            ClientState::ReadServerHello => do_read_server_hello(s3, hs)?,
+            ClientState::Tls13 => {
+                let wait = tls13_client_handshake(s3, hs)?;
+                if wait == Wait::Ok {
+                    hs.state = ClientState::FinishClientHandshake;
+                }
+                wait
+            }
+            ClientState::FinishClientHandshake => do_finish_client_handshake(s3, hs)?,
+            ClientState::Done => return Ok(Wait::Ok),
+        };
+        if wait != Wait::Ok {
+            return Ok(wait);
+        }
+    }
 }
 
 #[cfg(test)]
