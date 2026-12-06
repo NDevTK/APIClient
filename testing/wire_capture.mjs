@@ -434,14 +434,16 @@ function compare(a, b) {
 
 // Real Chrome's navigation to the endpoint: a fresh profile, headed (headless Chrome sends a different user-agent),
 // under Xvfb on Linux and on the session's own display elsewhere; wire.test mapped to loopback so the hello
-// carries SNI, and the certificate error ignored. Chrome is stopped with its process tree once its requests have
+// carries SNI, and the certificate error ignored. Chrome for Testing is built with FIELDTRIAL_TESTING_ENABLED and
+// so runs testing/variations/fieldtrial_testing_config.json's experiments, which a person's Chrome does not run
+// by default; --disable-field-trial-config leaves every feature at its default state. Chrome is stopped with its process tree once its requests have
 // had time to arrive: through the process group it was started in, or on Windows, which has none, by taskkill.
 async function captureChrome(chrome, out, port) {
   const { spawn, spawnSync } = await import('node:child_process');
   serve(port, out);
   const hosts = SITE ? SITE.hosts : ['wire.test'];
   const profile = mkdtempSync(join(tmpdir(), 'wire-capture-profile-'));
-  const argv = [`--user-data-dir=${profile}`, '--no-sandbox', '--no-first-run',
+  const argv = [`--user-data-dir=${profile}`, '--no-sandbox', '--no-first-run', '--disable-field-trial-config',
                 '--no-default-browser-check', '--no-proxy-server', '--disable-background-networking',
                 '--disable-component-update', '--disable-sync', '--ignore-certificate-errors',
                 '--host-resolver-rules=' + hosts.map((h) => `MAP ${h} 127.0.0.1`).join(','),

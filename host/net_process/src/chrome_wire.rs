@@ -40,30 +40,19 @@ fn encode_trust_anchors(ids: &str) -> Vec<u8> {
     out
 }
 
-/// Runs at each handshake's start, before BoringSSL writes the ClientHello: the server_padding request
-/// (extension 0x12e0) with 0 bytes, which BoringSSL sets only per SSL.
-extern "C" fn on_info(ssl: *const c_void, event: c_int, _value: c_int) {
-    if event == boringssl::SSL_CB_HANDSHAKE_START {
-        // SAFETY: BoringSSL passes the SSL whose handshake is starting, which it owns and keeps alive for the
-        // call; the setter writes that SSL's handshake configuration, which this callback is given to adjust.
-        unsafe { boringssl::SSL_set_server_padding_request(ssl.cast_mut(), 0) };
-    }
-}
-
 /// curl's CURLOPT_SSL_CTX_FUNCTION: runs on each connection's SSL_CTX after curl's own TLS options and before
 /// the SSL is made from it.
 extern "C" fn on_ssl_ctx(_h: *mut Curl, ctx: *mut c_void, _user: *mut c_void) -> c_int {
     static IDS: OnceLock<Vec<u8>> = OnceLock::new();
     let ids = IDS.get_or_init(|| encode_trust_anchors(TRUST_ANCHORS));
     // SAFETY: `ctx` is the live SSL_CTX curl hands this callback for the duration of the call; BoringSSL
-    // copies the ID list, and the info callback is a static function.
+    // copies the ID list.
     unsafe {
         boringssl::SSL_CTX_set_grease_sigalgs_enabled(ctx, 1);
         assert!(
             boringssl::SSL_CTX_set1_requested_trust_anchors(ctx, ids.as_ptr(), ids.len()) == 1,
             "BoringSSL refused the trust anchor ID list"
         );
-        boringssl::SSL_CTX_set_info_callback(ctx, Some(on_info));
     }
     code(CURLE_OK)
 }
@@ -104,8 +93,8 @@ pub(crate) fn apply(p: &Easy) {
     // on Linux, Windows and macOS (host-matrix's measure job). A machine whose Chrome policy sets
     // EncryptedClientHelloEnabled to false captures it without one.
     p.set_static_str(CURLOPT_ECH, c"grease");
-    // GREASE in signature_algorithms, the server_padding request and the trust anchor order, which no
-    // curl-impersonate option reaches, are set on each connection's SSL_CTX.
+    // GREASE in signature_algorithms and the trust anchor order, which no curl-impersonate option reaches, are
+    // set on each connection's SSL_CTX.
     p.set_ssl_ctx_callback(on_ssl_ctx);
     // HTTP/2 (RFC 9113 §3.4 HTTP/2 Connection Preface, §6.5 SETTINGS, §6.9 WINDOW_UPDATE): SETTINGS 1:65536
     // 2:0 4:6291456 6:262144, a connection WINDOW_UPDATE of 15663105, pseudo-headers :method :authority :scheme
