@@ -3537,6 +3537,7 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
         return spec;
     case CSS_PROPERTY_FILL_OPACITY:
     case CSS_PROPERTY_STROKE_OPACITY:
+    case CSS_PROPERTY_STOP_OPACITY:
         return css_cv_svg_opacity(el, name, spec);
     case CSS_PROPERTY_STROKE_WIDTH:
     case CSS_PROPERTY_STROKE_DASHOFFSET:
@@ -3806,6 +3807,9 @@ CssResolvedKind css_resolved_kind(const char *name)
     /* §9 puts them under "Any other property", and css-color-4 §15 "Resolving <color> Values" adds "The resolved
        value of a <color> is its used value" for the colour inside a <paint>. */
     if (strcmp(name, "fill") == 0 || strcmp(name, "stroke") == 0) return CSS_RESOLVED_PAINT;
+    /* The same sentence for a property whose whole value is a <color> outside §9's list (SVG 2 §14.2.4.2's
+       stop-color): "The resolved value of a <color> is its used value". */
+    if (strcmp(name, "stop-color") == 0) return CSS_RESOLVED_USED;
     return CSS_RESOLVED_COMPUTED;
 }
 

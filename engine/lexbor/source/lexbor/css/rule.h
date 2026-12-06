@@ -236,6 +236,8 @@ struct lxb_css_rule_declaration {
         lxb_css_property_stroke_miterlimit_t     *stroke_miterlimit;
         lxb_css_property_stroke_dashoffset_t     *stroke_dashoffset;
         lxb_css_property_stroke_dasharray_t      *stroke_dasharray;
+        lxb_css_property_stop_color_t            *stop_color;
+        lxb_css_property_stop_opacity_t          *stop_opacity;
         lxb_css_property_color_scheme_t          *color_scheme;
         lxb_css_property_list_style_type_t       *list_style_type;
         lxb_css_property_perspective_origin_t    *perspective_origin;

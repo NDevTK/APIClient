@@ -2788,6 +2788,8 @@ bool css_shorthand_complete_for(const char *longhand)
         /* SVG 2 §13.4's and §13.5's paint longhands; no shorthand sets them. */
         "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
         "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",
+        /* SVG 2 §14.2.4.2's stop properties; no shorthand sets them. */
+        "stop-color", "stop-opacity",
         /* css-color-adjust-1 §2.2's `color-scheme`; no shorthand sets it. */
         "color-scheme",
         /* css-gaps-1 §2.2's `gap`, a registry row, is the only shorthand over these two (§2.4's `grid-gap` is a

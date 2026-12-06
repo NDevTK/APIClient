@@ -170,6 +170,8 @@ typedef enum {
     X(STROKE_DASHARRAY,    "stroke-dasharray",    LXB_CSS_PROPERTY_STROKE_DASHARRAY, TEXT, ALL, UNTYPED)          \
     X(STROKE_DASHOFFSET,   "stroke-dashoffset",   LXB_CSS_PROPERTY_STROKE_DASHOFFSET, TEXT, ALL, UNTYPED)         \
     X(STROKE_OPACITY,      "stroke-opacity",      LXB_CSS_PROPERTY_STROKE_OPACITY, TEXT, ALL, UNTYPED)            \
+    X(STOP_COLOR,          "stop-color",          LXB_CSS_PROPERTY_STOP_COLOR,     COLOR, ALL, UNTYPED)           \
+    X(STOP_OPACITY,        "stop-opacity",        LXB_CSS_PROPERTY_STOP_OPACITY,   TEXT, ALL, UNTYPED)            \
     X(COLOR_SCHEME,        "color-scheme",        LXB_CSS_PROPERTY_COLOR_SCHEME,   TEXT, ALL, UNTYPED)            \
     X(FILTER,              "filter",              LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKDROP_FILTER,     "backdrop-filter",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \

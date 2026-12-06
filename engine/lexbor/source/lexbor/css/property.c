@@ -4340,6 +4340,51 @@ lxb_css_property_stroke_opacity_serialize(const void *style,
     return lxb_css_value_number_percentage_sr(style, cb, ctx);
 }
 
+/* Stop-color. */
+
+LXB_API void *
+lxb_css_property_stop_color_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_stop_color_t));
+}
+
+LXB_API void *
+lxb_css_property_stop_color_destroy(lxb_css_memory_t *memory,
+                                    void *style, bool self_destroy)
+{
+    lxb_css_value_color_destroy(memory->mraw, style);
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_stop_color_serialize(const void *style,
+                                      lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_color_serialize(style, cb, ctx);
+}
+
+/* Stop-opacity. */
+
+LXB_API void *
+lxb_css_property_stop_opacity_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_stop_opacity_t));
+}
+
+LXB_API void *
+lxb_css_property_stop_opacity_destroy(lxb_css_memory_t *memory,
+                                      void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_stop_opacity_serialize(const void *style,
+                                        lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_number_percentage_sr(style, cb, ctx);
+}
+
 /* Stroke-width. */
 
 LXB_API void *

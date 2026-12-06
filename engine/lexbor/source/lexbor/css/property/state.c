@@ -6408,6 +6408,24 @@ lxb_css_property_state_stroke_opacity(lxb_css_parser_t *parser,
     return lxb_css_property_state_paint_opacity(parser, token, declar->u.stroke_opacity);
 }
 
+/* SVG 2 §14.2.4.2's stop-color, `<'color'>`. */
+bool
+lxb_css_property_state_stop_color(lxb_css_parser_t *parser,
+                                  const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_property_state_color(parser, token, ctx);
+}
+
+/* SVG 2 §14.2.4.2's stop-opacity, `<'opacity'>`, read as fill-opacity is. */
+bool
+lxb_css_property_state_stop_opacity(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_paint_opacity(parser, token, declar->u.stop_opacity);
+}
+
 /* `<length-percentage> | <number>`, refused below zero when `non_negative` (SVG 2 §13.5.3's stroke-width: "A
    negative value is invalid"). */
 static bool

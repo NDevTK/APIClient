@@ -660,14 +660,16 @@ static void hint_svg_size(lxb_dom_element_t *el, const char *tag, size_t taglen,
     }
 }
 
-/* SVG 2 §6.6 "Presentation attributes"' rows for the paint properties of §13.4 and §13.5 this engine types and
-   for `opacity` (css-color-4 §3.3, the group core/paint/svg_paint.c composites), on "Any element in the SVG
-   namespace"; `fill` excepts the animation elements, "which have a different ‘fill’ attribute". */
+/* SVG 2 §6.6 "Presentation attributes"' rows for the paint properties of §13.4 and §13.5 this engine types, for
+   §14.2.4.2's stop properties and for `opacity` (css-color-4 §3.3, the group core/paint/svg_paint.c composites),
+   on "Any element in the SVG namespace"; `fill` excepts the animation elements, "which have a different ‘fill’
+   attribute". */
 static void hint_svg_paint(lxb_dom_element_t *el, const char *tag, size_t taglen, CssHintSink sink, void *ud)
 {
     static const char *const NAMES[] = { "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width",
                                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-                                         "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "opacity" };
+                                         "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "opacity",
+                                         "stop-color", "stop-opacity" };
     static const char *const ANIMATION[] = { "animate", "animateMotion", "animateTransform", "set", NULL };
     bool animation = false;
 

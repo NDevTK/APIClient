@@ -399,7 +399,12 @@ styles = {
     "stroke-linejoin": {"values": ["miter", "round", "bevel"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_MITER}"},
     "stroke-miterlimit": {"values": ["_number", "_math"], "initial": "&(lxb_css_property_stroke_miterlimit_t) {.type = LXB_CSS_VALUE__NUMBER, .number = {.num = 4, .is_float = false}}"},
     "stroke-dasharray": {"values": ["none", "_list"], "initial": "&(lxb_css_property_stroke_dasharray_t) {.type = LXB_CSS_VALUE_NONE}"},
-    "stroke-dashoffset": {"values": ["_number", "_length", "_percentage"], "initial": "&(lxb_css_property_stroke_dashoffset_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}"}
+    "stroke-dashoffset": {"values": ["_number", "_length", "_percentage"], "initial": "&(lxb_css_property_stroke_dashoffset_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}"},
+
+    # https://svgwg.org/svg2-draft/pservers.html — SVG 2 §14.2.4.2 "Properties" of a gradient stop.
+
+    "stop-color": {"values": [], "initial": "&(lxb_css_property_stop_color_t) {.type = LXB_CSS_COLOR_BLACK}"},
+    "stop-opacity": {"values": ["_number", "_percentage"], "initial": "&(lxb_css_property_stop_opacity_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 1, .is_float = false}}}"}
 }
 
 compiles = [

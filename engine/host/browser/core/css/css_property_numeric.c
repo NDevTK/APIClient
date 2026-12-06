@@ -238,6 +238,8 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "position",                  S_NONE,      0 },
     { "right",                     S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "row-gap",                   S_WHOL,     N_(LENGTH_PERCENTAGE) },
+    { "stop-color",                S_NONE,      0 },
+    { "stop-opacity",              S_WHOL,     N_(NUMBER) | N_(PERCENTAGE) },
     { "stroke",                    S_NONE,     0 },
     { "stroke-dasharray",          S_COMP,     N_(NUMBER) | N_(LENGTH_PERCENTAGE) },
     { "stroke-dashoffset",         S_WHOL,     N_(NUMBER) | N_(LENGTH_PERCENTAGE) },

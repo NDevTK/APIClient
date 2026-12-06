@@ -444,6 +444,9 @@ typedef lxb_css_value_number_percentage_t lxb_css_property_stroke_opacity_t;
 typedef lxb_css_value_number_length_percentage_t lxb_css_property_stroke_width_t;
 typedef lxb_css_value_number_length_percentage_t lxb_css_property_stroke_dashoffset_t;
 typedef lxb_css_value_number_type_t lxb_css_property_stroke_miterlimit_t;
+/* SVG 2 §14.2.4.2's stop properties: `<'color'>` and `<'opacity'>`. */
+typedef lxb_css_value_color_t lxb_css_property_stop_color_t;
+typedef lxb_css_value_number_percentage_t lxb_css_property_stop_opacity_t;
 
 /* SVG 2 §13.5.6's stroke-dasharray: `none`, a CSS-wide keyword, or `_LIST` with `length` non-negative
    `<length-percentage> | <number>` items in mraw. */
@@ -2053,6 +2056,32 @@ lxb_css_property_stroke_opacity_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_stroke_opacity_serialize(const void *style,
                                           lexbor_serialize_cb_f cb, void *ctx);
+
+/* Stop-color. */
+
+LXB_API void *
+lxb_css_property_stop_color_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_stop_color_destroy(lxb_css_memory_t *memory,
+                                    void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_stop_color_serialize(const void *style,
+                                      lexbor_serialize_cb_f cb, void *ctx);
+
+/* Stop-opacity. */
+
+LXB_API void *
+lxb_css_property_stop_opacity_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_stop_opacity_destroy(lxb_css_memory_t *memory,
+                                      void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_stop_opacity_serialize(const void *style,
+                                        lexbor_serialize_cb_f cb, void *ctx);
 
 /* Stroke-width. */
 
