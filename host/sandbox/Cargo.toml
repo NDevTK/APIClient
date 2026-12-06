@@ -35,10 +35,16 @@ windows-sys = { workspace = true, features = [
 [lints]
 workspace = true
 
+[features]
+# The sandbox probe's controls, each a spawn with one layer of a role disengaged. Only the probe enables it, and
+# testing/ci/build_host.sh fails a shipped build whose graph does.
+probe = []
+
 # The kernel probe: each layer armed against a syscall it must refuse, beside an invented control it must not.
 [[example]]
 name = "sandbox_probe"
 path = "../../testing/native/sandbox_probe.rs"
+required-features = ["probe"]
 
 [dev-dependencies]
 apiclient-check.workspace = true

@@ -22,6 +22,9 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
   step "apparmor profile" sudo bash host/sandbox/apparmor/install.sh "$PWD/$built/** $(cd "$dest" && pwd)/*"
 fi
 step "build" node engine/build.mjs release native-host
+# The shipped binaries' graph enables no probe control (host/sandbox/Cargo.toml's `probe` feature).
+step "no probe feature" bash -c 't="$(cd host && cargo tree --locked -e features -p apiclient-host \
+  -p apiclient-net-process -i apiclient-sandbox)" && ! grep -F "feature \"probe\"" <<< "$t"'
 # The stamp build.mjs writes beside the module at install names the commit and the assertion regime.
 step "engine stamp" node -e '
   const s = require(process.argv[1]), head = process.argv[2];

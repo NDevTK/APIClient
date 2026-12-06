@@ -489,6 +489,21 @@ pub(crate) struct Process {
 }
 
 pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
+    let m = mitigations(spec.role);
+    spawn_with(spec, m)
+}
+
+/// `spawn` with every layer of the role but win32k lockdown: the sandbox probe's control for that layer.
+#[cfg(feature = "probe")]
+pub(crate) fn spawn_without_win32k_lockdown(
+    spec: crate::Spec<'_>,
+) -> Result<Process, crate::Refused> {
+    let m = mitigations(spec.role) & !WIN32K_LOCKDOWN;
+    spawn_with(spec, m)
+}
+
+/// Starts `spec.program` under the creation mitigation policies `mitigations`.
+fn spawn_with(spec: crate::Spec<'_>, mitigations: u64) -> Result<Process, crate::Refused> {
     let chan = spec.channel.0;
     // broker_services.cc's CreateSandboxProcess: the program's primary token is its final level, and while it
     // starts (the loader, its DLLs' initialization, user32's connection to its desktop) its main thread
@@ -587,7 +602,6 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
         unsafe { InitializeProcThreadAttributeList(list, count, 0, &mut size) },
         "InitializeProcThreadAttributeList",
     );
-    let mitigations = mitigations(spec.role);
     // SAFETY: `handles`, `mitigations` and `contained` outlive CreateProcessAsUserW, which reads them.
     unsafe {
         check(

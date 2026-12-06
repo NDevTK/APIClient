@@ -626,15 +626,13 @@ mod probe {
     use super::common::{self, row};
     use apiclient_sandbox::{END_GRACE, Role, Sandboxed, Spec, channel, lockdown};
 
-    /// A child that opens the file named on its command line and reports the OS error, 0 for success.
-    fn open_child(role: Role, path: &str) -> ! {
-        let mut locked = lockdown(role, &[]);
+    /// An engine-role child that opens the file named on its command line under its initial token and again
+    /// after its lockdown, and reports `<before>|<after>`, each the OS error or 0 for success.
+    fn open_child(path: &str) -> ! {
+        let before = open_code(path);
+        let mut locked = lockdown(Role::Engine, &[]);
         let mut chan = locked.channel();
-        let code = match std::fs::File::open(path) {
-            Ok(_) => 0,
-            Err(e) => e.raw_os_error().unwrap_or(-1),
-        };
-        write!(chan, "{code}").expect("the report");
+        write!(chan, "{before}|{}", open_code(path)).expect("the report");
         std::process::exit(0);
     }
 
@@ -785,12 +783,13 @@ mod probe {
         }
     }
 
-    /// A chrome-role child (no win32k lockdown) that reports its thread's desktop's name, through a run-time
-    /// load of user32.dll as desktop.rs makes one, before its lockdown and after it: user32's initialization
-    /// connects the process to its station and desktop under the initial token, as a static import would.
+    /// An engine-role child spawned without win32k lockdown that reports its thread's desktop's name, through
+    /// a run-time load of user32.dll as desktop.rs makes one, before its lockdown and after it: user32's
+    /// initialization connects the process to its station and desktop under the initial token, as a static
+    /// import would.
     fn desktop_child() -> ! {
         let before = desktop_name();
-        let mut locked = lockdown(Role::Chrome, &[]);
+        let mut locked = lockdown(Role::Engine, &[]);
         let after = desktop_name();
         let mut chan = locked.channel();
         write!(chan, "{before}|{after}").expect("the report");
@@ -839,41 +838,54 @@ mod probe {
         }
     }
 
-    /// A child of `role` that loads user32.dll under its initial token, which reads system DLLs, and reports
-    /// the outcome after its lockdown.
-    fn user32_child(role: Role) -> ! {
+    /// An engine-role child that loads user32.dll under its initial token, which reads system DLLs, and
+    /// reports the outcome after its lockdown.
+    fn user32_child() -> ! {
         let code = load_user32();
-        let mut locked = lockdown(role, &[]);
+        let mut locked = lockdown(Role::Engine, &[]);
         let mut chan = locked.channel();
         write!(chan, "{code}").expect("the report");
         std::process::exit(0);
+    }
+
+    /// How a row starts its child: the role's whole sandbox, or every layer of it but win32k lockdown.
+    #[derive(Clone, Copy)]
+    enum Layers {
+        All,
+        AllButWin32k,
     }
 
     /// Spawns this binary in `role` with `args` and reads its one report.
     fn report_of(
         me: &std::path::Path,
         role: Role,
+        layers: Layers,
         args: &[&OsStr],
     ) -> (String, apiclient_sandbox::Exit) {
-        report_reading(me, role, args, &[])
+        report_reading(me, role, layers, args, &[])
     }
 
     /// `report_of`, the program reading `read` besides its role's policy.
     fn report_reading(
         me: &std::path::Path,
         role: Role,
+        layers: Layers,
         args: &[&OsStr],
         read: &[&std::path::Path],
     ) -> (String, apiclient_sandbox::Exit) {
         let (mut zone, child) = channel();
-        let s = Sandboxed::spawn(Spec {
+        let spec = Spec {
             role,
             program: me,
             args,
             env: &[],
             read,
             channel: child,
-        })
+        };
+        let s = match layers {
+            Layers::All => Sandboxed::spawn(spec),
+            Layers::AllButWin32k => Sandboxed::spawn_without_win32k_lockdown_for_probe(spec),
+        }
         .unwrap_or_else(|r| panic!("{}", r.0));
         let mut out = String::new();
         zone.read_to_string(&mut out).expect("the report");
@@ -886,16 +898,10 @@ mod probe {
         common::enter_mode();
         let args: Vec<String> = std::env::args().collect();
         if args.len() == 3 && args[1] == "--open" {
-            open_child(Role::Engine, &args[2]);
-        }
-        if args.len() == 3 && args[1] == "--open-chrome" {
-            open_child(Role::Chrome, &args[2]);
+            open_child(&args[2]);
         }
         if args.len() == 2 && args[1] == "--user32" {
-            user32_child(Role::Engine);
-        }
-        if args.len() == 2 && args[1] == "--user32-chrome" {
-            user32_child(Role::Chrome);
+            user32_child();
         }
         if args.len() == 2 && args[1] == "--desktop" {
             desktop_child();
@@ -933,15 +939,16 @@ mod probe {
         zone.read_to_string(&mut out).expect("the report");
         let exit = s.end(END_GRACE);
         std::fs::remove_file(&file).expect("removing the probe's file");
+        let after = out.split_once('|').map_or("", |(_, a)| a);
         rows.push(row(
             "restricted token: a file only the user may read",
             (&out, exit),
             control,
-            out == "5" && control == 0,
+            after == "5" && control == 0,
         ));
-        // The lockdown token: a file Users may read (the system's kernel32.dll) is refused to the engine role,
-        // whose second check is against the NULL SID alone; the chrome role's limited token reading it is the
-        // control.
+        // The lockdown token: a file Users may read (the system's kernel32.dll) is refused to the engine role
+        // after its lockdown, whose second check is against the NULL SID alone; the control is the same child
+        // reading it before, under its initial token, which grants what the zone's grants.
         let system_file = std::env::var_os("SystemRoot")
             .map(|r| {
                 std::path::PathBuf::from(r)
@@ -951,55 +958,43 @@ mod probe {
             .expect("Windows names its SystemRoot")
             .to_string_lossy()
             .into_owned();
-        let (armed, armed_exit) = report_of(
+        let (report, exit) = report_of(
             &me,
             Role::Engine,
+            Layers::All,
             &[
                 OsStr::new("sandbox_probe"),
                 OsStr::new("--open"),
                 OsStr::new(&system_file),
             ],
         );
-        let (control, control_exit) = report_of(
-            &me,
-            Role::Chrome,
-            &[
-                OsStr::new("sandbox_probe"),
-                OsStr::new("--open-chrome"),
-                OsStr::new(&system_file),
-            ],
-        );
+        let (control, armed) = report.split_once('|').unwrap_or((report.as_str(), ""));
         rows.push(row(
             "lockdown token: a file Users may read",
-            (&armed, armed_exit),
-            (&control, control_exit),
+            (armed, exit),
+            control,
             armed == "5" && control == "0",
         ));
         // win32k lockdown: user32.dll's initialization fails in the engine role (ERROR_DLL_INIT_FAILED, 1114,
-        // not a refusal to open the file, 5); the control is a chrome-role child, without the mitigation,
+        // not a refusal to open the file, 5); the control is an engine-role child with every other layer,
         // loading it under the same initial token on the same desktop.
-        let (armed, armed_exit) = report_of(
-            &me,
-            Role::Engine,
-            &[OsStr::new("sandbox_probe"), OsStr::new("--user32")],
-        );
-        let (control, control_exit) = report_of(
-            &me,
-            Role::Chrome,
-            &[OsStr::new("sandbox_probe"), OsStr::new("--user32-chrome")],
-        );
+        let user32 = [OsStr::new("sandbox_probe"), OsStr::new("--user32")];
+        let (armed, armed_exit) = report_of(&me, Role::Engine, Layers::All, &user32);
+        let (control, control_exit) = report_of(&me, Role::Engine, Layers::AllButWin32k, &user32);
         rows.push(row(
             "win32k lockdown: user32.dll does not load",
             (&armed, armed_exit),
             (&control, control_exit),
             armed == "1114" && control == "0",
         ));
-        // The alternate desktop: a chrome-role child's thread desktop is the sandbox's before its lockdown and
-        // after it, not the probe's own. A failure before lockdown, under a token with the zone's access, is
-        // the session refusing the desktop; one only after it is the role's final token.
+        // The alternate desktop: the thread desktop of an engine-role child spawned without win32k lockdown, so
+        // that user32 connects it, is the sandbox's before its lockdown and after it, not the probe's own. A
+        // failure before lockdown, under a token with the zone's access, is the session refusing the desktop;
+        // one only after it is the role's final token.
         let (armed, armed_exit) = report_of(
             &me,
-            Role::Chrome,
+            Role::Engine,
+            Layers::AllButWin32k,
             &[OsStr::new("sandbox_probe"), OsStr::new("--desktop")],
         );
         let control = desktop_name();
@@ -1038,6 +1033,7 @@ mod probe {
         let (armed, armed_exit) = report_reading(
             &me,
             Role::Network,
+            Layers::All,
             &[
                 OsStr::new("sandbox_probe"),
                 OsStr::new("--app-container"),

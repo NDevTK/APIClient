@@ -18,6 +18,9 @@ step "toolchain" rustc -vV
 step "curl-impersonate" node ../engine/curl_impersonate.mjs
 curl_env="$(node ../engine/native_host.mjs --curl-env)" && eval "$curl_env"
 step "build" cargo build --locked --release -p apiclient-host -p apiclient-net-process
+# The shipped binaries' graph enables no probe control (host/sandbox/Cargo.toml's `probe` feature).
+step "no probe feature" bash -c 't="$(cargo tree --locked -e features -p apiclient-host -p apiclient-net-process \
+  -i apiclient-sandbox)" && ! grep -F "feature \"probe\"" <<< "$t"'
 step "copy" cp "target/release/apiclient-host$exe" "target/release/apiclient-net-process$exe" "$dest/"
 for b in apiclient-host apiclient-net-process; do
   step "$b --version" bash -c '[ "$("$1" --version | tr -d "\r")" = "$2 $3" ]' - "$dest/$b$exe" "$b" \

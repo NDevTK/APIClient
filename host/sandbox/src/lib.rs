@@ -209,6 +209,13 @@ impl Sandboxed {
         backend::spawn(spec).map(|process| Sandboxed { process })
     }
 
+    /// `spawn` with every layer of `spec.role` in force but win32k lockdown: the sandbox probe's control for
+    /// that layer, as the Linux probe installs each layer alone. Only the `probe` feature builds it.
+    #[cfg(all(windows, feature = "probe"))]
+    pub fn spawn_without_win32k_lockdown_for_probe(spec: Spec<'_>) -> Result<Sandboxed, Refused> {
+        backend::spawn_without_win32k_lockdown(spec).map(|process| Sandboxed { process })
+    }
+
     /// A development vehicle started outside any sandbox, in `spec.role`'s place: the program holds its channel
     /// where a sandboxed one does, and this process's stdout, stderr and environment (`spec.env` is empty). Only
     /// the zone's `--engine-native` option starts one, and its run record states that it did.

@@ -44,6 +44,8 @@ use windows_sys::Win32::System::Threading::{
 use crate::{Exit, Role};
 
 pub(crate) use pump::{Pump, Waker};
+#[cfg(feature = "probe")]
+pub(crate) use spawn::spawn_without_win32k_lockdown;
 pub(crate) use spawn::{Process, spawn};
 
 /// The exit status a sandboxed program ends with when its policy refused what it attempted: NTSTATUS
