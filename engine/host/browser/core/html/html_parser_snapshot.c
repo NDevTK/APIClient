@@ -96,6 +96,9 @@ JSValue html_parser_snapshot_take(JSContext *ctx, const lxb_html_parser_t *parse
     DCHECK(!tkz->pause && !tkz->is_eof,
            "a parser snapshot was taken inside a chunk — the pause is lowered before a write returns, and "
            "end-of-file stands only inside lxb_html_tokenizer_end");
+    DCHECK(tree->pending_pos == NULL,
+           "a parser snapshot was taken with pending text — lxb_html_tree_chunk flushes it at every chunk's end, "
+           "so between writes it is null");
     DCHECK(tok->text_start == NULL && tok->text_end == NULL && tok->base_element == NULL,
            "a parser snapshot was taken of a token with a text range or a base element — the tokenizer sets the "
            "range just before an emission, which cleans the token, and only the tree builder's own tokens carry "
@@ -209,6 +212,9 @@ void html_parser_snapshot_restore(JSContext *ctx, lxb_html_parser_t *parser, JSV
     r = snap_get(buf, end, &h, sizeof h);
     DCHECK(h.template_size == tree->template_insertion_modes->struct_size,
            "a parser snapshot's template insertion mode records are not this tree builder's");
+    DCHECK(tree->pending_pos == NULL,
+           "a parser snapshot was restored over pending text — every chunk's end flushes it, so a parser between "
+           "writes holds none");
     /* A sibling's §8.4.2 close ran §13.2.7 over this parser (lxb_html_parse_chunk_end): the tree builder
        popped its open elements, the tokenizer went back to its original tree and the parser to END, and the
        parse's declaration was released. This arm's stream is still open, so all four are undone first. */

@@ -299,6 +299,15 @@ lxb_html_tree_construction_dispatcher(lxb_html_tree_t *tree,
 static lxb_status_t
 lxb_html_tree_insertion_mode(lxb_html_tree_t *tree, lxb_html_token_t *token)
 {
+    /* 13.2.6 Tree construction: "As each token is emitted from the tokenizer, the user agent must first flush
+       pending text if the token is not a character token". */
+    if (token->tag_id != LXB_TAG__TEXT) {
+        tree->status = lxb_html_tree_flush_pending_text(tree);
+        if (tree->status != LXB_STATUS_OK) {
+            return tree->status;
+        }
+    }
+
     while (lxb_html_tree_construction_dispatcher(tree, token) == false) {}
 
     return tree->status;
@@ -397,6 +406,11 @@ lxb_html_tree_insert_foreign_element(lxb_html_tree_t *tree,
     lxb_dom_node_t *pos;
     lxb_html_element_t *element;
     lxb_html_tree_insertion_position_t ipos;
+
+    /* 13.2.6.1 insert a foreign element, step 1: "Flush pending text." */
+    if (lxb_html_tree_flush_pending_text(tree) != LXB_STATUS_OK) {
+        return NULL;
+    }
 
     pos = lxb_html_tree_appropriate_place_inserting_node(tree, NULL, &ipos);
     if (pos == NULL) {
@@ -700,11 +714,9 @@ lxb_html_tree_adjust_foreign_attributes(lxb_html_tree_t *tree,
 }
 
 lxb_status_t
-lxb_html_tree_insert_character(lxb_html_tree_t *tree, lxb_html_token_t *token,
-                               lxb_dom_node_t **ret_node)
+lxb_html_tree_insert_character(lxb_html_tree_t *tree, lxb_html_token_t *token)
 {
     size_t size;
-    lxb_status_t status;
     lexbor_str_t str = {0};
 
     size = token->text_end - token->text_start;
@@ -719,25 +731,27 @@ lxb_html_tree_insert_character(lxb_html_tree_t *tree, lxb_html_token_t *token,
     str.data[size] = 0x00;
     str.length = size;
 
-    status = lxb_html_tree_insert_character_for_data(tree, &str, ret_node);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    return LXB_STATUS_OK;
+    return lxb_html_tree_insert_character_for_data(tree, &str);
 }
 
+/*
+ * 13.2.6.1 "insert a character": the data joins the pending text, which a flush turns into DOM writes. The
+ * insertion location is lexbor's (pos, ipos) pair: BEFORE names (pos's parent, pos) and CHILD names (pos, null),
+ * so two locations are one exactly when both members agree, and "referenceChild's parent is targetParent" holds
+ * by construction.
+ */
 lxb_status_t
 lxb_html_tree_insert_character_for_data(lxb_html_tree_t *tree,
-                                        lexbor_str_t *str,
-                                        lxb_dom_node_t **ret_node)
+                                        lexbor_str_t *str)
 {
+    lxb_status_t status;
     lxb_dom_node_t *pos;
-    lxb_dom_character_data_t *chrs = NULL;
     lxb_html_tree_insertion_position_t ipos;
+    lexbor_mraw_t *text = tree->document->dom_document.text;
 
-    if (ret_node != NULL) {
-        *ret_node = NULL;
+    /* "If data is the empty string, then return." */
+    if (str->length == 0) {
+        goto destroy_str;
     }
 
     pos = lxb_html_tree_appropriate_place_inserting_node(tree, NULL, &ipos);
@@ -745,78 +759,96 @@ lxb_html_tree_insert_character_for_data(lxb_html_tree_t *tree,
         return LXB_STATUS_ERROR;
     }
 
-    if (lxb_html_tree_node_is(pos, LXB_TAG__DOCUMENT)) {
+    if (tree->pending_pos != NULL
+        && (tree->pending_pos != pos || tree->pending_ipos != ipos))
+    {
+        status = lxb_html_tree_flush_pending_text(tree);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    /* "If targetParent is a Document node, then return." */
+    if (lxb_html_tree_node_is(ipos == LXB_HTML_TREE_INSERTION_POSITION_BEFORE ? pos->parent : pos,
+                              LXB_TAG__DOCUMENT))
+    {
         goto destroy_str;
     }
 
-    if (ipos == LXB_HTML_TREE_INSERTION_POSITION_BEFORE) {
-        /* No need check namespace */
-        if (pos->prev != NULL && pos->prev->local_name == LXB_TAG__TEXT) {
-            chrs = lxb_dom_interface_character_data(pos->prev);
+    if (tree->pending_pos == NULL) {
+        tree->pending_pos = pos;
+        tree->pending_ipos = ipos;
+        tree->pending_text = *str;
 
-            if (ret_node != NULL) {
-                *ret_node = pos->prev;
-            }
-        }
-    }
-    else {
-        /* No need check namespace */
-        if (pos->last_child != NULL
-            && pos->last_child->local_name == LXB_TAG__TEXT)
-        {
-            chrs = lxb_dom_interface_character_data(pos->last_child);
-
-            if (ret_node != NULL) {
-                *ret_node = pos->last_child;
-            }
-        }
+        return LXB_STATUS_OK;
     }
 
-    if (chrs != NULL) {
-        /*
-         * 13.2.6.1 "Creating and inserting nodes": a Text node immediately before the insertion location takes
-         * the characters. Its data is allocated out of its own node document's text arena, the one
-         * `lxb_dom_character_data_replace` uses, and the write is captured like every other write of data.
-         */
-        lexbor_mraw_t *text = lxb_dom_interface_node(chrs)->owner_document->text;
-
-        lxb_dom_capture_character_data(chrs);
-
-        if (chrs->data.data == NULL
-            && lexbor_str_init(&chrs->data, text, str->length) == NULL)
-        {
-            return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-        }
-
-        if (lexbor_str_append(&chrs->data, text, str->data,
-                              str->length) == NULL)
-        {
-            return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-        }
-
-        goto destroy_str;
-    }
-
-    /* "creating a text node given targetParent's node document" */
-    lxb_dom_node_t *text = lxb_html_tree_create_node(tree, pos->owner_document,
-                                                     LXB_TAG__TEXT, LXB_NS_HTML);
-    if (text == NULL) {
+    if (lexbor_str_append(&tree->pending_text, text, str->data, str->length) == NULL) {
         return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
     }
 
-    lxb_dom_interface_text(text)->char_data.data = *str;
-
-    if (ret_node != NULL) {
-        *ret_node = text;
-    }
-
-    lxb_html_tree_insert_node(tree, pos, text, ipos);
-
-    return LXB_STATUS_OK;
-
 destroy_str:
 
-    lexbor_str_destroy(str, tree->document->dom_document.text, false);
+    lexbor_str_destroy(str, text, false);
+
+    return LXB_STATUS_OK;
+}
+
+lxb_status_t
+lxb_html_tree_flush_pending_text(lxb_html_tree_t *tree)
+{
+    lxb_dom_node_t *pos = tree->pending_pos, *prev, *node;
+    lxb_html_tree_insertion_position_t ipos = tree->pending_ipos;
+    lexbor_str_t data = tree->pending_text;
+    lxb_dom_character_data_t *chrs;
+    lexbor_mraw_t *text;
+
+    if (pos == NULL) {
+        return LXB_STATUS_OK;
+    }
+
+    tree->pending_pos = NULL;
+    tree->pending_text = (lexbor_str_t) {0};
+
+    /* "Let previousSibling be referenceChild's previous sibling if referenceChild is non-null; otherwise
+       targetParent's last child." */
+    prev = ipos == LXB_HTML_TREE_INSERTION_POSITION_BEFORE ? pos->prev : pos->last_child;
+
+    if (prev != NULL && prev->local_name == LXB_TAG__TEXT) {
+        /* "If previousSibling is a Text node, then replace data of previousSibling with previousSibling's
+           data's length, 0, and data." Its data lives in its own node document's text arena, the one
+           `lxb_dom_character_data_replace` uses, and the write is captured like every other write of data. */
+        chrs = lxb_dom_interface_character_data(prev);
+        text = prev->owner_document->text;
+
+        lxb_html_tree_text_replacing(tree, chrs);
+        lxb_dom_capture_character_data(chrs);
+
+        if (chrs->data.data == NULL
+            && lexbor_str_init(&chrs->data, text, data.length) == NULL)
+        {
+            return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+        }
+
+        if (lexbor_str_append(&chrs->data, text, data.data, data.length) == NULL) {
+            return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+        }
+
+        lexbor_str_destroy(&data, tree->document->dom_document.text, false);
+
+        return LXB_STATUS_OK;
+    }
+
+    /* "Otherwise, let text be the result of creating a text node given targetParent's node document and data,
+       and insert text into targetParent before referenceChild." */
+    node = lxb_html_tree_create_node(tree, pos->owner_document, LXB_TAG__TEXT, LXB_NS_HTML);
+    if (node == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    lxb_dom_interface_text(node)->char_data.data = data;
+
+    lxb_html_tree_insert_node(tree, pos, node, ipos);
 
     return LXB_STATUS_OK;
 }

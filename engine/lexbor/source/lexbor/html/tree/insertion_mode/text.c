@@ -16,7 +16,7 @@ lxb_html_tree_insertion_mode_text(lxb_html_tree_t *tree,
 {
     switch (token->tag_id) {
         case LXB_TAG__TEXT: {
-            tree->status = lxb_html_tree_insert_character(tree, token, NULL);
+            tree->status = lxb_html_tree_insert_character(tree, token);
             if (tree->status != LXB_STATUS_OK) {
                 return lxb_html_tree_process_abort(tree);
             }

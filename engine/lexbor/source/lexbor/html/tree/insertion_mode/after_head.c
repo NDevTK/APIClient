@@ -142,8 +142,7 @@ lxb_html_tree_insertion_mode_after_head_open(lxb_html_tree_t *tree,
             }
 
             if (ws_token.text_start != ws_token.text_end) {
-                tree->status = lxb_html_tree_insert_character(tree, &ws_token,
-                                                              NULL);
+                tree->status = lxb_html_tree_insert_character(tree, &ws_token);
                 if (tree->status != LXB_STATUS_OK) {
                     return lxb_html_tree_process_abort(tree);
                 }

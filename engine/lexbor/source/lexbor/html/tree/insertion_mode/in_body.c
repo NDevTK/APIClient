@@ -140,7 +140,7 @@ lxb_html_tree_insertion_mode_in_body_text_append(lxb_html_tree_t *tree,
         }
     }
 
-    tree->status = lxb_html_tree_insert_character_for_data(tree, str, NULL);
+    tree->status = lxb_html_tree_insert_character_for_data(tree, str);
     if (tree->status != LXB_STATUS_OK) {
         return tree->status;
     }

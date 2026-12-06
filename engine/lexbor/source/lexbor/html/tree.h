@@ -43,6 +43,12 @@ typedef struct {
 }
 lxb_html_tree_pending_table_t;
 
+typedef enum {
+    LXB_HTML_TREE_INSERTION_POSITION_CHILD  = 0x00,
+    LXB_HTML_TREE_INSERTION_POSITION_BEFORE = 0x01
+}
+lxb_html_tree_insertion_position_t;
+
 struct lxb_html_tree {
     lxb_html_tokenizer_t           *tkz_ref;
 
@@ -56,6 +62,13 @@ struct lxb_html_tree {
     lexbor_array_obj_t             *template_insertion_modes;
 
     lxb_html_tree_pending_table_t  pending_table;
+
+    /* HTML 13.2.4's pending text: null while `pending_pos` is NULL, otherwise its insertion location as
+       lxb_html_tree_appropriate_place_inserting_node answers one (`pending_pos`, `pending_ipos`) and its data,
+       owned, in the parser's Document's text arena. It never outlives a chunk (lxb_html_tree_chunk). */
+    lxb_dom_node_t                     *pending_pos;
+    lxb_html_tree_insertion_position_t pending_ipos;
+    lexbor_str_t                       pending_text;
 
     lexbor_array_obj_t             *parse_errors;
 
@@ -75,18 +88,12 @@ struct lxb_html_tree {
     size_t                         ref_count;
 };
 
-typedef enum {
-    LXB_HTML_TREE_INSERTION_POSITION_CHILD  = 0x00,
-    LXB_HTML_TREE_INSERTION_POSITION_BEFORE = 0x01
-}
-lxb_html_tree_insertion_position_t;
-
 /*
  * HTML 13.2.6 "Tree construction" -- its DOM writes are DOM 4.2.3 "Mutation algorithms"' append, insert and
  * remove (13.2.6.4.7's adoption agency, 13.2.6.4.1's DocumentType append and 13.2.6.1's insert at the adjusted
  * insertion location), made through the public mutators, which record themselves (lexbor/dom/capture.h).
  *
- * The embedder defines the four functions below at link time: one definition per program, so no parse can
+ * The embedder defines the functions below at link time: one definition per program, so no parse can
  * reach a default. Each is told the tree builder doing the parse, which names the document being built.
  */
 
@@ -105,6 +112,11 @@ lxb_html_tree_element_created(lxb_html_tree_t *tree, lxb_dom_element_t *element)
 /* 13.2.6.1 inserted `node` with DOM's insert: the embedder runs what its document owes an inserted node. */
 LXB_API void
 lxb_html_tree_node_inserted(lxb_html_tree_t *tree, lxb_dom_node_t *node);
+
+/* 13.2.6.1 flush pending text is about to append to `text`'s data with DOM 4.10's replace data (offset its
+   length, count 0): the embedder runs the steps around the write, from step 4's mutation record on. */
+LXB_API void
+lxb_html_tree_text_replacing(lxb_html_tree_t *tree, lxb_dom_character_data_t *text);
 
 /* 13.2.6.4.4's template start tag once template is on the stack of open elements, asked only when the parser's
    allow declarative shadow roots is true and hostIsRoot is false: the embedder runs the steps from "If
@@ -191,14 +203,20 @@ LXB_API lxb_status_t
 lxb_html_tree_adjust_foreign_attributes(lxb_html_tree_t *tree,
                                         lxb_dom_attr_t *attr, void *ctx);
 
+/* HTML 13.2.6.1 insert a character, with the token's text as data. */
 LXB_API lxb_status_t
-lxb_html_tree_insert_character(lxb_html_tree_t *tree, lxb_html_token_t *token,
-                               lxb_dom_node_t **ret_node);
+lxb_html_tree_insert_character(lxb_html_tree_t *tree, lxb_html_token_t *token);
 
+/* HTML 13.2.6.1 insert a character, given `str` as data, which it takes: appended to the pending text, or
+   destroyed when there is nowhere to insert it. */
 LXB_API lxb_status_t
 lxb_html_tree_insert_character_for_data(lxb_html_tree_t *tree,
-                                        lexbor_str_t *str,
-                                        lxb_dom_node_t **ret_node);
+                                        lexbor_str_t *str);
+
+/* HTML 13.2.6.1 flush pending text: the pending text becomes previousSibling's data through DOM 4.10's replace
+   data, or a new Text node inserted at its insertion location. */
+LXB_API lxb_status_t
+lxb_html_tree_flush_pending_text(lxb_html_tree_t *tree);
 
 LXB_API lxb_dom_comment_t *
 lxb_html_tree_insert_comment(lxb_html_tree_t *tree,
@@ -289,7 +307,21 @@ lxb_html_tree_begin(lxb_html_tree_t *tree, lxb_html_document_t *document)
 lxb_inline lxb_status_t
 lxb_html_tree_chunk(lxb_html_tree_t *tree, const lxb_char_t *html, size_t size)
 {
-    return lxb_html_tokenizer_chunk(tree->tkz_ref, html, size);
+    lxb_status_t status = lxb_html_tokenizer_chunk(tree->tkz_ref, html, size);
+    lxb_status_t flushed;
+
+    /* Chromium flushes the pending text whenever its parser yields, and a chunk's end is a yield: measured in
+       Chrome 155, text split by a network chunk boundary or by the end of a document.write() is one Text node
+       whose second half arrives as a characterData record. HTML 13.2.6 Tree construction keeps it pending until
+       the next non-character token; a page observes the difference, so this follows Chromium.
+       Named residual. Not covered: a chunk is the engine's rest unit, not the network's chunk or the whole
+       document.write() string Chromium pumps at once. Next diff: deliver a reply in the chunks the network
+       received, recorded so a replay delivers the same ones, and carry pending text in the parser snapshot
+       across the units of one write. Absent, a MutationObserver sees a characterData record where Chromium's
+       chunking and the engine's rest unit split a text run differently. */
+    flushed = lxb_html_tree_flush_pending_text(tree);
+
+    return status != LXB_STATUS_OK ? status : flushed;
 }
 
 lxb_inline lxb_status_t

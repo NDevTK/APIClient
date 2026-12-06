@@ -98,14 +98,19 @@ lxb_html_tree_insertion_mode_in_table_text(lxb_html_tree_t *tree,
         for (size_t i = 0; i < lexbor_array_obj_length(pt_list); i++) {
             text = lexbor_array_obj_get(pt_list, i);
 
-            tree->status = lxb_html_tree_insert_character_for_data(tree, text,
-                                                                   NULL);
+            tree->status = lxb_html_tree_insert_character_for_data(tree, text);
             if (tree->status != LXB_STATUS_OK) {
                 lxb_html_tree_insertion_mode_in_table_text_erase(tree);
 
                 return lxb_html_tree_process_abort(tree);
             }
         }
+    }
+
+    /* 13.2.6.4.10 'The "in table text" insertion mode', anything else: "Flush pending text." */
+    tree->status = lxb_html_tree_flush_pending_text(tree);
+    if (tree->status != LXB_STATUS_OK) {
+        return lxb_html_tree_process_abort(tree);
     }
 
     tree->mode = tree->original_mode;

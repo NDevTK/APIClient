@@ -2315,6 +2315,26 @@ void lxb_html_tree_node_inserted(lxb_html_tree_t *tree, lxb_dom_node_t *node)
         node_parser_insertion_steps(node);
 }
 
+/* HTML §13.2.6.1 flush pending text appends to `text` with DOM §4.10 replace data (offset its length, count 0):
+   a shared parse's Document runs step 4, the characterData record with the data before the write. Steps 8-11 move
+   no live range at offset = length with count 0, and a Text node has no step 12. A private tree's owner runs
+   nothing, as for an insert.
+   Named residual. Not covered: step 13, the children changed steps of the Text node's parent, which this
+   parse's inserts (node_parser_insertion_steps) do not run either. Next diff: run DOM §4.2.3's children changed
+   steps from both of the parser's writes. Absent, a component whose children changed steps react to text (a
+   style or title element) sees a script's text writes and never the parser's. */
+void lxb_html_tree_text_replacing(lxb_html_tree_t *tree, lxb_dom_character_data_t *text)
+{
+    lxb_dom_node_t *node = lxb_dom_interface_node(text);
+
+    DCHECK(node->parent != NULL && dom_parse_declares(cow_tc_decl(tree), node->parent),
+           "§13.2.6.1 flush pending text replaced the data of a Text node outside the tree its parse declared");
+    if (cow_tc_decl(tree)->kind == DOM_PARSE_ROOT_PRIVATE) return;
+    DCHECK(!g_cdata_hook || g_cow_ctx, CDATA_HOOK_NO_CTX);
+    if (g_cdata_hook)
+        g_cdata_hook(g_cow_ctx, node, (const char *)text->data.data, text->data.length);
+}
+
 void dom_cow_parse_discard(lxb_dom_node_t *node, DomParseRootKind kind)
 {
     DOM_WRITE_OUTSIDE_LAYOUT();

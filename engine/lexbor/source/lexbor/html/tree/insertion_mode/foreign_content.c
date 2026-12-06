@@ -192,7 +192,7 @@ lxb_html_tree_insertion_mode_foreign_content_text(lxb_html_tree_t *tree,
         }
     }
 
-    tree->status = lxb_html_tree_insert_character_for_data(tree, &str, NULL);
+    tree->status = lxb_html_tree_insert_character_for_data(tree, &str);
     if (tree->status != LXB_STATUS_OK) {
         return lxb_html_tree_process_abort(tree);
     }
