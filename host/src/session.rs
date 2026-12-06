@@ -63,6 +63,7 @@ use crate::level1::{self, Level1};
 use crate::navigation_controller::{NavigationController, NavigationId};
 use crate::notice::{
     self, Create, Effect, Open, Provision, declined, marks_ok, navigable_identity, sandbox_word,
+    world_document,
 };
 use crate::operations::{self, Handed};
 use crate::park_store::{ParkStore, Residue};
@@ -414,6 +415,9 @@ struct Instance {
     reporter: Reporter,
     /// Its origin's site (HTML §7.1.1.1 Sites), the Level 1 tree's node above it.
     site: String,
+    /// Its worlds a peer may hold a segment of: each field of a world vector its posts, operations and answers
+    /// carried that names one of its own documents, less those it announced gone (`world.gone`).
+    crossed: BTreeSet<String>,
 }
 
 /// Where the person's world is shown: the window's sink for its pictures, and the instance holding the
@@ -1090,6 +1094,7 @@ impl Session {
             last_partial: Instant::now(),
             inbox: Vec::new(),
             site,
+            crossed: BTreeSet::new(),
         });
         self.reg.seat(id, seated);
         Ok(())
@@ -1295,10 +1300,8 @@ impl Session {
     /// (bad_message.rs); only it ends, and every kind of instance by this one rule. It takes nothing more, as
     /// one whose frontier is done: a peer waiting on its answer is refused when it lists again, Level 1 never
     /// picks it again, and the session's end states its failure. The person's shows the crashed tab, which waits
-    /// for the person's reload or navigation, as Chromium's sad tab does. Named residual. Not covered: its
-    /// worlds released in the peers that hold a segment of one (main.c's qjs_world_gone); the next diff builds
-    /// the zone's record of each instance's live worlds from its notices, each delivered as gone at its end. How
-    /// its absence would show: a peer keeping state for a world that can no longer run.
+    /// for the person's reload or navigation, as Chromium's sad tab does. Each of its worlds that crossed to a
+    /// peer is delivered as gone to every live peer (main.c's qjs_world_gone), since none of them can run again.
     fn fail_instance(&mut self, i: usize, f: EngineFailure) {
         let x = &mut self.instances[i];
         // One whose frontier is done still holds its result until the session's end, so it can still fail; one
@@ -1312,7 +1315,14 @@ impl Session {
         let f = received_bad_message(&mut x.process, world_of(x.observed), Some(x.id.0), f);
         x.state = State::Gone;
         x.inbox.clear();
+        let worlds = std::mem::take(&mut x.crossed);
         let at = x.id;
+        for (k, peer) in self.instances.iter_mut().enumerate() {
+            if k != i && !peer.state.ended() {
+                peer.inbox
+                    .extend(worlds.iter().map(|w| Delivery::WorldGone(w.clone())));
+            }
+        }
         self.held.end(at);
         self.gone.push(f);
         if let Some(v) = &mut self.view
@@ -1321,6 +1331,18 @@ impl Session {
             v.crashed();
         }
         self.wake_stalled();
+    }
+
+    /// The fields of `vector`, a world vector instance `i` sent a peer, that name a document `i` holds: worlds a
+    /// peer may hold a segment of until `i` announces them gone. A field naming another instance's document is
+    /// that instance's world, which a segment `i` materialized carried into the vector.
+    fn crossed(&mut self, i: usize, vector: &str) {
+        let at = self.instances[i].id;
+        for field in vector.split(',') {
+            if world_document(field).is_some_and(|d| self.reg.holder(d) == Some(at)) {
+                self.instances[i].crossed.insert(field.to_owned());
+            }
+        }
     }
 
     /// The person's acts the window handed over, given to the instance presenting the person's world in the order
@@ -1943,14 +1965,17 @@ impl Session {
             Effect::Post {
                 record,
                 target,
+                world,
                 marks,
                 sender,
                 clock,
             } => {
+                self.crossed(i, &world);
                 self.route(i, &record, &target, &marks, &sender, clock);
                 Ok(())
             }
             Effect::WorldGone(world) => {
+                self.instances[i].crossed.remove(&world);
                 // Broadcast: the sender does not track which peers a flow reached, and releasing a world with no
                 // segment is a no-op (main.c's qjs_world_gone).
                 for (k, x) in self.instances.iter_mut().enumerate() {
@@ -1979,6 +2004,7 @@ impl Session {
                 )?;
                 h.by.push(world.clone());
                 let (asker, req) = (h.asker, h.req);
+                self.crossed(i, &world);
                 self.deliver(
                     asker,
                     Delivery::Answer {
@@ -2194,6 +2220,7 @@ impl Session {
                 "an operation's marks are not the word engine_record_head writes: {op:?}"
             )));
         }
+        self.crossed(i, o.world);
         let Some(asked) = self.reg.asker(from, asker).map(|s| s.record.record) else {
             return refuse(self, "blocked-asker:asker-unprovisioned");
         };
@@ -3016,6 +3043,7 @@ impl Session {
             last_partial: Instant::now(),
             inbox: Vec::new(),
             site,
+            crossed: BTreeSet::new(),
         });
         Ok(())
     }

@@ -38,6 +38,8 @@ pub struct Operation<'a> {
     pub verb: &'a str,
     /// The document of the performing instance the operation is about.
     pub target: &'a str,
+    /// The asking timeline's world vector (world.c's world_serialize).
+    pub world: &'a str,
     /// The asking timeline's marks (solver/engine.h's engine_record_head).
     pub marks: &'a str,
 }
@@ -59,6 +61,7 @@ pub fn parse(op: &str) -> Result<Operation<'_>, String> {
     Ok(Operation {
         verb,
         target: f[1],
+        world: f[2],
         marks: f[3],
     })
 }

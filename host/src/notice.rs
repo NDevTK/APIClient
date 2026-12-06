@@ -195,10 +195,11 @@ pub enum Effect {
     Create(Box<Create>),
     Open(Box<Open>),
     /// `windowproxy.post`: the routed record (the notice up to its clock), the target document, the sending
-    /// timeline's marks, the sending document named by the record's world, and the posting flow's clock.
+    /// timeline's world vector and marks, the sending document named by that world, and the posting flow's clock.
     Post {
         record: String,
         target: String,
+        world: String,
         marks: String,
         sender: String,
         clock: u64,
@@ -434,7 +435,7 @@ pub fn navigable_identity(token: &str) -> Result<Option<(String, String)>, Strin
 
 /// The document a world vector's head names (world.c's world_serialize begins `<doc>:<session>:<serial>`), as
 /// document-record.js's docRecordWorldDocument reads it; None for a head outside that grammar.
-fn world_document(world: &str) -> Option<&str> {
+pub fn world_document(world: &str) -> Option<&str> {
     let head = world.split(',').next()?;
     let (rest, serial) = head.rsplit_once(':')?;
     let (doc, session) = rest.rsplit_once(':')?;
@@ -494,6 +495,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         return Ok(Effect::Post {
             record: record.to_owned(),
             target: f[1].to_owned(),
+            world: f[2].to_owned(),
             marks: f[3].to_owned(),
             sender: sender.to_owned(),
             clock,
