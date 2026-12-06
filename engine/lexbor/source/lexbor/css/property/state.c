@@ -115,17 +115,17 @@ lxb_css_property_state_length(lxb_css_parser_t *parser,
 }
 
 /* css-values-4 §10: a math function "can be used wherever such a value would be valid", so a FUNCTION token
-   naming one is a <length-percentage> when §10.9's type of its tree, typed in that calculation context
-   (§10.9.1), matches it. False without consuming for a function that is no math function. The parse consumes
-   a math function through its closing parenthesis, so refusing one fails the rule here: the stream is past
-   the token the caller holds, and no grammar calling this takes a math function by another branch.
-   Named residual: the <length>, <number>, <integer>, <percentage> and mixed number states below do not read a
-   math function yet. The next diff gives each this arm with its own production. Until then a math function
-   there makes the declaration `__UNDEF`, which the host's cssd_undef_is_declaration re-judges. */
-static bool
-lxb_css_property_state_length_percentage_math(lxb_css_parser_t *parser,
-                                              const lxb_css_syntax_token_t *token,
-                                              lxb_css_value_length_percentage_t *lp)
+   naming one is a value of `production` when §10.9's type of its tree, typed in that calculation context
+   (§10.9.1), matches it: the tree, in the declaration's memory. NULL without consuming for a function that is
+   no math function. The parse consumes a math function through its closing parenthesis, so refusing one fails
+   the rule here: the stream is past the token the caller holds, and no grammar calling this takes a math
+   function by another branch.
+   Named residual: the <length>, <integer>, <percentage> and mixed number states, and the `flex` row's numbers,
+   do not read a math function yet. The next diff gives each this arm with its own production. Until then a
+   math function there makes the declaration `__UNDEF`, which the host's cssd_undef_is_declaration re-judges. */
+static lxb_css_math_node_t *
+lxb_css_property_state_math(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                            lxb_css_math_production_t production)
 {
     lxb_css_math_node_t *root;
 
@@ -133,20 +133,58 @@ lxb_css_property_state_length_percentage_math(lxb_css_parser_t *parser,
                                       lxb_css_syntax_token_function(token)->length)
         == LXB_CSS_MATH_FUNCTION__UNDEF)
     {
-        return false;
+        return NULL;
     }
 
-    root = lxb_css_math_parse(parser, token, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE);
+    root = lxb_css_math_parse(parser, token, production);
 
     if (root == NULL || lxb_css_math_type_is_failure(&root->type)
-        || !lxb_css_math_type_matches(&root->type, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE))
+        || !lxb_css_math_type_matches(&root->type, production))
     {
         (void) lxb_css_parser_failed(parser);
+        return NULL;
+    }
+
+    return root;
+}
+
+static bool
+lxb_css_property_state_length_percentage_math(lxb_css_parser_t *parser,
+                                              const lxb_css_syntax_token_t *token,
+                                              lxb_css_value_length_percentage_t *lp)
+{
+    lxb_css_math_node_t *root = lxb_css_property_state_math(parser, token,
+                                                            LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE);
+
+    if (root == NULL) {
         return false;
     }
 
     lp->type = LXB_CSS_VALUE__MATH;
     lp->u.math = root;
+
+    return true;
+}
+
+/* A non-negative <number> row's math function (§10.12 checks its range on the result, so a negative one is
+   taken): the rule's outcome when `token` is a FUNCTION, and false for any other token, which the row's own
+   arms read. */
+static bool
+lxb_css_property_state_number_math(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                   lxb_css_value_number_type_t *num, bool *outcome)
+{
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_FUNCTION) {
+        return false;
+    }
+
+    num->math = lxb_css_property_state_math(parser, token, LXB_CSS_MATH_PRODUCTION_NUMBER);
+    if (num->math == NULL) {
+        *outcome = lxb_css_parser_failed(parser);
+        return true;
+    }
+
+    num->type = LXB_CSS_VALUE__MATH;
+    *outcome = lxb_css_parser_success(parser);
 
     return true;
 }
@@ -4516,6 +4554,10 @@ lxb_css_property_state_flex_grow(lxb_css_parser_t *parser,
     lxb_css_rule_declaration_t *declar = ctx;
     lxb_css_property_flex_grow_t *fg = declar->u.flex_grow;
 
+    if (lxb_css_property_state_number_math(parser, token, fg, &res)) {
+        return res;
+    }
+
     res = lxb_css_property_state_number(parser, token, &fg->number);
     if (res) {
         if (fg->number.num < 0) {
@@ -4559,6 +4601,10 @@ lxb_css_property_state_flex_shrink(lxb_css_parser_t *parser,
     lxb_css_value_type_t type;
     lxb_css_rule_declaration_t *declar = ctx;
     lxb_css_property_flex_grow_t *fs = declar->u.flex_shrink;
+
+    if (lxb_css_property_state_number_math(parser, token, fs, &res)) {
+        return res;
+    }
 
     res = lxb_css_property_state_number(parser, token, &fs->number);
     if (res) {
@@ -6587,9 +6633,14 @@ bool
 lxb_css_property_state_stroke_miterlimit(lxb_css_parser_t *parser,
                                          const lxb_css_syntax_token_t *token, void *ctx)
 {
+    bool res;
     lxb_css_value_type_t type;
     lxb_css_rule_declaration_t *declar = ctx;
     lxb_css_property_stroke_miterlimit_t *ml = declar->u.stroke_miterlimit;
+
+    if (lxb_css_property_state_number_math(parser, token, ml, &res)) {
+        return res;
+    }
 
     if (lxb_css_property_state_number(parser, token, &ml->number)) {
         if (ml->number.num < 0) {

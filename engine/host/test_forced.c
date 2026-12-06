@@ -46270,6 +46270,15 @@ TF_UNIT void css_math_property_selftest(void)
         { LXB_CSS_PROPERTY_WIDTH, "calc(1px + 1s)", NULL, "§10.9: a sum of a length and a time is failure" },
         { LXB_CSS_PROPERTY_WIDTH, "calc(2)", NULL, "§10.9: a <number> matches no <length-percentage>" },
         { LXB_CSS_PROPERTY_WIDTH, "calc(1px) 2px", NULL, "a math function is one component value" },
+        { LXB_CSS_PROPERTY_FLEX_GROW, "calc(2)", "calc(2)",
+          "css-flexbox-1 §7.2.1 \"The flex-grow property\"'s <number [0,∞]> reads a math function" },
+        { LXB_CSS_PROPERTY_FLEX_SHRINK, "calc(-1)", "calc(-1)",
+          "§10.12 checks a <number [0,∞]> math function's range on its result" },
+        { LXB_CSS_PROPERTY_STROKE_MITERLIMIT, "calc(4)", "calc(4)",
+          "SVG 2 §13.5.5's <number> reads a math function" },
+        { LXB_CSS_PROPERTY_FLEX_GROW, "calc(1px)", NULL, "§10.9: a <length> matches no <number>" },
+        { LXB_CSS_PROPERTY_FLEX_SHRINK, "calc(50%)", NULL, "§10.9: a <percentage> matches no <number>" },
+        { LXB_CSS_PROPERTY_STROKE_MITERLIMIT, "calc(1 + 1s)", NULL, "§10.9: a sum of a number and a time is failure" },
     };
     size_t i;
 

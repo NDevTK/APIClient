@@ -793,12 +793,14 @@ typedef unsigned int lxb_css_flex_direction_type_t;
 
 
 enum {
-    LXB_CSS_FLEX_GROW__NUMBER = LXB_CSS_VALUE__NUMBER
+    LXB_CSS_FLEX_GROW__NUMBER = LXB_CSS_VALUE__NUMBER,
+    LXB_CSS_FLEX_GROW__MATH   = LXB_CSS_VALUE__MATH
 };
 typedef unsigned int lxb_css_flex_grow_type_t;
 
 enum {
-    LXB_CSS_FLEX_SHRINK__NUMBER = LXB_CSS_VALUE__NUMBER
+    LXB_CSS_FLEX_SHRINK__NUMBER = LXB_CSS_VALUE__NUMBER,
+    LXB_CSS_FLEX_SHRINK__MATH   = LXB_CSS_VALUE__MATH
 };
 typedef unsigned int lxb_css_flex_shrink_type_t;
 
@@ -1395,7 +1397,8 @@ enum {
 typedef unsigned int lxb_css_stroke_linejoin_type_t;
 
 enum {
-    LXB_CSS_STROKE_MITERLIMIT__NUMBER = LXB_CSS_VALUE__NUMBER
+    LXB_CSS_STROKE_MITERLIMIT__NUMBER = LXB_CSS_VALUE__NUMBER,
+    LXB_CSS_STROKE_MITERLIMIT__MATH   = LXB_CSS_VALUE__MATH
 };
 typedef unsigned int lxb_css_stroke_miterlimit_type_t;
 

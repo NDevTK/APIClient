@@ -80,9 +80,15 @@ typedef struct {
 }
 lxb_css_value_number_percentage_t;
 
+/* `type` is LXB_CSS_VALUE__MATH where the value is a math function typed in the <number> context, whose tree
+   `math` is and lives in the declaration's memory. */
 typedef struct {
-    lxb_css_value_type_t   type;
-    lxb_css_value_number_t number;
+    lxb_css_value_type_t type;
+
+    union {
+        lxb_css_value_number_t   number;
+        struct lxb_css_math_node *math;
+    };
 }
 lxb_css_value_number_type_t;
 

@@ -279,8 +279,8 @@ styles = {
     "flex-wrap": {"values": ["nowrap", "wrap", "wrap-reverse"], "initial": "&(lxb_css_property_flex_wrap_t) {.type = LXB_CSS_FLEX_WRAP_NOWRAP}"},
     "flex-flow": {"values": [], "longhands": ["flex-direction", "flex-wrap"], "initial": "&(lxb_css_property_flex_flow_t) {.type_direction = LXB_CSS_FLEX_DIRECTION_ROW, .wrap = LXB_CSS_FLEX_WRAP_NOWRAP}"},
     "flex": {"values": ["none"], "initial": "&(lxb_css_property_flex_t) {.type = LXB_CSS_VALUE__UNDEF, .grow = {.type = LXB_CSS_FLEX_GROW__NUMBER, .number = {.num = 0, .is_float = false}}, .shrink = {.type = LXB_CSS_FLEX_SHRINK__NUMBER, .number = {.num = 1, .is_float = false}}, .basis = {.type = LXB_CSS_WIDTH_AUTO, %s}}" % (length_0)},
-    "flex-grow": {"values": ["_number"], "initial": "&(lxb_css_property_flex_grow_t) {.type = LXB_CSS_FLEX_GROW__NUMBER, .number = {.num = 0, .is_float = false}}"},
-    "flex-shrink": {"values": ["_number"], "initial":  "&(lxb_css_property_flex_shrink_t) {.type = LXB_CSS_FLEX_SHRINK__NUMBER, .number = {.num = 1, .is_float = false}}"},
+    "flex-grow": {"values": ["_number", "_math"], "initial": "&(lxb_css_property_flex_grow_t) {.type = LXB_CSS_FLEX_GROW__NUMBER, .number = {.num = 0, .is_float = false}}"},
+    "flex-shrink": {"values": ["_number", "_math"], "initial":  "&(lxb_css_property_flex_shrink_t) {.type = LXB_CSS_FLEX_SHRINK__NUMBER, .number = {.num = 1, .is_float = false}}"},
     "flex-basis": {"values": ["content"], "initial": "&(lxb_css_property_flex_basis_t) {.type = LXB_CSS_WIDTH_AUTO, %s}" % length_0},
 
     # https://drafts.csswg.org/css-align/ §5.1, §6.1, §6.2, §7.1, §7.2: the six alignment longhands, each
@@ -356,7 +356,7 @@ styles = {
     "stroke-width": {"values": ["_number", "_length", "_percentage"], "initial": "&(lxb_css_property_stroke_width_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 1, .is_float = false, .unit = (lxb_css_unit_t) LXB_CSS_UNIT_PX}}}"},
     "stroke-linecap": {"values": ["butt", "round", "square"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_BUTT}"},
     "stroke-linejoin": {"values": ["miter", "round", "bevel"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_MITER}"},
-    "stroke-miterlimit": {"values": ["_number"], "initial": "&(lxb_css_property_stroke_miterlimit_t) {.type = LXB_CSS_VALUE__NUMBER, .number = {.num = 4, .is_float = false}}"},
+    "stroke-miterlimit": {"values": ["_number", "_math"], "initial": "&(lxb_css_property_stroke_miterlimit_t) {.type = LXB_CSS_VALUE__NUMBER, .number = {.num = 4, .is_float = false}}"},
     "stroke-dasharray": {"values": ["none", "_list"], "initial": "&(lxb_css_property_stroke_dasharray_t) {.type = LXB_CSS_VALUE_NONE}"},
     "stroke-dashoffset": {"values": ["_number", "_length", "_percentage"], "initial": "&(lxb_css_property_stroke_dashoffset_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}"}
 }
