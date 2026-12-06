@@ -4,8 +4,8 @@
  * CSSSupportsRule (the `@media` and `@supports` halves of the same object), CSS Fonts 5 §9.1's CSSFontFaceRule,
  * CSS Animations §6.2/§6.3's CSSKeyframeRule and CSSKeyframesRule, CSS Cascade 5 §8.1/§8.2's CSSLayerBlockRule and
  * CSSLayerStatementRule, CSS Properties and Values API 1 §6.1's CSSPropertyRule, CSS Transitions 2 §3.3.1's
- * CSSStartingStyleRule, CSS View Transitions 2 §8.3.3's CSSViewTransitionRule and CSS Cascade 6 §4.1's CSSScopeRule.
- *
+ * CSSStartingStyleRule, CSS View Transitions 2 §8.3.3's CSSViewTransitionRule, CSS Cascade 6 §4.1's CSSScopeRule and
+ * CSS Nesting 1 §6.1's CSSNestedDeclarations.
  * A CSSPropertyRule HAS NO `style`, AND THAT IS THE ONE STRUCTURAL THING TO KNOW ABOUT IT.
  * CSS Properties and Values API 1 §6.1's IDL is `interface CSSPropertyRule : CSSRule` with four readonly attributes —
  * `name`, `syntax`, `inherits`, `initialValue` — and nothing else, even though CSS Properties and Values API 1 §3
@@ -184,7 +184,8 @@ void css_rule_install_proto(JSContext *ctx);
 /* `CSSRule`, `CSSGroupingRule`, `CSSStyleRule`, `CSSConditionRule`, `CSSMediaRule`, `CSSSupportsRule`,
    `CSSContainerRule`, `CSSImportRule`, `CSSNamespaceRule`, `CSSFontFaceRule`, `CSSPageRule`, `CSSMarginRule`,
    `CSSKeyframeRule`, `CSSKeyframesRule`, `CSSLayerBlockRule`, `CSSLayerStatementRule`, `CSSPropertyRule`,
-   `CSSStartingStyleRule`, `CSSFontFeatureValuesRule`, `CSSViewTransitionRule` and `CSSScopeRule` as globals. */
+   `CSSStartingStyleRule`, `CSSFontFeatureValuesRule`, `CSSViewTransitionRule`, `CSSScopeRule` and
+   `CSSNestedDeclarations` as globals. */
 void css_rule_install(JSContext *ctx, JSValueConst global);
 void css_rule_free(JSRuntime *rt);
 

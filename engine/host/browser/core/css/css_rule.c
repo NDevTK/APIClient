@@ -119,7 +119,9 @@ enum { RULE_TYPE_STYLE = 1, RULE_TYPE_IMPORT = 3, RULE_TYPE_MEDIA = 4, RULE_TYPE
           `partial interface CSSRule`, so its `type` is 0. */
        RULE_TYPE_VIEW_TRANSITION,
        /* CSS Cascade 6 §4.1's CSSScopeRule, numberless: that standard adds no `partial interface CSSRule`. */
-       RULE_TYPE_SCOPE };
+       RULE_TYPE_SCOPE,
+       /* CSS Nesting 1 §6.1's CSSNestedDeclarations, numberless: that standard adds no `partial interface CSSRule`. */
+       RULE_TYPE_NESTED_DECLARATIONS };
 
 /* WHERE A RULE MAY SIT IN A STYLE SHEET. A sheet's rules are a PROLOGUE followed by a body, and three standards
    write that prologue between them:
@@ -335,7 +337,8 @@ static JSClassID g_rule_class;
 enum { PROTO_RULE = 0, PROTO_GROUPING, PROTO_STYLE, PROTO_CONDITION, PROTO_MEDIA, PROTO_SUPPORTS,
        PROTO_CONTAINER, PROTO_IMPORT, PROTO_NAMESPACE, PROTO_FONT_FACE, PROTO_PAGE, PROTO_MARGIN,
        PROTO_KEYFRAMES, PROTO_KEYFRAME, PROTO_LAYER_BLOCK, PROTO_LAYER_STATEMENT, PROTO_PROPERTY,
-       PROTO_STARTING_STYLE, PROTO_FONT_FEATURE_VALUES, PROTO_VIEW_TRANSITION, PROTO_SCOPE, PROTO_N };
+       PROTO_STARTING_STYLE, PROTO_FONT_FEATURE_VALUES, PROTO_VIEW_TRANSITION, PROTO_SCOPE,
+       PROTO_NESTED_DECLARATIONS, PROTO_N };
 static JSClassID g_proto_slot[PROTO_N];
 static int g_id_set_font_family = -1;
 static int g_id_set_selector = -1, g_id_set_page_selector = -1, g_id_set_key_text = -1,
@@ -378,7 +381,7 @@ static bool rule_record_valid(const void *rec)
     uint16_t t = ((const CssRuleData *)rec)->type;
 
     return (t >= RULE_TYPE_STYLE && t <= RULE_TYPE_FONT_FEATURE_VALUES && t != 2 && t != 11 && t != 13) ||
-           (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_SCOPE);
+           (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_NESTED_DECLARATIONS);
 }
 /* The record crosses a session as its owned values and its type, since it holds no pointer; it is its owner's one
    record (cow.h's CowRecordCross). */
@@ -1847,10 +1850,43 @@ static JSValue scope_rule_new(JSContext *ctx, JSValueConst parent_style_sheet, J
     return obj;
 }
 
+/* A CSS Nesting 1 §6.1 "The CSSNestedDeclarations Interface" CSSNestedDeclarations over a serialized declaration
+   block. */
+static JSValue nested_declarations_rule_new(JSContext *ctx, JSValueConst parent_style_sheet,
+                                            JSValueConst parent_rule, const char *block_text)
+{
+    JSValue obj;
+
+    DCHECK(block_text != NULL, "a CSSNestedDeclarations was built with no declaration block");
+    obj = rule_new(ctx, PROTO_NESTED_DECLARATIONS, RULE_TYPE_NESTED_DECLARATIONS, parent_style_sheet, parent_rule);
+    if (JS_IsException(obj)) return obj;
+    rule_set(ctx, obj, block_text, JS_NewString(ctx, block_text));
+    return obj;
+}
+
+/* Is a nested declarations rule valid in `parent_rule` (CSS Nesting 1 §5): a style rule, or a grouping at-rule
+   with a style rule or an `@scope` around or at it. Elsewhere CSS Syntax drops the declarations: Chrome
+   155.0.8059.84 keeps none in a top-level `@media` and refuses `insertRule('z-index: 3')` there with a
+   SyntaxError, where CSSOM §6.4.5's insertRule sets the nested flag on every grouping rule (measured). */
+static bool rule_admits_nested_declarations(JSValueConst parent_rule)
+{
+    uint16_t t = enclosing_rule_type(parent_rule);
+
+    return t != 0 && t != RULE_TYPE_PAGE && rule_type_is_grouping(t) &&
+           !JS_IsNull(rule_relative_anchor(parent_rule));
+}
+
 static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst parent_rule)
 {
     uint16_t enclosing = enclosing_rule_type(parent_rule);
     const char *at;
+
+    if (pr->nested_declarations) {
+        DCHECK(!pr->at_name && pr->block != NULL, "a nested declarations report carries an at-keyword or no block");
+        return rule_admits_nested_declarations(parent_rule)
+                   ? nested_declarations_rule_new(b->ctx, b->sheet, parent_rule, pr->block)
+                   : JS_UNDEFINED;
+    }
 
     /* CSS Paged Media §4.3: "The @page rule can only contain page properties and margin at-rules." So inside an
        `@page` the ONLY rules are CSS Paged Media §4.3's sixteen margin at-rules, and everything else written there — a
@@ -1967,29 +2003,20 @@ static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst p
        `@font-face;` and `@page;` have, and dropped here for the same reason: lexbor parses an at-rule it does not know
        as `_CUSTOM`, which accepts both, so this is malformed author CSS and not an engine invariant. The CONDITION can
        drop it too, and that is the second half of the same sentence — see supports_rule_new, which is where
-       CSS Conditional 3 §6's "processors must ignore such a rule" lives. ITS BODY IS A RULE LIST AND NOTHING ELSE
-       (CSS Nesting 1 §6's `<rule-list>`), so the declarations the parse reports for it are not read — the same
-       sentence `@keyframes` and `@layer` get, and for the same reason: a declaration written where CSS Nesting 1 §6
-       admits only rules would be CSSOM's CSSNestedDeclarations, a rule interface this build does not have and whose
-       absence the parse walk already records. */
+       CSS Conditional 3 §6's "processors must ignore such a rule" lives. Its block's
+       declarations are not its own: nested in a style rule or an `@scope` they are child nested declarations
+       rules (CSS Nesting 1 §5), and elsewhere CSS Syntax drops them. */
     if (strcmp(at, "supports") == 0)
         return pr->has_block ? supports_rule_new(b->ctx, b->sheet, parent_rule, pr->prelude) : JS_UNDEFINED;
     /* CSS Conditional 5 §5.4 makes `@container` a BLOCK at-rule (`@container <container-condition># { <rule-list> }`)
        exactly as CSS Conditional 3 §6 does `@supports`, so `@container card (width > 0px);` is an at-rule whose
-       grammar failed and CSS Syntax 3 §8 drops it — the same sentence and the same JS_UNDEFINED as the arm above. ITS
-       BODY IS A RULE LIST AND NOTHING ELSE, so the declarations the parse reports for it are not read, for the reason
-       `@supports` and `@layer` do not read theirs: a declaration written where CSS Conditional 5 §5.4 admits only
-       rules would be CSSOM's CSSNestedDeclarations, a rule interface this build does not have and whose absence the
-       parse walk already records. */
+       grammar failed and CSS Syntax 3 §8 drops it — the same sentence and the same JS_UNDEFINED as the arm above. Its block's
+       declarations are child nested declarations rules or dropped, as `@supports`'s are. */
     if (strcmp(at, "container") == 0)
         return pr->has_block ? container_rule_new(b->ctx, b->sheet, parent_rule, pr->prelude) : JS_UNDEFINED;
     /* CSS Cascade 6 §3.5.2 "Syntax of @scope": a block at-rule over `<scope-boundaries>?`, so `@scope (.a);` fails
-       its grammar and CSS Syntax 3 §8 drops it.
-       Named residual: not covered is §3.5.6 "Scoped Declarations", the declarations written directly in the
-       block, which become CSS Nesting 1's nested declarations rules matching `:where(:scope)`. The next diff
-       builds CSSNestedDeclarations, which a style rule's and a nested group rule's interleaved declarations
-       need too. Its absence shows as a declaration written directly in an `@scope` block styling nothing and
-       the rule's `cssRules` holding only its qualified and at-rules. */
+       its grammar and CSS Syntax 3 §8 drops it. §3.5.6 "Scoped Declarations": its block's declarations are child
+       nested declarations rules, which match `:where(:scope)`. */
     if (strcmp(at, "scope") == 0)
         return pr->has_block ? scope_rule_new(b->ctx, b->sheet, parent_rule, pr->prelude) : JS_UNDEFINED;
     /* CSS Transitions 2 §3.3 "Defining before-change style: the @starting-style rule" makes `@starting-style` a
@@ -1999,12 +2026,9 @@ static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst p
        sentence and the same JS_UNDEFINED the `@supports` and `@container` arms give, and it is a DROP rather than
        an assert for their reason too: lexbor parses an at-rule it does not know as `_CUSTOM`, which accepts a
        prelude and accepts a missing block, so both shapes are malformed author CSS and neither is an engine
-       invariant. ITS BODY IS A RULE LIST AND NOTHING ELSE, so the declarations the parse reports for it are not
-       read — the sentence `@supports`, `@container` and `@layer` already get, and for their reason: a declaration
-       written where only rules are admitted would be CSSOM's CSSNestedDeclarations, a rule interface this build
-       does not have and whose absence the parse walk already records. CSS Transitions 2 §3.3 writes exactly that
-       shape in its own example — `h1 { transition: …; @starting-style { background-color: transparent } }` — so
-       the NESTED form is the one that meets it, and it meets it as an empty grouping rule rather than as a drop. */
+       invariant. Its block's declarations are child nested declarations rules or dropped, as `@supports`'s
+       are; CSS Transitions 2 §3.3's own example `h1 { transition: …; @starting-style { background-color:
+       transparent } }` is the nested form. */
     if (strcmp(at, "starting-style") == 0) {
         DCHECK(pr->prelude != NULL,
                "an `@starting-style` rule reached the builder with a NULL prelude. cssom_parse_rules reports the "
@@ -2073,9 +2097,8 @@ static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst p
        between a rule and a drop, because both shapes are real rules. ITS BODY IS A RULE LIST AND NOTHING ELSE
        (CSS Cascade 5 §6.4.4.1's `<rule-list>`), so the declarations the parse reports for it are not read — the same
        sentence `@keyframes` gets and for the same reason. A declaration written where CSS Cascade 5 §6.4.4.1 admits
-       only rules is invalid in that context and CSS Syntax drops it; inside a NESTED `@layer` it would be CSSOM's
-       CSSNestedDeclarations, a rule interface this build does not have and whose absence the parse walk already
-       records. */ /* CSS Properties and Values API 1 §3 makes `@property` a BLOCK at-rule (`@property
+       only rules is invalid in that context and CSS Syntax drops it; inside a nested `@layer` it is a child
+       nested declarations rule (CSS Nesting 1 §5). */ /* CSS Properties and Values API 1 §3 makes `@property` a BLOCK at-rule (`@property
        <custom-property-name># { <declaration-list> }`), so `@property --x;` is an at-rule whose grammar failed and CSS
        Syntax drops it — the same shape `@font-face;` and `@page;` have, and dropped here for the same reason. ITS BODY
        IS DECLARATIONS AND NOTHING ELSE, so `pr->block` is read and no child rule of it can be one: a rule written
@@ -2498,6 +2521,21 @@ JSValue css_rule_list_insert(JSContext *ctx, JSValueConst list, JSValueConst par
         JS_FreeValue(ctx, scratch);
         rule_unbuilt_fail(b.unbuilt);
         return JS_ThrowDOMException(ctx, "SyntaxError", "the rule could not be parsed as a single CSS rule");
+    }
+    /* STEP 4 — a syntax error with the nested flag set is parsed as a declaration block and, when it declares
+       something, becomes a nested declarations rule; the flag is read as the parent's admitting one (see
+       rule_admits_nested_declarations). */
+    if (n != 1 && nested && rule_admits_nested_declarations(parent_rule)) {
+        char *decls = cssom_serialize_declarations(text, strlen(text), CSSOM_BLOCK_UNRESTRICTED);
+
+        if (decls && decls[0]) {
+            JS_FreeValue(ctx, scratch);
+            scratch = JS_NewArray(ctx);
+            CHECK(!JS_IsException(scratch), "cssom: the insertRule scratch list could not be allocated");
+            rule_list_put(ctx, scratch, 0, nested_declarations_rule_new(ctx, parent_sheet, parent_rule, decls));
+            n = 1;
+        }
+        free(decls);
     }
     /* STEP 5 — "if new rule is a syntax error, throw a SyntaxError". Nothing parsed, more than one rule did, or
        the one that did was the type the spec itself drops (`@charset`), which is not a rule a page inserts. */
@@ -3581,6 +3619,17 @@ static bool rule_serialize(JSContext *ctx, JSValueConst rule, RBuf *out)
     case RULE_TYPE_FONT_FEATURE_VALUES: return font_feature_values_rule_serialize(ctx, r, out);
     case RULE_TYPE_VIEW_TRANSITION: return view_transition_rule_serialize(ctx, r, out);
     case RULE_TYPE_SCOPE:           return scope_rule_serialize(ctx, r, rule, out);
+    /* CSS Nesting 1 §6.1: it "serializes as if its declaration block had been serialized directly". */
+    case RULE_TYPE_NESTED_DECLARATIONS: {
+        size_t bl = 0;
+        char *block = rule_text_copy(ctx, r->block_text, &bl);
+        char *decls = block ? cssom_serialize_declarations(block, bl, CSSOM_BLOCK_UNRESTRICTED) : NULL;
+
+        free(block);
+        if (decls) rbuf_add(out, decls);
+        free(decls);
+        return true;
+    }
     default:
         DCHECK(r->type == RULE_TYPE_STYLE, "CSSOM §6.4's serialize a CSS rule met a rule type it has no arm for");
         return style_rule_serialize(ctx, r, rule, out);
@@ -4594,7 +4643,8 @@ static const IdlStepDecl RD_DECL = {
    @webref/idl corpus agree on that word, so there is no third interface here and no disagreement to settle.
    The memo is per-flow because `rule_set` captures the record before it stores the block: the block belongs to the
    flow that first asked for it, and a sibling that asks gets its own over the same declarations. */
-enum { STYLE_OF_STYLE_RULE = 0, STYLE_OF_FONT_FACE, STYLE_OF_PAGE, STYLE_OF_MARGIN, STYLE_OF_KEYFRAME };
+enum { STYLE_OF_STYLE_RULE = 0, STYLE_OF_FONT_FACE, STYLE_OF_PAGE, STYLE_OF_MARGIN, STYLE_OF_KEYFRAME,
+       STYLE_OF_NESTED_DECLARATIONS };
 
 static JSValue js_rule_style(JSContext *ctx, JSValueConst this_val, int magic)
 {
@@ -4608,6 +4658,8 @@ static JSValue js_rule_style(JSContext *ctx, JSValueConst this_val, int magic)
         { RULE_TYPE_PAGE,      "CSSPageRule",     cssom_page_descriptors_for_rule },
         { RULE_TYPE_MARGIN,    "CSSMarginRule",   cssom_style_properties_for_rule },
         { RULE_TYPE_KEYFRAME,  "CSSKeyframeRule", cssom_style_properties_for_rule },
+        /* CSS Nesting 1 §6.1: a CSSStyleProperties with CSSOM §6.4.3's properties over the rule's declarations */
+        { RULE_TYPE_NESTED_DECLARATIONS, "CSSNestedDeclarations", cssom_style_properties_for_rule },
     };
     const CssRuleData *r;
 
@@ -4656,7 +4708,7 @@ void css_rule_set_block_text(JSContext *ctx, JSValueConst rule, const char *text
     DCHECK(text != NULL, "a rule's declaration block was written with no text — an emptied block is the empty "
                          "string, which is what serializing no declarations produces");
     DCHECK(r->type == RULE_TYPE_STYLE || r->type == RULE_TYPE_FONT_FACE || r->type == RULE_TYPE_PAGE ||
-           r->type == RULE_TYPE_MARGIN || r->type == RULE_TYPE_KEYFRAME,
+           r->type == RULE_TYPE_MARGIN || r->type == RULE_TYPE_KEYFRAME || r->type == RULE_TYPE_NESTED_DECLARATIONS,
            "CSSOM §6.6's declaration block wrote its text back onto a rule that HAS no declaration block. A rule's "
            "`style` attribute is the only thing that reaches this, and it is declared by CSSOM §6.4.3's "
            "CSSStyleRule, CSS Fonts 5 §9.1's CSSFontFaceRule, §6.4.7's CSSPageRule, §6.4.8's CSSMarginRule and "
@@ -5170,6 +5222,23 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
     /* CSS Cascade 6 §3.5 "Scoping Styles: the @scope rule": its style rules are emitted as scoped style rules,
        each marked with the scope its selector is matched under, and its children's `&` is `:where(:scope)`
        (§3.5.1 "Effects of @scope"). Name-defining rules inside it are walked as anywhere else (§3.5.5). */
+    /* CSS Nesting 1 §5: a nested declarations rule "matches the exact same elements and pseudo-elements as its
+       parent style rule, with the same specificity behavior", so it is emitted under the selector `&` names
+       here, which in an `@scope` body is `:where(:scope)` (CSS Cascade 6 §3.5.6). */
+    if (r->type == RULE_TYPE_NESTED_DECLARATIONS) {
+        size_t bl = 0;
+        char *block = rule_text_copy(ctx, r->block_text, &bl);
+
+        DCHECK(nest != NULL, "a nested declarations rule was emitted outside every style rule and `@scope`");
+        if (!nest) { free(block); return true; }
+        rbuf_add_n(&e->out, nest->sel, nest->len);
+        rbuf_add(&e->out, "{");
+        if (block) rbuf_add_n(&e->out, block, bl);
+        rbuf_add(&e->out, "}");
+        free(block);
+        cascade_emit_mark(e, cur, cq, scope);
+        return true;
+    }
     if (r->type == RULE_TYPE_SCOPE) {
         const CssScope *inner = cascade_scope(ctx, e, r, nest, scope);
         char *own = reclaim_strdup(":where(:scope)");
@@ -5629,6 +5698,7 @@ void css_rule_init(JSContext *ctx)
                     "CSS Fonts 4 §12.2 CSSFontFeatureValuesRule.prototype");
     RULE_PROTO_SLOT(ctx, PROTO_VIEW_TRANSITION, "CSS View Transitions 2 §8.3.3 CSSViewTransitionRule.prototype");
     RULE_PROTO_SLOT(ctx, PROTO_SCOPE, "CSS Cascade 6 §4.1 CSSScopeRule.prototype");
+    RULE_PROTO_SLOT(ctx, PROTO_NESTED_DECLARATIONS, "CSS Nesting 1 §6.1 CSSNestedDeclarations.prototype");
     g_id_set_selector = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_selector, 0);
     g_id_set_page_selector = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_page_selector, 0);
     g_id_set_key_text = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_key_text, 0);
@@ -5667,7 +5737,7 @@ void css_rule_install_proto(JSContext *ctx)
     JSValue base, grouping, style, condition, media, supports, container, import_rule, ns, font_face, page,
             margin;
     JSValue keyframes, keyframe, layer_block, layer_statement, property_rule, starting_style;
-    JSValue font_feature_values, view_transition, scope;
+    JSValue font_feature_values, view_transition, scope, nested_declarations;
 
     DCHECK(g_rule_class != 0, "a realm asked for the rule prototypes before the interfaces existed");
 
@@ -5717,6 +5787,14 @@ void css_rule_install_proto(JSContext *ctx)
     idl_interface_tag(ctx, scope, "CSSScopeRule");
     idl_install_accessor(ctx, scope, "start", js_rule_get, CR_SCOPE_START, -1);
     idl_install_accessor(ctx, scope, "end", js_rule_get, CR_SCOPE_END, -1);
+
+    /* CSS Nesting 1 §6.1: `interface CSSNestedDeclarations : CSSRule` with `[SameObject, PutForwards=cssText]
+       readonly attribute CSSStyleProperties style`. */
+    nested_declarations = JS_NewObjectProto(ctx, base);
+    CHECK(!JS_IsException(nested_declarations), "CSSNestedDeclarations.prototype could not be allocated");
+    idl_interface_tag(ctx, nested_declarations, "CSSNestedDeclarations");
+    idl_install_accessor(ctx, nested_declarations, "style", js_rule_style, STYLE_OF_NESTED_DECLARATIONS,
+                         cssom_put_forwards_setter());
 
     /* CSS Conditional 3 §7.2's CSSConditionRule.prototype — "all the conditional at-rules, which consist of a
        condition and a statement block". `conditionText` is READONLY: the setter older drafts gave it is gone
@@ -5916,6 +5994,7 @@ void css_rule_install_proto(JSContext *ctx)
     /* Each into the realm's own slot, which asserts on its own that this install ran once in this realm. */
     realm_value_set(ctx, g_proto_slot[PROTO_VIEW_TRANSITION], view_transition);
     realm_value_set(ctx, g_proto_slot[PROTO_SCOPE], scope);
+    realm_value_set(ctx, g_proto_slot[PROTO_NESTED_DECLARATIONS], nested_declarations);
     realm_value_set(ctx, g_proto_slot[PROTO_FONT_FEATURE_VALUES], font_feature_values);
     realm_value_set(ctx, g_proto_slot[PROTO_PROPERTY], property_rule);
     realm_value_set(ctx, g_proto_slot[PROTO_STARTING_STYLE], starting_style);
@@ -5993,6 +6072,8 @@ void css_rule_install(JSContext *ctx, JSValueConst global)
         { "CSSViewTransitionRule",    PROTO_VIEW_TRANSITION,     0 },
         /* CSS Cascade 6 §4.1 declares `interface CSSScopeRule : CSSGroupingRule` — index 1. */
         { "CSSScopeRule",             PROTO_SCOPE,               1 },
+        /* CSS Nesting 1 §6.1 declares `interface CSSNestedDeclarations : CSSRule` — index 0. */
+        { "CSSNestedDeclarations",    PROTO_NESTED_DECLARATIONS, 0 },
     };
     JSValue iface[sizeof(IFACES) / sizeof(IFACES[0])];
     unsigned i, n = sizeof(IFACES) / sizeof(IFACES[0]);

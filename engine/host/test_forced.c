@@ -31760,8 +31760,8 @@ TF_UNIT void probes_linknest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `scope` document (fixture/scope.h): CSS Cascade 6 §3.5's `@scope` through CSSOM and the
-   cascade answers what Chrome 155.0.8059.84 answers on the same page. */
+/* The rows of the `scope` document (fixture/scope.h): CSS Cascade 6 §3.5's `@scope` and CSS Nesting 1 §5's nested
+   declarations through CSSOM and the cascade answer what Chrome 155.0.8059.84 answers on the same page. */
 TF_UNIT void probes_scope(const char *js, Probe *tab, int *n) {
     const char *sc_why = NULL; int sc_tt = 1;
     fold_row(&sc_tt, &sc_why, !!strstr(js, "\"/api/scope\""),
@@ -31773,6 +31773,12 @@ TF_UNIT void probes_scope(const char *js, Probe *tab, int *n) {
                             "_amp%3D5_rel1%3D6_rel2%3Dauto_imp%3D8_impp%3D9_impo%3Dauto"),
              "the `@scope` page's CSSOM or cascade answers differ from Chrome 155's: compare the reported `r` "
              "field by field with fixture/scope.h's order");
+    fold_row(&sc_tt, &sc_why,
+             param_value_is(js, "/api/scope", "d",
+                            "3TT_T_33_T_ok21_SyntaxError_SyntaxError_SyntaxError_SyntaxError_SyntaxError"
+                            "_1px2px1px2px3px2px"),
+             "the nested declarations rules' CSSOM, insertRule fallback or cascade answers differ from Chrome "
+             "155's: compare the reported `d` field by field with fixture/scope.h's order");
     const Probe rows[] = {
         { "css-scope", sc_tt, "/api/scope", SESS_EXPLORE, sc_why },
     };

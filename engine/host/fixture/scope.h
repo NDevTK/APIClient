@@ -3,8 +3,9 @@
    `selectorText` the page compares; one sheet of scoped style rules whose `z-index` it reads on elements that are
    in and out of scope: limits, a root its own `<scope-end>` matches, scope proximity across nested roots, nested
    `@scope` rules, `@scope` inside a style rule, `&`, a relative selector, specificity against an unscoped rule and
-   an implicit root. The expected answer is Chrome 155.0.8059.84's on the same page (css10 lane, profile
-   paint6-chrome/fonts.conf).
+   an implicit root; and one sheet of CSS Nesting 1 §5 nested declarations rules in a style rule, a nested `@media`
+   and an `@scope`, with insertRule's declaration fallback. The expected answers are Chrome 155.0.8059.84's on the
+   same page (css10 lane, profile paint6-chrome/fonts.conf).
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_SCOPE_H
@@ -43,6 +44,11 @@ static const char HTML_SCOPE[] =
     ".na { @scope (.nb) { .nc { z-index: 1 } } }\n"
     "@scope (#amp) { & { z-index: 5 } }\n"
     "@scope (.rel) { > p { z-index: 6 } }\n"
+    "</style><style id=ndS>\n"
+    ".nd { color: red; & .ndb { } width: 1px; height: 2px; @media all { left: 1px; .ndc { } top: 2px } }\n"
+    "@scope (.nde) { width: 3px; .ndf { } left: 2px; }\n"
+    "@scope (.ndg) { }\n"
+    "@media print { }\n"
     "</style></head><body>\n"
     "<div class=s1><p id=c1></p></div><p id=c1o></p>\n"
     "<div class=s2><p id=c2></p><div class=lim><p id=c2l></p></div></div>\n"
@@ -58,7 +64,18 @@ static const char HTML_SCOPE[] =
     "<div id=amp></div>\n"
     "<div class=rel><p id=rel1></p><div><p id=rel2></p></div></div>\n"
     "<div id=imp><style>@scope { :scope { z-index: 8 } p { z-index: 9 } }</style><p id=impp></p></div><p id=impo></p>\n"
+    "<div class=nd id=nd><div class=ndb></div></div><div class=nde id=nde></div>\n"
     "<script>\n"
+    "var d = [], N = document.getElementById('ndS').sheet.cssRules, t;\n"
+    "t = N[0].cssRules[1];\n"
+    "d.push(N[0].cssRules.length + (t instanceof CSSNestedDeclarations ? 'T' : 'F') + (t.cssText === 'width: 1px; height: 2px;' ? 'T' : 'F'));\n"
+    "d.push(t.style === t.style && t.style.parentRule === t && t.type === 0 ? 'T' : 'F');\n"
+    "d.push(N[0].cssRules[2].cssRules.length + '' + N[1].cssRules.length);\n"
+    "d.push(N[1].cssText === '@scope (.nde) {\\n  width: 3px;\\n  .ndf { }\\n  left: 2px;\\n}' ? 'T' : 'F');\n"
+    "['z-index: 3', 'bogus', ''].forEach(function (x) { [2, 3].forEach(function (i) {\n"
+    "  try { N[i].insertRule(x); d.push('ok' + N[i].cssRules[0].constructor.name.length); } catch (e) { d.push(e.name); } }); });\n"
+    "var ns = getComputedStyle(document.getElementById('nd')), es = getComputedStyle(document.getElementById('nde'));\n"
+    "d.push(ns.width + ns.height + ns.left + ns.top + es.width + es.left);\n"
     "var o = [];\n"
     "var R = document.getElementById('scS').sheet.cssRules;\n"
     "o.push(R.length);\n"
@@ -74,7 +91,7 @@ static const char HTML_SCOPE[] =
     "['c1','c1o','c2','c2l','c3','c4','q1','q2','q4','q5','q6',\n"
     " 'sb','sb3','nc','nco','amp','rel1','rel2','imp','impp','impo'].forEach(function (id) {\n"
     "  o.push(id + '=' + z(id)); });\n"
-    "fetch('/api/scope?r=' + encodeURIComponent(o.join('_')));\n"
+    "fetch('/api/scope?r=' + encodeURIComponent(o.join('_')) + '&d=' + encodeURIComponent(d.join('_')));\n"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

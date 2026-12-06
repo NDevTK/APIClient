@@ -2278,6 +2278,7 @@ static CssomEmit cssd_pending_continue(CssomRulesRun *run, CssomRuleFn cb, void 
     p->z.out.s = NULL;
     out.prelude = p->prelude ? p->prelude : "";
     out.prelude_is_selectors = p->rule->type == LXB_CSS_RULE_STYLE;
+    out.nested_declarations = p->rule->type == LXB_CSS_RULE_DECLARATION_LIST;
     out.block = block ? block : "";
     cssd_report(run, cb, ud, p->parent, p->top, p->kids, &out);
     free(block);
@@ -2419,12 +2420,21 @@ CssomEmit cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud
             }
             break;
         }
-        /* A DECLARATION WHERE A RULE BELONGS, which CSS Syntax calls invalid and drops. A declaration list
-           inside a STYLE rule is the one lexbor has already lifted out into that rule's own declarations, so
-           what remains here is a second one AFTER a nested rule — which is CSSOM's CSSNestedDeclarations, a
-           rule interface this build does not have and that the builder would have to be told about. */
+        /* A run of declarations among a rule's child rules: lexbor has already lifted a style rule's leading run
+           into its own declarations, so this is a run after a nested rule, or one in an at-rule's body. It is
+           CSS Nesting 1 §5's nested declarations rule where the enclosing rule is a nesting context, which the
+           builder decides; at a sheet's top level a declaration is CSS Syntax's invalid rule and is dropped. */
         case LXB_CSS_RULE_DECLARATION_LIST:
-            continue;
+            if (top) continue;
+            if (cb) {
+                cssd_pending_begin(run, r, parent, top, NULL, NULL, lxb_css_rule_declaration_list(r));
+                return cssd_pending_continue(run, cb, ud, budget, worked);
+            }
+            out.prelude = "";
+            out.block = "";
+            out.has_block = true;
+            out.nested_declarations = true;
+            break;
         default:
             DFAIL("CSS Syntax produced a top-level rule kind this walk has no arm for — lexbor's own list is "
                   "STYLE, BAD_STYLE, AT_RULE and DECLARATION_LIST, and a fifth means the parser grew a kind "

@@ -284,6 +284,10 @@ typedef struct {
     /* The block's building was reported as work through emit_next's `worked`, so a builder charging the rule
        charges its prelude alone. True for a style rule's block and false for an at-rule's. */
     bool        block_worked;
+    /* CSS Nesting 1 §5 "The Nested Declarations Rule": the rule is a run of declarations written among an
+       enclosing rule's child rules, `block` its declarations, with no prelude and no at-keyword. Reported for a
+       run inside any rule; whether the enclosing rule is a nesting context is the builder's question. */
+    bool        nested_declarations;
 } CssomRule;
 
 /* Called once per rule the parse KEPT, in document order. `parent` is what this callback returned for the rule
