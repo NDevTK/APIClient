@@ -193,14 +193,10 @@ STATIC_ACTIVATION static SelectorUndet g_undet;
 /* Whether the agent's arena is inside a match (see the arena note below). */
 STATIC_ACTIVATION static bool g_in_match;
 
-/* §6.1/§6.2's OPERATOR, spelled. A `default` arm here answers "?" rather than asserting, and that reasoning is
-   UNCHANGED for the reason it was written: this is the text of a crash message, and a diagnostic that can itself
-   abort trades a report for a second abort at a worse site.
-   WHAT CHANGED IS THAT THE SAME STRING IS NOW HALF A CONSTRAINT KEY, so the `?` has a second meaning it must
-   never carry: two operators outside the enumeration would spell ONE key and merge two questions. The operand
-   is one LEXBOR enumerates and every one of its six members is spelled above — so the guard is sound where it
-   is and the INVARIANT belongs where the key is composed, which is sel_undet_compose. Asserting it here would
-   put it inside the crash. */
+#if APICLIENT_DEV
+/* §6.1/§6.2's operator, spelled for an assert's message. The default arm answers "?" rather than asserting: a
+   diagnostic that can itself abort trades a report for a second abort at a worse site. The constraint key hashes
+   the operator's value (sel_pred_key_spell), never this spelling. */
 static const char *sel_undet_op(lxb_css_selector_match_t m)
 {
     switch (m) {
@@ -213,6 +209,7 @@ static const char *sel_undet_op(lxb_css_selector_match_t m)
     default:                               return "?";
     }
 }
+#endif
 
 /* CAN THIS PREDICATE'S TRUE ARM BE REALISED BY HANDING THE MATCHER THE OPERAND'S OWN BYTES? -- the one
    question `SelectorUndet::forkable` asks that is about §6 rather than about a buffer, and the whole of the
@@ -262,11 +259,9 @@ static bool sel_undet_compose(SelectorUndet *u, const lxb_dom_attr_t *attr,
                               const lxb_selectors_predicate_t *pred, JSValue taint)
 {
 
-    /* THE OPERATOR IS ONE OF THE SIX LEXBOR ENUMERATES, asserted where the KEY is built rather than where it is
-       spelled: `sel_undet_op` answers "?" for anything else so that a crash cannot abort inside its own message,
-       and one "?" standing for two operators would file two questions under one key. It is a CLOSED enumeration
-       that lexbor owns, so this is a guard on a state the three ask sites make impossible (each sets one of the
-       six by hand) and not a capability this engine has yet to build. */
+    /* The operator is one of the six lexbor enumerates: the key hashes its value as one byte
+       (sel_pred_key_spell), so a value outside that closed enumeration would name a question no selector asks.
+       The three ask sites each set one of the six by hand. */
     DCHECK(pred->match >= LXB_CSS_SELECTOR_MATCH_EQUAL && pred->match < LXB_CSS_SELECTOR_MATCH__LAST_ENTRY,
            "Selectors 4 §6's value seam was asked about an operator outside the closed set lexbor enumerates — "
            "the three arms that ask each set one of the six by hand (§6.1/§6.2's, and §6.6's and §6.7's "
