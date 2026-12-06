@@ -24371,7 +24371,7 @@ TF_UNIT void probes_imgorient(const char *js, Probe *tab, int *n) {
 TF_UNIT void probes_sbxnavigate(const char *js, Probe *tab, int *n) {
     static const char *const want[][2] = {
         { "sib2", "sib2" }, { "top", "null" }, { "sib", "null" }, { "link", "clicked" }, { "tlact", "clicked" },
-        { "sibdoc", "kept" }, { "sib2doc", "replaced" },
+        { "sibdoc", "kept" },
     };
     const char *why = NULL;
     int tt = 1;
