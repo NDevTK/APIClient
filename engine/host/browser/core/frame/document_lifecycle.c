@@ -1129,17 +1129,17 @@ static bool traversable_is_script_closable(JSContext *ctx, JSValueConst proxy)
 
 /* §7.2.2.1 close(), its stages: steps 1-6, and step 6's third conjunct when §7.4.2.4 asks for the source
    snapshot params' has transient activation. */
-#define CLOSE_STAGES(X) \
-    X(CLOSE_RUN = IDL_STEP_FIRST, "HTML §7.2.2.1 Opening and closing windows — close() steps 1-6") \
-    X(CLOSE_ACTIVATION, \
+#define WINDOW_CLOSE_STAGES(X) \
+    X(WINDOW_CLOSE_RUN = IDL_STEP_FIRST, "HTML §7.2.2.1 Opening and closing windows — close() steps 1-6") \
+    X(WINDOW_CLOSE_ACTIVATION, \
       "HTML §7.4.2.4 Preventing navigation's allowed by sandboxing to navigate, steps 3.2-3.3, for close() step " \
       "6's third conjunct — does the source snapshot params' has transient activation hold (§6.4.1)")
-enum { CLOSE_STAGES(JS_STEP_STAGE_ENUM) };
-static const char *const CLOSE_STEPS[] = { CLOSE_STAGES(JS_STEP_STAGE_LABEL) NULL };
+enum { WINDOW_CLOSE_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const WINDOW_CLOSE_STEPS[] = { WINDOW_CLOSE_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
     uint8_t ua_phase;   /* user_activation_transient_run's sub-sequence */
-} CloseState;
+} WindowCloseState;
 
 /* Steps 6.1-6.2, once step 6's conjunction holds. */
 static void close_definitely(JSContext *ctx, JSValueConst proxy)
@@ -1154,7 +1154,7 @@ static void close_definitely(JSContext *ctx, JSValueConst proxy)
 static int js_window_close_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                                 JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    CloseState *s = st;
+    WindowCloseState *s = st;
     /* STEP 1: thisTraversable is this's navigable; both spellings' receivers name it (§3.7.7's receiver
        sentence: a detached `close` closes the incumbent realm's own navigable). */
     JSValueConst proxy = window_proxy_this_navigable(ctx, hdr->this_val);
@@ -1165,9 +1165,9 @@ static int js_window_close_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
     JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
     if (JS_IsUninitialized(proxy)) return JS_STEP_ABRUPT;   /* §3.7.7's TypeError, already thrown */
-    DCHECK(hdr->stage == CLOSE_RUN || hdr->stage == CLOSE_ACTIVATION,
-           "close() resumed at a stage CLOSE_STAGES does not name");
-    if (hdr->stage == CLOSE_RUN) {
+    DCHECK(hdr->stage == WINDOW_CLOSE_RUN || hdr->stage == WINDOW_CLOSE_ACTIVATION,
+           "close() resumed at a stage WINDOW_CLOSE_STAGES does not name");
+    if (hdr->stage == WINDOW_CLOSE_RUN) {
         if (!window_proxy_is_top_level(proxy)) return JS_STEP_DONE;                  /* step 2 */
         if (window_proxy_closing(proxy)) return JS_STEP_DONE;                        /* step 3 */
         /* STEPS 4-5 bind the browsing context and snapshot the source snapshot params; both are operands of the
@@ -1181,7 +1181,7 @@ static int js_window_close_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
             close_definitely(ctx, proxy);
             return JS_STEP_DONE;
         case NAVIGATION_SANDBOXING_ASK_ACTIVATION:
-            STEP_GOTO(hdr->stage, CLOSE_ACTIVATION, &s->ua_phase, NULL);
+            STEP_GOTO(hdr->stage, WINDOW_CLOSE_ACTIVATION, &s->ua_phase, NULL);
             break;
         }
     }
@@ -1191,8 +1191,8 @@ static int js_window_close_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
     return JS_STEP_DONE;
 }
 
-const IdlStepDecl DOCUMENT_LIFECYCLE_CLOSE_DECL = { js_window_close_step, sizeof(CloseState), NULL, NULL,
-                                                    "HTML §7.2.2.1 close()", CLOSE_STEPS };
+const IdlStepDecl DOCUMENT_LIFECYCLE_CLOSE_DECL = { js_window_close_step, sizeof(WindowCloseState), NULL, NULL,
+                                                    "HTML §7.2.2.1 close()", WINDOW_CLOSE_STEPS };
 
 void document_lifecycle_close_traversable(JSContext *ctx)
 {
