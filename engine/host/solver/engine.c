@@ -2282,12 +2282,14 @@ static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
     size_t b64_n = 0;
 
     if (!strncmp(op, "document.fetch\t", 15)) {
-        /* HTML §7.4.5's request, named by the fields the load job's op states: `navigate` mode with credentials
-           `include`, its referrer `client`, the op's referrer policy (the fifth field), its method (the sixth),
-           its body (the eighth: `-` for null, else base64) and its address (the remainder past the eighth tab
-           after the verb, navigable.c's grammar). */
-        const char *f = op + 15, *at[8];
+        /* HTML §7.4.5's request, named by the fields the load job's op states after the incoming Document's name,
+           which names no part of the request: `navigate` mode with credentials `include`, its referrer `client`,
+           the op's referrer policy (the fifth field), its method (the sixth), its body (the eighth: `-` for null,
+           else base64) and its address (the remainder past the eighth tab, navigable.c's grammar). */
+        const char *f = strchr(op + 15, '\t'), *at[8];
 
+        CHECKF(f != NULL, "a document.fetch op carries nothing after the incoming Document's name: `%.80s`", op);
+        f++;
         for (int t = 0; t < 8; t++) {
             at[t] = f;
             f = strchr(f, '\t');

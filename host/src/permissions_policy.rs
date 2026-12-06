@@ -72,6 +72,16 @@ impl InheritedPolicy {
         Ok(Some(InheritedPolicy { enabled }))
     }
 
+    /// Each feature enabled in either policy: what a document may hold when the zone cannot tell which of two
+    /// records is its own.
+    pub fn either(self, other: InheritedPolicy) -> InheritedPolicy {
+        let mut enabled = self.enabled;
+        for (on, o) in enabled.iter_mut().zip(other.enabled) {
+            *on |= o;
+        }
+        InheritedPolicy { enabled }
+    }
+
     /// The record's text, in the engine's order.
     pub fn serialize(&self) -> String {
         FEATURES

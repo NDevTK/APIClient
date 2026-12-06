@@ -551,12 +551,11 @@ static void navigable_announce_open(JSContext *ctx, uint32_t child, JSValueConst
    provisions from the response it holds, or loads the address for `-`, and derives the principal from its own
    load (SECURITY.md). A top-level traversable has no parent, container or ancestor list, and its environments'
    top-level creation URL is its own address, so the zone derives those rather than being sent them. */
-static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, const char *url,
-                                 const Origin *origin, SandboxFlags final_sandbox_flags, const char *provenance,
+static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, uint32_t incoming,
+                                 const char *url, const Origin *origin, SandboxFlags final_sandbox_flags, const char *provenance,
                                  const char *driven, const char *pinned, const char *issuer, const char *held,
                                  const char *method, const char *content_type, const char *body)
 {
-    uint32_t incoming;
     char *op;
 
     DCHECK(url != NULL && *url && origin != NULL && !child_in_this_agent(origin),
@@ -572,9 +571,7 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
     DCHECK(held != NULL && *held && !strchr(held, '\t'),
            "a navigation was sent to a peer with no held-response token — the zone's `peer` answer names one, "
            "and a load that asked the zone nothing states `-`");
-    /* The incoming Document's NAME is minted here, from the document it supersedes, and deliberately not
-       adopted: this agent does not host it (solver/world.h). */
-    incoming = world_mint_doc(window_proxy_doc(proxy));
+    /* The incoming Document's name is never adopted here: this agent does not host it (solver/world.h). */
     {
         /* §7.2.2.4's opener survives the navigation (only §7.1.3.2's swap severs it). This is the engine's
            claim; the zone provisions the peer's opener from its own record of who created the navigable. */
@@ -885,12 +882,12 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
  * was discarded and the navigable materialized empty; the test timed out waiting for a message from a document
  * that was never loaded. The address travels with the job.
  *
- * WHAT THE NAVIGABLE'S STATE STILL DECIDES IS ITS DOCUMENT'S IDENTITY, and only that. A navigable with a
- * realm already is being NAVIGATED, and §7.4.2.2 supersedes a document, so the new one gets a NEW name — the
- * world registry names documents rather than navigables, and a flow parked in the superseded one must still be
- * able to say where it is. A navigable with no realm yet is receiving its FIRST document, whose name §7.4
- * already minted and adopted when it created the navigable. Either way the realm is built at the job's address
- * and all five facts of the binding move together.
+ * A navigation supersedes its navigable's document (§7.4.2.2), so the Document a fetch creates gets a new name,
+ * minted when the fetch is asked so the zone records its response under it — the world registry names documents
+ * rather than navigables, and a flow parked in the superseded one must still be able to say where it is. Only a
+ * destination that fetches nothing into a navigable with no realm yet takes the name §7.4 minted and adopted
+ * when it created the navigable. Either way the realm is built at the job's address and all five facts of the
+ * binding move together.
  *
  * THE CALLEE IS MINTED IN THE ENQUEUING REALM. A C function runs in the realm that DEFINED it, and this one
  * reads §7.2.6's inherited policy off `ctx` — one held in a static would clone the wrong document's. */
@@ -962,6 +959,8 @@ enum {
     NAV_LOAD_ARG_SANDBOX_FLAGS,                /* §7.4.2.1's targetSnapshotParams' sandboxing flags (uint32) */
     NAV_LOAD_ARG_NAVIGATION_ID,                /* §7.4.2.2's navigationId, which the navigable's ongoing
                                                   navigation (§7.4.2.5) was set to when the load was enqueued */
+    NAV_LOAD_ARG_INCOMING_DOCUMENT,            /* the incoming Document's world name, minted when the fetch is
+                                                  asked and stated on it; JS_NULL until then */
     NAV_LOAD_ARG_COUNT
 };
 
@@ -1006,15 +1005,34 @@ static int g_nav_load_stepid = -1;
 
 /* The response task's callee: a fresh closure of this machine over the running job's captures, so the response
    re-enters at its fetch stage with every operand the job was enqueued with. */
-static JSValue nav_load_response_closure(JSContext *ctx, const NavLoadState *s)
+static JSValue nav_load_response_closure(JSContext *ctx, const NavLoadState *s, uint32_t incoming)
 {
     JSValueConst data[NAV_LOAD_ARG_COUNT];
-    JSValue fn;
+    JSValue fn, name = JS_NewString(ctx, world_doc_name(incoming));
 
+    CHECK(!JS_IsException(name), "navigable: OOM naming the incoming Document on the load's response task");
+    DCHECK(JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_INCOMING_DOCUMENT)),
+           "a document load asked its fetch twice — the job task mints the incoming Document's name once");
     for (int i = 0; i < NAV_LOAD_ARG_COUNT; i++) data[i] = nav_load_arg(s, i);
+    data[NAV_LOAD_ARG_INCOMING_DOCUMENT] = name;
     fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 1, NAV_LOAD_ARG_COUNT, data);
+    JS_FreeValue(ctx, name);
     CHECK(!JS_IsException(fn), "the document load's response task could not be allocated");
     return fn;
+}
+
+/* The incoming Document the fetch named, on the response task. */
+static uint32_t nav_load_incoming(JSContext *ctx, const NavLoadState *s)
+{
+    const char *name = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INCOMING_DOCUMENT));
+    uint32_t doc;
+
+    DCHECK(nav_load_responded(s) && JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_INCOMING_DOCUMENT)),
+           "a document load read its incoming Document outside the response task its fetch named one on");
+    CHECK(name != NULL, "navigable: OOM reading the incoming Document's name off the load's response task");
+    doc = world_doc_intern(name);
+    JS_FreeCString(ctx, name);
+    return doc;
 }
 
 /* HTML §7.4.5 "Populating a session history entry"'s create navigation params by fetching: the request's
@@ -1241,9 +1259,15 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     const char *ctype = NULL;
     char *b64 = NULL;
 
+    /* The incoming Document's name, minted from the document it supersedes: the one the fetch stated, or a new
+       one for a destination that fetched nothing. */
+    const uint32_t incoming = JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_INCOMING_DOCUMENT))
+                                  ? world_mint_doc(window_proxy_doc(proxy))
+                                  : nav_load_incoming(ctx, s);
+
     if (!strcmp(held, "-")) nav_post_resource(ctx, s, &ctype, &b64);
-    nav_navigate_to_peer(ctx, proxy, nav_load_navigation_id(ctx, s), addr, origin, flags, m.provenance, m.driven,
-                         m.pinned, iss, held, strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
+    nav_navigate_to_peer(ctx, proxy, nav_load_navigation_id(ctx, s), incoming, addr, origin, flags, m.provenance,
+                         m.driven, m.pinned, iss, held, strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
                          strcmp(held, "-") || !b64 ? "-" : b64);
     free(b64);
     if (ctype) JS_FreeCString(ctx, ctype);
@@ -1474,9 +1498,13 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        arrives, and a request the zone refuses is §7.4.5's network error, which leaves it there. */
     if (fetches && !nav_load_responded(s)) {
         JSValue deliver;
-        /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB>
-           <method><TAB><content-type><TAB><body><TAB><url>` — the address last, as on the pending line, so every
-           other token comes first and the URL is the remainder. The provenance says what the load is evidence of,
+        /* `document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB>
+           <referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><url>` — the address last, as on the
+           pending line, so every other token comes first and the URL is the remainder. The document is the name
+           of the Document this navigation creates if its response is this agent's, minted here from the
+           navigable's active document so the zone records the response's policies under it (host/src/
+           requests.rs); a navigation supersedes its navigable's document, so the name is always new, even for
+           a navigable whose initial about:blank has no realm yet. The provenance says what the load is evidence of,
            the drive mark whose act it is and the witness mark whether its path chose a value; the host decides
            from all three. The destination and referrer policy are §7.4.5's request's. The method, content-type
            and body are §7.4.5 step 6's: `GET`, the empty string and `-` without a POST resource, else `POST`, its
@@ -1484,19 +1512,22 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         const NavMarks m = nav_path_marks();
         char *dest = nav_request_destination(ctx, proxy);
         char *refpol = nav_request_referrer_policy(ctx, s);
+        const uint32_t incoming = world_mint_doc(window_proxy_doc(proxy));
+        const char *incoming_name = world_doc_name(incoming);
         const char *ctype = NULL;
         char *b64 = NULL;
         char *op;
 
         nav_post_resource(ctx, s, &ctype, &b64);                                       /* §7.4.5 step 6 */
-        op = lexbor_malloc(strlen(addr) + strlen(m.provenance) + strlen(m.driven) + strlen(m.pinned) + strlen(dest) +
-                           strlen(refpol) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 40);
+        op = lexbor_malloc(strlen(incoming_name) + strlen(addr) + strlen(m.provenance) + strlen(m.driven) +
+                           strlen(m.pinned) + strlen(dest) + strlen(refpol) + (ctype ? strlen(ctype) : 0) +
+                           (b64 ? strlen(b64) : 1) + 40);
         CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");
-        sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", m.provenance, m.driven, m.pinned, dest,
-                refpol, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", addr);
+        sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", incoming_name, m.provenance, m.driven,
+                m.pinned, dest, refpol, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", addr);
         /* §7.4.2.2 step 24.9's populate fetches in parallel, so this task ends here and the agent runs on. The
            answer lands at its due point as a task of this flow, which is the closure's other entry. */
-        deliver = nav_load_response_closure(ctx, s);
+        deliver = nav_load_response_closure(ctx, s, incoming);
         engine_host_request_async(ctx, op, deliver);
         JS_FreeValue(ctx, deliver);
         free(op);
@@ -2010,7 +2041,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            being built and this list is asked of the finished params — and a swapped navigation creates no
            Document in this heap for the check to be about. */
         if (fetches) nav_check_embedder_policy_adherence(ctx, proxy, policy.embedder);
-        if (window_proxy_materialized(proxy)) {
+        if (fetches) {
+            doc = nav_load_incoming(ctx, s);   /* the name the fetch stated */
+            world_doc_adopt(doc);
+        } else if (window_proxy_materialized(proxy)) {
             doc = world_mint_doc(window_proxy_doc(proxy));
             world_doc_adopt(doc);
         } else {
@@ -2456,6 +2490,7 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     argv[NAV_LOAD_ARG_INITIATOR_DOCUMENT] = initdoc;
     argv[NAV_LOAD_ARG_SANDBOX_FLAGS] = JS_NewUint32(ctx, target_sandbox_flags);
     argv[NAV_LOAD_ARG_NAVIGATION_ID] = JS_NewUint32(ctx, navigation_id);
+    argv[NAV_LOAD_ARG_INCOMING_DOCUMENT] = JS_NULL;
     fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 0, COUNTOF(argv), argv);
     CHECK(!JS_IsException(fn), "the document-load job's callee could not be allocated");
     JS_EnqueueCallTask(ctx, fn, 0, NULL, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.2 step 24.3's task */

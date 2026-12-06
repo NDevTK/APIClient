@@ -25,6 +25,7 @@ use apiclient_zone::xhr_send::XhrSend;
 
 use crate::fetch::{FetchId, FetchRequest, Outcome, ZoneFetch, isomorphic, origin_of_url};
 use crate::pay::{reach_word, referrer_of};
+use crate::permissions_policy::DeclaredPolicy;
 use crate::registry::{InstanceId, Registry, Seated, serialized_origin};
 
 /// An answer the zone owes an instance, written before its next step: a rendezvous's reply, answer or refusal
@@ -117,8 +118,9 @@ impl Rendezvous {
 }
 
 enum Kind {
-    /// HTML §7.4.5's document fetch; its response is held for the instance that builds its Document.
-    Document,
+    /// HTML §7.4.5's document fetch for the Document the instance named; its response is held for the instance
+    /// that builds that Document.
+    Document(String),
     /// XHR §3.5.6 The send() method's fetch.
     Xhr,
 }
@@ -173,8 +175,10 @@ impl Held {
     }
 }
 
-/// `document.fetch`'s nine fields after the verb, address last (core/frame/navigable.c's §7.4 step 14 request).
+/// `document.fetch`'s ten fields after the verb, address last (core/frame/navigable.c's §7.4 step 14 request).
 struct DocumentFetch<'a> {
+    /// The name of the Document the navigation creates if its response is the instance's.
+    document: &'a str,
     provenance: Reach,
     driven: Driven,
     pinned: Pinned,
@@ -189,9 +193,15 @@ struct DocumentFetch<'a> {
 const NAVIGATION_DESTINATIONS: &[&str] = &["document", "iframe", "frame", "embed", "object"];
 
 fn parse_document_fetch(args: &str) -> Result<DocumentFetch<'_>, String> {
+    let (document, args) = args
+        .split_once('\t')
+        .ok_or("no field after the document's name")?;
+    if document.is_empty() {
+        return Err("no document name".to_owned());
+    }
     let f: Vec<&str> = args.splitn(9, '\t').collect();
     if f.len() != 9 {
-        return Err(format!("{} fields where the record has nine", f.len()));
+        return Err(format!("{} fields where the record has ten", f.len() + 1));
     }
     let provenance = match f[0] {
         "observed" => Reach::Observed,
@@ -236,6 +246,7 @@ fn parse_document_fetch(args: &str) -> Result<DocumentFetch<'_>, String> {
         return Err("no address".to_owned());
     }
     Ok(DocumentFetch {
+        document,
         provenance,
         driven,
         pinned,
@@ -321,6 +332,13 @@ pub fn answer(
     let d = parse_document_fetch(args)
         .map_err(|e| EngineFailure(format!("a document.fetch request states {e}: {op:?}")))?;
     contract(d.provenance, d.driven, d.pinned)?;
+    // The response is recorded under the name the instance states for the Document it creates, which must be
+    // minted below one of its documents and not be one the zone seated.
+    if !reg.mintable(at, d.document) {
+        let token = "blocked-asker:document-not-minted";
+        say(req, verb, d.url, "declined", token);
+        return Ok(Asked::Now(decline(req, token)));
+    }
     let doc = &seated.record;
     let reach = reach_word(doc.record.reach);
     // HTML §7.4.2.2 Beginning navigation's request: mode `navigate`, credentials `include`, its referrer the
@@ -372,7 +390,7 @@ pub fn answer(
             req,
             reach,
             url: d.url.to_owned(),
-            kind: Kind::Document,
+            kind: Kind::Document(d.document.to_owned()),
         },
     ))
 }
@@ -381,12 +399,12 @@ pub fn answer(
 pub fn answered(
     r: Rendezvous,
     outcome: Outcome,
-    reg: &Registry,
+    reg: &mut Registry,
     held: &mut Held,
     at: InstanceId,
 ) -> Owed {
     let verb = match r.kind {
-        Kind::Document => "document.fetch",
+        Kind::Document(_) => "document.fetch",
         Kind::Xhr => "xhr.send",
     };
     let (req, reach, url) = (r.req, r.reach, r.url.as_str());
@@ -424,7 +442,7 @@ pub fn answered(
             response.how
         ),
     );
-    if let Kind::Xhr = r.kind {
+    let Kind::Document(document) = r.kind else {
         return Owed::HostReply {
             req,
             how: response.how,
@@ -432,7 +450,7 @@ pub fn answered(
             meta: response.record_json(),
             body: Some(response.body),
         };
-    }
+    };
     let response = HeldResponse {
         instance: at,
         address: url.to_owned(),
@@ -456,6 +474,16 @@ pub fn answered(
         )
     }));
     let in_agent = reg.origin(at).is_some_and(|o| *o == dest);
+    if in_agent {
+        // Permissions Policy §9.1 over the response, recorded under the name of the Document it creates here.
+        let headers = response.headers.iter().map(|h| (&h.name[..], &h.value[..]));
+        reg.record_minted(
+            at,
+            &document,
+            dest.clone(),
+            DeclaredPolicy::from_response(headers, &dest),
+        );
+    }
     let how = response.how;
     let (record, body) = (response.record.clone(), response.body.clone());
     let token = held.hold(response);
@@ -570,25 +598,37 @@ mod tests {
     #[test]
     fn document_fetch_grammar() {
         let d = parse_document_fetch(
-            "derived\tdriven\tunpinned\tdocument\tunsafe-url\tGET\t\t-\thttps://a.test/",
+            "d1.1-0123456789abcdef\tderived\tdriven\tunpinned\tdocument\tunsafe-url\tGET\t\t-\thttps://a.test/",
         )
         .unwrap();
+        assert_eq!(d.document, "d1.1-0123456789abcdef");
         assert_eq!(d.url, "https://a.test/");
         assert!(d.post.is_none());
         let p = parse_document_fetch(
-            "observed\tundriven\tpinned\tiframe\t\tPOST\ttext/plain\tYQ==\thttps://a.test/x\ty",
+            "d\tobserved\tundriven\tpinned\tiframe\t\tPOST\ttext/plain\tYQ==\thttps://a.test/x\ty",
         )
         .unwrap();
         assert_eq!(p.post.unwrap().1, b"a");
         assert_eq!(p.url, "https://a.test/x\ty");
-        assert!(parse_document_fetch("derived\tdriven\tunpinned\tdocument\t\tGET\t\t-").is_err());
         assert!(
-            parse_document_fetch("derived\tdriven\tunpinned\tscript\t\tGET\t\t-\thttps://a.test/")
-                .is_err()
+            parse_document_fetch("d\tderived\tdriven\tunpinned\tdocument\t\tGET\t\t-").is_err()
+        );
+        // The pre-name grammar: its provenance read as the name leaves nine fields.
+        assert!(
+            parse_document_fetch(
+                "derived\tdriven\tunpinned\tdocument\t\tGET\t\t-\thttps://a.test/"
+            )
+            .is_err()
         );
         assert!(
             parse_document_fetch(
-                "derived\tdriven\tunpinned\tdocument\t\tGET\tx\t-\thttps://a.test/"
+                "d\tderived\tdriven\tunpinned\tscript\t\tGET\t\t-\thttps://a.test/"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_document_fetch(
+                "d\tderived\tdriven\tunpinned\tdocument\t\tGET\tx\t-\thttps://a.test/"
             )
             .is_err()
         );

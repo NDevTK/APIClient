@@ -120,6 +120,10 @@ struct Instance {
     /// (navigable.c's child_in_this_agent).
     origin: Origin,
     documents: Vec<Seated>,
+    /// The documents the instance minted and the zone fetched for (`document.fetch`), by name: the origin and
+    /// Permissions Policy §9.1 declared policy of each response the zone answered under the name. A name
+    /// re-minted by a sibling timeline is the same creation stated again, so a name may hold several.
+    minted: BTreeMap<String, Vec<(Origin, DeclaredPolicy)>>,
 }
 
 /// The browsing context groups' agent clusters and the instances that hold them: the person's top-level
@@ -284,6 +288,7 @@ impl Registry {
                 group,
                 origin,
                 documents: Vec::new(),
+                minted: BTreeMap::new(),
             },
         );
     }
@@ -339,6 +344,70 @@ impl Registry {
             }
             n = name_parent(n)?;
         }
+    }
+
+    /// Whether instance `id` may name a document it creates `name`: minted below a document of the instance, and
+    /// not a document the zone seated.
+    pub fn mintable(&self, id: InstanceId, name: &str) -> bool {
+        name_parent(name).is_some_and(|p| self.asker(id, p).is_some())
+            && self.seated(name).is_none()
+    }
+
+    /// Instance `id`'s fetch for the document `name` it minted was answered with a response of `origin` whose
+    /// header list declares `declared`; `name` is one mintable answered.
+    pub fn record_minted(
+        &mut self,
+        id: InstanceId,
+        name: &str,
+        origin: Origin,
+        declared: DeclaredPolicy,
+    ) {
+        let inst = self.instances.get_mut(&id).unwrap_or_else(|| {
+            panic!("a response was recorded for instance {id:?}, which the registry does not hold")
+        });
+        inst.minted
+            .entry(name.to_owned())
+            .or_default()
+            .push((origin, declared));
+    }
+
+    /// Permissions Policy §4.2's policies the zone records for the document `name` of instance `id`, each beside
+    /// its document's origin: a seated document's own; each response recorded under a minted name, with the
+    /// inherited policy of the seated document it was minted below; and for any other name minted below a
+    /// seated document, that document's inherited policy alone. None for a name the instance's records do not
+    /// account for.
+    /// Named residual. Not covered: the declared policies of a minted document's frame ancestors within the
+    /// instance, and of a document no fetch created (an initial about:blank, an `about:` or srcdoc load, a
+    /// `javascript:` result), which the instance does not state. Next diff: the engine states each navigable it
+    /// creates and each document no fetch made, and the zone answers a name only from what was stated. Its
+    /// absence shows as a child holding a feature a same-instance ancestor's header disabled, under an instance
+    /// that misstates §9.5.
+    pub fn policies(&self, id: InstanceId, name: &str) -> Option<Vec<(Origin, DocumentPolicy)>> {
+        let seated = self.asker(id, name)?;
+        if seated.record.name == name {
+            return Some(vec![(seated.record.origin.clone(), seated.policy())]);
+        }
+        let inherited = seated.navigable.inherited_policy();
+        let recorded = self.instances.get(&id).and_then(|i| i.minted.get(name));
+        Some(match recorded {
+            Some(responses) => responses
+                .iter()
+                .map(|(o, d)| {
+                    let policy = DocumentPolicy {
+                        inherited,
+                        declared: d.clone(),
+                    };
+                    (o.clone(), policy)
+                })
+                .collect(),
+            None => {
+                let policy = DocumentPolicy {
+                    inherited,
+                    declared: DeclaredPolicy::default(),
+                };
+                vec![(seated.record.origin.clone(), policy)]
+            }
+        })
     }
 
     /// The opener the zone's record allows a navigation minting `minted` in instance `id` to carry: the record of
