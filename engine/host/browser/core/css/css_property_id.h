@@ -55,8 +55,7 @@ typedef enum {
  * its own rule. `baseline-shift` (css-inline-3 §4.2.3 "Post-Alignment Shift: the baseline-shift longhand") and
  * `flex-basis` (css-flexbox-1 §7.2.3 "The flex-basis property") take the first rows' rule whole but are neither
  * box-model lengths nor limits: a baseline shift's percentage refers to the used `line-height`, which no cascade
- * step holds, so it survives to the computed value; a flex basis adds `content` to `width`'s keywords. The gaps
- * are css-gaps-1 §2.1's "specified keyword, else a computed <length-percentage> value".
+ * step holds, so it survives to the computed value; a flex basis adds `content` to `width`'s keywords.
  * Each KEYWORD row's property states `Computed value: specified keyword`, or `specified value` over a
  * keyword-only grammar, and is held as its ID; css_keyword.c cites the property with its set. The overflow axes'
  * one value-to-value rule is css_computed_value.c's cv_keyword. */
