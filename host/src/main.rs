@@ -402,7 +402,8 @@ fn window_main() -> ! {
                             show_panel: Box::new(show_panel),
                             panel: (to_panel, panel_inputs),
                             layout: Box::new(layout),
-                            confirm: (Box::new(confirm), answers),
+                            confirm: Box::new(confirm),
+                            answers,
                             environment,
                             acts,
                             waker: to_window,
@@ -563,10 +564,8 @@ struct Window {
     ),
     layout: Box<dyn FnMut(bool)>,
     /// The window's sink for the confirmation it draws, and the person's answers.
-    confirm: (
-        Box<dyn FnMut(Option<confirmation::Confirmation>)>,
-        std::sync::mpsc::Receiver<confirmation::Answer>,
-    ),
+    confirm: Box<dyn FnMut(Option<confirmation::Confirmation>)>,
+    answers: std::sync::mpsc::Receiver<confirmation::Answer>,
     /// The person's environment lines (environment.rs).
     environment: ui::Environments,
     /// The person's acts in the page's area, and where the zone hands back its pump's waker for them.
@@ -704,8 +703,8 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
                 intents: panel_intents,
                 layout: w.layout,
                 slots,
-                confirm: w.confirm.0,
-                answers: w.confirm.1,
+                confirm: w.confirm,
+                answers: w.answers,
             },
         );
     }
