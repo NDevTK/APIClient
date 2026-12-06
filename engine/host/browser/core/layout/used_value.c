@@ -11,6 +11,7 @@
 #include "core/css/container_selector.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/css/css_logical.h"
 #include "core/css/css_property_applies.h"
 #include "core/css/css_style_declaration.h"
 #include "core/dom/document.h"
@@ -2148,7 +2149,7 @@ static lxb_dom_element_t *uv_root_element(lxb_dom_element_t *el)
     return el;
 }
 
-bool used_value_containing_block_is_rtl(lxb_dom_element_t *el)
+lxb_dom_element_t *used_value_containing_block_mode_element(lxb_dom_element_t *el)
 {
     UvCb cb = uv_cb(el);
     /* §10.1's THIRD case takes the FIRST case's sentence with it, and that is a derivation rather than a
@@ -2161,7 +2162,21 @@ bool used_value_containing_block_is_rtl(lxb_dom_element_t *el)
        reads the ancestor whose content edge it is: `direction` is INHERITED (css-writing-modes-4 §2.1
        "Specifying Directionality: the direction property", `Inherited: yes`), and one element's principal
        box carries one computed value of it whichever of its edges the rectangle is drawn at. */
-    return css_computed_keyword_is(no_box ? uv_root_element(el) : cb.element, "direction", CSS_KEYWORD_RTL);
+    return no_box ? uv_root_element(el) : cb.element;
+}
+
+bool used_value_containing_block_is_rtl(lxb_dom_element_t *el)
+{
+    return css_computed_keyword_is(used_value_containing_block_mode_element(el), "direction", CSS_KEYWORD_RTL);
+}
+
+bool used_value_containing_block_ends_at_leading(lxb_dom_element_t *el, bool vertical)
+{
+    lxb_dom_element_t *mode = used_value_containing_block_mode_element(el);
+    CssLogicalAxis axis = css_logical_axis_is_vertical(mode, CSS_LOGICAL_AXIS_BLOCK) == vertical
+                              ? CSS_LOGICAL_AXIS_BLOCK : CSS_LOGICAL_AXIS_INLINE;
+
+    return css_logical_side_of(mode, axis, true) == (vertical ? CSS_PHYSICAL_TOP : CSS_PHYSICAL_LEFT);
 }
 
 /* css-sizing-3 §3.2.1 "“Behaving as auto”" — THE QUESTION CSS 2.1 ASKS AS "a computed value of `auto`", ASKED
@@ -3029,8 +3044,8 @@ static CssPx uv_margin(lxb_dom_element_t *el, const char *name, const char *oppo
            roles swapped, which is a recursion with no base case. */
         if (!vertical && box == UV_BOX_BLOCK_FLOW && !uv_len_is_auto(*size_len) &&
             !css_computed_length_is(el, opposite, CSS_KEYWORD_AUTO)) {
-            bool rtl = used_value_containing_block_is_rtl(el);
-            bool ignored = strcmp(name, rtl ? "margin-left" : "margin-right") == 0;
+            bool ignored = strcmp(name, used_value_containing_block_ends_at_leading(el, false) ? "margin-left"
+                                                                                               : "margin-right") == 0;
 
             DCHECK(strcmp(name, "margin-left") == 0 || strcmp(name, "margin-right") == 0,
                    "§10.3.3's over-constrained case was reached for a margin that is not one of the two the "
@@ -4184,10 +4199,12 @@ static UvAbs uv_abs_solve(lxb_dom_element_t *el, CssLength size_len, bool vertic
                equal values". §10.3.7
                adds an exception §10.6.4 deliberately does not: "unless this would make them negative, in
                which case when direction of the containing block is `ltr` (`rtl`), set `margin-left`
-               (`margin-right`) to zero and solve for `margin-right` (`margin-left`)". A vertical axis has no
-               such arm and a shared one would have invented it. */
-            if (!vertical && slack.px < 0.0) {
-                if (used_value_containing_block_is_rtl(el)) {
+               (`margin-right`) to zero and solve for `margin-right` (`margin-left`)". The block axis has no
+               such arm and a shared one would have invented it; the inline axis is the containing block's. */
+            if (css_logical_axis_is_vertical(used_value_containing_block_mode_element(el), CSS_LOGICAL_AXIS_INLINE) ==
+                    vertical &&
+                slack.px < 0.0) {
+                if (used_value_containing_block_ends_at_leading(el, vertical)) {
                     r.m_after = css_px(0.0);
                     r.m_before = slack;
                 } else {
@@ -4219,7 +4236,7 @@ static UvAbs uv_abs_solve(lxb_dom_element_t *el, CssLength size_len, bool vertic
                declared one is dropped out of the equation entirely rather than corrected by the slack. The
                two spellings agree in real arithmetic and not in IEEE, and only this one cannot leave an ulp
                of a declared offset in a coordinate every descendant is placed against. */
-            if (!vertical && used_value_containing_block_is_rtl(el))
+            if (used_value_containing_block_ends_at_leading(el, vertical))
                 r.before = css_px_sub(css_px_sub(css_px_sub(free_space, fixed), content), r.after);
             else
                 r.after = css_px_sub(css_px_sub(css_px_sub(free_space, r.before), fixed), content);
@@ -5440,7 +5457,7 @@ static CssPx uv_rel_pair(lxb_dom_element_t *el, bool vertical, bool laid_out)
     /* OVER-CONSTRAINED: "If neither 'left' nor 'right' is 'auto', the position is over-constrained, and one of
        them has to be ignored." The horizontal arm reads the CONTAINING BLOCK's `direction` and the vertical
        arm has no such sentence — see the note above `used_value_inset_length_px`. */
-    if (!vertical && used_value_containing_block_is_rtl(el))
+    if (used_value_containing_block_ends_at_leading(el, vertical))
         return css_px_sub(css_px(0.0), uv_rel_member(el, trail, vertical, laid_out));
     return uv_rel_member(el, lead, vertical, laid_out);
 }

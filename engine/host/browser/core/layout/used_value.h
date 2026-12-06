@@ -481,12 +481,22 @@ bool used_value_width_ask(lxb_dom_element_t *el);
    definite. Asserts `el` is not an inline box, which `width` does not apply to. */
 bool used_value_width_is_definite(lxb_dom_element_t *el);
 
-/* The same rectangle's `direction`, true for `rtl`. §10.3.3's over-constrained case ("if the 'direction'
-   property of the containing block has the value 'ltr', the specified value of 'margin-right' is ignored") and
-   CSS 2 §9.4.1's horizontal placement ("each box's left outer edge touches the left edge of the containing
-   block (for right-to-left formatting, right edges touch)") name the containing block's value, not the box's.
-   A separate entry because §10.1's first case has no box and answers in its own sentence: "the 'direction'
-   property of the initial containing block is the same as for the root element". */
+/* The element whose writing mode and direction govern `el`'s placement in its containing block
+   (css-writing-modes-4 §7.4 "Flow-Relative Mappings": "the writing mode of the containing block of the box"):
+   the containing block's element, or the root element for §10.1's initial containing block ("the 'direction'
+   property of the initial containing block is the same as for the root element") and the layout viewport. */
+lxb_dom_element_t *used_value_containing_block_mode_element(lxb_dom_element_t *el);
+
+/* That element's `direction`, true for `rtl`: which line-relative side (css-writing-modes-4 §6.3) is the
+   inline-start one, in any writing mode, as css-page-floats-3's `clear: inline-start` reads it. */
 bool used_value_containing_block_is_rtl(lxb_dom_element_t *el);
+
+/* Whether `el`'s containing block ends, on the physical axis `vertical`, at that axis's leading side (top or
+   left): css-writing-modes-4 §6.4 maps the end of whichever abstract axis lies on it there, in the writing mode
+   §7.4 names. CSS 2's over-constrained rules drop the member on that side (§10.3.3: "if the 'direction' property
+   of the containing block has the value 'ltr', the specified value of 'margin-right' is ignored"; §10.6.4
+   ignores `bottom`), and §9.4.1 puts a box against the opposite one ("for right-to-left formatting, right edges
+   touch"). In `horizontal-tb` it is `rtl` on the horizontal axis and false on the vertical one. */
+bool used_value_containing_block_ends_at_leading(lxb_dom_element_t *el, bool vertical);
 
 #endif

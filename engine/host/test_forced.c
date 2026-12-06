@@ -52078,6 +52078,7 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
     CssKeyword wm_v, wm_h, to_v, to_up;
     unsigned held = 0;
     bool vblock, vinline, hblock, hinline, armed;
+    unsigned sides = 0;
 
     LayoutJob *job;
 
@@ -52191,6 +52192,33 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
            "and which would make css-writing-modes-4 §6.1's two measurements one",
            vblock ? 1 : 0, vinline ? 1 : 0, hblock ? 1 : 0, hinline ? 1 : 0);
 
+    /* 6. The side rows through `css_logical_side_of`, which core/layout/used_value.c's containing-block end side
+       reads: `vertical-rl` under `ltr` and `rtl` against `horizontal-tb`, every answer a cell of §6.4. */
+    {
+        static const struct { int el; CssLogicalAxis axis; bool end; CssPhysicalSide want; } SIDE[] = {
+            { 0, CSS_LOGICAL_AXIS_BLOCK, false, CSS_PHYSICAL_RIGHT },
+            { 0, CSS_LOGICAL_AXIS_BLOCK, true, CSS_PHYSICAL_LEFT },
+            { 0, CSS_LOGICAL_AXIS_INLINE, false, CSS_PHYSICAL_TOP },
+            { 0, CSS_LOGICAL_AXIS_INLINE, true, CSS_PHYSICAL_BOTTOM },
+            { 1, CSS_LOGICAL_AXIS_INLINE, false, CSS_PHYSICAL_BOTTOM },
+            { 1, CSS_LOGICAL_AXIS_INLINE, true, CSS_PHYSICAL_TOP },
+            { 2, CSS_LOGICAL_AXIS_BLOCK, false, CSS_PHYSICAL_TOP },
+            { 2, CSS_LOGICAL_AXIS_BLOCK, true, CSS_PHYSICAL_BOTTOM },
+            { 2, CSS_LOGICAL_AXIS_INLINE, false, CSS_PHYSICAL_LEFT },
+            { 2, CSS_LOGICAL_AXIS_INLINE, true, CSS_PHYSICAL_RIGHT },
+        };
+        lxb_dom_element_t *const of[] = { vert, vrtl, horz };
+        unsigned k;
+
+        for (k = 0; k < sizeof SIDE / sizeof SIDE[0]; k++) {
+            CssPhysicalSide got = css_logical_side_of(of[SIDE[k].el], SIDE[k].axis, SIDE[k].end);
+
+            CHECKF(got == SIDE[k].want, "css-writing-modes-4 §6.4's side row %u answered physical side %d where "
+                   "the table gives %d", k, (int)got, (int)SIDE[k].want);
+            sides++;
+        }
+    }
+
     /* AND OUT AGAIN: core/layout/line_box.c refuses a box whose computed `writing-mode` is not `horizontal-tb`,
        so a vertical element still in this document would abort the next row that paints it. The discard
        destroys every one, so no later walk can reach them. */
@@ -52209,8 +52237,8 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
        printed because every other field is conditional on them: a row reading `horizontal-tb` twice would be
        sixteen agreements about one column, and the arming check above is what makes that unreachable. */
     printf("@LOGICALWM subject=vertical-rl control=horizontal-tb cells=%u vblock=%d vinline=%d hblock=%d "
-           "hinline=%d\n",
-           held, vblock ? 1 : 0, vinline ? 1 : 0, hblock ? 1 : 0, hinline ? 1 : 0);
+           "hinline=%d sides=%u\n",
+           held, vblock ? 1 : 0, vinline ? 1 : 0, hblock ? 1 : 0, hinline ? 1 : 0, sides);
 }
 
 /* css-position-3 §2.1's containing block formed by an inline ancestor, over

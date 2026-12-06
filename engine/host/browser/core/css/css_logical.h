@@ -142,17 +142,16 @@ typedef enum {
  * the CONTAINING BLOCK. This entry cannot answer that for its caller without walking to a containing block,
  * and core/layout/used_value.c already owns that walk — a second one here would be the two-copies shape whose
  * halves are free to disagree about which box establishes a rectangle. So each caller names the element it
- * passes and says which of §7.4's two rules chose it.
- *
- * WHAT IS NOT COVERED — §6.4's SIDE rows are not exported, only its DIMENSION rows. A PLACEMENT question
- * (`which physical edge is this box's block-start margin`) needs the side half, and core/layout/block_flow.c,
- * core/layout/flow_position.c and core/layout/line_box.c each name it. WHAT THE NEXT DIFF BUILDS: the side
- * twin of this entry over `logical_physical_role`'s existing side arm, landed with the first placement caller
- * that reads it, because a mapping with no reader answers nothing and cannot be wrong where anyone would see.
- * HOW ITS ABSENCE WOULD SHOW: a layout component asked for a flow-relative edge has no entry to call, so it
- * reads a physical property name directly and refuses any writing mode that would make the two differ — which
- * is what every such site in this tree is observed to do at its own entry. */
+ * passes and says which of §7.4's two rules chose it. */
 bool css_logical_axis_is_vertical(lxb_dom_element_t *el, CssLogicalAxis axis);
+
+/* The four physical sides, in css-writing-modes-4 §6.4's order of `top`, `right`, `bottom`, `left`. */
+typedef enum { CSS_PHYSICAL_TOP = 0, CSS_PHYSICAL_RIGHT, CSS_PHYSICAL_BOTTOM, CSS_PHYSICAL_LEFT } CssPhysicalSide;
+/* The physical side the start (`end` false) or end of `axis` maps to on `el`, through css-writing-modes-4 §6.4
+   "Abstract-to-Physical Mappings"' side rows: the block sides by the writing mode alone (§6.2's Note), the
+   inline sides by it and the direction. `el` is the element whose writing mode governs, which §7.4
+   "Flow-Relative Mappings" chooses and the caller names, as for `css_logical_axis_is_vertical`. */
+CssPhysicalSide css_logical_side_of(lxb_dom_element_t *el, CssLogicalAxis axis, bool end);
 
 /* The table's own invariants, asserted once per instance beside the shorthand table's. */
 void css_logical_init(void);

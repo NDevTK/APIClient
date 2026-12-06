@@ -38,6 +38,9 @@ typedef enum {
 #define LG_IS_PHYSICAL(r) ((r) <= LG_LEFT || (r) == LG_HORIZONTAL || (r) == LG_VERTICAL)
 #define LG_IS_SIDE(r)     ((r) <= LG_INLINE_END)
 #define LG_ABSTRACT_SIDE_AT(r) ((unsigned)((r) - LG_BLOCK_START))   /* 0..3, the side table's column index */
+_Static_assert((int)CSS_PHYSICAL_TOP == (int)LG_TOP && (int)CSS_PHYSICAL_RIGHT == (int)LG_RIGHT &&
+                   (int)CSS_PHYSICAL_BOTTOM == (int)LG_BOTTOM && (int)CSS_PHYSICAL_LEFT == (int)LG_LEFT,
+               "css_logical.h's physical sides and the table's physical roles are one order");
 
 /* css-writing-modes-4 §6.4 "Abstract-to-Physical Mappings" — THE TABLE, transcribed cell by cell from its
    eight columns. §6.4's own lead-in is "The following table summarizes the abstract-to-physical mappings
@@ -362,6 +365,23 @@ const char *css_logical_partner_of(lxb_dom_element_t *el, const char *longhand)
     role = LG_PROP[at].role;
     role = LG_IS_PHYSICAL(role) ? logical_abstract_role(el, role) : logical_physical_role(el, role);
     return logical_name_of(LG_PROP[at].group, role);
+}
+
+CssPhysicalSide css_logical_side_of(lxb_dom_element_t *el, CssLogicalAxis axis, bool end)
+{
+    LgRole abstract, physical;
+
+    DCHECK(el != NULL, "css-writing-modes-4 §6.4's side rows were asked with no element whose writing mode governs");
+    DCHECK(axis == CSS_LOGICAL_AXIS_BLOCK || axis == CSS_LOGICAL_AXIS_INLINE,
+           "css-writing-modes-4 §6.2's flow-relative sides were asked of an axis that is neither the block nor the "
+           "inline one");
+    if (axis == CSS_LOGICAL_AXIS_BLOCK) abstract = end ? LG_BLOCK_END : LG_BLOCK_START;
+    else abstract = end ? LG_INLINE_END : LG_INLINE_START;
+    physical = logical_physical_role(el, abstract);
+    /* `css_logical_init` asserts every side cell is a physical side, in the order the enum above names. */
+    DCHECK(physical <= LG_LEFT, "a side cell of css-writing-modes-4 §6.4's table answered a role that is no "
+                                "physical side");
+    return (CssPhysicalSide)physical;
 }
 
 void css_logical_init(void)

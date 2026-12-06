@@ -7,6 +7,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "check.h"
+#include "core/css/css_logical.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
@@ -104,17 +105,29 @@ static CssPx fp_icb_width(lxb_dom_element_t *el)
     return viewport_icb_width(dctx);
 }
 
-/* §9.4.1's horizontal rule, one rule with two answers: "each box's left outer edge touches the left edge of the
-   containing block (for right-to-left formatting, right edges touch)". The containing block's computed
-   `direction` decides (core/layout/used_value.h, with §10.1's "the 'direction' property of the initial
-   containing block is the same as for the root element"). In `ltr` the border box begins one `margin-left` in;
-   in `rtl` at the block's width less `margin-right` less the border box's width. Where §10.3.3's equation holds
+/* §9.4.1's inline-axis rule, one rule with two answers: "each box's left outer edge touches the left edge of the
+   containing block (for right-to-left formatting, right edges touch)", the containing block's inline-start side
+   by css-writing-modes-4 §6.4 in the writing mode §7.4 names (`used_value_containing_block_ends_at_leading`).
+   With the start on the left the border box begins one `margin-left` in; on the right, at the block's width less
+   `margin-right` less the border box's width. Where §10.3.3's equation holds
    they coincide; an over-constrained `rtl` box differs exactly where the spec says. Its operands are the box's
    size's and its containing block's, which a caller under a resting job asks first
    (`used_value_offset_operands_ask`): an intrinsic `width` is a layout of the box's content. */
 static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
 {
     FlowFloatAvoid avoid;
+    bool from_right;
+    char nbuf[160], wbuf[64];
+
+    if (css_logical_axis_is_vertical(used_value_containing_block_mode_element(el), CSS_LOGICAL_AXIS_INLINE))
+        DFAILF("%s: its containing block's inline axis is vertical (css-writing-modes-4 §7.4 \"Flow-Relative "
+               "Mappings\" reads the containing block's writing mode, here `%s`), so its horizontal offset is "
+               "§9.4.1's block-axis stacking and not this inline-axis rule. BUILD that offset in "
+               "core/layout/block_flow.c's walk from §6.4's block-start side",
+               box_subject(el, nbuf, sizeof nbuf),
+               box_subject_computed(used_value_containing_block_mode_element(el), "writing-mode", wbuf,
+                                    sizeof wbuf));
+    from_right = used_value_containing_block_ends_at_leading(el, false);
 
     /* CSS 2.2 §9.5: a box placed beside the floats of its block formatting context takes the band they leave
        it, as its parent's walk recorded. Chrome for Testing 155.0.8059.84 resolves CSS 2.1 §10.3.3 within that
@@ -128,11 +141,11 @@ static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
 
         if (auto_left && auto_right) share = 0.5;
         else if (auto_left || auto_right) share = auto_left ? 1.0 : 0.0;
-        else share = used_value_containing_block_is_rtl(el) ? 1.0 : 0.0;
+        else share = from_right ? 1.0 : 0.0;
         return css_px_add(avoid.left, css_px_scale(css_px_sub(avoid.width, used_value_border_edge_px(el, false)),
                                                    share));
     }
-    if (!used_value_containing_block_is_rtl(el)) return used_value_px(el, "margin-left");
+    if (!from_right) return used_value_px(el, "margin-left");
     return css_px_sub(css_px_sub(cb_width, used_value_px(el, "margin-right")),
                       used_value_border_edge_px(el, false));
 }
@@ -208,7 +221,7 @@ static void fp_table_frame_release(FpTableFrame *f)
    "(This constraint holds if the 'direction' property of the table is 'ltr'; if the 'direction' is 'rtl',
    interchange \"left\" and \"right\" in the previous two sentences.)"
    It is the table's own computed `direction`, not the containing block's
-   (`used_value_containing_block_is_rtl` answers §9.4.1's question). `direction` is inherited
+   (`used_value_containing_block_ends_at_leading` answers §9.4.1's question). `direction` is inherited
    (css-writing-modes-4 §2.1 "Specifying Directionality: the direction property"), so the two differ only where
    a document sets it on the table. */
 static bool fp_table_direction_is_rtl(lxb_dom_element_t *table)
