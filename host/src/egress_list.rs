@@ -1,24 +1,24 @@
 //! The solver panel's Egress list as the zone keeps it: the requests the egress decision refused to send, one
 //! per identity, folded from the record store's feed as they land and grouped by the origin they reach and the
-//! signal value that refused them, since a grant names one origin and one signal value. A group's detail lists
-//! every refused request in it with its sightings and witnesses, and what a grant of the group's signal value at
-//! its origin would release, as the policy itself computes it on a copy with the grant added (fetch.rs's
-//! ZoneFetch::released). Refused requests are recorded requests, never the observed world's passive traffic.
+//! signal value that refused them. A group's detail lists every refused request in it with its sightings and
+//! witnesses, and the grant at its origin that releases them, as the policy itself computes it on a copy with
+//! the grant added (fetch.rs's ZoneFetch::grant), with a control that asks the zone to confirm that grant.
+//! Refused requests are recorded requests, never the observed world's passive traffic.
 
 use std::collections::BTreeMap;
 
 use apiclient_view::surface::{Change, Feed, RefusedRow, Row, RowKey};
 
-use crate::fetch::Release;
+use crate::fetch::Grant;
 use crate::panel_document::{self, Detail, PanelIntent, PanelState, RowRef, RowView, Tab};
 use crate::record_detail::{DetailLine, Lines};
 use crate::surface_list::{Paged, page};
 
-/// The policy's answer to what a grant of a signal value at an origin would release.
-pub type Releases<'a> = &'a dyn Fn(&str, &str, &str) -> Release;
+/// The policy's grant that releases what a signal value refused at an origin.
+pub type Grants<'a> = &'a dyn Fn(&str, &str, &str) -> Grant;
 
 /// A group: the origin, the refusing signal and its value.
-type Group = (String, String, String);
+pub type Group = (String, String, String);
 
 #[derive(Debug, Default)]
 pub struct EgressList {
@@ -32,6 +32,8 @@ pub struct EgressList {
     /// The group whose detail is shown, and its first line in view.
     detail: Option<Group>,
     detail_first: usize,
+    /// The group whose grant the person asked the zone to confirm, until the session takes it.
+    asked: Option<Group>,
 }
 
 fn group_of(r: &RefusedRow) -> Group {
@@ -78,7 +80,12 @@ impl EgressList {
         self.count
     }
 
-    fn detail_lines(&self, g: &Group, released: Releases<'_>) -> Vec<DetailLine> {
+    /// The group whose grant the person asked to confirm, taken.
+    pub fn take_asked(&mut self) -> Option<Group> {
+        self.asked.take()
+    }
+
+    fn detail_lines(&self, g: &Group, grant: &Grant) -> Vec<DetailLine> {
         let mut l = Lines::default();
         l.heading("Refused, not sent");
         l.field("origin", &g.0);
@@ -93,14 +100,17 @@ impl EgressList {
             .sum();
         l.field("requests", &rows.to_string());
         l.field("sightings", &sightings.to_string());
-        let release = released(&g.0, &g.1, &g.2);
-        l.heading("A grant of this value at this origin");
-        let freed: BTreeMap<u64, Vec<usize>> = match &release {
-            Release::NotGrantable(why) => {
-                l.field("grant", &format!("no grant may name it: {why}"));
+        l.heading("A grant at this origin");
+        let freed: BTreeMap<u64, Vec<usize>> = match grant {
+            Grant::None(why) => {
+                l.field("grant", &format!("none releases these: {why}"));
                 BTreeMap::new()
             }
-            Release::Releases(seqs) => seqs.iter().cloned().collect(),
+            Grant::Releases { permits, released } => {
+                let words: Vec<String> = permits.iter().map(|(s, v)| format!("{s}={v}")).collect();
+                l.field("permits", &words.join(" "));
+                released.iter().cloned().collect()
+            }
         };
         let in_group = self
             .groups
@@ -109,8 +119,14 @@ impl EgressList {
             .flat_map(BTreeMap::keys)
             .filter(|s| freed.contains_key(s))
             .count();
-        if matches!(release, Release::Releases(_)) {
-            l.field("releases", &format!("{in_group} of these {rows} requests"));
+        if let Grant::Releases { released, .. } = grant {
+            l.field(
+                "releases",
+                &format!(
+                    "{in_group} of these {rows} requests, {} at this origin",
+                    released.len()
+                ),
+            );
             l.field(
                 "applies to",
                 "future sends the policy computes, not a blanket allow",
@@ -127,7 +143,7 @@ impl EgressList {
                 if let Some((url, origin)) = &w.requester {
                     l.field("first by", &format!("{url} ({origin})"));
                 }
-                if matches!(release, Release::Releases(_)) {
+                if matches!(grant, Grant::Releases { .. }) {
                     let leaves = freed.get(&r.seq).is_some_and(|ws| ws.contains(&i));
                     let after = if leaves {
                         "leaves"
@@ -141,8 +157,8 @@ impl EgressList {
         l.0
     }
 
-    /// The panel's state with `slots` row slots, a group's detail stating what `released` answers for it.
-    pub fn view(&self, slots: usize, released: Releases<'_>) -> PanelState {
+    /// The panel's state with `slots` row slots, a group's detail stating the grant `grants` answers for it.
+    pub fn view(&self, slots: usize, grants: Grants<'_>) -> PanelState {
         let rows: Vec<RowView> = self
             .groups
             .iter()
@@ -173,7 +189,8 @@ impl EgressList {
             .collect();
         let n = panel_document::lines(slots);
         let detail = self.detail.as_ref().map(|g| {
-            let lines = self.detail_lines(g, released);
+            let grant = grants(&g.0, &g.1, &g.2);
+            let lines = self.detail_lines(g, &grant);
             let first = self.detail_first.min(lines.len().saturating_sub(1));
             Detail {
                 title: format!("{} refused by {}={}", g.0, g.1, g.2),
@@ -181,6 +198,11 @@ impl EgressList {
                 lines: lines.into_iter().skip(first).take(n).collect(),
                 first,
                 gone: !self.groups.contains_key(g),
+                grant: matches!(grant, Grant::Releases { .. }).then(|| RowRef::Refusal {
+                    origin: g.0.clone(),
+                    signal: g.1.clone(),
+                    value: g.2.clone(),
+                }),
             }
         });
         PanelState {
@@ -220,6 +242,22 @@ impl EgressList {
                 self.detail_first = 0;
             }
             PanelIntent::List if !list_shown => self.detail = None,
+            PanelIntent::Grant => {
+                let offered = seen.detail.as_ref().and_then(|d| d.grant.as_ref());
+                let Some(RowRef::Refusal {
+                    origin,
+                    signal,
+                    value,
+                }) = offered
+                else {
+                    return Err("the panel offered no grant".to_owned());
+                };
+                let g = (origin.clone(), signal.clone(), value.clone());
+                if self.detail.as_ref() != Some(&g) {
+                    return Err("the panel offered the grant of another group".to_owned());
+                }
+                self.asked = Some(g);
+            }
             PanelIntent::PageUp | PanelIntent::PageDown => {
                 match page(intent, seen, slots, self.groups.len())? {
                     Paged::List(first) => self.first = first,
@@ -265,6 +303,13 @@ mod tests {
         }))
     }
 
+    fn grants(_: &str, _: &str, _: &str) -> Grant {
+        Grant::Releases {
+            permits: vec![("method", "GET")],
+            released: vec![(0, vec![0])],
+        }
+    }
+
     /// Refusals group by origin and the refusing signal value; a group's detail lists each request, and a
     /// removed refusal leaves its group and the count.
     #[test]
@@ -275,7 +320,7 @@ mod tests {
         feed.upsert(refused(2, "https://b.test", "POST"));
         feed.upsert(refused(3, "https://b.test", "PUT"));
         assert!(l.fold(&feed));
-        let shown = l.view(5, &|_, _, _| Release::Releases(vec![(0, vec![0])]));
+        let shown = l.view(5, &grants);
         let origins: Vec<(&str, &str)> = shown
             .rows
             .iter()
@@ -303,11 +348,9 @@ mod tests {
             l.act(PanelIntent::Sort(panel_document::Sort::Method), &shown, 5)
                 .is_err()
         );
+        let state_before = shown.clone();
         l.act(PanelIntent::Row(1), &shown, 5).unwrap();
-        let d = l
-            .view(40, &|_, _, _| Release::Releases(vec![(0, vec![0])]))
-            .detail
-            .unwrap();
+        let d = l.view(40, &grants).detail.unwrap();
         let grant: Vec<(&str, &str)> = d
             .lines
             .iter()
@@ -317,7 +360,7 @@ mod tests {
         assert_eq!(
             grant,
             [
-                ("releases", "1 of these 2 requests"),
+                ("releases", "1 of these 2 requests, 1 at this origin"),
                 ("after a grant", "leaves"),
                 ("after a grant", "still refused: another signal"),
             ]
@@ -329,6 +372,29 @@ mod tests {
             .map(|x| x.value.as_str())
             .collect();
         assert_eq!(urls, ["https://b.test/api/0", "https://b.test/api/2"]);
+        // The detail offers its group's grant, which an intent asks for only as shown.
+        let shown = l.view(40, &grants);
+        assert_eq!(
+            shown.detail.as_ref().and_then(|d| d.grant.clone()),
+            Some(RowRef::Refusal {
+                origin: "https://b.test".to_owned(),
+                signal: "method".to_owned(),
+                value: "POST".to_owned(),
+            })
+        );
+        assert!(l.act(PanelIntent::Grant, &state_before, 5).is_err());
+        assert_eq!(l.take_asked(), None);
+        l.act(PanelIntent::Grant, &shown, 40).unwrap();
+        assert_eq!(
+            l.take_asked(),
+            Some((
+                "https://b.test".to_owned(),
+                "method".to_owned(),
+                "POST".to_owned()
+            ))
+        );
+        let none = l.view(40, &|_, _, _| Grant::None("no".to_owned()));
+        assert!(l.act(PanelIntent::Grant, &none, 40).is_err());
         // A restated request (a new sighting) replaces its row and adds no request.
         let Row::Refused(mut again) = refused(2, "https://b.test", "POST") else {
             unreachable!()
@@ -339,13 +405,6 @@ mod tests {
         assert_eq!(l.count(), 4);
         feed.remove(&refused(1, "https://a.test", "POST").key());
         l.fold(&feed);
-        assert_eq!(
-            (
-                l.count(),
-                l.view(5, &|_, _, _| Release::Releases(vec![(0, vec![0])]))
-                    .total
-            ),
-            (3, 2)
-        );
+        assert_eq!((l.count(), l.view(5, &grants).total), (3, 2));
     }
 }

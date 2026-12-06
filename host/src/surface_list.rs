@@ -486,6 +486,7 @@ impl SurfaceList {
             lines: lines.into_iter().skip(first).take(n).collect(),
             first,
             gone: row.is_none(),
+            grant: None,
         })
     }
 
@@ -544,6 +545,9 @@ impl SurfaceList {
                 return Err("the panel showed the list".to_owned());
             }
             PanelIntent::List => self.detail = false,
+            PanelIntent::Grant => {
+                return Err("a record's detail offers no grant".to_owned());
+            }
             PanelIntent::Class(c) => {
                 let k = class_index(c);
                 self.classes[k] = !self.classes[k];

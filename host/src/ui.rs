@@ -3,9 +3,12 @@
 //! chrome thread each frame of the chrome, and the panel thread each frame of the solver panel (chrome.rs); this
 //! side composites the chrome's band above the page's area and, while the zone docks it, the panel at that
 //! area's right, and routes the person's input to the session as the person's acts. It holds no page bytes and
-//! decodes nothing: a frame is pixels a sandboxed process painted, checked for shape.
+//! decodes nothing: a frame is pixels a sandboxed process painted, checked for shape. An act that carries
+//! authority is confirmed on a surface this side draws itself over everything else (confirmation.rs), which
+//! takes all input while it is shown.
 
 use std::sync::mpsc::{Receiver, Sender};
+use std::time::Instant;
 
 use apiclient_compositor::{Frame, Layer, compose, split};
 use apiclient_sandbox::pump::Waker;
@@ -13,6 +16,7 @@ use apiclient_window::{Button, Display, Input, Rect, Shell};
 
 use crate::chrome::ChromeInput;
 use crate::chrome_document::ChromeState;
+use crate::confirmation::{Answer, Confirmation, Shown};
 use crate::panel_document::{self, Panel};
 use crate::{chrome_document, environment};
 
@@ -76,6 +80,14 @@ pub struct PanelLink {
     pub acts: Sender<ChromeInput<Panel>>,
 }
 
+/// The window's end of the zone's confirmations: the asks the session hands it (None withdraws the one shown),
+/// where the person's answers go, and the window's own waker, which repaints once the surface is gone.
+pub struct ConfirmLink {
+    pub asks: Receiver<Option<Confirmation>>,
+    pub answers: Sender<Answer>,
+    pub repaint: apiclient_window::Waker,
+}
+
 pub struct Ui {
     /// The person's world's frames, or None while it has none to show (a crashed tab).
     pages: Receiver<Option<Frame>>,
@@ -92,6 +104,10 @@ pub struct Ui {
     panel: Option<Frame>,
     /// The panel's width in logical pixels, as the window opened.
     panel_width: f64,
+    confirm_link: ConfirmLink,
+    /// The confirmation shown, and whether the window owes a repaint since one was answered.
+    confirming: Option<Shown>,
+    answered: bool,
     /// The session's waker, once the zone has handed it over.
     zone: Option<Waker>,
     /// The person's world and the chrome as each was last painted; kept until a newer frame arrives.
@@ -119,6 +135,7 @@ impl Ui {
         acts: ActLink,
         chrome_acts: Sender<ChromeInput<ChromeState>>,
         panel_link: PanelLink,
+        confirm_link: ConfirmLink,
     ) -> Ui {
         Ui {
             pages,
@@ -130,6 +147,9 @@ impl Ui {
             docked: false,
             panel: None,
             panel_width: 0.0,
+            confirm_link,
+            confirming: None,
+            answered: false,
             zone: None,
             page: None,
             chrome: None,
@@ -253,6 +273,55 @@ impl Ui {
         self.stated = Some(areas);
     }
 
+    /// The person's input while a confirmation is shown, which nothing beneath it takes: a click on its Confirm
+    /// or Cancel, or Escape, answers it, and the answer goes to the session.
+    fn confirming_input(&mut self, input: Input) {
+        let Some(s) = self.confirming.as_mut() else {
+            unreachable!("asked while a confirmation is shown")
+        };
+        let answer = match input {
+            Input::PointerMoved { x, y } => {
+                self.pointer = Some((x, y));
+                None
+            }
+            Input::PointerLeft => {
+                self.pointer = None;
+                None
+            }
+            Input::PointerButton {
+                button: Button::Primary,
+                pressed,
+                ..
+            } => match (self.pointer, pressed) {
+                (Some(at), true) => {
+                    s.press(at);
+                    None
+                }
+                (Some(at), false) => s.release(at, Instant::now()),
+                (None, _) => None,
+            },
+            Input::Key { key, pressed: true } if key == "Escape" => Some(s.escape()),
+            Input::PointerButton { .. } | Input::Text(_) | Input::Key { .. } => None,
+        };
+        if let Some(a) = answer {
+            self.confirming = None;
+            self.answered = true;
+            // A zone that has ended takes nothing.
+            let _ = self.confirm_link.answers.send(a);
+            self.wake_zone();
+            self.confirm_link.repaint.wake();
+        }
+    }
+
+    fn wake_zone(&mut self) {
+        if self.zone.is_none() {
+            self.zone = self.acts.zone.try_recv().ok();
+        }
+        if let Some(z) = &self.zone {
+            z.wake();
+        }
+    }
+
     /// Hands `act` to the session and wakes its loop.
     fn act(&mut self, act: PersonAct) {
         if self.zone.is_none() {
@@ -273,6 +342,9 @@ impl Shell for Ui {
     /// release being one act (core/input/mouse_event_manager.c's residual: press and release as two tasks); over
     /// the chrome's band it is the chrome's. Typed text and keys go to the session, which owns the omnibox's edit.
     fn input(&mut self, input: Input) {
+        if self.confirming.is_some() {
+            return self.confirming_input(input);
+        }
         match input {
             Input::PointerMoved { x, y } => self.pointer = Some((x, y)),
             Input::PointerLeft => {
@@ -372,6 +444,9 @@ impl Shell for Ui {
         self.display = Some(display);
         // A press that began on an area the layout has since moved lands nowhere.
         self.pressed = None;
+        if let Some(s) = &mut self.confirming {
+            s.moved(Instant::now());
+        }
         self.state_reading();
     }
 
@@ -389,6 +464,13 @@ impl Shell for Ui {
             self.panel = Some(f);
             any = true;
         }
+        while let Ok(c) = self.confirm_link.asks.try_recv() {
+            self.confirming = c.map(|c| Shown::new(c, Instant::now()));
+            // A press that began beneath the surface lands nowhere.
+            self.pressed = None;
+            any = true;
+        }
+        any |= std::mem::take(&mut self.answered);
         while let Ok(d) = self.panel_link.docked.try_recv() {
             self.docked = d;
             // A press that began on an area the layout has since moved lands nowhere.
@@ -426,6 +508,9 @@ impl Shell for Ui {
             )
             .collect();
         compose(target, width, height, CANVAS, &layers);
+        if let Some(s) = &mut self.confirming {
+            s.paint(target, width, height, self.scale);
+        }
     }
 
     /// The person's close is their stop: the session writes its frontier down and prints its result.

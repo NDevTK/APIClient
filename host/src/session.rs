@@ -55,10 +55,11 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 use crate::bad_message::{self, World, received_bad_message};
 use crate::chrome::{ChromeInput, Found};
 use crate::chrome_document::{ChromeState, Intent};
-use crate::egress_list::EgressList;
+use crate::confirmation::{Answer, Confirmation};
+use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
-    DocumentRecord, FetchId, FetchRequest, Outcome, PassiveOutcome, ZoneFetch, header_block,
+    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, ZoneFetch, header_block,
     origin_of_url, site_of_url,
 };
 use crate::level1::{self, Level1};
@@ -469,6 +470,18 @@ pub struct PanelLink {
     pub layout: Box<dyn FnMut(bool)>,
     /// How many row slots the panel's document holds.
     pub slots: usize,
+    /// The window's sink for the confirmation it draws over everything (confirmation.rs), and the person's
+    /// answers.
+    pub confirm: Box<dyn FnMut(Option<Confirmation>)>,
+    pub answers: Receiver<Answer>,
+}
+
+/// A grant the zone asked the person to confirm: the ask's number, the origin and the values it permits there,
+/// exactly as the surface showed them.
+struct GrantAsk {
+    ask: u64,
+    origin: String,
+    permits: Vec<(&'static str, &'static str)>,
 }
 
 struct PanelView {
@@ -477,9 +490,75 @@ struct PanelView {
     tab: Tab,
     list: SurfaceList,
     egress: EgressList,
+    /// The asks made so far, and the one shown.
+    asks: u64,
+    asked: Option<GrantAsk>,
 }
 
 impl PanelView {
+    /// The grant that releases group `g`'s requests, computed now, handed to the window's surface for the person
+    /// to confirm; where none does any longer, the ask is refused.
+    fn ask_grant(&mut self, zone: &ZoneFetch, g: Group) {
+        let (permits, released) = match zone.grant(&g.0, &g.1, &g.2) {
+            Grant::Releases { permits, released } => (permits, released),
+            Grant::None(why) => {
+                eprintln!(
+                    "[host] @PANELREFUSED {}",
+                    serde_json::json!({"intent": "Grant", "why": why})
+                );
+                return;
+            }
+        };
+        self.asks += 1;
+        let c = Confirmation {
+            ask: self.asks,
+            origin: g.0.clone(),
+            permits: permits.iter().map(|(s, v)| format!("{s}={v}")).collect(),
+            released: released
+                .iter()
+                .map(|(seq, _)| {
+                    let r = zone.refused(*seq);
+                    format!("{} {}", r.method, r.url)
+                })
+                .collect(),
+        };
+        self.asked = Some(GrantAsk {
+            ask: self.asks,
+            origin: g.0,
+            permits,
+        });
+        (self.link.confirm)(Some(c));
+    }
+
+    /// The person's answer `a` from the window's surface: a confirmation of the ask shown permits its values on
+    /// the zone's live policy. An answer to an ask a later one replaced changes nothing. Answers whether the
+    /// policy changed.
+    fn answered(&mut self, zone: &mut ZoneFetch, a: Answer) -> bool {
+        let Some(asked) = self.asked.take_if(|k| k.ask == a.ask) else {
+            eprintln!(
+                "[host] @PANELREFUSED {}",
+                serde_json::json!({"intent": "Answer", "why": "the surface answered an ask it no longer shows"})
+            );
+            return false;
+        };
+        if !a.confirmed {
+            return false;
+        }
+        for &(s, v) in &asked.permits {
+            zone.policy.permit(&asked.origin, s, v, true);
+        }
+        let words: Vec<String> = asked
+            .permits
+            .iter()
+            .map(|(s, v)| format!("{s}={v}"))
+            .collect();
+        eprintln!(
+            "[host] @EGRESSGRANT {}",
+            serde_json::json!({"origin": asked.origin, "permits": words})
+        );
+        true
+    }
+
     /// The shown tab's state, a detail read from `feed` and a refusal group's release from `zone`'s policy,
     /// handed to the panel thread while the panel is open.
     fn show(&self, feed: &Feed, zone: &ZoneFetch) {
@@ -487,7 +566,7 @@ impl PanelView {
             let slots = self.link.slots;
             let mut state = match self.tab {
                 Tab::Surface => self.list.view(slots, feed),
-                Tab::Egress => self.egress.view(slots, &|o, s, v| zone.released(o, s, v)),
+                Tab::Egress => self.egress.view(slots, &|o, s, v| zone.grant(o, s, v)),
             };
             state.refused = self.egress.count();
             // The panel thread ends only when the zone drops its end.
@@ -1066,6 +1145,8 @@ impl Session {
                 tab: Tab::Surface,
                 list: SurfaceList::default(),
                 egress: EgressList::default(),
+                asks: 0,
+                asked: None,
             },
         });
         self.environment.push_str(&environment);
@@ -1556,6 +1637,15 @@ impl Session {
                     "[host] @PANELREFUSED {}",
                     serde_json::json!({"intent": format!("{intent:?}"), "why": why})
                 ),
+            }
+        }
+        if let Some(g) = v.panel.egress.take_asked() {
+            v.panel.ask_grant(&self.zone, g);
+        }
+        let answers: Vec<Answer> = v.panel.link.answers.try_iter().collect();
+        for a in answers {
+            if v.panel.answered(&mut self.zone, a) {
+                v.panel.show(feed, &self.zone);
             }
         }
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.

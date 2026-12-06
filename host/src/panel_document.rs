@@ -136,6 +136,8 @@ pub struct Detail {
     pub total: usize,
     /// Whether the record has left the store since it was selected.
     pub gone: bool,
+    /// The refusal group whose grant the detail's Grant control asks the zone to confirm; None hides it.
+    pub grant: Option<RowRef>,
 }
 
 /// What the panel shows: the Surface list's controls, the rows in its slots and where they stand in the list,
@@ -174,6 +176,8 @@ pub enum PanelIntent {
     Row(usize),
     /// Back from a detail to the list.
     List,
+    /// The grant a refusal group's detail offers, which the zone confirms on its own surface.
+    Grant,
     PageUp,
     PageDown,
 }
@@ -202,6 +206,9 @@ font-size: 11px; white-space: nowrap; color: #5f6368; border: 1px solid #dadce0;
 border-bottom: 1px solid #dadce0; }\
 #to-list { flex-shrink: 0; margin-right: 10px; color: #1a73e8; }\
 #detail-title { flex-grow: 1; overflow: hidden; white-space: nowrap; font-weight: bold; }\
+#grant { flex-shrink: 0; margin-left: 8px; padding: 0 8px; height: 18px; line-height: 18px; color: #ffffff; \
+background: #1a73e8; border-radius: 4px; }\
+#grant.off { display: none; }\
 .chips.off, #list.off, #detail.off, .dl.off { display: none; }\
 .dl { height: 16px; line-height: 16px; display: flex; white-space: nowrap; padding: 0 8px; }\
 .dl.heading { font-weight: bold; color: #1a73e8; }\
@@ -264,7 +271,8 @@ pub fn document(slots: usize) -> String {
     }
     rows.push_str(
         "</div><div id=\"detail\" class=\"off\"><div id=\"detail-head\"><div id=\"to-list\" \
-         data-intent=\"list\">&#x2190; Surface</div><div id=\"detail-title\"></div></div>",
+         data-intent=\"list\">&#x2190; Surface</div><div id=\"detail-title\"></div><div id=\"grant\" \
+         class=\"off\" data-intent=\"grant\">Grant&#x2026;</div></div>",
     );
     for k in 0..lines(slots) {
         rows.push_str(&format!(
@@ -377,6 +385,15 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         Some(d) => field(&d.title),
     };
     r.push(("detail-title".to_owned(), "#text", title));
+    let grant = state
+        .detail
+        .as_ref()
+        .is_some_and(|d| d.grant.is_some() && !d.gone);
+    r.push((
+        "grant".to_owned(),
+        "class",
+        if grant { "" } else { "off" }.to_owned(),
+    ));
     for k in 0..n {
         let (class, key, value) = match detail_lines.get(k) {
             None => ("dl off", String::new(), String::new()),
@@ -486,6 +503,7 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
         "tab-surface" => PanelIntent::Tab(Tab::Surface),
         "tab-egress" => PanelIntent::Tab(Tab::Egress),
         "list" => PanelIntent::List,
+        "grant" => PanelIntent::Grant,
         "page-up" => PanelIntent::PageUp,
         "page-down" => PanelIntent::PageDown,
         _ => {
@@ -580,7 +598,7 @@ mod tests {
             .skip(1)
             .map(|s| s.split('"').next().unwrap())
             .collect();
-        assert_eq!(words.len(), 2 + 1 + 4 + 5 + 6 + 3 + 1 + 2);
+        assert_eq!(words.len(), 2 + 1 + 4 + 5 + 6 + 3 + 1 + 1 + 2);
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");
         }

@@ -799,6 +799,28 @@ impl Zone {
         v
     }
 
+    /// Per signal of `v`: whether it gates and `row` does not permit its value.
+    fn unpermitted_in(row: Option<&OriginRow>, v: &Vector) -> [bool; SIGNAL_COUNT] {
+        ALL_SIGNALS.map(|s| {
+            SIGNALS[s as usize].gates
+                && !row.is_some_and(|r| r.grant[s as usize] & (1 << v[s as usize]) != 0)
+        })
+    }
+
+    /// The gating signals of `f` whose value the table does not permit at its URL's origin, in registry order:
+    /// what a grant at that origin adds before `f` may leave by a widening, each with the index of the value `f`
+    /// holds in its value space.
+    pub fn unpermitted(&self, f: &Facts<'_>) -> Result<Vec<(Signal, usize)>, url::ParseError> {
+        let url = EgressUrl::read(f.url)?;
+        let v = self.signal_vector(f, &url);
+        let missing = Zone::unpermitted_in(self.row_of(&url.origin), &v);
+        Ok(ALL_SIGNALS
+            .into_iter()
+            .filter(|&s| missing[s as usize])
+            .map(|s| (s, v[s as usize]))
+            .collect())
+    }
+
     fn holds(when: &[(Signal, &[&str])], masks: &[u32], v: &Vector) -> bool {
         when.iter()
             .zip(masks)
@@ -853,13 +875,7 @@ impl Zone {
              read as a policy the person set"
         );
         let row = self.row_of(&url.origin);
-        let unpermitted: Vec<bool> = ALL_SIGNALS
-            .iter()
-            .map(|&s| {
-                SIGNALS[s as usize].gates
-                    && !row.is_some_and(|r| r.grant[s as usize] & (1 << vector[s as usize]) != 0)
-            })
-            .collect();
+        let unpermitted = Zone::unpermitted_in(row, &vector);
         // Named residual. Not covered: the destructive-path deny list, the floor under the tool's own autonomy: a
         // widened request that spends the session and is not observed is refused where a path segment or query
         // token, raw or percent-decoded and with `-`, `_` and `.` removed, ends a session or a resource (`logout`,

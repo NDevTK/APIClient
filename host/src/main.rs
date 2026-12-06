@@ -15,8 +15,10 @@
 //! seated from one statement of the document and its facts. Fields are tab-separated; bytes cross base64'd.
 
 mod bad_message;
+mod bitmap_font;
 mod chrome;
 mod chrome_document;
+mod confirmation;
 mod egress_list;
 mod environment;
 mod fetch;
@@ -330,6 +332,8 @@ fn window_main() -> ! {
         std::sync::mpsc::channel::<chrome::ChromeInput<panel_document::Panel>>();
     let ui_to_panel = to_panel.clone();
     let (dock, docked) = std::sync::mpsc::channel();
+    let (ask, asks) = std::sync::mpsc::channel();
+    let (answer, answers) = std::sync::mpsc::channel();
     let (to_session, acts) = std::sync::mpsc::channel();
     let (to_window, zone_waker) = std::sync::mpsc::channel();
     let mut zone = None;
@@ -360,6 +364,16 @@ fn window_main() -> ! {
                     }
                 }
             };
+            // The confirmation the zone asks the person, which the window's thread draws itself.
+            let confirm = {
+                let waker = waker.clone();
+                move |c: Option<confirmation::Confirmation>| {
+                    if ask.send(c).is_ok() {
+                        waker.wake();
+                    }
+                }
+            };
+            let repaint = waker.clone();
             // The person's world's pictures, or None while it has none (a crashed tab).
             let show = {
                 let (to, waker) = (to_ui, waker);
@@ -388,6 +402,7 @@ fn window_main() -> ! {
                             show_panel: Box::new(show_panel),
                             panel: (to_panel, panel_inputs),
                             layout: Box::new(layout),
+                            confirm: (Box::new(confirm), answers),
                             environment,
                             acts,
                             waker: to_window,
@@ -412,6 +427,11 @@ fn window_main() -> ! {
                     frames: panel_frames,
                     docked,
                     acts: ui_to_panel,
+                },
+                ui::ConfirmLink {
+                    asks,
+                    answers: answer,
+                    repaint,
                 },
             )
         },
@@ -542,6 +562,11 @@ struct Window {
         std::sync::mpsc::Receiver<chrome::ChromeInput<panel_document::Panel>>,
     ),
     layout: Box<dyn FnMut(bool)>,
+    /// The window's sink for the confirmation it draws, and the person's answers.
+    confirm: (
+        Box<dyn FnMut(Option<confirmation::Confirmation>)>,
+        std::sync::mpsc::Receiver<confirmation::Answer>,
+    ),
     /// The person's environment lines (environment.rs).
     environment: ui::Environments,
     /// The person's acts in the page's area, and where the zone hands back its pump's waker for them.
@@ -679,6 +704,8 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
                 intents: panel_intents,
                 layout: w.layout,
                 slots,
+                confirm: w.confirm.0,
+                answers: w.confirm.1,
             },
         );
     }

@@ -16,7 +16,7 @@
 //! run's record, a `fetch(u, {cache: "no-store"})` answered from the HTTP cache, a `fetch()` with a
 //! ReadableStream body sent unpreflighted, and `statusText` empty on an HTTP/1.1 reply.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use url::Url;
@@ -32,8 +32,9 @@ use apiclient_zone::cors::{
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     ALL_SIGNALS, Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Facts,
-    Pinned, Reach, Role, Vector, Zone, signal_name, signal_usable, signal_value_name,
+    Pinned, Reach, Role, Signal, Vector, Zone, signal_name, signal_usable, signal_value_name,
 };
+use apiclient_zone::egress_url::widenable;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
 use fetch_metadata::{Mode, Origin};
@@ -413,13 +414,19 @@ impl RecordedFacts {
     }
 }
 
-/// What granting one signal value at one origin would do to the refused requests: no grant may name the value
-/// (the registry's reason), or each refused request the policy would then let leave, by the zone's order, with
-/// the indices of its witnesses that would leave.
+/// The grant that releases the requests one signal value refused at one origin: the gating values every
+/// releasable witness of them still lacks there, and each refused request the policy with those values added
+/// would let leave, by the zone's order, with the indices of its witnesses that would leave. A request leaves by
+/// a widening only once every gating value of it is permitted (egress_policy.rs's decide), so a grant of the
+/// refusing value alone releases nothing while another value is missing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Release {
-    NotGrantable(&'static str),
-    Releases(Vec<(u64, Vec<usize>)>),
+pub enum Grant {
+    /// No grant releases them: the refusing value, or a value each witness also lacks, is one no grant may name.
+    None(String),
+    Releases {
+        permits: Vec<(&'static str, &'static str)>,
+        released: Vec<(u64, Vec<usize>)>,
+    },
 }
 
 impl Refusal {
@@ -474,6 +481,8 @@ pub struct PassiveSend {
 pub struct RefusedRequest {
     pub method: String,
     pub url: String,
+    /// The URL's origin in the URL serializer's ASCII form (an IDN as punycode).
+    pub origin: String,
     pub signal: &'static str,
     pub value: &'static str,
     pub sightings: u64,
@@ -834,36 +843,82 @@ impl ZoneFetch {
         &self.passive[n.min(self.passive.len())..]
     }
 
-    /// What a grant of `signal`=`value` at `origin` would release: each refused request a witness of which the
-    /// policy, with that grant added and nothing else changed, would let leave (Decision::may_leave), judged on
-    /// the facts it was refused on. The grant is tried on a copy; the zone's own policy is unchanged.
-    pub fn released(&self, origin: &str, signal: &str, value: &str) -> Release {
-        if let Some(why) = signal_usable(signal, value) {
-            return Release::NotGrantable(why);
+    /// The grant that releases the requests `signal`=`value` refused at `origin`, computed on the facts each
+    /// witness was refused on; what it releases is tried on a copy of the policy, which is unchanged.
+    pub fn grant(&self, origin: &str, signal: &str, value: &str) -> Grant {
+        if let Some(why) = widenable(origin) {
+            return Grant::None(format!("{origin}: {why}"));
         }
+        if let Some(why) = signal_usable(signal, value) {
+            return Grant::None(format!("{signal}={value}: {why}"));
+        }
+        let mut permits = BTreeSet::new();
+        let mut blocked = None;
+        for r in self
+            .refused
+            .iter()
+            .filter(|r| r.origin == origin && r.signal == signal && r.value == value)
+        {
+            for w in &r.witnesses {
+                let lacks = self
+                    .policy
+                    .unpermitted(&w.facts.facts())
+                    .expect("a refused request's URL parsed when it was refused");
+                let word = |&(s, v): &(Signal, usize)| (signal_name(s), signal_value_name(s, v));
+                match lacks
+                    .iter()
+                    .map(word)
+                    .find_map(|(s, v)| signal_usable(s, v).map(|why| format!("{s}={v}: {why}")))
+                {
+                    Some(why) => {
+                        blocked.get_or_insert(why);
+                    }
+                    None => permits.extend(lacks.into_iter().map(|(s, v)| (s as usize, v))),
+                }
+            }
+        }
+        if permits.is_empty() {
+            return Grant::None(
+                blocked.unwrap_or_else(|| "no request is refused there".to_owned()),
+            );
+        }
+        let permits: Vec<(&'static str, &'static str)> = permits
+            .into_iter()
+            .map(|(s, v)| {
+                let s = ALL_SIGNALS[s];
+                (signal_name(s), signal_value_name(s, v))
+            })
+            .collect();
         let mut trial = self.policy.clone();
-        trial.permit(origin, signal, value, true);
-        Release::Releases(
-            self.refused
-                .iter()
-                .enumerate()
-                .filter_map(|(seq, r)| {
-                    let leave: Vec<usize> = r
-                        .witnesses
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, w)| {
-                            trial
-                                .decide(&w.facts.facts())
-                                .expect("a refused request's URL parsed when it was refused")
-                                .may_leave()
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    (!leave.is_empty()).then_some((seq as u64, leave))
-                })
-                .collect(),
-        )
+        for &(s, v) in &permits {
+            trial.permit(origin, s, v, true);
+        }
+        let released = self
+            .refused
+            .iter()
+            .enumerate()
+            .filter_map(|(seq, r)| {
+                let leave: Vec<usize> = r
+                    .witnesses
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, w)| {
+                        trial
+                            .decide(&w.facts.facts())
+                            .expect("a refused request's URL parsed when it was refused")
+                            .may_leave()
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                (!leave.is_empty()).then_some((seq as u64, leave))
+            })
+            .collect();
+        Grant::Releases { permits, released }
+    }
+
+    /// The refused request the zone numbered `seq`.
+    pub fn refused(&self, seq: u64) -> &RefusedRequest {
+        &self.refused[usize::try_from(seq).expect("a refusal's number indexes the zone's list")]
     }
 
     /// The refused requests changed after `revision`, oldest change first, each by the zone's order of its first
@@ -934,9 +989,14 @@ impl ZoneFetch {
             }
             None => {
                 let i = self.refused.len();
+                let origin = Url::parse(&act.request.url)
+                    .expect("the egress decision parsed the URL it refused")
+                    .origin()
+                    .ascii_serialization();
                 self.refused.push(RefusedRequest {
                     method: act.request.method.clone(),
                     url: act.request.url.clone(),
+                    origin,
                     signal,
                     value,
                     sightings: 1,
@@ -1852,18 +1912,18 @@ impl Response {
 mod tests {
     use super::*;
 
-    /// A grant no registry row lets name is answered with the registry's reason, and a grant over no refused
-    /// request releases nothing; the zone's own policy is never changed by the trial.
+    /// A grant no registry row lets name is answered with the registry's reason, and there is none for a value
+    /// that refused nothing.
     #[test]
     fn a_trial_grant() {
         let z = ZoneFetch::new();
         assert_eq!(
-            z.released("https://a.test", "role", "solving"),
-            Release::NotGrantable("does-not-gate")
+            z.grant("https://a.test", "role", "solving"),
+            Grant::None("role=solving: does-not-gate".to_owned())
         );
         assert_eq!(
-            z.released("https://a.test", "destination", "value"),
-            Release::Releases(vec![])
+            z.grant("https://a.test", "destination", "value"),
+            Grant::None("no request is refused there".to_owned())
         );
     }
 
@@ -1946,25 +2006,48 @@ mod tests {
         assert_eq!(all, [(0, 1001, 2), (1, 1, 1)]);
         let changed: Vec<u64> = z.refused_since(seen).map(|(seq, _)| seq).collect();
         assert_eq!(changed, [0, 1]);
+        // From the empty table the grant is every gating value either witness lacks, and it frees both.
+        let Grant::Releases { permits, released } =
+            z.grant("https://a.test", "provenance", "forced")
+        else {
+            panic!("a GET's witnesses lack only values a grant may name")
+        };
         assert_eq!(
-            z.released("https://a.test", "provenance", "forced"),
-            Release::Releases(vec![]),
-            "a request leaves only once every gating value of it is permitted"
+            permits,
+            [
+                ("destination", "value"),
+                ("actor", "page"),
+                ("provenance", "forced"),
+                ("doc-reach", "observed"),
+                ("doc-reach", "forced"),
+                ("cookies", "yes"),
+                ("header-authority", "none"),
+                ("witness", "unpinned"),
+                ("bytes", "concrete"),
+                ("url-authority", "unknown"),
+                ("lineage", "unknown"),
+                ("reaches", "another-party"),
+                ("method", "GET"),
+            ]
         );
-        for s in ALL_SIGNALS {
-            let (name, value) = (
-                signal_name(s),
-                signal_value_name(s, forced.vector[s as usize]),
-            );
-            if name != "provenance" && signal_usable(name, value).is_none() {
-                z.policy.permit("https://a.test", name, value, true);
+        assert_eq!(released, [(0, vec![0, 1]), (1, vec![0])]);
+        // The trial left the policy as it was; with the first witness's other values permitted, the grant is
+        // what is still missing.
+        for (s, v) in permits {
+            if s != "provenance" && v != "forced" {
+                z.policy.permit("https://a.test", s, v, true);
             }
         }
         assert_eq!(
-            z.released("https://a.test", "provenance", "forced"),
-            Release::Releases(vec![(0, vec![0]), (1, vec![0])]),
-            "a forced request from an observed document leaves once forced provenance is granted; one from a \
-             forced document is still refused by its document's reach"
+            z.grant("https://a.test", "provenance", "forced"),
+            Grant::Releases {
+                permits: vec![("provenance", "forced"), ("doc-reach", "forced")],
+                released: vec![(0, vec![0, 1]), (1, vec![0])],
+            }
+        );
+        assert_eq!(
+            z.grant("https://b.test", "provenance", "forced"),
+            Grant::None("no request is refused there".to_owned())
         );
     }
 
