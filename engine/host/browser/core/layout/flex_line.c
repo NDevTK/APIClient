@@ -245,26 +245,48 @@ static bool fl_declared_main_px(lxb_dom_element_t *el, CssPx inner_main, const c
     return true;
 }
 
+/* One of `el`'s cross-axis sizing properties (`name`, whose initial value is `initial`) as a content-box extent
+   where it is definite: css-sizing-3 §2 "Terminology" makes "a <length>" definite, and "a <percentage> or other
+   formula ... that is resolved solely against definite sizes". A percentage resolves against the flex
+   container, the item's containing block, on the cross axis: a width always, a height where CSS 2.1 §10.5's
+   basis exists (`used_value_containing_block_height`), as Chrome 155.0.8059.84 measures (a 50% height under a
+   100px container transfers 50px; under an `auto` one, nothing). False where it states no definite size. */
+static bool fl_definite_cross_px(lxb_dom_element_t *el, bool vertical, const char *name, CssKeyword initial,
+                                 CssPx *out)
+{
+    CssLength len = css_computed_length(el, name);
+    CssPx basis, declared;
+
+    if (len.kind != CSS_LENGTH_PERCENTAGE && len.kind != CSS_LENGTH_CALCULATED)
+        return intrinsic_declared_sizing_px(el, vertical ? INTRINSIC_AXIS_HORIZONTAL : INTRINSIC_AXIS_VERTICAL, name,
+                                            initial, out);
+    if (vertical) basis = used_value_containing_block_width(el);
+    else if (!used_value_containing_block_height(el, &basis)) return false;
+    declared = css_length_resolve_pct(len, basis);
+    /* css-sizing-3 §3.3 "Box Edges for Sizing: the box-sizing property". */
+    if (css_computed_keyword_is(el, "box-sizing", CSS_KEYWORD_BORDER_BOX))
+        declared = css_px_sub(declared, item_edges_border_padding(el, !vertical));
+    *out = css_px_max(declared, css_px(0.0));
+    return true;
+}
+
 /* css-flexbox-1 §4.5's transferred size suggestion of `el` on the main axis: "If the item has a preferred aspect
    ratio and its preferred cross size is definite, then the transferred size suggestion is that size (clamped
-   by its minimum and maximum cross sizes if they are definite), converted through the aspect ratio". The
-   cross sizes asked are declared `<length>`s, definite by css-sizing-3 §2 ("a <length>"); a percentage or a
-   stretched size, §9.8's cases, is refused in `fl_fill`. False where the suggestion does not exist. It is
-   also §9.2's arm B, "calculated from its used cross size and the flex item's aspect ratio". */
+   by its minimum and maximum cross sizes if they are definite), converted through the aspect ratio". False where
+   the suggestion does not exist. It is also §9.2's arm B, "calculated from its used cross size and the flex
+   item's aspect ratio". */
 static bool fl_transferred_main(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
-    IntrinsicAxis ax = vertical ? INTRINSIC_AXIS_HORIZONTAL : INTRINSIC_AXIS_VERTICAL;
     ReplacedElement rep;
     CssPx cross, v;
 
     if (el == NULL) return false;
     rep = replaced_element_of(el);
     if (!rep.replaced || !rep.has_ratio) return false;
-    if (!intrinsic_declared_sizing_px(el, ax, vertical ? "width" : "height", CSS_KEYWORD_AUTO, &cross))
-        return false;
-    if (intrinsic_declared_sizing_px(el, ax, vertical ? "max-width" : "max-height", CSS_KEYWORD_NONE, &v))
+    if (!fl_definite_cross_px(el, vertical, vertical ? "width" : "height", CSS_KEYWORD_AUTO, &cross)) return false;
+    if (fl_definite_cross_px(el, vertical, vertical ? "max-width" : "max-height", CSS_KEYWORD_NONE, &v))
         cross = css_px_min(cross, v);
-    if (intrinsic_declared_sizing_px(el, ax, vertical ? "min-width" : "min-height", CSS_KEYWORD_AUTO, &v))
+    if (fl_definite_cross_px(el, vertical, vertical ? "min-width" : "min-height", CSS_KEYWORD_AUTO, &v))
         cross = css_px_max(cross, v);
     /* The ratio is width / height (core/layout/replaced_element.h). */
     *out = vertical ? css_px_scale(cross, 1.0 / rep.ratio) : css_px_scale(cross, rep.ratio);
@@ -368,16 +390,15 @@ static void fl_fill(FlItem *it, CssPx inner_main, FlMainSizes measured, bool ver
     if (it->el != NULL) {
         ReplacedElement rep = replaced_element_of(it->el);
 
-        /* §9.2's arm B and §4.5's transferred size suggestion are built for a cross size that is a declared
-           `<length>` (`fl_transferred_main`). Any other declared cross size needs css-flexbox-1 §9.8
-           "Definite and Indefinite Sizes"' cross-axis definiteness test. */
-        if (rep.replaced && rep.has_ratio &&
-            !css_computed_length_is(it->el, vertical ? "width" : "height", CSS_KEYWORD_AUTO) &&
-            css_computed_length(it->el, vertical ? "width" : "height").kind != CSS_LENGTH_ABSOLUTE)
-            DFAILF("%s: this replaced flex item has a preferred aspect ratio and a declared cross size that is "
-                   "not a `<length>`, whose definiteness css-flexbox-1 §9.2's arm B and §4.5's transferred size "
-                   "suggestion both ask. BUILD css-flexbox-1 §9.8's definiteness test for the cross axis",
-                   box_subject(it->el, nbuf, sizeof nbuf));
+        CssLength cross = css_computed_length(it->el, vertical ? "width" : "height");
+
+        /* §9.2's arm B and §4.5's transferred size suggestion read a `<length-percentage>` cross size
+           (`fl_definite_cross_px`). */
+        if (rep.replaced && rep.has_ratio && cross.kind == CSS_LENGTH_KEYWORD && cross.keyword != CSS_KEYWORD_AUTO)
+            DFAILF("%s: this replaced flex item has a preferred aspect ratio and the cross size keyword `%s`, whose "
+                   "definiteness css-flexbox-1 §9.2's arm B and §4.5's transferred size suggestion both ask. "
+                   "BUILD css-sizing-3 §3.2's intrinsic keywords on a replaced box's cross size",
+                   box_subject(it->el, nbuf, sizeof nbuf), css_keyword_name(cross.keyword));
         it->grow = (float)flex_item_flexibility_factor(it->el, "flex-grow");
         it->shrink = (float)flex_item_flexibility_factor(it->el, "flex-shrink");
     } else {
