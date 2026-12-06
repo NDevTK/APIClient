@@ -179,11 +179,7 @@ impl Index {
             std::fs::write(&path, &header)
                 .unwrap_or_else(|e| panic!("{} cannot be written: {e}", path.display()));
         } else if complete.len() < text.len() {
-            append_to(&path)
-                .set_len(complete.len() as u64)
-                .unwrap_or_else(|e| {
-                    panic!("{}'s torn last line cannot be cut: {e}", path.display())
-                });
+            cut_to(&path, complete.len());
         }
         let mut counts = HashMap::new();
         let mut lines = 0;
@@ -248,6 +244,16 @@ impl Index {
             self.lines = self.counts.len() as u64;
         }
     }
+}
+
+/// `path` cut to its first `len` bytes, a torn last line's removal. The handle asks for write access: an
+/// append-only one cannot change a file's end on Windows (SetEndOfFile needs FILE_WRITE_DATA).
+fn cut_to(path: &Path, len: usize) {
+    OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|f| f.set_len(len as u64))
+        .unwrap_or_else(|e| panic!("{}'s torn last line cannot be cut: {e}", path.display()));
 }
 
 fn append_to(path: &Path) -> File {
@@ -752,9 +758,7 @@ fn load(path: &Path, stem: &str, partition: &str, seq: &mut u64) -> Partition {
         std::fs::write(path, &header)
             .unwrap_or_else(|e| panic!("{} cannot be written: {e}", path.display()));
     } else if complete.len() < text.len() {
-        append_to(path)
-            .set_len(complete.len() as u64)
-            .unwrap_or_else(|e| panic!("{}'s torn last line cannot be cut: {e}", path.display()));
+        cut_to(path, complete.len());
     }
     let mut p = Partition {
         sets: BTreeMap::new(),

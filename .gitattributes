@@ -1,3 +1,8 @@
+# Every text file is checked out with LF endings on every OS, as the index holds it: the host's tests and
+# build scripts read the engine's sources as text (include_str!), and a Windows git's core.autocrlf would
+# otherwise hand them CRLF. A Windows batch file is the one exception cmd.exe reads.
+* text=auto eol=lf
+*.cmd text eol=crlf
 # Git hooks and shell scripts must keep LF endings — a CRLF shebang
 # (`#!/bin/sh\r`) makes the interpreter lookup fail on checkout (Windows
 # autocrlf would otherwise convert them and silently break the hook).
