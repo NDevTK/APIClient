@@ -18,6 +18,10 @@ rand_core = "=0.10.1"
 x25519-dalek = { version = "=3.0.0", default-features = false }
 # ML-KEM-768 (FIPS 203), the post-quantum half of X25519MLKEM768.
 ml-kem = { version = "=0.3.4", default-features = false }
+# The TLS 1.3 key schedule's HKDF (RFC 5869), HMAC (RFC 2104) and its two transcript hashes (FIPS 180-4).
+hkdf = "=0.13.0"
+hmac = "=0.13.0"
+sha2 = "=0.11.3"
 
 # testing/wire_hello.mjs's driver: writes the stack's ClientHellos to a capture endpoint.
 [[example]]
