@@ -248,7 +248,7 @@ pub enum Effect {
     Open(Box<Open>),
     /// `document.seed`: an address the page declared one of its pages, judged by its issuer's record.
     Seed(Box<RouteSeed>),
-    /// `windowproxy.post`: the routed record (the notice up to its clock), the target document, the sending
+    /// `windowproxy.post` or `messageport.post`: the routed record (the notice up to its clock), the target document, the sending
     /// timeline's world vector and marks, the sending document named by that world, and the posting flow's clock.
     Post {
         record: String,
@@ -752,6 +752,49 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             clock,
         });
     }
+    if verb == "messageport.post" {
+        // `messageport.post <document> <world> <marks> <pair> <base64> <clock>`: HTML §9.4.4 step 7's task for
+        // the other end of a pair a routed windowproxy.post shipped (core/events/message_port.c).
+        let (record, clock) = line.rsplit_once('\t').expect("a split line holds a TAB");
+        let pair = f
+            .get(4)
+            .and_then(|p| p.split_once('.'))
+            .is_some_and(|(id, k)| {
+                id.len() == 16
+                    && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                    && k.parse::<u32>().is_ok_and(|n| n.to_string() == k)
+            });
+        let b64 = f.get(5).is_some_and(|m| {
+            m.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        });
+        let (Some(clock), true, Some(marks), true, true) = (
+            clock_of(clock),
+            f.len() == 7,
+            Marks::of_word(f.get(3).unwrap_or(&"")),
+            pair,
+            b64,
+        ) else {
+            return Err(EngineFailure(format!(
+                "a messageport.post notice is not its seven fields ending in a clock: {line:?}"
+            )));
+        };
+        let Some(sender) = world_document(f[2]) else {
+            return Err(EngineFailure(format!(
+                "a messageport.post notice's world names no document: {line:?}"
+            )));
+        };
+        let sent = reg.asker(at, sender).map(|s| s.record.record);
+        stated_marks(reg, at, Stated::Act, marks, sent.as_slice(), line)?;
+        return Ok(Effect::Post {
+            record: record.to_owned(),
+            target: f[1].to_owned(),
+            world: f[2].to_owned(),
+            marks: f[3].to_owned(),
+            sender: sender.to_owned(),
+            clock,
+        });
+    }
     if verb == "history.step" {
         // `history.step <push|replace|traverse> <delta> <url>`.
         let step = match f.get(1) {
@@ -874,13 +917,22 @@ mod tests {
     #[test]
     fn post_ports_reads_the_ports_field() {
         let id = "0123456789abcdef";
-        assert_eq!(post_ports("windowproxy.post\tx\tw\tm\t*\teA==\t-"), Some(Vec::new()));
+        assert_eq!(
+            post_ports("windowproxy.post\tx\tw\tm\t*\teA==\t-"),
+            Some(Vec::new())
+        );
         let two = format!("r\t-\t{id}.0:e:eA==;eB==,{id}.1:n:");
         assert_eq!(
             post_ports(&two),
             Some(vec![
-                ShippedPort { pair: format!("{id}.0"), entangled: true },
-                ShippedPort { pair: format!("{id}.1"), entangled: false },
+                ShippedPort {
+                    pair: format!("{id}.0"),
+                    entangled: true
+                },
+                ShippedPort {
+                    pair: format!("{id}.1"),
+                    entangled: false
+                },
             ])
         );
         // A port out of order, two record ids, a flag outside the grammar and a message outside base64.

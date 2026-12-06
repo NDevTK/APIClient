@@ -2881,9 +2881,23 @@ impl Session {
                 }
             }
         }
-        // The pairs whose other end the sender kept are registered as the record is routed: a pair already held
-        // between two other instances is a second claim on it, and the post is declined.
-        let shipped = notice::post_ports(record).expect("notice.rs judged the post's ports field");
+        // A port message reaches only the instance the zone's registry holds the pair's other end in. A post's
+        // shipped pairs are registered as it is routed: a pair already held between two other instances is a
+        // second claim on it, and the post is declined.
+        let shipped = if verb == "messageport.post" {
+            let pair = record
+                .split('\t')
+                .nth(4)
+                .expect("notice.rs judged the record's pair");
+            let held = self.port_pairs.get(pair).copied();
+            if !held.is_some_and(|(a, b)| (a, b) == (from, to) || (b, a) == (from, to)) {
+                declined(&what, "blocked-asker:port-pair-unheld");
+                return;
+            }
+            Vec::new()
+        } else {
+            notice::post_ports(record).expect("notice.rs judged the post's ports field")
+        };
         let ends = (from, to);
         if shipped
             .iter()

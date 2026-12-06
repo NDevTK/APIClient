@@ -64,5 +64,10 @@ char *message_port_holder_ship(JSContext *ctx, JSValueConst holder, const char *
    routed record carried from `sender_doc`, whose [[RemotePort]] is the pair's end that document's instance
    kept. */
 JSValue message_port_holder_landed(JSContext *ctx, const char *wire, const char *sender_doc);
+/* §9.4.4 step 7's task arriving from another instance: `tail` is a routed `messageport.post` record's own
+   fields, `<pair>\t<base64>`. The message joins the port message queue of the running timeline's end of
+   `pair`, or waits for the port that timeline's transfer-receiving steps will make. Answers how many tasks it
+   queued: 1 where that port's queue is enabled, else 0. */
+int message_port_route(JSContext *ctx, const char *tail);
 
 #endif

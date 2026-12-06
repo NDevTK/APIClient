@@ -38,6 +38,7 @@
 #include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
+#include "solver/engine.h"   /* engine_record_head, engine_notice_clock, engine_host_notify: the routed record */
 #include "solver/flow.h"   /* flow_running_creation, flow_running_continues: whose timeline a port is */
 #include "solver/static_guard.h"   /* STATIC_REGISTRY */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
@@ -112,6 +113,12 @@ static int       g_chan_ctor_stepid = -1;
 static int       g_id_post = -1, g_id_start = -1, g_id_close = -1;   /* the AGENT's pool entries */
 static int       g_deliver_stepid = -1;         /* §9.4.4's delivery task, as a machine */
 static JSValue   g_deliver_fn = JS_UNDEFINED;   /* the queued delivery task's callee */
+/* The ports of this agent entangled across instances, by pair name, and the messages a pair's end received
+   before the receiving timeline's transfer-receiving steps made its port: two null-prototype objects built at
+   init, so each flow's writes to them are its own (the COW delta captures them as any heap write) and a pair
+   names a port only in the timelines that hold it. The table's reference is the strong one §9.4.6 Ports and
+   garbage collection asks for an entangled port. */
+static JSValue   g_remote_ports = JS_UNDEFINED, g_remote_pending = JS_UNDEFINED;
 
 /* THE RECORD TIME-TRAVELS. `enabled` and the queue head are state a flow writes where no property hook can see
    — a forked arm that called start() would have enabled the queue for its sibling, and an arm that received a
@@ -525,6 +532,57 @@ static void port_enable(JSContext *ctx, JSValueConst port)
 
 /* ---- the members -------------------------------------------------------------------------------------------- */
 
+/* §9.4.4 step 7 across instances: the task is added to the port message queue of a targetPort that another
+ * instance holds, so the message crosses as the routed one-way record
+ * `messageport.post\t<document>\t<world>\t<marks>\t<pair>\t<base64>`, its notice ending in the posting flow's
+ * clock as windowproxy.post's does. The trusted zone routes it by its registry of which instance holds each end
+ * of `pair` and stamps the sender's origin; the bytes are the examples, as a routed window message's are. */
+static void port_send_remote(JSContext *ctx, const PortData *d, const StructuredWithTransfer *swt)
+{
+    JSValue pv = JS_GetPropertyUint32(ctx, d->remote, 0), dv = JS_GetPropertyUint32(ctx, d->remote, 1);
+    const char *pair = JS_ToCString(ctx, pv), *doc = JS_ToCString(ctx, dv);
+    StructuredData plain = { NULL, 0 };
+    const uint8_t *bytes = swt->data.buf;
+    size_t blen = swt->data.len, n, cap;
+    char *head, *b64, *notice, clock[ENGINE_CLOCK_TOKEN_CAP];
+    Flow *f = flow_running();
+
+    CHECK(pair != NULL && doc != NULL, "message port: OOM reading a port's remote end");
+    CHECK(f != NULL, "a port message crossed an instance outside a flow, so it has no world to carry");
+    if (structured_transfer_len(ctx, swt->holders) > 0) {
+        DFAIL("HTML §9.4.4 message port post message steps step 5: a message posted to a port another instance "
+              "holds transfers objects. Build the holders' wire forms on this record as windowproxy.post has them");
+        goto out;
+    }
+    if (structured_transfer_len(ctx, swt->symbols) > 0) {
+        CHECK(structured_examples_serialize(ctx, swt, &plain) == 0,
+              "message port: a posted message's examples could not be serialized again");
+        bytes = plain.buf;
+        blen = plain.len;
+    }
+    head = engine_record_head("messageport.post", doc, f);
+    cap = JS_Base64EncodedSize(blen) + 1;
+    b64 = lexbor_malloc(cap);
+    CHECK(b64 != NULL, "message port: OOM encoding a cross-instance port message");
+    n = JS_Base64Encode(b64, cap, bytes, blen);
+    b64[n] = 0;
+    engine_notice_clock(clock);
+    cap = strlen(head) + strlen(pair) + n + sizeof clock + 4;
+    notice = lexbor_malloc(cap);
+    CHECK(notice != NULL, "message port: OOM building a cross-instance port message");
+    snprintf(notice, cap, "%s\t%s\t%s\t%s", head, pair, b64, clock);
+    engine_host_notify(ctx, notice);
+    free(notice);
+    free(b64);
+    free(head);
+out:
+    if (plain.buf) structured_data_free(ctx, &plain);
+    JS_FreeCString(ctx, pair);
+    JS_FreeCString(ctx, doc);
+    JS_FreeValue(ctx, pv);
+    JS_FreeValue(ctx, dv);
+}
+
 /* §9.4.4's MESSAGE PORT POST MESSAGE STEPS, in the standard's order — and the order is the algorithm.
  *
  * targetPort IS READ AT STEP 1, before anything is transferred, because the transfer list may CONTAIN it: the
@@ -631,8 +689,7 @@ static JSValue js_port_post(JSContext *ctx, JSValueConst this_val, int argc, JSV
 
     /* §9.4.4 step 7's task belongs on the port message queue of a targetPort another instance holds. */
     if (JS_IsUndefined(target) && !JS_IsUndefined(d->remote)) {
-        DFAIL("HTML §9.4.4 message port post message steps step 7: targetPort is held by another instance. Build "
-              "the routed one-way record that carries the message to the pair's other end");
+        port_send_remote(ctx, d, &swt);
         structured_with_transfer_free(ctx, &swt);
         return JS_UNDEFINED;
     }
@@ -809,9 +866,30 @@ static JSValue port_transfer_in(JSContext *ctx, JSValueConst holder, StructuredR
     d->enabled = 0;
     remote = JS_GetPropertyUint32(ctx, holder, TH_REMOTE);
     /* A holder that crossed an instance names its [[RemotePort]] by the pair (message_port_holder_landed). */
-    if (JS_IsArray(remote))
+    if (JS_IsArray(remote)) {
+        JSValue pv = JS_GetPropertyUint32(ctx, remote, 0);
+        JSAtom pair = JS_ValueToAtom(ctx, pv);
+        JSValue early = JS_GetProperty(ctx, g_remote_pending, pair);
+        uint32_t qn = 0, en = 0, i;
+
+        CHECK(pair != JS_ATOM_NULL, "message port: OOM naming a landed port's pair");
         mp_set(ctx, obj, remote, JS_DupValue(ctx, remote));
-    else if (!JS_IsUndefined(remote)) {
+        JS_SetProperty(ctx, g_remote_ports, pair, JS_DupValue(ctx, obj));
+        /* Messages the pair's other end posted before this timeline made the port follow the shipped queue. */
+        if (JS_IsArray(early)) {
+            JSValue lv = JS_GetPropertyStr(ctx, early, "length");
+
+            CHECK(JS_ToUint32(ctx, &en, lv) == 0 && port_queue_len(ctx, obj, &qn),
+                  "message port: a landed port's queue could not be read");
+            JS_FreeValue(ctx, lv);
+            for (i = 0; i < en; i++)
+                JS_SetPropertyUint32(ctx, port_of(obj)->queue, qn + i, JS_GetPropertyUint32(ctx, early, i));
+            JS_DeleteProperty(ctx, g_remote_pending, pair, 0);
+        }
+        JS_FreeValue(ctx, early);
+        JS_FreeAtom(ctx, pair);
+        JS_FreeValue(ctx, pv);
+    } else if (!JS_IsUndefined(remote)) {
         const PortData *o = port_of(remote);
         mp_set(ctx, obj, entangled, JS_DupValue(ctx, remote));
         if (o) mp_set(ctx, remote, entangled, JS_DupValue(ctx, obj));
@@ -869,6 +947,7 @@ char *message_port_holder_ship(JSContext *ctx, JSValueConst holder, const char *
         JS_SetPropertyUint32(ctx, desc, 0, JS_NewString(ctx, pair));
         JS_SetPropertyUint32(ctx, desc, 1, JS_NewString(ctx, peer_doc));
         mp_set(ctx, kept, remote, desc);
+        JS_SetPropertyStr(ctx, g_remote_ports, pair, JS_DupValue(ctx, kept));
     }
     if (!JS_IsUndefined(queue)) {
         JSValue lv = JS_GetPropertyStr(ctx, queue, "length");
@@ -922,6 +1001,74 @@ char *message_port_holder_ship(JSContext *ctx, JSValueConst holder, const char *
     return w;
 }
 
+int message_port_route(JSContext *ctx, const char *tail)
+{
+    const char *tab = strchr(tail, '\t');
+    size_t b64n, cap, blen;
+    uint8_t *bytes;
+    JSValue e, buf, port;
+    JSAtom pair;
+    int err = 0, queued = 0;
+
+    DCHECK(tab != NULL && tab > tail && tab[1] != 0, "a routed port message is not `<pair>\t<base64>` — "
+                                                     "port_send_remote wrote it and the trusted zone judged it");
+    b64n = strlen(tab + 1);
+    cap = JS_Base64DecodedMax(b64n) + 1;
+    bytes = lexbor_malloc(cap);
+    CHECK(bytes != NULL, "message port: OOM receiving a routed port message");
+    blen = JS_Base64Decode(bytes, cap, tab + 1, b64n, &err);
+    CHECK(err == 0, "a routed port message did not survive the text channel it crossed");
+    buf = JS_NewArrayBufferCopy(ctx, bytes, blen);
+    free(bytes);
+    e = JS_NewArray(ctx);
+    CHECK(!JS_IsException(buf) && !JS_IsException(e), "message port: OOM receiving a routed port message");
+    /* [bytes, holders, symbols], as js_port_post queues one: the bytes are examples and move nothing.
+       Named residual. Not covered: a message from another instance is delivered as its example, never as the
+       unknown input a cross-origin sender's data is. Next diff builds: the delivery minting the data as a
+       source, as window_message_deliver_remote does for a routed window message. Absence shows as: a port
+       message handler that branches on a routed message's data forking no arm. */
+    JS_SetPropertyUint32(ctx, e, 0, buf);
+    JS_SetPropertyUint32(ctx, e, 1, JS_UNDEFINED);
+    JS_SetPropertyUint32(ctx, e, 2, JS_UNDEFINED);
+    pair = JS_NewAtomLen(ctx, tail, (size_t)(tab - tail));
+    CHECK(pair != JS_ATOM_NULL, "message port: OOM naming a routed port message's pair");
+    port = JS_GetProperty(ctx, g_remote_ports, pair);
+    if (message_port_is(port)) {
+        const PortData *d = port_of(port);
+        uint32_t qn = 0;
+
+        CHECK(port_queue_len(ctx, port, &qn), "message port: a port's queue could not be read");
+        JS_SetPropertyUint32(ctx, d->queue, qn, e);
+        if (d->enabled) {
+            port_enqueue_delivery(ctx, port);
+            queued = 1;
+        }
+    } else {
+        /* The task is added to the port message queue the transfer-receiving steps will move to this timeline's
+           port, which its delivery task has not made yet. */
+        JSValue early = JS_GetProperty(ctx, g_remote_pending, pair);
+        uint32_t en = 0;
+
+        DCHECK(JS_IsUndefined(port), "a pair names something that is not a port");
+        if (!JS_IsArray(early)) {
+            JS_FreeValue(ctx, early);
+            early = JS_NewArray(ctx);
+            CHECK(!JS_IsException(early), "message port: OOM holding an early port message");
+            JS_SetProperty(ctx, g_remote_pending, pair, JS_DupValue(ctx, early));
+        } else {
+            JSValue lv = JS_GetPropertyStr(ctx, early, "length");
+
+            CHECK(JS_ToUint32(ctx, &en, lv) == 0, "message port: an early message list could not be read");
+            JS_FreeValue(ctx, lv);
+        }
+        JS_SetPropertyUint32(ctx, early, en, e);
+        JS_FreeValue(ctx, early);
+    }
+    JS_FreeValue(ctx, port);
+    JS_FreeAtom(ctx, pair);
+    return queued;
+}
+
 JSValue message_port_holder_landed(JSContext *ctx, const char *wire, const char *sender_doc)
 {
     const char *c1 = strchr(wire, ':'), *m;
@@ -949,11 +1096,7 @@ JSValue message_port_holder_landed(JSContext *ctx, const char *wire, const char 
         free(bytes);
         e = JS_NewArray(ctx);
         CHECK(!JS_IsException(buf) && !JS_IsException(e), "message port: OOM receiving a shipped port");
-        /* [bytes, holders, symbols], as js_port_post queues one: the bytes are examples and move nothing.
-           Named residual. Not covered: a message from another instance is delivered as its example, never as
-           the unknown input a cross-origin sender's data is. Next diff builds: the routed port message record,
-           whose delivery mints the data as a source as window_message_deliver_remote does. Absence shows as: a
-           port message handler that branches on a shipped message's data forking no arm. */
+        /* [bytes, holders, symbols], as js_port_post queues one; the residual at message_port_route covers these. */
         JS_SetPropertyUint32(ctx, e, 0, buf);
         JS_SetPropertyUint32(ctx, e, 1, JS_UNDEFINED);
         JS_SetPropertyUint32(ctx, e, 2, JS_UNDEFINED);
@@ -1182,6 +1325,10 @@ void message_port_init(JSContext *ctx)
     DCHECK(g_deliver_stepid >= 0, "§9.4.4's delivery machine could not be declared against this runtime");
     g_deliver_fn = JS_NewCFunction2(ctx, NULL, "", 1, JS_CFUNC_step, g_deliver_stepid);
     CHECK(JS_IsFunction(ctx, g_deliver_fn), "the port delivery task's callee could not be allocated");
+    g_remote_ports = JS_NewObjectProto(ctx, JS_NULL);
+    g_remote_pending = JS_NewObjectProto(ctx, JS_NULL);
+    CHECK(!JS_IsException(g_remote_ports) && !JS_IsException(g_remote_pending),
+          "the cross-instance pair tables could not be allocated");
     event_target_set_handler_hook(port_handler_set);
     /* §9.4.4's interface is [Transferable], and this is where it says so. The registry is
        core/structured_clone.c's own state and that component releases it whole — a row is a pointer to the
@@ -1191,6 +1338,8 @@ void message_port_init(JSContext *ctx)
     agent_state_class("message_port", &g_port_class, "§9.4.4's MessagePort class");
     agent_state_class("message_port", &g_chan_class, "§9.4.2's MessageChannel class");
     agent_state_value("message_port", &g_deliver_fn, "the queued port delivery task's callee");
+    agent_state_value("message_port", &g_remote_ports, "the ports entangled across instances, by pair");
+    agent_state_value("message_port", &g_remote_pending, "the messages a pair's end received before its port");
     agent_state_id("message_port", &g_chan_ctor_stepid, "§9.4.2's constructor machine");
     agent_state_id("message_port", &g_deliver_stepid, "§9.4.4's port delivery task machine");
     agent_state_id("message_port", &g_id_post, "§9.4.4's postMessage declaration");
@@ -1281,6 +1430,9 @@ void message_port_free(JSRuntime *rt)
        declaration order is what runs this row first. */
     event_target_set_handler_hook(NULL);
     JS_FreeValueRT(rt, g_deliver_fn);
+    JS_FreeValueRT(rt, g_remote_ports);
+    JS_FreeValueRT(rt, g_remote_pending);
+    g_remote_ports = g_remote_pending = JS_UNDEFINED;
     g_deliver_fn = JS_UNDEFINED;   /* the prototypes are the REALMS' — released with their contexts */
     g_mp_rt = NULL;
     /* THE TWO CLASS IDS COME BACK — core/agent_state.h requires it, so a second agent's init cannot read a

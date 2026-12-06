@@ -67,6 +67,7 @@
 #include "core/loader/document_scripts.h"   /* §4.12.1.1's schedule, for engine_run's caller that states none */
 #include "core/frame/window_message.h"   /* the receiving half of a routed `windowproxy.post` */
 #include "core/html/user_activation.h"   /* the receiving half of a routed `useractivation.notify` */
+#include "core/events/message_port.h"    /* the receiving half of a routed `messageport.post` */
 #include "core/frame/policy_container.h"
 #include "core/url/origin.h"
 #include "core/events/message_event.h"   /* the event an attacker post hands a driven `message` listener */
@@ -4220,15 +4221,20 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
        this engine (N admitting timelines give N invocations); it compares against `g_routed_delivered`. */
     {
         /* Read on its own line and voided below, because the DCHECK that reads it vanishes in release. */
-        int jobs0 = flow_jobs_held(f);
+        int jobs0 = flow_jobs_held(f), queued = 1;
 
-        if (!strcmp(dup, "windowproxy.post")) {
+        if (!strcmp(dup, "windowproxy.post") || !strcmp(dup, "messageport.post")) {
             flow_job_external_begin(entry);
-            window_message_route(rctx, record, tail, world_doc_name(w.doc), origin);
+            if (!strcmp(dup, "windowproxy.post"))
+                window_message_route(rctx, record, tail, world_doc_name(w.doc), origin);
+            /* HTML §9.4.4 step 7 adds the task to the port message queue, which delivers only once enabled. */
+            else
+                queued = message_port_route(rctx, tail);
             flow_job_external_end();
-            DCHECK(flow_jobs_held(f) == jobs0 + 1,
-                   "a routed delivery did not become exactly one task on the receiving timeline's queue — HTML "
-                   "§9.3.3 \"Posting messages\" step 8 queues one global task on the posted message task source");
+            DCHECK(flow_jobs_held(f) == jobs0 + queued,
+                   "a routed delivery did not become the tasks its component queued on the receiving timeline — "
+                   "HTML §9.3.3 \"Posting messages\" step 8 queues one global task, and §9.4.4 step 7 one task on "
+                   "an enabled port message queue");
             /* The delivery is counted where it happened, one per task queued, which is one per handler
                invocation (engine.h). */
             g_routed_delivered++;
@@ -4244,6 +4250,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
                   "receiving half is the unbuilt one; build it rather than dropping the delivery");
         }
         (void)jobs0;
+        (void)queued;
         /* And the record is marked as heard by some timeline of this document: the fact a lost message is
            answered by. `record` is the exact text engine_route registered; this function split a copy. */
         routed_rec_admitted(record);
