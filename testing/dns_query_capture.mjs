@@ -30,10 +30,10 @@ const urls = args.filter((_, i) => i !== at && i !== at + 1);
 function capture(url) {
   const dir = mkdtempSync(join(tmpdir(), 'dns-query-capture-'));
   const log = join(dir, 'netlog.json');
-  // Chrome refuses to run its sandbox as root; the sandbox decides nothing the resolver asks. Chrome for Testing
+  // Chrome's own sandbox is off, as testing/wire_capture.mjs runs it: it refuses root, and Ubuntu 24.04's
+  // AppArmor denies it the user namespaces it needs; it decides nothing the resolver asks. Chrome for Testing
   // applies fieldtrial_testing_config unless told not to, and a stock Chrome runs on its features' defaults.
-  const root = process.getuid?.() === 0 ? ['--no-sandbox'] : [];
-  const r = spawnSync(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', ...root,
+  const r = spawnSync(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--no-sandbox',
                                '--disable-field-trial-config',
                                `--user-data-dir=${join(dir, 'profile')}`, `--log-net-log=${log}`,
                                '--net-log-capture-mode=Default', '--dump-dom', url],
