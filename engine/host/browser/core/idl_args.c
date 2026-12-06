@@ -3552,8 +3552,9 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
 
             JS_FreeValue(ctx, in);
             in = JS_UNDEFINED;
-            snprintf(walk->ask, sizeof walk->ask, "Web IDL §3.2.15 interface member `%s` (level %u) of %s",
-                     dm->name, (unsigned)dm->level, idl_dict_where(w));
+            snprintf(walk->ask, sizeof walk->ask,
+                     "Web IDL §3.2.15 Interface types over member `%s` (level %u) of %s", dm->name,
+                     (unsigned)dm->level, idl_dict_where(w));
             snprintf(subj, sizeof subj, "member `%s` of %s", dm->name, idl_dict_where(w));
             r = idl_interface_unknown(ctx, hdr, mt == IDL_INTERFACE_NULLABLE, w->mv, walk->ask, subj, &placed);
             if (r > 0) return r;
@@ -5434,8 +5435,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
 
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
-            snprintf(s->dw.ask, sizeof s->dw.ask, "Web IDL §3.2.15 interface argument %d of %s", s->i + 1,
-                     m->name);
+            snprintf(s->dw.ask, sizeof s->dw.ask, "Web IDL §3.2.15 Interface types over argument %d of %s",
+                     s->i + 1, m->name);
             snprintf(subj, sizeof subj, "argument %d", s->i + 1);
             r = idl_interface_unknown(ctx, &s->hdr, t == IDL_INTERFACE_NULLABLE, a, s->dw.ask, subj, &placed);
             if (r > 0) return r;
