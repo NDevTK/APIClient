@@ -8,6 +8,7 @@
 #include "core/events/drag_event.h"        /* a drop act's DragEvent */
 #include "core/input/mouse_event_manager.h"   /* a click act: a person's click at the listener's target */
 #include "core/frame/view_state.h"              /* a presented act: the zone's view state */
+#include "core/frame/session_history.h"         /* a presented act: the person's history traversal */
 #include "core/file/file_system.h"         /* a drop act's user file */
 #include "core/dom/user_scroll.h"           /* a scroll act's task */
 #include "core/intersection_observer/intersection_observer.h"   /* a scroll act's target */
@@ -1212,15 +1213,20 @@ static int g_presented;
    which of the two the timeline waits for. */
 int engine_held_open(void) { return g_referenced || g_presented; }
 
+int engine_presented(void) { return g_presented; }
+
 /* The acts the zone handed this presented instance that no timeline has taken yet, oldest first: the person's
-   clicks (engine_person_click) and the zone's view state (engine_view_state). Input waiting for its task source's
-   next task, not state of any flow, so it is held here until a timeline takes it into its own frame. A session
-   that does not fork has one timeline per document, so each act is taken once. `records` is owned (malloc'd)
-   until the act is taken. */
+   clicks (engine_person_click), the zone's view state (engine_view_state) and the person's history traversals
+   (engine_person_traverse). Input waiting for its task source's next task, not state of any flow, so it is held
+   here until a timeline takes it into its own frame. A session that does not fork has one timeline per document,
+   so each act is taken once. `records` is owned (malloc'd) until the act is taken. */
+typedef enum { PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE } PresentedActKind;
 typedef struct {
+    PresentedActKind kind;
     double client_x, client_y, screen_x, screen_y;   /* a click */
-    char  *records;                                  /* view state; NULL for a click */
+    char  *records;                                  /* view state */
     size_t records_len;
+    int32_t delta;                                   /* a traversal */
 } PresentedAct;
 static PresentedAct *g_presented_acts;
 static int g_presented_acts_n, g_presented_acts_cap;
@@ -9861,12 +9867,21 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
                         "route the person's input to the instance holding the active document");
     c = g_presented_acts[0];
     memmove(g_presented_acts, g_presented_acts + 1, (size_t)--g_presented_acts_n * sizeof *g_presented_acts);
-    if (c.records) {
+    switch (c.kind) {
+    case PRESENTED_VIEW_STATE:
         flow_install_base(f, doc, view_state_apply_flow(doc, c.records, c.records_len));
         free(c.records);
-    } else {
+        break;
+    case PRESENTED_CLICK:
         flow_install_base(f, doc, mouse_event_manager_person_click_flow(doc, c.client_x, c.client_y, c.screen_x,
                                                                         c.screen_y));
+        break;
+    case PRESENTED_TRAVERSE:
+        flow_install_base(f, doc, session_history_traverse_flow(doc, c.delta));
+        break;
+    default:
+        DFAIL("a presented act of a kind engine_presented_act_queue's writers do not produce");
+        break;
     }
     return true;
 }
@@ -9893,7 +9908,8 @@ void engine_person_click(double client_x, double client_y, double screen_x, doub
     DCHECK(g_presented && g_sess_live && !g_sess_forking,
            "the person's click was handed to an instance no window presents, or one whose session ended or forks — "
            "the zone routes the person's input to the presented instance only");
-    engine_presented_act_queue((PresentedAct){ client_x, client_y, screen_x, screen_y, NULL, 0 });
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_CLICK, .client_x = client_x, .client_y = client_y,
+                                               .screen_x = screen_x, .screen_y = screen_y });
 }
 
 void engine_view_state(const char *records, size_t len) {
@@ -9906,7 +9922,15 @@ void engine_view_state(const char *records, size_t len) {
     own = malloc(len ? len : 1);
     CHECK(own != NULL, "engine: OOM queueing the zone's view state");
     memcpy(own, records, len);
-    engine_presented_act_queue((PresentedAct){ 0, 0, 0, 0, own, len });
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_VIEW_STATE, .records = own, .records_len = len });
+}
+
+void engine_person_traverse(int32_t delta) {
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person's history traversal was handed to an instance no window presents, or one whose session ended "
+           "or forks — the zone hands the person's acts to the presented instance only");
+    DCHECK(delta != 0, "the zone handed a history traversal by a delta of 0, which is a reload");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_TRAVERSE, .delta = delta });
 }
 
 /* The realm whose document the acts target: the active document of the navigable the session's page was loaded in

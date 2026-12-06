@@ -784,6 +784,12 @@ impl EngineProcess {
         })
     }
 
+    /// The person's back or forward button, a traversal of the presented traversable by `delta` (never 0) to an
+    /// entry of its active document; between steps, after `qjs_begin`.
+    pub fn qjs_person_traverse(&mut self, delta: i32) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PersonTraverse(delta))
+    }
+
     /// The `data-intent` the person's last click hit, empty for none: the element of the zone's chrome document
     /// the person acted on. The instance states it, so the caller checks it against the intents it wrote.
     pub fn qjs_person_hit_intent(&mut self) -> Result<Vec<u8>, EngineFailure> {

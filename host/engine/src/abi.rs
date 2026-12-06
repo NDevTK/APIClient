@@ -82,6 +82,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_set_presented", "()"),
     ("qjs_set_popups_allowed", "()"),
     ("qjs_person_click", "(f64,f64,f64,f64)"),
+    ("qjs_person_traverse", "(i32)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_apply_view_state", "(i64)"),
     ("qjs_person_hit_intent", "i64()"),
@@ -615,6 +616,16 @@ impl EngineInstance {
     pub fn qjs_person_click(&mut self, client_x: f64, client_y: f64, screen_x: f64, screen_y: f64) {
         let a = [client_x, client_y, screen_x, screen_y].map(|v| Val::F64(v.to_bits()));
         self.call("qjs_person_click", &a, &mut []);
+    }
+
+    /// qjs_person_traverse: the person's back or forward button, a traversal of the presented traversable by
+    /// `delta` (never 0) to an entry of its active document.
+    pub fn qjs_person_traverse(&mut self, delta: i32) {
+        assert!(
+            delta != 0,
+            "a history traversal by a delta of 0, which is a reload"
+        );
+        self.call("qjs_person_traverse", &[Val::I32(delta)], &mut []);
     }
 
     /// qjs_apply_view_state: the zone's view state for the presented document, core/frame/view_state.h's records.

@@ -1342,6 +1342,16 @@ QJS_EXPORT void qjs_person_click(double client_x, double client_y, double screen
     engine_person_click(client_x, client_y, screen_x, screen_y);
 }
 
+/* The person's back or forward button, a traversal of the presented traversable by `delta` (never 0) to an entry
+   of its active document, as the zone's session history found it: queued for its next task boundary
+   (engine_person_traverse). Host time, between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_traverse(int delta)
+{
+    DCHECK(g_begun && g_observed_world, "the person's history traversal was handed to an instance that does not run "
+                                        "the person's world, or before its frontier was seeded");
+    engine_person_traverse((int32_t)delta);
+}
+
 /* The `data-intent` of the person's last click's target or its nearest ancestor element that has one, "" for none
    (core/input/mouse_event_manager.h): how the zone learns which of the chrome's elements the person acted on.
    Host time, between steps; the string is borrowed until the next click. */

@@ -301,6 +301,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_click(client_x, client_y, screen_x, screen_y);
             Event::Unit
         }
+        Call::PersonTraverse(delta) => {
+            inst.qjs_person_traverse(delta);
+            Event::Unit
+        }
         Call::AdoptEnvironment(lines) => Event::Bytes(inst.qjs_adopt_environment(&lines)),
         Call::PersonHitIntent => Event::Bytes(inst.qjs_person_hit_intent()),
         Call::ApplyViewState(records) => {

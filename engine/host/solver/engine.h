@@ -403,8 +403,15 @@ void engine_person_click(double client_x, double client_y, double screen_x, doub
    queued for its next task boundary, where its timeline applies them. Host time, between steps; only for a
    presented instance (asserted). The bytes are copied. */
 void engine_view_state(const char *records, size_t len);
+/* The person's back or forward button, a traversal of the presented traversable by `delta` (never 0) to an entry
+   of its active document's, as the zone's session history found it: queued for the document's next task boundary,
+   where its timeline runs §7.4.3 from the browser UI (core/frame/session_history.h). Host time, between steps;
+   only for a presented instance (asserted). */
+void engine_person_traverse(int32_t delta);
 /* Whether a peer's reference or a window's presentation keeps this instance's last timeline from finishing. */
 int  engine_held_open(void);
+/* Whether a window presents this instance's top-level traversable (engine_set_presented). */
+int  engine_presented(void);
 struct SourceCutLog;
 /* An arm forked off held snapshot `standby` (solver/source_cut.h), standing on frozen path `path` (borrowed;
    decide_blob_on_path) at the snapshot's cursor, assembled while the standby is switched in and returned with no

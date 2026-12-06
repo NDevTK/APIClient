@@ -50,6 +50,7 @@ QJS_EXPORT void qjs_set_observed_world(void);
    qjs_set_observed_world and before qjs_begin (main.c). */
 QJS_EXPORT void qjs_set_presented(void);
 QJS_EXPORT void qjs_person_click(double client_x, double client_y, double screen_x, double screen_y);
+QJS_EXPORT void qjs_person_traverse(int delta);
 /* The zone's view state for the presented document, core/frame/view_state.h's records; between steps (main.c). */
 QJS_EXPORT void qjs_apply_view_state(const char *records);
 /* The `data-intent` the person's last click hit, "" for none; between steps (main.c). */

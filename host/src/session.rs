@@ -62,7 +62,7 @@ use crate::fetch::{
     origin_of_url, site_of_url,
 };
 use crate::level1::{self, Level1};
-use crate::navigation_controller::{NavigationController, NavigationId};
+use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
 use crate::notice::{
     self, Create, Effect, Open, Provision, RouteSeed, declined, navigable_identity, sandbox_word,
     world_document,
@@ -546,6 +546,7 @@ impl PageView {
     /// reloads or navigates (Chromium's sad tab); the address, an edit and the root stand, so the session keeps
     /// presenting it.
     fn crashed(&mut self) {
+        self.history.document_gone();
         self.owed.clear();
         self.shown.loading = false;
         self.shown.crashed = true;
@@ -1600,10 +1601,14 @@ impl Session {
             }
             Intent::Back | Intent::Forward => {
                 let delta = if intent == Intent::Back { -1 } else { 1 };
-                let (id, url) = v.history.traverse_by_delta(delta).expect(
+                match v.history.traverse_by_delta(delta).expect(
                     "the zone enables a history button only over an entry its history holds",
-                );
-                self.navigate_person(&url, CacheMode::Default, id);
+                ) {
+                    Traversal::CrossDocument(id, url) => {
+                        self.navigate_person(&url, CacheMode::Default, id)
+                    }
+                    Traversal::SameDocument(delta) => self.traverse_person(delta),
+                }
             }
             Intent::Address => {
                 if v.shown.editing.is_none() {
@@ -1645,7 +1650,70 @@ impl Session {
             .expect("the person navigates a traversable a window shows");
         v.root = None;
         v.owed.clear();
+        v.history.document_gone();
         self.navigate(address, cache_mode, Some(id));
+    }
+
+    /// The person's traversal by `delta` to an entry the presented document's instance holds, handed to it as the
+    /// person's act (§7.4.3 from the browser UI); the history moves when the instance states the step applied.
+    fn traverse_person(&mut self, delta: i32) {
+        let v = self
+            .view
+            .as_ref()
+            .expect("the person traverses a traversable a window shows");
+        let root = v
+            .root
+            .expect("the history holds entries only of a presented document");
+        let i = self.index_of(root);
+        let handed = self.named(i, |s| s.instances[i].process.qjs_person_traverse(delta));
+        if let Err(f) = handed {
+            self.fail_instance(i, f);
+            return;
+        }
+        let x = &mut self.instances[i];
+        if x.state == State::Stalled {
+            x.state = State::Running;
+        }
+    }
+
+    /// A history step instance `i` states its document applied: the presented document's moves the session
+    /// history and the omnibox's address, a step the zone's record refutes fails the instance, and one of a
+    /// document the person navigated away from is dropped, since that document is no longer the traversable's.
+    fn history_step(
+        &mut self,
+        i: usize,
+        step: Applied,
+        delta: i64,
+        url: &str,
+    ) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        refuse_unless(
+            self.instances[i].observed,
+            "a history.step from an instance no window presents".to_owned(),
+        )?;
+        let v = self
+            .view
+            .as_mut()
+            .expect("an observed instance runs under a window");
+        if v.root != Some(at) {
+            eprintln!(
+                "[host] @HISTORYSTEPDROPPED {}",
+                serde_json::json!({"url": url, "why": "the document is no longer the traversable's"})
+            );
+            return Ok(());
+        }
+        v.history
+            .applied(step, delta, url)
+            .map_err(|why| EngineFailure(format!("history.step: {why}")))?;
+        v.shown.address = v
+            .history
+            .current_url()
+            .expect("a step applied leaves a current entry")
+            .to_owned();
+        v.shown.can_back = v.history.can_go_back();
+        v.shown.can_forward = v.history.can_go_forward();
+        v.show_state();
+        Ok(())
     }
 
     /// Whether the window presents a person's world that has not ended: it rests on the person's next act, so
@@ -2162,6 +2230,7 @@ impl Session {
                 self.route(i, &record, &target, &marks, &sender, clock);
                 Ok(())
             }
+            Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
             Effect::WorldGone(world) => {
                 self.instances[i].crossed.remove(&world);
                 // Broadcast: the sender does not track which peers a flow reached, and releasing a world with no

@@ -188,11 +188,13 @@ engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <ob
   state the zone hands it: one tab, whose title, loading spinner and crashed state it shows, and a toolbar with
   reload, an address bar that edits and navigates, and back and forward buttons.
 - The zone keeps the session history of the person's tab (`host/src/navigation_controller.rs`): an entry for each
-  document the person's navigations load. Back and forward load the entry's document again, since no
-  back/forward cache keeps it.
+  document the person's navigations load, and the entries a page adds to its own document (`pushState`,
+  fragments), which its engine instance states as it applies them. Back and forward between entries of the shown
+  document go to that instance, which fires `popstate`; to another document's entry they load that document
+  again, since no back/forward cache keeps it.
 - In the page's area the person's primary-button clicks, typed text and keys reach their world.
 
-Not built yet: session history entries that a page's own navigations make (`pushState`, fragments, links), more
+Not built yet: session history entries that a page's own cross-document navigations make (links, forms), more
 than one tab, scrolling, resizing the window after it opens, a docked solver panel, and a timeline of the worlds
 that solving forked.
 

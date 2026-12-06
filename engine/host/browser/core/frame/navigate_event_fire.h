@@ -68,6 +68,9 @@ typedef struct {
     const char *navigation_type;
     bool        same_document;   /* the wrapper's isSameDocument, which becomes destination's is same document */
     uint8_t     user_involvement;  /* the wrapper's userInvolvement, a UserNavigationInvolvement */
+    /* A traverse wrapper's answer to inner step 8's "navigation's relevant global object has history-action
+       activation", asked by its caller where step 8 asks it; false wherever step 8 does not ask. */
+    bool        history_action;
     JSValue     source_element;  /* the wrapper's sourceElement, an Element or JS_NULL (owned) */
     JSValue     url;             /* the destination URL, serialized, as an address value (owned) */
     JSValue     classic;         /* §7.2.6.10.1's classic history API state: the bytes (ArrayBuffer) or JS_NULL */
@@ -119,12 +122,15 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
  * the wrapper above. `destination_url` is destinationSHE's URL, an address value, borrowed. `destination_entry`
  * is the destinationNHE the caller found (core/frame/navigation.h's navigation_entry_of) or JS_NULL, and
  * `navigation_api_state` destinationSHE's navigation API state (an ArrayBuffer), used only with a non-null
- * entry; both BORROWED. `is_same_document` is whether destinationSHE's document is this one. userInvolvement
- * is the wrapper's default "none": §7.4.3's traversal is reached from a script's history.back(), not the
- * browser UI. This wrapper has no abort loop, so the machine starts at the inner algorithm. */
+ * entry; both BORROWED. `is_same_document` is whether destinationSHE's document is this one. `user_involvement`
+ * is "none" for a script's history.back() and "browser UI" for the person's back button; for "browser UI",
+ * `history_action` is the Window's history-action activation, which the caller asks (it can fork) where inner
+ * step 8 asks it: a top-level traversable, a same-document destination, and inner step 1 not returning. This
+ * wrapper has no abort loop, so the machine starts at the inner algorithm. */
 void navigate_event_fire_traverse_begin(JSContext *ctx, NavigateEventFireWork *w, JSValueConst destination_url,
                                         JSValueConst destination_entry, JSValueConst navigation_api_state,
-                                        bool is_same_document);
+                                        bool is_same_document, UserNavigationInvolvement user_involvement,
+                                        bool history_action);
 
 /* THE ALGORITHM, DRIVEN. JS_STEP_CALL or JS_STEP_YIELD = return it (it has parked on the page's `navigate`
    listeners, or at one of its own rest points), 0 = it has ANSWERED and `*pcontinue` holds §7.2.6.10.4's

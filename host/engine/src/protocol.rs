@@ -177,6 +177,9 @@ pub enum Call {
         screen_x: f64,
         screen_y: f64,
     },
+    /// qjs_person_traverse: the person's back or forward button, a traversal of the presented traversable by a
+    /// non-zero delta to an entry of its active document; after Begin.
+    PersonTraverse(i32),
     /// qjs_apply_view_state: the zone's view state for the presented document, core/frame/view_state.h's
     /// records; after Begin.
     ApplyViewState(Vec<u8>),
@@ -248,6 +251,7 @@ impl Call {
             | Call::SetPresented
             | Call::SetPopupsAllowed
             | Call::PersonClick { .. }
+            | Call::PersonTraverse(_)
             | Call::ApplyViewState(_)
             | Call::ParkBlobPut(_)
             | Call::RequestPark => AnswerType::Unit,
@@ -415,6 +419,7 @@ const APPLY_VIEW_STATE: u8 = 47;
 const PERSON_HIT_INTENT: u8 = 48;
 const PARK_BLOB: u8 = 49;
 const PARK_BLOB_PUT: u8 = 50;
+const PERSON_TRAVERSE: u8 = 51;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -655,6 +660,11 @@ impl Call {
                 }
                 w.frame()
             }
+            Call::PersonTraverse(delta) => {
+                let mut w = Writer::new(PERSON_TRAVERSE);
+                w.u64(i64::from(*delta) as u64);
+                w.frame()
+            }
             Call::ApplyViewState(b) => one(APPLY_VIEW_STATE, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
             Call::ParkBlob(i) => {
@@ -884,6 +894,17 @@ impl Call {
                 screen_x: f64::from_bits(r.u64()?),
                 screen_y: f64::from_bits(r.u64()?),
             },
+            PERSON_TRAVERSE => {
+                let delta = r.u64()? as i64;
+                match i32::try_from(delta) {
+                    Ok(d) if d != 0 => Call::PersonTraverse(d),
+                    _ => {
+                        return Err(Malformed(format!(
+                            "a traversal by {delta}, no non-zero 32-bit delta"
+                        )));
+                    }
+                }
+            }
             APPLY_VIEW_STATE => Call::ApplyViewState(r.bytes()?),
             PERSON_HIT_INTENT => Call::PersonHitIntent,
             PARK_BLOB => Call::ParkBlob(
@@ -1254,6 +1275,8 @@ mod tests {
                 screen_y: 92.0,
             },
             Call::ApplyViewState(b"tab-title\t#text\tExample Domain\n".to_vec()),
+            Call::PersonTraverse(-1),
+            Call::PersonTraverse(2),
             Call::PersonHitIntent,
             Call::ParkBlob(3),
             Call::ParkBlobPut(vec![0, 1, 0xff]),

@@ -73,6 +73,7 @@ void navigate_event_fire_work_start(NavigateEventFireWork *w)
     w->navigation_type = NULL;
     w->same_document = false;
     w->user_involvement = USER_NAVIGATION_INVOLVEMENT_NONE;
+    w->history_action = false;
     w->url = w->classic = w->destination = w->event = w->nav_state = JS_UNDEFINED;
     w->entry = w->source_element = JS_NULL;
     navigation_abort_work_start(&w->abort);
@@ -195,7 +196,8 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
 
 void navigate_event_fire_traverse_begin(JSContext *ctx, NavigateEventFireWork *w, JSValueConst destination_url,
                                         JSValueConst destination_entry, JSValueConst navigation_api_state,
-                                        bool is_same_document)
+                                        bool is_same_document, UserNavigationInvolvement user_involvement,
+                                        bool history_action)
 {
     DCHECK(w->stage == NEF_ABORT && JS_IsUndefined(w->url),
            "§7.2.6.10.4's fire-a-traverse-navigate-event was created over a work record already carrying one");
@@ -203,8 +205,16 @@ void navigate_event_fire_traverse_begin(JSContext *ctx, NavigateEventFireWork *w
     DCHECK(JS_IsNull(destination_entry) || JS_IsArrayBuffer(navigation_api_state),
            "§7.2.6.10.4's fire-a-traverse-navigate-event was given a destinationNHE without destinationSHE's "
            "serialized navigation API state, which becomes the destination's state");
+    DCHECK(user_involvement != USER_NAVIGATION_INVOLVEMENT_ACTIVATION,
+           "§7.2.6.10.4's fire-a-traverse-navigate-event was given userInvolvement \"activation\", which only an "
+           "element's activation behavior passes, and no element traverses the history");
+    DCHECK(!history_action || user_involvement == USER_NAVIGATION_INVOLVEMENT_BROWSER_UI,
+           "a traverse navigate event carried a history-action activation answer that inner step 8 asks only "
+           "for a \"browser UI\" traversal");
     w->navigation_type = "traverse";
     w->same_document = is_same_document;
+    w->user_involvement = (uint8_t)user_involvement;
+    w->history_action = history_action;
     w->url = JS_DupValue(ctx, destination_url);
     /* Wrapper steps 1-2: the event, with its classic history API state null. */
     w->classic = JS_NULL;
@@ -393,12 +403,12 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
                     (w->same_document || strcmp(w->navigation_type, "traverse") != 0);
     /* INNER STEP 8: traverseCanBeCanceled is true if "navigable is a top-level traversable; destination's is
        same document is true; and either userInvolvement is not 'browser UI', or navigation's relevant global
-       object has history-action activation". The begin functions refuse "browser UI", so the third conjunct
-       holds without asking the activation.
+       object has history-action activation". The traverse wrapper's caller asked the activation.
        INNER STEP 9: "if either navigationType is not 'traverse' or traverseCanBeCanceled is true, then
        initialize event's cancelable to TRUE." */
     cancelable = strcmp(w->navigation_type, "traverse") != 0 ||
-                 (window_proxy_is_top_level(document_window_proxy(ctx)) && w->same_document);
+                 (window_proxy_is_top_level(document_window_proxy(ctx)) && w->same_document &&
+                  (w->user_involvement != USER_NAVIGATION_INVOLVEMENT_BROWSER_UI || w->history_action));
     /* INNER STEP 19: "let currentURL be document's URL", and INNER STEP 20's four-conjunct hashChange. */
     hash_change = nef_hash_change(ctx, w->classic, url, w->same_document);
     JS_FreeCString(ctx, url);

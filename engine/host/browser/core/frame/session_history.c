@@ -21,6 +21,7 @@
 #include "core/layout/layout_job.h"   /* §7.4.6.5's restore measures the viewport on a job */
 #include "core/dom/perform_scroll.h"   /* ScrollRequest */
 #include "core/frame/window_proxy.h"
+#include "core/html/user_activation.h"   /* §7.2.6.10.4 inner step 8 asks a browser UI traversal's activation */
 #include "core/idl_args.h"   /* the fragment door is a declared step member */
 #include "core/realm.h"
 #include "core/structured_clone.h"
@@ -28,6 +29,7 @@
 #include "solver/concolic.h"   /* an entry's URL is an address value, a String or a derivation of unknown input */
 #include "solver/route_seed.h"   /* §7.4.4 step 8 is where an application declares one of its own pages */
 #include "solver/reclaim.h"
+#include "solver/engine.h"   /* the presented instance states its applied history steps to the zone */
 
 static JSClassID g_slot = JS_INVALID_CLASS_ID;
 
@@ -726,6 +728,9 @@ bool session_history_is_fragment_navigation(JSContext *ctx, const char *url)
 #define SH_APPLY_STAGES(X)                                                                              \
     X(SH_APPLY_STEP,     "HTML §7.4.3 traverse the history by a delta steps 4.1-4.5 (get all used "      \
                          "history steps, resolve the delta, apply the traverse history step)")           \
+    X(SH_APPLY_ACTIVATION, "HTML §7.2.6.10.4 inner navigate event firing algorithm step 8 (a browser UI " \
+                         "traversal asks whether navigation's relevant global object has history-action " \
+                         "activation)")                                                                   \
     X(SH_APPLY_NAVIGATE, "HTML §7.4.6.1 apply the history step step 5 (check if unloading is canceled: "  \
                          "fire a traverse navigate event at the traversable's active window's "           \
                          "navigation API)")                                                               \
@@ -905,7 +910,8 @@ static int sh_update_document_for_history_step(JSContext *ctx, JSStepHdr *hdr, S
 
     STEP_DISPATCH(SH_APPLY_STAGES, a->stage, SH_APPLY_ALGORITHM, JS_STEP_ABRUPT);
 
-    /* The traversal machine rests at SH_APPLY_NAVIGATE on its own header, before this record is begun. */
+    /* The traversal machine rests at these two on its own header, before this record is begun. */
+    STEP_ARM(SH_APPLY_ACTIVATION);
     STEP_ARM(SH_APPLY_NAVIGATE);
     DFAIL("§7.4.6.1's apply record was entered at step 5's navigate event stage, which only the traversal "
           "machine's header rests at, before sh_apply_history_step_begin starts this record");
@@ -1212,6 +1218,27 @@ static void sh_apply_history_step_begin(JSContext *ctx, SessionHistoryApply *a, 
 
 /* ---- §7.4.6.1's APPLY THE HISTORY STEP, second half -------------------------------------------------------- */
 
+/* The history step `a` applied to the presented traversable, stated to the zone, which keeps the traversable's
+   entries across instances (`history.step`, its navigation type, the step's distance from the current step, the
+   target entry's URL). The person's world forks nothing, so the steps reach the zone in the order applied. */
+static void sh_notify_applied(JSContext *ctx, const SessionHistoryApply *a)
+{
+    char delta[16];
+    const char *url = sh_entry_url(ctx, a->target_entry);
+    char *op;
+
+    CHECK(url != NULL, "session history: OOM serializing an applied entry's URL for the zone");
+    snprintf(delta, sizeof delta, "%lld", (long long)a->target_step - (long long)a->begin_step);
+    {
+        const char *const fields[] = { a->navigation_type, delta, url };
+
+        op = engine_notice_build("history.step", fields, sizeof fields / sizeof fields[0]);
+    }
+    engine_host_notify(ctx, op);
+    free(op);
+    JS_FreeCString(ctx, url);
+}
+
 static int sh_apply_history_step_finish(JSContext *ctx, JSStepHdr *hdr, SessionHistoryApply *a, JSValue in,
                                         JSValue **out_cb, int *out_argc)
 {
@@ -1229,7 +1256,8 @@ static int sh_apply_history_step_finish(JSContext *ctx, JSStepHdr *hdr, SessionH
        SH_APPLY_STAGES, and a fourth stage added to that list does not compile until it has a body. */
     STEP_DISPATCH(SH_APPLY_STAGES, a->stage, SH_APPLY_ALGORITHM, JS_STEP_ABRUPT);
 
-    /* The traversal machine rests at SH_APPLY_NAVIGATE on its own header, before this record is begun. */
+    /* The traversal machine rests at these two on its own header, before this record is begun. */
+    STEP_ARM(SH_APPLY_ACTIVATION);
     STEP_ARM(SH_APPLY_NAVIGATE);
     DFAIL("§7.4.6.1's apply record was entered at step 5's navigate event stage, which only the traversal "
           "machine's header rests at, before sh_apply_history_step_begin starts this record");
@@ -1290,6 +1318,7 @@ static int sh_apply_history_step_finish(JSContext *ctx, JSStepHdr *hdr, SessionH
            "and which has to be built for the two to interleave");
     rec_set_uint(ctx, trec, SH_R_STEP, a->target_step);
     JS_FreeValue(ctx, trec);
+    if (engine_presented()) sh_notify_applied(ctx, a);
     return 0;
 }
 
@@ -2285,6 +2314,8 @@ typedef struct {
     /* §7.4.6.1 step 5's traverse navigate event, and the step it asks about, held across its dispatch. */
     NavigateEventFireWork fire;
     uint32_t            target;
+    uint8_t             involvement;   /* §7.4.3's userInvolvement, a UserNavigationInvolvement */
+    uint8_t             ua_phase;      /* the history-action activation question's (core/html/user_activation.h) */
 } SHTraverseState;
 
 static void js_sh_traverse_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -2307,12 +2338,19 @@ static int js_sh_traverse_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
 
     STEP_ARM(SH_APPLY_STEP);
     {
-        /* STEPS 4.1-4.4. `delta` arrived as the job's one argument, already converted by §7.2.5's `optional long
-           delta = 0` declaration — a `long` is 32 bits and signed, which is why the arithmetic below is. */
-        DCHECK(JS_IsNumber(step_arg(&s->hdr, 0)),
-               "§7.4.3's traversal job was given a delta that is not a number — §7.2.5 declares `optional long "
-               "delta = 0`, so Web IDL converted it before the member enqueued this");
+        uint32_t involvement;
+
+        /* STEPS 4.1-4.4. `delta` arrived as the job's first argument, already converted by §7.2.5's `optional long
+           delta = 0` declaration — a `long` is 32 bits and signed, which is why the arithmetic below is. The
+           second is steps 1-3's userInvolvement: "none" for a script's, "browser UI" for the person's. */
+        DCHECK(JS_IsNumber(step_arg(&s->hdr, 0)) && JS_IsNumber(step_arg(&s->hdr, 1)),
+               "§7.4.3's traversal job was given a delta or a user navigation involvement that is not a number "
+               "— session_history_traverse_by_delta and session_history_traverse_flow write both");
         JS_ToInt32(ctx, &delta, step_arg(&s->hdr, 0));
+        JS_ToUint32(ctx, &involvement, step_arg(&s->hdr, 1));
+        DCHECK(involvement == USER_NAVIGATION_INVOLVEMENT_NONE || involvement == USER_NAVIGATION_INVOLVEMENT_BROWSER_UI,
+               "§7.4.3's traversal job carried a user navigation involvement its steps 2-3 do not produce");
+        s->involvement = (uint8_t)involvement;
         DCHECK(delta != 0, "§7.4.3's traversal job was enqueued with a delta of 0 — §7.2.5's delta traverse "
                            "step 4 answers that with a RELOAD and returns before it ever reaches §7.4.3");
         if (!sh_resolve_delta(ctx, delta, &target)) {
@@ -2320,6 +2358,26 @@ static int js_sh_traverse_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
                first entry and `forward()` at the last both land here, and both are no-ops in every browser. */
             JS_FreeValue(ctx, cb_result);
             return JS_STEP_DONE;
+        }
+        s->target = target;
+        JS_FreeValue(ctx, cb_result);
+        STEP_GOTO(s->hdr.stage, SH_APPLY_ACTIVATION, &s->ua_phase, NULL);
+        return JS_STEP_YIELD;
+    }
+
+    STEP_ARM(SH_APPLY_ACTIVATION);
+    {
+        bool history_action = false;
+
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        /* §7.2.6.10.4 inner step 8's history-action activation, asked where that step asks it: a browser UI
+           traversal of a top-level traversable to a same-document entry, inner step 1 not having returned. No
+           step between here and step 8 runs the page's code (the traverse wrapper has no abort loop). */
+        if (s->involvement == USER_NAVIGATION_INVOLVEMENT_BROWSER_UI &&
+            window_proxy_is_top_level(document_window_proxy(ctx)) && !navigation_entries_and_events_disabled(ctx)) {
+            r = user_activation_history_action_run(ctx, &s->hdr, &s->ua_phase, &history_action);
+            if (r) return r;
         }
         /* STEP 4.5: "APPLY THE TRAVERSE HISTORY STEP allSteps[targetStepIndex] to traversable" — §7.4.6.1's
            apply-the-history-step "given TRUE, sourceSnapshotParams, initiatorToCheck, userInvolvement, and
@@ -2329,22 +2387,21 @@ static int js_sh_traverse_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
            applies nothing. The entry's document is this one: this machine traverses same-document entries only
            (sh_apply_history_step_begin asserts it). */
         {
-            JSValue entries = sh_entries(ctx), she = sh_target_history_entry(ctx, entries, target);
+            JSValue entries = sh_entries(ctx), she = sh_target_history_entry(ctx, entries, s->target);
             JSValue url = JS_GetPropertyStr(ctx, she, SH_E_URL);
             JSValue state = JS_GetPropertyStr(ctx, she, SH_E_NAV_STATE);
             JSValue nhe = navigation_entry_of(ctx, she);
 
             navigate_event_fire_work_start(&s->fire);
-            navigate_event_fire_traverse_begin(ctx, &s->fire, url, nhe, state, /*is_same_document*/ true);
+            navigate_event_fire_traverse_begin(ctx, &s->fire, url, nhe, state, /*is_same_document*/ true,
+                                               (UserNavigationInvolvement)s->involvement, history_action);
             JS_FreeValue(ctx, nhe);
             JS_FreeValue(ctx, state);
             JS_FreeValue(ctx, url);
             JS_FreeValue(ctx, she);
             JS_FreeValue(ctx, entries);
         }
-        s->target = target;
-        JS_FreeValue(ctx, cb_result);
-        STEP_GOTO(s->hdr.stage, SH_APPLY_NAVIGATE, NULL);
+        STEP_GOTO(s->hdr.stage, SH_APPLY_NAVIGATE, &s->ua_phase, NULL);
         return JS_STEP_YIELD;
     }
 
@@ -2375,33 +2432,40 @@ static const JSTrampStepDef js_sh_traverse_def = {
     sizeof(SHTraverseState), js_sh_traverse_step, NULL, 0, .visit = js_sh_traverse_visit,
     .algorithm = SH_APPLY_ALGORITHM,
     .steps = SH_APPLY_STEPS,
-    .host_steps = 1   /* minted only as a queued task's callee */
+    .host_steps = 1   /* minted only as a queued task's callee or a presented act's frame */
 };
 static int g_traverse_stepid = -1;
 
+/* The traversal job's callee and its two arguments (§7.4.3's delta, and steps 1-3's userInvolvement), minted in
+   this realm: a C function runs in the realm that defined it, and every step of the job reads THIS document's
+   session history off `ctx`. */
+static JSValue sh_traverse_callee(JSContext *ctx, int32_t delta, UserNavigationInvolvement involvement,
+                                  JSValue argv[2])
+{
+    JSValue fn;
+
+    DCHECK(g_slot != JS_INVALID_CLASS_ID && g_traverse_stepid >= 0,
+           "§7.4.3's traversal ran before session_history_init declared the record and registered its machine");
+    DCHECK(delta != 0, "§7.4.3 was reached with a delta of 0 — §7.2.5's delta traverse step 4 turns that into a "
+                       "RELOAD of the document's node navigable, and the browser UI's reload is its own act");
+    fn = JS_NewCFunction2(ctx, NULL, "traverse", 2, JS_CFUNC_step, g_traverse_stepid);
+    CHECK(!JS_IsException(fn), "the history traversal job's callee could not be allocated");
+    argv[0] = JS_NewInt32(ctx, delta);
+    argv[1] = JS_NewUint32(ctx, (uint32_t)involvement);
+    return fn;
+}
+
 void session_history_traverse_by_delta(JSContext *ctx, int32_t delta)
 {
-    JSValueConst argv[1];
-    JSValue fn, d;
+    JSValue argv[2], fn;
 
-    DCHECK(g_slot != JS_INVALID_CLASS_ID, "§7.4.3's traverse-the-history-by-a-delta ran before session_history_init declared the "
-                        "record");
-    DCHECK(delta != 0, "§7.4.3 was reached with a delta of 0 — §7.2.5's delta traverse step 4 turns that into a "
-                       "RELOAD of the document's node navigable and returns, so it never gets this far");
     /* STEPS 1-3 are the SOURCE SNAPSHOT PARAMS and the INITIATOR TO CHECK, both of which exist to let §7.4.6.1
        step 3 refuse a traversal a SANDBOXED initiator is not allowed to perform on another navigable. The
        initiator here is always this navigable's own document — a cross-navigable `otherFrame.history.back()`
        reaches another instance's History and is the case sh_entries asserts against — so there is no second
        party for the check to be about, and §7.4.6.1 step 3 is skipped for a null initiatorToCheck. Step 2's
-       user navigation involvement is "none" for the same reason: a script initiated this, not the browser UI. */
-    DCHECK(g_traverse_stepid >= 0, "§7.4.3's traversal ran before session_history_init registered its machine");
-    /* THE CALLEE IS MINTED IN THIS REALM. A C function runs in the realm that DEFINED it, and every step of the
-       algorithm below reads THIS document's session history off `ctx`; one held in a static would traverse
-       whichever document's history happened to enqueue the first traversal. */
-    fn = JS_NewCFunction2(ctx, NULL, "traverse", 1, JS_CFUNC_step, g_traverse_stepid);
-    CHECK(!JS_IsException(fn), "the history traversal job's callee could not be allocated");
-    d = JS_NewInt32(ctx, delta);
-    argv[0] = d;
+       user navigation involvement is "none": a script initiated this, not the browser UI. */
+    fn = sh_traverse_callee(ctx, delta, USER_NAVIGATION_INVOLVEMENT_NONE, argv);
     /* IT IS NOT A MICROTASK, AND THE SPEC DOES NOT LEAVE THAT OPEN. §7.4.3 step 4 is "APPEND THE FOLLOWING
        SESSION HISTORY TRAVERSAL STEPS TO TRAVERSABLE", and §7.4.1.3 defines that queue as a session history
        traversal PARALLEL QUEUE — "very similar to a parallel queue", run in parallel — whose every observable
@@ -2411,12 +2475,21 @@ void session_history_traverse_by_delta(JSContext *ctx, int32_t delta)
        it ran inside the calling script's own checkpoint, so `history.back()` fired `popstate` before a timer
        that had already expired and before a message already delivered — a traversal completing inside the
        turn that requested it, which no browser does and which §8.1.7's two queues exist to forbid. */
-    JS_EnqueueCallTask(ctx, fn, 1, argv,
+    JS_EnqueueCallTask(ctx, fn, 2, (JSValueConst *)argv,
                        TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.1.3's traversal queue, whose
                                                                    observable effects §7.4.6.1 queues on
                                                                    this source */
-    JS_FreeValue(ctx, d);
     JS_FreeValue(ctx, fn);
+}
+
+JSValue *session_history_traverse_flow(JSContext *ctx, int32_t delta)
+{
+    JSValue argv[2], fn = sh_traverse_callee(ctx, delta, USER_NAVIGATION_INVOLVEMENT_BROWSER_UI, argv);
+    JSValue *base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 2, (JSValueConst *)argv, false);
+
+    JS_FreeValue(ctx, fn);
+    CHECK(base != NULL, "the browser UI's history traversal frame could not be allocated");
+    return base;
 }
 
 /* ---- what §7.2.5's members read ------------------------------------------------------------------------------ */

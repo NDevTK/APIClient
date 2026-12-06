@@ -46,7 +46,7 @@ enum {
     K_SET_OBSERVED_WORLD, K_SET_PRESENTED,
     K_NOVELTY_LEARN = 40, K_NOVELTY_TAKE, K_RECORD_TAKE, K_LEVEL1_ACCOUNT,
     K_SET_POPUPS_ALLOWED = 44, K_ADOPT_ENVIRONMENT, K_PERSON_CLICK, K_APPLY_VIEW_STATE, K_PERSON_HIT_INTENT,
-    K_PARK_BLOB, K_PARK_BLOB_PUT,
+    K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -575,6 +575,16 @@ int engine_process_main(void)
                 memcpy(&p[i], &bits, sizeof bits);
             }
             qjs_person_click(p[0], p[1], p[2], p[3]);
+            answer_unit();
+            break;
+        }
+        case K_PERSON_TRAVERSE: {
+            int64_t delta = (int64_t)take_u64(&c, "the person's traversal delta");
+
+            CHECKF(delta != 0 && delta >= INT32_MIN && delta <= INT32_MAX,
+                   "the zone handed a history traversal by %lld, which is no non-zero 32-bit delta",
+                   (long long)delta);
+            qjs_person_traverse((int)delta);
             answer_unit();
             break;
         }

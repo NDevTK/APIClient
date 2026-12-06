@@ -2,7 +2,8 @@
 //! (session.rs) as what they ask: a `navigable.create` (a navigable whose document another agent cluster
 //! hosts), a `navigable.open` (an auxiliary navigable the instance holds), a `windowproxy.post` (HTML §9.3.3
 //! Posting messages across instances), a `world.gone` and the performing instance's `remoteop.*`. A load any of
-//! them needs is the zone's fetch, which asks the egress decision as every act does.
+//! them needs is the zone's fetch, which asks the egress decision as every act does. A presented instance's
+//! `history.step` states a history step its document applied (core/frame/session_history.c's sh_notify_applied).
 //!
 //! The provision record (core/frame/navigable_notice.h's, `navigable.navigate` or `navigable.swap`: a
 //! top-level document of another agent cluster) shares their grammar and is asked by rendezvous instead
@@ -20,6 +21,7 @@ use fetch_metadata::Origin;
 use url::Url;
 
 use crate::fetch::DocumentRecord;
+use crate::navigation_controller::Applied;
 use crate::registry::{InstanceId, Registry, name_parent};
 
 /// navigable_notice.h's provision record: the split length, and each field's position in it.
@@ -239,6 +241,13 @@ pub enum Effect {
     RemoteExhausted(String),
     /// `remoteop.retracted`: this instance hands the operation under `token` back unanswered.
     RemoteRetracted(String),
+    /// `history.step`: a history step the presented document applied, its distance from the current step, and
+    /// the target entry's URL (a serialized URL).
+    HistoryStep {
+        step: Applied,
+        delta: i64,
+        url: String,
+    },
 }
 
 fn reach_of(w: &str) -> Option<Reach> {
@@ -578,6 +587,29 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             marks: f[3].to_owned(),
             sender: sender.to_owned(),
             clock,
+        });
+    }
+    if verb == "history.step" {
+        // `history.step <push|replace|traverse> <delta> <url>`.
+        let step = match f.get(1) {
+            Some(&"push") => Some(Applied::Push),
+            Some(&"replace") => Some(Applied::Replace),
+            Some(&"traverse") => Some(Applied::Traverse),
+            _ => None,
+        };
+        let delta = f.get(2).and_then(|d| d.parse::<i64>().ok());
+        let url = f
+            .get(3)
+            .filter(|u| url::Url::parse(u).is_ok_and(|p| p.as_str() == **u));
+        let (Some(step), Some(delta), Some(url), 4) = (step, delta, url, f.len()) else {
+            return Err(EngineFailure(format!(
+                "a history.step notice is not a step, a delta and a serialized URL: {line:?}"
+            )));
+        };
+        return Ok(Effect::HistoryStep {
+            step,
+            delta,
+            url: (*url).to_owned(),
         });
     }
     if verb == "world.gone" {

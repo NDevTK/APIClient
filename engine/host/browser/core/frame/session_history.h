@@ -268,6 +268,10 @@ int session_history_fragment_nav_call(JSContext *ctx, uint8_t *phase, JSValue *c
  * `delta` is NEVER 0: §7.2.5's delta traverse step 4 answers a zero delta with a RELOAD of the navigable and
  * returns, which is a different algorithm and core/frame/history.c's to reach. Asserted here. */
 void session_history_traverse_by_delta(JSContext *ctx, int32_t delta);
+/* The same traversal from the browser UI (§7.4.3 with no sourceDocument, so userInvolvement "browser UI"): the
+   person's back or forward button, which the zone hands the presented instance for an entry of this document. A
+   call frame a flow installs at a task boundary (solver/engine.c's presented act); owned by the caller. */
+JSValue *session_history_traverse_flow(JSContext *ctx, int32_t delta);
 
 /* §7.2.5's `length` — "the number of overall session history entries for the current traversable navigable",
    which the History object holds as its own `length` and which §7.4.6 keeps in step with the traversable. */
