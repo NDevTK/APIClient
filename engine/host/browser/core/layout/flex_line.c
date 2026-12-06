@@ -19,6 +19,7 @@
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/item_edges.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/layout_unit.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_wrapper.h"
 #include "core/timing/thread_work.h"
@@ -575,20 +576,6 @@ static bool fl_measures_ask(lxb_dom_element_t *container, bool vertical)
     return true;
 }
 
-/* Blink's LayoutUnit::FromDoubleRound, the 1/64 px a share is rounded to: within half a unit of `x`. */
-static CssPx fl_layout_unit_round(CssPx x)
-{
-    return css_px_atom_enclosed("Blink LayoutUnit::FromDoubleRound: round(x * 64) / 64", x, -1.0 / 128.0,
-                                1.0 / 128.0, round(x.px * 64.0) / 64.0);
-}
-
-/* Blink's LayoutUnit(double) constructor, which truncates toward zero to 1/64 px. */
-static CssPx fl_layout_unit_truncate(CssPx x)
-{
-    return css_px_atom_enclosed("Blink LayoutUnit(double): trunc(x * 64) / 64", x, -1.0 / 64.0, 1.0 / 64.0,
-                                trunc(x.px * 64.0) / 64.0);
-}
-
 /* One line under Blink's LineFlexer (third_party/blink/renderer/core/layout/flex/line_flexer.cc at Chromium
    155.0.8059.84). `grow` is §9.7's step 1 choice, made once for the line. */
 typedef struct {
@@ -679,7 +666,7 @@ static bool fl_flexer_round(FlLineFlexer *f)
     size_t i, froze = 0;
 
     if (f->total_factor > 0.0 && f->total_factor < 1.0) {
-        CssPx scaled = fl_layout_unit_truncate(css_px_scale(f->initial_free, f->total_factor));
+        CssPx scaled = layout_unit_truncate(css_px_scale(f->initial_free, f->total_factor));
 
         if (fabs(scaled.px) < fabs(f->free.px)) f->free = scaled;
     }
@@ -693,7 +680,7 @@ static bool fl_flexer_round(FlLineFlexer *f)
         if (it->fraction == 1.0) {
             extra = f->free;
         } else if (isfinite(f->free.px * it->fraction)) {
-            extra = fl_layout_unit_round(css_px_scale(f->free, it->fraction));
+            extra = layout_unit_round(css_px_scale(f->free, it->fraction));
         } else {
             /* A shrinking line whose unfrozen items so far all have a zero flex base size divides zero by
                zero; Blink gives such an item no share. */
