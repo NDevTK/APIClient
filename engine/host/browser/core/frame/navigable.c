@@ -2998,7 +2998,7 @@ enum { NAV_NAVIGATE_STAGES(JS_STEP_STAGE_ENUM) };
 void navigable_navigate_start(NavigableNavigateWork *w)
 {
     w->stage = NAV_NAVIGATE_EVENT;
-    w->proxy = w->url = w->referrer_policy = w->post = w->source_element = JS_UNDEFINED;
+    w->proxy = w->url = w->referrer_policy = w->post = w->source_element = w->form_data = JS_UNDEFINED;
     w->handling_replace = w->user_involvement = w->exceptions_enabled = w->ua_phase = 0;
     navigate_event_fire_work_start(&w->fire);
 }
@@ -3011,6 +3011,7 @@ void navigable_navigate_visit(JSContext *ctx, NavigableNavigateWork *w, JSStepVi
     v->val(ctx, &w->referrer_policy);
     v->val(ctx, &w->post);
     v->val(ctx, &w->source_element);
+    v->val(ctx, &w->form_data);
     navigate_event_fire_work_visit(ctx, &w->fire, v);
 }
 
@@ -3068,7 +3069,8 @@ static bool nav_sandboxing_refused(JSContext *ctx, bool exceptions_enabled, JSVa
 static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
                                        const PostResource *post, const char *referrer_policy,
                                        const char *requested_handling, UserNavigationInvolvement user_involvement,
-                                       JSValueConst source_element, JSValue *presult)
+                                       JSValueConst source_element, JSValueConst form_data_entry_list,
+                                       JSValue *presult)
 {
     char *addr;
     StructuredData undef = { 0 };
@@ -3080,12 +3082,6 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
         *presult = nav_navigate_load(ctx, proxy, url, /*documentResource*/ NULL, post, referrer_policy);
         return false;
     }
-    /* §7.4.2.2: "Let entryListForFiring be formDataEntryList if documentResource is a POST resource". */
-    if (post != NULL)
-        DFAIL("§7.4.2.2's navigate event for a POST resource carries the form's entry list as the event's "
-              "`formData` (Chrome 155: a POST form's `e.formData` holds its entries), and "
-              "navigate_event_fire_push_replace_reload_begin has no formDataEntryList operand. BUILD it there and "
-              "carry §4.10.22.3's entry list in the planned navigation");
     w->proxy = JS_DupValue(ctx, proxy);
     w->url = JS_NewString(ctx, addr);
     w->referrer_policy = JS_NewString(ctx, referrer_policy);
@@ -3100,7 +3096,10 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
     CHECK(!JS_IsException(state), "navigation: OOM holding the serialization of undefined");
     navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, navigable_history_handling(ctx, addr, requested_handling),
                                                   w->url, /*is_same_document*/ false, /*classic_state*/ NULL, state,
-                                                  user_involvement, source_element);
+                                                  user_involvement, source_element,
+                                                  /* §7.4.2.2: "Let entryListForFiring be formDataEntryList if
+                                                     documentResource is a POST resource; otherwise, null." */
+                                                  post != NULL ? form_data_entry_list : JS_NULL);
     JS_FreeValue(ctx, state);
     free(addr);
     return true;
@@ -3109,7 +3108,7 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
 bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
                               const PostResource *post, const char *referrer_policy, const char *requested_handling,
                               UserNavigationInvolvement user_involvement, JSValueConst source_element,
-                              bool exceptions_enabled, JSValue *presult)
+                              JSValueConst form_data_entry_list, bool exceptions_enabled, JSValue *presult)
 {
     DCHECK(JS_IsUndefined(w->url), NAV_NAVIGATE_ALGORITHM " was begun twice over one work record");
     DCHECK(window_proxy_is(proxy), "something that is not a WindowProxy was navigated");
@@ -3119,7 +3118,7 @@ bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueC
     switch (navigation_sandboxing_allowed(ctx, proxy)) {
     case NAVIGATION_SANDBOXING_ALLOWED:
         return nav_navigate_begin_allowed(ctx, w, proxy, url, post, referrer_policy, requested_handling,
-                                          user_involvement, source_element, presult);
+                                          user_involvement, source_element, form_data_entry_list, presult);
     case NAVIGATION_SANDBOXING_DISALLOWED:
         nav_sandboxing_refused(ctx, exceptions_enabled, presult);
         return false;
@@ -3134,6 +3133,7 @@ bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueC
           "navigation: OOM holding a navigation's operands across §7.4.2.4's transient activation question");
     w->post = nav_post_hold(ctx, post);
     w->source_element = JS_DupValue(ctx, source_element);
+    w->form_data = JS_DupValue(ctx, form_data_entry_list);
     w->handling_replace = !strcmp(requested_handling, "replace");
     w->user_involvement = (uint8_t)user_involvement;
     w->exceptions_enabled = exceptions_enabled;
@@ -3155,7 +3155,7 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
     STEP_ARM(NAV_NAVIGATE_SANDBOX);
     {
         bool activated = false, owed;
-        JSValue proxy, url_v, refpol_v, post_v, source;
+        JSValue proxy, url_v, refpol_v, post_v, source, form_data;
 
         DCHECK(JS_IsString(w->url), NAV_NAVIGATE_ALGORITHM " asked §7.4.2.4's question over a record nothing began");
         r = user_activation_transient_run(ctx, h, &w->ua_phase, &activated);
@@ -3164,18 +3164,19 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
             return nav_sandboxing_refused(ctx, w->exceptions_enabled, presult) ? JS_STEP_ABRUPT : 0;
         /* The operands move out of the record, which the event's begin refills. */
         proxy = w->proxy; url_v = w->url; refpol_v = w->referrer_policy; post_v = w->post; source = w->source_element;
-        w->proxy = w->url = w->referrer_policy = w->post = w->source_element = JS_UNDEFINED;
+        form_data = w->form_data;
+        w->proxy = w->url = w->referrer_policy = w->post = w->source_element = w->form_data = JS_UNDEFINED;
         url = JS_ToCString(ctx, url_v);
         refpol = JS_ToCString(ctx, refpol_v);
         CHECK(url != NULL && refpol != NULL, "navigation: OOM reading a navigation's operands");
         post = nav_post_view(ctx, post_v, &post_view, parts);
         owed = nav_navigate_begin_allowed(ctx, w, proxy, url, post, refpol, w->handling_replace ? "replace" : "auto",
-                                          (UserNavigationInvolvement)w->user_involvement, source, presult);
+                                          (UserNavigationInvolvement)w->user_involvement, source, form_data, presult);
         nav_post_release(ctx, post, parts);
         JS_FreeCString(ctx, refpol);
         JS_FreeCString(ctx, url);
         JS_FreeValue(ctx, proxy); JS_FreeValue(ctx, url_v); JS_FreeValue(ctx, refpol_v);
-        JS_FreeValue(ctx, post_v); JS_FreeValue(ctx, source);
+        JS_FreeValue(ctx, post_v); JS_FreeValue(ctx, source); JS_FreeValue(ctx, form_data);
         if (!owed) return 0;
         /* The event's first entry runs the page's listeners, so it starts from the driver. */
         STEP_GOTO(w->stage, NAV_NAVIGATE_EVENT, &w->ua_phase, NULL);
@@ -3240,8 +3241,8 @@ static int js_nav_door(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
     CHECK(url != NULL && refpol != NULL, "navigation: OOM reading a navigate door's operands");
     /* A link's activation behaviour (§4.6.5's follow the hyperlink) navigates with exceptionsEnabled false. */
     owed = navigable_navigate_begin(ctx, w, argv[0], url, /*post*/ NULL, refpol, "auto",
-                                    (UserNavigationInvolvement)involvement, argv[4], /*exceptionsEnabled*/ false,
-                                    presult);
+                                    (UserNavigationInvolvement)involvement, argv[4],
+                                    /*form_data_entry_list*/ JS_NULL, /*exceptionsEnabled*/ false, presult);
     JS_FreeCString(ctx, refpol);
     JS_FreeCString(ctx, url);
     if (!owed) return JS_STEP_DONE;
@@ -3357,7 +3358,8 @@ void navigable_reload_begin(JSContext *ctx, NavigableReloadWork *w)
        an entry's classic history API state "is never carried over". */
     navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, "reload", w->url,
                                                   /*is_same_document*/ false, /*classic_state*/ NULL, state,
-                                                  USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL);
+                                                  USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL,
+                                                  /*form_data_entry_list*/ JS_NULL);
     JS_FreeValue(ctx, state);
 }
 
@@ -5528,7 +5530,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                 navigable_navigate_begin(ctx, &s->nav, s->result, url, /*post*/ NULL,
                                          feat.noreferrer ? "no-referrer" : "", "auto",
                                          USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL,
-                                         /*exceptionsEnabled*/ false, &r))
+                                         /*form_data_entry_list*/ JS_NULL, /*exceptionsEnabled*/ false, &r))
                 STEP_GOTO(hdr->stage, OPEN_NAVIGATE, NULL);
             if (hdr->stage == OPEN_NAVIGATE) {
                 int rc = navigable_navigate_run(ctx, hdr, &s->nav, cb_result, out_cb, out_argc, &r);

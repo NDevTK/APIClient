@@ -26,6 +26,7 @@
 #include "core/frame/navigation_abort.h"
 #include "core/frame/navigation_destination.h"
 #include "core/frame/window_proxy.h"
+#include "core/html/form_data.h"
 #include "core/html/user_activation.h"
 #include "core/realm.h"
 #include "core/structured_clone.h"
@@ -75,7 +76,7 @@ void navigate_event_fire_work_start(NavigateEventFireWork *w)
     w->user_involvement = USER_NAVIGATION_INVOLVEMENT_NONE;
     w->history_action = false;
     w->url = w->classic = w->destination = w->event = w->nav_state = JS_UNDEFINED;
-    w->entry = w->source_element = JS_NULL;
+    w->entry = w->source_element = w->form_entries = JS_NULL;
     navigation_abort_work_start(&w->abort);
     STEP_CB_FOREACH(w->cb, k) w->cb[k] = JS_UNDEFINED;
 }
@@ -91,6 +92,7 @@ void navigate_event_fire_work_visit(JSContext *ctx, NavigateEventFireWork *w, JS
     v->val(ctx, &w->nav_state);
     v->val(ctx, &w->entry);
     v->val(ctx, &w->source_element);
+    v->val(ctx, &w->form_entries);
     navigation_abort_work_visit(ctx, &w->abort, v);
     STEP_CB_FOREACH(w->cb, k) v->val(ctx, &w->cb[k]);
 }
@@ -109,8 +111,9 @@ void navigate_event_fire_work_release(JSContext *ctx, NavigateEventFireWork *w)
     JS_FreeValue(ctx, w->nav_state);
     JS_FreeValue(ctx, w->entry);
     JS_FreeValue(ctx, w->source_element);
+    JS_FreeValue(ctx, w->form_entries);
     w->url = w->classic = w->destination = w->event = w->nav_state = JS_UNDEFINED;
-    w->entry = w->source_element = JS_NULL;
+    w->entry = w->source_element = w->form_entries = JS_NULL;
     navigation_abort_work_release(ctx, &w->abort);
     STEP_CB_FOREACH(w->cb, k) {
         JS_FreeValue(ctx, w->cb[k]);
@@ -136,7 +139,7 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
                                                    bool is_same_document, const StructuredData *classic_state,
                                                    JSValueConst navigation_api_state,
                                                    UserNavigationInvolvement user_involvement,
-                                                   JSValueConst source_element)
+                                                   JSValueConst source_element, JSValueConst form_data_entry_list)
 {
     DCHECK(w->stage == NEF_ABORT && JS_IsUndefined(w->url),
            "§7.2.6.10.4's fire-a-push/replace/reload-navigate-event was created over a work record that is "
@@ -166,6 +169,9 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
     w->same_document = is_same_document;
     w->user_involvement = (uint8_t)user_involvement;
     w->source_element = JS_DupValue(ctx, source_element);
+    DCHECK(JS_IsNull(form_data_entry_list) || form_data_is(form_data_entry_list),
+           "§7.2.6.10.4 was given a formDataEntryList that is not held by a FormData");
+    w->form_entries = JS_DupValue(ctx, form_data_entry_list);
     w->url = JS_DupValue(ctx, destination_url);
     /* THE CLASSIC HISTORY API STATE IS COPIED HERE AND NOWHERE ELSE. Its producer is §7.2.5's `pushState`,
        which serialized it before this navigation existed and frees its bytes when its own stage ends; the
@@ -307,7 +313,7 @@ static void nef_commit_a_navigate_event(JSContext *ctx, JSValueConst event)
 int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in, JSValue **out_cb,
                             int *out_argc, bool *pcontinue)
 {
-    JSValue nav, signal, state;
+    JSValue nav, signal, state, form_data;
     StructuredData d, classic_bytes;
     const StructuredData *classic = NULL;
     const char *url;
@@ -423,8 +429,7 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
          fire-a-download-request-navigate-event passes a filename), 14 info (undefined — no tracker),
          15 hasUAVisualTransition (false — this user agent performs no visual transition),
          16 sourceElement (the wrapper's, kept: its node document is this one, see the begin function),
-         21 userInitiated (whether userInvolvement is not "none"), 22 formData (null — no form submission
-         reaches this build). */
+         21 userInitiated (whether userInvolvement is not "none"), 22 formData (below). */
     /* THE CLASSIC HISTORY API STATE CROSSES AS THE BYTES IT IS. The record holds them in an ArrayBuffer
        because that is what parks; the event's constructor takes §2.7's serialized form, so this is a BORROWED
        view of the buffer's storage and must not be freed through structured_data_free — the buffer owns it. */
@@ -436,10 +441,23 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
                "ArrayBuffer");
         classic = &classic_bytes;
     }
+    /* Inner step 22: "If formDataEntryList is not null, then initialize event's formData to a new FormData
+       created in navigation's relevant realm, associated to formDataEntryList."
+       Named residual. Not covered: the new FormData holds a copy of the entries, not the list itself, so a
+       write through event.formData is not seen by the submission. Next diff builds: a FormData constructed over
+       an existing entry list (form_data.c's list pointer shared and owned by reference). Absence shows as: a
+       navigate listener's formData.append() missing from the request body the navigation sends. */
+    form_data = JS_NULL;
+    if (!JS_IsNull(w->form_entries)) {
+        form_data = form_data_new(ctx, NULL);
+        CHECK(!JS_IsException(form_data), "navigation: OOM creating a navigate event's formData");
+        form_data_append_all(ctx, form_data, w->form_entries);
+    }
     w->event = navigate_event_new_to_fire(ctx, w->navigation_type, w->destination, can_intercept,
                                           cancelable,
                                           w->user_involvement != USER_NAVIGATION_INVOLVEMENT_NONE,
-                                          hash_change, signal, w->source_element, classic);
+                                          hash_change, signal, w->source_element, classic, form_data);
+    JS_FreeValue(ctx, form_data);
     JS_FreeValue(ctx, signal);
     if (JS_IsException(w->event)) {
         w->event = JS_UNDEFINED;

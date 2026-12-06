@@ -1377,15 +1377,15 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
                "a planned navigation's postResource is not the [ArrayBuffer, content-type] pair it was queued with");
         CHECK(ctype != NULL, "form: OOM reading a planned navigation's request content-type");
         owed = navigable_navigate_begin(ctx, &s->nav, target, url, &post, refpol, handling,      /* step 4.2 */
-                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), /*exceptionsEnabled*/ false,
-                                        &r);
+                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), step_arg(&s->hdr, 6),
+                                        /*exceptionsEnabled*/ false, &r);
         JS_FreeCString(ctx, ctype);
         JS_FreeValue(ctx, pt);
         JS_FreeValue(ctx, pb);
     } else {
         owed = navigable_navigate_begin(ctx, &s->nav, target, url, /*post*/ NULL, refpol, handling, /* step 4.2 */
-                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), /*exceptionsEnabled*/ false,
-                                        &r);
+                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), step_arg(&s->hdr, 6),
+                                        /*exceptionsEnabled*/ false, &r);
     }
     JS_FreeCString(ctx, refpol);
     JS_FreeCString(ctx, url);
@@ -1425,11 +1425,13 @@ static const JSTrampStepDef plan_def = {
 /* PLAN TO NAVIGATE, steps 1-5: the referrer policy, the replacement of a planned navigation still queued, and the
    element task on the DOM manipulation task source. `form` is the form's wrapper, `target` targetNavigable's
    WindowProxy (borrowed), `url` the serialized parsed action, and `body` of `body_n` bytes with `mime` the POST
-   resource's request body and content-type, or NULL for none (all borrowed). */
+   resource's request body and content-type, or NULL for none, and `entry_list` the FormData holding the
+   submission's entry list, which step 4.2 passes as formDataEntryList (all borrowed). */
 static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueConst target, const char *url,
-                                   const char *body, size_t body_n, const char *mime, JSValueConst submitter)
+                                   const char *body, size_t body_n, const char *mime, JSValueConst submitter,
+                                   JSValueConst entry_list)
 {
-    JSValueConst argv[6];
+    JSValueConst argv[7];
     JSValue fn, planned, urlv, refv, postv = JS_NULL;
     JSTaskHandle handle;
     uint64_t h;
@@ -1449,7 +1451,7 @@ static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueCon
         JS_FreeValue(ctx, planned);
     }
     /* Step 4. The callee is minted in the form's realm, which is the element task's document. */
-    fn = JS_NewCFunction2(ctx, NULL, "plannedNavigation", 6, JS_CFUNC_step, g_plan_stepid);
+    fn = JS_NewCFunction2(ctx, NULL, "plannedNavigation", 7, JS_CFUNC_step, g_plan_stepid);
     urlv = JS_NewString(ctx, url);
     CHECK(!JS_IsException(fn) && !JS_IsException(urlv) && !JS_IsException(refv),
           "form: OOM queueing a planned navigation");
@@ -1470,7 +1472,8 @@ static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueCon
     argv[3] = refv;
     argv[4] = postv;
     argv[5] = submitter;   /* step 4.2's sourceElement */
-    handle = JS_EnqueueCallTask(ctx, fn, 6, argv, TASK_SOURCE_DOM_MANIPULATION);
+    argv[6] = entry_list;  /* step 4.2's formDataEntryList */
+    handle = JS_EnqueueCallTask(ctx, fn, 7, argv, TASK_SOURCE_DOM_MANIPULATION);
     form_planned_set(ctx, form, JS_NewBigUint64(ctx, (uint64_t)handle));        /* step 5 */
     JS_FreeValue(ctx, postv);
     JS_FreeValue(ctx, refv);
@@ -1935,11 +1938,12 @@ static int submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *par
         submit_record_unnavigated(ctx, parsed, method, enctype, NULL, 0);
     } else if (method == FORM_METHOD_POST) {
         /* A noopener destination's create already navigated with the resource. */
-        if (!at_destination) submit_plan_navigation(ctx, form, nav, url, body, body_n, mime, s->submitter);
+        if (!at_destination)
+            submit_plan_navigation(ctx, form, nav, url, body, body_n, mime, s->submitter, s->entry_list);
         free(body);
         free(mime);
     } else if (!at_destination) {
-        submit_plan_navigation(ctx, form, nav, url, NULL, 0, NULL, s->submitter);
+        submit_plan_navigation(ctx, form, nav, url, NULL, 0, NULL, s->submitter, s->entry_list);
     }
     JS_FreeValue(ctx, nav);
     free(url);

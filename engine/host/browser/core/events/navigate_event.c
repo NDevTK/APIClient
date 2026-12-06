@@ -232,7 +232,7 @@ static int ne_init_slots(JSContext *ctx, JSValueConst ev, const JSValue *members
 JSValue navigate_event_new_to_fire(JSContext *ctx, const char *navigation_type, JSValueConst destination,
                                    bool can_intercept, bool cancelable, bool user_initiated, bool hash_change,
                                    JSValueConst signal, JSValueConst source_element,
-                                   const StructuredData *classic_state)
+                                   const StructuredData *classic_state, JSValueConst form_data)
 {
     JSValue members[NE_N];
     JSValue tv, ev, classic = JS_NULL;
@@ -262,11 +262,10 @@ JSValue navigate_event_new_to_fire(JSContext *ctx, const char *navigation_type, 
     members[NE_USER_INITIATED] = JS_NewBool(ctx, user_initiated);
     members[NE_HASH_CHANGE] = JS_NewBool(ctx, hash_change);
     members[NE_SIGNAL] = JS_DupValue(ctx, signal);
-    /* §7.2.6.10.4's push/replace/reload and traverse wrappers both reach the inner algorithm with
-       formDataEntryList null and downloadRequestFilename null, so both members initialize to null — a computed
-       answer about those two call sites and not a placeholder. A FORM SUBMISSION and a DOWNLOAD REQUEST are the
-       two navigations that fill them, and neither algorithm exists in this build. */
-    members[NE_FORM_DATA] = JS_NULL;
+    DCHECK(JS_IsNull(form_data) || form_data_is(form_data),
+           "§7.2.6.10.4 initialized a NavigateEvent's `formData` with something that is neither a FormData nor null");
+    members[NE_FORM_DATA] = JS_DupValue(ctx, form_data);
+    /* downloadRequestFilename is null at every caller: a download request navigation is not built. */
     members[NE_DOWNLOAD_REQUEST] = JS_NULL;
     /* "If apiMethodTracker is not null, then initialize event's info to apiMethodTracker's info. Otherwise,
        initialize it to undefined." Every caller reaching this build passes no tracker — §7.2.6.7's methods are

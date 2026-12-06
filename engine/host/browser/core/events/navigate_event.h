@@ -50,26 +50,19 @@ void navigate_event_install_protos(JSContext *ctx);
    event_free_subclasses, which is core/platform.c's `event` row. */
 void navigate_event_free(JSRuntime *rt);
 
-/* §7.2.6.10.4's "let event be the result of CREATING AN EVENT given NavigateEvent, in navigation's relevant
- * realm", with the initialisations its inner algorithm then performs — as ONE call, because §7.2.6.10.4
- * performs every one of them before the dispatch and an event observable between two of them would be an event
- * whose `type` is not yet "navigate".
- *
- * IT TAKES WHAT THE INNER ALGORITHM COMPUTED, not what its callers were given: `cancelable` is the result of
- * §7.2.6.10.4's traverseCanBeCanceled test, `can_intercept` of its can-have-its-URL-rewritten test, and
- * `hash_change` of its four-way conjunction — all three are the ALGORITHM's, so computing them here would be a
- * second copy of steps whose inputs (the navigable, the document's URL) this component does not hold.
- *   `destination` is BORROWED and dupped; the event holds it for the whole dispatch.
- *   `signal` is the event's abort controller's signal, BORROWED and dupped.
- *   `classic_state` is §7.2.6.10.1's CLASSIC HISTORY API STATE — the serialized bytes a `pushState` carries, or
- *      NULL for every other wrapper. BORROWED; the bytes are copied.
- *   `source_element` is `Element?`, JS_NULL when the navigation had no responsible element.
- * TRUSTED, because the user agent fired it — which is what §7.2.6.10.1's `intercept()` reads off `isTrusted`
- * when it lands. The result is OWNED. */
+/* §7.2.6.10.4's "let event be the result of creating an event given NavigateEvent, in navigation's relevant
+ * realm", with the initialisations its inner algorithm then performs, as one call: every one precedes the
+ * dispatch, so no event is observable between two of them. It takes what the inner algorithm computed
+ * (`cancelable` its traverseCanBeCanceled test, `can_intercept` its URL-rewrite test, `hash_change` its
+ * conjunction), whose inputs this component does not hold. `destination` and `signal` are borrowed and dupped;
+ * `classic_state` is §7.2.6.10.1's classic history API state bytes or NULL, borrowed and copied;
+ * `source_element` is `Element?`, JS_NULL when no element was responsible; `form_data` is the event's
+ * `formData` (a FormData the caller made in this realm, borrowed and dupped) or JS_NULL. The event is trusted,
+ * since the user agent fires it, which §7.2.6.10.1's `intercept()` reads off `isTrusted`. Answers it, owned. */
 JSValue navigate_event_new_to_fire(JSContext *ctx, const char *navigation_type, JSValueConst destination,
                                    bool can_intercept, bool cancelable, bool user_initiated, bool hash_change,
                                    JSValueConst signal, JSValueConst source_element,
-                                   const StructuredData *classic_state);
+                                   const StructuredData *classic_state, JSValueConst form_data);
 
 /* WEB IDL §3.7.6 Attributes' BRAND, as a question — the presence of this interface's OWN private-Symbol slot
    record,

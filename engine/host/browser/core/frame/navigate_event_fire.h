@@ -74,6 +74,7 @@ typedef struct {
     JSValue     source_element;  /* the wrapper's sourceElement, an Element or JS_NULL (owned) */
     JSValue     url;             /* the destination URL, serialized, as an address value (owned) */
     JSValue     classic;         /* §7.2.6.10.1's classic history API state: the bytes (ArrayBuffer) or JS_NULL */
+    JSValue     form_entries;    /* the wrapper's formDataEntryList, as the FormData holding it, or JS_NULL (owned) */
     /* §7.2.6.10.4's navigationAPIState, which step 11 makes the DESTINATION's state — the bytes (ArrayBuffer),
        or JS_UNDEFINED for the wrapper's own default. JS_UNDEFINED is a POSITIVE statement and not a hole: the
        wrapper declares "an optional serialized state navigationAPIState (default StructuredSerializeForStorage
@@ -109,14 +110,15 @@ void navigate_event_fire_work_release(JSContext *ctx, NavigateEventFireWork *w);
  * `event.destination.getState()` answers; the default is `pushState`/`replaceState`'s alone.
  * `user_involvement` is the navigation's userInvolvement, and `source_element` its sourceElement: the `a` or
  * `area` element whose activation began it, in this realm's document, or JS_NULL; borrowed, duplicated.
- * formDataEntryList is null (a POST form submission fills it) and apiMethodTracker null (§7.2.6.7's
- * `navigate`/`reload` make one); each becomes a parameter with the caller that passes another. */
+ * `form_data_entry_list` is the formDataEntryList, as the FormData whose entry list it is, or JS_NULL; borrowed,
+ * duplicated. apiMethodTracker is null (§7.2.6.7's `navigate`/`reload` make one); it becomes a parameter with
+ * the caller that passes another. */
 void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEventFireWork *w,
                                                    const char *navigation_type, JSValueConst destination_url,
                                                    bool is_same_document, const StructuredData *classic_state,
                                                    JSValueConst navigation_api_state,
                                                    UserNavigationInvolvement user_involvement,
-                                                   JSValueConst source_element);
+                                                   JSValueConst source_element, JSValueConst form_data_entry_list);
 
 /* §7.2.6.10.4's FIRE A TRAVERSE NAVIGATE EVENT, at the moment the operation is created, for the same reason as
  * the wrapper above. `destination_url` is destinationSHE's URL, an address value, borrowed. `destination_entry`

@@ -955,7 +955,8 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
         w->source = JS_DupValue(ctx, document_window_proxy(src));
         if (navigable_navigate_begin(src, &w->doc, document_window_proxy(ctx), addr, /*post*/ NULL, "",
                                      requested_handling, USER_NAVIGATION_INVOLVEMENT_NONE,
-                                     /*source_element*/ JS_NULL, /*exceptionsEnabled*/ true, &r)) {
+                                     /*source_element*/ JS_NULL, /*form_data_entry_list*/ JS_NULL,
+                                     /*exceptionsEnabled*/ true, &r)) {
             free(addr);
             return LOC_ARM_DOCUMENT;
         }

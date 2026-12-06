@@ -388,10 +388,11 @@ typedef struct {
     JSValue referrer_policy;
     JSValue post;
     /* While §7.4.2.4 waits on the source's transient activation (stage NAV_NAVIGATE_SANDBOX), `url` is the
-       caller's unresolved url and these are the rest of navigable_navigate_begin's operands: sourceElement
-       (owned, JS_NULL for none), the requested history handling ("replace" or "auto"), the user navigation
-       involvement and exceptionsEnabled. */
+       caller's unresolved url and these are the rest of navigable_navigate_begin's operands: sourceElement and
+       formDataEntryList (owned, JS_NULL for none), the requested history handling ("replace" or "auto"), the user
+       navigation involvement and exceptionsEnabled. */
     JSValue source_element;
+    JSValue form_data;
     uint8_t handling_replace;
     uint8_t user_involvement;
     uint8_t exceptions_enabled;
@@ -403,7 +404,8 @@ void navigable_navigate_start(NavigableNavigateWork *w);
 void navigable_navigate_visit(JSContext *ctx, NavigableNavigateWork *w, JSStepVisit *v);
 /* Begins §7.4.2.2's navigate of `proxy` to `url` (resolved against this realm's document) with `post` (or NULL),
    `referrer_policy`, the requested NavigationHistoryBehavior ("auto" or "replace"), `user_involvement`,
-   `source_element` (an Element of this realm's document, or JS_NULL; borrowed) and exceptionsEnabled, sourceDocument
+   `source_element` (an Element of this realm's document, or JS_NULL; borrowed), `form_data_entry_list` (the
+   FormData holding a form submission's entry list, or JS_NULL; borrowed) and exceptionsEnabled, sourceDocument
    being this realm's document. Answers true when `w` holds work for navigable_navigate_run to drive (§7.4.2.4's
    transient activation question, the navigate event, or both); false when the navigation was performed or refused
    without either, with navigable_navigate's answer in `*presult` (owned): the navigable for a navigation step 6
@@ -412,7 +414,7 @@ void navigable_navigate_visit(JSContext *ctx, NavigableNavigateWork *w, JSStepVi
 bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
                               const PostResource *post, const char *referrer_policy, const char *requested_handling,
                               UserNavigationInvolvement user_involvement, JSValueConst source_element,
-                              bool exceptions_enabled, JSValue *presult);
+                              JSValueConst form_data_entry_list, bool exceptions_enabled, JSValue *presult);
 /* Drives the activation question and the event, then the load when it answered continue; `h` is the calling
    machine's header, which the activation question forks through. JS_STEP_CALL/JS_STEP_YIELD/JS_STEP_FORK = return
    it, 0 = done (`*presult` the navigable, owned, also when a `navigate` listener canceled it or §7.4.2.4 refused

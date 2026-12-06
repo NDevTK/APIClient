@@ -1997,7 +1997,8 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
 
         navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, w->history_handling, w->url,
                                                       /*is_same_document*/ true, /*classic_state*/ NULL,
-                                                      dest_state, w->user_involvement, w->source_element);
+                                                      dest_state, w->user_involvement, w->source_element,
+                                                      /*form_data_entry_list*/ JS_NULL);
         JS_FreeValue(ctx, dest_state);
     }
     /* AND IT RETURNS RATHER THAN RUNNING ON: the dispatch is the next stage, and a body that sets its stage and
