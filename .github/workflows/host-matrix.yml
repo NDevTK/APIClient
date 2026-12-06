@@ -260,10 +260,16 @@ jobs:
         run: |
           git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
           echo "name=apiclient-${{ matrix.platform }}-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+      # The window's X11 keyboard library, which winit loads at run time and a desktop install has (README.md).
       - name: Xvfb
         if: runner.os == 'Linux'
         shell: bash
-        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0
+      # testing/ci/smoke_package.sh stops each run with GNU timeout, which macOS does not ship.
+      - name: GNU coreutils
+        if: runner.os == 'macOS'
+        shell: bash
+        run: brew install coreutils && echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v4
         with:
           name: ${{ steps.rev.outputs.name }}

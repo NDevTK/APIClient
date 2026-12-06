@@ -50,7 +50,8 @@ The WASM engine (`qjs.wasm`) is the same file on every OS, but `engine/build.mjs
    `~/.local/share/apiclient` (`APICLIENT_DATA` moves them). The network process trusts the package's
    `chrome-root-store.pem`, the followed Chrome's root store (`engine/chrome_root_store.mjs`), as Chrome does on
    every OS; behind a TLS-intercepting proxy, `APICLIENT_CA_BUNDLE` names a PEM file holding its CA. Closing the
-   window ends the session.
+   window ends the session. The window loads the X11 keyboard library at run time, which a desktop install has;
+   a minimal one adds it (`sudo apt-get install libxkbcommon-x11-0` on Debian and Ubuntu).
 4. On a system that restricts unprivileged user namespaces (Ubuntu 23.10 and later), the host refuses to start
    and says so, because its sandbox is built on them. Allow this directory's binaries once, as Ubuntu allows
    Chrome: `sudo bash apparmor/install.sh "$PWD/*"`.
