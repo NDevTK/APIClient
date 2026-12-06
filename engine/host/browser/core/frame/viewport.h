@@ -195,8 +195,9 @@ JSValue viewport_env_derived(CssPx len, const char *op, unsigned types, JSValue 
 #define VIEWPORT_LENGTH_NUMBER "the length in CSS pixels"
 
 /* Environment fact `fact`'s value in `realm`: the one number a length minted from it carries as its example and
-   a form is evaluated at (core/css/css_length.h). Each fact is picked per realm and does not move while the
-   realm lives, which is what lets a form name the fact rather than copy its value. */
+   a form is evaluated at (core/css/css_length.h). A form names the fact rather than copying its value, so a
+   viewport fact that moves while the realm lives (a resize) moves every form over it; an atom's recorded value
+   is re-recorded at the next mint over moved facts. */
 double viewport_env_fact_value(JSContext *realm, CssEnvFact fact);
 /* …FOR A LENGTH THAT CROSSES AS A WEB IDL `long`, where `computed` is `len` rounded to the nearest integer
    (core/dom/element_view.h). Where `len`'s form is known (css_length.h's CssPxForm, `c + P(facts)`), the

@@ -50,15 +50,17 @@ typedef struct {
     int            n;
     CssPxMonomial *m;
 } CssPxExpanded;
-/* `name` is the SHA-256 of the atom's key and `facts` every fact its operands reach (css_px_atom_name); `val`
-   is its value in this realm and `exp`, for an enclosed atom, its expansion, each recorded once, at the first
-   mint. */
+/* `name` is the SHA-256 of the atom's key and `facts` every fact its operands reach (css_px_atom_name), and
+   `exp`, for an enclosed atom, its expansion, each recorded at the first mint. `val` is its value at the facts'
+   values `at` (one per fact in `facts`, in index order): a fact moves while the realm lives when the viewport
+   is resized, and a mint over moved facts records the value afresh. */
 typedef struct {
     char          *op;
     int            nargs;
     CssPxAtomArg  *args;
     CssPxEnclosure enc;
     double         val;
+    double        *at;
     CssPxExpanded  exp;
     unsigned char  name[CSS_PX_ATOM_NAME_SIZE];
     CssEnvSet      facts;
@@ -102,6 +104,7 @@ static void css_px_form_table_finalizer(JSRuntime *rt, JSValue v)
         for (a = 0; a < t->atom_defs[i].nargs; a++) free((void *)t->atom_defs[i].args[a].m);
         free(t->atom_defs[i].args);
         free(t->atom_defs[i].exp.m);
+        free(t->atom_defs[i].at);
         free(t->atom_defs[i].op);
     }
     free(t->atom_defs);
@@ -459,6 +462,26 @@ static void css_px_key_end(CssPxKey *k)
     if (k->b != k->inline_) free(k->b);
 }
 
+/* Whether the facts `d` is valued over hold the values its value was recorded at, in `realm`. */
+static bool css_px_atom_facts_hold(JSContext *realm, const CssPxAtomDef *d)
+{
+    int f, k = 0;
+
+    for (f = 0; f < CSS_ENV_FACT_COUNT; f++)
+        if ((d->facts & CSS_ENV_BIT(f)) && d->at[k++] != viewport_env_fact_value(realm, (CssEnvFact)f)) return false;
+    return true;
+}
+
+/* Records `px` as `d`'s value at its facts' present values in `realm`. */
+static void css_px_atom_value_record(JSContext *realm, CssPxAtomDef *d, double px)
+{
+    int f, k = 0;
+
+    for (f = 0; f < CSS_ENV_FACT_COUNT; f++)
+        if (d->facts & CSS_ENV_BIT(f)) d->at[k++] = viewport_env_fact_value(realm, (CssEnvFact)f);
+    d->val = px;
+}
+
 /* The name `key` (borrowed) is interned under in `realm`'s table; a new name is copied and records `op` over
    `args` (borrowed, copied) as its definition, valued `px`. An existing name's value is the first mint's: a later
    mint computed its example over operands whose own examples may round differently than the form they share,
@@ -490,10 +513,14 @@ static unsigned css_px_atom_intern(JSContext *realm, const CssPxKey *key, const 
     for (i = css_px_atom_hash(key->b, key->n) & (t->atoms_cap - 1); t->atoms[i].key;
          i = (i + 1) & (t->atoms_cap - 1))
         if (t->atoms[i].len == key->n && !memcmp(t->atoms[i].key, key->b, key->n)) {
-            const CssPxEnclosure *had = &t->atom_defs[t->atoms[i].id - 1].enc;
+            CssPxAtomDef *def = &t->atom_defs[t->atoms[i].id - 1];
+            const CssPxEnclosure *had = &def->enc;
+            double val = def->val;
 
-            double val = t->atom_defs[t->atoms[i].id - 1].val;
-
+            if (!css_px_atom_facts_hold(realm, def)) {
+                css_px_atom_value_record(realm, def, px);
+                val = px;
+            }
             DCHECKF(had->enclosed == enc.enclosed && (!enc.enclosed || (had->lo == enc.lo && had->hi == enc.hi)),
                     "the atom `%s` was minted twice over one definition with two enclosures — its op names the "
                     "function, and one function has one enclosure", op);
@@ -523,7 +550,6 @@ static unsigned css_px_atom_intern(JSContext *realm, const CssPxKey *key, const 
     d->op = reclaim_strdup(op);
     d->nargs = nargs;
     d->enc = enc;
-    d->val = px;
     d->facts = CSS_ENV_NONE;
     d->args = lexbor_calloc((size_t)(nargs > 0 ? nargs : 1), sizeof *d->args);
     CHECK(d->op && d->args, "css_length: OOM recording an atom's definition");
@@ -548,6 +574,14 @@ static unsigned css_px_atom_intern(JSContext *realm, const CssPxKey *key, const 
                 if (args[a].m[j].e[f]) d->facts |= CSS_ENV_BIT(f);
         }
     }
+    {
+        int f, nf = 0;
+
+        for (f = 0; f < CSS_ENV_FACT_COUNT; f++) nf += (d->facts & CSS_ENV_BIT(f)) != 0;
+        d->at = lexbor_calloc((size_t)(nf > 0 ? nf : 1), sizeof *d->at);
+        CHECK(d->at, "css_length: OOM recording an atom's definition");
+    }
+    css_px_atom_value_record(realm, d, px);
     memset(&d->exp, 0, sizeof d->exp);
     if (enc.enclosed) {
         /* The operand's own enclosed atoms were minted before it, so their expansions are recorded and this
@@ -765,7 +799,15 @@ double css_px_form_eval(CssPx a)
     for (i = 0; i < a.form->n; i++) {
         double t = a.form->m[i].k;
 
-        if (a.form->m[i].atom) t *= css_px_realm_table(a.realm)->atom_defs[a.form->m[i].atom - 1].val;
+        if (a.form->m[i].atom) {
+            const CssPxAtomDef *d = &css_px_realm_table(a.realm)->atom_defs[a.form->m[i].atom - 1];
+
+            DCHECKF(css_px_atom_facts_hold(a.realm, d),
+                    "the atom `%s` was evaluated after its facts moved and before any mint valued it at their "
+                    "present values, so its recorded value is the old viewport's; the form's producer re-derives "
+                    "the length after a resize", d->op);
+            t *= d->val;
+        }
         for (f = 0; f < CSS_ENV_FACT_COUNT; f++)
             if (a.form->m[i].e[f]) t *= pow(viewport_env_fact_value(a.realm, (CssEnvFact)f), a.form->m[i].e[f]);
         v += t;
