@@ -42643,7 +42643,7 @@ static void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const c
     rec_cap = strlen(world_doc_name(world_local_doc())) + strlen(vector) + n + 128;
     rec = malloc(rec_cap);
     CHECK(rec != NULL, "test_forced: OOM building a peer's post record");
-    /* `windowproxy.post\t<target doc>\t<sender world>\t<marks>\t<targetOrigin>\t<base64>` —
+    /* `windowproxy.post\t<target doc>\t<sender world>\t<marks>\t<targetOrigin>\t<base64>\t<ports>` —
        core/frame/window_message.c writes this and solver/engine.c reads the first four fields off it. The peer
        this stands in for runs the page's own code, so its marks are all clear. "*" is §9.3.3's any-origin. */
     {
@@ -42651,7 +42651,7 @@ static void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const c
         EngineArrival clear = { PROV_DERIVED, 0, 0 };
 
         engine_arrival_token(clear, marks, sizeof marks);
-        snprintf(rec, rec_cap, "windowproxy.post\t%s\t%s\t%s\t*\t%s",
+        snprintf(rec, rec_cap, "windowproxy.post\t%s\t%s\t%s\t*\t%s\t-",
                  world_doc_name(world_local_doc()), vector, marks, b64);
     }
     /* The sources this delivery mints, named by the receiving component's own function so a row reads the

@@ -551,6 +551,54 @@ pub fn navigable_identity(token: &str) -> Result<Option<(String, String)>, Strin
     Ok(Some((field(parts[0])?, field(parts[1])?)))
 }
 
+/// One MessagePort a `windowproxy.post` record transferred (core/events/message_port.c's
+/// message_port_holder_ship): the pair name, and whether the sending instance kept the pair's other end.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ShippedPort {
+    pub pair: String,
+    pub entangled: bool,
+}
+
+/// The ports field of a routed `windowproxy.post` record, its last: `-`, or each transferred port as
+/// `<16 hex>.<k>:<e|n>:<base64 messages separated by ';'>`, joined by ','. Port k names pair `<id>.<k>`, one
+/// record id for all of them. None for a field outside that grammar.
+pub fn post_ports(record: &str) -> Option<Vec<ShippedPort>> {
+    let field = record.rsplit('\t').next()?;
+    if field == "-" {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::new();
+    let mut id: Option<&str> = None;
+    for (k, one) in field.split(',').enumerate() {
+        let mut parts = one.splitn(3, ':');
+        let (pair, flag, messages) = (parts.next()?, parts.next()?, parts.next()?);
+        let (pid, at) = pair.split_once('.')?;
+        let hex = pid.len() == 16 && pid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if !hex || at != k.to_string() || id.is_some_and(|i| i != pid) {
+            return None;
+        }
+        id = Some(pid);
+        let b64 = |m: &str| {
+            !m.is_empty()
+                && m.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        };
+        if !(messages.is_empty() || messages.split(';').all(b64)) {
+            return None;
+        }
+        let entangled = match flag {
+            "e" => true,
+            "n" => false,
+            _ => return None,
+        };
+        out.push(ShippedPort {
+            pair: pair.to_owned(),
+            entangled,
+        });
+    }
+    Some(out)
+}
+
 /// The document a world vector's head names (world.c's world_serialize begins `<doc>:<session>:<serial>`), as
 /// document-record.js's docRecordWorldDocument reads it; None for a head outside that grammar.
 pub fn world_document(world: &str) -> Option<&str> {
@@ -645,15 +693,16 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         return Ok(Effect::Create(Box::new(create)));
     }
     if verb == "windowproxy.post" {
-        // `windowproxy.post <target doc> <world> <marks> <target origin> <base64> <clock>`.
+        // `windowproxy.post <target doc> <world> <marks> <target origin> <base64> <ports> <clock>`.
         let (record, clock) = line.rsplit_once('\t').expect("a split line holds a TAB");
-        let (Some(clock), true, Some(marks)) = (
+        let (Some(clock), true, Some(marks), Some(_)) = (
             clock_of(clock),
-            f.len() == 7,
+            f.len() == 8,
             Marks::of_word(f.get(3).unwrap_or(&"")),
+            post_ports(record),
         ) else {
             return Err(EngineFailure(format!(
-                "a windowproxy.post notice is not its seven fields ending in a clock: {line:?}"
+                "a windowproxy.post notice is not its eight fields ending in a clock: {line:?}"
             )));
         };
         let Some(sender) = world_document(f[2]) else {
@@ -820,6 +869,30 @@ mod tests {
 
     fn line(fields: &[&str]) -> String {
         fields.join("\t")
+    }
+
+    #[test]
+    fn post_ports_reads_the_ports_field() {
+        let id = "0123456789abcdef";
+        assert_eq!(post_ports("windowproxy.post\tx\tw\tm\t*\teA==\t-"), Some(Vec::new()));
+        let two = format!("r\t-\t{id}.0:e:eA==;eB==,{id}.1:n:");
+        assert_eq!(
+            post_ports(&two),
+            Some(vec![
+                ShippedPort { pair: format!("{id}.0"), entangled: true },
+                ShippedPort { pair: format!("{id}.1"), entangled: false },
+            ])
+        );
+        // A port out of order, two record ids, a flag outside the grammar and a message outside base64.
+        for bad in [
+            format!("r\t{id}.1:e:"),
+            format!("r\t{id}.0:e:,fedcba9876543210.1:e:"),
+            format!("r\t{id}.0:x:"),
+            format!("r\t{id}.0:e:e,A"),
+            "r\t".to_owned(),
+        ] {
+            assert_eq!(post_ports(&bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -992,6 +1065,7 @@ mod tests {
                 marks,
                 "https://a.test",
                 "eA==",
+                "-",
                 "0",
             ])
         };

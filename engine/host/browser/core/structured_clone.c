@@ -632,6 +632,37 @@ static int sc_deserialization_steps(JSContext *ctx, void *opaque, JSValueConst v
     return sz->fill(ctx, value, sub);
 }
 
+JSValue structured_holder_of(JSContext *ctx, JSValueConst holders, uint32_t i, const char *type)
+{
+    JSValue rec = JS_GetPropertyUint32(ctx, holders, i), tv, data = JS_UNDEFINED;
+    const char *t;
+
+    DCHECK(JS_IsArray(rec), "a holder record was read that this file did not build");
+    tv = JS_GetPropertyUint32(ctx, rec, TH_TYPE);
+    t = JS_ToCString(ctx, tv);
+    CHECK(t != NULL, "structured clone: OOM reading a holder's [[Type]]");
+    if (!strcmp(t, type)) data = JS_GetPropertyUint32(ctx, rec, TH_DATA);
+    JS_FreeCString(ctx, t);
+    JS_FreeValue(ctx, tv);
+    JS_FreeValue(ctx, rec);
+    return data;
+}
+
+JSValue structured_holders_append(JSContext *ctx, JSValue holders, const char *type, JSValue data)
+{
+    JSValue rec = JS_NewArray(ctx);
+
+    CHECK(!JS_IsException(rec), "structured clone: OOM building a holder record");
+    if (JS_IsUndefined(holders)) {
+        holders = JS_NewArray(ctx);
+        CHECK(!JS_IsException(holders), "structured clone: OOM building a holder list");
+    }
+    JS_SetPropertyUint32(ctx, rec, TH_TYPE, JS_NewString(ctx, type));
+    JS_SetPropertyUint32(ctx, rec, TH_DATA, data);
+    JS_SetPropertyUint32(ctx, holders, structured_transfer_len(ctx, holders), rec);
+    return holders;
+}
+
 uint32_t structured_transfer_len(JSContext *ctx, JSValueConst arr)
 {
     JSValue len;
@@ -969,17 +1000,37 @@ JSValue structured_deserialize_transfer(JSContext *ctx, const StructuredWithTran
     }
 }
 
+/* The record's holders as stand-ins: one fresh empty object per holder, defined into `values` at the holder's
+   index and answered as the transfer list a re-serialization names them by, so a body read with them writes
+   each holder reference back at the index it was read from. Answers the stand-in list (owned), JS_UNDEFINED
+   for a record that moved nothing. */
+static JSValue sc_holder_stand_ins(JSContext *ctx, uint32_t nh, JSValueConst values)
+{
+    JSValue list;
+    uint32_t i;
+
+    if (nh == 0) return JS_UNDEFINED;
+    list = JS_NewArray(ctx);
+    CHECK(!JS_IsException(list), "structured clone: OOM standing in for a record's holders");
+    for (i = 0; i < nh; i++) {
+        JSValue o = JS_NewObject(ctx);
+
+        CHECK(!JS_IsException(o), "structured clone: OOM standing in for a record's holders");
+        JS_DefinePropertyValueUint32(ctx, values, i, JS_DupValue(ctx, o), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, list, i, o, JS_PROP_C_W_E);
+    }
+    return list;
+}
+
 int structured_examples_serialize(JSContext *ctx, const StructuredWithTransfer *in, StructuredData *out)
 {
-    uint32_t ns = structured_transfer_len(ctx, in->symbols), i;
-    JSValue values, v;
+    uint32_t nh = structured_transfer_len(ctx, in->holders), ns = structured_transfer_len(ctx, in->symbols), i;
+    JSValue values, v, stand_ins;
     int rc;
 
-    DCHECK(structured_transfer_len(ctx, in->holders) == 0,
-           "a record with data holders was asked for its examples-only bytes — a holder is a moved object and "
-           "has no example to stand for it");
     values = JS_NewArray(ctx);
     CHECK(!JS_IsException(values), "structured clone: OOM building a record's example resolution");
+    stand_ins = sc_holder_stand_ins(ctx, nh, values);
     for (i = 0; i < ns; i++) {
         JSValue rec = JS_GetPropertyUint32(ctx, in->symbols, i);
         JSValue ex = JS_GetPropertyUint32(ctx, rec, SY_EXAMPLE);
@@ -987,20 +1038,29 @@ int structured_examples_serialize(JSContext *ctx, const StructuredWithTransfer *
         JS_FreeValue(ctx, rec);
         DCHECK(!concolic_is(ex), "a symbol record's example is itself a concolic — the writer stores "
                                  "concolic_example's concrete value, so the two halves of this format disagree");
-        JS_DefinePropertyValueUint32(ctx, values, i, ex, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, values, nh + i, ex, JS_PROP_C_W_E);
     }
     {
-        /* The writer's one numbering with no holders: symbol k is index k (structured_serialize_transfer). */
-        SCReadMemory back = { values, ns, 0, JS_UNDEFINED };
+        /* The writer's one numbering: holder i is index i and symbol k is index nh + k
+           (structured_serialize_transfer). */
+        SCReadMemory back = { values, nh + ns, nh, JS_UNDEFINED };
         JSTransferReadHook hook;
 
         hook.value_at = sc_memory_value;
-        hook.count = ns;
+        hook.count = nh + ns;
         hook.opaque = &back;
         v = sc_deserialize(ctx, &in->data, &hook);
     }
     JS_FreeValue(ctx, values);
-    rc = structured_serialize(ctx, v, out);
+    {
+        /* The stand-ins are the transfer list, so each is written as the reference it was read from and the
+           examples, being plain values, are written as data. */
+        SCWriteMemory memory = { .transfer = stand_ins, .n = nh, .searched = nh, .leaves = JS_UNDEFINED,
+                                 .concolics = JS_UNDEFINED };
+
+        rc = sc_serialize(ctx, v, out, &memory);
+    }
+    JS_FreeValue(ctx, stand_ins);
     JS_FreeValue(ctx, v);
     return rc;
 }
@@ -1008,31 +1068,36 @@ int structured_examples_serialize(JSContext *ctx, const StructuredWithTransfer *
 void structured_symbol_paths(JSContext *ctx, const StructuredWithTransfer *in,
                              void (*visit)(void *opaque, uint32_t k, const char *path), void *opaque)
 {
-    uint32_t ns = structured_transfer_len(ctx, in->symbols), i;
-    JSValue markers, root, seen, work, wpath;
+    uint32_t nh = structured_transfer_len(ctx, in->holders), ns = structured_transfer_len(ctx, in->symbols), i;
+    JSValue markers, root, seen, work, wpath, values, stand_ins;
     uint32_t nseen = 0, nwork = 0;
 
     DCHECK(visit != NULL, "a record's symbol paths were asked for with nothing to tell them to");
-    DCHECK(structured_transfer_len(ctx, in->holders) == 0,
-           "a record with data holders was walked for its symbol paths — a holder is a moved object, not data");
+    /* A holder is a moved object, not data: it resolves to an empty stand-in, which the walk passes over. */
+    values = JS_NewArray(ctx);
+    CHECK(!JS_IsException(values), "structured clone: OOM building a record's symbol markers");
+    stand_ins = sc_holder_stand_ins(ctx, nh, values);
+    JS_FreeValue(ctx, stand_ins);
     markers = JS_NewArray(ctx);
     CHECK(!JS_IsException(markers), "structured clone: OOM building a record's symbol markers");
     for (i = 0; i < ns; i++) {
         JSValue m = JS_NewObject(ctx);
 
         CHECK(!JS_IsException(m), "structured clone: OOM building a record's symbol markers");
+        JS_DefinePropertyValueUint32(ctx, values, nh + i, JS_DupValue(ctx, m), JS_PROP_C_W_E);
         JS_DefinePropertyValueUint32(ctx, markers, i, m, JS_PROP_C_W_E);
     }
     {
         /* Symbol k resolves to marker k, so the walk below finds each by identity. */
-        SCReadMemory back = { markers, ns, 0, JS_UNDEFINED };
+        SCReadMemory back = { values, nh + ns, nh, JS_UNDEFINED };
         JSTransferReadHook hook;
 
         hook.value_at = sc_memory_value;
-        hook.count = ns;
+        hook.count = nh + ns;
         hook.opaque = &back;
         root = sc_deserialize(ctx, &in->data, &hook);
     }
+    JS_FreeValue(ctx, values);
     /* An explicit stack of (value, path), so a deep message costs heap and never C stack; `seen` holds every
        object already walked, so a cycle or a shared member is walked once. Own enumerable string-keyed members
        only: the body is freshly deserialized ordinary data, which runs no page code to read. */

@@ -55,4 +55,14 @@ void message_port_set_message_event_target(JSContext *ctx, JSValueConst port, JS
 void message_port_enable(JSContext *ctx, JSValueConst port);
 JSValue message_port_post_message(JSContext *ctx, JSValueConst port, int argc, JSValueConst *argv);
 
+/* A MessagePort's data holder crossing to another instance (HTML §9.4.4's transfer steps, the holder leaving
+   by a routed record): answers its wire form `<pair>:<e|n>:<messages>` (owned), `e` when the holder's
+   [[RemotePort]] exists, and the port message queue's untaken messages as ';'-separated base64 examples. The
+   kept [[RemotePort]] is entangled with `pair`, whose other end `peer_doc`'s instance receives. */
+char *message_port_holder_ship(JSContext *ctx, JSValueConst holder, const char *pair, const char *peer_doc);
+/* The receiving half: a data holder (owned) for §9.4.4's transfer-receiving steps, built from a wire form a
+   routed record carried from `sender_doc`, whose [[RemotePort]] is the pair's end that document's instance
+   kept. */
+JSValue message_port_holder_landed(JSContext *ctx, const char *wire, const char *sender_doc);
+
 #endif

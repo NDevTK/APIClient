@@ -202,6 +202,12 @@ int  structured_serialize_transfer(JSContext *ctx, JSValueConst v, JSValueConst 
    engine-built, so a malformed one crashes rather than reporting; no page input can reach it. JS_UNDEFINED is
    an empty one, which is what a record carrying no transfer holds. */
 uint32_t structured_transfer_len(JSContext *ctx, JSValueConst arr);
+/* A record's holder i as §2.7.8 step 5 built it: its data holder (owned) when its [[Type]] is `type`, else
+   JS_UNDEFINED. For a record whose holders cross an instance as the interface's own wire form. */
+JSValue structured_holder_of(JSContext *ctx, JSValueConst holders, uint32_t i, const char *type);
+/* Appends a holder of [[Type]] `type` with data holder `data` (taken) to `holders` (taken, JS_UNDEFINED for a
+   record with none yet) and answers the list (owned): the receiving half of the above, in holder order. */
+JSValue structured_holders_append(JSContext *ctx, JSValue holders, const char *type, JSValue data);
 /* Answers the deserialized message; `*pvalues` receives the RESOLUTION ARRAY (owned).
    IT IS NOT THE [[TransferredValues]] LIST, WHICH IS WHAT THIS SENTENCE USED TO SAY, AND THE RETIRED WORDING
    is kept because a reader who re-derives it from §2.7.9's own name for the list will write it again. It
@@ -236,8 +242,8 @@ JSValue structured_deserialize_transfer(JSContext *ctx, const StructuredWithTran
 uint32_t structured_moved_len(JSContext *ctx, const StructuredWithTransfer *in, JSValueConst values);
 /* The record's bytes with every symbol reference written as its triple's example: the bytes a browser with no
    solver would have serialized. For bytes leaving this instance, where no symbol identity may follow
-   (core/frame/window_message.c says why). `in` carries no holders. Returns 0 with `*out` owned, or -1 with the
-   "DataCloneError" live. */
+   (core/frame/window_message.c says why). A holder reference is written back at the index it was read from, so
+   the bytes travel beside the same holders. Returns 0 with `*out` owned, or -1 with the "DataCloneError" live. */
 int  structured_examples_serialize(JSContext *ctx, const StructuredWithTransfer *in, StructuredData *out);
 /* Calls `visit(opaque, k, path)` for every member path at which the record's body holds its symbol k: "" for
    the body itself, ".a.0" for its `a[0]`, in the grammar a member read composes a shape in. Own enumerable

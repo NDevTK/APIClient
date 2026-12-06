@@ -58,6 +58,7 @@
 #include "core/structured_clone.h"
 #include "core/events/event_target.h"
 #include "core/events/message_event.h"
+#include "core/events/message_port.h"
 #include "core/frame/window_message.h"
 #include "core/frame/window_proxy.h"
 #include "core/dom/document.h"
@@ -537,21 +538,24 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
     uint8_t *own_bytes;
     size_t own_len;
 
-    JS_FreeValue(ctx, holders);
-    /* A transfer does not cross an instance yet, and a dropped one is worse than a throw. §2.7.8 has already
-       DETACHED every object in the transfer list by the time this runs — the page no longer has its port or its
-       buffer — so sending the bytes without the holders delivers a message whose `ports` is empty and destroys
-       the transferables with nothing to say so. What is missing is named rather than approximated: a holder is
-       a live JS value belonging to this instance (a port's queue, its head and its entangled REMOTE PORT), and
-       none of those crosses as text. A MessagePort holder needs the remote-port handle window_proxy.c's
-       remote_object.c already builds for a WindowProxy, so the arriving port entangles back across the
-       boundary; an ArrayBuffer holder is bytes and needs only a second base64 field on this record. */
-    DCHECK(nheld == 0,
-           "postMessage transferred an object to ANOTHER INSTANCE — the transfer steps have already detached it "
-           "here, and the routed record has no field to carry a data holder, so the transferable would be "
-           "destroyed and the delivered event's `ports` would be empty. Build the cross-instance holder: a "
-           "remote-port handle for a MessagePort, a base64 field for an ArrayBuffer");
-    (void)nheld;   /* the count is the assert's, and the assert is compiled out of a release build */
+    /* §9.4.4's MessagePort crosses as its wire form (message_port_holder_ship). Every other transferable is
+       still missing one, and §2.7.8 has already detached it here, so the message is not sent at all rather than
+       sent with its body naming a holder the record cannot carry. */
+    for (uint32_t k = 0; k < nheld; k++) {
+        JSValue data = structured_holder_of(ctx, holders, k, "MessagePort");
+
+        if (JS_IsUndefined(data)) {
+            DFAIL("HTML §9.3.3 window post message steps step 8: postMessage transferred an object that is not a "
+                  "MessagePort to another instance. Build that interface's wire form beside the MessagePort's, "
+                  "the bytes of an ArrayBuffer as a base64 field");
+            JS_FreeValue(ctx, holders);
+            JS_FreeValue(ctx, syms);
+            JS_FreeValue(ctx, want);
+            JS_FreeValue(ctx, buf);
+            return;
+        }
+        JS_FreeValue(ctx, data);
+    }
     CHECK(f != NULL, "a cross-instance post was made outside a flow — there would be no world to carry and no "
                      "point on a path to place its arrival by");
     bytes = JS_GetArrayBuffer(ctx, &blen, buf);
@@ -565,7 +569,7 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
        name the receiver's own input of the same name. Which of this sender's sources sits at which path stays
        here, in the routed-post index below. */
     if (structured_transfer_len(ctx, syms) > 0) {
-        StructuredWithTransfer rec = { { bytes, blen }, JS_UNDEFINED, syms };
+        StructuredWithTransfer rec = { { bytes, blen }, holders, syms };
 
         CHECK(structured_examples_serialize(ctx, &rec, &plain) == 0,
               "window message: a queued message's examples could not be serialized again");
@@ -591,8 +595,47 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
     op = lexbor_malloc(b64_cap);
     CHECK(op != NULL, "window message: OOM building the cross-instance post notice");
     snprintf(op, b64_cap, "%s\t%s\t%s", head, want_s ? want_s : "*", b64);
+    /* The transferred ports, `-` for none, else each one's wire form in holder order separated by ','. Port k
+       is the pair `<id>.<k>`, <id> naming the record up to this field (window_message_record_id), so every
+       timeline admitting the record names one pair alike, and the trusted zone registers which instance holds
+       each end as it routes the record. */
+    {
+        char pid[17], pair[32], *full;
+        size_t plen = 1, pcap = 2;
+        char *ports = lexbor_malloc(pcap);
+
+        CHECK(ports != NULL, "window message: OOM building a post's transferred ports");
+        strcpy(ports, "-");
+        window_message_record_id(op, pid);
+        for (uint32_t k = 0; k < nheld; k++) {
+            JSValue data = structured_holder_of(ctx, holders, k, "MessagePort");
+            char *w;
+            size_t wn;
+
+            snprintf(pair, sizeof pair, "%s.%u", pid, k);
+            w = message_port_holder_ship(ctx, data, pair, world_doc_name(window_proxy_doc(target)));
+            JS_FreeValue(ctx, data);
+            wn = strlen(w);
+            if (plen + wn + 2 > pcap) {
+                pcap = (plen + wn + 2) * 2;
+                ports = lexbor_realloc(ports, pcap);
+                CHECK(ports != NULL, "window message: OOM building a post's transferred ports");
+            }
+            if (k == 0) plen = 0;
+            else ports[plen++] = ',';
+            memcpy(ports + plen, w, wn + 1);
+            plen += wn;
+            free(w);
+        }
+        full = lexbor_malloc(strlen(op) + plen + 2);
+        CHECK(full != NULL, "window message: OOM building the cross-instance post notice");
+        sprintf(full, "%s\t%s", op, ports);
+        free(ports);
+        free(op);
+        op = full;
+    }
     if (plain.buf) {
-        StructuredWithTransfer rec = { { own_bytes, own_len }, JS_UNDEFINED, syms };
+        StructuredWithTransfer rec = { { own_bytes, own_len }, holders, syms };
         PostPaths pp = { ctx, syms, NULL, 0, 0 };
         JSValue source = JS_GetPropertyUint32(ctx, entry, PQ_SOURCE);
         PostIndexHead h;
@@ -617,6 +660,7 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
         JS_FreeValue(ctx, source);
     }
     JS_FreeValue(ctx, syms);
+    JS_FreeValue(ctx, holders);
     /* The notice is the record and then the posting flow's reply clock (engine.h's engine_reply_clock), the point
        on its path the post was made at, which the zone places the receiver's due point by. The clock is the
        zone's transport field and is not routed: the record's text names the receiver's source
@@ -732,7 +776,7 @@ void window_message_delivery_sources(const char *record, const char *sequence, c
 
 void window_message_deliver_remote(JSContext *ctx, const char *record, const char *sender_doc,
                                    const char *sender_origin, const char *target_origin, const uint8_t *bytes,
-                                   size_t len)
+                                   size_t len, JSValue holders)
 {
     JSValue entry, buf, target, source;
 
@@ -761,10 +805,8 @@ void window_message_deliver_remote(JSContext *ctx, const char *record, const cha
                                        JS_UNDEFINED, JS_NULL);
     CHECK(!JS_IsException(source), "the sending document's WindowProxy could not be allocated");
     JS_SetPropertyUint32(ctx, entry, PQ_DATA, buf);
-    /* NO HOLDERS ARRIVE, because none can be SENT: window_message_send_remote aborts on a transfer rather than
-       dropping one, so a routed record carrying holders cannot exist. The empty list is that fact, not a
-       default — when the cross-instance holder is built, it is read here. */
-    JS_SetPropertyUint32(ctx, entry, PQ_HOLDERS, JS_UNDEFINED);
+    /* The holders the record carried (window_message_route), JS_UNDEFINED for a post that transferred nothing. */
+    JS_SetPropertyUint32(ctx, entry, PQ_HOLDERS, holders);
     /* And no symbols: window_message_send_remote writes each triple as its example, because this delivery's
        `data` is unknown input as a whole by §9.3.3 step 8.2's principal test below. */
     JS_SetPropertyUint32(ctx, entry, PQ_SYMBOLS, JS_UNDEFINED);
@@ -830,20 +872,21 @@ void window_message_deliver_remote(JSContext *ctx, const char *record, const cha
 }
 
 /* THE RECORD'S OWN TAIL, READ WHERE IT WAS WRITTEN. window_message_send_remote builds
-   `windowproxy.post\t<target>\t<world>\t<marks>\t<targetOrigin>\t<base64>`; the first three fields are the
+   `windowproxy.post\t<target>\t<world>\t<marks>\t<targetOrigin>\t<base64>\t<ports>`; the first three fields are the
    TRANSPORT's (which instance, whose timeline, the sender's path marks) and are read by the router, and
    everything after them is this file's — so
    this is where they are taken apart. A host that split them itself was the second half of the format, written
    where nothing can check it against the writer, and both hosts that had one had written a different one.
-   `tail` is `<targetOrigin>\t<base64>`. */
+   `tail` is `<targetOrigin>\t<base64>\t<ports>`. */
 void window_message_route(JSContext *ctx, const char *record, const char *tail, const char *sender_doc,
                           const char *sender_origin)
 {
-    const char *b64;
+    const char *b64, *ports;
     char *want;
     uint8_t *bytes;
     size_t b64n, cap, blen;
     int err = 0;
+    JSValue holders = JS_UNDEFINED;
 
     DCHECK(tail != NULL, "a routed window message carried no payload fields");
     b64 = strchr(tail, '\t');
@@ -852,14 +895,27 @@ void window_message_route(JSContext *ctx, const char *record, const char *tail, 
     want = reclaim_strndup(tail, (size_t)(b64 - tail));
     CHECK(want != NULL, "window message: OOM reading a routed message's target origin");
     b64++;
-    b64n = strlen(b64);
+    ports = strchr(b64, '\t');
+    DCHECK(ports != NULL && ports[1] != 0, "a routed window message had no ports field — the record was built by "
+                                           "something that is not window_message_send_remote");
+    b64n = (size_t)(ports - b64);
+    ports++;
+    if (strcmp(ports, "-")) {
+        char *list = reclaim_strdup(ports), *save = NULL, *one;
+
+        CHECK(list != NULL, "window message: OOM reading a routed message's ports");
+        for (one = strtok_r(list, ",", &save); one; one = strtok_r(NULL, ",", &save))
+            holders = structured_holders_append(ctx, holders, "MessagePort",
+                                                message_port_holder_landed(ctx, one, sender_doc));
+        free(list);
+    }
     cap = JS_Base64DecodedMax(b64n) + 1;
     bytes = lexbor_malloc(cap);
     CHECK(bytes != NULL, "window message: OOM receiving a routed message");
     blen = JS_Base64Decode(bytes, cap, b64, b64n, &err);
     CHECK(err == 0, "a routed message did not survive the text channel it crossed — the bytes the peer sent and "
                     "the bytes this instance decoded are not the same message");
-    window_message_deliver_remote(ctx, record, sender_doc, sender_origin, want, bytes, blen);
+    window_message_deliver_remote(ctx, record, sender_doc, sender_origin, want, bytes, blen, holders);
     free(bytes);
     free(want);
 }

@@ -773,6 +773,9 @@ pub struct Session {
     parked_worlds: Vec<(InstanceId, String)>,
     /// The cross-agent operations handed to a performing instance, by the token the zone minted.
     operations: operations::Table,
+    /// HTML §9.4.4's entangled pairs that span two instances, by the pair name a routed `windowproxy.post`
+    /// shipped one end under: the instance that kept the other end, and the instance the shipped end went to.
+    port_pairs: BTreeMap<String, (InstanceId, InstanceId)>,
     /// The zone's fetches that are out (the seed's navigation, a pending request, a rendezvous's fetch, a child's
     /// load), with what their outcomes answer; each answer is written before its instance's next step.
     waiting: BTreeMap<FetchId, Then>,
@@ -1194,6 +1197,7 @@ impl Session {
             routes: BTreeMap::new(),
             parked_worlds: Vec::new(),
             operations: operations::Table::default(),
+            port_pairs: BTreeMap::new(),
             waiting: BTreeMap::new(),
             owed_lines: BTreeSet::new(),
             owed_reqs: BTreeSet::new(),
@@ -2877,6 +2881,20 @@ impl Session {
                 }
             }
         }
+        // The pairs whose other end the sender kept are registered as the record is routed: a pair already held
+        // between two other instances is a second claim on it, and the post is declined.
+        let shipped = notice::post_ports(record).expect("notice.rs judged the post's ports field");
+        let ends = (from, to);
+        if shipped
+            .iter()
+            .any(|p| p.entangled && self.port_pairs.get(&p.pair).is_some_and(|e| *e != ends))
+        {
+            declined(&what, "blocked-asker:port-pair-claimed");
+            return;
+        }
+        for p in shipped.iter().filter(|p| p.entangled) {
+            self.port_pairs.insert(p.pair.clone(), ends);
+        }
         let due = i128::from(self.instances[i].path_origin)
             + i128::from(clock)
             + i128::from(PEER_RECORD_LATENCY_WORK)
@@ -2894,7 +2912,8 @@ impl Session {
         }
         eprintln!(
             "[host] @ROUTED {}",
-            serde_json::json!({"from": from.0, "to": to.0, "target": target, "senderOrigin": stamp, "due": due})
+            serde_json::json!({"from": from.0, "to": to.0, "target": target, "senderOrigin": stamp, "due": due,
+                "ports": shipped.len()})
         );
     }
 

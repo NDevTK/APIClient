@@ -701,8 +701,8 @@ async function drainNotices(e) {
     }
     /* The routed record is the notice before its last field, the posting flow's clock (engine_notice_clock). */
     else if (f[0] === 'windowproxy.post') {
-      if (f.length !== 7 || !/^(0|[1-9][0-9]*)$/.test(f[6]))
-        fail(`a windowproxy.post notice is not its seven fields ending in a clock: ${n}`);
+      if (f.length !== 8 || !/^(0|[1-9][0-9]*)$/.test(f[7]))
+        fail(`a windowproxy.post notice is not its eight fields ending in a clock: ${n}`);
       posts.push({ doc: f[1], world: f[2], record: n.slice(0, n.lastIndexOf('\t')), origin: e.origin });
     }
     /* A COMPLETION THIS INSTANCE PRODUCED for an operation it was asked to perform, naming the token this zone

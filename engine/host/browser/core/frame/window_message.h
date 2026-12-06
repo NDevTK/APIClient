@@ -68,9 +68,10 @@ void window_message_install(JSContext *ctx, JSValueConst global, const char *ori
    targetWindow — which is the event loop step 8 names. Neither branch fires the event at the call. */
 void window_message_deliver_remote(JSContext *ctx, const char *record, const char *sender_doc,
                                    const char *sender_origin, const char *target_origin, const uint8_t *bytes,
-                                   size_t len);
+                                   size_t len, JSValue holders);
 /* THE WIRE HALF of the above: take apart the part of a routed `windowproxy.post` record that belongs to this
-   file (`<targetOrigin>\t<base64>`) and deliver it. The transport's own fields — which instance, whose world —
+   file (`<targetOrigin>\t<base64>\t<ports>`, ports `-` or the transferred MessagePorts' wire forms joined by ',')
+   and deliver it. The transport's own fields — which instance, whose world —
    are the router's and are already consumed by the time this is called. One reader, beside the writer. */
 void window_message_route(JSContext *ctx, const char *record, const char *tail, const char *sender_doc,
                           const char *sender_origin);
