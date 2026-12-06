@@ -659,12 +659,15 @@ IntrinsicInlineSizes flex_intrinsic_inline_sizes(lxb_dom_element_t *el)
 bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
 {
     IntrinsicSizeWalk *w;
+    bool column_lines;
 
     DCHECK(el != NULL, "css-flexbox-1 §9.9's intrinsic sizes were asked for with no element");
     w = intrinsic_size_walk_of(el);
     if (w->answered) return true;
     /* §4's child list as both of the read's walks enumerate it (`fis_main_sizes`, `fis_cross_sizes`): each
-       reads an element item's inline sizes and a text sequence's run, so one walk asks for both. */
+       reads an element item's inline sizes and a text sequence's run, so one walk asks for both. A multi-line
+       column container's lines also read every item's block size (`fis_line_items`), asked here too. */
+    column_lines = flex_container_main_axis(el) == FLEX_MAIN_AXIS_BLOCK && flex_container_is_multi_line(el);
     if (!w->begun) {
         w->at = box_tree_child_node(box_tree_first_child(el));
         w->begun = true;
@@ -681,10 +684,13 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
 
             seq.after = box_tree_child_node(box_tree_prev_sibling(el, box_tree_child_of_node(c)));
             seq.end = flex_item_text_sequence_end(el, c);
-            if (!intrinsic_inline_run_sizes_ask(el, seq)) return false;
+            if (!intrinsic_inline_run_sizes_ask(el, seq) || (column_lines && !intrinsic_block_run_size_ask(el, seq)))
+                return false;
             next = seq.end;
         } else if (kind == FLEX_ITEM_CHILD_ELEMENT) {
-            if (!intrinsic_inline_sizes_ask(lxb_dom_interface_element(c))) return false;
+            lxb_dom_element_t *item = lxb_dom_interface_element(c);
+
+            if (!intrinsic_inline_sizes_ask(item) || (column_lines && !intrinsic_block_size_ask(item))) return false;
         }
         DCHECK(next != c, "a flex container's intrinsic size walk did not advance past a child");
         w->at = next;
@@ -694,25 +700,33 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
     return true;
 }
 
-/* Each in-flow, non-replaced element item's automatic block size asked (see the header), so the walks below
-   find it answered. False ("not yet") when one was deferred. */
+/* Each in-flow item's block size asked (a non-replaced element's automatic height, a text sequence's run), so
+   the walks below find it answered. False ("not yet") when one was deferred. */
 static bool fis_item_heights_ask(lxb_dom_element_t *el)
 {
-    BoxTreeChild c;
+    lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(el));
     CssPx h;
 
-    for (c = box_tree_first_child(el); box_tree_child_exists(c); c = box_tree_next_sibling(el, c)) {
-        lxb_dom_node_t *node = box_tree_child_node(c);
-        lxb_dom_element_t *it;
+    /* css-flexbox-1 §4 "Flex Items": "Each in-flow child of a flex container becomes a flex item", over the
+       classification §9.9.1's own walk steps — so a `display: none` child (css-display-3 §2.5: it generates no
+       boxes) and §4.1's absolutely-positioned one are no item and have no height to ask. A text sequence is
+       §4's anonymous item, measured as `fis_measure_run` measures it. */
+    while (c != NULL) {
+        lxb_dom_node_t *next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
+        FlexItemChildKind kind = flex_item_child_kind(el, c);
 
-        /* css-flexbox-1 §4 "Flex Items": "Each in-flow child of a flex container becomes a flex item", over the
-           classification §9.9.1's own walk steps — so a `display: none` child (css-display-3 §2.5: it generates
-           no boxes) and §4.1's absolutely-positioned one are no item and have no height to ask. A replaced
-           item's size is CSS 2.1 §10.6.2's (intrinsic_block_size.c), which asks no walk. */
-        if (flex_item_child_kind(el, node) != FLEX_ITEM_CHILD_ELEMENT) continue;
-        it = lxb_dom_interface_element(node);
-        if (replaced_element_of(it).replaced) continue;
-        if (!block_flow_auto_height_ask(it, &h)) return false;
+        if (kind == FLEX_ITEM_CHILD_TEXT) {
+            BlockFlowRun seq;
+
+            seq.after = box_tree_child_node(box_tree_prev_sibling(el, box_tree_child_of_node(c)));
+            seq.end = flex_item_text_sequence_end(el, c);
+            if (!intrinsic_block_run_size_ask(el, seq)) return false;
+            next = seq.end;
+        } else if (kind == FLEX_ITEM_CHILD_ELEMENT && !replaced_element_of(lxb_dom_interface_element(c)).replaced) {
+            if (!block_flow_auto_height_ask(lxb_dom_interface_element(c), &h)) return false;
+        }
+        DCHECK(next != c, "a flex container's item height walk did not advance past a child");
+        c = next;
     }
     return true;
 }
