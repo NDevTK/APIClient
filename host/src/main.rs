@@ -716,7 +716,10 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
         panel_thread = Some((to_panel.clone(), thread));
         session.show_pages(
             w.show,
-            w.environment.page,
+            session::PageDisplay {
+                environment: w.environment.page,
+                ratio: w.environment.ratio,
+            },
             w.acts,
             to_chrome,
             intents,

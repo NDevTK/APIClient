@@ -185,7 +185,12 @@ static int click_fire(JSContext *ctx, ClickState *s, JSValueConst target, JSValu
 /* CLICK_HIT: the hit test at the click's point, under a resting drive as core/dom/document_view.c's
    elementFromPoint asks it; 0 once the target and view are known, else the step code to return. The target is
    the frontmost box's element, else the root element (CSSOM View §5 elementFromPoint steps 2 and 3); a document
-   with no root element is clicked at nothing, and the click ends (JS_STEP_DONE with `*none` set). */
+   with no root element is clicked at nothing, and the click ends (JS_STEP_DONE with `*none` set).
+   Named residual. Not covered: a hit on an iframe whose child document this agent holds targets the iframe
+   element, where Blink hands the event to the child frame at the point in its viewport (a child another instance
+   holds is routed by the zone's hit test). Next diff builds: the hit test descending into a same-agent child's
+   document at its content box's offset. Absence shows as: a click inside a same-origin frame firing on the
+   embedder's iframe element. */
 static int click_hit(JSContext *ctx, ClickState *s, bool *none)
 {
     LayoutJobDrive d;

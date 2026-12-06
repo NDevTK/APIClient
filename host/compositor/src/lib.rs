@@ -307,6 +307,30 @@ pub fn flatten(width: u32, height: u32, layers: &[Ink<'_>]) -> Frame {
     Frame::new(width, height, rgba).expect("the composed run is the frame's shape by construction")
 }
 
+/// The index of the layer of `layers` (a `width` x `height` picture's, in paint order) that takes input at
+/// device point (x, y), as Chromium's viz HitTestQuery reads an embedder's regions: walked from the top, a
+/// picture with ink at the point keeps it for the embedder, and the first child surface whose rounded rectangle
+/// holds it takes it. None: the embedder's own.
+/// Named residual. Not covered: hit-test regions apart from ink. A box over the frame that paints nothing at the
+/// point (a transparent box) takes it in Blink and the frame takes it here, and a frame under `pointer-events:
+/// none` leaves it to its embedder in Blink. Next diff builds: hit-test rectangles carried beside each layer's ink
+/// (Blink's paint chunk hit-test data), a surface any of them overlaps asking the embedder's own hit test
+/// (Chromium's kHitTestAsk). Absence shows as: a click on a transparent overlay of a frame reaching the frame.
+pub fn surface_at(width: u32, height: u32, layers: &[Ink<'_>], x: f64, y: f64) -> Option<usize> {
+    if !(x >= 0.0 && y >= 0.0 && x < f64::from(width) && y < f64::from(height)) {
+        return None;
+    }
+    let at = (y as usize * width as usize + x as usize) * 4;
+    for (k, l) in layers.iter().enumerate().rev() {
+        match l {
+            Ink::Picture(px) if px[at + 3] > 0 => return None,
+            Ink::Surface { clip, radii, .. } if in_rrect(x, y, clip, radii) => return Some(k),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Non-premultiplied `src` over the opaque `dst` word.
 fn over([r, g, b, a]: [u8; 4], dst: u32) -> u32 {
     let mix = |s: u8, d: u32| {
@@ -358,6 +382,35 @@ mod tests {
         assert_eq!(f.at(10, 10), [255, 255, 255, 255]);
         assert_eq!(f.at(5, 5), [255, 255, 255, 255]);
         assert_eq!(f.at(15, 15), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn input_reaches_the_topmost_surface_under_the_point_unless_ink_covers_it() {
+        let blank = [0u8; 10 * 10 * 4];
+        let mut over = [0u8; 10 * 10 * 4];
+        over[(8 * 10 + 8) * 4 + 3] = 255;
+        let surface = |x0: f64| Ink::Surface {
+            child: None,
+            origin: (x0 as i32, 0),
+            clip: [x0, 0.0, x0 + 6.0, 6.0],
+            radii: [2.0; 8],
+        };
+        let layers = [
+            Ink::Picture(&blank),
+            surface(0.0),
+            Ink::GroupBegin(0.5),
+            surface(4.0),
+            Ink::GroupEnd,
+            Ink::Picture(&over),
+        ];
+        // The later surface wins where both hold the point; a rounded corner, ink above, a point under no
+        // surface or past the picture's edge is the embedder's.
+        assert_eq!(surface_at(10, 10, &layers, 5.5, 3.0), Some(3));
+        assert_eq!(surface_at(10, 10, &layers, 1.5, 3.0), Some(1));
+        assert_eq!(surface_at(10, 10, &layers, 0.2, 0.2), None);
+        assert_eq!(surface_at(10, 10, &layers, 8.5, 8.5), None);
+        assert_eq!(surface_at(10, 10, &layers, 5.0, 7.0), None);
+        assert_eq!(surface_at(10, 10, &layers, -1.0, 2.0), None);
     }
 
     #[test]

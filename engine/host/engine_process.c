@@ -25,7 +25,7 @@
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 21
+#define ACEP_VERSION 22
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -671,6 +671,7 @@ int engine_process_main(void)
         case K_SET_PRESENTED: qjs_set_presented(); answer_unit(); break;
         case K_SET_POPUPS_ALLOWED: qjs_set_popups_allowed(); answer_unit(); break;
         case K_PERSON_CLICK: {
+            char *doc = take_str(&c, "the person's click's document");
             double p[4];
 
             for (int i = 0; i < 4; i++) {
@@ -678,7 +679,7 @@ int engine_process_main(void)
 
                 memcpy(&p[i], &bits, sizeof bits);
             }
-            qjs_person_click(p[0], p[1], p[2], p[3]);
+            qjs_person_click(doc, p[0], p[1], p[2], p[3]);
             answer_unit();
             break;
         }

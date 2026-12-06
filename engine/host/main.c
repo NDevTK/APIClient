@@ -1340,15 +1340,18 @@ QJS_EXPORT void qjs_set_presented(void)
     engine_set_presented();
 }
 
-/* The person clicked the window presenting this instance at client point (client_x, client_y), CSS pixels from
-   the viewport's origin, which is screen point (screen_x, screen_y): queued for the top-level document's next task
-   boundary (engine_person_click). Host time, between steps, after qjs_begin; the zone hands only a point over the
-   page's area. */
-QJS_EXPORT void qjs_person_click(double client_x, double client_y, double screen_x, double screen_y)
+/* The person clicked document `doc` of this instance (solver/world.h's document name) at client point (client_x,
+   client_y), CSS pixels from its viewport's origin, which is screen point (screen_x, screen_y): queued for that
+   document's next task boundary (engine_person_click). The zone's hit test over the composed surfaces chose the
+   document, the top-level one or a child it embeds, and translated the point through the embedding. Host time,
+   between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_click(const char *doc, double client_x, double client_y, double screen_x,
+                                 double screen_y)
 {
     DCHECK(g_begun && g_observed_world, "the person's click was handed to an instance that does not run the "
                                         "person's world, or before its frontier was seeded");
-    engine_person_click(client_x, client_y, screen_x, screen_y);
+    CHECK(doc != NULL && doc[0] != '\0', "the person's click was handed with no document name");
+    engine_person_click(world_doc_intern(doc), client_x, client_y, screen_x, screen_y);
 }
 
 /* The person's back or forward button, a traversal of the presented traversable by `delta` (never 0) to an entry

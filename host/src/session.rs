@@ -39,7 +39,7 @@ use fetch_metadata::{Mode, Origin};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use apiclient_compositor::{Frame, Ink, flatten};
+use apiclient_compositor::{Frame, Ink, flatten, surface_at};
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::protocol::{Grade, PaintLayer, Picture};
@@ -444,10 +444,11 @@ struct PageView {
     /// The window's sink for the person's world's pictures: None while it has none to show, as a crashed tab.
     show: Box<dyn FnMut(Option<Picture>)>,
     root: Option<InstanceId>,
-    /// The person's acts in the page's area, as the window's thread hands them, and those taken from it that
-    /// the person's instance has not been handed yet: an act waits while that instance's step is out.
+    /// The person's acts in the page's area, as the window's thread hands them, and those taken from it that no
+    /// instance has been handed yet, each with the document it goes to: a click's, as the zone's hit test routed
+    /// it, or None for the root's document when it is handed. An act waits while its instance's step is out.
     acts: Receiver<PersonAct>,
-    owed: VecDeque<PersonAct>,
+    owed: VecDeque<(Option<String>, PersonAct)>,
     /// The display's latest reading the window stated (environment.rs's `reading`), which the session's
     /// environment holds, and the one the root's top-level traversable shows: the latest its instance adopted,
     /// and each resize handed to it since.
@@ -466,6 +467,14 @@ struct PageView {
     /// another of the person's instances paints, which the zone composes into it (`composed`).
     last: Option<Picture>,
     surfaces: BTreeMap<String, Picture>,
+    /// Device pixels per CSS pixel, the scale of every picture the zone composes (environment.rs).
+    ratio: f64,
+}
+
+/// The page area's display as the window opened: its environment lines and the device pixel ratio they state.
+pub struct PageDisplay {
+    pub environment: String,
+    pub ratio: f64,
 }
 
 /// The zone's end of the solver panel: the panel thread that draws it (chrome.rs over panel_document.rs) and
@@ -801,6 +810,62 @@ fn composed(p: &Picture, surfaces: &BTreeMap<String, Picture>) -> Picture {
     out
 }
 
+/// The ink `l` lays, a child surface showing `child`.
+fn ink<'a>(l: &'a PaintLayer, child: Option<&'a Frame>) -> Ink<'a> {
+    match l {
+        PaintLayer::Picture(px) => Ink::Picture(px),
+        PaintLayer::Surface {
+            origin,
+            clip,
+            radii,
+            ..
+        } => Ink::Surface {
+            child,
+            origin: *origin,
+            clip: *clip,
+            radii: *radii,
+        },
+        PaintLayer::GroupBegin(o) => Ink::GroupBegin(*o),
+        PaintLayer::GroupEnd => Ink::GroupEnd,
+    }
+}
+
+/// The document the person's click at `client` (CSS pixels of the top-level viewport) lands in, and the point in
+/// that document's viewport: the zone's hit test over the composed surfaces, from `root`'s picture `last` down
+/// through each child whose surface takes the point, the point translated by that surface's origin (Chromium's
+/// RenderWidgetHostInputEventRouter over viz hit-test data). A child with no picture yet takes it at its surface.
+fn click_target(
+    root: &str,
+    last: &Picture,
+    surfaces: &BTreeMap<String, Picture>,
+    ratio: f64,
+    client: (f64, f64),
+) -> (String, (f64, f64)) {
+    let (mut doc, mut picture) = (root, Some(last));
+    let (mut x, mut y) = (client.0 * ratio, client.1 * ratio);
+    while let Some(p) = picture {
+        let inks: Vec<Ink<'_>> = std::iter::once(Ink::Picture(&p.rgba))
+            .chain(p.layers.iter().map(|l| ink(l, None)))
+            .collect();
+        let Some(k) = surface_at(p.width, p.height, &inks, x, y) else {
+            break;
+        };
+        let PaintLayer::Surface {
+            document, origin, ..
+        } = &p.layers[k - 1]
+        else {
+            unreachable!(
+                "surface_at answers a surface layer, and the first ink is the first picture"
+            )
+        };
+        x -= f64::from(origin.0);
+        y -= f64::from(origin.1);
+        doc = document;
+        picture = surfaces.get(document).filter(|c| c.framed);
+    }
+    (doc.to_owned(), (x / ratio, y / ratio))
+}
+
 fn flat(p: &Picture, surfaces: &BTreeMap<String, Picture>) -> Frame {
     if p.layers.is_empty() {
         return Frame::new(p.width, p.height, p.rgba.clone())
@@ -817,25 +882,14 @@ fn flat(p: &Picture, surfaces: &BTreeMap<String, Picture>) -> Frame {
             _ => None,
         })
         .collect();
-    let mut inks = vec![Ink::Picture(&p.rgba)];
-    for (l, child) in p.layers.iter().zip(&children) {
-        inks.push(match l {
-            PaintLayer::Picture(px) => Ink::Picture(px),
-            PaintLayer::Surface {
-                origin,
-                clip,
-                radii,
-                ..
-            } => Ink::Surface {
-                child: child.as_ref(),
-                origin: *origin,
-                clip: *clip,
-                radii: *radii,
-            },
-            PaintLayer::GroupBegin(o) => Ink::GroupBegin(*o),
-            PaintLayer::GroupEnd => Ink::GroupEnd,
-        });
-    }
+    let inks: Vec<Ink<'_>> = std::iter::once(Ink::Picture(&p.rgba))
+        .chain(
+            p.layers
+                .iter()
+                .zip(&children)
+                .map(|(l, child)| ink(l, child.as_ref())),
+        )
+        .collect();
     flatten(p.width, p.height, &inks)
 }
 
@@ -1169,12 +1223,12 @@ impl Session {
     }
 
     /// Shows the person's world in a window: each picture of the person's top-level document is handed to
-    /// `show`, and every instance runs under the window's `environment` (environment.rs). Asked before the
-    /// first document is seated.
+    /// `show`, and every instance runs under the page area's `display` (environment.rs). Asked before the first
+    /// document is seated.
     pub fn show_pages(
         &mut self,
         show: Box<dyn FnMut(Option<Picture>)>,
-        environment: String,
+        display: PageDisplay,
         acts: Receiver<PersonAct>,
         chrome: Sender<ChromeInput<ChromeState>>,
         intents: Receiver<Found<ChromeState>>,
@@ -1217,8 +1271,9 @@ impl Session {
             },
             last: None,
             surfaces: BTreeMap::new(),
+            ratio: display.ratio,
         });
-        self.environment.push_str(&environment);
+        self.environment.push_str(&display.environment);
     }
 
     /// A re-execution of a recorded run: every instance runs under `environment`, the `api call value` lines of
@@ -1643,14 +1698,16 @@ impl Session {
         }
     }
 
-    /// The person's acts the window handed over, given to the instance presenting the person's world in the order
-    /// the person performed them, each between two of its steps; one whose step is out takes them after it. An
-    /// act given wakes a resting instance, since it is the person's answer to the wait. Named residual. Not
+    /// The person's acts the window handed over, each given to the instance holding its document (a click's as the
+    /// zone's hit test routed it, `click_target`) in the order the person performed them, between two of its
+    /// steps; one whose step is out takes them after it. An act given wakes a resting instance, since it is the
+    /// person's answer to the wait. Named residual. Not
     /// covered: the solving trunk that re-executes the person's world taking the same acts as recorded inputs.
     /// Next diff builds: each act recorded with its spec-level anchor (the target its hit test found) and answered
     /// to the trunk when its replay reaches the act. How its absence would show: the trunk's surface missing
     /// what a request the person's click made in their own world reached.
     fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) {
+        let root = self.root_document();
         let Some(v) = &mut self.view else {
             return;
         };
@@ -1658,7 +1715,17 @@ impl Session {
         let acts: Vec<PersonAct> = v.acts.try_iter().collect();
         for act in acts {
             match act {
-                PersonAct::Click { .. } => v.owed.push_back(act),
+                // Routed as the person saw the page: over the pictures composed when the click arrived.
+                PersonAct::Click { client, screen } => {
+                    let (doc, client) = match (&root, &v.last) {
+                        (Some(root), Some(last)) => {
+                            let (doc, at) = click_target(root, last, &v.surfaces, v.ratio, client);
+                            (Some(doc), at)
+                        }
+                        _ => (None, client),
+                    };
+                    v.owed.push_back((doc, PersonAct::Click { client, screen }));
+                }
                 // A reading joins the environment every later instance adopts, so the person's next instance
                 // shows it from the start; the root is handed it in its place among the person's acts.
                 PersonAct::Resize { call, ref reading } => {
@@ -1669,7 +1736,7 @@ impl Session {
                     );
                     v.display_call = call;
                     self.environment.push_str(reading);
-                    v.owed.push_back(act);
+                    v.owed.push_back((None, act));
                 }
                 // Chromium binds F12 to the developer tools' toggle, which the browser handles before the page or
                 // the omnibox (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 155.0.8059.84);
@@ -1733,30 +1800,37 @@ impl Session {
             let id = v.history.navigate(&address);
             self.navigate_person(&address, CacheMode::Default, id);
         }
-        let Some(v) = &mut self.view else {
-            unreachable!("tested above")
-        };
-        let Some(root) = v.root else {
-            return;
-        };
-        let i = self.index_of(root);
-        let x = &self.instances[i];
-        let v = self.view.as_mut().expect("tested above");
-        // A click on the crashed tab's page reaches no instance.
-        if x.state.ended() {
-            v.owed.clear();
-            return;
-        }
-        if v.owed.is_empty() || out.values().any(|&k| k == i) {
-            return;
-        }
-        let owed: Vec<PersonAct> = v.owed.drain(..).collect();
-        let handed = self.named(i, |s| {
-            for act in owed {
+        // In the person's order: an act waits while its instance's step is out, and those after it wait too.
+        let root = self.root_document();
+        while let Some((doc, act)) = self.view.as_mut().and_then(|v| v.owed.pop_front()) {
+            let Some(doc) = doc.or_else(|| root.clone()) else {
+                // No document is seated yet: the act waits for the root's.
+                let v = self.view.as_mut().expect("an act was owed to it");
+                v.owed.push_front((None, act));
+                return;
+            };
+            // An act on a document no instance holds any more, or on a crashed one, reaches nothing.
+            let Some(at) = self.reg.holder(&doc) else {
+                continue;
+            };
+            let i = self.index_of(at);
+            assert!(
+                self.instances[i].observed,
+                "the zone routed the person's act to {doc}, which a solving instance holds"
+            );
+            if self.instances[i].state.ended() {
+                continue;
+            }
+            if out.values().any(|&k| k == i) {
+                let v = self.view.as_mut().expect("an act was owed to it");
+                v.owed.push_front((Some(doc), act));
+                return;
+            }
+            let handed = self.named(i, |s| {
                 match act {
-                    PersonAct::Click { client, screen } => {
-                        s.instances[i].process.qjs_person_click(client, screen)?
-                    }
+                    PersonAct::Click { client, screen } => s.instances[i]
+                        .process
+                        .qjs_person_click(&doc, client, screen)?,
                     PersonAct::Resize { call, reading } => {
                         let v = s.view.as_mut().expect("tested above");
                         // A reading the root's instance adopted before it started is no act of its own.
@@ -1776,17 +1850,29 @@ impl Session {
                         unreachable!("typing reaches the omnibox, never the owed clicks")
                     }
                 }
+                Ok(())
+            });
+            if let Err(f) = handed {
+                self.fail_instance(i, f);
+                continue;
             }
-            Ok(())
-        });
-        if let Err(f) = handed {
-            self.fail_instance(i, f);
-            return;
+            let x = &mut self.instances[i];
+            if x.state == State::Stalled {
+                x.state = State::Running;
+            }
         }
-        let x = &mut self.instances[i];
-        if x.state == State::Stalled {
-            x.state = State::Running;
-        }
+    }
+
+    /// The name of the document the person's top-level traversable shows, once one is seated: its root
+    /// instance's first.
+    fn root_document(&self) -> Option<String> {
+        let r = self.view.as_ref()?.root?;
+        Some(
+            self.reg
+                .first_document(r)
+                .expect("the person's root instance was seated with its document")
+                .to_owned(),
+        )
     }
 
     /// The intent of the chrome's element the person clicked, validated against the state the zone showed: an

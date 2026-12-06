@@ -301,12 +301,13 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             Event::Unit
         }
         Call::PersonClick {
+            doc,
             client_x,
             client_y,
             screen_x,
             screen_y,
         } => {
-            inst.qjs_person_click(client_x, client_y, screen_x, screen_y);
+            inst.qjs_person_click(&doc, client_x, client_y, screen_x, screen_y);
             Event::Unit
         }
         Call::PersonTraverse(delta) => {

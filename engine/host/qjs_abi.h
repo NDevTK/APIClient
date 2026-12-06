@@ -49,7 +49,10 @@ QJS_EXPORT void qjs_set_observed_world(void);
 /* A window presents that world to the person, so its timeline lives while the window is open; stated after
    qjs_set_observed_world and qjs_adopt_environment, before qjs_init (main.c). */
 QJS_EXPORT void qjs_set_presented(void);
-QJS_EXPORT void qjs_person_click(double client_x, double client_y, double screen_x, double screen_y);
+/* The person clicked the document of this instance named `doc` (the zone's hit test over its composed surfaces
+   found it); between steps (main.c). */
+QJS_EXPORT void qjs_person_click(const char *doc, double client_x, double client_y, double screen_x,
+                                 double screen_y);
 QJS_EXPORT void qjs_person_traverse(int delta);
 /* The person resized the presenting window: the display reading's lines; answers "" or why they are refused. */
 QJS_EXPORT const char *qjs_person_resize(const char *lines);

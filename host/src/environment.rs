@@ -93,14 +93,21 @@ fn rect(r: &Rect) -> String {
     format!("{},{},{},{}", px(r.x), px(r.y), len(r.width), len(r.height))
 }
 
-/// The lines for `display`, whose page area (the top-level traversable's viewport) is `viewport`, in logical
-/// pixels. CSSOM View's members report whole CSS pixels (`long`), so each length is rounded to one.
-pub fn lines(display: &Display, viewport: Rect) -> String {
+/// The device pixel ratio the lines state for `display` (`device-scale-factor`), to six decimal places: the
+/// scale every picture of a window's instances is rasterized at.
+pub fn device_ratio(display: &Display) -> f64 {
     let ratio = (display.scale_factor * 1e6).round() / 1e6;
     assert!(
         ratio > 0.0 && ratio <= 64.0,
         "a device pixel ratio of {ratio}"
     );
+    ratio
+}
+
+/// The lines for `display`, whose page area (the top-level traversable's viewport) is `viewport`, in logical
+/// pixels. CSSOM View's members report whole CSS pixels (`long`), so each length is rounded to one.
+pub fn lines(display: &Display, viewport: Rect) -> String {
+    let ratio = device_ratio(display);
     assert!(
         (1..=48).contains(&display.depth),
         "a colour depth of {} bits",

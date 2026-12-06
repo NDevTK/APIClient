@@ -60,6 +60,8 @@ pub struct Environments {
     pub chrome: String,
     pub panel: String,
     pub panel_slots: usize,
+    /// Device pixels per CSS pixel, as every line states it: the scale of every picture the zone composes.
+    pub ratio: f64,
 }
 
 /// The areas of one display reading, in logical pixels: the page's, the chrome's and the panel's viewports, and
@@ -425,6 +427,7 @@ impl Shell for Ui {
             chrome: environment::lines(&display, areas.chrome),
             panel: environment::lines(&display, areas.panel),
             panel_slots: panel_document::slots(areas.page.height.floor() as u32),
+            ratio: environment::device_ratio(&display),
         });
     }
 

@@ -1216,8 +1216,8 @@ int engine_held_open(void) { return g_referenced || g_presented; }
 
 int engine_presented(void) { return g_presented; }
 
-/* The acts the zone handed this presented instance that no timeline has taken yet, oldest first: the person's
-   clicks (engine_person_click), the zone's view state (engine_view_state), the person's history traversals
+/* The acts the zone handed this instance of the person's world that no timeline has taken yet, oldest first: the
+   person's clicks (engine_person_click), which need no presented instance, and the zone's view state (engine_view_state), the person's history traversals
    (engine_person_traverse) and resizes of the window (engine_person_resize). Input waiting for its task source's
    next task, not state of any flow, so it is held here until a timeline takes it into its own frame. A session
    that does not fork has one timeline per document, so each act is taken once. `records` is owned (malloc'd)
@@ -1225,6 +1225,7 @@ int engine_presented(void) { return g_presented; }
 typedef enum { PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE } PresentedActKind;
 typedef struct {
     PresentedActKind kind;
+    uint32_t doc;                                    /* a click's document */
     double client_x, client_y, screen_x, screen_y;   /* a click */
     char  *records;                                  /* view state */
     size_t records_len;
@@ -9851,28 +9852,42 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
 
 static JSContext *engine_act_realm(JSContext *ctx);
 
+/* The realm of document `doc` a click names, in the running timeline: the session page's navigable's active
+   document where `doc` is the page's (`ctx`'s), else `doc`'s realm while it is a fully active document of this
+   agent. NULL when a child's document is no longer active: it navigated or was destroyed after the zone's hit
+   test found it, and the click reaches nothing, as Chromium drops input for a frame sink that has gone. */
+static JSContext *engine_click_realm(JSContext *ctx, uint32_t doc) {
+    if (doc == document_doc(ctx)) return engine_act_realm(ctx);
+    return window_proxy_document_state(doc) == WP_DOC_ACTIVE ? window_proxy_realm_of_document(doc) : NULL;
+}
+
 /* The oldest presented act, taken by `f` at a task boundary as its task source's next task (HTML §8.1.7.1 Generic
    task sources): a person's click on the user interaction task source, its call core/input/mouse_event_manager.h's
    person click; the zone's view state on the DOM manipulation task source, its call core/frame/view_state.h's. The
    call is installed as the flow's frame. A resize runs no code: the top-level traversable shows the next display
    reading, a cascade input, and HTML §8.1.7.3's next rendering opportunity runs CSSOM View §13.1's resize steps
    and evaluates media queries over it (core/frame/viewport.h's viewport_resize_pending makes one due). The act
-   is the person's or the zone's own, so it is no fork and marks nothing: the window shows this world. Answers
-   whether an act was taken. */
+   is the person's or the zone's own, so it is no fork and marks nothing: the window shows this world. A click on
+   a child document that is no longer active is dropped. Answers whether an act was taken. */
 static bool engine_person_act(JSContext *ctx, Flow *f) {
-    JSContext *doc;
+    JSContext *doc = NULL;
     PresentedAct c;
 
-    if (g_presented_acts_n == 0) return false;
-    DCHECK(g_presented && !g_sess_forking && flow_running() == f && flow_frame(f) == NULL,
-           "the person's act was taken in an instance no window presents, in a session that forks, by a flow that "
-           "is not running, or with a frame live — it is queued only on a presented instance and taken at a task "
-           "boundary");
-    doc = engine_act_realm(ctx);
-    DCHECK(doc != NULL, "the person clicked a window whose top-level traversable shows no document of this agent — "
-                        "route the person's input to the instance holding the active document");
-    c = g_presented_acts[0];
-    memmove(g_presented_acts, g_presented_acts + 1, (size_t)--g_presented_acts_n * sizeof *g_presented_acts);
+    while (doc == NULL) {
+        if (g_presented_acts_n == 0) return false;
+        c = g_presented_acts[0];
+        DCHECK(!g_sess_forking && flow_running() == f && flow_frame(f) == NULL &&
+               (c.kind == PRESENTED_CLICK || g_presented),
+               "the person's act was taken in a session that forks, by a flow that is not running, or with a frame "
+               "live, or an act other than a click in an instance no window presents — an act is queued only in "
+               "the person's world and taken at a task boundary");
+        memmove(g_presented_acts, g_presented_acts + 1, (size_t)--g_presented_acts_n * sizeof *g_presented_acts);
+        doc = c.kind == PRESENTED_CLICK ? engine_click_realm(ctx, c.doc) : engine_act_realm(ctx);
+        DCHECK(doc != NULL || (c.kind == PRESENTED_CLICK && c.doc != document_doc(ctx)),
+               "the person acted on a window whose top-level traversable shows no document of this agent — route "
+               "the person's input to the instance holding the active document");
+        if (doc == NULL && c.kind == PRESENTED_VIEW_STATE) free(c.records);
+    }
     switch (c.kind) {
     case PRESENTED_VIEW_STATE:
         flow_install_base(f, doc, view_state_apply_flow(doc, c.records, c.records_len));
@@ -9898,7 +9913,7 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
     return true;
 }
 
-/* `a` queued as the presented instance's newest act, every timeline resting on the person woken. */
+/* `a` queued as this instance's newest act, every timeline resting on the person or a peer woken. */
 static void engine_presented_act_queue(PresentedAct a) {
     int n = flow_count();
 
@@ -9916,12 +9931,12 @@ static void engine_presented_act_queue(PresentedAct a) {
     for (int i = 0; i < n; i++) flow_clear_host_owed(flow_at(i));
 }
 
-void engine_person_click(double client_x, double client_y, double screen_x, double screen_y) {
-    DCHECK(g_presented && g_sess_live && !g_sess_forking,
-           "the person's click was handed to an instance no window presents, or one whose session ended or forks — "
-           "the zone routes the person's input to the presented instance only");
-    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_CLICK, .client_x = client_x, .client_y = client_y,
-                                               .screen_x = screen_x, .screen_y = screen_y });
+void engine_person_click(uint32_t doc, double client_x, double client_y, double screen_x, double screen_y) {
+    DCHECK(g_sess_live && !g_sess_forking,
+           "the person's click was handed to an instance whose session ended or forks — the zone routes the "
+           "person's input to the instances of the person's world only");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_CLICK, .doc = doc, .client_x = client_x,
+                                               .client_y = client_y, .screen_x = screen_x, .screen_y = screen_y });
 }
 
 void engine_view_state(const char *records, size_t len) {
@@ -14093,12 +14108,14 @@ static int flow_step(JSContext *ctx, Flow *f) {
                     g_step_unit = STEP_UNIT_HELD_DELIVERY;
                     return 0;
                 }
+                /* The person's act is taken before either wait, since a document a peer references (an embedder of a
+                   cross-agent frame, or that frame) is also one the person clicks. */
+                if (engine_person_act(ctx, f)) { g_step_unit = STEP_UNIT_PERSON_ACT_AT_REST; return 0; }
                 if (g_referenced) { g_step_unit = STEP_UNIT_AWAIT_PEER; return FLOW_STEP_OWED; }
                 /* The person's world while its window is open: HTML §8.1.7.3's event loop "must continually run
                    through the following steps for as long as it exists", and the person can still act in the
                    document, so the timeline waits on the host for the next act (engine_set_presented). */
                 if (g_presented) {
-                    if (engine_person_act(ctx, f)) { g_step_unit = STEP_UNIT_PERSON_ACT_AT_REST; return 0; }
                     g_step_unit = STEP_UNIT_AWAIT_PERSON;
                     return FLOW_STEP_OWED;
                 }

@@ -769,14 +769,16 @@ impl EngineProcess {
         self.unit_call(Call::SetPopupsAllowed)
     }
 
-    /// The person clicked the presented window at a client point of the viewport, in CSS pixels, which is the
-    /// given screen point; between steps, after `qjs_begin`.
+    /// The person clicked the instance's document named `doc` at a client point of its viewport, in CSS pixels,
+    /// which is the given screen point; between steps, after `qjs_begin`.
     pub fn qjs_person_click(
         &mut self,
+        doc: &str,
         client: (f64, f64),
         screen: (f64, f64),
     ) -> Result<(), EngineFailure> {
         self.unit_call(Call::PersonClick {
+            doc: doc.as_bytes().to_vec(),
             client_x: client.0,
             client_y: client.1,
             screen_x: screen.0,

@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 21;
+pub const VERSION: u16 = 22;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -176,9 +176,10 @@ pub enum Call {
     /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; stated before
     /// Init and answered by the record's refusal, empty when adopted.
     AdoptEnvironment(Vec<u8>),
-    /// qjs_person_click: the person clicked the presented window at a client point of the viewport, in CSS
-    /// pixels, which is the given screen point; after Begin.
+    /// qjs_person_click: the person clicked the instance's document named `doc` at a client point of its
+    /// viewport, in CSS pixels, which is the given screen point; after Begin.
     PersonClick {
+        doc: Vec<u8>,
         client_x: f64,
         client_y: f64,
         screen_x: f64,
@@ -724,12 +725,14 @@ impl Call {
             Call::AdoptEnvironment(b) => one(ADOPT_ENVIRONMENT, b),
             Call::PersonResize(b) => one(PERSON_RESIZE, b),
             Call::PersonClick {
+                doc,
                 client_x,
                 client_y,
                 screen_x,
                 screen_y,
             } => {
                 let mut w = Writer::new(PERSON_CLICK);
+                w.bytes(doc);
                 for v in [client_x, client_y, screen_x, screen_y] {
                     w.u64(v.to_bits());
                 }
@@ -966,6 +969,7 @@ impl Call {
             ADOPT_ENVIRONMENT => Call::AdoptEnvironment(r.bytes()?),
             PERSON_RESIZE => Call::PersonResize(r.bytes()?),
             PERSON_CLICK => Call::PersonClick {
+                doc: r.bytes()?,
                 client_x: f64::from_bits(r.u64()?),
                 client_y: f64::from_bits(r.u64()?),
                 screen_x: f64::from_bits(r.u64()?),
@@ -1409,6 +1413,7 @@ mod tests {
             Call::AdoptEnvironment(b"viewport-size 0 1280,720".to_vec()),
             Call::PersonResize(b"viewport-size 1 800,600\nwindow-rect 1 0,0,800,674\n".to_vec()),
             Call::PersonClick {
+                doc: b"d1.1-00112233aabbccdd".to_vec(),
                 client_x: 12.5,
                 client_y: 30.0,
                 screen_x: 12.5,

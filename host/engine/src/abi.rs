@@ -84,7 +84,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_set_observed_world", "()"),
     ("qjs_set_presented", "()"),
     ("qjs_set_popups_allowed", "()"),
-    ("qjs_person_click", "(f64,f64,f64,f64)"),
+    ("qjs_person_click", "(i64,f64,f64,f64,f64)"),
     ("qjs_person_traverse", "(i32)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
@@ -615,11 +615,26 @@ impl EngineInstance {
         self.call("qjs_set_popups_allowed", &[], &mut []);
     }
 
-    /// qjs_person_click: the person clicked the presented window at a client point, in CSS pixels, which is the
-    /// given screen point.
-    pub fn qjs_person_click(&mut self, client_x: f64, client_y: f64, screen_x: f64, screen_y: f64) {
-        let a = [client_x, client_y, screen_x, screen_y].map(|v| Val::F64(v.to_bits()));
+    /// qjs_person_click: the person clicked the document named `doc` at a client point of its viewport, in CSS
+    /// pixels, which is the given screen point.
+    pub fn qjs_person_click(
+        &mut self,
+        doc: &[u8],
+        client_x: f64,
+        client_y: f64,
+        screen_x: f64,
+        screen_y: f64,
+    ) {
+        let name = self.str_arg(doc);
+        let a = [
+            name,
+            Val::F64(client_x.to_bits()),
+            Val::F64(client_y.to_bits()),
+            Val::F64(screen_x.to_bits()),
+            Val::F64(screen_y.to_bits()),
+        ];
         self.call("qjs_person_click", &a, &mut []);
+        self.release_args(&[name]);
     }
 
     /// qjs_person_traverse: the person's back or forward button, a traversal of the presented traversable by

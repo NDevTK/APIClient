@@ -25,6 +25,9 @@ use crate::session::{Begin, EngineBinary, refuse_unless, seat_document, top_leve
 /// Origin), which a top-level document's creation URL then names.
 const ADDRESS: &[u8] = b"https://chrome.invalid/";
 
+/// The chrome document's name (solver/world.h's document name), which a click on it names.
+const DOCUMENT: &str = "c1";
+
 /// The chrome document's response headers: an HTML document whose policy admits its inline style and nothing
 /// else, so a byte that escaped a record's text could still run no script and load nothing.
 const HEADERS: &[u8] = b"Content-Type: text/html; charset=utf-8\n\
@@ -216,7 +219,7 @@ impl<S: Shown, F: FnMut(Picture)> Chrome<S, F> {
             .process
             .as_mut()
             .expect("a click is handed to a seated instance");
-        p.qjs_person_click(client, screen)?;
+        p.qjs_person_click(DOCUMENT, client, screen)?;
         rest(p)?;
         (self.show)(picture(p)?);
         let word = p.qjs_person_hit_intent()?;
@@ -283,7 +286,7 @@ fn prepare(p: &mut EngineProcess, e: &ChromeEngine) -> Result<(), EngineFailure>
     p.qjs_set_observed_world()?;
     p.qjs_adopt_environment(e.environment.as_bytes())?;
     p.qjs_set_presented()?;
-    let facts = top_level_facts(ADDRESS, b"c1", HEADERS, b"N", b"none");
+    let facts = top_level_facts(ADDRESS, DOCUMENT.as_bytes(), HEADERS, b"N", b"none");
     seat_document(
         p,
         e.document.as_bytes(),
