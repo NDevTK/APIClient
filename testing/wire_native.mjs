@@ -96,4 +96,8 @@ process.stdout.write(replay.out);
 const cmp = await run(process.execPath, [CAPTURE, '--compare', chromeLog, nativeLog]);
 process.stdout.write(cmp.out);
 rmSync(work, { recursive: true, force: true });
-process.exit(replay.code === 0 ? 0 : 1);
+// A send that failed put nothing on the wire to compare, so it fails the comparison as a crash of either does.
+const failed = replay.out.split('\n').filter((l) => l.startsWith('error\t')).length;
+if (failed) console.log(`  FAILED: ${failed} of the replayed requests were not sent, so their wire was not compared`);
+if (cmp.code !== 0) console.log('  FAILED: the comparison did not complete (status ' + cmp.code + ')');
+process.exit(replay.code === 0 && cmp.code === 0 && !failed ? 0 : 1);
