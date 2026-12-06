@@ -414,6 +414,7 @@ const UNFORCED: [(Signal, &[&str]); 4] = [
 const THIRD_PARTY_COOKIES: &str = "third-party-cookies";
 const THIRD_PARTY_COOKIES_VALUES: [&str; 2] = ["allow", "block"];
 
+#[derive(Clone)]
 struct OriginRow {
     origin: String,
     /// Bit v of grant[s]: the signal s's value v is permitted.
@@ -423,6 +424,7 @@ struct OriginRow {
     third_party_cookies: Option<usize>,
 }
 
+#[derive(Clone)]
 pub struct Zone {
     rows: Vec<OriginRow>,
     stated: bool,

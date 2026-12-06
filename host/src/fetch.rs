@@ -32,7 +32,7 @@ use apiclient_zone::cors::{
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Facts, Pinned, Reach,
-    Role, Zone, signal_name, signal_value_name,
+    Role, Zone, signal_name, signal_usable, signal_value_name,
 };
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
@@ -346,12 +346,77 @@ fn now_micros() -> i64 {
 }
 
 /// The egress decision's refusal of a hop's act: the refusing signal and its value, as the registry names them,
-/// and whether the hop is a redirect's.
+/// whether the hop is a redirect's, and the facts it was judged on, which a proposed grant is judged on again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
     pub signal: &'static str,
     pub value: &'static str,
     pub redirect: bool,
+    facts: RecordedFacts,
+}
+
+/// An owned copy of the facts one request was judged on (egress_policy's Facts).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecordedFacts {
+    role: Role,
+    url: String,
+    destination: String,
+    provenance: Reach,
+    doc: DocRecord,
+    pinned: Pinned,
+    actor: Actor,
+    driven: Driven,
+    address: Bytes,
+    body: Body,
+    method: String,
+    credentialed: bool,
+    headers: Option<Vec<Bytes>>,
+}
+
+impl RecordedFacts {
+    fn of(f: &Facts<'_>) -> RecordedFacts {
+        RecordedFacts {
+            role: f.role,
+            url: f.url.to_owned(),
+            destination: f.destination.to_owned(),
+            provenance: f.provenance,
+            doc: f.doc,
+            pinned: f.pinned,
+            actor: f.actor,
+            driven: f.driven,
+            address: f.address,
+            body: f.body,
+            method: f.method.to_owned(),
+            credentialed: f.credentialed,
+            headers: f.headers.map(<[Bytes]>::to_vec),
+        }
+    }
+
+    fn facts(&self) -> Facts<'_> {
+        Facts {
+            role: self.role,
+            url: &self.url,
+            destination: &self.destination,
+            provenance: self.provenance,
+            doc: self.doc,
+            pinned: self.pinned,
+            actor: self.actor,
+            driven: self.driven,
+            address: self.address,
+            body: self.body,
+            method: &self.method,
+            credentialed: self.credentialed,
+            headers: self.headers.as_deref(),
+        }
+    }
+}
+
+/// What granting one signal value at one origin would do to the refused requests: no grant may name the value
+/// (the registry's reason), or the zone order of each recorded request the policy would then let leave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Release {
+    NotGrantable(&'static str),
+    Releases(Vec<u64>),
 }
 
 impl Refusal {
@@ -366,13 +431,14 @@ impl Refusal {
     }
 }
 
-/// The egress decision `d`'s refusal of hop `hop`'s act, if it refused it.
-fn refusal_of(d: &Decision, hop: usize) -> Option<Refusal> {
+/// The egress decision `d` on `facts`' refusal of hop `hop`'s act, if it refused it.
+fn refusal_of(d: &Decision, hop: usize, facts: &Facts<'_>) -> Option<Refusal> {
     match d.admitted {
         Admission::Refused(s) => Some(Refusal {
             signal: signal_name(s),
             value: signal_value_name(s, d.vector[s as usize]),
             redirect: hop > 0,
+            facts: RecordedFacts::of(facts),
         }),
         Admission::Default(..) | Admission::Widened(_) => None,
     }
@@ -715,6 +781,30 @@ impl ZoneFetch {
     /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
     pub fn passive_since(&self, n: usize) -> &[PassiveSend] {
         &self.passive[n.min(self.passive.len())..]
+    }
+
+    /// What a grant of `signal`=`value` at `origin` would release: each refused request the policy, with that
+    /// grant added and nothing else changed, would let leave (Decision::may_leave), judged on the facts it was
+    /// refused on. The grant is tried on a copy; the zone's own policy is unchanged.
+    pub fn released(&self, origin: &str, signal: &str, value: &str) -> Release {
+        if let Some(why) = signal_usable(signal, value) {
+            return Release::NotGrantable(why);
+        }
+        let mut trial = self.policy.clone();
+        trial.permit(origin, signal, value, true);
+        Release::Releases(
+            self.refused
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| {
+                    trial
+                        .decide(&r.refusal.facts.facts())
+                        .expect("a refused request's URL parsed when it was refused")
+                        .may_leave()
+                })
+                .map(|(seq, _)| seq as u64)
+                .collect(),
+        )
     }
 
     /// The requests the egress decision refused to send since the first `n`, in the order they were refused.
@@ -1217,7 +1307,7 @@ impl ZoneFetch {
             why: format!("the zone's URL parser refuses {current}: {e}"),
         };
         let decision = self.policy.decide(&facts).map_err(refused_url)?;
-        let refusal = refusal_of(&decision, index);
+        let refusal = refusal_of(&decision, index, &facts);
         let answerer = decision.answerer;
         let site_fn = |h: &str| public_suffix::registrable_domain(h).map(str::to_owned);
         let url_origins: Vec<Origin> = f.url_list.iter().map(origin_of_url).collect();
@@ -1289,14 +1379,15 @@ impl ZoneFetch {
                     .iter()
                     .all(|n| self.preflights.header_match(&matched, n, now));
             if !permitted {
+                let preflight_facts = Facts {
+                    body: Body::None,
+                    method: "OPTIONS",
+                    credentialed: false,
+                    ..facts
+                };
                 let d = self
                     .policy
-                    .decide(&Facts {
-                        body: Body::None,
-                        method: "OPTIONS",
-                        credentialed: false,
-                        ..facts
-                    })
+                    .decide(&preflight_facts)
                     .map_err(|e| Stop::NetworkError {
                         how: "answered-locally",
                         why: format!("the zone's URL parser refuses {wire}: {e}"),
@@ -1328,7 +1419,7 @@ impl ZoneFetch {
                         credentialed: false,
                     },
                     answerer: d.answerer,
-                    refusal: refusal_of(&d, index),
+                    refusal: refusal_of(&d, index, &preflight_facts),
                     key: key.clone(),
                     partition: partition.clone(),
                     hop: index,
@@ -1648,6 +1739,21 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A grant no registry row lets name is answered with the registry's reason, and a grant over no refused
+    /// request releases nothing; the zone's own policy is never changed by the trial.
+    #[test]
+    fn a_trial_grant() {
+        let z = ZoneFetch::new();
+        assert_eq!(
+            z.released("https://a.test", "role", "solving"),
+            Release::NotGrantable("does-not-gate")
+        );
+        assert_eq!(
+            z.released("https://a.test", "destination", "value"),
+            Release::Releases(vec![])
+        );
+    }
 
     fn request(headers: &[(&str, &str)]) -> Request {
         Request {

@@ -473,13 +473,14 @@ struct PanelView {
 }
 
 impl PanelView {
-    /// The shown tab's state, a detail read from `feed`, handed to the panel thread while the panel is open.
-    fn show(&self, feed: &Feed) {
+    /// The shown tab's state, a detail read from `feed` and a refusal group's release from `zone`'s policy,
+    /// handed to the panel thread while the panel is open.
+    fn show(&self, feed: &Feed, zone: &ZoneFetch) {
         if self.open {
             let slots = self.link.slots;
             let mut state = match self.tab {
                 Tab::Surface => self.list.view(slots, feed),
-                Tab::Egress => self.egress.view(slots),
+                Tab::Egress => self.egress.view(slots, &|o, s, v| zone.released(o, s, v)),
             };
             state.refused = self.egress.count();
             // The panel thread ends only when the zone drops its end.
@@ -556,11 +557,11 @@ impl PageView {
 
     /// The solver panel opened or closed: the window docks it, the toolbar's toggle shows it, and an opened panel
     /// is handed the list.
-    fn toggle_panel(&mut self, feed: &Feed) {
+    fn toggle_panel(&mut self, feed: &Feed, zone: &ZoneFetch) {
         let p = &mut self.panel;
         p.open = !p.open;
         (p.link.layout)(p.open);
-        p.show(feed);
+        p.show(feed, zone);
         self.shown.panel_open = p.open;
         self.show_state();
     }
@@ -1498,7 +1499,9 @@ impl Session {
                 // Chromium binds F12 to the developer tools' toggle, which the browser handles before the page or
                 // the omnibox (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 155.0.8059.84);
                 // the solver panel stands where the developer tools dock.
-                PersonAct::Key(ref k) if k == "F12" => v.toggle_panel(self.store.feed()),
+                PersonAct::Key(ref k) if k == "F12" => {
+                    v.toggle_panel(self.store.feed(), &self.zone)
+                }
                 PersonAct::Text(_) | PersonAct::Key(_) => typed = v.edit(&act).or(typed),
             }
         }
@@ -1513,11 +1516,14 @@ impl Session {
         for (intent, _, seen) in panel {
             let acted = match intent {
                 PanelIntent::Close if v.panel.open => {
-                    v.toggle_panel(feed);
+                    v.toggle_panel(feed, &self.zone);
                     Ok(())
                 }
                 PanelIntent::Close => Err("the panel is closed".to_owned()),
-                _ => v.panel.act(intent, &seen).map(|()| v.panel.show(feed)),
+                _ => v
+                    .panel
+                    .act(intent, &seen)
+                    .map(|()| v.panel.show(feed, &self.zone)),
             };
             match acted {
                 Ok(()) => {}
@@ -1536,7 +1542,7 @@ impl Session {
                 v.shown.findings = findings;
                 v.show_state();
             }
-            v.panel.show(feed);
+            v.panel.show(feed, &self.zone);
         }
         if let Some(address) = typed {
             let v = self.view.as_mut().expect("tested above");
@@ -1622,7 +1628,7 @@ impl Session {
                     v.show_state();
                 }
             }
-            Intent::Panel => v.toggle_panel(self.store.feed()),
+            Intent::Panel => v.toggle_panel(self.store.feed(), &self.zone),
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
             // Chromium's reload button reloads bypassing the cache when Shift or Control is held
             // (chrome/browser/ui/views/toolbar/reload_button.cc, 155.0.8059.84), and validates otherwise.
