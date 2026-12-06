@@ -42,7 +42,8 @@
 #include "core/css/css_value_parse.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
-const CssColor CSS_COLOR_OPAQUE_BLACK = { CSS_COLOR_SPACE_SRGB, { 0.0, 0.0, 0.0 }, 1.0, 0u, true };
+const CssColor CSS_COLOR_OPAQUE_BLACK =
+    CSS_COLOR_INIT(CSS_COLOR_SPACE_SRGB, 0.0, 0.0, 0.0, 1.0, 0u, true, CSS_COLOR_HERE);
 
 /* ---- CSS Color 4 §6.1's NAMED COLORS -------------------------------------------------------------------------
  *
@@ -386,9 +387,7 @@ static bool css_color_legacy_polar(CssColorSpace space, const lxb_css_value_hue_
     bool missing;
     int i;
 
-    out->space = space;
-    out->missing = 0u;
-    out->legacy_srgb = false;
+    *out = css_color_make(space, 0.0, 0.0, 0.0, 1.0, 0u, false);
     css_color_component(out, 0, css_hue_degrees(h, &missing), missing);
     css_color_component(out, 1, css_percentage(p1, &missing), missing);
     css_color_component(out, 2, css_percentage(p2, &missing), missing);
@@ -405,13 +404,7 @@ static bool css_color_legacy_polar(CssColorSpace space, const lxb_css_value_hue_
 /* An sRGB colour with no missing components: a hex colour, a named colour or `transparent`. */
 static bool css_color_srgb(const double rgb[3], double alpha, CssColor *out)
 {
-    out->space = CSS_COLOR_SPACE_SRGB;
-    out->c[0] = rgb[0];
-    out->c[1] = rgb[1];
-    out->c[2] = rgb[2];
-    out->a = alpha;
-    out->missing = 0u;
-    out->legacy_srgb = true;
+    *out = css_color_make(CSS_COLOR_SPACE_SRGB, rgb[0], rgb[1], rgb[2], alpha, 0u, true);
     return true;
 }
 
@@ -470,8 +463,7 @@ static bool css_color_leaf_to_used(const lxb_css_value_color_t *c, const CssColo
         return css_color_srgb(rgb, 0.0, out);
 
     case LXB_CSS_VALUE_RGB: case LXB_CSS_VALUE_RGBA:
-        out->space = CSS_COLOR_SPACE_SRGB;
-        out->missing = 0u;
+        *out = css_color_make(CSS_COLOR_SPACE_SRGB, 0.0, 0.0, 0.0, 1.0, 0u, false);
         out->c[0] = css_rgb_component(&c->u.rgb.r, &missing);
         if (missing) out->missing |= CSS_COLOR_MISSING_COMPONENT(0);
         out->c[1] = css_rgb_component(&c->u.rgb.g, &missing);
@@ -497,9 +489,7 @@ static bool css_color_leaf_to_used(const lxb_css_value_color_t *c, const CssColo
         bool ok = c->type == LXB_CSS_VALUE_OKLAB;
         double l100 = ok ? 1.0 : 100.0, ab100 = ok ? 0.4 : 125.0, v;
 
-        out->space = ok ? CSS_COLOR_SPACE_OKLAB : CSS_COLOR_SPACE_LAB;
-        out->missing = 0u;
-        out->legacy_srgb = false;
+        *out = css_color_make(ok ? CSS_COLOR_SPACE_OKLAB : CSS_COLOR_SPACE_LAB, 0.0, 0.0, 0.0, 1.0, 0u, false);
         v = css_lab_component(&c->u.lab.l, l100, &missing);
         css_color_component(out, 0, css_clamp(v, 0.0, l100), missing);
         v = css_lab_component(&c->u.lab.a, ab100, &missing);
@@ -514,9 +504,7 @@ static bool css_color_leaf_to_used(const lxb_css_value_color_t *c, const CssColo
         bool ok = c->type == LXB_CSS_VALUE_OKLCH;
         double l100 = ok ? 1.0 : 100.0, c100 = ok ? 0.4 : 150.0, v;
 
-        out->space = ok ? CSS_COLOR_SPACE_OKLCH : CSS_COLOR_SPACE_LCH;
-        out->missing = 0u;
-        out->legacy_srgb = false;
+        *out = css_color_make(ok ? CSS_COLOR_SPACE_OKLCH : CSS_COLOR_SPACE_LCH, 0.0, 0.0, 0.0, 1.0, 0u, false);
         v = css_lab_component(&c->u.lch.l, l100, &missing);
         css_color_component(out, 0, css_clamp(v, 0.0, l100), missing);
         v = css_lab_component(&c->u.lch.c, c100, &missing);
@@ -559,14 +547,13 @@ static bool css_color_leaf_to_used(const lxb_css_value_color_t *c, const CssColo
     case LXB_CSS_VALUE_COLOR: {
         const lxb_css_value_color_function_t *fn = &c->u.function;
         const lxb_css_data_t *space = lxb_css_value_by_id(fn->space);
-        bool known = space != NULL &&
-                     css_color_space_by_name((const char *)space->name, space->length, &out->space);
+        CssColorSpace cs = CSS_COLOR_SPACE_SRGB;
+        bool known = space != NULL && css_color_space_by_name((const char *)space->name, space->length, &cs);
         int i;
 
         DCHECK(known, "lexbor's color() state kept a colour space CSS Color 4 §10.1 does not name");
         if (!known) return false;
-        out->missing = 0u;
-        out->legacy_srgb = false;
+        *out = css_color_make(cs, 0.0, 0.0, 0.0, 1.0, 0u, false);
         for (i = 0; i < 3; i++) css_color_component(out, i, fn->c[i], (fn->none & (1u << i)) != 0);
         out->a = fn->alpha;
         if (fn->none & (1u << 3)) out->missing |= CSS_COLOR_MISSING_ALPHA;
@@ -956,8 +943,8 @@ size_t css_color_serialize_computed(const CssColor *c, char out[CSS_COLOR_FUNCTI
 {
     DCHECK(c != NULL, "css color: a computed-colour serialization was asked for with no colour");
     DCHECKF(!c->legacy_srgb || (c->space == CSS_COLOR_SPACE_SRGB && c->missing == 0u),
-            "an sRGB-interpolating colour in space %d with missing components %#x; only a legacy sRGB value with "
-            "none is one, and a conversion clears the flag", (int)c->space, c->missing);
+            "an sRGB-interpolating colour in space %d with missing components %#x, made at %s; only a legacy sRGB "
+            "value with none is one, and a conversion clears the flag", (int)c->space, c->missing, c->made_at);
     return c->legacy_srgb ? css_color_serialize_srgb(c, out) : css_color_serialize_function(c, out);
 }
 

@@ -55,7 +55,36 @@ typedef struct {
        serializes as `rgb()`/`rgba()`. False for `color(srgb ...)` and a color-mix() result; a conversion to
        another space clears it. */
     bool legacy_srgb;
+    /* The file:line of the css_color_make that made it, for an assert about the colour to name its producer. */
+    const char *made_at;
 } CssColor;
+
+/* The one way a CssColor is made: every field is a parameter, so a field added later fails to compile at each
+   producer rather than reaching a reader uninitialised. `made_at` is the caller's file:line. CSS_COLOR_INIT is
+   the same field list as a constant initializer, for a static colour. */
+#define CSS_COLOR_STR_(x) #x
+#define CSS_COLOR_STR(x)  CSS_COLOR_STR_(x)
+#define CSS_COLOR_HERE    __FILE__ ":" CSS_COLOR_STR(__LINE__)
+#define CSS_COLOR_INIT(space, c0, c1, c2, a, missing, legacy_srgb, made_at)                                      \
+    { (space), { (c0), (c1), (c2) }, (a), (missing), (legacy_srgb), (made_at) }
+
+static inline CssColor css_color_make_at(CssColorSpace space, double c0, double c1, double c2, double a,
+                                         unsigned missing, bool legacy_srgb, const char *made_at)
+{
+    CssColor c = CSS_COLOR_INIT(space, c0, c1, c2, a, missing, legacy_srgb, made_at);
+
+    return c;
+}
+
+#define css_color_make(space, c0, c1, c2, a, missing, legacy_srgb)                                              \
+    css_color_make_at((space), (c0), (c1), (c2), (a), (missing), (legacy_srgb), CSS_COLOR_HERE)
+
+/* Whether `x` and `y` are one colour: every value field, never `made_at` or padding. */
+static inline bool css_color_same(const CssColor *x, const CssColor *y)
+{
+    return x->space == y->space && x->c[0] == y->c[0] && x->c[1] == y->c[1] && x->c[2] == y->c[2] &&
+           x->a == y->a && x->missing == y->missing && x->legacy_srgb == y->legacy_srgb;
+}
 
 #define CSS_COLOR_MISSING_ALPHA         (1u << 3)
 

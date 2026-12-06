@@ -28,13 +28,8 @@ CssColor css_system_color(CssSystemColorId id, CssColorScheme scheme)
     DCHECK(scheme == CSS_COLOR_SCHEME_LIGHT || scheme == CSS_COLOR_SCHEME_DARK,
            "a system colour was asked in a colour scheme this UA does not support");
     argb = CSS_SYSTEM_COLOR_THEME[scheme][id];
-    c.space = CSS_COLOR_SPACE_SRGB;
-    c.c[0] = ((argb >> 16) & 0xffu) / 255.0;
-    c.c[1] = ((argb >> 8) & 0xffu) / 255.0;
-    c.c[2] = (argb & 0xffu) / 255.0;
-    c.a = ((argb >> 24) & 0xffu) / 255.0;
-    c.missing = 0u;
-    c.legacy_srgb = true;
+    c = css_color_make(CSS_COLOR_SPACE_SRGB, ((argb >> 16) & 0xffu) / 255.0, ((argb >> 8) & 0xffu) / 255.0,
+                       (argb & 0xffu) / 255.0, ((argb >> 24) & 0xffu) / 255.0, 0u, true);
     return c;
 }
 

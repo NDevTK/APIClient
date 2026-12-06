@@ -698,7 +698,7 @@ static bool dlr_border_ring(const DisplayMark *m, double s, RasterSurface *surfa
         if (side->width.px == 0.0) continue;
         if (side->style != DISPLAY_BORDER_STYLE_SOLID) return false;
         if (first == NULL) first = side;
-        else if (memcmp(&side->color, &first->color, sizeof side->color) != 0) return false;
+        else if (!css_color_same(&side->color, &first->color)) return false;
     }
     if (first == NULL) return true;
     inner = dlr_rrect_inset(&outer, w, 1.0);

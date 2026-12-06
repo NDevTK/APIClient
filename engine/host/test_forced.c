@@ -46195,7 +46195,8 @@ TF_UNIT void css_light_dark_selftest(void)
         { "color-mix(in srgb, color-mix(in srgb, red, blue), light-dark(white, black))", CSS_COLOR_SCHEME_DARK,
           0x400040 },
     };
-    const CssColor current = { CSS_COLOR_SPACE_SRGB, { 10 / 255.0, 11 / 255.0, 12 / 255.0 }, 1.0, 0u };
+    const CssColor current =
+        css_color_make(CSS_COLOR_SPACE_SRGB, 10 / 255.0, 11 / 255.0, 12 / 255.0, 1.0, 0u, false);
     size_t i;
 
     for (i = 0; i < COUNTOF(ROW); i++) {
@@ -48549,13 +48550,8 @@ TF_UNIT void raster_bytes_selftest(void)
    carries: CSS Color 4 §11 "Converting Colors" is the PAINTER's to run and a list is downstream of it. */
 static CssColor tf_dlr_srgb(double r, double g, double b, double a)
 {
-    CssColor c;
+    CssColor c = css_color_make(CSS_COLOR_SPACE_SRGB, r, g, b, a, 0u, true);
 
-    c.space = CSS_COLOR_SPACE_SRGB;
-    c.c[0] = r; c.c[1] = g; c.c[2] = b;
-    c.a = a;
-    c.missing = 0u;
-    c.legacy_srgb = true;
     return c;
 }
 

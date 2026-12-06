@@ -127,7 +127,7 @@ void css_color_interpolation_prepare(CssColor a, CssColor b, const CssColorInter
 
 CssColor css_color_interpolation_at(const CssColorInterpolation *ip, double p)
 {
-    CssColor r = { ip->method.space, { 0.0, 0.0, 0.0 }, 0.0, ip->missing, false };
+    CssColor r = css_color_make(ip->method.space, 0.0, 0.0, 0.0, 0.0, ip->missing, false);
     bool alpha_none = (ip->missing & CSS_COLOR_MISSING_ALPHA) != 0;
     int i;
 
