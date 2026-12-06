@@ -290,8 +290,61 @@ jobs:
           path: ${{ runner.temp }}/result/smoke-${{ matrix.platform }}.md
           if-no-files-found: error
 
+  # The followed Chrome measured on each runner's OS (testing/ci/measure_chrome.sh): the platform row
+  # engine/followed_chromium.json states for that OS, and the capture the wire comparison reads.
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+          - os: windows-latest
+            platform: windows-x64
+          - os: macos-latest
+            platform: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Xvfb
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
+      - name: Measure
+        shell: bash
+        run: bash testing/ci/measure_chrome.sh "$RUNNER_TEMP/result/chrome-${{ matrix.platform }}.md" "$RUNNER_TEMP/capture/chrome-${{ matrix.platform }}.jsonl"
+      - name: Record a job that ended before its script wrote a result
+        if: failure()
+        shell: bash
+        run: bash testing/ci/ended_early.sh "$RUNNER_TEMP/result/chrome-${{ matrix.platform }}.md" "${{ inputs.ref }}"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-chrome-${{ matrix.platform }}
+          path: ${{ runner.temp }}/result/chrome-${{ matrix.platform }}.md
+          if-no-files-found: error
+      - name: Keep the capture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capture-chrome-${{ matrix.platform }}
+          path: ${{ runner.temp }}/capture
+          if-no-files-found: ignore
+
   publish:
-    needs: [matrix, engine, host, package, smoke]
+    needs: [matrix, engine, host, package, smoke, measure]
     if: always()
     runs-on: ubuntu-latest
     permissions:
