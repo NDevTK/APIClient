@@ -13,7 +13,7 @@ use std::time::Duration;
 use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::{Platform, client_hello};
 use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
-use apiclient_net_stack::ssl::tls_record::initial_handshake_records;
+use apiclient_net_stack::ssl::tls_record::Ssl3State;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -33,7 +33,11 @@ fn main() {
     for _ in 0..count {
         let hello = client_hello(&args[1], &context, &config, platform, &mut rng);
         let mut s = TcpStream::connect(("127.0.0.1", port)).expect("the capture endpoint accepts");
-        s.write_all(&initial_handshake_records(&hello.message))
+        let mut records = Ssl3State::new();
+        records
+            .add_message(&hello.message)
+            .expect("a plaintext flight seals");
+        s.write_all(&records.take_output())
             .expect("the hello is written");
         s.set_read_timeout(Some(Duration::from_secs(5)))
             .expect("a read timeout");

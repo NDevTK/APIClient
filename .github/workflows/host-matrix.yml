@@ -61,6 +61,39 @@ jobs:
           path: ${{ runner.temp }}/result/${{ matrix.os }}.md
           if-no-files-found: error
 
+  # host/net_stack's fuzz targets over their checked-in corpora, each for a bounded time (testing/ci/fuzz_smoke.sh).
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup default 1.97.0
+      - name: Fuzz
+        shell: bash
+        run: bash testing/ci/fuzz_smoke.sh "$RUNNER_TEMP/result/fuzz-linux-x64.md" 120
+      - name: Record a job that ended before its script wrote a result
+        if: failure()
+        shell: bash
+        run: bash testing/ci/ended_early.sh "$RUNNER_TEMP/result/fuzz-linux-x64.md" "${{ inputs.ref }}"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-fuzz-linux-x64
+          path: ${{ runner.temp }}/result/fuzz-linux-x64.md
+          if-no-files-found: error
+
   # The WASM engine, which is the same file on every platform, and the Linux host and network process, built by
   # `node engine/build.mjs release native-host` (testing/ci/build_linux.sh). Ubuntu 24.04's clang is 18, the
   # version README.md names; emsdk is the release engine/provision.sh pins.
@@ -355,7 +388,7 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    needs: [matrix, engine, host, package, smoke, measure]
+    needs: [matrix, fuzz, engine, host, package, smoke, measure]
     if: always()
     runs-on: ubuntu-latest
     permissions:

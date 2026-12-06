@@ -1,39 +1,707 @@
-//! The TLS record layer's plaintext records (RFC 8446 §5.1 Record Layer), as BoringSSL's ssl/tls_record.cc
-//! frames them before any key is in use.
+//! The TLS record layer (RFC 8446 §5 Record Protocol) as BoringSSL's ssl/tls_record.cc and tls_method.cc run it
+//! for a TLS client: Ssl3State, the connection's record-level state, opening one record of server bytes at a time
+//! and sealing the records it writes. s3_pkt.rs and s3_both.rs add the per-content-type readers and writers.
+//!
+//! Every byte a server sends is input: a record this layer refuses yields an SslError naming the alert BoringSSL
+//! sends for it, and nothing here asserts on those bytes.
 
-/// RFC 8446 §5.1 ContentType handshake.
+use super::ssl_aead_ctx::{OpenError, SslAeadContext, TAG_LEN};
+use super::ssl_config::{TLS1_2_VERSION, TLS1_3_VERSION};
+
+/// RFC 8446 §5.1 ContentType values (BoringSSL's SSL3_RT_*).
+pub const SSL3_RT_CHANGE_CIPHER_SPEC: u8 = 20;
+pub const SSL3_RT_ALERT: u8 = 21;
 pub const SSL3_RT_HANDSHAKE: u8 = 22;
+pub const SSL3_RT_APPLICATION_DATA: u8 = 23;
 
-/// tls_record_version before the version is negotiated: TLS 1.0, "for historical compatibility requirements".
-const INITIAL_RECORD_VERSION: u16 = 0x0301;
+pub const SSL3_RT_HEADER_LENGTH: usize = 5;
 
 /// RFC 8446 §5.1: a record's fragment is at most 2^14 bytes.
 pub const SSL3_RT_MAX_PLAIN_LENGTH: usize = 1 << 14;
 
-/// `message` (whole handshake messages) as the plaintext handshake records that carry it, each fragment at most
-/// SSL3_RT_MAX_PLAIN_LENGTH bytes.
-pub fn initial_handshake_records(message: &[u8]) -> Vec<u8> {
-    debug_assert!(!message.is_empty(), "a handshake flight is never empty");
-    let mut out =
-        Vec::with_capacity(message.len() + 5 * message.len().div_ceil(SSL3_RT_MAX_PLAIN_LENGTH));
-    for fragment in message.chunks(SSL3_RT_MAX_PLAIN_LENGTH) {
-        out.push(SSL3_RT_HANDSHAKE);
-        out.extend_from_slice(&INITIAL_RECORD_VERSION.to_be_bytes());
-        out.extend_from_slice(&(fragment.len() as u16).to_be_bytes());
-        out.extend_from_slice(fragment);
+/// include/openssl/ssl3.h's SSL3_RT_MAX_ENCRYPTED_LENGTH: the plaintext limit plus 256 bytes of padding and a
+/// 64-byte MAC, the largest ciphertext a record may declare.
+pub const SSL3_RT_MAX_ENCRYPTED_LENGTH: usize = 256 + 64 + SSL3_RT_MAX_PLAIN_LENGTH;
+
+/// The only ChangeCipherSpec body (SSL3_MT_CCS).
+pub const SSL3_MT_CCS: u8 = 1;
+
+/// RFC 8446 §6 AlertLevel.
+pub const SSL3_AL_WARNING: u8 = 1;
+pub const SSL3_AL_FATAL: u8 = 2;
+
+/// RFC 8446 §6 AlertDescription values this client sends or reads by name (BoringSSL's SSL_AD_*).
+pub const SSL_AD_CLOSE_NOTIFY: u8 = 0;
+pub const SSL_AD_UNEXPECTED_MESSAGE: u8 = 10;
+pub const SSL_AD_BAD_RECORD_MAC: u8 = 20;
+pub const SSL_AD_RECORD_OVERFLOW: u8 = 22;
+pub const SSL_AD_ILLEGAL_PARAMETER: u8 = 47;
+pub const SSL_AD_DECODE_ERROR: u8 = 50;
+pub const SSL_AD_DECRYPT_ERROR: u8 = 51;
+pub const SSL_AD_PROTOCOL_VERSION: u8 = 70;
+pub const SSL_AD_INTERNAL_ERROR: u8 = 80;
+pub const SSL_AD_USER_CANCELLED: u8 = 90;
+
+/// The consecutive empty records (kMaxEmptyRecords) and warning alerts (kMaxWarningAlerts) a peer may send
+/// before the connection ends, so a peer cannot keep the reader looping without making progress.
+const K_MAX_EMPTY_RECORDS: u8 = 32;
+const K_MAX_WARNING_ALERTS: u8 = 4;
+
+/// BoringSSL's error reason for each refusal (its OPENSSL_PUT_ERROR reason, by its SSL_R_ or ERR_R_ name), so
+/// a refusal is read as BoringSSL reports it.
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    BAD_ALERT,
+    BAD_CHANGE_CIPHER_SPEC,
+    DATA_LENGTH_TOO_LONG,
+    DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+    ENCRYPTED_LENGTH_TOO_LONG,
+    EXCESS_HANDSHAKE_DATA,
+    EXCESSIVE_MESSAGE_SIZE,
+    INTERNAL_ERROR,
+    INVALID_OUTER_RECORD_TYPE,
+    OVERFLOW,
+    PROTOCOL_IS_SHUTDOWN,
+    TOO_MANY_EMPTY_FRAGMENTS,
+    TOO_MANY_WARNING_ALERTS,
+    UNEXPECTED_RECORD,
+    UNKNOWN_ALERT_TYPE,
+    WRONG_VERSION_NUMBER,
+    /// The peer's fatal alert with this description (SSL_AD_REASON_OFFSET + description).
+    PeerAlert(u8),
+}
+
+/// A refused record or write: why, and the fatal alert to send the peer, if any (none after the peer's own
+/// fatal alert or a failed write).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SslError {
+    pub reason: Reason,
+    pub alert: Option<u8>,
+}
+
+impl SslError {
+    pub fn alert(reason: Reason, alert: u8) -> Self {
+        Self {
+            reason,
+            alert: Some(alert),
+        }
     }
-    out
+}
+
+/// ssl_open_record_t: what opening the next record of `input` did. Every arm but `Partial` and `Error` names
+/// the bytes of `input` the record took, which the caller drops from its read buffer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Open<T> {
+    /// The record is not whole yet: read until the buffer holds this many bytes, then call again.
+    Partial(usize),
+    /// The record was consumed and returns nothing (a skipped ChangeCipherSpec, a warning alert).
+    Discard(usize),
+    Success(usize, T),
+    /// The peer's close_notify; every later read answers the same.
+    CloseNotify(usize),
+    Error(SslError),
+}
+
+/// What a well-formed alert record did to the read side.
+enum ReadAlert {
+    Skipped,
+    CloseNotify,
+}
+
+/// One direction's record protection: none before keys are installed (the null cipher), or TLS 1.3's AEAD.
+pub enum RecordCipher {
+    Null,
+    Tls13(SslAeadContext),
+}
+
+/// ssl_shutdown_t for one direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shutdown {
+    None,
+    CloseNotify,
+    Error,
+}
+
+/// SSL3_STATE's record-layer fields for a client connection.
+pub struct Ssl3State {
+    /// The negotiated wire version, once ServerHello (or HelloRetryRequest) fixed it. A client that offers no
+    /// early data never holds an early version, so a set version is final (ssl_has_final_version).
+    pub(super) version: Option<u16>,
+    /// SSL_in_init: the handshake has not completed. False Start ends it before the server's Finished.
+    pub(super) in_init: bool,
+    pub(super) read_cipher: RecordCipher,
+    pub(super) write_cipher: RecordCipher,
+    pub(super) read_shutdown: Shutdown,
+    pub(super) write_shutdown: Shutdown,
+    pub(super) empty_record_count: u8,
+    pub(super) warning_alert_count: u8,
+    /// Handshake bytes read and not yet consumed as messages (hs_buf), and whether the first of them is a
+    /// message the handshake holds (has_message).
+    pub(super) hs_buf: Vec<u8>,
+    pub(super) has_message: bool,
+    /// Handshake messages waiting to be packed into encrypted records (pending_hs_data), and the sealed bytes
+    /// waiting for the socket (pending_flight and write_buffer, which a stream transport need not tell apart).
+    pub(super) pending_hs_data: Vec<u8>,
+    pub(super) write_buffer: Vec<u8>,
+}
+
+impl Default for Ssl3State {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Ssl3State {
+    pub fn new() -> Self {
+        Self {
+            version: None,
+            in_init: true,
+            read_cipher: RecordCipher::Null,
+            write_cipher: RecordCipher::Null,
+            read_shutdown: Shutdown::None,
+            write_shutdown: Shutdown::None,
+            empty_record_count: 0,
+            warning_alert_count: 0,
+            hs_buf: Vec::new(),
+            has_message: false,
+            pending_hs_data: Vec::new(),
+            write_buffer: Vec::new(),
+        }
+    }
+
+    /// Fixes the wire version the server selected; the handshake calls it once, with a version it offered.
+    pub fn set_version(&mut self, version: u16) {
+        debug_assert!(
+            version == TLS1_2_VERSION || version == TLS1_3_VERSION,
+            "{version:#06x} is not a version this client offers"
+        );
+        debug_assert!(
+            self.version.is_none_or(|v| v == version),
+            "the version is fixed once"
+        );
+        self.version = Some(version);
+    }
+
+    pub fn version(&self) -> Option<u16> {
+        self.version
+    }
+
+    pub fn in_init(&self) -> bool {
+        self.in_init
+    }
+
+    fn is_tls13(&self) -> bool {
+        self.version == Some(TLS1_3_VERSION)
+    }
+
+    /// tls_on_handshake_complete: the handshake consumed its last message and left nothing unread.
+    pub fn on_handshake_complete(&mut self) {
+        debug_assert!(
+            !self.has_message && self.hs_buf.is_empty(),
+            "the handshake rejects unprocessed data after Finished"
+        );
+        self.in_init = false;
+        self.hs_buf = Vec::new();
+    }
+
+    /// tls_set_read_state: installs the next read keys. A cipher change with handshake bytes left over from the
+    /// current epoch is the peer's error.
+    pub fn set_read_state(&mut self, cipher: RecordCipher) -> Result<(), SslError> {
+        debug_assert!(
+            matches!(cipher, RecordCipher::Null) || self.is_tls13(),
+            "TLS 1.3 keys are installed once TLS 1.3 is negotiated"
+        );
+        if self.has_unprocessed_handshake_data() {
+            return Err(SslError::alert(
+                Reason::EXCESS_HANDSHAKE_DATA,
+                SSL_AD_UNEXPECTED_MESSAGE,
+            ));
+        }
+        self.read_cipher = cipher;
+        Ok(())
+    }
+
+    /// tls_set_write_state: seals what is queued under the current keys, then installs the next.
+    pub fn set_write_state(&mut self, cipher: RecordCipher) -> Result<(), SslError> {
+        debug_assert!(
+            matches!(cipher, RecordCipher::Null) || self.is_tls13(),
+            "TLS 1.3 keys are installed once TLS 1.3 is negotiated"
+        );
+        self.flush_pending_hs_data()?;
+        self.write_cipher = cipher;
+        Ok(())
+    }
+
+    /// tls_record_version: TLS 1.0 before the version is known, for historical compatibility; TLS 1.2 from TLS
+    /// 1.3 on, whose records keep that version (RFC 8446 §5.1 legacy_record_version).
+    fn record_version(&self) -> u16 {
+        match self.version {
+            None => 0x0301,
+            Some(TLS1_3_VERSION) => TLS1_2_VERSION,
+            Some(v) => v,
+        }
+    }
+
+    /// tls_open_record: opens the first record of `input` and returns its content type and plaintext. In TLS
+    /// 1.3 the type is the inner one, found past the zero padding (RFC 8446 §5.4 Record Padding).
+    pub fn open_record(&mut self, input: &[u8]) -> Open<(u8, Vec<u8>)> {
+        if self.read_shutdown == Shutdown::CloseNotify {
+            return Open::CloseNotify(0);
+        }
+        if let Err(e) = self.can_accept_handshake_data() {
+            return Open::Error(e);
+        }
+        if input.len() < SSL3_RT_HEADER_LENGTH {
+            return Open::Partial(SSL3_RT_HEADER_LENGTH);
+        }
+        let header: [u8; SSL3_RT_HEADER_LENGTH] = input[..SSL3_RT_HEADER_LENGTH]
+            .try_into()
+            .expect("the header is whole");
+        let mut content_type = header[0];
+        let version = u16::from_be_bytes([header[1], header[2]]);
+        let ciphertext_len = usize::from(u16::from_be_bytes([header[3], header[4]]));
+
+        // Under the null cipher only the major byte is checked, so a version negotiation failure's alert
+        // still decodes.
+        let version_ok = match self.read_cipher {
+            RecordCipher::Null => version >> 8 == 3,
+            _ => version == self.record_version(),
+        };
+        if !version_ok {
+            return Open::Error(SslError::alert(
+                Reason::WRONG_VERSION_NUMBER,
+                SSL_AD_PROTOCOL_VERSION,
+            ));
+        }
+        if ciphertext_len > SSL3_RT_MAX_ENCRYPTED_LENGTH {
+            return Open::Error(SslError::alert(
+                Reason::ENCRYPTED_LENGTH_TOO_LONG,
+                SSL_AD_RECORD_OVERFLOW,
+            ));
+        }
+        let consumed = SSL3_RT_HEADER_LENGTH + ciphertext_len;
+        if input.len() < consumed {
+            return Open::Partial(consumed);
+        }
+        let body = &input[SSL3_RT_HEADER_LENGTH..consumed];
+
+        // RFC 8446 §D.4 Middlebox Compatibility Mode: a TLS 1.3 peer may send ChangeCipherSpec during the
+        // handshake, and the reader drops it unprotected.
+        if self.is_tls13()
+            && self.in_init
+            && content_type == SSL3_RT_CHANGE_CIPHER_SPEC
+            && body == [SSL3_MT_CCS]
+        {
+            return match self.count_empty_record() {
+                Ok(()) => Open::Discard(consumed),
+                Err(e) => Open::Error(e),
+            };
+        }
+
+        let mut out = match &mut self.read_cipher {
+            RecordCipher::Null => body.to_vec(),
+            RecordCipher::Tls13(aead) => match aead.open(&header, body) {
+                Ok(plaintext) => plaintext,
+                Err(OpenError::BadRecordMac(_)) => {
+                    return Open::Error(SslError::alert(
+                        Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+                        SSL_AD_BAD_RECORD_MAC,
+                    ));
+                }
+                Err(OpenError::SequenceExhausted(_)) => {
+                    return Open::Error(SslError::alert(Reason::OVERFLOW, SSL_AD_INTERNAL_ERROR));
+                }
+            },
+        };
+
+        // The plaintext limit counts TLS 1.3's padding and leaves room for its inner content type.
+        let has_padding = matches!(self.read_cipher, RecordCipher::Tls13(_));
+        let plaintext_limit = SSL3_RT_MAX_PLAIN_LENGTH + usize::from(has_padding);
+        if out.len() > plaintext_limit {
+            return Open::Error(SslError::alert(
+                Reason::DATA_LENGTH_TOO_LONG,
+                SSL_AD_RECORD_OVERFLOW,
+            ));
+        }
+        if has_padding {
+            if content_type != SSL3_RT_APPLICATION_DATA {
+                return Open::Error(SslError::alert(
+                    Reason::INVALID_OUTER_RECORD_TYPE,
+                    SSL_AD_DECODE_ERROR,
+                ));
+            }
+            // RFC 8446 §5.4: the inner type is the last non-zero byte; a record of only zeros has none.
+            loop {
+                match out.pop() {
+                    None => {
+                        return Open::Error(SslError::alert(
+                            Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+                            SSL_AD_DECRYPT_ERROR,
+                        ));
+                    }
+                    Some(0) => {}
+                    Some(t) => {
+                        content_type = t;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Empty records are counted, and otherwise returned so the caller can refuse one of the wrong type.
+        if out.is_empty()
+            && let Err(e) = self.count_empty_record()
+        {
+            return Open::Error(e);
+        }
+        if content_type == SSL3_RT_ALERT {
+            return match self.process_alert(&out) {
+                Ok(ReadAlert::Skipped) => Open::Discard(consumed),
+                Ok(ReadAlert::CloseNotify) => Open::CloseNotify(consumed),
+                Err(e) => Open::Error(e),
+            };
+        }
+        // Handshake messages may not interleave with any other record type.
+        if content_type != SSL3_RT_HANDSHAKE && self.has_unprocessed_handshake_data() {
+            return Open::Error(SslError::alert(
+                Reason::UNEXPECTED_RECORD,
+                SSL_AD_UNEXPECTED_MESSAGE,
+            ));
+        }
+        if !out.is_empty() {
+            self.empty_record_count = 0;
+            self.warning_alert_count = 0;
+        }
+        Open::Success(consumed, (content_type, out))
+    }
+
+    fn count_empty_record(&mut self) -> Result<(), SslError> {
+        self.empty_record_count += 1;
+        if self.empty_record_count > K_MAX_EMPTY_RECORDS {
+            return Err(SslError::alert(
+                Reason::TOO_MANY_EMPTY_FRAGMENTS,
+                SSL_AD_UNEXPECTED_MESSAGE,
+            ));
+        }
+        Ok(())
+    }
+
+    /// ssl_process_alert (RFC 8446 §6 Alert Protocol): one whole alert per record. A warning close_notify ends
+    /// the read side; any other warning is skipped up to a limit, and TLS 1.3 has no warnings but
+    /// user_canceled, which is skipped as in TLS 1.2. The peer's fatal alert ends the connection with no alert
+    /// sent back.
+    fn process_alert(&mut self, alert: &[u8]) -> Result<ReadAlert, SslError> {
+        let &[level, description] = alert else {
+            return Err(SslError::alert(Reason::BAD_ALERT, SSL_AD_DECODE_ERROR));
+        };
+        match level {
+            SSL3_AL_WARNING => {
+                if description == SSL_AD_CLOSE_NOTIFY {
+                    self.read_shutdown = Shutdown::CloseNotify;
+                    return Ok(ReadAlert::CloseNotify);
+                }
+                if self.is_tls13() && description != SSL_AD_USER_CANCELLED {
+                    return Err(SslError::alert(Reason::BAD_ALERT, SSL_AD_DECODE_ERROR));
+                }
+                self.warning_alert_count += 1;
+                if self.warning_alert_count > K_MAX_WARNING_ALERTS {
+                    return Err(SslError::alert(
+                        Reason::TOO_MANY_WARNING_ALERTS,
+                        SSL_AD_UNEXPECTED_MESSAGE,
+                    ));
+                }
+                Ok(ReadAlert::Skipped)
+            }
+            SSL3_AL_FATAL => Err(SslError {
+                reason: Reason::PeerAlert(description),
+                alert: None,
+            }),
+            _ => Err(SslError::alert(
+                Reason::UNKNOWN_ALERT_TYPE,
+                SSL_AD_ILLEGAL_PARAMETER,
+            )),
+        }
+    }
+
+    /// tls_seal_record: `input` (at most one fragment) as one record of `content_type` under the write keys,
+    /// appended to the bytes waiting for the socket. TLS 1.3 hides the type inside the encryption and sends
+    /// application_data outside, with no padding (RFC 8446 §5.2 Record Payload Protection).
+    pub(super) fn seal_record(&mut self, content_type: u8, input: &[u8]) -> Result<(), SslError> {
+        debug_assert!(
+            input.len() <= SSL3_RT_MAX_PLAIN_LENGTH,
+            "a {}-byte write exceeds one fragment",
+            input.len()
+        );
+        let record_version = self.record_version().to_be_bytes();
+        match &mut self.write_cipher {
+            RecordCipher::Null => {
+                let len = u16::try_from(input.len()).expect("a fragment's length fits the header");
+                self.write_buffer.push(content_type);
+                self.write_buffer.extend_from_slice(&record_version);
+                self.write_buffer.extend_from_slice(&len.to_be_bytes());
+                self.write_buffer.extend_from_slice(input);
+            }
+            RecordCipher::Tls13(aead) => {
+                let len = u16::try_from(input.len() + 1 + TAG_LEN)
+                    .expect("a fragment's ciphertext length fits the header");
+                let mut header = [SSL3_RT_APPLICATION_DATA, 0, 0, 0, 0];
+                header[1..3].copy_from_slice(&record_version);
+                header[3..].copy_from_slice(&len.to_be_bytes());
+                let mut inner = Vec::with_capacity(input.len() + 1);
+                inner.extend_from_slice(input);
+                inner.push(content_type);
+                let sealed = aead.seal(&header, &inner).map_err(|_| SslError {
+                    reason: Reason::OVERFLOW,
+                    alert: None,
+                })?;
+                self.write_buffer.extend_from_slice(&header);
+                self.write_buffer.extend_from_slice(&sealed);
+            }
+        }
+        Ok(())
+    }
+
+    /// The sealed bytes waiting for the socket, which the caller writes in order (ssl_write_buffer_flush).
+    pub fn take_output(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.write_buffer)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ssl::ssl_aead_ctx::TLS1_3_AES_128_GCM_SHA256;
+
+    fn aead() -> SslAeadContext {
+        SslAeadContext::tls13(TLS1_3_AES_128_GCM_SHA256, &[7; 16], &[9; 12])
+    }
+
+    /// A TLS 1.3 reader in the handshake, with `peer` sealing what it reads.
+    fn tls13_pair() -> (Ssl3State, Ssl3State) {
+        let (mut reader, mut peer) = (Ssl3State::new(), Ssl3State::new());
+        for s in [&mut reader, &mut peer] {
+            s.set_version(TLS1_3_VERSION);
+        }
+        reader.set_read_state(RecordCipher::Tls13(aead())).unwrap();
+        peer.set_write_state(RecordCipher::Tls13(aead())).unwrap();
+        (reader, peer)
+    }
+
+    /// `inner` (content, type, padding) sealed by `peer` as one record with outer type `outer`.
+    fn seal_inner(peer: &mut Ssl3State, outer: u8, inner: &[u8]) -> Vec<u8> {
+        let RecordCipher::Tls13(aead) = &mut peer.write_cipher else {
+            unreachable!()
+        };
+        let len = (inner.len() + TAG_LEN) as u16;
+        let header = [outer, 3, 3, (len >> 8) as u8, len as u8];
+        let mut out = header.to_vec();
+        out.extend(aead.seal(&header, inner).unwrap());
+        out
+    }
+
+    fn err(reason: Reason, alert: u8) -> Open<(u8, Vec<u8>)> {
+        Open::Error(SslError::alert(reason, alert))
+    }
 
     #[test]
-    fn splits_at_the_fragment_limit() {
-        let r = initial_handshake_records(&vec![7u8; SSL3_RT_MAX_PLAIN_LENGTH + 1]);
-        assert_eq!(r[..5], [22, 3, 1, 0x40, 0]);
-        assert_eq!(r[5 + SSL3_RT_MAX_PLAIN_LENGTH..][..5], [22, 3, 1, 0, 1]);
-        assert_eq!(r.len(), SSL3_RT_MAX_PLAIN_LENGTH + 1 + 10);
+    fn plaintext_framing() {
+        let mut s = Ssl3State::new();
+        assert_eq!(s.open_record(&[22, 3]), Open::Partial(5));
+        assert_eq!(s.open_record(&[22, 3, 1, 0, 3, 1]), Open::Partial(8));
+        assert_eq!(
+            s.open_record(&[22, 3, 7, 0, 2, 1, 2, 99]),
+            Open::Success(7, (22, vec![1, 2])),
+            "before keys only the major version is read"
+        );
+        assert_eq!(
+            s.open_record(&[22, 4, 1, 0, 0]),
+            err(Reason::WRONG_VERSION_NUMBER, SSL_AD_PROTOCOL_VERSION)
+        );
+        let n = SSL3_RT_MAX_ENCRYPTED_LENGTH as u16 + 1;
+        assert_eq!(
+            s.open_record(&[22, 3, 3, (n >> 8) as u8, n as u8]),
+            err(Reason::ENCRYPTED_LENGTH_TOO_LONG, SSL_AD_RECORD_OVERFLOW),
+            "the length is refused before the body arrives"
+        );
+        let n = SSL3_RT_MAX_ENCRYPTED_LENGTH as u16;
+        assert_eq!(
+            s.open_record(&[22, 3, 3, (n >> 8) as u8, n as u8]),
+            Open::Partial(5 + SSL3_RT_MAX_ENCRYPTED_LENGTH)
+        );
+        let mut big = vec![23, 3, 3, 0x40, 0];
+        big.resize(5 + SSL3_RT_MAX_PLAIN_LENGTH, 0);
+        assert!(matches!(s.open_record(&big), Open::Success(..)));
+        big[4] = 1;
+        big.push(0);
+        assert_eq!(
+            s.open_record(&big),
+            err(Reason::DATA_LENGTH_TOO_LONG, SSL_AD_RECORD_OVERFLOW)
+        );
+    }
+
+    #[test]
+    fn alerts() {
+        let mut s = Ssl3State::new();
+        for _ in 0..K_MAX_WARNING_ALERTS {
+            assert_eq!(s.open_record(&[21, 3, 3, 0, 2, 1, 112]), Open::Discard(7));
+        }
+        assert_eq!(
+            s.open_record(&[21, 3, 3, 0, 2, 1, 112]),
+            err(Reason::TOO_MANY_WARNING_ALERTS, SSL_AD_UNEXPECTED_MESSAGE)
+        );
+        let mut s = Ssl3State::new();
+        assert_eq!(
+            s.open_record(&[21, 3, 3, 0, 3, 1, 0, 0]),
+            err(Reason::BAD_ALERT, SSL_AD_DECODE_ERROR)
+        );
+        assert_eq!(
+            s.open_record(&[21, 3, 3, 0, 2, 3, 0]),
+            err(Reason::UNKNOWN_ALERT_TYPE, SSL_AD_ILLEGAL_PARAMETER)
+        );
+        assert_eq!(
+            s.open_record(&[21, 3, 3, 0, 2, 2, 40]),
+            Open::Error(SslError {
+                reason: Reason::PeerAlert(40),
+                alert: None
+            })
+        );
+        assert_eq!(s.open_record(&[21, 3, 3, 0, 2, 1, 0]), Open::CloseNotify(7));
+        assert_eq!(
+            s.open_record(&[22, 3, 3, 0, 0]),
+            Open::CloseNotify(0),
+            "every read after close_notify answers it"
+        );
+    }
+
+    #[test]
+    fn tls13_inner_type_and_padding() {
+        let (mut r, mut p) = tls13_pair();
+        let rec = seal_inner(&mut p, 23, &[b'h', b'i', 22, 0, 0, 0]);
+        assert_eq!(
+            r.open_record(&rec),
+            Open::Success(rec.len(), (22, b"hi".to_vec()))
+        );
+        let rec = seal_inner(&mut p, 23, &[0, 0, 0]);
+        assert_eq!(
+            r.open_record(&rec),
+            err(
+                Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+                SSL_AD_DECRYPT_ERROR
+            ),
+            "a record of only padding has no type"
+        );
+        let rec = seal_inner(&mut p, 22, &[1, 22]);
+        assert_eq!(
+            r.open_record(&rec),
+            err(Reason::INVALID_OUTER_RECORD_TYPE, SSL_AD_DECODE_ERROR)
+        );
+        let mut rec = seal_inner(&mut p, 23, &[1, 23]);
+        rec[2] = 1;
+        assert_eq!(
+            r.open_record(&rec),
+            err(Reason::WRONG_VERSION_NUMBER, SSL_AD_PROTOCOL_VERSION),
+            "under keys the whole version is checked"
+        );
+        rec[2] = 3;
+        *rec.last_mut().unwrap() ^= 1;
+        assert_eq!(
+            r.open_record(&rec),
+            err(
+                Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+                SSL_AD_BAD_RECORD_MAC
+            )
+        );
+        // The plaintext limit is 2^14 plus the inner type; padding counts against it.
+        let (mut r, mut p) = tls13_pair();
+        let mut inner = vec![b'x'; SSL3_RT_MAX_PLAIN_LENGTH];
+        inner.push(23);
+        let rec = seal_inner(&mut p, 23, &inner);
+        assert_eq!(
+            r.open_record(&rec),
+            Open::Success(rec.len(), (23, vec![b'x'; SSL3_RT_MAX_PLAIN_LENGTH]))
+        );
+        let mut inner = vec![0u8; SSL3_RT_MAX_PLAIN_LENGTH + 2];
+        inner[0] = 23;
+        let rec = seal_inner(&mut p, 23, &inner);
+        assert_eq!(
+            r.open_record(&rec),
+            err(Reason::DATA_LENGTH_TOO_LONG, SSL_AD_RECORD_OVERFLOW)
+        );
+    }
+
+    #[test]
+    fn tls13_warnings_and_ccs() {
+        let (mut r, mut p) = tls13_pair();
+        let rec = seal_inner(&mut p, 23, &[1, 90, 21]);
+        assert_eq!(
+            r.open_record(&rec),
+            Open::Discard(rec.len()),
+            "user_canceled is skipped"
+        );
+        let rec = seal_inner(&mut p, 23, &[1, 112, 21]);
+        assert_eq!(
+            r.open_record(&rec),
+            err(Reason::BAD_ALERT, SSL_AD_DECODE_ERROR)
+        );
+
+        let (mut r, _) = tls13_pair();
+        for _ in 0..K_MAX_EMPTY_RECORDS {
+            assert_eq!(r.open_record(&[20, 3, 3, 0, 1, 1]), Open::Discard(6));
+        }
+        assert_eq!(
+            r.open_record(&[20, 3, 3, 0, 1, 1]),
+            err(Reason::TOO_MANY_EMPTY_FRAGMENTS, SSL_AD_UNEXPECTED_MESSAGE)
+        );
+        r.in_init = false;
+        assert_eq!(
+            r.open_record(&[20, 3, 3, 0, 1, 1]),
+            err(
+                Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+                SSL_AD_BAD_RECORD_MAC
+            ),
+            "after the handshake a ChangeCipherSpec is an unauthenticated record"
+        );
+    }
+
+    #[test]
+    fn empty_records_are_limited() {
+        let (mut r, mut p) = tls13_pair();
+        for _ in 0..K_MAX_EMPTY_RECORDS {
+            let rec = seal_inner(&mut p, 23, &[23]);
+            assert_eq!(r.open_record(&rec), Open::Success(rec.len(), (23, vec![])));
+        }
+        let rec = seal_inner(&mut p, 23, &[23]);
+        assert_eq!(
+            r.open_record(&rec),
+            err(Reason::TOO_MANY_EMPTY_FRAGMENTS, SSL_AD_UNEXPECTED_MESSAGE)
+        );
+        let (mut r, mut p) = tls13_pair();
+        for _ in 0..K_MAX_EMPTY_RECORDS {
+            let rec = seal_inner(&mut p, 23, &[23]);
+            assert!(matches!(r.open_record(&rec), Open::Success(..)));
+        }
+        let rec = seal_inner(&mut p, 23, &[b'x', 23]);
+        assert!(
+            matches!(r.open_record(&rec), Open::Success(..)),
+            "data resets the count"
+        );
+        let rec = seal_inner(&mut p, 23, &[23]);
+        assert!(matches!(r.open_record(&rec), Open::Success(..)));
+    }
+
+    #[test]
+    fn seal_round_trips() {
+        let mut w = Ssl3State::new();
+        w.seal_record(SSL3_RT_HANDSHAKE, b"abc").unwrap();
+        assert_eq!(w.take_output(), [22, 3, 1, 0, 3, b'a', b'b', b'c']);
+        let (mut r, mut p) = tls13_pair();
+        p.seal_record(SSL3_RT_HANDSHAKE, b"abc").unwrap();
+        let out = p.take_output();
+        assert_eq!(out[..5], [23, 3, 3, 0, 3 + 1 + TAG_LEN as u8]);
+        assert_eq!(
+            r.open_record(&out),
+            Open::Success(out.len(), (22, b"abc".to_vec()))
+        );
     }
 }

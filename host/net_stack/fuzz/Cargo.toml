@@ -1,0 +1,25 @@
+# cargo-fuzz targets for every parser of server bytes in apiclient-net-stack (libFuzzer through libfuzzer-sys).
+# Its own workspace, so the host's `--locked` build never resolves libfuzzer-sys. testing/ci/fuzz_smoke.sh runs
+# each target over its checked-in corpus (corpus/<target>) for a bounded time.
+[package]
+name = "apiclient-net-stack-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+apiclient-net-stack = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "tls_record"
+path = "fuzz_targets/tls_record.rs"
+test = false
+doc = false
+bench = false
