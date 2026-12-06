@@ -4,6 +4,8 @@
  * Author: Alexander Borisov <borisov@lexbor.com>
  */
 
+#include <math.h>
+
 #include "lexbor/css/css.h"
 #include "lexbor/css/value/res.h"
 #include "lexbor/css/math/serialize.h"
@@ -11,11 +13,6 @@
 #include "lexbor/core/serialize.h"
 #include "lexbor/core/conv.h"
 
-
-#ifndef LEXBOR_DISABLE_INTERNAL_EXTERN
-    LXB_EXTERN const lxb_char_t lexbor_str_res_map_hex_to_char_lowercase[17];
-    LXB_EXTERN const char *lexbor_str_res_char_to_two_hex_value_lowercase[257];
-#endif
 
 static const lexbor_str_t lxb_css_value_str_ws = lexbor_str(" ");
 static const lexbor_str_t lxb_str_comma = lexbor_str(", ");
@@ -350,49 +347,68 @@ lxb_css_value_hue_sr(const lxb_css_value_hue_t *hue,
     return LXB_STATUS_OK;
 }
 
+/* A hex colour's declared value is its sRGB colour (CSS Color 4 §15.1), serialized as §16.2 "Serializing sRGB
+   values" writes one: `rgb(r, g, b)`, or `rgba(r, g, b, a)` where the alpha is not 1. The alpha is written as
+   Chrome 155 writes an 8-bit one: to two decimals where those round-trip the byte, else three (`#f008` is
+   `rgba(255, 0, 0, 0.533)`, `#ff000080` `rgba(255, 0, 0, 0.5)`; css6-chrome/hex-chrome155.txt). */
 static lxb_status_t
 lxb_css_value_color_hex_sr(const lxb_css_value_color_hex_t *hex,
                            lexbor_serialize_cb_f cb, void *ctx)
 {
+    static const lexbor_str_t str_rgb = lexbor_str("rgb(");
+    static const lexbor_str_t str_rgba = lexbor_str("rgba(");
+
     lxb_status_t status;
-    static const lexbor_str_t str_hash = lexbor_str("#");
+    lxb_css_value_number_t num;
     const lxb_css_value_color_hex_rgba_t *rgba = &hex->rgba;
+    bool nibbles = hex->type == LXB_CSS_PROPERTY_COLOR_HEX_TYPE_3
+                   || hex->type == LXB_CSS_PROPERTY_COLOR_HEX_TYPE_4;
+    unsigned byte[4], i;
+    double a;
 
-    const lxb_char_t *hmo = lexbor_str_res_map_hex_to_char_lowercase;
-    const char **hmt = lexbor_str_res_char_to_two_hex_value_lowercase;
+    byte[0] = nibbles ? rgba->r * 17u : rgba->r;
+    byte[1] = nibbles ? rgba->g * 17u : rgba->g;
+    byte[2] = nibbles ? rgba->b * 17u : rgba->b;
+    byte[3] = hex->type == LXB_CSS_PROPERTY_COLOR_HEX_TYPE_4 ? rgba->a * 17u
+              : hex->type == LXB_CSS_PROPERTY_COLOR_HEX_TYPE_8 ? rgba->a : 255u;
 
-    lexbor_serialize_write(cb, str_hash.data, str_hash.length, ctx, status);
-
-    switch (hex->type) {
-        case LXB_CSS_PROPERTY_COLOR_HEX_TYPE_3:
-        case LXB_CSS_PROPERTY_COLOR_HEX_TYPE_4:
-            lexbor_serialize_write(cb, &hmo[rgba->r], 1, ctx, status);
-            lexbor_serialize_write(cb, &hmo[rgba->g], 1, ctx, status);
-            lexbor_serialize_write(cb, &hmo[rgba->b], 1, ctx, status);
-
-            if (hex->type == LXB_CSS_PROPERTY_COLOR_HEX_TYPE_4) {
-                lexbor_serialize_write(cb, &hmo[rgba->a], 1, ctx, status);
-            }
-
-            break;
-
-        case LXB_CSS_PROPERTY_COLOR_HEX_TYPE_6:
-        case LXB_CSS_PROPERTY_COLOR_HEX_TYPE_8:
-            lexbor_serialize_write(cb, hmt[rgba->r], 2, ctx, status);
-            lexbor_serialize_write(cb, hmt[rgba->g], 2, ctx, status);
-            lexbor_serialize_write(cb, hmt[rgba->b], 2, ctx, status);
-
-            if (hex->type == LXB_CSS_PROPERTY_COLOR_HEX_TYPE_8) {
-                lexbor_serialize_write(cb, hmt[rgba->a], 2, ctx, status);
-            }
-
-            break;
-
-        default:
-            break;
+    if (byte[3] == 255u) {
+        lexbor_serialize_write(cb, str_rgb.data, str_rgb.length, ctx, status);
+    }
+    else {
+        lexbor_serialize_write(cb, str_rgba.data, str_rgba.length, ctx, status);
     }
 
-    return LXB_STATUS_OK;
+    num.is_float = false;
+
+    for (i = 0; i < 4; i++) {
+        if (i == 3 && byte[3] == 255u) {
+            break;
+        }
+
+        if (i > 0) {
+            lexbor_serialize_write(cb, lxb_str_comma.data, lxb_str_comma.length, ctx, status);
+        }
+
+        if (i < 3) {
+            num.num = byte[i];
+        }
+        else {
+            a = byte[3] / 255.0;
+            num.num = round(a * 100.0) / 100.0;
+            if ((unsigned) round(num.num * 255.0) != byte[3]) {
+                num.num = round(a * 1000.0) / 1000.0;
+            }
+            num.is_float = true;
+        }
+
+        status = lxb_css_value_number_sr(&num, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
 }
 
 static lxb_status_t

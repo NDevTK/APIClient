@@ -45892,6 +45892,14 @@ TF_UNIT void css_light_dark_selftest(void)
         { "light-dark(currentcolor, transparent)", "light-dark(currentcolor, transparent)" },
         { "light-dark(light-dark(red, blue), green)", "light-dark(light-dark(red, blue), green)" },
         { "light-dark(Canvas, CanvasText)", "light-dark(canvas, canvastext)" },
+        { "light-dark(#eee,#222)", "light-dark(rgb(238, 238, 238), rgb(34, 34, 34))" },
+        /* CSS Color 4 §15.1's hex declared value (css6-chrome/hex-chrome155.txt). */
+        { "#EEE", "rgb(238, 238, 238)" },
+        { "#ff000080", "rgba(255, 0, 0, 0.5)" },
+        { "#f008", "rgba(255, 0, 0, 0.533)" },
+        { "#12345678", "rgba(18, 52, 86, 0.47)" },
+        { "#000000ff", "rgb(0, 0, 0)" },
+        { "#00000001", "rgba(0, 0, 0, 0.004)" },
         { "light-dark(red)", NULL },
         { "light-dark(red, blue, green)", NULL },
         /* CSS Color 4 §10.1's color(), Chrome 155's specified values (css6-chrome/fn-light-pref.txt). */
