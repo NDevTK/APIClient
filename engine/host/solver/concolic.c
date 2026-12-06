@@ -12067,48 +12067,27 @@ static char *cstr_dup(JSContext *ctx, JSValueConst v) {   /* concrete operand ->
     return r;
 }
 
-/* §13.15.3 ApplyStringOrNumericBinaryOperator step 1.c's conclusion, run on the two examples: "Let leftString be
-   ? ToString(leftPrimitive). Let rightString be ? ToString(rightPrimitive). Return the string-concatenation of
-   leftString and rightString." `exa`/`exb` are borrowed; the result is new and owned, or JS_UNDEFINED for "no
-   example". */
-static JSValue example_string_concat(JSContext *ctx, JSValueConst exa, JSValueConst exb) {
-    const char *pa, *pb;
-    size_t la = 0, lb = 0;
-    JSValue example = JS_UNDEFINED;
+/* The example of a sum or concatenation: the interpreter's own `+` (JS_ApplyAdd, js_add_slow) run on the two
+   examples, which example_operable has made primitives, so it runs no page code. §13.15.3
+   ApplyStringOrNumericBinaryOperator decides its own arm (step 1.c); §22.1.3.5 String.prototype.concat has
+   ToString'd its pieces (steps 3 and 5.a), so for it both are §7.1.19 ToString'd first and the `+` takes the
+   string arm. A TypeError (a BigInt beside a Number, ToString of a Symbol) is the example's world reaching no
+   answer: the result has no example and the throw is not the page's. Borrowed operands; owned result, or
+   JS_UNDEFINED for "no example". */
+static JSValue example_add(JSContext *ctx, JSConcolicAddOp op, JSValueConst exa, JSValueConst exb)
+{
+    JSValue a, b, r;
 
-    /* By length: a String may hold U+0000, which its UTF-8 spells as a NUL byte. */
-    pa = JS_ToCStringLen(ctx, &la, exa);
-    pb = pa ? JS_ToCStringLen(ctx, &lb, exb) : NULL;
-    /* A NULL with the refusal edge underneath is the physical floor, so it is a CHECK: a `+` that silently
-       produced no example would turn a computed value (`/api/us-east-1`) into a `{a}{b}` shape. */
-    if (pa && pb) {
-        char *e = reclaim_malloc(la + lb + 1);
-        CHECK(e, "concolic +: the concatenated example could not be allocated — the sum would carry a "
-                 "shape where the code computed a value");
-        memcpy(e, pa, la);
-        memcpy(e + la, pb, lb);
-        e[la + lb] = 0;
-        example = JS_NewStringLen(ctx, e, la + lb);
-        free(e);
+    if (op == JS_CONCOLIC_ADD_CONCAT) {
+        a = JS_ToString(ctx, exa);
+        b = JS_IsException(a) ? JS_EXCEPTION : JS_ToString(ctx, exb);
+    } else {
+        a = JS_DupValue(ctx, exa);
+        b = JS_DupValue(ctx, exb);
     }
-    if (pa) JS_FreeCString(ctx, pa);
-    if (pb) JS_FreeCString(ctx, pb);
-    /* A refused conversion left its throw standing while the operator is about to report success. §7.1.19
-       ToString ( arg ) refuses only a Symbol or an object whose ToPrimitive threw, and the caller asserts
-       neither, so in dev this drains nothing and in release it drains what a compiled-out assert stopped
-       saying. */
-    if (JS_IsUndefined(example) && JS_HasException(ctx))
-        JS_FreeValue(ctx, JS_GetException(ctx));
-    return example;
-}
-
-/* §13.15.3 steps 2-7 over the two examples, once step 1.c has said neither is a String: the interpreter's own `+`
-   (JS_ApplyAdd), so a Number pair adds by §6.1.6.1.7 Number::add and a BigInt pair by §6.1.6.2.7 BigInt::add.
-   Step 5's TypeError (a BigInt beside a Number) is the example's world reaching no sum: the result has no
-   example and the throw is not the page's. Borrowed operands; owned result, or JS_UNDEFINED for "no example". */
-static JSValue example_number_add(JSContext *ctx, JSValueConst exa, JSValueConst exb) {
-    JSValue r = JS_ApplyAdd(ctx, exa, exb);
-
+    r = JS_IsException(a) || JS_IsException(b) ? JS_EXCEPTION : JS_ApplyAdd(ctx, a, b);
+    JS_FreeValue(ctx, a);
+    JS_FreeValue(ctx, b);
     if (!JS_IsException(r)) return r;
     JS_FreeValue(ctx, JS_GetException(ctx));
     return JS_UNDEFINED;
@@ -13023,15 +13002,8 @@ void concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     DCHECK((ca || example_operable(exa)) && (cb || example_operable(exb)),
            "§13.15.3 steps 1.a and 1.b ToPrimitive both operands first, and a CONCRETE operand reached the "
            "concatenation hook unconverted — it belongs on the ToPrimitive trampoline before the arm is chosen");
-    if (hava && havb) {
-        /* §13.15.3 step 1.c: "If leftPrimitive is a String or rightPrimitive is a String". §22.1.3.5
-           String.prototype.concat ( ...args ) asks no such question (its pieces are already ToString'd), so it
-           takes the string arm. */
-        if (op == JS_CONCOLIC_ADD_CONCAT || JS_IsString(exa) || JS_IsString(exb))
-            example = example_string_concat(ctx, exa, exb);
-        else
-            example = example_number_add(ctx, exa, exb);
-    }
+    if (hava && havb)
+        example = example_add(ctx, op, exa, exb);
     /* Step 1.c is a disjunction, so one String operand decides the string arm whether or not the other has an
        example; the result's shape is then the page's bytes around its operands' holes. */
     /* Whether the string arm is taken in every world, which is what the result's type states: §22.1.3.5's, or
