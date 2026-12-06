@@ -10173,13 +10173,9 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
    The realm is the row's document's (step 32: "Let settings object be el's node document's relevant settings
    object"). There is nothing to deduplicate against: the row's name is minted just before this call and never
    reused (solver/flow.h's `dyn_id`).
-   Named residual. Not covered: the element reads this park makes (script_csp_meta's nonce slot and `integrity`, and
-   Fetch §4.3's `blob:` lookup) are answered under whichever DOM delta is applied when the row is created, which for
-   an @S candidate flow (created at the pick with the outgoing flow still switched in) is not the new flow's own.
-   The policy half is unaffected: a policy container is written once at creation and not COW-captured. Next diff builds:
-   creation at baseline for the candidate site, as the session's seeding and cold_resume have. Absence shows as: a page that writes
-   `s.integrity` or `s.nonce` onto a markup `<script src>` and reaches a detected sink, where the candidate's
-   request is admitted or refused on an attribute value its own baseline run never had. */
+   The element reads this park makes (script_csp_meta's nonce slot and `integrity`, and Fetch §4.3's `blob:` lookup)
+   are the timeline's: a seed's parks run with the baseline shown (flow_seed asserts it), and a page's later park
+   runs under its own delta. */
 static void engine_pending_docscript(Flow *f, int at, int parser_inserted) {
     /* HTML §8.1.4.2 Fetching scripts' "fetch a classic script" sets no method, so it is Fetch §2.2.5's `GET`,
        stated because the seam is keyed on the pair. Its destination is `script`: it creates "a potential-CORS
@@ -15360,6 +15356,14 @@ static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot it
     flow_set_running(NULL);
 }
 
+/* The heap and the document moved to the baseline. A switch-out leaves the flow's shared base chain applied
+   (cow_unapply and dom_unapply move only the head), so both still show that flow's family's history until this
+   moves both chains to none. Every seed of a member from the baseline stands here first (flow_seed asserts it). */
+static void engine_show_baseline(JSContext *ctx) {
+    cow_install_baseline(ctx);
+    dom_cow_install_baseline();
+}
+
 static void engine_sale_restore(JSContext *ctx, Flow *f);
 static void engine_sale_rebuild(JSContext *ctx, Flow *f);
 static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply its delta + solver state */
@@ -15375,7 +15379,7 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
        one rebuilt from its recipe. */
     if (flow_cold(f) && f->restore) cold_restore_install(ctx, f);
     else if (flow_cold(f) && f->sold) engine_sale_restore(ctx, f);
-    else if (flow_cold(f)) engine_sale_rebuild(ctx, f);
+    else if (flow_cold(f)) { engine_show_baseline(ctx); engine_sale_rebuild(ctx, f); }
     JS_PutParkedFlows(JS_GetRuntime(ctx), f->parked);
     f->parked = NULL;
     /* Nothing the interpreter has counted so far is this flow's: the retired-opcode count moves the event loop's
@@ -18264,11 +18268,7 @@ void engine_host_baseline(void) {
            "the baseline was asked for while a slice is open — the held flow is switched out only across the "
            "host's own time, where the capture route is down and the stamp is zero");
     if (g_sess_cur) { flow_switch_out(g_sess_ctx, g_sess_cur); g_sess_cur = NULL; }
-    /* The switch-out leaves the flow's shared base chain applied (cow_unapply and dom_unapply move only the head),
-       so the heap and the document still show that flow's family's history; the baseline is both chains moved to
-       none. */
-    cow_install_baseline(g_sess_ctx);
-    dom_cow_install_baseline();
+    engine_show_baseline(g_sess_ctx);
     /* The slice re-opens with captures routed nowhere, as the first one does; the saved route was the delta
        just unapplied. */
     g_slice_delta = NULL;
@@ -18502,10 +18502,13 @@ static int engine_sched_slice(void) {
         engine_shed_cuts(ctx, 0);
         /* A new member is seeded with no member switched in (flow_seed): its parks read the baseline document and
            credit no account. The incumbent keeps its standing in the pick and is switched back in if it wins. */
-        if (cur && (solve_seeds_owed() || witness_verify_seeds_owed())) {
-            flow_switch_out(ctx, cur);
-            solve_flow_begin(NULL);
-            cur = NULL;
+        if (solve_seeds_owed() || witness_verify_seeds_owed()) {
+            if (cur) {
+                flow_switch_out(ctx, cur);
+                solve_flow_begin(NULL);
+                cur = NULL;
+            }
+            engine_show_baseline(ctx);
         }
         solve_seed_candidates(ctx);
         witness_verify_seed(ctx);   /* the same for an endpoint witness's verification (witness_verify.h) */

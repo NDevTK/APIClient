@@ -5077,6 +5077,11 @@ void flow_seed(Flow *f) {
     DCHECK(g_running == NULL,
            "a flow was seeded while another member holds the thread — switch that member out first, since the "
            "seed's parks read its document and credit its account");
+    /* A switch-out unapplies only the head, so the outgoing member's base chain still shows its family's
+       history; the seed's element reads (a script park's nonce and `integrity`) would answer that history. */
+    DCHECK(cow_baseline_shown() && dom_cow_baseline_shown(),
+           "a flow was seeded while the heap or the document shows a member's base chain — move both to the "
+           "baseline first (engine.c's engine_show_baseline)");
     g_seed_hook(f);
 }
 
