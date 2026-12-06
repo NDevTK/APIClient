@@ -2142,23 +2142,29 @@ static const IdlStepDecl TI_DECL = {
  * first — and on one virtual clock a smaller delay started earlier already has an earlier expiry, with the
  * event loop's insertion order breaking an exact tie. So the ordering the identifier buys is the ordering this
  * queue already has, for every identifier at once. */
-int timer_after(JSContext *ctx, double ms, JSValueConst steps)
+int timer_after(JSContext *ctx, JSValueConst ms, JSValueConst steps)
 {
+    double x = 0;
+
     DCHECK(JS_IsFunction(ctx, steps),
            "§8.7 Timers's completion steps must be callable — they are performed at the expiry and an engine algorithm "
            "that runs page code has to be a flow when it does, which is what a callable makes it");
-    if (!(ms >= 0))
-        ms = 0;   /* §8.7 Timers clamps a negative or non-finite timeout to 0, for an engine caller as for a page */
-    /* §8.7 Timers's completion steps are performed once; there is no interval form of this. */
-    /* AN ENGINE CALLER'S `milliseconds` IS A REAL DOUBLE, which is the difference between this entry and the
-       page's: the caller is an algorithm of this engine and the number is one the engine computed, so there is
-       no unknown here to order by a fork. It crosses into the map as the value every expiry is. */
+    DCHECK(JS_IsNumber(ms) || concolic_is(ms), "run steps after a timeout was handed milliseconds that are neither "
+                                               "a Number nor unknown input");
+    /* §8.7 Timers's completion steps are performed once; there is no interval form of this. A Number below 0 or
+       not finite is taken as 0, as the timer initialization steps take a page's; an unknown crosses into the map
+       as itself, and timer_set orders its expiry by event_loop_before's fork. */
+    if (!concolic_is(ms)) {
+        JS_ToFloat64(ctx, &x, ms);   /* a Number: runs nothing */
+        if (!(x >= 0))
+            x = 0;
+    }
     /* AND ITS TASK IS NOT ONE THE TIMER INITIALIZATION STEPS CREATED, so the level it publishes is step 3's
        own "Otherwise": 0. `run steps after a timeout` is a DIFFERENT algorithm — §8.7's step 13 invokes it
        from the timer initialization steps rather than being them — so an engine algorithm scheduled through
        here must not make a `setTimeout` its completion steps perform look nested. */
     {
-        JSValue msv = JS_NewFloat64(ctx, ms);
+        JSValue msv = concolic_is(ms) ? JS_DupValue(ctx, ms) : JS_NewFloat64(ctx, x);
         /* `repeat` FALSE and `previousId` 0 — "§8.7 Timers's completion steps are performed once; there is no
            interval form of this", and this algorithm has no identifier map of its own to re-key into.
            AND `thisArg` UNDEFINED, which is this algorithm's own silence rather than a value withheld: step 1
@@ -2542,7 +2548,12 @@ static void timer_host_timeout_job(JSContext *realm, JSValueConst job, double mi
 
     (void)opaque;
     CHECK(!JS_IsException(step), "timer: a HostEnqueueTimeoutJob step could not be allocated");
-    timer_after(realm, milliseconds, step);
+    {
+        JSValue ms = JS_NewFloat64(realm, milliseconds);
+
+        timer_after(realm, ms, step);
+        JS_FreeValue(realm, ms);
+    }
     JS_FreeValue(realm, step);
 }
 

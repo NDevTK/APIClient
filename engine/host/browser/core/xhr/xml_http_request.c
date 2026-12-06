@@ -145,7 +145,9 @@ typedef struct {
        the same round trip out to the page as the server's bytes. */
     JSValue received;          /* §3's received bytes — an ArrayBuffer */
     JSValue response_object;   /* the response object — an object, or JS_NULL for §3's null */
-    uint32_t timeout;          /* §3's timeout, in milliseconds */
+    /* §3's timeout, in milliseconds: the Number §3.5.3's setter placed, or the unknown its `unsigned long`
+       conversion derived (core/idl_args.h's IDL_CONCOLIC_DERIVES). */
+    JSValue timeout;
     int32_t  status;           /* the response's status */
     uint8_t  state;
     uint8_t  send_invoked;
@@ -225,7 +227,7 @@ static int g_run_stepid = -1;      /* the fetch/response lifecycle machine, mint
 static const uint16_t XHR_VALS[] = {
     XO(upload), XO(method), XO(url), XO(url_src), XO(author_headers), XO(request_body), XO(request_body_root),
     XO(override_mime),
-    XO(response_headers), XO(status_text), XO(response_url), XO(received), XO(response_object),
+    XO(response_headers), XO(status_text), XO(response_url), XO(received), XO(response_object), XO(timeout),
 };
 static const CowRecord XHR_REC = { sizeof(XhrData), XHR_VALS, (int)(sizeof(XHR_VALS) / sizeof(XHR_VALS[0])) };
 
@@ -803,6 +805,9 @@ static const char *const OPEN_STEPS_LABELS[] = { OPEN_STAGES(JS_STEP_STAGE_LABEL
 
 typedef struct {
     uint8_t phase;      /* the dispatch request's own phase, held across the suspension */
+    /* Steps 2-4's outcome over an unknown method, once its fork has answered (`method_answered`), so a re-entry
+       for step 9's later fork in the same stage replays that ask rather than this one. */
+    uint8_t method_answered, method_arm;
     JSValue ev;         /* the readystatechange event (owned) */
     EventFireCb cb;      /* the dispatch's request buffer */
 } JSXhrOpenState;
@@ -901,6 +906,32 @@ static JSValueConst xhr_idl_arg(int argc, JSValueConst *argv, int i)
  * exceptional arm on its way to a sink. */
 enum { OPEN_M_OK = 0, OPEN_M_NOT_A_METHOD, OPEN_M_FORBIDDEN, OPEN_M_OUTCOMES };
 #define OPEN_METHOD_OP "XHR §3.5.1 open() steps 2-4 over the method"
+/* "this's timeout is not 0", asked by §3.5.1 open() step 9 and by §3.5.6 send()'s wait: two questions over one
+   value, so two keys. */
+#define OPEN_TIMEOUT_OP "XHR §3.5.1 open() step 9 (this's timeout is not 0)"
+#define SEND_TIMEOUT_OP "XHR §3.5.6 send() (this's timeout is not 0)"
+
+/* Whether §3's timeout `t` (borrowed, the record's) is not 0. A Number answers it; over the unknown §3.5.3's
+   setter placed both answers are feasible, so it is an outcome fork asked as `op`, outcome 0 the timeout being
+   0 (no InvalidAccessError, no timer). Returns >0 (the caller returns it, holding nothing), or 0 with *nonzero
+   the answer. */
+static int xhr_timeout_nonzero(JSContext *ctx, JSStepHdr *hdr, JSValueConst t, const char *op, bool *nonzero)
+{
+    double x = 0;
+    int real = JS_OUTCOME_REAL_UNSTATED, arm = 0, r;
+
+    if (!concolic_is(t)) {
+        DCHECK(JS_IsNumber(t), "§3's timeout is neither a Number nor the unknown §3.5.3's conversion derived");
+        JS_ToFloat64(ctx, &x, t);   /* a Number: runs nothing */
+        *nonzero = x != 0;
+        return 0;
+    }
+    if (idl_number_of(ctx, IDL_UNSIGNED_LONG, t, &x)) real = x != 0;
+    r = step_fork_run(ctx, hdr, t, op, 2, real, &arm);
+    if (r) return r;
+    *nonzero = arm == 1;
+    return 0;
+}
 #define OPEN_CREDENTIALS_OP "XHR §3.5.1 open() step 8 (set the username and password)"
 
 /* WHICH OF THOSE THREE THE STEPS REACH WHEN RUN ON THE UNKNOWN'S OWN EXAMPLE — step_fork_run's `real`, and a
@@ -1082,14 +1113,18 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             char *norm;
 
             if (concolic_is(mv)) {
-                int arm = 0, real = xhr_open_method_real(ctx, mv, &norm);
+                int arm = s->method_arm, real = xhr_open_method_real(ctx, mv, &norm);
 
                 /* NOTHING OF THIS MACHINE'S IS HELD ACROSS THE ASK, which quickjs-step.h requires because the
                    SIBLING'S SNAPSHOT IS TAKEN AT THE JS_STEP_FORK. The answer lands back on this same call:
                    the driver re-enters at this stage, everything above is a re-read of values the declaration
                    already converted, and step_fork_run's own phase hands the arm back rather than re-asking. */
-                r = step_fork_run(ctx, hdr, mv, OPEN_METHOD_OP, OPEN_M_OUTCOMES, real, &arm);
-                if (r > 0) { js_free(ctx, norm); return r; }
+                if (!s->method_answered) {
+                    r = step_fork_run(ctx, hdr, mv, OPEN_METHOD_OP, OPEN_M_OUTCOMES, real, &arm);
+                    if (r > 0) { js_free(ctx, norm); return r; }
+                    s->method_answered = 1;
+                    s->method_arm = (uint8_t)arm;
+                }
                 DCHECK(arm >= 0 && arm < OPEN_M_OUTCOMES,
                        "XHR §3.5.1 steps 2-4's fork answered with a completion this member never declared");
                 if (arm != OPEN_M_OK) {
@@ -1185,13 +1220,27 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                 }
             }
         }
-        /* Step 9: a synchronous request on a Window may carry neither a timeout nor a response type. */
-        if (!async && xhr_global_is_window(ctx) && (d->timeout != 0 || d->response_type != RT_EMPTY)) {
-            JS_FreeValue(ctx, mval);
-            JS_FreeValue(ctx, url_src);
-            url_record_free(&rec);
-            return JS_ThrowDOMException(ctx, "InvalidAccessError",
-                                        "a synchronous open() with a timeout or a responseType set"), -1;
+        /* Step 9: a synchronous request on a Window may carry neither a timeout nor a response type. The
+           response type is asked first, so a timeout that is unknown forks only where it decides. */
+        if (!async && xhr_global_is_window(ctx)) {
+            bool refused = d->response_type != RT_EMPTY;
+
+            if (!refused) {
+                r = xhr_timeout_nonzero(ctx, hdr, d->timeout, OPEN_TIMEOUT_OP, &refused);
+                if (r) {
+                    JS_FreeValue(ctx, mval);
+                    JS_FreeValue(ctx, url_src);
+                    url_record_free(&rec);
+                    return r;
+                }
+            }
+            if (refused) {
+                JS_FreeValue(ctx, mval);
+                JS_FreeValue(ctx, url_src);
+                url_record_free(&rec);
+                return JS_ThrowDOMException(ctx, "InvalidAccessError",
+                                            "a synchronous open() with a timeout or a responseType set"), -1;
+            }
         }
         /* Step 10: "Terminate this's fetch controller. A fetch can be ongoing at this point." Its response is
            never delivered, since the rendezvous leaves the register (engine_host_withdraw). */
@@ -1299,22 +1348,22 @@ static JSValue js_xhr_get_timeout(JSContext *ctx, JSValueConst this_val, int mag
     const XhrData *d = xhr_receiver(ctx, this_val);
     (void)magic;
     if (!d) return JS_EXCEPTION;
-    return JS_NewUint32(ctx, d->timeout);
+    return JS_DupValue(ctx, d->timeout);
 }
 
 static JSValue js_xhr_set_timeout(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     XhrData *d = xhr_receiver_for_write(ctx, this_val);
-    uint32_t n = 0;
 
     (void)magic;
     if (!d) return JS_EXCEPTION;
     if (xhr_global_is_window(ctx) && d->synchronous)
         return JS_ThrowDOMException(ctx, "InvalidAccessError", "timeout set on a synchronous XMLHttpRequest");
     /* The declaration has already converted the value to an `unsigned long`, so this runs none of the page's
-       code. */
-    JS_ToUint32(ctx, &n, val);
-    d->timeout = n;
+       code: a Number, or the unknown the conversion derived, held as itself. */
+    DCHECK(JS_IsNumber(val) || concolic_is(val),
+           "XHR §3.5.3's setter was handed a value its `unsigned long` declaration did not convert");
+    xhr_set(ctx, this_val, d, &d->timeout, JS_DupValue(ctx, val));
     return JS_UNDEFINED;
 }
 
@@ -1972,6 +2021,8 @@ enum { XHR_CD_OBJECT = 0, XHR_CD_MODE, XHR_CD_EVENT };
 #define RUN_STAGES(X) \
     X(XR_FETCH,     "XHR §3.5.6 send() step 5's \"fetching req\" (place the request with the trusted zone, " \
                     "which SECURITY.md makes the only holder of network policy)") \
+    X(XR_TIMEOUT,   "XHR §3.5.6 send()'s asynchronous wait, \"this's timeout is not 0\" (arm the timeout on " \
+                    "HTML §8.7's timer source)") \
     X(XR_WAIT,      "XHR §3.5.6 send() step 5's \"Pause until either processedResponse is true or …\" (a " \
                     "synchronous send's flow is blocked on the host's answer; an asynchronous send's response " \
                     "arrives here already taken)") \
@@ -3041,20 +3092,10 @@ static int js_xhr_run_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
                 JS_FreeValue(ctx, resume);
                 free(op);
                 s->req = 0;
-                /* §3.5.6: "Wait until either req's done flag is set or this's timeout is not 0 and this's
-                   timeout milliseconds have passed since now", on HTML §8.7's timer source, the clock the
-                   page's own timers keep. Named residual: §3.5.3's setter run during the fetch, which "will
-                   still be measured relative to the start of fetching", is not covered. The next diff keeps
-                   the start moment (event_loop_now) and re-arms for the remainder. Its absence shows as a
-                   timeout set after send() never firing. */
-                if (d->timeout != 0) {
-                    JSValue fire = xhr_run_closure(ctx, self, XHR_MODE_TIMEOUT, XHR_ERR_TIMEOUT);
-                    if (JS_IsException(fire)) return JS_STEP_ABRUPT;
-                    d->timeout_timer = timer_after(ctx, (double)d->timeout, fire);
-                    d->timeout_armed = 1;
-                    JS_FreeValue(ctx, fire);
-                }
-                return JS_STEP_DONE;
+                /* The wait's timeout is asked in a stage of its own, since a fork over an unknown timeout must
+                   not re-run the request placed above. */
+                s->hdr.stage = XR_TIMEOUT;
+                goto timeout;
             }
             /* §3.5.6 step 12, synchronous: "Pause until" the answer; the flow is blocked on it. Named
                residual: its timeout is not covered (a Window refuses one at open() step 9 and at the setter,
@@ -3068,6 +3109,30 @@ static int js_xhr_run_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             s->hdr.stage = XR_WAIT;
             return JS_STEP_YIELD;
         }
+    }
+
+timeout:
+    /* §3.5.6: "Wait until either req's done flag is set or this's timeout is not 0 and this's timeout
+       milliseconds have passed since now", on HTML §8.7's timer source, the clock the page's own timers keep.
+       An unknown timeout is the timer's moment as itself. Named residual: §3.5.3's setter run during the
+       fetch, which "will still be measured relative to the start of fetching", is not covered. The next diff
+       keeps the start moment (event_loop_now) and re-arms for the remainder. Its absence shows as a timeout
+       set after send() never firing. */
+    if (s->hdr.stage == XR_TIMEOUT) {
+        bool nonzero = false;
+
+        JS_FreeValue(ctx, in);
+        in = JS_UNDEFINED;
+        r = xhr_timeout_nonzero(ctx, &s->hdr, d->timeout, SEND_TIMEOUT_OP, &nonzero);
+        if (r) return r;
+        if (nonzero) {
+            JSValue fire = xhr_run_closure(ctx, self, XHR_MODE_TIMEOUT, XHR_ERR_TIMEOUT);
+            if (JS_IsException(fire)) return JS_STEP_ABRUPT;
+            d->timeout_timer = timer_after(ctx, d->timeout, fire);
+            d->timeout_armed = 1;
+            JS_FreeValue(ctx, fire);
+        }
+        return JS_STEP_DONE;
     }
 
 wait:
@@ -3946,6 +4011,7 @@ static int js_xhr_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     d->status_text = JS_NewString(ctx, "");
     d->response_url = JS_NewString(ctx, "");
     d->received = JS_NewArrayBufferCopy(ctx, (const uint8_t *)"", 0);
+    d->timeout = JS_NewInt32(ctx, 0);   /* §3: "timeout — an unsigned integer, initially 0" */
     d->state = XHR_UNSENT;
     d->network_error = 1;   /* §3: "response — a response, initially a network error" */
     d->request_prov = -1;   /* no request has been composed — see the field */

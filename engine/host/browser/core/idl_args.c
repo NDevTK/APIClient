@@ -334,6 +334,121 @@ int idl_number_of(JSContext *ctx, IdlArgType t, JSValueConst v, double *out)
     return 1;
 }
 
+/* The numeric conversion `t` as its derivation is named: the section stating the type, and the extended
+   attribute that changes its arithmetic. */
+static const char *idl_numeric_op(IdlArgType t)
+{
+    switch (t) {
+    case IDL_UNSIGNED_SHORT:             return "Web IDL §3.2.4.4 unsigned short";
+    case IDL_UNSIGNED_SHORT_CLAMP:       return "Web IDL §3.2.4.4 unsigned short, §3.3.3 [Clamp]";
+    case IDL_LONG:                       return "Web IDL §3.2.4.5 long";
+    case IDL_LONG_ENFORCE:               return "Web IDL §3.2.4.5 long, §3.3.6 [EnforceRange]";
+    case IDL_UNSIGNED_LONG:              return "Web IDL §3.2.4.6 unsigned long";
+    case IDL_UNSIGNED_LONG_ENFORCE:      return "Web IDL §3.2.4.6 unsigned long, §3.3.6 [EnforceRange]";
+    case IDL_LONG_LONG:                  return "Web IDL §3.2.4.7 long long";
+    case IDL_LONG_LONG_CLAMP:            return "Web IDL §3.2.4.7 long long, §3.3.3 [Clamp]";
+    case IDL_UNSIGNED_LONG_LONG:         return "Web IDL §3.2.4.8 unsigned long long";
+    case IDL_UNSIGNED_LONG_LONG_ENFORCE: return "Web IDL §3.2.4.8 unsigned long long, §3.3.6 [EnforceRange]";
+    case IDL_FLOAT:                      return "Web IDL §3.2.5 float";
+    case IDL_DOUBLE:                     return "Web IDL §3.2.7 double";
+    case IDL_UNRESTRICTED_DOUBLE:        return "Web IDL §3.2.8 unrestricted double";
+    default:
+        DFAIL("a numeric conversion was named for a type idl_is_numeric does not accept — the two are one list");
+        return "Web IDL numeric conversion";
+    }
+}
+
+/* Whether the numeric type `t` refuses some Number with a TypeError: §3.2.5's and §3.2.7's non-finite values
+   and float's overflow, and §3.3.6 [EnforceRange]'s values outside the type's range. */
+static bool idl_numeric_refuses(IdlArgType t)
+{
+    return t == IDL_FLOAT || t == IDL_DOUBLE || t == IDL_LONG_ENFORCE || t == IDL_UNSIGNED_LONG_ENFORCE ||
+           t == IDL_UNSIGNED_LONG_LONG_ENFORCE;
+}
+
+/* The completions of a numeric conversion over unknown input, in outcome order: outcome 0 is the ordinary one,
+   which a run with no forking policy takes. */
+enum { IDL_NUM_PLACE, IDL_NUM_NULL, IDL_NUM_THROW };
+
+/* See IDL_CONCOLIC_DERIVES. Web IDL §3.2.20 step 1 for a nullable row, then §3.2.4.9 ConvertToInt's step
+   "Let x be ? ToNumber(V)" (or §3.2.5, §3.2.7 and §3.2.8's) and the type's arithmetic, over the unknown `v`
+   (borrowed): one outcome fork asked as `ask` (the caller's storage, read by the driver after the return) over
+   the completions the type facet and `t` admit. ToNumber throws for a BigInt or a Symbol; ToPrimitive over an
+   unknown hands it back, as the ECMAScript operators take it. The placed Number is the unknown the conversion
+   derives, its example the real conversion run on `v`'s where this flow's outcome is the example's own.
+   Returns >0 (the caller returns it), 0 with *pout (owned; JS_NULL for the IDL null), or -1 with the TypeError
+   live. */
+static int idl_numeric_unknown(JSContext *ctx, JSStepHdr *hdr, IdlArgType t, JSValueConst v, const char *ask,
+                               JSValue *pout)
+{
+    const unsigned nullish = CONCOLIC_TYF_NULL | CONCOLIC_TYF_UNDEFINED;
+    const unsigned unnumbered = CONCOLIC_TYF_BIGINT | CONCOLIC_TYF_SYMBOL;
+    IdlArgType inner = idl_numeric_nullable_inner(t), nt = inner != IDL_ANY ? inner : t;
+    unsigned ty = concolic_operand_types(v), nulls = inner != IDL_ANY ? nullish : 0;
+    int outs[3], n = 0, real = JS_OUTCOME_REAL_UNSTATED, ex_out = -1, arm = 0, r;
+    JSValue conv = JS_UNDEFINED;
+
+    DCHECK(concolic_is(v), "a numeric conversion's unknown arm was asked of a value this flow determined");
+    DCHECK(idl_is_numeric(nt), "idl_numeric_unknown was asked of a type that is neither numeric nor a nullable "
+                               "numeric — idl_concolic_rule's DERIVES rows are those");
+    DCHECK(ty != 0, "an unknown reached a numeric conversion with a type facet that admits no type — the flow "
+                    "that excluded every type is infeasible and should have been pruned there");
+    if (ty & ~unnumbered & ~nulls) outs[n++] = IDL_NUM_PLACE;
+    if (ty & nulls) outs[n++] = IDL_NUM_NULL;
+    if ((ty & unnumbered) || (idl_numeric_refuses(nt) && (ty & ~unnumbered & ~nulls))) outs[n++] = IDL_NUM_THROW;
+    if (concolic_example_present(v)) {
+        JSValue ex = concolic_example(ctx, v);
+        double x;
+
+        /* An Object example is a structured record, whose ToNumber would run the page's valueOf: no outcome is
+           computed from it. */
+        if (nulls && (JS_IsNull(ex) || JS_IsUndefined(ex))) {
+            ex_out = IDL_NUM_NULL;
+        } else if (!JS_IsObject(ex)) {
+            if (JS_ToFloat64(ctx, &x, ex) < 0 || JS_IsException(conv = idl_num_of(ctx, nt, x))) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                conv = JS_UNDEFINED;
+                ex_out = IDL_NUM_THROW;
+            } else {
+                ex_out = IDL_NUM_PLACE;
+            }
+        }
+        JS_FreeValue(ctx, ex);
+    }
+    for (int i = 0; i < n; i++)
+        if (outs[i] == ex_out) real = i;
+    DCHECK(ex_out < 0 || real >= 0, "an unknown's held example takes a numeric conversion's completion its own "
+                                    "type facet excludes — the example and the facet are two readings of one "
+                                    "value in one flow");
+    DCHECK(n > 0, "a numeric conversion over unknown input admitted no completion");
+    if (n > 1) {
+        r = step_fork_run(ctx, hdr, v, ask, n, real, &arm);
+        if (r) { JS_FreeValue(ctx, conv); return r; }
+    }
+    switch (outs[arm]) {
+    case IDL_NUM_NULL:
+        JS_FreeValue(ctx, conv);
+        if (n > 1) concolic_type_facet_file(v, nullish);
+        *pout = JS_NULL;
+        return 0;
+    case IDL_NUM_THROW:
+        JS_FreeValue(ctx, conv);
+        if (n > 1 && !idl_numeric_refuses(nt)) concolic_type_facet_file(v, unnumbered);
+        JS_ThrowTypeError(ctx, "the value is not convertible to %s", idl_numeric_op(nt));
+        return -1;
+    default:
+        break;
+    }
+    if (n > 1) concolic_type_facet_file(v, CONCOLIC_TYF_ALL & ~unnumbered & ~nulls);
+    if (ex_out != IDL_NUM_PLACE) {
+        JS_FreeValue(ctx, conv);
+        conv = JS_UNDEFINED;
+    }
+    *pout = concolic_builtin_hook(ctx, v, idl_numeric_op(nt), conv);
+    concolic_type_fix(*pout, CONCOLIC_TYF_NUMBER);
+    return 0;
+}
+
 /* Whether the string ToString produced is one of the enumeration's values. 1 yes, 0 no, -1 with an exception
    live (the string could not be read). */
 static int idl_enum_has(JSContext *ctx, JSValueConst v, const char *const *values)
@@ -3390,8 +3505,26 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
            crossed DOMString member carries its bytes to the body, and a crossed dictionary member is read with
            ordinary gets. A member reaching here is present: step 4.1.4's question was asked above. */
         if (mt != IDL_ANY && concolic_is(w->mv) && idl_concolic_rule(mt) != IDL_CONCOLIC_FORKS &&
-            !idl_type_pushes_record(mt))
+            idl_concolic_rule(mt) != IDL_CONCOLIC_DERIVES && !idl_type_pushes_record(mt))
             mt = IDL_ANY;
+        /* The argument boundary's numeric arm over unknown input, asked before §3.2.20's rewrite below because
+           the conversion asks the null world itself. `w->mv` is the level's own slot, so the borrowed operand
+           outlives the ask; the ask names the member, as the enumeration arm's does. */
+        if (concolic_is(w->mv) && idl_concolic_rule(mt) == IDL_CONCOLIC_DERIVES) {
+            JSValue num = JS_UNDEFINED;
+
+            JS_FreeValue(ctx, in);
+            in = JS_UNDEFINED;
+            snprintf(walk->ask, sizeof walk->ask, "%s, member `%s` (level %u) of %s",
+                     idl_numeric_op(idl_numeric_nullable_inner(mt) != IDL_ANY ? idl_numeric_nullable_inner(mt) : mt),
+                     dm->name, (unsigned)dm->level, idl_dict_where(w));
+            r = idl_numeric_unknown(ctx, hdr, mt, w->mv, walk->ask, &num);
+            if (r > 0) return r;
+            if (r < 0) return -1;
+            JS_FreeValue(ctx, w->mv);
+            w->mv = num;
+            mt = IDL_ANY;
+        }
         /* The forks this loop performs are §3.2.3's, §3.2.18's (alone and as a sequence's elements), §3.2.21's
            Object tests over a sequence<object> and the string-or-sequence union's, asserted where the uncrossing happens. Every other type that answers FORKS resolves at an argument position:
            the other §3.2.25 unions and the §3.6 overload splits, whose entries are chosen at an argument index
@@ -3422,10 +3555,8 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
            member is rewritten to IDL_ANY above — by the default arm for a member that declares one, and by the
            absent arm for one that does not — so the only null this can see is the PAGE'S OWN, which is the same
            sentence IDL_INTERFACE_NULLABLE's arm states for itself.
-           A CONCOLIC NEVER REACHES EITHER REWRITE: idl_concolic_rule answers CROSSES for both rows, so the
-           condition above already sent unknown external input to IDL_ANY — which is what IDL_DOUBLE and
-           IDL_LONG_LONG do with one today, so the nullable rows agree with their own inner types rather than
-           inventing a third answer. What that costs is recorded at the rows in idl_args.h. */
+           A concolic never reaches either rewrite: the numeric arm above converted it, asking the null world
+           itself, and rewrote the member to IDL_ANY. */
         if (idl_numeric_nullable_inner(mt) != IDL_ANY)
             mt = JS_IsNull(w->mv) ? IDL_ANY : idl_numeric_nullable_inner(mt);
         /* §3.2.25 over `(DOMString or sequence<DOMString>)` ON A DICTIONARY MEMBER — the same union the
@@ -5292,6 +5423,23 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
             *slot = JS_DupValue(ctx, a);
+            goto placed;
+        }
+        /* A numeric conversion places what it derives from unknown input (IDL_CONCOLIC_DERIVES). The answer
+           is released before the ask, since the sibling's snapshot is taken at the fork's return; the ask
+           names the position and the member, as the enumeration arm's does. */
+        if (idl_concolic_rule(t) == IDL_CONCOLIC_DERIVES && concolic_is(a)) {
+            JSValue num = JS_UNDEFINED;
+
+            JS_FreeValue(ctx, cb_result);
+            cb_result = JS_UNDEFINED;
+            snprintf(s->dw.ask, sizeof s->dw.ask, "%s, argument %d of %s", idl_numeric_op(
+                     idl_numeric_nullable_inner(t) != IDL_ANY ? idl_numeric_nullable_inner(t) : t), s->i + 1,
+                     m->name);
+            r = idl_numeric_unknown(ctx, &s->hdr, t, a, s->dw.ask, &num);
+            if (r > 0) return r;
+            if (r < 0) return JS_STEP_ABRUPT;
+            *slot = num;
             goto placed;
         }
 

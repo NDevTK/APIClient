@@ -8078,6 +8078,11 @@ void concolic_state_string(JSValueConst v) { concolic_type_state(v, CTY_STRING);
 
 int concolic_type_is_string(JSValueConst v) { return concolic_is(v) && cty_of_operand(v) == CTY_STRING; }
 
+void concolic_type_fix_at(JSValueConst v, unsigned types, const char *file, int line)
+{
+    concolic_type_state_at(v, cty_of_tyf(types), file, line);
+}
+
 unsigned concolic_operand_types(JSValueConst v)
 {
     DCHECK(concolic_is(v), "an unknown's type set was asked of a value that is not unknown input — a concrete "

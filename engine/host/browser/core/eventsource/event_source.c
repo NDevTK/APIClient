@@ -320,7 +320,12 @@ static void es_reestablish(JSContext *ctx, JSValueConst obj, const EventSourceDa
     es_queue(d->realm, obj, ES_TASK_LOST, JS_UNDEFINED);
     steps = JS_NewStepClosure(ctx, g_wait_stepid, 0, 1, &obj);
     CHECK(!JS_IsException(steps), "EventSource: OOM allocating the reconnection wait's completion steps");
-    timer_after(d->realm, d->reconnection_ms, steps);
+    {
+        JSValue ms = JS_NewFloat64(d->realm, d->reconnection_ms);
+
+        timer_after(d->realm, ms, steps);
+        JS_FreeValue(d->realm, ms);
+    }
     JS_FreeValue(ctx, steps);
 }
 

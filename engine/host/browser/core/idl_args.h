@@ -386,10 +386,10 @@ typedef enum {
        yielding another unknown), and an interface brand (whose only answer for a non-platform object is a
        TypeError). */
     IDL_CONCOLIC_UNASKED = 0,
-    /* The conversion coerces (ToString, ToNumber). Opacity must survive the coercion, so the value crosses as
-       itself and the body asks it for what it needs (concolic_shape_c for bytes, the attribute's concolic
-       value for a value parked in the DOM, a derivation over the operand for a result the page observes), as
-       JSON.stringify yields an opaque field rather than a placeholder. A body is never handed a String it can
+    /* The conversion coerces to a string, or is a union whose arms all place the value. Opacity must survive
+       the coercion, so the value crosses as itself and the body asks it for what it needs (concolic_shape_c
+       for bytes, the attribute's concolic value for a value parked in the DOM, a derivation over the operand
+       for a result the page observes), as JSON.stringify yields an opaque field rather than a placeholder. A body is never handed a String it can
        assume: one that encodes the slot without an unknown arm meets js_force_tostring's assertion. */
     IDL_CONCOLIC_CROSSES,
     /* The conversion's answer over unknown input is a set of feasible worlds the member's algorithm tells
@@ -404,6 +404,12 @@ typedef enum {
            (step_tobool_run) so `if (cfg.on)` and a member taking `cfg.on` are one gate, and §3.2.18
            enumerations, asked at the outcome seam through idl_enum_fork. */
     IDL_CONCOLIC_FORKS,
+    /* The conversion is §3.2.4.9's ToNumber and a numeric type's arithmetic over it, with §3.2.20's null before
+       them for a nullable row. Opacity survives it: the value placed is the unknown the conversion derives,
+       typed Number, after one outcome fork over the completions the value's type facet and the type admit
+       (the Number, the IDL null, the TypeError of ToNumber or of a restricted type), at both boundaries
+       through idl_args.c's idl_numeric_unknown. */
+    IDL_CONCOLIC_DERIVES,
 } IdlConcolicRule;
 
 static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
@@ -491,12 +497,7 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
        facet, so the list is built at both boundaries by the same conversion. */
     case IDL_SEQUENCE_OBJECT:
         return IDL_CONCOLIC_FORKS;
-    /* The string, numeric and nullable-primitive conversions coerce, so opacity must survive them. */
-    case IDL_DOMSTRING:
-    case IDL_BYTESTRING:
-    case IDL_USVSTRING:
-    case IDL_DOMSTRING_NULLABLE:
-    case IDL_USVSTRING_NULLABLE:
+    /* §3.2.4 through §3.2.8's numeric conversions, and §3.2.20 over two of them. */
     case IDL_LONG:
     case IDL_UNSIGNED_LONG:
     case IDL_UNSIGNED_LONG_ENFORCE:
@@ -512,6 +513,13 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
     case IDL_FLOAT:
     case IDL_DOUBLE_NULLABLE:
     case IDL_LONG_LONG_NULLABLE:
+        return IDL_CONCOLIC_DERIVES;
+    /* The string and nullable-string conversions coerce, so opacity must survive them. */
+    case IDL_DOMSTRING:
+    case IDL_BYTESTRING:
+    case IDL_USVSTRING:
+    case IDL_DOMSTRING_NULLABLE:
+    case IDL_USVSTRING_NULLABLE:
     /* §3.2.18 over `E?`: one world more than IDL_ENUM's fork, the residual stated at the enum rows. */
     case IDL_ENUM_NULLABLE:
     /* §3.2.21's sequences walk the value's iterator, each step a request yielding another unknown, and the
@@ -852,8 +860,8 @@ int  idl_method_id(JSContext *ctx, const IdlArgType *types, int nargs, IdlBody b
 int64_t idl_integer_of(IdlArgType t, double x);
 
 /* The number a converted numeric argument denotes, for a body that needs a real one; the numeric twin of
-   concolic_name_cstr. A body must not call JS_ToFloat64 on its own numeric argument, because unknown input
-   crosses the conversion as itself and reaches the body as the unknown, which owes C no real number.
+   concolic_name_cstr. A body must not call JS_ToFloat64 on its own numeric argument, because the conversion
+   of unknown input places the unknown it derives (IDL_CONCOLIC_DERIVES), which owes C no real number.
    For an unknown, this answers §3.2.4.9's conversion run on that value's own example, through
    idl_integer_of; the value itself stays unknown. Returns 1 with `*out` written, or 0 when the unknown carries
    no example yet: there is no number to invent, and what that means differs per member, so the caller

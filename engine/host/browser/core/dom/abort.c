@@ -905,7 +905,12 @@ static int js_timeout_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         CHECK(!JS_IsException(steps),
               "AbortSignal.timeout: the completion steps' callee could not be allocated — a timeout signal "
               "whose abort was never scheduled reads as one that simply never fires");
-        timer_after(ctx, (double)ms, steps);
+        {
+            JSValue msv = JS_NewFloat64(ctx, (double)ms);
+
+            timer_after(ctx, msv, steps);
+            JS_FreeValue(ctx, msv);
+        }
         JS_FreeValue(ctx, steps);
     }
     return JS_STEP_DONE;

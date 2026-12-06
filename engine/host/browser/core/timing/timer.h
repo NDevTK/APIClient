@@ -101,9 +101,10 @@ int timer_run_due(JSContext *ctx);
    because §8.7 Timers performs the steps at the expiry and an engine algorithm that runs page code — signalling
    abort runs the page's abort algorithms and fires an event — has to be a flow when it does.
    It is the SAME timer source the page's timers are on, so the engine's own scheduled work is ordered against
-   them by the one clock, and it goes in the map of the global `ctx` names. Answers §8.7 Timers's timerKey, which
-   timer_cancel takes — in that same global. */
-int  timer_after(JSContext *ctx, double ms, JSValueConst steps);
+   them by the one clock, and it goes in the map of the global `ctx` names. `ms` (borrowed) is a Number, or an
+   unknown an engine algorithm holds as the milliseconds (XHR's timeout), ordered as a page timer's unknown
+   moment is. Answers §8.7 Timers's timerKey, which timer_cancel takes — in that same global. */
+int  timer_after(JSContext *ctx, JSValueConst ms, JSValueConst steps);
 void timer_cancel(JSContext *ctx, int key);
 
 #endif

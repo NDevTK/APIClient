@@ -269,6 +269,12 @@ int         concolic_string_nonempty(JSValueConst v);
 /* The CONCOLIC_TYF_* types the unknown `v` may take in the running flow: its stated type set narrowed by its
    type facet, CONCOLIC_TYF_ALL for one neither states. Side-effect-free; asserts `v` is a concolic. */
 unsigned    concolic_operand_types(JSValueConst v);
+/* States the type set (CONCOLIC_TYF_* bits) a component's algorithm fixes for `v`, an unknown it just derived
+   (concolic_builtin_hook, concolic_new_derived), as concolic_new's `types` does for a mint: Web IDL's numeric
+   conversions answer a Number. Once per value; a derivation a pin answered with a concrete value states nothing.
+   The macro passes the caller's site to the checks. */
+#define concolic_type_fix(v, types) concolic_type_fix_at((v), (types), __FILE__, __LINE__)
+void        concolic_type_fix_at(JSValueConst v, unsigned types, const char *file, int line);
 
 /* WHY THAT ANSWER IS NOT ENOUGH, AND WHAT THE READ BELOW IS FOR. `concolic_example` spends JS_UNDEFINED on
  * FOUR distinct facts, and its callers each wrote down their own account of which one they were acting on
