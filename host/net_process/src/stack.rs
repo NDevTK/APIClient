@@ -17,7 +17,6 @@
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
 use std::ptr::{self, NonNull};
-use std::sync::Once;
 
 use apiclient_net::{Header, Protocol, Reply, Request, SendError};
 
@@ -97,7 +96,29 @@ impl Drop for Partition {
     }
 }
 
-static GLOBAL_INIT: Once = Once::new();
+/// Proof that libcurl's global initialization ran, once, in this process: what `Stack::new` takes.
+pub struct Curl {
+    _private: (),
+}
+
+/// libcurl's global initialization (curl_global_init), which sets up process-wide state from system libraries
+/// (on Windows, Winsock's WSAStartup and SSPI among them). It runs before the network role's lockdown, under the
+/// initial token, as Chromium's sandboxed targets load such libraries before their token is lowered. Called
+/// once.
+pub fn global_init() -> Curl {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    assert!(
+        !DONE.swap(true, std::sync::atomic::Ordering::SeqCst),
+        "libcurl's global initialization runs once per process"
+    );
+    // SAFETY: curl_global_init runs once, before any other curl call, as curl requires.
+    let rc = unsafe { curl::curl_global_init(curl::CURL_GLOBAL_DEFAULT as c_long) };
+    assert!(
+        rc == curl::code(curl::CURLE_OK),
+        "libcurl's global initialization failed: {rc}"
+    );
+    Curl { _private: () }
+}
 
 /// RFC 9110 §5.6.2 Tokens: `tchar`.
 fn is_tchar(b: u8) -> bool {
@@ -640,15 +661,7 @@ impl Waker {
 impl Stack {
     /// A stack whose connections verify servers against the CA bundle `ca_bundle`, each connecting where the
     /// rule `host_resolver_rules` (`host_resolver_connect_to`) maps its host, if one is given.
-    pub fn new(ca_bundle: CString, host_resolver_rules: Option<&str>) -> Stack {
-        GLOBAL_INIT.call_once(|| {
-            // SAFETY: curl_global_init runs once, before any other curl call, as curl requires.
-            let rc = unsafe { curl::curl_global_init(curl::CURL_GLOBAL_DEFAULT as c_long) };
-            assert!(
-                rc == curl::code(curl::CURLE_OK),
-                "libcurl's global initialization failed: {rc}"
-            );
-        });
+    pub fn new(_curl: &Curl, ca_bundle: CString, host_resolver_rules: Option<&str>) -> Stack {
         // SAFETY: curl_multi_init has no preconditions once global init has run; null is handled below.
         let multi = NonNull::new(unsafe { curl::curl_multi_init() })
             .expect("out of memory creating the stack");

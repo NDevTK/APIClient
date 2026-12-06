@@ -49,6 +49,7 @@ fn main() {
         }
     }
     let ca = CString::new(args[2].as_bytes()).expect("a path argument holds no NUL");
+    let curl = stack::global_init();
     // The network role's sandbox (host/sandbox): its channel, its stderr, TCP connect, the resolver's files
     // and the CA bundle.
     let mut locked = apiclient_sandbox::lockdown(
@@ -56,7 +57,7 @@ fn main() {
         &[std::path::Path::new(&args[2])],
     );
     let chan = locked.channel();
-    let mut stack = stack::Stack::new(ca, rules);
+    let mut stack = stack::Stack::new(&curl, ca, rules);
     let waker = stack.waker();
     let (to_stack, messages) = mpsc::channel::<Option<ToProcess>>();
     std::thread::scope(|s| {
