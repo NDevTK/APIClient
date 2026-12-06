@@ -343,14 +343,16 @@ typedef struct {
  * destroys the document. "Has been scrolled by the user" is the same shape: a flag whose only reader is a
  * later scroll restoration of this same document. */
 #define UNLOAD_STAGES(X) \
-    X(UNLOAD_ENTER,    "HTML §7.5.9 unload a document steps 1-10.1 (salvageable becomes false; if page showing " \
-                       "is true, page showing becomes false)") \
-    X(UNLOAD_PAGEHIDE, "HTML §7.5.9 unload a document steps 10.2-10.3 (fire a page transition event named " \
-                       "pagehide with the document's salvageable state; update the visibility state to " \
-                       "\"hidden\")") \
-    X(UNLOAD_CLEANUP,  "HTML §7.5.9 unload a document step 18 (the unloading document cleanup steps)") \
-    X(UNLOAD_DESTROY,  "HTML §7.5.9 unload a document step 20 (destroy the document, whose abort fires " \
-                       "readystatechange)")
+    X(UNLOAD_ENTER,     "HTML §7.5.9 unload a document steps 1-10.1 (salvageable becomes false; if page showing " \
+                        "is true, page showing becomes false)") \
+    X(UNLOAD_HIDE_FIRST, "HTML §6.2 update the visibility state to \"hidden\" before pagehide, as Chrome 155 does " \
+                        "for a closing window") \
+    X(UNLOAD_PAGEHIDE,  "HTML §7.5.9 unload a document step 10.2 (fire a page transition event named pagehide " \
+                        "with the document's salvageable state)") \
+    X(UNLOAD_HIDE,      "HTML §7.5.9 unload a document step 10.3 (update the visibility state to \"hidden\")") \
+    X(UNLOAD_CLEANUP,   "HTML §7.5.9 unload a document step 18 (the unloading document cleanup steps)") \
+    X(UNLOAD_DESTROY,   "HTML §7.5.9 unload a document step 20 (destroy the document, whose abort fires " \
+                        "readystatechange)")
 enum { UNLOAD_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const UNLOAD_STEPS[] = { UNLOAD_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -363,6 +365,7 @@ typedef struct {
        destroyed, which is what the standard says about a document a page never revealed. */
     uint8_t   showing;
     JSValue   ev;
+    JSValue   vis;            /* the visibilitychange of §6.2's last step, JS_UNDEFINED when none is due */
     EventFireCb   cb;
     DocumentAbortRun abort;   /* step 20's destroy, whose step 2 aborts */
 } UnloadState;
@@ -644,6 +647,31 @@ static int pagehide_fire_run(JSContext *cctx, uint8_t *phase, JSValue *cb, int c
     return r;
 }
 
+/* HTML §6.2's update the visibility state to "hidden" for `cctx`'s document: the event its last step fires,
+   owned, or JS_UNDEFINED when the state already was hidden (step 1). */
+static JSValue hide_event(JSContext *cctx)
+{
+    return page_visibility_set(cctx, true) ? event_new(cctx, "visibilitychange", /*bubbles*/ true, false)
+                                           : JS_UNDEFINED;
+}
+
+/* §6.2's last step: fire `*ev` (owned, released once fired) at `cctx`'s Document. JS_STEP_CALL while the listeners
+   run, 0 once fired or when `*ev` is undefined; `*in` is handed to the fire. */
+static int hide_fire_run(JSContext *cctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValue *ev, JSValue *in,
+                         JSValue **out_cb, int *out_argc)
+{
+    int r;
+
+    if (JS_IsUndefined(*ev)) return 0;
+    r = event_target_fire_run(cctx, phase, cb, cb_cap, document_object(cctx), *ev, JS_UNDEFINED, *in, NULL,
+                              out_cb, out_argc);
+    *in = JS_UNDEFINED;
+    if (r > 0) return r;
+    JS_FreeValue(cctx, *ev);
+    *ev = JS_UNDEFINED;
+    return 0;
+}
+
 static int js_unload_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     UnloadState *s = st;
@@ -653,11 +681,11 @@ static int js_unload_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
 
     DCHECK(window_proxy_is(proxy), "§7.5.9's unload task was given something that is not a WindowProxy");
     if (s->hdr.stage == UNLOAD_ENTER) {
-        s->ev = JS_UNDEFINED;
+        s->ev = s->vis = JS_UNDEFINED;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         s->fphase = 0;
         s->showing = 0;
-        STEP_GOTO(s->hdr.stage, UNLOAD_PAGEHIDE, &s->fphase, NULL);
+        STEP_GOTO(s->hdr.stage, UNLOAD_HIDE_FIRST, &s->fphase, NULL);
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
         /* STEPS 9 AND 10: salvageable becomes false (see UNLOAD_SALVAGEABLE), and then — only if the document
@@ -672,8 +700,13 @@ static int js_unload_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
                fired beforeunload, visibilitychange (hidden), then pagehide reading "hidden" (the lane measurement
                in the commit), where step 10.3 comes after step 10.2. */
             if (traversable_closing(ctx, proxy))
-                page_visibility_update(cctx, true);
+                s->vis = hide_event(cctx);
         }
+    }
+    if (s->hdr.stage == UNLOAD_HIDE_FIRST) {
+        if ((r = hide_fire_run(cctx, &s->fphase, STEP_CB(s->cb), &s->vis, &cb_result, out_cb, out_argc)) > 0)
+            return r;
+        STEP_GOTO(s->hdr.stage, UNLOAD_PAGEHIDE, &s->fphase, NULL);
     }
     if (s->hdr.stage == UNLOAD_PAGEHIDE) {
         if (!JS_IsUndefined(s->ev)) {
@@ -690,7 +723,12 @@ static int js_unload_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
            cache on or off), on an iframe's removal or on a popup's close, in the measurement the commit
            records, where step 12 fires one at every document whose salvageable state is false. */
         if (s->showing && cctx)
-            page_visibility_update(cctx, true);
+            s->vis = hide_event(cctx);
+        STEP_GOTO(s->hdr.stage, UNLOAD_HIDE, &s->fphase, NULL);
+    }
+    if (s->hdr.stage == UNLOAD_HIDE) {
+        if ((r = hide_fire_run(cctx, &s->fphase, STEP_CB(s->cb), &s->vis, &cb_result, out_cb, out_argc)) > 0)
+            return r;
         STEP_GOTO(s->hdr.stage, UNLOAD_CLEANUP, &s->fphase, NULL);
         /* The flow is offered to the scheduler here rather than carried into the cleanup: the listeners that
            just ran are exactly when a sibling flow is most likely to have overtaken this one. */
@@ -723,13 +761,15 @@ static void js_unload_visit(JSContext *ctx, void *st, JSStepVisit *v)
     int k;
 
     v->val(ctx, &s->ev);
+    v->val(ctx, &s->vis);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
     document_abort_visit(ctx, &s->abort, v);
 }
 
 #define SELF_DESTROY_STAGES(X) \
-    X(SELF_PAGEHIDE, "Chrome 155's pagehide and visibilitychange at a document destroyed with no unload, as HTML " \
-                     "§7.5.9 unload a document steps 10.1-10.3 fire them") \
+    X(SELF_PAGEHIDE, "Chrome 155's pagehide at a document destroyed with no unload, as HTML §7.5.9 unload a " \
+                     "document steps 10.1-10.2 fire it") \
+    X(SELF_HIDE,     "Chrome 155's visibilitychange after it, as HTML §7.5.9 unload a document step 10.3 fires it") \
     X(SELF_DESTROY, "HTML §7.5.10 destroy a document and its descendants step 6 → destroy a Document, steps " \
                     "1-9, then report this destruction to the navigable that is waiting on it (step 5)")
 enum { SELF_DESTROY_STAGES(JS_STEP_STAGE_ENUM) };
@@ -740,6 +780,7 @@ typedef struct {
     uint8_t   fphase;
     bool      started;        /* `ev` and `cb` are initialized (the block starts zeroed) */
     JSValue   ev;             /* the pagehide, JS_UNDEFINED when none is due or once fired */
+    JSValue   vis;            /* the visibilitychange, likewise */
     EventFireCb cb;
     DocumentAbortRun abort;   /* destroy a Document's step 2 */
 } SelfDestroyState;
@@ -759,7 +800,7 @@ static int js_self_destroy_step(JSContext *ctx, void *st, JSValue cb_result, JSV
     if (s->hdr.stage == SELF_PAGEHIDE) {
         if (!s->started) {
             s->started = true;
-            s->ev = JS_UNDEFINED;
+            s->ev = s->vis = JS_UNDEFINED;
             STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
             if (cctx && document_page_showing(cctx)) {
                 document_page_showing_set(cctx, false);
@@ -772,8 +813,13 @@ static int js_self_destroy_step(JSContext *ctx, void *st, JSValue cb_result, JSV
             cb_result = JS_UNDEFINED;
             JS_FreeValue(cctx, s->ev);
             s->ev = JS_UNDEFINED;
-            page_visibility_update(cctx, true);
+            s->vis = hide_event(cctx);
         }
+        STEP_GOTO(s->hdr.stage, SELF_HIDE, &s->fphase, NULL);
+    }
+    if (s->hdr.stage == SELF_HIDE) {
+        if ((r = hide_fire_run(cctx, &s->fphase, STEP_CB(s->cb), &s->vis, &cb_result, out_cb, out_argc)) > 0)
+            return r;
         STEP_GOTO(s->hdr.stage, SELF_DESTROY, &s->fphase, &s->abort.fphase, NULL);
     }
     DCHECK(s->hdr.stage == SELF_DESTROY, "the destroy job resumed at a stage §7.5.10 does not have");
@@ -791,6 +837,7 @@ static void js_self_destroy_visit(JSContext *ctx, void *st, JSStepVisit *v)
 
     if (s->started) {
         v->val(ctx, &s->ev);
+        v->val(ctx, &s->vis);
         STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
     }
     document_abort_visit(ctx, &s->abort, v);
