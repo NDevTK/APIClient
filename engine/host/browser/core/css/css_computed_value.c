@@ -2908,8 +2908,7 @@ static char *css_cv_svg_paint(lxb_dom_element_t *el, CssPropertyId id, char *spe
         free(url);
         return spec;
     }
-    if (c.space == CSS_COLOR_SPACE_SRGB) css_color_serialize_srgb(&c, text);
-    else css_color_serialize_function(&c, text);
+    css_color_serialize_computed(&c, text);
     n = strlen(text);
     out = lexbor_malloc(keep + n + 1);
     CHECK(out != NULL, "cssom: OOM deriving a computed <paint>");
@@ -3749,8 +3748,7 @@ char *css_computed_value(lxb_dom_element_t *el, const char *name)
         char text[CSS_COLOR_FUNCTION_MAX];
 
         if (c.currentcolor) return css_cv_strdup("currentcolor");
-        if (c.color.space == CSS_COLOR_SPACE_SRGB) css_color_serialize_srgb(&c.color, text);
-        else css_color_serialize_function(&c.color, text);
+        css_color_serialize_computed(&c.color, text);
         return css_cv_strdup(text);
     }
     if (shape != CSS_COMPUTED_SHAPE_TEXT) return css_cv_specified(el, name);
