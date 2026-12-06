@@ -91,7 +91,7 @@ static const char HTML_SCOPE[] =
     "['c1','c1o','c2','c2l','c3','c4','q1','q2','q4','q5','q6',\n"
     " 'sb','sb3','nc','nco','amp','rel1','rel2','imp','impp','impo'].forEach(function (id) {\n"
     "  o.push(id + '=' + z(id)); });\n"
-    "fetch('/api/scope?r=' + encodeURIComponent(o.join('_')) + '&d=' + encodeURIComponent(d.join('_')));\n"
+    "fetch('/api/atscope?r=' + encodeURIComponent(o.join('_')) + '&d=' + encodeURIComponent(d.join('_')));\n"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

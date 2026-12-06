@@ -31764,23 +31764,23 @@ TF_UNIT void probes_linknest(const char *js, Probe *tab, int *n) {
    declarations through CSSOM and the cascade answer what Chrome 155.0.8059.84 answers on the same page. */
 TF_UNIT void probes_scope(const char *js, Probe *tab, int *n) {
     const char *sc_why = NULL; int sc_tt = 1;
-    fold_row(&sc_tt, &sc_why, !!strstr(js, "\"/api/scope\""),
-             "NOT REACHED: no /api/scope record, so the `@scope` document never reported");
+    fold_row(&sc_tt, &sc_why, !!strstr(js, "\"/api/atscope\""),
+             "NOT REACHED: no /api/atscope record, so the `@scope` document never reported");
     fold_row(&sc_tt, &sc_why,
-             param_value_is(js, "/api/scope", "r",
+             param_value_is(js, "/api/atscope", "r",
                             "5_T_T_T_T_T_T_T_.foo%7C%3Ascope%20%3E%20.b_c1%3D1_c1o%3Dauto_c2%3D2_c2l%3Dauto_c3%3D3"
                             "_c4%3Dauto_q1%3D1_q2%3D2_q4%3D1_q5%3Dauto_q6%3Dauto_sb%3D1_sb3%3D2_nc%3D1_nco%3Dauto"
                             "_amp%3D5_rel1%3D6_rel2%3Dauto_imp%3D8_impp%3D9_impo%3Dauto"),
              "the `@scope` page's CSSOM or cascade answers differ from Chrome 155's: compare the reported `r` "
              "field by field with fixture/scope.h's order");
     fold_row(&sc_tt, &sc_why,
-             param_value_is(js, "/api/scope", "d",
+             param_value_is(js, "/api/atscope", "d",
                             "3TT_T_33_T_ok21_SyntaxError_SyntaxError_SyntaxError_SyntaxError_SyntaxError"
                             "_1px2px1px2px3px2px"),
              "the nested declarations rules' CSSOM, insertRule fallback or cascade answers differ from Chrome "
              "155's: compare the reported `d` field by field with fixture/scope.h's order");
     const Probe rows[] = {
-        { "css-scope", sc_tt, "/api/scope", SESS_EXPLORE, sc_why },
+        { "css-scope", sc_tt, "/api/atscope", SESS_EXPLORE, sc_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
