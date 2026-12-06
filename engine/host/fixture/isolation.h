@@ -11,7 +11,7 @@ static const char HTML_ISOLATION[] =
     "<!doctype html><html>"
     "<body>"
     "<script>var cfg = { admin: state.admin };"
-    "var delObj = { k: 'keepVAL' };"   /* a shared BASELINE object; a forked flow will DELETE its k -> must revert per-flow */
+    "var delObj = { k: 'keepVAL' }; var flocB = { b: 0 };"   /* a shared BASELINE object; a forked flow will DELETE its k -> must revert per-flow */
     "var rx = { _f: 'base' };"   /* a reactive-framework style object: `flag` is an ACCESSOR backed by _f (Vue does exactly this) */
     "Object.defineProperty(rx, 'flag', { get: function(){ return this._f; }, set: function(v){ this._f = v; }, configurable: true });"
     /* THE WEAK COLLECTIONS ARE MINTED HERE, BEFORE THE DOCUMENT'S FIRST FORK, so their four rows are about
@@ -96,12 +96,12 @@ static const char HTML_ISOLATION[] =
        `JS_ObjFlowGen(o) > d->fork_gen` holds in both, and cow.c's flow-private skip returns before any
        capture. So the row measures that both arms reach this statement; each arm reads back only its own
        write, so it could not see a leak either.
-       NAMED RESIDUAL. Not covered: that a flow-private object's writes are skipped rather than captured, the
-       "only shared baseline state is captured" invariant, which has no row. The next diff builds a count
-       asserting that a flow-private write adds no delta entry, a fact about the delta's size rather than an
-       emitted value. Its absence shows as a delta that grows with a loop body's per-iteration transients
-       rather than with shared state touched, observed in the entry count a flow parks with. */
-    "function floc(){ var o = { x: 'base' }; if (cfg.admin) { o.x = 'flocADMIN'; } else { o.x = 'flocPUBLIC'; } fetch('/api/floc?x=' + o.x); } floc();"
+       `priv` counts what the arm's writes to `o` added to its delta head (cowHeadEntries, test_forced.c), 0 when
+       they are skipped; `pub` counts one write to the baseline `flocB`, which nothing else writes, the positive control. No fork stands
+       between the three reads, since the `if` is refined. */
+    "function floc(){ var n0 = cowHeadEntries(); var o = { x: 'base' }; if (cfg.admin) { o.x = 'flocADMIN'; } else { o.x = 'flocPUBLIC'; } o.y = o.x; var n1 = cowHeadEntries();"
+    " flocB.b = 1; var n2 = cowHeadEntries();"
+    " fetch('/api/floc?x=' + o.x + '&priv=' + (n1 - n0) + '&pub=' + (n2 > n1 ? 'grew' : 'flat')); } floc();"
     "[1,2].forEach(function(e){ var w = cfg.admin ? 'feADMIN' : 'fePUBLIC'; fetch('/api/fefork?e=' + e + w); });"   /* CONCOLIC branch INSIDE a forEach callback: forks DEEP (chain base->iter-callback). clone_deep_flow must clone the callback frame's cont_state (JSArrayEvery) so the sibling continues the iteration independently -> both feADMIN and fePUBLIC over elements 1 AND 2 */
     /* SHARED-ARRAY append isolation over the BASELINE `pfa` minted in the first <script> — see the paragraph
        there for why it may not be minted on this line, and for the read of `decide_arm` that settles it. The

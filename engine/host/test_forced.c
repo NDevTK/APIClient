@@ -757,6 +757,17 @@ static JSValue js_child_realm_count(JSContext *ctx, JSValueConst this_val, int a
     return JS_NewInt32(ctx, navigable_realm_count());
 }
 
+/* The running flow's delta head's entry count (solver/cow.h's cow_entry_count): what a statement adds to it is what
+   that statement captured, so a write to an object the flow created after its fork adds nothing. */
+static JSValue js_cow_head_entries(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    const CowDelta *d = cow_current();
+
+    (void)this_val; (void)argc; (void)argv;
+    DCHECK(d != NULL, "cowHeadEntries was called with no capture route current — page code runs inside a flow's "
+                      "step, whose delta is the route");
+    return JS_NewInt32(ctx, cow_entry_count(d, NULL));
+}
+
 /* the DOM READ host-edge: the LAST child's data-mark — the CURRENT flow's view of the tree (per-flow). */
 static JSValue js_last_child_mark(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     lxb_dom_element_t *body = tf_body();
@@ -11933,6 +11944,7 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
        wrong door and the step member is the only part that was wanted. Nothing about the object changes. */
     tf_global_define(ctx, g, "appendChild", idl_step_function(ctx, "appendChild", g_id_append_child));
     tf_global_define(ctx, g, "lastChildMark", JS_NewCFunction(ctx, js_last_child_mark, "lastChildMark", 0));   /* DOM node read */
+    tf_global_define(ctx, g, "cowHeadEntries", JS_NewCFunction(ctx, js_cow_head_entries, "cowHeadEntries", 0));
     tf_global_define(ctx, g, "gcNow", JS_NewCFunction(ctx, js_gc_now, "gcNow", 0));   /* a collection at a known point */
     tf_global_define(ctx, g, "sellInStep", JS_NewCFunction(ctx, js_sell_in_step, "sellInStep", 0));   /* an in-step sale */
     tf_global_define(ctx, g, "childRealmCount", JS_NewCFunction(ctx, js_child_realm_count, "childRealmCount", 0));
@@ -17437,6 +17449,16 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
     /* THE SUBJECT NAMES WHAT A 0 HERE WOULD MEAN AND NO LONGER NAMES A CAPTURE, because this row cannot be
        about one: its object is flow-PRIVATE in both arms (the statement says why), so no capture runs under
        it and a leak has nothing to travel through. Both arms reaching their own fetch is what it establishes. */
+    /* THE COUNTED HALF: what each arm's flow-private writes added to its delta head (`priv`, the negative control,
+       0 when they are skipped) and what one write to a baseline object added (`pub`, the positive control). */
+    const char *floc_count_why = NULL;
+    int floc_count = 1;
+    fold_row(&floc_count, &floc_count_why, param_value_only(js, "/api/floc", "pub", "grew"),
+             "a write to the baseline object flocB added no entry to the writing flow's delta head, or no arm "
+             "reached /api/floc: the positive control did not count a capture");
+    fold_row(&floc_count, &floc_count_why, param_value_only(js, "/api/floc", "priv", "0"),
+             "writes to an object the flow created after its fork added entries to its delta head: cow.c captured "
+             "flow-private state, which no other world can read");
     const char *floc_iso_why = NULL;
  int floc_iso = 1;
     FORK_ROW(js, &floc_iso, &floc_iso_why, "/api/floc", "x",
@@ -18203,6 +18225,7 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
         { "delete-iso", delete_iso, "/api/tok", SESS_EXPLORE, delete_iso_why },
         { "global-delete", global_delete, "/api/gdel", SESS_EXPLORE, global_delete_why },
         { "floc-iso", floc_iso, "/api/floc", SESS_EXPLORE, floc_iso_why },
+        { "floc-skips-private", floc_count, "/api/floc", SESS_EXPLORE, floc_count_why, .gate = "floc-iso" },
         { "pushfork", pushfork_tt, "/api/pushfork", SESS_EXPLORE, pushfork_why },
         { "mapfork", mapfork_tt, "/api/mapfork", SESS_EXPLORE, mapfork_why },
         { "fefork", fefork_tt, "/api/fefork", SESS_EXPLORE, fefork_why },
