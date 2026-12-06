@@ -179,6 +179,11 @@
 #include "solver/solve.h"
 #include "solver/recipe.h"   /* the refire document reads its finding's recipe back */
 #include "solver/env_record.h"   /* `--environment`: a run handed an earlier run's environment */
+
+/* The platform the fixtures run under (solver/env_record.h's ENV_PLATFORM): one row on every vehicle and every
+   machine, as the modelled display is one display, so the native and WASM builds' answers compare and a
+   fixture's expected user agent is the row it was written against. */
+#define TF_PLATFORM "linux-x86_64"
 #include "solver/cold.h"      /* the cross-session tier: this host's residue, and what a resume rebuilt */
 #include "solver/dom_cow.h"   /* dom_attr_capture — the DOM write host-edge records into the per-flow DOM delta */
 #include "solver/attr_shadow.h"   /* the (element, slot) taint shadow — freed with the frontier at teardown */
@@ -54855,6 +54860,8 @@ TF_UNIT int abi_main(int argc, char **argv)
                       "wrote the record, and the trailing value crossed to a reader that never looks at it. "
                       "trailing=[%s]", p ? p : "");
 
+    /* The fixtures' platform, which the realm qjs_init builds reads (solver/env_record.h's ENV_PLATFORM). */
+    env_record_adopt("platform", 0, TF_PLATFORM);
     /* HTML §7.5.1 "Shared document creation infrastructure"'s Document, out of the eighteen facts a document
        arrival carries — every one of them now stated by the party that HAS it. This document's OWN policy is
        not on that list at all: it arrives in the header block above, where a server put it. */
@@ -55823,6 +55830,13 @@ int main(int argc, char **argv) {
                               grammar fixture above, because what it adds is the two rules that need a NODE:
                               Namespaces §6 expansion at the depth an element stands at, and §6.3 over a whole
                               tag's expanded names. Both of §6.3's worked examples, the illegal and the legal. */
+    /* The environment before the first realm, which reads the platform: an earlier run's `environment`
+       document (solver/env_record.h), from which this run answers every value it names rather than drawing
+       one, as engine/determinism.mjs asks whether a run is a function of its inputs; and, where that states
+       none, the fixtures' platform, as a host states its own. */
+    const char *environment_path = arg_val(argc, argv, "--environment");
+    if (environment_path) tf_environment_adopt(environment_path);
+    if (!env_record_stated(ENV_PLATFORM)) env_record_adopt("platform", 0, TF_PLATFORM);
     rt = JS_NewRuntime();
     JS_SetMaxStackSize(rt, 4 * 1024 * 1024);   /* align quickjs's overflow check with the emcc 8MB wasm stack */
     JSContext *ctx = JS_NewContext(rt);
@@ -55910,10 +55924,6 @@ int main(int argc, char **argv) {
     /* A recipe in hex, as a finding of an earlier `--doc refire` run states it: this run is a fresh instance
        whose only member is that recipe, under TF_REFIRE_FRESH. */
     const char *refire_recipe_path = arg_val(argc, argv, "--refire-recipe");
-    /* An earlier run's `environment` document (solver/env_record.h): this run answers every environment value
-       from it rather than drawing one, which is how engine/determinism.mjs asks whether a run is a function of
-       its inputs. */
-    const char *environment_path = arg_val(argc, argv, "--environment");
     int cold_doc = (cold_park_path || cold_resume_path || cold_whole_path) ? 1 : 0;
     char *cold_residue = NULL;
     /* ONE OF THE TWO PER INVOCATION. The product's steady state is a session that resumes a residue AND
@@ -56237,8 +56247,6 @@ int main(int argc, char **argv) {
                "the fixture's recipe was refused as a frontier member: %s", why);
         free(text);
     }
-    /* An earlier run's environment, before the root's cookies: a field with an expiry reads the clock. */
-    if (environment_path) tf_environment_adopt(environment_path);
     /* The root document's own response's Set-Cookie, received at the baseline before any script runs, as
        main.c's qjs_receive_cookies hands an instance its root's fields after qjs_init. */
     {

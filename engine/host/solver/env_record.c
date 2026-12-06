@@ -6,6 +6,7 @@
 #include "check.h"
 #include "cutils.h"   /* js__gettimeofday_us: the wall clock, read only under env_record_draw */
 #include "core/frame/display.h"   /* the display's forms and the modelled display's draws */
+#include "core/frame/navigator.h" /* the platform row's form and its draw */
 #include "solver/concolic.h"   /* the running flow's read bits ride its constraint blob */
 #include "solver/env_record.h"
 #include "solver/flow.h"       /* flow_running: whose path a read is */
@@ -73,6 +74,7 @@ static const struct {
     [ENV_SCREEN_AVAILABLE_RECT] = { "screen-available-rect", display_rect_form,
                                     display_draw_screen_available_rect, 0 },
     [ENV_SCREEN_DEPTH] = { "screen-depth", display_depth_form, display_draw_screen_depth, 0 },
+    [ENV_PLATFORM] = { "platform", navigator_platform_form, navigator_platform_draw, 1 },
 };
 
 static EnvEntry *env_find(EnvApi api, uint32_t call) {

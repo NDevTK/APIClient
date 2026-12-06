@@ -28,6 +28,10 @@ typedef enum {
     ENV_SCREEN_RECT,
     ENV_SCREEN_AVAILABLE_RECT,
     ENV_SCREEN_DEPTH,
+    /* The platform the host presents, as the key of the followed Chromium's measured row for it (core/frame/
+       followed_chromium.h): the OS the host runs on, which decides the user agent and navigator.platform
+       (core/frame/navigator.c, their reader). Call 0 is the one reading; a host or a fixture harness states it. */
+    ENV_PLATFORM,
     ENV_API_N
 } EnvApi;
 

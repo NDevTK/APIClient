@@ -574,8 +574,9 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
         let _ = w.waker.send(waker);
         let (to_chrome, inputs) = w.chrome;
         let (to_zone, intents) = std::sync::mpsc::channel();
-        // Each surface's own world reads its own clock, drawn as the session's is.
-        let now = environment::wall_clock(std::time::SystemTime::now());
+        // Each surface's own world reads its own clock, drawn as the session's is, and the platform the host
+        // presents.
+        let now = environment::wall_clock(std::time::SystemTime::now()) + &environment::platform();
         let slots = w.environment.panel_slots;
         let panel = chrome::ChromeEngine {
             engine: engine.clone(),

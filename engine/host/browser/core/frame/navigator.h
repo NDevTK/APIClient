@@ -15,6 +15,12 @@
    realm's intrinsics are installed. */
 void navigator_init(JSContext *ctx);
 
+/* The environment record's `platform` API (solver/env_record.h): why `key` names no measured row of
+   core/frame/followed_chromium.h, or NULL when it names one; and its draw, which has nothing to read, since only
+   the host knows the OS it runs on, so an instance whose host stated no platform stops there. */
+const char *navigator_platform_form(const char *key);
+char *navigator_platform_draw(void);
+
 /* THIS REALM'S Navigator — for a component that owns a member ANOTHER standard declares on this interface and
    needs to say WHICH Navigator the call arrived on. It is the same object HTML §7.2.2 "The Window object"'s
    `navigator` hands the page — read from the one realm slot, never a second reference. OWNED.

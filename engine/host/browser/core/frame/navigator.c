@@ -68,19 +68,45 @@
 #include "core/locks/lock_manager.h"
 #include "core/permissions/permissions.h"
 #include "core/realm.h"
+#include "solver/env_record.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
-/* The followed Chromium's identity, the example for the environment members, from engine/followed_chromium.json,
-   which the host's User-Agent request field also reads. §8.10.1.1's appVersion getter steps are a substring of
-   it: "Let trail be the substring of userAgent that follows the `Mozilla/` prefix", which in Chrome mode is the
-   whole trail.
-   Named residual. Not covered: a host on an OS other than Linux x86_64, whose request fields present its own
-   OS's row of that file (host/zone/src/followed_chromium.rs) while this Navigator answers the Linux row. Next
-   diff: the host states its row in the environment every instance adopts and the engine answers that row. Its
-   absence shows as navigator.platform disagreeing with the Sec-CH-UA-Platform request field the host sends. */
-#define NAV_UA_PREFIX FOLLOWED_CHROMIUM_UA_PREFIX
-#define NAV_UA_REST   FOLLOWED_CHROMIUM_UA_REST
-#define NAV_UA        NAV_UA_PREFIX NAV_UA_REST
+/* The followed Chromium's identity on each OS it was measured on, the example for the environment members, from
+   engine/followed_chromium.json, whose row for the OS the host runs on its User-Agent request field also reads
+   (host/zone/src/followed_chromium.rs). The host states that row's key as the environment's `platform`.
+   §8.10.1.1's appVersion getter steps are a substring of the user agent: "Let trail be the substring of
+   userAgent that follows the `Mozilla/` prefix", which in Chrome mode is the whole trail. */
+typedef struct {
+    const char *key;
+    const char *ua_rest;    /* the user agent after FOLLOWED_CHROMIUM_UA_PREFIX */
+    const char *platform;
+} NavPlatformRow;
+
+static const NavPlatformRow NAV_ROWS[] = {
+#define NAV_ROW(k, rest, plat) { (k), (rest), (plat) },
+    FOLLOWED_CHROMIUM_ROWS(NAV_ROW)
+#undef NAV_ROW
+};
+
+static const NavPlatformRow *nav_row(const char *key)
+{
+    for (size_t i = 0; i < sizeof NAV_ROWS / sizeof NAV_ROWS[0]; i++)
+        if (!strcmp(NAV_ROWS[i].key, key)) return &NAV_ROWS[i];
+    return NULL;
+}
+
+const char *navigator_platform_form(const char *key)
+{
+    return nav_row(key) ? NULL : "a platform engine/followed_chromium.json states no measured row for";
+}
+
+char *navigator_platform_draw(void)
+{
+    CHECK_FAIL("the host stated no platform: the user agent and navigator.platform are the followed Chromium's "
+               "row for the OS the host runs on, which only the host knows; state its key as `platform 0 <key>` "
+               "in the environment the instance adopts before qjs_init");
+    return NULL;
+}
 
 /* THE MEMBER LIST, IN ONE PLACE, because it is read THREE times — the magic a getter carries is an index into
    it, the per-realm record is filled at those indices, and the install walks it to define the accessors. Three
@@ -533,6 +559,8 @@ static void nav_env(JSContext *ctx, JSValueConst rec, int idx, JSValue example)
 static JSValue nav_build_values(JSContext *ctx)
 {
     JSValue rec = JS_NewArray(ctx), langs, lang;
+    const NavPlatformRow *row;
+    char ua[256];
     int i;
 
     CHECK(!JS_IsException(rec), "the Navigator member record could not be allocated");
@@ -547,16 +575,21 @@ static JSValue nav_build_values(JSContext *ctx)
     nav_put(ctx, rec, NAV_VENDOR,        JS_NewString(ctx, "Google Inc."));
 
     /* ---- ENVIRONMENT: concolic, example = what a real Chrome answers ---- */
+    /* The host's platform, which its environment states and the form checked names a measured row. */
+    env_record_note_read(ENV_PLATFORM);
+    row = nav_row(env_record_answer(ENV_PLATFORM, 0));
+    DCHECK(row != NULL, "the environment record answered a platform its form refuses");
+    CHECK(snprintf(ua, sizeof ua, "%s%s", FOLLOWED_CHROMIUM_UA_PREFIX, row->ua_rest) < (int)sizeof ua,
+          "a measured user agent longer than Navigator's buffer");
     /* §8.10.1.1's appVersion steps return the empty string unless the user agent starts with `Mozilla/5.0 (`,
-       and the trail after `Mozilla/` otherwise. The example below IS that trail, so the modelled user agent has
-       to satisfy the test the steps make of it — asserted here rather than left to whoever edits the string. */
-    DCHECK(strncmp(NAV_UA, "Mozilla/5.0 (", 13) == 0,
-           "§8.10.1.1's appVersion getter returns the EMPTY STRING for a user agent that does not start with "
-           "`Mozilla/5.0 (`, and this file's example is the trail after `Mozilla/` — so a modelled user agent "
-           "that fails the test would make appVersion answer a substring the spec says is not its value");
-    nav_env(ctx, rec, NAV_USER_AGENT,  JS_NewString(ctx, NAV_UA));
-    nav_env(ctx, rec, NAV_APP_VERSION, JS_NewString(ctx, NAV_UA_REST));
-    nav_env(ctx, rec, NAV_PLATFORM,    JS_NewString(ctx, FOLLOWED_CHROMIUM_PLATFORM));
+       and the trail after `Mozilla/` otherwise. The example below is that trail, so the measured user agent has
+       to satisfy the test the steps make of it. */
+    DCHECK(strncmp(ua, "Mozilla/5.0 (", 13) == 0,
+           "a measured user agent does not start with `Mozilla/5.0 (`, so §8.10.1.1's appVersion is the empty "
+           "string and not the trail this file answers");
+    nav_env(ctx, rec, NAV_USER_AGENT,  JS_NewString(ctx, ua));
+    nav_env(ctx, rec, NAV_APP_VERSION, JS_NewString(ctx, row->ua_rest));
+    nav_env(ctx, rec, NAV_PLATFORM,    JS_NewString(ctx, row->platform));
     nav_env(ctx, rec, NAV_ON_LINE,     JS_TRUE);
     nav_env(ctx, rec, NAV_COOKIE_ENABLED,    JS_TRUE);
     nav_env(ctx, rec, NAV_PDF_VIEWER_ENABLED, JS_TRUE);

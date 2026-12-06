@@ -898,7 +898,8 @@ impl Session {
             addresses: BTreeMap::new(),
             provision_askers: BTreeMap::new(),
             web_test: None,
-            environment: environment::wall_clock(std::time::SystemTime::now()),
+            environment: environment::wall_clock(std::time::SystemTime::now())
+                + &environment::platform(),
             gone: Vec::new(),
         }
     }

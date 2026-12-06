@@ -4,7 +4,10 @@
 #define APICLIENT_FOLLOWED_CHROMIUM_H
 
 #define FOLLOWED_CHROMIUM_UA_PREFIX "Mozilla/"
-#define FOLLOWED_CHROMIUM_UA_REST "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
-#define FOLLOWED_CHROMIUM_PLATFORM "Linux x86_64"
+/* Each measured platform row: X(key, the user agent after "Mozilla/", navigator.platform). */
+#define FOLLOWED_CHROMIUM_ROWS(X) \
+    X("linux-x86_64", "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36", "Linux x86_64") \
+    X("windows-x86_64", "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36", "Win32") \
+    X("macos-arm64", "5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36", "MacIntel")
 
 #endif

@@ -22,6 +22,16 @@ pub fn wall_clock(now: SystemTime) -> String {
     format!("wall-clock 0 {ms}\n")
 }
 
+/// The platform the host presents, as the `platform` line: the key of the followed Chromium's measured row for
+/// the OS it runs on (apiclient_zone::followed_chromium), so every instance's Navigator answers the identity its
+/// request fields carry.
+pub fn platform() -> String {
+    format!(
+        "platform 0 {}\n",
+        apiclient_zone::followed_chromium::PLATFORM
+    )
+}
+
 /// The recorded environment in the file at `path`: a run's result's `environment` as `api call value` lines, each
 /// ending in a newline. Each line's form is the engine's to judge (env_record.c's env_record_refusal), which
 /// refuses the instance on the first it cannot adopt.
