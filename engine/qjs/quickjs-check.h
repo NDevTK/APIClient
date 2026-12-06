@@ -113,7 +113,9 @@ static inline void apiclient_qjs_reason_mark(char *r, int n)
            " [reason truncated: %u of %d bytes]", (unsigned) k, n);
 }
 
-#if defined(APICLIENT_DEV) && APICLIENT_DEV == 0
+#if defined(APICLIENT_DCHECK_AUDIT) && APICLIENT_DCHECK_AUDIT
+#include "quickjs-dcheck-audit.h"   /* engine/dcheckgate.mjs's compile: each dev-only expression a marked region */
+#elif defined(APICLIENT_DEV) && APICLIENT_DEV == 0
 /* A release DFAIL records its construct as reached and continues, as engine/host/check.h's does. */
 #define DFAIL(msg)         APICLIENT_GAP_REACH((msg))
 #define DCHECK(cond, msg)  ((void)0)
@@ -177,6 +179,7 @@ static inline void apiclient_qjs_reason_mark(char *r, int n)
    ships, an unflushed stdout here discarded the whole of whatever a run had emitted, every time the engine
    refused something — which is §MEASURE-WHAT-THE-SHIPPED-PATH-WRITES exactly: the path that matters is the
    one nothing was watching. */
+#if !(defined(APICLIENT_DCHECK_AUDIT) && APICLIENT_DCHECK_AUDIT)
 #define CHECK_FAIL(msg)    do { fflush(stdout); \
                                 fprintf(stderr, "@E %s (%s:%d)\n", (msg), __FILE__, __LINE__); \
                                 abort(); } while (0)
@@ -188,5 +191,6 @@ static inline void apiclient_qjs_reason_mark(char *r, int n)
             snprintf(apiclient_qjs_c_, APICLIENT_QJS_REASON_CAP, __VA_ARGS__)); \
         CHECK_FAIL(apiclient_qjs_c_); \
     } } while (0)
+#endif
 
 #endif /* QUICKJS_CHECK_H */
