@@ -12,7 +12,9 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key as LogicalKey, KeyCode, KeyLocation, NamedKey, PhysicalKey};
 use winit::monitor::MonitorHandle;
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{Window, WindowId};
 
 /// The window the host opens, maximised on the primary monitor.
@@ -117,13 +119,26 @@ pub enum Input {
         pressed: bool,
         modifiers: Modifiers,
     },
-    /// Text the person typed, as the platform's input method composed it.
-    Text(String),
-    /// A key with no text, by its UI Events `KeyboardEvent.key` value (`Enter`, `Backspace`, `ArrowLeft`).
-    Key {
-        key: String,
-        pressed: bool,
-    },
+    Key(Key),
+}
+
+/// A key the person pressed or released, in the terms UI Events §3.5.1 Interface KeyboardEvent states it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub pressed: bool,
+    /// The key value (UI Events KeyboardEvent key Values), with the modifiers applied.
+    pub key: String,
+    /// The code value (UI Events KeyboardEvent code Values) of the physical key.
+    pub code: String,
+    /// UI Events §3.5.2 Keyboard Event Key Location's constant.
+    pub location: u32,
+    pub repeat: bool,
+    pub modifiers: Modifiers,
+    /// UI Events §7.3.1 How to determine keyCode for keydown and keyup events.
+    pub key_code: u32,
+    /// The text the press enters, as Chrome's key handling hands it on: "" for a release and for a press that
+    /// enters none.
+    pub text: String,
 }
 
 /// What the zone's UI does with the window. Every method runs on the event loop's thread.
@@ -292,22 +307,7 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                     modifiers: self.modifiers,
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
-                let pressed = event.state == ElementState::Pressed;
-                match (&event.text, &event.logical_key) {
-                    (Some(t), _) if pressed && !t.chars().any(char::is_control) => {
-                        Input::Text(t.to_string())
-                    }
-                    (_, winit::keyboard::Key::Named(n)) => match named_key(*n) {
-                        Some(key) => Input::Key {
-                            key: key.to_owned(),
-                            pressed,
-                        },
-                        None => return,
-                    },
-                    _ => return,
-                }
-            }
+            WindowEvent::KeyboardInput { event, .. } => Input::Key(key_of(&event, self.modifiers)),
             _ => return,
         };
         self.shell.input(input);
@@ -317,24 +317,155 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
     }
 }
 
-/// The UI Events `key` value of a named key this host acts on.
-fn named_key(n: winit::keyboard::NamedKey) -> Option<&'static str> {
-    use winit::keyboard::NamedKey as K;
-    Some(match n {
-        K::Enter => "Enter",
-        K::Backspace => "Backspace",
-        K::Delete => "Delete",
-        K::Escape => "Escape",
-        K::Tab => "Tab",
-        K::ArrowLeft => "ArrowLeft",
-        K::ArrowRight => "ArrowRight",
-        K::ArrowUp => "ArrowUp",
-        K::ArrowDown => "ArrowDown",
-        K::Home => "Home",
-        K::End => "End",
-        K::F12 => "F12",
-        _ => return None,
-    })
+/// The person's key as UI Events states it.
+fn key_of(event: &winit::event::KeyEvent, modifiers: Modifiers) -> Key {
+    let pressed = event.state == ElementState::Pressed;
+    // Chrome 155 under X11, keys through XTEST: keypress (so text) for printable keys and Enter, none for
+    // Backspace, Tab, Escape or Delete, nor for a press with Control held (ctrl+a).
+    let text = match &event.text {
+        Some(t) if pressed && !modifiers.control && !modifiers.meta => {
+            if t.as_str() == "\r" || !t.chars().any(char::is_control) {
+                t.to_string()
+            } else {
+                String::new()
+            }
+        }
+        _ => String::new(),
+    };
+    let code = match event.physical_key {
+        PhysicalKey::Code(c) => code_value(c),
+        PhysicalKey::Unidentified(_) => "Unidentified".to_owned(),
+    };
+    Key {
+        pressed,
+        key: key_value(&event.logical_key),
+        key_code: legacy_key_code(&event.key_without_modifiers(), &code),
+        code,
+        location: match event.location {
+            KeyLocation::Standard => 0,
+            KeyLocation::Left => 1,
+            KeyLocation::Right => 2,
+            KeyLocation::Numpad => 3,
+        },
+        repeat: event.repeat,
+        modifiers,
+        text,
+    }
+}
+
+/// UI Events KeyboardEvent key Values: winit names its keys after them, but for the two winit's NamedKey
+/// documentation lists (its Super is the specification's Meta, and Space is identified by its character), and
+/// its legacy Meta, which is the specification's legacy Super.
+fn key_value(k: &LogicalKey) -> String {
+    match k {
+        LogicalKey::Character(c) => c.to_string(),
+        LogicalKey::Named(NamedKey::Space) => " ".to_owned(),
+        LogicalKey::Named(NamedKey::Super) => "Meta".to_owned(),
+        LogicalKey::Named(NamedKey::Meta) => "Super".to_owned(),
+        LogicalKey::Named(n) => format!("{n:?}"),
+        LogicalKey::Dead(_) => "Dead".to_owned(),
+        LogicalKey::Unidentified(_) => "Unidentified".to_owned(),
+    }
+}
+
+/// UI Events KeyboardEvent code Values: winit's KeyCode documentation lists its exceptions, SuperLeft and
+/// SuperRight for MetaLeft and MetaRight; its legacy Meta is the specification's legacy Super.
+fn code_value(c: KeyCode) -> String {
+    match c {
+        KeyCode::SuperLeft => "MetaLeft".to_owned(),
+        KeyCode::SuperRight => "MetaRight".to_owned(),
+        KeyCode::Meta => "Super".to_owned(),
+        c => format!("{c:?}"),
+    }
+}
+
+/// UI Events §7.3.1 How to determine keyCode for keydown and keyup events, over `unmodified`, the key the press
+/// gives without modifiers, and the physical key's `code`. Its step 5 conversion table is §7.3.4 Optionally
+/// fixed virtual key codes, its step 6 §7.3.3 Fixed virtual key codes, and its step 7 the Windows virtual key
+/// code of the remaining keys, which Chromium reports on every platform. Chrome 155 measured: Shift 16, Control
+/// 17, Enter 13, Escape 27, ArrowLeft 37, Delete 46, End 35, Space 32, letters their upper case.
+fn legacy_key_code(unmodified: &LogicalKey, code: &str) -> u32 {
+    if let LogicalKey::Character(s) = unmodified {
+        let mut chars = s.chars();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
+            // Steps 3 and 4.
+            if c.is_ascii_digit() || c.is_ascii_uppercase() {
+                return c as u32;
+            }
+            if c.is_ascii_lowercase() {
+                return c.to_ascii_uppercase() as u32;
+            }
+            // Step 5's §7.3.4 table, and Space from step 6's.
+            let fixed = match c {
+                ';' | ':' => 186,
+                '=' | '+' => 187,
+                ',' | '<' => 188,
+                '-' | '_' => 189,
+                '.' | '>' => 190,
+                '/' | '?' => 191,
+                '`' | '~' => 192,
+                '[' | '{' => 219,
+                '\\' | '|' => 220,
+                ']' | '}' => 221,
+                '\'' | '"' => 222,
+                ' ' => 32,
+                _ => 0,
+            };
+            if fixed != 0 {
+                return fixed;
+            }
+        }
+    }
+    if let LogicalKey::Named(n) = unmodified {
+        // Step 6's §7.3.3 table.
+        let fixed = match n {
+            NamedKey::Backspace => 8,
+            NamedKey::Tab => 9,
+            NamedKey::Enter => 13,
+            NamedKey::Shift => 16,
+            NamedKey::Control => 17,
+            NamedKey::Alt => 18,
+            NamedKey::CapsLock => 20,
+            NamedKey::Escape => 27,
+            NamedKey::Space => 32,
+            NamedKey::PageUp => 33,
+            NamedKey::PageDown => 34,
+            NamedKey::End => 35,
+            NamedKey::Home => 36,
+            NamedKey::ArrowLeft => 37,
+            NamedKey::ArrowUp => 38,
+            NamedKey::ArrowRight => 39,
+            NamedKey::ArrowDown => 40,
+            NamedKey::Delete => 46,
+            _ => 0,
+        };
+        if fixed != 0 {
+            return fixed;
+        }
+    }
+    // Step 7: the Windows virtual key codes (WinUser.h's VK_* values).
+    if let Some(n) = code.strip_prefix('F').and_then(|d| d.parse::<u32>().ok())
+        && (1..=24).contains(&n)
+    {
+        return 111 + n;
+    }
+    match code {
+        "Pause" => 19,
+        "PrintScreen" => 44,
+        "Insert" => 45,
+        "MetaLeft" => 91,
+        "MetaRight" => 92,
+        "ContextMenu" => 93,
+        "NumpadMultiply" => 106,
+        "NumpadAdd" => 107,
+        "NumpadSubtract" => 109,
+        "NumpadDecimal" => 110,
+        "NumpadDivide" => 111,
+        "NumLock" => 144,
+        "ScrollLock" => 145,
+        // Step 8.
+        _ => 0,
+    }
 }
 
 /// Opens the window `spec` names and runs its event loop on this thread until the person closes it. `make`

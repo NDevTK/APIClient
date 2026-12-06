@@ -188,6 +188,8 @@ pub enum Call {
     /// qjs_person_traverse: the person's back or forward button, a traversal of the presented traversable by a
     /// non-zero delta to an entry of its active document; after Begin.
     PersonTraverse(i32),
+    /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
+    PersonKey(PersonKey),
     /// qjs_apply_view_state: the zone's view state for the presented document, core/frame/view_state.h's
     /// records; after Begin.
     ApplyViewState(Vec<u8>),
@@ -198,6 +200,27 @@ pub enum Call {
     /// qjs_park_blob_put: a blob of the residue Begin takes, by its bytes; before Begin.
     ParkBlobPut(Vec<u8>),
 }
+
+/// A key the person pressed or released, in UI Events §3.5.1 Interface KeyboardEvent's terms: the key and code
+/// values, the location constant, the §7.3.1 legacy keyCode, the PERSON_KEY_* modifier bits held, and the text
+/// the press enters (empty for a release and for a press that enters none).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonKey {
+    pub pressed: bool,
+    pub key: Vec<u8>,
+    pub code: Vec<u8>,
+    pub text: Vec<u8>,
+    pub location: u32,
+    pub key_code: u32,
+    pub modifiers: u32,
+    pub repeat: bool,
+}
+
+/// PersonKey's modifier bits (engine/host/solver/engine.h's ENGINE_KEY_* values).
+pub const PERSON_KEY_SHIFT: u32 = 1;
+pub const PERSON_KEY_CONTROL: u32 = 2;
+pub const PERSON_KEY_ALT: u32 = 4;
+pub const PERSON_KEY_META: u32 = 8;
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
 pub const IDENTITY: usize = 8;
@@ -261,6 +284,7 @@ impl Call {
             | Call::SetPopupsAllowed
             | Call::PersonClick { .. }
             | Call::PersonTraverse(_)
+            | Call::PersonKey(_)
             | Call::ApplyViewState(_)
             | Call::ParkBlobPut(_)
             | Call::RequestPark => AnswerType::Unit,
@@ -494,6 +518,7 @@ const PARK_BLOB_PUT: u8 = 50;
 const PERSON_TRAVERSE: u8 = 51;
 const PERSON_RESIZE: u8 = 52;
 const PAINT_DOCUMENT: u8 = 53;
+const PERSON_KEY: u8 = 54;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -743,6 +768,18 @@ impl Call {
                 w.u64(i64::from(*delta) as u64);
                 w.frame()
             }
+            Call::PersonKey(k) => {
+                let mut w = Writer::new(PERSON_KEY);
+                w.u8(u8::from(k.pressed));
+                w.bytes(&k.key);
+                w.bytes(&k.code);
+                w.bytes(&k.text);
+                w.u64(u64::from(k.location));
+                w.u64(u64::from(k.key_code));
+                w.u64(u64::from(k.modifiers));
+                w.u8(u8::from(k.repeat));
+                w.frame()
+            }
             Call::ApplyViewState(b) => one(APPLY_VIEW_STATE, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
             Call::ParkBlob(i) => {
@@ -975,6 +1012,28 @@ impl Call {
                 screen_x: f64::from_bits(r.u64()?),
                 screen_y: f64::from_bits(r.u64()?),
             },
+            PERSON_KEY => {
+                let flag = |r: &mut Reader<'_>, what: &str| match r.u8()? {
+                    0 => Ok(false),
+                    1 => Ok(true),
+                    t => Err(Malformed(format!("a person's key's {what} flag of {t}"))),
+                };
+                let small = |r: &mut Reader<'_>, what: &str| {
+                    let v = r.u64()?;
+                    u32::try_from(v)
+                        .map_err(|_| Malformed(format!("a person's key's {what} of {v}")))
+                };
+                Call::PersonKey(PersonKey {
+                    pressed: flag(&mut r, "pressed")?,
+                    key: r.bytes()?,
+                    code: r.bytes()?,
+                    text: r.bytes()?,
+                    location: small(&mut r, "location")?,
+                    key_code: small(&mut r, "keyCode")?,
+                    modifiers: small(&mut r, "modifiers")?,
+                    repeat: flag(&mut r, "repeat")?,
+                })
+            }
             PERSON_TRAVERSE => {
                 let delta = r.u64()? as i64;
                 match i32::try_from(delta) {
@@ -1412,6 +1471,16 @@ mod tests {
             Call::SetPopupsAllowed,
             Call::AdoptEnvironment(b"viewport-size 0 1280,720".to_vec()),
             Call::PersonResize(b"viewport-size 1 800,600\nwindow-rect 1 0,0,800,674\n".to_vec()),
+            Call::PersonKey(PersonKey {
+                pressed: true,
+                key: b"q".to_vec(),
+                code: b"KeyQ".to_vec(),
+                text: b"q".to_vec(),
+                location: 0,
+                key_code: 81,
+                modifiers: PERSON_KEY_SHIFT,
+                repeat: false,
+            }),
             Call::PersonClick {
                 doc: b"d1.1-00112233aabbccdd".to_vec(),
                 client_x: 12.5,

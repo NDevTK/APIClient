@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use apiclient_compositor::{Frame, Layer, compose, split};
 use apiclient_sandbox::pump::Waker;
-use apiclient_window::{Button, Display, Input, Rect, Shell};
+use apiclient_window::{Button, Display, Input, Key, Rect, Shell};
 
 use crate::chrome::ChromeInput;
 use crate::chrome_document::ChromeState;
@@ -36,10 +36,8 @@ pub enum PersonAct {
         client: (f64, f64),
         screen: (f64, f64),
     },
-    /// Text the person typed, as the platform's input method composed it.
-    Text(String),
-    /// A key with no text pressed, by its UI Events `KeyboardEvent.key` value.
-    Key(String),
+    /// A key pressed or released: the omnibox's while it is edited, else the page's focused element's.
+    Key(Key),
     /// The page's area changed size or the window moved: the display's reading `call` (environment.rs's
     /// `reading`), whose viewport is the page's area, the person's `call`-th since the window opened.
     Resize { call: u32, reading: String },
@@ -342,7 +340,8 @@ impl Ui {
 impl Shell for Ui {
     /// A primary press and release over the page's area is a click at the release's point, the press and the
     /// release being one act (core/input/mouse_event_manager.c's residual: press and release as two tasks); over
-    /// the chrome's band it is the chrome's. Typed text and keys go to the session, which owns the omnibox's edit.
+    /// the chrome's band it is the chrome's. Keys go to the session, which owns the omnibox's edit and hands the
+    /// rest to the page.
     fn input(&mut self, input: Input) {
         if self.confirming.is_some() {
             return self.confirming_input(input);
@@ -402,9 +401,8 @@ impl Shell for Ui {
                     screen: (inner.x + client.0, inner.y + band + client.1),
                 });
             }
-            Input::Text(t) => self.act(PersonAct::Text(t)),
-            Input::Key { key, pressed: true } => self.act(PersonAct::Key(key)),
-            Input::PointerButton { .. } | Input::Key { .. } => {}
+            Input::Key(k) => self.act(PersonAct::Key(k)),
+            Input::PointerButton { .. } => {}
         }
     }
 

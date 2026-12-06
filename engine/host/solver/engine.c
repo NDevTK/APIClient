@@ -1217,12 +1217,14 @@ int engine_held_open(void) { return g_referenced || g_presented; }
 int engine_presented(void) { return g_presented; }
 
 /* The acts the zone handed this instance of the person's world that no timeline has taken yet, oldest first: the
-   person's clicks (engine_person_click), which need no presented instance, and the zone's view state (engine_view_state), the person's history traversals
-   (engine_person_traverse) and resizes of the window (engine_person_resize). Input waiting for its task source's
+   person's clicks (engine_person_click), which need no presented instance, and the zone's view state
+   (engine_view_state), the person's history traversals (engine_person_traverse), resizes of the window
+   (engine_person_resize) and keys (engine_person_key). Input waiting for its task source's
    next task, not state of any flow, so it is held here until a timeline takes it into its own frame. A session
    that does not fork has one timeline per document, so each act is taken once. `records` is owned (malloc'd)
-   until the act is taken. */
-typedef enum { PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE } PresentedActKind;
+   until the act is taken, as are a key's strings. */
+typedef enum { PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY }
+    PresentedActKind;
 typedef struct {
     PresentedActKind kind;
     uint32_t doc;                                    /* a click's document */
@@ -1231,6 +1233,7 @@ typedef struct {
     size_t records_len;
     int32_t delta;                                   /* a traversal */
     uint32_t display_call;                           /* a resize: the display reading it moves to */
+    EngineKey key;                                   /* a key, its strings owned */
 } PresentedAct;
 static PresentedAct *g_presented_acts;
 static int g_presented_acts_n, g_presented_acts_cap;
@@ -9852,6 +9855,14 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     return 1;
 }
 
+/* The strings of a queued key, given back once its act is taken. */
+static void presented_key_free(EngineKey *k) {
+    free((char *)k->key);
+    free((char *)k->code);
+    free((char *)k->text);
+    k->key = k->code = k->text = NULL;
+}
+
 static JSContext *engine_act_realm(JSContext *ctx);
 
 /* The realm of document `doc` a click names, in the running timeline: the session page's navigable's active
@@ -9901,6 +9912,11 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         break;
     case PRESENTED_TRAVERSE:
         flow_install_base(f, doc, session_history_traverse_flow(doc, c.delta));
+        break;
+    case PRESENTED_KEY:
+        DFAIL("the person's key reached its task boundary, and no keyboard event manager fires its events — build "
+              "core/input/keyboard_event_manager.c");
+        presented_key_free(&c.key);
         break;
     case PRESENTED_RESIZE:
         DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)),
@@ -9959,6 +9975,19 @@ void engine_person_resize(uint32_t display_call) {
            "the person's resize was handed to an instance no window presents, or one whose session ended or forks — "
            "the zone hands the person's acts to the presented instance only");
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_RESIZE, .display_call = display_call });
+}
+
+void engine_person_key(const EngineKey *k) {
+    EngineKey own = *k;
+
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person's key was handed to an instance no window presents, or one whose session ended or forks — "
+           "the zone hands the person's acts to the presented instance only");
+    own.key = strdup(k->key);
+    own.code = strdup(k->code);
+    own.text = strdup(k->text);
+    CHECK(own.key && own.code && own.text, "engine: OOM queueing the person's key");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_KEY, .key = own });
 }
 
 void engine_person_traverse(int32_t delta) {
@@ -15550,7 +15579,10 @@ static int64_t engine_now_ms(void) { return engine_now_us() / 1000; }
 static void engine_session_close(void) {
     pick_ledger_close(g_step_work, g_flows_sold);
     /* Acts no timeline took before the session ended are dropped with it; a view state owns its records. */
-    for (int i = 0; i < g_presented_acts_n; i++) free(g_presented_acts[i].records);
+    for (int i = 0; i < g_presented_acts_n; i++) {
+        free(g_presented_acts[i].records);
+        if (g_presented_acts[i].kind == PRESENTED_KEY) presented_key_free(&g_presented_acts[i].key);
+    }
     free(g_presented_acts);
     g_presented_acts = NULL;
     g_presented_acts_n = g_presented_acts_cap = 0;

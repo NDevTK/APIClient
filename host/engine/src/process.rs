@@ -17,7 +17,7 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
 use super::abi::{InitFacts, RequestIdentity};
 use super::engine_process::switch_of;
-use super::protocol::{AnswerType, Call, Event, IDENTITY, Picture, frames_from_engine};
+use super::protocol::{AnswerType, Call, Event, IDENTITY, PersonKey, Picture, frames_from_engine};
 use super::spill_store::{DiskTier, SpillStore};
 
 /// What bounds one instance: a test input below what the zone computes, so pressure can be observed on a
@@ -767,6 +767,12 @@ impl EngineProcess {
     /// The profile's popups content setting allows popups; stated before `qjs_init`.
     pub fn qjs_set_popups_allowed(&mut self) -> Result<(), EngineFailure> {
         self.unit_call(Call::SetPopupsAllowed)
+    }
+
+    /// The person pressed or released a key in the window presenting the instance; between steps, after
+    /// `qjs_begin`.
+    pub fn qjs_person_key(&mut self, key: &PersonKey) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PersonKey(key.clone()))
     }
 
     /// The person clicked the instance's document named `doc` at a client point of its viewport, in CSS pixels,

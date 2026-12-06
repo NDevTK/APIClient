@@ -46,7 +46,7 @@ enum {
     K_SET_OBSERVED_WORLD, K_SET_PRESENTED,
     K_NOVELTY_LEARN = 40, K_NOVELTY_TAKE, K_RECORD_TAKE, K_LEVEL1_ACCOUNT,
     K_SET_POPUPS_ALLOWED = 44, K_ADOPT_ENVIRONMENT, K_PERSON_CLICK, K_APPLY_VIEW_STATE, K_PERSON_HIT_INTENT,
-    K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE, K_PERSON_RESIZE, K_PAINT_DOCUMENT,
+    K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE, K_PERSON_RESIZE, K_PAINT_DOCUMENT, K_PERSON_KEY,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -690,6 +690,21 @@ int engine_process_main(void)
                    "the zone handed a history traversal by %lld, which is no non-zero 32-bit delta",
                    (long long)delta);
             qjs_person_traverse((int)delta);
+            answer_unit();
+            break;
+        }
+        case K_PERSON_KEY: {
+            int pressed = take_flag(&c, "the person's key's pressed flag");
+            char *key = take_str(&c, "the person's key value"), *code = take_str(&c, "the person's code value");
+            char *text = take_str(&c, "the person's key text");
+            uint64_t v[3];
+
+            for (int i = 0; i < 3; i++) {
+                v[i] = take_u64(&c, "the person's key's location, keyCode or modifiers");
+                CHECKF(v[i] <= INT32_MAX, "the zone handed a key field of %llu", (unsigned long long)v[i]);
+            }
+            qjs_person_key(pressed, key, code, text, (int)v[0], (int)v[1], (int)v[2],
+                           take_flag(&c, "the person's key's repeat flag"));
             answer_unit();
             break;
         }

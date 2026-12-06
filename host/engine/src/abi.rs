@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use wasmtime::{Func, Instance, Store, Val};
 
 use super::instance::{EngineInstance, guest_address, spell, to_guest_i64};
-use super::protocol::{Grade, PaintLayer, Picture};
+use super::protocol::{Grade, PaintLayer, PersonKey, Picture};
 
 /// Every export the host calls, with its type.
 pub const EXPORTS: &[(&str, &str)] = &[
@@ -88,6 +88,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_traverse", "(i32)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
+    ("qjs_person_key", "(i32,i64,i64,i64,i32,i32,i32,i32)"),
     ("qjs_apply_view_state", "(i64)"),
     ("qjs_person_hit_intent", "i64()"),
 ];
@@ -659,6 +660,28 @@ impl EngineInstance {
         let mut r = [Val::I64(0)];
         self.call("qjs_person_hit_intent", &[], &mut r);
         self.string(guest_address(&r[0]))
+    }
+
+    /// qjs_person_key: the person pressed or released a key in the presented window.
+    pub fn qjs_person_key(&mut self, k: &PersonKey) {
+        let strs = [
+            self.str_arg(&k.key),
+            self.str_arg(&k.code),
+            self.str_arg(&k.text),
+        ];
+        let word = |v: u32| Val::I32(i32::from_ne_bytes(v.to_ne_bytes()));
+        let a = [
+            Val::I32(i32::from(k.pressed)),
+            strs[0],
+            strs[1],
+            strs[2],
+            word(k.location),
+            word(k.key_code),
+            word(k.modifiers),
+            Val::I32(i32::from(k.repeat)),
+        ];
+        self.call("qjs_person_key", &a, &mut []);
+        self.release_args(&strs);
     }
 
     /// qjs_person_resize: the person resized the presenting window, the display's next reading's lines;

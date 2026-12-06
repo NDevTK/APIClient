@@ -1364,6 +1364,25 @@ QJS_EXPORT void qjs_person_traverse(int delta)
     engine_person_traverse((int32_t)delta);
 }
 
+/* The person pressed (`pressed` 1) or released (0) a key in the window presenting this instance, solver/engine.h's
+   EngineKey members: queued for the top-level document's next task boundary (engine_person_key). Host time,
+   between steps, after qjs_begin. The zone composed the key, so its shape is asserted. */
+QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, const char *text, int location,
+                               int key_code, int modifiers, int repeat)
+{
+    EngineKey k = { .pressed = pressed != 0, .repeat = repeat != 0, .key = key, .code = code, .text = text,
+                    .location = (uint32_t)location, .key_code = (uint32_t)key_code, .modifiers = (uint32_t)modifiers };
+
+    DCHECK(g_begun && g_observed_world, "the person's key was handed to an instance that does not run the "
+                                        "person's world, or before its frontier was seeded");
+    CHECK(key != NULL && code != NULL && text != NULL, "qjs_person_key was handed no key, code or text");
+    DCHECKF((pressed == 0 || pressed == 1) && (repeat == 0 || repeat == 1) && location >= 0 && location <= 3 &&
+                key_code >= 0 && modifiers >= 0 && modifiers <= 15 && *key != '\0' && (pressed || *text == '\0'),
+            "the zone's key is not one UI Events states: pressed %d repeat %d location %d keyCode %d modifiers %d "
+            "key \"%s\" text \"%s\"", pressed, repeat, location, key_code, modifiers, key, text);
+    engine_person_key(&k);
+}
+
 /* The person resized the window presenting this instance: `lines` are the display's next reading, one
    `viewport-size k` and one `window-rect k` line (solver/env_record.h), adopted into the record and queued as the
    act moving the top-level traversable to reading k at its next task boundary (engine_person_resize). Answers ""

@@ -42,10 +42,13 @@ use url::Url;
 use apiclient_compositor::{Frame, Ink, flatten, surface_at};
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
-use apiclient_engine::protocol::{Grade, PaintLayer, Picture};
+use apiclient_engine::protocol::{
+    Grade, PERSON_KEY_ALT, PERSON_KEY_CONTROL, PERSON_KEY_META, PERSON_KEY_SHIFT, PaintLayer, PersonKey,
+    Picture,
+};
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::pump::{Next, Pump};
-use apiclient_window::Modifiers;
+use apiclient_window::{Key, Modifiers};
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{
     Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Marks, Pinned, Reach,
@@ -673,49 +676,44 @@ impl PageView {
         let _ = self.chrome.send(ChromeInput::State(self.shown.clone()));
     }
 
-    /// The person's key or text while the omnibox is edited, applied to the edit; the address it names once
-    /// `Enter` is pressed and the zone's omnibox reads one. Named residual. Not covered: a key or text while
-    /// nothing in the chrome is edited, which belongs to the page's focused element (UI Events §5 keyboard
-    /// events). Next diff builds the person's key as an act of the presented instance. How its absence would
-    /// show: typing into a page's form doing nothing.
+    /// The person's key press while the omnibox is edited, applied to the edit; the address it names once
+    /// `Enter` is pressed and the zone's omnibox reads one.
     fn edit(&mut self, act: &PersonAct) -> Option<String> {
         let Some((text, caret)) = &mut self.shown.editing else {
             return None;
         };
         let at = |t: &str, c: usize| t.char_indices().nth(c).map_or(t.len(), |(i, _)| i);
-        match act {
-            PersonAct::Text(typed) => {
+        let PersonAct::Key(k) = act else {
+            unreachable!("a click or a resize is the page's, never the omnibox's")
+        };
+        match k.key.as_str() {
+            "Backspace" if *caret > 0 => {
+                let i = at(text, *caret - 1);
+                text.remove(i);
+                *caret -= 1;
+            }
+            "Delete" if *caret < text.chars().count() => {
                 let i = at(text, *caret);
-                text.insert_str(i, typed);
-                *caret += typed.chars().count();
+                text.remove(i);
             }
-            PersonAct::Key(k) => match k.as_str() {
-                "Backspace" if *caret > 0 => {
-                    let i = at(text, *caret - 1);
-                    text.remove(i);
-                    *caret -= 1;
-                }
-                "Delete" if *caret < text.chars().count() => {
-                    let i = at(text, *caret);
-                    text.remove(i);
-                }
-                "ArrowLeft" => *caret = caret.saturating_sub(1),
-                "ArrowRight" => *caret = (*caret + 1).min(text.chars().count()),
-                "Home" => *caret = 0,
-                "End" => *caret = text.chars().count(),
-                "Escape" => self.shown.editing = None,
-                "Enter" => match omnibox::classify(text) {
-                    Typed::Navigate(u) => return Some(u.to_string()),
-                    Typed::Refused(why) => eprintln!(
-                        "[host] @OMNIBOXREFUSED {}",
-                        serde_json::json!({"text": text, "why": why})
-                    ),
-                },
-                _ => return None,
+            "ArrowLeft" => *caret = caret.saturating_sub(1),
+            "ArrowRight" => *caret = (*caret + 1).min(text.chars().count()),
+            "Home" => *caret = 0,
+            "End" => *caret = text.chars().count(),
+            "Escape" => self.shown.editing = None,
+            "Enter" => match omnibox::classify(text) {
+                Typed::Navigate(u) => return Some(u.to_string()),
+                Typed::Refused(why) => eprintln!(
+                    "[host] @OMNIBOXREFUSED {}",
+                    serde_json::json!({"text": text, "why": why})
+                ),
             },
-            PersonAct::Click { .. } | PersonAct::Resize { .. } => {
-                unreachable!("a click or a resize is the page's, never the omnibox's")
+            _ if !k.text.is_empty() => {
+                let i = at(text, *caret);
+                text.insert_str(i, &k.text);
+                *caret += k.text.chars().count();
             }
+            _ => return None,
         }
         self.show_state();
         None
@@ -1719,7 +1717,8 @@ impl Session {
     /// steps; one whose step is out takes them after it. An act given wakes a resting instance, since it is the
     /// person's answer to the wait. Named residual. Not
     /// covered: the solving trunk that re-executes the person's world taking the same acts as recorded inputs.
-    /// Next diff builds: each act recorded with its spec-level anchor (the target its hit test found) and answered
+    /// Next diff builds: each act recorded with its spec-level anchor (the target its hit test found, a key's
+    /// KeyboardEvent members and the focused area it reached) and answered
     /// to the trunk when its replay reaches the act. How its absence would show: the trunk's surface missing
     /// what a request the person's click made in their own world reached.
     fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) {
@@ -1757,10 +1756,18 @@ impl Session {
                 // Chromium binds F12 to the developer tools' toggle, which the browser handles before the page or
                 // the omnibox (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 155.0.8059.84);
                 // the solver panel stands where the developer tools dock.
-                PersonAct::Key(ref k) if k == "F12" => {
-                    v.toggle_panel(self.store.feed(), &self.zone)
+                PersonAct::Key(ref k) if k.key == "F12" => {
+                    if k.pressed {
+                        v.toggle_panel(self.store.feed(), &self.zone)
+                    }
                 }
-                PersonAct::Text(_) | PersonAct::Key(_) => typed = v.edit(&act).or(typed),
+                // While the omnibox is edited its edit takes the presses, and the releases reach nothing.
+                PersonAct::Key(ref k) if v.shown.editing.is_some() => {
+                    if k.pressed {
+                        typed = v.edit(&act).or(typed)
+                    }
+                }
+                PersonAct::Key(_) => v.owed.push_back((None, act)),
             }
         }
         let intents: Vec<(Intent, Modifiers)> =
@@ -1862,9 +1869,7 @@ impl Session {
                                 .qjs_person_resize(reading.as_bytes())?;
                         }
                     }
-                    PersonAct::Text(_) | PersonAct::Key(_) => {
-                        unreachable!("typing reaches the omnibox, never the owed clicks")
-                    }
+                    PersonAct::Key(k) => s.instances[i].process.qjs_person_key(&person_key(&k))?,
                 }
                 Ok(())
             });
@@ -4059,6 +4064,29 @@ fn absorb(store: &mut RecordStore, x: &mut Instance) -> Result<(), EngineFailure
         }
     }
     Ok(())
+}
+
+/// The person's key as the engine's ABI states it.
+fn person_key(k: &Key) -> PersonKey {
+    let m = &k.modifiers;
+    PersonKey {
+        pressed: k.pressed,
+        key: k.key.as_bytes().to_vec(),
+        code: k.code.as_bytes().to_vec(),
+        text: k.text.as_bytes().to_vec(),
+        location: k.location,
+        key_code: k.key_code,
+        modifiers: [
+            (m.shift, PERSON_KEY_SHIFT),
+            (m.control, PERSON_KEY_CONTROL),
+            (m.alt, PERSON_KEY_ALT),
+            (m.meta, PERSON_KEY_META),
+        ]
+        .iter()
+        .filter(|(held, _)| *held)
+        .fold(0, |bits, (_, bit)| bits | bit),
+        repeat: k.repeat,
+    }
 }
 
 #[cfg(test)]

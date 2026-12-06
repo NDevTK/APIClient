@@ -7,6 +7,7 @@
 #ifndef ENGINE_HOST_SOLVER_ENGINE_H
 #define ENGINE_HOST_SOLVER_ENGINE_H
 
+#include <stdbool.h>
 #include <stddef.h>   /* size_t: every program crosses this header as (text, length) */
 #include <stdint.h>   /* int64_t: EngineStepUnitRuns' `step_us` is a microsecond accumulator; included here so
                          its width does not depend on include order */
@@ -413,6 +414,22 @@ void engine_person_traverse(int32_t delta);
    which the record holds: queued for the document's next task boundary, where its timeline's top-level traversable
    moves to it. Host time, between steps; only for a presented instance (asserted). */
 void engine_person_resize(uint32_t display_call);
+/* A key the person pressed or released in the presented window, in UI Events §3.5.1 Interface KeyboardEvent's
+   terms: the key and code values, the §3.5.2 location constant, the §7.3.1 legacy keyCode, the ENGINE_KEY_*
+   modifiers held, whether it repeats, and the text the press enters ("" for a release and for a press that enters
+   none). The strings are NUL-terminated and borrowed. */
+#define ENGINE_KEY_SHIFT   1u
+#define ENGINE_KEY_CONTROL 2u
+#define ENGINE_KEY_ALT     4u
+#define ENGINE_KEY_META    8u
+typedef struct {
+    bool        pressed, repeat;
+    const char *key, *code, *text;
+    uint32_t    location, key_code, modifiers;
+} EngineKey;
+/* The person's key `k`, copied and queued for the document's next task boundary, where its timeline runs
+   core/input/keyboard_event_manager.h's key. Host time, between steps; only for a presented instance (asserted). */
+void engine_person_key(const EngineKey *k);
 /* Whether a peer's reference or a window's presentation keeps this instance's last timeline from finishing. */
 int  engine_held_open(void);
 /* Whether a window presents this instance's top-level traversable (engine_set_presented). */
