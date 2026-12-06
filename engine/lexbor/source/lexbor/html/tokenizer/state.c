@@ -305,6 +305,7 @@ lxb_html_tokenizer_state_data(lxb_html_tokenizer_t *tkz,
     }
 
     lxb_html_tokenizer_state_append_data_m(tkz, data);
+    lxb_html_tokenizer_state_text_chunk_end_m(tkz, end, false);
 
     return data;
 }
@@ -393,6 +394,7 @@ lxb_html_tokenizer_state_plaintext(lxb_html_tokenizer_t *tkz,
     }
 
     lxb_html_tokenizer_state_append_data_m(tkz, data);
+    lxb_html_tokenizer_state_text_chunk_end_m(tkz, end, true);
 
     return data;
 }
@@ -1688,6 +1690,7 @@ lxb_html_tokenizer_state_cdata_section(lxb_html_tokenizer_t *tkz,
     }
 
     lxb_html_tokenizer_state_append_data_m(tkz, data);
+    lxb_html_tokenizer_state_text_chunk_end_m(tkz, end, true);
 
     return data;
 }

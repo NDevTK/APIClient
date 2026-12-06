@@ -143,6 +143,7 @@ lxb_html_tokenizer_state_rcdata(lxb_html_tokenizer_t *tkz,
     }
 
     lxb_html_tokenizer_state_append_data_m(tkz, data);
+    lxb_html_tokenizer_state_text_chunk_end_m(tkz, end, false);
 
     return data;
 }

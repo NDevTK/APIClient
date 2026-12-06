@@ -20229,7 +20229,8 @@ TF_UNIT void probes_attrpres(const char *js, Probe *tab, int *n) {
 TF_UNIT void probes_parsermerge(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *param, *want, *why; } R[] = {
         { "parsermerge-write-flush", "w1", "AA",
-          "a document.write() left its text pending: Chromium inserts it when the write ends" },
+          "a document.write()'s text was not in the tree when the write returned: HTML §13.2.5's text states emit "
+          "each character they consume, so the tokenizer holds none at the end of the written input" },
         { "parsermerge-write-same", "same", "1", "the second document.write()'s text made a second Text node" },
         { "parsermerge-write-data", "data", "AABB", "the two document.write() texts are not one node's data" },
         { "parsermerge-write-record", "cd", "1",

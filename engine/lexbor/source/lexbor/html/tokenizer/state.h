@@ -209,6 +209,23 @@ extern "C" {
     }                                                                          \
     while (0)
 
+/*
+ * HTML §13.2.5 Tokenization: a text state emits each character as it consumes it, so when the input the
+ * tokenizer has been given runs out (a chunk's end, not EOF) the characters it holds are tokens already. They are
+ * emitted here, where lexbor would otherwise hold them until the next markup character: a document.write() of
+ * plain text supplies none before it returns, and its text must be in the tree by then. `text_state` is
+ * whether the state's `_before` set the token's tag id for its own EOF arm, which then needs it again.
+ */
+#define lxb_html_tokenizer_state_text_chunk_end_m(tkz, v_end, text_state)      \
+    do {                                                                       \
+        lxb_html_tokenizer_state_token_emit_text_not_empty_m(tkz, v_end);      \
+        tkz->pos = tkz->start;                                                 \
+        if (text_state) {                                                      \
+            tkz->token->tag_id = LXB_TAG__TEXT;                                \
+        }                                                                      \
+    }                                                                          \
+    while (0)
+
 
 LXB_API const lxb_char_t *
 lxb_html_tokenizer_state_data_before(lxb_html_tokenizer_t *tkz,
