@@ -47,7 +47,8 @@ typedef struct {
     JSValue       sheet;   /* step 6's sheet (owned) */
     CssSheetBuild build;
 } StyleBlockUpdate;
-#define STYLE_BLOCK_UPDATE_NONE { false, JS_UNDEFINED, JS_UNDEFINED, { NULL, 0, 0, JS_UNDEFINED, NULL } }
+#define STYLE_BLOCK_UPDATE_NONE \
+    { .owed = false, .wrap = JS_UNDEFINED, .sheet = JS_UNDEFINED, .build = { .chain = JS_UNDEFINED } }
 bool html_style_element_update_begin(lxb_dom_element_t *el, StyleBlockUpdate *u);
 bool html_style_element_update_step(StyleBlockUpdate *u);
 void html_style_element_update_finish(StyleBlockUpdate *u);
