@@ -49,6 +49,12 @@ pub(super) struct AppContainer {
 /// reads its catalog from the registry when a socket is made), and internetClient and
 /// privateNetworkClientServer, which it grants the network service among others; the others reach Windows' own
 /// authentication and crypto services and Chrome's install files, which this network stack does not use.
+///
+/// Named residual. Not covered: a connection to the machine the host runs on (localhost, or one of its own
+/// addresses), which Windows network isolation refuses every AppContainer. Next diff: the socket broker, in which
+/// the zone resolves and connects each socket and hands the connected socket to the network process on every OS,
+/// whose sandboxes then drop its own socket creation and these capabilities. Its absence shows as a page on this
+/// machine's own addresses failing to connect from a Windows host while it loads on Linux and macOS.
 pub(super) fn of(role: Role, program: &Path) -> Option<AppContainer> {
     match role {
         Role::Network => Some(AppContainer {
