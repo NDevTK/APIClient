@@ -22,7 +22,7 @@ rules.
 | `engine/qjs` | QuickJS, grown into the forced-execution engine (C). |
 | `engine/lexbor` | Lexbor, the DOM, HTML and CSS parsers and URL (C). |
 | `engine/host` | The browser components (`browser/`), the scheduler and solver (`solver/`), and the fixture driver `test_forced.c` (C). |
-| `host/` | The native host, a Rust workspace. `src/` is the `apiclient-host` binary: the session, the trusted zone's fetch and the engine-process side of the ABI. `engine` embeds the WASM engine through wasmtime. `zone` is the trusted zone's egress policy, URL and referrer logic. `net` and `net_process` hold the network process, which links libcurl-impersonate. `sandbox` is the OS sandbox and platform layer, with a backend each for Linux, Windows and macOS. `check` is `check.h`'s DCHECK/CHECK/DFAIL in Rust. `modules/` holds the cookie jar, the HTTP cache, fetch metadata, MIME sniffing and the public suffix list. |
+| `host/` | The native host, a Rust workspace. `src/` is the `apiclient-host` binary: the session, the trusted zone's fetch and the engine-process side of the ABI. `engine` embeds the WASM engine through wasmtime. `zone` is the trusted zone's egress policy, URL and referrer logic. `net` and `net_process` hold the network process; the zone resolves and connects every socket the network process speaks over and hands it the connected socket. `net_stack` is the network process's own Rust stack (TLS, HTTP/1.1, HTTP/2, QUIC), being built to replace libcurl-impersonate and BoringSSL, which the network process links until `net_stack` matches Chrome on the wire. `sandbox` is the OS sandbox and platform layer, with a backend each for Linux, Windows and macOS. `check` is `check.h`'s DCHECK/CHECK/DFAIL in Rust. `modules/` holds the cookie jar, the HTTP cache, fetch metadata, MIME sniffing and the public suffix list. |
 | `engine/*.mjs` | Build, gate and publish tooling (Node). It is not product code. |
 | `testing/` | The standing real-site census and its Chrome oracle (`testing/census`), the native oracle drivers (`testing/native`), the wire capture against real Chrome, and the CI matrix script. |
 
@@ -36,7 +36,7 @@ runner.
 |---|---|---|
 | Linux (x64) | Everything in this file: the package `apiclient-linux-x64-<revision>`, or a build from source. | |
 | macOS (Apple silicon) | The package `apiclient-macos-arm64-<revision>`, in its window, under the Seatbelt sandbox. | Building the engine from source, which `engine/build.mjs` does on Linux. |
-| Windows (x64) | The package `apiclient-windows-x64-<revision>`, in its window, under the Windows sandbox (restricted tokens, a job, an alternate desktop, win32k lockdown, and an AppContainer for the network process). | A page on the machine's own addresses (localhost): Windows refuses an AppContainer every connection to its own machine. Building the engine from source. |
+| Windows (x64) | The package `apiclient-windows-x64-<revision>`, in its window, under the Windows sandbox (restricted tokens, a job, an alternate desktop, win32k lockdown, and an AppContainer for the network process). | Building the engine from source. |
 
 The host presents the OS it runs on, as a person's Chrome there does: the user agent, client hints and navigator
 values are the followed Chrome's, measured on that OS (`engine/followed_chromium.json`). On an OS with no
@@ -158,8 +158,9 @@ the parked frontier), and its records (`@SEND`, `@E`, DFAIL sites and the rest) 
 
 The host is the browser the person uses, so time travel covers the whole product.
 
-- It is Rust, apart from established C libraries that a requirement forces, such as BoringSSL and
-  curl-impersonate for matching Chrome on the wire, and the project's own layout, paint and rasterizer.
+- It is Rust, apart from the project's own layout, paint and rasterizer. The network process still links
+  curl-impersonate and BoringSSL; they are being replaced by the host's own Rust network stack
+  (`host/net_stack`), which must send exactly what Chrome sends before the switch deletes them.
 - Every process that parses untrusted bytes runs in an OS sandbox. The engine instances also have the WASM
   wall, and the network process is the zone's only route to the network.
 - It targets Linux, Windows and macOS.
@@ -193,10 +194,31 @@ engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <ob
   document go to that instance, which fires `popstate`; to another document's entry they load that document
   again, since no back/forward cache keeps it.
 - In the page's area the person's primary-button clicks, typed text and keys reach their world.
+- Resizing the window, or docking the solver panel, is a new viewport reading: the page relays out and gets
+  `resize` and its media query changes in the order Chrome fires them.
+
+### The solver panel
+
+F12, or the record count beside the address bar, docks the solver panel at the right of the page. A sandboxed
+chrome process draws it as a script-free document from view state the zone hands it, and every click on it is
+checked against what the zone last showed.
+
+- Surface: the records solving has found so far, streamed in as they land, in the four record classes (plain
+  API, security-relevant API, request findings, sink findings). Each row states computed facts, never a rank,
+  and the person filters by class and by fact (fire-verified, credentialed, orphan drive, victim act, assumes
+  state) and sorts by when it was learned, address, method, origin, input class or verification.
+- A record's detail: its request, egress signals, attacker roots, minimal input class, assumed state, and per
+  witness its verification, world, the person's steps and the attack's steps.
+- Egress: the requests solving composed that the egress policy refused, one per request identity, grouped by
+  origin and the signal that refused them, with what a grant at that origin would release.
+
+![The solver panel's Surface list on excalidraw.com](docs/screenshots/solver-panel-surface.png)
+
+![A record's detail in the solver panel](docs/screenshots/solver-panel-record.png)
 
 Not built yet: session history entries that a page's own cross-document navigations make (links, forms), more
-than one tab, scrolling, resizing the window after it opens, a docked solver panel, and a timeline of the worlds
-that solving forked.
+than one tab, scrolling, the zone-drawn confirmation that widens an origin's egress, and a timeline of the
+worlds that solving forked.
 
 ## CI
 
