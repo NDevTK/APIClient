@@ -9902,6 +9902,7 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
                "the person acted on a window whose top-level traversable shows no document of this agent — route "
                "the person's input to the instance holding the active document");
         if (doc == NULL && c.kind == PRESENTED_VIEW_STATE) free(c.records);
+        if (doc == NULL && c.kind == PRESENTED_KEY) presented_key_free(&c.key);
     }
     switch (c.kind) {
     case PRESENTED_VIEW_STATE:
