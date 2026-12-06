@@ -1353,8 +1353,12 @@ impl Session {
                 // The person's stop, while every instance's step and the network's sends may be out: the loop's
                 // head wakes the resting instances, and each instance parks at its next step.
                 Next::Stop => continue,
-                // The window's thread handed the session something; the loop's head takes it.
-                Next::Woken => continue,
+                // The window's thread handed the session something, which the loop's head takes, or the zone made a
+                // connection the network process waits on.
+                Next::Woken => {
+                    self.net.connected();
+                    continue;
+                }
                 Next::Peer(peer, ev) => (peer, ev),
             };
             if Some(peer) == self.net.peer_id() {

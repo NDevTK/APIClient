@@ -54,7 +54,7 @@ struct Entry {
     chan: Option<UnixStream>,
     process: Option<Process>,
     /// Frames queued for the channel, the first `out_off` bytes of the front one written.
-    out: VecDeque<Vec<u8>>,
+    out: VecDeque<crate::unix_socket::Outgoing>,
     out_off: usize,
     writing: bool,
     inbox: VecDeque<PeerEvent>,
@@ -174,13 +174,14 @@ impl Pump {
             .unwrap_or_else(|| panic!("peer {id} is not in this pump"))
     }
 
-    pub(crate) fn send(&mut self, id: u64, frame: Vec<u8>) {
+    pub(crate) fn send(&mut self, id: u64, frame: Vec<u8>, fd: crate::unix_socket::Attached) {
         let e = self.entry(id);
         if e.chan.is_none() {
             // The conversation is over; the owner learns it from the peer's Closed or Ended.
             return;
         }
-        e.out.push_back(frame);
+        e.out
+            .push_back(crate::unix_socket::Outgoing { bytes: frame, fd });
         self.flush(id);
     }
 
@@ -229,11 +230,8 @@ impl Pump {
             let e = self.entry(id);
             let Some(chan) = &e.chan else { return };
             let fd = chan.as_raw_fd();
-            while let Some(front) = e.out.front() {
-                let rest = &front[e.out_off..];
-                // SAFETY: a live buffer; the socket is non-blocking, and SO_NOSIGPIPE (stream_pair) answers EPIPE
-                // instead of raising SIGPIPE.
-                let n = unsafe { libc::send(fd, rest.as_ptr().cast(), rest.len(), 0) };
+            while let Some(front) = e.out.front_mut() {
+                let n = crate::unix_socket::send_part(fd, front, e.out_off, 0);
                 if n < 0 {
                     let err = std::io::Error::last_os_error();
                     match err.raw_os_error() {
@@ -247,7 +245,7 @@ impl Pump {
                     }
                 }
                 e.out_off += n as usize;
-                if e.out_off == front.len() {
+                if e.out_off == front.bytes.len() {
                     e.out.pop_front();
                     e.out_off = 0;
                 }

@@ -4,16 +4,17 @@
 //! included, and takes the reply back; this crate is that protocol and its client. apiclient-host's zone fetch
 //! (host/src/fetch.rs) is its caller.
 
+mod broker;
 pub mod protocol;
 pub mod proxy;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
 use apiclient_sandbox::frame::FrameBuffer;
-use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
+use apiclient_sandbox::pump::{Peer, PeerEvent, Pump, Waker};
 use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
 use protocol::{FromProcess, ToProcess};
@@ -89,8 +90,15 @@ pub struct NetProcess {
     peer: Option<Peer>,
     frames: FrameBuffer,
     next_id: u64,
-    /// The sends out, by id, each answered exactly once.
-    out: BTreeSet<u64>,
+    /// The sends out, by id, each answered exactly once, with the partition it is in and the peer its new
+    /// connections reach, which the zone decided when it issued it.
+    out: BTreeMap<u64, (String, broker::Peer)>,
+    /// How the zone resolves each peer it connects.
+    resolver: broker::Resolver,
+    /// The connection being made for the process's Connect, which it waits on; one at a time.
+    connecting: Option<broker::Connecting>,
+    /// Wakes the zone's pump when a connection is made.
+    waker: Waker,
     /// Whether the process has answered once, after which its pid is in its sandbox's list.
     answered: bool,
     /// Why the process is no longer trusted to answer, once it broke the protocol or ended.
@@ -106,16 +114,27 @@ impl NetProcess {
         NetProcess::start(pump, binary, ca_bundle, &[])
     }
 
-    /// As `spawn`, the process resolving hosts by Chromium's test switch `--host-resolver-rules` (the network
-    /// process's stack.rs states the rule it carries), so a test server's names reach its listener.
+    /// As `spawn`, the zone resolving hosts by Chromium's test switch `--host-resolver-rules`, so a test
+    /// server's names reach its listener: the one rule `MAP * <IPv4 address>`, every host resolving to that
+    /// address. Any other rule is the zone's caller asking for what it does not carry, and fatal.
     pub fn spawn_with_host_resolver_rules(
         pump: &Pump,
         binary: &Path,
         ca_bundle: &Path,
         rules: &str,
     ) -> Result<NetProcess, Refused> {
-        let flag = OsStr::new("--host-resolver-rules");
-        NetProcess::start(pump, binary, ca_bundle, &[flag, OsStr::new(rules)])
+        let words: Vec<&str> = rules.split_ascii_whitespace().collect();
+        let address = match words.as_slice() {
+            ["MAP", "*", a] => a.parse::<std::net::Ipv4Addr>().unwrap_or_else(|e| {
+                panic!("the host resolver rule {rules:?} maps to no IPv4 address: {e}")
+            }),
+            _ => panic!(
+                "the host resolver rules {rules:?} are not the one rule the zone carries, `MAP * <IPv4 address>`"
+            ),
+        };
+        let mut n = NetProcess::start(pump, binary, ca_bundle, &[])?;
+        n.resolver.map_all = Some(address);
+        Ok(n)
     }
 
     /// Test only: the process started with `extra` after its CA bundle. `--sandbox-control exec` is the
@@ -156,7 +175,10 @@ impl NetProcess {
             peer: Some(pump.add(child, chan)),
             frames: protocol::frames(),
             next_id: 1,
-            out: BTreeSet::new(),
+            out: BTreeMap::new(),
+            resolver: broker::Resolver::default(),
+            connecting: None,
+            waker: pump.waker(),
             answered: false,
             broken: None,
             proxies,
@@ -208,17 +230,19 @@ impl NetProcess {
             proxy::Route::Direct => None,
             proxy::Route::Proxy(p) => Some(p),
         };
+        let peer = broker::Peer::of(&request.url, proxy.as_deref());
         let m = ToProcess::Send {
             id,
             partition: partition.to_owned(),
             request: request.clone(),
             proxy,
+            peer: format!("{}:{}", peer.host, peer.port),
         };
         self.peer
             .as_ref()
             .expect("a live process has its peer")
             .send(m.encode());
-        self.out.insert(id);
+        self.out.insert(id, (partition.to_owned(), peer));
         Ok(id)
     }
 
@@ -250,9 +274,9 @@ impl NetProcess {
         while let Some(f) = self.frames.take() {
             match f
                 .map_err(|e| format!("the network process broke the framing: {}", e.0))
-                .and_then(|p| self.answer_of(&p))
+                .and_then(|p| self.message(&p))
             {
-                Ok(a) => done.push(a),
+                Ok(a) => done.extend(a),
                 Err(why) => {
                     let why = self.break_with(why, Duration::ZERO);
                     self.answer_all(&why, &mut done);
@@ -268,6 +292,12 @@ impl NetProcess {
     pub fn next_answers(&mut self) -> Vec<(u64, Answer)> {
         assert!(!self.out.is_empty(), "no send is out to be answered");
         loop {
+            // The process waits on its connection, so nothing arrives from it before the connection is made.
+            if let Some(c) = &self.connecting {
+                let made = c.wait();
+                self.hand(made);
+                continue;
+            }
             let ev = self
                 .peer
                 .as_mut()
@@ -280,26 +310,104 @@ impl NetProcess {
         }
     }
 
-    /// One frame's message, which must answer a send that is out.
-    fn answer_of(&mut self, payload: &[u8]) -> Result<(u64, Answer), String> {
+    /// One frame's message: an answer to a send that is out, or a Connect for one, which starts its
+    /// connection and answers nothing yet.
+    fn message(&mut self, payload: &[u8]) -> Result<Option<(u64, Answer)>, String> {
         let a = FromProcess::decode(payload)
             .map_err(|e| format!("the network process broke the protocol: {}", e.0))?;
         let (id, answer) = match a {
             FromProcess::Reply { id, reply } => (id, Ok(reply)),
             FromProcess::Error { id, error } => (id, Err(error)),
-            FromProcess::TestEndpointSet { id } => {
-                return Err(format!(
-                    "the network process acknowledged a test endpoint ({id}) the zone did not ask for"
+            FromProcess::Connect { id } => {
+                let Some((partition, peer)) = self.out.get(&id) else {
+                    return Err(format!(
+                        "the network process asked a connection for id {id}, which is no send that is out"
+                    ));
+                };
+                if let Some(c) = &self.connecting {
+                    return Err(format!(
+                        "the network process asked a connection for send {id} while the one for send {} was \
+                         being made, which it waits on",
+                        c.send
+                    ));
+                }
+                self.connecting = Some(broker::Connecting::start(
+                    &self.resolver,
+                    partition,
+                    id,
+                    peer.clone(),
+                    self.waker.clone(),
                 ));
+                return Ok(None);
             }
         };
-        if !self.out.remove(&id) {
+        if self.out.remove(&id).is_none() {
             return Err(format!(
                 "the network process answered id {id}, which is no send that is out"
             ));
         }
+        if self.connecting.as_ref().is_some_and(|c| c.send == id) {
+            return Err(format!(
+                "the network process answered send {id} while its connection was being made"
+            ));
+        }
         self.record_once();
-        Ok((id, answer))
+        Ok(Some((id, answer)))
+    }
+
+    /// Hands the process the connection made for its Connect, if it is made: called whenever the zone's pump
+    /// was woken (`Next::Woken`), which the connection's thread does once it is done.
+    pub fn connected(&mut self) {
+        if let Some(made) = self.connecting.as_ref().and_then(broker::Connecting::poll) {
+            self.hand(made);
+        }
+    }
+
+    /// Answers the process's Connect with `made`: the socket handed beside the answer, or why there is none.
+    fn hand(&mut self, made: Result<broker::Made, String>) {
+        let c = self
+            .connecting
+            .take()
+            .expect("a connection is handed once it was being made");
+        let (Some(peer), Some((_, decided))) = (&self.peer, self.out.get(&c.send)) else {
+            // The process broke or ended meanwhile; the socket closes here.
+            return;
+        };
+        // The broker reaches only the peer the zone decided for the send, at one of the addresses it resolved.
+        assert!(
+            *decided == c.peer,
+            "a connection for send {} was made to {:?}, where the zone decided {decided:?}",
+            c.send,
+            c.peer
+        );
+        let socket = made.and_then(|m| {
+            let at = m.stream.peer_addr().map_err(|e| format!("the connection closed: {e}"))?;
+            assert!(
+                m.resolved.contains(&at) && at.port() == decided.port,
+                "the connection for send {} reached {at}, none of {:?} its peer {decided:?} resolved to",
+                c.send,
+                m.resolved
+            );
+            peer.hand_off(m.stream)
+                .map_err(|e| format!("the socket could not be handed to the network process: {e}"))
+        });
+        let id = c.send;
+        match socket {
+            Ok(h) => {
+                let m = ToProcess::Connected {
+                    id,
+                    socket: Ok(h.bytes.clone()),
+                };
+                peer.send_handing(m.encode(), h);
+            }
+            Err(why) => peer.send(
+                ToProcess::Connected {
+                    id,
+                    socket: Err(why),
+                }
+                .encode(),
+            ),
+        }
     }
 
     /// The process's record, once its first answer shows its program has run.
@@ -317,7 +425,8 @@ impl NetProcess {
 
     /// Every send still out, answered `why`.
     fn answer_all(&mut self, why: &str, done: &mut Vec<(u64, Answer)>) {
-        for id in std::mem::take(&mut self.out) {
+        self.connecting = None;
+        for id in std::mem::take(&mut self.out).into_keys() {
             done.push((id, Err(SendError::Network(why.to_owned()))));
         }
     }
@@ -335,38 +444,23 @@ impl NetProcess {
         why
     }
 
-    /// Test endpoints only: resolves `host:port:address` in `partition` (curl's CURLOPT_RESOLVE), waiting for its
-    /// acknowledgement on this process's own peer. The product never calls it.
+    /// Test endpoints only: resolves `host:port:address` (curl's CURLOPT_RESOLVE syntax) in `partition`, in
+    /// the zone's resolver. The product never calls it.
     pub fn endpoint_for_test(&mut self, partition: &str, host_port_address: &str) {
-        assert!(
-            self.out.is_empty() && self.broken.is_none(),
-            "a test endpoint is set on a live process with no send out"
-        );
-        let id = self.next_id;
-        self.next_id += 1;
-        let m = ToProcess::TestEndpoint {
-            id,
-            partition: partition.to_owned(),
-            host_port_address: host_port_address.to_owned(),
+        let mut f = host_port_address.rsplitn(3, ':');
+        let (address, port, host) = (f.next(), f.next(), f.next());
+        let (Some(address), Some(port), Some(host)) = (address, port, host) else {
+            panic!("a test endpoint is host:port:address, not {host_port_address:?}")
         };
-        let peer = self.peer.as_mut().expect("a live process has its peer");
-        peer.send(m.encode());
-        let payload = loop {
-            if let Some(f) = self.frames.take() {
-                break f.expect("the process frames its acknowledgement");
-            }
-            match peer.next_event() {
-                PeerEvent::Bytes(b) => self.frames.push(&b),
-                ev => panic!(
-                    "the network process ended before it acknowledged a test endpoint: {ev:?}"
-                ),
-            }
+        let peer = broker::Peer {
+            host: host.to_ascii_lowercase(),
+            port: port.parse().expect("a test endpoint's port is a number"),
         };
-        let a = FromProcess::decode(&payload);
-        assert!(
-            a == Ok(FromProcess::TestEndpointSet { id }),
-            "the network process did not acknowledge a test endpoint: {a:?}"
-        );
-        self.record_once();
+        let address = address
+            .parse()
+            .expect("a test endpoint's address is an IP address");
+        self.resolver
+            .endpoints
+            .insert((partition.to_owned(), peer), address);
     }
 }

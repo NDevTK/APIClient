@@ -118,7 +118,25 @@ impl Peer {
     /// Queues `bytes` for the channel. After the conversation ended they are dropped, and the peer's own
     /// events say why.
     pub fn send(&self, bytes: Vec<u8>) {
-        self.pump.0.borrow_mut().send(self.id, bytes);
+        self.pump
+            .0
+            .borrow_mut()
+            .send(self.id, bytes, Default::default());
+    }
+
+    /// Prepares the connected `socket` for this peer's program (socket.rs), whose frame then carries
+    /// `HandOff::bytes`; Err where the OS could not give the program a copy.
+    pub fn hand_off(&self, socket: std::net::TcpStream) -> std::io::Result<crate::socket::HandOff> {
+        let program = *self
+            .pids()
+            .last()
+            .expect("a socket is handed to a peer whose sandbox is running");
+        crate::socket::HandOff::new(socket, program)
+    }
+
+    /// Queues `frame`, which carries `h`'s bytes, with the socket `h` moves beside them (`send` otherwise).
+    pub fn send_handing(&self, frame: Vec<u8>, h: crate::socket::HandOff) {
+        self.pump.0.borrow_mut().send(self.id, frame, h.os);
     }
 
     /// The peer's next event, serving every other peer while it waits.

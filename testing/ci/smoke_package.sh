@@ -31,7 +31,7 @@ step "package" bash -c 'cd "$1" && sha256sum -c SHA256SUMS' - "$pkg"
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
   step "apparmor profile" sudo bash "$pkg/apparmor/install.sh" "$pkg/*"
 fi
-step "sandbox selftest" "$pkg/apiclient-host$exe" --sandbox-selftest
+step "sandbox selftest" "$pkg/apiclient-host$exe" --sandbox-selftest --net-process "$pkg/apiclient-net-process$exe"
 step "headless run" bash -c 'judge "$1/apiclient-host$2" --engine "$1/qjs.wasm" --store "$3/store" \
   --user-data-dir "$3/headless" --net-process "$1/apiclient-net-process$2" --ca-bundle "$1/chrome-root-store.pem" \
   --seed "$4"' - "$pkg" "$exe" "$data" "$seed"

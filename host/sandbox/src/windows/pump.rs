@@ -272,7 +272,7 @@ impl Pump {
         }
     }
 
-    pub(crate) fn send(&mut self, id: u64, frame: Vec<u8>) {
+    pub(crate) fn send(&mut self, id: u64, frame: Vec<u8>, _: super::socket::Attached) {
         let e = self.entry(id);
         if e.pipe.is_none() {
             return;

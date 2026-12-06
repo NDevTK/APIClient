@@ -102,6 +102,7 @@ fn target(url: &str) -> Target<'_> {
     let default = match scheme {
         "http" | "ws" => 80,
         "https" | "wss" => 443,
+        "socks5h" => 1080,
         s => panic!("the zone sends only HTTP(S), and composed a {s} URL"),
     };
     Target {
@@ -109,6 +110,13 @@ fn target(url: &str) -> Target<'_> {
         host,
         port: port.unwrap_or(default),
     }
+}
+
+/// The host (IPv6 bracketed) and port, its scheme's default filled in, of a URL the zone serialized or of a
+/// proxy as `Route::Proxy` names it.
+pub(crate) fn host_port(url: &str) -> (&str, u16) {
+    let t = target(url);
+    (t.host, t.port)
 }
 
 /// base::MatchPattern: `*` matches any run of characters, `?` any one.

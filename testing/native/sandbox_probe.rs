@@ -197,15 +197,60 @@ mod common {
             if args.iter().any(|a| a == "--exec") {
                 sealed.attempt_exec_for_test();
             }
+            if args.iter().any(|a| a == "--network-acts") {
+                std::process::exit(network_acts());
+            }
             std::process::exit(0);
         }
+    }
+
+    /// The name the network rows look up: one only a resolver answers.
+    const LOOKUP: &str = "example.com";
+
+    /// A socket of this process's own and a lookup of LOOKUP, as an exit code: 10, plus 1 where the socket
+    /// opened and 2 where the lookup answered.
+    fn network_acts() -> i32 {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").is_ok();
+        let lookup = std::net::ToSocketAddrs::to_socket_addrs(&(LOOKUP, 443)).is_ok();
+        10 + i32::from(socket) + 2 * i32::from(lookup)
+    }
+
+    /// The socket broker's row: the sealed network role opens no socket of its own and resolves no name, since
+    /// the zone connects every socket it uses (armed, exit 10); this probe, unsandboxed, does both (the control,
+    /// 13).
+    fn probe_network_acts(exe: &Path) -> Row {
+        let armed = Sandboxed::spawn(Spec {
+            role: Role::Network,
+            program: exe,
+            args: &[
+                OsStr::new("sandbox_probe"),
+                OsStr::new("--sealed-network"),
+                OsStr::new("--network-acts"),
+            ],
+            env: &[],
+            read: &[],
+            channel: channel().1,
+        })
+        .unwrap_or_else(|r| panic!("{}", r.0))
+        .end(END_GRACE);
+        let control = network_acts();
+        row(
+            "network role sealed: own socket and name lookup",
+            armed,
+            control,
+            armed == Exit::Code(10) && control == 13,
+        )
     }
 
     /// Each role's final policy, sealed: running another program ends the process as the backend's refusal
     /// does (SIGSYS on Linux, the job's process limit on Windows, Seatbelt's EPERM on macOS), and the same
     /// sealed process exiting is the control.
     pub fn rows(exe: &Path) -> Vec<Row> {
-        let mut rows = vec![probe_closed_peer(), probe_silent_peer()];
+        let mut rows = vec![
+            probe_closed_peer(),
+            probe_silent_peer(),
+            probe_network_acts(exe),
+        ];
         for (role, flag) in [
             (Role::Engine, "--sealed-engine"),
             (Role::Network, "--sealed-network"),
@@ -461,8 +506,8 @@ mod probe {
         )
     }
 
-    /// The facts a spawned probe child reports over its channel, one line. It runs as the engine role (no network,
-    /// an empty root) or the network role (the host's network, and /etc/hostname granted).
+    /// The facts a spawned probe child reports over its channel, one line. It runs as the engine role (an empty
+    /// root) or the network role (/etc/hostname granted); neither has the host's network.
     fn child_facts() {
         let network = std::env::args().any(|a| a == "--network");
         // SAFETY: getpid and getuid cannot fail.
@@ -557,7 +602,7 @@ mod probe {
         rows.extend(common::rows(&me));
         let l = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
         let port = l.local_addr().expect("its address").port();
-        // Armed: no network granted and an empty root. Control: the network granted and /etc/hostname granted.
+        // Armed: an empty root. Control: /etc/hostname granted.
         let (armed, armed_exit) = spawned(Role::Engine, port);
         let (control, control_exit) = spawned(Role::Network, port);
         let has = |s: &str, k: &str| s.split(' ').any(|f| f == k);
@@ -570,13 +615,19 @@ mod probe {
                 && has(&armed, "capeff=0")
                 && has(&control, "pid=2"),
         ));
+        // Every role has a network namespace of its own; this probe, in the host's, reaches the listener.
+        let here = match std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|u| u.connect(("127.0.0.1", port)))
+        {
+            Ok(()) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        };
+        let unreachable = format!("udp={}", libc::ENETUNREACH);
         rows.push(row(
             "network namespace",
-            &armed,
-            &control,
-            has(&armed, &format!("udp={}", libc::ENETUNREACH))
-                && has(&control, "udp=0")
-                && has(&control, "tcp=0"),
+            (&armed, &control),
+            here,
+            has(&armed, &unreachable) && has(&control, &unreachable) && here == 0,
         ));
         rows.push(row(
             "empty root",

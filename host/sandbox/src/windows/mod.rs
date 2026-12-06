@@ -18,6 +18,7 @@ mod appcontainer;
 mod desktop;
 pub(crate) mod platform;
 mod pump;
+pub(crate) mod socket;
 mod spawn;
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};

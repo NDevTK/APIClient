@@ -1,8 +1,9 @@
-//! The network process protocol, version 3: one frame per message over a pipe, a u32 little-endian payload
+//! The network process protocol, version 4: one frame per message over a pipe, a u32 little-endian payload
 //! length and the payload. A payload is the magic `ACNP`, the version as a u16, a kind byte and the kind's
-//! fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every zone message
-//! is answered by exactly one process message carrying its id; sends are answered as their transfers end, in
-//! any order, so several are out at once.
+//! fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every Send is
+//! answered by exactly one Reply or Error carrying its id; sends are answered as their transfers end, in any
+//! order, so several are out at once. While a send is out the process may ask a Connect for it, each answered
+//! by one Connected, which hands it a socket the zone connected (apiclient_sandbox::socket).
 //!
 //! Each side refuses a frame that does not decode to exactly one well-formed message. The process asserts on
 //! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
@@ -11,7 +12,7 @@
 use crate::{Header, Protocol, Reply, Request, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 
 /// The largest payload either side writes or reads; a reply body above it is a network error.
 pub const MAX_PAYLOAD: usize = 1 << 30;
@@ -20,34 +21,45 @@ pub const MAX_PAYLOAD: usize = 1 << 30;
 #[derive(Debug, PartialEq, Eq)]
 pub enum ToProcess {
     /// Sends `request` in the partition `partition` (the top-level site its connections belong to), its
-    /// connections made through `proxy` (curl's CURLOPT_PROXY spelling) or straight to the URL's host.
+    /// connections made through `proxy` (curl's CURLOPT_PROXY spelling) or straight to the URL's host; `peer`
+    /// is the `host:port` (IPv6 bracketed) those connections reach, the proxy's or the URL's.
     Send {
         id: u64,
         partition: String,
         request: Request,
         proxy: Option<String>,
+        peer: String,
     },
-    /// Test endpoints only: resolves `host:port:address` in `partition` (curl's CURLOPT_RESOLVE syntax).
-    TestEndpoint {
+    /// The answer to the Connect for send `id`: the bytes of the connected socket's hand-off, whose socket
+    /// arrives beside them, or why the zone made no connection.
+    Connected {
         id: u64,
-        partition: String,
-        host_port_address: String,
+        socket: Result<Vec<u8>, String>,
     },
 }
 
 /// A message from the network process to the zone.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FromProcess {
-    Reply { id: u64, reply: Reply },
-    Error { id: u64, error: SendError },
-    TestEndpointSet { id: u64 },
+    Reply {
+        id: u64,
+        reply: Reply,
+    },
+    Error {
+        id: u64,
+        error: SendError,
+    },
+    /// Send `id` needs a new connection: the zone connects one to the peer it decided for that send.
+    Connect {
+        id: u64,
+    },
 }
 
 const SEND: u8 = 1;
-const TEST_ENDPOINT: u8 = 2;
+const CONNECTED: u8 = 2;
 const REPLY: u8 = 0x81;
 const ERROR: u8 = 0x82;
-const TEST_ENDPOINT_SET: u8 = 0x83;
+const CONNECT: u8 = 0x83;
 
 struct Writer(Vec<u8>);
 
@@ -184,6 +196,7 @@ impl ToProcess {
                 partition,
                 request: r,
                 proxy,
+                peer,
             } => {
                 let mut w = Writer::new(SEND);
                 w.u64(*id);
@@ -195,6 +208,7 @@ impl ToProcess {
                     }
                     None => w.u8(0),
                 }
+                w.bytes(peer.as_bytes());
                 w.bytes(r.method.as_bytes());
                 w.bytes(r.url.as_bytes());
                 w.headers(&r.headers);
@@ -208,15 +222,19 @@ impl ToProcess {
                 w.u16(r.priority_weight);
                 w.frame()
             }
-            ToProcess::TestEndpoint {
-                id,
-                partition,
-                host_port_address,
-            } => {
-                let mut w = Writer::new(TEST_ENDPOINT);
+            ToProcess::Connected { id, socket } => {
+                let mut w = Writer::new(CONNECTED);
                 w.u64(*id);
-                w.bytes(partition.as_bytes());
-                w.bytes(host_port_address.as_bytes());
+                match socket {
+                    Ok(b) => {
+                        w.u8(1);
+                        w.bytes(b);
+                    }
+                    Err(why) => {
+                        w.u8(0);
+                        w.bytes(why.as_bytes());
+                    }
+                }
                 w.frame()
             }
         }
@@ -233,6 +251,7 @@ impl ToProcess {
                     1 => Some(r.string()?),
                     b => return Err(Malformed(format!("a proxy flag of {b}"))),
                 };
+                let peer = r.string()?;
                 let method = r.string()?;
                 let url = r.string()?;
                 let headers = r.headers()?;
@@ -253,12 +272,16 @@ impl ToProcess {
                         priority_weight,
                     },
                     proxy,
+                    peer,
                 }
             }
-            TEST_ENDPOINT => ToProcess::TestEndpoint {
+            CONNECTED => ToProcess::Connected {
                 id: r.u64()?,
-                partition: r.string()?,
-                host_port_address: r.string()?,
+                socket: match r.u8()? {
+                    1 => Ok(r.bytes()?),
+                    0 => Err(r.string()?),
+                    b => return Err(Malformed(format!("a connection flag of {b}"))),
+                },
             },
             k => return Err(Malformed(format!("zone message kind {k:#x}"))),
         };
@@ -272,7 +295,7 @@ impl FromProcess {
         match self {
             FromProcess::Reply { id, .. }
             | FromProcess::Error { id, .. }
-            | FromProcess::TestEndpointSet { id } => *id,
+            | FromProcess::Connect { id } => *id,
         }
     }
 
@@ -303,8 +326,8 @@ impl FromProcess {
                 w.bytes(why.as_bytes());
                 w.frame()
             }
-            FromProcess::TestEndpointSet { id } => {
-                let mut w = Writer::new(TEST_ENDPOINT_SET);
+            FromProcess::Connect { id } => {
+                let mut w = Writer::new(CONNECT);
                 w.u64(*id);
                 w.frame()
             }
@@ -351,7 +374,7 @@ impl FromProcess {
                 };
                 FromProcess::Error { id, error }
             }
-            TEST_ENDPOINT_SET => FromProcess::TestEndpointSet { id: r.u64()? },
+            CONNECT => FromProcess::Connect { id: r.u64()? },
             k => return Err(Malformed(format!("process message kind {k:#x}"))),
         };
         r.end()?;
@@ -397,11 +420,15 @@ mod tests {
                     priority_weight: 220,
                 },
                 proxy: Some("http://127.0.0.1:3128".into()),
+                peer: "127.0.0.1:3128".into(),
             },
-            ToProcess::TestEndpoint {
+            ToProcess::Connected {
+                id: 7,
+                socket: Ok(vec![]),
+            },
+            ToProcess::Connected {
                 id: 8,
-                partition: "p".into(),
-                host_port_address: "a:1:127.0.0.1".into(),
+                socket: Err("refused".into()),
             },
         ];
         for m in to {
@@ -422,7 +449,7 @@ mod tests {
                 id: 9,
                 error: SendError::Network("reset".into()),
             },
-            FromProcess::TestEndpointSet { id: 8 },
+            FromProcess::Connect { id: 8 },
         ];
         for m in from {
             assert_eq!(FromProcess::decode(payload(&m.encode())), Ok(m));

@@ -1,5 +1,5 @@
 //! Starting a sandboxed process on Linux: the spawner's side. The child is cloned into new user, PID, mount, IPC,
-//! UTS and cgroup namespaces (and a network namespace with nothing in it, unless the launch grants the network), execs
+//! UTS, cgroup and network namespaces (the network one with no interface but a loopback that is down), execs
 //! this host's binary as the namespace's init (`reaper_main`), which forks and execs the program. The init
 //! reaps every process of the namespace and ends with the program's status, so a program that dies by a
 //! signal is reported as such and never runs as PID 1, which the kernel shields from its own signals.
@@ -30,9 +30,6 @@ pub struct Launch<'a> {
     /// `(descriptor in this process, number in the program)`; every other descriptor is closed. Numbers are
     /// distinct and below `REAPER_PROGRAM_FD`.
     pub fds: &'a [(RawFd, RawFd)],
-    /// Whether the program keeps this host's network. Without it, it has a network namespace of its own with
-    /// no interface but a loopback that is down.
-    pub network: bool,
 }
 
 pub struct Process {
@@ -326,16 +323,14 @@ impl Process {
             fds: spec.fds.to_vec(),
             keep,
         };
-        let mut flags = libc::CLONE_NEWUSER
+        let flags = libc::CLONE_NEWUSER
             | libc::CLONE_NEWPID
             | libc::CLONE_NEWNS
             | libc::CLONE_NEWIPC
             | libc::CLONE_NEWUTS
             | libc::CLONE_NEWCGROUP
+            | libc::CLONE_NEWNET
             | libc::CLONE_PIDFD;
-        if !spec.network {
-            flags |= libc::CLONE_NEWNET;
-        }
         let mut pidfd: c_int = -1;
         // SAFETY: clone with no stack behaves as fork; the child runs `child`, which makes raw syscalls over
         // `p` only and never returns, and `pidfd` receives the child's pidfd (CLONE_PIDFD).

@@ -38,7 +38,7 @@ step "copy" cp "$built/abi/qjs.wasm" "$built/abi/qjs.mjs.build.json" "$built/api
 for b in apiclient-host apiclient-net-process; do
   step "$b --version" bash -c '[ "$("$1" --version)" = "$2 $3" ]' - "$dest/$b" "$b" "$APICLIENT_REVISION"
 done
-step "sandbox selftest" "$dest/apiclient-host" --sandbox-selftest
+step "sandbox selftest" "$dest/apiclient-host" --sandbox-selftest --net-process "$dest/apiclient-net-process"
 # The newest glibc symbol version the binaries need: the oldest glibc a system can run the package on.
 step "glibc floor" bash -c 'objdump -T "$@" | grep -o "GLIBC_[0-9.]*" | sort -u -V | tail -1' - \
   "$dest/apiclient-host" "$dest/apiclient-net-process"

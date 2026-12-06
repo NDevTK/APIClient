@@ -51,6 +51,24 @@ pub struct Slist {
     _next: *mut Slist,
 }
 
+/// curl.h `curl_socket_t`: a descriptor on Unix, a SOCKET on Windows.
+#[cfg(unix)]
+pub type Socket = c_int;
+#[cfg(windows)]
+pub type Socket = usize;
+
+/// curl.h `CURL_SOCKET_BAD`: -1, or Winsock's INVALID_SOCKET (all bits set).
+#[cfg(unix)]
+pub const SOCKET_BAD: Socket = -1;
+#[cfg(windows)]
+pub const SOCKET_BAD: Socket = usize::MAX;
+
+/// curl.h `curl_opensocket_callback`: CURLOPT_OPENSOCKETDATA, the purpose, and the address curl resolved.
+pub type OpenSocketCallback = extern "C" fn(*mut c_void, c_int, *mut c_void) -> Socket;
+
+/// curl.h `curl_sockopt_callback`: CURLOPT_SOCKOPTDATA, the socket, and its purpose.
+pub type SockoptCallback = extern "C" fn(*mut c_void, Socket, c_int) -> c_int;
+
 /// curl.h `curl_write_callback`, the shape of CURLOPT_WRITEFUNCTION and CURLOPT_HEADERFUNCTION.
 pub type WriteCallback = extern "C" fn(*const c_char, usize, usize, *mut c_void) -> usize;
 

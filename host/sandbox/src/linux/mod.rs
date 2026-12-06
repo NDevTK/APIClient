@@ -8,6 +8,7 @@ mod policy;
 mod pump;
 pub mod seccomp;
 mod spawn;
+pub(crate) use crate::unix_socket as socket;
 
 use std::ffi::OsStr;
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
@@ -80,7 +81,6 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
         args: &args,
         env: spec.env,
         fds: &fds,
-        network: policy::network(spec.role),
     }))
 }
 
@@ -101,7 +101,7 @@ pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {
         kept(role),
         &landlock::Grants {
             read: &all,
-            tcp_connect: policy::network(role),
+            tcp_connect: false,
         },
     );
     // SAFETY: lockdown checked descriptor 3 is open and placed by the spawner; this is its one owner.

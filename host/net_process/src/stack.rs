@@ -20,20 +20,27 @@ use std::ptr::{self, NonNull};
 
 use apiclient_net::{Header, Protocol, Reply, Request, SendError};
 
+use crate::broker::Broker;
 use crate::{chrome_wire, curl};
+
+/// One send as the zone handed it: the request, its partition, its proxy (None for direct) and the `host:port`
+/// its new connections reach.
+pub struct Send {
+    pub partition: String,
+    pub request: Request,
+    pub proxy: Option<String>,
+    pub peer: String,
+}
 
 /// One network partition (Fetch §2.7 Network partition keys: here the top-level site): a curl share handle
 /// holding its connection pool, TLS session cache and DNS cache, which every send of the partition uses and no
 /// other partition's does.
 pub struct Partition {
     share: NonNull<curl::Share>,
-    resolve: *mut curl::Slist,
-    /// The stack's host resolver rule as curl's CURLOPT_CONNECT_TO list, null when it has none.
-    connect_to: *mut curl::Slist,
 }
 
 impl Partition {
-    fn new(connect_to: Option<&CStr>) -> Partition {
+    fn new() -> Partition {
         // SAFETY: curl_share_init has no preconditions once global init has run; null is handled below.
         let share = NonNull::new(unsafe { curl::curl_share_init() })
             .expect("out of memory creating a network partition");
@@ -55,44 +62,15 @@ impl Partition {
                 "libcurl-impersonate refused to share {data}: {rc}"
             );
         }
-        let mut list = ptr::null_mut();
-        if let Some(entry) = connect_to {
-            // SAFETY: curl_slist_append copies `entry` into a list node; the list is this partition's until Drop.
-            list = unsafe { curl::curl_slist_append(list, entry.as_ptr()) };
-            assert!(
-                !list.is_null(),
-                "out of memory adding the host resolver rule"
-            );
-        }
-        Partition {
-            share,
-            resolve: ptr::null_mut(),
-            connect_to: list,
-        }
-    }
-
-    /// Test endpoints only: resolves `host:port:address` in this partition (CURLOPT_RESOLVE on each of its
-    /// sends). The product never asks it.
-    fn endpoint_for_test(&mut self, host_port_address: &str) {
-        let hpa = CString::new(host_port_address).expect("a test endpoint holds no NUL");
-        // SAFETY: curl_slist_append copies `hpa` into a list node; the list is this partition's until Drop.
-        self.resolve = unsafe { curl::curl_slist_append(self.resolve, hpa.as_ptr()) };
-        assert!(
-            !self.resolve.is_null(),
-            "out of memory adding a test endpoint"
-        );
+        Partition { share }
     }
 }
 
 impl Drop for Partition {
     fn drop(&mut self) {
-        // SAFETY: the share and the resolve list are this partition's own; the stack removed every handle that
-        // used the share before dropping it.
-        unsafe {
-            curl::curl_share_cleanup(self.share.as_ptr());
-            curl::curl_slist_free_all(self.resolve);
-            curl::curl_slist_free_all(self.connect_to);
-        }
+        // SAFETY: the share is this partition's own; the stack removed every handle that used it before dropping
+        // it.
+        unsafe { curl::curl_share_cleanup(self.share.as_ptr()) };
     }
 }
 
@@ -244,6 +222,40 @@ extern "C" fn on_header(data: *const c_char, size: usize, n: usize, ctx: *mut c_
     len
 }
 
+/// What a send's new connection asks the zone through: the send's id, the broker, and the zone's reason when it
+/// made no connection.
+struct Open {
+    send: u64,
+    broker: *const Broker,
+    refused: Option<String>,
+}
+
+/// CURLOPT_OPENSOCKETFUNCTION: in place of socket(2) and connect(2), the zone's socket for the send, connected
+/// to the peer the zone decided for it. The address curl resolved is the stand-in `Transfer::new` gives it and
+/// is neither read nor connected to; curl's record of the peer keeps it.
+extern "C" fn open_socket(ctx: *mut c_void, purpose: c_int, _address: *mut c_void) -> curl::Socket {
+    assert!(
+        i64::from(purpose) == curl::CURLSOCKTYPE_IPCXN,
+        "libcurl asked a socket for purpose {purpose}, where it opens only IP connections"
+    );
+    // SAFETY: `ctx` is the CURLOPT_OPENSOCKETDATA a Transfer set to its own boxed `Open`, live while its handle is
+    // on the multi handle, and its broker is the stack's, which outlives every transfer.
+    let o = unsafe { &mut *ctx.cast::<Open>() };
+    // SAFETY: as above.
+    match unsafe { &*o.broker }.connect(o.send) {
+        Ok(s) => s as curl::Socket,
+        Err(why) => {
+            o.refused = Some(why);
+            curl::SOCKET_BAD
+        }
+    }
+}
+
+/// CURLOPT_SOCKOPTFUNCTION: every socket `open_socket` answers is already connected.
+extern "C" fn already_connected(_ctx: *mut c_void, _s: curl::Socket, _purpose: c_int) -> c_int {
+    curl::code(curl::CURL_SOCKOPT_ALREADY_CONNECTED)
+}
+
 /// One send's curl easy handle, with the error buffer curl writes its detail into.
 pub(crate) struct Easy {
     h: NonNull<curl::Curl>,
@@ -281,12 +293,6 @@ impl Easy {
         // (HTTP/2) rather than opening a second one, as Chromium's SpdySessionPool holds a request for a
         // session that is being established.
         e.set_long(curl::CURLOPT_PIPEWAIT, 1);
-        if !partition.resolve.is_null() {
-            e.set_ptr(curl::CURLOPT_RESOLVE, partition.resolve.cast());
-        }
-        if !partition.connect_to.is_null() {
-            e.set_ptr(curl::CURLOPT_CONNECT_TO, partition.connect_to.cast());
-        }
         e
     }
 
@@ -333,6 +339,34 @@ impl Easy {
         assert!(
             rc == curl::code(curl::CURLE_OK),
             "libcurl refused callback option {opt}: {rc}"
+        );
+    }
+
+    fn set_socket_callbacks(&self, open: *mut Open) {
+        // SAFETY: `h` is live, each option takes a function of the shape passed, and `open` lives as long as the
+        // handle is on the multi handle (Transfer owns both).
+        let rc = unsafe {
+            [
+                curl::curl_easy_setopt(
+                    self.h.as_ptr(),
+                    curl::code(curl::CURLOPT_OPENSOCKETFUNCTION),
+                    open_socket as curl::OpenSocketCallback,
+                ),
+                curl::curl_easy_setopt(
+                    self.h.as_ptr(),
+                    curl::code(curl::CURLOPT_OPENSOCKETDATA),
+                    open.cast::<c_void>(),
+                ),
+                curl::curl_easy_setopt(
+                    self.h.as_ptr(),
+                    curl::code(curl::CURLOPT_SOCKOPTFUNCTION),
+                    already_connected as curl::SockoptCallback,
+                ),
+            ]
+        };
+        assert!(
+            rc.iter().all(|&r| r == curl::code(curl::CURLE_OK)),
+            "libcurl refused the socket callbacks: {rc:?}"
         );
     }
 
@@ -408,6 +442,9 @@ struct Transfer {
     easy: Easy,
     _url: CString,
     _proxy: CString,
+    open: Box<Open>,
+    /// The stand-in resolution of the send's peer (CURLOPT_RESOLVE).
+    resolve: *mut curl::Slist,
     _method: CString,
     _lines: Vec<CString>,
     _order: CString,
@@ -418,9 +455,12 @@ struct Transfer {
 
 impl Drop for Transfer {
     fn drop(&mut self) {
-        // SAFETY: the list was built for this transfer and is freed once, after the handle that read it is
-        // removed from the multi handle; the handle itself is cleaned up after it by Easy's Drop.
-        unsafe { curl::curl_slist_free_all(self.list) };
+        // SAFETY: the lists were built for this transfer and are freed once, after the handle that read them is
+        // removed from the multi handle; the handle itself is cleaned up after them by Easy's Drop.
+        unsafe {
+            curl::curl_slist_free_all(self.list);
+            curl::curl_slist_free_all(self.resolve);
+        }
     }
 }
 
@@ -430,10 +470,11 @@ impl Transfer {
     fn new(
         ca: &CStr,
         partition: &Partition,
+        broker: &Broker,
         id: u64,
-        r: &Request,
-        proxy: Option<&str>,
+        send: &Send,
     ) -> Result<Transfer, SendError> {
+        let r = &send.request;
         assert!(
             (1..=256).contains(&r.priority_weight),
             "an HTTP/2 weight is 1 to 256 (RFC 9113 §6.2 HEADERS), and the zone computed {}",
@@ -554,9 +595,23 @@ impl Transfer {
         easy.set_ptr(curl::CURLOPT_URL, url.as_ptr().cast());
         // The zone decided the route; an empty proxy and an empty bypass list stop curl consulting an
         // environment of its own for either.
-        let proxy = CString::new(proxy.unwrap_or_default()).expect("the zone's proxy holds no NUL");
+        let proxy = CString::new(send.proxy.as_deref().unwrap_or_default())
+            .expect("the zone's proxy holds no NUL");
         easy.set_ptr(curl::CURLOPT_PROXY, proxy.as_ptr().cast());
         easy.set_static_str(curl::CURLOPT_NOPROXY, c"");
+        // curl resolves the peer before it opens a connection; the zone resolves and connects it, so curl is
+        // given the unspecified address as a stand-in and makes no lookup of its own.
+        let stand_in = CString::new(format!("{}:0.0.0.0", send.peer)).expect("a peer holds no NUL");
+        // SAFETY: curl_slist_append copies `stand_in`; the list is this transfer's until Drop.
+        let resolve = unsafe { curl::curl_slist_append(ptr::null_mut(), stand_in.as_ptr()) };
+        assert!(!resolve.is_null(), "out of memory composing a request");
+        easy.set_ptr(curl::CURLOPT_RESOLVE, resolve.cast());
+        let mut open = Box::new(Open {
+            send: id,
+            broker,
+            refused: None,
+        });
+        easy.set_socket_callbacks(&mut *open);
         let version = if cleartext {
             curl::CURL_HTTP_VERSION_1_1
         } else {
@@ -601,6 +656,8 @@ impl Transfer {
             easy,
             _url: url,
             _proxy: proxy,
+            open,
+            resolve,
             _method: method,
             _lines: lines,
             _order: order,
@@ -612,12 +669,23 @@ impl Transfer {
 
     /// The reply of a transfer curl ended with `rc`.
     fn reply(self, rc: c_int) -> Result<Reply, SendError> {
-        let Transfer { easy, collect, .. } = &self;
+        let Transfer {
+            easy,
+            collect,
+            open,
+            ..
+        } = &self;
         if let Some(why) = &collect.malformed {
             return Err(SendError::Network(why.clone()));
         }
         if rc != curl::code(curl::CURLE_OK) {
-            return Err(SendError::Network(easy.error_text(rc)));
+            return Err(SendError::Network(match &open.refused {
+                Some(why) => format!(
+                    "{}: the zone made no connection: {why}",
+                    easy.error_text(rc)
+                ),
+                None => easy.error_text(rc),
+            }));
         }
         let status = u16::try_from(easy.info_long(curl::CURLINFO_RESPONSE_CODE))
             .expect("libcurl answers a three-digit status for a completed transfer");
@@ -644,8 +712,8 @@ impl Transfer {
 pub struct Stack {
     multi: NonNull<curl::Multi>,
     ca: CString,
-    /// `host_resolver_rules`'s CURLOPT_CONNECT_TO entry, which every partition's sends carry.
-    connect_to: Option<CString>,
+    /// What each transfer's new connections ask the zone through; boxed so its address outlives every transfer.
+    broker: Box<Broker>,
     partitions: HashMap<String, Partition>,
     /// The transfers on the multi handle, by their easy handle's address.
     transfers: HashMap<usize, Transfer>,
@@ -656,7 +724,7 @@ pub struct Waker(NonNull<curl::Multi>);
 
 // SAFETY: the waker only calls curl_multi_wakeup, which libcurl documents as callable from any thread, on a
 // multi handle that outlives it (main.rs ends the reader thread that holds it before the stack is dropped).
-unsafe impl Send for Waker {}
+unsafe impl std::marker::Send for Waker {}
 // SAFETY: as for Send; curl_multi_wakeup takes the handle by pointer and writes only its wakeup descriptor.
 unsafe impl Sync for Waker {}
 
@@ -672,9 +740,9 @@ impl Waker {
 }
 
 impl Stack {
-    /// A stack whose connections verify servers against the CA bundle `ca_bundle`, each connecting where the
-    /// rule `host_resolver_rules` (`host_resolver_connect_to`) maps its host, if one is given.
-    pub fn new(_curl: &Curl, ca_bundle: CString, host_resolver_rules: Option<&str>) -> Stack {
+    /// A stack whose connections verify servers against the CA bundle `ca_bundle`, each one asked of the zone
+    /// through `broker`.
+    pub fn new(_curl: &Curl, ca_bundle: CString, broker: Broker) -> Stack {
         // SAFETY: curl_multi_init has no preconditions once global init has run; null is handled below.
         let multi = NonNull::new(unsafe { curl::curl_multi_init() })
             .expect("out of memory creating the stack");
@@ -695,7 +763,7 @@ impl Stack {
         Stack {
             multi,
             ca: ca_bundle,
-            connect_to: host_resolver_rules.map(host_resolver_connect_to),
+            broker: Box::new(broker),
             partitions: HashMap::new(),
             transfers: HashMap::new(),
         }
@@ -705,30 +773,13 @@ impl Stack {
         Waker(self.multi)
     }
 
-    fn partition(&mut self, name: String) -> &mut Partition {
-        let connect_to = self.connect_to.as_deref();
-        self.partitions
-            .entry(name)
-            .or_insert_with(|| Partition::new(connect_to))
-    }
-
-    /// Test endpoints only: resolves `host:port:address` in `partition`. The product never asks it.
-    pub fn endpoint_for_test(&mut self, partition: String, host_port_address: &str) {
-        self.partition(partition)
-            .endpoint_for_test(host_port_address);
-    }
-
-    /// Starts the send `id` of `r` in `partition` through the zone's `proxy`; Err answers a request HTTP cannot
-    /// carry, which never leaves.
-    pub fn start(
-        &mut self,
-        id: u64,
-        partition: String,
-        r: &Request,
-        proxy: Option<&str>,
-    ) -> Result<(), SendError> {
-        let ca = self.ca.clone();
-        let t = Transfer::new(&ca, self.partition(partition), id, r, proxy)?;
+    /// Starts the send `id` of `send`; Err answers a request HTTP cannot carry, which never leaves.
+    pub fn start(&mut self, id: u64, send: &Send) -> Result<(), SendError> {
+        let partition = self
+            .partitions
+            .entry(send.partition.clone())
+            .or_insert_with(Partition::new);
+        let t = Transfer::new(&self.ca, partition, &self.broker, id, send)?;
         // SAFETY: both handles are live; the easy handle is in no multi handle yet.
         let rc = unsafe { curl::curl_multi_add_handle(self.multi.as_ptr(), t.easy.h.as_ptr()) };
         assert!(
@@ -791,24 +842,6 @@ impl Stack {
     }
 }
 
-/// Chromium's `--host-resolver-rules` switch (net/dns/mapped_host_resolver.h), as test runners give it the
-/// browser so a test server's names reach a loopback listener: the one rule `MAP * <IPv4 address>`, every host
-/// resolving to that address, as curl's CURLOPT_CONNECT_TO entry for any host and port (`::<address>:`), which
-/// keeps the URL's host for `Host` and TLS. Any other rule is refused: it is the zone's argument, so a rule this
-/// stack cannot carry is the zone asking for something it does not have.
-fn host_resolver_connect_to(rules: &str) -> CString {
-    let words: Vec<&str> = rules.split_ascii_whitespace().collect();
-    let address = match words.as_slice() {
-        ["MAP", "*", address] => address.parse::<std::net::Ipv4Addr>().unwrap_or_else(|e| {
-            panic!("the host resolver rule {rules:?} maps to no IPv4 address: {e}")
-        }),
-        _ => panic!(
-            "the host resolver rules {rules:?} are not the one rule this stack carries, `MAP * <IPv4 address>`"
-        ),
-    };
-    CString::new(format!("::{address}:")).expect("an address holds no NUL")
-}
-
 impl Drop for Stack {
     fn drop(&mut self) {
         for (easy, t) in self.transfers.drain() {
@@ -833,20 +866,6 @@ mod tests {
         assert_eq!(authority("http://u:p@a.test/"), "a.test");
         assert_eq!(authority("http://[::1]:8080"), "[::1]:8080");
         assert_eq!(authority("http://a.test?q"), "a.test");
-    }
-
-    #[test]
-    fn host_resolver_rule() {
-        assert_eq!(
-            super::host_resolver_connect_to("MAP * 127.0.0.1").as_bytes(),
-            b"::127.0.0.1:"
-        );
-    }
-
-    #[test]
-    #[should_panic(expected = "not the one rule")]
-    fn host_resolver_rules_beyond_map_all() {
-        super::host_resolver_connect_to("MAP *.test 127.0.0.1");
     }
 
     #[test]

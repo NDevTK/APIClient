@@ -1,13 +1,15 @@
 //! The zone against network processes that break the conversation: one that closes its channel and sleeps
 //! fails the send that was out and ends within the pump's bound, and one that never answers holds no other
 //! network process. A stand-in that answers two sends in the reverse of their order is taken at its word, each
-//! answer completing its own send. The control is an honest stand-in that acknowledges a test endpoint and exits
-//! when its channel closes. The stand-ins are this binary, started in the network role.
+//! answer completing its own send. The broker's rows: an honest stand-in asks a connection for its send, is
+//! handed a socket the zone connected to the send's peer, writes to it, and exits when its channel closes (the
+//! control); a stand-in asking a connection for a send that is not out is no longer trusted (armed). The
+//! stand-ins are this binary, started in the network role.
 //!
 //!   cargo test --profile host-dev -p apiclient-net --test net_process_ends
 
 use std::ffi::OsStr;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -15,7 +17,8 @@ use apiclient_net::protocol::{FromProcess, LEN_BYTES, MAX_PAYLOAD, ToProcess};
 use apiclient_net::{NetProcess, Request, SendError};
 use apiclient_sandbox::frame::FrameReader;
 use apiclient_sandbox::pump::Pump;
-use apiclient_sandbox::{END_GRACE, Exit, Role, lockdown};
+use apiclient_sandbox::socket::{Inbox, RawSocket};
+use apiclient_sandbox::{Channel, END_GRACE, Exit, Role, lockdown};
 
 const MODE: &str = "--stand-in";
 
@@ -62,18 +65,35 @@ fn stand_in(ca: &str, mode: &str) -> ! {
             {}
             std::process::exit(0);
         }
-        "honest" => {
-            let mut frames = FrameReader::new(&chan, LEN_BYTES, MAX_PAYLOAD as u64);
+        "honest" | "stray-connect" => {
+            let inbox = std::rc::Rc::new(std::cell::RefCell::new(Inbox::default()));
+            let reader = Receiving {
+                chan: &chan,
+                inbox: inbox.clone(),
+            };
+            let mut frames = FrameReader::new(reader, LEN_BYTES, MAX_PAYLOAD as u64);
             while let Some(p) = frames.read_frame().expect("the zone's channel reads") {
                 let p = p.expect("well formed");
-                let ToProcess::TestEndpoint { id, .. } =
-                    ToProcess::decode(&p).expect("a message decodes")
-                else {
-                    panic!("the honest stand-in takes test endpoints only");
-                };
-                (&chan)
-                    .write_all(&FromProcess::TestEndpointSet { id }.encode())
-                    .expect("the zone's channel writes");
+                match ToProcess::decode(&p).expect("a message decodes") {
+                    ToProcess::Send { id, .. } => {
+                        let ask = if mode == "honest" { id } else { id + 1000 };
+                        (&chan)
+                            .write_all(&FromProcess::Connect { id: ask }.encode())
+                            .expect("the zone's channel writes");
+                    }
+                    ToProcess::Connected { id, socket } => {
+                        let raw = inbox
+                            .borrow_mut()
+                            .take(&socket.expect("the zone connected the send's peer"));
+                        stream_of(raw)
+                            .write_all(b"ping")
+                            .expect("the handed socket writes");
+                        let error = SendError::Network("handed".to_owned());
+                        (&chan)
+                            .write_all(&FromProcess::Error { id, error }.encode())
+                            .expect("the zone's channel writes");
+                    }
+                }
             }
             std::process::exit(0);
         }
@@ -81,6 +101,64 @@ fn stand_in(ca: &str, mode: &str) -> ! {
     }
     std::thread::sleep(Duration::from_secs(3600));
     panic!("a stand-in slept an hour");
+}
+
+/// The channel as a byte stream whose reads keep the sockets that arrive beside the bytes.
+struct Receiving<'a> {
+    chan: &'a Channel,
+    inbox: std::rc::Rc<std::cell::RefCell<Inbox>>,
+}
+
+impl Read for Receiving<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.chan.read_receiving(buf, &mut self.inbox.borrow_mut())
+    }
+}
+
+#[cfg(unix)]
+fn stream_of(raw: RawSocket) -> std::net::TcpStream {
+    // SAFETY: the zone handed this process the socket, which this call now owns.
+    unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) }
+}
+
+#[cfg(windows)]
+fn stream_of(raw: RawSocket) -> std::net::TcpStream {
+    // SAFETY: the zone handed this process the socket, which this call now owns.
+    unsafe { std::os::windows::io::FromRawSocket::from_raw_socket(raw) }
+}
+
+/// Issues a send to a loopback listener in the stand-in `net` and answers its answer and what the listener read.
+fn send_to_listener(net: &mut NetProcess) -> (apiclient_net::Answer, Vec<u8>) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let port = l.local_addr().expect("its address").port();
+    // localhost is one of Chrome's implicit proxy bypasses, so the send goes direct whatever the environment.
+    net.endpoint_for_test("p", &format!("localhost:{port}:127.0.0.1"));
+    let request = Request {
+        method: "GET".into(),
+        url: format!("https://localhost:{port}/"),
+        headers: vec![],
+        body: None,
+        priority_weight: 220,
+    };
+    let id = net
+        .issue("p", &request)
+        .expect("a live process takes a send");
+    let done = net.next_answers();
+    assert!(
+        done.len() == 1 && done[0].0 == id,
+        "the one send out is answered"
+    );
+    l.set_nonblocking(true).expect("a non-blocking listener");
+    let mut read = Vec::new();
+    if let Ok((mut c, _)) = l.accept() {
+        c.set_nonblocking(false).expect("a blocking connection");
+        c.set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("a read timeout");
+        let mut b = [0u8; 4];
+        c.read_exact(&mut b).expect("the stand-in's bytes");
+        read = b.to_vec();
+    }
+    (done.into_iter().next().expect("one answer").1, read)
 }
 
 fn spawn(pump: &Pump, mode: &str) -> NetProcess {
@@ -104,10 +182,29 @@ fn main() {
     std::fs::write(ca_bundle(), b"").expect("the stand-ins' CA bundle");
     let pump = Pump::new();
 
-    // The control: an honest stand-in acknowledges an endpoint and exits once its channel closes.
+    // The broker's control: the honest stand-in writes through the socket the zone connected for its send.
     let mut honest = spawn(&pump, "honest");
-    honest.endpoint_for_test("p", "a:1:127.0.0.1");
+    let (answer, read) = send_to_listener(&mut honest);
+    assert_eq!(answer, Err(SendError::Network("handed".into())));
+    assert_eq!(
+        read, b"ping",
+        "the listener reads what the stand-in wrote on its handed socket"
+    );
     assert_eq!(honest.finish(), Exit::Code(0));
+    // Armed: a connection asked for a send that is not out breaks the process, and no connection is made.
+    let mut stray = spawn(&pump, "stray-connect");
+    let (answer, read) = send_to_listener(&mut stray);
+    match answer {
+        Err(SendError::Network(why)) => {
+            assert!(why.contains("which is no send that is out"), "{why}")
+        }
+        r => panic!("a stray connection was answered {r:?}"),
+    }
+    assert!(
+        read.is_empty(),
+        "the zone connected nothing for a send that is not out"
+    );
+    drop(stray);
 
     // A process that closed its channel and sleeps fails the send, and is killed once its grace runs out.
     let t = Instant::now();
@@ -158,7 +255,8 @@ fn main() {
     // A process that never answers holds no other network process.
     let silent = spawn(&pump, "silent");
     let mut honest = spawn(&pump, "honest");
-    honest.endpoint_for_test("p", "a:1:127.0.0.1");
+    let (answer, _) = send_to_listener(&mut honest);
+    assert_eq!(answer, Err(SendError::Network("handed".into())));
     assert_eq!(honest.finish(), Exit::Code(0));
     drop(silent);
     std::fs::remove_file(ca_bundle()).expect("removing the stand-ins' CA bundle");

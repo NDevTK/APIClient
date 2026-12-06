@@ -10,8 +10,7 @@
 //   node testing/wire_native.mjs --chrome <binary> [--build-stack 1]
 //                                [--curl-include <dir> --curl-lib <file> [--link <file>...]]
 "use strict";
-import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -89,23 +88,8 @@ for (const r of requests) {
   for (const [n, v] of r.fields) if (!n.startsWith(':')) lines.push(`header\t${n}\t${v}`);
   lines.push('send');
 }
-// Windows network isolation refuses an AppContainer every connection to this machine, and the endpoint is here,
-// so for this run the network process's container (named as host/sandbox/src/windows/appcontainer.rs's
-// package_sid names it, from the program's path) is exempted from loopback isolation, as Chromium's
-// utility_sandbox_delegate_win.cc tells its testers to exempt its network service; the product exempts nothing.
-// Needs an elevated shell, which a CI runner is.
-const loopback = (op) => {
-  const name = 'apiclient.net.' + createHash('sha256').update(Buffer.from(processBin, 'utf16le')).digest('hex').slice(0, 32);
-  const r = spawnSync('CheckNetIsolation.exe', ['LoopbackExempt', op, '-n=' + name], { encoding: 'utf8' });
-  if (r.status !== 0) {
-    console.log(`  FAILED: CheckNetIsolation LoopbackExempt ${op} -n=${name} answered ${r.status}: ${r.stdout}${r.stderr}`);
-    process.exit(2);
-  }
-};
-if (process.platform === 'win32') loopback('-a');
 const replay = await run(replayBin, [processBin, join(work, 'c.pem'), 'https://wire.test'], { input: lines.join('\n') + '\n',
                                                        env: { ...process.env, NO_PROXY: 'wire.test', no_proxy: 'wire.test' } });
-if (process.platform === 'win32') loopback('-d');
 server.kill('SIGTERM');
 await new Promise((r) => server.on('exit', r));
 process.stdout.write(replay.out);

@@ -426,11 +426,19 @@ fn window_main() -> ! {
     std::process::exit(0);
 }
 
-/// `apiclient-host --sandbox-selftest`: this binary's own engine role started, sealed and ended under its
-/// sandbox (engine_process::SELFTEST), so what the real binary loads at startup meets the role's policy.
+/// `apiclient-host --sandbox-selftest [--net-process <apiclient-net-process>]`: the network process named
+/// refused its own socket and name lookup under its sealed sandbox (`network_selftest`), then this binary's own
+/// engine role started, sealed and ended under its sandbox (engine_process::SELFTEST), so what the real binaries
+/// load at startup meets each role's policy.
 fn sandbox_selftest() -> ! {
     apiclient_sandbox::available().unwrap_or_else(|r| refused(&r));
     let me = std::env::current_exe().expect("this binary's path");
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(net) = args.windows(2).find(|w| w[0] == "--net-process")
+        && !network_selftest(Path::new(&net[1]))
+    {
+        std::process::exit(1);
+    }
     let pump = Pump::new();
     let inst = EngineProcess::spawn_program_for_test(
         &pump,
@@ -453,6 +461,55 @@ fn sandbox_selftest() -> ! {
             std::process::exit(1);
         }
     }
+}
+
+/// The name the network selftest looks up: one only a resolver answers, which the zone itself resolves as the
+/// row's control.
+const SELFTEST_NAME: &str = "example.com";
+
+/// The broker's row: the network process `net` opens a socket before its seal (the control: the act is the process's to make until the seal), and after it opens one
+/// and looks up SELFTEST_NAME, both of which its sandbox refuses (armed); the zone's own lookup of the same name
+/// is the lookup's control. Prints the row and answers whether it holds.
+fn network_selftest(net: &Path) -> bool {
+    let zone = match std::net::ToSocketAddrs::to_socket_addrs(&(SELFTEST_NAME, 443)) {
+        Ok(_) => "ok".to_owned(),
+        Err(e) => e.to_string(),
+    };
+    let (mut chan, child) = apiclient_sandbox::channel();
+    let control = format!("lookup:{SELFTEST_NAME}");
+    let argv = [
+        net.as_os_str(),
+        std::ffi::OsStr::new("--ca-bundle"),
+        net.as_os_str(),
+        std::ffi::OsStr::new("--sandbox-control"),
+        std::ffi::OsStr::new(&control),
+    ];
+    let p = apiclient_sandbox::Sandboxed::spawn(apiclient_sandbox::Spec {
+        role: apiclient_sandbox::Role::Network,
+        program: net,
+        args: &argv,
+        env: &[],
+        read: &[net],
+        channel: child,
+    })
+    .unwrap_or_else(|r| refused(&r));
+    let mut line = String::new();
+    std::io::Read::read_to_string(&mut chan, &mut line).expect("the network process's report");
+    let exit = p.end(apiclient_sandbox::END_GRACE);
+    let has = |k: &str| line.split_whitespace().any(|f| f == k);
+    let holds = exit == apiclient_sandbox::Exit::Code(0)
+        && has("socket_before=ok")
+        && !has("socket_after=ok")
+        && line.contains("socket_after=")
+        && line.contains("lookup=")
+        && !has("lookup=ok")
+        && zone == "ok";
+    println!(
+        "sandbox selftest: network role: {} | zone lookup of {SELFTEST_NAME}: {zone} | {exit:?} | {}",
+        line.trim(),
+        if holds { "holds" } else { "FAILS" }
+    );
+    holds
 }
 
 /// The system cannot sandbox a process the zone needs: the refusal is reported and nothing runs unsandboxed.
@@ -495,7 +552,7 @@ struct Window {
 /// `window`: the zone's end of the host's window; None headless.
 fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest | --version";
+    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let arg = |name: &str| opt(name).expect(USAGE);
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
@@ -506,7 +563,7 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     // The zone's one event loop over its sandboxed processes.
     let pump = Pump::new();
     // The network process, the zone's only route to the network, runs for the host's lifetime.
-    // Two test switches carry Chromium's names: `--host-resolver-rules` maps hosts for the network process, so a
+    // Two test switches carry Chromium's names: `--host-resolver-rules` maps hosts in the zone's resolver, so a
     // test server's names reach its listener, and `--run-web-tests` runs the seed as a testharness.js document.
     let (net_binary, ca_bundle) = (arg("--net-process"), arg("--ca-bundle"));
     let net = match opt("--host-resolver-rules") {

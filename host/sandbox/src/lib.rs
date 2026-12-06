@@ -19,6 +19,9 @@ use std::time::Duration;
 pub mod frame;
 pub mod platform;
 pub mod pump;
+pub mod socket;
+#[cfg(unix)]
+mod unix_socket;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -42,7 +45,8 @@ compile_error!(
 pub enum Role {
     /// One engine instance (one origin-keyed agent cluster): no file, no network, no other process.
     Engine,
-    /// The network stack: TCP connect, the resolver's configuration and the CA files it is given.
+    /// The network stack: the sockets the zone connects and hands it (socket.rs) and the CA files it is given;
+    /// no socket, connection or name lookup of its own.
     Network,
     /// The browser chrome: one engine instance whose only document is the host's own chrome document,
     /// under the engine's policy. It is never handed page bytes.

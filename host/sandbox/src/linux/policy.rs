@@ -1,29 +1,18 @@
-//! Each role's Linux policy, as Chromium's sandbox/policy/linux states one per process type: whether it keeps
-//! the host's network, the files it reads, and its seccomp-bpf allowlist. An allowlist is the set of syscalls
+//! Each role's Linux policy, as Chromium's sandbox/policy/linux states one per process type: the files it reads
+//! and its seccomp-bpf allowlist. No role keeps the host's network: each has a network namespace of its own, and
+//! the network role speaks only over sockets the zone connected and handed it (socket.rs). An allowlist is the set of syscalls
 //! strace(1) recorded the role's process making after the point it seals, plus the abort path; nothing in one
 //! runs another program, maps executable memory, or opens a file for writing.
 
 use super::seccomp::{ArgMask, Filter};
 use crate::Role;
 
-/// Whether `role` keeps the host's network namespace (and TCP connect under Landlock).
-pub(super) fn network(role: Role) -> bool {
-    role == Role::Network
-}
-
-/// The files `role` reads besides the ones its program names. The network stack's traces opened c-ares's
-/// resolver configuration and the certificate directory OpenSSL-style hashed lookups (`<hash>.0`) read; a file
-/// that does not exist is granted nothing and its open still answers ENOENT.
+/// The files `role` reads besides the ones its program names. The network stack's traces opened the certificate
+/// directory OpenSSL-style hashed lookups (`<hash>.0`) read; a file that does not exist is granted nothing and its
+/// open still answers ENOENT. The resolver's configuration is not among them: the zone resolves every name.
 pub(super) fn files(role: Role) -> &'static [&'static str] {
     match role {
-        Role::Network => &[
-            "/etc/resolv.conf",
-            "/etc/hosts",
-            "/etc/nsswitch.conf",
-            "/etc/netsvc.conf",
-            "/etc/svc.conf",
-            "/etc/ssl/certs",
-        ],
+        Role::Network => &["/etc/ssl/certs"],
         Role::Engine | Role::Chrome => &[],
     }
 }
@@ -63,7 +52,10 @@ fn common() -> Filter {
 }
 
 /// The network process, traced over testing/wire_native.mjs's replay, one send through an HTTP proxy and
-/// one direct send: files opened read-only, IPv4 and IPv6 sockets, and the stack's socket and fcntl calls.
+/// one direct send: files opened read-only, the channel's reads with the sockets the zone hands beside them
+/// (recvmsg), and the stack's calls on those sockets. socket(2) is answered EPERM, which the stack's resolver
+/// reads as a lookup that failed (c-ares asks a socket for the HTTPS record curl looks up before a TLS
+/// connection), and connect(2) is not allowed: the process makes no connection of its own.
 fn network_filter() -> Filter {
     let mut f = common();
     for nr in [
@@ -74,7 +66,7 @@ fn network_filter() -> Filter {
         libc::SYS_lseek,
         libc::SYS_poll,
         libc::SYS_eventfd2,
-        libc::SYS_connect,
+        libc::SYS_recvmsg,
         libc::SYS_getsockname,
         libc::SYS_getsockopt,
         libc::SYS_setsockopt,
@@ -92,9 +84,7 @@ fn network_filter() -> Filter {
                 as u64,
         )],
     );
-    for family in [libc::AF_INET, libc::AF_INET6] {
-        f.allow_if(libc::SYS_socket, &[ArgMask::eq(0, family as u64)]);
-    }
+    f.errno(libc::SYS_socket, libc::EPERM);
     for cmd in [libc::F_GETFL, libc::F_SETFL, libc::F_SETFD] {
         f.allow_if(libc::SYS_fcntl, &[ArgMask::eq(1, cmd as u64)]);
     }

@@ -26,5 +26,5 @@ for b in apiclient-host apiclient-net-process; do
   step "$b --version" bash -c '[ "$("$1" --version | tr -d "\r")" = "$2 $3" ]' - "$dest/$b$exe" "$b" \
     "$APICLIENT_REVISION"
 done
-step "sandbox selftest" "$dest/apiclient-host$exe" --sandbox-selftest
+step "sandbox selftest" "$dest/apiclient-host$exe" --sandbox-selftest --net-process "$dest/apiclient-net-process$exe"
 report_close
