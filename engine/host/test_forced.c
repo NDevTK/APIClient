@@ -49802,7 +49802,10 @@ TF_UNIT void font_matching_weight_selftest(void)
         { "sans-serif", 549.75, 'H', INSTALLED_FONT_LIBERATION_SANS, false },
         { "sans-serif", 550, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD, false },
         { "sans-serif", 700, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD, false },
-        { "sans-serif", 1000, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD, false },
+        /* The bold face itself is thickened above 200 + 700 (paint6-chrome/heavy.html). */
+        { "sans-serif", 900, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD, false },
+        { "sans-serif", 901, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD, true },
+        { "sans-serif", 1000, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD, true },
         { "serif", 549, 'H', INSTALLED_FONT_LIBERATION_SERIF, false },
         { "serif", 550, 'H', INSTALLED_FONT_LIBERATION_SERIF_BOLD, false },
         { "system-ui", 549, 'H', INSTALLED_FONT_DEJAVU_SANS, false },
