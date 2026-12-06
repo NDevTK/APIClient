@@ -1181,6 +1181,24 @@ static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text
    longhands and collapsed to one per property. This is the ONE builder — the serialization, `length`, `item`,
    every property read and every write go through it, so no two of them can disagree about what the block
    declares. */
+/* One member `r` of a declaration list into `out`: the bytes of the name and value it took, 0 for a member that
+   is no declaration or that the take refused. */
+static size_t cssd_decls_take_one(const lxb_css_rule_t *r, const char *text, size_t len, CssDecls *out)
+{
+    const lxb_css_rule_declaration_t *d;
+    char *name, *value;
+    size_t taken;
+
+    if (r->type != LXB_CSS_RULE_DECLARATION) return 0;
+    d = lxb_css_rule_declaration(r);
+    if (!cssd_decl_take(d, text, len, out->context, &name, &value)) return 0;
+    taken = strlen(name) + (value ? strlen(value) : 0);
+    cssd_decls_collect_declaration(out, name, value, d->important);
+    free(name);
+    free(value);
+    return taken;
+}
+
 static void cssd_decls_from_list(const lxb_css_rule_declaration_list_t *list, const char *text, size_t len,
                                  CssDecls *out)
 {
@@ -1191,16 +1209,7 @@ static void cssd_decls_from_list(const lxb_css_rule_declaration_list_t *list, co
            "this engine owns is asked about the page's own spelling, which lives at offsets into that text "
            "and nowhere else — so a caller that has lost it would silently drop every such declaration rather "
            "than answer it wrongly, and the block would read back as if the page had never written one");
-    for (r = list ? list->first : NULL; r; r = r->next) {
-        const lxb_css_rule_declaration_t *d = lxb_css_rule_declaration(r);
-        char *name, *value;
-
-        if (r->type != LXB_CSS_RULE_DECLARATION) continue;
-        if (!cssd_decl_take(d, text, len, out->context, &name, &value)) continue;
-        cssd_decls_collect_declaration(out, name, value, d->important);
-        free(name);
-        free(value);
-    }
+    for (r = list ? list->first : NULL; r; r = r->next) cssd_decls_take_one(r, text, len, out);
 }
 
 /* The same, from the TEXT a backing keeps — which is where every block this engine has keeps its declarations,
@@ -1877,31 +1886,44 @@ static bool cssd_try_shorthand(const CssDecls *d, bool *done, const char *shorth
 /* §6.6's SERIALIZE A CSS DECLARATION BLOCK, entire. OWNED, NULL for a block with no declarations — which is
    the spec's own note ("the serialization of an empty CSS declaration block is the empty string") and which
    CSSOM §6.4's serialize-a-CSS-rule reads as its "null if there are no such declarations". */
-static char *cssd_serialize_decls(const CssDecls *d)
-{
-    CssBuf out = { 0 };
-    bool first = true;
-    bool *done;
-    unsigned i;
+/* §6.6's serialize a CSS declaration block, held between its declaration loop's iterations: the next index, the
+   already-serialized marks (owned) and the text so far (owned). */
+typedef struct { CssBuf out; bool first; bool *done; unsigned i; } CssdSerialize;
 
-    if (d->n == 0) return NULL;
-    done = lexbor_calloc(d->n, sizeof(*done));
-    CHECK(done != NULL, "cssom: OOM serializing a declaration block — a dropped already-serialized mark would "
-                        "write one declaration twice");
-    for (i = 0; i < d->n; i++) {
+static void cssd_serialize_begin(const CssDecls *d, CssdSerialize *z)
+{
+    memset(z, 0, sizeof *z);
+    z->first = true;
+    if (d->n == 0) return;
+    z->done = lexbor_calloc(d->n, sizeof(*z->done));
+    CHECK(z->done != NULL, "cssom: OOM serializing a declaration block — a dropped already-serialized mark would "
+                           "write one declaration twice");
+}
+
+/* One iteration of the declaration loop: false once every declaration has been visited. */
+static bool cssd_serialize_step(const CssDecls *d, CssdSerialize *z)
+{
+    bool *done = z->done;
+    CssBuf *out = &z->out;
+    bool *first = &z->first;
+    unsigned i = z->i;
+
+    if (i >= d->n) return false;
+    z->i++;
+    {
         const char *sh[CSS_SHORTHAND_MAX_OF];
         unsigned nsh, s;
         bool emitted = false;
 
         /* "If property is in already serialized, continue with the steps labeled declaration loop." */
-        if (done[i]) continue;
+        if (done[i]) return true;
         /* "If property maps to one or more shorthand properties, let shorthands be an array of those shorthand
            properties, in preferred order." A property that maps to none — every shorthand, every custom
            property, and every longhand no recorded shorthand sets — answers 0 and goes straight out. */
         nsh = css_shorthand_shorthands_of(d->v[i].name, sh, CSS_SHORTHAND_MAX_OF);
         for (s = 0; s < nsh && !emitted; s++)
-            emitted = cssd_try_shorthand(d, done, sh[s], &out, &first);
-        if (emitted) continue;
+            emitted = cssd_try_shorthand(d, done, sh[s], out, first);
+        if (emitted) return true;
         /* css-values-5 "Substitution in Shorthand Properties": "Pending-substitution values must be
            serialized as the empty string, if an API allows them to be observed." REACHED ONLY WHERE THE
            SHORTHAND ITSELF COULD NOT BE WRITTEN — `css_shorthand_serialize_value` answers the shorthand's
@@ -1909,18 +1931,38 @@ static char *cssd_serialize_decls(const CssDecls *d)
            standard's `Otherwise` arm: a block holding `margin: var(--g) 0; margin-top: 5px` has three
            pending longhands and one real one, no shorthand can absorb them, and each pending one goes out
            under its own name with an empty value. */
-        cssd_append_declaration(&out, &first, d->v[i].name,
+        cssd_append_declaration(out, first, d->v[i].name,
                                 css_pending_is(d->v[i].value) ? "" : d->v[i].value, d->v[i].important);
         done[i] = true;
     }
+    return true;
+}
+
+/* The serialized block once the loop has visited every declaration (owned; NULL for no declaration), `z`'s
+   marks freed. */
+static char *cssd_serialize_end(const CssDecls *d, CssdSerialize *z)
+{
+    unsigned i;
+
+    DCHECK(z->i >= d->n, "a declaration block's serialization was ended before its loop visited every declaration");
     /* EVERY DECLARATION IS IN THE STRING EXACTLY ONCE — either under its own name or inside the one shorthand
        that absorbed it. The loop marks each index it visits, and a shorthand only ever absorbs indices it
        found unmarked, so a survivor here would be a declaration silently dropped from a block's serialization
        — the one failure of this algorithm that produces a plausible string rather than a crash. */
     for (i = 0; i < d->n; i++)
-        DCHECK(done[i], "a declaration was left out of its own block's serialization");
-    free(done);
-    return out.s;
+        DCHECK(z->done[i], "a declaration was left out of its own block's serialization");
+    free(z->done);
+    z->done = NULL;
+    return z->out.s;
+}
+
+static char *cssd_serialize_decls(const CssDecls *d)
+{
+    CssdSerialize z;
+
+    cssd_serialize_begin(d, &z);
+    while (cssd_serialize_step(d, &z)) {}
+    return cssd_serialize_end(d, &z);
 }
 
 /* §6.6'S SERIALIZATION IS NO LONGER THIS BLOCK'S BACKING, AND `cssd_backing_assert_round_trip` IS RETIRED
@@ -1936,17 +1978,6 @@ static char *cssd_serialize_decls(const CssDecls *d)
    asserted is this file's own encode against its own decode, over two `CssDecls` built by two different runs.
    The old question — does the projection still name them — is now a question about a string the block does
    not store, and its answer is NO by design for exactly the values the store exists to carry. */
-
-static char *cssd_serialize_block(const lxb_css_rule_declaration_list_t *list, const char *text, size_t len)
-{
-    CssDecls d = { 0 };
-    char *out;
-
-    cssd_decls_from_list(list, text, len, &d);
-    out = cssd_serialize_decls(&d);
-    cssd_decls_free(&d);
-    return out;
-}
 
 /* AN AT-RULE WHOSE BODY IS DECLARATIONS, serialized — `@font-face`'s descriptors, and nothing else this build
    parses. Lexbor gives every at-rule block the same shape (a RULE LIST), and what distinguishes a descriptor
@@ -2065,6 +2096,21 @@ typedef struct {
 
 /* A style sheet's parse into the rules it reports (css_style_declaration.h). The arena is the one owner of
    every rule, selector and string the parse builds, which is why a callback is handed text. */
+/* A style rule whose declaration block emit_next is building across calls: the rule and where it is reported,
+   its serialized prelude (owned), the next member of its declaration list to collect, the declarations
+   collected (owned) and, once the list is taken, the serialization (owned). `rule` NULL is none. */
+typedef struct {
+    lxb_css_rule_t                  *rule;
+    void                            *parent;
+    bool                             top;
+    const lxb_css_rule_list_t       *kids;
+    char                            *prelude;
+    const lxb_css_rule_t            *next;
+    CssDecls                         d;
+    bool                             serializing;
+    CssdSerialize                    z;
+} CssdPendingBlock;
+
 struct CssomRulesRun {
     const char           *text;    /* BORROWED until cssom_rules_run_end: the tokenizer keeps pointers into it */
     size_t                len;
@@ -2075,6 +2121,7 @@ struct CssomRulesRun {
     CssdEmitFrame        *v;       /* the lists being walked, v[0] the top level; NULL for a failed parse */
     size_t                n, cap;
     unsigned              reported;   /* top-level rules reported */
+    CssdPendingBlock      pend;
 };
 
 CssomRulesRun *cssom_rules_run_begin(const char *text, size_t len)
@@ -2136,7 +2183,97 @@ bool cssom_rules_run_parsed(const CssomRulesRun *run) { return run->parsed; }
    with the handle the callback returned. The nesting is the stylesheet's own braces, which a page chooses, so
    it is walked on a heap stack of lists and costs no C stack. One call reports one rule, so the stack and the
    handles on it persist across calls. */
-bool cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud)
+/* A rule's report through `cb` and the walk into its children: `out`'s strings are the caller's, borrowed. */
+static void cssd_report(CssomRulesRun *run, CssomRuleFn cb, void *ud, void *parent, bool top,
+                        const lxb_css_rule_list_t *kids, const CssomRule *out)
+{
+    void *handle;
+
+    if (top) run->reported++;
+    handle = cb ? cb(ud, parent, out) : (void *)(uintptr_t)run->n;
+    if (kids) {
+        if (run->n == run->cap) {
+            CssdEmitFrame *grown;
+
+            run->cap *= 2;
+            grown = lexbor_realloc(run->v, run->cap * sizeof *grown);
+            CHECK(grown != NULL, "cssom: OOM walking a stylesheet's nested rules");
+            run->v = grown;
+        }
+        run->v[run->n].r = kids->first;
+        run->v[run->n].parent = handle;
+        run->n++;
+    }
+}
+
+static void cssd_pending_free(CssdPendingBlock *p)
+{
+    free(p->prelude);
+    cssd_decls_free(&p->d);
+    free(p->z.done);
+    css_buf_free(&p->z.out);
+    memset(p, 0, sizeof *p);
+}
+
+/* A style rule `r`'s report begins: `prelude` (owned, NULL for none) and the declaration `list` to build. */
+static void cssd_pending_begin(CssomRulesRun *run, lxb_css_rule_t *r, void *parent, bool top,
+                               const lxb_css_rule_list_t *kids, char *prelude,
+                               const lxb_css_rule_declaration_list_t *list)
+{
+    CssdPendingBlock *p = &run->pend;
+
+    DCHECK(p->rule == NULL, "a style rule's block was begun while another's was still being built");
+    memset(p, 0, sizeof *p);
+    p->rule = r;
+    p->parent = parent;
+    p->top = top;
+    p->kids = kids;
+    p->prelude = prelude;
+    p->next = list ? list->first : NULL;
+}
+
+/* The pending block's collection, then its serialization, a declaration at a time, until `*worked` reaches
+   `budget` or the block is whole; a whole block reports its rule. Each declaration's work is the bytes it
+   took or wrote. */
+static CssomEmit cssd_pending_continue(CssomRulesRun *run, CssomRuleFn cb, void *ud, size_t budget,
+                                       size_t *worked)
+{
+    CssdPendingBlock *p = &run->pend;
+    CssomRule out = { NULL, "", true, NULL, true, true };
+    char *block;
+
+    DCHECK(p->rule != NULL && cb != NULL, "a style rule's block was continued with none pending or no report");
+    while (!p->serializing) {
+        if (p->next == NULL) {
+            cssd_serialize_begin(&p->d, &p->z);
+            p->serializing = true;
+            break;
+        }
+        *worked += cssd_decls_take_one(p->next, run->text, run->len, &p->d);
+        p->next = p->next->next;
+        if (*worked >= budget) return CSSOM_EMIT_PARTIAL;
+    }
+    for (;;) {
+        size_t had = p->z.out.n;
+
+        if (!cssd_serialize_step(&p->d, &p->z)) break;
+        *worked += p->z.out.n - had;
+        if (*worked >= budget && p->z.i < p->d.n) return CSSOM_EMIT_PARTIAL;
+    }
+    block = cssd_serialize_end(&p->d, &p->z);
+    p->z.out.s = NULL;
+    out.prelude = p->prelude ? p->prelude : "";
+    out.prelude_is_selectors = p->rule->type == LXB_CSS_RULE_STYLE;
+    out.block = block ? block : "";
+    cssd_report(run, cb, ud, p->parent, p->top, p->kids, &out);
+    free(block);
+    cssd_pending_free(p);
+    return CSSOM_EMIT_RULE;
+}
+
+bool cssom_rules_run_block_pending(const CssomRulesRun *run) { return run->pend.rule != NULL; }
+
+CssomEmit cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud, size_t budget, size_t *worked)
 {
     const char *text = run->text;
     size_t len = run->len;
@@ -2144,27 +2281,31 @@ bool cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud)
     lxb_css_rule_t *r;
 
     DCHECK(run->parsed, "a rule was reported before the parse ended");
-    if (run->v == NULL) return false;
+    DCHECK(budget > 0, "a rule was asked for with no work to spend on it");
+    *worked = 0;
+    if (run->pend.rule != NULL) {
+        DCHECK(cb != NULL, "a walk passing over rules met a style rule whose block a report had begun");
+        return cssd_pending_continue(run, cb, ud, budget, worked);
+    }
+    if (run->v == NULL) return CSSOM_EMIT_NONE;
     for (;;) {
         CssomRule out = { NULL, "", false, NULL, false };
         const lxb_css_rule_list_t *kids = NULL;
         CssBuf sel = { 0 };
         char *block = NULL, *prelude = NULL, *at_name = NULL;
-        void *handle, *parent;
-        size_t depth;
+        void *parent;
         bool top;
 
         f = &run->v[run->n - 1];
         r = f->r;
         if (r == NULL) {
-            if (run->n == 1) return false;
+            if (run->n == 1) return CSSOM_EMIT_NONE;
             run->n--;
             continue;
         }
         f->r = r->next;
         parent = f->parent;
         top = run->n == 1;
-        depth = run->n - 1;
         switch (r->type) {
         case LXB_CSS_RULE_STYLE: {
             lxb_css_rule_style_t *st = lxb_css_rule_style(r);
@@ -2176,11 +2317,12 @@ bool cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud)
                    "a pseudo-element subject before that state answers one");
             if (cb) {   /* a rule passed over is not serialized */
                 lxb_css_selector_serialize_list_chain(st->selector, css_buf_cb, &sel);
-                block = cssd_serialize_block(st->declarations, text, len);
+                cssd_pending_begin(run, r, parent, top, st->child, sel.s, st->declarations);
+                return cssd_pending_continue(run, cb, ud, budget, worked);
             }
-            out.prelude = sel.s ? sel.s : "";
+            out.prelude = "";
             out.prelude_is_selectors = true;
-            out.block = block ? block : "";
+            out.block = "";
             out.has_block = true;
             kids = st->child;                     /* CSS Nesting's own rules, which CSSOM §6.4.5 makes `cssRules` */
             break;
@@ -2196,11 +2338,13 @@ bool cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud)
             lxb_css_rule_bad_style_t *bad = lxb_css_rule_bad_style(r);
 
             if (cb) {
-                prelude = cssd_prelude_span(text, len, bad->prelude_begin, bad->prelude_end);
-                block = cssd_serialize_block(bad->declarations, text, len);
+                cssd_pending_begin(run, r, parent, top, bad->child,
+                                   cssd_prelude_span(text, len, bad->prelude_begin, bad->prelude_end),
+                                   bad->declarations);
+                return cssd_pending_continue(run, cb, ud, budget, worked);
             }
-            out.prelude = prelude ? prelude : "";
-            out.block = block ? block : "";
+            out.prelude = "";
+            out.block = "";
             out.has_block = true;
             kids = bad->child;
             break;
@@ -2273,26 +2417,12 @@ bool cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud)
                   "whose prelude and body split differently");
             continue;
         }
-        if (top) run->reported++;
-        handle = cb ? cb(ud, parent, &out) : (void *)(uintptr_t)(depth + 1);
+        cssd_report(run, cb, ud, parent, top, kids, &out);
         free(prelude);
         free(block);
         free(at_name);
         css_buf_free(&sel);
-        if (kids) {
-            if (run->n == run->cap) {
-                CssdEmitFrame *grown;
-
-                run->cap *= 2;
-                grown = lexbor_realloc(run->v, run->cap * sizeof *grown);
-                CHECK(grown != NULL, "cssom: OOM walking a stylesheet's nested rules");
-                run->v = grown;
-            }
-            run->v[run->n].r = kids->first;
-            run->v[run->n].parent = handle;
-            run->n++;
-        }
-        return true;
+        return CSSOM_EMIT_RULE;
     }
 }
 
@@ -2301,6 +2431,7 @@ unsigned cssom_rules_run_end(CssomRulesRun *run)
     unsigned reported = run->reported;
 
     if (run->parse) css_sheet_parse_abort(run->parse);
+    cssd_pending_free(&run->pend);
     free(run->v);
     /* THE ARENA IS THE ONE OWNER and it is freed outright, for the reason the author cascade's is: creating a
        stylesheet REF-INCREMENTS the memory it is handed, so `lxb_css_stylesheet_destroy(sst, true)` only
@@ -2318,8 +2449,10 @@ unsigned cssom_parse_rules(const char *text, size_t len, CssomRuleFn cb, void *u
 {
     CssomRulesRun *run = cssom_rules_run_begin(text, len);
 
+    size_t worked;
+
     while (cssom_rules_run_parse_step(run)) {}
-    while (cssom_rules_run_emit_next(run, cb, ud)) {}
+    while (cssom_rules_run_emit_next(run, cb, ud, SIZE_MAX, &worked) != CSSOM_EMIT_NONE) {}
     return cssom_rules_run_end(run);
 }
 

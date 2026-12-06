@@ -107,12 +107,12 @@ lxb_dom_document_t *css_style_sheet_node_document(JSValueConst sheet);
 
 /* CSS Syntax's parse a stylesheet's contents into this sheet's CSS rules, a rule at a time at any depth, over a
    run whose parse has ended (css_style_declaration.h's CssomRulesRun), for a step machine that rests between
-   them (core/css/css_sheet_build.h): false when no rule remained. `chain` and `*pinput` are
-   css_rule_build_sheet_step's. HTML §4.2.6's table leaves the CSS rules "uninitialized" and its note says
+   them (core/css/css_sheet_build.h), answering as css_rule_build_sheet_step does, whose `chain`, `budget` and
+   `*pinput` these are. HTML §4.2.6's table leaves the CSS rules "uninitialized" and its note says
    "Presumably we should be using the element's child text content?" (whatwg/html issue #2997); every engine
    does, and HTML §4.2.7 requires "the style rules must be immediately made available to script". */
-bool css_style_sheet_build_rules_step(JSContext *ctx, JSValueConst sheet, JSValueConst chain, CssomRulesRun *run,
-                                      size_t *pinput);
+CssomEmit css_style_sheet_build_rules_step(JSContext *ctx, JSValueConst sheet, JSValueConst chain,
+                                           CssomRulesRun *run, size_t budget, size_t *pinput);
 
 /* §6.1's TITLE, the CONCEPT — not §6.1.1's `title` attribute, which turns the empty string into null. §6.2's
    add-a-CSS-style-sheet steps branch on whether it is the empty string, which is why the concept is what is

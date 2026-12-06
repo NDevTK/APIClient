@@ -22,6 +22,7 @@ typedef struct {
     char             *text;    /* js_malloc'd, `text_n + 1` bytes (owned) */
     size_t            text_n;
     uint32_t          built;   /* rules, at any depth, built into the sheet */
+    size_t            paid;    /* the input the next rule's partly built block has charged */
     JSValue           chain;   /* the enclosing-rule chain (css_rule.h's), owned; JS_UNDEFINED before the build */
     CssSheetBuildRun *pc;      /* re-derivable from `text` and `built` */
 } CssSheetBuild;

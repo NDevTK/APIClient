@@ -117,9 +117,10 @@ typedef enum {
     REST_UNIT_PAINT_OFFERS,
     /* A byte of CSSOM build input: a parsed style sheet's rules, at any depth, built into CSSOM §6.4 rule
        objects (core/css/css_rule.h's css_rule_build_sheet_step) by HTML §4.6.8.23's process steps
-       (core/html/html_link.c), a unit ending at the rule whose input crosses it. Cost: the rules'
-       serialization and their objects, charged as core/timing/thread_work.h's CSSOM build by the same input;
-       a rule's own block is as long as the sheet chooses, so bound (2) is asserted around each unit. */
+       (core/html/html_link.c), a unit ending at the rule, or the declaration of a style rule's block, whose
+       input crosses it. Cost: the rules' serialization and their objects, charged as core/timing/thread_work.h's
+       CSSOM build by the same input; an at-rule's own block is as long as the sheet chooses, so bound (2) is
+       asserted around each unit. */
     REST_UNIT_CSSOM_INPUT,
     /* One byte of a queue an Encoding §6 or §6.1 hook reads in stints (core/encoding/encoding.h's EncHookRun):
        a script reply's decode, which solver/engine.c runs at the row before its compile. Cost: one byte through

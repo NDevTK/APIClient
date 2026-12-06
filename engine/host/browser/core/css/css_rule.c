@@ -2015,7 +2015,8 @@ static JSValue rule_build_one(RuleBuild *b, bool top, JSValueConst parent_rule, 
 {
     JSValue list, rule;
 
-    b->input += THREAD_WORK_CSSOM_BYTES_PER_RULE + strlen(pr->prelude) + (pr->block ? strlen(pr->block) : 0);
+    b->input += THREAD_WORK_CSSOM_BYTES_PER_RULE + strlen(pr->prelude) +
+                (pr->block && !pr->block_worked ? strlen(pr->block) : 0);
 
     if (top) {
         list = JS_DupValue(b->ctx, b->top_list);
@@ -2180,19 +2181,20 @@ static void build_begin(RuleBuild *b, JSValueConst chain)
     b->unbuilt[0] = '\0';
 }
 
-/* The object for `run`'s next rule at any depth, charged as the rule text it was built from
-   (core/timing/thread_work.h's CSSOM build). False when no rule remains. */
-static bool build_next(RuleBuild *b, CssomRulesRun *run)
+/* The object for `run`'s next rule at any depth, or part of a style rule's block spending up to `budget` bytes,
+   charged as the rule text it was built from (core/timing/thread_work.h's CSSOM build). */
+static CssomEmit build_next(RuleBuild *b, CssomRulesRun *run, size_t budget)
 {
     ThreadWorkSpan tw;
-    size_t before = b->input;
-    bool more;
+    size_t before = b->input, worked = 0;
+    CssomEmit e;
 
     thread_work_begin(&tw);
-    more = cssom_rules_run_emit_next(run, rule_built, b);
+    e = cssom_rules_run_emit_next(run, rule_built, b, budget, &worked);
+    b->input += worked;
     thread_work_charge(THREAD_WORK_CSSOM_BUILD, b->input - before);
     thread_work_end(&tw, THREAD_WORK_CSSOM_BUILD, b->input - before);
-    return more;
+    return e;
 }
 
 /* Run one parse into `b`, and answer how many TOP-LEVEL rules it produced OBJECTS for.
@@ -2209,7 +2211,7 @@ static unsigned build_run(RuleBuild *b, const char *text, size_t len)
     CHECK(!JS_IsException(chain), "cssom: OOM allocating a rule build's enclosing-rule chain");
     build_begin(b, chain);
     while (cssom_rules_run_parse_step(run)) {}
-    while (build_next(b, run)) {}
+    while (build_next(b, run, SIZE_MAX) != CSSOM_EMIT_NONE) {}
     cssom_rules_run_end(run);
     JS_FreeValue(b->ctx, chain);
     return b->n_top;
@@ -2228,11 +2230,11 @@ void css_rule_build_sheet(JSContext *ctx, JSValueConst list, JSValueConst parent
     if (b.unbuilt[0]) rule_unbuilt_fail(b.unbuilt);
 }
 
-bool css_rule_build_sheet_step(JSContext *ctx, JSValueConst list, JSValueConst parent_sheet, JSValueConst chain,
-                               CssomRulesRun *run, size_t *pinput)
+CssomEmit css_rule_build_sheet_step(JSContext *ctx, JSValueConst list, JSValueConst parent_sheet, JSValueConst chain,
+                                    CssomRulesRun *run, size_t budget, size_t *pinput)
 {
     RuleBuild b;
-    bool more;
+    CssomEmit more;
 
     DCHECK(JS_IsArray(chain), "a resting sheet build was stepped with no enclosing-rule chain");
     b.ctx = ctx;
@@ -2240,7 +2242,7 @@ bool css_rule_build_sheet_step(JSContext *ctx, JSValueConst list, JSValueConst p
     b.top_parent = JS_NULL;
     b.top_list = list;
     build_begin(&b, chain);
-    more = build_next(&b, run);
+    more = build_next(&b, run, budget);
     if (b.unbuilt[0]) rule_unbuilt_fail(b.unbuilt);
     *pinput = b.input;
     return more;

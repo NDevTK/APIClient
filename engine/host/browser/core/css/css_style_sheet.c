@@ -558,13 +558,13 @@ static uint32_t rules_len(JSContext *ctx, JSValueConst list)
     return n;
 }
 
-bool css_style_sheet_build_rules_step(JSContext *ctx, JSValueConst sheet, JSValueConst chain, CssomRulesRun *run,
-                                      size_t *pinput)
+CssomEmit css_style_sheet_build_rules_step(JSContext *ctx, JSValueConst sheet, JSValueConst chain,
+                                           CssomRulesRun *run, size_t budget, size_t *pinput)
 {
     const CssStyleSheetData *s = sheet_of(sheet);
 
     DCHECK(s != NULL, "a sheet's CSS rules were built on something that is not a CSS style sheet");
-    return css_rule_build_sheet_step(ctx, s->rules, sheet, chain, run, pinput);
+    return css_rule_build_sheet_step(ctx, s->rules, sheet, chain, run, budget, pinput);
 }
 
 /* §6.1.2's `cssRules`. Its steps 1-2 are an origin-clean check and then "return a read-only, LIVE CSSRuleList

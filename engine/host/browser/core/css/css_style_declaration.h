@@ -281,6 +281,9 @@ typedef struct {
     /* Does this rule have a `{}` BLOCK at all? `@import url(x);` is a STATEMENT at-rule and has none, which is
        a different fact from having an empty one and is what tells the two kinds apart. */
     bool        has_block;
+    /* The block's building was reported as work through emit_next's `worked`, so a builder charging the rule
+       charges its prelude alone. True for a style rule's block and false for an at-rule's. */
+    bool        block_worked;
 } CssomRule;
 
 /* Called once per rule the parse KEPT, in document order. `parent` is what this callback returned for the rule
@@ -320,7 +323,14 @@ bool cssom_rules_run_parse_step(CssomRulesRun *run);
    cascade's parse of the same emission (solver/stretch_census.c). */
 uint64_t cssom_rules_parse_units_life(void);
 bool cssom_rules_run_parsed(const CssomRulesRun *run);
-bool cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud);
+/* emit_next's answer: no rule remained, a rule was reported, or a style rule's declaration block was built in
+   part and the next call continues it. With `cb`, a style rule's block is collected and serialized a
+   declaration at a time until `*worked`, the bytes the call took or wrote, reaches `budget`, and the rule
+   reported says so (CssomRule.block_worked); with `cb` NULL nothing is built and no answer is partial. */
+typedef enum { CSSOM_EMIT_NONE, CSSOM_EMIT_RULE, CSSOM_EMIT_PARTIAL } CssomEmit;
+CssomEmit cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud, size_t budget, size_t *worked);
+/* Whether a style rule's block is being built: a run re-derived after a rest holds none. */
+bool cssom_rules_run_block_pending(const CssomRulesRun *run);
 unsigned cssom_rules_run_end(CssomRulesRun *run);
 
 #endif

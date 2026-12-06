@@ -94,8 +94,8 @@
    (core/timing/thread_work.h's CSSOM build), so a unit's cost follows its rules' size and not their count. The
    floor is a rest's cost, a yield and a re-entry of the process steps, which one rule's few objects do not
    amortize. The ceiling is bound (2): at the CSSOM build rate 16 KiB charges about 5800 of the quantum's 54000,
-   and a unit ends at the rule that crosses it, so only one rule whose own block is longer than the rest of the
-   quantum overruns, and the bracket asserts it. */
+   and a unit ends at the rule, or the declaration of a style rule's block, that crosses it, so only an at-rule
+   whose own block is longer than the rest of the quantum overruns, and the bracket asserts it. */
 #define REST_UNIT_CSSOM_INPUT_N   16384u
 
 /* Bytes a hook's decode reads per rest point, 16 KiB, the HTML loaders' unit for the same response bytes one
