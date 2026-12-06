@@ -1676,9 +1676,45 @@ static void js_sj_frame_visit(JSContext *ctx, void *elem, JSStepVisit *v)
 
 static void sj_pop(JSContext *ctx, JSJsonStr *s)
 {
-    JSSJFrame *f = &s->frames[--s->sp];
+    JSSJFrame *f;
+
+    /* The frame an unknown stands for is fully written: the next segment starts after its output. */
+    if (s->span_sp == s->sp) {
+        s->span_sp = 0;
+        s->tmpl_at = s->b.len;
+    }
+    f = &s->frames[--s->sp];
     if (f->pushed) js_array_private_pop(ctx, s->stack);   /* the unwind, which the declaration deliberately omits */
     js_sj_frame_visit(ctx, f, (JSStepVisit *)&js_step_visit_free);
+}
+
+/* `x` (consumed) appended to the template's operands; -1 on OOM. */
+static int sj_op_push(JSContext *ctx, JSJsonStr *s, JSValue x)
+{
+    if (JS_IsException(x)) return -1;
+    if (s->nops >= s->ops_cap) {
+        int nc = s->ops_cap ? 2 * s->ops_cap : 8;
+        JSValue *grown = js_realloc(ctx, s->ops, (size_t)nc * sizeof *grown);
+
+        if (!grown) { JS_FreeValue(ctx, x); return -1; }
+        s->ops = grown;
+        s->ops_cap = nc;
+    }
+    s->ops[s->nops++] = x;
+    return 0;
+}
+
+/* The output written since the last segment, as a String, outside an open unknown's frame; the empty String
+   inside one, whose output its unknown stands for. */
+static JSValue sj_segment(JSContext *ctx, JSJsonStr *s)
+{
+    int from = s->tmpl_at, to = s->b.len;
+
+    if (s->span_sp != 0 || from == to) return js_empty_string(ctx->rt);
+    DCHECK(from < to, "a JSON.stringify template segment starts past the output written");
+    s->tmpl_at = to;
+    return s->b.is_wide_char ? js_new_string16_len(ctx, str16(s->b.str) + from, to - from)
+                             : js_new_string8_len(ctx, (const char *)str8(s->b.str) + from, to - from);
 }
 
 /* AN UNKNOWN IN A SERIALIZATION POSITION, TAKEN BEFORE ANYTHING BRANCHES ON ITS TYPE.
@@ -1702,27 +1738,38 @@ static void sj_pop(JSContext *ctx, JSJsonStr *s)
  * than in a second pass — a second pass would re-run the page's `toJSON`, its replacer and every accessor a
  * second time, and their side effects with them.
  *
- * `pv` is the settled value slot (a frame's, or the prologue's `space`), owned by the caller and REPLACED.
- * It answers nothing back: every caller's next act is the spec step it was about to take, which now reads a
- * real value whatever this did, and a return value no caller reads is a second contract to keep correct. */
-static void sj_take_unknown(JSContext *ctx, JSJsonStr *s, JSValue *pv)
+ * `pv` is the settled value slot (a frame's, or the prologue's `space`), owned by the caller and REPLACED;
+ * `key` is the key it stands under, null for `space`. The unknown joins the template (JSJsonStr.ops) with the
+ * text written before it, and stands for its frame's whole output until sj_pop. -1 on OOM. */
+static int sj_take_unknown(JSContext *ctx, JSJsonStr *s, JSValue *pv, JSValueConst key)
 {
     JSValue ex = js_concolic_operand(ctx, *pv);   /* UNINITIALIZED when *pv is not unknown input */
 
     if (JS_IsUninitialized(ex))
-        return;
+        return 0;
     DCHECK(!(js_value_is_concolic(ex)),
            "an unknown's EXAMPLE is itself unknown external input — an example rides the concrete value the "
            "interpreter really produced, so a producer has attached a derivation where a datum belongs, and "
            "the walk below would take it as a serializable object");
-    if (JS_IsUndefined(s->unknown))
-        s->unknown = js_dup(*pv);
+    DCHECK(s->span_sp <= s->sp, "an unknown's frame is deeper than the walk");
+    if (sj_op_push(ctx, s, sj_segment(ctx, s)) < 0 || sj_op_push(ctx, s, js_dup(key)) < 0 ||
+        sj_op_push(ctx, s, js_dup(*pv)) < 0) {
+        JS_FreeValue(ctx, ex);
+        return -1;
+    }
+    /* Named residual. Not covered: an unknown `space` has no frame; its gap is woven into every separator as
+       its example's bytes, so the segments hold them and two deliveries of one space compose two identities.
+       Next diff builds: the separators as operands, the gap's unknown at each indent. Absence shows as: a
+       decision over `JSON.stringify(v, r, space)` that does not carry to another delivery of that space. */
+    if (pv != &s->space && s->span_sp == 0)
+        s->span_sp = s->sp;
     if (JS_IsUndefined(ex))
         s->exampleless = 1;
     if (pv != &s->space && s->sp == 1)
         s->root_open = 1;
     JS_FreeValue(ctx, *pv);
     *pv = ex;
+    return 0;
 }
 
 /* THE RESULT, ONCE THE WALK HAS PRODUCED ITS TEXT. `text` is what the serialization built with every unknown
@@ -1731,24 +1778,32 @@ static void sj_take_unknown(JSContext *ctx, JSJsonStr *s, JSValue *pv)
    concrete to contribute and the text is therefore a string no run of this page produces. */
 static JSValue sj_finish(JSContext *ctx, JSJsonStr *s, JSValue text)
 {
-    JSValue c;
+    JSValue c, tail;
     const int wrote = !JS_IsUndefined(text);   /* the root's settled value wrote a text */
+    int i;
 
-    if (JS_IsUndefined(s->unknown))
+    if (s->nops == 0)
         return text;
+    DCHECK(s->span_sp == 0, "JSON.stringify finished with an unknown's frame still open");
+    tail = wrote ? js_sub_string(ctx, JS_VALUE_GET_STRING(text), s->tmpl_at, JS_VALUE_GET_STRING(text)->len)
+                 : js_empty_string(ctx->rt);
+    if (sj_op_push(ctx, s, tail) < 0) {
+        JS_FreeValue(ctx, text);
+        return JS_EXCEPTION;
+    }
     if (s->exampleless) {
         JS_FreeValue(ctx, text);
         text = JS_UNDEFINED;
     }
-    c = js_concolic_derive(ctx, s->unknown, "JSON.stringify", text);
+    c = g_concolic.derived(ctx, "JSON.stringify", (JSValueConst *)s->ops, s->nops, text);
     DCHECK(!JS_IsUninitialized(c),
            "the concolic derivation declined an operand this machine had already recognised as unknown "
            "external input — the value semantics were installed without the builtin-derivation hook");
     /* A concrete root fixes the completion's type: unknown members change the text, not whether there is one. */
     if (!s->root_open && js_value_is_concolic(c) && g_concolic.lang_types(c) == JS_LANG_TYPE_ALL)
         g_concolic.type_fix(ctx, c, wrote ? JS_LANG_TYPE_STRING : JS_LANG_TYPE_UNDEFINED);
-    JS_FreeValue(ctx, s->unknown);
-    s->unknown = JS_UNDEFINED;
+    for (i = 0; i < s->nops; i++) JS_FreeValue(ctx, s->ops[i]);
+    s->nops = 0;
     return c;
 }
 
@@ -1878,7 +1933,7 @@ static int js_json_str_prologue(JSContext *ctx, JSJsonStr *s, JSValue in, JSValu
                dispatch SerializeJSONProperty makes, so an unknown `space` is taken here for the same reason —
                left to fall through, it matched neither and the gap silently became the empty String, which is
                a DECIDED answer to how much whitespace an unknown asks for. */
-            sj_take_unknown(ctx, s, &s->space);
+            if (sj_take_unknown(ctx, s, &s->space, JS_NULL) < 0) return -1;
             if (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->space))) {
                 JSObject *p = JS_VALUE_GET_OBJ(s->space);
                 if (p->class_id == JS_CLASS_NUMBER) { s->pro = SJP_SPACE_NUM; continue; }
@@ -2051,7 +2106,7 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
                `toJSON` off an unknown is not a harmless miss: this value class answers every read with a
                derivation, so the read minted a `{src}.toJSON` injection identity the page never wrote and the
                call over it recorded a `toJSON(key)` string predicate the page never performed. */
-            sj_take_unknown(ctx, s, &f->val);
+            if (sj_take_unknown(ctx, s, &f->val, f->key) < 0) return -1;
             /* step 2: "If value is an Object or value is a BigInt, then" 2.a "Let toJSON be
                ? GetV(value, "toJSON")." */
             if (JS_IsObject(f->val) || JS_IsBigInt(f->val)) {
@@ -2164,7 +2219,7 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
                effects have already happened, which is what §C-stack requires — and only the type dispatch
                below is short-circuited. Taken here rather than at each of the two arms because both converge
                on this label, and step 4 is the first thing past them that reads the value's class. */
-            sj_take_unknown(ctx, s, &f->val);
+            if (sj_take_unknown(ctx, s, &f->val, f->key) < 0) return -1;
             /* step 4: "If value is an Object, then" — unwrap a RawJSON/Number/String/Boolean/BigInt wrapper
                (4.a to 4.e). The [[NumberData]] and [[StringData]] arms run the page's code. */
             if (js_tag_is_object_cell(JS_VALUE_GET_TAG(f->val))) {
@@ -2234,7 +2289,12 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
                 /* the root: an unserializable value is JSON.stringify's undefined result — and an unknown
                    root's result is the derived unknown, whose example is that same undefined (no String, so
                    no example), never a concrete `undefined` that would state the page produces one. */
-                if (!writes) { sj_pop(ctx, s); s->result = sj_finish(ctx, s, JS_UNDEFINED); return 0; }
+                if (!writes) {
+                    sj_pop(ctx, s);
+                    s->result = sj_finish(ctx, s, JS_UNDEFINED);
+                    if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; return -1; }
+                    return 0;
+                }
             } else if (par->is_array) {
                 if (par->i > 0) string_buffer_putc8(&s->b, ',');
                 string_buffer_concat_value(&s->b, par->sep);
@@ -2380,6 +2440,7 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
                    its example — the JSON the concrete really serializes to, produced by running the real
                    algorithm rather than by predicting it. */
                 s->result = sj_finish(ctx, s, s->result);
+                if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; return -1; }
                 return 0;
             }
             s->frames[s->sp - 1].i++;
@@ -2423,9 +2484,6 @@ static int js_json_str_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         cb_result = JS_UNDEFINED;
         s->stack = JS_UNDEFINED; s->gap = JS_UNDEFINED; s->result = JS_UNDEFINED;
         s->pv = JS_UNDEFINED; s->space = JS_UNDEFINED;
-        /* js_mallocz ZEROES the state and a zeroed JSValue is tag 0 (int 0), not UNDEFINED — so the unknown
-           this serialization stands on is placed explicitly like every other owned slot above. */
-        s->unknown = JS_UNDEFINED;
         s->empty = js_empty_string(ctx->rt);
         string_buffer_init(ctx, &s->b, 0);
         s->b_live = 1;
@@ -2475,7 +2533,7 @@ static void js_json_str_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->empty);
     v->val(ctx, &s->pv);
     v->val(ctx, &s->space);
-    v->val(ctx, &s->unknown);
+    v->array(ctx, (void **)&s->ops, sizeof(JSValue), s->nops, s->ops_cap, js_step_visit_value_elem);
     v->val(ctx, &s->result);
 }
 

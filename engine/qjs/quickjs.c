@@ -27123,15 +27123,17 @@ typedef struct JSJsonStr {
     uint32_t nplist, nplist_cap;
     JSSJFrame *frames; int sp, cap;
     StringBuffer b;
-    /* THE UNKNOWN THIS SERIALIZATION STANDS ON — the FIRST value the walk met that was unknown external input
-       (owned; JS_UNDEFINED = none, which is unambiguous because a concolic is an Object). §25.5.4.2's steps 2,
-       4 and 5-11 are a TYPE dispatch, and §solver forbids answering one from the carrier's REPRESENTATION, so
-       an unknown is taken here and the whole JSON text becomes an unknown String derived from it. One operand
-       and not a list: derive from the first, keep every part's bytes in the EXAMPLE.
-       It is live for the whole walk and therefore across every suspension, park and fork the walk has, so it
-       is VISITED (the header's own `unknown_operand` is dup'd by the header's clone instead). A field a fork
-       does not dup is a reference the sibling never took. */
-    JSValue unknown;
+    /* The operands the text is a function of, once the walk has met unknown external input (owned; none when
+       `nops` is 0). §25.5.4.2's steps 2, 4 and 5-11 are a type dispatch, and the solver forbids answering one from
+       the carrier's representation, so an unknown is taken (sj_take_unknown) and the JSON text becomes an
+       unknown String derived from this template: per unknown taken, the text written since the last segment,
+       the key it stands under (null for `space`) and the unknown, then the text after the last. An unknown
+       stands for its frame's whole output, so the text inside it is no segment and its example's bytes name
+       nothing. Live across every suspension, park and fork, so visited. */
+    JSValue *ops;
+    int nops, ops_cap;
+    int tmpl_at;           /* the output offset the next segment starts at */
+    int span_sp;           /* the depth of the frame one unknown stands for, 0 when none is open */
     /* ...AND WHETHER THE TEXT IS STILL A VALUE THE PAGE COMPUTES. An unknown with no example serializes to
        nothing at all (§25.5.4.2 step 12's undefined drops the member), so the text is then a string the page
        never produces and the derived value must carry NO example — §@H's rule that only a determined value
