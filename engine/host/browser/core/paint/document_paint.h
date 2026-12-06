@@ -29,6 +29,7 @@
 #include "core/graphics/raster_surface.h"
 #include "core/paint/box_paint.h"   /* `BoxPaintCensus` — what became of each of CSS 2.1 §E.2's offers, and
                                        why the ones that laid nothing laid nothing */
+#include "core/paint/display_list_raster.h"   /* DisplayLayers */
 #include "quickjs.h"
 
 /* WHAT A PAINT DID, in the four numbers a bitmap cannot state and the one bit that says whether it is whole.
@@ -106,5 +107,9 @@ const DisplayList *document_paint_list(const DocumentPaintFrame *f);
    rendered region, and then `out` is a zero-area surface and every field of `count` is zero. `out` is
    initialised on every arm and is the caller's to free on every arm; it may not already hold pixels. */
 bool document_paint_raster(const DocumentPaintFrame *f, RasterSurface *out, DocumentPaintCount *count);
+/* `document_paint_raster` as the zone composes it: `out` (empty on entry, the caller's to free with
+   display_layers_free) holds the frame's pictures over its device region cut around each child a peer instance
+   paints (core/paint/display_list_raster.h's layers). False, with `out` empty, where there is no region. */
+bool document_paint_raster_layers(const DocumentPaintFrame *f, DisplayLayers *out, DocumentPaintCount *count);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_DOCUMENT_PAINT_H */

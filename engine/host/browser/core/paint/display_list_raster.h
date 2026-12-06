@@ -166,14 +166,50 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
                          DisplayListRasterCount *count);
 
 /* Where a `DISPLAY_MARK_SURFACE`'s picture comes from, as Chromium's SurfaceAggregator resolves an embedded
-   surface when it composites rather than when the embedder paints. `picture` rasterizes child document `doc`'s
+   surface when it composites rather than when the embedder paints. `foreign` answers whether another instance
+   paints child document `doc`, so only the zone may composite it. Otherwise `picture` rasterizes the child's
    rendering at `s` device pixels per CSS pixel into `out`, which it initialises at the device origin and the
    caller frees on every arm, and answers false where the child has no picture in this world. */
 typedef struct DisplaySurfaceSource DisplaySurfaceSource;
 struct DisplaySurfaceSource {
+    bool (*foreign)(const DisplaySurfaceSource *src, uint32_t doc);
     bool (*picture)(const DisplaySurfaceSource *src, uint32_t doc, double s, RasterSurface *out);
     void *cx;
 };
+
+/* A list rasterized as layers for the zone to compose, as Blink's PaintArtifactCompositor cuts paint chunks into
+   layers around a foreign layer: each foreign surface ends the picture before it, and an opacity group holding one
+   becomes a GROUP_BEGIN/GROUP_END pair the zone blends, since the instance cannot hold the child's pixels. */
+typedef enum {
+    DISPLAY_LAYER_PICTURE = 0,  /* `picture`: the ink between two cuts, over the whole target */
+    DISPLAY_LAYER_SURFACE,      /* `doc`'s picture, its origin on device pixel (ox, oy), clipped to `clip`/`radii` */
+    DISPLAY_LAYER_GROUP_BEGIN,  /* the layers up to the matching end composite as one image at `opacity` */
+    DISPLAY_LAYER_GROUP_END
+} DisplayLayerKind;
+
+typedef struct {
+    DisplayLayerKind kind;
+    RasterSurface    picture;
+    uint32_t         doc;
+    int              ox, oy;
+    double           clip[4];      /* device x0, y0, x1, y1 */
+    double           radii[4][2];  /* device corner radii, top-left first, each horizontal then vertical */
+    double           opacity;
+} DisplayLayer;
+
+/* The layers in paint order, owned. A zeroed struct is an empty sequence. */
+typedef struct {
+    DisplayLayer *v;
+    size_t        n, cap;
+} DisplayLayers;
+
+void display_layers_free(DisplayLayers *layers);
+
+/* `dl` rasterized into `layers` (empty on entry), each picture a surface of `width` x `height` device pixels at
+   (x, y); with no foreign surface the result is one picture, the image `display_list_raster_embedding` draws. */
+void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_px,
+                                const DisplaySurfaceSource *surfaces, int x, int y, int width, int height,
+                                DisplayLayers *layers, DisplayListRasterCount *count);
 
 /* `display_list_raster` over a list that may embed surfaces, each resolved through `surfaces` and composited at
    its mark's place in the order. `display_list_raster` is this with no source, for a list that holds none. */

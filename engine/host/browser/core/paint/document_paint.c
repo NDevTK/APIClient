@@ -284,7 +284,14 @@ static bool dp_surface_picture(const DisplaySurfaceSource *src, uint32_t doc, do
     return true;
 }
 
-static const DisplaySurfaceSource DP_SURFACES = { dp_surface_picture, NULL };
+/* A child whose active document a peer instance holds: only the zone composites its picture. */
+static bool dp_surface_foreign(const DisplaySurfaceSource *src, uint32_t doc)
+{
+    (void)src;
+    return window_proxy_document_state(doc) == WP_DOC_REMOTE;
+}
+
+static const DisplaySurfaceSource DP_SURFACES = { dp_surface_foreign, dp_surface_picture, NULL };
 
 bool document_paint_raster(const DocumentPaintFrame *f, RasterSurface *out, DocumentPaintCount *count)
 {
@@ -309,5 +316,33 @@ bool document_paint_raster(const DocumentPaintFrame *f, RasterSurface *out, Docu
     DCHECKF(raster_surface_bytes(out) == (size_t)(f->w > 0 ? f->w : 0) * (size_t)(f->h > 0 ? f->h : 0) * 4u,
             "a %dx%d device surface rasterized for a %g x %g CSS-pixel region holds %zu bytes; the frame sized "
             "both by one call", f->w, f->h, f->rect[2].px, f->rect[3].px, raster_surface_bytes(out));
+    return true;
+}
+
+bool document_paint_raster_layers(const DocumentPaintFrame *f, DisplayLayers *out, DocumentPaintCount *count)
+{
+    DisplayListRasterCount rc;
+
+    DCHECK(f != NULL && out != NULL && count != NULL && out->n == 0,
+           "a frame's layers were asked of no frame, into no sequence or one already holding layers, or with "
+           "nowhere to write what the raster did");
+    DCHECK(f->walk == NULL, "a frame was rasterized while its paint is still walking");
+    memset(count, 0, sizeof *count);
+    if (!f->region) return false;
+    count->census = f->census;
+    count->complete = f->complete;
+    count->elements = f->elements;
+    memset(&rc, 0, sizeof rc);
+    if (f->walked) {
+        display_list_raster_layers(&f->dl, f->dpr, &DP_SURFACES, 0, 0, f->w, f->h, out, &rc);
+    } else {
+        DisplayList none;
+
+        display_list_init(&none);
+        display_list_raster_layers(&none, f->dpr, &DP_SURFACES, 0, 0, f->w, f->h, out, &rc);
+    }
+    count->marks = rc.marks;
+    count->spans = rc.spans;
+    count->pixels = rc.pixels;
     return true;
 }

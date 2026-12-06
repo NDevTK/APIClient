@@ -1364,9 +1364,110 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
     display_list_raster_embedding(dl, device_px_per_css_px, NULL, surface, count);
 }
 
+/* Appends `l` to `layers`, which takes what it owns. */
+static void dlr_layer_push(DisplayLayers *layers, const DisplayLayer *l)
+{
+    if (layers->n == layers->cap) {
+        size_t cap = layers->cap ? layers->cap * 2 : 4;
+        DisplayLayer *v = realloc(layers->v, cap * sizeof *v);
+
+        CHECK(v != NULL, "out of memory growing a paint's layers");
+        layers->v = v;
+        layers->cap = cap;
+    }
+    layers->v[layers->n++] = *l;
+}
+
+/* Ends the picture `seg` holds as a layer and starts the next one over the same area. */
+static void dlr_cut(DisplayLayers *layers, RasterSurface *seg)
+{
+    DisplayLayer l;
+
+    memset(&l, 0, sizeof l);
+    l.kind = DISPLAY_LAYER_PICTURE;
+    l.picture = *seg;
+    dlr_layer_push(layers, &l);
+    raster_surface_init_at(seg, l.picture.x, l.picture.y, l.picture.width, l.picture.height);
+}
+
+/* Which GROUP_BEGIN marks of `dl` hold a foreign surface, at any depth (owned, `dl->n` flags). A group holding a
+   promoted group holds that group's foreign surface, so no promoted group lies inside an offscreen one. */
+static uint8_t *dlr_promoted_groups(const DisplayList *dl, const DisplaySurfaceSource *src)
+{
+    uint8_t *promoted = calloc(dl->n ? dl->n : 1, 1);
+    size_t *open = malloc((dl->n ? dl->n : 1) * sizeof *open), depth = 0;
+
+    CHECK(promoted != NULL && open != NULL, "out of memory marking a paint's layer groups");
+    for (size_t i = 0; i < dl->n; i++) {
+        const DisplayMark *m = &dl->v[i];
+
+        if (m->kind == DISPLAY_MARK_GROUP_BEGIN) open[depth++] = i;
+        else if (m->kind == DISPLAY_MARK_GROUP_END && depth > 0) depth--;
+        else if (m->kind == DISPLAY_MARK_SURFACE && src != NULL && src->foreign(src, m->surface))
+            for (size_t k = 0; k < depth; k++) promoted[open[k]] = 1;
+    }
+    free(open);
+    return promoted;
+}
+
+/* A foreign surface's layer: where its picture lands and what clips it, in device pixels. */
+static void dlr_foreign_surface(const DisplayMark *m, double s, DisplayLayers *layers)
+{
+    DlrRRect b = dlr_mark_rrect(m, s);
+    DisplayLayer l;
+
+    memset(&l, 0, sizeof l);
+    l.kind = DISPLAY_LAYER_SURFACE;
+    l.doc = m->surface;
+    l.ox = (int)lround(b.x0);
+    l.oy = (int)lround(b.y0);
+    l.clip[0] = b.x0;
+    l.clip[1] = b.y0;
+    l.clip[2] = b.x1;
+    l.clip[3] = b.y1;
+    memcpy(l.radii, b.r, sizeof l.radii);
+    dlr_layer_push(layers, &l);
+}
+
+void display_layers_free(DisplayLayers *layers)
+{
+    DCHECK(layers != NULL, "no layers were released");
+    for (size_t i = 0; i < layers->n; i++)
+        if (layers->v[i].kind == DISPLAY_LAYER_PICTURE) raster_surface_free(&layers->v[i].picture);
+    free(layers->v);
+    memset(layers, 0, sizeof *layers);
+}
+
+/* The one walk: onto `surface`, or, where `layers` is given, onto the picture `surface` holds, cut into `layers`
+   at each foreign surface and around each group holding one. */
+static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const DisplaySurfaceSource *surfaces,
+                     RasterSurface *surface, DisplayLayers *layers, DisplayListRasterCount *count);
+
 void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px,
                                    const DisplaySurfaceSource *surfaces, RasterSurface *surface,
                                    DisplayListRasterCount *count)
+{
+    dlr_walk(dl, device_px_per_css_px, surfaces, surface, NULL, count);
+}
+
+void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_px,
+                                const DisplaySurfaceSource *surfaces, int x, int y, int width, int height,
+                                DisplayLayers *layers, DisplayListRasterCount *count)
+{
+    RasterSurface seg;
+    DisplayLayer last;
+
+    DCHECK(layers != NULL && layers->n == 0, "a paint's layers were asked into a sequence already holding some");
+    raster_surface_init_at(&seg, x, y, width, height);
+    dlr_walk(dl, device_px_per_css_px, surfaces, &seg, layers, count);
+    memset(&last, 0, sizeof last);
+    last.kind = DISPLAY_LAYER_PICTURE;
+    last.picture = seg;
+    dlr_layer_push(layers, &last);
+}
+
+static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const DisplaySurfaceSource *surfaces,
+                     RasterSurface *surface, DisplayLayers *layers, DisplayListRasterCount *count)
 {
     /* css-color-4 §3.3's offscreen images, one per open group, innermost last, each bounded by its group's
        bounds within the surface it composites into. A mark draws into the innermost open group, else into
@@ -1374,7 +1475,8 @@ void display_list_raster_embedding(const DisplayList *dl, double device_px_per_c
     RasterSurface *const base = surface;
     RasterSurface *group = NULL;
     double *group_opacity = NULL;
-    size_t i, depth = 0, cap = 0;
+    size_t i, depth = 0, cap = 0, layer_depth = 0;
+    uint8_t *promoted = layers != NULL ? dlr_promoted_groups(dl, surfaces) : NULL;
 
     DCHECK(dl != NULL, "a rasterization of no display list");
     DCHECK(surface != NULL, "a display list was rasterized onto no surface");
@@ -1399,6 +1501,19 @@ void display_list_raster_embedding(const DisplayList *dl, double device_px_per_c
 
         switch (m->kind) {
         case DISPLAY_MARK_GROUP_BEGIN:
+            if (promoted != NULL && promoted[i]) {
+                DisplayLayer l;
+
+                DCHECKF(depth == 0, "display mark %zu opens a layer group inside an offscreen one", i);
+                dlr_cut(layers, base);
+                memset(&l, 0, sizeof l);
+                l.kind = DISPLAY_LAYER_GROUP_BEGIN;
+                l.opacity = m->opacity;
+                dlr_layer_push(layers, &l);
+                layer_depth++;
+                count->marks++;
+                break;
+            }
             if (depth == cap) {
                 cap = cap ? cap * 2 : 4;
                 group = realloc(group, cap * sizeof *group);
@@ -1411,6 +1526,17 @@ void display_list_raster_embedding(const DisplayList *dl, double device_px_per_c
             count->marks++;
             break;
         case DISPLAY_MARK_GROUP_END:
+            if (depth == 0 && layer_depth > 0) {
+                DisplayLayer l;
+
+                dlr_cut(layers, base);
+                memset(&l, 0, sizeof l);
+                l.kind = DISPLAY_LAYER_GROUP_END;
+                dlr_layer_push(layers, &l);
+                layer_depth--;
+                count->marks++;
+                break;
+            }
             DCHECKF(depth > 0, "display mark %zu closes a paint group none opened", i);
             if (depth == 0) { count->marks++; break; }
             depth--;
@@ -1466,7 +1592,20 @@ void display_list_raster_embedding(const DisplayList *dl, double device_px_per_c
             count->marks++;
             break;
         case DISPLAY_MARK_SURFACE:
-            dlr_surface(m, s, surfaces, dst, count);
+            /* Named residual. Not covered: a foreign surface in a list rasterized as one picture, which is a
+               cross-instance child inside a same-instance child (core/paint/document_paint.c's source rasterizes
+               the same-instance child flat). Next diff builds: that child's own layers, placed and clipped by
+               its embedding, spliced into the embedder's. Absence shows as: the nested frame's area painting
+               nothing. */
+            if (surfaces != NULL && surfaces->foreign(surfaces, m->surface)) {
+                if (layers != NULL) {
+                    DCHECKF(depth == 0, "foreign surface mark %zu lies in an offscreen group", i);
+                    dlr_cut(layers, base);
+                    dlr_foreign_surface(m, s, layers);
+                }
+            } else {
+                dlr_surface(m, s, surfaces, dst, count);
+            }
             count->marks++;
             break;
         }
@@ -1491,8 +1630,10 @@ void display_list_raster_embedding(const DisplayList *dl, double device_px_per_c
        this function may assert about ITSELF rather than a claim about its caller. A sixth kind added without
        its `marks++` therefore fires HERE, on the first list that carries one, instead of silently reporting a
        smaller number that no reader can tell from a page with less ink on it. */
-    DCHECKF(depth == 0, "a display list left %zu paint group(s) open", depth);
+    DCHECKF(depth == 0 && layer_depth == 0, "a display list left %zu paint group(s) and %zu layer group(s) open",
+            depth, layer_depth);
     while (depth > 0) raster_surface_free(&group[--depth]);
+    free(promoted);
     free(group);
     free(group_opacity);
     DCHECKF(count->marks == dl->n,

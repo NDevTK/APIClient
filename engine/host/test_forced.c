@@ -48732,6 +48732,13 @@ static void tf_dlr_pixel(const DisplayList *dl, double scale, int w, int h, int 
     raster_surface_free(&s);
 }
 
+/* The @SURFACE rows' children: document 11 is painted by another instance. */
+static bool tf_surface_foreign(const DisplaySurfaceSource *src, uint32_t doc)
+{
+    (void)src;
+    return doc == 11;
+}
+
 /* A child's picture for the @SURFACE row: document 7 is a 40x30 opaque blue picture, document 9 has none. */
 static bool tf_surface_picture(const DisplaySurfaceSource *src, uint32_t doc, double s, RasterSurface *out)
 {
@@ -48760,7 +48767,7 @@ static void tf_surface_expect(const RasterSurface *s, int x, int y, int r, int g
    at its content box, clipped to the content edge's curve, under the marks after it and inside its group. */
 TF_UNIT void display_list_surface_selftest(void)
 {
-    static const DisplaySurfaceSource SRC = { tf_surface_picture, NULL };
+    static const DisplaySurfaceSource SRC = { tf_surface_foreign, tf_surface_picture, NULL };
     DisplayList dl;
     DisplayMark m;
     RasterSurface s;
@@ -48814,6 +48821,62 @@ TF_UNIT void display_list_surface_selftest(void)
     printf("@SURFACE marks=%zu spans=%zu pixels=%zu\n", c.marks, c.spans, c.pixels);
     raster_surface_free(&s);
     display_list_free(&dl);
+
+    /* A foreign surface (document 11) inside an opacity group, with a same-instance one after the group. */
+    {
+        static const DisplayLayerKind WANT[] = { DISPLAY_LAYER_PICTURE, DISPLAY_LAYER_GROUP_BEGIN,
+                                                 DISPLAY_LAYER_PICTURE, DISPLAY_LAYER_SURFACE,
+                                                 DISPLAY_LAYER_PICTURE, DISPLAY_LAYER_GROUP_END,
+                                                 DISPLAY_LAYER_PICTURE };
+        DisplayLayers layers = { 0 };
+        const DisplayLayer *sl;
+
+        display_list_init(&dl);
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_FILL_CANVAS;
+        m.rect[2].px = m.rect[3].px = 60;
+        m.color = (CssColor){ .space = CSS_COLOR_SPACE_SRGB, .c = { 0, 128.0 / 255.0, 0 }, .a = 1 };
+        display_list_append(&dl, &m);
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_GROUP_BEGIN;
+        m.opacity = 0.5;
+        display_list_append(&dl, &m);
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_SURFACE;
+        m.surface = 11;
+        m.rect[0].px = 10.4;
+        m.rect[1].px = 20;
+        m.rect[2].px = m.rect[3].px = 20;
+        for (int k = 0; k < 8; k++) m.radii[k / 2][k % 2].px = 4;
+        display_list_append(&dl, &m);
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_GROUP_END;
+        display_list_append(&dl, &m);
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_SURFACE;
+        m.surface = 7;
+        m.rect[2].px = 40;
+        m.rect[3].px = 30;
+        display_list_append(&dl, &m);
+        display_list_seal(&dl);
+        display_list_raster_layers(&dl, 1.0, &SRC, 0, 0, 60, 60, &layers, &c);
+        CHECKF(layers.n == COUNTOF(WANT) && c.marks == dl.n, "@SURFACE layers: %zu layers for %zu marks (%zu "
+               "counted), want %zu", layers.n, dl.n, c.marks, COUNTOF(WANT));
+        for (size_t k = 0; k < layers.n; k++)
+            CHECKF(layers.v[k].kind == WANT[k], "@SURFACE layer %zu is kind %d, want %d", k,
+                   (int)layers.v[k].kind, (int)WANT[k]);
+        sl = &layers.v[3];
+        CHECKF(sl->doc == 11 && sl->ox == 10 && sl->oy == 20 && sl->clip[0] == 10.4 && sl->clip[3] == 40.0 &&
+               sl->radii[2][1] == 4.0 && layers.v[1].opacity == 0.5,
+               "@SURFACE's foreign layer is document %u at (%d, %d) clipped from (%g, %g) to (%g, %g), group %g",
+               sl->doc, sl->ox, sl->oy, sl->clip[0], sl->clip[1], sl->clip[2], sl->clip[3], layers.v[1].opacity);
+        tf_surface_expect(&layers.v[0].picture, 50, 50, 0, 128, 0, "the canvas is not in the first picture");
+        tf_surface_expect(&layers.v[6].picture, 20, 15, 0, 0, 255, "a same-instance surface after a cut is not "
+                          "in the last picture");
+        printf("@SURFACE layers=%zu\n", layers.n);
+        display_layers_free(&layers);
+        display_list_free(&dl);
+    }
 }
 
 /* core/paint/display_list_raster.h's ENTRY, over lists this file BUILDS — the one half of the road that
