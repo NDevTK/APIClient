@@ -535,13 +535,9 @@ struct JSRuntime {
        a page that ships no uncalled code, and a frontier that never reached the question.
        `walks` AND `entries` ARE THE PRICE. The walk enumerates the function objects (`orphan_tl_map`'s lists), so
        `entries / walks` is the mean number of them one take reads. Both are LIFETIME counts and may be differenced across two censuses of one run.
-       `walks_full` AND `full_candidates` ARE THE POPULATION, AND THE SPLIT IS NOT DECORATION. This walk EXITS
-       EARLY when a preferred candidate's script stands at the lowest quota, so a walk that exited has seen a
-       FLOOR of the candidate set and not the set — a count over every walk would be a floor wearing a total's
-       clothes. Only a walk that ran to the end of the list is summed here, so `full_candidates / walks_full` is
-       a mean over the walks that could actually answer, and `walks_full` is its denominator rather than a
-       detail. A `walks_full` of 0 beside a nonzero `walks` is the positive statement that every take in this run
-       was decided early, which is the preference WORKING and is not an absence of data.
+       `walks_full` AND `full_candidates` ARE THE POPULATION: the walks that ended, each of which read every list,
+       and the candidates they saw, so `full_candidates / walks_full` is the mean candidate set. A walk freed
+       before it ended (`abandoned`, or one still open) saw a prefix and is left out.
        AND `walks` IS THE WITNESS FOR THE ONE-ENUMERATION CHANGE, which is why it is a count of walks rather than
        implied by the take count: exactly one walk happens per ask that is not answered by the generation memo,
        so `walks == asks_took + asks_empty` holds at the host, and the four-enumeration shape this function used
@@ -92193,7 +92189,6 @@ struct JSOrphanWalk {
     uint32_t nest_q[2];
     uint64_t candidates;
     int64_t epoch;                  /* the asking timeline's page epoch (JS_OrphanWalkNew) */
-    int early;                      /* a preferred candidate at no takes was found */
     int ended;                      /* a step answered 0 or 1 */
     JSFlowMark *reach;              /* the running flow's world, owned; the lists are read once it has ended */
     bool reach_done;
@@ -92378,17 +92373,46 @@ static void orphan_walk_restart(JSRuntime *rt, JSOrphanWalk *w)
         orphan_node_unpin(rt, w->nest[s]); w->nest[s] = NULL; w->nest_at[s] = 0; w->nest_q[s] = 0;
     }
     DCHECK(w->at == NULL, "an orphan take restarted with its cursor pinned");
-    w->k = -1; w->tl = NULL; w->candidates = 0; w->early = 0;
+    w->k = -1; w->tl = NULL; w->candidates = 0;
 }
 
-/* Whether (`t`, `seq`, `at`) orders before a nest best: by take count, the enclosing closure's creation number,
-   then the constant's index. */
-static bool orphan_nest_before(const JSOrphanWalk *w, int s, uint32_t t, uint64_t seq, int at)
+/* The take's order over two entries the walking flow sees, a function of its path: the closures every timeline
+   shares (stamp 0: the baseline's and a compile stint's) first, then the creation ordinal, which the path mints
+   and a rebuild's replay and a sale's restore reproduce, then the body's locator. A node's `seq` is the runtime's
+   arrival order, which a held compile's closure and a restored member's re-filed closures do not share with the
+   path, so it decides only between two closures of one body's bytes under one ordinal. A best that died during a
+   rest is a tombstone, after every live node; the end of the walk restarts over it. */
+static int orphan_node_cmp(JSRuntime *rt, const JSOrphanFnNode *a, const JSOrphanFnNode *b)
+{
+    const JSObject *pa = a->p, *pb = b->p;
+    int sa, sb;
+    uint64_t la, lb;
+
+    if (a == b) return 0;
+    if (!pa || !pb) return !pa - !pb;
+    sa = pa->u.func.timeline != 0;
+    sb = pb->u.func.timeline != 0;
+    if (sa != sb) return sa - sb;
+    if (pa->u.func.creation_ord != pb->u.func.creation_ord)
+        return pa->u.func.creation_ord < pb->u.func.creation_ord ? -1 : 1;
+    DCHECKF(!sa || pa->u.func.creation_ord == 0,
+            "two closures the walking flow's path made carry creation ordinal %u — its counter mints each once, and "
+            "its replay and a sale's restore reproduce them", (unsigned)pa->u.func.creation_ord);
+    la = orphan_hash_body(rt, pa->u.func.function_bytecode);
+    lb = orphan_hash_body(rt, pb->u.func.function_bytecode);
+    if (la != lb) return la < lb ? -1 : 1;
+    return a->seq < b->seq ? -1 : 1;
+}
+
+/* Whether (`t`, `nd`, `at`) orders before a nest best: by take count, the enclosing closure's place in
+   orphan_node_cmp's order, then the constant's index. */
+static bool orphan_nest_before(JSRuntime *rt, const JSOrphanWalk *w, int s, uint32_t t, const JSOrphanFnNode *nd,
+                               int at)
 {
     const JSOrphanFnNode *c = w->nest[s];
 
     return !c || t < w->nest_q[s] ||
-           (t == w->nest_q[s] && (seq < c->seq || (seq == c->seq && at < w->nest_at[s])));
+           (t == w->nest_q[s] && (nd != c ? orphan_node_cmp(rt, nd, c) < 0 : at < w->nest_at[s]));
 }
 
 /* The descent into the constant pool of `nd`'s closure, which the reach marked and whose body ran here: each nest
@@ -92406,7 +92430,7 @@ static uint64_t orphan_walk_nest(JSRuntime *rt, JSOrphanWalk *w, JSOrphanFnNode 
         t = orphan_walk_takes_of(w, b->filename);
         for (int s = 0; s < 2; s++) {
             if (s == 1 && !b->spells_net_entry) break;
-            if (!orphan_nest_before(w, s, t, nd->seq, at)) continue;
+            if (!orphan_nest_before(rt, w, s, t, nd, at)) continue;
             orphan_node_pin(nd);
             *freed += orphan_node_unpin(rt, w->nest[s]);
             w->nest[s] = nd; w->nest_at[s] = at; w->nest_q[s] = t;
@@ -92418,10 +92442,10 @@ static uint64_t orphan_walk_nest(JSRuntime *rt, JSOrphanWalk *w, JSOrphanFnNode 
 /* The order over the candidates (a body the running timeline can see and may take at this epoch, orphan_candidate) is
    an order, never a bound: every candidate is in the fallback set and the preferred set is the cut of those whose
    compile resolved a door's entry name (`spells_net_entry`), so every body the walk can hand over it still does and
-   only when moves. Within a set the minimum is kept by (the script's take count on this path, creation number), the
-   fairness over scripts `orphan_script_takes` states, so a tie keeps creation order whichever list is read first. A
-   preferred candidate at no takes stops its list, and later lists are read only up to its creation number, since
-   nothing past it can displace it. The lists are the baseline's and those of the running timeline and every
+   only when moves. Within a set the minimum is kept by (the script's take count on this path, orphan_node_cmp's
+   order), the fairness over scripts `orphan_script_takes` states, so a tie keeps the path's creation order whichever
+   list is read first. Every list is read to its end: a list's order is its arrivals', which a sale's restore and a
+   held compile do not keep in the path's. The lists are the baseline's and those of the running timeline and every
    timeline it continues, exactly the stamps orphan_visible admits, so the walk's input is a function of the running
    flow's path. Nothing in a stint allocates: a GC object created while a list is walked would join that list.
    A body with no closure is a nest body of an enclosing closure (orphan_walk_nest), taken only when no closure was
@@ -92488,7 +92512,6 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         if (nd == w->at) { freed += orphan_node_unpin(rt, nd); w->at = NULL; }
         el = next;
         if (!nd->p) continue;   /* a tombstone another rest pinned */
-        if (w->early && nd->seq > w->best[1]->seq) { w->tl = NULL; w->k++; continue; }
         rt->orphan_walk_entries++;
         n_read++;
         DCHECK(nd->p->u.func.timeline == w->tl->handle,
@@ -92514,12 +92537,12 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         t = orphan_walk_takes_of(w, b->filename);
         for (s = 0; s < 2; s++) {
             if (s == 1 && !b->spells_net_entry) break;
-            if (w->best[s] && (t > w->best_q[s] || (t == w->best_q[s] && nd->seq > w->best[s]->seq))) continue;
+            if (w->best[s] && (t > w->best_q[s] || (t == w->best_q[s] && orphan_node_cmp(rt, nd, w->best[s]) > 0)))
+                continue;
             orphan_node_pin(nd);
             freed += orphan_node_unpin(rt, w->best[s]);
             w->best[s] = nd; w->best_q[s] = t;
         }
-        if (w->best[1] && !w->best_q[1]) { w->early = 1; w->tl = NULL; w->k++; }
     }
     *read = n_read;
 #if APICLIENT_DEV
@@ -92542,8 +92565,8 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
     }
     w->ended = 1;
     rt->orphan_walks_open--;
-    /* The population is summed only by a walk that read every list to its end: an early exit saw a floor. */
-    if (!w->early) { rt->orphan_walks_full++; rt->orphan_walk_full_candidates += w->candidates; }
+    rt->orphan_walks_full++;
+    rt->orphan_walk_full_candidates += w->candidates;
     DCHECK(!w->best[1] || w->best[0],
            "an orphan take found a candidate that spells a door's entry and no candidate at all — the preferred set "
            "is a cut of the fallback set, so a body outside the whole is one the fallback arm can never reach");
