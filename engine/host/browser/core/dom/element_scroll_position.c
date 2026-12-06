@@ -71,7 +71,7 @@ void element_scroll_position_set(JSContext *ctx, lxb_dom_element_t *el, double x
     DCHECK(document_realm_of(lxb_dom_interface_node(el)) == ctx,
            "an element's scroll position was written in a realm other than its node document's, where "
            "element_scroll_position reads it");
-    slots = node_internal_slots(ctx, lxb_dom_interface_node(el));
+    slots = node_internal_slots(lxb_dom_interface_node(el));
     CHECK(JS_DefinePropertyValue(ctx, slots, g_atom_x, JS_NewFloat64(ctx, x), JS_PROP_C_W_E) >= 0 &&
           JS_DefinePropertyValue(ctx, slots, g_atom_y, JS_NewFloat64(ctx, y), JS_PROP_C_W_E) >= 0,
           "an element's scroll position could not be written to its internal-slot record, which nothing but "

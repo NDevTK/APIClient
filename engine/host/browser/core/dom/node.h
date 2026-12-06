@@ -38,9 +38,10 @@ int node_child_text_getter_id(JSContext *ctx);
 JSValueConst node_wrap_peek(const lxb_dom_node_t *n);
 /* `n`'s internal slots: a null-prototype object held by the identity table beside the wrapper and reachable from
    nothing a page can name, so no reflection, Proxy, clone or freeze of the wrapper sees or refuses it. Born
-   baseline, like the wrapper, so every property a flow writes on it is in that flow's delta. The first call
-   wraps `n` if it has no wrapper. BORROWED; it lives as long as the table entry. */
-JSValueConst node_internal_slots(JSContext *ctx, lxb_dom_node_t *n);
+   baseline, like the wrapper, so every property a flow writes on it is in that flow's delta. It needs no wrapper:
+   the first call makes `n`'s record in its node document's realm, which must exist. BORROWED; it lives as long as
+   the table entry. */
+JSValueConst node_internal_slots(lxb_dom_node_t *n);
 /* The same object if it exists, or JS_UNDEFINED, without creating anything. BORROWED. */
 JSValueConst node_internal_slots_peek(const lxb_dom_node_t *n);
 /* The Lexbor node behind any wrapper, or NULL if `v` is not one. */

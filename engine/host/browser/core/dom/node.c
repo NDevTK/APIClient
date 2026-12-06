@@ -116,8 +116,9 @@ static int     g_protos_ready;
 /* A node's wrapper, held by the node itself: `lxb_dom_node_t.user` points at this record from the wrap until the
    node dies (node_wrap_forget), so `n === n` holds for as long as the node exists and a lookup is one load.
    `realm` is the wrapper's [[Realm]], the realm whose prototype it was created with, and `at` the node's index in
-   that realm's RealmWraps list. `slots` is the node's internal-slot record (node_internal_slots), or
-   JS_UNDEFINED; the record owns both references and the wrapper's realm reports them as edges.
+   that realm's RealmWraps list. `obj` is JS_UNDEFINED until the node is wrapped: a record made for its internal
+   slots alone has none. `slots` is the node's internal-slot record (node_internal_slots), or JS_UNDEFINED; the
+   record owns both references and its realm reports them as edges.
    The field is not captured by the DOM delta, which is what makes the record the same in every world: a node's
    wrapper is born in the realm of the document the node was created in (node_adopt_step wraps before a move
    changes it) and at that realm's generation, so what a flow writes onto it is captured in that flow's delta.
@@ -137,9 +138,10 @@ static NodeWrap *node_wrap_rec(const lxb_dom_node_t *n) { return (NodeWrap *)n->
    world; a node's document is time-travelled per flow, and an edge must be reported by exactly one GC object.
    Named residual. Not covered: a browser keeps a node's wrapper alive while the node is in a live document,
    also when the node was adopted out of the realm that created its wrapper and nothing in JS holds the wrapper.
-   Here the creation realm's teardown forgets that entry, so the node's next wrapper is a new object. Next diff
-   builds: the edge reported from the node's current tree owner, once a per-world owner can be one edge. Absence
-   shows as: an expando set on a node adopted out of a realm since collected reads undefined. */
+   Here the creation realm's teardown forgets that entry, so the node's next wrapper is a new object and its
+   internal slots start empty. Next diff builds: the edge reported from the node's current tree owner, once a
+   per-world owner can be one edge. Absence shows as: an expando or an internal slot (a scroll position) set on a
+   node adopted out of a realm since collected reads as never written. */
 typedef struct { JSContext *realm; lxb_dom_node_t **nodes; int n, cap; } RealmWraps;
 /* The identity table's index by realm, read only by the collector's mark and the realm's teardown. */
 STATIC_REGISTRY static RealmWraps *g_rwraps;      /* g_rwrap_cap slots, a power of two; a NULL `realm` is empty */
@@ -5537,13 +5539,43 @@ void node_claim_type(int node_type, JSClassID cls)
     g_type_class[node_type] = cls;
 }
 
+/* `n`'s record, made with no wrapper and no internal slots in realm `rctx`'s list if `n` has none. */
+static NodeWrap *node_wrap_record(lxb_dom_node_t *n, JSContext *rctx)
+{
+    RealmWraps *rw;
+    NodeWrap *w;
+
+    if (n->user) return node_wrap_rec(n);
+    DCHECK(rctx != NULL, "a node's record was made with no realm to report its references");
+    rw = rwrap_of(rctx, true);
+    if (rw->n == rw->cap) {
+        int cap = rw->cap ? rw->cap * 2 : 16;
+        lxb_dom_node_t **nodes = realloc(rw->nodes, (size_t)cap * sizeof *nodes);
+
+        CHECK(nodes != NULL, "a realm's wrapper list could not grow: an entry with no list is a reference no "
+                             "collector edge reports");
+        rw->nodes = nodes;
+        rw->cap = cap;
+    }
+    w = malloc(sizeof *w);
+    CHECK(w != NULL, "a node's wrapper record could not be allocated: a dropped wrapper breaks node identity");
+    w->obj = JS_UNDEFINED;
+    w->realm = rctx;
+    w->at = rw->n;
+    w->slots = JS_UNDEFINED;
+    n->user = w;
+    rw->nodes[rw->n++] = n;
+    g_wrap_n++;
+    return w;
+}
+
 JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
 {
     JSValue obj;
 
     if (!n)
         return JS_NULL;
-    if (n->user)
+    if (n->user && JS_IsObject(node_wrap_rec(n)->obj))
         return JS_DupValue(ctx, node_wrap_rec(n)->obj);
 
     DCHECK(g_protos_ready, "a node was wrapped before the DOM interfaces existed");
@@ -5619,36 +5651,20 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
     JS_SetOpaque(obj, n);
 
     {
-        NodeWrap *w;
+        NodeWrap *w = node_wrap_record(n, rctx);
 
-        DCHECK(n->user == NULL, "a node was wrapped twice — the lookup above missed a record the insert then "
-                                "found, which is two JS objects for one node and every identity comparison "
-                                "between them false");
+        DCHECK(JS_IsUndefined(w->obj), "a node was wrapped twice — the lookup above missed a wrapper the record "
+                                       "then held, which is two JS objects for one node");
+        /* A record made for internal slots alone is made in the node document's realm, and a move to another
+           realm's document wraps first (node_adopt_wrap_before_realm_change), so the two realms agree. */
+        DCHECK(w->realm == rctx, "a node's record was made in a realm other than the one its wrapper is born in");
         /* Every entry is born at its realm's generation (the bracket above), the one stamp under which the
            delta's age test is sound for a wrapper this table hands to whoever asks for its node. */
         DCHECKF(JS_ObjFlowGen(obj) == born,
                 "a node's wrapper entered the identity table at generation %u, not its realm's %u — the table is a "
                 "C map no property hook covers, so a wrapper younger than its realm is skipped as flow-private by "
                 "a delta whose sibling the table hands it to", JS_ObjFlowGen(obj), born);
-        RealmWraps *rw = rwrap_of(rctx, true);
-
-        if (rw->n == rw->cap) {
-            int cap = rw->cap ? rw->cap * 2 : 16;
-            lxb_dom_node_t **nodes = realloc(rw->nodes, (size_t)cap * sizeof *nodes);
-            CHECK(nodes != NULL, "a realm's wrapper list could not grow: an entry with no list is a reference no "
-                                 "collector edge reports");
-            rw->nodes = nodes;
-            rw->cap = cap;
-        }
-        w = malloc(sizeof *w);
-        CHECK(w != NULL, "a node's wrapper record could not be allocated: a dropped wrapper breaks node identity");
         w->obj = JS_DupValue(ctx, obj);   /* the realm's edge; node_wrap_forget releases it */
-        w->realm = rctx;
-        w->at = rw->n;
-        w->slots = JS_UNDEFINED;
-        n->user = w;
-        rw->nodes[rw->n++] = n;
-        g_wrap_n++;
     }
     /* Web IDL §3.8's internally-create steps define the interface's unforgeable members on the new instance. They
        are part of its birth, like the wrapper's own generation: captured as a flow's write, a sibling's switch-in
@@ -5676,16 +5692,16 @@ JSValueConst node_internal_slots_peek(const lxb_dom_node_t *n)
     return n && n->user ? node_wrap_rec(n)->slots : JS_UNDEFINED;
 }
 
-JSValueConst node_internal_slots(JSContext *ctx, lxb_dom_node_t *n)
+JSValueConst node_internal_slots(lxb_dom_node_t *n)
 {
-    JSValue wrap = node_wrap(ctx, n);
     NodeWrap *w;
     uint32_t gen;
 
-    CHECK(JS_IsObject(wrap), "a node's internal slots were asked for a node that could not be wrapped");
-    JS_FreeValue(ctx, wrap);   /* the record's reference keeps it */
-    w = node_wrap_rec(n);
-    DCHECK(w != NULL, "a node just wrapped has no wrapper record");
+    DCHECK(n != NULL, "internal slots were asked for no node");
+    DCHECK(n->user != NULL || document_realm_of(n) != NULL,
+           "a node's internal slots were asked for in a document no realm was installed for — the record is "
+           "reported by its node document's realm, so build that document's realm");
+    w = node_wrap_record(n, document_realm_of(n));
     if (JS_IsUndefined(w->slots)) {
         /* Born baseline for the wrapper's reason: the table hands it to every flow, so a young stamp would make
            the delta skip every flow's write to it. The record is allocated in the wrapper's realm, whose mark
@@ -5719,7 +5735,7 @@ static void node_wrap_release(JSRuntime *rt, lxb_dom_node_t *n)
     /* Neutered first: page code in the flow being discarded may still hold the wrapper, and a freed node left in
        its opaque makes the next property access a use-after-free that reads as an out-of-bounds elsewhere;
        NULL makes that access hit the DCHECK the accessors carry. */
-    JS_SetOpaque(w->obj, NULL);
+    if (JS_IsObject(w->obj)) JS_SetOpaque(w->obj, NULL);
     JS_FreeValueRT(rt, w->obj);
     JS_FreeValueRT(rt, w->slots);
     free(w);
