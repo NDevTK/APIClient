@@ -47,8 +47,10 @@ The WASM engine (`qjs.wasm`) is the same file on every OS, but `engine/build.mjs
 2. Unzip the download, then `tar -xzf apiclient-linux-x64-<revision>.tar.gz`, `cd` into the directory, and check
    it with `sha256sum -c SHA256SUMS`.
 3. `./run.sh https://example.com/` opens the window on that seed. The object store and the profile are kept in
-   `~/.local/share/apiclient` (`APICLIENT_DATA` moves them), and the network process trusts the system's CA
-   bundle (`APICLIENT_CA_BUNDLE` names another PEM file). Closing the window ends the session.
+   `~/.local/share/apiclient` (`APICLIENT_DATA` moves them). The network process trusts the package's
+   `chrome-root-store.pem`, the followed Chrome's root store (`engine/chrome_root_store.mjs`), as Chrome does on
+   every OS; behind a TLS-intercepting proxy, `APICLIENT_CA_BUNDLE` names a PEM file holding its CA. Closing the
+   window ends the session.
 4. On a system that restricts unprivileged user namespaces (Ubuntu 23.10 and later), the host refuses to start
    and says so, because its sandbox is built on them. Allow this directory's binaries once, as Ubuntu allows
    Chrome: `sudo bash apparmor/install.sh "$PWD/*"`.

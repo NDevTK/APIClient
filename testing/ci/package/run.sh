@@ -2,8 +2,9 @@
 # Opens the APIClient browser's window on a seed address, from the files beside this script:
 #   ./run.sh https://example.com/ [more apiclient-host options]
 # The object store (the compiled engine) and the profile are kept in $APICLIENT_DATA, by default
-# ${XDG_DATA_HOME:-~/.local/share}/apiclient. The network process trusts the system's CA bundle, or the PEM file
-# $APICLIENT_CA_BUNDLE names.
+# ~/Library/Application Support/APIClient on macOS and ${XDG_DATA_HOME:-~/.local/share}/apiclient elsewhere.
+# The network process trusts the followed Chrome's root store (chrome-root-store.pem), or the PEM file
+# $APICLIENT_CA_BUNDLE names, such as one holding a TLS-intercepting proxy's CA.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 if [ $# -lt 1 ]; then
@@ -12,18 +13,12 @@ if [ $# -lt 1 ]; then
 fi
 seed=$1
 shift
-data=${APICLIENT_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/apiclient}
-ca=${APICLIENT_CA_BUNDLE:-}
-if [ -z "$ca" ]; then
-  for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt; do
-    if [ -f "$f" ]; then ca=$f; break; fi
-  done
+if [ "$(uname -s)" = Darwin ]; then
+  data=${APICLIENT_DATA:-$HOME/Library/Application Support/APIClient}
+else
+  data=${APICLIENT_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/apiclient}
 fi
-if [ -z "$ca" ]; then
-  echo "$0: no system CA bundle at /etc/ssl/certs/ca-certificates.crt or /etc/pki/tls/certs/ca-bundle.crt;" \
-       "name a PEM file with APICLIENT_CA_BUNDLE" >&2
-  exit 1
-fi
+ca=${APICLIENT_CA_BUNDLE:-$here/chrome-root-store.pem}
 mkdir -p "$data/store" "$data/profile"
 exec "$here/apiclient-host" --engine "$here/qjs.wasm" --store "$data/store" --user-data-dir "$data/profile" \
   --net-process "$here/apiclient-net-process" --ca-bundle "$ca" --window --seed "$seed" "$@"

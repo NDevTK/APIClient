@@ -249,6 +249,11 @@ impl Easy {
         e.set_long(curl::CURLOPT_HTTP_TRANSFER_DECODING, 1);
         e.set_long(curl::CURLOPT_FOLLOWLOCATION, 0);
         e.set_ptr(curl::CURLOPT_ERRORBUFFER, e.error.as_ptr().cast());
+        // Named residual. Not covered: the Chrome Root Store's per-anchor ConstraintSets (SCT-not-after, version
+        // bounds, permitted DNS names), its expiry and X.509 constraint enforcement flags and its MTC anchors,
+        // since the bundle (engine/chrome_root_store.mjs) is a set of anchors only; the next diff verifies the
+        // chain against root_store.textproto's entry for its anchor. Its absence shows as a chain Chrome refuses
+        // under its anchor's constraints being accepted here.
         e.set_ptr(curl::CURLOPT_CAINFO, ca_bundle.as_ptr().cast());
         e.set_ptr(curl::CURLOPT_SHARE, partition.share.as_ptr().cast());
         // A send to an origin whose connection is still being made waits to learn whether it multiplexes

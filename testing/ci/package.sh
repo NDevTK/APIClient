@@ -2,9 +2,10 @@
 # Assembles the package of one platform ($1: linux-x64, windows-x64 or macos-arm64) from its built binaries
 # (directory $2) and the WASM engine with its stamp (directory $3) into $4/apiclient-<platform>-<revision>, with
 # SHA256SUMS over its files, and prints the path to upload. A Linux or macOS package is uploaded as a .tar.gz,
-# since an artifact's zip keeps no file modes. Each holds the host and its network process; the Linux one also
-# holds its run script (testing/ci/package/run.sh) and the AppArmor profile its sandbox needs where user
-# namespaces are restricted (host/sandbox/apparmor).
+# since an artifact's zip keeps no file modes. Each holds the host, its network process, the followed Chrome's
+# root store as the network process's CA bundle (engine/chrome_root_store.mjs) and a run script
+# (testing/ci/package: run.cmd on Windows, run.sh elsewhere); the Linux one also holds the AppArmor profile its
+# sandbox needs where user namespaces are restricted (host/sandbox/apparmor).
 set -eu
 platform="$1" built="$2" engine="$3" outdir="$4"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -13,6 +14,7 @@ pkg="$outdir/$name"
 rm -rf "$pkg"
 mkdir -p "$pkg"
 cp "$engine/qjs.wasm" "$engine/qjs.mjs.build.json" "$pkg/"
+node "$root/engine/chrome_root_store.mjs" "$pkg/chrome-root-store.pem" >&2
 case "$platform" in
   linux-*)
     cp "$built/apiclient-host" "$built/apiclient-net-process" "$root/testing/ci/package/run.sh" "$pkg/"
@@ -20,10 +22,10 @@ case "$platform" in
     cp "$root/host/sandbox/apparmor/apiclient-host" "$root/host/sandbox/apparmor/install.sh" "$pkg/apparmor/"
     chmod +x "$pkg/apiclient-host" "$pkg/apiclient-net-process" "$pkg/run.sh" "$pkg/apparmor/install.sh" ;;
   macos-*)
-    cp "$built/apiclient-host" "$built/apiclient-net-process" "$pkg/"
-    chmod +x "$pkg/apiclient-host" "$pkg/apiclient-net-process" ;;
+    cp "$built/apiclient-host" "$built/apiclient-net-process" "$root/testing/ci/package/run.sh" "$pkg/"
+    chmod +x "$pkg/apiclient-host" "$pkg/apiclient-net-process" "$pkg/run.sh" ;;
   windows-*)
-    cp "$built/apiclient-host.exe" "$built/apiclient-net-process.exe" "$pkg/" ;;
+    cp "$built/apiclient-host.exe" "$built/apiclient-net-process.exe" "$root/testing/ci/package/run.cmd" "$pkg/" ;;
   *)
     echo "package.sh: no platform $platform" >&2
     exit 2 ;;
