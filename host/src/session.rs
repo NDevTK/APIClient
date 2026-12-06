@@ -1718,13 +1718,14 @@ impl Session {
 
     /// Whether the window presents a person's world that has not ended: it rests on the person's next act, so
     /// the session waits for that or for the stop. A gone one is presented as the crashed tab, which waits for
-    /// the person's reload or navigation.
+    /// the person's reload or navigation. After the person's stop no act comes, so nothing is presented to wait on.
     fn presenting(&self) -> bool {
-        self.view.as_ref().is_some_and(|v| {
-            v.shown.crashed
-                || v.root
-                    .is_some_and(|r| self.instances[self.index_of(r)].state != State::Done)
-        })
+        !self.stopping()
+            && self.view.as_ref().is_some_and(|v| {
+                v.shown.crashed
+                    || v.root
+                        .is_some_and(|r| self.instances[self.index_of(r)].state != State::Done)
+            })
     }
 
     /// Whether the person's world rests: none of its instances runs and nothing is owed to one, so it asks

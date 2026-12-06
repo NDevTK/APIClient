@@ -39,7 +39,7 @@ use windows_sys::Win32::System::SystemServices::{
     JOB_OBJECT_UILIMIT_ALL, SE_GROUP_INTEGRITY, SE_GROUP_LOGON_ID,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
     GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
     OpenProcessToken, OpenThreadToken, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
@@ -666,7 +666,12 @@ fn spawn_with(spec: crate::Spec<'_>, mitigations: u64) -> Result<Process, crate:
     let mut cmd = command_line(spec.args);
     let env = environment(spec.env);
     let block = environment_block(&env);
-    let flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
+    // No console, as Chromium 155's sandbox creates its targets (broker_services.cc): a console's Ctrl+C, break
+    // or close reaches the spawner alone, which ends its sandboxes in its own order.
+    let flags = CREATE_SUSPENDED
+        | EXTENDED_STARTUPINFO_PRESENT
+        | CREATE_UNICODE_ENVIRONMENT
+        | DETACHED_PROCESS;
     let mut pi = PROCESS_INFORMATION::default();
     // SAFETY: every pointer names a live buffer; the process starts suspended, in no job yet.
     let r = unsafe {

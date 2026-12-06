@@ -132,6 +132,11 @@ fn child(p: &Prepared) -> ! {
         {
             fail(b"@E {\"phase\":\"sandbox\",\"reason\":\"PR_SET_PDEATHSIG failed\"}\n");
         }
+        // A session of its own, with no controlling terminal: a signal for the spawner's process group (a
+        // terminal's Ctrl-C) reaches the spawner alone, which ends its sandboxes in its own order.
+        if libc::syscall(libc::SYS_setsid) < 0 {
+            fail(b"@E {\"phase\":\"sandbox\",\"reason\":\"setsid failed\"}\n");
+        }
         // user_namespaces(7): an unprivileged writer maps only its own ids, after denying setgroups.
         write_file(
             c"/proc/self/setgroups",
@@ -380,7 +385,11 @@ impl Process {
                 } else {
                     libc::dup2(chan, at)
                 };
-                if r < 0 || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+                // A session of its own, as a sandboxed program's (`child`).
+                if r < 0
+                    || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0
+                    || libc::setsid() < 0
+                {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())

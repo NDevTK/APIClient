@@ -1,7 +1,9 @@
 //! Starting a sandboxed process on macOS: the spawner's side, after Chromium's base/process/launch_mac.cc.
 //! posix_spawn(2) with POSIX_SPAWN_CLOEXEC_DEFAULT closes every descriptor the launch does not name, places
 //! the ones it names at their numbers, and puts /dev/null on each standard descriptor it leaves unnamed; the
-//! environment is the launch's and nothing else, and no signal is blocked. The program confines itself in
+//! environment is the launch's and nothing else, and no signal is blocked. The program leads a session of its
+//! own, so a signal for the spawner's process group (a terminal's Ctrl-C) reaches the spawner alone, which ends
+//! its sandboxes in its own order. The program confines itself in
 //! `lockdown`, before it reads a byte it did not make, and is the sandbox's one process, so a SIGKILL to its
 //! pid ends the sandbox.
 
@@ -20,6 +22,10 @@ unsafe extern "C" {
         fd: c_int,
     ) -> c_int;
 }
+
+/// spawn.h's Darwin flag (xnu bsd/sys/spawn.h), which the libc crate does not declare: the program starts a
+/// session of its own, as setsid(2) would, so it has no controlling terminal.
+const POSIX_SPAWN_SETSID: c_int = 0x0400;
 
 pub(super) struct Launch<'a> {
     pub program: &'a Path,
@@ -209,7 +215,9 @@ impl Process {
             spawn_rc(
                 libc::posix_spawnattr_setflags(
                     &mut attr,
-                    (libc::POSIX_SPAWN_CLOEXEC_DEFAULT | libc::POSIX_SPAWN_SETSIGMASK) as i16,
+                    (libc::POSIX_SPAWN_CLOEXEC_DEFAULT
+                        | libc::POSIX_SPAWN_SETSIGMASK
+                        | POSIX_SPAWN_SETSID) as i16,
                 ),
                 "posix_spawnattr_setflags",
             );
