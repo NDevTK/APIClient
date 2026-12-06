@@ -910,7 +910,13 @@ static char *list_style_component(const char *value, int term)
    the grammar is a keyword or a name css-counter-styles-3 defines, verbatim where it is an `<image>`, a
    `<string>`, a `symbols()` or an author's own counter-style name. NULL for a value the grammar does not admit,
    which is a declaration CSS Syntax drops. Only ever reached for a name `css_shorthand_validates_longhand`
-   answers TRUE for, and CSS Cascade §7.3's keywords have already been taken by the caller. */
+   answers TRUE for, and CSS Cascade §7.3's keywords have already been taken by the caller.
+   Named residual: these grammars, and §3.6's shorthand above, are the host's, where lexbor's registry should
+   type `list-style` as a shorthand row over the three as it does `margin`. That row needs §3.3's `<image>`
+   (core/css/css_image.h) and §3.4's `<counter-style>` (core/css/css_counter_style.h) in lexbor first; the next
+   diffs move those two productions, then add the row and delete this function and `list_style_component`. Its
+   absence shows as every list-style declaration reaching the cascade as an untyped declaration this file
+   re-judges, never as one lexbor typed. */
 static char *list_style_longhand_value(const char *longhand, const char *value)
 {
     const char *w[1], *kw;
