@@ -247,8 +247,8 @@ static int destroy_a_document_run(JSContext *ctx, JSValueConst proxy, DocumentAb
  *
  * SO THERE IS NO FIELD. A `salvageable` byte on the Document would be written once and read four times with
  * the same answer every time, which is a field nothing can ever read differently — and its four readers say
- * something worth reading instead: `pagehide`'s `persisted` is FALSE (this document is not being kept), the
- * `unload` event DOES fire, step 20 DOES destroy the document, and the cleanup steps below DO clear the timers.
+ * something worth reading instead: `pagehide`'s `persisted` is FALSE (this document is not being kept), step 20
+ * DOES destroy the document, and the cleanup steps below DO clear the timers (Chrome 155 fires no unload).
  * The day a bfcache exists it is intendToKeepInBfcache that has to be computed, and this is the one place that
  * computes it. §7.5.10's destroy a Document writes the same false at ITS step 3, over a Document that reached it
  * either through the unload above (which set it at step 9) or through a destruction that never unloads — and
@@ -345,10 +345,9 @@ typedef struct {
 #define UNLOAD_STAGES(X) \
     X(UNLOAD_ENTER,    "HTML §7.5.9 unload a document steps 1-10.1 (salvageable becomes false; if page showing " \
                        "is true, page showing becomes false)") \
-    X(UNLOAD_PAGEHIDE, "HTML §7.5.9 unload a document step 10.2 (fire a page transition event named pagehide at " \
-                       "the relevant global object with the document's salvageable state)") \
-    X(UNLOAD_UNLOAD,   "HTML §7.5.9 unload a document steps 10.3-12 (update the visibility state to \"hidden\"; " \
-                       "fire unload at the relevant global object with the legacy target override flag)") \
+    X(UNLOAD_PAGEHIDE, "HTML §7.5.9 unload a document steps 10.2-10.3 (fire a page transition event named " \
+                       "pagehide with the document's salvageable state; update the visibility state to " \
+                       "\"hidden\")") \
     X(UNLOAD_CLEANUP,  "HTML §7.5.9 unload a document step 18 (the unloading document cleanup steps)") \
     X(UNLOAD_DESTROY,  "HTML §7.5.9 unload a document step 20 (destroy the document, whose abort fires " \
                        "readystatechange)")
@@ -621,6 +620,30 @@ static void js_beforeunload_visit(JSContext *ctx, void *st, JSStepVisit *v)
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
 }
 
+/* Whether the top-level traversable `proxy`'s navigable belongs to is closing (§7.3.1.6's is closing). */
+static bool traversable_closing(JSContext *ctx, JSValueConst proxy)
+{
+    JSValue top = window_proxy_top_navigable(ctx, proxy);
+    bool closing = window_proxy_is(top) && window_proxy_closing(top);
+
+    JS_FreeValue(ctx, top);
+    return closing;
+}
+
+/* HTML §7.5.9 step 10.2's fire of `ev`, a pagehide page transition event, at `cctx`'s relevant global object with
+   the legacy target override flag set (§7.2.7.6), so a handler's `e.target` is the Document. JS_STEP_CALL while
+   the listeners run, 0 once fired; `in` is consumed. */
+static int pagehide_fire_run(JSContext *cctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst ev, JSValue in,
+                             JSValue **out_cb, int *out_argc)
+{
+    JSValue g = JS_GetGlobalObject(cctx);
+    int r = event_target_fire_run(cctx, phase, cb, cb_cap, g, ev, document_object(cctx), in, NULL, out_cb,
+                                  out_argc);
+
+    JS_FreeValue(cctx, g);
+    return r;
+}
+
 static int js_unload_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     UnloadState *s = st;
@@ -645,48 +668,33 @@ static int js_unload_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
             s->showing = 1;
             document_page_showing_set(cctx, false);                                    /* step 10.1 */
             s->ev = page_transition_event_new(cctx, "pagehide", UNLOAD_SALVAGEABLE);   /* step 10.2's event */
+            /* Chrome 155 hides a window it closes before it unloads the window's documents: `close()` on a popup
+               fired beforeunload, visibilitychange (hidden), then pagehide reading "hidden" (the lane measurement
+               in the commit), where step 10.3 comes after step 10.2. */
+            if (traversable_closing(ctx, proxy))
+                page_visibility_update(cctx, true);
         }
     }
     if (s->hdr.stage == UNLOAD_PAGEHIDE) {
         if (!JS_IsUndefined(s->ev)) {
-            JSValue g = JS_GetGlobalObject(cctx);
-            /* §7.2.7.6 fires a page transition event with the LEGACY TARGET OVERRIDE FLAG set, so a handler's
-               `e.target` is the DOCUMENT — which is what every `e.target.location` in a pagehide handler
-               reads. */
-            r = event_target_fire_run(cctx, &s->fphase, STEP_CB(s->cb), g, s->ev, document_object(cctx),
-                                      cb_result, NULL, out_cb, out_argc);
-            JS_FreeValue(cctx, g);
+            r = pagehide_fire_run(cctx, &s->fphase, STEP_CB(s->cb), s->ev, cb_result, out_cb, out_argc);
             if (r > 0) return r;                      /* parked on the page's pagehide listeners */
             cb_result = JS_UNDEFINED;
             JS_FreeValue(cctx, s->ev);
             s->ev = JS_UNDEFINED;
         }
-        s->fphase = 0;
-        STEP_GOTO(s->hdr.stage, UNLOAD_UNLOAD, &s->fphase, NULL);
         /* STEP 10.3, INSIDE step 10's branch: update the visibility state of oldDocument to "hidden", which fires
            `visibilitychange` at the Document when it was not hidden already. A document that was never showing
-           never had a visibility state a page could have observed changing. */
+           never had a visibility state a page could have observed changing.
+           STEP 12 IS NOT RUN, following Chrome 155: no `unload` event fired on a typed navigation (back/forward
+           cache on or off), on an iframe's removal or on a popup's close, in the measurement the commit
+           records, where step 12 fires one at every document whose salvageable state is false. */
         if (s->showing && cctx)
             page_visibility_update(cctx, true);
-        /* STEP 12: salvageable is false, so `unload` fires — at the relevant global object, with the legacy
-           target override flag set. */
-        if (cctx)
-            s->ev = event_new(cctx, "unload", /*bubbles*/ false, /*cancelable*/ false);
-    }
-    if (s->hdr.stage == UNLOAD_UNLOAD) {
-        if (!JS_IsUndefined(s->ev)) {
-            JSValue g = JS_GetGlobalObject(cctx);
-            r = event_target_fire_run(cctx, &s->fphase, STEP_CB(s->cb), g, s->ev, document_object(cctx),
-                                      cb_result, NULL, out_cb, out_argc);
-            JS_FreeValue(cctx, g);
-            if (r > 0) return r;                      /* parked on the page's unload listeners */
-            cb_result = JS_UNDEFINED;
-            JS_FreeValue(cctx, s->ev);
-            s->ev = JS_UNDEFINED;
-        }
         STEP_GOTO(s->hdr.stage, UNLOAD_CLEANUP, &s->fphase, NULL);
         /* The flow is offered to the scheduler here rather than carried into the cleanup: the listeners that
            just ran are exactly when a sibling flow is most likely to have overtaken this one. */
+        JS_FreeValue(ctx, cb_result);
         return JS_STEP_YIELD;
     }
     if (s->hdr.stage == UNLOAD_CLEANUP) {
@@ -720,6 +728,8 @@ static void js_unload_visit(JSContext *ctx, void *st, JSStepVisit *v)
 }
 
 #define SELF_DESTROY_STAGES(X) \
+    X(SELF_PAGEHIDE, "Chrome 155's pagehide and visibilitychange at a document destroyed with no unload, as HTML " \
+                     "§7.5.9 unload a document steps 10.1-10.3 fire them") \
     X(SELF_DESTROY, "HTML §7.5.10 destroy a document and its descendants step 6 → destroy a Document, steps " \
                     "1-9, then report this destruction to the navigable that is waiting on it (step 5)")
 enum { SELF_DESTROY_STAGES(JS_STEP_STAGE_ENUM) };
@@ -727,18 +737,46 @@ static const char *const SELF_DESTROY_STEPS[] = { SELF_DESTROY_STAGES(JS_STEP_ST
 
 typedef struct {
     JSStepHdr hdr;            /* the navigable and the continuation it carries are the header's arguments */
+    uint8_t   fphase;
+    bool      started;        /* `ev` and `cb` are initialized (the block starts zeroed) */
+    JSValue   ev;             /* the pagehide, JS_UNDEFINED when none is due or once fired */
+    EventFireCb cb;
     DocumentAbortRun abort;   /* destroy a Document's step 2 */
 } SelfDestroyState;
 
+/* HTML §7.5.10 runs no unload for a document it destroys (an iframe's removal reaches it through destroy a child
+   navigable). Chrome 155 fires pagehide (persisted false, visibility still "visible") and then visibilitychange
+   (hidden) at a removed iframe's document, and no unload, in the measurement the commit records; a document a
+   close already unloaded is no longer page showing and fires nothing here. */
 static int js_self_destroy_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     SelfDestroyState *s = st;
     JSValueConst proxy = step_arg(&s->hdr, 0);
-    int r;
+    JSContext *cctx = active_realm(ctx, proxy);
+    int r, k;
 
-    DCHECK(s->hdr.stage == SELF_DESTROY, "the destroy job resumed at a stage §7.5.10 does not have");
     DCHECK(window_proxy_is(proxy), "the destroy job was given something that is not a WindowProxy");
-
+    if (s->hdr.stage == SELF_PAGEHIDE) {
+        if (!s->started) {
+            s->started = true;
+            s->ev = JS_UNDEFINED;
+            STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
+            if (cctx && document_page_showing(cctx)) {
+                document_page_showing_set(cctx, false);
+                s->ev = page_transition_event_new(cctx, "pagehide", UNLOAD_SALVAGEABLE);
+            }
+        }
+        if (!JS_IsUndefined(s->ev)) {
+            r = pagehide_fire_run(cctx, &s->fphase, STEP_CB(s->cb), s->ev, cb_result, out_cb, out_argc);
+            if (r > 0) return r;                      /* parked on the page's pagehide listeners */
+            cb_result = JS_UNDEFINED;
+            JS_FreeValue(cctx, s->ev);
+            s->ev = JS_UNDEFINED;
+            page_visibility_update(cctx, true);
+        }
+        STEP_GOTO(s->hdr.stage, SELF_DESTROY, &s->fphase, &s->abort.fphase, NULL);
+    }
+    DCHECK(s->hdr.stage == SELF_DESTROY, "the destroy job resumed at a stage §7.5.10 does not have");
     r = destroy_a_document_run(ctx, proxy, &s->abort, cb_result, out_cb, out_argc);
     if (r > 0) return r;                              /* parked on the abort's `readystatechange` listeners */
     if (r < 0) return JS_STEP_ABRUPT;
@@ -748,7 +786,14 @@ static int js_self_destroy_step(JSContext *ctx, void *st, JSValue cb_result, JSV
 
 static void js_self_destroy_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    document_abort_visit(ctx, &((SelfDestroyState *)st)->abort, v);
+    SelfDestroyState *s = st;
+    int k;
+
+    if (s->started) {
+        v->val(ctx, &s->ev);
+        STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
+    }
+    document_abort_visit(ctx, &s->abort, v);
 }
 
 /* ---- §7.3's DEFINITELY CLOSE, the task §7.2.2.1 step 6 queues -------------------------------------------------
