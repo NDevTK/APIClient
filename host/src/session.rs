@@ -1215,11 +1215,16 @@ impl Session {
             if out.is_empty() && !self.owes() && !self.presenting() {
                 return Ok(());
             }
-            let (peer, ev) = match self
-                .pump
-                .next_any()
-                .expect("a step or a send that is out is a peer the pump holds")
-            {
+            // With no process left (the network process too has ended), a window still takes the person's acts
+            // and stop; a session no window shows has returned above.
+            let next = self.pump.next_any().unwrap_or_else(|| {
+                assert!(
+                    out.is_empty() && self.view.is_some(),
+                    "a step or a send that is out is a peer the pump holds"
+                );
+                self.pump.next_wake()
+            });
+            let (peer, ev) = match next {
                 // The person's stop, while every instance's step and the network's sends may be out: the loop's
                 // head wakes the resting instances, and each instance parks at its next step.
                 Next::Stop => continue,

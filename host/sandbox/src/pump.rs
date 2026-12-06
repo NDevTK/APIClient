@@ -84,6 +84,12 @@ impl Pump {
         self.0.borrow_mut().next_any()
     }
 
+    /// The person's stop or a `Waker`'s wake, for a zone whose window still takes the person's acts once
+    /// `next_any` has answered that no peer is left.
+    pub fn next_wake(&self) -> Next {
+        self.0.borrow_mut().next_wake()
+    }
+
     /// Serves every peer once without waiting: what arrived is read, queued bytes are written, ended
     /// sandboxes are reaped, and a peer whose grace ran out is killed.
     pub fn poll(&self) {

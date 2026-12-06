@@ -427,6 +427,19 @@ impl Pump {
         }
     }
 
+    /// The person's stop or a wake, waited for with no peer left to report anything.
+    pub(crate) fn next_wake(&mut self) -> Next {
+        loop {
+            if std::mem::take(&mut self.stop_woke) {
+                return Next::Stop;
+            }
+            if std::mem::take(&mut self.woke) {
+                return Next::Woken;
+            }
+            self.turn(true);
+        }
+    }
+
     /// The next event of any peer, each peer with an event served in turn; None when the pump holds no peer
     /// that can have one.
     pub(crate) fn next_any(&mut self) -> Option<Next> {
