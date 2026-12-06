@@ -28,7 +28,8 @@ case "$platform" in
     echo "package.sh: no platform $platform" >&2
     exit 2 ;;
 esac
-(cd "$pkg" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
+(cd "$pkg" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.tmp \
+  && mv SHA256SUMS.tmp SHA256SUMS)
 case "$platform" in
   windows-*) echo "$pkg" ;;
   *) tar -czf "$pkg.tar.gz" -C "$outdir" "$name" && echo "$pkg.tar.gz" ;;

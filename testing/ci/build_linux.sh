@@ -16,9 +16,10 @@ mkdir -p "$dest"
 step "toolchain" bash -c 'clang --version | head -1; engine/.work/emsdk/upstream/emscripten/emcc --version | head -1;
   rustc -vV; node --version; cmake --version | head -1; ninja --version'
 # A runner that restricts unprivileged user namespaces gets the AppArmor profile a person's install carries
-# (host/sandbox/apparmor) for the installed binaries, which the build's own fixture run starts.
+# (host/sandbox/apparmor) for the installed binaries, which the build's own fixture run starts, and for their
+# copies in $dest, which the selftest starts.
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
-  step "apparmor profile" sudo bash host/sandbox/apparmor/install.sh "$PWD/$built/**"
+  step "apparmor profile" sudo bash host/sandbox/apparmor/install.sh "$PWD/$built/** $(cd "$dest" && pwd)/*"
 fi
 step "build" node engine/build.mjs release native-host
 # The stamp build.mjs writes beside the module at install names the commit and the assertion regime.
