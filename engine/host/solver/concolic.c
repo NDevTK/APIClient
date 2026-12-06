@@ -5383,12 +5383,50 @@ void concolic_propose(const char *read, int nonempty)
     CHECK(g_prop_src, "concolic: OOM naming a proposal's component");
 }
 
+/* See concolic.h. The read's identity is the source's own (`s` over its src), whose facets and exclusions the
+   string domain reads, over every printable ASCII unit; the composition has no lead and no tuples. */
+int concolic_propose_present(JSValueConst v)
+{
+    const uint32_t any[2] = { 0x20, 0x7E };
+    const Concolic *c = JS_GetConcolicRecord(v);
+    const Flow *f = flow_running();
+    ConcolicExState st;
+    ConcolicCompose *comp;
+    LREDomain *d;
+    int unread = 0;
+
+    DCHECK(c != NULL && c->src_self && CSRC(c) && c->ident,
+           "a present arm's proposal was asked of a value that is not a source's own read — only a read names the "
+           "source whose example a proposal replaces");
+    if (!c || !c->src_self || !CSRC(c) || !c->ident || !f || f->cand_src) return 0;
+    st = concolic_example_state(v);
+    if ((st != CONCOLIC_EX_NONE && st != CONCOLIC_EX_CONTRADICTED) || !(concolic_operand_types(v) & CONCOLIC_TYF_STRING))
+        return 0;
+    prop_drop(CSRC(c));
+    concolic_compose_free(g_prop_pending);
+    free(g_prop_src);
+    g_prop_pending = NULL;
+    g_prop_src = NULL;
+    d = domain_of(c->ident, LRE_DOMAIN_NO_LEAD, 0, any, 1, &unread);
+    if (!d || unread) {
+        lre_domain_free(d);
+        return 0;
+    }
+    comp = reclaim_calloc(1, sizeof *comp);
+    CHECK(comp, "concolic: OOM capturing a present arm's proposal");
+    comp->base = d;
+    g_prop_pending = comp;
+    g_prop_src = reclaim_strdup(CSRC(c));
+    CHECK(g_prop_src, "concolic: OOM naming a proposal's source");
+    return 1;
+}
+
 int concolic_propose_pending(void) { return g_prop_pending != NULL; }
 
-/* The getter answers the component's prefix and value, or "" for an empty one (§7.2.4's search and hash getters
-   step 2). A witness the path excluded by an equality is refused: the domain holds no member for a whole value
-   the String must not be, "" apart. Filing it is the engine choosing bytes, so the path is marked pinned as a
-   pin's is. */
+/* For an address component the getter answers the component's prefix and value, or "" for an empty one (§7.2.4's
+   search and hash getters step 2); any other source (concolic_propose_present) answers the value itself. A
+   witness the path excluded by an equality is refused: the domain holds no member for a whole value the String
+   must not be, "" apart. Filing it is the engine choosing bytes, so the path is marked pinned as a pin's is. */
 int concolic_propose_step(void)
 {
     char *val, *got, *read;
@@ -5402,9 +5440,21 @@ int concolic_propose_step(void)
     concolic_compose_free(g_prop_pending);
     g_prop_pending = NULL;
     row = src_row(g_prop_src, strlen(g_prop_src));
-    DCHECKF(propose_base(row), "a proposal composed for `%s`, which is no getter-read address component",
-            g_prop_src);
-    if (val && propose_base(row)) {
+    if (val && !propose_base(row)) {
+        const char *f[1] = { g_prop_src };
+
+        read = concolic_ident_compose("s", f, 1);
+        CHECK(read, "concolic: OOM naming a proposed source's read");
+        ex = concolic_excluded(read, &n);
+        for (int i = 0; i < n; i++) excluded |= !strcmp(ex[i], val);
+        free(read);
+        if (!excluded) {
+            prop_file(g_prop_src, val);
+            val = NULL;
+            g_prop_any = 1;
+            flow_mark_pinned_value();
+        }
+    } else if (val) {
         vn = strlen(val);
         got = reclaim_malloc(vn + 2);
         CHECK(got, "concolic: OOM spelling a proposal's getter read");

@@ -166,6 +166,22 @@ int64_t idl_integer_of(IdlArgType t, double x)
     }
 }
 
+/* Whether `t` is §3.2.10 DOMString, §3.2.11 ByteString or §3.2.12 USVString, or §3.2.20 over one: the
+   conversions a body reads an unknown's bytes through. */
+static bool idl_type_is_string(IdlArgType t)
+{
+    switch (t) {
+    case IDL_DOMSTRING:
+    case IDL_BYTESTRING:
+    case IDL_USVSTRING:
+    case IDL_DOMSTRING_NULLABLE:
+    case IDL_USVSTRING_NULLABLE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* Every type whose conversion IS ToNumber, integer or not. They share one request and differ only in what is
    done with the double it answers, which is what makes them one branch rather than two. */
 static bool idl_is_numeric(IdlArgType t)
@@ -3508,6 +3524,16 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                        spellings of one state is what the readers below would then have to agree about. */
                     JS_FreeValue(ctx, w->mv);
                     w->mv = JS_UNDEFINED;
+                } else if (idl_type_is_string(mt) && !concolic_example_present(w->mv) &&
+                           concolic_propose_present(w->mv)) {
+                    /* The present arm against an example of `undefined` holds no bytes, so a string member's
+                       read has its string domain propose them (concolic_propose_present). The proposal is the
+                       flow's next work: the walk rests here, and a resume converts the member reading it.
+                       Named residual. Not covered: a member of any other type taken present so, which converts
+                       holding no example. Next diff builds: a numeric proposal from the read's bounds. Absence
+                       shows as: a body's idl_number_of answering no number on a present arm. */
+                    w->mphase = 1;
+                    return JS_STEP_YIELD;
                 }
             }
             w->mphase = 1;

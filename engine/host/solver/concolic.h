@@ -1647,6 +1647,11 @@ int         concolic_read_facets(const char *read);
    its next opcode; `nonempty` where the arm proved the read is not "". Clears the example an earlier proposal
    gave the component. */
 void        concolic_propose(const char *read, int nonempty);
+/* This flow took the arm where the source read `v` is present against an example of `undefined` (Web IDL §3.2.17
+   step 4.1.4's present arm over an absent member), so it holds no bytes: where its type facet admits a String,
+   the string domain of the read proposes its example, pending as concolic_propose's is. 1 when a proposal is
+   pending; 0 where none is made (a candidate's world, an example still held, or no String in the facet). */
+int         concolic_propose_present(JSValueConst v);
 int         concolic_propose_pending(void);
 /* Runs the pending proposal's next units as the running flow's work: 1 once composed and installed, 0 when the
    policy took the thread. Installed, every read of the component and of its getter, and every value this flow
