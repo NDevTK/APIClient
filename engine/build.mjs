@@ -32,16 +32,19 @@ import { harfbuzz } from "./harfbuzz.mjs";
 import { writeReachTable } from "./reach_table.mjs";
 import { buildNativeHost } from "./native_host.mjs";
 import { STAGE_KIND, STAGE_HOST, ACT, onHost, skipped, report } from "./stage_report.mjs";
-import { OUT, ABI_DIR, ABI_STAGE, SMOKE_JS, EMSDK, SAN_KIND, nativeTarget, nativeProgramPath } from "./build_targets.mjs";
+import { OUT, ABI_DIR, ABI_STAGE, SMOKE_JS, EMSDK, SAN_KIND, nativeTarget, nativeProgramPath, AUDIT_CODEGEN,
+         AUDIT_PASSES } from "./build_targets.mjs";
 
 /* The words this compile takes. A word that chooses documents to run (`min`, `gates`) is engine/stages.mjs's, so
    it is refused here rather than ignored: an ignored word answers a request for stages with a compile alone. */
-const BUILD_WORDS = ["native", "native-host", "reach", "release", "dev", "assert", ...Object.keys(SAN_KIND),
+const BUILD_WORDS = ["native", "native-host", "reach", "release", "dev", "audit", "assert", ...Object.keys(SAN_KIND),
                      "--list-sources", "--list-include-roots"];
 const STRAY_WORDS = process.argv.slice(2).filter((w) => !BUILD_WORDS.includes(w));
-if (STRAY_WORDS.length || (process.argv.includes("dev") && process.argv.includes("release"))) {
+const REGIME_WORDS = ["dev", "release", "audit"].filter((w) => process.argv.includes(w));
+if (STRAY_WORDS.length || REGIME_WORDS.length > 1) {
   console.error("[build] REFUSED — " + (STRAY_WORDS.length ? "this build does not take " + STRAY_WORDS.join(" ")
-                                                           : "`dev` and `release` name two regimes") +
+                                                           : "`" + REGIME_WORDS.join("` and `") + "` name " +
+                                                             REGIME_WORDS.length + " regimes") +
                 ". It compiles, links, stamps and installs (" + BUILD_WORDS.join(" ") + "); the stages that run " +
                 "documents are `node engine/stages.mjs native|native-host|gates [min]`, run after it.");
   process.exit(2);
@@ -1052,10 +1055,10 @@ async function nativeProgram(kind, dev, instrument) {
      SITE rather than defaulted. A default would let a caller that never stated it masquerade as one with
      nothing to say, and the value it would silently take is the one whose silence this whole target exists to
      distrust — `report()` one screen up refuses an omitted findings list for exactly that reason.
-     THE TWO WORDS ARE check.h's OWN. The emcc CFLAGS below already spell `-DAPICLIENT_DEV=` off a `release`
+     THE WORDS ARE check.h's OWN; `audit` is its APICLIENT_DCHECK_AUDIT regime. The emcc CFLAGS below already spell `-DAPICLIENT_DEV=` off a `release`
      argument and say in their own comment that this is the release exemption; one fact answered in two
      vocabularies is the hand-copied-list defect with words instead of flags. */
-  if (dev !== "dev" && dev !== "release")
+  if (dev !== "dev" && dev !== "release" && dev !== "audit")
     throw new Error(`[build] nativeProgram was asked for the assertion regime ${JSON.stringify(dev)}. It is ` +
                     `"dev" (every DCHECK live, the forcing function) or "release" (-DAPICLIENT_DEV=0, ` +
                     `check.h's release exemption, so a sanitizer gets to answer where a DCHECK would have ` +
@@ -1103,6 +1106,9 @@ async function nativeProgram(kind, dev, instrument) {
        name different objects, which is the recorded defect that once relinked DEV objects into a green
        `release` build. */
     "-DAPICLIENT_DEV=" + (dev === "release" ? "0" : "1"),
+    /* The audit regime is the dev program with each dev-only assert expression a marked region
+       (engine/qjs/quickjs-dcheck-audit.h), which engine/dcheckgate.mjs reads. */
+    ...(dev === "audit" ? ["-DAPICLIENT_DCHECK_AUDIT=1"] : []),
     "-DENGINE_WASM_ADDRESS_BYTES=" + WASM_ADDRESS_BYTES + "ull",
     "-Werror=implicit-function-declaration",
     "-I" + QJS, "-I" + HOST, "-I" + join(HOST, "browser"), "-I" + LEXBOR_INC,
@@ -1160,7 +1166,8 @@ async function nativeProgram(kind, dev, instrument) {
   /* The reach program's coverage flags: compile-only, because the clang driver links a sanitizer runtime for
      -fsanitize-coverage at a link and the recorder is that runtime. */
   const REACH_INSTRUMENT = instrument === "reach" ? REACH_COVERAGE_FLAGS : [];
-  const NATIVE_CFLAGS = ["-O1", "-g", "-fno-omit-frame-pointer", ...SAN_INSTRUMENT, ...REACH_INSTRUMENT,
+  const CODEGEN = dev === "audit" ? AUDIT_CODEGEN : ["-O1", "-g", "-fno-omit-frame-pointer"];
+  const NATIVE_CFLAGS = [...CODEGEN, ...SAN_INSTRUMENT, ...REACH_INSTRUMENT,
     ...NATIVE_DIALECT,
     /* `__FILE__` IS REPO-RELATIVE HERE TOO, AND IT IS THE SHARED STORE THAT MADE THIS LOAD-BEARING RATHER THAN
        TIDY. `CFLAGS` has carried this flag for the emcc half all along; this list did not, and while every
@@ -1256,6 +1263,14 @@ async function nativeProgram(kind, dev, instrument) {
     const why = compile.failed + " source(s) did not compile";
     return { bin: null, stage: { label: "native compile (" + target + ")", verdict: "FAILED — " + why,
                                  code: 1, kind: STAGE_KIND.DEFECT } };
+  }
+  if (dev === "audit") {
+    const control = await compileAll(NATIVE_TC, [AUDIT_CONTROL]);
+    if (control.failed)
+      return { bin: null, stage: { label: "native compile (" + target + ")", verdict: "FAILED — the audit control " +
+                                   "did not compile", code: 1, kind: STAGE_KIND.DEFECT } };
+    return auditProgram(sources.map((src) => mustObj(compile.objs, src)), mustObj(control.objs, AUDIT_CONTROL),
+                        target, bin);
   }
   /* The statics' write guard (solver/static_guard.c), on the dev host with no sanitizer: a script that gathers
      the writable input sections of engine/host/browser, engine/qjs and engine/lexbor into page-aligned
@@ -1354,6 +1369,33 @@ async function nativeProgram(kind, dev, instrument) {
 
 /* The environment pins an artifact answers ECMAScript's implementation-defined questions with, read from the one
    header that states them (core/intl/intl_environment.h), beside the Intl host whose data answers the rest. */
+/* The audit program (`node engine/build.mjs native audit`): the audit-regime bitcode of every source linked into
+   one module and run through AUDIT_PASSES, and beside it, through the same passes, the gate's control unit.
+   engine/dcheckgate.mjs reads both; nothing links or runs them. The stamp names the revision compiled. */
+const AUDIT_CONTROL = join(ENGINE, "tests", "dcheckgate_control.c");
+function auditProgram(objs, controlObj, target, bin) {
+  const label = "native audit link (" + target + ")";
+  const failed = (why) => ({ bin: null, stage: { label, verdict: "FAILED — " + why, code: 1, kind: STAGE_KIND.DEFECT } });
+  rmSync(bin, { force: true });
+  rmSync(bin + ".stamp.json", { force: true });
+  rmSync(bin + ".control", { force: true });
+  const linked = bin + ".linked";
+  const ln = spawnSync("llvm-link", [...objs, "-o", linked], { stdio: "inherit" });
+  if (ln.status !== 0) return failed("llvm-link " + (ln.error ? ln.error.code : "rc=" + ln.status));
+  const op = spawnSync("opt", ["-passes=" + AUDIT_PASSES, linked, "-o", bin],
+                       { stdio: "inherit" });
+  rmSync(linked, { force: true });
+  if (op.status !== 0) return failed("opt " + (op.error ? op.error.code : "rc=" + op.status));
+  const oc = spawnSync("opt", ["-passes=" + AUDIT_PASSES, controlObj, "-o", bin + ".control"], { stdio: "inherit" });
+  if (oc.status !== 0) return failed("opt over the control " + (oc.error ? oc.error.code : "rc=" + oc.status));
+  const rev = gateRevision(STAMP_CONE);
+  writeFileSync(bin + ".stamp.json", JSON.stringify({ head: rev.head, dirty: rev.dirty, cone: STAMP_CONE,
+                                                       regime: "audit", objects: objs.length }, null, 1));
+  console.log("[build] OK -> " + bin + " (head " + rev.head + ", " + (coneReading(rev) || "clean cone") +
+              ", " + objs.length + " objects; read by node engine/dcheckgate.mjs)");
+  return { bin, stage: { label, verdict: "PASS", code: 0, kind: null } };
+}
+
 function intlEnvironment(intlHost) {
   const header = readFileSync(join(HOST, "browser", "core", "intl", "intl_environment.h"), "utf8");
   const zone = /^#define INTL_SYSTEM_TIME_ZONE "([^"]+)"$/m.exec(header);
@@ -1388,9 +1430,9 @@ if (REACH && !NATIVE)
 if (NATIVE) {
   /* The sanitizer, if any: the first kind SAN_KIND declares that the command line names. */
   const kind = Object.keys(SAN_KIND).find((k) => process.argv.includes(k)) || "none";
-  /* The assertion regime: `dev` unless `release` is asked. The emcc CFLAGS read the same word, and this branch
-     reports and exits before the wasm link. */
-  const dev = process.argv.includes("release") ? "release" : "dev";
+  /* The assertion regime: `dev` unless `release` or `audit` is asked. The emcc CFLAGS read the same word, and
+     this branch reports and exits before the wasm link. */
+  const dev = process.argv.includes("release") ? "release" : process.argv.includes("audit") ? "audit" : "dev";
   const built = await nativeProgram(kind, dev, REACH ? "reach" : "none");
   report([onHost(built.stage, STAGE_HOST.NATIVE)], [], ACT.COMPILE, REVISION, null);
 }

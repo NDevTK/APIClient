@@ -53,8 +53,17 @@ export const SAN_KIND = {
   undefined: { lib: "ubsan", deb: "libubsan1", recovers: true  },
 };
 
+/* The audit regime's code generation and the LLVM passes its link runs (engine/build.mjs `native audit`), shared
+   with engine/dcheckgate.mjs's control compile so the control is read as the program is. `-O1` without its passes
+   keeps the front end from marking every function optnone, which function-attrs skips; the value names stay so
+   a report names the program's variables. inferattrs states the C library's effects, SROA makes a scalar local an
+   SSA value, and function-attrs writes each function's `memory(...)` and per-parameter readonly/writeonly. */
+export const AUDIT_CODEGEN = ["-O1", "-Xclang", "-disable-llvm-passes", "-fno-discard-value-names", "-emit-llvm"];
+export const AUDIT_PASSES = "inferattrs,function(sroa),cgscc(function-attrs)";
+
 /* The name of a native target, and the program's path in OUT. `instrument` is "reach" for the reach recorder's
-   program and "none" otherwise; `regime` is check.h's "dev" or "release". The dev regime adds nothing to the name,
+   program and "none" otherwise; `regime` is check.h's "dev", "release" or "audit" (the IR engine/dcheckgate.mjs
+   reads). The dev regime adds nothing to the name,
    so the default program keeps the path every driver taking a binary as argv[1] defaults to, and a new regime is a
    suffix rather than a rename. */
 export function nativeTarget(kind, regime, instrument) {
@@ -64,8 +73,10 @@ export function nativeTarget(kind, regime, instrument) {
     throw new Error(`[targets] the sanitizer kind ${JSON.stringify(kind)} is "none" or one SAN_KIND declares`);
   if (instrument === "reach" && kind !== "none")
     throw new Error(`[targets] the reach program takes no sanitizer, and ${kind} was asked beside it`);
-  if (regime !== "dev" && regime !== "release")
-    throw new Error(`[targets] the assertion regime ${JSON.stringify(regime)} is "dev" or "release"`);
+  if (regime !== "dev" && regime !== "release" && regime !== "audit")
+    throw new Error(`[targets] the assertion regime ${JSON.stringify(regime)} is "dev", "release" or "audit"`);
+  if (regime === "audit" && (kind !== "none" || instrument !== "none"))
+    throw new Error(`[targets] the audit program is IR read by engine/dcheckgate.mjs and takes no instrument`);
   return (instrument === "reach" ? "reach" : kind) + (regime === "dev" ? "" : "-" + regime);
 }
 export const nativeProgramPath = (kind, regime, instrument) =>

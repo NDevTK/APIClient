@@ -6183,11 +6183,14 @@ STAGES.push(onHost(runProgram("record-field contract audit", [join(ENGINE, "fiel
                        "or delete the half of the contract that has gone stale. There is no baseline to " +
                        "update: the count IS the disagreement."), STAGE_HOST.SOURCE));
 
-/* A DCHECK condition that writes what the code after it reads, which a release build does not evaluate. It
-   reads the sources only, so it is a source stage. */
-STAGES.push(onHost(runProgram("release-elided assert write audit", [join(ENGINE, "dcheckgate.mjs")],
-                       "the read inside the assert happens only in a dev build. Make the call a statement and " +
-                       "assert its result."), STAGE_HOST.SOURCE));
+/* A dev-only assert expression that writes, which a release build does not evaluate. It reads the audit program
+   `node engine/build.mjs native audit` installs, so it runs where that program is built. */
+STAGES.push(onHost(existsSync(nativeProgramPath("none", "audit", "none"))
+  ? runProgram("release-elided assert write audit", [join(ENGINE, "dcheckgate.mjs")],
+               "the write inside the assert happens only in a dev build. Make the computation a statement and " +
+               "assert its result.")
+  : skipped("release-elided assert write audit", "no audit program is installed; build it with " +
+            "node engine/build.mjs native audit"), STAGE_HOST.SOURCE));
 /* Every recursive cycle in the native engine's direct-call graph, which is C-stack recursion a flow cannot park
    inside. It reads the binary this build linked, so it is a native stage. */
 if (NATIVE_BIN !== null)

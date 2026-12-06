@@ -1,206 +1,329 @@
 #!/usr/bin/env node
-/* A DCHECK condition that writes. check.h compiles a DCHECK's condition, and a DCHECKF's condition and format
-   arguments, to `sizeof` in a release build, so whatever they do happens only in a dev build, and a read made
-   inside one leaves release without its value. This audit reads every C source under engine/host, engine/qjs
-   and engine/lexbor (all three are this project's own code) and reports each DCHECK, DCHECKF, DCHECK_* or
-   DCHECKF_* whose condition or arguments hold an assignment, an increment or decrement, or an address handed
-   to a parameter its callee may write through, unless the variable is the assert's own scratch. A finding is
-   fixed by making the call a statement and asserting its result. Usage: node engine/dcheckgate.mjs [root…], or
-   node engine/dcheckgate.mjs --rev <revision> to read the three roots as that commit holds them.
-   Exit 0 with no finding, 1 with findings. */
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
-import { execFileSync } from "node:child_process";
+/* A dev-only assert expression that writes. A release build does not evaluate a DCHECK's or DCHECKF's condition
+   and message or a DFAILF's arguments (check.h), so what they write a release build never writes, and a value
+   read after one is uncomputed there. This gate reads the program engine/build.mjs `native audit` compiles:
+   every engine source in check.h's audit regime, where each such expression is an IR region between two
+   marker calls, linked into one module whose functions LLVM's function-attrs has given inferred memory effects.
+   A region is reported when it stores to memory that outlives it, computes a value read after it, or calls a
+   function whose inferred effects write anything but memory the region itself made and nothing else reads: a
+   global, the heap, or a pointer argument whose parameter is not readonly. An indirect call and a callee the
+   program does not define are reported too, as not decidable here. A finding is fixed by making the
+   computation a statement and asserting its result.
+   Floor: the native configuration only (a `__EMSCRIPTEN__` arm is not compiled), and `#if APICLIENT_DEV`
+   statements outside an assert are not regions. Every run first reads the control unit
+   (engine/tests/dcheckgate_control.c) and refuses its verdict unless every positive line is reported and no
+   negative line is.
+   Usage: node engine/dcheckgate.mjs [<audit program>], defaulting to this tree's installed one; or
+   node engine/dcheckgate.mjs --rev <revision> --lane <lane>, which freezes the revision, builds its audit
+   program in that lane's build slot (engine/frozen_snapshot.sh) and reads it.
+   Exit 0 with no finding, 1 with findings, 2 when the instrument or its input is refused. */
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { nativeProgramPath } from "./build_targets.mjs";
 
-const REV = process.argv[2] === "--rev" ? process.argv[3] : null;
-if (process.argv[2] === "--rev" && (!REV || process.argv.length !== 4)) {
-  console.error("usage: node engine/dcheckgate.mjs [root…] | --rev <revision>");
-  process.exit(2);
-}
-const REPO = join(import.meta.dirname, "..");
-const ROOTS = REV !== null ? ["host", "qjs", "lexbor"].map((d) => "engine/" + d)
-            : process.argv.length > 2 ? process.argv.slice(2)
-            : ["host", "qjs", "lexbor"].map((d) => join(import.meta.dirname, d));
+const ENGINE = import.meta.dirname;
+const refuse = (why) => { console.error("[dcheckgate] REFUSED — " + why); process.exit(2); };
 
-/* A revision's sources, read through git in two spawns: the paths, then every blob in one `cat-file --batch`,
-   whose reply is a `<object> blob <bytes>` line, the bytes and a newline per path. */
-function revisionSources(rev, roots) {
-  const git = (args, input) => execFileSync("git", ["-C", REPO, ...args], { input, maxBuffer: 1 << 30 });
-  const paths = git(["ls-tree", "-r", "--name-only", rev, "--", ...roots]).toString("utf8").split("\n")
-    .filter((p) => /\.(c|h)$/.test(p) && !/(^|\/)(test262|out|node_modules)\//.test(p));
-  const out = git(["cat-file", "--batch"], paths.map((p) => `${rev}:${p}\n`).join(""));
-  const texts = new Map();
-  let at = 0;
-  for (const p of paths) {
-    const nl = out.indexOf(10, at), head = out.toString("utf8", at, nl).split(" ");
-    if (head[1] !== "blob") throw new Error(`[dcheckgate] ${rev}:${p} is ${head.slice(1).join(" ")}, not a blob`);
-    const n = Number(head[2]);
-    texts.set(p, out.toString("utf8", nl + 1, nl + 1 + n));
-    at = nl + 1 + n + 1;
+const argv = process.argv.slice(2);
+let program, tree = join(ENGINE, ".."), rev = null;
+if (argv[0] === "--rev") {
+  if (argv.length !== 4 || argv[2] !== "--lane") refuse("usage: node engine/dcheckgate.mjs --rev <revision> --lane <lane>");
+  rev = spawnSync("git", ["-C", tree, "rev-parse", "--verify", argv[1] + "^{commit}"], { encoding: "utf8" }).stdout.trim();
+  if (!/^[0-9a-f]{40}$/.test(rev)) refuse(`${argv[1]} names no commit`);
+  const frozen = spawnSync(join(ENGINE, "frozen_snapshot.sh"), [rev, argv[3], "node", "engine/build.mjs", "native", "audit"],
+                           { encoding: "utf8", maxBuffer: 1 << 28 });
+  const out = (frozen.stdout ?? "") + (frozen.stderr ?? "");
+  const dir = /^stages\s+cd (\S+) &&/m.exec(out);
+  if (frozen.status !== 0 || !dir) {
+    console.error(out.split("\n").slice(-40).join("\n"));
+    refuse(`the audit program of ${rev} did not build (exit ${frozen.status})`);
   }
-  return texts;
-}
-const AT_REV = REV !== null ? revisionSources(REV, ROOTS) : null;
-const read = (file) => AT_REV !== null ? AT_REV.get(file) : readFileSync(file, "utf8");
+  tree = dir[1];
+  program = nativeProgramPath("none", "audit", "none").replace(join(ENGINE, ".."), tree);
+} else if (argv.length <= 1) {
+  program = argv[0] ?? nativeProgramPath("none", "audit", "none");
+} else refuse("usage: node engine/dcheckgate.mjs [<audit program>] | --rev <revision> --lane <lane>");
 
-function sources(dir, out) {
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) {
-      if (name === "test262" || name === "out" || name === "node_modules") continue;
-      sources(p, out);
-    } else if (/\.(c|h)$/.test(name)) {
-      out.push(p);
-    }
-  }
-  return out;
-}
+for (const f of [program, program + ".control", program + ".stamp.json"])
+  if (!existsSync(f)) refuse(`${f} is absent; build it with node engine/build.mjs native audit`);
+const stamp = JSON.parse(readFileSync(program + ".stamp.json", "utf8"));
+if (rev !== null && (stamp.head !== rev || stamp.dirty.length !== 0))
+  refuse(`${program} is stamped ${stamp.head} with ${stamp.dirty.length} dirty path(s), not the clean ${rev}`);
 
-/* The text with comments, string literals and character literals blanked to spaces, so positions survive and
-   nothing inside them is read as code. */
-function blank(src) {
-  let out = "", i = 0;
-  while (i < src.length) {
-    const c = src[i], d = src[i + 1];
-    if (c === "/" && d === "*") {
-      const e = src.indexOf("*/", i + 2), end = e < 0 ? src.length : e + 2;
-      out += src.slice(i, end).replace(/[^\n]/g, " ");
-      i = end;
-    } else if (c === "/" && d === "/") {
-      const e = src.indexOf("\n", i), end = e < 0 ? src.length : e;
-      out += " ".repeat(end - i);
-      i = end;
-    } else if (c === '"' || c === "'") {
-      let j = i + 1;
-      while (j < src.length && src[j] !== c) j += src[j] === "\\" ? 2 : 1;
-      out += c + " ".repeat(Math.max(0, j - i - 1)) + c;
-      i = j + 1;
-    } else {
-      out += c;
-      i++;
-    }
-  }
-  return out;
-}
+/* ---- reading llvm-dis text ---- */
+const ENTER = "@apiclient_dcheck_audit_enter", LEAVE = "@apiclient_dcheck_audit_leave";
+const VALUE = String.raw`%[-\w.$]+|%"[^"]*"`;
+const VALUE_RE = new RegExp(VALUE, "g");
+const NO_EFFECT = /^@llvm\.(lifetime|dbg|assume|expect|experimental\.noalias|stacksave|stackrestore|trap|ubsantrap)\b/;
 
-/* The argument text of the macro call whose open parenthesis is at `open`, up to its balanced close. */
-function args(text, open) {
-  let depth = 0;
-  for (let j = open; j < text.length; j++) {
-    if (text[j] === "(") depth++;
-    else if (text[j] === ")" && --depth === 0) return text.slice(open + 1, j);
-  }
-  return null;
-}
-
-/* Every function's parameter list, by name, from the definitions and prototypes under ROOTS: `params[name]` is
-   the list of parameter declarations as written. A name declared twice keeps its first list. */
-const params = new Map();
-const DECL = /(?:^|[;}\n])\s*(?:static\s+|inline\s+|extern\s+)*[A-Za-z_][\w\s\*]*?\b([A-Za-z_]\w*)\s*\(([^;{}()]*)\)\s*[;{]/g;
-
-/* Whether parameter `i` of `name` is a pointer the callee may write through: a `*` whose pointee is not
-   `const`. Undefined when the callee's declaration was not found (a macro, a function pointer, a library). */
-function writable(name, i) {
-  const list = params.get(name);
-  if (list === undefined || i >= list.length) return undefined;
-  const p = list[i].replace(/\s+/g, " ").trim(), stars = p.split("*");
-  if (stars.length < 2) return false;
-  /* The pointee is what the last `*` points at: the text between it and the `*` before it, or the start. */
-  return !/\bconst\b/.test(stars[stars.length - 2]);
-}
-
-/* The calls in `a`, each with its name and its top-level arguments. */
-function calls(a) {
+/* Top-level comma split of an operand list, through (), [], {} and <> and over quoted names. */
+function splitTop(s) {
   const out = [];
-  const re = /\b([A-Za-z_]\w*)\s*\(/g;
-  let m;
-  while ((m = re.exec(a)) !== null) {
-    let depth = 0, start = m.index + m[0].length, list = [], j;
-    for (j = start - 1; j < a.length; j++) {
-      if (a[j] === "(") depth++;
-      else if (a[j] === ")") { if (--depth === 0) break; }
-      else if (a[j] === "," && depth === 1) { list.push(a.slice(start, j)); start = j + 1; }
-    }
-    list.push(a.slice(start, j));
-    out.push({ name: m[1], args: list });
+  let depth = 0, start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"') { const j = s.indexOf('"', i + 1); i = j < 0 ? s.length : j; }
+    else if ("([{<".includes(c)) depth++;
+    else if (")]}>".includes(c)) depth--;
+    else if (c === "," && depth === 0) { out.push(s.slice(start, i).trim()); start = i + 1; }
   }
+  if (s.slice(start).trim() !== "") out.push(s.slice(start).trim());
   return out;
 }
+/* The text inside the parenthesis that opens at `open`, and where it closes. */
+function paren(s, open) {
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"') { const j = s.indexOf('"', i + 1); i = j < 0 ? s.length : j; }
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return { inner: s.slice(open + 1, i), end: i };
+  }
+  throw new Error(`[dcheckgate] unbalanced parenthesis in: ${s.slice(0, 200)}`);
+}
+/* An operand's value with its type and parameter attributes removed: `%x`, `@g`, a constant or an expression. */
+function operandValue(a) {
+  const t = a.replace(/\b\w+\((?:[^()]|\([^()]*\))*\)/g, (m) => (/^(getelementptr|inttoptr|bitcast)/.test(m) ? m : " "));
+  const m = new RegExp(String.raw`(${VALUE}|@[-\w.$]+|@"[^"]*"|getelementptr.*|inttoptr.*|null|undef|poison|-?\d\S*)\s*$`).exec(t.trim());
+  return m ? m[1] : t.trim();
+}
+/* A `memory(...)` attribute as the access to each location LLVM 18 names; an absent one is readwrite. */
+function memoryOf(text) {
+  const all = (x) => ({ argmem: x, inaccessiblemem: x, other: x });
+  if (text === undefined) return all("readwrite");
+  const m = /\bmemory\(([^)]*)\)/.exec(text);
+  if (!m) return all(/\breadnone\b/.test(text) ? "none" : /\breadonly\b/.test(text) ? "read" : "readwrite");
+  const parts = m[1].split(",").map((p) => p.split(":").map((x) => x.trim()));
+  const base = all(parts.find((p) => p.length === 1)?.[0] ?? "none");
+  for (const p of parts) if (p.length === 2) base[p[0]] = p[1];
+  return base;
+}
+const writes = (x) => x === "write" || x === "readwrite";
+const named = (objs) => objs.map((o) => `${o.kind} ${o.name}`).join(" or ");
+const narrower = (a, b) => Object.fromEntries(Object.keys(a).map((k) =>
+  [k, writes(a[k]) && writes(b[k]) ? "write" : "read"]));
 
-/* What in `a` writes: an assignment operator, `++`/`--`, or an address handed to a parameter its callee may
-   write through. An address handed to a callee whose declaration this audit cannot see is reported too, as
-   not decidable here, so the finding is resolved by a statement rather than by a guess. `rest` is the text
-   of the enclosing function after this assert with every assert in it blanked: a variable written through an
-   address and never named there (a `(void)` of it is no reading) is the assert's own scratch, which release
-   need not compute. */
-function writes(a, rest) {
-  const found = [];
-  if (/(^|[^=!<>+\-*/%&|^])=(?!=)/.test(a.replace(/[<>!=]=|==/g, "  "))) found.push("an assignment");
-  if (/\+\+|--/.test(a)) found.push("an increment or decrement");
-  for (const c of calls(a)) {
-    c.args.forEach((arg, i) => {
-      const v = /^\s*&\s*([A-Za-z_]\w*)/.exec(arg);
-      if (v === null) return;
-      const read = new RegExp("\\b" + v[1] + "\\b").test(rest.replace(/\(\s*void\s*\)\s*\w+\s*;/g, ""));
-      if (/^\s*&\s*[A-Za-z_]\w*\s*$/.test(arg) && !read) return;
-      const w = writable(c.name, i);
-      if (w === true) found.push(`\`${arg.trim()}\` handed to ${c.name}'s writable parameter ${i + 1}`);
-      else if (w === undefined && !["memcmp", "strcmp", "strncmp", "memchr", "strlen"].includes(c.name))
-        found.push(`\`${arg.trim()}\` handed to ${c.name}, whose declaration this audit does not see`);
+function header(line) {
+  const m = /(@[-\w.$]+|@"[^"]*")\(/.exec(line);
+  const p = paren(line, m.index + m[1].length);
+  const group = /#(\d+)/.exec(line.slice(p.end + 1));
+  return { name: m[1], params: p.inner.trim() === "" ? [] : splitTop(p.inner).filter((x) => x !== "..."),
+           group: group ? group[1] : null };
+}
+
+/* Reads one module's text and answers its findings, keyed by `file:line`, with the sites its regions cover. */
+async function scan(path) {
+  const strings = new Map(), groups = new Map(), fns = new Map(), calls = [], found = [], sites = new Set();
+  let regions = 0;
+  const report = (r, kind, what) => found.push({ site: r.file + ":" + r.line, kind, what });
+
+  function analyze(head, body) {
+    if (!body.some((l) => l.includes(ENTER + "("))) return;
+    const params = new Set(head.params.map((p) => new RegExp(`(${VALUE})\\s*$`).exec(p)?.[1]).filter(Boolean));
+    const blocks = [], byName = new Map();
+    let cur = null;
+    for (let i = 0; i < body.length; i++) {
+      let l = body[i];
+      const label = /^([-\w.$]+|"[^"]*"):/.exec(l);
+      if (label || cur === null) {
+        cur = { name: "%" + (label ? label[1] : "<entry>"), insts: [], at: blocks.length };
+        blocks.push(cur); byName.set(cur.name, cur);
+        if (label) continue;
+      }
+      if (!/^\s+\S/.test(l) || /^\s*;/.test(l)) continue;
+      if (/^\s+switch\b/.test(l) && l.trimEnd().endsWith("["))
+        while (++i < body.length) { l += " " + body[i].trim(); if (/^\s+\]/.test(body[i])) break; }
+      cur.insts.push(l.replace(/, !\w+ !\d+/g, "").replace(/\s*;.*$/, ""));
+    }
+    const def = new Map(), uses = new Map();
+    for (const b of blocks) b.insts.forEach((t, i) => {
+      const d = new RegExp(`^\\s+(${VALUE})\\s*=\\s*`).exec(t);
+      if (d) def.set(d[1], t.slice(d[0].length).replace(/^(tail |musttail |notail )/, ""));
+      for (const m of (d ? t.slice(d[0].length) : t).matchAll(VALUE_RE)) {
+        if (!uses.has(m[0])) uses.set(m[0], []);
+        uses.get(m[0]).push(b.at + ":" + i);
+      }
+    });
+    const succ = (t) => [...t.matchAll(new RegExp(`label (${VALUE})`, "g"))].map((m) => m[1]);
+    const regionsHere = [];
+    for (const b of blocks) b.insts.forEach((t) => {
+      const at = t.indexOf(ENTER + "(");
+      if (at < 0) return;
+      const a = splitTop(paren(t, at + ENTER.length).inner).map(operandValue);
+      const r = { file: strings.get(a[0]) ?? a[0], line: Number(a[1]), id: a[2], inR: new Set(), closed: false };
+      const first = succ(b.insts[b.insts.length - 1])[0], seen = new Set([first]), queue = [first];
+      while (queue.length) {
+        const blk = byName.get(queue.shift());
+        let closes = false;
+        for (let k = 0; k < blk.insts.length && !closes; k++) {
+          r.inR.add(blk.at + ":" + k);
+          const lt = blk.insts[k], la = lt.indexOf(LEAVE + "(");
+          closes = la >= 0 && operandValue(splitTop(paren(lt, la + LEAVE.length).inner)[0]) === r.id;
+        }
+        if (closes) { r.closed = true; continue; }
+        for (const s of succ(blk.insts[blk.insts.length - 1])) if (!seen.has(s)) { seen.add(s); queue.push(s); }
+      }
+      regionsHere.push(r);
+    });
+    regions += regionsHere.length;
+    const inAny = (key) => regionsHere.some((r) => r.inR.has(key));
+    const instAt = (key) => { const [b, i] = key.split(":").map(Number); return blocks[b].insts[i]; };
+
+    /* The objects a pointer value is based on, through GEPs, phis, selects and casts. */
+    function under(v, seen = new Set()) {
+      v = v.trim();
+      if (v.startsWith("@")) return [{ kind: "global", name: v }];
+      if (/^(getelementptr|bitcast|addrspacecast)\b/.test(v)) {
+        const ops = splitTop(paren(v, v.indexOf("(")).inner);
+        return under(operandValue(ops[v.startsWith("getelementptr") ? 1 : 0].replace(/\s+to\s+\S+$/, "")), seen);
+      }
+      if (!v.startsWith("%")) return [];
+      if (seen.has(v)) return [];
+      seen.add(v);
+      if (params.has(v)) return [{ kind: "parameter", name: v }];
+      const t = def.get(v);
+      if (t === undefined) return [{ kind: "value", name: v }];
+      if (/^alloca\b/.test(t)) return [{ kind: "local", name: v }];
+      if (/^getelementptr\b/.test(t)) return under(operandValue(splitTop(t.replace(/^getelementptr\s+(inbounds\s+)?/, ""))[1]), seen);
+      if (/^phi\b/.test(t)) return [...t.matchAll(/\[\s*([^,\]]+),/g)].flatMap((m) => under(m[1], seen));
+      if (/^select\b/.test(t)) return splitTop(t.replace(/^select\s+/, "")).slice(1).flatMap((o) => under(operandValue(o), seen));
+      if (/^(bitcast|addrspacecast)\b/.test(t)) return under(operandValue(t.replace(/^\w+\s+/, "").replace(/\s+to\s+\S+$/, "")), seen);
+      if (/^load\b/.test(t)) return [{ kind: "loaded pointer", name: v }];
+      if (/^call\b/.test(t)) return [{ kind: "returned pointer", name: v }];
+      return [{ kind: "value", name: v }];
+    }
+    /* Whether anything outside every assert region of this function reaches a local, through any derived pointer. */
+    const live = new Map();
+    function localLive(a) {
+      if (live.has(a)) return live.get(a);
+      const derived = new Set([a]);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const [v, t] of def)
+          if (!derived.has(v) && /^(getelementptr|phi|select|bitcast)\b/.test(t) &&
+              [...t.matchAll(VALUE_RE)].some((m) => derived.has(m[0]))) { derived.add(v); grew = true; }
+      }
+      const answer = [...derived].some((v) => (uses.get(v) ?? []).some((k) => !inAny(k) && !/@llvm\.lifetime\./.test(instAt(k))));
+      live.set(a, answer);
+      return answer;
+    }
+    const outlives = (objs) => objs.filter((o) => o.kind !== "local" || localLive(o.name));
+
+    for (const r of regionsHere) {
+      sites.add(r.file + ":" + r.line);
+      if (!r.closed) report(r, "unclosed", "its region never reaches its closing marker, so this audit cannot read it");
+      for (const key of r.inR) {
+        const t = instAt(key), d = new RegExp(`^\\s+(${VALUE})\\s*=\\s*`).exec(t);
+        if (d) {
+          const after = (uses.get(d[1]) ?? []).find((k) => !r.inR.has(k));
+          if (after !== undefined) {
+            const reader = new RegExp(`^\\s+(${VALUE})\\s*=`).exec(instAt(after));
+            report(r, "value", `computes ${d[1]}, which ${reader ? reader[1] : "a statement"} after the assert reads`);
+          }
+        }
+        const op = d ? def.get(d[1]) : t.trim().replace(/^(tail |musttail |notail )/, "");
+        if (/^store\b/.test(op)) {
+          const objs = outlives(under(operandValue(splitTop(op.replace(/^store\s+(volatile\s+|atomic\s+)?/, ""))[1])));
+          if (objs.length) report(r, "store", `stores to ${named(objs)}`);
+        } else if (/^(atomicrmw|cmpxchg)\b/.test(op)) {
+          report(r, "store", `writes ${op.split(/\s+/)[0]} through ${splitTop(op.replace(/^\w+\s+(volatile\s+)?(\w+\s+)?/, ""))[0]}`);
+        } else if (/^call\b/.test(op)) {
+          const cm = new RegExp(String.raw`\s(@[-\w.$]+|@"[^"]*"|${VALUE})\(`).exec(op);
+          if (!cm) { report(r, "unparsed", `makes a call this audit cannot read: ${op.slice(0, 120)}`); continue; }
+          const callee = cm[1];
+          if (callee === ENTER || callee === LEAVE || NO_EFFECT.test(callee)) continue;
+          if (callee.startsWith("%")) { report(r, "indirect", `calls through the pointer ${callee}, whose effects this audit cannot decide`); continue; }
+          const p = paren(op, cm.index + cm[0].length - 1), site = /#(\d+)/.exec(op.slice(p.end + 1));
+          calls.push({ r, callee, site: site ? site[1] : null,
+                       args: splitTop(p.inner).map((a) => ({ text: a, objs: /^ptr\b/.test(a) ? outlives(under(operandValue(a))) : [] })) });
+        }
+      }
+    }
+  }
+
+  const rl = createInterface({ input: path.stdout, crlfDelay: Infinity });
+  let head = null, body = null;
+  for await (const line of rl) {
+    if (body !== null) {
+      if (line === "}") { analyze(head, body); body = null; } else body.push(line);
+    } else if (line.startsWith("define ")) {
+      head = header(line); fns.set(head.name, head); body = [];
+    } else if (line.startsWith("declare ")) {
+      const h = header(line); fns.set(h.name, h);
+    } else if (line.startsWith("attributes #")) {
+      const m = /^attributes #(\d+) = \{(.*)\}\s*$/.exec(line);
+      groups.set(m[1], m[2]);
+    } else {
+      const s = /^(@[-\w.$]+|@"[^"]*") = .*?constant \[\d+ x i8\] c"(engine\/[^"\\]*)\\00"/.exec(line);
+      if (s) strings.set(s[1], s[2]);
+    }
+  }
+  for (const c of calls) {
+    const f = fns.get(c.callee), name = c.callee.slice(1);
+    if (f === undefined) { report(c.r, "unknown", `calls ${name}, which this program does not declare`); continue; }
+    let mem = memoryOf(f.group === null ? undefined : groups.get(f.group));
+    if (c.site !== null && /\bmemory\(/.test(groups.get(c.site) ?? "")) mem = narrower(mem, memoryOf(groups.get(c.site)));
+    if (writes(mem.other)) { report(c.r, "other", `calls ${name}, which may write memory no argument reaches`); continue; }
+    if (writes(mem.inaccessiblemem)) { report(c.r, "inaccessible", `calls ${name}, which may write state no pointer reaches (an allocator's, a stream's)`); continue; }
+    if (!writes(mem.argmem)) continue;
+    c.args.forEach((a, i) => {
+      if (a.objs.length === 0 || /\b(readonly|readnone)\b/.test((f.params[i] ?? "") + " " + a.text)) return;
+      report(c.r, "argument", `hands ${named(a.objs)} to ${name}'s parameter ${i + 1}, which ${name} may write through`);
     });
   }
-  return found;
+  return { found, sites, regions };
 }
 
-const MACRO = /\bDCHECKF?(?:_[A-Z0-9_]+)?\s*\(/g;
+function disassemble(file) {
+  const p = spawn("llvm-dis", [file, "-o", "-"], { stdio: ["ignore", "pipe", "inherit"] });
+  const done = new Promise((res) => p.on("close", (code) => res(code)));
+  return { stdout: p.stdout, done };
+}
+async function read(file) {
+  const d = disassemble(file), result = await scan(d);
+  if (await d.done !== 0) refuse(`llvm-dis could not read ${file}`);
+  return result;
+}
 
-/* The text from `at` to the end of the outermost brace block holding it, with each assert's arguments blanked.
-   `depth` is the brace depth at `at`. */
-function functionRest(text, at, depth) {
-  let j;
-  for (j = at; j < text.length && depth > 0; j++) depth += text[j] === "{" ? 1 : text[j] === "}" ? -1 : 0;
-  let rest = text.slice(at, j), m;
-  const re = new RegExp(MACRO.source, "g");
-  while ((m = re.exec(rest)) !== null) {
-    const inner = args(rest, m.index + m[0].length - 1);
-    if (inner === null) break;
-    const from = m.index + m[0].length;
-    rest = rest.slice(0, from) + " ".repeat(inner.length) + rest.slice(from + inner.length);
-  }
-  return rest;
+/* The controls: each asserting line of the control unit, by the first word of its message. */
+const controlSrc = join(tree, "engine", "tests", "dcheckgate_control.c");
+const expect = new Map();
+readFileSync(controlSrc, "utf8").split("\n").forEach((l, i) => {
+  const m = /\b(?:DCHECKF?|DFAILF)\s*\(.*"(positive|negative):/.exec(l);
+  if (m) expect.set("engine/tests/dcheckgate_control.c:" + (i + 1), m[1]);
+});
+const control = await read(program + ".control");
+const wrong = [];
+for (const [site, want] of expect) {
+  const got = control.found.filter((f) => f.site === site);
+  if (!control.sites.has(site)) wrong.push(`${site} (${want}) is no region the audit read`);
+  else if ((want === "positive") !== (got.length > 0))
+    wrong.push(`${site} (${want}) answered ${got.length ? got.map((f) => f.what).join("; ") : "nothing"}`);
 }
-let findings = 0, sites = 0;
-const FILES = AT_REV !== null ? [...AT_REV.keys()] : ROOTS.flatMap((root) => sources(root, []));
-const DECLARED = FILES;
-for (const file of DECLARED) {
-  const text = blank(read(file));
-  let m;
-  DECL.lastIndex = 0;
-  while ((m = DECL.exec(text)) !== null) {
-    if (["if", "while", "for", "switch", "return", "sizeof"].includes(m[1]) || params.has(m[1])) continue;
-    params.set(m[1], m[2].trim() === "void" || m[2].trim() === "" ? [] : m[2].split(","));
-    DECL.lastIndex = m.index + m[0].length - 1;
-  }
+for (const f of control.found) if (!expect.has(f.site)) wrong.push(`${f.site} is no control line and answered ${f.what}`);
+if (expect.size === 0 || wrong.length)
+  refuse(`the controls in ${controlSrc} did not answer as stated, so no verdict is read:\n  ` + wrong.join("\n  "));
+
+const { found, sites, regions } = await read(program);
+const unique = new Map();
+for (const f of found) {
+  const key = (f.site + " " + f.what).replace(/(@|%)([-\w$]+)\.\d+\b/g, "$1$2");
+  if (!unique.has(key)) unique.set(key, f);
 }
-for (const file of FILES) {
-  const src = read(file), text = blank(src);
-  let m, depth = 0, scanned = 0;
-  MACRO.lastIndex = 0;
-  while ((m = MACRO.exec(text)) !== null) {
-    const before = text.slice(Math.max(0, m.index - 40), m.index);
-    if (/#\s*define\s+$/.test(before)) continue;
-    const open = m.index + m[0].length - 1, a = args(text, open);
-    if (a === null) continue;
-    sites++;
-    for (; scanned < open + a.length + 2; scanned++) depth += text[scanned] === "{" ? 1 : text[scanned] === "}" ? -1 : 0;
-    const w = writes(a, functionRest(text, scanned, depth));
-    if (w.length === 0) continue;
-    const line = src.slice(0, m.index).split("\n").length;
-    console.log(`${AT_REV !== null ? file : relative(process.cwd(), file)}:${line}: ${m[0].replace(/\s*\($/, "")} condition or arguments ` +
-                `contain ${w.join(" and ")}, which a release build does not evaluate`);
-    findings++;
-  }
+const bySite = new Map();
+for (const f of unique.values()) {
+  if (!bySite.has(f.site)) bySite.set(f.site, []);
+  bySite.get(f.site).push(f);
 }
-console.log(`[dcheckgate] ${findings} finding(s) over ${sites} DCHECK site(s) in ${FILES.length} file(s) under ` +
-            (AT_REV !== null ? ROOTS.join(", ") + " at " + REV : ROOTS.map((r) => relative(process.cwd(), r)).join(", ")));
-process.exit(findings === 0 ? 0 : 1);
+const kinds = {};
+for (const site of [...bySite.keys()].sort()) {
+  const fs = bySite.get(site);
+  for (const f of fs) kinds[f.kind] = (kinds[f.kind] ?? 0) + 1;
+  console.log(`${site}: a dev-only assert expression ` + [...new Set(fs.map((f) => f.what))].join("; "));
+}
+console.log(`[dcheckgate] ${bySite.size} site(s) with findings (${unique.size} finding(s): ` +
+            Object.entries(kinds).map(([k, n]) => `${n} ${k}`).join(", ") + `) over ${sites.size} assert site(s) ` +
+            `in ${regions} region(s) of ${program} (head ${stamp.head}); controls: ${expect.size} lines answered as stated`);
+process.exit(bySite.size === 0 ? 0 : 1);
