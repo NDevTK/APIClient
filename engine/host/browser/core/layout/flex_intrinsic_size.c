@@ -13,6 +13,7 @@
 #include "core/layout/box_tree.h"
 #include "core/layout/flex_intrinsic_size.h"
 #include "core/layout/flex_item.h"
+#include "core/layout/flex_line.h"
 #include "core/layout/intrinsic_block_size.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/layout_job.h"   /* the line box items an ask spends */
@@ -446,20 +447,100 @@ static FisMainSizes fis_main_sizes(lxb_dom_element_t *el, bool vertical, bool mu
     return out;
 }
 
+/* One flex item of a `column` container as §9.3's step 5 collects it for §9.9.2's multi-line max-content arm:
+   its order-modified document position, outer hypothetical main size and outer max-content cross contribution. */
+typedef struct {
+    long   order;
+    size_t doc_index;
+    CssPx  main;
+    CssPx  cross;
+} FisLineItem;
+
+static int fis_line_item_compare(const void *a, const void *b)
+{
+    const FisLineItem *x = (const FisLineItem *)a, *y = (const FisLineItem *)b;
+
+    return flex_line_order_compare(x->order, x->doc_index, y->order, y->doc_index);
+}
+
+/* §9.2's step 3 for an element item of a `column` container: "The hypothetical main size is the item's flex base
+   size clamped according to its used min and max main sizes (and flooring the content box size at zero)", max
+   first and min last as §9.9.3's step four clamps, then outer. The automatic minimum is read as zero, as
+   §9.9.3's residual above states. */
+static CssPx fis_item_hypothetical_main(lxb_dom_element_t *container, lxb_dom_element_t *item)
+{
+    FisMainProps prop = fis_main_props(true);
+    FisMainSizes m;
+    CssPx h, v;
+
+    fis_require_parallel(container, item);
+    m = fis_measure_item(item, true);
+    h = fis_flex_base_size(item, true, m);
+    if (intrinsic_declared_sizing_px(item, prop.axis, prop.max_size, CSS_KEYWORD_NONE, &v)) h = css_px_min(h, v);
+    if (intrinsic_declared_sizing_px(item, prop.axis, prop.min_size, CSS_KEYWORD_AUTO, &v)) h = css_px_max(h, v);
+    m.min_content = m.max_content = css_px_max(h, css_px(0.0));
+    return fis_outer_main(item, true, m).max_content;
+}
+
+/* §9.2's step 4, "Determine the main size of the flex container", for a `column` container during its own
+   intrinsic inline sizing: a height that does not behave as auto (css-sizing-3 §3.2.1) is its used content
+   height, `min-height` and `max-height` applied; "The automatic block size of a block-level flex container is
+   its max-content size", §9.9.1's (`fis_main_sizes`), clamped by them. */
+static CssPx fis_column_inner_main(lxb_dom_element_t *el)
+{
+    FisMainProps prop = fis_main_props(true);
+    CssPx h, v;
+
+    if (!used_value_height_behaves_as_auto(el)) return used_value_content_px(el, true);
+    h = fis_main_sizes(el, true, true).max_content;
+    if (intrinsic_declared_sizing_px(el, prop.axis, prop.max_size, CSS_KEYWORD_NONE, &v)) h = css_px_min(h, v);
+    if (intrinsic_declared_sizing_px(el, prop.axis, prop.min_size, CSS_KEYWORD_AUTO, &v)) h = css_px_max(h, v);
+    return h;
+}
+
+/* §9.9.2's multi-line column max-content arm over the collected `items`: "the sum of the flex line cross sizes
+   resulting from sizing the flex container under a cross-axis max-content constraint, using the largest
+   max-content cross-size contribution among the flex items as the available space in the cross axis for each
+   of the flex items". Under that space each item's cross size is its max-content contribution, so a line's cross
+   size is the largest in it; the lines are §9.3's step 5 (flex_line_break_step) against the container's inner
+   main size, and CSS Gaps 1 §2.1's cross gap separates adjacent lines. Chrome 155 gives this sum
+   (engine/host/fixture/colwrap.h). `items` is sorted here. */
+static CssPx fis_column_lines_max_content(lxb_dom_element_t *el, FisLineItem *items, size_t n)
+{
+    CssPx inner_main = fis_column_inner_main(el), main_gap = flex_container_gap(el, FLEX_AXIS_MAIN, NULL);
+    CssPx cross_gap = flex_container_gap(el, FLEX_AXIS_CROSS, NULL), sum = css_px(0.0), line_cross = css_px(0.0);
+    FlexLineBreak b = { 0.0, false, 0 };
+    size_t i, line = 0;
+
+    qsort(items, n, sizeof *items, fis_line_item_compare);
+    for (i = 0; i < n; i++) {
+        size_t at = flex_line_break_step(&b, items[i].main, inner_main, main_gap, true);
+
+        if (at != line) {
+            sum = css_px_add(css_px_add(sum, line_cross), cross_gap);
+            line_cross = css_px(0.0);
+            line = at;
+        }
+        line_cross = css_px_max(line_cross, items[i].cross);
+    }
+    return css_px_add(sum, line_cross);
+}
+
 /* §9.9.2 "Flex Container Intrinsic Cross Sizes" for a container whose cross axis is its inline axis (`column`
-   or `column-reverse`). Both reachable arms are maxima over items: "The min-content/max-content cross size of a
-   single-line flex container is the largest min-content contribution/max-content contribution (respectively)
-   of its flex items", and for a multi-line column "The min-content cross size is the largest min-content
-   contribution among all of its flex items" ("This heuristic effectively assumes a single flex line, in order
-   to guarantee that the min-content size is smaller than the max-content size.").
+   or `column-reverse`). The single-line arms and the multi-line min-content arm are maxima over items: "The
+   min-content/max-content cross size of a single-line flex container is the largest min-content
+   contribution/max-content contribution (respectively) of its flex items", and for a multi-line column "The
+   min-content cross size is the largest min-content contribution among all of its flex items" ("This heuristic
+   effectively assumes a single flex line, in order to guarantee that the min-content size is smaller than the
+   max-content size."). The multi-line max-content arm is `fis_column_lines_max_content`'s sum.
    Collapsed items are not skipped: §9.9.2 does not say "non-collapsed", and §4.4 gives a collapsed item a
    cross-axis strut. */
 static IntrinsicInlineSizes fis_cross_sizes(lxb_dom_element_t *el, bool multi_line)
 {
     lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(el));
     IntrinsicInlineSizes out;
-    bool any = false;
-    char nbuf[160];
+    FisLineItem *items = NULL;
+    size_t n = 0, cap = 0, doc_index = 0;
 
     /* An empty container's maximum over no items is zero (§6 "Flex Lines"). */
     out.min_content = css_px(0.0);
@@ -477,26 +558,36 @@ static IntrinsicInlineSizes fis_cross_sizes(lxb_dom_element_t *el, bool multi_li
                "it was delimited from, and an element item always advances by one sibling");
         out.min_content = css_px_max(out.min_content, one.min_content);
         out.max_content = css_px_max(out.max_content, one.max_content);
-        any = true;
+        if (multi_line) {
+            FisLineItem it;
+            lxb_dom_node_t *unused;
+            bool counts;
+
+            if (n == cap) {
+                cap = cap ? cap * 2 : 8;
+                items = realloc(items, cap * sizeof *items);
+                CHECK(items != NULL, "out of memory collecting a flex container's items into §9.3's lines");
+            }
+            it.doc_index = doc_index;
+            it.cross = one.max_content;
+            if (kind == FLEX_ITEM_CHILD_TEXT) {
+                /* §4's anonymous item: `order` initial, and its hypothetical main size is its measurement. */
+                it.order = 0;
+                it.main = fis_child_main_contribution(el, c, kind, true, &unused, &counts).max_content;
+            } else {
+                lxb_dom_element_t *item = lxb_dom_interface_element(c);
+
+                /* §4.4 "Collapsed Items" keeps a collapsed item's cross-axis strut and gives it no main size. */
+                it.order = flex_item_order(item);
+                it.main = flex_item_is_collapsed(item) ? css_px(0.0) : fis_item_hypothetical_main(el, item);
+            }
+            items[n++] = it;
+        }
+        doc_index++;
         c = next;
     }
-    /* §9.9.2's multi-line column max-content arm: "the sum of the flex line cross sizes resulting from sizing
-       the flex container under a cross-axis max-content constraint, using the largest max-content cross-size
-       contribution among the flex items as the available space in the cross axis for each of the flex items".
-       Under that available space each item's fit-content cross size is its max-content contribution. With an
-       automatic block size and no `max-height`, §9.2's "automatic block size of a block-level flex container is
-       its max-content size" makes the inner main size the sum of the items' outer hypothetical main sizes, so
-       §9.3's step 5 collects every item into one line, whose cross size is the largest of them: the maximum
-       above. A definite or capped block size can break lines, and that arm is refused after the walk so the
-       message names the container. */
-    if (multi_line && any &&
-        !(used_value_height_behaves_as_auto(el) && css_computed_length_is(el, "max-height", CSS_KEYWORD_NONE)))
-        DFAILF("%s: css-flexbox-1 §9.9.2 \"Flex Container Intrinsic Cross Sizes\" gives a MULTI-LINE COLUMN "
-               "flex container with a definite or capped block size a max-content cross size that sums the flex "
-               "lines its main size breaks the items into. BUILD §9.3's step 5 over the items' hypothetical main "
-               "sizes at their max-content cross sizes, against that main size, and sum §9.4's step 8 line "
-               "cross sizes on the inline axis",
-               box_subject(el, nbuf, sizeof nbuf));
+    if (multi_line) out.max_content = fis_column_lines_max_content(el, items, n);
+    free(items);
     return out;
 }
 

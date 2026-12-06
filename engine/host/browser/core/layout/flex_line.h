@@ -62,6 +62,24 @@ bool flex_line_members_ask(lxb_dom_element_t *container, FlexLineMember **out, s
    LAYOUT_Q_FLEX_LINES answer is memoized, false with it suspended on the current job for the caller's drive. */
 bool flex_line_lines_ask(lxb_dom_element_t *container);
 
+/* css-display-3 §3 "Display Order: the order property"'s order-modified document order over two items, each
+   named by its `order` and its position in the child list: negative when the first precedes the second, positive
+   when it follows. Two items never share a position (asserted), so the order is total. */
+int flex_line_order_compare(long order_a, size_t doc_a, long order_b, size_t doc_b);
+
+/* §9.3's step 5, "Collect flex items into flex lines", one item at a time in order-modified document order.
+   Zero-initialised before the first item. */
+typedef struct {
+    double used;   /* the open line's outer main sizes and gaps so far */
+    bool   open;   /* whether a line holds an item yet */
+    size_t line;   /* the line the last item went on, counted from zero */
+} FlexLineBreak;
+
+/* The line an item of outer hypothetical main size `outer` goes on, given the container's inner main size and
+   the main-axis `gap` before every item but a line's first; every item goes on one line when `multi_line` is
+   false. The line count after the last item is its `line` plus one. */
+size_t flex_line_break_step(FlexLineBreak *b, CssPx outer, CssPx inner_main, CssPx gap, bool multi_line);
+
 /* LAYOUT_Q_FLEX_LINES' body, which only block_flow_drive_deferred calls: the container's main size and each item's
    measurement asked, then §9.3's steps 5 and 6. */
 void flex_line_question_run(LayoutQuestion q, size_t at);

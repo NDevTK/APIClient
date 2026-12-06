@@ -739,13 +739,18 @@ static void fl_resolve(FlItem *items, size_t n, CssPx inner_main, CssPx gap)
    order-modified document order, starting from the lowest numbered ordinal group and going up. Items with the
    same ordinal group are laid out in the order they appear in the source document." `doc_index` breaks ties,
    which makes the sort stable whatever qsort does. */
+int flex_line_order_compare(long order_a, size_t doc_a, long order_b, size_t doc_b)
+{
+    if (order_a != order_b) return order_a < order_b ? -1 : 1;
+    DCHECK(doc_a != doc_b, "two flex items of one container share a document-order position");
+    return doc_a < doc_b ? -1 : 1;
+}
+
 static int fl_order_compare(const void *a, const void *b)
 {
     const FlItem *x = (const FlItem *)a, *y = (const FlItem *)b;
 
-    if (x->order != y->order) return x->order < y->order ? -1 : 1;
-    DCHECK(x->doc_index != y->doc_index, "two flex items of one container share a document-order position");
-    return x->doc_index < y->doc_index ? -1 : 1;
+    return flex_line_order_compare(x->order, x->doc_index, y->order, y->doc_index);
 }
 
 /* §9.3's step 5, "Collect flex items into flex lines", over `items` in order-modified document order, writing
@@ -758,24 +763,27 @@ static int fl_order_compare(const void *a, const void *b)
    this engine's layout establishes none, so there is no forced break to honour.
    Each item after the first on a line is preceded by the container's `gap`, as CSS Gaps 1 §2.1's gutter between
    adjacent items is (Blink's BreakIntoLines counts it before the item it tests). */
+size_t flex_line_break_step(FlexLineBreak *b, CssPx outer, CssPx inner_main, CssPx gap, bool multi_line)
+{
+    DCHECK(b != NULL, "§9.3's step 5 was stepped with no line state");
+    if (multi_line && b->open && b->used + gap.px + outer.px > inner_main.px) {
+        b->line++;
+        b->open = false;
+    }
+    b->used = (b->open ? b->used + gap.px : 0.0) + outer.px;
+    b->open = true;
+    return b->line;
+}
+
 static size_t fl_break_lines(FlItem *items, size_t n, CssPx inner_main, CssPx gap, bool multi_line)
 {
-    size_t line = 0, i;
-    double used = 0.0;
-    bool open = false;
+    FlexLineBreak b = { 0.0, false, 0 };
+    size_t i;
 
-    for (i = 0; i < n; i++) {
-        double outer = css_px_add(items[i].hypothetical, items[i].surround).px;
-
-        if (multi_line && open && used + gap.px + outer > inner_main.px) {
-            line++;
-            open = false;
-        }
-        used = (open ? used + gap.px : 0.0) + outer;
-        items[i].line = line;
-        open = true;
-    }
-    return n == 0 ? 0 : line + 1;
+    for (i = 0; i < n; i++)
+        items[i].line = flex_line_break_step(&b, css_px_add(items[i].hypothetical, items[i].surround), inner_main,
+                                             gap, multi_line);
+    return n == 0 ? 0 : b.line + 1;
 }
 
 /* §9.2 and §9.3's steps up to 5 for `container`: its items measured, in order-modified document order, and
