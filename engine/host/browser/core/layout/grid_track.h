@@ -126,8 +126,9 @@ bool grid_item_area_origin_ask(lxb_dom_element_t *container, lxb_dom_element_t *
 /* The two area extents above, asked under a step machine's resting drive: false is "not yet". */
 bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx *w, CssPx *h);
 /* css-grid-1 §5.2 "Sizing Grid Containers"' max-content block size of `container`, a content-box extent: the
-   sum of its row sizes under a max-content constraint. False is "not yet". */
-bool grid_container_max_content_block_size_ask(lxb_dom_element_t *container, CssPx *out);
+   sum of its row sizes under a max-content constraint. False is "not yet". `as_if_empty` is css-contain-2 §3.1
+   "Size Containment"'s sizing as if empty: the explicit rows and gutters, no items. */
+bool grid_container_max_content_block_size_ask(lxb_dom_element_t *container, bool as_if_empty, CssPx *out);
 /* §5.2's min-content and max-content inline sizes of `container`: "the sum of the grid container's track sizes
    (including gutters) in the appropriate axis, when the grid is sized under a max-content constraint
    (min-content constraint)". Content-box extents. False is "not yet". `as_if_empty` is css-contain-2 §3.2

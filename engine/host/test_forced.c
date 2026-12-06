@@ -26339,6 +26339,8 @@ TF_UNIT void probes_gridcontain(const char *js, Probe *tab, int *n) {
         { "c", "110x10@0_100", "css-contain-2 §3.2: a contained grid's `minmax()` track is not its fixed minimum" },
         { "d", "7x10@0_150", "css-contain-2 §3.2: a contained grid lost the columns its areas add" },
         { "e", "250x10@0_200", "css-grid-1 §5.2: an uncontained grid is not as wide as its items' tracks" },
+        { "f", "100x55@0_250", "css-contain-2 §3.1: a size-contained grid's height is not its rows and gap" },
+        { "g", "30x15@0_300", "css-contain-2 §3.1: a grid contained on both axes is not its explicit tracks" },
     };
     const char *gc_why = NULL; int gc_tt = !!strstr(js, "\"/api/gridcontain\"");
     unsigned i;

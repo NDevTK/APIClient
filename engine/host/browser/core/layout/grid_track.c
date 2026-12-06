@@ -1349,12 +1349,12 @@ bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_element_t 
     return true;
 }
 
-bool grid_container_max_content_block_size_ask(lxb_dom_element_t *container, CssPx *out)
+bool grid_container_max_content_block_size_ask(lxb_dom_element_t *container, bool as_if_empty, CssPx *out)
 {
     const struct GridAxisAnswer *a;
 
     DCHECK(out != NULL, "a grid container's max-content block size was asked for with nowhere to put it");
-    if (!gt_axis_ask(container, true, GRID_SIZING_MAX_CONTENT, false, &a)) return false;
+    if (!gt_axis_ask(container, true, GRID_SIZING_MAX_CONTENT, as_if_empty, &a)) return false;
     *out = a->sum;
     return true;
 }

@@ -3258,19 +3258,11 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
     grid = css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
     /* css-contain-2 §3.1 "Size Containment": "The intrinsic sizes of the size containment box are determined as
        if the element had no content, following the same logic as when sizing as if empty". A block container
-       or a flex container with no content has a content height of zero. A grid container's explicit tracks
-       still size an empty grid (css-grid-1 §7.2), which is a track sizing this entry does not run. */
-    if (containment_size(el)) {
-        char nbuf[160];
-
-        if (grid)
-            DFAILF("%s is a grid container under css-contain-2 §3.1 \"Size Containment\", sized \"as if empty\". "
-                   "BUILD css-grid-1 §11's track sizing over no grid items, whose explicit tracks and gutters "
-                   "still have sizes", box_subject(el, nbuf, sizeof nbuf));
-        if (container || flex) {
-            *out = css_px(0.0);
-            return true;
-        }
+       or a flex container with no content has a content height of zero; a grid container's explicit rows and
+       gutters still size an empty grid, which its arm below answers. */
+    if (containment_size(el) && (container || flex)) {
+        *out = css_px(0.0);
+        return true;
     }
     /* THE FLEX DISPATCH IS NOT AN `if` IN FRONT OF THIS WALK, IT IS A ROUTE THAT MAY ANSWER. A `row`
        container's auto height is css-flexbox-1 §9.6 "Cross-Axis Alignment"' content-based cross size and
@@ -3285,7 +3277,7 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
     }
     /* css-grid-1 §5.2 "Sizing Grid Containers": "the grid container's auto block size is its max-content
        size", the sum of its row sizes (core/layout/grid_track.h), not §10.6.3's stack of block-level children. */
-    if (grid) return grid_container_max_content_block_size_ask(el, out);
+    if (grid) return grid_container_max_content_block_size_ask(el, containment_size(el), out);
     /* css-tables-3 §3.10.1 "Computing the table height": a table box's content-based height is "the sum of the
        row heights plus any cell spacing or borders", its own module's and not a stack of children. */
     if (table_wrapper_generates(d)) return used_value_table_unassigned_height_ask(el, out);
