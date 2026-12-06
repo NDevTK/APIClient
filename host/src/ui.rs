@@ -300,8 +300,8 @@ impl Ui {
                 (Some(at), false) => s.release(at, Instant::now()),
                 (None, _) => None,
             },
-            Input::Key { key, pressed: true } if key == "Escape" => Some(s.escape()),
-            Input::PointerButton { .. } | Input::Text(_) | Input::Key { .. } => None,
+            Input::Key(k) if k.pressed && k.key == "Escape" => Some(s.escape()),
+            Input::PointerButton { .. } | Input::Key(_) => None,
         };
         if let Some(a) = answer {
             self.confirming = None;
