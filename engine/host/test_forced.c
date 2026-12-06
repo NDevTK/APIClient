@@ -34184,7 +34184,7 @@ TF_UNIT void probes_navxdoc(const char *js, Probe *tab, int *n) {
                  param_value_only(js, nav[i].url, "sd", "false") && param_value_only(js, nav[i].url, "c", "true"),
                  "the navigate event's userInitiated, destination.sameDocument or cancelable is not Chrome's "
                  "false, false, true");
-        rows[i] = (Probe){ nav[i].row, tt, nav[i].url, SESS_EXPLORE, w };
+        rows[i] = (Probe){ nav[i].row, tt, "/api/nxd-", SESS_EXPLORE, w };   /* the source composes the rest */
     }
     {
         const char *w = NULL; int tt = 1;
