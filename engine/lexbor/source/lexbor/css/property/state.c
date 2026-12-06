@@ -6562,6 +6562,14 @@ lxb_css_property_state_stroke_dasharray(lxb_css_parser_t *parser,
     }
 }
 
+/* The value of an ident or function token (its name, unescaped, without the `(`) as a string. A cast of the token
+   to lexbor_str_t would read its leading `base`, the token's source span, instead. */
+static lexbor_str_t
+lxb_css_property_state_token_str(const lxb_css_syntax_token_string_t *token)
+{
+    return (lexbor_str_t) {.data = (lxb_char_t *) token->data, .length = token->length};
+}
+
 /* css-values-4 §4.2 "Unprefixed Author-defined Identifiers: the <custom-ident> type": "The CSS-wide keywords are not
    valid <custom-ident>s. The default keyword is reserved and is also not a valid <custom-ident>", in any ASCII case.
    The CSS-wide keywords are css-cascade-5 §7.3 "Explicit Defaulting"'s. */
@@ -6594,6 +6602,7 @@ lxb_css_property_state_color_scheme(lxb_css_parser_t *parser,
     lxb_css_rule_declaration_t *declar = ctx;
     lxb_css_property_color_scheme_t *cs = declar->u.color_scheme;
     lxb_css_property_color_scheme_entry_t *e;
+    lexbor_str_t name_str;
     const lexbor_str_t *name;
     size_t cap = 0;
     bool only_seen = false;
@@ -6621,7 +6630,8 @@ lxb_css_property_state_color_scheme(lxb_css_parser_t *parser,
             return lxb_css_parser_failed(parser);
         }
 
-        name = (const lexbor_str_t *) lxb_css_syntax_token_ident(token);
+        name_str = lxb_css_property_state_token_str(lxb_css_syntax_token_ident(token));
+        name = &name_str;
         type = lxb_css_value_by_name(name->data, name->length);
 
         if (type == LXB_CSS_VALUE_ONLY) {
@@ -6777,12 +6787,14 @@ lxb_css_property_state_counter_style(lxb_css_parser_t *parser,
                                      lxb_css_value_counter_style_t *cs)
 {
     lxb_css_value_type_t type;
+    lexbor_str_t name_str;
     const lexbor_str_t *name;
 
     memset(cs, 0, sizeof(*cs));
 
     if (token->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION) {
-        name = (const lexbor_str_t *) lxb_css_syntax_token_function(token);
+        name_str = lxb_css_property_state_token_str(lxb_css_syntax_token_function(token));
+        name = &name_str;
         if (name->length != 7
             || !lexbor_str_data_ncasecmp(name->data, (const lxb_char_t *) "symbols", 7))
         {
@@ -6800,7 +6812,8 @@ lxb_css_property_state_counter_style(lxb_css_parser_t *parser,
        ASCII case-insensitive permutation of it) is not a valid <counter-style-name>", and "the names defined in
        this specification are ASCII lowercased on parse". The ident's value is already unescaped, so Chrome 155's
        `DIS\43` is `disc`. */
-    name = (const lexbor_str_t *) lxb_css_syntax_token_ident(token);
+    name_str = lxb_css_property_state_token_str(lxb_css_syntax_token_ident(token));
+    name = &name_str;
     type = lxb_css_value_by_name(name->data, name->length);
 
     if (type == LXB_CSS_VALUE_NONE || lxb_css_property_state_custom_ident_excluded(name)) {
