@@ -1073,19 +1073,22 @@ static JSValue chain_related(JSContext *ctx, JSValueConst chain, uint32_t n, boo
     return chain_value(ctx, chain, n - 1);
 }
 
-/* §6.6.2's focusable-area test as the focusing steps' machine asks it: on the layout job its state owns, so the
-   box test's computed `display` is held in that job's cascade record. NAMED RESIDUAL. Not covered: the test
-   runs whole on the entered job with no resting drive, so a page-sized author match under it does not rest.
-   Next: element_view_box_tests_ask under a resting drive ahead of the test, as FOC_SCROLL asks its own. How its
-   absence shows: a slice overrun inside focus() or blur() with `_layoutJobRests` flat. */
-static bool focus_area_test(JSContext *ctx, FocusState *s, JSValueConst el)
+/* §6.6.2's focusable-area test as the focusing steps' machine asks it, on a layout job of its own, so the box
+   test's computed `display` is held in that job's cascade record. The job lives for the test alone: the focusing
+   steps then write the focused area, a cascade input (`:focus`), and fire events, so a record held past them
+   would answer over moved inputs; focus(options) step 4's box test asks a job of its own. NAMED RESIDUAL. Not
+   covered: the test runs whole on the job with no resting drive, so a page-sized author match under it does not
+   rest. Next: element_view_box_tests_ask under a resting drive ahead of the test, as FOC_SCROLL asks its own. How
+   its absence shows: a slice overrun inside focus() or blur() with `_layoutJobRests` flat. */
+static bool focus_area_test(JSContext *ctx, JSValueConst el)
 {
+    LayoutJob *job = layout_job_new();
     bool r;
 
-    if (s->job == NULL) s->job = layout_job_new();
-    layout_job_enter(s->job);
+    layout_job_enter(job);
     r = el_is_focusable_area(ctx, el);
-    layout_job_leave(s->job);
+    layout_job_leave(job);
+    layout_job_free(job);
     return r;
 }
 
@@ -1296,7 +1299,7 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                 if (same) { in_chain = true; break; }
             }
             if (!in_chain) return 0;
-            if (!focus_area_test(ctx, s, s->target)) return 0;                          /* step 6 */
+            if (!focus_area_test(ctx, s->target)) return 0;                          /* step 6 */
             /* Step 7: topDocument is the old chain's LAST entry, and its navigable HAS system focus (this
                engine's own traversable does, and the chain ends in it), so the branch taken is the first —
                run the FOCUSING STEPS for topDocument's viewport. That is what §6.6.6 means by "blur() moves
@@ -1331,15 +1334,17 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
             JSValue focused;
 
             if (s->kind == FA_NAVIGABLE ||
-                (s->kind == FA_ELEMENT && !focus_area_test(ctx, s, s->target))) {       /* step 1 */
+                (s->kind == FA_ELEMENT && !focus_area_test(ctx, s->target))) {       /* step 1 */
                 int k;
                 JSValue v;
 
-                /* Its candidates' focusable-area tests run on the state's job too. */
-                if (s->job == NULL) s->job = layout_job_new();
-                layout_job_enter(s->job);
+                /* Its candidates' focusable-area tests run on a job of their own too. */
+                LayoutJob *job = layout_job_new();
+
+                layout_job_enter(job);
                 get_focusable_area(ctx, s->kind, s->target, &k, &v);
-                layout_job_leave(s->job);
+                layout_job_leave(job);
+                layout_job_free(job);
                 JS_FreeValue(ctx, s->target);
                 s->target = v;
                 s->kind = (uint8_t)k;
