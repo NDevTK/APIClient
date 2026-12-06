@@ -22,6 +22,7 @@ use url::Url;
 
 use crate::fetch::DocumentRecord;
 use crate::navigation_controller::Applied;
+use crate::permissions_policy::InheritedPolicy;
 use crate::registry::{InstanceId, Registry, name_parent};
 
 /// navigable_notice.h's provision record: the split length, and each field's position in it.
@@ -146,7 +147,9 @@ pub struct Create {
     pub referrer_policy: String,
     pub parent: String,
     pub opener: String,
-    pub container_policy: String,
+    /// Permissions Policy §9.5's answer for the child's document, None for an auxiliary navigable's (no
+    /// container).
+    pub container_policy: Option<InheritedPolicy>,
     pub ancestor_origins: String,
     pub frame_owner: String,
     /// `creator` or `new`: the browsing context group the engine creates the navigable in.
@@ -331,6 +334,14 @@ fn parse_create(f: &[&str], line: &str) -> Result<Create, EngineFailure> {
     if f[c::CHILD].is_empty() || f[c::CREATOR].is_empty() || f[c::ADDRESS].is_empty() {
         return Err(bad("an empty child, creator or address"));
     }
+    let container_policy = InheritedPolicy::parse(f[c::CONTAINER_POLICY])
+        .map_err(|why| bad(&format!("a container permissions policy with {why}")))?;
+    // HTML §7.3.1.3: a child navigable has a parent and a container, an auxiliary one neither.
+    if (f[c::PARENT] == "u") != container_policy.is_none() {
+        return Err(bad(
+            "a parent and a container permissions policy that disagree",
+        ));
+    }
     if !matches!(f[c::GROUP], "creator" | "new") {
         return Err(bad(
             "a browsing context group that is neither `creator` nor `new`",
@@ -353,7 +364,7 @@ fn parse_create(f: &[&str], line: &str) -> Result<Create, EngineFailure> {
         referrer_policy: f[c::REFERRER_POLICY].to_owned(),
         parent: f[c::PARENT].to_owned(),
         opener: f[c::OPENER].to_owned(),
-        container_policy: f[c::CONTAINER_POLICY].to_owned(),
+        container_policy,
         ancestor_origins: f[c::ANCESTOR_ORIGINS].to_owned(),
         frame_owner: f[c::FRAME_OWNER].to_owned(),
         group: f[c::GROUP].to_owned(),

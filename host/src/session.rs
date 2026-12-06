@@ -73,6 +73,7 @@ use crate::panel_document::Panel;
 use crate::panel_document::{PanelIntent, PanelState, Tab};
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
+use crate::permissions_policy::InheritedPolicy;
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, name_parent,
     requests_oac, serialized_origin,
@@ -291,6 +292,8 @@ struct Provisioning {
     c: Create,
     creator: Seated,
     sandbox: u16,
+    /// Permissions Policy §4.2's inherited policy the child's document is handed, floored.
+    policy: InheritedPolicy,
     record: DocRecord,
     what: String,
 }
@@ -2859,6 +2862,18 @@ impl Session {
         // HTML §7.1.5: a child's creation sandboxing flag set holds its parent's active set, so the zone's record
         // of the creator is a floor under the engine's statement.
         let sandbox = c.sandbox | creator.sandbox;
+        // Permissions Policy §9.7 steps 2 and 3 likewise read the container document's own policy, so the
+        // zone's record of the creator's navigable floors the instance's §9.5 answer.
+        // Named residual. Not covered: the creator's declared policy (its response's `Permissions-Policy`),
+        // which binds the document that response created and not one the instance minted in its navigable,
+        // and the zone attributes no minted document to a response. Next diff: the zone records the response
+        // of each document an instance mints, then floors steps 2 and 3 with that document's declared policy.
+        // Its absence shows as a child holding a feature its creator's header disabled, under an instance that
+        // misstates §9.5.
+        let container_policy = c
+            .container_policy
+            .expect("notice.rs pairs a child's parent with its container")
+            .floored(creator.navigable.inherited_policy());
         let record = join(
             creator.record.record,
             DocRecord {
@@ -2894,6 +2909,7 @@ impl Session {
                 c,
                 creator,
                 sandbox,
+                policy: container_policy,
                 record,
                 what,
             })),
@@ -3228,6 +3244,7 @@ impl Session {
             c,
             creator,
             sandbox,
+            policy,
             record,
             what,
         } = p;
@@ -3258,6 +3275,7 @@ impl Session {
         }
         let block = header_block(&headers);
         let sandbox_flags = sandbox_word(sandbox);
+        let container_policy = policy.serialize();
         let coep = &c.coep;
         let facts = InitFacts {
             url: url.as_bytes(),
@@ -3274,7 +3292,7 @@ impl Session {
             inherited_referrer_policy: c.referrer_policy.as_bytes(),
             parent_navigable: c.parent.as_bytes(),
             opener_navigable: c.opener.as_bytes(),
-            container_policy: c.container_policy.as_bytes(),
+            container_policy: container_policy.as_bytes(),
             ancestor_origins: c.ancestor_origins.as_bytes(),
             frame_owner: c.frame_owner.as_bytes(),
             creation_sandbox_flags: sandbox_flags.as_bytes(),
@@ -3294,7 +3312,7 @@ impl Session {
             },
             top_level_site: creator.top_level_site.clone(),
             sandbox,
-            navigable: Navigable::Child,
+            navigable: Navigable::Child(policy),
         };
         self.seat_in_cluster(NewDocument {
             by: at,

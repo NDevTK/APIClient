@@ -18,6 +18,7 @@ use fetch_metadata::Origin;
 use apiclient_zone::egress_policy::Role;
 
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_url};
+use crate::permissions_policy::InheritedPolicy;
 
 /// HTML §7.5.1 Shared document creation infrastructure's requestsOAC for a response whose header list is
 /// `headers` and whose reserved environment is a secure context when `secure`, as Chromium answers it: the
@@ -72,10 +73,22 @@ pub struct Opener {
 /// Which navigable a seated document is the document of, as the zone records it.
 #[derive(Clone, Debug)]
 pub enum Navigable {
-    /// A child navigable's (HTML §7.3.1.3), which has no opener.
-    Child,
+    /// A child navigable's (HTML §7.3.1.3), which has no opener, with the inherited policy the zone handed its
+    /// document (permissions_policy.rs).
+    Child(InheritedPolicy),
     /// A top-level traversable's (HTML §7.3.1.2), with the opener its browsing context was created with.
     TopLevel(Option<Opener>),
+}
+
+impl Navigable {
+    /// Permissions Policy §4.2's inherited policy the zone recorded for the navigable's document: the one it
+    /// handed a child's, and every feature for a top-level traversable's (§9.7 step 1, no container).
+    pub fn inherited_policy(&self) -> InheritedPolicy {
+        match self {
+            Navigable::Child(p) => *p,
+            Navigable::TopLevel(_) => InheritedPolicy::TOP_LEVEL,
+        }
+    }
 }
 
 /// A document the zone seated: its record, and the site of its top-level traversable's document, which keys
@@ -427,7 +440,12 @@ mod tests {
             Navigable::TopLevel(Some(opener.clone())),
         );
         let frame = "d1.2-0123456789abcdef";
-        seat(&mut r, InstanceId(1), frame, Navigable::Child);
+        seat(
+            &mut r,
+            InstanceId(1),
+            frame,
+            Navigable::Child(InheritedPolicy::TOP_LEVEL),
+        );
         // A navigation of the popup mints from the popup's document, whose record names its opener; one of a
         // document minted from it walks up to the popup.
         let nav = format!("{popup}.1-0123456789abcdef");

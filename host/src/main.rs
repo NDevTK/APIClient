@@ -30,6 +30,7 @@ mod operations;
 mod panel_document;
 mod park_store;
 mod pay;
+mod permissions_policy;
 mod profile;
 mod record_detail;
 mod registry;
@@ -60,6 +61,7 @@ use url::Url;
 use apiclient_zone::egress_policy::Role;
 use apiclient_zone::record_store::{RecordStore, Reporter};
 use fetch::DocumentRecord;
+use permissions_policy::InheritedPolicy;
 use registry::{Navigable, Seated, requests_oac};
 use session::{Begin, EngineBinary, Session, learn, seat_document};
 
@@ -173,11 +175,20 @@ fn seat(
     };
     let facts_sandbox = facts.creation_sandbox_flags;
     // HTML §7.3.1.3: a navigable with no parent is a top-level traversable; a record states no opener the zone
-    // recorded, so it has none.
-    let navigable = if facts.parent_navigable == b"u" {
-        Navigable::TopLevel(None)
-    } else {
-        Navigable::Child
+    // recorded, so it has none. A child's carries the inherited policy its container gave its document.
+    let container = std::str::from_utf8(facts.container_policy)
+        .ok()
+        .and_then(|t| InheritedPolicy::parse(t).ok())
+        .unwrap_or_else(|| {
+            panic!(
+                "the document record's container permissions policy `{}` is not a container record",
+                String::from_utf8_lossy(facts.container_policy)
+            )
+        });
+    let navigable = match (facts.parent_navigable == b"u", container) {
+        (true, None) => Navigable::TopLevel(None),
+        (false, Some(policy)) => Navigable::Child(policy),
+        _ => panic!("the document record states a parent and a container that disagree"),
     };
     let referenced = p.take("peer reference");
     let arrival = p.take("arrival grade");
