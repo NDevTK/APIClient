@@ -37,6 +37,8 @@ function must(r, what) {
                     ")\n" + (r.stderr || "").slice(-4000));
   return r.stdout || "";
 }
+/* A path as CMake reads it: forward slashes on every OS, since a backslash in a CMake string is an escape. */
+const cmakePath = (p) => p.split("\\").join("/");
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 /* One commit of `url` into a fresh repository at `dir`, checked out; answers nothing and refuses a fetch
@@ -115,7 +117,7 @@ function platformOf() {
   const link = join(vc, "bin", "Hostx64", "x64", "link.exe");
   if (!existsSync(link)) throw new Error("[curl-impersonate] the developer environment has no x64 linker at " + link);
   return { cc: "clang-cl", cxx: "clang-cl", lib: "libcurl-impersonate.lib", env,
-           args: ["-DCMAKE_LINKER=" + link, "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+           args: ["-DCMAKE_LINKER=" + cmakePath(link), "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
                   "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW"],
            tools: [["clang-cl", "clang-cl", ["--version"], /clang version/],
                    ["link", link, ["/?"], /Incremental Linker Version/],
@@ -207,7 +209,7 @@ export function curlImpersonate(store) {
     console.log("[curl-impersonate] " + stem.padEnd(9) + " sha256 " + got + "  " + url);
     /* The superbuild's own assignment is replaced by the verified file; it checks the hash again on extract. */
     const line = new RegExp("^set\\(" + stem + "_URL \"[^\"]*\"\\)$", "m");
-    lists = lists.replace(line, "set(" + stem + "_URL \"" + file + "\")");
+    lists = lists.replace(line, "set(" + stem + "_URL \"" + cmakePath(file) + "\")");
     if (stem === "BORINGSSL")
       lists = lists.replace(/^set\(BORINGSSL_URL_HASH "[^"]*"\)$/m, "set(BORINGSSL_URL_HASH \"SHA256=" + want + "\")");
   }
@@ -219,7 +221,7 @@ export function curlImpersonate(store) {
   must(run("cmake", ["-S", src, "-B", build, "-G", "Ninja", "-DCMAKE_C_COMPILER=" + os.cc,
                      "-DCMAKE_CXX_COMPILER=" + os.cxx, ...os.args,
                      "-DUSE_LIBIDN2=OFF", "-DCURL_IMPERSONATE_VERSION=" + COMMIT.slice(0, 9),
-                     "-DSUBJOBS=" + availableParallelism(), "-DCMAKE_INSTALL_PREFIX=" + prefix],
+                     "-DSUBJOBS=" + availableParallelism(), "-DCMAKE_INSTALL_PREFIX=" + cmakePath(prefix)],
            { stdio: ["ignore", "inherit", "pipe"], ...inEnv }), "cmake configure");
   must(run("cmake", ["--build", build, "--target", "curl-impersonate"],
            { stdio: ["ignore", "inherit", "pipe"], ...inEnv }), "cmake --build");
