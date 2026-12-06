@@ -798,6 +798,28 @@ static bool io_in_containing_chain(lxb_dom_node_t *target, lxb_dom_node_t *root)
     return false;
 }
 
+/* A [[delay]] or [[thresholds]] member §3.2.10 step 2.2 compares, as a number. §3.2.1 places the Number §2.4's
+   conversion derived where options carried unknown input, and both outcomes of a comparison over it are
+   programs the page observes, so it is a fork this walk has no seam to ask (see io_update_target's frame
+   timestamp paragraph). Its release arm reads the unknown's example, NaN where it holds none. */
+static double io_slot_num(JSContext *ctx, JSValueConst v)
+{
+    double d = NAN;
+
+    if (concolic_is(v)) {
+        DFAIL("§3.2.10 step 2.2 compares an IntersectionObserver's [[delay]] or one of its [[thresholds]], and it "
+              "is a Number derived from unknown external input — both outcomes are programs, so it is a FORK: "
+              "thread HTML §8.1.7.3's update-the-rendering JSStepHdr through intersection_observer_update and "
+              "io_update_target and ask the comparison with step_tobool_run over concolic_less_than");
+        if (!idl_number_of(ctx, IDL_UNRESTRICTED_DOUBLE, v, &d)) d = NAN;
+        return d;
+    }
+    DCHECK(JS_IsNumber(v), "an IntersectionObserver's [[delay]] or [[thresholds]] holds neither a Number nor "
+                           "unknown input — §3.2.1 places one of the two");
+    JS_ToFloat64(ctx, &d, v);
+    return d;
+}
+
 /* §3.2.10 step 2.2, for ONE target of ONE observer.
 
    HOW THIS SECTION'S STEPS ARE NUMBERED HERE, STATED ONCE SO NO SITE BELOW RE-DERIVES IT. §3.2.10 has exactly
@@ -832,7 +854,7 @@ static void io_update_target(JSContext *ctx, JSValueConst observer, JSValueConst
            "§3.2.10 step 2.2.1 found no registration record for a target in an observer's "
            "[[ObservationTargets]] — §3.2.2 appends the two together and §3.2.3 removes them together");
     v = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_DELAY);
-    JS_ToFloat64(ctx, &delay, v);
+    delay = io_slot_num(ctx, v);
     JS_FreeValue(ctx, v);
     last = io_num_at(ctx, reg, IOR_LAST_UPDATE);
     /* STEP 2.2.2's THROTTLE IS A COMPARISON, AND OVER AN UNKNOWN MOMENT IT IS A FORK THIS COMPONENT CANNOT ASK.
@@ -905,8 +927,13 @@ static void io_update_target(JSContext *ctx, JSValueConst observer, JSValueConst
     DCHECK(nth > 0, "an IntersectionObserver's thresholds list is empty — §3.2.1 step 8 appends 0 to an empty "
                     "one, so the list always has at least one entry by the time the constructor returns");
     threshold_index = nth;
-    for (k = 0; k < nth; k++)
-        if (io_num_at(ctx, thresholds, k) > ratio.px) { threshold_index = k; break; }
+    for (k = 0; k < nth; k++) {
+        JSValue t = JS_GetPropertyUint32(ctx, thresholds, k);
+        double d = io_slot_num(ctx, t);
+
+        JS_FreeValue(ctx, t);
+        if (d > ratio.px) { threshold_index = k; break; }
+    }
     JS_FreeValue(ctx, thresholds);
 
     is_visible = io_compute_visibility(ctx, state);                       /* step 2.2.14 */
@@ -1428,13 +1455,44 @@ static JSValue js_io_take_records(JSContext *ctx, JSValueConst this_val, int arg
 
 /* ---- §3.2.1 "INITIALIZE A NEW IntersectionObserver" -------------------------------------------------------- */
 
-typedef struct { uint8_t unused; } JSIoCtorState;
-static void js_io_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v) { (void)ctx; (void)st; (void)v; }
+/* The constructor's state across its forks. Each list member and `delay` is a Number or a Number derived from
+   unknown external input (§2.4's `double` and `long` conversions), so steps 6, 7 and 11 compare through
+   concolic_less_than, and a comparison over an unknown is a question asked at the branch seam. */
+typedef struct {
+    JSValue margin, scroll_margin;   /* steps 3 and 4's lists */
+    JSValue thresholds;              /* step 5's list, range-checked and then sorted in place */
+    JSValue held;                    /* step 7: the member being inserted, out of the list */
+    JSValue pred;                    /* the predicate the outstanding question asks; undefined when none is */
+    JSValue delay;                   /* step 10's delay, clamped by step 11 */
+    uint32_t nth;                    /* the list's length */
+    uint32_t i, j;                   /* step 6: the member checked; step 7: the member inserted and its gap */
+    uint8_t q;                       /* step 6: 0 asks "less than 0.0" of member i, 1 asks "greater than 1.0" */
+} JSIoCtorState;
+
+static void js_io_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    JSIoCtorState *s = st;
+
+    v->val(ctx, &s->margin);
+    v->val(ctx, &s->scroll_margin);
+    v->val(ctx, &s->thresholds);
+    v->val(ctx, &s->held);
+    v->val(ctx, &s->pred);
+    v->val(ctx, &s->delay);
+}
 
 #define IO_CTOR_STAGES(X) \
     X(IO_CTOR_BUILD = IDL_STEP_FIRST, \
-      "INTERSECTION OBSERVER §3.2.1 initialize a new IntersectionObserver (parse both margins, sort and " \
-      "range-check the thresholds, clamp the delay for a trackVisibility observer)")
+      "INTERSECTION OBSERVER §3.2.1 initialize a new IntersectionObserver steps 3-5 (parse both margins, let " \
+      "thresholds be options.threshold)") \
+    X(IO_CTOR_RANGE, \
+      "INTERSECTION OBSERVER §3.2.1 initialize a new IntersectionObserver step 6 (a threshold below 0.0 or " \
+      "above 1.0 is a RangeError)") \
+    X(IO_CTOR_SORT, \
+      "INTERSECTION OBSERVER §3.2.1 initialize a new IntersectionObserver step 7 (sort thresholds ascending)") \
+    X(IO_CTOR_DELAY, \
+      "INTERSECTION OBSERVER §3.2.1 initialize a new IntersectionObserver step 11 (a trackVisibility " \
+      "observer's delay is at least 100)")
 enum { IO_CTOR_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const IO_CTOR_STEPS[] = { IO_CTOR_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -1550,135 +1608,230 @@ static JSValue io_ctor_margin(JSContext *ctx, JSValueConst options, const char *
     return arr;
 }
 
+/* The ordering questions this constructor asks, the fork keys of the branch seam. */
+static const char *const IO_CTOR_ASK[] = {
+    "INTERSECTION OBSERVER §3.2.1 step 6: a threshold is less than 0.0",
+    "INTERSECTION OBSERVER §3.2.1 step 6: a threshold is greater than 1.0",
+    "INTERSECTION OBSERVER §3.2.1 step 7: a threshold sorts before the one ahead of it",
+    "INTERSECTION OBSERVER §3.2.1 step 11: delay is less than 100",
+};
+
+/* Answers `s->pred` as IO_CTOR_ASK[ask] into *holds: a Boolean concolic_less_than decided is read, and a
+   predicate over an unknown is asked at the branch seam, held across the park. Returns the fork's code for the
+   caller to return, or 0 with the predicate released. */
+static int io_ctor_ask(JSContext *ctx, JSStepHdr *hdr, JSIoCtorState *s, int ask, int *holds)
+{
+    int r;
+
+    DCHECK(ask >= 0 && ask < (int)(sizeof IO_CTOR_ASK / sizeof IO_CTOR_ASK[0]) && !JS_IsUndefined(s->pred),
+           "the IntersectionObserver constructor asked an ordering question it has no predicate or no name for");
+    if (JS_IsBool(s->pred)) {
+        *holds = JS_ToBool(ctx, s->pred);
+    } else {
+        r = step_tobool_run(ctx, hdr, s->pred, IO_CTOR_ASK[ask], holds);
+        if (r) return r;
+    }
+    JS_FreeValue(ctx, s->pred);
+    s->pred = JS_UNDEFINED;
+    return 0;
+}
+
 static int js_io_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                            JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    JSValue obj, state, proto, options, root, margin, scroll_margin, thresholds, v;
+    JSIoCtorState *s = st;
+    JSValue obj, state, proto, root, v;
+    JSValueConst options;
     JSContext *rootctx;
-    double delay = 0.0;
-    uint32_t nth, i, j;
+    uint32_t i;
+    int holds = 0, r;
     bool track;
 
-    (void)st; (void)out_cb; (void)out_argc;
+    (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
-    DCHECK(hdr->stage == IO_CTOR_BUILD,
-           "the IntersectionObserver constructor resumed at a stage §3.2.1 does not have");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "IntersectionObserver requires a callback"), -1;
     DCHECK(JS_IsFunction(ctx, argv[0]),
            "IntersectionObserver's callback reached the body unconverted — §2.2 declares it an "
            "IntersectionObserverCallback, and Web IDL §3.2.19's brand test is what makes a non-callable a "
            "TypeError before step 1");
-    /* `optional IntersectionObserverInit options = {}`. A DECLARED DICTIONARY POSITION IS CONVERTED EVEN WHEN
-       THE PAGE STOPPED SHORT OF IT (core/idl_args.c states the rule at the count it extends), so
-       `new IntersectionObserver(cb)` arrives here with the object built and §2.4's six defaults already placed
-       on it. This is the assertion of that and NOT a substitute for it: a body that built its own empty object
-       would be re-deriving the IDL's `= {}` and then, member by member, the IDL's six defaults. */
+    /* `optional IntersectionObserverInit options = {}`: the dictionary conversion builds the object even when
+       the page stopped short of it, with §2.4's six defaults placed, so the body reads them and invents none. */
     DCHECK(argc >= 2 && JS_IsObject(argv[1]),
            "IntersectionObserver's options reached the body without the object the dictionary conversion "
            "builds — §2.4 gives every one of its six members a default, and the body reads them rather than "
            "inventing them");
     options = argv[1];
 
-    /* STEPS 3 AND 4 — both margins, each a SyntaxError of its own, and BEFORE anything is allocated so a
-       failure leaves nothing behind. */
-    margin = io_ctor_margin(ctx, options, "rootMargin");
-    if (JS_IsException(margin)) return -1;
-    scroll_margin = io_ctor_margin(ctx, options, "scrollMargin");
-    if (JS_IsException(scroll_margin)) { JS_FreeValue(ctx, margin); return -1; }
-
-    /* STEP 5: "let thresholds be a list equal to options.threshold". The union already resolved its arm —
-       §2.4's `(double or sequence<double>)` — so what arrives is either a Number or an Array of them. */
-    v = JS_GetPropertyStr(ctx, (JSValue)options, "threshold");
-    thresholds = JS_NewArray(ctx);
-    CHECK(!JS_IsException(thresholds), "an IntersectionObserver's thresholds list could not be allocated");
-    if (JS_IsArray(v)) {
-        nth = io_len(ctx, v);
-        for (i = 0; i < nth; i++)
-            JS_SetPropertyUint32(ctx, thresholds, i, JS_GetPropertyUint32(ctx, v, i));
-    } else {
-        /* THE ARRAY ARM IS ALREADY EXCLUDED ABOVE, so what this asks about is the OTHER arm and the crossing:
-           IDL_DOUBLE_OR_SEQUENCE resolves §3.2.25 Union types' arm INSIDE the member loop, and the crossing
-           runs BEFORE that resolution — so an unknown `threshold` never reaches the union at all and arrives
-           here as neither of its two arms. */
-        IDL_DCHECK_MEMBER(JS_IsNumber(v), v, "threshold",
-                          "`(double or sequence<double>) threshold = 0` by Intersection Observer §2.4 The "
-                          "IntersectionObserverInit dictionary, whose arm IDL_DOUBLE_OR_SEQUENCE resolves");
-        JS_SetPropertyUint32(ctx, thresholds, 0, JS_DupValue(ctx, v));
-        nth = 1;
-    }
-    JS_FreeValue(ctx, v);
-    /* STEP 6: "if ANY value in thresholds is less than 0.0 or greater than 1.0, throw a RangeError." Before
-       the sort, which is what makes the error independent of the order the page wrote them in. */
-    for (i = 0; i < nth; i++) {
-        double d = io_num_at(ctx, thresholds, i);
-
-        if (!(d >= 0.0 && d <= 1.0)) {          /* written so a NaN is refused by the same test */
-            JS_FreeValue(ctx, thresholds);
-            JS_FreeValue(ctx, margin);
-            JS_FreeValue(ctx, scroll_margin);
-            JS_ThrowRangeError(ctx, "IntersectionObserver: threshold values must be between 0.0 and 1.0");
+    if (hdr->stage == IO_CTOR_BUILD) {
+        s->margin = s->scroll_margin = s->thresholds = s->held = s->pred = s->delay = JS_UNDEFINED;
+        /* STEPS 3 AND 4 — both margins, each a SyntaxError of its own. */
+        s->margin = io_ctor_margin(ctx, options, "rootMargin");
+        if (JS_IsException(s->margin)) {
+            s->margin = JS_UNDEFINED;
             return -1;
         }
-    }
-    /* STEP 7: sort ascending. An insertion sort over the list itself — the comparison is on engine-built
-       Numbers (Web IDL §3.2.7 `double`'s conversion already refused anything else), so nothing here runs the
-       page's code and
-       the list is small by construction. */
-    for (i = 1; i < nth; i++) {
-        double d = io_num_at(ctx, thresholds, i);
+        s->scroll_margin = io_ctor_margin(ctx, options, "scrollMargin");
+        if (JS_IsException(s->scroll_margin)) {
+            s->scroll_margin = JS_UNDEFINED;
+            return -1;
+        }
+        /* STEP 5: "let thresholds be a list equal to options.threshold". §2.4's `(double or sequence<double>)`
+           resolved its arm at the conversion, forking it over an unknown, so what arrives is an Array or one
+           value, and each value is a Number or the Number §3.2.7 derived from unknown input. */
+        v = JS_GetPropertyStr(ctx, (JSValue)options, "threshold");
+        s->thresholds = JS_NewArray(ctx);
+        CHECK(!JS_IsException(s->thresholds), "an IntersectionObserver's thresholds list could not be allocated");
+        if (JS_IsArray(v)) {
+            s->nth = io_len(ctx, v);
+            for (i = 0; i < s->nth; i++)
+                JS_SetPropertyUint32(ctx, s->thresholds, i, JS_GetPropertyUint32(ctx, v, i));
+        } else {
+            JS_SetPropertyUint32(ctx, s->thresholds, 0, JS_DupValue(ctx, v));
+            s->nth = 1;
+        }
+        JS_FreeValue(ctx, v);
+        for (i = 0; i < s->nth; i++) {
+            JSValue t = JS_GetPropertyUint32(ctx, s->thresholds, i);
 
-        for (j = i; j > 0 && io_num_at(ctx, thresholds, j - 1) > d; j--)
-            JS_SetPropertyUint32(ctx, thresholds, j,
-                                 JS_GetPropertyUint32(ctx, thresholds, j - 1));
-        JS_SetPropertyUint32(ctx, thresholds, j, JS_NewFloat64(ctx, d));
+            DCHECK(JS_IsNumber(t) || concolic_is(t),
+                   "a member of options.threshold is neither a Number nor unknown input — §2.4's "
+                   "`(double or sequence<double>)` conversion places one of the two");
+            JS_FreeValue(ctx, t);
+        }
+        s->i = 0;
+        s->q = 0;
+        STEP_GOTO(hdr->stage, IO_CTOR_RANGE, NULL);
     }
-    if (nth == 0) {                                                       /* step 8 */
-        JS_SetPropertyUint32(ctx, thresholds, 0, JS_NewFloat64(ctx, 0.0));
-        nth = 1;
-    }
-    /* §2.2 declares `thresholds` a `FrozenArray<double>`, and Web IDL §3.2.27 Frozen arrays makes that a
-       frozen Array — so
-       it is frozen HERE, once, rather than copied on every read. */
-    CHECK(idl_freeze_array(ctx, thresholds) == 0,
-          "an IntersectionObserver's thresholds FrozenArray could not be frozen");
 
-    /* STEPS 10 TO 12. Step 11 clamps a trackVisibility observer's delay up to 100, and step 12 as printed in
-       the section reads "set this's internal [[delay]] slot to options.delay to delay" — a sentence with two
-       objects. It is the CLAMPED value: step 11 exists to raise it and would have no effect at all otherwise,
-       which is what makes this a reading of the text rather than a choice between two. */
-    v = JS_GetPropertyStr(ctx, (JSValue)options, "delay");
-    IDL_DCHECK_MEMBER(JS_IsNumber(v), v, "delay",
-                      "`long` with a `= 0` default by Intersection Observer §2.4 The IntersectionObserverInit "
-                      "dictionary");
-    JS_ToFloat64(ctx, &delay, v);
-    JS_FreeValue(ctx, v);
-    /* THE READ IS idl_dict_bool AND NOT A BARE JS_ToBool, for the reason the `delay` refusal just above states
-       in its own axis: §3.2.17's member loop crosses a concolic member as ITSELF, so what arrives here
-       for `{trackVisibility: <unknown>}` is unknown external input wearing an Object, and every Object is
-       truthy. A local ToBoolean therefore did not read the member — it pinned it to `true`, deleted the world
-       in which §3.2.8 step 1 answers false, and then clamped `delay` up to 100 in the one world left. The
-       shared reader refuses instead, naming the member owed a §3.2.25-style fork at its own stage. */
+    if (hdr->stage == IO_CTOR_RANGE) {
+        /* STEP 6: "if any value in thresholds is less than 0.0 or greater than 1.0, throw a RangeError". Before
+           the sort, so the error does not depend on the order the page wrote them in. A Number is tested
+           directly, so a NaN is refused by the same test; an unknown is finite, since §3.2.7 refused the rest,
+           and its two comparisons are asked in the step's order. The list is the page's size, so the walk
+           rests after each member. */
+        while (s->i < s->nth) {
+            JSValue t = JS_GetPropertyUint32(ctx, s->thresholds, s->i);
+
+            if (!concolic_is(t)) {
+                double d = 0.0;
+
+                JS_ToFloat64(ctx, &d, t);
+                JS_FreeValue(ctx, t);
+                holds = !(d >= 0.0 && d <= 1.0);
+                s->q = 1;
+            } else {
+                if (JS_IsUndefined(s->pred)) {
+                    JSValue bound = JS_NewFloat64(ctx, s->q == 0 ? 0.0 : 1.0);
+
+                    s->pred = s->q == 0 ? concolic_less_than(ctx, t, bound) : concolic_less_than(ctx, bound, t);
+                    JS_FreeValue(ctx, bound);
+                }
+                JS_FreeValue(ctx, t);
+                r = io_ctor_ask(ctx, hdr, s, s->q, &holds);
+                if (r) return r;
+            }
+            if (holds)
+                return JS_ThrowRangeError(ctx, "IntersectionObserver: threshold values must be between 0.0 "
+                                               "and 1.0"), -1;
+            if (s->q == 0) {
+                s->q = 1;
+                continue;
+            }
+            s->q = 0;
+            s->i++;
+            return JS_STEP_YIELD;
+        }
+        s->i = 1;
+        STEP_GOTO(hdr->stage, IO_CTOR_SORT, NULL);
+    }
+
+    if (hdr->stage == IO_CTOR_SORT) {
+        /* STEP 7: sort ascending, an insertion sort over the list itself. Each comparison is §7.2.12 IsLessThan
+           through concolic_less_than, which decides two Numbers and two unknowns of one affine form, and is a
+           question over any other unknown; the member being inserted is held out of the list while its gap
+           moves, so a resume finds the list, the gap and the member as the question left them, and the walk
+           rests after each move. */
+        while (s->i < s->nth) {
+            if (JS_IsUndefined(s->held)) {
+                s->held = JS_GetPropertyUint32(ctx, s->thresholds, s->i);
+                s->j = s->i;
+            }
+            while (s->j > 0) {
+                if (JS_IsUndefined(s->pred)) {
+                    JSValue prev = JS_GetPropertyUint32(ctx, s->thresholds, s->j - 1);
+
+                    s->pred = concolic_less_than(ctx, s->held, prev);
+                    JS_FreeValue(ctx, prev);
+                }
+                r = io_ctor_ask(ctx, hdr, s, 2, &holds);
+                if (r) return r;
+                if (!holds) break;
+                JS_SetPropertyUint32(ctx, s->thresholds, s->j, JS_GetPropertyUint32(ctx, s->thresholds, s->j - 1));
+                s->j--;
+                return JS_STEP_YIELD;
+            }
+            JS_SetPropertyUint32(ctx, s->thresholds, s->j, s->held);
+            s->held = JS_UNDEFINED;
+            s->i++;
+            return JS_STEP_YIELD;
+        }
+        if (s->nth == 0) {                                                /* step 8 */
+            JS_SetPropertyUint32(ctx, s->thresholds, 0, JS_NewFloat64(ctx, 0.0));
+            s->nth = 1;
+        }
+        /* §2.2 declares `thresholds` a `FrozenArray<double>`, and Web IDL §3.2.27 Frozen arrays makes that a
+           frozen Array, frozen here once rather than copied on every read. */
+        CHECK(idl_freeze_array(ctx, s->thresholds) == 0,
+              "an IntersectionObserver's thresholds FrozenArray could not be frozen");
+        STEP_GOTO(hdr->stage, IO_CTOR_DELAY, NULL);
+    }
+
+    DCHECK(hdr->stage == IO_CTOR_DELAY, "the IntersectionObserver constructor resumed at a stage §3.2.1 does not "
+                                        "have");
+    /* STEPS 10 TO 12. Step 12 as printed reads "set this's internal [[delay]] slot to options.delay to delay", a
+       sentence with two objects; it is the clamped value, since step 11 exists to raise it. `trackVisibility`
+       is §3.2.3 boolean, which the conversion forked over an unknown, so idl_dict_bool reads a Boolean. */
+    if (JS_IsUndefined(s->delay)) {
+        s->delay = JS_GetPropertyStr(ctx, (JSValue)options, "delay");
+        DCHECK(JS_IsNumber(s->delay) || concolic_is(s->delay),
+               "options.delay is neither a Number nor unknown input — §2.4's `long` conversion places one of the "
+               "two");
+    }
     track = idl_dict_bool(ctx, options, "trackVisibility");
-    if (track && delay < 100.0) delay = 100.0;                            /* step 11 */
+    if (track) {
+        if (concolic_is(s->delay)) {
+            if (JS_IsUndefined(s->pred)) {
+                JSValue hundred = JS_NewFloat64(ctx, 100.0);
+
+                s->pred = concolic_less_than(ctx, s->delay, hundred);
+                JS_FreeValue(ctx, hundred);
+            }
+            r = io_ctor_ask(ctx, hdr, s, 3, &holds);
+            if (r) return r;
+        } else {
+            double d = 0.0;
+
+            JS_ToFloat64(ctx, &d, s->delay);
+            holds = d < 100.0;
+        }
+        if (holds) {                                                      /* step 11 */
+            JS_FreeValue(ctx, s->delay);
+            s->delay = JS_NewInt32(ctx, 100);
+        }
+    }
 
     root = JS_GetPropertyStr(ctx, (JSValue)options, "root");
-    /* THE BRAND ARM IS SKIPPED BY THE CROSSING EXACTLY AS THE NUMERIC ONE IS, so `{root: <unknown>}` reaches
-       here UNBRANDED — §3.2.15 Interface types' test never ran on it, which is why this cannot be read as the
-       declared type having refused something. */
     IDL_DCHECK_MEMBER(JS_IsNull(root) || node_of(root) != NULL, root, "root",
                       "`(Element or Document)? root = null` by Intersection Observer §2.4 The "
                       "IntersectionObserverInit dictionary");
 
     proto = JS_GetClassProto(ctx, g_class);
     DCHECK(!JS_IsNull(proto), "an IntersectionObserver was constructed in a realm that never ran its install");
-    obj = JS_NewObjectProtoClass(ctx, proto, g_class);
+    obj = JS_NewObjectProtoClass(ctx, proto, g_class);                    /* step 1 */
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) {
         JS_FreeValue(ctx, root);
-        JS_FreeValue(ctx, margin);
-        JS_FreeValue(ctx, scroll_margin);
-        JS_FreeValue(ctx, thresholds);
         return -1;
     }
     state = JS_NewArray(ctx);
@@ -1687,10 +1840,11 @@ static int js_io_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     JS_SetPropertyUint32(ctx, state, IO_S_TARGETS, JS_NewArray(ctx));
     JS_SetPropertyUint32(ctx, state, IO_S_ENTRIES, JS_NewArray(ctx));
     JS_SetPropertyUint32(ctx, state, IO_S_ROOT, root);
-    JS_SetPropertyUint32(ctx, state, IO_S_ROOT_MARGIN, margin);
-    JS_SetPropertyUint32(ctx, state, IO_S_SCROLL_MARGIN, scroll_margin);
-    JS_SetPropertyUint32(ctx, state, IO_S_THRESHOLDS, thresholds);
-    JS_SetPropertyUint32(ctx, state, IO_S_DELAY, JS_NewFloat64(ctx, delay));      /* step 12 */
+    JS_SetPropertyUint32(ctx, state, IO_S_ROOT_MARGIN, s->margin);
+    JS_SetPropertyUint32(ctx, state, IO_S_SCROLL_MARGIN, s->scroll_margin);
+    JS_SetPropertyUint32(ctx, state, IO_S_THRESHOLDS, s->thresholds);
+    JS_SetPropertyUint32(ctx, state, IO_S_DELAY, s->delay);                         /* step 12 */
+    s->margin = s->scroll_margin = s->thresholds = s->delay = JS_UNDEFINED;
     JS_SetPropertyUint32(ctx, state, IO_S_TRACK_VISIBILITY, JS_NewBool(ctx, track));  /* step 13 */
     JS_SetPropertyUint32(ctx, state, IO_S_WINDOW, JS_DupValue(ctx, document_window_proxy(ctx)));
     JS_DefinePropertyValue(ctx, obj, g_atom_state, state, 0);
