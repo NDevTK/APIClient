@@ -1,0 +1,78 @@
+# followed Chrome on MINGW64_NT-10.0-26100
+runner: Windows X64 (win25-vs2026 20261129.326.1)
+revision: 96311c982b6b9e28d2a0dc3f238aa0eaa4a8c926
+run: https://github.com/NDevTK/APIClient/actions/runs/47623418281 attempt 1
+
+## tools
+command: bash -c openssl version && node --version
+exit: 0
+seconds: 0
+```
+OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)
+v22.23.5
+```
+
+## chrome for testing
+command: bash -c testing/ci/chrome_for_testing.sh "$1" > "$1.path" && cat "$1.path" - D:\a\_temp/chrome-for-testing
+exit: 0
+seconds: 8
+```
+D:\a\_temp/chrome-for-testing/chrome-win64/chrome.exe
+```
+
+## capture
+command: node testing/wire_capture.mjs --chrome D:\a\_temp/chrome-for-testing/chrome-win64/chrome.exe D:\a\_temp/capture/chrome-windows-x64.jsonl 48460 --site testing/fetch_metadata_site.mjs
+exit: 0
+seconds: 12
+```
+```
+
+## platform row
+command: node testing/followed_platform_row.mjs D:\a\_temp/capture/chrome-windows-x64.jsonl
+exit: 0
+seconds: 0
+```
+{
+  "windows-x86_64": {
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+    "platform": "Win32",
+    "uaPlatform": "Windows",
+    "platformVersion": "19.0.0",
+    "architecture": "x86",
+    "bitness": "64",
+    "model": "",
+    "mobile": false,
+    "formFactors": [
+      "Desktop"
+    ],
+    "wow64": false
+  }
+}
+vendor: "Google Inc."
+```
+
+## dns queries
+command: node testing/dns_query_capture.mjs --chrome D:\a\_temp/chrome-for-testing/chrome-win64/chrome.exe https://example.com/ https://cloudflare.com/ https://crypto.cloudflare.com/
+exit: 0
+seconds: 8
+```
+accounts.google.com	1,65	udp
+cdn.cookielaw.org	1,65	udp
+clients2.google.com	1,65	udp
+cloudflare.com	1,65	udp
+content-autofill.googleapis.com	1,65	udp
+crypto.cloudflare.com	1,65	udp
+example.com	1,65	udp
+imagedelivery.net	1,65	udp
+ot.www.cloudflare.com	1,65	udp
+research.cloudflare.com	1,65	udp
+static.cloudflareinsights.com	1,65	udp
+update.googleapis.com	1,65	udp
+www.cloudflare.com	1,65	udp
+www.google.com	1,65	udp
+www.googletagmanager.com	1,65	udp
+system tasks	6
+dns tasks	24
+```
+
+red steps: 0

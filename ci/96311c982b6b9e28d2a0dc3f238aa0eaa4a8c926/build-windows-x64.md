@@ -1,0 +1,234 @@
+# MINGW64_NT-10.0-26100 host build
+runner: Windows X64 (win25-vs2026 20261129.326.1)
+revision: 96311c982b6b9e28d2a0dc3f238aa0eaa4a8c926
+run: https://github.com/NDevTK/APIClient/actions/runs/47623418281 attempt 1
+
+## toolchain
+command: rustc -vV
+exit: 0
+seconds: 1
+```
+rustc 1.97.0 (2d8144b78 2026-07-07)
+binary: rustc
+commit-hash: 2d8144b7880597b6e6d3dfd63a9a9efae3f533d3
+commit-date: 2026-07-07
+host: x86_64-pc-windows-msvc
+release: 1.97.0
+LLVM version: 22.1.6
+```
+
+## curl-impersonate
+command: node ../engine/curl_impersonate.mjs
+exit: 0
+seconds: 306
+```
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/libcurl-impersonate.dll
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/libcurl-impersonate.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/libcurl-impersonate_imp.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/curl.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/curlver.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/easy.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/header.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/mprintf.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/multi.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/options.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/stdcheaders.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/system.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/typecheck-gcc.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/urlapi.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl/websockets.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/include/curl-impersonate/webcrypto.h
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/brotlicommon.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/brotlidec.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/brotlienc.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/cares.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/crypto.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/libzs.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/nghttp2.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/nghttp3.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/ngtcp2.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/ngtcp2_crypto_boringssl.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/ssl.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/curl-impersonate/zstd_static.lib
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/lib/pkgconfig/libcurl-impersonate.pc
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl-impersonate-config
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome100.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome101.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome104.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome107.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome110.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome116.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome119.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome120.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome123.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome124.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome131.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome131_android.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome133a.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome136.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome142.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome145.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome146.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome150.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome151.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome151_macos.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome152.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome152_macos.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome99.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_chrome99_android.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_edge101.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_edge99.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_firefox133.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_firefox135.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_firefox144.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_firefox147.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_firefox153.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_firefox154.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_firefox155.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari153.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari155.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari170.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari172_ios.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari180.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari180_ios.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari184.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari184_ios.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari260.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari260_ios.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari270.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_safari270_ios.bat
+-- Installing: C:/o/curl-impersonate-work-6a3e7f7369f5d492e3b744ca210ef891.7156/install/bin/curl_tor145.bat
+[curl-impersonate] 6a3e7f7369f5d492e3b744ca210ef891 -> C:\o\store\.pins-7156@pid\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891
+{"include":"C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\include","lib":"C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\libcurl-impersonate.lib","libs":["-LC:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/cares.lib","-lws2_32","-ladvapi32","-liphlpapi","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/ssl.lib","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/crypto.lib","-lws2_32","-lcrypt32","-lws2_32","-lcrypt32","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/crypto.lib","-lws2_32","-lcrypt32","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/libzs.lib","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/brotlidec.lib","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/brotlicommon.lib","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/zstd_static.lib","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/nghttp2.lib","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/ngtcp2.lib","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/ngtcp2_crypto_boringssl.lib","C:\\o\\store\\.pins-7156@pid\\curl-impersonate-6a3e7f7369f5d492e3b744ca210ef891\\lib\\deps/nghttp3.lib","-lnormaliz","-lbcrypt","-ladvapi32","-lcrypt32","-lws2_32","-liphlpapi"]}
+```
+
+## build
+command: cargo build --locked --release -p apiclient-host -p apiclient-net-process
+exit: 0
+seconds: 381
+```
+   Compiling cc v1.12.0
+   Compiling wasmtime-environ v51.0.0
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling curve25519-dalek v5.1.0
+   Compiling syn v2.0.119
+   Compiling keccak v0.2.2
+   Compiling pin-project-lite v0.2.18
+   Compiling cfg_aliases v0.2.2
+   Compiling tracing-core v0.1.36
+   Compiling libc v0.2.191
+   Compiling sponge-cursor v0.1.0
+   Compiling wasmtime-internal-cranelift v51.0.0
+   Compiling zmij v1.0.23
+   Compiling tracing v0.1.44
+   Compiling winit v0.30.12
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling windows-targets v0.52.6
+   Compiling idna_adapter v1.2.2
+   Compiling wasmtime v51.0.0
+   Compiling polyval v0.7.3
+   Compiling itertools v0.14.0
+   Compiling aead v0.6.1
+   Compiling apiclient-view v0.0.0 (D:\a\APIClient\APIClient\host\view)
+   Compiling getrandom v0.4.3
+   Compiling percent-encoding v2.3.2
+   Compiling mime_sniff v0.0.0 (D:\a\APIClient\APIClient\host\modules\mime_sniff)
+   Compiling public_suffix v0.0.0 (D:\a\APIClient\APIClient\host\modules\public_suffix)
+   Compiling ref-cast v1.0.27
+   Compiling subtle v2.6.1
+   Compiling serde_json v1.0.154
+   Compiling apiclient-net v0.0.0 (D:\a\APIClient\APIClient\host\net)
+   Compiling raw-window-handle v0.6.2
+   Compiling form_urlencoded v1.2.3
+   Compiling ghash v0.6.0
+   Compiling idna v1.1.0
+   Compiling rayon v1.12.0
+   Compiling module-lattice v0.2.4
+   Compiling windows-sys v0.52.0
+   Compiling sha3 v0.12.0
+   Compiling shake v0.1.0
+   Compiling aes v0.9.4
+   Compiling poly1305 v0.9.1
+   Compiling chacha20 v0.10.2
+   Compiling ctr v0.10.1
+   Compiling hmac v0.13.0
+   Compiling wasmtime-internal-jit-icache-coherence v51.0.0
+   Compiling async-trait v0.1.92
+   Compiling ref-cast-impl v1.0.27
+   Compiling kem v0.3.0
+   Compiling cursor-icon v1.2.0
+   Compiling unicode-segmentation v1.13.3
+   Compiling apiclient-compositor v0.0.0 (D:\a\APIClient\APIClient\host\compositor)
+   Compiling smol_str v0.2.2
+   Compiling itoa v1.0.19
+   Compiling apiclient-engine v0.0.0 (D:\a\APIClient\APIClient\host\engine)
+   Compiling http_cache v0.0.0 (D:\a\APIClient\APIClient\host\modules\http_cache)
+   Compiling apiclient-zone v0.0.0 (D:\a\APIClient\APIClient\host\zone)
+   Compiling dpi v0.1.2
+   Compiling once_cell v1.21.4
+   Compiling cookie_jar v0.0.0 (D:\a\APIClient\APIClient\host\modules\cookie_jar)
+   Compiling apiclient-window v0.0.0 (D:\a\APIClient\APIClient\host\window)
+   Compiling fetch_metadata v0.0.0 (D:\a\APIClient\APIClient\host\modules\fetch_metadata)
+   Compiling ml-kem v0.3.4
+   Compiling hkdf v0.13.0
+   Compiling aes-gcm v0.11.1
+   Compiling chacha20poly1305 v0.11.0
+   Compiling url v2.5.8
+   Compiling x25519-dalek v3.0.0
+   Compiling softbuffer v0.4.8
+   Compiling cranelift-frontend v0.138.0
+   Compiling cranelift-native v0.138.0
+   Compiling sha2 v0.11.3
+   Compiling base64 v0.23.1
+   Compiling apiclient-host v0.0.0 (D:\a\APIClient\APIClient\host)
+   Compiling apiclient-net-process v0.0.0 (D:\a\APIClient\APIClient\host\net_process)
+   Compiling base64 v0.22.1
+   Compiling sfv v0.16.1
+   Compiling apiclient-net-stack v0.0.0 (D:\a\APIClient\APIClient\host\net_stack)
+    Finished `release` profile [optimized + debuginfo] target(s) in 6m 20s
+```
+
+## no probe feature
+command: bash -c t="$(cargo tree --locked -e features -p apiclient-host -p apiclient-net-process \
+  -i apiclient-sandbox)" && ! grep -F "feature \"probe\"" <<< "$t"
+exit: 0
+seconds: 1
+```
+```
+
+## copy
+command: cp target/release/apiclient-host.exe target/release/apiclient-net-process.exe D:\a\_temp/built/
+exit: 0
+seconds: 0
+```
+```
+
+## apiclient-host --version
+command: bash -c [ "$("$1" --version | tr -d "\r")" = "$2 $3" ] - D:\a\_temp/built/apiclient-host.exe apiclient-host cb5776908a7cd0a7cbccc77d2439691dbe5fbf9a1a35d4a4cf6f1b6151dd2563
+exit: 0
+seconds: 0
+```
+```
+
+## apiclient-net-process --version
+command: bash -c [ "$("$1" --version | tr -d "\r")" = "$2 $3" ] - D:\a\_temp/built/apiclient-net-process.exe apiclient-net-process cb5776908a7cd0a7cbccc77d2439691dbe5fbf9a1a35d4a4cf6f1b6151dd2563
+exit: 0
+seconds: 0
+```
+```
+
+## sandbox selftest
+command: D:\a\_temp/built/apiclient-host.exe --sandbox-selftest --net-process D:\a\_temp/built/apiclient-net-process.exe
+exit: 0
+seconds: 0
+```
+sandbox selftest: network role: socket=10013 lookup=11003 | zone socket and lookup of example.com: ok | Code(0) | holds
+@PROCESS {"role":"engine","zone_pid":8316,"pids":[8332]}
+@ENDED {"role":"engine","zone_pid":8316,"pids":[8332],"exit":"code","status":0}
+sandbox selftest: the engine role started, sealed and ended Code(0)
+```
+
+red steps: 0
