@@ -696,9 +696,10 @@ static bool css_px_form_normal(CssPx *out, CssPxPoly *p, CssPxForm *f)
         CssPxMonomial t = p->m[i++];
 
         while (i < p->n && css_px_mono_cmp(&t, &p->m[i]) == 0) {
-            DCHECK(!t.atom || t.aval == p->m[i].aval,
-                   "one atom reached a sum with two values — an atom is one function named by its definition, "
-                   "and a definition over one realm's facts has one value");
+            DCHECKF(!t.atom || t.aval == p->m[i].aval,
+                    "the atom `%s` reached a sum valued %.17g and %.17g — an atom is one function named by its "
+                    "definition, and a definition over one realm's facts has one value",
+                    css_px_realm_table(out->realm)->atom_defs[t.atom - 1].op, t.aval, p->m[i].aval);
             t.k += p->m[i++].k;
         }
         if (t.k != 0.0) p->m[n++] = t;
