@@ -306,19 +306,27 @@ fn main() {
     fs::write(out.join("curl_consts.rs"), consts).expect("writing curl_consts.rs");
 
     link_file(&lib);
-    let mut args = libs.split_whitespace();
-    while let Some(arg) = args.next() {
+    let args: Vec<&str> = libs.split_whitespace().collect();
+    // An archive Libs.private names twice (BoringSSL's crypto, after ssl and again after ngtcp2's crypto layer)
+    // is linked once, at its last place, which follows every archive that needs it: rustc refuses a second
+    // `-l` with modifiers for one name.
+    let last_at = |i: usize| !args[i + 1..].contains(&args[i]);
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i];
         if arg == "-framework" {
             let name = args
-                .next()
+                .get(i + 1)
                 .expect("Libs.private names a framework after -framework");
             println!("cargo::rustc-link-lib=framework={name}");
+            i += 1;
         } else if let Some(d) = arg.strip_prefix("-L") {
             println!("cargo::rustc-link-search=native={d}");
         } else if let Some(l) = arg.strip_prefix("-l") {
             println!("cargo::rustc-link-lib={l}");
-        } else {
+        } else if last_at(i) {
             link_file(Path::new(arg));
         }
+        i += 1;
     }
 }
