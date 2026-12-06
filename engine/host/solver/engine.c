@@ -6887,10 +6887,10 @@ uint32_t engine_flow_timeline_chain(const uint32_t **chain) {
     return f ? flow_continued_handles(f, chain) : 0;
 }
 
-/* Whether the member `f` can reach the closure `fn`: it was built outside every flow, or is a creation `f`
-   continues (flow_continues). A closure another timeline built holds that timeline's environment, one built before
-   `f`'s history begins is one its replay built again, and one a cross-session read built for no timeline of this
-   session is reached by none. */
+/* Whether the member `f` can reach the closure `fn`: it was built outside every flow or by a compile stint (a held
+   program every world takes), or is a creation `f` continues (flow_continues). A closure another timeline built
+   holds that timeline's environment, one built before `f`'s history begins is one its replay built again, and one a
+   cross-session read built for no timeline of this session is reached by none. */
 static int engine_flow_reaches_fn(const Flow *f, JSValueConst fn) {
     uint32_t h = JS_FunctionTimeline(fn);
 

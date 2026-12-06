@@ -3852,7 +3852,7 @@ JS_EXTERN int      JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t b
                                      JSOrphanVisitFn *visit, void *opaque);
 JS_EXTERN void     JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w);
 /* The timeline handle a bytecode function object was built under (JSTimeTravelHooks.timeline_handle), 0 for one
-   built outside any flow, JS_TIMELINE_UNPLACED for one a cross-session read built for no timeline of this session
+   built outside any flow or by a compile stint, JS_TIMELINE_UNPLACED for one a cross-session read built for no timeline of this session
    (JSFlowGraphCross.timeline_handle).
    `fn` must be an object with a bytecode body. */
 JS_EXTERN uint32_t JS_FunctionTimeline(JSValueConst fn);

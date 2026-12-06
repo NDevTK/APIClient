@@ -4558,7 +4558,13 @@ static _Thread_local JSConcolicHooks g_concolic = { JS_CONCOLIC_ASKED_OF_ANY_VAL
    the same point of the same prefix. What an identity needs is reproducibility and not density. */
 static uint32_t js_mint_creation_ord(JSContext *ctx)
 {
-    uint32_t ord = g_concolic.mint_ordinal(ctx);
+    uint32_t ord;
+
+    /* A compile stint's creations are held for every world that reaches the bytes, so they draw no world's
+       counter and have no creation name: a world that takes a held parse would otherwise mint one ordinal fewer
+       than the world that compiled it, and name every later value it makes apart from its recording. */
+    if (JS_FlowInCompileStint()) return 0;
+    ord = g_concolic.mint_ordinal(ctx);
 
     DCHECK(g_concolic.mint_ordinal == js_concolic_none_mint_ordinal || ord != 0,
            "the host's creation-ordinal hook answered 0, which this engine reads as 'this value has no "
@@ -8913,9 +8919,13 @@ uint32_t JS_ObjFlowGen(JSValueConst obj) {
    and it is the spelling this tree already uses wherever a hook set means INSTALL NOTHING. */
 static _Thread_local JSTimeTravelHooks g_time_travel = { 0 };
 
-/* The running flow's timeline handle for a function object being built (JSTimeTravelHooks.timeline_handle). */
+/* The running flow's timeline handle for a function object being built (JSTimeTravelHooks.timeline_handle). A
+   compile stint is no world's act: the program closure it builds is held for every later world (the host's held
+   parse), which takes it rather than building it again, so it carries the baseline's stamp, as it carries the
+   generation every world shares (JS_FLOW_GEN_COMPILE). */
 static uint32_t js_timeline_handle(void)
 {
+    if (g_compile_stint) return 0;
     return g_time_travel.timeline_handle ? g_time_travel.timeline_handle() : 0;
 }
 /* forced-exec @S JS-CONTEXT SINK (see JSEvalSinkFunc in quickjs.h) — the host's detector, told that a value was
@@ -92119,10 +92129,10 @@ static bool orphan_is_candidate(const JSGCObjectHeader *gp, int64_t epoch)
     if (b->is_program) return false;
     /* `entered` above is this timeline's (js_body_mark_entered), so a body another timeline ran or took is still
        a candidate here. A held body is one: the closure the host holds for it is reached through the flow. */
-    DCHECK(p->u.func.timeline != 0 || p->flow_gen == 0,
-           "a function object carries no timeline but was created at a fork generation above the baseline — it "
-           "was built while the generation stamp was up and no flow was switched in, so no take can say which "
-           "timeline its environment belongs to");
+    DCHECK(p->u.func.timeline != 0 || p->flow_gen == 0 || p->flow_gen == JS_FLOW_GEN_COMPILE,
+           "a function object carries no timeline but was created at a world's fork generation — it was built "
+           "while the generation stamp was up and no flow was switched in, so no take can say which timeline its "
+           "environment belongs to");
     return true;
 }
 

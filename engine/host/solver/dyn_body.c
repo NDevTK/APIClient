@@ -553,6 +553,18 @@ void dyn_body_parse_hold(DynBody *b, JSContext *realm, const char *name, int fla
            "a parse was held that is neither a classic program's closure nor a module record — what this slot "
            "answers is instantiated into a frame or evaluated as a record, so anything else is a program with no "
            "bytecode");
+#if APICLIENT_DEV
+    /* A later world takes this closure rather than building it, so it is no world's creation (quickjs.c's
+       compile stint): a world's stamp or ordinal on it would be read by a replay that never made it. */
+    if (JS_FunctionHasBody(fn)) {
+        char cn[JS_CREATION_NAME_MAX];
+
+        DCHECK(JS_FunctionTimeline(fn) == 0 && JS_CreationName(realm, fn, cn, sizeof cn) < 0,
+               "a held program closure carries a world's timeline stamp or creation name — a later world takes it "
+               "instead of compiling, so its orphan take would see it, and its ordinals count, by which world "
+               "compiled first");
+    }
+#endif
     /* THE MARK AND THE HOLD ARE TWO STATEMENTS ABOUT ONE EVENT, ASSERTED ACROSS THE FILES THAT MAKE THEM. The
        compile site raises `dyn_body_note_parsed` and then holds, on adjacent lines of one straight-line block;
        a hold against an unmarked body is therefore a caller that shared a parse the repeat census does not
