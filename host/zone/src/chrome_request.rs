@@ -13,12 +13,9 @@
 //! measured and stated here. Their absence shows as testing/wire_native.mjs's comparison differing from Chrome
 //! on one of those requests.
 
+use crate::followed_chromium;
 use crate::request_referrer::url_potentially_trustworthy;
 
-pub const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
-const SEC_CH_UA: &str = "\"Chromium\";v=\"155\", \"Not(A:Brand\";v=\"24\"";
-const SEC_CH_UA_MOBILE: &str = "?0";
-const SEC_CH_UA_PLATFORM: &str = "\"Linux\"";
 const ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
 /// The content codings the network process decodes.
 pub const ACCEPT_ENCODING: &str = "gzip, deflate, br, zstd";
@@ -79,6 +76,7 @@ pub struct Composed {
 }
 
 pub fn compose(c: &Composition<'_>) -> Composed {
+    let id = followed_chromium::this_os();
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut put = |n: &str, v: &[u8]| out.push((n.as_bytes().to_vec(), v.to_vec()));
     let page_has = |n: &str| {
@@ -118,13 +116,13 @@ pub fn compose(c: &Composition<'_>) -> Composed {
             put("Cache-Control", b"max-age=0");
         }
         if hints {
-            put("sec-ch-ua", SEC_CH_UA.as_bytes());
-            put("sec-ch-ua-mobile", SEC_CH_UA_MOBILE.as_bytes());
-            put("sec-ch-ua-platform", SEC_CH_UA_PLATFORM.as_bytes());
+            put("sec-ch-ua", id.sec_ch_ua.as_bytes());
+            put("sec-ch-ua-mobile", id.sec_ch_ua_mobile.as_bytes());
+            put("sec-ch-ua-platform", id.sec_ch_ua_platform.as_bytes());
         }
         put("Accept-Language", ACCEPT_LANGUAGE.as_bytes());
         put("Upgrade-Insecure-Requests", b"1");
-        put("User-Agent", USER_AGENT.as_bytes());
+        put("User-Agent", id.user_agent.as_bytes());
         if let Some(o) = c.origin {
             put("Origin", o.as_bytes());
         }
@@ -141,18 +139,18 @@ pub fn compose(c: &Composition<'_>) -> Composed {
             put("Origin", o.as_bytes());
         }
         if hints {
-            put("sec-ch-ua-platform", SEC_CH_UA_PLATFORM.as_bytes());
+            put("sec-ch-ua-platform", id.sec_ch_ua_platform.as_bytes());
         }
         if !page_has("accept-language") {
             put("Accept-Language", ACCEPT_LANGUAGE.as_bytes());
         }
         if hints {
-            put("sec-ch-ua", SEC_CH_UA.as_bytes());
+            put("sec-ch-ua", id.sec_ch_ua.as_bytes());
         }
         page(&mut put);
-        put("User-Agent", USER_AGENT.as_bytes());
+        put("User-Agent", id.user_agent.as_bytes());
         if hints {
-            put("sec-ch-ua-mobile", SEC_CH_UA_MOBILE.as_bytes());
+            put("sec-ch-ua-mobile", id.sec_ch_ua_mobile.as_bytes());
         }
         if !page_has("accept") {
             put("Accept", accept.as_bytes());
@@ -206,6 +204,7 @@ pub struct PreflightComposition<'a> {
 /// the two Access-Control-Request fields, `origin`, `user-agent`, Fetch Metadata, `referer`, `accept-encoding`,
 /// `accept-language` and the actual request's priority; no client hints and no cookie.
 pub fn compose_preflight(c: &PreflightComposition<'_>) -> Composed {
+    let id = followed_chromium::this_os();
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut put = |n: &str, v: &[u8]| out.push((n.as_bytes().to_vec(), v.to_vec()));
     put("Accept", b"*/*");
@@ -217,7 +216,7 @@ pub fn compose_preflight(c: &PreflightComposition<'_>) -> Composed {
         );
     }
     put("Origin", c.origin.as_bytes());
-    put("User-Agent", USER_AGENT.as_bytes());
+    put("User-Agent", id.user_agent.as_bytes());
     for n in ["Sec-Fetch-Mode", "Sec-Fetch-Site", "Sec-Fetch-Dest"] {
         if let Some((_, v)) = c
             .fetch_metadata

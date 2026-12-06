@@ -14,6 +14,7 @@ pub mod egress_policy;
 pub mod egress_url;
 pub mod entry_row;
 pub mod finding_row;
+pub mod followed_chromium;
 pub mod omnibox;
 pub mod pending;
 pub mod record_store;

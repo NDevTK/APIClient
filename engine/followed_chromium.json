@@ -1,5 +1,5 @@
 {
-  "measured": "Chrome for Testing 155.0.8059.84 on Linux x86_64 under Xvfb, its navigator values and request fields recorded by testing/wire_capture.mjs --site testing/fetch_metadata_site.mjs",
+  "measured": "Chrome for Testing 155.0.8059.84 on each platform's host-matrix runner (testing/ci/measure_chrome.sh, run 47589408701 at 8ae6253d6: images ubuntu26 20261129.15.1 under Xvfb, win25-vs2026 20261129.326.1 and macos26 20261130.0538.1 on their own displays), its navigator values and request fields recorded by testing/wire_capture.mjs --site testing/fetch_metadata_site.mjs and stated by testing/followed_platform_row.mjs. platformVersion is the measuring runner's own OS version, which Chrome computes on each machine",
   "fullVersion": "155.0.8059.84",
   "brands": [
     { "brand": "Chromium", "version": "155", "fullVersion": "155.0.8059.84" },
@@ -12,6 +12,30 @@
       "uaPlatform": "Linux",
       "platformVersion": "",
       "architecture": "x86",
+      "bitness": "64",
+      "model": "",
+      "mobile": false,
+      "formFactors": ["Desktop"],
+      "wow64": false
+    },
+    "windows-x86_64": {
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+      "platform": "Win32",
+      "uaPlatform": "Windows",
+      "platformVersion": "19.0.0",
+      "architecture": "x86",
+      "bitness": "64",
+      "model": "",
+      "mobile": false,
+      "formFactors": ["Desktop"],
+      "wow64": false
+    },
+    "macos-arm64": {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+      "platform": "MacIntel",
+      "uaPlatform": "macOS",
+      "platformVersion": "26.7.2",
+      "architecture": "arm",
       "bitness": "64",
       "model": "",
       "mobile": false,

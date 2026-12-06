@@ -36,7 +36,7 @@ export function cargoTarget(root, store) {
 
 /* The directories a workspace member's compile reads: the workspace, and the engine sources its include_str!
    sites name (the C headers whose constants the zone's tests check against). */
-const REVISION_SCOPE = ["host", "engine/host"];
+const REVISION_SCOPE = ["host", "engine/host", "engine/followed_chromium.json"];
 
 /* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at REVISION_SCOPE and
    of every path there `git status` reports changed or untracked (not ignored), with its content as it is now.
@@ -70,7 +70,7 @@ export function sourceRevision(root) {
     }
     h.update(p + "\0" + what + "\n");
   }
-  const inScope = (abs) => REVISION_SCOPE.some((d) => abs.startsWith(join(root, d) + sep));
+  const inScope = (abs) => REVISION_SCOPE.some((d) => abs === join(root, d) || abs.startsWith(join(root, d) + sep));
   for (const rs of git(["ls-files", "-co", "--exclude-standard", "--", "host/*.rs"]).split("\n").filter(Boolean)) {
     const text = existsSync(join(root, rs)) ? readFileSync(join(root, rs), "utf8") : "";
     for (const m of text.matchAll(/\binclude(?:_str|_bytes)?!\(\s*"([^"]+)"/g)) {

@@ -74,9 +74,10 @@
    which the host's User-Agent request field also reads. §8.10.1.1's appVersion getter steps are a substring of
    it: "Let trail be the substring of userAgent that follows the `Mozilla/` prefix", which in Chrome mode is the
    whole trail.
-   Named residual. Not covered: a host on an OS other than Linux x86_64, the one platform row measured. Next
-   diff: the host states its platform row at instance creation and the engine answers that row. Its absence
-   shows as navigator.platform disagreeing with the Sec-CH-UA-Platform request field the host sends. */
+   Named residual. Not covered: a host on an OS other than Linux x86_64, whose request fields present its own
+   OS's row of that file (host/zone/src/followed_chromium.rs) while this Navigator answers the Linux row. Next
+   diff: the host states its row in the environment every instance adopts and the engine answers that row. Its
+   absence shows as navigator.platform disagreeing with the Sec-CH-UA-Platform request field the host sends. */
 #define NAV_UA_PREFIX FOLLOWED_CHROMIUM_UA_PREFIX
 #define NAV_UA_REST   FOLLOWED_CHROMIUM_UA_REST
 #define NAV_UA        NAV_UA_PREFIX NAV_UA_REST

@@ -280,6 +280,11 @@ fn main() {
     if std::env::args().any(|a| a == "--sandbox-selftest") {
         sandbox_selftest();
     }
+    // The host presents the OS it runs on, as a person's Chrome there does, and only one the followed Chrome
+    // was measured on.
+    if let Err(why) = apiclient_zone::followed_chromium::identity() {
+        panic!("{why}");
+    }
     apiclient_sandbox::platform::arm_stop_request();
     if std::env::args().any(|a| a == "--window") {
         window_main();
