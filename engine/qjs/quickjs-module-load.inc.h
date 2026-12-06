@@ -1475,9 +1475,9 @@ static int js_import_opts_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         /* step 8: the specifier is a PRIMITIVE by now — an object one was coerced by OP_import's ToPrimitive
            request before the opcode resumed — so this runs nothing. It still throws for a Symbol, and that
            throw rejects like every other.
-           UNKNOWN EXTERNAL INPUT REACHES HERE UNCOERCED, because js_toprim_operand excludes a concolic (§7.1.1
-           over one is the identity) — so the operator answers before the coercion, which owes C a real
-           JSString and can only abort. */
+           Unknown external input reaches here uncoerced, because a concolic carries JS_TAG_CONCOLIC, not
+           JS_TAG_OBJECT (§7.1.1 over one is the identity), so the operator answers before the coercion, which
+           owes C a real JSString and can only abort. */
         /* Over an unknown specifier there is nothing to fetch, link or evaluate, so the operator answers with
            13.3.10.3 ContinueDynamicImport's two completions over an unknown module (IMPOPTS_SETTLE): the
            namespace, or a rejection from step 1's load, step 6.b's link or Evaluate's promise. The fork is

@@ -7456,7 +7456,7 @@ static JSValue js_force_tostring(JSContext *ctx, JSValueConst val1, const char *
                  "conversion is not owed and the site states the positive fact instead. If the site GENUINELY "
                  "needs the primitive, ROUTE IT: a builtin declares PRIMARGS(mask, hint, nargs) at its "
                  "JSTrampStepDef so js_primargs_step coerces the argument as a TOPRIMITIVE step; an operator "
-                 "asks js_toprim_operand and goes to do_toprim_tramp with a tp_resume_at of its own; a step "
+                 "tests its operand for JS_TAG_OBJECT and goes to do_toprim_tramp with a tp_resume_at of its own; a step "
                  "machine already on the chain sets tp_outer/tp_value and takes the primitive as its next "
                  "step's result. The page's call into this consumer: %s",
                  cname ? cname : "(unnamed class)", file ? file : "(no call site)", line, frames);
@@ -8154,8 +8154,8 @@ static JSValue JS_ConcatString2(JSContext *ctx, JSValue op1, JSValue op2)
 /* NEITHER OPERAND IS EVER UNKNOWN EXTERNAL INPUT, and that is an invariant of the ONE operator that reaches
    here with page values: 13.15.3's `+` answers a concolic operand at js_add_slow's .add hook, which returns 1
    whenever EITHER side is one, so the concatenation below runs only after both were ruled out. (An ordinary
-   object whose ToPrimitive ANSWERS with unknown input arrives the same way: js_toprim_operand excludes a
-   concolic, so the coerced result re-enters js_add_slow and meets the same hook.) String.prototype.concat
+   object whose ToPrimitive ANSWERS with unknown input arrives the same way: a concolic carries
+   JS_TAG_CONCOLIC rather than JS_TAG_OBJECT, so the coerced result re-enters js_add_slow and meets the same hook.) String.prototype.concat
    folds an unknown piece through that same hook at js_str_concat_join, and CreateDynamicFunction and
    Array.prototype.join at js_string_cat_piece; every other caller holds engine strings. Asserted here rather than at the ToString below because THIS is the operand's origin — the
    conversion boundary can only say that something unknown arrived, not which operator let it. */
@@ -9048,21 +9048,9 @@ static JSValue js_compile_check_call(JSContext *realm, const JSCompileCheck *cc,
     return call;
 }
 
-/* 7.1.1 ToPrimitive is defined over ORDINARY objects. A CONCOLIC operand is not one: it is the engine's concolic
-   class standing for unknown external input, and its coercion belongs to the concolic hooks — opacity SURVIVES
-   coercion so the operand keeps forking control flow instead of collapsing. Routing one into the walk reads
-   @@toPrimitive off it, gets a derived concolic back from its exotic [[Get]], and calls that — "not a function"
-   in the page, from an operator the page never wrote. So an operator asks THIS where it would have asked the
-   raw tag, and the concolic reaches the operator's slow path where the .add / .cmp hook already is.
-   do_toprim_tramp short-circuits the other side of this: a concolic that reaches the walk is handed straight
-   back rather than read from. */
-static bool js_toprim_operand(JSValueConst v)
-{
-    return js_tag_is_object_cell(JS_VALUE_GET_TAG(v)) && !js_value_is_concolic(v);
-}
-/* THE OTHER HALF OF THE SAME QUESTION, for 13.15.3 steps 3-4. Once ToPrimitive has run, ToNumeric on the
-   remaining operand runs no user code and the operator may perform it eagerly to keep the spec's ORDER — but a
-   CONCOLIC is not a primitive and its ToNumeric is not a conversion at all: it is step 7's operation, which the
+/* The operand question after ToPrimitive, for 13.15.3 steps 3-4. Once ToPrimitive has run, ToNumeric on the
+   remaining operand runs no user code and the operator may perform it eagerly to keep the spec's order, but a
+   concolic is not a primitive and its ToNumeric is not a conversion at all: it is step 7's operation, which the
    operator's own .arith / .add / .rel hook answers. Coercing one here reaches the ToNumber boundary, which owes
    C a real number and can only crash. */
 static bool js_tonumeric_eager(JSValueConst v)
@@ -16855,7 +16843,7 @@ static JSValue JS_ToStringInternal(JSContext *ctx, JSValueConst val,
                          "a non-String unevaluated owes nobody a conversion. If the site GENUINELY needs the "
                          "primitive, ROUTE IT: a builtin declares PRIMARGS(mask, hint, nargs) at its "
                          "JSTrampStepDef so js_primargs_step coerces the argument as a TOPRIMITIVE step; an "
-                         "operator asks js_toprim_operand and goes to do_toprim_tramp with a tp_resume_at of "
+                         "operator tests its operand for JS_TAG_OBJECT and goes to do_toprim_tramp with a tp_resume_at of "
                          "its own; a step machine already on the chain sets tp_outer/tp_value and takes the "
                          "primitive as its next step's result. The page's call into this converter: %s",
                          cname ? cname : "(unnamed class)",
@@ -33943,7 +33931,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    returns it before reading anything off it. This REPLACES the assert that stood at this entry.
                    That assert was right that the walk must not read @@toPrimitive off a concolic — it was wrong
                    about the remedy, which is to short-circuit BEFORE the read in ONE place rather than have
-                   eighteen operators each remember to ask js_toprim_operand first. The operators that DO have
+                   eighteen operators each remember to exclude a concolic first. The operators that DO have
                    concolic semantics (.add, .cmp, .rel) now reach them through a coercion site; the ones that
                    do not crash at the conversion boundary, which names itself. */
                 if (js_value_is_concolic(tp->obj)) {
@@ -33970,7 +33958,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            a citation one level up. The sub-number is written rather than the list being named
                            in the spec's own words because 1.b holds exactly one list — checked, not assumed;
                            where a step holds several, the list gets named instead. */
-                        if (js_toprim_operand(ret_val)) {
+                        if ((JS_VALUE_GET_TAG(ret_val) == JS_TAG_OBJECT)) {
                             JS_FreeValue(ctx, ret_val);
                             js_toprim_abandon(ctx, tp);
                             JS_ThrowTypeError(ctx, "toPrimitive");
@@ -33979,9 +33967,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(toprim_deliver);
                     }
                     /* OrdinaryToPrimitive step 3.b.ii, "If result is not an Object, return result": unknown input
-                       is not an ordinary Object (js_toprim_operand), so a method answering one, such as
+                       is not an ordinary Object (its tag is JS_TAG_CONCOLIC), so a method answering one, such as
                        Array.prototype.toString's join over an unknown element, has answered the primitive. */
-                    if (!js_toprim_operand(ret_val))
+                    if (!(JS_VALUE_GET_TAG(ret_val) == JS_TAG_OBJECT))
                         JUMP(toprim_deliver);
                     JS_FreeValue(ctx, ret_val);   /* an object result: fall through to the next method */
                     ret_val = JS_UNINITIALIZED;
@@ -44677,8 +44665,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        survive a suspension; reloading from the stack is restoring state, not re-executing. */
                     op1 = sp[-2];
                     op2 = sp[-1];
-                    if (js_toprim_operand(op1) || js_toprim_operand(op2)) {
-                        ir.tp_slot = js_toprim_operand(op1) ? -2 : -1;
+                    if ((JS_VALUE_GET_TAG(op1) == JS_TAG_OBJECT) || (JS_VALUE_GET_TAG(op2) == JS_TAG_OBJECT)) {
+                        ir.tp_slot = (JS_VALUE_GET_TAG(op1) == JS_TAG_OBJECT) ? -2 : -1;
                         ir.tp_hint = HINT_NONE;
                         /* OP_add is one byte; OP_add_loc carries its local index, so its own byte is one
                            further back. Both are read from the bytecode, not carried in a C local. */
@@ -44870,13 +44858,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                loop in that method preempts in an activation with no flow base. Coerce the LEFT object operand on
                the tramp and continue at do_arith_after_left, where the right operand is coerced by the same
                path, in spec order. Every opcode reaching this label is one byte, so `pc - 1` is its own byte. */
-            if (js_toprim_operand(sp[-2])) {
+            if ((JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT)) {
                 ir.tp_slot = -2; ir.tp_hint = HINT_NUMBER; ir.tp_op_byte = pc - 1;
                 ir.tp_resume_at = TPR_ARITH_AFTER_LEFT;
                 JUMP(do_toprim_tramp);
             }
         do_arith_after_left:
-            if (js_toprim_operand(sp[-1])) {
+            if ((JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT)) {
                 /* These operators are ToNumeric(lhs) THEN ToNumeric(rhs), and ToNumeric is ToPrimitive plus the
                    numeric conversion — so the LEFT operand's conversion must COMPLETE before the right is touched
                    at all. Interleaving the two ToPrimitives (which is right for `+`, whose two ToPrimitives do
@@ -44910,7 +44898,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                there was no such place — the retry re-entered the opcode only to reach its own copy of it. The
                shape is binary_arith_slow's, one label owning the family's slow path. */
             sf->cur_pc = pc;
-            if (js_toprim_operand(sp[-1])) {
+            if ((JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT)) {
                 ir.tp_slot = -1; ir.tp_hint = HINT_NUMBER; ir.tp_op_byte = pc - 1;
                 ir.tp_resume_at = TPR_UNARY_AFTER_COERCE;
                 JUMP(do_toprim_tramp);
@@ -45067,7 +45055,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    instead, where the family's coercion can park it. */
                 *sp++ = js_dup(*pv);
                 sf->cur_pc = pc;
-                if (js_toprim_operand(sp[-1])) {
+                if ((JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT)) {
                     ir.tp_slot = -1; ir.tp_hint = HINT_NUMBER; ir.tp_op_byte = pc - 2;
                     ir.tp_resume_at = TPR_UNARY_LOC_AFTER_COERCE;
                     JUMP(do_toprim_tramp);
@@ -45189,13 +45177,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        never reached them.
                        Every opcode reaching this label is one byte, so `pc - 1` is its own byte. */
                     sf->cur_pc = pc;
-                    if (js_toprim_operand(sp[-2])) {
+                    if ((JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT)) {
                         ir.tp_slot = -2; ir.tp_hint = HINT_NUMBER; ir.tp_op_byte = pc - 1;
                         ir.tp_resume_at = TPR_LOGIC_AFTER_LEFT;
                         JUMP(do_toprim_tramp);
                     }
                 do_logic_after_left:
-                    if (js_toprim_operand(sp[-1])) {
+                    if ((JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT)) {
                         /* ToNumeric(lhs) must COMPLETE before the rhs is touched (the same ordering rule the
                            arithmetic label spells out). The left is already primitive here, so this conversion
                            runs no user code — it only throws. A CONCOLIC left is neither primitive nor an
@@ -45276,8 +45264,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     break;
                 }
                 if (chint >= 0
-                    && (js_toprim_operand(sp[-2]) || js_toprim_operand(sp[-1]))) {
-                    ir.tp_slot = js_toprim_operand(sp[-2]) ? -2 : -1;
+                    && ((JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) || (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT))) {
+                    ir.tp_slot = (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) ? -2 : -1;
                     ir.tp_hint = chint;
                     ir.tp_op_byte = pc - 1;
                     ir.tp_resume_at = TPR_CMP_AFTER_COERCE;
@@ -45293,7 +45281,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    user code and step 11 then coerces the object anyway. */
                 if (chint == HINT_LOOSE_EQ) {
                     int lt1 = JS_VALUE_GET_TAG(sp[-2]), lt2 = JS_VALUE_GET_TAG(sp[-1]);
-                    bool lo1 = js_toprim_operand(sp[-2]), lo2 = js_toprim_operand(sp[-1]);
+                    bool lo1 = (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT), lo2 = (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT);
                     int lother = lo1 ? lt2 : lt1;
                     if (lo1 != lo2
                         && (tag_is_number(lother) || tag_is_string(lother)
@@ -45527,7 +45515,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             case JS_TAG_OBJECT:
                 /* An unknown is what §7.1.1 ToPrimitive answers for itself (do_toprim_step), so it is the key
                    already; a tag test alone would coerce it again on every resume and never retire the opcode. */
-                if (!js_toprim_operand(sp[-1])) break;
+                if (!(JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT)) break;
                 sf->cur_pc = pc; ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
                 ir.tp_resume_at = TPR_PROPKEY; JUMP(key_toprim);
             default:
@@ -45557,7 +45545,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 break;
             case JS_TAG_CONCOLIC:
             case JS_TAG_OBJECT:
-                if (!js_toprim_operand(sp[-1])) break;   /* an unknown is its own key, as above */
+                if (!(JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT)) break;   /* an unknown is its own key, as above */
                 sf->cur_pc = pc; ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
                 ir.tp_resume_at = TPR_PROPKEY2; JUMP(key_toprim);
             default:

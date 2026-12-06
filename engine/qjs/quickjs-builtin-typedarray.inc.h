@@ -1251,7 +1251,7 @@ static void js_ta_slice_visit(JSContext *ctx, void *st, JSStepVisit *v)
 static bool ta_slice_toprim(JSTASlice *s, int i, JSValue **out_cb, int *out_argc)
 {
     JSValueConst v = step_arg(&s->hdr, i);
-    if (!js_toprim_operand(v))
+    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT)
         return false;                   /* a primitive, or an unknown, whose coercion is TASLICE_RANGE's */
     s->hdr.cb_coerce[0] = (JSValue)v;   /* borrowed: hdr.argv holds the reference */
     *out_cb = s->hdr.cb_coerce; *out_argc = HINT_NUMBER;

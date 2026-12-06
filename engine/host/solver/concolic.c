@@ -13353,7 +13353,7 @@ void concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     int havb = cb ? concolic_example_present(b) && example_operable(exb) : 1;
     JSValue example = JS_UNDEFINED;
     /* A concrete operand is a primitive by the time it reaches here: §7.1.1 over a raw Object runs the page's
-       valueOf/toString, which belongs on the ToPrimitive trampoline (js_toprim_operand / do_toprim_tramp)
+       valueOf/toString, which belongs on the ToPrimitive trampoline (do_toprim_tramp)
        before the arm is chosen — `x + {valueOf(){return 5}}` is an addition. */
     DCHECK((ca || example_operable(exa)) && (cb || example_operable(exb)),
            "§13.15.3 steps 1.a and 1.b ToPrimitive both operands first, and a CONCRETE operand reached the "
