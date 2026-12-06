@@ -247,7 +247,15 @@ export function curlImpersonate(store) {
   const deps = readdirSync(join(tmp, "lib", "deps")).filter((f) => f.endsWith(".a") || f.endsWith(".lib"));
   if (deps.length === 0) throw new Error("[curl-impersonate] the install wrote no dependency archives");
   /* A pin moves the tree, so the stored line names the dependency directory `@deps`, which `answer` resolves. */
-  const line = priv[1].replace(/\$\{libdir\}\/curl-impersonate/g, "@deps").trim().split(/\s+/);
+  /* `-l<name>` is `<name>.lib` to MSVC's link and `lib<name>.a` to a Unix linker; a dependency archive the
+     superbuild wrote under the other spelling (its zlib is `libzs.lib` on Windows) is named by its path. */
+  const spelled = (n) => (os.lib.endsWith(".lib") ? n + ".lib" : "lib" + n + ".a");
+  const line = priv[1].replace(/\$\{libdir\}\/curl-impersonate/g, "@deps").trim().split(/\s+/).map((l) => {
+    const n = /^-l(.+)$/.exec(l)?.[1];
+    if (n === undefined || deps.includes(spelled(n))) return l;
+    const other = ["lib" + n + ".lib", n + ".lib", "lib" + n + ".a"].find((f) => deps.includes(f));
+    return other === undefined ? l : "@deps/" + other;
+  });
   for (const l of line)
     if (isAbsolute(l) || /^[A-Za-z]:[\\/]/.test(l) || (l.startsWith("-L") && l !== "-L@deps"))
       throw new Error("[curl-impersonate] Libs.private names " + l + ", outside the tree");
