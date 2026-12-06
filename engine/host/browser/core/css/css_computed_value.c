@@ -39,6 +39,8 @@
 #include "core/css/css_property_applies.h"
 #include "core/css/css_property_id.h"
 #include "core/css/css_shorthand.h"
+#include "core/css/css_value_parse.h"
+#include "core/css/css_serialize.h"
 #include "core/css/css_syntax_match.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_individual_transform.h"
@@ -2898,6 +2900,67 @@ static char *css_cv_opacity(lxb_dom_element_t *el, char *spec)
 /* An inherited SVG 2 §13 property's value where its specified value is invalid at computed-value time (css-values-5
    "Resolving in Properties": the property computes as `unset`): the parent's computed value, or the initial
    value at the root. CONSUMES `spec`. */
+static bool css_cv_mentions_currentcolor(const char *spec);
+
+/* SVG 2 §13.2's `<paint>`: `Computed value: as specified, but with <color> values computed and <url> values made
+   absolute`. The colour, or a URL's fallback colour, is resolved in the element's used colour scheme as CSS
+   Color 4 §15 computes a colour, so a descendant inherits the colour and not a light-dark() or system colour to
+   re-resolve; `currentcolor` computes to itself and svg_paint resolves it against the element using it. Chrome
+   155 reads `stroke: url(#g) red` back as `url("#g") rgb(255, 0, 0)` (paint5-chrome/paint-chrome155.txt).
+   CONSUMES `spec`.
+   Named residual: the URL is not made absolute against the style sheet's base. The next diff resolves it when
+   the cascade carries each declaration's base URL. Its absence shows as `stroke: url(pat.svg#p)` reading back
+   relative where Chrome reads an absolute URL. */
+static char *css_cv_svg_paint(lxb_dom_element_t *el, CssPropertyId id, char *spec)
+{
+    const lxb_css_property_fill_t *paint;
+    const lxb_css_rule_declaration_t *d;
+    CssColor current, *cur = NULL, c;
+    char text[CSS_COLOR_FUNCTION_MAX], *url = NULL, *out;
+    size_t keep = 0, n;
+    CssValueParse vp;
+    bool ok;
+
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, id == CSS_PROPERTY_FILL ? LXB_CSS_PROPERTY_FILL : LXB_CSS_PROPERTY_STROKE, spec,
+                        strlen(spec));
+    DCHECKF(d != NULL, "`%s: %s`: a <paint> the cascade carries does not parse back through lexbor's own row",
+            css_property_name(id), spec);
+    paint = d != NULL ? d->u.fill : NULL;
+    if (paint == NULL || !(paint->type == LXB_CSS_VALUE__COLOR ||
+                           (paint->type == LXB_CSS_VALUE__URL && paint->fallback == LXB_CSS_VALUE__COLOR)) ||
+        paint->color.type == LXB_CSS_VALUE_CURRENTCOLOR) {
+        css_value_parse_end(&vp);
+        return spec;
+    }
+    /* A URL with a fallback keeps the URL, serialized by CSSOM §2.1, before the computed colour. */
+    if (paint->type == LXB_CSS_VALUE__URL) {
+        url = css_serialize_url((const char *)paint->url.data, paint->url.length);
+        keep = strlen(url) + 1;
+    }
+    if (css_cv_mentions_currentcolor(spec) && css_used_color(el, "color", &current)) cur = &current;
+    ok = css_color_resolve_parsed(&paint->color, cur, css_element_color_scheme(el), &c);
+    css_value_parse_end(&vp);
+    DCHECKF(ok, "`%s`: a <paint>'s colour lexbor typed does not resolve to a colour", spec);
+    if (!ok) {
+        free(url);
+        return spec;
+    }
+    if (c.space == CSS_COLOR_SPACE_SRGB) css_color_serialize_srgb(&c, text);
+    else css_color_serialize_function(&c, text);
+    n = strlen(text);
+    out = lexbor_malloc(keep + n + 1);
+    CHECK(out != NULL, "cssom: OOM deriving a computed <paint>");
+    if (url != NULL) {
+        memcpy(out, url, keep - 1);
+        out[keep - 1] = ' ';
+    }
+    memcpy(out + keep, text, n + 1);
+    free(url);
+    free(spec);
+    return out;
+}
+
 static char *css_cv_svg_unset(lxb_dom_element_t *el, const char *name, char *spec)
 {
     lxb_dom_element_t *parent = css_parent_element(el);
@@ -3500,15 +3563,11 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_TEXT_DECORATION_LINE:
     case CSS_PROPERTY_TEXT_DECORATION_STYLE:
         return spec;
-    /* SVG 2 §13.4.2, §13.5.4 and §13.5.5: `Computed value: as specified` for the three keyword rows and for
-       stroke-miterlimit's `<number>`.
-       §13.2's `<paint>` is `Computed value: as specified, but with <color> values computed and <url> values made
-       absolute`; its colour is read through core/css/css_paint.h by the painter and the resolved value.
-       Named residual: the URL stays as specified. The next diff resolves a relative URL against the base of the
-       style sheet that declared it, as background-image needs too. Its absence shows as getComputedStyle answering
-       `url("pat.svg#p")` where Chrome answers the absolute URL; a fragment-only URL Chrome also keeps. */
     case CSS_PROPERTY_FILL:
     case CSS_PROPERTY_STROKE:
+        return css_cv_svg_paint(el, id, spec);
+    /* SVG 2 §13.4.2, §13.5.4 and §13.5.5: `Computed value: as specified` for the three keyword rows and for
+       stroke-miterlimit's `<number>`. */
     case CSS_PROPERTY_FILL_RULE:
     case CSS_PROPERTY_STROKE_LINECAP:
     case CSS_PROPERTY_STROKE_LINEJOIN:

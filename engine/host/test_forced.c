@@ -32280,6 +32280,9 @@ TF_UNIT void probes_colorscheme(const char *js, Probe *tab, int *n) {
     fold_row(&ih_tt, &ih_why, CS_IS("kc", "rgb7_8_9"),
              "CSS Color 4 §15.5: an inherited `currentcolor` border colour is not resolved against the child's "
              "own `color`");
+    fold_row(&ih_tt, &ih_why, CS_IS("fc", "rgb0_0_255") && CS_IS("fs", "url#grgb0_0_255"),
+             "SVG 2 §13.2: a <paint> colour, or a URL's fallback colour, is not computed in the declaring dark "
+             "element, so a light child re-resolves the inherited light-dark()");
     fold_row(&ih_tt, &ih_why, CS_IS("lc", "rgb255_255_255"),
              "CSS Color 4 §15: a light-scheme element does not inherit the dark page's resolved `color`");
     fold_row(&us_tt, &us_why, reached, nr);

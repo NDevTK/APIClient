@@ -4,9 +4,10 @@
    resolved in their dark parent; `#l` reads the system colours in a light scheme and inherits the dark page's
    `color`; `#d`, `#b` and `#n` are an `only`, a two-scheme and an unsupported-scheme support; `#vc` substitutes
    a light-dark() and resolves it in its own scheme; `#kc` inherits `currentcolor` as the keyword; `#s` is the
-   property's serialization. Every expected value is Chrome for Testing 155.0.8059.84's on this page under a
-   light preference (css6-chrome/cs-light-pref.txt). One of test_forced.c's exploring documents (its TF_DOCS
-   table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
+   property's serialization; `#fc` inherits SVG 2 §13.2 `<paint>` colours resolved in its dark parent. Every
+   expected value is Chrome for Testing 155.0.8059.84's on this page under a light preference
+   (css6-chrome/cs-light-pref.txt). One of test_forced.c's exploring documents (its TF_DOCS table). It ends
+   with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_COLORSCHEME_H
 #define ENGINE_HOST_FIXTURE_COLORSCHEME_H
 #ifndef TF_CANVAS_INK
@@ -23,13 +24,15 @@ static const char HTML_COLORSCHEME[] =
     "<div id=v style=\"color-scheme:light;--x:light-dark(rgb(1, 2, 3), rgb(4, 5, 6))\"><div id=vc style=\"color-scheme:dark;color:var(--x)\"></div></div>"
     "<div id=k style=\"color-scheme:dark;border-top-color:currentcolor\"><div id=kc style=\"color-scheme:light;color:rgb(7, 8, 9);border-top-color:inherit\"></div></div>"
     "<div id=s style=\"color-scheme:only light dark\"></div>"
+    "<div id=f style=\"color-scheme:dark;fill:light-dark(red, blue);stroke:url(#g) light-dark(red, blue)\"><div id=fc style=\"color-scheme:light\"></div></div>"
     "<script>"
     "function g(id, p) { return getComputedStyle(document.getElementById(id))[p].replace(/[ ()]/g, '').replace(/,/g, '_'); }"
     "var q = '/api/colorscheme?r=' + getComputedStyle(document.documentElement).color.replace(/[ ()]/g, '').replace(/,/g, '_') +"
     "  '&c=' + g('c', 'color') + '&ci=' + g('ci', 'color') + '&lb=' + g('l', 'backgroundColor') + '&lt=' + g('l', 'borderTopColor') +"
     "  '&lc=' + g('l', 'color') + '&d=' + g('d', 'backgroundColor') + '&b=' + g('b', 'backgroundColor') + '&n=' + g('n', 'backgroundColor') +"
     "  '&vc=' + g('vc', 'color') + '&kc=' + g('kc', 'borderTopColor') + '&ss=' + document.getElementById('s').style.colorScheme.replace(/ /g, '_') +"
-    "  '&sc=' + getComputedStyle(document.getElementById('s')).colorScheme.replace(/ /g, '_');"
+    "  '&sc=' + getComputedStyle(document.getElementById('s')).colorScheme.replace(/ /g, '_') +"
+    "  '&fc=' + g('fc', 'fill') + '&fs=' + g('fc', 'stroke').replace(/\"/g, '');"
     "fetch(q);</script>"
     TF_CANVAS_INK
     "</body></html>";

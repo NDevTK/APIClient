@@ -83,6 +83,12 @@ bool css_color_parse(const char *text, size_t len, CssColor *out);
 bool css_color_parse_in(const char *text, size_t len, const CssColor *current, CssColorScheme scheme,
                         CssColor *out);
 
+/* §4.5's step 2 over a `<color>` lexbor's grammar already parsed (a component of a larger value, such as SVG 2
+   §13.2's `<paint>`), with css_color_parse_in's context. False for a CSS-wide keyword, which is no colour. */
+struct lxb_css_value_color;
+bool css_color_resolve_parsed(const struct lxb_css_value_color *c, const CssColor *current, CssColorScheme scheme,
+                              CssColor *out);
+
 /* CSS Color 4 §10.1's `<predefined-rgb> | <xyz-space>` keyword `name`, ASCII case-insensitively, as the space
    it names. False for any other ident, the lab family and the polar spaces included. */
 bool css_color_space_by_name(const char *name, size_t len, CssColorSpace *out);

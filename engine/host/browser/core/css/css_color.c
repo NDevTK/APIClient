@@ -583,6 +583,13 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, const CssColor *cu
     return false;
 }
 
+bool css_color_resolve_parsed(const lxb_css_value_color_t *c, const CssColor *current, CssColorScheme scheme,
+                              CssColor *out)
+{
+    DCHECK(c != NULL && out != NULL, "css color: a parsed colour was resolved from nothing or into nowhere");
+    return css_color_to_used(c, current, scheme, out);
+}
+
 /* ---- the lexbor-driven reader --------------------------------------------------------------------------- */
 
 /* CSSOM §6.7.1 "Parsing CSS Values" for the `color` property, whose grammar is `<color>`: lexbor's value parse,
