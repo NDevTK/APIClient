@@ -4,8 +4,9 @@
 //! §4.5 HTTP-redirect fetch, §4.6 HTTP-network-or-cache fetch over host/modules/http_cache, §4.7's storing of
 //! `Set-Cookie`, and §4.8 CORS-preflight fetch with §4.9's cache, over HTTP(S) only. Who answers an act is the
 //! egress decision's answerer: the person's instance's acts (the observed world's) are fetched; a solving
-//! instance's re-execution of one, and a forced world's request identical to one, are answered from that act's
-//! record; a replay never reaches the zone (solver/engine.c's reply_trail_recorded).
+//! instance's re-execution of one is answered from the person's record of it, and the tool's act identical to
+//! one already sent from that send's record; a replay never reaches the zone (solver/engine.c's
+//! reply_trail_recorded).
 
 //!
 //! Named residual. Not covered: §4.3 Scheme fetch for non-HTTP(S) schemes, §2.10's opaque-response blocking
@@ -238,7 +239,7 @@ fn jar_uri(u: &Url) -> Uri<'_> {
     }
 }
 
-/// What one hop is answered with: a reply from the network, the HTTP cache or an observed answer's record.
+/// What one hop is answered with: a reply from the network, the HTTP cache or an earlier answer's record.
 #[derive(Clone, Debug)]
 struct Answer {
     status: u16,
@@ -271,9 +272,9 @@ impl Answer {
 /// One act: a hop's request as composed from the page's request and the zone's record of its document, before
 /// Fetch §4.6 HTTP-network-or-cache fetch appends what the zone's own state answers when the request is sent (the
 /// `Cookie` header from the one store, the HTTP cache's validators), and whether credentials are included, the
-/// credential-state signal. An observed answer's record answers a request whose act is equal in every field
-/// (CLAUDE.md's "a forced world's request identical to one the unforced run had answered is served from that
-/// answer's record"); a re-execution composes the same act whatever the store holds when it asks.
+/// credential-state signal. It is the zone's one request identity: an act equal in every field to one already
+/// sent is answered from that answer's record and never sent again; a re-execution composes the same act
+/// whatever the store holds when it asks.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Act {
     request: Request,
@@ -667,7 +668,7 @@ struct Out {
 }
 
 /// An exchange waiting to start: on a key another observed send is writing (the HTTP cache's lock), or on an
-/// identical observed send whose answer it is to be answered from.
+/// identical send that is out, whose answer it is to be answered from.
 struct Parked {
     fetch: FetchId,
     leg: Leg,
@@ -691,8 +692,9 @@ pub struct ZoneFetch {
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
-    /// Every request the observed world made, as composed, with the answer it was given.
-    observed: Vec<(Act, Answer)>,
+    /// Every act that was sent, or answered from the observed world's HTTP cache, with whose act it was and the
+    /// newest answer it was given; the person's answer is kept over the tool's.
+    answers: HashMap<Act, (Answerer, Answer)>,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
     /// Every request solving worlds asked that the egress decision refused, one per identity, in the order each
@@ -709,8 +711,8 @@ pub struct ZoneFetch {
     sends: HashMap<u64, Out>,
     /// Exchanges waiting on a key another observed send is writing.
     by_key: HashMap<Key, Vec<Parked>>,
-    /// Forced exchanges waiting on an identical observed send that is out.
-    behind_observed: Vec<Parked>,
+    /// The tool's exchanges waiting on an identical send that is out.
+    behind_send: Vec<Parked>,
     /// Re-executions of observed-world acts the person's instance has not performed yet.
     awaiting_observed: Vec<Parked>,
     /// Fetches that ended since `take_finished`.
@@ -728,7 +730,7 @@ impl ZoneFetch {
             jar: Jar::new(),
             cache: HttpCache::new(),
             preflights: PreflightCache::new(),
-            observed: Vec::new(),
+            answers: HashMap::new(),
             passive: Vec::new(),
             refused: Vec::new(),
             refused_at: HashMap::new(),
@@ -738,7 +740,7 @@ impl ZoneFetch {
             fetches: BTreeMap::new(),
             sends: HashMap::new(),
             by_key: HashMap::new(),
-            behind_observed: Vec::new(),
+            behind_send: Vec::new(),
             awaiting_observed: Vec::new(),
             finished: Vec::new(),
         }
@@ -1095,15 +1097,15 @@ impl ZoneFetch {
                     }
                     None => Answer::of_reply(&reply),
                 };
+                self.keep_answer(&out.x, &a);
                 if out.x.answerer == Answerer::Person {
-                    self.observed.push((out.x.act.clone(), a.clone()));
                     let answered = PassiveOutcome::Answered {
                         status: a.status,
                         from: "network",
                     };
                     self.record_passive(out.fetch, out.leg, &out.x, answered);
-                    self.release_behind(net, &out.x.act);
                 }
+                self.release_behind(net, &out.x.act);
                 self.answered(net, out.fetch, out.leg, Ok((a, Some(reply))));
             }
             Err(e) => self.failed(net, out.fetch, out.leg, out.x, out.cached, e),
@@ -1131,8 +1133,8 @@ impl ZoneFetch {
                 SendError::Refused(why) | SendError::Network(why) => why.clone(),
             };
             self.record_passive(id, leg, &x, PassiveOutcome::NetworkError(why));
-            self.release_behind(net, &x.act);
         }
+        self.release_behind(net, &x.act);
         let stop = match e {
             SendError::Refused(why) => Stop::NetworkError {
                 how: "answered-locally",
@@ -1156,11 +1158,37 @@ impl ZoneFetch {
         }
     }
 
-    /// The exchanges of the observed `act`, started again now it was answered or failed: forced ones behind its
-    /// send, and re-executions that waited for the person's instance to perform it.
+    /// `a`, the answer to exchange `x`, kept as `x`'s act's record: the person's replaces any, and the tool's is
+    /// kept only where no answer is.
+    fn keep_answer(&mut self, x: &Exchange, a: &Answer) {
+        debug_assert!(
+            x.answerer != Answerer::Record,
+            "a re-execution's act was sent; the person's record answers it and it never leaves"
+        );
+        match self.answers.get(&x.act) {
+            Some((Answerer::Person, _)) if x.answerer != Answerer::Person => {}
+            _ => {
+                self.answers.insert(x.act.clone(), (x.answerer, a.clone()));
+            }
+        }
+    }
+
+    /// The record that answers exchange `x`, the tool's or a re-execution, if one does: the person's answer to its
+    /// act answers both, and the tool's own answer answers only the tool.
+    fn recorded_for(&self, x: &Exchange) -> Option<Answer> {
+        match self.answers.get(&x.act) {
+            Some((by, a)) if *by == Answerer::Person || x.answerer == Answerer::Tool => {
+                Some(a.clone())
+            }
+            Some(_) | None => None,
+        }
+    }
+
+    /// The exchanges of `act`, started again now its send was answered or failed: the tool's behind that send,
+    /// and re-executions that waited for the person's instance to perform it, which wait again until it has.
     fn release_behind(&mut self, net: &mut NetProcess, act: &Act) {
         let mut now = Vec::new();
-        for list in [&mut self.behind_observed, &mut self.awaiting_observed] {
+        for list in [&mut self.behind_send, &mut self.awaiting_observed] {
             let (these, later): (Vec<Parked>, Vec<Parked>) = std::mem::take(list)
                 .into_iter()
                 .partition(|p| p.x.act == *act);
@@ -1200,29 +1228,22 @@ impl ZoneFetch {
         !self.awaiting_observed.is_empty()
     }
 
-    /// One exchange started, as its answerer says. A solving instance's act identical to one the observed world
-    /// had answered is answered from that answer's record (the newest where the observed world asked it more than
-    /// once), or once an identical observed send that is out is answered; a re-execution otherwise waits for the
-    /// person's instance to perform it. The person's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its
+    /// One exchange started, as its answerer says. An act identical to one already answered is never sent
+    /// again: the tool's is answered from that answer's record, the person's or the tool's own, or once an
+    /// identical send that is out is answered; a re-execution is answered only from the person's record, and
+    /// otherwise waits for the person's instance to perform it. The person's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its
     /// fields composed with the HTTP cache's validators, and is recorded; the tool's admitted act by the network
     /// alone, the observed world's cache neither read nor written.
     fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, x: Exchange) {
         if x.answerer != Answerer::Person {
-            let recorded = self
-                .observed
-                .iter()
-                .rev()
-                .find(|(act, _)| *act == x.act)
-                .map(|(_, a)| a.clone());
-            if let Some(a) = recorded {
+            if let Some(a) = self.recorded_for(&x) {
                 return self.answered(net, id, leg, Ok((a, None)));
             }
-            if self
-                .sends
-                .values()
-                .any(|o| o.x.answerer == Answerer::Person && o.x.act == x.act)
-            {
-                self.behind_observed.push(Parked { fetch: id, leg, x });
+            if self.sends.values().any(|o| {
+                o.x.act == x.act
+                    && (o.x.answerer == Answerer::Person || x.answerer == Answerer::Tool)
+            }) {
+                self.behind_send.push(Parked { fetch: id, leg, x });
                 return;
             }
             // Named residual. Not covered: the trunk's other nondeterministic inputs answered from the person's
@@ -1276,7 +1297,7 @@ impl ZoneFetch {
         {
             Plan::Stored(stored) => {
                 let a = Answer::of(stored);
-                self.observed.push((x.act.clone(), a.clone()));
+                self.keep_answer(&x, &a);
                 let answered = PassiveOutcome::Answered {
                     status: a.status,
                     from: "http-cache",
@@ -2003,6 +2024,44 @@ mod tests {
             facts: r.facts.clone(),
             vector: r.vector,
         }
+    }
+
+    fn exchange(answerer: Answerer) -> Exchange {
+        Exchange {
+            act: Act {
+                request: request(&[]),
+                credentialed: true,
+            },
+            answerer,
+            refusal: None,
+            key: None,
+            partition: String::new(),
+            hop: 0,
+        }
+    }
+
+    fn answer(status: u16) -> Answer {
+        Answer {
+            status,
+            headers: Vec::new(),
+            body: Vec::new(),
+        }
+    }
+
+    /// An act already answered is answered from that record: the tool's answer serves the tool's identical act
+    /// and never a re-execution, and the person's answer serves both and is never replaced by the tool's.
+    #[test]
+    fn an_answered_act_is_never_sent_again() {
+        let mut z = zone_fetch();
+        let (tool, replay) = (exchange(Answerer::Tool), exchange(Answerer::Record));
+        assert!(z.recorded_for(&tool).is_none());
+        z.keep_answer(&tool, &answer(201));
+        assert_eq!(z.recorded_for(&tool).map(|a| a.status), Some(201));
+        assert!(z.recorded_for(&replay).is_none());
+        z.keep_answer(&exchange(Answerer::Person), &answer(200));
+        z.keep_answer(&tool, &answer(202));
+        assert_eq!(z.recorded_for(&tool).map(|a| a.status), Some(200));
+        assert_eq!(z.recorded_for(&replay).map(|a| a.status), Some(200));
     }
 
     /// A refused request is kept once per act and refusing value: a repeat is a sighting, a new judgement a
