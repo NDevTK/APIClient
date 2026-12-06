@@ -227,8 +227,9 @@ background: #f1f3f4; }\
 .pager { width: 24px; height: 22px; line-height: 22px; text-align: center; color: #3c4043; }\
 .pager.off { color: #bdc1c6; }";
 
-/// The panel's document with `slots` row slots, whose elements the records of `records` name by ID. The foot
-/// follows the slots, so it stands below the last row shown.
+/// The panel's document with `slots` row slots, whose elements the records of `records` name by ID. The list
+/// and the detail, which takes the chips' place too, are as tall as the slots, so the foot stands at the
+/// panel's bottom whatever either shows.
 pub fn document(slots: usize) -> String {
     let chips = |id: &str, chips: &mut dyn Iterator<Item = (&str, &str, &str)>| {
         let mut s = format!("<div id=\"{id}\" class=\"chips\">");
@@ -272,8 +273,13 @@ pub fn document(slots: usize) -> String {
         ));
     }
     rows.push_str("</div>");
+    let list = slots as u32 * ROW;
+    let heights = format!(
+        "#list {{ height: {list}px; overflow: hidden; }}#detail {{ height: {}px; overflow: hidden; }}",
+        list + CHIPS
+    );
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}</style></head>\
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}{heights}</style></head>\
          <body><div id=\"head\"><div id=\"tabs\"><div id=\"tab-surface\" \
          class=\"tab on\" data-intent=\"tab-surface\">Surface</div><div id=\"tab-egress\" class=\"tab\" \
          data-intent=\"tab-egress\">Egress</div></div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
