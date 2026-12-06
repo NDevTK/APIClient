@@ -168,10 +168,24 @@ static lxb_dom_node_t *po_next(lxb_dom_node_t *n, lxb_dom_node_t *root, bool ski
    single walk with a predicate on top would have to answer both, and it would answer whichever one its author
    had in mind. */
 typedef enum {
-    PO_SET_IN_FLOW_BLOCK,  /* CSS 2.1 §E.2 steps 4 and 7: "all its in-flow, non-positioned, block-level descendants" */
+    PO_SET_IN_FLOW_BLOCK,  /* CSS 2.1 §E.2 step 4: "all its in-flow, non-positioned, block-level descendants" */
+    PO_SET_IN_FLOW_CONTENT, /* step 7: the same descendants' content, which `po_offers_content` picks */
     PO_SET_FLOAT,          /* CSS 2.1 §E.2 step 5: "All non-positioned floating descendants, in tree order" */
     PO_SET_POSITIONED      /* CSS 2.1 §E.2 steps 3, 8 and 9: every positioned descendant, for the caller to split */
 } PoSet;
+
+/* Whether CSS 2.1 §E.2's step 7 offers `el`'s content: a block-level replaced element's, or the line boxes of a
+   block container. A table box has none (CSS 2.1 §9.2.1 "Block-level elements and block boxes": "Except for
+   table boxes ... a block-level box is also a block container box"), nor has a row, row group or column; a cell
+   does ("non-replaced table cells are block containers but not block-level boxes"), and is offered in the
+   table's place in tree order, as Chrome paints a cell's text. */
+static bool po_offers_content(lxb_dom_element_t *el)
+{
+    TableBoxKind k = table_box_kind(css_computed_display(el));
+
+    if (table_box_kind_generates_table_box(k)) return false;
+    return !table_box_kind_is_internal(k) || k == TABLE_BOX_CELL;
+}
 
 static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
 {
@@ -226,12 +240,13 @@ static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
             skip = forms;
             break;
         case PO_SET_IN_FLOW_BLOCK:
+        case PO_SET_IN_FLOW_CONTENT:
             if (forms || positioned || layer == STACKING_LAYER_FLOAT) skip = true;
             else if (layer == STACKING_LAYER_INLINE) skip = paint_order_inline_kind(el) == PAINT_INLINE_ATOMIC;
             /* CSS 2.1 §9.9.1's layer 3 is "in-flow, non-positioned" and non-inline-level, which is the
                COARSER bucket: CSS 2.1 §E.2's step 4 says "block-level", and CSS 2.1 §17.2's internal table
                boxes are neither that nor a layer of their own. See po_is_internal_table_box. */
-            else report = !po_is_internal_table_box(el);
+            else report = set == PO_SET_IN_FLOW_BLOCK ? !po_is_internal_table_box(el) : po_offers_content(el);
             break;
         case PO_SET_FLOAT:
             if (forms || positioned) skip = true;
@@ -667,7 +682,7 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
             break;
         case PO_CTX_BLOCKS:
             /* Step 4: "For all its in-flow, non-positioned, block-level descendants in tree order:" their
-               background and border. The set is kept for step 7, which walks the same set. */
+               background and border. */
             if (!f->built) {
                 po_collect(ce, PO_SET_IN_FLOW_BLOCK, &f->blocks);
                 f->built = true;
@@ -681,6 +696,7 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
                 }
                 goto pushed;
             }
+            po_list_free(&f->blocks);
             f->built = false;
             f->phase = PO_CTX_FLOATS;
             break;
@@ -719,9 +735,16 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
             }
             if (!f->self) {
                 f->self = true;
-                *step = po_content_step(ce);
-                *el = ce;
-                return true;
+                if (po_offers_content(ce)) {
+                    *step = po_content_step(ce);
+                    *el = ce;
+                    return true;
+                }
+            }
+            if (!f->built) {
+                po_collect(ce, PO_SET_IN_FLOW_CONTENT, &f->blocks);
+                f->built = true;
+                f->i = 0;
             }
             if (f->i < f->blocks.n) {
                 d = f->blocks.v[f->i++];
@@ -730,6 +753,7 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
                 return true;
             }
             po_list_free(&f->blocks);
+            f->built = false;
             f->phase = PO_CTX_ZERO;
             break;
         case PO_CTX_DONE:
