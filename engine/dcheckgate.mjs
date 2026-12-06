@@ -104,8 +104,69 @@ function header(line) {
   const m = /(@[-\w.$]+|@"[^"]*")\(/.exec(line);
   const p = paren(line, m.index + m[1].length);
   const group = /#(\d+)/.exec(line.slice(p.end + 1));
-  return { name: m[1], params: p.inner.trim() === "" ? [] : splitTop(p.inner).filter((x) => x !== "..."),
-           group: group ? group[1] : null };
+  const params = p.inner.trim() === "" ? [] : splitTop(p.inner).filter((x) => x !== "...");
+  return { name: m[1], params, group: group ? group[1] : null,
+           paramNames: params.map((q) => new RegExp(`(${VALUE})\\s*$`).exec(q)?.[1] ?? null) };
+}
+
+/* A function body as blocks of instructions, with each value's defining text and each value's users. */
+function parseBody(body) {
+  const blocks = [], byName = new Map(), def = new Map(), uses = new Map();
+  let cur = null;
+  for (let i = 0; i < body.length; i++) {
+    let l = body[i];
+    const label = /^([-\w.$]+|"[^"]*"):/.exec(l);
+    if (label || cur === null) {
+      cur = { name: "%" + (label ? label[1] : "<entry>"), insts: [], at: blocks.length };
+      blocks.push(cur); byName.set(cur.name, cur);
+      if (label) continue;
+    }
+    if (!/^\s+\S/.test(l) || /^\s*;/.test(l)) continue;
+    if (/^\s+switch\b/.test(l) && l.trimEnd().endsWith("["))
+      while (++i < body.length) { l += " " + body[i].trim(); if (/^\s+\]/.test(body[i])) break; }
+    cur.insts.push(l.replace(/, !\w+ !\d+/g, "").replace(/\s*;.*$/, ""));
+  }
+  for (const b of blocks) b.insts.forEach((t, i) => {
+    const d = DEF.exec(t);
+    if (d) def.set(d[1], t.slice(d[0].length).replace(/^(tail |musttail |notail )/, ""));
+    for (const m of (d ? t.slice(d[0].length) : t).matchAll(VALUE_RE)) {
+      if (!uses.has(m[0])) uses.set(m[0], []);
+      uses.get(m[0]).push(b.at + ":" + i);
+    }
+  });
+  return { blocks, byName, def, uses };
+}
+const DEF = new RegExp(`^\\s+(${VALUE})\\s*=\\s*`);
+const opOf = (t) => { const d = DEF.exec(t); return d ? t.slice(d[0].length).replace(/^(tail |musttail |notail )/, "")
+                                                  : t.trim().replace(/^(tail |musttail |notail )/, ""); };
+/* A call's callee and operand list, or null for an instruction that is no call. */
+function callOf(op) {
+  if (!/^call\b/.test(op)) return null;
+  const cm = new RegExp(String.raw`\s(@[-\w.$]+|@"[^"]*"|${VALUE})\(`).exec(op);
+  if (!cm) return { callee: null, args: [], site: null };
+  const p = paren(op, cm.index + cm[0].length - 1), site = /#(\d+)/.exec(op.slice(p.end + 1));
+  return { callee: cm[1], args: splitTop(p.inner), site: site ? site[1] : null };
+}
+/* The pointer a store or an atomic writes through. */
+function writtenPointer(op) {
+  if (/^store\b/.test(op)) return operandValue(splitTop(op.replace(/^store\s+(volatile\s+|atomic\s+)?/, ""))[1]);
+  if (/^(atomicrmw|cmpxchg)\b/.test(op)) return operandValue(splitTop(op.replace(/^\w+\s+(volatile\s+)?(\w+\s+)?/, ""))[0]);
+  return null;
+}
+/* Each value's set of the function's parameter indices it is a pointer derived from, through GEPs, phis, selects
+   and casts (a loaded pointer is a different object, which a callee's `other` effect covers). */
+function derivedFromParams(paramNames, def) {
+  const from = new Map(paramNames.map((p, i) => [p, new Set([i])]));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [v, t] of def) {
+      if (!/^(getelementptr|phi|select|bitcast|addrspacecast)\b/.test(t)) continue;
+      const set = from.get(v) ?? new Set(), n = set.size;
+      for (const m of t.matchAll(VALUE_RE)) for (const i of from.get(m[0]) ?? []) set.add(i);
+      if (set.size > n) { from.set(v, set); grew = true; }
+    }
+  }
+  return from;
 }
 
 /* Reads one module's text and answers its findings, keyed by `file:line`, with the sites its regions cover. */
@@ -114,33 +175,33 @@ async function scan(path) {
   let regions = 0;
   const report = (r, kind, what) => found.push({ site: r.file + ":" + r.line, kind, what });
 
-  function analyze(head, body) {
-    if (!body.some((l) => l.includes(ENTER + "("))) return;
-    const params = new Set(head.params.map((p) => new RegExp(`(${VALUE})\\s*$`).exec(p)?.[1]).filter(Boolean));
-    const blocks = [], byName = new Map();
-    let cur = null;
-    for (let i = 0; i < body.length; i++) {
-      let l = body[i];
-      const label = /^([-\w.$]+|"[^"]*"):/.exec(l);
-      if (label || cur === null) {
-        cur = { name: "%" + (label ? label[1] : "<entry>"), insts: [], at: blocks.length };
-        blocks.push(cur); byName.set(cur.name, cur);
-        if (label) continue;
-      }
-      if (!/^\s+\S/.test(l) || /^\s*;/.test(l)) continue;
-      if (/^\s+switch\b/.test(l) && l.trimEnd().endsWith("["))
-        while (++i < body.length) { l += " " + body[i].trim(); if (/^\s+\]/.test(body[i])) break; }
-      cur.insts.push(l.replace(/, !\w+ !\d+/g, "").replace(/\s*;.*$/, ""));
+  /* Every function's parameters a pointer it writes through may derive from: `direct` by its own stores, and
+     `edges` [param, callee, argument] where a derived pointer is handed on, resolved to a fixpoint at the end.
+     LLVM's own readonly inference cannot answer this: function-attrs applies a call's argument effect to every
+     pointer argument of the call, so a parameter only read beside a local handed to a writer is not readonly. */
+  function summarize(f, g) {
+    const from = derivedFromParams(f.paramNames, g.def);
+    f.direct = new Set(); f.edges = [];
+    for (const b of g.blocks) for (const t of b.insts) {
+      const op = opOf(t), w = writtenPointer(op);
+      if (w !== null) for (const i of from.get(w) ?? []) f.direct.add(i);
+      const c = callOf(op);
+      if (c === null || c.callee === ENTER || c.callee === LEAVE || (c.callee && NO_EFFECT.test(c.callee))) continue;
+      c.args.forEach((a, j) => {
+        for (const i of from.get(operandValue(a)) ?? []) {
+          if (c.callee === null || c.callee.startsWith("%")) f.direct.add(i);
+          else f.edges.push([i, c.callee, j, a]);
+        }
+      });
     }
-    const def = new Map(), uses = new Map();
-    for (const b of blocks) b.insts.forEach((t, i) => {
-      const d = new RegExp(`^\\s+(${VALUE})\\s*=\\s*`).exec(t);
-      if (d) def.set(d[1], t.slice(d[0].length).replace(/^(tail |musttail |notail )/, ""));
-      for (const m of (d ? t.slice(d[0].length) : t).matchAll(VALUE_RE)) {
-        if (!uses.has(m[0])) uses.set(m[0], []);
-        uses.get(m[0]).push(b.at + ":" + i);
-      }
-    });
+  }
+
+  function analyze(f, body) {
+    const g = parseBody(body);
+    summarize(f, g);
+    if (!body.some((l) => l.includes(ENTER + "("))) return;
+    const { blocks, byName, def, uses } = g;
+    const params = new Set(f.paramNames);
     const succ = (t) => [...t.matchAll(new RegExp(`label (${VALUE})`, "g"))].map((m) => m[1]);
     const regionsHere = [];
     for (const b of blocks) b.insts.forEach((t) => {
@@ -174,8 +235,7 @@ async function scan(path) {
         const ops = splitTop(paren(v, v.indexOf("(")).inner);
         return under(operandValue(ops[v.startsWith("getelementptr") ? 1 : 0].replace(/\s+to\s+\S+$/, "")), seen);
       }
-      if (!v.startsWith("%")) return [];
-      if (seen.has(v)) return [];
+      if (!v.startsWith("%") || seen.has(v)) return [];
       seen.add(v);
       if (params.has(v)) return [{ kind: "parameter", name: v }];
       const t = def.get(v);
@@ -189,7 +249,8 @@ async function scan(path) {
       if (/^call\b/.test(t)) return [{ kind: "returned pointer", name: v }];
       return [{ kind: "value", name: v }];
     }
-    /* Whether anything outside every assert region of this function reaches a local, through any derived pointer. */
+    /* Whether a statement outside every assert region of this function reads a local, through any pointer
+       derived from it: a load whose value is used, or a call it is handed to. A store into it reads nothing. */
     const live = new Map();
     function localLive(a) {
       if (live.has(a)) return live.get(a);
@@ -200,7 +261,14 @@ async function scan(path) {
           if (!derived.has(v) && /^(getelementptr|phi|select|bitcast)\b/.test(t) &&
               [...t.matchAll(VALUE_RE)].some((m) => derived.has(m[0]))) { derived.add(v); grew = true; }
       }
-      const answer = [...derived].some((v) => (uses.get(v) ?? []).some((k) => !inAny(k) && !/@llvm\.lifetime\./.test(instAt(k))));
+      const reads = (k) => {
+        const t = instAt(k), op = opOf(t), d = DEF.exec(t);
+        if (/@llvm\.lifetime\./.test(op)) return false;
+        if (/^load\b/.test(op) && !(uses.get(d[1]) ?? []).length) return false;   /* a `(void)x;` */
+        if (/^store\b/.test(op)) return !derived.has(writtenPointer(op));
+        return !/^(getelementptr|phi|select|bitcast)\b/.test(op);
+      };
+      const answer = [...derived].some((v) => (uses.get(v) ?? []).some((k) => !inAny(k) && reads(k)));
       live.set(a, answer);
       return answer;
     }
@@ -210,30 +278,26 @@ async function scan(path) {
       sites.add(r.file + ":" + r.line);
       if (!r.closed) report(r, "unclosed", "its region never reaches its closing marker, so this audit cannot read it");
       for (const key of r.inR) {
-        const t = instAt(key), d = new RegExp(`^\\s+(${VALUE})\\s*=\\s*`).exec(t);
+        const t = instAt(key), d = DEF.exec(t);
         if (d) {
           const after = (uses.get(d[1]) ?? []).find((k) => !r.inR.has(k));
           if (after !== undefined) {
-            const reader = new RegExp(`^\\s+(${VALUE})\\s*=`).exec(instAt(after));
+            const reader = DEF.exec(instAt(after));
             report(r, "value", `computes ${d[1]}, which ${reader ? reader[1] : "a statement"} after the assert reads`);
           }
         }
-        const op = d ? def.get(d[1]) : t.trim().replace(/^(tail |musttail |notail )/, "");
-        if (/^store\b/.test(op)) {
-          const objs = outlives(under(operandValue(splitTop(op.replace(/^store\s+(volatile\s+|atomic\s+)?/, ""))[1])));
+        const op = opOf(t), w = writtenPointer(op);
+        if (w !== null) {
+          const objs = outlives(under(w));
           if (objs.length) report(r, "store", `stores to ${named(objs)}`);
-        } else if (/^(atomicrmw|cmpxchg)\b/.test(op)) {
-          report(r, "store", `writes ${op.split(/\s+/)[0]} through ${splitTop(op.replace(/^\w+\s+(volatile\s+)?(\w+\s+)?/, ""))[0]}`);
-        } else if (/^call\b/.test(op)) {
-          const cm = new RegExp(String.raw`\s(@[-\w.$]+|@"[^"]*"|${VALUE})\(`).exec(op);
-          if (!cm) { report(r, "unparsed", `makes a call this audit cannot read: ${op.slice(0, 120)}`); continue; }
-          const callee = cm[1];
-          if (callee === ENTER || callee === LEAVE || NO_EFFECT.test(callee)) continue;
-          if (callee.startsWith("%")) { report(r, "indirect", `calls through the pointer ${callee}, whose effects this audit cannot decide`); continue; }
-          const p = paren(op, cm.index + cm[0].length - 1), site = /#(\d+)/.exec(op.slice(p.end + 1));
-          calls.push({ r, callee, site: site ? site[1] : null,
-                       args: splitTop(p.inner).map((a) => ({ text: a, objs: /^ptr\b/.test(a) ? outlives(under(operandValue(a))) : [] })) });
+          continue;
         }
+        const c = callOf(op);
+        if (c === null || c.callee === ENTER || c.callee === LEAVE || (c.callee && NO_EFFECT.test(c.callee))) continue;
+        if (c.callee === null) { report(r, "unparsed", `makes a call this audit cannot read: ${op.slice(0, 120)}`); continue; }
+        if (c.callee.startsWith("%")) { report(r, "indirect", `calls through the pointer ${c.callee}, whose effects this audit cannot decide`); continue; }
+        calls.push({ r, callee: c.callee, site: c.site,
+                     args: c.args.map((a) => ({ text: a, objs: /^ptr\b/.test(a) ? outlives(under(operandValue(a))) : [] })) });
       }
     }
   }
@@ -255,16 +319,38 @@ async function scan(path) {
       if (s) strings.set(s[1], s[2]);
     }
   }
+
+  const memory = (f) => memoryOf(f.group === null ? undefined : groups.get(f.group));
+  /* Whether `f` may write through its parameter `i`: a definition by its summary's fixpoint, a declaration by its
+     declared argument effect and the parameter's own attributes. */
+  const through = new Map();
+  const declared = (f, i) => writes(memory(f).argmem) && !/\b(readonly|readnone)\b/.test(f.params[i] ?? "");
+  for (const f of fns.values()) if (f.direct) for (const i of f.direct) through.set(f.name + "#" + i, true);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const f of fns.values()) {
+      if (!f.edges) continue;
+      for (const [i, callee, j, text] of f.edges) {
+        const key = f.name + "#" + i;
+        if (through.get(key)) continue;
+        const g = fns.get(callee);
+        const w = /\b(readonly|readnone)\b/.test(text) ? false
+                : g === undefined ? true : g.direct ? through.get(callee + "#" + j) === true : declared(g, j);
+        if (w) { through.set(key, true); grew = true; }
+      }
+    }
+  }
   for (const c of calls) {
     const f = fns.get(c.callee), name = c.callee.slice(1);
     if (f === undefined) { report(c.r, "unknown", `calls ${name}, which this program does not declare`); continue; }
-    let mem = memoryOf(f.group === null ? undefined : groups.get(f.group));
+    let mem = memory(f);
     if (c.site !== null && /\bmemory\(/.test(groups.get(c.site) ?? "")) mem = narrower(mem, memoryOf(groups.get(c.site)));
     if (writes(mem.other)) { report(c.r, "other", `calls ${name}, which may write memory no argument reaches`); continue; }
     if (writes(mem.inaccessiblemem)) { report(c.r, "inaccessible", `calls ${name}, which may write state no pointer reaches (an allocator's, a stream's)`); continue; }
     if (!writes(mem.argmem)) continue;
     c.args.forEach((a, i) => {
-      if (a.objs.length === 0 || /\b(readonly|readnone)\b/.test((f.params[i] ?? "") + " " + a.text)) return;
+      if (a.objs.length === 0 || /\b(readonly|readnone)\b/.test(a.text)) return;
+      if (!(f.direct ? through.get(f.name + "#" + i) === true : declared(f, i))) return;
       report(c.r, "argument", `hands ${named(a.objs)} to ${name}'s parameter ${i + 1}, which ${name} may write through`);
     });
   }

@@ -27,12 +27,18 @@
 #error "installed_font_data.c names the data section of wasm and ELF objects only"
 #endif
 
-/* Defines `sym` (the file's bytes, 16-byte aligned) and `sym_LEN` (their count, computed by the assembler). */
+/* Defines `sym` (the file's bytes, 16-byte aligned) and `sym_LEN` (their count, computed by the assembler). The
+   audit regime emits IR that is never linked, and its bitcode writer parses module asm without the include roots
+   `.incbin` resolves through, so there the faces are left undefined. */
+#if defined(APICLIENT_DCHECK_AUDIT) && APICLIENT_DCHECK_AUDIT
+#define INSTALLED_FONT_EMBED(sym, file) extern const unsigned char sym[]
+#else
 #define INSTALLED_FONT_EMBED(sym, file)                                                         \
     __asm__(INSTALLED_FONT_SECTION(sym) ".globl " #sym "\n.type " #sym ",@object\n.p2align 4\n" \
             #sym ":\n.incbin \"" file "\"\n.L" #sym "_end:\n.size " #sym ", .L" #sym "_end-" #sym "\n"     \
             INSTALLED_FONT_SECTION(sym) ".globl " #sym "_LEN\n.type " #sym "_LEN,@object\n.p2align 2\n" \
             #sym "_LEN:\n.4byte .L" #sym "_end-" #sym "\n.size " #sym "_LEN, 4\n")
+#endif
 
 INSTALLED_FONT_EMBED(LIBERATION_SERIF_SFNT, "core/fonts/liberation_serif.ttf");
 INSTALLED_FONT_EMBED(LIBERATION_SANS_SFNT, "core/fonts/liberation_sans.ttf");
