@@ -7262,8 +7262,11 @@ lxb_css_property_state_background_position(lxb_css_parser_t *parser,
     bp->type = LXB_CSS_VALUE__LIST;
 
     for (;;) {
-        items = lexbor_mraw_realloc(parser->memory->mraw, bp->items,
-                                    (bp->length + 1) * sizeof(lxb_css_value_position_t));
+        /* lexbor_mraw_realloc reads the block's header, so the first item is an alloc. */
+        items = bp->items == NULL
+                ? lexbor_mraw_alloc(parser->memory->mraw, sizeof(lxb_css_value_position_t))
+                : lexbor_mraw_realloc(parser->memory->mraw, bp->items,
+                                      (bp->length + 1) * sizeof(lxb_css_value_position_t));
         if (items == NULL) {
             return lxb_css_parser_memory_fail(parser);
         }
