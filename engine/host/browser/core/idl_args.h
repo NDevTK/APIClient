@@ -383,8 +383,7 @@ typedef enum {
 typedef enum {
     /* Nothing is coerced, so unknown input is already what the body receives: `any` (including every position
        past a non-variadic member's declared arity), a dictionary (a bag of member reads, each a request
-       yielding another unknown), and an interface brand (whose only answer for a non-platform object is a
-       TypeError). */
+       yielding another unknown), and §3.2.26's buffer brands, which an unknown fails as any other object. */
     IDL_CONCOLIC_UNASKED = 0,
     /* The conversion coerces to a string, or is a union whose arms all place the value. Opacity must survive
        the coercion, so the value crosses as itself and the body asks it for what it needs (concolic_shape_c
@@ -432,10 +431,6 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
        yielding another unknown. The unknown-key-set fork belongs to step_ownkeys_run (`keys_pred`,
        `keys_probe`), which asks it once for every consumer; declaring FORKS here would ask it twice. */
     case IDL_RECORD_USVSTRING_STRING_OR_SEQUENCE:
-    case IDL_INTERFACE:
-    /* Rewritten to IDL_INTERFACE by §3.2.20's null rule before an argument asks, so it takes that row's answer;
-       at a dictionary member UNASKED and CROSSES both place the value unconverted. */
-    case IDL_INTERFACE_NULLABLE:
     /* §3.2.26's brand tests: an unknown has none of the internal slots they test, so it is the TypeError any
        other object is. A buffer whose bytes are unknown is a real buffer with spans and passes the test; its
        consumer reads the runs with JS_BufferSourceUnknowns. */
@@ -496,6 +491,11 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
     /* §3.2.21 over §3.2.13 object: step 1's Object test and each element's are forks over the value's type
        facet, so the list is built at both boundaries by the same conversion. */
     case IDL_SEQUENCE_OBJECT:
+    /* §3.2.15 and §3.2.20 over it: a concolic is no platform object, so its completions are the IDL null where
+       the row is nullable and the type facet admits null or undefined, and the TypeError. Asked at both
+       boundaries by idl_args.c's idl_interface_unknown. */
+    case IDL_INTERFACE:
+    case IDL_INTERFACE_NULLABLE:
         return IDL_CONCOLIC_FORKS;
     /* §3.2.4 through §3.2.8's numeric conversions, and §3.2.20 over two of them. */
     case IDL_LONG:

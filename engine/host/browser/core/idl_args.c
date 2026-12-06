@@ -449,6 +449,43 @@ static int idl_numeric_unknown(JSContext *ctx, JSStepHdr *hdr, IdlArgType t, JSV
     return 0;
 }
 
+/* Web IDL §3.2.15 Interface types over the unknown `v` (borrowed), under §3.2.20 Nullable types where
+   `nullable`. A concolic is no platform object and implements no interface, so its completions are the IDL null
+   (outcome 0: null or undefined, where the row is nullable and the type facet admits them) and §3.2.15's
+   TypeError (every other type), one outcome fork asked as `ask` (the caller's storage) where both are feasible.
+   `subj` names the position in the TypeError. Returns >0 (the caller returns it), 0 with *pout JS_NULL, or -1
+   with the TypeError live. */
+static int idl_interface_unknown(JSContext *ctx, JSStepHdr *hdr, bool nullable, JSValueConst v, const char *ask,
+                                 const char *subj, JSValue *pout)
+{
+    const unsigned nullish = CONCOLIC_TYF_NULL | CONCOLIC_TYF_UNDEFINED;
+    unsigned ty = concolic_operand_types(v), nulls = nullable ? ty & nullish : 0;
+    int real = JS_OUTCOME_REAL_UNSTATED, arm = 1, r;
+
+    DCHECK(concolic_is(v), "an interface conversion's unknown arm was asked of a value this flow determined");
+    DCHECK(ty != 0, "an unknown reached an interface conversion with a type facet that admits no type — the flow "
+                    "that excluded every type is infeasible and should have been pruned there");
+    if (nulls && (ty & ~nullish)) {
+        if (concolic_example_present(v)) {
+            JSValue ex = concolic_example(ctx, v);
+
+            real = (JS_IsNull(ex) || JS_IsUndefined(ex)) ? 0 : 1;
+            JS_FreeValue(ctx, ex);
+        }
+        r = step_fork_run(ctx, hdr, v, ask, 2, real, &arm);
+        if (r) return r;
+        concolic_type_facet_file(v, arm == 0 ? nullish : CONCOLIC_TYF_ALL & ~nullish);
+    } else if (nulls) {
+        arm = 0;
+    }
+    if (arm == 0) {
+        *pout = JS_NULL;
+        return 0;
+    }
+    JS_ThrowTypeError(ctx, "%s does not implement its interface: unknown input is no platform object", subj);
+    return -1;
+}
+
 /* Whether the string ToString produced is one of the enumeration's values. 1 yes, 0 no, -1 with an exception
    live (the string could not be read). */
 static int idl_enum_has(JSContext *ctx, JSValueConst v, const char *const *values)
@@ -3525,8 +3562,26 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             w->mv = num;
             mt = IDL_ANY;
         }
-        /* The forks this loop performs are §3.2.3's, §3.2.18's (alone and as a sequence's elements), §3.2.21's
-           Object tests over a sequence<object> and the string-or-sequence union's, asserted where the uncrossing happens. Every other type that answers FORKS resolves at an argument position:
+        /* §3.2.15 over unknown input on a member (idl_interface_unknown), asked as the numeric arm's is. */
+        if (concolic_is(w->mv) && (mt == IDL_INTERFACE || mt == IDL_INTERFACE_NULLABLE)) {
+            JSValue placed = JS_UNDEFINED;
+            char subj[128];
+
+            JS_FreeValue(ctx, in);
+            in = JS_UNDEFINED;
+            snprintf(walk->ask, sizeof walk->ask, "Web IDL §3.2.15 interface member `%s` (level %u) of %s",
+                     dm->name, (unsigned)dm->level, idl_dict_where(w));
+            snprintf(subj, sizeof subj, "member `%s` of %s", dm->name, idl_dict_where(w));
+            r = idl_interface_unknown(ctx, hdr, mt == IDL_INTERFACE_NULLABLE, w->mv, walk->ask, subj, &placed);
+            if (r > 0) return r;
+            if (r < 0) return -1;
+            JS_FreeValue(ctx, w->mv);
+            w->mv = placed;
+            mt = IDL_ANY;
+        }
+        /* Past the two arms above, the forks this loop performs are §3.2.3's, §3.2.18's (alone and as a
+           sequence's elements), §3.2.21's Object tests over a sequence<object> and the string-or-sequence
+           union's, asserted where the uncrossing happens. Every other type that answers FORKS resolves at an argument position:
            the other §3.2.25 unions and the §3.6 overload splits, whose entries are chosen at an argument index
            a member does not have. A member declared one would fall past every arm below and be placed
            unconverted. The assert asks idl_concolic_rule, so a row added there is covered the day it lands. */
@@ -5389,6 +5444,22 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
 
+        /* §3.2.15 over unknown input, at the position (idl_interface_unknown), the ask naming it. */
+        if ((t == IDL_INTERFACE || t == IDL_INTERFACE_NULLABLE) && concolic_is(a)) {
+            JSValue placed = JS_UNDEFINED;
+            char subj[32];
+
+            JS_FreeValue(ctx, cb_result);
+            cb_result = JS_UNDEFINED;
+            snprintf(s->dw.ask, sizeof s->dw.ask, "Web IDL §3.2.15 interface argument %d of %s", s->i + 1,
+                     m->name);
+            snprintf(subj, sizeof subj, "argument %d", s->i + 1);
+            r = idl_interface_unknown(ctx, &s->hdr, t == IDL_INTERFACE_NULLABLE, a, s->dw.ask, subj, &placed);
+            if (r > 0) return r;
+            if (r < 0) return JS_STEP_ABRUPT;
+            *slot = placed;
+            goto placed;
+        }
         /* §3.2.20's NULLABLE RULE over the two interface-valued types: null AND undefined are the IDL null, and
            what survives takes the un-nullable type's own conversion — which is why this collapses the TYPE
            here rather than adding a null arm to each of those conversions below. It is resolved BEFORE the
