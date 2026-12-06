@@ -5519,6 +5519,7 @@ function coldRoundTripStages(bin, kind) {
   rmSync(store, { force: true });
   rmSync(store + ".writer", { force: true });   /* …and the host's record of which binary parked it */
   rmSync(store + ".root", { force: true });     /* …and its record of the name the parking instance had */
+  rmSync(store + ".blobs", { recursive: true, force: true });   /* …and the blobs its records name */
   /* The run the round trip is compared against: the same document past the park moment with no park, whose
      lineages session TWO's `resumed-whole-same` row reads member by member. Its own process, for the reason the
      two sessions are two. */
@@ -5616,7 +5617,7 @@ function coldThirdSession(bin, residue, store, whole, v2) {
   if (!residue)
     return [reLabel, label].map((l) => onHost(skipped(l, "session ONE wrote no residue to resume"), STAGE_HOST.NATIVE));
   const store3 = store + ".three";
-  for (const x of ["", ".writer", ".root", ".zone"]) rmSync(store3 + x, { force: true });
+  for (const x of ["", ".writer", ".root", ".zone", ".blobs"]) rmSync(store3 + x, { recursive: true, force: true });
   const re = runChild(reLabel, bin, ["--cold-resume", store, "--cold-repark", store3],
                       "this session parks at its first consultation, so a defect here is in the park of a " +
                       "frontier of stubs (engine_park_frontier, cold_park_flow)");

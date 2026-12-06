@@ -826,6 +826,16 @@ impl EngineProcess {
         self.bytes_call(Call::ParkNext)
     }
 
+    /// qjs_park_blob: the bytes of the park document's blob `i`, which the zone hashes itself.
+    pub fn qjs_park_blob(&mut self, i: u32) -> Result<Vec<u8>, EngineFailure> {
+        self.bytes_call(Call::ParkBlob(i))
+    }
+
+    /// qjs_park_blob_put: a blob of the residue qjs_begin takes; stated before it.
+    pub fn qjs_park_blob_put(&mut self, bytes: &[u8]) -> Result<(), EngineFailure> {
+        self.unit_call(Call::ParkBlobPut(bytes.to_vec()))
+    }
+
     /// qjs_teardown, then the process's own end, which must be a clean exit within the pump's grace.
     pub fn qjs_teardown(mut self) -> Result<(), EngineFailure> {
         self.unit_call(Call::Teardown)?;

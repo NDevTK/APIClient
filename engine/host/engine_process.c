@@ -46,6 +46,7 @@ enum {
     K_SET_OBSERVED_WORLD, K_SET_PRESENTED,
     K_NOVELTY_LEARN = 40, K_NOVELTY_TAKE, K_RECORD_TAKE, K_LEVEL1_ACCOUNT,
     K_SET_POPUPS_ALLOWED = 44, K_ADOPT_ENVIRONMENT, K_PERSON_CLICK, K_APPLY_VIEW_STATE, K_PERSON_HIT_INTENT,
+    K_PARK_BLOB, K_PARK_BLOB_PUT,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -478,6 +479,28 @@ int engine_process_main(void)
         case K_RESULT: answer_string(qjs_result(), "qjs_result"); break;
         case K_RESULT_NEXT: answer_string(qjs_result_next(), "qjs_result_next"); break;
         case K_PARK_NEXT: answer_string(qjs_park_next(), "qjs_park_next"); break;
+        case K_PARK_BLOB: {
+            uint64_t i = take_u64(&c, "blob ordinal");
+            const uint8_t *bytes;
+            uint8_t f[8];
+
+            CHECKF(i <= UINT32_MAX, "the zone asked for park blob %llu, past qjs_park_blob's ordinal",
+                   (unsigned long long)i);
+            bytes = qjs_park_blob((unsigned)i);
+            put_u64(f, qjs_park_blob_bytes());
+            answer(K_ANSWER_BYTES, f, sizeof f, (const char *)bytes, qjs_park_blob_bytes());
+            break;
+        }
+        case K_PARK_BLOB_PUT: {
+            size_t n;
+            char *bytes = take_bytes(&c, &n, "park blob");
+
+            CHECKF(n <= UINT32_MAX, "the zone put a %zu-byte park blob, longer than qjs_park_blob_put's length names",
+                   n);
+            qjs_park_blob_put(bytes, (unsigned)n);
+            answer_unit();
+            break;
+        }
         case K_SET_ATTACKER_SITE: qjs_set_attacker_site(take_str(&c, "attacker site")); answer_unit(); break;
         case K_SET_BINARY_DIGEST: qjs_set_binary_digest(take_str(&c, "binary digest")); answer_unit(); break;
         case K_RECEIVE_COOKIES: qjs_receive_cookies(take_str(&c, "cookie pairs")); answer_unit(); break;

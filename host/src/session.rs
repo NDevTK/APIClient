@@ -66,7 +66,7 @@ use crate::notice::{
     world_document,
 };
 use crate::operations::{self, Handed};
-use crate::park_store::{ParkStore, Residue};
+use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, name_parent,
@@ -653,14 +653,18 @@ pub fn seat_document(
     // host's chrome and that check through the zone's fetch. Its absence shows as every run stating this site.
     inst.qjs_set_attacker_site(b"attacker.test")?;
     inst.qjs_set_binary_digest(begin.digest)?;
+    for blob in begin.blobs {
+        inst.qjs_park_blob_put(blob)?;
+    }
     inst.qjs_begin(begin.recipes, begin.writer)
 }
 
-/// What qjs_begin seeds an instance with: the digest of the module it runs, and a residue (its records and the
-/// digest of the module that parked them) or none (both empty).
+/// What qjs_begin seeds an instance with: the digest of the module it runs, and a residue (its records, the
+/// blobs they name and the digest of the module that parked them) or none (all empty).
 pub struct Begin<'a> {
     pub digest: &'a [u8],
     pub recipes: &'a [u8],
+    pub blobs: &'a [Vec<u8>],
     pub writer: &'a [u8],
 }
 
@@ -670,6 +674,7 @@ impl<'a> Begin<'a> {
         Begin {
             digest,
             recipes: b"",
+            blobs: &[],
             writer: b"",
         }
     }
@@ -680,6 +685,7 @@ impl<'a> Begin<'a> {
             Some(r) => Begin {
                 digest,
                 recipes: &r.recipes,
+                blobs: &r.blobs,
                 writer: r.writer.as_bytes(),
             },
             None => Begin::fresh(digest),
@@ -1724,7 +1730,9 @@ impl Session {
         let r = self.parks.as_ref().filter(|_| solving)?.residue(key)?;
         eprintln!(
             "[host] @RESIDUE {}",
-            serde_json::json!({"key": key, "bytes": r.recipes.len(), "writer": r.writer})
+            serde_json::json!({"key": key, "bytes": r.recipes.len(), "writer": r.writer,
+                               "blobs": r.blobs.len(),
+                               "blobBytes": r.blobs.iter().map(Vec::len).sum::<usize>()})
         );
         Some(r)
     }
@@ -3089,7 +3097,7 @@ impl Session {
                 continue;
             }
             let world = world_of(x.observed);
-            let (doc, park) = match take_result(&mut store, &mut x) {
+            let Taken { doc, park, blobs } = match take_result(&mut store, &mut x) {
                 Ok(r) => r,
                 Err(f) => {
                     gone.push(received_bad_message(&mut x.process, world, Some(x.id.0), f));
@@ -3124,12 +3132,15 @@ impl Session {
                         &self.digest,
                         &environment::of_result(&doc),
                         &park,
+                        &blobs,
                         budget,
                     )
                 {
                     eprintln!(
                         "[host] @PARKREFUSED {}",
-                        serde_json::json!({"key": x.residue, "bytes": park.len(), "budget": budget})
+                        serde_json::json!({"key": x.residue, "bytes": park.len(),
+                                           "blobBytes": blobs.iter().map(Vec::len).sum::<usize>(),
+                                           "budget": budget})
                     );
                 }
             }
@@ -3151,12 +3162,19 @@ impl Session {
     }
 }
 
-/// Instance `x`'s result document and its park document, its last identities folded into `store` first where
-/// it solves, with its partition's size after as `[host] @SURFACE <json>`.
-fn take_result(
-    store: &mut RecordStore,
-    x: &mut Instance,
-) -> Result<(Vec<u8>, Vec<u8>), EngineFailure> {
+/// What an instance leaves when the session ends: its result document, its park document and the bytes of each
+/// blob the park's `B` records name, in record order.
+struct Taken {
+    doc: Vec<u8>,
+    park: Vec<u8>,
+    blobs: Vec<Vec<u8>>,
+}
+
+/// Instance `x`'s result document, its park document and the bytes of each blob the park's `B` records name, its
+/// last identities folded into `store` first where it solves, with its partition's size after as `[host] @SURFACE
+/// <json>`. The zone hashes each blob itself: one whose bytes are not the digest and length its record names is
+/// the engine's bad message.
+fn take_result(store: &mut RecordStore, x: &mut Instance) -> Result<Taken, EngineFailure> {
     if !x.observed {
         absorb(store, x)?;
         eprintln!(
@@ -3175,7 +3193,24 @@ fn take_result(
         }
         park.extend_from_slice(&page);
     }
-    Ok((doc, park))
+    let names = blob_names(&park).map_err(|e| EngineFailure(format!("the park document: {e}")))?;
+    let mut blobs = Vec::with_capacity(names.len());
+    for (i, n) in names.iter().enumerate() {
+        let i = u32::try_from(i).map_err(|_| {
+            EngineFailure("the park document names more blobs than qjs_park_blob reaches".into())
+        })?;
+        let b = x.process.qjs_park_blob(i)?;
+        if b.len() as u64 != n.len || blob_digest(&b) != n.digest {
+            return Err(EngineFailure(format!(
+                "the park document's blob {i} is {} bytes that are not the {} its record names as {}",
+                b.len(),
+                n.len,
+                n.digest
+            )));
+        }
+        blobs.push(b);
+    }
+    Ok(Taken { doc, park, blobs })
 }
 
 /// The world an instance runs: the person's own (`observed`), or a solving one.

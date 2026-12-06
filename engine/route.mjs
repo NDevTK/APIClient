@@ -171,7 +171,7 @@ let instanceSerial = 0;
    documents state — nothing embeds them — and is the same fact `u` and `null` state one link along. Without
    it the engine installs the EMPTY list, which is the positive claim that the Document is at the top of its
    own tree. */
-async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arrival, inheritedCsp,
+async function makeEngine(html, url, docId, headers, topLevelUrl, residue, arrival, inheritedCsp,
                           inheritedCspReportOnly, inheritedCspSelf,
                           inheritedCoep = 'unsafe-none', inheritedCoepEndpoint = '',
                           inheritedCoepReportOnly = 'unsafe-none', inheritedCoepReportOnlyEndpoint = '',
@@ -261,18 +261,32 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arriv
     fail(`an instance for ${url} was made with the arrival \`${arrival}\`, which is not engine.h's arrival word`);
   M.ccall('qjs_set_arrival', null, ['number'], [cs(arrival)]);
   M.ccall('qjs_set_attacker_site', null, ['number'], [cs('attacker.test')]);   /* RFC 2606's, as the zone states it unconfigured */
-  M.ccall('qjs_begin', 'void', ['number'], [cs(recipes || '')]);
+  /* A residue's blobs (parkDocument's `blobs`) are put before the seed, as the zone hands them to qjs_begin. */
+  for (const b of residue ? residue.blobs : []) {
+    const p = M._malloc(b.length + 1);
+    M.HEAPU8.set(b, p);
+    try { M.ccall('qjs_park_blob_put', null, ['number', 'number'], [p, b.length]); }
+    finally { M._free(p); }
+  }
+  M.ccall('qjs_begin', 'void', ['number'], [cs(residue ? residue.doc : '')]);
   return { M, cs, str, provide, answer, reply, docId, tag: `${docId}/s${++instanceSerial}`,
            docUrl: url, origin: new URL(url).origin, done: false };
 }
 
 /* An instance's park document: its pages (main.c's qjs_park_next, a promising export), joined into the
-   ';'-joined records qjs_begin takes. */
+   ';'-joined records qjs_begin takes, and the bytes of each blob its 'B' records name (qjs_park_blob, also
+   promising), in record order. */
 async function parkDocument(e) {
   let doc = '';
   for (let page = await e.M.ccall('qjs_park_next', 'string', [], [], { async: true }); page !== '';
        page = await e.M.ccall('qjs_park_next', 'string', [], [], { async: true })) doc += page;
-  return doc;
+  const blobs = [];
+  for (const rec of doc.split(';')) {
+    if (!rec.startsWith('B')) continue;
+    const at = await e.M.ccall('qjs_park_blob', 'number', ['number'], [blobs.length], { async: true });
+    blobs.push(e.M.HEAPU8.slice(at, at + e.M.ccall('qjs_park_blob_bytes', 'number', [], [])));
+  }
+  return { doc, blobs };
 }
 
 /* An instance's result document: its pages (main.c's qjs_result and qjs_result_next), joined into one document. */
@@ -875,7 +889,7 @@ const postsAtPark = posts.length;
 parked.M.ccall('qjs_request_park', 'void', [], []);
 const parkStep = await parked.M.ccall('qjs_step', 'number', [], [], { async: true });
 const residue = await parkDocument(parked);
-console.log(`\nphase 4: park step answered ${parkStep}, residue ${residue.length} bytes: ${residue}`);
+console.log(`\nphase 4: park step answered ${parkStep}, residue ${residue.doc.length} bytes: ${residue.doc}`);
 /* THE PARK'S OWN NOTICES, TAKEN BEFORE THE INSTANCE GOES: every world this session sent is dead from here on,
    and `b` holds a segment for each. */
 const deathsAtPark = worldDeaths.length;
@@ -1158,7 +1172,7 @@ if (process.argv[2] === 'park-probe') {
   peer.M.ccall('qjs_request_park', 'void', [], []);
   const st = await peer.M.ccall('qjs_step', 'number', [], [], { async: true });
   const res = await parkDocument(peer);
-  console.log(`park-probe: the peer parked holding an unstepped record — step ${st}, residue ${res.length} bytes`);
+  console.log(`park-probe: the peer parked holding an unstepped record — step ${st}, residue ${res.doc.length} bytes`);
   console.log('park-probe: NO ABORT. cold.c now carries the record across a park, or the DCHECK it was ' +
               'written for is no longer reached by this shape — read solver/cold.c before believing the first.');
 }

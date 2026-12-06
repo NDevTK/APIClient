@@ -197,6 +197,7 @@
 #include <errno.h>   /* `abi_paint`'s file I/O — the one place this host's failures are the DISK's */
 #include <fcntl.h>   /* fallocate: the disk tier gives a dropped entry's blocks back */
 #include <sys/mman.h>       /* static_guard_selftest's data-floor child fills the data account by mapping */
+#include <sys/stat.h>       /* mkdir: the cold-tier store's blobs beside a residue (tf_park_blobs_store) */
 #include <sys/resource.h>   /* RLIMIT_AS: the address-space ceiling native_ceiling_arm gives this host */
 #include <signal.h>         /* SIGABRT, the nested-entry child's expected end */
 #include <sys/wait.h>       /* nested_entry_selftest's children, whose abort is the answer it reads */
@@ -13898,6 +13899,80 @@ TF_UNIT void tf_park_store(const char *path) {
     CHECK(pf.put == cold_park_bytes() && closed == 0,
           "this host could not write the whole parked residue — a truncated park document is worse than none: "
           "the records it kept name segments the records it lost were standing on");
+}
+
+/* The blob store beside a residue at `<path>.blobs/`, one file per blob named by the SHA-256 this host computes over
+   its bytes, as the trusted zone's park store keeps them (host/src/park_store.rs). */
+static void tf_park_blob_path(char *at, size_t cap, const char *path, const uint8_t sha[32])
+{
+    int n = snprintf(at, cap, "%s.blobs/", path);
+
+    CHECK(n > 0 && (size_t)n + 65 <= cap, "the cold-tier store's path is too long");
+    for (int i = 0; i < 32; i++) snprintf(at + n + 2 * i, 3, "%02x", sha[i]);
+}
+
+/* Each blob the park document names (solver/cold.h's cold_park_blob), written beside the residue at `path`. */
+TF_UNIT void tf_park_blobs_store(const char *path) {
+    const uint32_t n = cold_park_blob_count();
+    char at[4096];
+
+    CHECK(snprintf(at, sizeof at, "%s.blobs", path) < (int)sizeof at, "the cold-tier store's path is too long");
+    CHECK(mkdir(at, 0700) == 0 || errno == EEXIST, "this host could not make its cold-tier blob store");
+    for (uint32_t i = 0; i < n; i++) {
+        size_t len;
+        const uint8_t *bytes = cold_park_blob(i, &len);
+        uint8_t sha[32];
+        SecureHash h;
+        FILE *f;
+        size_t put;
+        int closed;
+
+        secure_hash_init(&h, SECURE_HASH_SHA256);
+        secure_hash_update(&h, bytes, len);
+        secure_hash_finish(&h, sha, sizeof sha);
+        tf_park_blob_path(at, sizeof at, path, sha);
+        f = fopen(at, "wb");
+        CHECK(f, "this host could not open a blob of the parked residue to write it");
+        put = fwrite(bytes, 1, len, f);
+        closed = fclose(f);
+        CHECK(put == len && closed == 0, "this host could not write a whole blob of the parked residue");
+    }
+}
+
+/* Each blob the residue `recipes` read from `path` names, by its `B<SHA-256 hex>,<length>` record, put back
+   (solver/cold.h's cold_park_blob_put) before engine_sched_begin, as the trusted zone hands them to qjs_begin. */
+TF_UNIT void tf_park_blobs_load(const char *path, const char *recipes) {
+    for (const char *r = recipes; r; r = strchr(r, ';') ? strchr(r, ';') + 1 : NULL) {
+        uint8_t sha[32];
+        char at[4096];
+        FILE *f;
+        long n;
+        uint8_t *bytes;
+        int seeked, rewound, closed;
+        size_t got;
+
+        if (*r != 'B') continue;
+        for (int i = 0; i < 32; i++) {
+            unsigned v;
+
+            CHECK(sscanf(r + 1 + 2 * i, "%2x", &v) == 1, "the residue's 'B' record is not a SHA-256 digest");
+            sha[i] = (uint8_t)v;
+        }
+        tf_park_blob_path(at, sizeof at, path, sha);
+        f = fopen(at, "rb");
+        CHECK(f, "this host holds a residue naming a blob its store lacks");
+        seeked = fseek(f, 0, SEEK_END);
+        n = ftell(f);
+        rewound = fseek(f, 0, SEEK_SET);
+        CHECK(seeked == 0 && n >= 0 && rewound == 0, "this host could not size a blob of the residue it resumes");
+        bytes = malloc((size_t)n + 1);
+        CHECK(bytes, "this host could not hold a blob of the residue it resumes");
+        got = fread(bytes, 1, (size_t)n, f);
+        closed = fclose(f);
+        CHECK(got == (size_t)n && closed == 0, "this host read less of a blob than its store holds");
+        cold_park_blob_put(bytes, (size_t)n);
+        free(bytes);
+    }
 }
 
 /* This host's record of the name it rooted the parking instance under, kept beside the store at `<path>.root`
@@ -56185,6 +56260,7 @@ int main(int argc, char **argv) {
        choice between it and a boot flow is made once, inside engine_sched_begin, and a residue that arrived
        after that point would be a second seeding of the same document. */
     if (cold_resume_path) cold_residue = tf_park_load(cold_resume_path);
+    if (cold_resume_path) tf_park_blobs_load(cold_resume_path, cold_residue);
     if (cold_resume_path) tf_cold_late_load(cold_resume_path);
     if (cold_whole_ref) g_whole_ref = tf_whole_load(cold_whole_ref);
     /* The build a residue names and a resume compares, stated by the two sessions of the round trip, and the
@@ -56301,6 +56377,7 @@ int main(int argc, char **argv) {
         const char *park_to = cold_park_path ? cold_park_path : cold_repark_path;
 
         if (park_to) tf_park_store(park_to);
+        if (park_to) tf_park_blobs_store(park_to);
         if (park_to) tf_park_root_store(park_to, tf_root);
 #if !defined(__EMSCRIPTEN__)
         if (park_to) tf_park_writer_store(park_to, tf_binary);

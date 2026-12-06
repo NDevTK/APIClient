@@ -101,6 +101,12 @@ QJS_EXPORT const char *qjs_surface(void);
 QJS_EXPORT const char *qjs_result_next(void);
 /* The park document's next page, "" after the last, read before qjs_teardown (main.c). */
 QJS_EXPORT const char *qjs_park_next(void);
+/* The bytes of the park document's blob `i` (its i-th 'B' record), read before qjs_teardown, and their length,
+   valid until the next call (main.c). */
+QJS_EXPORT const uint8_t *qjs_park_blob(unsigned i);
+QJS_EXPORT unsigned qjs_park_blob_bytes(void);
+/* A blob the residue qjs_begin takes names, put before qjs_begin; copied within the call (main.c). */
+QJS_EXPORT void qjs_park_blob_put(const char *bytes, unsigned len);
 QJS_EXPORT void qjs_teardown(void);
 
 /* WHAT THE TRUSTED ZONE OWES THE FRONTIER, and how it pays. */

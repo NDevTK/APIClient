@@ -1603,6 +1603,36 @@ QJS_EXPORT const char *qjs_park_next(void)
     return page;
 }
 
+/* The park document's blob `i` (solver/cold.h's cold_park_blob), its length in qjs_park_blob_bytes: read back from
+   the disk tier, so this is a promising export, and the bytes are the blob's until the next ask. The host reads
+   each blob the document's 'B' records name before qjs_teardown, which drops them. */
+static unsigned g_park_blob_len;
+QJS_EXPORT const uint8_t *qjs_park_blob(unsigned i)
+{
+    const uint8_t *bytes;
+    size_t len;
+
+    DCHECK(g_begun, "qjs_park_blob was asked of an engine that never ran");
+#if defined(__EMSCRIPTEN__)
+    spill_js_suspend_enter();
+#endif
+    bytes = cold_park_blob(i, &len);
+#if defined(__EMSCRIPTEN__)
+    spill_js_suspend_leave();
+#endif
+    CHECKF(len <= UINT32_MAX, "a park document's blob is %zu bytes, longer than qjs_park_blob_bytes names", len);
+    g_park_blob_len = (unsigned)len;
+    return bytes;
+}
+QJS_EXPORT unsigned qjs_park_blob_bytes(void) { return g_park_blob_len; }
+
+/* A blob of the residue the next qjs_begin takes, stated before it (solver/cold.h's cold_park_blob_put). */
+QJS_EXPORT void qjs_park_blob_put(const char *bytes, unsigned len)
+{
+    DCHECK(!g_begun, "a park document's blob was put after qjs_begin");
+    cold_park_blob_put((const uint8_t *)bytes, len);
+}
+
 /* Whose world the heap is standing in now, composed at the instant the render is taken. `flow_running()` names the
  * timeline whose last painted frame the next `qjs_paint` reads: solver/engine.c's three writers of that stamp pair it
  * with the delta operation (`flow_switch_in` after `cow_apply`, `flow_switch_out` after `cow_unapply`,

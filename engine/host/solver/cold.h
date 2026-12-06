@@ -621,13 +621,13 @@ void cold_census_release(ColdCensus *out);
      - Per member: its records ('i', the flow record, 'k', 'u', 'x', 'a', 'W', 'P', 'H', 't', 'T'), each one entry
        per item its own path holds, and one row per event its path logged ('M', 'J'/'Q', 'D', 'm', 'r', 'o').
      - Per decision arm: nine characters in the frozen segment that first holds it ('s'), once per document.
-     - Per recorded input: 4/3 of its bytes (base64), once per document, as one blob ('B', cold.c's park_blob) that
+     - Per recorded input: one blob ('B', cold.c's park_blob), its SHA-256 and length, once per document, that
        every record holding those bytes names by ordinal: a program's text ('y'), a decoding program's reply ('Y')
-       and the reply store's buffer a reply record's graph reaches ('b='). A reply record ('R') is fixed width per
-       reply.
+       and the reply store's buffer a reply record's graph reaches ('b='). The bytes cross beside the document
+       (cold_park_blob), once per host store. A reply record ('R') is fixed width per reply.
      - Restore-only state ('N', 'O', 'h', 'p', 'e', 'n'): only for a member whose shape lets it restore (cold.c's
        park_member_shape_gaps), in proportion to its own delta; shared segments once per document.
-   So a document is 4/3 of its distinct input bytes plus its members' paths; a member costs no input's bytes. */
+   So a document is its distinct inputs' names plus its members' paths; a member costs no input's bytes. */
 
 /* WRITE ONE FLOW'S RECIPE INTO THE PARK DOCUMENT — the primitive, and the unit a PARTIAL self-park is made of
    (§scheduler: "an engine self-parks its residue to the IDB cold tier under pressure"). The flow must be one
@@ -670,6 +670,14 @@ typedef void ColdParkSink(const char *bytes, size_t len, void *opaque);
 void cold_park_write(ColdParkSink *sink, void *opaque);
 size_t cold_park_bytes(void);   /* …the concatenation's length */
 long cold_park_blocks_spilled(void);   /* …and how many of its blocks the disk tier holds */
+/* The byte blobs the document's 'B' records name, in record order, read between parks as its pages are:
+   `cold_park_blob_count` answers how many, `cold_park_blob` blob `i`'s bytes and their length in `*len`, the
+   blob's until the next ask. A host stores each by the SHA-256 it computes, and before the next session's
+   engine_sched_begin hands back every blob that session's residue names through `cold_park_blob_put`, which
+   copies the bytes; the resume's rebuild interns each as its 'B' record is read and then drops the copies. */
+uint32_t cold_park_blob_count(void);
+const uint8_t *cold_park_blob(uint32_t i, size_t *len);
+void cold_park_blob_put(const uint8_t *bytes, size_t len);
 
 /* HOW MANY RECORDS ARE IN IT — the writer's own count, not a second parse of its output. A host that wants to
    say what it stored asks; a host that counted the ';' itself would be a second speller of the grammar. */

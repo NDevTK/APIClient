@@ -2167,28 +2167,55 @@ static uint32_t park_cross_survey_gaps(JSFlowGraph *g, const char *prefix, ParkC
 }
 
 /* The document's byte blobs: a recorded input's bytes (a program's text, a decoding program's reply, a reply's body
-   buffer), each written once by content as `B<base64>` and named by blob ordinal, in written order, by every record
-   that holds those bytes ('y', 'Y', and a born object that is the reply store's buffer, `b=<blob>`). Found by their
-   SHA-256 and confirmed by length and the whole digest, so no two byte sequences are ever taken for one. */
-typedef struct { uint64_t len; uint8_t sha[32]; } ParkBlob;
+   buffer), each named once per document by content as `B<SHA-256 hex>,<length>` and by blob ordinal, in written
+   order, by every record that holds those bytes ('y', 'Y', and a born object that is the reply store's buffer,
+   `b=<blob>`). Found by their SHA-256 and confirmed by length and the whole digest, so no two byte sequences are
+   ever taken for one. The bytes cross apart from the document (cold_park_blob), so a host stores each once by its
+   digest however many documents name it, and hands them back before the resume (cold_park_blob_put). A written
+   blob's bytes are kept until cold_free: on the disk tier (`key`), or resident where the tier refused them; a blob
+   the dry walk named holds neither. */
+typedef struct { uint64_t len; uint8_t sha[32]; uint64_t key; uint8_t *resident; } ParkBlob;
 static ParkPtrMap g_park_blobs;   /* the digest's first eight bytes -> blob ordinal */
 static ParkBlob *g_park_blob;
 static uint32_t g_park_blob_n, g_park_blob_cap;
+static uint8_t *g_park_blob_page;   /* the bytes cold_park_blob last read from the disk tier */
+static size_t g_park_blob_page_cap;
+
+/* The digest's first eight bytes as a pointer map's key, never the map's empty key 0. */
+static uint64_t park_blob_key(const uint8_t sha[32])
+{
+    uint64_t key = 0;
+
+    for (int i = 0; i < 8; i++) key = key << 8 | sha[i];
+    return key | 1;
+}
+/* `e`'s bytes, kept for the host until cold_free: on the disk tier, or resident where it refused them. */
+static void park_blob_keep(ParkBlob *e, const uint8_t *bytes, size_t len)
+{
+    EngineSpillPart part = { bytes, len };
+
+    DCHECK(e->key == 0 && e->resident == NULL, "a park document's blob was kept twice");
+    if (len > 0 && engine_spill_write(&part, 1, &e->key) == 0) return;
+    e->key = 0;
+    e->resident = malloc(len ? len : 1);
+    CHECK(e->resident != NULL, "cold: OOM keeping a park document's blob for its host");
+    memcpy(e->resident, bytes, len);
+}
 
 /* The ordinal of the blob holding the `len` bytes at `bytes`, its 'B' record written first where the document holds
    none. Called before the caller opens its own record. */
 static uint32_t park_blob(const uint8_t *bytes, size_t len)
 {
-    ParkBlob t = { len, { 0 } };
+    ParkBlob t = { len, { 0 }, 0, NULL };
     SecureHash h;
-    uint64_t key = 0;
+    uint64_t key;
     uint32_t at;
+    char head[2 + 64 + 24];
 
     secure_hash_init(&h, SECURE_HASH_SHA256);
     secure_hash_update(&h, bytes, len);
     secure_hash_finish(&h, t.sha, sizeof t.sha);
-    for (int i = 0; i < 8; i++) key = key << 8 | t.sha[i];
-    key |= 1;   /* the map's empty key is 0 */
+    key = park_blob_key(t.sha);
     for (at = park_map_get(&g_park_blobs, PARK_SERIAL_KEY(key)); at; at = 0) {
         const ParkBlob *e = &g_park_blob[at - 1];
 
@@ -2202,16 +2229,12 @@ static uint32_t park_blob(const uint8_t *bytes, size_t len)
     }
     g_park_blob[g_park_blob_n++] = t;
     if (key) park_map_put(&g_park_blobs, PARK_SERIAL_KEY(key), g_park_blob_n);
+    if (!g_park_dry) park_blob_keep(&g_park_blob[g_park_blob_n - 1], bytes, len);
+    head[0] = 'B';
+    for (int i = 0; i < 32; i++) snprintf(head + 1 + 2 * i, 3, "%02x", t.sha[i]);
+    snprintf(head + 65, sizeof head - 65, ",%llu", (unsigned long long)len);
     park_open_rec();
-    park_str("B");
-    /* WHATWG base64 (JS_Base64Encode), three bytes to four characters, in whole groups so only the last pads. */
-    for (size_t at = 0; at < len;) {
-        char out[4 * 1024];
-        const size_t n = len - at < 3 * 1024 ? len - at : 3 * 1024;
-
-        park_raw(out, JS_Base64Encode(out, sizeof out, bytes + at, n));
-        at += n;
-    }
+    park_str(head);
     g_parked_census.blobs++;
     return g_park_blob_n;
 }
@@ -3492,6 +3515,9 @@ static void park_names_back(ParkNames *s)
     g_park_bodies = s->bodies;
     g_park_cuts = s->cuts;
     g_park_blobs = s->blobs;
+    for (uint32_t i = s->blob_n; i < g_park_blob_n; i++)
+        DCHECK(g_park_blob[i].key == 0 && g_park_blob[i].resident == NULL,
+               "a blob the dry walk named kept its bytes, which only a written blob does");
     g_park_blob_n = s->blob_n;   /* the table's entries past it were named by the dry walk alone */
     g_park_chain_gaps = s->chain_gaps;
     g_park_chain_gaps_n = s->chain_gaps_n;
@@ -4077,6 +4103,85 @@ void cold_park_write(ColdParkSink *sink, void *opaque)
 }
 
 size_t cold_park_bytes(void) { return g_park_len; }
+
+/* See cold.h. A blob on the disk tier is read into the page, which is the blob's until the next ask. */
+uint32_t cold_park_blob_count(void)
+{
+    DCHECK(g_park_open_len == 0, "the park document's blobs were counted during a park");
+    return g_park_blob_n;
+}
+const uint8_t *cold_park_blob(uint32_t i, size_t *len)
+{
+    const ParkBlob *e;
+
+    DCHECKF(i < g_park_blob_n, "the host asked for blob %u of a park document that names %u", i, g_park_blob_n);
+    DCHECK(g_park_open_len == 0, "a park document's blob was read during a park");
+    e = &g_park_blob[i];
+    DCHECK((e->key != 0) != (e->resident != NULL), "a written blob's bytes are both on the disk tier and resident, "
+                                                   "or neither");
+    *len = e->len;
+    if (e->resident) return e->resident;
+    if (e->len > g_park_blob_page_cap) {
+        free(g_park_blob_page);
+        g_park_blob_page = malloc(e->len);
+        CHECK(g_park_blob_page != NULL, "cold: OOM reading a park document's blob for its host");
+        g_park_blob_page_cap = e->len;
+    }
+    engine_spill_read(e->key, 0, g_park_blob_page, e->len);
+    return g_park_blob_page;
+}
+
+/* The blobs the host put for the residue the resume reads, by SHA-256: a copy of each one's bytes, owned, kept out
+   of the heap until the rebuild reads its 'B' record, since every object alive at the baseline seal is part of the
+   baseline's digest. `named` marks the ones a 'B' record has named. */
+typedef struct { uint8_t sha[32]; uint8_t *bytes; size_t len; bool named; } ParkGivenBlob;
+static ParkGivenBlob *g_park_given;
+static uint32_t g_park_given_n, g_park_given_cap;
+static ParkPtrMap g_park_given_map;   /* the digest's first eight bytes -> ordinal + 1, where no other blob has them */
+void cold_park_blob_put(const uint8_t *bytes, size_t len)
+{
+    ParkGivenBlob g = { { 0 }, NULL, len, false };
+    SecureHash h;
+    uint64_t key;
+
+    CHECK(bytes != NULL || len == 0, "the host put a blob from a null pointer with a length");
+    secure_hash_init(&h, SECURE_HASH_SHA256);
+    secure_hash_update(&h, bytes, len);
+    secure_hash_finish(&h, g.sha, sizeof g.sha);
+    key = park_blob_key(g.sha);
+    for (uint32_t i = 0; i < g_park_given_n; i++)
+        DCHECK(memcmp(g_park_given[i].sha, g.sha, sizeof g.sha) != 0, "the host put one blob twice");
+    g.bytes = malloc(len ? len : 1);
+    CHECK(g.bytes != NULL, "cold: OOM holding a blob the host put");
+    memcpy(g.bytes, bytes, len);
+    if (g_park_given_n == g_park_given_cap) {
+        g_park_given_cap = g_park_given_cap ? 2 * g_park_given_cap : 16;
+        g_park_given = realloc(g_park_given, sizeof *g_park_given * g_park_given_cap);
+        CHECK(g_park_given != NULL, "cold: OOM holding the blobs the host put");
+    }
+    g_park_given[g_park_given_n++] = g;
+    if (!park_map_get(&g_park_given_map, PARK_SERIAL_KEY(key)))
+        park_map_put(&g_park_given_map, PARK_SERIAL_KEY(key), g_park_given_n);
+}
+/* The blob the host put whose SHA-256 is `sha`, NULL for none. */
+static ParkGivenBlob *park_given_find(const uint8_t sha[32])
+{
+    uint32_t at = park_map_get(&g_park_given_map, PARK_SERIAL_KEY(park_blob_key(sha)));
+
+    if (at && !memcmp(g_park_given[at - 1].sha, sha, 32)) return &g_park_given[at - 1];
+    for (uint32_t i = 0; i < g_park_given_n; i++)   /* two blobs share the key: the later is in no map entry */
+        if (!memcmp(g_park_given[i].sha, sha, 32)) return &g_park_given[i];
+    return NULL;
+}
+/* Drops the blobs the host put; the records the rebuild read hold the reply store's buffers over them. */
+static void park_given_free(void)
+{
+    for (uint32_t i = 0; i < g_park_given_n; i++) free(g_park_given[i].bytes);
+    free(g_park_given);
+    g_park_given = NULL;
+    g_park_given_n = g_park_given_cap = 0;
+    park_map_free(&g_park_given_map);
+}
 
 long cold_park_records(void) { return g_park_recs; }
 
@@ -5054,21 +5159,34 @@ static char *park_next_text(const char **q, const char *end, bool dash)
     CHECK(strlen(s) * 2 == (size_t)(e - f), "cold: a park record's name holds a NUL");
     return s;
 }
-/* A 'B' record (park_blob): its bytes as the reply store holds them (reply_bytes_intern), the next blob ordinal. */
+/* A 'B' record (park_blob), `B<SHA-256 hex>,<length>`: the blob the host put with that digest, interned in the reply
+   store (reply_bytes_intern), the next blob ordinal. The host puts every blob its residue names, so a missing one is a broken
+   contract between the two. */
 static void park_blob_read(JSContext *ctx, const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
 {
     const char *t = p + 1;
-    const size_t max = JS_Base64DecodedMax((size_t)(end - t));
-    uint8_t *raw = malloc(max + 1);
-    size_t len;
-    int err = 0;
+    uint8_t sha[32];
+    uint64_t want;
+    ParkGivenBlob *g;
     JSValue buf;
 
-    CHECK(raw != NULL, "cold: OOM reading a park document's blob");
-    len = JS_Base64Decode(raw, max + 1, t, (size_t)(end - t), &err);
-    CHECK(!err, "cold: a 'B' record's bytes are not base64");
-    buf = reply_bytes_intern(ctx, raw, len);
-    free(raw);
+    CHECK(end - t > 65 && t[64] == ',', "cold: a 'B' record is not a SHA-256 digest and a length");
+    for (int i = 0; i < 32; i++) {
+        const int hi = park_hexval(t[2 * i]), lo = park_hexval(t[2 * i + 1]);
+
+        CHECK(hi >= 0 && lo >= 0, "cold: a 'B' record's digest is not lower-case hex");
+        sha[i] = (uint8_t)(hi << 4 | lo);
+    }
+    t += 64;
+    want = park_next_u64(&t, end);
+    CHECK(t == end, "cold: a 'B' record holds more than a digest and a length");
+    g = park_given_find(sha);
+    CHECKF(g != NULL, "cold: the host put no blob for the 'B' record %.64s that its residue names", p + 1);
+    CHECKF(g->len == want, "cold: the blob the host put for %.64s is %zu bytes and its record states %llu", p + 1,
+           g->len, (unsigned long long)want);
+    DCHECK(!g->named, "two 'B' records of one document name one blob, which park_blob writes once");
+    g->named = true;
+    buf = reply_bytes_intern(ctx, g->bytes, g->len);
     CHECK(!JS_IsException(buf), "cold: OOM storing a park document's blob");
     if (in->blob_n == in->blob_cap) {
         in->blob_cap = in->blob_cap ? in->blob_cap * 2 : 16;
@@ -7060,6 +7178,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     for (uint32_t i = 0; i < rows_in.n; i++) dyn_body_unref(rows_in.b[i]);
     free(rows_in.b);
     for (uint32_t i = 0; i < rows_in.blob_n; i++) JS_FreeValue(ctx, rows_in.blob[i]);
+    for (uint32_t i = 0; i < g_park_given_n; i++)
+        DCHECKF(g_park_given[i].named, "the host put a blob (%u of %u) that no 'B' record of its residue names", i,
+                g_park_given_n);
+    park_given_free();
     free(rows_in.blob);
     for (uint32_t i = 0; i < rows_in.cuts; i++) source_cut_drop(rows_in.cut[i]);
     free(rows_in.cut);
@@ -7308,7 +7430,13 @@ void cold_free(void)
     park_map_free(&g_park_cuts);
     park_map_free(&g_park_replies);
     park_map_free(&g_park_blobs);
+    for (uint32_t i = 0; i < g_park_blob_n; i++) {
+        if (g_park_blob[i].key) engine_spill_drop(g_park_blob[i].key, g_park_blob[i].len);
+        free(g_park_blob[i].resident);
+    }
     free(g_park_blob); g_park_blob = NULL; g_park_blob_n = g_park_blob_cap = 0;
+    free(g_park_blob_page); g_park_blob_page = NULL; g_park_blob_page_cap = 0;
+    park_given_free();
     g_park_reply_hi = 0;
     g_park_body_n = g_park_cut_n = 0;
     park_map_free(&g_park_heap_segs);

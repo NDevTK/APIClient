@@ -182,6 +182,10 @@ pub enum Call {
     ApplyViewState(Vec<u8>),
     /// qjs_person_hit_intent: the `data-intent` the person's last click hit, empty for none; after Begin.
     PersonHitIntent,
+    /// qjs_park_blob: the bytes of the park document's blob `i` (its i-th 'B' record); before Teardown.
+    ParkBlob(u32),
+    /// qjs_park_blob_put: a blob of the residue Begin takes, by its bytes; before Begin.
+    ParkBlobPut(Vec<u8>),
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -221,7 +225,8 @@ impl Call {
             | Call::ParkNext
             | Call::Request(_)
             | Call::AdoptEnvironment(_)
-            | Call::PersonHitIntent => AnswerType::Bytes,
+            | Call::PersonHitIntent
+            | Call::ParkBlob(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
             | Call::SetArrival(_)
             | Call::Begin { .. }
@@ -244,6 +249,7 @@ impl Call {
             | Call::SetPopupsAllowed
             | Call::PersonClick { .. }
             | Call::ApplyViewState(_)
+            | Call::ParkBlobPut(_)
             | Call::RequestPark => AnswerType::Unit,
             Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
@@ -407,6 +413,8 @@ const ADOPT_ENVIRONMENT: u8 = 45;
 const PERSON_CLICK: u8 = 46;
 const APPLY_VIEW_STATE: u8 = 47;
 const PERSON_HIT_INTENT: u8 = 48;
+const PARK_BLOB: u8 = 49;
+const PARK_BLOB_PUT: u8 = 50;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -649,6 +657,12 @@ impl Call {
             }
             Call::ApplyViewState(b) => one(APPLY_VIEW_STATE, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
+            Call::ParkBlob(i) => {
+                let mut w = Writer::new(PARK_BLOB);
+                w.u64(u64::from(*i));
+                w.frame()
+            }
+            Call::ParkBlobPut(b) => one(PARK_BLOB_PUT, b),
             Call::SetAttackerSite(b) => one(SET_ATTACKER_SITE, b),
             Call::SetBinaryDigest(b) => one(SET_BINARY_DIGEST, b),
             Call::ReceiveCookies(b) => one(RECEIVE_COOKIES, b),
@@ -872,6 +886,11 @@ impl Call {
             },
             APPLY_VIEW_STATE => Call::ApplyViewState(r.bytes()?),
             PERSON_HIT_INTENT => Call::PersonHitIntent,
+            PARK_BLOB => Call::ParkBlob(
+                u32::try_from(r.u64()?)
+                    .map_err(|_| Malformed("a blob ordinal past u32".to_owned()))?,
+            ),
+            PARK_BLOB_PUT => Call::ParkBlobPut(r.bytes()?),
             SET_ATTACKER_SITE => Call::SetAttackerSite(r.bytes()?),
             SET_BINARY_DIGEST => Call::SetBinaryDigest(r.bytes()?),
             RECEIVE_COOKIES => Call::ReceiveCookies(r.bytes()?),
@@ -1236,6 +1255,8 @@ mod tests {
             },
             Call::ApplyViewState(b"tab-title\t#text\tExample Domain\n".to_vec()),
             Call::PersonHitIntent,
+            Call::ParkBlob(3),
+            Call::ParkBlobPut(vec![0, 1, 0xff]),
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

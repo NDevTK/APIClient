@@ -59,6 +59,9 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_level1_account", "i64()"),
     ("qjs_result_next", "i64()"),
     ("qjs_park_next", "i64()"),
+    ("qjs_park_blob", "i64(i32)"),
+    ("qjs_park_blob_bytes", "i32()"),
+    ("qjs_park_blob_put", "(i64,i32)"),
     ("qjs_set_platform_room", "()"),
     ("qjs_set_spill_store", "()"),
     ("qjs_teardown", "()"),
@@ -522,6 +525,27 @@ impl EngineInstance {
     /// main.c's qjs_park_next: the park document's next page, empty after the last, read from the disk tier.
     pub fn qjs_park_next(&mut self) -> Vec<u8> {
         self.string_entry("qjs_park_next")
+    }
+
+    /// main.c's qjs_park_blob: the bytes of the park document's blob `i`, read from the disk tier.
+    pub fn qjs_park_blob(&mut self, i: u32) -> Vec<u8> {
+        let mut r = [Val::I64(0)];
+        self.call("qjs_park_blob", &[Val::I32(i as i32)], &mut r);
+        let at = guest_address(&r[0]);
+        let n = u64::from(self.u32_entry("qjs_park_blob_bytes"));
+        self.bytes_at(at, n)
+    }
+
+    /// main.c's qjs_park_blob_put: a blob of the residue qjs_begin takes, copied within the call.
+    pub fn qjs_park_blob_put(&mut self, bytes: &[u8]) {
+        let len = u32::try_from(bytes.len())
+            .expect("a park blob is shorter than qjs_park_blob_put's length parameter names");
+        let a = [
+            Val::I64(to_guest_i64(self.place(bytes))),
+            Val::I32(len as i32),
+        ];
+        self.call("qjs_park_blob_put", &a, &mut []);
+        self.release_args(&a[..1]);
     }
 
     /// main.c's qjs_surface: the result document's surface rows, its first page; qjs_result_next pages it.

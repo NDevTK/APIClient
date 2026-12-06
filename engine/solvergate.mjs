@@ -669,7 +669,7 @@ async function child(docPath, schedName) {
      teardown is not optional bookkeeping — main.c's teardown runs JS_RunGC and JS_FreeRuntime, whose
      gc_obj_list walk aborts on a leaked GC object, so every run of this gate is also a leak gate for the
      solver's own allocations. */
-  async function session(recipes, sched, policy) {
+  async function session(recipes, blobs, sched, policy) {
     const e = await instance();
     /* THE DOCUMENT CROSSES AS A PAIR — a zero byte is legal in a document, and a `strlen` on this side would
        end the parse at the first one. The fixtures here are source text, so this is an ENCODE. */
@@ -730,6 +730,13 @@ async function child(docPath, schedName) {
        engine_set_arrival). */
     e.M.ccall("qjs_set_arrival", null, ["number"], [e.cs("observed,undriven,unpinned")]);
     e.M.ccall("qjs_set_attacker_site", null, ["number"], [e.cs("attacker.test")]);   /* RFC 2606's, as the zone states it unconfigured */
+    /* A residue's blobs are put before the seed, as the zone hands them to qjs_begin. */
+    for (const b of blobs) {
+      const p = e.M._malloc(b.length + 1);
+      e.M.HEAPU8.set(b, p);
+      try { e.M.ccall("qjs_park_blob_put", null, ["number", "number"], [p, b.length]); }
+      finally { e.M._free(p); }
+    }
     e.M.ccall("qjs_begin", "void", ["number"], [e.cs(recipes)]);
     if (sched === "park" && recipes === "")
       /* PARKED BEFORE THE FIRST PICK. engine_sched_slice takes the park at the top of the slice with no flow
@@ -818,8 +825,15 @@ async function child(docPath, schedName) {
     let park = "";
     for (let page = await e.M.ccall("qjs_park_next", "string", [], [], { async: true }); page !== "";
          page = await e.M.ccall("qjs_park_next", "string", [], [], { async: true })) park += page;
+    /* …and the bytes of each blob its 'B' records name, in record order (qjs_park_blob, also promising). */
+    const parkBlobs = [];
+    for (const rec of park.split(";")) {
+      if (!rec.startsWith("B")) continue;
+      const at = await e.M.ccall("qjs_park_blob", "number", ["number"], [parkBlobs.length], { async: true });
+      parkBlobs.push(e.M.HEAPU8.slice(at, at + e.M.ccall("qjs_park_blob_bytes", "number", [], [])));
+    }
     e.M.ccall("qjs_teardown", "void", [], []);
-    return { result: out, park, partial, snapshots };
+    return { result: out, park, parkBlobs, partial, snapshots };
   }
 
   /* THE DECLARED TRIPLE, LOOKED UP ONCE AND ASSERTED — a child is re-entered by NAME (`--run <doc> <sched>`),
@@ -841,7 +855,7 @@ async function child(docPath, schedName) {
 
   let result, partial = null, snapshots = 0;
   if (schedName === "park") {
-    const { result: first, park } = await session("", "park", policy);
+    const { result: first, park, parkBlobs } = await session("", [], "park", policy);
     /* The producer's field is checked, never defaulted — the shipped host keeps the same DCHECK, and
        CLAUDE.md's rule is that a name read somewhere and written nowhere is a broken contract a `||` turns
        into a plausible datum. */
@@ -869,9 +883,9 @@ async function child(docPath, schedName) {
                  "is sound only while the parking session emits nothing. It emitted something, so the two " +
                  "sessions' findings now have to be FOLDED, and that fold is endpoint.c's merge rule (see the " +
                  "park comment above): build it in one place before widening this schedule");
-    ({ result, snapshots } = await session(park, "park", policy));
+    ({ result, snapshots } = await session(park, parkBlobs, "park", policy));
   } else {
-    ({ result, partial, snapshots } = await session("", schedName, policy));
+    ({ result, partial, snapshots } = await session("", [], schedName, policy));
   }
   /* THE TWO DOCUMENTS CROSS TOGETHER AND ARE COMPARED IN THE PARENT, where the report vocabulary is. A child
      says @GATEFAIL and the parent renders every one of those as `CORPUS:` — which is right for the three

@@ -190,6 +190,11 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         Call::Level1Account => Event::Bytes(inst.qjs_level1_account()),
         Call::ResultNext => Event::Bytes(inst.qjs_result_next()),
         Call::ParkNext => Event::Bytes(inst.qjs_park_next()),
+        Call::ParkBlob(i) => Event::Bytes(inst.qjs_park_blob(i)),
+        Call::ParkBlobPut(bytes) => {
+            inst.qjs_park_blob_put(&bytes);
+            Event::Unit
+        }
         Call::SetAttackerSite(site) => {
             inst.qjs_set_attacker_site(&site);
             Event::Unit
