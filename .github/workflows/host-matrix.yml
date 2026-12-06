@@ -41,6 +41,11 @@ jobs:
           rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt
           rustup default 1.97.0
       - uses: ./.github/actions/curl-toolchain
+      # The wire step's Chrome runs headed, under Xvfb on Linux (testing/wire_capture.mjs).
+      - name: Xvfb
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
       - name: Matrix
         shell: bash
         run: bash testing/ci/host_matrix.sh "$RUNNER_TEMP/result/${{ matrix.os }}.md"

@@ -33,5 +33,13 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
 fi
 step "test" cargo test "${PROFILE[@]}" "${EXCLUDE[@]}" --no-fail-fast
 step "sandbox probe" cargo run "${PROFILE[@]}" -p apiclient-sandbox --features probe --example sandbox_probe
+# The network process's wire against the followed Chrome on this OS (testing/wire_native.mjs), where the stack
+# built: Chrome for Testing navigates, the same requests are replayed through the sandboxed network process, and
+# the two captures are compared. The capture's certificate takes OpenSSL 1.1.1 or later (Homebrew's on macOS).
+if [ "${EXCLUDE[*]}" = "--workspace" ]; then
+  [ "${RUNNER_OS:-}" = macOS ] && PATH="$(brew --prefix openssl@3)/bin:$PATH"
+  step "wire" bash -c 'chrome="$(../testing/ci/chrome_for_testing.sh "$1")" \
+    && node ../testing/wire_native.mjs --chrome "$chrome" --build-stack 1' - "${RUNNER_TEMP:-$(mktemp -d)}/cft"
+fi
 
 report_close

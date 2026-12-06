@@ -58,12 +58,17 @@ const run = (cmd, argv, opts = {}) => new Promise((resolve) => {
   if (opts.input !== undefined) c.stdin.end(opts.input);
 });
 
-// The network process's sandbox, armed: once sealed it attempts an exec and must die by SIGSYS.
-const control = await run(replayBin, ['--sandbox-control', processBin, '/etc/ssl/certs/ca-certificates.crt']);
-process.stdout.write(control.out);
-if (control.code !== 0) { console.log('  CONTROL FAILED: the sandboxed network process did not die by SIGSYS at exec'); process.exit(2); }
-
+// The network process's sandbox, armed: once sealed it attempts an exec, which its OS's policy must end as the
+// sandbox's policy kill, given the followed Chrome's root store as the packages carry it.
 const work = mkdtempSync(join(tmpdir(), 'wire-native-'));
+const roots = join(work, 'chrome-root-store.pem');
+if ((await run(process.execPath, [join(ROOT, 'engine', 'chrome_root_store.mjs'), roots])).code !== 0) {
+  console.log('  CONTROL FAILED: engine/chrome_root_store.mjs wrote no root store'); process.exit(2);
+}
+const control = await run(replayBin, ['--sandbox-control', processBin, roots]);
+process.stdout.write(control.out);
+if (control.code !== 0) { console.log('  CONTROL FAILED: the sandboxed network process\'s exec was not its policy kill'); process.exit(2); }
+
 const chromeLog = join(work, 'chrome.jsonl'), nativeLog = join(work, 'native.jsonl');
 await run(process.execPath, [CAPTURE, '--chrome', args.chrome, chromeLog, String(PORT)]);
 
