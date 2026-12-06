@@ -46495,6 +46495,82 @@ TF_UNIT void css_list_style_position_selftest(void)
     }
 }
 
+/* css-values-4 §8.3's `<position>` (css-transforms-2 §9's `perspective-origin`) and css-backgrounds-3 §2.6's
+   `<bg-position>#` (`background-position`) as lexbor rows, as Chrome 155.0.8059.84 reads each
+   (css9-chrome/pos-chrome155.txt); `ser` NULL is a value Chrome drops. */
+typedef struct { const char *v; const char *ser; } TfPositionRow;
+
+static void css_position_rows(uintptr_t id, const char *name, const TfPositionRow *row, size_t n)
+{
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        CssValueParse vp;
+        const lxb_css_rule_declaration_t *d;
+        char *ser;
+
+        css_value_parse_begin(&vp);
+        d = css_value_parse(&vp, id, row[i].v, strlen(row[i].v));
+        if (row[i].ser == NULL) {
+            CHECKF(d == NULL, "lexbor typed `%s: %s`, which Chrome 155 drops", name, row[i].v);
+            css_value_parse_end(&vp);
+            continue;
+        }
+        CHECKF(d != NULL, "lexbor refused `%s: %s`", name, row[i].v);
+        ser = css_value_parse_serialize(&vp, d->u.user, id);
+        CHECKF(strcmp(ser, row[i].ser) == 0, "`%s: %s` serialized as `%s`, not Chrome 155's `%s`", name, row[i].v,
+               ser, row[i].ser);
+        free(ser);
+        css_value_parse_end(&vp);
+    }
+}
+
+TF_UNIT void css_position_selftest(void)
+{
+    static const TfPositionRow PERSPECTIVE_ORIGIN[] = {
+        { "left", "left center" }, { "right", "right center" }, { "top", "center top" },
+        { "bottom", "center bottom" }, { "center", "center center" }, { "10px", "10px center" },
+        { "50%", "50% center" }, { "LEFT", "left center" }, { "left top", "left top" }, { "top left", "left top" },
+        { "center top", "center top" }, { "top center", "center top" }, { "left center", "left center" },
+        { "center center", "center center" }, { "10px 20px", "10px 20px" }, { "10px top", "10px top" },
+        { "left 10px", "left 10px" }, { "top 10px", NULL }, { "center 10px", "center 10px" },
+        { "10px center", "10px center" }, { "left 10px top 20px", "left 10px top 20px" },
+        { "top 20px left 10px", "left 10px top 20px" }, { "right 10px bottom 20%", "right 10px bottom 20%" },
+        { "left 10px top", NULL }, { "top left 10px", NULL }, { "left top 10px", NULL },
+        { "center left 10px", NULL }, { "left 10px center", NULL }, { "right 5px top", NULL },
+        { "10px 20px 30px", NULL }, { "left left", NULL }, { "top bottom", NULL },
+        { "calc(10px + 5%) top", "calc(5% + 10px) top" }, { "left calc(1em)", "left calc(1em)" },
+        { "0 0", "0px 0px" }, { "0px 0%", "0px 0%" }, { "10.0px 1e1%", "10px 10%" }, { "+5px -3px", "5px -3px" },
+        { "left inherit", NULL }, { "bottom right 5px", NULL }, { "right top 5px", NULL },
+        { "inherit", "inherit" }, { "", NULL },
+    };
+    static const TfPositionRow BACKGROUND_POSITION[] = {
+        { "left", "left center" }, { "right", "right center" }, { "top", "center top" },
+        { "bottom", "center bottom" }, { "center", "center center" }, { "10px", "10px center" },
+        { "50%", "50% center" }, { "LEFT", "left center" }, { "left top", "left top" }, { "top left", "left top" },
+        { "center top", "center top" }, { "top center", "center top" }, { "left center", "left center" },
+        { "center center", "center center" }, { "10px 20px", "10px 20px" }, { "10px top", "10px top" },
+        { "left 10px", "left 10px" }, { "top 10px", NULL }, { "center 10px", "center 10px" },
+        { "10px center", "10px center" }, { "left 10px top 20px", "left 10px top 20px" },
+        { "top 20px left 10px", "left 10px top 20px" }, { "right 10px bottom 20%", "right 10px bottom 20%" },
+        { "left 10px top", "left 10px top" }, { "top left 10px", "left 10px top" },
+        { "left top 10px", "left top 10px" }, { "center left 10px", "left 10px center" },
+        { "left 10px center", "left 10px center" }, { "right 5px top", "right 5px top" }, { "10px 20px 30px", NULL },
+        { "left left", NULL }, { "top bottom", NULL }, { "calc(10px + 5%) top", "calc(5% + 10px) top" },
+        { "left calc(1em)", "left calc(1em)" }, { "0 0", "0px 0px" }, { "0px 0%", "0px 0%" },
+        { "10.0px 1e1%", "10px 10%" }, { "+5px -3px", "5px -3px" }, { "left inherit", NULL },
+        { "bottom right 5px", "right 5px bottom" }, { "right top 5px", "right top 5px" },
+        { "left 10px top, right", "left 10px top, right center" }, { "center,top 5px", NULL },
+        { "left 10px top 20px , 50%", "left 10px top 20px, 50% center" }, { ", left", NULL }, { "left,", NULL },
+        { "initial", "initial" }, { "left, inherit", NULL },
+    };
+
+    css_position_rows(LXB_CSS_PROPERTY_PERSPECTIVE_ORIGIN, "perspective-origin", PERSPECTIVE_ORIGIN,
+                      COUNTOF(PERSPECTIVE_ORIGIN));
+    css_position_rows(LXB_CSS_PROPERTY_BACKGROUND_POSITION, "background-position", BACKGROUND_POSITION,
+                      COUNTOF(BACKGROUND_POSITION));
+}
+
 /* lexbor's `<length-percentage>` state reads a math function (css-values-4 §10) into a typed value, refuses
    one whose §10.9 type does not match, and serializes the tree it kept by §10.13. */
 TF_UNIT void css_math_property_selftest(void)
@@ -56720,6 +56796,7 @@ int main(int argc, char **argv) {
     css_color_scheme_selftest();
     css_list_style_type_selftest();
     css_list_style_position_selftest();
+    css_position_selftest();
     css_light_dark_selftest();
     css_math_selftest();   /* css-values-4 §10's grammar, §10.9's type algebra and §10.10.1's reduction —
                               BEFORE the syntax-string fixture, because EIGHT of CSS Properties and Values

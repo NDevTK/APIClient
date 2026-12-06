@@ -380,6 +380,12 @@ lxb_css_property_state_stroke_dashoffset(lxb_css_parser_t *parser,
 LXB_API bool
 lxb_css_property_state_list_style_type(lxb_css_parser_t *parser,
                                        const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
+lxb_css_property_state_perspective_origin(lxb_css_parser_t *parser,
+                                          const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
+lxb_css_property_state_background_position(lxb_css_parser_t *parser,
+                                           const lxb_css_syntax_token_t *token, void *ctx);
 
 /* css-counter-styles-3 §5's `<counter-style>` at `token`, into `cs`, its strings in the parser's mraw. True with
    the value's tokens consumed; false where `token` starts no `<counter-style>`, and then tokens of a symbols() may
@@ -388,6 +394,14 @@ LXB_API bool
 lxb_css_property_state_counter_style(lxb_css_parser_t *parser,
                                      const lxb_css_syntax_token_t *token,
                                      lxb_css_value_counter_style_t *cs);
+/* css-values-4 §8.3 "2D Positioning: the <position> type" at `token`, into `pos`: §8.3.1's greedy run of
+   keywords and `<length-percentage>`s, with css-backgrounds-3 §2.6's three-component form where `three_value`.
+   True with the run consumed and the next token unread; false where the run is no `<position>`, and then its
+   tokens have been consumed, so the caller fails its declaration. */
+LXB_API bool
+lxb_css_property_state_position_value(lxb_css_parser_t *parser,
+                                      const lxb_css_syntax_token_t *token,
+                                      lxb_css_value_position_t *pos, bool three_value);
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

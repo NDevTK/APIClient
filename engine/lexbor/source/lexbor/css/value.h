@@ -272,6 +272,23 @@ typedef struct {
 }
 lxb_css_value_counter_style_t;
 
+/* css-values-4 §8.3 "2D Positioning: the <position> type", one axis: `keyword` is LEFT, RIGHT or CENTER on the
+   horizontal axis, TOP, BOTTOM or CENTER on the vertical one, or __UNDEF where the axis is an offset alone;
+   `offset.type` is __UNDEF where the axis has no offset. A keyword with an offset is an offset from that edge. */
+typedef struct {
+    lxb_css_value_type_t              keyword;
+    lxb_css_value_length_percentage_t offset;
+}
+lxb_css_value_position_axis_t;
+
+/* A `<position>` split by axis, whatever order the author wrote: §8.3.2 serializes horizontal first. Neither axis
+   is empty; §8.3.2's implied `center` fills the axis a one-component value leaves out. */
+typedef struct {
+    lxb_css_value_position_axis_t horizontal;
+    lxb_css_value_position_axis_t vertical;
+}
+lxb_css_value_position_t;
+
 struct lxb_css_value_color {
     lxb_css_value_type_t type;
 
@@ -382,6 +399,13 @@ lxb_css_value_counter_style_name_is_predefined(lxb_css_value_type_t type);
 LXB_API lxb_status_t
 lxb_css_value_counter_style_serialize(const lxb_css_value_counter_style_t *cs,
                                       lexbor_serialize_cb_f cb, void *ctx);
+
+/* css-values-4 §8.3.2 "Serializing <position>": each axis's keyword then its offset, horizontal first, as Chrome
+   155 writes a specified `<position>` and `<bg-position>` (`top` is `center top`, `top 20px left 10px` is
+   `left 10px top 20px`). */
+LXB_API lxb_status_t
+lxb_css_value_position_sr(const lxb_css_value_position_t *pos,
+                          lexbor_serialize_cb_f cb, void *ctx);
 
 /* Frees what `cs` owns, not `cs` itself. */
 LXB_API void

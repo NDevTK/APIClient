@@ -3353,38 +3353,39 @@ static char *computed_background_position(lxb_dom_element_t *el, char *spec)
 {
     CssCvFontCtx slot;
     CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-position");
+    const lxb_css_property_background_position_t *bp;
+    const lxb_css_rule_declaration_t *d;
+    CssValueParse vp;
     JsonBuf b = { 0 };
-    const char *item;
-    size_t len, pos = 0;
-    bool first = true;
+    size_t i;
 
-    while (cv_list_next(spec, &pos, &item, &len)) {
-        const char *w[4];
-        size_t wl[4];
-        int n = cv_words(item, len, w, wl, 4);
-        CssPositionValue p;
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_BACKGROUND_POSITION, spec, strlen(spec));
+    /* css-values-5 "Invalid Substitution": a value a `var()` made invalid computes as `unset`, which for this
+       non-inherited property is its registry row's initial value. */
+    bp = d != NULL ? d->u.background_position
+                   : lxb_css_property_by_id(LXB_CSS_PROPERTY_BACKGROUND_POSITION)->initial;
+    DCHECKF(bp->type == LXB_CSS_VALUE__LIST && bp->length > 0,
+            "`background-position: %s` reached its computed value as no list of §2.6's <bg-position>", spec);
+    for (i = 0; bp->type == LXB_CSS_VALUE__LIST && i < bp->length; i++) {
         CssLength off[2];
-        unsigned took = n > 0 ? css_position_match(w, wl, (unsigned)n, true, &p) : 0;
         char *x, *y;
 
-        DCHECKF(took > 0 && took == (unsigned)n, "`background-position: %s` holds an item outside §2.6's "
-                "<bg-position>, which css_background_shorthand.c validates", spec);
-        if (took == 0) break;
-        if (!css_position_compute(&p, css_cv_realm(el), &font, off)) {
+        if (!css_position_compute(&bp->items[i], css_cv_realm(el), &font, off)) {
             DFAIL("a background-position offset the grammar admitted does not absolutize; BUILD the "
                   "invalid-at-computed-value-time fallback for a list");
             break;
         }
         x = css_length_serialize(&off[0]);
         y = css_length_serialize(&off[1]);
-        if (!first) json_buf_raw(&b, ", ");
+        if (i > 0) json_buf_raw(&b, ", ");
         json_buf_raw(&b, x);
         json_buf_raw(&b, " ");
         json_buf_raw(&b, y);
         free(x);
         free(y);
-        first = false;
     }
+    css_value_parse_end(&vp);
     free(spec);
     return json_buf_take(&b);
 }

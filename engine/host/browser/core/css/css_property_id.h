@@ -146,7 +146,7 @@ typedef enum {
     X(ROTATE,              "rotate",              LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(SCALE,               "scale",               LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(PERSPECTIVE,         "perspective",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(PERSPECTIVE_ORIGIN,  "perspective-origin",  LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(PERSPECTIVE_ORIGIN,  "perspective-origin",  LXB_CSS_PROPERTY_PERSPECTIVE_ORIGIN, TEXT, ALL, UNTYPED)        \
     X(TRANSFORM_STYLE,     "transform-style",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(OPACITY,             "opacity",             LXB_CSS_PROPERTY_OPACITY,        TEXT, ALL, UNTYPED)            \
     X(UNICODE_BIDI,        "unicode-bidi",        LXB_CSS_PROPERTY_UNICODE_BIDI,   TEXT, ALL, UNTYPED)            \
@@ -177,7 +177,7 @@ typedef enum {
     X(BACKGROUND_IMAGE,    "background-image",    LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKGROUND_CLIP,     "background-clip",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKGROUND_ORIGIN,  "background-origin",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(BACKGROUND_POSITION, "background-position",   LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(BACKGROUND_POSITION, "background-position", LXB_CSS_PROPERTY_BACKGROUND_POSITION, TEXT, ALL, UNTYPED)       \
     X(BACKGROUND_SIZE,    "background-size",       LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKGROUND_REPEAT,  "background-repeat",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKGROUND_ATTACHMENT, "background-attachment", LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \

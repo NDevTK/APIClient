@@ -57,7 +57,7 @@ typedef struct {
     CssGradientExtent extent;
     CssGradientSpan size[2];                /* explicit radial size: one for a circle, two for an ellipse */
     bool has_at;
-    CssPositionValue at;
+    CssGradientSpan at;                     /* css-values-4 §8.3's `<position>` after `at` */
     bool has_method;
     CssColorInterpolationMethod method;
     CssGradientStopSyntax *stops;

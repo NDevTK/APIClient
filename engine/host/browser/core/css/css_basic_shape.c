@@ -110,18 +110,12 @@ static bool bs_angle(BsTok t)
 /* css-values-4 §8.3 "2D Positioning: the <position> type", whole over the `k` tokens. */
 static bool bs_position(const BsTok *t, int k)
 {
-    const char *w[4];
-    size_t wl[4];
-    CssPositionValue p;
     int i;
 
     if (k < 1 || k > 4) return false;
-    for (i = 0; i < k; i++) {
+    for (i = 0; i < k; i++)
         if (bs_is(t[i], ",") || bs_is(t[i], "/")) return false;
-        w[i] = t[i].s;
-        wl[i] = t[i].n;
-    }
-    return css_position_match(w, wl, (unsigned)k, false, &p) == (unsigned)k;
+    return css_position_is(t[0].s, (size_t)(t[k - 1].s + t[k - 1].n - t[0].s), false);
 }
 
 /* css-backgrounds-3's `<'border-radius'>`: `<length-percentage [0,∞]>{1,4} [ / <length-percentage [0,∞]>{1,4}

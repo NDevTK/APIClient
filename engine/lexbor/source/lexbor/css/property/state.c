@@ -13,6 +13,8 @@
 #include "lexbor/css/property/res.h"
 #include "lexbor/css/math/parse.h"
 
+#include "check.h"
+
 
 #ifndef LEXBOR_DISABLE_INTERNAL_EXTERN
     LXB_EXTERN const lxb_char_t lexbor_str_res_map_hex[256];
@@ -7041,4 +7043,249 @@ lxb_css_property_state_font_synthesis(lxb_css_parser_t *parser,
     }
 
     return lxb_css_parser_success(parser);
+}
+
+/* Is `type` a css-values-4 §8.3 keyword of the horizontal (`horizontal`) or vertical axis? `center` is both. */
+static bool
+lxb_css_property_state_position_axis_kw(lxb_css_value_type_t type, bool horizontal)
+{
+    switch (type) {
+        case LXB_CSS_VALUE_CENTER:
+            return true;
+
+        case LXB_CSS_VALUE_LEFT:
+        case LXB_CSS_VALUE_RIGHT:
+            return horizontal;
+
+        case LXB_CSS_VALUE_TOP:
+        case LXB_CSS_VALUE_BOTTOM:
+            return !horizontal;
+
+        default:
+            return false;
+    }
+}
+
+/* One axis group of §8.3's fourth arm and css-backgrounds-3 §2.6's three-value arm over the `k` components at
+   `c`: `k` 1 is `center` or a keyword of the axis (§2.6's `<length-percentage>?` omitted), `k` 2 is an edge
+   keyword of the axis and its offset. */
+static bool
+lxb_css_property_state_position_group(const lxb_css_value_position_axis_t *c, unsigned k, bool horizontal,
+                                      lxb_css_value_position_axis_t *axis)
+{
+    if (k == 1) {
+        if (!lxb_css_property_state_position_axis_kw(c[0].keyword, horizontal)) {
+            return false;
+        }
+
+        *axis = c[0];
+
+        return true;
+    }
+
+    DCHECK(k == 2, "a <position> axis group was asked for more than an edge and its offset");
+
+    if (c[0].keyword == LXB_CSS_VALUE_CENTER
+        || !lxb_css_property_state_position_axis_kw(c[0].keyword, horizontal)
+        || c[1].keyword != LXB_CSS_VALUE__UNDEF)
+    {
+        return false;
+    }
+
+    axis->keyword = c[0].keyword;
+    axis->offset = c[1].offset;
+
+    return true;
+}
+
+/* The `&&` of two axis groups of `a` and `b` components, in either order. */
+static bool
+lxb_css_property_state_position_pair(const lxb_css_value_position_axis_t *c, unsigned a, unsigned b,
+                                     lxb_css_value_position_t *pos)
+{
+    return (lxb_css_property_state_position_group(c, a, true, &pos->horizontal)
+            && lxb_css_property_state_position_group(c + a, b, false, &pos->vertical))
+           || (lxb_css_property_state_position_group(c, a, false, &pos->vertical)
+               && lxb_css_property_state_position_group(c + a, b, true, &pos->horizontal));
+}
+
+/* §8.3's run of `n` components into `pos`: the one-component arm with §8.3.2's implied `center`, the positional
+   two-component arm, the two-keyword `&&` arm, §2.6's three-component arm where `three_value`, and the
+   four-component arm. */
+static bool
+lxb_css_property_state_position_classify(const lxb_css_value_position_axis_t *c, unsigned n, bool three_value,
+                                         lxb_css_value_position_t *pos)
+{
+    static const lxb_css_value_position_axis_t center = {.keyword = LXB_CSS_VALUE_CENTER,
+                                                         .offset = {.type = LXB_CSS_VALUE__UNDEF}};
+
+    switch (n) {
+        case 1:
+            /* A lone `<length-percentage>` is horizontal, as the arm lists it first. */
+            if (lxb_css_property_state_position_axis_kw(c[0].keyword, false)
+                && c[0].keyword != LXB_CSS_VALUE_CENTER)
+            {
+                pos->horizontal = center;
+                pos->vertical = c[0];
+            }
+            else {
+                pos->horizontal = c[0];
+                pos->vertical = center;
+            }
+
+            return true;
+
+        case 2:
+            if ((c[0].keyword == LXB_CSS_VALUE__UNDEF
+                 || lxb_css_property_state_position_axis_kw(c[0].keyword, true))
+                && (c[1].keyword == LXB_CSS_VALUE__UNDEF
+                    || lxb_css_property_state_position_axis_kw(c[1].keyword, false)))
+            {
+                pos->horizontal = c[0];
+                pos->vertical = c[1];
+
+                return true;
+            }
+
+            return lxb_css_property_state_position_pair(c, 1, 1, pos);
+
+        case 3:
+            /* css-values-4 §8.3's Note refuses the three-value form outside background-position, which is the
+               one grammar that asks for it. */
+            return three_value
+                   && (lxb_css_property_state_position_pair(c, 2, 1, pos)
+                       || lxb_css_property_state_position_pair(c, 1, 2, pos));
+
+        case 4:
+            return lxb_css_property_state_position_pair(c, 2, 2, pos);
+
+        default:
+            return false;
+    }
+}
+
+bool
+lxb_css_property_state_position_value(lxb_css_parser_t *parser,
+                                      const lxb_css_syntax_token_t *token,
+                                      lxb_css_value_position_t *pos, bool three_value)
+{
+    unsigned n;
+    lxb_css_value_type_t type;
+    lxb_css_value_position_axis_t c[4];
+
+    /* §8.3.1 "Parsing <position>": the parse "consumes as many components as possible". Every component is one
+       of §8.3's five keywords or a `<length-percentage>`, so the run ends at the first token that is neither,
+       and at four, the longest arm. */
+    for (n = 0; n < 4; n++) {
+        if (n > 0) {
+            token = lxb_css_syntax_parser_token_wo_ws(parser);
+            if (token == NULL) {
+                return false;
+            }
+        }
+
+        if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+            type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                         lxb_css_syntax_token_ident(token)->length);
+            if (!lxb_css_property_state_position_axis_kw(type, true)
+                && !lxb_css_property_state_position_axis_kw(type, false))
+            {
+                break;
+            }
+
+            c[n].keyword = type;
+            c[n].offset.type = LXB_CSS_VALUE__UNDEF;
+            lxb_css_syntax_parser_consume(parser);
+
+            continue;
+        }
+
+        c[n].keyword = LXB_CSS_VALUE__UNDEF;
+
+        if (!lxb_css_property_state_length_percentage(parser, token, &c[n].offset)) {
+            /* A math function that is not a `<length-percentage>` has failed the declaration already. */
+            if (token->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION
+                && lxb_css_math_function_by_name(lxb_css_syntax_token_function(token)->data,
+                                                 lxb_css_syntax_token_function(token)->length)
+                   != LXB_CSS_MATH_FUNCTION__UNDEF)
+            {
+                return false;
+            }
+
+            break;
+        }
+    }
+
+    return n > 0 && lxb_css_property_state_position_classify(c, n, three_value, pos);
+}
+
+/* css-transforms-2 §9 "The perspective-origin Property": `<position>`. */
+bool
+lxb_css_property_state_perspective_origin(lxb_css_parser_t *parser,
+                                          const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_perspective_origin_t *po = declar->u.perspective_origin;
+    lxb_css_value_type_t type = lxb_css_property_state_css_wide(token);
+
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        po->type = type;
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    po->type = LXB_CSS_VALUE__POSITION;
+
+    return lxb_css_property_state_position_value(parser, token, &po->position, false)
+           ? lxb_css_parser_success(parser) : lxb_css_parser_failed(parser);
+}
+
+/* css-backgrounds-3 §2.6 "Positioning Images: the background-position property": `<bg-position>#`, each item
+   css-values-4 §8.3's `<position>` or §2.6's three-value form. */
+bool
+lxb_css_property_state_background_position(lxb_css_parser_t *parser,
+                                           const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_background_position_t *bp = declar->u.background_position;
+    lxb_css_value_type_t type = lxb_css_property_state_css_wide(token);
+    lxb_css_value_position_t *items;
+
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        bp->type = type;
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    bp->type = LXB_CSS_VALUE__LIST;
+
+    for (;;) {
+        items = lexbor_mraw_realloc(parser->memory->mraw, bp->items,
+                                    (bp->length + 1) * sizeof(lxb_css_value_position_t));
+        if (items == NULL) {
+            return lxb_css_parser_memory_fail(parser);
+        }
+
+        bp->items = items;
+
+        if (!lxb_css_property_state_position_value(parser, token, &bp->items[bp->length], true)) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        bp->length++;
+
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_COMMA) {
+            return lxb_css_parser_success(parser);
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
 }

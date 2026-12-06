@@ -16,6 +16,14 @@ import LXB
 # writes the same bytes.
 COPYRIGHT_YEAR = "2026"
 
+# css-values-4 §8.3 "2D Positioning: the <position> type": its five keywords and a <length-percentage>.
+position_values = ["left", "center", "right", "top", "bottom", "_position", "_length", "_percentage", "_math"]
+
+# A <position> initializer whose two axes are the offset `pct`%.
+def position_initial(pct):
+    axis = "{.keyword = LXB_CSS_VALUE__UNDEF, .offset = {.type = LXB_CSS_VALUE__PERCENTAGE, .u = {.percentage = {.num = " + pct + ", .is_float = false}}}}"
+    return "{.horizontal = " + axis + ", .vertical = " + axis + "}"
+
 # CSS StyleSheet entries
 
 at_rules = {
@@ -202,6 +210,9 @@ styles = {
     "border-left-color": {"values": [], "initial": "&(lxb_css_property_border_left_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
 
     "background-color": {"values": [], "initial": "&(lxb_css_property_background_color_t) {.type = LXB_CSS_COLOR_TRANSPARENT}"},
+    # css-backgrounds-3 §2.6 "Positioning Images: the background-position property": `<bg-position>#`, each item
+    # css-values-4 §8.3 "2D Positioning: the <position> type" or §2.6's three-value form. `Initial: 0% 0%`.
+    "background-position": {"values": position_values + ["_list"], "initial": "&(lxb_css_property_background_position_t) {.type = LXB_CSS_VALUE__LIST, .items = (lxb_css_value_position_t[]) {" + position_initial("0") + "}, .length = 1}"},
 
     # https://drafts.csswg.org/css-color/
 
@@ -346,6 +357,9 @@ styles = {
     "writing-mode": {"values": ["horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr"], "initial": "&(lxb_css_property_writing_mode_t) {.type = LXB_CSS_WRITING_MODE_HORIZONTAL_TB}"},
     "text-orientation": {"values": ["mixed", "upright", "sideways"], "initial": "&(lxb_css_property_text_orientation_t) {.type = LXB_CSS_TEXT_ORIENTATION_MIXED}"},
     "text-combine-upright": {"values": ["none", "all", "digits"], "initial": "&(lxb_css_property_text_combine_upright_t) {.type = LXB_CSS_TEXT_COMBINE_UPRIGHT_NONE}"},
+
+    # css-transforms-2 §9 "The perspective-origin Property": `<position>`, `Initial: 50% 50%`.
+    "perspective-origin": {"values": position_values, "initial": "&(lxb_css_property_perspective_origin_t) {.type = LXB_CSS_VALUE__POSITION, .position = " + position_initial("50") + "}"},
 
     # https://drafts.csswg.org/css-lists-3/ §3.5 "Positioning Markers: The list-style-position property".
     "list-style-position": {"values": ["inside", "outside"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_OUTSIDE}"},

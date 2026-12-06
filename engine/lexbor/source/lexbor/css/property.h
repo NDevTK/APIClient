@@ -480,6 +480,23 @@ typedef struct {
 }
 lxb_css_property_list_style_type_t;
 
+/* css-transforms-2 §9 "The perspective-origin Property": a CSS-wide keyword, or LXB_CSS_VALUE__POSITION with
+   `position`. */
+typedef struct {
+    lxb_css_value_type_t     type;
+    lxb_css_value_position_t position;
+}
+lxb_css_property_perspective_origin_t;
+
+/* css-backgrounds-3 §2.6 "Positioning Images: the background-position property": a CSS-wide keyword, or
+   LXB_CSS_VALUE__LIST with `length` positions at `items`, in mraw. */
+typedef struct {
+    lxb_css_value_type_t     type;
+    lxb_css_value_position_t *items;
+    size_t                   length;
+}
+lxb_css_property_background_position_t;
+
 typedef struct {
     lxb_css_property_text_decoration_line_t  line;
     lxb_css_property_text_decoration_style_t style;
@@ -2101,6 +2118,32 @@ lxb_css_property_list_style_type_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_list_style_type_serialize(const void *style,
                                            lexbor_serialize_cb_f cb, void *ctx);
+
+/* Perspective-origin. */
+
+LXB_API void *
+lxb_css_property_perspective_origin_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_perspective_origin_destroy(lxb_css_memory_t *memory,
+                                            void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_perspective_origin_serialize(const void *style,
+                                              lexbor_serialize_cb_f cb, void *ctx);
+
+/* Background-position. */
+
+LXB_API void *
+lxb_css_property_background_position_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_background_position_destroy(lxb_css_memory_t *memory,
+                                             void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_background_position_serialize(const void *style,
+                                               lexbor_serialize_cb_f cb, void *ctx);
 
 /* Stroke-dashoffset. */
 

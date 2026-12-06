@@ -289,16 +289,18 @@ static unsigned bg_match_visual_box(const char *const *w, const size_t *wl, unsi
     return 1;
 }
 
-/* css-backgrounds-3 §2.6's `<bg-position>`, which is css-values-4 §8.3's `<position>` plus §2.6's own
-   three-value form — the one caller in CSS that passes `true` there. */
+/* css-backgrounds-3 §2.6's `<bg-position>`, css-values-4 §8.3's `<position>` plus §2.6's own three-value form:
+   the longest run of components that is one, as §8.3.1 "Parsing <position>" consumes as many as possible.
+   `*out` is lexbor's §8.3.2 serialization of it. */
 static unsigned bg_match_position(const char *const *w, const size_t *wl, unsigned n, char **out)
 {
-    CssPositionValue p;
-    unsigned took = css_position_match(w, wl, n, true, &p);
+    unsigned k;
 
-    if (took == 0) return 0;
-    *out = css_position_serialize(&p);
-    return took;
+    for (k = n < 4 ? n : 4; k >= 1; k--) {
+        *out = css_position_specified(w[0], (size_t)(w[k - 1] + wl[k - 1] - w[0]), true);
+        if (*out != NULL) return k;
+    }
+    return 0;
 }
 
 /* One component of `<bg-size>`'s `[ <length-percentage [0,∞]> | auto ]{1,2}` arm. css-values-4 §5.1 "Range
@@ -529,10 +531,10 @@ bool css_background_shorthand_validates_longhand(const char *longhand)
 {
     int idx = bg_longhand_index(longhand);
 
-    /* `background-color` is the one §2.10 names that lexbor's property registry DOES carry, so its parser has
-       already validated and canonically serialized the declaration and a second `<color>` grammar here would
-       be one question with two answers. */
-    return idx >= 0 && idx != BG_COLOR;
+    /* `background-color` and `background-position` are the two §2.10 names that lexbor's property registry
+       carries, so its parser has already validated and canonically serialized the declaration and a second
+       grammar here would be one question with two answers. */
+    return idx >= 0 && idx != BG_COLOR && idx != BG_POSITION;
 }
 
 /* THE `Initial:` LINE of one of §2.10's eight, READ OFF THE SAME ARRAY the shorthand serializer omits against.
@@ -588,7 +590,6 @@ char *css_background_shorthand_longhand_value(const char *longhand, const char *
         if (n <= 0) { free(b.s); return NULL; }
         switch (idx) {
         case BG_IMAGE:      took = bg_match_image(w, wl, (unsigned)n, &v); break;
-        case BG_POSITION:   took = bg_match_position(w, wl, (unsigned)n, &v); break;
         case BG_SIZE:       took = bg_match_size(w, wl, (unsigned)n, &v); break;
         case BG_REPEAT:     took = bg_match_repeat(w, wl, (unsigned)n, &v); break;
         case BG_ATTACHMENT: took = bg_match_attachment(w, wl, (unsigned)n, &v); break;

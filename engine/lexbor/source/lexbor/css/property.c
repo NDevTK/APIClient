@@ -4566,3 +4566,84 @@ lxb_css_property_list_style_type_serialize(const void *style,
             return lxb_css_value_serialize(lst->type, cb, ctx);
     }
 }
+
+/* Perspective-origin: css-transforms-2 §9, `<position>`. */
+
+void *
+lxb_css_property_perspective_origin_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_perspective_origin_t));
+}
+
+void *
+lxb_css_property_perspective_origin_destroy(lxb_css_memory_t *memory,
+                                            void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_perspective_origin_serialize(const void *style,
+                                              lexbor_serialize_cb_f cb, void *ctx)
+{
+    const lxb_css_property_perspective_origin_t *po = style;
+
+    if (po->type != LXB_CSS_VALUE__POSITION) {
+        return lxb_css_value_serialize(po->type, cb, ctx);
+    }
+
+    return lxb_css_value_position_sr(&po->position, cb, ctx);
+}
+
+/* Background-position: css-backgrounds-3 §2.6, `<bg-position>#`. */
+
+void *
+lxb_css_property_background_position_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_background_position_t));
+}
+
+void *
+lxb_css_property_background_position_destroy(lxb_css_memory_t *memory,
+                                             void *style, bool self_destroy)
+{
+    lxb_css_property_background_position_t *bp = style;
+
+    if (bp != NULL && bp->items != NULL) {
+        lexbor_mraw_free(memory->mraw, bp->items);
+        bp->items = NULL;
+        bp->length = 0;
+    }
+
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+/* CSSOM §6.7.2 "Serializing CSS Values"' comma-separated list, each item by css-values-4 §8.3.2. */
+lxb_status_t
+lxb_css_property_background_position_serialize(const void *style,
+                                               lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    const lxb_css_property_background_position_t *bp = style;
+
+    static const lexbor_str_t str_comma = lexbor_str(", ");
+
+    if (bp->type != LXB_CSS_VALUE__LIST) {
+        return lxb_css_value_serialize(bp->type, cb, ctx);
+    }
+
+    DCHECK(bp->length > 0, "a background-position list holds no item; §2.6's `#` admits one or more");
+
+    for (size_t i = 0; i < bp->length; i++) {
+        if (i > 0) {
+            lexbor_serialize_write(cb, str_comma.data, str_comma.length, ctx, status);
+        }
+
+        status = lxb_css_value_position_sr(&bp->items[i], cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    return LXB_STATUS_OK;
+}

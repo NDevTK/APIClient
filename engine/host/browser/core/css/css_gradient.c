@@ -309,18 +309,25 @@ static int grd_linear_direction(const char *const *w, const size_t *wl, int n, C
     return -1;
 }
 
-/* `at <position>` from component `i`; css-values-4 §8.3's Note refuses the three-value form outside
+/* `at <position>` from component `i`, the position the longest run of components that is one (css-values-4
+   §8.3.1 "Parsing <position>" consumes as many as possible); §8.3's Note refuses the three-value form outside
    `background-position`. Answers the index after it, or -1. */
 static int grd_at(const char *const *w, const size_t *wl, int n, int i, CssGradientSyntax *g)
 {
-    unsigned took;
+    int k;
 
     if (i >= n || !grd_word_is(w[i], wl[i], "at")) return i;
     i++;
-    took = css_position_match(w + i, wl + i, (unsigned)(n - i), false, &g->at);
-    if (took == 0) return -1;
-    g->has_at = true;
-    return i + (int)took;
+    for (k = n - i < 4 ? n - i : 4; k >= 1; k--) {
+        size_t span = (size_t)(w[i + k - 1] + wl[i + k - 1] - w[i]);
+
+        if (css_position_is(w[i], span, false)) {
+            g->at = (CssGradientSpan){ w[i], span };
+            g->has_at = true;
+            return i + k;
+        }
+    }
+    return -1;
 }
 
 /* css-images-3 §3.2.1's `[ <radial-shape> || <radial-size> ]? [ at <position> ]?`, with its expanded grammar's
@@ -593,7 +600,7 @@ bool css_gradient_compute(const CssGradientSyntax *g, const CssGradientContext *
     }
     if (g->has_at) {
         r.has_at = true;
-        if (!css_position_compute(&g->at, ctx->realm, ctx->font, r.at)) return false;
+        if (!css_position_compute_text(g->at.p, g->at.n, false, ctx->realm, ctx->font, r.at)) return false;
     }
     r.stops = lexbor_malloc(g->nstops * sizeof *r.stops);
     CHECK(r.stops != NULL, "css gradient: OOM holding computed stops");

@@ -3536,9 +3536,9 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     /* css-transforms-2 §5 "Individual Transform Properties: the translate, scale, and rotate properties", each
        `Initial: none`; lexbor's registry carries none of the three. */
     { "translate", "none" }, { "rotate", "none" }, { "scale", "none" },
-    /* css-transforms-2 §8 "The perspective Property", `Initial: none`, and §9 "The perspective-origin Property",
-       `Initial: 50% 50%`; lexbor's registry carries neither. */
-    { "perspective", "none" }, { "perspective-origin", "50% 50%" },
+    /* css-transforms-2 §8 "The perspective Property", `Initial: none`; lexbor's registry carries no
+       `perspective` entry. */
+    { "perspective", "none" },
     /* css-transforms-2 §7 "The transform-style Property", `Initial: flat`; lexbor's registry carries none. */
     { "transform-style", "flat" },
     /* filter-effects-1 §5 "Graphic filters: the filter property" and filter-effects-2 §2 "Backdrop filters: the

@@ -14,6 +14,8 @@
 #include "lexbor/core/serialize.h"
 #include "lexbor/core/conv.h"
 
+#include "check.h"
+
 
 static const lexbor_str_t lxb_css_value_str_ws = lexbor_str(" ");
 static const lexbor_str_t lxb_str_comma = lexbor_str(", ");
@@ -1150,4 +1152,47 @@ lxb_css_value_counter_style_destroy(lexbor_mraw_t *mraw, lxb_css_value_counter_s
     }
 
     cs->length = 0;
+}
+
+/* One axis of §8.3.2: the keyword, then the offset. */
+static lxb_status_t
+lxb_css_value_position_axis_sr(const lxb_css_value_position_axis_t *axis,
+                               lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+
+    DCHECK(axis->keyword != LXB_CSS_VALUE__UNDEF || axis->offset.type != LXB_CSS_VALUE__UNDEF,
+           "a <position> axis reached §8.3.2's serialization with neither a keyword nor an offset; the parse "
+           "fills an omitted axis with `center`");
+
+    if (axis->keyword != LXB_CSS_VALUE__UNDEF) {
+        status = lxb_css_value_serialize(axis->keyword, cb, ctx);
+        if (status != LXB_STATUS_OK || axis->offset.type == LXB_CSS_VALUE__UNDEF) {
+            return status;
+        }
+
+        lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+    }
+
+    return lxb_css_value_length_percentage_sr(&axis->offset, cb, ctx);
+}
+
+lxb_status_t
+lxb_css_value_position_sr(const lxb_css_value_position_t *pos,
+                          lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+
+    status = lxb_css_value_position_axis_sr(&pos->horizontal, cb, ctx);
+    if (status != LXB_STATUS_OK) {
+        return status;
+    }
+
+    lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+
+    return lxb_css_value_position_axis_sr(&pos->vertical, cb, ctx);
 }
