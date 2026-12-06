@@ -27,9 +27,11 @@ step "clippy" cargo clippy "${PROFILE[@]}" "${EXCLUDE[@]}" --all-targets -- -D w
 # The sandbox probe and its controls, which only the probe feature builds (host/sandbox/Cargo.toml).
 step "clippy (probe)" cargo clippy "${PROFILE[@]}" -p apiclient-sandbox --features probe --all-targets -- -D warnings
 # A Linux runner that restricts unprivileged user namespaces gets the AppArmor profile a person's install
-# would carry (host/sandbox/apparmor), for this build tree's binaries, before anything starts a sandbox.
+# would carry (host/sandbox/apparmor), for this build tree's binaries and the drivers the wire step installs
+# (engine/native_host.mjs's native-drivers), before anything starts a sandbox.
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
-  step "apparmor profile" sudo bash sandbox/apparmor/install.sh "$PWD/target/host-dev/**"
+  step "apparmor profile" sudo bash sandbox/apparmor/install.sh \
+    "$PWD/target/host-dev/** $(cd .. && pwd)/engine/host/out/native-drivers/*"
 fi
 step "test" cargo test "${PROFILE[@]}" "${EXCLUDE[@]}" --no-fail-fast
 step "sandbox probe" cargo run "${PROFILE[@]}" -p apiclient-sandbox --features probe --example sandbox_probe
