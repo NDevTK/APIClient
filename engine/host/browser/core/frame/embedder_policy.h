@@ -70,7 +70,9 @@ typedef struct {
 
 /* §7.1.4's "a new embedder policy" — every field at its stated initial value. */
 void embedder_policy_init(EmbedderPolicy *p);
-void embedder_policy_free(EmbedderPolicy *p);
+/* Releases the two endpoints and writes nothing into `p`, which is dead after: a policy container's record dies
+   with it, possibly inside a flow, where a write would reach the shared baseline. */
+void embedder_policy_free(const EmbedderPolicy *p);
 
 /* §7.1.4: "An embedder policy value is COMPATIBLE WITH CROSS-ORIGIN ISOLATION if it is `credentialless` or
    `require-corp`." Read by §7.1.3's obtain-an-opener-policy (which is how `same-origin` becomes

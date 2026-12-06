@@ -418,7 +418,6 @@ static void doc_addrs_free(Document *d)
     free(b->addrs);
     b->addrs = NULL;
     b->n_addrs = b->cap_addrs = 0;
-    d->base.frozen = d->base.about = NULL;
 }
 
 /* ---- The record's counted references: one list, two consumers --------------------------------------------- */
@@ -447,15 +446,12 @@ static void doc_rec_refs(Document *d, DocRefFn *fn, void *arg)
     fn(d->realm, &d->addr->value, arg);
 }
 
-/* `arg` is the Document. A slot of the Document itself reads UNDEFINED once released, for a finalizer the release
-   runs that reads the record; the address block is a component record freed right after, unwritten, since a
-   teardown inside a flow writes into no world. */
+/* The slot is left as it is: the record is freed right after, and a teardown inside a flow writes into no world.
+   doc_rec_release unlinks the record before this runs, so no reader reaches the stale slot. */
 static void doc_ref_release(JSContext *ctx, JSValue *pv, void *arg)
 {
-    const Document *d = arg;
-
+    (void)arg;
     JS_FreeValue(ctx, *pv);
-    if ((const char *)pv >= (const char *)d && (const char *)pv < (const char *)(d + 1)) *pv = JS_UNDEFINED;
 }
 
 /* A struct, not the function pointer itself through `void *`, because C does not define converting a function
@@ -5217,15 +5213,21 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
 
 /* The record's held references go back, and the tree with them when this record owns it: every node of a
    page-created document has a wrapper the identity map references, so a document freed without handing them back
-   would leave the map naming freed memory. */
+   would leave the map naming freed memory. The record itself is never written here: a release can run inside a
+   flow (a collection that frees a realm), where the record is shared baseline state that no world reaches once it
+   dies, so each part is freed as it stands. */
 static void doc_rec_release(Document *d)
 {
     JSContext *ctx = d->realm;
 
+    /* First, so no route reaches a record whose references are going: a finalizer the releases below run that asks
+       for this document's record gets none, as it would after the free. */
+    if (d->dom)
+        lxb_dom_interface_document(d->dom)->user = NULL;
     /* Before the references go, and not one of them: §4.5.1's object holds a raw pointer to the Lexbor document, and
        a DOMImplementation the page kept outlives this record. */
     dom_implementation_detach(ctx, d->impl);
-    doc_rec_refs(d, doc_ref_release, d);   /* the one list; see doc_rec_refs */
+    doc_rec_refs(d, doc_ref_release, NULL);   /* the one list; see doc_rec_refs */
     /* HTML §4.12.3's inert template document is this document's, so its record goes with this one; its tree goes
        with this document's tree (dom_document_destroy), after the template contents it owns. */
     if (doc_inert_rec(d)) doc_rec_release(doc_inert_rec(d));
@@ -5241,8 +5243,6 @@ static void doc_rec_release(Document *d)
     permissions_policy_free(d->permissions_policy);
     permissions_policy_free(d->report_only_permissions_policy);
     header_values_free(d->xfo, d->n_xfo);
-    if (d->dom)
-        lxb_dom_interface_document(d->dom)->user = NULL;
     c_free_record(d);
 }
 

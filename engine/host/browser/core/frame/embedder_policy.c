@@ -26,13 +26,11 @@ void embedder_policy_init(EmbedderPolicy *p)
     p->report_only_endpoint = ep_dup("");
 }
 
-void embedder_policy_free(EmbedderPolicy *p)
+void embedder_policy_free(const EmbedderPolicy *p)
 {
     if (!p) return;
     free(p->endpoint);
     free(p->report_only_endpoint);
-    p->endpoint = NULL;
-    p->report_only_endpoint = NULL;
 }
 
 bool embedder_policy_compatible_with_cross_origin_isolation(EmbedderPolicyValue v)
