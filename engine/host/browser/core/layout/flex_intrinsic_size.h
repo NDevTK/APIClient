@@ -31,18 +31,16 @@ IntrinsicInlineSizes flex_intrinsic_inline_sizes(lxb_dom_element_t *el);
    items ran out first. */
 bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el);
 
-/* §9.9.1 "Flex Container Intrinsic Main Sizes"' max-content main size of the flex container `el`, as a
-   content-box extent in CSS pixels, for a container whose main axis is its block axis (`column` or
-   `column-reverse`, asserted). `el`'s computed `display` must be `flex` or `inline-flex`.
-   Its caller is css-flexbox-1 §9.2 "Line Length Determination"'s last step, "The automatic block size of a
-   block-level flex container is its max-content size", composed in core/layout/block_flow.c.
-   The min-content main size is computed by the walk but dropped here: only css-sizing-3 §3.2's `min-content`
-   keyword on a height would ask for it, and the cascade refuses that keyword by name.
-   No flex line is needed for either container kind: only a multi-line min-content size goes to §9.9.1.3. */
-CssPx flex_intrinsic_max_content_main_block_size(lxb_dom_element_t *el);
-/* The same size asked under a resting drive (core/layout/layout_job.h): each in-flow element child's automatic
-   block size, which its main-size contribution measures, is asked first, and the size is then computed over the
-   answered memo. False ("not yet") with `*out` unwritten when one was deferred. */
-bool flex_intrinsic_max_content_main_block_size_ask(lxb_dom_element_t *el, CssPx *out);
+/* The automatic block size of flex container `el`, whose main axis is its block axis (`column` or
+   `column-reverse`, asserted), as a content-box extent before CSS 2.1 §10.7's limits. css-flexbox-1 §9.2's step
+   4: "The automatic block size of a block-level flex container is its max-content size", §9.9.1 "Flex Container
+   Intrinsic Main Sizes"' (no flex line: only a multi-line min-content size goes to §9.9.1.3), which answers a
+   single-line container. For a multi-line one Chrome 155 differs where a page sees it: it breaks the items into
+   §9.3's step 5 lines against the content-box `max-height` and takes the longest line, gaps included (an
+   automatic-height `flex-flow: column wrap` with `max-height: 100px` and three 40px items is 80px tall, where
+   the sum clamped gives 100; engine/host/fixture/colwrap.h holds the rows). Each in-flow element item's
+   automatic block size is asked first, so false is "not yet" with `*out` unwritten. Its caller is
+   core/layout/block_flow.c. */
+bool flex_intrinsic_automatic_block_size_ask(lxb_dom_element_t *el, CssPx *out);
 
 #endif

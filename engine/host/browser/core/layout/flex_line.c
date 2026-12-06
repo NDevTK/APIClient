@@ -806,7 +806,7 @@ static size_t fl_lines_build(lxb_dom_element_t *container, FlItem **items, CssPx
        §10.3.3's equation (core/layout/used_value.h). A `column` container's declared `height` is §10.6's used
        value; an auto one reaches core/layout/block_flow.c, which answers it with §9.2's last step ("The
        automatic block size of a block-level flex container is its max-content size") through
-       `flex_intrinsic_max_content_main_block_size`. So no definiteness gate here.
+       `flex_intrinsic_automatic_block_size_ask`. So no definiteness gate here.
        It is the content box (§9.2 says "content box"; `used_value_px` would be the border box under
        `border-box`), on the main axis, "that dimension". */
     *inner_main = used_value_content_px(container, vertical);

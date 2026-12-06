@@ -233,6 +233,11 @@ CssPx used_value_content_px(lxb_dom_element_t *el, bool vertical);
    when an operand was deferred. */
 bool used_value_content_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
 
+/* CSS 2.1 §10.4's or §10.7's maximum of `el`'s box on the physical axis `vertical` names, as the used pass
+   resolves it and in the content box (css-sizing-3 §3.3's conversion, floored at zero): true with `*out`, or
+   false for `none`, a limit that states no size. */
+bool used_value_content_max_px(lxb_dom_element_t *el, bool vertical, CssPx *out);
+
 /* The content width CSS 2.1 §10.3 and §10.4 give `el` when its computed `width` is replaced by `width` (`auto`
    or an absolute length), which is css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes"'
    substitution of a cyclic percentage: the initial value for a replaced box's max-content contribution, the

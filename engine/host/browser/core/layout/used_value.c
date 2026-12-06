@@ -5498,6 +5498,17 @@ CssPx used_value_inset_resolved_px(lxb_dom_element_t *el, CssLength len, bool ve
 }
 
 
+bool used_value_content_max_px(lxb_dom_element_t *el, bool vertical, CssPx *out)
+{
+    UvLimits lim;
+
+    DCHECK(el != NULL && out != NULL, "a used maximum size was asked with no element or no out");
+    lim = uv_limits(el, uv_box_kind(el), vertical);
+    uv_limits_to_content(el, &lim, vertical);
+    if (lim.has_max) *out = lim.max;
+    return lim.has_max;
+}
+
 /* css-flexbox-1 §9.4 "Cross Size Determination"' step 7 for a replaced `row` flex item whose height behaves as
    `auto`: "performing layout as if it were an in-flow block-level box with the used main size", so its width is
    the main size §9.7 fixed and not `auto`, and CSS 2.1 §10.6.2 "Inline replaced elements, block-level replaced

@@ -482,6 +482,50 @@ static CssPx fis_item_hypothetical_main(lxb_dom_element_t *container, lxb_dom_el
     return fis_outer_main(item, true, m).max_content;
 }
 
+/* `el`'s items as §9.3's step 5 collects them, sorted into order-modified document order, into a malloc'd
+   `*out` the caller frees (NULL when there are none); returns how many. Each carries its outer hypothetical main
+   size and, when `with_cross`, its outer max-content cross contribution (zero otherwise). */
+static size_t fis_line_items(lxb_dom_element_t *el, bool with_cross, FisLineItem **out)
+{
+    lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(el));
+    FisLineItem *items = NULL;
+    size_t n = 0, cap = 0, doc_index = 0;
+
+    while (c != NULL) {
+        lxb_dom_node_t *next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
+        FlexItemChildKind kind = flex_item_child_kind(el, c);
+        FisLineItem it;
+        bool counts;
+
+        if (kind == FLEX_ITEM_CHILD_NONE) { c = next; continue; }
+        if (n == cap) {
+            cap = cap ? cap * 2 : 8;
+            items = realloc(items, cap * sizeof *items);
+            CHECK(items != NULL, "out of memory collecting a flex container's items into §9.3's lines");
+        }
+        it.doc_index = doc_index++;
+        it.cross = with_cross ? fis_item_cross_contribution(el, c, kind, &next).max_content : css_px(0.0);
+        if (kind == FLEX_ITEM_CHILD_TEXT) {
+            /* §4's anonymous item: `order` initial, and its hypothetical main size is its measurement. */
+            it.order = 0;
+            it.main = fis_child_main_contribution(el, c, kind, true, &next, &counts).max_content;
+        } else {
+            lxb_dom_element_t *item = lxb_dom_interface_element(c);
+
+            /* §4.4 "Collapsed Items" keeps a collapsed item's cross-axis strut and gives it no main size. */
+            it.order = flex_item_order(item);
+            it.main = flex_item_is_collapsed(item) ? css_px(0.0) : fis_item_hypothetical_main(el, item);
+            next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
+        }
+        DCHECK(next != c, "css-flexbox-1 §4's item walk did not advance past the child it had just collected");
+        items[n++] = it;
+        c = next;
+    }
+    if (n > 1) qsort(items, n, sizeof *items, fis_line_item_compare);
+    *out = items;
+    return n;
+}
+
 /* §9.2's step 4, "Determine the main size of the flex container", for a `column` container during its own
    intrinsic inline sizing: a height that does not behave as auto (css-sizing-3 §3.2.1) is its used content
    height, `min-height` and `max-height` applied; "The automatic block size of a block-level flex container is
@@ -504,15 +548,15 @@ static CssPx fis_column_inner_main(lxb_dom_element_t *el)
    of the flex items". Under that space each item's cross size is its max-content contribution, so a line's cross
    size is the largest in it; the lines are §9.3's step 5 (flex_line_break_step) against the container's inner
    main size, and CSS Gaps 1 §2.1's cross gap separates adjacent lines. Chrome 155 gives this sum
-   (engine/host/fixture/colwrap.h). `items` is sorted here. */
-static CssPx fis_column_lines_max_content(lxb_dom_element_t *el, FisLineItem *items, size_t n)
+   (engine/host/fixture/colwrap.h). */
+static CssPx fis_column_lines_max_content(lxb_dom_element_t *el)
 {
     CssPx inner_main = fis_column_inner_main(el), main_gap = flex_container_gap(el, FLEX_AXIS_MAIN, NULL);
     CssPx cross_gap = flex_container_gap(el, FLEX_AXIS_CROSS, NULL), sum = css_px(0.0), line_cross = css_px(0.0);
     FlexLineBreak b = { 0.0, false, 0 };
-    size_t i, line = 0;
+    FisLineItem *items;
+    size_t i, line = 0, n = fis_line_items(el, true, &items);
 
-    qsort(items, n, sizeof *items, fis_line_item_compare);
     for (i = 0; i < n; i++) {
         size_t at = flex_line_break_step(&b, items[i].main, inner_main, main_gap, true);
 
@@ -523,6 +567,7 @@ static CssPx fis_column_lines_max_content(lxb_dom_element_t *el, FisLineItem *it
         }
         line_cross = css_px_max(line_cross, items[i].cross);
     }
+    free(items);
     return css_px_add(sum, line_cross);
 }
 
@@ -539,8 +584,6 @@ static IntrinsicInlineSizes fis_cross_sizes(lxb_dom_element_t *el, bool multi_li
 {
     lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(el));
     IntrinsicInlineSizes out;
-    FisLineItem *items = NULL;
-    size_t n = 0, cap = 0, doc_index = 0;
 
     /* An empty container's maximum over no items is zero (§6 "Flex Lines"). */
     out.min_content = css_px(0.0);
@@ -558,36 +601,9 @@ static IntrinsicInlineSizes fis_cross_sizes(lxb_dom_element_t *el, bool multi_li
                "it was delimited from, and an element item always advances by one sibling");
         out.min_content = css_px_max(out.min_content, one.min_content);
         out.max_content = css_px_max(out.max_content, one.max_content);
-        if (multi_line) {
-            FisLineItem it;
-            lxb_dom_node_t *unused;
-            bool counts;
-
-            if (n == cap) {
-                cap = cap ? cap * 2 : 8;
-                items = realloc(items, cap * sizeof *items);
-                CHECK(items != NULL, "out of memory collecting a flex container's items into §9.3's lines");
-            }
-            it.doc_index = doc_index;
-            it.cross = one.max_content;
-            if (kind == FLEX_ITEM_CHILD_TEXT) {
-                /* §4's anonymous item: `order` initial, and its hypothetical main size is its measurement. */
-                it.order = 0;
-                it.main = fis_child_main_contribution(el, c, kind, true, &unused, &counts).max_content;
-            } else {
-                lxb_dom_element_t *item = lxb_dom_interface_element(c);
-
-                /* §4.4 "Collapsed Items" keeps a collapsed item's cross-axis strut and gives it no main size. */
-                it.order = flex_item_order(item);
-                it.main = flex_item_is_collapsed(item) ? css_px(0.0) : fis_item_hypothetical_main(el, item);
-            }
-            items[n++] = it;
-        }
-        doc_index++;
         c = next;
     }
-    if (multi_line) out.max_content = fis_column_lines_max_content(el, items, n);
-    free(items);
+    if (multi_line) out.max_content = fis_column_lines_max_content(el);
     return out;
 }
 
@@ -678,12 +694,13 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
     return true;
 }
 
-bool flex_intrinsic_max_content_main_block_size_ask(lxb_dom_element_t *el, CssPx *out)
+/* Each in-flow, non-replaced element item's automatic block size asked (see the header), so the walks below
+   find it answered. False ("not yet") when one was deferred. */
+static bool fis_item_heights_ask(lxb_dom_element_t *el)
 {
     BoxTreeChild c;
     CssPx h;
 
-    DCHECK(el != NULL && out != NULL, "a column container's main size was asked with no element or no answer");
     for (c = box_tree_first_child(el); box_tree_child_exists(c); c = box_tree_next_sibling(el, c)) {
         lxb_dom_node_t *node = box_tree_child_node(c);
         lxb_dom_element_t *it;
@@ -697,11 +714,11 @@ bool flex_intrinsic_max_content_main_block_size_ask(lxb_dom_element_t *el, CssPx
         if (replaced_element_of(it).replaced) continue;
         if (!block_flow_auto_height_ask(it, &h)) return false;
     }
-    *out = flex_intrinsic_max_content_main_block_size(el);
     return true;
 }
 
-CssPx flex_intrinsic_max_content_main_block_size(lxb_dom_element_t *el)
+/* §9.9.1's max-content main size of single-line `column` container `el`, a content-box extent. */
+static CssPx fis_max_content_main_block_size(lxb_dom_element_t *el)
 {
     char nbuf[160];
 
@@ -717,10 +734,40 @@ CssPx flex_intrinsic_max_content_main_block_size(lxb_dom_element_t *el)
             "`flex_intrinsic_inline_sizes` is the entry for it, and it reaches the same §9.9.1 walk with its "
             "other axis",
             box_subject(el, nbuf, sizeof nbuf));
-    /* No multi-line arm: §9.9.1 sends only a multi-line min-content size to §9.9.1.3 ("For the min-content
-       size of a multi-line flex container, see §9.9.1.3"), and §9.9.1.2's max-content sentence has no line
-       condition. The real `multi_line` is passed so the unread min-content half stays correct.
-       The min-content half is not returned: only css-sizing-3 §3.2's `min-content` keyword on a `min-height`
-       would ask, and the cascade has no computed-value rule for it. */
-    return fis_main_sizes(el, true, flex_container_is_multi_line(el)).max_content;
+    /* A single-line container's (its one caller's), so the walk is single-line. The min-content half is not
+       returned: only css-sizing-3 §3.2's `min-content` keyword on a `min-height` would ask, and the cascade has
+       no computed-value rule for it. */
+    DCHECK(!flex_container_is_multi_line(el), "§9.9.1's sum was asked as a multi-line container's block size");
+    return fis_main_sizes(el, true, false).max_content;
+}
+
+/* The longest line of `el`'s items broken against its content-box `max-height`, gaps included; with no maximum
+   every item is on one line, whose extent is §9.9.1's sum. */
+static CssPx fis_column_longest_line(lxb_dom_element_t *el)
+{
+    CssPx limit = css_px(0.0), gap = flex_container_gap(el, FLEX_AXIS_MAIN, NULL), longest = css_px(0.0);
+    CssPx line_main = css_px(0.0);
+    bool capped = used_value_content_max_px(el, true, &limit);
+    FlexLineBreak b = { 0.0, false, 0 };
+    FisLineItem *items;
+    size_t i, line = 0, n = fis_line_items(el, false, &items);
+
+    for (i = 0; i < n; i++) {
+        size_t at = flex_line_break_step(&b, items[i].main, limit, gap, capped);
+
+        line_main = i == 0 || at != line ? items[i].main : css_px_add(css_px_add(line_main, gap), items[i].main);
+        line = at;
+        longest = css_px_max(longest, line_main);
+    }
+    free(items);
+    return longest;
+}
+
+bool flex_intrinsic_automatic_block_size_ask(lxb_dom_element_t *el, CssPx *out)
+{
+    DCHECK(el != NULL && out != NULL, "a column container's block size was asked with no element or no answer");
+    if (!fis_item_heights_ask(el)) return false;
+    *out = flex_container_is_multi_line(el) ? fis_column_longest_line(el)
+                                            : fis_max_content_main_block_size(el);
+    return true;
 }

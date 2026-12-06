@@ -3234,7 +3234,7 @@ static bool bf_flex_auto_block_size(lxb_dom_element_t *el, CssPx *out, bool *ans
            every operand is an item's own OUTER contribution inside the container's content box, so there is no
            edge to convert and css-sizing-3 §3.3 "Box Edges for Sizing: the box-sizing property"' conversion
            stays with the caller that exposes a used value, exactly as it does for the `row` arm below. */
-        return flex_intrinsic_max_content_main_block_size_ask(el, out);
+        return flex_intrinsic_automatic_block_size_ask(el, out);
     }
 
     /* THE `row` ARM, WHICH IS A CALL AND NOT AN ALGORITHM. §5.1 has just made this container's block axis its
