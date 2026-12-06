@@ -53,6 +53,7 @@ use sha2::{Digest, Sha256};
 
 use url::Url;
 
+use apiclient_zone::egress_policy::Role;
 use apiclient_zone::record_store::{RecordStore, Reporter};
 use fetch::DocumentRecord;
 use registry::{Navigable, Seated, requests_oac};
@@ -636,8 +637,8 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
         match seeded {
             Some(url) => session.navigate_seed(&url),
             None => {
-                // A document record's run seats no person's world: its one solving instance performs the
-                // page's own acts.
+                // A document record's run seats no person's world: nobody navigated to its document, so its one
+                // solving instance performs none of the page's acts, and each is answered from no record.
                 let mut inst = session.spawn(false)?;
                 let seating = seat(&mut session, &mut inst, &read_record(), digest.as_bytes())?;
                 session.add_root(
@@ -645,7 +646,7 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
                     seating.seated,
                     seating.requests_oac,
                     seating.reporter,
-                    (false, false),
+                    Role::Solving,
                 )?;
             }
         }

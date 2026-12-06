@@ -16,7 +16,9 @@ use url::Url;
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_net::{Header, NetProcess};
 use apiclient_zone::chrome_request::CacheMode;
-use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach};
+use apiclient_zone::egress_policy::{
+    Actor, Body, Bytes, Driven, Marks, Pinned, Reach, Role, Stated, marks_contract,
+};
 use apiclient_zone::pending::{PendingLine, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use apiclient_zone::xhr_send::XhrSend;
@@ -292,9 +294,21 @@ pub fn answer(
         say(req, verb, "", "declined", token);
         return Ok(Asked::Now(decline(req, token)));
     };
+    let role = reg.role(at);
+    // A rendezvous's marks answer to the role the zone stamps and to its record of the asking document.
+    let contract = |provenance, driven, pinned| {
+        let m = Marks {
+            provenance,
+            driven,
+            pinned,
+        };
+        marks_contract(role, Stated::Act, m, &[seated.record.record])
+            .map_err(|why| EngineFailure(format!("{why}: {op:?}")))
+    };
     if let Some(record) = op.strip_prefix("xhr.send\t") {
         let x = XhrSend::parse(record).map_err(|e| EngineFailure(format!("{e}: {op:?}")))?;
-        return answer_xhr_send(net, zone, seated, req, x, reg.replays(at));
+        contract(x.provenance, x.driven, x.pinned)?;
+        return answer_xhr_send(net, zone, seated, req, x, role);
     }
     let Some(args) = op.strip_prefix("document.fetch\t") else {
         apiclient_check::dfail!(&format!(
@@ -306,6 +320,7 @@ pub fn answer(
     };
     let d = parse_document_fetch(args)
         .map_err(|e| EngineFailure(format!("a document.fetch request states {e}: {op:?}")))?;
+    contract(d.provenance, d.driven, d.pinned)?;
     let doc = &seated.record;
     let reach = reach_word(doc.record.reach);
     // HTML §7.4.2.2 Beginning navigation's request: mode `navigate`, credentials `include`, its referrer the
@@ -347,7 +362,7 @@ pub fn answer(
             use_cors_preflight: false,
             cache_mode: CacheMode::Default,
             client: Some(doc.clone()),
-            replays: reg.replays(at),
+            role,
         },
         top_level,
     );
@@ -478,7 +493,7 @@ fn answer_xhr_send(
     seated: &Seated,
     req: u32,
     x: XhrSend,
-    replays: bool,
+    role: Role,
 ) -> Result<Asked, EngineFailure> {
     if let Some(h) = x
         .content
@@ -533,7 +548,7 @@ fn answer_xhr_send(
             use_cors_preflight: x.use_cors_preflight,
             cache_mode: CacheMode::Default,
             client: Some(doc.clone()),
-            replays,
+            role,
         },
         Some(seated.top_level_site.clone()),
     );

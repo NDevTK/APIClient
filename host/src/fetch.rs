@@ -2,9 +2,10 @@
 //! decision at every hop, sent through the network process and answered with the reply record the engine reads
 //! (core/fetch/fetch.c's fetch_reply_new). Fetch §4.1 Main fetch's tainting, §4.4 HTTP fetch's CORS check,
 //! §4.5 HTTP-redirect fetch, §4.6 HTTP-network-or-cache fetch over host/modules/http_cache, §4.7's storing of
-//! `Set-Cookie`, and §4.8 CORS-preflight fetch with §4.9's cache, over HTTP(S) only. Each observed act (the
-//! person's load, the page's unforced run) is fetched; a forced world's request identical to an observed one is
-//! answered from that answer's record; a replay never reaches the zone (solver/engine.c's reply_trail_recorded).
+//! `Set-Cookie`, and §4.8 CORS-preflight fetch with §4.9's cache, over HTTP(S) only. Who answers an act is the
+//! egress decision's answerer: the person's instance's acts (the observed world's) are fetched; a solving
+//! instance's re-execution of one, and a forced world's request identical to one, are answered from that act's
+//! record; a replay never reaches the zone (solver/engine.c's reply_trail_recorded).
 
 //!
 //! Named residual. Not covered: §4.3 Scheme fetch for non-HTTP(S) schemes, §2.10's opaque-response blocking
@@ -30,8 +31,8 @@ use apiclient_zone::cors::{
 };
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
-    Actor, Admission, Body, Bytes, Decision, DocRecord, Driven, Facts, Pinned, Reach, Zone,
-    signal_name, signal_value_name,
+    Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Facts, Pinned, Reach,
+    Role, Zone, signal_name, signal_value_name,
 };
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
@@ -92,10 +93,9 @@ pub struct FetchRequest {
     /// Fetch §2.2.5's cache mode: "default" but for the person's reload (chrome_request.rs's CacheMode).
     pub cache_mode: CacheMode,
     pub client: Option<DocumentRecord>,
-    /// The asker re-executes the person's world (a solving instance): its act on the unforced run is the
-    /// observed world's, which the person's own instance performs, so it is answered from that act's record and
-    /// never sent.
-    pub replays: bool,
+    /// The asking instance's role, which the zone's registry stamps (Registry::role); a navigation the person
+    /// typed is the person's.
+    pub role: Role,
 }
 
 /// A reply the engine reads: the final response, its URL list, its filtered type and computed MIME type.
@@ -277,14 +277,11 @@ struct Act {
     credentialed: bool,
 }
 
-/// One exchange of a hop: its act, whether it is the observed world's, the egress decision's refusal, the HTTP
-/// cache key and the network partition it is sent in.
+/// One exchange of a hop: its act, who answers it (the egress decision's answerer), the decision's refusal, the
+/// HTTP cache key and the network partition it is sent in.
 struct Exchange {
     act: Act,
-    observed: bool,
-    /// A re-execution of an observed-world act (`FetchRequest::replays`): answered from that act's record once
-    /// the person's instance performs it, never sent.
-    replay: bool,
+    answerer: Answerer,
     refusal: Option<String>,
     key: Option<Key>,
     partition: String,
@@ -361,12 +358,6 @@ fn refusal_token(d: &Decision, hop: usize) -> Option<String> {
     }
 }
 
-/// A request an observed arm admits, split by whose act it is: the person's instance's own (`observed`, sent),
-/// or a solving instance's re-execution of it (`replay`, answered from its record).
-fn observed_or_replay(own: bool, r: &FetchRequest) -> (bool, bool) {
-    (own && !r.replays, own && r.replays)
-}
-
 /// One exchange of the person's world as the zone recorded it: Passive discovery, shown beside the solver's
 /// rows and never merged into them.
 #[derive(Clone, Debug)]
@@ -424,12 +415,11 @@ struct Hop {
     safe_method: bool,
     top_level_navigation: bool,
     body_length: Option<usize>,
-    observed: bool,
-    replay: bool,
+    answerer: Answerer,
     refusal: Option<String>,
     key: Option<Key>,
-    /// The preflight's observed-world grade, where §4.4 asks one.
-    preflight_observed: Option<bool>,
+    /// The preflight's answerer, where §4.4 asks one.
+    preflight_answerer: Option<Answerer>,
 }
 
 /// A fetch being made: Fetch §2 Infrastructure's fetch params for one request, its request's state as the algorithm
@@ -695,8 +685,8 @@ impl ZoneFetch {
     /// Exchange `x` of fetch `id`, the observed world's, recorded as answered by `outcome`.
     fn record_passive(&mut self, id: FetchId, leg: Leg, x: &Exchange, outcome: PassiveOutcome) {
         debug_assert!(
-            x.observed,
-            "a passive record of an exchange no observed act made"
+            x.answerer == Answerer::Person,
+            "a passive record of an exchange the person's instance did not make"
         );
         let f = self
             .fetches
@@ -751,7 +741,7 @@ impl ZoneFetch {
                     }
                     None => Answer::of_reply(&reply),
                 };
-                if out.x.observed {
+                if out.x.answerer == Answerer::Person {
                     self.observed.push((out.x.act.clone(), a.clone()));
                     let answered = PassiveOutcome::Answered {
                         status: a.status,
@@ -782,7 +772,7 @@ impl ZoneFetch {
             self.cache.abandon(c.tx);
             self.release(net, key);
         }
-        if x.observed {
+        if x.answerer == Answerer::Person {
             let why = match &e {
                 SendError::Refused(why) | SendError::Network(why) => why.clone(),
             };
@@ -856,13 +846,14 @@ impl ZoneFetch {
         !self.awaiting_observed.is_empty()
     }
 
-    /// One exchange started: a forced world's request identical to one the observed world had answered, from
-    /// that answer's record (the newest where the observed world asked it more than once), or once an identical
-    /// observed send that is out is answered; the observed world's own act by Fetch §4.6 HTTP-network-or-cache
-    /// fetch, its fields composed with the HTTP cache's validators, and recorded; a widened forced send by the
-    /// network alone, the observed world's cache neither read nor written.
+    /// One exchange started, as its answerer says. A solving instance's act identical to one the observed world
+    /// had answered is answered from that answer's record (the newest where the observed world asked it more than
+    /// once), or once an identical observed send that is out is answered; a re-execution otherwise waits for the
+    /// person's instance to perform it. The person's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its
+    /// fields composed with the HTTP cache's validators, and is recorded; the tool's admitted act by the network
+    /// alone, the observed world's cache neither read nor written.
     fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, x: Exchange) {
-        if !x.observed {
+        if x.answerer != Answerer::Person {
             let recorded = self
                 .observed
                 .iter()
@@ -875,7 +866,7 @@ impl ZoneFetch {
             if self
                 .sends
                 .values()
-                .any(|o| o.x.observed && o.x.act == x.act)
+                .any(|o| o.x.answerer == Answerer::Person && o.x.act == x.act)
             {
                 self.behind_observed.push(Parked { fetch: id, leg, x });
                 return;
@@ -885,13 +876,13 @@ impl ZoneFetch {
             // environment is the zone's one statement to both (environment.rs). Next diff builds the person's
             // acts handed to the trunk at their recorded task boundaries. How its absence would show: the
             // session's DCHECK that the person's world, at rest, never asked an act the trunk awaits.
-            if x.replay {
+            if x.answerer == Answerer::Record {
                 self.awaiting_observed.push(Parked { fetch: id, leg, x });
                 return;
             }
         }
         if let Some(token) = x.refusal.clone() {
-            if x.observed {
+            if x.answerer == Answerer::Person {
                 self.record_passive(id, leg, &x, PassiveOutcome::Declined(token.clone()));
             }
             return self.answered(net, id, leg, Err(Stop::Declined(token)));
@@ -912,7 +903,7 @@ impl ZoneFetch {
                 ..x.act.request.clone()
             }
         };
-        if !x.observed {
+        if x.answerer != Answerer::Person {
             let sent = wire(self, &[]);
             return self.issue(net, id, leg, x, sent, None);
         }
@@ -1084,8 +1075,7 @@ impl ZoneFetch {
                 },
                 credentialed: h.include_credentials,
             },
-            observed: h.observed,
-            replay: h.replay,
+            answerer: h.answerer,
             refusal: h.refusal.clone(),
             key: h.key.clone(),
             partition: h.partition.clone(),
@@ -1139,6 +1129,7 @@ impl ZoneFetch {
             Some(classes.as_slice())
         };
         let facts = Facts {
+            role: r.role,
             url: current.as_str(),
             destination: &r.destination,
             provenance: r.provenance,
@@ -1158,8 +1149,7 @@ impl ZoneFetch {
         };
         let decision = self.policy.decide(&facts).map_err(refused_url)?;
         let refusal = refusal_token(&decision, index);
-        let (observed, replay) =
-            observed_or_replay(self.policy.observed_world(&decision.vector), r);
+        let answerer = decision.answerer;
         let site_fn = |h: &str| public_suffix::registrable_domain(h).map(str::to_owned);
         let url_origins: Vec<Origin> = f.url_list.iter().map(origin_of_url).collect();
         let md_request = fetch_metadata::Request {
@@ -1213,7 +1203,7 @@ impl ZoneFetch {
         // Fetch §4.4 HTTP fetch: a preflight unless the CORS-preflight cache already permits the method (a
         // CORS-safelisted one needs no entry unless the use-CORS-preflight flag is set) and every CORS-unsafe
         // request-header name.
-        let mut preflight_observed = None;
+        let mut preflight_answerer = None;
         let mut preflight_exchange = None;
         if preflight {
             let matched = Matched {
@@ -1250,9 +1240,7 @@ impl ZoneFetch {
                     fetch_metadata: &fetch_metadata,
                     referer: referer.as_deref(),
                 });
-                let (observed, replay) =
-                    observed_or_replay(self.policy.observed_world(&d.vector), r);
-                preflight_observed = Some(observed);
+                preflight_answerer = Some(d.answerer);
                 preflight_exchange = Some(Exchange {
                     act: Act {
                         request: Request {
@@ -1270,8 +1258,7 @@ impl ZoneFetch {
                         // response tainting "cors", so it includes none.
                         credentialed: false,
                     },
-                    observed,
-                    replay,
+                    answerer: d.answerer,
                     refusal: refusal_token(&d, index),
                     key: key.clone(),
                     partition: partition.clone(),
@@ -1302,11 +1289,10 @@ impl ZoneFetch {
                 safe_method,
                 top_level_navigation,
                 body_length,
-                observed,
-                replay,
+                answerer,
                 refusal,
                 key,
-                preflight_observed,
+                preflight_answerer,
             },
             preflight_exchange,
         ))
@@ -1363,7 +1349,7 @@ impl ZoneFetch {
         let granted =
             cors_preflight::judge(&slices(&acam), &slices(&acah), &slices(&max_age), &asked)
                 .map_err(|why| Stop::NetworkError { how, why })?;
-        if h.preflight_observed == Some(true) {
+        if h.preflight_answerer == Some(Answerer::Person) {
             self.preflights.store(&matched, &granted, now_micros());
         }
         if sent {

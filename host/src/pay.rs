@@ -10,7 +10,9 @@ use apiclient_engine::abi::RequestIdentity;
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_net::NetProcess;
 use apiclient_zone::chrome_request::CacheMode;
-use apiclient_zone::egress_policy::{Actor, Bytes, DocRecord, Driven, Pinned, Reach};
+use apiclient_zone::egress_policy::{
+    Actor, Bytes, DocRecord, Driven, Marks, Pinned, Reach, Role, Stated, marks_contract,
+};
 use apiclient_zone::pending::{Content, PendingLine, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use fetch_metadata::Mode;
@@ -88,7 +90,7 @@ pub fn seed_request(seed: &str, cache_mode: CacheMode) -> FetchRequest {
         use_cors_preflight: false,
         cache_mode,
         client: None,
-        replays: false,
+        role: Role::Person,
     }
 }
 
@@ -224,6 +226,17 @@ pub fn pay_line(
             reason: token.to_owned(),
         }));
     };
+    // The line's marks fold over its askers (engine.c's engine_pending_fetches), so they answer to the zone's
+    // records of every one of them and to the role the zone stamps on the instance.
+    let role = reg.role(at);
+    let records: Vec<DocRecord> = doc.iter().map(|s| s.record.record).collect();
+    let marks = Marks {
+        provenance: p.provenance,
+        driven: p.driven,
+        pinned: p.pinned,
+    };
+    marks_contract(role, Stated::Act, marks, &records)
+        .map_err(|why| EngineFailure(format!("{why}: {line:?}")))?;
     let seated = doc[0];
     let doc = &seated.record;
     // An empty policy left after Fetch §4.1 Main fetch gave the request its policy container's is Referrer
@@ -272,7 +285,7 @@ pub fn pay_line(
             use_cors_preflight: false,
             cache_mode: CacheMode::Default,
             client: Some(doc.clone()),
-            replays: reg.replays(at),
+            role,
         },
         Some(seated.top_level_site.clone()),
     );

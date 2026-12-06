@@ -15,6 +15,8 @@ use url::Url;
 
 use fetch_metadata::Origin;
 
+use apiclient_zone::egress_policy::Role;
+
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_url};
 
 /// HTML §7.5.1 Shared document creation infrastructure's requestsOAC for a response whose header list is
@@ -107,9 +109,8 @@ pub struct Registry {
     /// The zone's ids for the opaque origins it minted (HTML §7.1.1), each its own cluster.
     opaque_serial: u64,
     groups: u64,
-    /// The groups whose documents re-execute the person's world (a solving instance's), as opposed to the
-    /// groups of the person's own instances.
-    replaying: BTreeSet<GroupId>,
+    /// The groups whose instances solve, as opposed to the groups of the person's own instances.
+    solving: BTreeSet<GroupId>,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -128,34 +129,39 @@ impl Registry {
         Registry::default()
     }
 
-    /// HTML §7.3.2.3's create a new browsing context group, the zone's id for it: one of the person's own
-    /// world, or one that re-executes it (`replays`). A group never mixes the two, so a group made from
-    /// another's document takes that group's answer.
-    pub fn new_group(&mut self, replays: bool) -> GroupId {
+    /// HTML §7.3.2.3's create a new browsing context group, the zone's id for it, whose instances all run in
+    /// `role`: the person's own world, or a solving one. A group never mixes the two, so a group made from
+    /// another's document takes that group's role.
+    pub fn new_group(&mut self, role: Role) -> GroupId {
         self.groups += 1;
         let g = GroupId(self.groups);
-        if replays {
-            self.replaying.insert(g);
+        if role == Role::Solving {
+            self.solving.insert(g);
         }
         g
     }
 
-    /// Whether instance `id` re-executes the person's world. The id is one the zone seated.
-    pub fn replays(&self, id: InstanceId) -> bool {
+    /// The role instance `id` runs in, the zone's own record of whose instance it is. The id is one the zone
+    /// seated.
+    pub fn role(&self, id: InstanceId) -> Role {
         let g = self
             .group(id)
             .unwrap_or_else(|| panic!("instance {} is not one the zone seated", id.0));
-        self.group_replays(g)
+        self.group_role(g)
     }
 
-    /// Whether the documents of `group` re-execute the person's world.
-    pub fn group_replays(&self, group: GroupId) -> bool {
+    /// The role every instance of `group` runs in.
+    pub fn group_role(&self, group: GroupId) -> Role {
         debug_assert!(
             group.0 >= 1 && group.0 <= self.groups,
             "group {} is not one new_group made",
             group.0
         );
-        self.replaying.contains(&group)
+        if self.solving.contains(&group) {
+            Role::Solving
+        } else {
+            Role::Person
+        }
     }
 
     /// HTML §8.1.2.2's obtain a similar-origin window agent, its key steps in `group`: the site of `url`'s
@@ -339,7 +345,7 @@ mod tests {
     #[test]
     fn keys_and_askers() {
         let mut r = Registry::new();
-        let g = r.new_group(false);
+        let g = r.new_group(Role::Person);
         let a = Url::parse("https://www.a.test/x").unwrap();
         let k = r.agent_cluster_key(g, &a, false);
         assert_eq!(k, AgentClusterKey::Site("https://a.test".to_owned()));
@@ -351,7 +357,7 @@ mod tests {
             AgentClusterKey::Origin("https://b.a.test".to_owned())
         );
         // Another group keeps its own historical map.
-        let h = r.new_group(false);
+        let h = r.new_group(Role::Person);
         assert_eq!(
             r.agent_cluster_key(h, &a, true),
             AgentClusterKey::Origin("https://www.a.test".to_owned())
@@ -393,7 +399,7 @@ mod tests {
     #[test]
     fn openers() {
         let mut r = Registry::new();
-        let g = r.new_group(false);
+        let g = r.new_group(Role::Person);
         let a = Url::parse("https://a.test/").unwrap();
         let k = r.agent_cluster_key(g, &a, true);
         r.add_instance(InstanceId(1), g, k, origin_of_url(&a));

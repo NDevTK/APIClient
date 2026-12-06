@@ -42,12 +42,12 @@ use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_Y
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::protocol::{Grade, Picture};
 use apiclient_net::{Header, NetProcess};
-use apiclient_sandbox::Role;
 use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_window::Modifiers;
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{
-    Actor, Admission, Body, Bytes, DocRecord, Driven, Pinned, Reach, signal_name, signal_value_name,
+    Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Marks, Pinned, Reach,
+    Role, Stated, signal_name, signal_value_name,
 };
 use apiclient_zone::request_referrer::ReferrerPolicy;
 
@@ -62,7 +62,7 @@ use crate::fetch::{
 use crate::level1::{self, Level1};
 use crate::navigation_controller::{NavigationController, NavigationId};
 use crate::notice::{
-    self, Create, Effect, Open, Provision, declined, marks_ok, navigable_identity, sandbox_word,
+    self, Create, Effect, Open, Provision, declined, navigable_identity, sandbox_word,
     world_document,
 };
 use crate::operations::{self, Handed};
@@ -204,7 +204,7 @@ impl Load {
 
 /// HTML §7.4.2.2 Beginning navigation's request of `address` for `destination`, made from `client`'s document:
 /// mode `navigate`, credentials `include`, its referrer that document, and a body only for §7.4.5 step 6's POST
-/// resource; `marks` are the notice's provenance, drive mark and witness mark.
+/// resource; `marks` are the notice's provenance, drive mark and witness mark, and `role` the asking instance's.
 fn navigation_request(
     address: &str,
     destination: &str,
@@ -212,7 +212,7 @@ fn navigation_request(
     referrer_policy: ReferrerPolicy,
     post: &Option<(String, Vec<u8>)>,
     (provenance, driven, pinned): (Reach, Driven, Pinned),
-    replays: bool,
+    role: Role,
 ) -> FetchRequest {
     let (page_headers, body, body_class, method) = match post {
         None => (Vec::new(), None, Body::None, "GET"),
@@ -247,7 +247,7 @@ fn navigation_request(
         use_cors_preflight: false,
         cache_mode: CacheMode::Default,
         client: Some(client.record.clone()),
-        replays,
+        role,
     }
 }
 
@@ -766,6 +766,21 @@ fn join(creator: DocRecord, own: DocRecord) -> DocRecord {
     }
 }
 
+/// The refusal token of a cross-document act's decision, or None where the act is delivered. A solving
+/// instance's re-execution of the person's world's act (Answerer::Record) is delivered although it never leaves:
+/// its target is an instance of the same solving world (Session::peer_holder), the re-execution of the document
+/// the person's act reached, so it reaches no party outside that world, as a record answers a request.
+fn cross_document_refusal(d: &Decision) -> Option<String> {
+    match d.admitted {
+        Admission::Refused(s) if d.answerer != Answerer::Record => Some(format!(
+            "blocked-signal:{}={}",
+            signal_name(s),
+            signal_value_name(s, d.vector[s as usize])
+        )),
+        _ => None,
+    }
+}
+
 /// document-record.js's docRecordArrival: the record as qjs_set_arrival's word.
 fn arrival_word(r: DocRecord) -> String {
     format!(
@@ -1072,14 +1087,17 @@ impl Session {
 
     fn spawn_process(&self) -> EngineProcess {
         match &self.engine {
-            EngineBinary::Wasm(compiled) => {
-                EngineProcess::spawn(&self.pump, Role::Engine, compiled, self.limits.clone())
-                    .unwrap_or_else(|r| crate::refused(&r))
-            }
+            EngineBinary::Wasm(compiled) => EngineProcess::spawn(
+                &self.pump,
+                apiclient_sandbox::Role::Engine,
+                compiled,
+                self.limits.clone(),
+            )
+            .unwrap_or_else(|r| crate::refused(&r)),
             #[cfg(target_os = "linux")]
             EngineBinary::Native(program) => EngineProcess::spawn_native_for_dev(
                 &self.pump,
-                Role::Engine,
+                apiclient_sandbox::Role::Engine,
                 program,
                 self.limits.clone(),
             ),
@@ -1094,22 +1112,19 @@ impl Session {
         (r, learn)
     }
 
-    /// A top-level traversable's document, seated in `process`, in a browsing context group of its own: the
-    /// person's own world (`observed`), which the window shows; a solving instance re-executing it (`replays`);
-    /// or a solving instance with no person's world beside it (a document record's run), whose unforced run's
-    /// acts are then the only performance of the page's own.
+    /// A top-level traversable's document, seated in `process`, in a browsing context group of its own whose
+    /// instances run in `role`: the person's own world, which the window shows, or a solving one. A solving
+    /// instance with no person's world beside it (a document record's run) performs none of the page's acts:
+    /// nobody navigated to its document, so no act of its unforced run is the person's.
     pub fn add_root(
         &mut self,
         mut process: EngineProcess,
         seated: Seated,
         oac: bool,
         reporter: Reporter,
-        (observed, replays): (bool, bool),
+        role: Role,
     ) -> Result<(), EngineFailure> {
-        debug_assert!(
-            !(observed && replays),
-            "the person's own world was seated as a re-execution of itself"
-        );
+        let observed = role == Role::Person;
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("the engine process ended while it was seated".to_owned())
         })?);
@@ -1130,7 +1145,7 @@ impl Session {
         let url = Url::parse(&seated.record.url)
             .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
         // HTML §7.3.1.2's create a fresh top-level traversable: a null opener, so a new browsing context group.
-        let group = self.reg.new_group(replays);
+        let group = self.reg.new_group(role);
         let cluster = self.reg.agent_cluster_key(group, &url, oac);
         self.reg
             .add_instance(id, group, cluster, seated.record.origin.clone());
@@ -1246,10 +1261,11 @@ impl Session {
                 }
             }
             // A re-execution waits for the act the person's instance performs; once the person's world rests, every
-            // act still awaited is one it never performed: the trunk read an input the person's instance did not.
+            // act still awaited is one it never performed: the trunk read an input the person's instance did not. A
+            // session that seats no person's world (a document record's run) has no record to wait for.
             if self.zone.awaits_observed() && self.person_rests() {
                 debug_assert!(
-                    self.stopping(),
+                    self.stopping() || !self.instances.iter().any(|x| x.observed),
                     "the solving trunk re-executing the person's world asked {}, which the person's world, at rest \
                      with nothing owed, never asked: the trunk read an input the person's record does not hold",
                     self.zone.first_awaited_observed()
@@ -1714,24 +1730,24 @@ impl Session {
         }
         let person = pay::observed_record(pay::PERSON_ROOT_NAME, &doc.url)
             .expect("the zone's response URL is a URL");
-        self.seat_root(&doc, person, false)?;
+        self.seat_root(&doc, person, Role::Person)?;
         // Web-test mode's verdict is the person's world's report alone, which the person's instance runs as a
         // browser does (one world, forking nothing). A solving instance would add nothing the verdict reads, and
         // its failure (a forced flow's DCHECK) would end the session before the harness printed its verdict.
         if self.web_test.is_some() {
             return Ok(());
         }
-        self.seat_root(&doc, doc.record.clone(), true)
+        self.seat_root(&doc, doc.record.clone(), Role::Solving)
     }
 
-    /// `doc` seated under `record` as a new top-level traversable's document, in the person's own instance or
-    /// in a solving one (`replays`).
+    /// `doc` seated under `record` as a new top-level traversable's document, in an instance of `role`.
     fn seat_root(
         &mut self,
         doc: &pay::SeedDocument,
         record: DocumentRecord,
-        replays: bool,
+        role: Role,
     ) -> Result<(), EngineFailure> {
+        let replays = role == Role::Solving;
         // An instance that fails before it is seated is gone (`spawn`, `unseated`): the person's shows the
         // crashed tab.
         // A solving root resumes the residue its document's last run parked, under that run's environment.
@@ -1760,7 +1776,7 @@ impl Session {
             sandbox: 0,
             navigable: Navigable::TopLevel(None),
         };
-        self.add_root(process, seated, oac, reporter, (!replays, replays))
+        self.add_root(process, seated, oac, reporter, role)
     }
 
     /// `doc` seated under `record` in `process`; answers the instance's account with the record store and
@@ -2058,6 +2074,15 @@ impl Session {
             })
     }
 
+    /// The instance other than `from` holding the document `target`, among the instances of `from`'s role. A
+    /// browsing context group never mixes roles and no WindowProxy reaches across groups, so a name of the other
+    /// role's world is one no document of the asker's world accounts for.
+    fn peer_holder(&self, from: InstanceId, target: &str) -> Option<InstanceId> {
+        self.reg
+            .holder(target)
+            .filter(|&t| t != from && self.reg.role(t) == self.reg.role(from))
+    }
+
     fn apply(&mut self, i: usize, effect: Effect) -> Result<(), EngineFailure> {
         match effect {
             Effect::None => Ok(()),
@@ -2199,7 +2224,7 @@ impl Session {
             return;
         }
         let from = self.instances[i].id;
-        let Some(to) = self.reg.holder(target).filter(|&t| t != from) else {
+        let Some(to) = self.peer_holder(from, target) else {
             declined(&what, "blocked-asker:target-unprovisioned");
             return;
         };
@@ -2224,11 +2249,13 @@ impl Session {
                 .origin(to)
                 .expect("the registry holds the target's instance"),
         );
-        match self
-            .zone
-            .policy
-            .decide_cross_document(&target_origin, marks, sent.record.record)
-        {
+        let marks = Marks::of_word(marks).expect("notice.rs judged the post's marks word");
+        match self.zone.policy.decide_cross_document(
+            self.reg.role(from),
+            &target_origin,
+            marks,
+            sent.record.record,
+        ) {
             Err(e) => {
                 declined(
                     &what,
@@ -2237,15 +2264,8 @@ impl Session {
                 return;
             }
             Ok(d) => {
-                if let Admission::Refused(s) = d.admitted {
-                    declined(
-                        &what,
-                        &format!(
-                            "blocked-signal:{}={}",
-                            signal_name(s),
-                            signal_value_name(s, d.vector[s as usize])
-                        ),
-                    );
+                if let Some(token) = cross_document_refusal(&d) {
+                    declined(&what, &token);
                     return;
                 }
             }
@@ -2316,15 +2336,16 @@ impl Session {
             Ok(o) => o,
             Err(why) => return refuse(self, &why),
         };
-        if !marks_ok(o.marks) {
+        let Some(marks) = Marks::of_word(o.marks) else {
             return Err(EngineFailure(format!(
                 "an operation's marks are not the word engine_record_head writes: {op:?}"
             )));
-        }
+        };
         self.crossed(i, o.world);
         let Some(asked) = self.reg.asker(from, asker).map(|s| s.record.record) else {
             return refuse(self, "blocked-asker:asker-unprovisioned");
         };
+        notice::stated_marks(&self.reg, from, Stated::Act, marks, &[asked], op)?;
         if let Some(why) = self.unmade.get(o.target).cloned() {
             return refuse(self, &why);
         }
@@ -2332,7 +2353,7 @@ impl Session {
         if self.loading.contains_key(o.target) {
             return Ok(false);
         }
-        let Some(to) = self.reg.holder(o.target).filter(|&t| t != from) else {
+        let Some(to) = self.peer_holder(from, o.target) else {
             return refuse(self, "blocked-asker:target-unprovisioned");
         };
         let t = self.index_of(to);
@@ -2351,11 +2372,12 @@ impl Session {
                 .origin(to)
                 .expect("the registry holds the target's instance"),
         );
-        match self
-            .zone
-            .policy
-            .decide_cross_document(&target_origin, o.marks, asked)
-        {
+        match self.zone.policy.decide_cross_document(
+            self.reg.role(from),
+            &target_origin,
+            marks,
+            asked,
+        ) {
             Err(e) => {
                 return refuse(
                     self,
@@ -2363,15 +2385,8 @@ impl Session {
                 );
             }
             Ok(d) => {
-                if let Admission::Refused(s) = d.admitted {
-                    return refuse(
-                        self,
-                        &format!(
-                            "blocked-signal:{}={}",
-                            signal_name(s),
-                            signal_value_name(s, d.vector[s as usize])
-                        ),
-                    );
+                if let Some(token) = cross_document_refusal(&d) {
+                    return refuse(self, &token);
                 }
             }
         }
@@ -2517,9 +2532,14 @@ impl Session {
         // record does not carry. Next diff: the container's destination on navigable_notice.h's create record.
         // Its absence shows as `Sec-Fetch-Dest: iframe` on a <frame>'s cross-origin load.
         let marks = (c.provenance, c.driven, c.pinned);
-        let replays = self.reg.replays(at);
         let request = navigation_request(
-            &c.address, "iframe", &creator, policy, &c.post, marks, replays,
+            &c.address,
+            "iframe",
+            &creator,
+            policy,
+            &c.post,
+            marks,
+            self.reg.role(at),
         );
         let id = self
             .zone
@@ -2580,7 +2600,7 @@ impl Session {
             return Ok(());
         };
         let group = if c.group == "new" {
-            self.reg.new_group(self.reg.replays(at))
+            self.reg.new_group(self.reg.role(at))
         } else {
             self.reg
                 .group(at)
@@ -2589,9 +2609,14 @@ impl Session {
         let policy = ReferrerPolicy::named(&c.referrer_policy)
             .unwrap_or(ReferrerPolicy::StrictOriginWhenCrossOrigin);
         let marks = (c.provenance, c.driven, c.pinned);
-        let replays = self.reg.replays(at);
         let request = navigation_request(
-            &c.address, "document", creator, policy, &c.post, marks, replays,
+            &c.address,
+            "document",
+            creator,
+            policy,
+            &c.post,
+            marks,
+            self.reg.role(at),
         );
         // A top-level traversable's partition is its destination's own site.
         let id = self.zone.begin(&mut self.net, request, None);
@@ -2655,6 +2680,19 @@ impl Session {
             self.answer_provision(at, req, doc, r);
             return Ok(());
         };
+        let m = Marks {
+            provenance: p.provenance,
+            driven: p.driven,
+            pinned: p.pinned,
+        };
+        notice::stated_marks(
+            &self.reg,
+            at,
+            Stated::Document,
+            m,
+            &[issuer.record.record],
+            &what,
+        )?;
         let Some(outgoing) = name_parent(doc) else {
             let r = refused("blocked-asker:document-not-minted");
             self.answer_provision(at, req, doc, r);
@@ -2719,7 +2757,7 @@ impl Session {
             },
         );
         let group = if p.swap {
-            self.reg.new_group(self.reg.replays(at))
+            self.reg.new_group(self.reg.role(at))
         } else {
             self.reg
                 .group(at)
@@ -2756,7 +2794,7 @@ impl Session {
                 ReferrerPolicy::StrictOriginWhenCrossOrigin,
                 &p.post,
                 (p.provenance, p.driven, p.pinned),
-                self.reg.replays(at),
+                self.reg.role(at),
             );
             let id = self.zone.begin(&mut self.net, request, None);
             self.waiting.insert(id, Then::TopLevel(Box::new(t)));
@@ -3113,6 +3151,11 @@ impl Session {
         })?);
         self.reg
             .add_instance(id, d.group, d.cluster, origin.clone());
+        debug_assert_eq!(
+            self.reg.role(id) == Role::Person,
+            observed,
+            "a document joined a world other than its creator's: its group's role is not its instance's"
+        );
         self.reg.seat(id, d.seated);
         let site = level1::site(&origin);
         if !observed {

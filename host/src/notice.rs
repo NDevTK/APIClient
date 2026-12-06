@@ -8,7 +8,9 @@
 //! top-level document of another agent cluster) shares their grammar and is asked by rendezvous instead
 //! (core/frame/navigable_provision.h), so it is read here (`provision_record`) and answered by the session.
 
-use apiclient_zone::egress_policy::{Driven, Pinned, Reach};
+use apiclient_zone::egress_policy::{
+    DocRecord, Driven, Marks, Pinned, Reach, Stated, marks_contract,
+};
 
 use apiclient_engine::process::EngineFailure;
 use base64::Engine as _;
@@ -254,13 +256,19 @@ fn clock_of(w: &str) -> Option<u64> {
         .flatten()
 }
 
-/// solver/engine.c's peer_marks_word_ok: `<derived|forced>,<driven|undriven>,<pinned|unpinned>`.
-pub fn marks_ok(w: &str) -> bool {
-    let m: Vec<&str> = w.split(',').collect();
-    m.len() == 3
-        && matches!(m[0], "derived" | "forced")
-        && matches!(m[1], "driven" | "undriven")
-        && matches!(m[2], "pinned" | "unpinned")
+/// The typed contract over marks instance `at` stated about its own act of `act`'s kind (egress_policy.rs's
+/// marks_contract), against the role the zone stamps on it and its records of the acting documents; an Err is
+/// the instance's bad message.
+pub fn stated_marks(
+    reg: &Registry,
+    at: InstanceId,
+    act: Stated,
+    m: Marks,
+    docs: &[DocRecord],
+    line: &str,
+) -> Result<(), EngineFailure> {
+    marks_contract(reg.role(at), act, m, docs)
+        .map_err(|why| EngineFailure(format!("{why}: {line:?}")))
 }
 
 /// HTML §7.4.5 step 6's request of a record's method, content-type and body fields: None for a GET, the POST
@@ -473,15 +481,22 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             );
             return Ok(Effect::None);
         }
+        let creator = reg.asker(at, &create.creator).map(|s| s.record.record);
+        let m = Marks {
+            provenance: create.provenance,
+            driven: create.driven,
+            pinned: create.pinned,
+        };
+        stated_marks(reg, at, Stated::Document, m, creator.as_slice(), line)?;
         return Ok(Effect::Create(Box::new(create)));
     }
     if verb == "windowproxy.post" {
         // `windowproxy.post <target doc> <world> <marks> <target origin> <base64> <clock>`.
         let (record, clock) = line.rsplit_once('\t').expect("a split line holds a TAB");
-        let (Some(clock), true, true) = (
+        let (Some(clock), true, Some(marks)) = (
             clock_of(clock),
             f.len() == 7,
-            marks_ok(f.get(3).unwrap_or(&"")),
+            Marks::of_word(f.get(3).unwrap_or(&"")),
         ) else {
             return Err(EngineFailure(format!(
                 "a windowproxy.post notice is not its seven fields ending in a clock: {line:?}"
@@ -492,6 +507,9 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
                 "a windowproxy.post notice's world names no document: {line:?}"
             )));
         };
+        // A sender no document of this instance accounts for is declined where the post is routed.
+        let sent = reg.asker(at, sender).map(|s| s.record.record);
+        stated_marks(reg, at, Stated::Act, marks, sent.as_slice(), line)?;
         return Ok(Effect::Post {
             record: record.to_owned(),
             target: f[1].to_owned(),
@@ -521,11 +539,14 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         // `remoteop.answer <token> <world> <marks> <completion>`: the completion is the remainder, since only the
         // world has a boundary (remote_object.c's grammar may hold a TAB).
         let p: Vec<&str> = line.splitn(5, '\t').collect();
-        if p.len() != 5 || p[1..].iter().any(|x| x.is_empty()) || !marks_ok(p[3]) {
+        let marks = (p.len() == 5).then(|| Marks::of_word(p[3])).flatten();
+        let Some(marks) = marks.filter(|_| p[1..].iter().all(|x| !x.is_empty())) else {
             return Err(EngineFailure(format!(
                 "a remoteop.answer notice is not a token, a world, marks and a completion: {line:?}"
             )));
-        }
+        };
+        // The answering timeline's document is the performer's own, which the zone handed the operation to.
+        stated_marks(reg, at, Stated::Act, marks, &[], line)?;
         return Ok(Effect::RemoteAnswer {
             token: p[1].to_owned(),
             world: p[2].to_owned(),
@@ -546,7 +567,16 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         });
     }
     if verb == "navigable.open" {
-        return Ok(Effect::Open(Box::new(parse_open(&f, line)?)));
+        let open = parse_open(&f, line)?;
+        // A creator no document of this instance accounts for is declined where the open is seated.
+        let creator = reg.asker(at, &open.creator).map(|s| s.record.record);
+        let m = Marks {
+            provenance: open.provenance,
+            driven: open.driven,
+            pinned: open.pinned,
+        };
+        stated_marks(reg, at, Stated::Document, m, creator.as_slice(), line)?;
+        return Ok(Effect::Open(Box::new(open)));
     }
     apiclient_check::dfail!(&format!(
         "the engine posted a `{verb}` notice, which this host does not route; build its arm"
@@ -626,6 +656,85 @@ mod tests {
             super::provision_record("document.fetch\tx"),
             Ok(None)
         ));
+    }
+
+    /// A registry holding the person's instance 1 (document `p1`) and a solving instance 2 (document `d1`).
+    fn two_worlds() -> Registry {
+        use crate::pay::observed_record;
+        use crate::registry::{Navigable, Seated};
+        use apiclient_zone::egress_policy::Role;
+        let mut r = Registry::new();
+        let a = url::Url::parse("https://a.test/").unwrap();
+        for (id, role, name) in [(1, Role::Person, "p1"), (2, Role::Solving, "d1")] {
+            let g = r.new_group(role);
+            let k = r.agent_cluster_key(g, &a, false);
+            r.add_instance(InstanceId(id), g, k, crate::fetch::origin_of_url(&a));
+            r.seat(
+                InstanceId(id),
+                Seated {
+                    record: observed_record(name, a.as_str()).unwrap(),
+                    top_level_site: "https://a.test".to_owned(),
+                    sandbox: 0,
+                    navigable: Navigable::TopLevel(None),
+                },
+            );
+        }
+        r
+    }
+
+    /// The person's instance stating a forced, driven or pinned act, and any instance stating a document-making
+    /// act `observed`, is a bad message; the same marks from a solving instance are its own act's.
+    #[test]
+    fn stated_marks_answer_to_the_role() {
+        let r = two_worlds();
+        let open = |creator: &str, marks: [&str; 3]| {
+            let child = format!("{creator}.1-0123456789abcdef");
+            line(&[
+                "navigable.open",
+                &child,
+                creator,
+                "N",
+                "none",
+                marks[0],
+                marks[1],
+                marks[2],
+            ])
+        };
+        let post = |sender: &str, marks: &str| {
+            line(&[
+                "windowproxy.post",
+                "x1",
+                &format!("{sender}:1:1"),
+                marks,
+                "https://a.test",
+                "eA==",
+                "0",
+            ])
+        };
+        let plain = ["derived", "undriven", "unpinned"];
+        assert!(matches!(
+            judge(&r, InstanceId(1), &open("p1", plain)),
+            Ok(Effect::Open(_))
+        ));
+        for marks in [
+            ["forced", "undriven", "unpinned"],
+            ["derived", "driven", "unpinned"],
+            ["derived", "undriven", "pinned"],
+        ] {
+            assert!(judge(&r, InstanceId(1), &open("p1", marks)).is_err());
+            assert!(matches!(
+                judge(&r, InstanceId(2), &open("d1", marks)),
+                Ok(Effect::Open(_))
+            ));
+            let word = marks.join(",");
+            assert!(judge(&r, InstanceId(1), &post("p1", &word)).is_err());
+            assert!(matches!(
+                judge(&r, InstanceId(2), &post("d1", &word)),
+                Ok(Effect::Post { .. })
+            ));
+        }
+        let seen = ["observed", "undriven", "unpinned"];
+        assert!(judge(&r, InstanceId(2), &open("d1", seen)).is_err());
     }
 
     #[test]
