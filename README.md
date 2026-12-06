@@ -28,15 +28,15 @@ rules.
 
 ## Platforms
 
-Linux and macOS run the browser from a package each run of the CI workflow publishes (see CI), a real site in the
-host's window with no build of your own; CI's smoke job runs each package on its own platform's runner. The
-Windows package builds and starts but cannot load a page yet.
+Linux, macOS and Windows run the browser from a package each run of the CI workflow publishes (see CI), a real
+site in the host's window with no build of your own; CI's smoke job runs each package on its own platform's
+runner.
 
 | OS | What runs | What does not, and why |
 |---|---|---|
 | Linux (x64) | Everything in this file: the package `apiclient-linux-x64-<revision>`, or a build from source. | |
 | macOS (Apple silicon) | The package `apiclient-macos-arm64-<revision>`, in its window, under the Seatbelt sandbox. | Building the engine from source, which `engine/build.mjs` does on Linux. |
-| Windows (x64) | The package `apiclient-windows-x64-<revision>` builds, and `apiclient-host.exe --sandbox-selftest`, the host's tests and the sandbox probe pass in CI. | Loading a page: the network process's sandbox is refused a socket, so the seed is never fetched (`smoke-windows-x64.md` on `ci-results` states the current reading). |
+| Windows (x64) | The package `apiclient-windows-x64-<revision>`, in its window, under the Windows sandbox (restricted tokens, a job, an alternate desktop, win32k lockdown, and an AppContainer for the network process). | A page on the machine's own addresses (localhost): Windows refuses an AppContainer every connection to its own machine. Building the engine from source. |
 
 The host presents the OS it runs on, as a person's Chrome there does: the user agent, client hints and navigator
 values are the followed Chrome's, measured on that OS (`engine/followed_chromium.json`). On an OS with no
@@ -60,6 +60,31 @@ The WASM engine (`qjs.wasm`) is the same file on every OS, but `engine/build.mjs
 4. On a system that restricts unprivileged user namespaces (Ubuntu 23.10 and later), the host refuses to start
    and says so, because its sandbox is built on them. Allow this directory's binaries once, as Ubuntu allows
    Chrome: `sudo bash apparmor/install.sh "$PWD/*"`.
+
+### Running a downloaded build on Windows
+
+The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 on x64. It holds
+`apiclient-host.exe` (the browser and its window), `apiclient-net-process.exe` (the network process),
+`qjs.wasm` and `qjs.mjs.build.json` (the engine and its build stamp), `chrome-root-store.pem` (the followed
+Chrome's root store, the network process's CA bundle), `run.cmd` and `SHA256SUMS`.
+
+1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-windows-x64.md` names the artifact and
+   its download address, which GitHub serves to a signed-in account until the repository's artifact retention
+   ends. `smoke-windows-x64.md` beside it records that package running a real seed on a Windows runner.
+2. Extract the download (Explorer's "Extract All", or `tar -xf apiclient-windows-x64-<revision>.zip` in a
+   terminal) and open PowerShell in the extracted directory. Check it against `SHA256SUMS`; this prints nothing
+   when every file matches:
+   ```
+   Get-Content SHA256SUMS | ForEach-Object { $h, $f = $_ -split '\s+', 2; if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne $h) { "MISMATCH $f" } }
+   ```
+3. Windows marks downloaded files as coming from the internet, and the binaries are not signed. Clear the mark
+   once so they start: `Get-ChildItem | Unblock-File`. Where Smart App Control is on, it refuses unsigned
+   programs whatever the mark; it has to be off for this build to run.
+4. `.\run.cmd https://example.com/` (or `run.cmd https://example.com/` from `cmd`) opens the window on that seed.
+   The object store and the profile are kept in `%LOCALAPPDATA%\APIClient` (`APICLIENT_DATA` moves them). Behind a
+   TLS-intercepting proxy, `APICLIENT_CA_BUNDLE` names a PEM file holding its CA. Closing the window ends the
+   session. `.\apiclient-host.exe --sandbox-selftest` starts the engine role under the Windows sandbox and says
+   whether it held.
 
 ### Running a downloaded build on macOS
 
