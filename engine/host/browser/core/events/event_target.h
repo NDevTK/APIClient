@@ -457,7 +457,7 @@ void event_target_set_handler_hook(void (*after_set)(JSContext *ctx, JSValueCons
  *     form owner. Otherwise, let form owner be null." OWNED, and JS_NULL is the standard's own answer for an
  *     element that has none, which step 3.9's scope substep 4 then reads as "no layer".
  *
- * ALL SIX OR NONE, and a host that registers none has no elements to ask about, which is the same answer
+ * All seven or none, and a host that registers none has no elements to ask about, which is the same answer
  * event_target_is_window takes for a host with no tree. */
 typedef struct EventHandlerTerms {
     bool         (*is_body_or_frameset)(JSContext *ctx, JSValueConst target);
@@ -466,6 +466,7 @@ typedef struct EventHandlerTerms {
     bool         (*is_element)(JSContext *ctx, JSValueConst target);
     JSValue      (*node_document)(JSContext *ctx, JSValueConst target);
     JSValue      (*form_owner)(JSContext *ctx, JSValueConst target);
+    bool         (*scripts_refused)(JSContext *ctx, JSValueConst target);   /* get the current value step 3.2 */
 } EventHandlerTerms;
 /* ONE CLAIMANT, AND NULL GIVES IT BACK — see event_target_set_tree for why the two are one call. */
 void event_target_set_handler_terms(const EventHandlerTerms *terms);

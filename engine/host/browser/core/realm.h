@@ -86,6 +86,9 @@ JSContext *realm_next_environment(JSContext *ctx, JSContext *prev);
  * that needs them does not have to hold a realm and a mask at once. */
 bool realm_global_is_worker(JSContext *ctx);
 bool realm_global_is_worklet(JSContext *ctx);
+/* The realm whose global object is `global`, which must be one: Web IDL §3.1's associated realm of a global, as
+   HTML's "relevant realm" reads it for a Window. Borrowed. */
+JSContext *realm_of_global(JSContext *ctx, JSValueConst global);
 
 /* HTML §8.1.3.5 "Secure contexts" STEP 1.2.1's OPERAND — "If global's owner set[0]'s relevant settings object
  * is a secure context, then return true".

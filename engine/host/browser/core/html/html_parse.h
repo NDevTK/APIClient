@@ -166,13 +166,13 @@ lxb_html_parser_t *html_parse_new_parser(void);
  * and the adoption agency's re-insertion aborted the engine at solver/dom_cow.c's parse-root assert. 162 bytes
  * of regex101.com's own document reproduce it with no script anywhere in the file. */
 typedef enum {
-    /* §13.2.4.5 Disabled — a Document with no browsing context, whose scripts this engine will never run:
-       §8.5.1 `parseFromString`, §4.5.1 `createHTMLDocument`, XHR's responseXML, §13.4's temporary document, an
-       @S fire oracle's scratch parse. */
+    /* §13.2.4.5 Disabled — a Document for which scripting is disabled (core/scripting.h): one with no browsing
+       context (§8.5.1 `parseFromString`, §4.5.1 `createHTMLDocument`, XHR's responseXML, §13.4's temporary
+       document, an @S fire oracle's scratch parse), or one whose active sandboxing flag set has the sandboxed
+       scripts browsing context flag. */
     HTML_SCRIPTING_DISABLED = 0,
-    /* §13.2.4.5 Enabled — a Document that will be given a navigable and whose scripts this engine RUNS: the
-       root and joined documents of this agent, a child navigable's, and §7.4's initial `about:blank`, which is
-       script-running for the same reason (a page writes into it and the written `<script>` is prepared). */
+    /* §13.2.4.5 Enabled — a navigable's Document whose scripts this engine runs, the initial `about:blank`
+       included (a page writes into it and the written `<script>` is prepared). */
     HTML_SCRIPTING_ENABLED = 1
 } HtmlScriptingMode;
 

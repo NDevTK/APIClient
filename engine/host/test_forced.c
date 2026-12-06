@@ -2832,6 +2832,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintrest.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
+#include "fixture/sbxscripts.h"
 #include "fixture/deepnest.h"
 #include "fixture/contain.h"
 #include "fixture/cqunits.h"
@@ -3894,6 +3895,7 @@ TF_DOCS[] = {
     { "paintrest", HTML_PAINTREST },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
+    { "sbxscripts", HTML_SBXSCRIPTS },
     { "deepnest", HTML_DEEPNEST },
     { "contain", HTML_CONTAIN },
     { "cqunits", HTML_CQUNITS },
@@ -24329,6 +24331,26 @@ TF_UNIT void probes_imgorient(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 1);
 }
 
+/* The rows of the `sbxscripts` document (fixture/sbxscripts.h): each value Chrome 155 answered for it. */
+TF_UNIT void probes_sbxscripts(const char *js, Probe *tab, int *n) {
+    static const char *const want[][2] = {
+        { "script", "none" }, { "scriptc", "ran" }, { "dyn", "none" }, { "module", "none" }, { "hget", "null" },
+        { "wget", "null" }, { "aget", "null" }, { "arun", "none" }, { "idl", "ran" }, { "tfn", "none" },
+        { "tstr", "none" }, { "eval", "ev" }, { "ns", "markup" }, { "nsc", "text" }, { "nsi", "markup" },
+        { "nsic", "text" },
+    };
+    const char *why = NULL;
+    int tt = 1;
+
+    fold_row(&tt, &why, !!strstr(js, "\"/api/sbxscripts"),
+             "NOT REACHED: there is no /api/sbxscripts record, so the parent's report timer never ran");
+    for (size_t i = 0; i < COUNTOF(want); i++)
+        fold_row(&tt, &why, param_value_only(js, "/api/sbxscripts", want[i][0], want[i][1]),
+                 "an /api/sbxscripts value is not the one Chrome 155 answered (fixture/sbxscripts.h)");
+    const Probe rows[] = { { "sandboxed-scripts", tt, "/api/sbxscripts", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, 1);
+}
+
 /* The rows of the `contchain` document (fixture/contchain.h). */
 TF_UNIT void probes_contchain(const char *js, Probe *tab, int *n) {
     /* The waiting arm parks inside a 100000-link continuation chain and is released with the frontier; the
@@ -41134,6 +41156,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_paintrest);
     PROBES_DOC(probes_paintdecode);
     PROBES_DOC(probes_imgorient);
+    PROBES_DOC(probes_sbxscripts);
     PROBES_DOC(probes_deepnest);
     PROBES_DOC(probes_contain);
     PROBES_DOC(probes_cqunits);

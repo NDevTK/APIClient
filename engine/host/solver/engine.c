@@ -1,5 +1,6 @@
 /* The dispatch loop — see engine.h. */
 #include "core/fetch/fetch.h"
+#include "core/scripting.h"   /* §8.1.4.4's check if we can run script, asserted at a script element's row */
 #include "core/eventsource/event_source.h"
 #include "core/dom/document_name_index.h"   /* the name index recounted at a session's close */
 #include "core/events/listener_act.h"   /* the user act a driven listener is reached by, stated by a PoC */
@@ -14194,6 +14195,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
                     "realm for a document is fixed once it presents one, so the row's timeline changed realms "
                     "under it", (unsigned long long)(f->script_i < f->dyn_n ? f->dyn_realm[f->script_i] : 0),
                     (unsigned long long)JS_GetContextSerial(prog_ctx));
+            /* HTML §8.1.4.4 "Calling scripts"' check if we can run script, over a script element's program: §4.12.1.1
+               step 18 returned for an element whose scripting is disabled, and a Document's active sandboxing flag
+               set never changes, so a row of one is a prepare that skipped that step. */
+            DCHECK(flow_dyn_el(f) == NULL || !scripting_disabled_for_settings(prog_ctx),
+                   "a script element's program started in a realm whose scripting is disabled — HTML §4.12.1.1 "
+                   "step 18 returns for that element before anything is fetched or queued");
             /* An inline program's name is its document's address: HTML §4.12.1.1's "let base URL be el's node
                document's document base URL" for a script with no `src`, which a relative `import('./chunk.js')`
                inside it resolves against. document_base_url is the one component that owns a document's address,

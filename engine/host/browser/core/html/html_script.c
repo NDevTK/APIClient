@@ -36,6 +36,7 @@
 #include "core/html/html_parse.h"   /* §13.2.6.4.8: the parse pauses at a script it must execute */
 #include "core/html/trusted_type.h"
 #include "core/html/trusted_types.h"   /* the `text` setter's TrustedScript compliant string */
+#include "core/scripting.h"   /* step 18's "if scripting is disabled for el" */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* HTML §4.12.1.1's `already started`, on the element's wrapper under a Symbol this file minted and never published —
@@ -972,16 +973,17 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
      * Both are the same step being somewhere other than step 18, and both are closed by it being here: one
      * question, one site, N callers, which is what stops the next door from having to remember it.
      *
-     * §8.1.3.4 "Enabling and disabling scripting" defines it over the NODE DOCUMENT of the object, so that is
-     * what is asked — never `ctx`, which is only the realm the flag above was written through and which any
-     * realm that can reach the node can be. Its clause is "The object implements Node, and object's node
-     * document's browsing context is null", and `document_active_realm_of` answering NULL IS that clause: a
-     * Document that is not the active document of the realm that owns it has no browsing context, which is
-     * exactly the four-way population step 18's own note lists. */
+     * §8.1.3.4 "Enabling and disabling scripting" defines it over the element, through its NODE DOCUMENT, so that
+     * is what is asked — never `ctx`, which is only the realm the flag above was written through and which any
+     * realm that can reach the node can be. Both of its clauses apply here: a Document with no browsing context
+     * (the population step 18's note lists) and a Document whose active sandboxing flag set has the sandboxed
+     * scripts browsing context flag (`<iframe sandbox>` without allow-scripts, a CSP `sandbox` response), whose
+     * scripts are neither fetched nor run. */
     {
-        JSContext *bc = document_active_realm_of(lxb_dom_interface_node(n->owner_document));
+        JSContext *bc;
 
-        if (!bc) return;
+        if (scripting_disabled_for_node(lxb_dom_interface_node(n))) return;
+        bc = document_active_realm_of(lxb_dom_interface_node(n->owner_document));
         /* …AND IT IS THE SAME REALM EVERY STEP BELOW USES, WHICH IS STEP 32 ASSERTED RATHER THAN ASSUMED.
            §4.12.1.1 step 32 is "let settings object be el's node document's relevant settings object" and step
            34's base URL is that document's, so every destination below — `document_doc(ctx)` for both queues,

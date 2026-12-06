@@ -119,6 +119,7 @@
                                       the LINK it is built out of — the composed key, its naming rule and its
                                       asserts — is that component's */
 #include "core/realm.h"
+#include "core/scripting.h"   /* §8.7 Timers's substep 9.5 */
 #include "core/dom/document.h"   /* §8.7 Timers's substep 9.8.5 base URL is `global`'s document's, and the
                                     task that compiles a STRING handler runs in that document's realm */
 #include "solver/engine.h"
@@ -1001,6 +1002,16 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
                    "before step 2.8's checkpoint, so two of them overlapping means a task started inside "
                    "another's steps and the inner one's level is about to be attributed to the outer");
             event_loop_set_timer_nesting(ctx, nest);
+            /* SUBSTEPS 9.4-9.5 — "Let settings object be global's relevant settings object. If scripting is
+               disabled for settings object, then abort these steps." `ctx` is global's realm (asserted above).
+               Neither arm runs and neither does 9.11's re-arm or 9.12's removal, so a sandboxed window's
+               interval fires once and its id stays in the map. An entry `run steps after a timeout` queued (no
+               `thisArg`) is not the timer initialization steps' task and has no such substep. */
+            if (!JS_IsUndefined(step_arg(&s->hdr, TT_ARG_THIS)) && scripting_disabled_for_settings(ctx)) {
+                JS_FreeValue(ctx, cb_result);
+                event_loop_set_timer_nesting(ctx, 0);   /* §8.1.7.3 Processing model step 2.7 */
+                return JS_STEP_DONE;
+            }
         }
         /* §8.7's HANDLER UNION IS SPLIT HERE — "If handler is a Function" at 9.7, "Otherwise:" at 9.8 — AND
            THE ORDER OF THE TEST IS THE WHOLE OF IT. Web IDL §3.2.25 Union types answers "is this the Function

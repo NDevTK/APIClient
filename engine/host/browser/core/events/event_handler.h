@@ -59,18 +59,11 @@ void event_handler_work_visit(JSContext *ctx, EventHandlerWork *w, JSStepVisit *
  * at all and the walk skips it without invoking anything — so asking twice would be two answers to one
  * question. What arrives here is step 3's already-non-null `callback`.
  *
- * STEP 1 IS NOT PERFORMED, AND ITS SUBPROBLEM IS NAMED RATHER THAN APPROXIMATED. "If scripting is disabled for
- * eventTarget, then return" is HTML §8.1.3.4 Enabling and disabling scripting's predicate for a PLATFORM
- * OBJECT, and it is a disjunction of three: scripting disabled for the object's RELEVANT SETTINGS OBJECT (which
- * bottoms out in that settings object's global's associated Document's active sandboxing flag set carrying the
- * sandboxed scripts browsing context flag), the object implementing Node with its NODE DOCUMENT's browsing
- * context null, and the object implementing Window with its associated Document's browsing context null. The
- * middle term is what makes half a predicate worse than none here: a same-origin script can set
- * `otherFrame.contentDocument.body.onclick` in a frame whose own scripting is disabled, so the answer is about
- * the TARGET's settings object and not about the realm the dispatch is running in — and answering it from the
- * running realm's Document would be a plausible datum rather than a measurement. The ordered subproblem is
- * therefore §8.1.3.4's platform-object predicate as a component, over a relevant-settings-object lookup this
- * engine does not have; build that, and step 1 is one call at the top of the algorithm below.
+ * Step 1 is not performed, following Chromium. "If scripting is disabled for eventTarget, then return" would
+ * refuse a callback a same-origin parent assigned through the IDL attribute on a node or Window of a sandboxed
+ * document (no allow-scripts) or of a document with no browsing context. Chrome 155.0.8059.84 runs it in all
+ * three cases, whichever realm made the function, while it refuses an event handler content attribute there by
+ * get the current value's step 3.2, which this engine performs (core/events/event_target.c).
  *
  * `name` is §8.1.8.1's own argument, "a string representing the name of an event handler", and it is what
  * selects the Web IDL callback function type §8.1.8.2.1 declares for the attribute — which is the whole of what

@@ -516,7 +516,7 @@ void event_target_set_handler_terms(const EventHandlerTerms *terms)
            "the agent lands on");
     DCHECK(terms->is_body_or_frameset != NULL && terms->node_document_is_active != NULL &&
            terms->node_document_global != NULL && terms->is_element != NULL &&
-           terms->node_document != NULL && terms->form_owner != NULL,
+           terms->node_document != NULL && terms->form_owner != NULL && terms->scripts_refused != NULL,
            "half of §8.1.8.1's defined terms were registered — determine the target's steps 1, 3 and 4 are one "
            "algorithm, and a host that can say an element is a body but not whether its node document is "
            "active would delegate a handler to a Window that its own step 3 forbids reaching; get the current "
@@ -2172,6 +2172,17 @@ static int handler_current_run(JSContext *ctx, EhCompile *c, JSValueConst target
     /* STEP 3 — "if eventHandler's value is an INTERNAL RAW UNCOMPILED HANDLER". Its twelve substeps are the
        COMPILE, and they are the whole of what turns `<button onclick="doThing()">` into something that runs. */
     body = uncompiled_body(ctx, h);
+    /* STEPS 3.1-3.2 — "If document's browsing context is null, or document's active sandboxing flag set has its
+       sandboxed scripts browsing context flag set, then return null", over the element's node document or the
+       Window's associated Document. The raw handler stays in the map. Asked before step 3.7's probe starts and
+       not on its resume, which is step 3.2's place in the order. */
+    if (!JS_IsUndefined(body) && c->stage == 0 && g_handler_terms->scripts_refused(ctx, target)) {
+        JS_FreeValue(ctx, body);
+        JS_FreeValue(ctx, h);
+        JS_FreeValue(ctx, map);
+        *pout = JS_NULL;
+        return 0;
+    }
     if (!JS_IsUndefined(body)) {
         int i = eh_index_of_type(type);
         /* STEP 3.9's parameterList, DECIDED HERE BECAUSE STEP 3.7 NEEDS IT. The two steps look independent —
@@ -2255,21 +2266,7 @@ static int handler_current_run(JSContext *ctx, EhCompile *c, JSValueConst target
            its own private-Symbol brand, and uncompiled_body is the test. A caller that can compile calls
            handler_compile_run; a caller that cannot CRASHES rather than handing it on, because the record is
            not a callback and a page must never see one.
-           WHAT IS PERFORMED ABOVE IS STEP 3.7 — its condition, and its arms 3.7.1 and 3.7.4 — and step 3.1 is
-           answered by the caller, which hands the target this walk resolved. NOT step 3.2, and this sentence
-           is deliberately a list of steps rather than a range, because a range is the shape that reads as
-           covered:
-             STEP 3.2 — "If document's active sandboxing flag set has its sandboxed scripts browsing context
-                 flag set, then return null." The engine HAS that set (core/frame/sandboxing.h's
-                 SANDBOX_SCRIPTS, core/dom/document.h's document_active_sandbox_flags). THIS USED TO SAY the
-                 missing piece was WHOSE document — that step 3.1's document is the ELEMENT's node document and
-                 nothing here could name it — and step 3.9's scope retired HALF of that argument: this
-                 section's defined terms now answer an element's node document, so the element arm of step 3.1
-                 is nameable. What is still missing is the OTHER arm, "eventTarget's associated Document" for a
-                 Window, and step 3.2 is asked BEFORE the partition is used for anything else, so half of it is
-                 not a step — one arm answered and one guessed is the plausible datum the old sentence was
-                 about, moved one arm over. HOW ITS ABSENCE SHOWS: an inline handler inside `<iframe sandbox>`
-                 (no `allow-scripts`) compiles and runs here, where a browser answers null.
+           Performed above: steps 3.1-3.2, and step 3.7's condition with its arms 3.7.1 and 3.7.4.
              STEP 3.5 — the form owner — IS PERFORMED, and not here: it is an input to step 3.9's scope substep
                  4 and is taken at handler_compile_run, on the arm that has an element to ask about.
              STEP 3.6 — the settings object — is an input to step 3.7.2's report, and is named where that is

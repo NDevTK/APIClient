@@ -50,6 +50,8 @@
 #include "core/realm.h"
 #include "core/dom/node.h"
 #include "core/dom/document.h"   /* §8.1.8.1 step 3's active document and step 4's relevant global object */
+#include "core/frame/window.h"   /* §8.1.8.1 step 3.1's Window arm */
+#include "core/scripting.h"   /* §8.1.8.1 step 3.2, §8.1.3.4's predicate over step 3.1's document */
 #include "core/dom/element.h"
 #include "core/dom/dom_token_list.h"
 #include "core/html/hyperlink.h"
@@ -935,9 +937,27 @@ static JSValue eh_form_owner(JSContext *ctx, JSValueConst target)
     return html_form_owner_of(ctx, target);
 }
 
+/* Step 3.2's condition over step 3.1's `document`: the element's node document, or the Window's associated
+   Document, which is its realm's. For a Document it is exactly §8.1.3.4's platform-object predicate, since a
+   Document with a browsing context has its own Window as its relevant global. */
+static bool eh_scripts_refused(JSContext *ctx, JSValueConst target)
+{
+    lxb_dom_node_t *n = node_of(target);
+
+    if (n == NULL) {
+        DCHECK(window_is(target), "§8.1.8.1 step 3.1 was asked of a target that is neither an element nor a Window");
+        n = node_of(document_object(realm_of_global(ctx, target)));
+    } else {
+        DCHECK(n->type == LXB_DOM_NODE_TYPE_ELEMENT,
+               "§8.1.8.1 step 3.1 was asked of a node that is no element — a raw uncompiled handler is set by "
+               "an element's content attribute, on that element or on its Window");
+    }
+    return scripting_disabled_for_node(n);
+}
+
 static const EventHandlerTerms EH_TERMS = {
     eh_is_body_or_frameset, eh_node_document_is_active, eh_node_document_global,
-    eh_is_element, eh_node_document, eh_form_owner,
+    eh_is_element, eh_node_document, eh_form_owner, eh_scripts_refused,
 };
 
 /* HTML §6.5 Activation behavior of elements' click() STEP 1: "If this element is a form control that is

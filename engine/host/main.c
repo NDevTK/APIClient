@@ -38,6 +38,7 @@
 #include "browser/core/loader/document_load_type.h"  /* §7.4.5: which document a response loads as */
 #include "browser/core/loader/document_load_decode.h"  /* §13.2.3.2: which decoder that response's bytes need */
 #include "browser/core/loader/document_load.h"       /* §7.4.5's load-a-document: the §7.5 subsection it runs */
+#include "browser/core/scripting.h"   /* §13.2.4.5: the root parser's scripting flag is its Document's */
 #include "browser/core/mime/mime_type.h"             /* §7.4.5's computed type is a MIME type record */
 #include "browser/core/frame/navigable.h"
 #include "browser/core/input/mouse_event_manager.h"   /* the person hit register qjs_person_hit_intent reads */
@@ -380,10 +381,12 @@ static void engine_parse_begin(QjsPendingDocument *p, const char *html, size_t h
     }
 }
 
-/* The §7.5 load of `p`'s Document over its decode. */
+/* The §7.5 load of `p`'s Document over its decode, once the Document is its realm's: §13.2.4.5's scripting flag is
+   the Document's own (a CSP `sandbox` response without allow-scripts disables it). */
 static DocumentLoad *engine_load_open(QjsPendingDocument *p)
 {
-    DocumentLoad *load = document_load_begin(p->dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED, &p->computed,
+    DocumentLoad *load = document_load_begin(p->dom, DOM_PARSE_ROOT_SHARED,
+                                             scripting_parser_mode(lxb_dom_interface_node(p->dom)), &p->computed,
                                              p->encoding, (const lxb_char_t *)p->decoded, p->decoded_n);
 
     if (load == NULL)

@@ -14,6 +14,7 @@
 #include "core/html/document_open.h"
 #include "core/html/html_parser_snapshot.h"   /* a fork arm's parser state, put back before it writes */
 #include "core/html/html_parse.h"
+#include "core/scripting.h"   /* step 16's parser takes its scripting flag from the Document */
 #include "solver/cow.h"
 #include "solver/dom_cow.h"
 #include "solver/world.h"
@@ -594,9 +595,9 @@ static void document_open_finish(JSContext *ctx, JSValueConst doc_obj, lxb_dom_d
        tokenizer's own cursor rather than a buffer this engine holds (core/html/html_parse.h states it at the
        entry), so a parse opened over zero bytes IS a parser standing at the end of an empty stream.
        DOM_PARSE_ROOT_SHARED because the tree being built is the ACTIVE document's, which every flow reads —
-       the declaration §13.2.6's writes are captured under. HTML_SCRIPTING_ENABLED because §13.2.4.5 fixes the
-       scripting flag at the parser's creation from the Document it is associated with, and a Document reaching
-       these steps is one whose scripts this engine runs.
+       the declaration §13.2.6's writes are captured under. §13.2.4.5 fixes the scripting flag at the parser's
+       creation from the Document it is associated with (scripting_parser_mode): a same-origin parent can open a
+       sandboxed document, whose parser then has scripting disabled.
        THE DOCUMENT HAS NO `documentElement` UNTIL SOMETHING IS WRITTEN, and that is a browser's answer too:
        §8.4.1 empties the tree at step 11 and §13.2.6 builds `html`/`head`/`body` out of the first token. */
     /* AND THE ONE PRECONDITION THE OPEN HAS, WHICH IS A DESTRUCTOR IN DISGUISE. Lexbor's
@@ -618,7 +619,8 @@ static void document_open_finish(JSContext *ctx, JSValueConst doc_obj, lxb_dom_d
         html_doc->ready_state = LXB_HTML_DOCUMENT_READY_STATE_LOADING;
     }
     st = html_parse_document_open(lxb_html_interface_document(dom), DOM_PARSE_ROOT_SHARED,
-                                  HTML_SCRIPTING_ENABLED, document_allow_declarative_shadow_roots_of(dom),
+                                  scripting_parser_mode(lxb_dom_interface_node(dom)),
+                                  document_allow_declarative_shadow_roots_of(dom),
                                   (const lxb_char_t *)"", 0);
     CHECK(st == LXB_STATUS_OK,
           "§8.4.1 step 16's parser could not be created — the document has already been emptied by step 11, so "

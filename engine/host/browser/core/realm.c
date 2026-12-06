@@ -879,6 +879,23 @@ bool realm_global_is_worklet(JSContext *ctx)
     return idl_global_names_are_worklet(realm_global_names(ctx));
 }
 
+JSContext *realm_of_global(JSContext *ctx, JSValueConst global)
+{
+    JSContext *r = NULL;
+
+    DCHECK(JS_IsObject(global), "the realm of a global was asked of a value that is no object");
+    /* A global belongs to exactly one realm, so the first match is the answer. */
+    while ((r = JS_NextRealm(JS_GetRuntime(ctx), r)) != NULL) {
+        JSValue g = JS_GetGlobalObject(r);
+        bool same = JS_VALUE_GET_PTR(g) == JS_VALUE_GET_PTR(global);
+
+        JS_FreeValue(r, g);
+        if (same) return r;
+    }
+    DCHECK(false, "the realm of a global was asked of an object that is no realm's global object");
+    return NULL;
+}
+
 bool realm_owner_is_secure_context(JSContext *ctx)
 {
     JSValue v;

@@ -1035,9 +1035,9 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
        lazy load resumption steps to the rest of this algorithm starting with the step labeled fetch the image.
        START INTERSECTION-OBSERVING A LAZY LOADING ELEMENT for the img element. Return." — reaches the fetch
        below immediately in this user agent, and that is this agent's VIEWPORT, not a step skipped.
-       §2.5.7 "Lazy loading attributes"'s will lazy load element steps do return true for `<img loading=lazy>`
-       (scripting is enabled for every document this engine runs, so the attribute's state is the whole
-       question), and its lazy load intersection observer is what runs the resumption steps: an element is
+       §2.5.7 "Lazy loading attributes"'s will lazy load element steps return true for `<img loading=lazy>` in a
+       document whose scripting is enabled (where it is disabled they return false and the fetch is eager, the
+       same immediate request), and its lazy load intersection observer is what runs the resumption steps: an element is
        observed against the viewport plus a root margin, and one that is already intersecting resumes at the
        first observation. THIS AGENT PRESENTS THE WHOLE DOCUMENT AT ONCE — it has no scrolling, so there is no
        part of a document outside the viewport for an element to be below — which makes every connected lazy

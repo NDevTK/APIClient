@@ -13,6 +13,7 @@
 #include "core/frame/window_proxy.h"
 #include "core/frame/policy_container.h"
 #include "core/frame/sandboxing.h"
+#include "core/scripting.h"   /* §7.4.2.3.2 evaluate a javascript: URL steps 5-6 */
 #include "core/frame/window_features.h"
 #include "core/frame/opener_policy.h"   /* §7.1.3's policy and §7.1.3.2's group-switch decision */
 #include "core/frame/embedder_policy.h" /* §7.1.4's obtain, which §7.1.7 step 4 makes a container's own item */
@@ -624,11 +625,13 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
    The response's parse is declared shared: the Document already has its realm and is its navigable's active
    document, so its scripts run at their end tags, the flow filling it can fork, and §13.2.6's writes are captured
    (solver/dom_cow.h). The about:blank parse runs no page code and ends in this call, so its tree is private to it.
-   §13.2.4.5's scripting flag is enabled on both: an `<iframe>`'s document runs its scripts, and a page writes into
-   the initial about:blank, where §13.2.6.4.4 prepares the written `script`. */
+   §13.2.4.5's scripting flag is the Document's own (scripting_parser_mode): `dom` is its realm's active document
+   by now, so a sandboxed document's parser has scripting disabled and parses `<noscript>` content as markup. */
 static DocumentLoad *child_document_open(lxb_html_document_t *dom, const char *body, size_t body_len,
                                          const MimeType *computed_type, int encoding)
 {
+    HtmlScriptingMode scripting = scripting_parser_mode(lxb_dom_interface_node(dom));
+
     static const char EMPTY[] = "<!doctype html><html><head></head><body></body></html>";
     DocumentLoad *load;
 
@@ -638,12 +641,12 @@ static DocumentLoad *child_document_open(lxb_html_document_t *dom, const char *b
            "Sniffing §7's computed type is a fact about the same bytes, so bytes with no type is a load that "
            "skipped the sniff and a type with no bytes is one computed for another response");
     if (!body) {
-        CHECK(html_parse_document(dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_ENABLED,
+        CHECK(html_parse_document(dom, DOM_PARSE_ROOT_PRIVATE, scripting,
                                   (const lxb_char_t *)EMPTY, sizeof EMPTY - 1) == LXB_STATUS_OK,
               "a child navigable's initial about:blank did not parse");
         return NULL;
     }
-    load = document_load_begin(dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED, computed_type, encoding,
+    load = document_load_begin(dom, DOM_PARSE_ROOT_SHARED, scripting, computed_type, encoding,
                                (const lxb_char_t *)body, body_len);
     CHECK(load != NULL,
           "a child navigable's response took an HTML §7.4.5 arm this build has no §7.5 loader for — the router has "
@@ -3319,7 +3322,13 @@ char *navigable_javascript_url_source(const char *url, size_t *out_n)
 void navigable_evaluate_javascript_url(JSContext *ctx, const char *url)
 {
     size_t n = 0;
-    char *source = navigable_javascript_url_source(url, &n);
+    char *source;
+
+    /* Steps 5-6 when scripting is disabled for the settings object (HTML §8.1.3.4 "Enabling and disabling
+       scripting"): creating a classic script empties the source and running it answers "do not run", so the
+       completion holds no String and step 9 returns null, which leaves the navigable's document in place. */
+    if (scripting_disabled_for_settings(ctx)) return;
+    source = navigable_javascript_url_source(url, &n);
 
     /* Steps 4-7: the classic script is created with the target navigable's active document's settings and API
        base URL — this document's, which is what makes this the same-navigable case the header names — and RUN.
