@@ -571,10 +571,6 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
     DCHECK(held != NULL && *held && !strchr(held, '\t'),
            "a navigation was sent to a peer with no held-response token — the zone's `peer` answer names one, "
            "and a load that asked the zone nothing states `-`");
-    DCHECK(final_sandbox_flags == 0,
-           "a top-level navigation into a peer carries a non-empty final sandboxing flag set, and the "
-           "`navigable.navigate` record carries no flag set — add the set to the record and hand it to the peer's "
-           "document_install, as §7.1.3.2's swap record owes the same field");
     /* The incoming Document's NAME is minted here, from the document it supersedes, and deliberately not
        adopted: this agent does not host it (solver/world.h). */
     incoming = world_mint_doc(window_proxy_doc(proxy));
@@ -583,9 +579,11 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
            claim; the zone provisions the peer's opener from its own record of who created the navigable. */
         JSValue opener = window_proxy_opener_navigable(ctx, proxy);
         char *opener_id = remote_object_encode(ctx, window_proxy_is(opener) ? opener : JS_NULL);
+        char *sandbox = sandbox_flags_serialize(final_sandbox_flags);
         char clock[ENGINE_CLOCK_TOKEN_CAP];
 
-        CHECK(opener_id != NULL, "navigable: OOM naming a navigated navigable's §7.2.2.4 opener for the zone");
+        CHECK(opener_id != NULL && sandbox != NULL,
+              "navigable: OOM naming a navigated navigable's §7.2.2.4 opener or sandboxing flags for the zone");
         engine_notice_clock(clock);
         /* The peer will hold a WindowProxy for an opener this agent hosts, so this document may not run its
            timelines out before the peer reads or posts to it (the create arm's rule for the same link). */
@@ -605,9 +603,13 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
             [NAVIGABLE_PROVISION_METHOD] = method,
             [NAVIGABLE_PROVISION_CONTENT_TYPE] = content_type,
             [NAVIGABLE_PROVISION_BODY] = body,
+            /* §7.4.2.1's target snapshot params' set (with the response's CSP-derived flags when the engine
+               read the response), which the zone unions with its own record of the navigable's set. */
+            [NAVIGABLE_PROVISION_SANDBOX_FLAGS] = sandbox,
         };
 
         op = engine_notice_build("navigable.navigate", fields, NAVIGABLE_PROVISION_N);
+        free(sandbox);
         free(opener_id);
     }
     navigable_provision_ask(ctx, proxy, NAVIGABLE_COMMIT_TO_PEER, op, incoming, url, origin, navigation_id);

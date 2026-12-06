@@ -56,7 +56,7 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t na
                                  const char *driven, const char *pinned, const char *issuer, const char *held)
 {
     uint32_t swapped;
-    char *op;
+    char *op, *sandbox;
 
     DCHECK(url != NULL && *url && origin != NULL,
            "§7.1.3.2's browsing context group swap was asked to create a top-level browsing context with no "
@@ -84,20 +84,13 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t na
            "§7.1.3.2's group swap was reached for a navigable that is not a TOP-LEVEL browsing context — its "
            "step 2 returns before the predicate is even evaluated for a child, and §7.4.5 obtains no opener "
            "policy for one, so a child that got here was decided by a policy it never had");
-    /* §7.1.3.2 STEPS 13-14 — "let sandboxFlags be a clone of navigationParams's final sandboxing flag set. If
-       sandboxFlags is not empty: … Set newBrowsingContext's popup sandboxing flag set to sandboxFlags."
-       §7.1.5's set does not cross the record, so a non-empty one would be a sandbox that exists in the markup
-       and nowhere in the model — the identical gap core/frame/navigable.c names on its own create notice, and
-       it is asserted here rather than dropped for the same reason. (Step 14's own first assertion —
-       "navigationCOOP's value is `unsafe-none`" — is §7.4.5's network-error arm one call up, which
-       core/frame/navigable.c asserts before this is reached.) */
-    DCHECK(final_sandbox_flags == 0,
-           "§7.1.3.2 step 14 must put this navigation's FINAL SANDBOXING FLAG SET on the swapped-to browsing "
-           "context's POPUP sandboxing flag set, and the `navigable.swap` record carries no flag set — so the "
-           "peer instance would build this Document unsandboxed, running scripts and submitting forms the "
-           "`sandbox` directive forbids. Add the set to the record (it is one word, and it crosses as text like "
-           "every other field) and hand it to that instance's document_install as its active sandboxing flag "
-           "set — the same field core/frame/navigable.c's create notice owes");
+    /* §7.1.3.2 steps 13-14 — "let sandboxFlags be a clone of navigationParams's final sandboxing flag set. If
+       sandboxFlags is not empty: … Set newBrowsingContext's popup sandboxing flag set to sandboxFlags." The set
+       crosses on the record; the zone unions it with its own record of the navigable's set and seats the new
+       browsing context with that. (Step 14's assertion that navigationCOOP is `unsafe-none` is §7.4.5's
+       network-error arm one call up, which core/frame/navigable.c asserts before this is reached.) */
+    sandbox = sandbox_flags_serialize(final_sandbox_flags);
+    CHECK(sandbox != NULL, "browsing context group: OOM stating §7.1.3.2 step 14's sandboxing flags for the zone");
     /* §7.1.3.2 STEP 10 — "let newBrowsingContext be the first return value of creating a new top-level browsing
        context and document". The NAME is minted here because a name is all this instance may mint (SECURITY.md)
        and because minting is synchronous and unbounded (solver/world.h); it is deliberately NOT adopted — this
@@ -132,6 +125,7 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t na
         [NAVIGABLE_PROVISION_METHOD] = "-",
         [NAVIGABLE_PROVISION_CONTENT_TYPE] = "",
         [NAVIGABLE_PROVISION_BODY] = "-",
+        [NAVIGABLE_PROVISION_SANDBOX_FLAGS] = sandbox,
     };
 
     DCHECK(issuer != NULL && *issuer, "§7.1.3.2's swap was reached with no sourceDocument — the load job carries "
@@ -147,4 +141,5 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t na
        handle answers about that document. */
     navigable_provision_ask(ctx, proxy, NAVIGABLE_COMMIT_SWAP, op, swapped, url, origin, navigation_id);
     free(op);
+    free(sandbox);
 }

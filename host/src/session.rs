@@ -3113,7 +3113,8 @@ impl Session {
             opener,
             referenced: !p.swap,
             record,
-            sandbox: nav.sandbox,
+            // HTML §7.1.5: the engine's statement can only add flags to the zone's record of the navigable.
+            sandbox: nav.sandbox | p.sandbox,
             clock: p.clock,
             what,
         };

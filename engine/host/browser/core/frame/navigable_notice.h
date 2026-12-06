@@ -64,7 +64,8 @@
     X(CLOCK, clock, TOKEN)                     /* the issuing flow's reply clock (engine_notice_clock) */       \
     X(METHOD, method, TOKEN)                   /* for HELD `-`: §7.4.5 step 6's `GET` or `POST`; else `-` */      \
     X(CONTENT_TYPE, contentType, TOKEN)        /* a POST resource's request content-type, else empty */         \
-    X(BODY, body, TOKEN)                       /* its request body as RFC 4648 §4 base64, else `-` */
+    X(BODY, body, TOKEN)                       /* its request body as RFC 4648 §4 base64, else `-` */ \
+    X(SANDBOX_FLAGS, sandboxFlags, TOKEN)      /* HTML §7.1.5's set the engine states for the new document */
 
 /* `navigable.open`: an auxiliary navigable this agent created and holds (HTML §7.3.1.7 step 8), so the zone has
    its own record of it before any navigation of it reaches a peer: who created it, under which record (the

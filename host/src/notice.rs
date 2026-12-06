@@ -25,7 +25,7 @@ use crate::navigation_controller::Applied;
 use crate::registry::{InstanceId, Registry, name_parent};
 
 /// navigable_notice.h's provision record: the split length, and each field's position in it.
-const PROVISION_PARTS: usize = 14;
+const PROVISION_PARTS: usize = 15;
 mod p {
     pub const DOCUMENT: usize = 1;
     pub const ADDRESS: usize = 2;
@@ -39,6 +39,7 @@ mod p {
     pub const METHOD: usize = 11;
     pub const CONTENT_TYPE: usize = 12;
     pub const BODY: usize = 13;
+    pub const SANDBOX_FLAGS: usize = 14;
 }
 
 /// navigable_notice.h's open record: the split length, and each field's position in it.
@@ -195,6 +196,8 @@ pub struct Provision {
     /// HTML §7.4.5 step 6 for a load the zone makes: None for a GET, else the POST resource's request
     /// content-type and body.
     pub post: Option<(String, Vec<u8>)>,
+    /// HTML §7.1.5's flag set the engine states for the new document, which the zone floors with its own record.
+    pub sandbox: u16,
 }
 
 /// solver/route_seed.h's `document.seed` record: the address HTML §7.4.4's URL and history update steps moved
@@ -439,6 +442,8 @@ fn parse_provision(f: &[&str], line: &str) -> Result<Provision, EngineFailure> {
         held,
         clock: clock_of(f[p::CLOCK]).ok_or_else(|| bad("a clock that is not a count"))?,
         post,
+        sandbox: sandbox_mask(f[p::SANDBOX_FLAGS])
+            .ok_or_else(|| bad("a sandboxing flag set outside §7.1.5's flags"))?,
     })
 }
 
@@ -727,11 +732,12 @@ mod tests {
             "POST",
             "text/plain",
             "aGk=",
+            "sandboxed scripts browsing context flag",
         ];
         let l = line(&fields);
         let f: Vec<&str> = l.split('\t').collect();
         let p = parse_provision(&f, &l).unwrap_or_else(|e| panic!("{}", e.0));
-        assert!(!p.swap && p.held.is_none() && p.clock == 7);
+        assert!(!p.swap && p.held.is_none() && p.clock == 7 && p.sandbox == 1 << 7);
         assert_eq!(p.post, Some(("text/plain".to_owned(), b"hi".to_vec())));
         // A held response's record restates no request.
         fields[9] = "h3";
@@ -746,6 +752,13 @@ mod tests {
         let f: Vec<&str> = l.split('\t').collect();
         let p = parse_provision(&f, &l).unwrap_or_else(|e| panic!("{}", e.0));
         assert!(p.swap && p.held.as_deref() == Some("h3") && p.post.is_none());
+        // A flag set outside §7.1.5's names is outside the grammar.
+        fields[14] = "sandboxed everything flag";
+        let l = line(&fields);
+        let f: Vec<&str> = l.split('\t').collect();
+        assert!(parse_provision(&f, &l).is_err());
+        fields[14] = "none";
+        let l = line(&fields);
         // A rendezvous op of another verb is no provision record.
         assert!(matches!(super::provision_record(&l), Ok(Some(_))));
         assert!(matches!(
@@ -952,6 +965,7 @@ mod tests {
                 ("METHOD", p::METHOD),
                 ("CONTENT_TYPE", p::CONTENT_TYPE),
                 ("BODY", p::BODY),
+                ("SANDBOX_FLAGS", p::SANDBOX_FLAGS),
             ],
         );
         check(
