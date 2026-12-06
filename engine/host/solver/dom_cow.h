@@ -17,9 +17,8 @@
    it (0 pre-baseline / during a shared chunk eval, 1 once the per-flow baseline is fixed). */
 extern int g_dom_capture;
 
-/* The DOM delta also carries each captured attribute's TAINT SHADOW (attr_shadow) so a source stashed in a DOM
-   attribute is isolated per flow EXACTLY like the attribute's value — set once at init so the swap logic can
-   dup/free the shadow's opaque JSValues without threading a context through every host-edge/scheduler call. */
+/* The context the attribute and character-data change hooks run in, and the attribute writes store an
+   attribute's concolic value through; set once at init so no host edge or scheduler call threads one. */
 void dom_cow_set_ctx(JSContext *ctx);
 
 /* DOM §4.2.3's insertion and removing steps are not fired from this file: core/dom/node_insert.h's and
@@ -78,8 +77,9 @@ void dom_cow_set_attribute_ns(lxb_dom_element_t *el, const char *ns, const char 
 void dom_cow_remove_attribute_ns(lxb_dom_element_t *el, const char *ns, const char *local);
 /* §4.9's NODE-VALUED half — `setAttributeNode`/`setNamedItem` and `removeAttributeNode`/`removeNamedItem`,
    which name the attribute by OBJECT rather than by any name. They are not expressible through the setters
-   above: the page's own Attr has to BE the attribute afterwards, so a create would answer `===` wrong. */
-void dom_cow_put_attribute_node(lxb_dom_element_t *el, lxb_dom_attr_t *a, JSValueConst taint);
+   above: the page's own Attr has to BE the attribute afterwards, so a create would answer `===` wrong. The Attr
+   carries its own concolic value into the list and out of it. */
+void dom_cow_put_attribute_node(lxb_dom_element_t *el, lxb_dom_attr_t *a);
 void dom_cow_remove_attribute_node(lxb_dom_attr_t *a);
 /* §4.9.2 "create an attribute" — a DETACHED Attr the running flow OWNS, destroyed with its delta. */
 lxb_dom_attr_t *dom_cow_create_attribute(lxb_dom_document_t *doc, const char *ns, const char *prefix,
@@ -87,16 +87,13 @@ lxb_dom_attr_t *dom_cow_create_attribute(lxb_dom_document_t *doc, const char *ns
 /* §4.9.2 "set an existing attribute value" over an attribute whose element is null. */
 void dom_cow_set_detached_attr_value(lxb_dom_attr_t *a, const char *val, size_t val_len,
                                     JSValueConst taint);
-/* The taint this attribute carries — BORROWED (dup it to keep), JS_UNDEFINED when it carries none. The read's
-   twin of the fused write, resolving the identity the same way so the two cannot disagree. */
+/* The concolic value of the attribute `name` names (attr_value_concolic) — BORROWED (dup it to keep),
+   JS_UNDEFINED when there is no such attribute or its bytes are its value. The read's twin of the fused write,
+   resolving the qualified name the same way so the two cannot disagree. */
 JSValue dom_cow_attr_taint(lxb_dom_element_t *el, const char *name);
-/* The same read at §4.9's OWN key, which is what the namespace-keyed family (`getAttributeNS`, `Attr.value`)
-   asks with — the by-name read above is that question plus the qualified-name resolution in front of it. */
+/* The same read at §4.9's own key, (namespace, local name). A caller already holding the attribute reads
+   attr_value_concolic. */
 JSValue dom_cow_attr_taint_ns(lxb_dom_element_t *el, const char *ns, const char *local);
-/* The same read for a caller ALREADY HOLDING the attribute — the CSS cascade's, which reaches an attribute by
-   walking the element's own list and has no qualified name to spell. See the definition for why re-spelling
-   one would be a fourth chance for the read and the write to disagree about §4.9's key. */
-JSValue dom_cow_attr_taint_node(lxb_dom_element_t *el, const lxb_dom_attr_t *a);
 /* DOM §4.2.3 remove's per-node primitives, for core/dom/node_remove.h's machine, which runs the steps around
    them. `_index_element` takes one element of the subtree out of `doc`'s name index while the subtree is still
    linked, captured; `_detach` is step 7's unlink, captured, which then walks no index. Capture comes first, so
@@ -303,13 +300,6 @@ void *dom_buf_fit(void *buf, int n, int *cap);
    they are released). Call it BEFORE dom_base_release: a head node inserted under a segment's node is that
    node's child, and a child must be freed before the parent it hangs under is freed deep. */
 void dom_buf_free(void *buf, int n);
-/* A parked head's values (each entry's baseline taint shadow, then its flow's), which cross through a member's
-   graph apart from its entries' bytes. `values` hands them to `take` in entry order, each a reference the callee
-   owns, and answers how many; `values_put` hands read-back values to entries holding none, taking each
-   reference, and answers how many it took. An entry holds DOM_COW_HEAD_ENTRY_VALUES of them. */
-#define DOM_COW_HEAD_ENTRY_VALUES 2
-int  dom_cow_head_values(const void *buf, int n, void (*take)(JSValue v, void *arg), void *arg);
-int  dom_cow_head_values_put(void *buf, int n, const JSValue *vals, int n_vals);
 
 /* A sold member's DOM delta moved into its bytes for its restore within the session (solver/engine.c's sale):
    its parked head and the top `segs` segments of its chain that dom_cow_chain_private finds, in
@@ -440,13 +430,13 @@ long dom_cow_head_bytes(int cap);
 typedef struct { long head, chain, segs, kinds[DOM_UNDO_KINDS], str_bytes, created_nodes, created_text_bytes, head_bytes; } DomSerialCensus;
 void dom_cow_serial_census(const void *head, int n, const void *base, DomSerialCensus *out);
 
-/* The cross-session form of a flow's DOM delta (solver/cold.c's 'N' and 'V' records): one frozen segment or one
+/* The cross-session form of a flow's DOM delta (solver/cold.c's 'N' records): one frozen segment or one
    parked head, written while the document shows its baseline, so every entry is unapplied and every node the
    delta created stands detached in the shape its creation gave it. The nodes an entry created are described by
    content, each taking the next name through `born` in the walk's order (a node, its attributes, a template's
    content, its content's subtree, its children); every other node an entry names is named through `name`, and
    one neither names is a gap. A read builds the described nodes in the same order, giving each through `built`,
-   and resolves the rest through `node`. An entry's two values (dom_cow_seg_values) cross apart from the bytes. */
+   and resolves the rest through `node`. An entry holds no JS value. */
 typedef struct {
     uint64_t (*name)(const lxb_dom_node_t *n, void *opaque);   /* a node's name, 0 for none */
     void (*born)(const lxb_dom_node_t *n, void *opaque);      /* the write describes `n` by content */
@@ -466,12 +456,9 @@ uint8_t *dom_cow_cross_write(const void *seg, const void *head, int n, const Dom
    to free, with `below` its flow's base. Either takes a reference on `below`. A record whose bytes do not read is
    refused with CHECK. Requires capture off. */
 void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below, const DomCowCross *x, int *n);
-/* A frozen segment's entry count, the segment below it, and its entries' values as dom_cow_head_values hands a
-   head's; the read's values go back through dom_cow_seg_values_put, as dom_cow_head_values_put's do. */
+/* A frozen segment's entry count and the segment below it. */
 int dom_cow_seg_count(const void *seg);
 const void *dom_cow_seg_below(const void *seg);
-int dom_cow_seg_values(const void *seg, void (*take)(JSValue v, void *arg), void *arg);
-int dom_cow_seg_values_put(void *seg, const JSValue *vals, int n_vals);
 /* Whether the document shows its baseline: no chain installed and no head applied; and the chain moved to none,
    which a host asks for before the cold tier writes (cow.h's cow_install_baseline is the heap's twin). */
 bool dom_cow_baseline_shown(void);
@@ -503,8 +490,8 @@ bool dom_cow_note_created_document(lxb_html_document_t *dom);
 
 /* DESTROY A DOCUMENT THIS ENGINE OWNS, and release the flow-level record that names it. What it adds over
    core/dom/node_interface.c's `dom_document_destroy` is exactly the thing a destroy cannot know: that a flow's
-   delta owned this document, so its Document record goes back too. The identity map and the taint shadow are
-   NOT this function's business — each node hands its own entries back as it dies, from the one point every node
+   delta owned this document, so its Document record goes back too. The identity map is
+   NOT this function's business — each node hands its own record back as it dies, from the one point every node
    death converges on, so a document destroyed by any other caller is covered identically. */
 void dom_cow_destroy_document(lxb_html_document_t *dom);
 

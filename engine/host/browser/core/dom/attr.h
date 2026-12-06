@@ -28,6 +28,14 @@ lxb_dom_attr_t *attr_node_of(JSValueConst v);
 /* DOM §4.9.2 Interface Attr: an Attr's value, which `value`, and §4.4's nodeValue and get text content, all
    answer. `attr` is an Attr (asserted). OWNED. */
 JSValue attr_value(JSContext *ctx, JSValueConst attr);
+/* An attribute's value as unknown external input, held in the Attr's own internal slot "value" while its bytes
+   in the tree are that input's shape. BORROWED (the slot holds the reference until the attribute's next write),
+   or JS_UNDEFINED when the bytes are the value. */
+JSValueConst attr_value_concolic(const lxb_dom_attr_t *a);
+/* Writes that slot: `v` is a concolic value, or JS_UNDEFINED for a value the bytes state. BORROWED; the slot dups
+   it. The running flow's write, captured by its heap delta; only dom_cow.c's attribute writes call it, so the
+   value and its bytes are one write. */
+void attr_value_concolic_set(JSContext *ctx, lxb_dom_attr_t *a, JSValueConst v);
 /* DOM §4.9.2's "set an existing attribute value" with `attr` (an Attr, asserted) and `val`, a converted
    DOMString or unknown external input. The one write `value=`, nodeValue= and textContent= share. */
 JSValue attr_set_existing_value(JSContext *ctx, JSValueConst attr, JSValueConst val);

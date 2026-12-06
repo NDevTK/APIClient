@@ -10,9 +10,10 @@
  * the same attribute differently and each reads back its own. Never raw Lexbor, which would make the write
  * global and the flows visible to each other.
  *
- * setAttribute also carries TAINT. Lexbor stores bytes, so an attacker value written into an attribute and read
- * back would come out a plain string with its provenance gone; attr_shadow keeps the (element,name) -> concolic
- * association, so `el.setAttribute("data-x", location.hash)` followed later by a sink read is still solved. */
+ * setAttribute also carries the concolic value. Lexbor stores bytes, so an attacker value written into an
+ * attribute and read back would come out a plain string with its provenance gone; the Attr keeps the value in
+ * its own internal slot (core/dom/attr.h), so `el.setAttribute("data-x", location.hash)` followed later by a
+ * sink read is still solved. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +22,6 @@
 
 #include "check.h"
 #include "quickjs.h"
-#include "solver/attr_shadow.h"
 #include "solver/concolic.h"
 #include "solver/dom_cow.h"
 #include "solver/endpoint.h"
@@ -137,8 +137,7 @@ static JSValue js_el_get_attribute(JSContext *ctx, JSValueConst this_val, int ar
            "arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
     name = concolic_name_cstr(ctx, argv[0]);
     if (!name) return JS_EXCEPTION;
-    /* The TAINT SHADOW answers first: an attacker value written here came back out of Lexbor as plain bytes
-       with its provenance gone, and a sink reading it would look clean. */
+    /* The attribute's concolic value answers first: its bytes in Lexbor are only the value's shape. */
     t = dom_cow_attr_taint(el, name);
     if (!JS_IsUndefined(t)) {
         r = JS_DupValue(ctx, t);   /* borrowed — dup to hand it out */
@@ -154,7 +153,7 @@ static JSValue js_el_get_attribute(JSContext *ctx, JSValueConst this_val, int ar
 /* DOM §4.9 "set an attribute value" — setAttribute's steps 4-7 and setAttributeNS's step 3, over a name that is
    already the one the algorithm computed (validated, and ASCII-lowercased where step 2 says so) and a value
    whose Trusted Type step 3 has already verified. Every write in this file lands here, which is what makes the
-   taint shadow and the per-flow DOM delta impossible for a caller to skip.
+   concolic value and the per-flow DOM delta impossible for a caller to skip.
    NO USER CODE: `handle attribute changes` enqueues a mutation record and an `attributeChangedCallback` and
    runs the attribute change steps, and SPEC_STEPS §2.5 is the statement that none of those three runs script.
    The reactions surface at the `[CEReactions]` boundary, not here. */
@@ -165,8 +164,8 @@ static JSValue js_el_get_attribute(JSContext *ctx, JSValueConst this_val, int ar
    it. element.h carries the contract, including why the length is the encoder's and not strlen's. */
 bool element_attr_value_bytes(JSContext *ctx, JSValueConst value, ElAttrValue *out)
 {
-    /* A concolic value has no bytes to store. Record it in the shadow so the read gives the SAME concolic back,
-       and write its shape into the tree so a serialization of the document still shows something. */
+    /* A concolic value has no bytes to store. The write keeps it on the attribute so the read gives the same
+       concolic back, and writes its shape into the tree so a serialization of the document still shows it. */
     if (concolic_is(value)) {
         /* NEVER ToString a concolic to get bytes: its coercion belongs to the concolic hooks and answers with
            another concolic, so the call THROWS — and the throw was being dropped here, leaving a pending
@@ -406,8 +405,8 @@ static int js_el_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
     *presult = JS_UNDEFINED;
 
     if (hdr->stage == SETATTR_NAME) {
-        /* THE NAME, WHICH CAN ALSO BE UNKNOWN. The VALUE has had a concolic path since the taint shadow was
-           built; the name never did, so `setAttribute(someParameter, v)` crashed at the coercion while
+        /* THE NAME, WHICH CAN ALSO BE UNKNOWN. The VALUE has a concolic path through the attribute's
+           slot; the name had none, so `setAttribute(someParameter, v)` crashed at the coercion while
            `setAttribute("href", someParameter)` worked. An unknown name denotes its shape, stable per source. */
         const char *name;
         size_t i;
@@ -453,7 +452,7 @@ static int js_el_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
            through attr_list.c's dom_attr_write, which hands lexbor the name AS GIVEN; nothing calls
            lxb_dom_element_set_attribute any more, so there is no longer a second, hidden lowercasing under
            this one. Delete this loop and `el.setAttribute("SRC", location.hash)` stores an attribute named
-           `SRC` that `el.getAttribute("src")` cannot find, and the taint shadow keyed on it goes with it. */
+           `SRC` that `el.getAttribute("src")` cannot find, with its concolic value on it. */
         if (lxb_dom_interface_node(el)->ns == LXB_NS_HTML &&
             lxb_dom_interface_node(el)->owner_document->type == LXB_DOM_DOCUMENT_DTYPE_HTML)
             for (i = 0; i < s->name_len; i++)
@@ -1359,8 +1358,7 @@ static JSValue js_el_attr_ns_op(JSContext *ctx, JSValueConst this_val, int argc,
     a = dom_attr_get_ns(el, ns, local);
     switch (magic) {
     case 0: {
-        /* The TAINT SHADOW answers first, exactly as `getAttribute` has it answer: an attacker value written
-           through `setAttributeNS` came back out of Lexbor as plain bytes with its provenance gone. */
+        /* The attribute's concolic value answers first, as for `getAttribute`. */
         JSValue t = dom_cow_attr_taint_ns(el, ns, local);
         if (!JS_IsUndefined(t)) { r = JS_DupValue(ctx, t); break; }   /* borrowed — dup to hand it out */
         {
@@ -1436,7 +1434,7 @@ static JSValue js_el_name_part(JSContext *ctx, JSValueConst this_val, int magic)
 }
 
 /* [Reflect]ed content attributes: the IDL property IS the attribute, so both directions go through the same
-   attribute read (taint shadow first) and the same per-flow write. Spelling the list out rather than generating
+   attribute read (concolic value first) and the same per-flow write. Spelling the list out rather than generating
    it from the IDL is the gap engine/idlgen.mjs exists to report; what must not happen is a property that answers
    something its attribute does not say, which is exactly what `script.src` did: with no reflection it became an
    ordinary JS property, the element carried no src attribute, and the injected script named a URL nothing would
@@ -1468,7 +1466,7 @@ static int       g_reflect_n;
  * type carries, which is why `el.setAttribute('src', '\uD800')` reads back U+FFFD and not the lone surrogate.
  *
  * A CONCOLIC ATTRIBUTE VALUE STAYS CONCOLIC. An attacker string a flow stashed in `src` survives the round trip
- * through solver/attr_shadow.c, and resolving it is an ordinary op on the value: the REAL parse runs on the
+ * on the attribute (core/dom/attr.h), and resolving it is an ordinary op on the value: the REAL parse runs on the
  * concrete EXAMPLE — so a relative payload gains its absolute form the way `+` gains a concatenation — and the
  * result is DERIVED from it. Answering with the bare resolved string would de-taint the one member a page reads
  * an injected URL back out of.
@@ -1510,7 +1508,7 @@ JSValue element_reflect_url_get(JSContext *ctx, lxb_dom_element_t *el, JSValue r
     JS_FreeCString(ctx, s);
 
     /* Step 3, the failure path: the content attribute as a SCALAR VALUE STRING. A concolic value is returned
-       AS IS — the conversion is over bytes it does not carry, and running it would ToString the shadow away. */
+       AS IS — the conversion is over bytes it does not carry, and running it would ToString the value away. */
     if (!parsed) return concolic_is(raw) ? raw : JS_ToScalarValueString(ctx, raw);
 
     out = JS_NewString(ctx, ser);
@@ -1829,8 +1827,8 @@ static JSValue js_el_reflect_set(JSContext *ctx, JSValueConst this_val, JSValueC
    being the only file that includes Lexbor's attribute mutators, and by nothing else.
    Returns an OWNED string, or NULL when the attribute is absent. */
 /* THE VALUE PAIR IS THE PRIMITIVE AND THE BYTES PAIR IS BUILT ON IT, because an attribute is a slot a SOURCE
-   can be stashed in and a `char *` cannot hold one. `js_el_get_attribute` answers out of §@S's (element, name)
-   shadow (solver/attr_shadow.h), so what comes back for `a.href = location.hash.slice(1)` is the concolic
+   can be stashed in and a `char *` cannot hold one. `js_el_get_attribute` answers with the attribute's concolic
+   value (core/dom/attr.h), so what comes back for `a.href = location.hash.slice(1)` is the concolic
    itself — the triple of provenance, domain and example. A component that wants that value must take THE
    VALUE; the moment it asks for bytes the first two thirds are gone. */
 JSValue element_attr_get_value(JSContext *ctx, JSValueConst el, const char *name)

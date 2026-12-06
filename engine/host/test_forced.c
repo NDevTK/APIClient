@@ -188,7 +188,6 @@
 #define TF_PLATFORM "linux-x86_64"
 #include "solver/cold.h"      /* the cross-session tier: this host's residue, and what a resume rebuilt */
 #include "solver/dom_cow.h"   /* dom_attr_capture — the DOM write host-edge records into the per-flow DOM delta */
-#include "solver/attr_shadow.h"   /* the (element, slot) taint shadow — freed with the frontier at teardown */
 #include "solver/route_seed.h"    /* the `document.seed` record — an address this bundle declared is its page */
 #include "solver/witness_verify.h"   /* `strdomrest`'s act and rows: a composing verification sold and resumed */
 #include "solver/delivery_compose.h"  /* …and the compositions' census */
@@ -37284,8 +37283,8 @@ TF_UNIT void probes_dom(const char *js, Probe *tab, int *n) {
           "THIS FLOW HAS NOT DETERMINED and DECIDED the comparison instead of forking it, so the world in "
           "which that source is `bidwant` was deleted along with every endpoint and sink behind "
           "`getElementById('bidwant').…`. core/dom/node.c's byid_id_is is the seam: check that "
-          "attr_shadow_count is non-zero (the `setAttribute('id', bidu)` records the taint), that "
-          "dom_cow_attr_taint answers a concolic for the `id` slot, and that concolic_pin_bytes answers NULL "
+          "attr_value_concolic answers a concolic for the `id` attribute (the `setAttribute('id', bidu)` "
+          "stores it there), and that concolic_pin_bytes answers NULL "
           "— a non-NULL pin DECIDES the comparison correctly and legitimately, and would mean this flow's own "
           "predicate had already fixed the hash, which nothing in this statement does",
           .gate = "byid-seam-reach" },
@@ -37297,7 +37296,7 @@ TF_UNIT void probes_dom(const char *js, Probe *tab, int *n) {
 TF_UNIT void probes_tokenlist(const char *js, Probe *tab, int *n) {
     /* DOM §7.1's `value` setter: §4.9's plain set rather than the update steps, and the source it carries.
        TWO ROWS, because the two halves fail for different reasons in different components — one is the early
-       return belonging to a caller the standard gives none, the other is the taint shadow's write — and a
+       return belonging to a caller the standard gives none, the other is the concolic value's write — and a
        single marker would report both as one silence. */
     int clsetempty_tt = 1;
     const char *clsetempty_why = NULL;
@@ -37315,14 +37314,14 @@ TF_UNIT void probes_tokenlist(const char *js, Probe *tab, int *n) {
     const char *cltaint_why = NULL;
     fold_row(&cltaint_tt, &cltaint_why, param_value_is(js, "/api/cltaint", "v", "other"),
              "NOT REACHED: the unknown-input `value` setter statement emitted neither arm, so this row says "
-             "nothing about the taint shadow. An unknown reaching the setter is converted by token_bytes to "
+             "nothing about the concolic value. An unknown reaching the setter is converted by token_bytes to "
              "its SHAPE rather than through a raw coercion, so this is not the C-boundary abort -- it is the "
              "statement not having run");
     fold_row(&cltaint_tt, &cltaint_why, param_value_is(js, "/api/cltaint", "v", "fork"),
              "`el.classList.value = <an unknown>` ran and the attribute read back CONCRETE: the comparison was "
-             "DECIDED where this flow should have forked, so the (element, name) taint shadow holds no source "
+             "DECIDED where this flow should have forked, so the attribute's concolic value holds no source "
              "for this write. §7.1's setter writes ONE value and it is the whole of the attribute, so the "
-             "shadow's one JSValue per attribute is the right shape here -- the mutation family's is not, and "
+             "attribute's one concolic value is the right shape here -- the mutation family's is not, and "
              "the residual at core/dom/dom_token_list.c's update steps says why. HOW THIS COSTS A FINDING: a "
              "sink fed from the attribute afterwards reports concrete bytes with no source, so no @S search "
              "starts for a breakout that is real");
@@ -57032,11 +57031,11 @@ int main(int argc, char **argv) {
         cold_park_cross(&pc);
         printf("@COLDPARK {\"records\":%ld,\"segs\":%ld,\"flows\":%ld,\"cands\":%ld,\"orphans\":%ld,"
                "\"worlds\":%ld,\"commits\":%ld,\"delivers\":%ld,\"counters\":%ld,\"scalars\":%ld,\"assumed\":%ld,"
-               "\"restorable\":%ld,\"domBlocks\":%ld,\"domVals\":%ld,\"domBytes\":%ld,\"bytes\":%zu,"
+               "\"restorable\":%ld,\"domBlocks\":%ld,\"domBytes\":%ld,\"bytes\":%zu,"
                "\"blocksSpilled\":%ld,\"bodies\":%ld,\"blobs\":%ld,\"store\":\"%s\"}\n",
                cold_park_records(), g_cp.segs, g_cp.flows, g_cp.cands, g_cp.orphans, g_cp.worlds,
                g_cp.commits, g_cp.delivers, g_cp.counters, g_cp.scalars, g_cp.assumed, pc.restorable,
-               g_cp.dom_blocks, g_cp.dom_vals, g_cp.dom_bytes, cold_park_bytes(), cold_park_blocks_spilled(),
+               g_cp.dom_blocks, g_cp.dom_bytes, cold_park_bytes(), cold_park_blocks_spilled(),
                g_cp.program_bodies, g_cp.blobs,
                park_to ? park_to : "-");
     }
@@ -57080,8 +57079,7 @@ int main(int argc, char **argv) {
                "\"decisionsIdentical\":%ld,\"decisionsDiffer\":%ld,\"paid\":%ld,\"paidIdentical\":%ld,"
                "\"paidDiffer\":%ld,\"replies\":%ld,\"repliesIdentical\":%ld,\"repliesDiffer\":%ld,"
                "\"repliesSkipped\":%ld,\"registerReplies\":%ld,\"restored\":%ld,\"chains\":%ld,"
-               "\"worldsParked\":%ld,\"domBlocks\":%ld,\"domBlocksIdentical\":%ld,\"domBlocksDiffer\":%ld,"
-               "\"domVals\":%ld,\"domValsIdentical\":%ld,\"domValsDiffer\":%ld,\"domValsRefused\":%ld}\n",
+               "\"worldsParked\":%ld,\"domBlocks\":%ld,\"domBlocksIdentical\":%ld,\"domBlocksDiffer\":%ld}\n",
                g_cr.segs, g_cr.flows, g_cr.cands, g_cr.orphans, g_cr.worlds,
                g_cr.commits, g_cr.delivers, g_cr.counters, met, unmet, stand_armed, stand_met, stand_left,
                g_cr.cross_identical, g_cr.cross_differs, g_cr.cross_refused, g_cr.cross_skipped, g_cr.scripts,
@@ -57096,8 +57094,7 @@ int main(int argc, char **argv) {
                g_cr.decisions_identical, g_cr.decisions_differ, g_cr.paid, g_cr.paid_identical, g_cr.paid_differ,
                g_cr.replies, g_cr.replies_identical, g_cr.replies_differ, g_cr.replies_skipped,
                g_cr.register_replies, g_cr.restored, g_cr.chains, g_cr.worlds_parked, g_cr.dom_blocks,
-               g_cr.dom_blocks_identical, g_cr.dom_blocks_differ, g_cr.dom_vals, g_cr.dom_vals_identical,
-               g_cr.dom_vals_differ, g_cr.dom_vals_refused);
+               g_cr.dom_blocks_identical, g_cr.dom_blocks_differ);
         free(unread_kinds);
         /* The restored members as this session leaves them, standing and departed: the work charged to them here
            past the prefix their parked counters state, their parks against the ones their records state, how many

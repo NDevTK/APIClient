@@ -25,8 +25,8 @@ static const char HTML_TOKENLIST[] =
     " ? 'created' : 'wrong'));"
 
     /* …AND THE SAME SETTER OVER UNKNOWN EXTERNAL INPUT. `setAttribute` hands the DOM chokepoint the SOURCE
-       beside the shape's bytes, so `el.setAttribute('class', x)` keeps x's identity in the (element, name)
-       taint shadow and a sink fed from the attribute still names a source. `classList.value = x` must do the
+       beside the shape's bytes, so `el.setAttribute('class', x)` keeps x's identity as the attribute's
+       concolic value and a sink fed from the attribute still names a source. `classList.value = x` must do the
        same; writing the bytes with no taint loses the provenance §@S's search starts from, silently.
        THE WITNESS IS A FORK, because nothing aborts here either way: `?v=fork` is learned only if
        `getAttribute` handed back a value carrying its domain, and `?v=other` under either reading — the armed

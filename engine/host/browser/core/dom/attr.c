@@ -28,7 +28,6 @@
 
 #include "check.h"
 #include "quickjs.h"
-#include "solver/attr_shadow.h"
 #include "solver/concolic.h"
 #include "solver/dom_cow.h"
 #include "core/agent_state.h"
@@ -96,25 +95,37 @@ void attr_key_of(const lxb_dom_attr_t *a, AttrKey *k)
 
 void attr_key_free(AttrKey *k) { free(k->ns); free(k->local); k->ns = k->local = NULL; }
 
+JSValueConst attr_value_concolic(const lxb_dom_attr_t *a)
+{
+    JSValue v;
+
+    DCHECK(a != NULL, "an attribute's concolic value was asked of no attribute");
+    v = node_internal_slot(lxb_dom_interface_node((lxb_dom_attr_t *)a), "value");
+    if (JS_IsUninitialized(v)) return JS_UNDEFINED;
+    JS_FreeValueRT(node_agent_runtime(), v);   /* the slot keeps its own reference */
+    return v;
+}
+
+void attr_value_concolic_set(JSContext *ctx, lxb_dom_attr_t *a, JSValueConst v)
+{
+    DCHECK(a != NULL, "an attribute's concolic value was written to no attribute");
+    DCHECK(JS_IsUndefined(v) || concolic_is(v),
+           "an attribute's concolic slot was handed a value that is not concolic — a concrete value is its bytes, "
+           "and the writer clears the slot for it");
+    if (JS_IsUndefined(v)) node_internal_slot_clear(ctx, lxb_dom_interface_node(a), "value");
+    else node_internal_slot_set(ctx, lxb_dom_interface_node(a), "value", v);
+}
+
 JSValue attr_value(JSContext *ctx, JSValueConst attr)
 {
     lxb_dom_attr_t *a = attr_node_of(attr);
     const lxb_char_t *s;
     size_t len = 0;
-    AttrKey k;
-    int si;
+    JSValueConst c;
 
     DCHECK(a != NULL, "an Attr's value was asked of a value that is not an Attr — every caller has branded it");
-    /* The taint shadow answers first, as it does for getAttribute — a source written into this attribute came
-       back out of Lexbor as plain bytes with its provenance gone, and a sink reading it looks clean. Asked at
-       THIS attribute's own identity, so a namespaced attribute does not answer with the taint of the
-       null-namespace one that happens to print the same qualified name. An attribute with no element keys its
-       shadow on itself (attr_shadow.h): `createAttribute` returns one that never had an element and
-       `removeAttributeNode` hands one back, and a source written into either is still a source. */
-    attr_key_of(a, &k);
-    si = attr_shadow_find(a->owner ? (const void *)a->owner : (const void *)a, k.ns, k.local);
-    attr_key_free(&k);
-    if (si >= 0) return JS_DupValue(ctx, attr_shadow_opaque(si));
+    c = attr_value_concolic(a);
+    if (!JS_IsUndefined(c)) return JS_DupValue(ctx, c);
     s = lxb_dom_attr_value(a, &len);
     return s ? JS_NewStringLen(ctx, (const char *)s, len) : JS_NewStringLen(ctx, "", 0);
 }
@@ -173,11 +184,9 @@ JSValue attr_set_existing_value(JSContext *ctx, JSValueConst attr, JSValueConst 
 
     DCHECK(a != NULL, "an existing attribute value was set on a value that is not an Attr — every caller has "
                       "branded it");
-    /* §4.9's ONE value decision, asked at element.c's chokepoint rather than answered a second time here: a
-       concolic value has no bytes to store, so its SHAPE goes into the tree and the value itself into the
-       shadow, which is what makes the read give the same concolic back. This arm used to spell the concrete
-       half itself with JS_ToCString and strlen, which TRUNCATED a value at its first U+0000 — `a.value` is a
-       DOMString and admits one. */
+    /* §4.9's one value decision, element.c's: a concolic value has no bytes to store, so its shape goes into
+       the tree and the value itself into the attribute's concolic slot, which the read gives back. The length
+       is the encoder's, so a value holding U+0000 is stored whole. */
     if (!element_attr_value_bytes(ctx, val, &v)) return JS_EXCEPTION;
     /* §4.9.2 step 5's "change an attribute" is over THIS attribute, so the write is keyed on its own
        (namespace, local name) — the prefix is never consulted, because changing a value does not rename. */
@@ -522,27 +531,16 @@ static int js_attr_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int a
             return JS_STEP_DONE;
         }
         *presult = old ? node_wrap(ctx, lxb_dom_interface_node(old)) : JS_NULL;   /* step 8, taken before step 6 */
-        /* STEP 5 writes the attribute's OWN value back through Trusted Types, so the provenance it already
-           carries survives it: a concolic verified value IS the taint, and a plain one keeps whatever the node
-           was holding. Written with JS_UNDEFINED instead, `a.value = location.hash; el.setAttributeNode(a)`
-           would clear the source at the very step that puts it into the DOM. */
+        /* STEP 5 writes the attribute's own value back through Trusted Types. The converter's concrete arm
+           answers JS_UNDEFINED, which would clear the attribute's concolic value at the step that puts it into
+           the DOM (`a.value = location.hash; el.setAttributeNode(a)`), so a concrete verified value keeps the
+           one the attribute holds; a concolic one is the value. */
         {
             ElAttrValue v;
-            JSValue keep = JS_UNDEFINED;
-            int si;
+            JSValue keep = concolic_is(s->verified) ? JS_UNDEFINED : JS_DupValue(ctx, attr_value_concolic(a));
 
-            /* THE ONE FIELD THIS ALGORITHM OVERRIDES, and the paragraph above is why: the converter's concrete
-               arm answers JS_UNDEFINED, which CLEARS the shadow, and step 5 is a write of the attribute's OWN
-               value — so the taint the node is already carrying has to survive it. The concolic arm's answer
-               IS the value, which is what that paragraph needs, so only the concrete one is replaced. */
-            if (!concolic_is(s->verified)) {
-                si = attr_shadow_find(a, k.ns, k.local);
-                if (si >= 0) keep = JS_DupValue(ctx, attr_shadow_opaque(si));
-            }
-            /* STEP 5. The length is the encoder's: step 1 read this attribute's current value back out of
-               Lexbor WITH its length and handed it to the policy, so a value holding U+0000 arrived here
-               whole and was then stored as its first byte alone — a round trip through setAttributeNode lost
-               the tail of its own value. */
+            /* STEP 5. The length is the encoder's: step 1 read this attribute's value with its length, so a
+               value holding U+0000 is stored whole. */
             if (element_attr_value_bytes(ctx, s->verified, &v)) {
                 dom_cow_set_detached_attr_value(a, v.bytes, v.len,
                                                 concolic_is(s->verified) ? v.taint : (JSValueConst)keep);
@@ -550,7 +548,7 @@ static int js_attr_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int a
             }
             JS_FreeValue(ctx, keep);
         }
-        dom_cow_put_attribute_node(el, a, JS_UNDEFINED);           /* steps 6 and 7 */
+        dom_cow_put_attribute_node(el, a);                         /* steps 6 and 7 */
     }
     attr_key_free(&k);
     return JS_STEP_DONE;

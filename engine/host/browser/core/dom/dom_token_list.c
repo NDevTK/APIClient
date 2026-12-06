@@ -264,47 +264,12 @@ static uint32_t tl_size(JSContext *ctx, JSValueConst this_val)
  * source supplied are not what the attribute holds afterwards. A mutation whose tokens are all concrete
  * therefore passes it, and that is a claim rather than an omission.
  *
- * AND THE NEXT-DIFF CLAUSE THAT STOOD HERE WAS WRONG, RECORDED RATHER THAN QUIETLY REPLACED BECAUSE
- * CLAUDE.md §AND-THE-"WHAT-THE-NEXT-DIFF-BUILDS"-CLAUSE SAYS A REMEDY CLAUSE IS READ ONCE, BY SOMEBODY WHO
- * HAS ALREADY DECIDED TO DO THE WORK — so a wrong one is not caught, it is EXECUTED. It read: "a per-token
- * entry in solver/dom_cow.h's (element, name) map, keyed by the token's own bytes, so `add` can hand each
- * argument's taint with the token it wrote." It is kept in its own words because a reader who re-derives it
- * from "one JSValue cannot describe several tokens" will propose it again. TWO THINGS ARE WRONG WITH IT. It
- * widens a SHARED primitive — the shadow map is every attribute's, and §4.9's own key is (namespace, local
- * name) with no token in it — for one member family's benefit, and a second key in it is a second thing
- * every read and every unapply must agree about. And it answers the wrong question: a SINK reads the WHOLE
- * attribute (`el.className`, `getAttribute("class")`), so what it needs is one value NAMING ITS SOURCES,
- * not a map a sink would have to re-join. AND THE THIRD GROUND IS THE ONE THAT MAKES IT A CATEGORY ERROR
- * RATHER THAN A WRONG SHAPE, and it is recorded because a reader re-deriving the per-token map from "one
- * JSValue cannot describe several tokens" is re-deriving A TAINT TRACKER: a hand-maintained map of which
- * source contributed which bytes, updated at each operation, is what CLAUDE.md §Every-value-is-CONCOLIC names
- * as the cardinal misread of this engine — "A separate tagged-value class whose result-note a `Combine`-style
- * hook derives at each op IS the recorded transform-expression §Re-execution forbids", which cannot see
- * interprocedural or shared-mutable state and is a WORSE tracker standing beside the sound re-execution
- * search. The shadow map therefore keeps exactly the ONE JSValue it had, and tl_mutation_taint is what makes
- * that value name every source that reached the attribute.
- *
- * AND `taint` IS dom_cow.h'S OWN FIELD NAME AND NOT WHAT THE WORD USUALLY MEANS — kept because a second
- * spelling of one field is the drift this file refuses everywhere else, and qualified here because the word
- * is what invites the tracker above. TWO TELLS, both checkable rather than rhetorical. It is NON-MONOTONE:
- * JS_UNDEFINED CLEARS an earlier entry (solver/attr_shadow.c's own first branch), because a mutation
- * re-serialises the WHOLE set and the old source does not describe those bytes any more — a tracker is
- * conservative and monotone, and this is a statement about CURRENT state. And NOTHING RECORDS WHAT TRANSFORM
- * WAS APPLIED, nor needs to, because forced execution RE-RUNS the filter and provenance rides the value's own
- * source identity. What the map holds is the CONCOLIC VALUE ITSELF, surviving a C tree that can only hold
- * bytes — CLAUDE.md §Attacker-sources sanctions exactly that, and the KEY is `attr_shadow_find`'s own
- * signature `(owner, slot-kind, namespace, local name)` rather than a field list restated here: that file's
- * header records why each field past the second exists, and a two-field spelling gives `xlink:href` and
- * `href` ONE entry between them. THIS COMMENT USED TO QUOTE THE SPEC'S `(element,name)→opaque` AS ITS
- * AUTHORITY, which was the stale form, and the quotation is what made it CODE: a `.md` a C file cites by name
- * is re-imported into the tree by reference, so the stale key arrived here wearing a citation's authority and
- * this site read as agreeing with it. The spec sentence is corrected and names this consumer's reason as the
- * ATTRIBUTE half's only — the map's PROPERTY half holds a FileList, a number and a boolean, which no byte
- * tree could hold under any encoding. `concolic_add_hook` is the right primitive for the same reason and not
- * by analogy: concolic.h
- * installs it as `JSConcolicHooks.add` through `JS_SetConcolicHooks`, so it IS the interpreter's own `+` and a
- * component calling it performs the concatenation the page's own `+` performs. That is re-execution; a
- * propagation hook deriving a result-note per op would not be. */
+ * ONE VALUE NAMES EVERY SOURCE. A sink reads the whole attribute (`el.className`, `getAttribute("class")`), so the
+ * attribute holds one concolic value (core/dom/attr.h's attr_value_concolic) and tl_mutation_taint makes it name
+ * every source that reached the set. It composes through `concolic_add_hook`, which concolic.h installs as
+ * `JSConcolicHooks.add`, so the component performs the concatenation the page's own `+` performs: re-execution,
+ * where a per-token map of which source wrote which bytes would be a taint tracker. `taint` is dom_cow.h's name
+ * for that value. */
 static void list_update_steps(lxb_dom_element_t *el, const char *attr, const char *val, size_t len,
                               JSValueConst taint)
 {
@@ -336,7 +301,7 @@ static void list_update_steps(lxb_dom_element_t *el, const char *attr, const cha
    several tokens, for which one JSValue is the wrong shape — the named residual at the update steps above is
    exactly that, so a mutation passing NULL here is deliberate rather than forgetful." Both halves of that are
    TRUE and the conclusion does not follow: one JSValue is indeed the wrong shape for one token OF several,
-   and what the shadow map holds is the shape of the WHOLE attribute — which is what
+   and what the attribute holds is the shape of the WHOLE attribute — which is what
    `concolic_add_hook` mints out of several operands, so the per-token answer the mutation needs HERE is
    exactly this one and the composition is tl_mutation_taint's. */
 static const char *token_bytes(JSContext *ctx, JSValueConst v, size_t *len, JSValueConst *taint)
@@ -417,7 +382,7 @@ static JSValue js_tl_set_value(JSContext *ctx, JSValueConst this_val, JSValueCon
        arrives with its real length there, which a strlen here did not: `class` may legitimately carry a NUL.
        AND IT CARRIES THE SOURCE, which is the whole of this attribute's provenance for this one caller: §7.1
        says the setter steps "set an attribute value for this's element using this's attribute name and THE
-       GIVEN VALUE", so every byte written is that one DOMString's and the ONE argument IS the shadow map's one
+       GIVEN VALUE", so every byte written is that one DOMString's and the ONE argument IS the attribute's one
        JSValue with nothing to compose. The mutation family reaches the same shape by composing its arguments
        through `concolic_add_hook` (tl_mutation_taint), which is why there is one taint per attribute at both
        call sites and only one of them has a composition in front of it.
@@ -714,7 +679,7 @@ static bool tl_named(const TlToken *a, int na, const char *tok, size_t tlen)
 
 /* ---- the attribute's provenance ---------------------------------------------------------------------------- */
 /* ONE BYTE RANGE OF THE SERIALIZED VALUE THAT IS AN ARGUMENT'S SHAPE. The update steps write ONE value and the
-   taint shadow holds ONE JSValue per attribute, so the mutation's provenance is that value NAMING EVERY SOURCE
+   attribute holds ONE concolic value, so the mutation's provenance is that value NAMING EVERY SOURCE
    that reached it — which is what a concatenation through `concolic_add_hook` mints ("ONE concolic, ONE
    identity, a domain over the SET"). The decomposition is recorded first and consumed afterwards because the
    two passes answer different questions: whether the composition CAN be faithful, and then what it is. */
@@ -733,8 +698,8 @@ static bool tl_tok_walkable(const char *s, size_t n)
 
 /* DOES A CONCRETE RUN SURVIVE THE ROUND TRIP THE COMPOSITION PUTS IT THROUGH? This is the whole of what keeps
    the composed value from reporting bytes the attribute does not hold, and it is a GUARD and not an assert
-   because what it tests is PAGE BYTES: core/dom/element.c's `js_el_get_attribute` answers the taint shadow
-   FIRST and hands the taint out AS THE VALUE, so a taint whose shape is not the attribute's bytes is a
+   because what it tests is PAGE BYTES: core/dom/element.c's `js_el_get_attribute` answers the attribute's
+   concolic value FIRST and hands the taint out AS THE VALUE, so a taint whose shape is not the attribute's bytes is a
    fabricated observation of the kind §RUN-DON'T-MATCH forbids — and a DCHECK over it would hand any
    page an abort switch, which §WHOSE-BYTES-STATE-THE-VALUE forbids.
    IT IS THE ROUND TRIP AND NOT A UTF-8 PREDICATE, which is the difference between one question and an
@@ -854,7 +819,7 @@ static JSValue tl_taint_run(JSContext *ctx, const char *s, size_t n)
  * arguments and no earlier one, so an @S search starts for one breakout where the page admits two.
  *
  * AND THE OLD TAINT CANNOT BE DECOMPOSED BACK ONTO THE TOKENS IT SPANS, which is why the first of those is a
- * bound rather than a gap in the plan: the shadow holds ONE value for the whole attribute, and which of its
+ * bound rather than a gap in the plan: the attribute holds ONE value for the whole of it, and which of its
  * tokens a source supplied is not recoverable from it. */
 static JSValue tl_mutation_taint(JSContext *ctx, const char *out, size_t out_len, const TlToken *a, int na)
 {
@@ -924,7 +889,7 @@ static JSValue tl_mutation_taint(JSContext *ctx, const char *out, size_t out_len
     if (JS_IsUndefined(acc)) return JS_UNDEFINED;   /* the concatenation declined — see tl_taint_join */
     DCHECK(tl_shape_is(acc, out, out_len),
            "§7.1's update steps composed a provenance whose SHAPE is not the value they are about to write — "
-           "core/dom/element.c's `js_el_get_attribute` answers the taint shadow FIRST and hands the taint out "
+           "core/dom/element.c's `js_el_get_attribute` answers the attribute's concolic value FIRST and hands it out "
            "AS the attribute's value, so a shape that is not those bytes reports a value the DOM does not "
            "hold. Every byte-level reason a round trip can diverge was refused above, so an arrival here is "
            "the concatenation's own shape rule having changed (solver/concolic.c: concolic_add_hook spells it "
@@ -1077,7 +1042,7 @@ static JSValue js_tl_mutate(JSContext *ctx, JSValueConst this_val, int argc, JSV
         /* §7.1 add/remove STEP 3's VALUE AND ITS PROVENANCE ARE ONE WRITE — solver/dom_cow.h's rule, which is
            why the composition happens HERE rather than at the chokepoint: the serialized bytes are the one
            place the argument identities are already gone, and this is the last frame that still holds them.
-           OWNED, and freed on the spot: attr_shadow_set DUPS what it is handed. */
+           OWNED, and freed on the spot: the attribute's slot dups what it is handed. */
         JSValue taint = tl_mutation_taint(ctx, out, out_len, a, na);
         list_update_steps(el, attr, out, out_len, taint);
         JS_FreeValue(ctx, taint);

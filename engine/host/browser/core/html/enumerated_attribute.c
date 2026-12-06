@@ -15,10 +15,10 @@
  * byte comparison says it is not; and an unrecognised value is the INVALID VALUE DEFAULT, so `="bogus"` is a
  * real state rather than a value nothing matches. A byte comparison is wrong in both directions and silently.
  *
- * THE STATE IS READ OFF LEXBOR AND NOT THROUGH solver/attr_shadow.c, for the reason global_attributes.c states
- * in full: the shadow keeps an attacker value a flow stashed in an attribute so its taint survives the DOM, and
- * what §2.3.3 asks for is not the attribute's VALUE but its STATE, which a fixed keyword set decides. A concolic
- * value matches no keyword, so both reads give the same state and this one gives it without wrapping anything.
+ * THE STATE IS READ OFF LEXBOR'S BYTES AND NOT THE ATTRIBUTE'S CONCOLIC VALUE, for the reason global_attributes.c
+ * states in full: the concolic value keeps an attacker value a flow stashed in an attribute, and what §2.3.3
+ * asks for is not the attribute's VALUE but its STATE, which a fixed keyword set decides. A concolic value
+ * matches no keyword, so both reads give the same state and this one gives it without wrapping anything.
  * WRITES are unaffected and still go through core/dom/element.c's chokepoint, which is what the DOM COW delta
  * captures.
  *

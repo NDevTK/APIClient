@@ -29,7 +29,6 @@
 
 #include "check.h"
 #include "quickjs.h"
-#include "solver/attr_shadow.h"
 #include "solver/concolic.h"
 #include "solver/dom_cow.h"
 #include "core/agent_state.h"
@@ -138,8 +137,8 @@ static int dsm_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst 
                        "§3.9.1 [[GetOwnProperty]] reporting P as no supported property name, so every "
                        "`el.dataset.x` would read `undefined` off the prototype chain and a page that routes "
                        "on a data-* attribute would take the branch behind the undefined");
-    /* THE TAINT SHADOW ANSWERS FIRST, as it does for getAttribute: a source written here came back out of
-       Lexbor as plain bytes with its provenance gone, and a sink reading it would look clean. */
+    /* The attribute's concolic value answers first, as it does for getAttribute: its bytes in Lexbor are only
+       the value's shape. */
     {
         const char *name = JS_AtomToCString(ctx, prop);
         size_t alen = 0;
@@ -242,7 +241,7 @@ static int dsm_define_own(JSContext *ctx, JSValueConst obj, JSAtom prop, JSValue
 
     /* "EXACTLY AS IN setAttribute" WAS THE COMMENT AND NOT THE CODE, so it is now the call: §4.9's value
        decision is element.h's, and this was a fifth copy of it. A concolic value has no bytes to store, so its
-       shape goes into the tree and the value itself into the shadow, which is what makes the read give the
+       shape goes into the tree and the value itself onto the attribute, which is what makes the read give the
        same concolic back; a concrete one writes JS_UNDEFINED, which CLEARS any old taint, and that is this
        algorithm's answer too — §3.2.2's setter renames nothing and preserves nothing.
        THE LENGTH WAS THE LOSS. `el.dataset.x = "a\0b"` converted with JS_ToCString and re-derived the length

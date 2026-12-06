@@ -387,8 +387,8 @@ typedef enum {
        TypeError). */
     IDL_CONCOLIC_UNASKED = 0,
     /* The conversion coerces (ToString, ToNumber). Opacity must survive the coercion, so the value crosses as
-       itself and the body asks it for what it needs (concolic_shape_c for bytes, the attribute taint shadow
-       for a value parked in the DOM, a derivation over the operand for a result the page observes), as
+       itself and the body asks it for what it needs (concolic_shape_c for bytes, the attribute's concolic
+       value for a value parked in the DOM, a derivation over the operand for a result the page observes), as
        JSON.stringify yields an opaque field rather than a placeholder. A body is never handed a String it can
        assume: one that encodes the slot without an unknown arm meets js_force_tostring's assertion. */
     IDL_CONCOLIC_CROSSES,

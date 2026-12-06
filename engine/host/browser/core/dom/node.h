@@ -385,10 +385,10 @@ void node_wrap_realm_teardown(JSContext *realm);
 /* THE AGENT'S JS RUNTIME, recorded at node_init — the ONE fact a node death needs and the one thing a node
    cannot be asked for. It is not a realm and must never stand in for one: a per-realm question is answered per
    realm (see the prototype resolution in node_wrap), and this exists precisely so that what a node's death releases
-   (this file's wrapper records, solver/attr_shadow.c's taint shadow) can release what
-   they hold without a realm being invented for them.
-   NULL before node_init and again after node_free, which is a POSITIVE statement — both maps are empty across
-   those spans — and each map asserts that rather than defaulting past it. See node.c. */
+   (this file's wrapper records, internal slots included) can release what they hold without a realm being
+   invented for them.
+   NULL before node_init and again after node_free, which is a POSITIVE statement — the records are empty across
+   those spans — and node_wrap_forget asserts that rather than defaulting past it. See node.c. */
 JSRuntime *node_agent_runtime(void);
 
 /* How many nodes hold a wrapper, and over how many realms. Reported by the seam assertion because a count out

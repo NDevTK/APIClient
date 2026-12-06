@@ -46,7 +46,6 @@
 #include "solver/dom_cow.h"
 #include "solver/cow.h"
 #include "solver/concolic.h"
-#include "solver/attr_shadow.h"
 #include "core/agent_state.h"
 #include "core/dom/mutation_observer.h"
 #include "core/dom/mutation_record.h"
@@ -2321,8 +2320,8 @@ static JSValue js_pi_target(JSContext *ctx, JSValueConst this_val, int magic)
  * ARRAY-INDEX key first in numeric order, so the one name §1.4 admits and XML's `Name` production does not —
  * `0` — is also the one an object would silently move to the front. The pair layout has no such rule.
  *
- * A VALUE IS STORED AS THE PAGE'S OWN JSValue rather than as bytes, for the reason solver/attr_shadow.h gives
- * for an element's attributes: `pi.setAttribute("href", location.hash)` puts unknown external input into the
+ * A VALUE IS STORED AS THE PAGE'S OWN JSValue rather than as bytes, for the reason an element's attribute keeps
+ * its concolic value (core/dom/attr.h): `pi.setAttribute("href", location.hash)` puts unknown external input into the
  * DOM, and storing the ToString'd concrete string is what loses the provenance a later `getAttribute` read
  * needs to carry to a sink. The NAME is stored as a string because it is a KEY and is compared as one. */
 
@@ -4748,11 +4747,13 @@ static int byid_id_is(JSContext *ctx, JSStepHdr *hdr, NodeByIdState *s, lxb_dom_
 {
     size_t vlen = 0;
     const lxb_char_t *v;
+    lxb_dom_attr_t *a;
     JSValue taint;
     const char *pinned;
     int arm, rc;
 
     v = element_id_bytes(el, &vlen);
+    a = dom_attr_get_ns(el, NULL, "id");
     /* THE TREE'S ANSWER FIRST, which is the answer for every element of every document that stored no unknown,
        and is also the arm each refusal below falls back to. §4.2.4's comparison is over "whose ID is
        elementId", and §4.9's ID is NOT the `id` attribute — element_id_bytes is that read, keyed on (null
@@ -4766,20 +4767,11 @@ static int byid_id_is(JSContext *ctx, JSStepHdr *hdr, NodeByIdState *s, lxb_dom_
        whatever elementId is, so the operand's length decides nothing about the ELEMENT. */
     *out_is = (v != NULL && vlen == s->idlen && memcmp(v, s->id, s->idlen) == 0);
 
-    /* THE O(1) PRECONDITION FIRST, exactly as the cascade's value read has it: this runs once per element of
-       the walk, resolving §4.9's key allocates nothing but is a linear scan, and a document that never put an
-       unknown in an attribute pays one load for the whole tree. It is read HERE and never cached across a
-       rest point — the shadow is per-flow COW state and the walk yields per node, so a cached count would be
-       a claim about a delta that has since swapped. */
-    if (attr_shadow_count() == 0) return 0;
-    /* BORROWED, AND AT §4.9'S KEY LIKE THE TREE READ ABOVE, so the two cannot name two different attributes.
-       It used to be the by-NAME read, whose stated reason was that it was "the twin of the qualified-name tree
-       read above, so the two resolve §4.9's key one way" — and that was exactly true of two reads that were
-       BOTH qualified-name reads: `attr_ident_of` resolves "id" by looking the attribute up with
-       `dom_attr_get_qname`, so on an element carrying a namespaced `id` both halves found it and the pair
-       agreed with each other about an attribute §4.9 says is not the element's ID. The twinning argument is
-       kept because it is the right one; what changed is which key both ends of it are at. */
-    taint = dom_cow_attr_taint_ns(el, NULL, "id");
+    /* The value at §4.9's key, (null namespace, `id`), like the tree read above, so the two name one attribute.
+       BORROWED; it is read per node and never cached across a rest point, since the walk yields per node and a
+       switch can change it. */
+    if (!a) return 0;
+    taint = attr_value_concolic(a);
     if (!concolic_is(taint)) return 0;
 
     pinned = concolic_pin_bytes(taint);
@@ -5861,11 +5853,9 @@ void node_wrap_realm_teardown(JSContext *realm)
 
 /* NULL IS AN ANSWER HERE AND IT IS A POSITIVE ONE: "this agent has no runtime", which is true before node_init
    declares the DOM and true again after node_free hands the last of it back. It is not a hole a caller fills —
-   the two side maps this exists for are EMPTY in both of those spans (node_free walks its own table above;
-   solver/attr_shadow.c's attr_shadow_free runs in the same cascade), so there is nothing to release and a
-   runtime would have nothing to do. The assertion that this is so belongs at each map, where the count that
-   makes it true can be read: attr_shadow_forget crashes if it is handed no runtime while it still holds
-   entries, and node_wrap_forget's own check sits after the lookup for exactly the same reason.
+   the wrapper records this exists for are empty in both of those spans (node_free walks its own table above),
+   so there is nothing to release and a runtime would have nothing to do. node_wrap_forget asserts that after
+   its lookup, where the count that makes it true can be read.
    main.c is why this is not hypothetical — its teardown destroys the page's document AFTER JS_FreeRuntime, so
    the last document in the process is torn down with no runtime in existence. */
 JSRuntime *node_agent_runtime(void)

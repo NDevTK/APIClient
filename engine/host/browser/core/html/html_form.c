@@ -3011,7 +3011,7 @@ const char *html_form_control_name(JSValueConst wrap, size_t *plen)
    word for word, which is why the default is a word and not the empty string. So it is one algorithm and this
    is where the entry list asks for it, never a second copy that reads the slot the value mode writes: a
    `box.value = location.hash` is an assignment in DEFAULT/ON mode and lands on the CONTENT ATTRIBUTE, where the
-   taint shadow keeps it a source. */
+   attribute's concolic value keeps it a source. */
 JSValue html_form_checkbox_value(JSContext *ctx, JSValueConst wrap)
 {
     HtmlInputState st = html_form_input_state(node_of(wrap));

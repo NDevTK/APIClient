@@ -247,8 +247,7 @@ typedef struct {
    those values (cow_delta_head_write), and each register record's standing in the outstanding set at the sale
    (pending_track_states), with a counted reference on each closure cell the head names (`cells`, in the order
    it names them), and its DOM head and the top `dom_segs` segments of its DOM chain no other holder reaches
-   (dom_cow.h's dom_cow_sold_write, `dom`), whose values are the graph's last value roots (`dom_vals` of them,
-   the head's then each segment's from the top), and the list of the creations those bytes own (`dom_made`),
+   (dom_cow.h's dom_cow_sold_write, `dom`), and the list of the creations those bytes own (`dom_made`),
    which stays resident so a release frees them reading nothing. Owned by the stub; the restore (engine.c) reads
    and frees it, flow_release frees it unread. At the RAM floor its bytes (the graph's, the head, the track, the
    held arrays and the DOM bytes) move to the disk tier under `spill_key` (engine.h's EngineSpillStore) and come
@@ -267,7 +266,7 @@ typedef struct FlowSold {
     int n_acts;     /* the graph's activation roots, the head's activation swaps in the order it names them */
     uint8_t *dom;   /* the DOM delta's bytes while they are resident, NULL on the disk tier */
     size_t dom_len;
-    int dom_segs, dom_vals;
+    int dom_segs;
     void *dom_made;
     int dom_made_n;
     uint64_t spill_key;   /* the disk tier's key while the bytes are there, 0 while they are resident */

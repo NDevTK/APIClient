@@ -20,7 +20,6 @@
 #include "core/dom/document.h"      /* document_record_names — the record that names this tree writes through it */
 #include "core/html/html_parse.h"   /* the ONE place a Document is parsed — the destroy asserts it was that one */
 #include "core/dom/node_interface.h"
-#include "solver/attr_shadow.h"     /* …and the taint slots keyed on the dying element go with it */
 #include "solver/dom_seal.h"        /* …and the seal's name for the dying node */
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
@@ -217,20 +216,12 @@ static void second_tree_queue_push(lxb_dom_node_t *n)
  *
  * THE FREE IS `dom_attr_destroy` AND NOT LEXBOR'S, because an Attr is the ONE node kind whose death does not
  * reach this dispatcher, and attr_list.c is the point that plays this function's role for it: it hands the
- * attribute's wrapper back to the identity map and its slots back to the taint shadow before the struct goes.
- * Calling lexbor's leaf destructor here instead would be a SECOND place an Attr dies — and it was, which is
- * exactly how those two maps came to be left naming an address lexbor then handed out again. §4.9's `element`
+ * attribute's wrapper record back before the struct goes, and calling lexbor's leaf destructor here would be a
+ * second place an Attr dies. §4.9's `element`
  * is cleared for the whole list at once rather than per attribute through "remove an attribute": the list is
  * ceasing to exist along with the element that owns it, so there is no list left to unlink from and no removal
  * for the page to observe (the same reading that makes the template drain above `_wo_events`). It is unlinked
- * from the element BEFORE any struct is freed, so nothing can reach a freed attribute through it in between.
- *
- * AND THE ELEMENT'S OWN TAINT SLOTS GO WITH IT. The shadow (solver/attr_shadow.h) is keyed on an ELEMENT or on
- * an Attr, and an element's key covers both a content attribute's provenance and a DOM property's
- * (`textContent`, an input's value/checked/selected-files), so the element's death is what releases them. The
- * key is an ADDRESS out of the agent's node heap, so an entry left behind is inherited by whatever lexbor
- * allocates there next — a fresh element reading a destroyed one's taint, which is a wrong @S answer with
- * nothing to say so. */
+ * from the element BEFORE any struct is freed, so nothing can reach a freed attribute through it in between. */
 static void elem_release_attrs(lxb_dom_node_t *node)
 {
     lxb_dom_element_t *el;
@@ -252,7 +243,6 @@ static void elem_release_attrs(lxb_dom_node_t *node)
         a->owner = NULL;
         dom_attr_destroy(a);
     }
-    attr_shadow_forget(node_agent_runtime(), el);
 }
 
 static lxb_dom_interface_t *dom_node_interface_destroy(lxb_dom_interface_t *intrfc)

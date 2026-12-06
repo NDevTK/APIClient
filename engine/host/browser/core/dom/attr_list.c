@@ -27,7 +27,6 @@
 #include "core/dom/document.h"   /* §4.5's TYPE — which parser built the tree this correction is stated over */
 #include "core/dom/name_intern.h"   /* §4.9.2's storage step stores the three names AS GIVEN */
 #include "core/dom/node.h"   /* node_wrap_forget / node_agent_runtime — a destroyed Attr hands back its wrapper */
-#include "solver/attr_shadow.h"   /* …and the taint keyed on it, for the same pool-reuse reason */
 #include "solver/dom_seal.h"   /* …and its born name, which a park document gave it (solver/dom_seal.h) */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -212,21 +211,17 @@ void dom_attr_replace(lxb_dom_attr_t *old_a, lxb_dom_attr_t *new_a)
     if (lxb_dom_tree_observer()) lxb_dom_tree_observer()->attr_added(el, new_a);
 }
 
-/* THE ONE PLACE AN Attr's STRUCT IS HANDED BACK, which is why both of an attribute's side-map entries go back
-   here. An Attr is a node lexbor frees through a LEAF destructor rather than through the document's per-interface
-   dispatcher (core/dom/node_interface.c), so it is the one node kind whose death does not converge on that
-   function — and so this is the point that plays that role for it. Two agent-wide maps are keyed on a node's
-   ADDRESS and the arenas are the AGENT's (core/dom/node_heap.h), so an entry left behind is not merely stale:
-   the next attribute lexbor allocates at this address inherits it. The identity map hands back a wrapper whose
-   opaque names freed memory, and the taint shadow hands a fresh attribute a destroyed one's provenance — a wrong
-   @S answer with nothing to say so. */
+/* The one place an Attr's struct is handed back. An Attr is a node lexbor frees through a leaf destructor rather
+   than through the document's per-interface dispatcher (core/dom/node_interface.c), so this plays that
+   dispatcher's role for it: the node's wrapper record (and with it the attribute's concolic value) and its seal
+   name are released before the struct goes, since the arenas are the agent's and the next attribute allocated at
+   this address must inherit neither. */
 void dom_attr_destroy(lxb_dom_attr_t *a)
 {
     DCHECK(a != NULL, "an attribute destroy was asked for no attribute");
     DCHECK(a->owner == NULL, "an attribute still ON an element was destroyed — it is reachable from the "
                              "document, so the free would leave the element's list naming freed memory");
     node_wrap_forget(lxb_dom_interface_node(a));
-    attr_shadow_forget(node_agent_runtime(), a);
     dom_seal_forget(lxb_dom_interface_node(a));
     lxb_dom_attr_interface_destroy(a);
 }

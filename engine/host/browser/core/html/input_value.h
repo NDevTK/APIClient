@@ -36,7 +36,7 @@ HtmlInputValueMode input_value_mode(HtmlInputState st);
 /* §4.10.5.4's `value` IDL attribute, per mode. `wrap` is an `input` element's wrapper — every other control's
    value belongs to its own section (§4.10.11's textarea, §4.10.10's option) and does not come through here.
    The getter is OWNED; the setter answers JS_UNDEFINED, or JS_EXCEPTION for the filename mode's
-   "InvalidStateError". A CONCOLIC survives both: the value slot and the attribute taint shadow hold the value
+   "InvalidStateError". A CONCOLIC survives both: the value slot and the attribute's concolic value hold the value
    itself, so `input.value = location.hash` reaches §4.10.22.4's entry list as the source it came from. */
 JSValue input_value_get(JSContext *ctx, JSValueConst wrap);
 JSValue input_value_set(JSContext *ctx, JSValueConst wrap, JSValueConst val);

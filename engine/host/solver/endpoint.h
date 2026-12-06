@@ -95,7 +95,7 @@ typedef struct { const char *mime, *bytes; size_t len; EndpointBodyKind kind;
     /* a dynamic `import()`: a program load with no element */                                               \
     X(EPD_MODULE_IMPORT,   "module-import")                                                                  \
     /* a `<script src>` whose address running code assigned as an unknown this engine cannot fetch. The     \
-       taint shadow map holds an entry only where a script wrote the attribute, so this door is never       \
+       attribute holds a concolic value only where a script wrote it, so this door is never                 \
        parser-inserted (asserted in core/html/html_script.c). */                                             \
     X(EPD_SCRIPT_ELEMENT,  "script-element")                                                                 \
     /* HTML §4.2.4.3 "Fetching and processing a resource from a link element", preloads included. A `<link>` \

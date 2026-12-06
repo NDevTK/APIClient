@@ -625,7 +625,7 @@ void cold_census_release(ColdCensus *out);
        every record holding those bytes names by ordinal: a program's text ('y'), a decoding program's reply ('Y')
        and the reply store's buffer a reply record's graph reaches ('b='). The bytes cross beside the document
        (cold_park_blob), once per host store. A reply record ('R') is fixed width per reply.
-     - Restore-only state ('N', 'O', 'h', 'p', 'e', 'n'): only for a member whose shape lets it restore (cold.c's
+     - Restore-only state ('N', 'h', 'p', 'e', 'n'): only for a member whose shape lets it restore (cold.c's
        park_member_shape_gaps), in proportion to its own delta; shared segments once per document.
    So a document is its distinct inputs' names plus its members' paths; a member costs no input's bytes. */
 
@@ -770,9 +770,9 @@ typedef struct {
     long joins;       /* 'J' and 'Q': each join its path took, then each it is owed (flow.h's `join_log`), after 'M' */
     long declines;    /* 'D': each refusal its path took (flow.h's `decl_slot`), after its 'J' and 'Q' records */
     long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */
-    /* 'N' and 'O': the DOM delta in the cross-session form (cold.c's park_dom_member) — blocks (frozen segments,
-       once per document, and members' heads) and their values; `dom_bytes` is the 'N' records' bytes before hex. */
-    long dom_blocks, dom_vals, dom_bytes;
+    /* 'N': the DOM delta in the cross-session form (cold.c's park_dom_member) — blocks (frozen segments, once
+       per document, and members' heads); `dom_bytes` is the 'N' records' bytes before hex. */
+    long dom_blocks, dom_bytes;
 } ColdParked;
 void cold_parked(ColdParked *out);
 
@@ -1124,10 +1124,8 @@ typedef struct {
     long scripts, scripts_compiled, scripts_refused, scripts_skipped, bodies;
     /* The 'N' records read: under the same build, each block's nodes built and its entries rebuilt
        (dom_cow_cross_read), then written again identical to the record's bytes or not; under another, skipped. The
-       three sum to `dom_blocks`. The 'O' records likewise: read against this session's seal, written again
-       identical or not, or refused by the read, or skipped; the four sum to `dom_vals`. */
+       three sum to `dom_blocks`. */
     long dom_blocks, dom_blocks_identical, dom_blocks_differ, dom_blocks_skipped;
-    long dom_vals, dom_vals_identical, dom_vals_differ, dom_vals_refused, dom_vals_skipped;
 } ColdResumed;
 void cold_resumed(ColdResumed *out);
 /* A restoring member's stub (Flow::restore) made resident: the records cold_resume read and kept for it installed

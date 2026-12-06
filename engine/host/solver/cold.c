@@ -1201,13 +1201,13 @@ static void park_doc_agrees(void)
                g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid +
                g_parked_census.replies + g_parked_census.chains + g_parked_census.trails +
                g_parked_census.performed + g_parked_census.joins + g_parked_census.declines +
-               g_parked_census.dom_blocks + g_parked_census.dom_vals + g_parked_census.blobs;
+               g_parked_census.dom_blocks + g_parked_census.blobs;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
             "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, D %ld, N %ld, "
-            "O %ld, B %ld. A record kind was written without counting itself, so every host "
+            "B %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1218,8 +1218,7 @@ static void park_doc_agrees(void)
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
             g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid,
             g_parked_census.replies, g_parked_census.chains, g_parked_census.trails, g_parked_census.performed,
-            g_parked_census.joins, g_parked_census.declines, g_parked_census.dom_blocks, g_parked_census.dom_vals,
-            g_parked_census.blobs);
+            g_parked_census.joins, g_parked_census.declines, g_parked_census.dom_blocks, g_parked_census.blobs);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -2532,14 +2531,12 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
 }
 
 /* A flow's DOM delta in the cross-session form (dom_cow.h's DomCowCross): a node it created is named by the record
-   that describes it (dom_seal.h's born names), so these come before every record that names one. Two records:
+   that describes it (dom_seal.h's born names), so these come before every record that names one:
      N<id>,<0|1>,<base-id|->,<hex>  one block of a delta, by document ordinal in written order: a frozen segment
                                    (1), once per document, or a member's parked head (0), before its flow record;
-                                   over the frozen block `base-id`, or the baseline;
-     O<id>,<hex>                   that block's entries' values, a JS_FlowGraphCrossWrite over two per entry (its
-                                   taint shadows), after the 'b' records it names.
-   A block whose structure has a gap is not written, nor any block above it; one whose values have a gap is written
-   without its 'O', so its nodes still have names, and every member standing on it replays. */
+                                   over the frozen block `base-id`, or the baseline.
+   A block whose structure has a gap is not written, nor any block above it. An entry holds no JS value: an
+   attribute's concolic value is its Attr's internal slot, which the heap records carry. */
 static ParkPtrMap g_park_dom_segs;   /* a frozen block's ordinal + 1 once written, PARK_SEG_UNWRITABLE when not */
 static ParkPtrMap g_park_dom_fail;   /* …and its chain's gaps, as g_park_chain_fail holds a heap segment's */
 static long g_park_dom_block_n;
@@ -2562,14 +2559,12 @@ static void park_dom_born(const lxb_dom_node_t *n, void *opaque)
 }
 static void park_dom_gap(const char *kind, void *opaque) { park_cross_kind(opaque, kind); }
 
-/* One block's 'N' record and, when its values have no gap, its 'O'; answers its ordinal, -1 when its structure has
-   a gap. Its gaps go to `k`; `floor` is the generation its values are written at. */
-static long park_dom_block(const void *seg, const void *head, int n, long base, uint32_t floor, ParkCrossKinds *k)
+/* One block's 'N' record; answers its ordinal, -1 when its structure has a gap. Its gaps go to `k`. */
+static long park_dom_block(const void *seg, const void *head, int n, long base, ParkCrossKinds *k)
 {
     const DomCowCross x = { park_dom_name, park_dom_born, NULL, NULL, park_dom_gap, k };
-    ParkVals pv = { 0 };
-    size_t len, vlen = 0;
-    uint8_t *b = dom_cow_cross_write(seg, head, n, &x, &len), *vb;
+    size_t len;
+    uint8_t *b = dom_cow_cross_write(seg, head, n, &x, &len);
     char rec[64];
     long id;
 
@@ -2583,18 +2578,6 @@ static long park_dom_block(const void *seg, const void *head, int n, long base, 
     free(b);
     g_parked_census.dom_blocks++;
     g_parked_census.dom_bytes += (long)len;
-    if (seg) dom_cow_seg_values(seg, park_val_take, &pv);
-    else dom_cow_head_values(head, n, park_val_take, &pv);
-    vb = park_slot_bytes(&pv, floor, "dom value", k, &vlen);
-    park_vals_free(&pv);
-    if (vb) {
-        snprintf(rec, sizeof rec, "O%ld,", id);
-        park_open_rec();
-        park_str(rec);
-        park_hex_bytes(vb, vlen);
-        free(vb);
-        g_parked_census.dom_vals++;
-    }
     return id;
 }
 
@@ -2620,7 +2603,7 @@ static uint32_t park_dom_chain(const void *seg, ParkCrossKinds *k)
         uint32_t bid = below ? park_map_get(&g_park_dom_segs, below) : 0;
         uint32_t bfail = below ? park_map_get(&g_park_dom_fail, below) : 0;
         ParkCrossKinds own = { .n = 0 };
-        long id = bid == PARK_SEG_UNWRITABLE ? -1 : park_dom_block(s, NULL, 0, (long)bid - 1, UINT32_MAX, &own);
+        long id = bid == PARK_SEG_UNWRITABLE ? -1 : park_dom_block(s, NULL, 0, (long)bid - 1, &own);
 
         park_map_put(&g_park_dom_segs, s, id >= 0 ? (uint32_t)id + 1 : PARK_SEG_UNWRITABLE);
         if (own.n || own.more || bfail || id < 0) {
@@ -2660,8 +2643,7 @@ static void park_dom_member(Flow *f, ParkCrossKinds *k)
     if (f->dom_n == 0 && top == NULL) return;
     chain = park_dom_chain(top, k);
     if (chain == PARK_SEG_UNWRITABLE) return;
-    if (park_dom_block(NULL, f->dom, f->dom_n, top ? (long)chain - 1 : -1,
-                       f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0, k) < 0)
+    if (park_dom_block(NULL, f->dom, f->dom_n, top ? (long)chain - 1 : -1, k) < 0)
         park_cross_kind(k, "dom head");
 }
 
@@ -5742,11 +5724,11 @@ static void park_decision_read(const char *p, const char *end, const Flow *fl, P
 }
 
 /* The DOM blocks the 'N' records rebuilt (dom_cow_cross_read), by document ordinal: a frozen one in `seg`, holding
-   one reference released with the table, and a member's head held for the next flow record. A block is `whole`
-   once its structure and its values ('O') both read back as written. */
+   one reference released with the table, and a member's head held for the next flow record. `structure` says a
+   block read back as written. */
 typedef struct {
     void **seg;
-    bool *structure, *values;
+    bool *structure;
     long n, cap;
     ParkPtrMap ids;   /* a frozen block's ordinal + 1 */
     void *head, *head_base;
@@ -5800,11 +5782,10 @@ static void park_dom_read(const char *p, const char *end, ParkDomIn *di, ColdRes
         di->cap = di->cap ? di->cap * 2 : 64;
         di->seg = realloc(di->seg, sizeof *di->seg * (size_t)di->cap);
         di->structure = realloc(di->structure, sizeof *di->structure * (size_t)di->cap);
-        di->values = realloc(di->values, sizeof *di->values * (size_t)di->cap);
-        CHECK(di->seg && di->structure && di->values, "cold: OOM holding the rebuilt DOM blocks");
+        CHECK(di->seg && di->structure, "cold: OOM holding the rebuilt DOM blocks");
     }
     di->seg[di->n] = NULL;
-    di->structure[di->n] = di->values[di->n] = false;
+    di->structure[di->n] = false;
     di->n++;
     c->dom_blocks++;
     if (!c->same_build) { c->dom_blocks_skipped++; return; }
@@ -5836,78 +5817,6 @@ static void park_dom_read(const char *p, const char *end, ParkDomIn *di, ColdRes
     di->head_id = id;
     di->has_head = true;
 }
-/* An 'O' record: its block's values read against this session's seal and written again (park_slot_check's read,
-   over two values per entry), then handed to the block's entries. */
-static void park_dom_vals_read(JSContext *ctx, const char *p, const char *end, ParkBorn *born, ParkDomIn *di,
-                               ColdResumed *c)
-{
-    const char *q = p + 1;
-    long id = (long)park_field_i64(&q, end, 0, INT32_MAX);
-    bool frozen, read, same = false;
-    uint8_t *bytes;
-    size_t len;
-    uint32_t n_roots = 0, gen = JS_FlowGen();
-    JSValue *roots;
-    int count;
-
-    CHECK(id < di->n, "cold: an 'O' record names a DOM block no 'N' record before it wrote");
-    q = park_comma(q);
-    c->dom_vals++;
-    if (!c->same_build) { c->dom_vals_skipped++; return; }
-    frozen = di->seg[id] != NULL;
-    CHECK(frozen || (di->has_head && di->head_id == id),
-          "cold: an 'O' record names a DOM block that is neither a frozen segment nor the next member's head");
-    count = frozen ? dom_cow_seg_count(di->seg[id]) : di->head_n;
-    bytes = (uint8_t *)park_unhex(q, end);
-    len = (size_t)(end - q) / 2;
-    read = len >= 4;
-    if (read) memcpy(&n_roots, bytes, 4);
-    roots = read ? calloc(n_roots + 1, sizeof *roots) : NULL;
-    CHECK(!read || roots != NULL, "the cold tier could not hold a DOM block's values");
-    if (read) {
-        const JSFlowGraphCross rx = { park_born_name, park_born_value, NULL, born, false, park_script_name,
-                                      park_body_value, park_host_name, park_host_object, NULL, park_timeline_handle,
-                                      NULL, park_born_cell, NULL };
-
-        JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
-        read = JS_FlowGraphCrossRead(ctx, bytes, len, &rx, roots, (int)n_roots) >= 0;
-        JS_SetFlowGen(gen);
-    }
-    if (read) {
-        const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, false, park_script_name, NULL,
-                                      park_host_name, NULL, park_resumed_timeline_name, NULL, park_born_cell_name,
-                                      NULL, NULL };
-        uint32_t floor = frozen ? UINT32_MAX : 0;
-        JSFlowGraph *s;
-        uint8_t *again = NULL;
-        size_t again_len = 0;
-
-        born->limit = born->n;
-        born->cell_limit = born->n_cells;
-        s = JS_FlowGraphCrossSurvey(ctx, roots, (int)n_roots, floor, &wx);
-        if (JS_FlowGraphGap(ctx, s, UINT32_MAX, NULL, 0, &(uint32_t){ 0 }) == 0)
-            again = JS_FlowGraphCrossWrite(ctx, roots, (int)n_roots, floor, &wx, &again_len);
-        JS_FlowGraphFree(ctx, s);
-        same = again && again_len == len && !memcmp(again, bytes, len) && n_roots == (uint32_t)count * 2;
-        free(again);
-    }
-    free(bytes);
-    if (!read) {
-        c->dom_vals_refused++;
-        free(roots);
-        return;
-    }
-    if (same) {
-        if (frozen) dom_cow_seg_values_put(di->seg[id], roots, (int)n_roots);
-        else dom_cow_head_values_put(di->head, count, roots, (int)n_roots);
-        di->values[id] = true;
-        c->dom_vals_identical++;
-    } else {
-        for (uint32_t i = 0; i < n_roots; i++) JS_FreeValue(ctx, roots[i]);
-        c->dom_vals_differ++;
-    }
-    free(roots);
-}
 /* The head an 'N' record held, handed to the member its flow record made; a member whose head or chain did not read
    back whole holds a record this resume did not rebuild as written. */
 static void park_dom_take(ParkDomIn *di, ParkMember *m)
@@ -5919,12 +5828,12 @@ static void park_dom_take(ParkDomIn *di, ParkMember *m)
     di->has_head = false;
     di->head = di->head_base = NULL;
     di->head_n = 0;
-    if (!di->structure[di->head_id] || !di->values[di->head_id]) { m->unread++; return; }
+    if (!di->structure[di->head_id]) { m->unread++; return; }
     for (const void *s = m->dom_base; s; s = dom_cow_seg_below(s)) {
         uint32_t id = park_map_get(&di->ids, s);
 
         CHECK(id != 0, "cold: a member's DOM chain holds a segment no 'N' record built");
-        if (!di->structure[id - 1] || !di->values[id - 1]) { m->unread++; return; }
+        if (!di->structure[id - 1]) { m->unread++; return; }
     }
 }
 static void park_dom_in_free(ParkDomIn *di)
@@ -5934,7 +5843,6 @@ static void park_dom_in_free(ParkDomIn *di)
         if (di->seg[i]) dom_base_release(di->seg[i]);
     free(di->seg);
     free(di->structure);
-    free(di->values);
     park_map_free(&di->ids);
     memset(di, 0, sizeof *di);
 }
@@ -6788,8 +6696,6 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             park_program(ctx, q, end, &programs, c);
         } else if (kind == 'N') {
             park_dom_read(p, end, &dom_in, c);
-        } else if (kind == 'O') {
-            park_dom_vals_read(ctx, p, end, &born, &dom_in, c);
         } else if (kind == 'B') {
             park_blob_read(ctx, p, end, &rows_in, c);
         } else if (kind == 'b' && p + 1 < end && p[1] == '=') {
@@ -7150,8 +7056,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "FOREIGN WORLD SEGMENTS ('w'), SEGMENTS ('s'), FLOWS ('f'), @S CANDIDATE SESSIONS ('c'), "
                   "WITNESS VERIFICATIONS ('v'), "
                   "ORPHAN FUNCTION LOCATORS ('o'), SENDING-TIMELINE COMMITMENTS ('r'), "
-                  "UNMADE ROUTED DELIVERIES ('m'), HEAP SLOTS ('b', 'h', 'p'), DOM BLOCKS AND THEIR VALUES ('N', "
-                  "'O'), PROGRAM BODIES AND ROWS ('y', 'Y', 'K', 'l', 'H') "
+                  "UNMADE ROUTED DELIVERIES ('m'), HEAP SLOTS ('b', 'h', 'p'), DOM BLOCKS ('N'), "
+                  "PROGRAM BODIES AND ROWS ('y', 'Y', 'K', 'l', 'H') "
                   "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x'), PAID PARSES ('P'), REPLY RECORDS ('R') and "
                   "GAP SETS ('i'), WORLD CHAINS ('W') and "
                   "nothing else. A 'd' record "
@@ -7267,11 +7173,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
                     c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions +
                     c->paid + c->replies + c->chains + c->trails + c->performed + c->joins + c->declines +
-                    c->dom_blocks + c->dom_vals + c->blobs,
+                    c->dom_blocks + c->blobs,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
             "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, "
-            "D %ld, N %ld, O %ld, B %ld. A "
+            "D %ld, N %ld, B %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
@@ -7279,15 +7185,14 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
                 c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies + c->chains +
-                c->trails + c->performed + c->joins + c->declines + c->dom_blocks + c->dom_vals + c->blobs,
+                c->trails + c->performed + c->joins + c->declines + c->dom_blocks + c->blobs,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
             c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies, c->chains, c->trails,
-            c->performed, c->joins, c->declines, c->dom_blocks, c->dom_vals, c->blobs);
-    DCHECK(c->dom_blocks == c->dom_blocks_identical + c->dom_blocks_differ + c->dom_blocks_skipped &&
-               c->dom_vals == c->dom_vals_identical + c->dom_vals_differ + c->dom_vals_refused + c->dom_vals_skipped,
-           "an 'N' or 'O' record was counted with no outcome");
+            c->performed, c->joins, c->declines, c->dom_blocks, c->blobs);
+    DCHECK(c->dom_blocks == c->dom_blocks_identical + c->dom_blocks_differ + c->dom_blocks_skipped,
+           "an 'N' record was counted with no outcome");
     DCHECK(c->replies == c->replies_identical + c->replies_differ + c->replies_skipped,
            "an 'R' record was counted with no outcome");
     DCHECK(c->decisions == c->decisions_identical + c->decisions_differ, "an 'x' record was counted with no outcome");

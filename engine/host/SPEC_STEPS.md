@@ -5378,8 +5378,7 @@ read answers `r.addedNodes === r.addedNodes` false, and a page that keeps the li
 record and compares it later is where that surfaces.
 
 `attributeNamespace` is a real answer in this engine and not a null: §4.9's attribute identity is
-(namespace, local name) throughout, the mutation chokepoint's attribute hook carries both, and the
-taint shadow keys on the pair.
+(namespace, local name) throughout, and the mutation chokepoint's attribute hook carries both.
 
 ### 18.6 What is honestly ABSENT, by name
 

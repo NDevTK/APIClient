@@ -187,9 +187,9 @@ bool message_port_is(JSValueConst v)
     return g_port_class != 0 && JS_GetOpaque(v, g_port_class) != NULL;
 }
 
-/* THE LIVE PORTS OF THIS AGENT, BY BORROWED POINTER — attr_shadow's pattern, for attr_shadow's reason: the key
- * is a record the collector owns, so the entry is removed where the record is destroyed and the list is
- * therefore bounded by LIVE ports rather than by every port the run ever had.
+/* THE LIVE PORTS OF THIS AGENT, BY BORROWED POINTER: the key is a record the collector owns, so the entry is
+ * removed where the record is destroyed and the list is therefore bounded by LIVE ports rather than by every
+ * port the run ever had.
  *
  * IT EXISTS BECAUSE HTML §7.5.10 Destroying documents ASKED A QUESTION NOTHING COULD ANSWER, AND THAT SECTION
  * NO LONGER ASKS IT. The RETIRED EDITION'S steps 4 and 5 read "Let ports be the list of MessagePorts whose

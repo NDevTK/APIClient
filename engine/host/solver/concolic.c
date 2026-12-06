@@ -11766,7 +11766,7 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
         /* Every type is the unstated set (`ty` 0), so one representation says a value takes any type. */
         if (types != CONCOLIC_TYF_ALL) concolic_type_state(r, cty_of_tyf(types));
         /* …and its own identity, the precondition the pin arm above stands on, recorded as `src_self` so a seam
-           that holds the value long after the mint (the CSS cascade, reading the DOM taint shadow) can ask. */
+           that holds the value long after the mint (the CSS cascade, reading an attribute's concolic value) can ask. */
         pin_src_names_self(r);
 #if APICLIENT_DEV
         /* …and that the write happened: `example_state_of`'s DETERMINED arm stands on `src_self`, and a source

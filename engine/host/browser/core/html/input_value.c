@@ -87,7 +87,7 @@
 #include "core/html/number_microsyntax.h"
 #include "core/html/text_control_selection.h"
 #include "core/idl_args.h"
-#include "solver/attr_shadow.h"
+#include "core/dom/attr.h"   /* attr_value_concolic — the `value` attribute's concolic value */
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
 #include "solver/dom_cow.h"
@@ -140,20 +140,21 @@ HtmlInputValueMode input_value_mode(HtmlInputState st)
     }
 }
 
-/* §4.10.5.4's default and default/on getters read the `value` CONTENT ATTRIBUTE. Presence is a question about
-   §4.9's attribute LIST, and the taint shadow is consulted at the attribute's own identity so a source stored through `setAttribute` is
-   still a source when it is read back. `fallback` is what an absent attribute answers. OWNED. */
+/* §4.10.5.4's default and default/on getters read the `value` CONTENT ATTRIBUTE, at §4.9's key (null namespace,
+   `value`): its concolic value when it holds one, so a source stored through `setAttribute` is still a source
+   when it is read back, else its bytes. `fallback` is what an absent attribute answers. OWNED. */
 static JSValue iv_content_attr(JSContext *ctx, lxb_dom_element_t *el, const char *fallback)
 {
+    lxb_dom_attr_t *a = dom_attr_get_ns(el, NULL, "value");
+    const lxb_char_t *v;
+    JSValueConst c;
     size_t len = 0;
-    const char *a;
-    int si;
 
-    if (!dom_attr_get_ns(el, NULL, "value")) return JS_NewString(ctx, fallback);
-    si = attr_shadow_find(el, NULL, "value");
-    if (si >= 0) return JS_DupValue(ctx, attr_shadow_opaque(si));
-    a = (const char *)lxb_dom_element_get_attribute(el, (const lxb_char_t *)"value", 5, &len);
-    return a ? JS_NewStringLen(ctx, a, len) : JS_NewStringLen(ctx, "", 0);
+    if (!a) return JS_NewString(ctx, fallback);
+    c = attr_value_concolic(a);
+    if (!JS_IsUndefined(c)) return JS_DupValue(ctx, c);
+    v = lxb_dom_attr_value(a, &len);
+    return v ? JS_NewStringLen(ctx, (const char *)v, len) : JS_NewStringLen(ctx, "", 0);
 }
 
 static bool iv_has_attr(lxb_dom_element_t *el, const char *name)
@@ -854,7 +855,7 @@ static JSValue iv_files_slot(lxb_dom_element_t *el)
 }
 
 /* REPLACE the element's list. The per-flow chokepoint, so the selection reverts with every other write this
-   flow made — and the shadow DUPS what it is given, so the caller keeps its own reference. */
+   flow made — and the slot DUPS what it is given, so the caller keeps its own reference. */
 static void iv_files_store(JSContext *ctx, lxb_dom_element_t *el, JSValueConst files)
 {
     DCHECK(file_list_is(ctx, files),

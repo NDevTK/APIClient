@@ -4220,15 +4220,6 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
     }
 }
 
-/* The DOM entries a written stub's bytes hold: its head's and those of the segments it moved. */
-static int flow_sold_dom_entries(const Flow *f) {
-    const void *seg = f->dom_base;
-    int n = f->dom_n;
-
-    for (int k = 0; k < f->sold->dom_segs; k++, seg = dom_cow_seg_below(seg)) n += dom_cow_seg_count(seg);
-    return n;
-}
-
 /* The part of a release a park record does not read (flow.h): the compile, the continuations and frames, the
    other agents' realms, the owed replies, the heap delta and the DOM head and base, and the pin blob. */
 void flow_release_bulk(JSContext *ctx, Flow *f) {
@@ -4281,12 +4272,9 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     listener_act_walk_free(f->act_walk);
     f->act_walk = NULL;
     /* A written stub keeps its frozen heap chain, the part of its DOM chain another holder reaches, and its pin
-       blob for its restore; its heap head, its DOM head and its private DOM segments are in its bytes, their
-       values in its graph. */
+       blob for its restore; its heap head, its DOM head and its private DOM segments are in its bytes. */
     if (f->sold) {
-        DCHECK(f->delta != NULL && f->sold->dom != NULL &&
-                   f->sold->dom_vals == flow_sold_dom_entries(f) * DOM_COW_HEAD_ENTRY_VALUES,
-               "a written stub holds no delta or no DOM bytes, or its write took another DOM delta's values");
+        DCHECK(f->delta != NULL && f->sold->dom != NULL, "a written stub holds no delta or no DOM bytes");
         cow_delta_head_drop(ctx, (CowDelta *)f->delta);
         f->dom_base = dom_cow_sold_release(f->dom, f->dom_n, f->dom_base, f->sold->dom_segs);
     } else {

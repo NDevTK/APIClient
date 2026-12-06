@@ -1736,10 +1736,8 @@ void engine_set_wrap_stats(void (*fn)(long *n, long *realms));
 
 /* Release the solver's agent-lifetime state in one call: this half's entry in core/platform.h's release
  * column, so no host can omit a table. The emission tables are plain `malloc` with no JSValue or atom, so no
- * quickjs leak walk can ever report them, and the taint shadow (attr_shadow) holds GC objects only on runs
- * where a flow stored a source in an attribute; a missed free is invisible either way. Order is reverse
- * dependency: the taint shadow before the emission tables, which the result document has already read. The
- * frontier is not released here (see solver_frontier_free). */
+ * quickjs leak walk can ever report them; a missed free is invisible. The frontier is not released here (see
+ * solver_frontier_free). */
 void solver_agent_free(JSContext *ctx);
 
 /* Release the frontier while the browser is still standing: the first step of a host's teardown, before

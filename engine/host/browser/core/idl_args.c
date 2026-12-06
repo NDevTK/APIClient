@@ -5276,7 +5276,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         /* UNKNOWN EXTERNAL INPUT CROSSES AS ITSELF, whatever the declared type says.
            An IDL conversion is a BOUNDARY, not an ECMAScript operator: nothing observes its result except the
            component behind it, and every one of those bodies owes an arm for the unknown that asks it for what it
-           needs (concolic_shape_c for the bytes a Text node carries, the attribute taint shadow for a value parked
+           needs (concolic_shape_c for the bytes a Text node carries, the attribute's concolic value for a value parked
            in the DOM, a derivation over the operand for a result the page observes). A body without that arm
            reaches js_force_tostring's assertion, which names the body's own file:line. Converting here would do the one thing that must never happen — hand ToString a
            concolic, which the C boundary asserts against because opacity has to SURVIVE a coercion or the value

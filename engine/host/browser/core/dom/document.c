@@ -1369,8 +1369,9 @@ JSValue document_create_element_internal(JSContext *ctx, const char *local, size
    `const char *` ("the fix is never here"), so the edge that asked answers. The answer is the shape, as
    core/dom/node.c's `js_cd_set_data` gives for DOM §4.10's `CharacterData.data` (node.c: unknown external input has
    no bytes, and its shape is what the node carries), so a source parked in the tree as text reads back as that
-   source. It invents nothing: a shape displays a value the run has, and solver/attr_shadow.c keeps the taint on the
-   slot. `*owned` says who frees it: a shape is borrowed from the concolic, a converted string is this function's.
+   source. It invents nothing: a shape displays a value the run has, and the attribute keeps the value itself
+   (core/dom/attr.h). `*owned` says who frees it: a shape is borrowed from the concolic, a converted string is
+   this function's.
    Named residual. Not covered: §4.5's `createProcessingInstruction(target, data)` and `createCDATASection(data)`
    take bytes from a byte consumer, so an unknown reaching either dies at that assertion; each runs a step over the
    bytes (§4.5 step 2's `]]>` refusal, the target's match against `xml`) that a shape would decide about a string the

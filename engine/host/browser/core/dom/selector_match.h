@@ -60,8 +60,8 @@ void selector_list_destroy(JSContext *ctx, void *p);
  * matcher already carries that outward (`lxb_selectors_t::unknown`) and this is where a caller reads it. When
  * it is false every other field is zero and means nothing.
  *
- * `over` IS THE UNKNOWN VALUE THE TEST WAS DECIDED FROM and is `step_fork_run`'s `over`. It is BORROWED out of
- * the per-flow taint shadow and is valid until the NEXT match, so a caller that keeps it across a rest point
+ * `over` IS THE UNKNOWN VALUE THE TEST WAS DECIDED FROM and is `step_fork_run`'s `over`. It is BORROWED from
+ * the attribute's concolic value and is valid until the NEXT match, so a caller that keeps it across a rest point
  * keeps the record as a SelectorPred, which owns it.
  *
  * THE PREDICATE IS THE OTHER HALF OF THE CONSTRAINT KEY AND NOT A DIAGNOSTIC. §Solver-half keys a fork on "the

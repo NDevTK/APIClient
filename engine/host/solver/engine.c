@@ -87,7 +87,6 @@
 #include "solver/endpoint.h"    /* the @H surface, and one of the three tables no leak walk in this runtime can see */
 #include "solver/entry_point.h"
 #include "solver/novelty.h"     /* the identity set novelty_free gives back beside the @H surface */
-#include "solver/attr_shadow.h" /* …and the taint shadow, whose entries are GC objects and are leaked by two hosts */
 #include "solver/metrics.h"     /* the agent's metrics block, released with the agent */
 #include "solver/source_cut.h"  /* the snapshots a first read of an attacker source leaves */
 #include "check.h"
@@ -16785,14 +16784,14 @@ static void sale_tally_json(JsonBuf *b, const char *key, const SaleTally *t, int
 }
 /* The values a written member's bytes hold, each a reference the list owns: its function, its register, its
    drive's claim, its agent's jobs, its held closures (SALE_WRITE_FIXED), then its delta head's values in the order
-   cow_delta_head_write hands them, then its DOM head's and its private DOM segments' from the top (`n_dom` of
-   them over `dom_segs` segments, dom_cow_head_values and dom_cow_seg_values); and the head's
-   closure cells, likewise; and its activations, borrowed, which the graph writes as roots beside the values.
+   cow_delta_head_write hands them; and the head's closure cells, likewise; the DOM head's and its `dom_segs`
+   private segments' entries (`dom_entries`), which hold no value; and its activations, borrowed, which the
+   graph writes as roots beside the values.
    Gathered inside the sale's funded block, so a refused growth is the sale's refusal (`refused`, answered by
    sale_write_gaps): the reference handed over is given back and nothing more is kept. */
 enum { SALE_WRITE_FIXED = 5 };
 typedef struct {
-    JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; int n_dom, dom_segs; int refused;
+    JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; int dom_entries, dom_segs; int refused;
 } SaleVals;
 /* Grows one of the list's arrays to hold one more of `size` bytes each; 0, marking the list refused, if refused. */
 static int sale_vals_grow(SaleVals *l, void **arr, int n, int *cap, int first, size_t size) {
@@ -16896,13 +16895,13 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
     if (hg.n == 0 && f->delta)
         *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take,
                                        sale_act_take, vals, head);
-    vals->n_dom = dom_cow_head_values(f->dom, f->dom_n, sale_val_take, vals);
+    vals->dom_entries = f->dom_n;
     vals->dom_segs = dom_cow_chain_private(f->dom_base);
     {
         const void *seg = f->dom_base;
 
         for (int k = 0; k < vals->dom_segs; k++, seg = dom_cow_seg_below(seg))
-            vals->n_dom += dom_cow_seg_values(seg, sale_val_take, vals);
+            vals->dom_entries += dom_cow_seg_count(seg);
     }
     if (vals->refused || (hg.n == 0 && f->delta && *head == NULL)) return -1;
     gr = (JSFlowGraphRoots){ .vals = vals->v, .frames = frames, .parked = parked, .acts = vals->a,
@@ -16962,10 +16961,9 @@ static FlowSold *sale_write(Flow *f, SaleVals *vals, uint8_t *head, size_t head_
     }
     s->g = g;
     s->n_vals = vals->n;
-    s->dom_vals = vals->n_dom;   /* the DOM entries leave for the bytes at the bulk release */
-    s->dom_segs = vals->dom_segs;
+    s->dom_segs = vals->dom_segs;   /* the DOM entries leave for the bytes at the bulk release */
     g_sold_dom_segs += vals->dom_segs;
-    g_sold_dom_entries += vals->n_dom / DOM_COW_HEAD_ENTRY_VALUES;
+    g_sold_dom_entries += vals->dom_entries;
     g_sold_dom_bytes += (int64_t)s->dom_len;
     s->head = head;
     s->head_n = head_n;
@@ -16993,10 +16991,8 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     DCHECK(f->cold && s != NULL && s->n_vals >= SALE_WRITE_FIXED && f->n_agents == 1 && f->delta != NULL &&
                JS_IsUndefined(f->fn) && JS_IsUndefined(f->agents[0].jobs) && JS_IsUndefined(f->orphan_held) &&
                f->agents[0].frame == NULL &&
-               f->parked == NULL && f->dom == NULL && f->dom_n == 0 && s->dom_len > 0 &&
-               s->n_vals >= SALE_WRITE_FIXED + s->dom_vals,
-           "a restore was asked of a member that is not a written stub holding no bulk, or holding no DOM bytes "
-           "or fewer values than its DOM bytes name");
+               f->parked == NULL && f->dom == NULL && f->dom_n == 0 && s->dom_len > 0,
+           "a restore was asked of a member that is not a written stub holding no bulk, or holding no DOM bytes");
     flow_restore_begin(f);
     if (s->spill_key) engine_sale_fill(s);
     cow_chain_fill((CowDelta *)f->delta);
@@ -17015,28 +17011,18 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     f->agents[0].jobs = vals[3];
     f->orphan_held = vals[4];
     used = cow_delta_head_read(ctx, (CowDelta *)f->delta, s->head, s->head_n, vals + SALE_WRITE_FIXED,
-                               s->n_vals - SALE_WRITE_FIXED - s->dom_vals, s->cells, s->n_cells, acts, s->n_acts);
+                               s->n_vals - SALE_WRITE_FIXED, s->cells, s->n_cells, acts, s->n_acts);
     s->n_cells = 0;   /* the head's entries took the cells' and the activations' references */
-    CHECK(used == s->n_vals - SALE_WRITE_FIXED - s->dom_vals, "engine: a sold member's head took another number of "
-                                                              "values than its write handed");
-    /* The DOM head and segments its bytes hold, rebuilt over the chain it kept, their values back in their
-       entries; the head is attached at the switch-in as any parked one. */
+    CHECK(used == s->n_vals - SALE_WRITE_FIXED, "engine: a sold member's head took another number of values than "
+                                                "its write handed");
+    /* The DOM head and segments its bytes hold, rebuilt over the chain it kept; the head is attached at the
+       switch-in as any parked one. */
     {
-        const JSValue *dv = vals + SALE_WRITE_FIXED + used;
-        const void *seg;
-        int off;
-
         dom_cow_made_free(s->dom_made, s->dom_made_n, false);
         s->dom_made = NULL;
         s->dom_made_n = 0;
         f->dom = dom_cow_sold_read(s->dom, s->dom_len, &f->dom_base, &f->dom_n);
         f->dom_cap = f->dom_n;
-        off = dom_cow_head_values_put(f->dom, f->dom_n, dv, f->dom_n * DOM_COW_HEAD_ENTRY_VALUES);
-        seg = f->dom_base;
-        for (int k = 0; k < s->dom_segs; k++, seg = dom_cow_seg_below(seg))
-            off += dom_cow_seg_values_put((void *)seg, dv + off, dom_cow_seg_count(seg) * DOM_COW_HEAD_ENTRY_VALUES);
-        CHECK(off == s->dom_vals, "engine: a sold member's DOM bytes hold another number of entries than its "
-                                  "graph holds values for");
         free(s->dom);
         s->dom = NULL;
         s->dom_len = 0;
@@ -18134,7 +18120,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        to zero-initialisation, because a second session in one process would otherwise start on the delta the
        previous session's last slice left, a pointer into a released frontier. */
     g_slice_delta = NULL;
-    dom_cow_set_ctx(ctx);                   /* the DOM delta needs ctx for the attribute taint-shadow dup/free */
+    dom_cow_set_ctx(ctx);                   /* the context the attribute writes and change hooks run in */
     cow_set_ctx(ctx);                       /* …and the heap delta needs one for the component records it captures */
     JS_SetFlowControlHooks(forking ? &FC_EXPLORE : &FC_VERIFY);   /* preempt always on; fork only when exploring */
     JS_SetJobEnqueueHook(engine_enqueue_job);   /* async as flow: reactions route to the enqueuing flow's queue */
@@ -20160,7 +20146,6 @@ void solver_agent_free(JSContext *ctx)
     g_orphan_waits_seated = 0; g_orphan_waits_met = 0; g_orphan_waits_unmet = 0;
     g_orphan_waits_rebuilt = 0; g_orphan_rebuilt_met = 0; g_orphan_rebuilt_unmet = 0;
     g_park_refused = 0;
-    attr_shadow_free(ctx);
     endpoint_free();
     entry_point_free();
     /* And the identity set with the tables whose credit sites filed it: an identity left standing would assert

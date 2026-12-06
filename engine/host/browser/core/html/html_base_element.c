@@ -18,7 +18,7 @@
 #include "core/html/html_base_element.h"
 #include "core/idl_args.h"
 #include "core/url/url.h"
-#include "solver/dom_cow.h"   /* §4.9's (element, name) taint shadow: what a raw attribute read cannot see */
+#include "solver/dom_cow.h"   /* an attribute's concolic value: what a raw attribute read cannot see */
 
 /* §4.2.3's `href` SETTER — `[CEReactions, ReflectSetter] attribute USVString href`, which is the ORDINARY
    reflection setter (write the content attribute) even though the getter is not the ordinary getter. It is

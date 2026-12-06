@@ -69,8 +69,7 @@ void dom_attr_replace(lxb_dom_attr_t *old_a, lxb_dom_attr_t *new_a);
 /* Free a DETACHED attribute nothing can reach any more — the per-flow delta's release for one the flow created,
    and the element teardown's release for one that was still in its list. It is the ONE point an Attr's death
    converges on (lexbor frees an Attr through a leaf destructor, not through the document's per-interface
-   dispatcher), so it is where the two agent-wide maps keyed on the node's address are told: the wrapper identity
-   map and the taint shadow. See attr_list.c. */
+   dispatcher), so it is where the node's wrapper record goes back. See attr_list.c. */
 void dom_attr_destroy(lxb_dom_attr_t *a);
 
 /* §4.9 "append an attribute" and "change an attribute" over one identity: create it when the element has no

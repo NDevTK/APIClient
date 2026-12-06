@@ -17,7 +17,7 @@
 #include "core/html/html_form.h"
 #include "core/html/html_option.h"
 #include "core/html/popover.h"
-#include "solver/attr_shadow.h"
+#include "core/dom/attr.h"   /* attr_value_concolic — the value the attribute holds */
 #include "solver/concolic.h"
 #include "solver/decide.h"
 #include "solver/dom_cow.h"
@@ -412,8 +412,8 @@ void selector_pred_settle(JSContext *ctx, const SelectorPred *p, bool holds)
  *
  * WHAT THE MATCHER WOULD OTHERWISE DO. DOM §4.9's write stores a concolic value's SHAPE in the tree, because
  * a concolic has no bytes and `core/dom/element.c`'s write says so at its own site ("A concolic value has no
- * bytes to store ... The SHAPE is the honest byte form for the tree") and files the value itself in the
- * per-flow taint shadow. A shape is a DISPLAY FORM and not the value: nothing the page could write makes it
+ * bytes to store ... The SHAPE is the honest byte form for the tree") and keeps the value itself on the
+ * attribute (core/dom/attr.h). A shape is a DISPLAY FORM and not the value: nothing the page could write makes it
  * equal to `dark`, so every §6.1 `=` test against it answers false, and so does every test against every
  * other operand. Both arms of a two-armed question would therefore be decided, and §Solver-half permits
  * pruning only a CONTRADICTED branch — "a contradicted branch is pruned (sound-only — uncertainty keeps the
@@ -464,23 +464,19 @@ static lxb_selectors_value_t host_attr_value_read(const lxb_dom_node_t *node,
                                                   const lxb_selectors_predicate_t *pred,
                                                   lexbor_str_t *out, void *ctx)
 {
-    lxb_dom_element_t *el;
     JSValue taint;
     const char *pinned;
     SelectorUndet ask;
 
     (void)ctx;
-    /* THE O(1) PRECONDITION FIRST. This runs per attribute test per rule per element, and resolving §4.9's
-       key out of the attribute allocates; a document that never put an unknown in an attribute — which is
-       most of them — pays one load for its whole cascade. */
-    if (attr_shadow_count() == 0) return LXB_SELECTORS_VALUE_TREE;
     DCHECK(node != NULL && attr != NULL && out != NULL,
            "Selectors 4 §6's value seam was asked about no element, no attribute or with nowhere to put its "
            "answer — the matcher holds all three at the comparison, so a missing one is a caller that "
            "composed the ask somewhere else");
     if (node->type != LXB_DOM_NODE_TYPE_ELEMENT) return LXB_SELECTORS_VALUE_TREE;
-    el = lxb_dom_interface_element((lxb_dom_node_t *)node);
-    taint = dom_cow_attr_taint_node(el, attr);   /* BORROWED */
+    /* BORROWED, and one load for an attribute with no record, which is every attribute no script touched; so
+       the seam costs a document that stores no unknown nothing per test. */
+    taint = attr_value_concolic(attr);
     if (!concolic_is(taint)) return LXB_SELECTORS_VALUE_TREE;
 
     /* WHAT THIS FLOW HAS ALREADY PROVED, ASKED BEFORE ANYTHING ELSE — §Solver-half's CONCRETIZE-ON-PIN, and
@@ -525,8 +521,7 @@ static lxb_selectors_value_t host_attr_value_read(const lxb_dom_node_t *node,
        is compiled out with the crash because its only consumer is the crash", which was true while the seam's
        only product was a `DFAIL` and became false the moment the pin read landed above it. Both answers this
        function gives are now CORRECTNESS answers — a release build that skipped either would render a
-       different page from the dev build that measured it — and the `attr_shadow_count` load above is what
-       keeps the whole seam free for every document that stores no unknown. */
+       different page from the dev build that measured it. */
     /* §6.1's `[att]` reads no value and never asks, so every ask that reaches here has an operand --
        lxb_selectors_predicate_t says so at its own site, and this is the one place that claim is relied
        on rather than merely stated. */
