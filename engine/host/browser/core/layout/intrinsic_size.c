@@ -912,7 +912,7 @@ static size_t is_collect_step(IsMeasure *k)
         break;
     case IS_CHILD_TEXT:
         inline_run_walk_take(&k->walk, NULL);
-        text_run_measure_text_begin(m, parent, node, &k->text);
+        text_run_measure_text_begin(m, node, &k->text);
         k->in_text = !text_run_measure_text_done(&k->text);
         break;
     case IS_CHILD_LABEL: {

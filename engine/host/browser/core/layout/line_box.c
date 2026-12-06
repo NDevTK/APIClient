@@ -206,6 +206,16 @@ static lxb_dom_element_t *lb_box_parent(lxb_dom_element_t *el)
     return parent;
 }
 
+/* Whether `el`, a line item's element, is the anonymous inline box Chrome wraps a text in where its flat-tree
+   parent is spliced out of the box tree (css-display-3 §2.5: a `contents` element or a slot): Blink's
+   LayoutTreeBuilderForText gives the wrapper that parent's inherited style and initial non-inherited ones.
+   Chrome for Testing 155.0.8059.84 measures it: the parent's `line-height` raises the line, its `vertical-align`
+   does not move the text. So the wrapper contributes its strut and aligns on its box parent's baseline. */
+static bool lb_is_text_wrapper(lxb_dom_element_t *el)
+{
+    return css_display_spells(css_computed_display(el), CSS_KEYWORD_CONTENTS);
+}
+
 /* css-inline-3 §4.2.3 "Post-Alignment Shift: the baseline-shift longhand"'s baseline-relative shift of `el`'s own
    box, positive upward: a <length>, a <percentage> "of the line-height" (its "Percentages: refer to the used
    value of line-height", `el`'s own), `sub` "dropping by one fifth of the parent's used font-size" and
@@ -896,7 +906,7 @@ static void lb_line_walk_place(LbLineWalk *w, LbShifts *s, lxb_dom_element_t *el
         w->npend++;
         return;
     }
-    up = lb_box_shift(el, m);
+    up = lb_is_text_wrapper(el) ? css_px(0.0) : lb_box_shift(el, m);
     s->v[slot].rel = up;
     lb_take(d > 0 ? &w->frames[d - 1].m : &w->out, lb_raised(m, up));
 }
@@ -939,7 +949,7 @@ static void lb_line_walk_open(LbLineWalk *w, LbShifts *s, lxb_dom_element_t *el)
     w->frames[w->depth].el = el;
     w->frames[w->depth].slot = slot;
     w->frames[w->depth].m = lb_strut_extent(el);
-    w->frames[w->depth].rel = lb_line_relative(el);
+    w->frames[w->depth].rel = lb_is_text_wrapper(el) ? LB_REL_NONE : lb_line_relative(el);
     w->depth++;
 }
 
@@ -948,10 +958,18 @@ static void lb_line_walk_open(LbLineWalk *w, LbShifts *s, lxb_dom_element_t *el)
    The chain ends at the establishing container, whose root inline box `out` is. */
 static size_t lb_line_walk_enter(LbLineWalk *w, LbShifts *s, lxb_dom_element_t *owner)
 {
-    lxb_dom_element_t *x;
+    lxb_dom_element_t *x = owner;
     size_t k = 0, common = 0, opened = 0;
 
-    for (x = owner; css_computed_display_is(x, CSS_KEYWORD_INLINE); x = lb_box_parent(x)) {
+    /* A text's wrapper is the innermost box holding it; its box parent holds it in turn. */
+    if (lb_is_text_wrapper(owner)) {
+        w->chain_cap = w->chain_cap ? w->chain_cap : 8;
+        w->chain = lexbor_realloc(w->chain, w->chain_cap * sizeof *w->chain);
+        CHECK(w->chain != NULL, "out of memory listing the inline boxes holding one line box item");
+        w->chain[k++] = owner;
+        x = lb_box_parent(owner);
+    }
+    for (; css_computed_display_is(x, CSS_KEYWORD_INLINE); x = lb_box_parent(x)) {
         if (k == w->chain_cap) {
             w->chain_cap = w->chain_cap ? w->chain_cap * 2 : 8;
             w->chain = lexbor_realloc(w->chain, w->chain_cap * sizeof *w->chain);
@@ -995,7 +1013,7 @@ static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts
     /* The box-edges test runs last because `lb_has_nonzero_box_edges` reads used values, which crash for box
        types this engine does not lay out; asking it of a box an earlier conjunct answered for would turn a
        measured line into an abort. */
-    if (text ? kept : atom || lb_has_nonzero_box_edges(box)) w->exists = true;
+    if (text ? kept : atom || (!lb_is_text_wrapper(box) && lb_has_nonzero_box_edges(box))) w->exists = true;
     if (brk) w->breaks++;
     /* An atomic inline renders, so a line can end with one; that keeps the last conjunct from reading a forced
        break through a following image, though LB5 `LF !` already makes that unreachable. */
@@ -1162,7 +1180,7 @@ static size_t lb_collect_step(LbCollect *k)
         break;
     case LB_CHILD_TEXT:
         inline_run_walk_take(&k->walk, NULL);
-        text_run_measure_text_begin(m, parent, node, &k->text);
+        text_run_measure_text_begin(m, node, &k->text);
         k->in_text = !text_run_measure_text_done(&k->text);
         break;
     case LB_CHILD_LABEL: {
@@ -2088,6 +2106,9 @@ static CssPx lb_line_shift(LbFill *f, size_t line, lxb_dom_element_t *el)
     CssPx abs = css_px(0.0);
 
     DCHECK(line < f->n, "a baseline shift was asked of a line box the fill does not have");
+    /* A text wrapper is on its box parent's baseline, and one element's texts can be several wrappers on a
+       line. */
+    if (lb_is_text_wrapper(el)) el = lb_box_parent(el);
     if (el == f->style) return abs;
     for (k = facts[line].shift_from; k < facts[line].shift_to; k++)
         if (f->shifts.v[k].el == el) {

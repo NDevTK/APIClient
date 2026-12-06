@@ -301,8 +301,8 @@ typedef struct {
 void text_run_measure_init(TextRunMeasure *m);
 
 /* Add one text node's characters, in tree order, one code point per `step`, held between them so a caller
-   that rests can stop inside a node. Nothing else may be added to `m` until `done`. `style` is the text node's
-   parent, the inline box they are in. Nodes of one formatting context must be added in document order (§4.1.1
+   that rests can stop inside a node. Nothing else may be added to `m` until `done`. The characters' element is
+   the text node's flat-tree parent, whose computed values they have. Nodes of one formatting context must be added in document order (§4.1.1
    and [UAX14] are stated over adjacent characters). The caller has established that the run generates a box
    (CSS 2.2 §9.2.2.1 "Anonymous inline boxes", answered by core/layout/block_flow.h). */
 typedef struct {
@@ -314,8 +314,7 @@ typedef struct {
     uint32_t units;                         /* DOM code units of `src` decoded before `p` */
 } TextRunText;
 
-void text_run_measure_text_begin(TextRunMeasure *m, lxb_dom_element_t *style, const lxb_dom_node_t *text,
-                                 TextRunText *t);
+void text_run_measure_text_begin(TextRunMeasure *m, const lxb_dom_node_t *text, TextRunText *t);
 /* The same over supplied characters that are no text node: content a box generates for an element out of its
    attributes (HTML §15.4.2's Image Button alternative text). `style` is the box the characters are in; the
    `len` UTF-8 bytes at `data` are borrowed until the run is done, and the caller states how they stay valid. */

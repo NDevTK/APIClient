@@ -519,24 +519,28 @@ static void tr_text_begin(TextRunMeasure *m, lxb_dom_element_t *style, const lxb
     t->units = 0;
 }
 
-void text_run_measure_text_begin(TextRunMeasure *m, lxb_dom_element_t *style, const lxb_dom_node_t *text,
-                                 TextRunText *t)
+void text_run_measure_text_begin(TextRunMeasure *m, const lxb_dom_node_t *text, TextRunText *t)
 {
     const lxb_dom_character_data_t *cd = (const lxb_dom_character_data_t *)text;
+    lxb_dom_node_t *parent;
 
-    DCHECK(m != NULL && style != NULL && text != NULL && t != NULL,
-           "a text run was measured with no accumulator, no style element, no node or nowhere to hold it");
+    DCHECK(m != NULL && text != NULL && t != NULL,
+           "a text run was measured with no accumulator, no node or nowhere to hold it");
     DCHECK(text->type == LXB_DOM_NODE_TYPE_TEXT,
            "something that is not a TEXT node was handed to css-text-3 §4.1's white space processing. The rules "
            "are stated over character data, and CSS 2.2 §9.2's box generation makes an element a BOX rather "
            "than a run — a caller holding one is at the wrong arm of its own child walk");
-    DCHECK(text->parent == lxb_dom_interface_node(style),
-           "the element whose computed properties a text run was measured with is not the run's own parent. "
-           "css-text-3 §4.1.1 processes white space \"for each inline (including anonymous inlines)\" and "
-           "css-values-4 §6.1.1's advance measure is stated over \"the element on which it is used\", so a run "
-           "measured against another element's `font-size` and `white-space` is one document's text under "
-           "another one's typography");
-    tr_text_begin(m, style, cd->data.data, cd->data.data == NULL ? 0 : cd->data.length, t);
+    /* css-cascade-5 §1.1 "Module Interactions": "text nodes are treated as element children of their associated
+       element"; §7.2 "Inheritance": "For a [DOM] tree with shadows, inheritance operates on the flattened
+       element tree". So the run's computed values are its flat-tree parent's: a shadow host for a shadow root's
+       child, and a slot or a `contents` element where css-display-3 §2.5 splices that parent out of the box
+       tree. */
+    parent = flat_tree_parent(text);
+    DCHECK(parent != NULL && parent->type == LXB_DOM_NODE_TYPE_ELEMENT,
+           "a text node in an inline formatting context has no flat-tree parent element, so the walk that "
+           "reached it left the flat tree (core/layout/box_tree.h walks only flat-tree children)");
+    tr_text_begin(m, lxb_dom_interface_element(parent), cd->data.data, cd->data.data == NULL ? 0 : cd->data.length,
+                  t);
     t->src = text;
 }
 
