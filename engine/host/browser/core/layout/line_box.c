@@ -508,11 +508,11 @@ static bool lb_phrasing_break(TextRunMeasure *m, lxb_dom_element_t *el)
 typedef enum { LB_CHILD_PLACED = 0, LB_CHILD_TEXT, LB_CHILD_LABEL, LB_CHILD_INLINE_BOX, LB_CHILD_NOT_YET } LbChildNext;
 
 /* One member of the inline formatting context; `*node` receives the text node or inline box the answer names.
-   A wholly collapsible text node is not content: CSS 2.2 §9.2.2.1 "Anonymous inline boxes" says white space
-   that would be collapsed away "does not generate any anonymous inline boxes", and core/layout/block_flow.h
-   answers that once for every walk (core/layout/intrinsic_size.c asks the same), so this walk and §9.4.1's
-   stack agree about white space. What survives goes in unchanged: css-text-3 §4.1.1 collapses over the
-   formatting context, so the accumulator joins a run split across text nodes. */
+   Every text node is collected, white space only included: CSS 2.2 §9.2.2.1 "Anonymous inline boxes" drops
+   white space "that would subsequently be collapsed away", and inside a formatting context that is decided over
+   the whole context, by css-text-3 §4.1.1's collapsing (the accumulator joins a run split across text nodes) and
+   §4.1.2's trimming at line ends. The space in `<span></span> <span></span>` between two inline-blocks is kept.
+   block_flow.h's per-node predicate is exact only between block-level boxes, where no line holds the run. */
 static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTreeChild c, lxb_dom_node_t **node)
 {
     lxb_dom_node_t *n;
@@ -541,7 +541,6 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
     n = c.node;
     switch (n->type) {
     case LXB_DOM_NODE_TYPE_TEXT:
-        if (!block_flow_text_child_generates_box(n)) return LB_CHILD_PLACED;
         *node = n;
         return LB_CHILD_TEXT;
     case LXB_DOM_NODE_TYPE_COMMENT:
@@ -735,11 +734,10 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
    inline elements with non-zero margins, padding, or borders, and no other in-flow content … and do not end
    with a preserved newline must be treated as zero-height line boxes … and must be treated as not existing
    for any other purpose."
-   A character item is text: the only character that renders nothing is §4.1.1's surviving collapsible space,
-   and a run of only those never arrives (CSS 2.2 §9.2.2.1 "Anonymous inline boxes": "white space content that
-   would subsequently be collapsed away … does not generate any anonymous inline boxes", decided at
-   `lb_text`). Preserved white space crashes on the way here (`tr_wraps`). An atomic inline item is "other
-   in-flow content", so `<div><img alt=""></div>` has a line box even though the image is 0 by 0. */
+   A kept character is text. A collapsible space is not: §4.1.2 trims it at both ends of a line, so one left on a
+   line lies between two kept items, and `<div><span></span> </div>` has no line box. A character's element is
+   its containing box, whose edges are items of their own, so its edges are not asked of it. An atomic inline
+   item is "other in-flow content", so `<div><img alt=""></div>` has a line box even though the image is 0 by 0. */
 /* "Do not end with a preserved newline" is answered over the last item that renders. A forced break closes its
    line at the boundary after it, so it is its line's last item except at [UAX14] LB3's end of text, where the
    last line runs to the end of the collection and trailing box edges follow it; an edge renders nothing, so
@@ -970,6 +968,7 @@ static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts
     size_t i = w->i++, derived = 0;
     lxb_dom_element_t *box = text_run_measure_item_style(m, i);
     bool text = text_run_measure_item_is_text(m, i);
+    bool kept = text && text_run_measure_item_is_kept_text(m, i);
     bool brk = text_run_measure_item_is_forced_break(m, i);
     bool atom = text_run_measure_item_is_atomic(m, i);
 
@@ -990,11 +989,11 @@ static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts
     /* The box-edges test runs last because `lb_has_nonzero_box_edges` reads used values, which crash for box
        types this engine does not lay out; asking it of a box an earlier conjunct answered for would turn a
        measured line into an abort. */
-    if (text || atom || lb_has_nonzero_box_edges(box)) w->exists = true;
+    if (text ? kept : atom || lb_has_nonzero_box_edges(box)) w->exists = true;
     if (brk) w->breaks++;
     /* An atomic inline renders, so a line can end with one; that keeps the last conjunct from reading a forced
        break through a following image, though LB5 `LF !` already makes that unreachable. */
-    if (text || brk || atom) w->last_rendering = i;
+    if (kept || brk || atom) w->last_rendering = i;
     return derived;
 }
 
@@ -1007,8 +1006,11 @@ static bool lb_run_has_line_box(const TextRunMeasure *m)
 
     for (i = 0; i < m->count; i++) {
         if (text_run_measure_item_is_float(m, i) || text_run_measure_item_is_placeholder(m, i)) continue;
-        if (text_run_measure_item_is_text(m, i) || text_run_measure_item_is_atomic(m, i) ||
-            text_run_measure_item_is_forced_break(m, i) ||
+        if (text_run_measure_item_is_text(m, i)) {
+            if (text_run_measure_item_is_kept_text(m, i)) return true;
+            continue;
+        }
+        if (text_run_measure_item_is_atomic(m, i) || text_run_measure_item_is_forced_break(m, i) ||
             lb_has_nonzero_box_edges(text_run_measure_item_style(m, i)))
             return true;
     }

@@ -479,6 +479,11 @@ lxb_dom_element_t *text_run_measure_item_style(const TextRunMeasure *m, size_t i
    a forced break is not text for it (it is the next entry's conjunct). */
 bool text_run_measure_item_is_text(const TextRunMeasure *m, size_t i);
 
+/* Whether item `i` is a character css-text-3 §4.1.2 "Phase II: Trimming and Positioning" keeps at either end of a
+   line: every character but §4.1.1's surviving collapsible space. A collapsible space left on a line lies between
+   two kept items, so it never decides alone whether §9.4.2's line box exists. */
+bool text_run_measure_item_is_kept_text(const TextRunMeasure *m, size_t i);
+
 /* Whether item `i` is a forced line break: §9.4.2's "and do not end with a preserved newline", asked of a
    line's last rendering item. Separate from the text question because the section states them separately;
    folding them would make `<div><br></div>` contain no line box, which CSS 2.2 §8.3.1's collapse-through note

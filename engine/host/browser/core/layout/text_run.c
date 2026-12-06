@@ -1713,6 +1713,13 @@ bool text_run_measure_item_is_text(const TextRunMeasure *m, size_t i)
     return m->items[i].kind == TEXT_RUN_ITEM_CHAR;
 }
 
+bool text_run_measure_item_is_kept_text(const TextRunMeasure *m, size_t i)
+{
+    tr_require_answers(m);
+    DCHECK(i < m->count, "an item of a collected run was read past its end");
+    return m->items[i].kind == TEXT_RUN_ITEM_CHAR && tr_item_is_kept(&m->items[i]);
+}
+
 bool text_run_measure_item_is_forced_break(const TextRunMeasure *m, size_t i)
 {
     tr_require_answers(m);

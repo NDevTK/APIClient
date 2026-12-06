@@ -334,9 +334,8 @@ static IsChildNext is_child(TextRunMeasure *m, IsFloats *fl, lxb_dom_element_t *
     n = c.node;
     switch (n->type) {
     case LXB_DOM_NODE_TYPE_TEXT:
-        /* CSS 2.2 §9.2.2.1 "Anonymous inline boxes": collapsible white space "does not generate any anonymous
-           inline boxes". core/layout/block_flow.h answers that for every walk. */
-        if (!block_flow_text_child_generates_box(n)) return IS_CHILD_PLACED;
+        /* Every text node, as core/layout/line_box.c's `lb_child` collects it: inside a formatting context,
+           CSS 2.2 §9.2.2.1's collapsed-away white space is css-text-3 §4.1.1's and §4.1.2's to decide. */
         *node = n;
         return IS_CHILD_TEXT;
     case LXB_DOM_NODE_TYPE_COMMENT:
