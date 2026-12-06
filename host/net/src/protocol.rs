@@ -1,4 +1,4 @@
-//! The network process protocol, version 2: one frame per message over a pipe, a u32 little-endian payload
+//! The network process protocol, version 3: one frame per message over a pipe, a u32 little-endian payload
 //! length and the payload. A payload is the magic `ACNP`, the version as a u16, a kind byte and the kind's
 //! fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every zone message
 //! is answered by exactly one process message carrying its id; sends are answered as their transfers end, in
@@ -11,7 +11,7 @@
 use crate::{Header, Protocol, Reply, Request, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 
 /// The largest payload either side writes or reads; a reply body above it is a network error.
 pub const MAX_PAYLOAD: usize = 1 << 30;
@@ -19,11 +19,13 @@ pub const MAX_PAYLOAD: usize = 1 << 30;
 /// A message from the zone to the network process.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ToProcess {
-    /// Sends `request` in the partition `partition` (the top-level site its connections belong to).
+    /// Sends `request` in the partition `partition` (the top-level site its connections belong to), its
+    /// connections made through `proxy` (curl's CURLOPT_PROXY spelling) or straight to the URL's host.
     Send {
         id: u64,
         partition: String,
         request: Request,
+        proxy: Option<String>,
     },
     /// Test endpoints only: resolves `host:port:address` in `partition` (curl's CURLOPT_RESOLVE syntax).
     TestEndpoint {
@@ -181,10 +183,18 @@ impl ToProcess {
                 id,
                 partition,
                 request: r,
+                proxy,
             } => {
                 let mut w = Writer::new(SEND);
                 w.u64(*id);
                 w.bytes(partition.as_bytes());
+                match proxy {
+                    Some(p) => {
+                        w.u8(1);
+                        w.bytes(p.as_bytes());
+                    }
+                    None => w.u8(0),
+                }
                 w.bytes(r.method.as_bytes());
                 w.bytes(r.url.as_bytes());
                 w.headers(&r.headers);
@@ -218,6 +228,11 @@ impl ToProcess {
             SEND => {
                 let id = r.u64()?;
                 let partition = r.string()?;
+                let proxy = match r.u8()? {
+                    0 => None,
+                    1 => Some(r.string()?),
+                    b => return Err(Malformed(format!("a proxy flag of {b}"))),
+                };
                 let method = r.string()?;
                 let url = r.string()?;
                 let headers = r.headers()?;
@@ -237,6 +252,7 @@ impl ToProcess {
                         body,
                         priority_weight,
                     },
+                    proxy,
                 }
             }
             TEST_ENDPOINT => ToProcess::TestEndpoint {
@@ -380,6 +396,7 @@ mod tests {
                     body: Some(b"\0body".to_vec()),
                     priority_weight: 220,
                 },
+                proxy: Some("http://127.0.0.1:3128".into()),
             },
             ToProcess::TestEndpoint {
                 id: 8,

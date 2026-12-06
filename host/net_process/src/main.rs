@@ -121,8 +121,9 @@ fn serve(chan: &Channel, stack: &mut stack::Stack, messages: &mpsc::Receiver<Opt
                     id,
                     partition,
                     request,
+                    proxy,
                 })) => {
-                    if let Err(error) = stack.start(id, partition, &request) {
+                    if let Err(error) = stack.start(id, partition, &request, proxy.as_deref()) {
                         answer(FromProcess::Error { id, error });
                     }
                 }

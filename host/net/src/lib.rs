@@ -5,9 +5,10 @@
 //! (host/src/fetch.rs) is its caller.
 
 pub mod protocol;
+pub mod proxy;
 
 use std::collections::BTreeSet;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
@@ -94,6 +95,8 @@ pub struct NetProcess {
     answered: bool,
     /// Why the process is no longer trusted to answer, once it broke the protocol or ended.
     broken: Option<String>,
+    /// Which proxy each send's connections go through, decided here from this process's environment.
+    proxies: proxy::ProxyConfig,
 }
 
 impl NetProcess {
@@ -132,9 +135,9 @@ impl NetProcess {
         ca_bundle: &Path,
         extra: &[&OsStr],
     ) -> Result<NetProcess, Refused> {
+        let proxies = proxy::ProxyConfig::from_env(|n| std::env::var(n).ok())
+            .map_err(|why| Refused(format!("the proxy configuration: {why}")))?;
         let (chan, child_end) = apiclient_sandbox::channel();
-        let env = proxy_env();
-        let env_refs: Vec<&OsStr> = env.iter().map(OsString::as_os_str).collect();
         let mut args = vec![
             binary.as_os_str(),
             OsStr::new("--ca-bundle"),
@@ -145,7 +148,7 @@ impl NetProcess {
             role: Role::Network,
             program: binary,
             args: &args,
-            env: &env_refs,
+            env: &[],
             read: &[ca_bundle],
             channel: child_end,
         })?;
@@ -156,6 +159,7 @@ impl NetProcess {
             out: BTreeSet::new(),
             answered: false,
             broken: None,
+            proxies,
         })
     }
 
@@ -200,10 +204,15 @@ impl NetProcess {
         }
         let id = self.next_id;
         self.next_id += 1;
+        let proxy = match self.proxies.route(&request.url) {
+            proxy::Route::Direct => None,
+            proxy::Route::Proxy(p) => Some(p),
+        };
         let m = ToProcess::Send {
             id,
             partition: partition.to_owned(),
             request: request.clone(),
+            proxy,
         };
         self.peer
             .as_ref()
@@ -360,29 +369,4 @@ impl NetProcess {
         );
         self.record_once();
     }
-}
-
-/// The proxy configuration curl reads (curl(1) ENVIRONMENT), each variable as this process's environment spells
-/// its name: the network process's environment is nothing else, and curl reads the lower-case name of each before
-/// the upper-case one. Matching the spelled names, never looking each name up, passes one entry per variable
-/// where names ignore case (Windows).
-fn proxy_env() -> Vec<OsString> {
-    const NAMES: &[&str] = &[
-        "http_proxy",
-        "HTTP_PROXY",
-        "https_proxy",
-        "HTTPS_PROXY",
-        "all_proxy",
-        "ALL_PROXY",
-        "no_proxy",
-        "NO_PROXY",
-    ];
-    std::env::vars_os()
-        .filter(|(n, _)| NAMES.iter().any(|m| n == m))
-        .map(|(mut e, v)| {
-            e.push("=");
-            e.push(v);
-            e
-        })
-        .collect()
 }

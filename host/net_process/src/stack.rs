@@ -407,6 +407,7 @@ struct Transfer {
     id: u64,
     easy: Easy,
     _url: CString,
+    _proxy: CString,
     _method: CString,
     _lines: Vec<CString>,
     _order: CString,
@@ -424,9 +425,15 @@ impl Drop for Transfer {
 }
 
 impl Transfer {
-    /// The send `id` of `r` in `partition`, its handle configured and not yet added to a multi handle, or the
-    /// refusal of a request HTTP cannot carry.
-    fn new(ca: &CStr, partition: &Partition, id: u64, r: &Request) -> Result<Transfer, SendError> {
+    /// The send `id` of `r` in `partition` through the zone's `proxy`, its handle configured and not yet added
+    /// to a multi handle, or the refusal of a request HTTP cannot carry.
+    fn new(
+        ca: &CStr,
+        partition: &Partition,
+        id: u64,
+        r: &Request,
+        proxy: Option<&str>,
+    ) -> Result<Transfer, SendError> {
         assert!(
             (1..=256).contains(&r.priority_weight),
             "an HTTP/2 weight is 1 to 256 (RFC 9113 §6.2 HEADERS), and the zone computed {}",
@@ -545,6 +552,11 @@ impl Transfer {
         let mut c = Box::<Collect>::default();
         let collect: *mut Collect = &mut *c;
         easy.set_ptr(curl::CURLOPT_URL, url.as_ptr().cast());
+        // The zone decided the route; an empty proxy and an empty bypass list stop curl consulting an
+        // environment of its own for either.
+        let proxy = CString::new(proxy.unwrap_or_default()).expect("the zone's proxy holds no NUL");
+        easy.set_ptr(curl::CURLOPT_PROXY, proxy.as_ptr().cast());
+        easy.set_static_str(curl::CURLOPT_NOPROXY, c"");
         let version = if cleartext {
             curl::CURL_HTTP_VERSION_1_1
         } else {
@@ -588,6 +600,7 @@ impl Transfer {
             id,
             easy,
             _url: url,
+            _proxy: proxy,
             _method: method,
             _lines: lines,
             _order: order,
@@ -705,10 +718,17 @@ impl Stack {
             .endpoint_for_test(host_port_address);
     }
 
-    /// Starts the send `id` of `r` in `partition`; Err answers a request HTTP cannot carry, which never leaves.
-    pub fn start(&mut self, id: u64, partition: String, r: &Request) -> Result<(), SendError> {
+    /// Starts the send `id` of `r` in `partition` through the zone's `proxy`; Err answers a request HTTP cannot
+    /// carry, which never leaves.
+    pub fn start(
+        &mut self,
+        id: u64,
+        partition: String,
+        r: &Request,
+        proxy: Option<&str>,
+    ) -> Result<(), SendError> {
         let ca = self.ca.clone();
-        let t = Transfer::new(&ca, self.partition(partition), id, r)?;
+        let t = Transfer::new(&ca, self.partition(partition), id, r, proxy)?;
         // SAFETY: both handles are live; the easy handle is in no multi handle yet.
         let rc = unsafe { curl::curl_multi_add_handle(self.multi.as_ptr(), t.easy.h.as_ptr()) };
         assert!(
