@@ -1,10 +1,7 @@
-//! A client connection (BoringSSL's SSL from ssl/ssl_lib.cc) over a byte stream the caller owns, and its
-//! handshake driver, ssl/handshake.cc's ssl_run_handshake: the caller hands in what the socket read and writes
-//! out what the connection flushed.
-//!
-//! Named residual. Not covered: application data after the handshake and the post-handshake messages it
-//! carries (NewSessionTicket, KeyUpdate), SSL_read and SSL_write. Next diff: those, with tickets handed out as
-//! zone state. Absence shows as a completed connection that cannot yet carry a request.
+//! A client connection (BoringSSL's SSL from ssl/ssl_lib.cc) over a byte stream the caller owns: its handshake
+//! driver (ssl/handshake.cc's ssl_run_handshake), application data in both directions with the post-handshake
+//! messages read among it, and shutdown. The caller hands in what the socket read and writes out what the
+//! connection flushed; sessions from NewSessionTickets are handed out for the zone, which keeps them.
 
 use rand_core::CryptoRng;
 
@@ -13,7 +10,10 @@ use super::handshake::{SslHandshake, Wait};
 use super::handshake_client::ssl_client_handshake;
 use super::ssl_config::{SslConfig, SslContextConfig};
 use super::ssl_session::SslSession;
-use super::tls_record::{Open, Reason, SSL3_AL_FATAL, Ssl3State, SslError};
+use super::tls_record::{
+    Open, Reason, SSL_AD_CLOSE_NOTIFY, SSL3_AL_FATAL, SSL3_AL_WARNING, Ssl3State, SslError,
+};
+use super::tls13_both::tls13_post_handshake;
 
 /// What SSL_do_handshake answered when it did not fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +24,16 @@ pub enum HandshakeStatus {
     /// choice, so the connection fails as Chrome's does, ERR_SSL_CLIENT_AUTH_CERT_NEEDED.
     WantClientCertificate,
     Complete,
+}
+
+/// What SSL_read answered when it did not fail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadStatus {
+    /// One record's application data.
+    Data(Vec<u8>),
+    WantRead,
+    /// The peer's close_notify (SSL_ERROR_ZERO_RETURN): no more data will come.
+    CloseNotify,
 }
 
 /// SSL for a client.
@@ -37,6 +47,8 @@ pub struct Ssl {
     output: Vec<u8>,
     /// The first fatal error, which every later call answers (hs->error, ssl_set_read_error).
     error: Option<SslError>,
+    /// Sessions from NewSessionTickets not yet taken (the new_session_cb Chrome's session cache receives).
+    new_sessions: Vec<SslSession>,
 }
 
 impl Ssl {
@@ -70,6 +82,7 @@ impl Ssl {
             read_buffer: Vec::new(),
             output: Vec::new(),
             error: None,
+            new_sessions: Vec::new(),
         }
     }
 
@@ -91,6 +104,70 @@ impl Ssl {
     /// The session the completed handshake established (SSL_get_session).
     pub fn session(&self) -> Option<&SslSession> {
         self.s3.established_session.as_ref()
+    }
+
+    /// The sessions NewSessionTickets made since the last call, for the zone's session cache.
+    pub fn take_new_sessions(&mut self) -> Vec<SslSession> {
+        std::mem::take(&mut self.new_sessions)
+    }
+
+    /// SSL_read through ssl_read_impl once the handshake completed: post-handshake messages as they
+    /// complete, then the next record's application data. A record with no data to return (an empty record, a handshake
+    /// fragment, a skipped alert) is consumed and the next one read.
+    pub fn read(&mut self) -> Result<ReadStatus, SslError> {
+        if let Some(e) = self.error {
+            return Err(e);
+        }
+        assert!(self.hs.is_none(), "SSL_read follows a completed handshake");
+        loop {
+            if let Some(msg) = self.s3.get_message() {
+                if let Err(e) = tls13_post_handshake(&mut self.s3, &msg, &mut self.new_sessions) {
+                    return Err(self.fail(e));
+                }
+                self.s3.next_message();
+                continue;
+            }
+            match self.s3.open_app_data(&self.read_buffer) {
+                Open::Partial(_) => return Ok(ReadStatus::WantRead),
+                Open::Discard(n) => {
+                    self.read_buffer.drain(..n);
+                }
+                Open::Success(n, data) => {
+                    self.read_buffer.drain(..n);
+                    self.s3.key_update_count = 0;
+                    return Ok(ReadStatus::Data(data));
+                }
+                Open::CloseNotify(n) => {
+                    self.read_buffer.drain(..n);
+                    return Ok(ReadStatus::CloseNotify);
+                }
+                Open::Error(e) => return Err(self.fail(e)),
+            }
+        }
+    }
+
+    /// SSL_write once the handshake completed: any queued handshake flight (a KeyUpdate acknowledgment) and
+    /// then `data` as application data records, all flushed. A write clears key_update_pending.
+    pub fn write(&mut self, data: &[u8]) -> Result<(), SslError> {
+        if let Some(e) = self.error {
+            return Err(e);
+        }
+        assert!(self.hs.is_none(), "SSL_write follows a completed handshake");
+        if let Err(e) = self.s3.write_app_data(data) {
+            return Err(self.fail(e));
+        }
+        self.s3.key_update_pending = false;
+        self.output.extend(self.s3.take_output());
+        Ok(())
+    }
+
+    /// SSL_shutdown's first stage: a close_notify after anything queued, flushed. During a handshake nothing
+    /// is sent, as BoringSSL's shutdown silently succeeds there.
+    pub fn shutdown(&mut self) {
+        if self.hs.is_none() {
+            self.s3.send_alert(SSL3_AL_WARNING, SSL_AD_CLOSE_NOTIFY);
+            self.output.extend(self.s3.take_output());
+        }
     }
 
     /// Fails the connection with `e`: its alert, if any, is the last record flushed.
@@ -167,6 +244,10 @@ mod tests {
     use crate::ssl::extensions::{K_NUM_EXTENSIONS, tls_extension_find};
     use crate::ssl::key_share::SslKeyShare;
     use crate::ssl::ssl_aead_ctx::{SslAeadContext, TLS1_3_AES_128_GCM_SHA256};
+    use crate::ssl::ssl_config::TLS1_3_VERSION;
+    use crate::ssl::ssl_session::{
+        SSL_DEFAULT_SESSION_AUTH_TIMEOUT, SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT,
+    };
     use crate::ssl::ssl_transcript::SslTranscript;
     use crate::ssl::test_vector;
     use crate::ssl::tls_record::{
@@ -178,6 +259,7 @@ mod tests {
         CLIENT_HANDSHAKE_TRAFFIC, Digest, EXPORTER_MASTER, KeySchedule, SERVER_HANDSHAKE_TRAFFIC,
         traffic_key, verify_data,
     };
+    use crate::ssl::tls13_enc::{Direction, tls13_rotate_traffic_key, tls13_set_traffic_key};
     use rsa::BoxedUint;
     use sha2::Digest as _;
 
@@ -743,6 +825,193 @@ mod tests {
         );
         assert_eq!(
             run(24, true),
+            Err(SslError::alert(
+                Reason::UNEXPECTED_MESSAGE,
+                SSL_AD_UNEXPECTED_MESSAGE
+            ))
+        );
+    }
+
+    /// A connection in RFC 8448 §3's state after its handshake: TLS 1.3 with TLS_AES_128_GCM_SHA256, the RFC's
+    /// application traffic secrets and resumption master secret.
+    fn rfc_established() -> Ssl {
+        let mut ssl = connect(rfc_hello());
+        ssl.s3.set_version(TLS1_3_VERSION);
+        ssl.s3.established_session = Some(SslSession {
+            ssl_version: TLS1_3_VERSION,
+            cipher: TLS1_3_AES_128_GCM_SHA256,
+            secret: rfc("resumption_master_secret"),
+            timeout: SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT,
+            auth_timeout: SSL_DEFAULT_SESSION_AUTH_TIMEOUT,
+            ..SslSession::default()
+        });
+        let cipher = TLS1_3_AES_128_GCM_SHA256;
+        tls13_set_traffic_key(
+            &mut ssl.s3,
+            Direction::Seal,
+            cipher,
+            &rfc("client_application_traffic_secret"),
+        )
+        .unwrap();
+        tls13_set_traffic_key(
+            &mut ssl.s3,
+            Direction::Open,
+            cipher,
+            &rfc("server_application_traffic_secret"),
+        )
+        .unwrap();
+        ssl.s3.on_handshake_complete();
+        ssl.hs = None;
+        ssl
+    }
+
+    /// RFC 8448 §3 after the handshake, byte for byte: the server's NewSessionTicket becomes a session whose PSK
+    /// is the RFC's, its lifetime capped at the ticket's 30 seconds and its max_early_data 1024; the server's
+    /// application data reads as the RFC's payload and its close_notify ends the reads; the client's payload
+    /// writes as the RFC's record and its close_notify as the RFC's alert record.
+    #[test]
+    fn rfc8448_application_data_and_ticket() {
+        let mut ssl = rfc_established();
+        for name in [
+            "server_ticket_record",
+            "server_application_record",
+            "server_alert_record",
+        ] {
+            ssl.provide_input(&test_vector(RECORDS, name));
+        }
+        assert_eq!(
+            ssl.read(),
+            Ok(ReadStatus::Data(test_vector(
+                RECORDS,
+                "server_application_payload"
+            )))
+        );
+        let sessions = ssl.take_new_sessions();
+        assert_eq!(sessions.len(), 1);
+        let session = &sessions[0];
+        assert_eq!(session.secret, rfc("ticket_psk"));
+        let nst = rfc("new_session_ticket");
+        assert_eq!(
+            session.ticket,
+            nst[4 + 4 + 4 + 1 + 2 + 2..4 + 4 + 4 + 1 + 2 + 2 + 0xb2]
+        );
+        assert_eq!(
+            (
+                session.timeout,
+                session.ticket_age_add,
+                session.ticket_max_early_data
+            ),
+            (30, 0xfad6aac5, 1024)
+        );
+        assert_eq!(
+            session.session_id,
+            sha2::Sha256::digest(&session.ticket).to_vec()
+        );
+        assert_eq!(ssl.read(), Ok(ReadStatus::CloseNotify));
+        ssl.write(&rfc("client_application_payload")).unwrap();
+        assert_eq!(ssl.take_output(), rfc("client_application_record"));
+        ssl.shutdown();
+        assert_eq!(ssl.take_output(), rfc("client_alert_record"));
+    }
+
+    /// RFC 8446 §4.6.3: a KeyUpdate that requests one advances the read key, and the client's answer goes out
+    /// under the old write key before its next data under the new one; 33 updates without data end the
+    /// connection; any other post-handshake message is unexpected.
+    #[test]
+    fn key_update() {
+        let cipher = TLS1_3_AES_128_GCM_SHA256;
+        let mut server = Ssl3State::new();
+        server.set_version(TLS1_3_VERSION);
+        server.established_session = Some(SslSession {
+            cipher,
+            ..SslSession::default()
+        });
+        tls13_set_traffic_key(
+            &mut server,
+            Direction::Seal,
+            cipher,
+            &rfc("server_application_traffic_secret"),
+        )
+        .unwrap();
+        tls13_set_traffic_key(
+            &mut server,
+            Direction::Open,
+            cipher,
+            &rfc("client_application_traffic_secret"),
+        )
+        .unwrap();
+        server.on_handshake_complete();
+
+        let mut ssl = rfc_established();
+        server.add_message(&[24, 0, 0, 1, 1]).unwrap();
+        tls13_rotate_traffic_key(&mut server, Direction::Seal).unwrap();
+        server.write_app_data(b"after").unwrap();
+        ssl.provide_input(&server.take_output());
+        assert_eq!(ssl.read(), Ok(ReadStatus::Data(b"after".to_vec())));
+        assert!(
+            ssl.take_output().is_empty(),
+            "the answer waits for the next write"
+        );
+        ssl.write(b"reply").unwrap();
+        let out = ssl.take_output();
+        let Open::Success(n, ()) = server.open_handshake(&out) else {
+            panic!()
+        };
+        assert_eq!(
+            server.get_message().map(|m| m.raw),
+            Some(vec![24, 0, 0, 1, 0])
+        );
+        server.next_message();
+        tls13_rotate_traffic_key(&mut server, Direction::Open).unwrap();
+        assert_eq!(
+            server.open_app_data(&out[n..]),
+            Open::Success(out.len() - n, b"reply".to_vec())
+        );
+
+        let mut ssl = rfc_established();
+        let mut server = Ssl3State::new();
+        server.set_version(TLS1_3_VERSION);
+        server.established_session = Some(SslSession {
+            cipher,
+            ..SslSession::default()
+        });
+        tls13_set_traffic_key(
+            &mut server,
+            Direction::Seal,
+            cipher,
+            &rfc("server_application_traffic_secret"),
+        )
+        .unwrap();
+        server.on_handshake_complete();
+        for _ in 0..33 {
+            server.add_message(&[24, 0, 0, 1, 0]).unwrap();
+            tls13_rotate_traffic_key(&mut server, Direction::Seal).unwrap();
+        }
+        ssl.provide_input(&server.take_output());
+        assert_eq!(
+            ssl.read(),
+            Err(SslError::alert(
+                Reason::TOO_MANY_KEY_UPDATES,
+                SSL_AD_UNEXPECTED_MESSAGE
+            ))
+        );
+
+        let mut ssl = rfc_established();
+        let mut server = Ssl3State::new();
+        server.set_version(TLS1_3_VERSION);
+        tls13_set_traffic_key(
+            &mut server,
+            Direction::Seal,
+            cipher,
+            &rfc("server_application_traffic_secret"),
+        )
+        .unwrap();
+        server.on_handshake_complete();
+        server.add_message(&[13, 0, 0, 0]).unwrap();
+        server.flush().unwrap();
+        ssl.provide_input(&server.take_output());
+        assert_eq!(
+            ssl.read(),
             Err(SslError::alert(
                 Reason::UNEXPECTED_MESSAGE,
                 SSL_AD_UNEXPECTED_MESSAGE

@@ -42,3 +42,10 @@ path = "fuzz_targets/tls13_client.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tls13_post_handshake"
+path = "fuzz_targets/tls13_post_handshake.rs"
+test = false
+doc = false
+bench = false

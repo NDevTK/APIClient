@@ -8,6 +8,8 @@
 //! tickets as zone state. Absent verification shows as a handshake completing with a certificate Chrome
 //! refuses, which is why the switch commit waits on G2.
 
+use sha2::Digest as _;
+
 use super::bytestring::Cbs;
 use super::client_hello::{HelloInputs, ext};
 use super::extensions::{
@@ -18,11 +20,13 @@ use super::handshake::{
     SslExtension, SslHandshake, Tls13State, Wait, ssl_check_message_type, ssl_parse_extensions,
 };
 use super::handshake_client::{ParsedServerHello, parse_server_hello_tls13};
-use super::ssl_aead_ctx::SslAeadContext;
+use super::s3_both::SslMessage;
 use super::ssl_config::TLS1_3_VERSION;
-use super::ssl_session::SslSession;
+use super::ssl_session::{
+    SSL_DEFAULT_SESSION_AUTH_TIMEOUT, SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT, SslSession,
+};
 use super::tls_record::{
-    Reason, RecordCipher, SSL_AD_DECODE_ERROR, SSL_AD_ILLEGAL_PARAMETER, SSL_AD_MISSING_EXTENSION,
+    Reason, SSL_AD_DECODE_ERROR, SSL_AD_ILLEGAL_PARAMETER, SSL_AD_MISSING_EXTENSION,
     SSL_AD_UNEXPECTED_MESSAGE, Ssl3State, SslError,
 };
 use super::tls13_both::{
@@ -32,8 +36,9 @@ use super::tls13_both::{
     tls13_process_certificate, tls13_process_certificate_verify, tls13_process_finished,
 };
 use super::tls13_enc::{
-    CLIENT_APPLICATION_TRAFFIC, CLIENT_HANDSHAKE_TRAFFIC, Digest, EXPORTER_MASTER, KeySchedule,
-    RESUMPTION_MASTER, SERVER_APPLICATION_TRAFFIC, SERVER_HANDSHAKE_TRAFFIC, traffic_key,
+    CLIENT_APPLICATION_TRAFFIC, CLIENT_HANDSHAKE_TRAFFIC, Direction, EXPORTER_MASTER, KeySchedule,
+    RESUMPTION_MASTER, SERVER_APPLICATION_TRAFFIC, SERVER_HANDSHAKE_TRAFFIC, session_psk,
+    tls13_digest, tls13_set_traffic_key,
 };
 
 /// RFC 9849 §7.2: the ECH acceptance signal's length in a HelloRetryRequest's encrypted_client_hello.
@@ -41,26 +46,6 @@ const ECH_CONFIRMATION_SIGNAL_LEN: usize = 8;
 
 fn decode_error() -> SslError {
     SslError::alert(Reason::DECODE_ERROR, SSL_AD_DECODE_ERROR)
-}
-
-/// ssl_get_handshake_digest for a TLS 1.3 suite (RFC 8446 §B.4): SHA-384 for TLS_AES_256_GCM_SHA384.
-fn handshake_digest(cipher: u16) -> Digest {
-    if cipher == super::ssl_aead_ctx::TLS1_3_AES_256_GCM_SHA384 {
-        Digest::Sha384
-    } else {
-        Digest::Sha256
-    }
-}
-
-/// tls13_set_traffic_key's record protection for `secret` under the negotiated suite.
-fn traffic_cipher(hs: &SslHandshake, secret: &[u8]) -> RecordCipher {
-    let cipher = hs.new_cipher.expect("keys follow the suite's choice");
-    let (key, iv) = traffic_key(
-        handshake_digest(cipher),
-        secret,
-        SslAeadContext::key_len(cipher),
-    );
-    RecordCipher::Tls13(SslAeadContext::tls13(cipher, &key, &iv))
 }
 
 /// check_ech_confirmation for a client that offered no ECHConfig (ECH GREASE or none): nothing is accepted,
@@ -102,7 +87,7 @@ fn do_read_hello_retry_request(
     hs.new_cipher = Some(server_hello.cipher_suite);
     let is_hrr = server_hello.is_hello_retry_request();
     hs.transcript
-        .init_hash(handshake_digest(server_hello.cipher_suite));
+        .init_hash(tls13_digest(server_hello.cipher_suite));
     if is_hrr {
         hs.transcript.update_for_hello_retry_request();
     }
@@ -250,12 +235,15 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
         ));
     };
 
+    // ssl_get_new_session: TLS 1.3 tickets authenticate, so they live longer than TLS 1.2's.
     hs.new_session = Some(SslSession {
         ssl_version: TLS1_3_VERSION,
         cipher,
+        timeout: SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT,
+        auth_timeout: SSL_DEFAULT_SESSION_AUTH_TIMEOUT,
         ..SslSession::default()
     });
-    let digest = handshake_digest(cipher);
+    let digest = tls13_digest(cipher);
     let mut key_schedule = KeySchedule::new(digest, None);
     let shared_secret = ssl_ext_key_share_parse_serverhello(hs, key_share)?;
     key_schedule.advance(&shared_secret);
@@ -265,8 +253,8 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
     hs.client_handshake_secret = key_schedule.derive_secret(CLIENT_HANDSHAKE_TRAFFIC, &hash);
     hs.server_handshake_secret = key_schedule.derive_secret(SERVER_HANDSHAKE_TRAFFIC, &hash);
     hs.key_schedule = Some(key_schedule);
-    s3.set_write_state(traffic_cipher(hs, &hs.client_handshake_secret))?;
-    s3.set_read_state(traffic_cipher(hs, &hs.server_handshake_secret))?;
+    tls13_set_traffic_key(s3, Direction::Seal, cipher, &hs.client_handshake_secret)?;
+    tls13_set_traffic_key(s3, Direction::Open, cipher, &hs.server_handshake_secret)?;
     s3.next_message();
     hs.tls13_state = Tls13State::ReadEncryptedExtensions;
     Ok(Wait::Ok)
@@ -466,8 +454,9 @@ fn do_complete_second_flight(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Resul
     let finished = tls13_finished_message(hs);
     hs.transcript.update(&finished);
     s3.add_message(&finished)?;
-    s3.set_write_state(traffic_cipher(hs, &hs.client_traffic_secret_0))?;
-    s3.set_read_state(traffic_cipher(hs, &hs.server_traffic_secret_0))?;
+    let cipher = hs.new_cipher.expect("chosen at ServerHello");
+    tls13_set_traffic_key(s3, Direction::Seal, cipher, &hs.client_traffic_secret_0)?;
+    tls13_set_traffic_key(s3, Direction::Open, cipher, &hs.server_traffic_secret_0)?;
     let hash = hs.transcript.get_hash();
     let secret = hs
         .key_schedule
@@ -503,3 +492,77 @@ pub fn tls13_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Resu
         }
     }
 }
+
+/// tls13_create_session_with_ticket (RFC 8446 §4.6.1 New Session Ticket Message): the established session with
+/// the ticket's fields, its lifetime capped by the server's, and its PSK derived from the resumption master
+/// secret and the ticket's nonce. early_data's max size and tls_flags' resumption across names are read; other
+/// extensions are ignored, as a NewSessionTicket's may be.
+pub fn tls13_create_session_with_ticket(
+    s3: &Ssl3State,
+    msg: &SslMessage,
+) -> Result<SslSession, SslError> {
+    let mut session = s3
+        .established_session
+        .clone()
+        .expect("a ticket follows the handshake");
+    let mut body = Cbs::new(msg.body());
+    let (Some(server_timeout), Some(ticket_age_add), Some(nonce), Some(ticket), Some(extensions)) = (
+        body.get_u32(),
+        body.get_u32(),
+        body.get_u8_length_prefixed(),
+        body.get_u16_length_prefixed(),
+        body.get_u16_length_prefixed(),
+    ) else {
+        return Err(decode_error());
+    };
+    if ticket.is_empty() || !body.is_empty() {
+        return Err(decode_error());
+    }
+    session.timeout = session.timeout.min(server_timeout);
+    session.ticket_age_add = ticket_age_add;
+    session.ticket = ticket.data().to_vec();
+    session.secret = session_psk(tls13_digest(session.cipher), &session.secret, nonce.data());
+
+    let [early_data, flags] = ssl_parse_extensions(
+        extensions,
+        [
+            SslExtension::new(EXT_EARLY_DATA),
+            SslExtension::new(EXT_TLS_FLAGS),
+        ],
+        true,
+    )?;
+    if let Some(mut data) = early_data {
+        session.ticket_max_early_data = data.get_u32().ok_or_else(decode_error)?;
+        if !data.is_empty() {
+            return Err(decode_error());
+        }
+    }
+    if let Some(data) = flags {
+        // ssl_parse_flags_extension_request: a non-empty little-endian bit string with no trailing zero byte;
+        // flags this client does not know are ignored in a request.
+        let mut copy = data;
+        let bits = copy.get_u8_length_prefixed().ok_or_else(decode_error)?;
+        if !copy.is_empty() || bits.is_empty() {
+            return Err(decode_error());
+        }
+        if bits.data().last() == Some(&0) {
+            return Err(SslError::alert(
+                Reason::DECODE_ERROR,
+                SSL_AD_ILLEGAL_PARAMETER,
+            ));
+        }
+        let mut padded = [0u8; 4];
+        let n = bits.len().min(4);
+        padded[..n].copy_from_slice(&bits.data()[..n]);
+        session.is_resumable_across_names =
+            u32::from_le_bytes(padded) & K_SSL_FLAG_RESUMPTION_ACROSS_NAMES != 0;
+    }
+    session.session_id = sha2::Sha256::digest(&session.ticket).to_vec();
+    Ok(session)
+}
+
+/// The early_data and tls_flags (draft-ietf-tls-tlsflags) codepoints, and the flag bit that marks a ticket
+/// resumable on other names (kSSLFlagResumptionAcrossNames).
+const EXT_EARLY_DATA: u16 = 42;
+const EXT_TLS_FLAGS: u16 = 62;
+const K_SSL_FLAG_RESUMPTION_ACROSS_NAMES: u32 = 1 << 8;

@@ -88,6 +88,7 @@ pub enum Reason {
     PROTOCOL_IS_SHUTDOWN,
     SECOND_SERVERHELLO_VERSION_MISMATCH,
     TOO_MANY_EMPTY_FRAGMENTS,
+    TOO_MANY_KEY_UPDATES,
     TOO_MANY_WARNING_ALERTS,
     UNCOMPRESSED_CERT_TOO_LARGE,
     UNEXPECTED_EXTENSION,
@@ -188,6 +189,13 @@ pub struct Ssl3State {
     pub(super) used_hello_retry_request: bool,
     pub(super) exporter_secret: Vec<u8>,
     pub(super) established_session: Option<super::ssl_session::SslSession>,
+    /// TLS 1.3's current traffic secret in each direction, which a KeyUpdate advances.
+    pub(super) read_traffic_secret: Vec<u8>,
+    pub(super) write_traffic_secret: Vec<u8>,
+    /// Consecutive KeyUpdates read without application data between them (kMaxKeyUpdates bounds them), and
+    /// whether a KeyUpdate this side sent awaits the next write, which suppresses another acknowledgment.
+    pub(super) key_update_count: u8,
+    pub(super) key_update_pending: bool,
 }
 
 impl Default for Ssl3State {
@@ -216,6 +224,10 @@ impl Ssl3State {
             used_hello_retry_request: false,
             exporter_secret: Vec::new(),
             established_session: None,
+            read_traffic_secret: Vec::new(),
+            write_traffic_secret: Vec::new(),
+            key_update_count: 0,
+            key_update_pending: false,
         }
     }
 

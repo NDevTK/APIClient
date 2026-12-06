@@ -12,11 +12,13 @@ use super::s3_both::SslMessage;
 use super::ssl_cert::{KeyUsage, KeyUsageError, ssl_cert_check_key_usage, ssl_cert_parse_pubkey};
 use super::ssl_config::TLS1_3_VERSION;
 use super::ssl_privkey::{VERIFY_PREFS, ssl_pkey_supports_algorithm, ssl_public_key_verify};
+use super::ssl_session::SslSession;
 use super::tls_record::{
     Reason, SSL_AD_CERTIFICATE_REQUIRED, SSL_AD_DECODE_ERROR, SSL_AD_DECRYPT_ERROR,
-    SSL_AD_ILLEGAL_PARAMETER, SslError,
+    SSL_AD_ILLEGAL_PARAMETER, SSL_AD_UNEXPECTED_MESSAGE, Shutdown, Ssl3State, SslError,
 };
-use super::tls13_enc::verify_data;
+use super::tls13_client::tls13_create_session_with_ticket;
+use super::tls13_enc::{Direction, tls13_rotate_traffic_key, verify_data};
 
 /// RFC 8446 §4 HandshakeType values.
 pub const SSL3_MT_NEW_SESSION_TICKET: u8 = 4;
@@ -313,4 +315,70 @@ pub fn tls13_empty_certificate_message() -> Vec<u8> {
         c.add_u8(0);
         c.add_u24_length_prefixed(|_| {});
     })
+}
+
+/// RFC 8446 §4 HandshakeType key_update and §4.6.3's KeyUpdateRequest values, and the consecutive KeyUpdates
+/// read before the connection ends (kMaxKeyUpdates), so a peer cannot keep the reader busy without data.
+pub const SSL3_MT_KEY_UPDATE: u8 = 24;
+const SSL_KEY_UPDATE_NOT_REQUESTED: u8 = 0;
+const SSL_KEY_UPDATE_REQUESTED: u8 = 1;
+const K_MAX_KEY_UPDATES: u8 = 32;
+
+/// tls13_add_key_update: a KeyUpdate sealed under the current write key, then the write key advances. One
+/// unacknowledged update at a time: a write clears key_update_pending.
+pub fn tls13_add_key_update(s3: &mut Ssl3State, request_type: u8) -> Result<(), SslError> {
+    if s3.key_update_pending {
+        return Ok(());
+    }
+    s3.add_message(&handshake_message(SSL3_MT_KEY_UPDATE, |c| {
+        c.add_u8(request_type)
+    }))?;
+    tls13_rotate_traffic_key(s3, Direction::Seal)?;
+    s3.key_update_pending = true;
+    Ok(())
+}
+
+/// tls13_receive_key_update: the read key advances; an update that requests one is answered with an update
+/// that does not.
+fn tls13_receive_key_update(s3: &mut Ssl3State, msg: &SslMessage) -> Result<(), SslError> {
+    let request = match msg.body() {
+        &[r @ (SSL_KEY_UPDATE_NOT_REQUESTED | SSL_KEY_UPDATE_REQUESTED)] => r,
+        _ => return Err(decode_error()),
+    };
+    tls13_rotate_traffic_key(s3, Direction::Open)?;
+    if request == SSL_KEY_UPDATE_REQUESTED {
+        tls13_add_key_update(s3, SSL_KEY_UPDATE_NOT_REQUESTED)?;
+    }
+    Ok(())
+}
+
+/// tls13_post_handshake for a client: a NewSessionTicket becomes a session for the zone, unless this side
+/// has begun closing; a KeyUpdate advances keys; any other message is unexpected.
+pub fn tls13_post_handshake(
+    s3: &mut Ssl3State,
+    msg: &SslMessage,
+    new_sessions: &mut Vec<SslSession>,
+) -> Result<(), SslError> {
+    if msg.msg_type == SSL3_MT_NEW_SESSION_TICKET {
+        if s3.write_shutdown != Shutdown::None {
+            return Ok(());
+        }
+        new_sessions.push(tls13_create_session_with_ticket(s3, msg)?);
+        return Ok(());
+    }
+    if msg.msg_type == SSL3_MT_KEY_UPDATE {
+        s3.key_update_count += 1;
+        if s3.key_update_count > K_MAX_KEY_UPDATES {
+            return Err(SslError::alert(
+                Reason::TOO_MANY_KEY_UPDATES,
+                SSL_AD_UNEXPECTED_MESSAGE,
+            ));
+        }
+        return tls13_receive_key_update(s3, msg);
+    }
+    s3.key_update_count = 0;
+    Err(SslError::alert(
+        Reason::UNEXPECTED_MESSAGE,
+        SSL_AD_UNEXPECTED_MESSAGE,
+    ))
 }

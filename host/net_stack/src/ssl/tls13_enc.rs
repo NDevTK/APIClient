@@ -199,6 +199,69 @@ pub fn session_psk(digest: Digest, resumption_master_secret: &[u8], nonce: &[u8]
     )
 }
 
+/// evp_aead_direction_t.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Open,
+    Seal,
+}
+
+/// ssl_get_handshake_digest for a TLS 1.3 suite (RFC 8446 §B.4): SHA-384 for TLS_AES_256_GCM_SHA384.
+pub fn tls13_digest(cipher: u16) -> Digest {
+    if cipher == super::ssl_aead_ctx::TLS1_3_AES_256_GCM_SHA384 {
+        Digest::Sha384
+    } else {
+        Digest::Sha256
+    }
+}
+
+/// tls13_set_traffic_key: `cipher`'s record protection keyed from `secret` (§7.3) installed for `direction`,
+/// and the secret kept for a later KeyUpdate.
+pub fn tls13_set_traffic_key(
+    s3: &mut super::tls_record::Ssl3State,
+    direction: Direction,
+    cipher: u16,
+    secret: &[u8],
+) -> Result<(), super::tls_record::SslError> {
+    use super::ssl_aead_ctx::SslAeadContext;
+    use super::tls_record::RecordCipher;
+    let (key, iv) = traffic_key(
+        tls13_digest(cipher),
+        secret,
+        SslAeadContext::key_len(cipher),
+    );
+    let record_cipher = RecordCipher::Tls13(SslAeadContext::tls13(cipher, &key, &iv));
+    match direction {
+        Direction::Open => {
+            s3.set_read_state(record_cipher)?;
+            s3.read_traffic_secret = secret.to_vec();
+        }
+        Direction::Seal => {
+            s3.set_write_state(record_cipher)?;
+            s3.write_traffic_secret = secret.to_vec();
+        }
+    }
+    Ok(())
+}
+
+/// tls13_rotate_traffic_key (§7.2): the next application traffic secret in `direction`, installed.
+pub fn tls13_rotate_traffic_key(
+    s3: &mut super::tls_record::Ssl3State,
+    direction: Direction,
+) -> Result<(), super::tls_record::SslError> {
+    let cipher = s3
+        .established_session
+        .as_ref()
+        .expect("keys rotate after the handshake")
+        .cipher;
+    let current = match direction {
+        Direction::Open => &s3.read_traffic_secret,
+        Direction::Seal => &s3.write_traffic_secret,
+    };
+    let next = next_traffic_secret(tls13_digest(cipher), current);
+    tls13_set_traffic_key(s3, direction, cipher, &next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
