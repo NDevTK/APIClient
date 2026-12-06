@@ -5107,6 +5107,9 @@ static bool url_matches_about_blank(JSContext *ctx, const char *url)
       "HTML §7.2.2.1 Opening and closing windows — the window open steps (the features, §7.3.1.7's rules for " \
       "choosing a navigable and their windowType, step 16's navigate-and-link-the-opener arm for an existing " \
       "navigable, and steps 17-19's three returns)") \
+    X(OPEN_FIND_ACTIVATION, \
+      "HTML §7.4.2.4 Preventing navigation's allowed by sandboxing to navigate, steps 3.2-3.3, for the navigable " \
+      "§7.3.1.7 step 7 found by name — does the source snapshot params' has transient activation hold (§6.4.1)") \
     X(OPEN_ACTIVATION, \
       "HTML §7.3.1.7 Navigable target names step 8's first option — does currentNavigable's active window " \
       "have transient activation (§6.4.1), the popup blocker being enabled") \
@@ -5159,8 +5162,9 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
     }
-    DCHECK(hdr->stage == OPEN_CHOOSE || hdr->stage == OPEN_ACTIVATION || hdr->stage == OPEN_CONSUME ||
-           hdr->stage == OPEN_NAVIGATE, "window.open resumed at a stage OPEN_STAGES does not name");
+    DCHECK(hdr->stage == OPEN_CHOOSE || hdr->stage == OPEN_FIND_ACTIVATION || hdr->stage == OPEN_ACTIVATION ||
+           hdr->stage == OPEN_CONSUME || hdr->stage == OPEN_NAVIGATE,
+           "window.open resumed at a stage OPEN_STAGES does not name");
     if (hdr->stage == OPEN_CHOOSE) {
         s->result = JS_UNDEFINED;
         navigable_navigate_start(&s->nav);
@@ -5273,6 +5277,43 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     window_type = WINDOW_TYPE_EXISTING_OR_NONE;
     if (hdr->stage == OPEN_CHOOSE) {
         s->result = navigable_open_choose(ctx, (target && *target) ? target : "_blank", &feat, NULL, &window_type);
+        /* §7.3.1.7 step 7 may "optionally continue" past a navigable it finds by name, and Chrome 155.0.8059.84
+           does where §7.4.2.4 would refuse to navigate it: `open(u, "sib")` from `<iframe sandbox="allow-scripts
+           allow-popups">` opens a new window named `sib` and leaves the sibling frame named `sib` alone. So a
+           refused name falls to step 8, as a name nothing answers does. */
+        if (window_proxy_is(s->result) && target && *target && !target_name_is(target, "_self") &&
+            !target_name_is(target, "_parent") && !target_name_is(target, "_top") &&
+            !target_name_is(target, "_blank")) {
+            switch (navigation_sandboxing_allowed(ctx, s->result)) {
+            case NAVIGATION_SANDBOXING_ALLOWED:
+                break;
+            case NAVIGATION_SANDBOXING_DISALLOWED:
+                JS_FreeValue(ctx, s->result);
+                s->result = JS_UNDEFINED;
+                break;
+            case NAVIGATION_SANDBOXING_ASK_ACTIVATION:
+                STEP_GOTO(hdr->stage, OPEN_FIND_ACTIVATION, &s->ua_phase, NULL);
+                break;
+            }
+        }
+    }
+    if (hdr->stage == OPEN_FIND_ACTIVATION) {
+        bool activated = false;
+        int rc = user_activation_transient_run(ctx, hdr, &s->ua_phase, &activated);
+
+        if (rc) {
+            if (features) JS_FreeCString(ctx, features);
+            if (url) JS_FreeCString(ctx, url);
+            if (target) JS_FreeCString(ctx, target);
+            return rc;
+        }
+        if (!navigation_sandboxing_allowed_given_activation(ctx, activated)) {
+            JS_FreeValue(ctx, s->result);
+            s->result = JS_UNDEFINED;
+        }
+    }
+    /* Step 8, entered where steps 4-7 answered nothing. */
+    if (hdr->stage == OPEN_CHOOSE || hdr->stage == OPEN_FIND_ACTIVATION) {
         if (JS_IsUndefined(s->result) && navigable_popup_blocker())
             STEP_GOTO(hdr->stage, OPEN_ACTIVATION, &s->ua_phase, NULL);
         else if (JS_IsUndefined(s->result) && navigable_open_sandboxed(ctx))
@@ -5360,12 +5401,8 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
            Step 16.1 passes exceptionsEnabled true, so the standard throws §7.4.2.2 step 6's SecurityError where
            §7.4.2.4 refuses; Chrome 155.0.8059.84 throws nothing and open() answers null (`open(u, "_top")` and
            `open(u, "sib")` from `<iframe sandbox="allow-scripts allow-same-origin">`), so this navigates with
-           exceptionsEnabled false and a refusal's null becomes open()'s answer.
-           Named residual. Not covered: Chrome skips a named navigable §7.4.2.4 refuses inside §7.3.1.7's find a
-           navigable by target name (its "optionally continue") and goes on to step 8's new traversable. Next diff
-           asks §7.4.2.4 in that search, a machine stage for its transient activation question. Its absence shows
-           as `open(u, name)` from a sandboxed frame with allow-popups answering null where Chrome opens a new
-           window by that name. */
+           exceptionsEnabled false and a refusal's null becomes open()'s answer. A name step 7 found is already
+           one §7.4.2.4 allows (OPEN_FIND_ACTIVATION), so only a keyword's navigable is refused here. */
         if (!url_is_null && !url_is_unknown) {
             JSValue r = JS_UNDEFINED;
 

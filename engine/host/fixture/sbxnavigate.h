@@ -3,7 +3,9 @@
    so the parent reads each) try three navigations under the sandboxed navigation and top-level navigation flags:
    `open(url, '_top')`, `open(url, 'sib')` naming a sibling, and a script click on a `target=_top` link; a frame
    with allow-top-navigation-by-user-activation clicks one too, so the observed run has no transient activation
-   and steps 3.2-3.3 ask for it. An unsandboxed frame's `open(url, 'sib2')` is the control: the parent reports one record
+   and steps 3.2-3.3 ask for it. A frame with allow-popups opens `open(url, 'sib')` too: §7.3.1.7 step 7 passes the
+   sibling it may not navigate, so step 8's popup blocker answers null on the observed run and its activated arm
+   opens a new window. An unsandboxed frame's `open(url, 'sib2')` is the control: the parent reports one record
    once every frame has run and sib2's navigated document has loaded, which a navigated top-level document would never reach.
    test_forced.c's probes_sbxnavigate holds Chrome 155.0.8059.84's answer for each key.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
@@ -21,7 +23,7 @@ static const char HTML_SBXNAVIGATE[] =
     "<script>"
     "function marked(id) { return document.getElementById(id).contentDocument.getElementById('mark'); }"
     "function done() {"
-    "  if (R.sibdoc || marked('sib2') || !R.sib2 || !R.link || !R.tlact) return;"
+    "  if (R.sibdoc || marked('sib2') || !R.sib2 || !R.link || !R.tlact || !R.sibp) return;"
     "  R.sibdoc = marked('sib') ? 'kept' : 'replaced';"
     "  var q = [];"
     "  for (var k in R) q.push(k + '=' + R[k]);"
@@ -41,6 +43,10 @@ static const char HTML_SBXNAVIGATE[] =
     "<iframe id=f2 sandbox='allow-scripts allow-same-origin allow-top-navigation-by-user-activation'"
     " srcdoc=\"<a id=a href='/api/sbxland?k=tlact' target=_top>a</a>"
     "<script>document.getElementById('a').click(); parent.R.tlact = 'clicked'; parent.done();</script>\"></iframe>"
+    "<iframe id=f3 sandbox='allow-scripts allow-same-origin allow-popups' srcdoc=\"<script>var w;"
+    " try { w = open('/api/sbxland?k=sibp', 'sib');"
+    " parent.R.sibp = w === null ? 'null' : w === parent.frames.sib ? 'sib' : 'other'; }"
+    " catch (e) { parent.R.sibp = e.name; } parent.done();</script>\"></iframe>"
     TF_CANVAS_INK
     "</body></html>";
 
