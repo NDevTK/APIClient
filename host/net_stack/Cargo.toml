@@ -63,3 +63,8 @@ path = "../../testing/native/tls_client.rs"
 
 [lints]
 workspace = true
+
+# testing/bogo.sh's shim for BoringSSL's ssl/test/runner (gate G1).
+[[example]]
+name = "bogo_shim"
+path = "../../testing/native/bogo_shim.rs"

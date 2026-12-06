@@ -1,0 +1,9 @@
+{
+  "DisabledTests": {
+    "*-TLS1-*": "TLS 1.0: below Chrome's minimum version, TLS 1.2 (SSLClientSocketImpl::Init refuses it)",
+    "*-TLS11-*": "TLS 1.1: below Chrome's minimum version, TLS 1.2",
+    "*CBC_SHA256*": "a CBC-SHA256 suite, which Chrome's \"ALL\" cipher rule leaves out (cipher_suites.rs)",
+    "*ECDHE_ECDSA_WITH_AES_*_CBC_SHA-*": "ECDHE-ECDSA with CBC-SHA1, which Chrome's \"!ECDSA+SHA1\" rule leaves out"
+  },
+  "ErrorMap": {}
+}
