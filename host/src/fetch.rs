@@ -35,6 +35,8 @@ use apiclient_zone::egress_policy::{
     Pinned, Reach, Role, Signal, Vector, Zone, signal_name, signal_usable, signal_value_name,
 };
 use apiclient_zone::egress_url::widenable;
+
+use crate::grant_store::GrantStore;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
 use fetch_metadata::{Mode, Origin};
@@ -682,6 +684,8 @@ enum Next {
 /// holds another fetch, an engine instance or the person's world.
 pub struct ZoneFetch {
     pub policy: Zone,
+    /// Where the policy's table persists in the profile.
+    grants: GrantStore,
     pub jar: Jar,
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
@@ -713,12 +717,13 @@ pub struct ZoneFetch {
 }
 
 impl ZoneFetch {
-    pub fn new() -> ZoneFetch {
+    /// The zone over the profile's grant store `grants`, whose table it states before any question reads it.
+    pub fn new(grants: GrantStore) -> ZoneFetch {
         let mut policy = Zone::new();
-        // A command line widens nothing, so the table this host states is the empty one.
-        policy.stated();
+        grants.state(&mut policy);
         ZoneFetch {
             policy,
+            grants,
             jar: Jar::new(),
             cache: HttpCache::new(),
             preflights: PreflightCache::new(),
@@ -914,6 +919,19 @@ impl ZoneFetch {
             })
             .collect();
         Grant::Releases { permits, released }
+    }
+
+    /// The person confirmed permitting `permits` at `origin` on the zone's own surface: each is added to the
+    /// live policy, and the table is written to the profile before another question reads it.
+    /// Named residual. Not covered: a recipe's record of the grants its sends relied on, which are host state a
+    /// flow reads. Next diff hands a widened send's admitting origin and values with its reply (qjs_provide) and
+    /// writes them on the recipe's `R` entry (solver/recipe.h). Absence shows as a recipe whose reply left by a
+    /// widening naming no grant, so a replay under a table without it is not told it rests on one.
+    pub fn confirmed(&mut self, origin: &str, permits: &[(&'static str, &'static str)]) {
+        for &(s, v) in permits {
+            self.policy.permit(origin, s, v, true);
+        }
+        self.grants.save(&self.policy);
     }
 
     /// The refused request the zone numbered `seq`.
@@ -1912,11 +1930,26 @@ impl Response {
 mod tests {
     use super::*;
 
+    /// A zone over a grant store of its own, which holds nothing yet.
+    fn zone_fetch() -> ZoneFetch {
+        let dir = std::env::temp_dir().join(format!(
+            "apiclient-fetch-test-{}-{}",
+            std::process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("t")
+                .replace("::", "-")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        ZoneFetch::new(GrantStore::open(&dir.join("Egress Grants")))
+    }
+
     /// A grant no registry row lets name is answered with the registry's reason, and there is none for a value
     /// that refused nothing.
     #[test]
     fn a_trial_grant() {
-        let z = ZoneFetch::new();
+        let z = zone_fetch();
         assert_eq!(
             z.grant("https://a.test", "role", "solving"),
             Grant::None("role=solving: does-not-gate".to_owned())
@@ -1968,7 +2001,7 @@ mod tests {
     /// witness, and only the changed request is handed to a reader of the revision before it.
     #[test]
     fn refusals_are_kept_by_identity() {
-        let mut z = ZoneFetch::new();
+        let mut z = zone_fetch();
         let act = Act {
             request: request(&[("Accept", "*/*")]),
             credentialed: true,

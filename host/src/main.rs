@@ -22,6 +22,7 @@ mod confirmation;
 mod egress_list;
 mod environment;
 mod fetch;
+mod grant_store;
 mod level1;
 mod navigation_controller;
 mod notice;
@@ -634,7 +635,8 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
         (None, Some(program)) => native_engine(&program),
         _ => panic!("{USAGE}"),
     };
-    let zone = fetch::ZoneFetch::new();
+    // The person's egress grants, which the zone states before any request is judged.
+    let zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
     let seeded = args
         .windows(2)
         .find(|w| w[0] == "--seed")

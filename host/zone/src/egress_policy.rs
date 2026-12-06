@@ -658,6 +658,31 @@ impl Zone {
         }
     }
 
+    /// The table as `state_row` takes it back: per origin, each signal a grant names with the values it
+    /// permits there, then the site setting where one is held.
+    pub fn table(&self) -> Vec<(String, &'static str, Vec<&'static str>)> {
+        let mut rows = Vec::new();
+        for r in &self.rows {
+            for (s, decl) in SIGNALS.iter().enumerate() {
+                let values: Vec<&'static str> = (0..decl.values.len())
+                    .filter(|&v| r.grant[s] & (1 << v) != 0)
+                    .map(|v| decl.values[v])
+                    .collect();
+                if !values.is_empty() {
+                    rows.push((r.origin.clone(), decl.name, values));
+                }
+            }
+            if let Some(v) = r.third_party_cookies {
+                rows.push((
+                    r.origin.clone(),
+                    THIRD_PARTY_COOKIES,
+                    vec![THIRD_PARTY_COOKIES_VALUES[v]],
+                ));
+            }
+        }
+        rows
+    }
+
     pub fn stated(&mut self) {
         assert!(
             !self.stated,

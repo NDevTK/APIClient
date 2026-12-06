@@ -531,7 +531,7 @@ impl PanelView {
     }
 
     /// The person's answer `a` from the window's surface: a confirmation of the ask shown permits its values on
-    /// the zone's live policy. An answer to an ask a later one replaced changes nothing. Answers whether the
+    /// the zone's live policy and in the profile. An answer to an ask a later one replaced changes nothing. Answers whether the
     /// policy changed.
     fn answered(&mut self, zone: &mut ZoneFetch, a: Answer) -> bool {
         let Some(asked) = self.asked.take_if(|k| k.ask == a.ask) else {
@@ -544,9 +544,7 @@ impl PanelView {
         if !a.confirmed {
             return false;
         }
-        for &(s, v) in &asked.permits {
-            zone.policy.permit(&asked.origin, s, v, true);
-        }
+        zone.confirmed(&asked.origin, &asked.permits);
         let words: Vec<String> = asked
             .permits
             .iter()

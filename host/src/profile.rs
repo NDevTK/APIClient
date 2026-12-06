@@ -30,6 +30,11 @@ impl Profile {
         self.dir.join("Record Store")
     }
 
+    /// The person's per-origin egress grants (grant_store.rs).
+    pub fn egress_grants(&self) -> PathBuf {
+        self.dir.join("Egress Grants")
+    }
+
     /// The solving root documents' park documents (park_store.rs).
     pub fn park_store(&self) -> PathBuf {
         self.dir.join("Park Documents")
