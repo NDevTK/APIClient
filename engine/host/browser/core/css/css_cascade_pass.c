@@ -142,6 +142,9 @@ void css_cascade_record_release(CssCascadeRecord *r)
     free(r->paid);
     r->paid = NULL;
     r->paid_n = r->paid_cap = 0;
+    free(r->doc);
+    r->doc = NULL;
+    r->doc_n = r->doc_cap = 0;
     r->flow = NULL;
     r->writes = 0;
     r->stamped = false;
@@ -385,6 +388,52 @@ void css_cascade_pass_cascaded_hold(struct CssCascadedStyle *s)
     slot->cascaded = s;
     slot->cascaded_paid = true;
     g_resolved++;
+}
+
+/* A document and the colour-scheme facts the job derived for it; `held` has bit `which` set for each. */
+struct CpDocument {
+    const lxb_dom_node_t *doc;
+    unsigned              value[2];
+    unsigned              held;
+};
+
+static struct CpDocument *cp_document(CssCascadeRecord *r, const lxb_dom_node_t *doc, bool add)
+{
+    size_t i;
+
+    for (i = 0; i < r->doc_n; i++)
+        if (r->doc[i].doc == doc) return &r->doc[i];
+    if (!add) return NULL;
+    if (r->doc_n == r->doc_cap) {
+        r->doc_cap = r->doc_cap ? 2 * r->doc_cap : 4;
+        r->doc = lexbor_realloc(r->doc, r->doc_cap * sizeof *r->doc);
+        CHECK(r->doc != NULL, "css: OOM growing the cascade record's documents");
+    }
+    r->doc[r->doc_n].doc = doc;
+    r->doc[r->doc_n].held = 0;
+    return &r->doc[r->doc_n++];
+}
+
+bool css_cascade_pass_color_scheme_ask(const lxb_dom_node_t *doc, unsigned which, unsigned *out)
+{
+    struct CpDocument *d;
+
+    DCHECK(doc != NULL && which < 2 && out != NULL, "a colour-scheme fact was asked of no document or no fact");
+    d = cp_document(cp_held(), doc, false);
+    if (d == NULL || !(d->held & (1u << which))) return false;
+    *out = d->value[which];
+    return true;
+}
+
+void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned which, unsigned value)
+{
+    struct CpDocument *d;
+
+    DCHECK(doc != NULL && which < 2, "a colour-scheme fact was held for no document or no fact");
+    d = cp_document(cp_held(), doc, true);
+    DCHECK(!(d->held & (1u << which)), "a document's colour-scheme fact was derived twice in one job");
+    d->value[which] = value;
+    d->held |= 1u << which;
 }
 
 struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)

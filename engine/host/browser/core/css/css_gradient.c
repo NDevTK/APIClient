@@ -605,7 +605,7 @@ bool css_gradient_compute(const CssGradientSyntax *g, const CssGradientContext *
         memset(c, 0, sizeof *c);
         c->hint = s->color.n == 0;
         if (!c->hint) {
-            ok = css_color_parse_in(s->color.p, s->color.n, ctx->current, &c->color);
+            ok = css_color_parse_in(s->color.p, s->color.n, ctx->current, ctx->scheme, &c->color);
             c->srgb_interpolating = css_color_is_currentcolor(s->color.p, s->color.n) || c->color.legacy_srgb;
         }
         if (ok && s->pos.n > 0) {

@@ -105,12 +105,13 @@ typedef struct {
     size_t nstops;
 } CssGradient;
 
-/* What a computed value is resolved against: the element's realm and font for lengths, and its used `color`
-   for currentcolor (css-color-4 §6.4). */
+/* What a computed value is resolved against: the element's realm and font for lengths, its used `color` for
+   currentcolor (css-color-4 §6.4), and its colour scheme for system colours and light-dark(). */
 typedef struct {
     JSContext *realm;
     const CssFontMetrics *font;
     const CssColor *current;
+    CssColorScheme scheme;
 } CssGradientContext;
 
 /* The computed value of the gradient `g`. False where a colour or length the grammar admitted does not resolve

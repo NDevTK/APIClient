@@ -1,34 +1,15 @@
-/* THE UA COLOUR THEME — the nineteen `<system-color>` keywords of CSS Color Module Level 4 §6.2.
- *
- * A HEADLESS UA STILL HAS A COLOUR THEME, AND THIS ENGINE IS THE UA. §6.2 says the keywords "reflect default
- * color choices made by the user, the browser, or the OS"; there is no user and no OS here, so every one of
- * them is a BROWSER choice, and a browser choice is a value this component simply has. The spec then makes the
- * fixed answer the recommended one rather than a concession: "User agents may, to mitigate privacy and
- * security risks such as fingerprinting, elect to return fixed values for the used value of system colors
- * which do not reflect customisation or theming choices made by the user." So a fixed table is the spec's own
- * privacy-preserving option, not a stand-in for a missing display.
- *
- * ONE THEME, BECAUSE THE COLOUR SCHEME RESOLVES TO ONE. §6.2's keywords "respond to the element color scheme";
- * `color-scheme`'s initial value is `normal` (CSS Color Adjust 1 §2.2), which gives a null colour-scheme
- * support, and §2.3's `used color scheme` returns the UA DEFAULT colour scheme for a null support. This UA's
- * default colour scheme is light, so the table below is the light theme and there is exactly one of it. It is
- * a module static and that is correct rather than the defect CLAUDE.md's per-realm rule names: the UA's own
- * theme is one fact about the UA, identical in every realm by construction, not one realm's answer handed to
- * another's question.
- *
- * THE VALUES ARE HELD TO §6.2'S CONTRAST REQUIREMENT, WHICH IS WHY THEY ARE CHECKABLE. §6.2 requires that
- * "when the values of <system-color> keywords come from the browser ... the browser should ensure that
- * matching foreground/background pairs have a minimum of WCAG AA contrast", and then LISTS the pairs it means.
- * That list is this component's invariant: the theme is asserted against it at every read, in a DEV build,
- * using WCAG 2.2's own relative-luminance and contrast-ratio definitions. Without that assertion the table is
- * nineteen numbers nothing can be wrong about; with it, an edit that makes a pair illegible crashes naming the
- * pair. */
+/* The UA colour theme: CSS Color 4 §6.2 "System Colors"' nineteen `<system-color>` keywords, per used colour
+ * scheme. §6.2 makes the keywords "respond to the element color scheme" and leaves their values to the UA, and
+ * this UA's values are Chrome's: each was measured as the computed `color` of the keyword under `color-scheme:
+ * light` and `color-scheme: dark` in Chrome for Testing 155.0.8059.84 (css6-chrome/sys-light-pref.txt). Chrome's
+ * light ActiveText (4.0:1 on Canvas) and dark GrayText on ButtonFace fall below the WCAG AA contrast §6.2 says
+ * the browser "should" ensure; a page observes the values, so they follow Chrome. The table is one fact about the
+ * UA, identical in every realm, so it is a module constant. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_SYSTEM_COLOR_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_SYSTEM_COLOR_H
 #include "core/css/css_color.h"
 
-/* §6.2's nineteen keywords, in the order the spec defines them (alphabetical, as the spec lists them). The
-   `_COUNT` member is what makes "the table has an entry for every keyword" a thing a DCHECK can state. */
+/* §6.2's keywords, in the order the spec lists them. */
 typedef enum {
     CSS_SYSTEM_COLOR_ACCENTCOLOR = 0,
     CSS_SYSTEM_COLOR_ACCENTCOLORTEXT,
@@ -52,9 +33,8 @@ typedef enum {
     CSS_SYSTEM_COLOR__COUNT
 } CssSystemColorId;
 
-/* §15.5's used value for one `<system-color>`: "the corresponding color in its color space". Opaque, and in
-   sRGB — every colour in this UA's theme is an sRGB colour, so the alpha the caller then pairs with it (§15.5
-   keeps the specified one) is the only component a caller has to supply. */
-CssColor css_system_color(CssSystemColorId id);
+/* CSS Color 4 §15.5's computed value of `id` in the used colour scheme `scheme`: "the corresponding color in
+   its color space", an sRGB colour with no missing component. */
+CssColor css_system_color(CssSystemColorId id, CssColorScheme scheme);
 
 #endif

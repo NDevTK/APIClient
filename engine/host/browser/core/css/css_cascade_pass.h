@@ -36,6 +36,7 @@ struct CssAuthorSheets;
 struct CssMatchResult;
 struct CssCascadedStyle;
 struct CssComputedStyle;
+struct CpDocument;
 typedef struct {
     struct CssAuthorSheets **author;      /* one per root resolved under, owned */
     size_t                   author_n, author_cap;
@@ -43,6 +44,8 @@ typedef struct {
     size_t                   paid_n, paid_cap;
     struct CpElement        *elem;        /* one slot per element asked about, owned */
     size_t                   elem_cap, elem_used;
+    struct CpDocument       *doc;         /* one slot per document whose colour scheme was asked, owned */
+    size_t                   doc_n, doc_cap;
     const void              *flow;        /* the running flow at the first ask, and its generation then */
     uint64_t                 writes;
     bool                     stamped;
@@ -98,6 +101,11 @@ void css_cascade_pass_match_park(struct CssMatchResult *m);
    a sheet set the record holds. */
 struct CssCascadedStyle *css_cascade_pass_cascaded_ask(lxb_dom_element_t *el);
 void css_cascade_pass_cascaded_hold(struct CssCascadedStyle *s);
+
+/* A document's colour-scheme facts (core/css/css_color_scheme.h), held for the job: `which` 0 is its page color
+   scheme, 1 the preferred color scheme. `ask` answers the held value or false; `hold` stores one not yet held. */
+bool css_cascade_pass_color_scheme_ask(const lxb_dom_node_t *doc, unsigned which, unsigned *out);
+void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned which, unsigned value);
 
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. */

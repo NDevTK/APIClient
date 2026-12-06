@@ -123,6 +123,8 @@
 #include "core/css/css_shorthand.h"   /* …and the grammar its resolution step re-expands through */
 #include "core/css/css_math.h"   /* css-values-4 §10.10.1's reduction over lexbor's §10.8 tree */
 #include "core/css/css_value_parse.h"
+#include "core/css/css_color.h"
+#include "core/css/css_color_scheme.h"
 #include <lexbor/css/math/parse.h>   /* css-values-4 §10.8's grammar and nesting depth */
 #include "core/css/css_numeric_value.h"   /* CSS Typed OM 1 §4.3.2's create-a-type, and §5.4.1's ratio */
 #include "core/css/css_syntax_match.h"
@@ -45813,6 +45815,66 @@ TF_UNIT void css_color_scheme_selftest(void)
     }
 }
 
+/* css-color-5 §7's light-dark() in lexbor's `<color>`: parsed and serialized as Chrome 155.0.8059.84's style.color
+   gives each (css5-chrome/m1-light.txt; `ser` NULL is a value Chrome drops), and resolved by the used colour
+   scheme, at any depth, with `currentcolor` the context's current colour. */
+TF_UNIT void css_light_dark_selftest(void)
+{
+    static const struct { const char *v; const char *ser; } ROW[] = {
+        { "light-dark(red, blue)", "light-dark(red, blue)" },
+        { "light-dark(red,blue)", "light-dark(red, blue)" },
+        { "LIGHT-DARK(red, blue)", "light-dark(red, blue)" },
+        { "light-dark(currentcolor, transparent)", "light-dark(currentcolor, transparent)" },
+        { "light-dark(light-dark(red, blue), green)", "light-dark(light-dark(red, blue), green)" },
+        { "light-dark(Canvas, CanvasText)", "light-dark(canvas, canvastext)" },
+        { "light-dark(red)", NULL },
+        { "light-dark(red, blue, green)", NULL },
+    };
+    static const struct { const char *v; CssColorScheme scheme; unsigned rgb; } USED[] = {
+        { "light-dark(rgb(1, 2, 3), rgb(4, 5, 6))", CSS_COLOR_SCHEME_LIGHT, 0x010203 },
+        { "light-dark(rgb(1, 2, 3), rgb(4, 5, 6))", CSS_COLOR_SCHEME_DARK, 0x040506 },
+        { "light-dark(light-dark(red, blue), green)", CSS_COLOR_SCHEME_LIGHT, 0xff0000 },
+        { "light-dark(green, light-dark(red, blue))", CSS_COLOR_SCHEME_DARK, 0x0000ff },
+        { "light-dark(Canvas, CanvasText)", CSS_COLOR_SCHEME_DARK, 0xffffff },
+        { "Canvas", CSS_COLOR_SCHEME_DARK, 0x121212 },
+        { "light-dark(currentcolor, red)", CSS_COLOR_SCHEME_LIGHT, 0x0a0b0c },
+    };
+    const CssColor current = { CSS_COLOR_SPACE_SRGB, { 10 / 255.0, 11 / 255.0, 12 / 255.0 }, 1.0, 0u };
+    size_t i;
+
+    for (i = 0; i < COUNTOF(ROW); i++) {
+        CssValueParse vp;
+        const lxb_css_rule_declaration_t *d;
+        char *ser;
+
+        css_value_parse_begin(&vp);
+        d = css_value_parse(&vp, LXB_CSS_PROPERTY_COLOR, ROW[i].v, strlen(ROW[i].v));
+        if (ROW[i].ser == NULL) {
+            CHECKF(d == NULL, "lexbor typed `color: %s`, which Chrome 155 drops", ROW[i].v);
+            css_value_parse_end(&vp);
+            continue;
+        }
+        CHECKF(d != NULL, "lexbor refused `color: %s`", ROW[i].v);
+        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_COLOR);
+        CHECKF(strcmp(ser, ROW[i].ser) == 0, "`color: %s` serialized as `%s`, not Chrome 155's `%s`",
+               ROW[i].v, ser, ROW[i].ser);
+        free(ser);
+        css_value_parse_end(&vp);
+    }
+    for (i = 0; i < COUNTOF(USED); i++) {
+        CssColor c;
+        unsigned got;
+
+        CHECKF(css_color_parse_in(USED[i].v, strlen(USED[i].v), &current, USED[i].scheme, &c),
+               "`%s` is not a <color>", USED[i].v);
+        css_color_convert(&c, CSS_COLOR_SPACE_SRGB);
+        got = (unsigned)lround(c.c[0] * 255) << 16 | (unsigned)lround(c.c[1] * 255) << 8 |
+              (unsigned)lround(c.c[2] * 255);
+        CHECKF(got == USED[i].rgb, "`%s` in the %s scheme resolved to #%06x, not #%06x", USED[i].v,
+               USED[i].scheme == CSS_COLOR_SCHEME_DARK ? "dark" : "light", got, USED[i].rgb);
+    }
+}
+
 /* lexbor's `<length-percentage>` state reads a math function (css-values-4 §10) into a typed value, refuses
    one whose §10.9 type does not match, and serializes the tree it kept by §10.13. */
 TF_UNIT void css_math_property_selftest(void)
@@ -48806,7 +48868,7 @@ TF_UNIT void display_list_gradient_selftest(void)
     };
     CssFontMetrics font = { tf_grad_font, NULL, NULL };
     CssColor black = tf_dlr_srgb(0, 0, 0, 1);
-    CssGradientContext ctx = { NULL, &font, &black };
+    CssGradientContext ctx = { NULL, &font, &black, CSS_COLOR_SCHEME_LIGHT };
     size_t c, k;
     int bad = 0;
 
@@ -55878,6 +55940,7 @@ int main(int argc, char **argv) {
     css_serialize_url_selftest();
     css_four_side_selftest();
     css_color_scheme_selftest();
+    css_light_dark_selftest();
     css_math_selftest();   /* css-values-4 §10's grammar, §10.9's type algebra and §10.10.1's reduction —
                               BEFORE the syntax-string fixture, because EIGHT of CSS Properties and Values
                               API 1 §5.1's supported names are matched THROUGH this component (every arm of

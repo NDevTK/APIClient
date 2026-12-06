@@ -192,7 +192,8 @@ static bool ccm_percentage(const char *text, const CcmComponent *m, double *out)
 }
 
 /* An argument's colour and optional percentage: `<color> && <percentage [0,100]>?`, in either order. */
-static bool ccm_item(const char *text, const CcmSegment *seg, const CssColor *current, CcmItem *out)
+static bool ccm_item(const char *text, const CcmSegment *seg, const CssColor *current, CssColorScheme scheme,
+                     CcmItem *out)
 {
     const CcmComponent *col = &seg->comp[0];
 
@@ -203,7 +204,7 @@ static bool ccm_item(const char *text, const CcmSegment *seg, const CssColor *cu
         else if (ccm_percentage(text, &seg->comp[0], &out->pct)) col = &seg->comp[1];
         else return false;
     }
-    return css_color_parse_in(text + col->start, col->end - col->start, current, &out->color);
+    return css_color_parse_in(text + col->start, col->end - col->start, current, scheme, &out->color);
 }
 
 /* css-values-5 §6.1 "Normalizing Mix Percentages" with the force normalization flag set, in place over
@@ -227,7 +228,8 @@ static double ccm_normalize(CcmItem *items, size_t n)
     return total < 100.0 ? 100.0 - total : 0.0;
 }
 
-CssColorMixResult css_color_mix_parse(const char *text, size_t len, const CssColor *current, CssColor *out)
+CssColorMixResult css_color_mix_parse(const char *text, size_t len, const CssColor *current, CssColorScheme scheme,
+                                      CssColor *out)
 {
     CcmSegment *segs;
     CcmItem *items = NULL;
@@ -264,7 +266,7 @@ CssColorMixResult css_color_mix_parse(const char *text, size_t len, const CssCol
     items = lexbor_malloc((nsegs - first) * sizeof *items);
     CHECK(items != NULL, "css color-mix: OOM holding the mix items");
     for (i = first; i < nsegs; i++)
-        if (!ccm_item(text, &segs[i], current, &items[n++])) goto done;
+        if (!ccm_item(text, &segs[i], current, scheme, &items[n++])) goto done;
     /* §3.3 "Calculating the Result of color-mix". */
     leftover = ccm_normalize(items, n);
     color = items[0].color;

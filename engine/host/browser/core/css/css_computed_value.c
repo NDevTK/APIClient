@@ -11,6 +11,7 @@
 #include "check.h"
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_color.h"
+#include "core/css/css_color_scheme.h"
 #include "core/css/css_computed_style.h"
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/container_selector.h"
@@ -3176,6 +3177,7 @@ bool css_computed_gradient(lxb_dom_element_t *el, const char *property, const ch
     ctx.realm = css_cv_realm(el);
     ctx.font = &font;
     ctx.current = &current;
+    ctx.scheme = css_element_color_scheme(el);
     ok = ok && css_gradient_compute(&syntax, &ctx, out);
     css_gradient_syntax_free(&syntax);
     return ok;
@@ -3986,7 +3988,7 @@ static bool css_cv_current_color(lxb_dom_element_t *el, const char *name, CssCol
     parent = css_parent_element(el);
     if (parent != NULL) return css_used_color(parent, "color", out);
     spec = cssom_initial_value("color");
-    ok = css_color_parse(spec, strlen(spec), out);
+    ok = css_color_parse_in(spec, strlen(spec), NULL, css_element_color_scheme(el), out);
     DCHECK(ok, "`color`'s initial value is not a <color>; CSS Color 4 gives it `canvastext`");
     free(spec);
     return ok;
@@ -4048,7 +4050,7 @@ static bool cv_used_color_derive(lxb_dom_element_t *el, const char *name, CssCol
         if (!css_cv_current_color(el, name, &current)) { free(spec); return false; }
         cur = &current;
     }
-    if (!css_color_parse_in(spec, strlen(spec), cur, out)) {
+    if (!css_color_parse_in(spec, strlen(spec), cur, css_element_color_scheme(el), out)) {
         DFAIL("a colour-valued property's specified value is not a `<color>` CSS Color 4's grammar accepts. "
               "The value that reaches here past `currentcolor` and past §7's CSS-wide keywords is either "
               "css-ui-4's `outline-color: invert` — a real keyword whose used value is a COLOUR INVERSION "
@@ -4495,7 +4497,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
             return out;
         }
         ok = css_used_color_in_space(el, "color", &current) &&
-             css_color_parse_in(paint.color, paint.color_len, &current, &used);
+             css_color_parse_in(paint.color, paint.color_len, &current, css_element_color_scheme(el), &used);
         DCHECKF(ok, "the computed `%s: %s` holds a colour that does not resolve against the used `color`", name, v);
         if (!ok) {
             free(v);

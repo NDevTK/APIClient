@@ -1040,6 +1040,9 @@ void *
 lxb_css_property_border_destroy(lxb_css_memory_t *memory,
                                 void *property, bool self_destroy)
 {
+    if (property != NULL) {
+        lxb_css_value_color_destroy(memory->mraw, &((lxb_css_property_border_t *) property)->color);
+    }
     return lxb_css_property__undef_destroy(memory, property, self_destroy);
 }
 
@@ -1187,6 +1190,7 @@ void *
 lxb_css_property_border_top_color_destroy(lxb_css_memory_t *memory,
                                           void *style, bool self_destroy)
 {
+    lxb_css_value_color_destroy(memory->mraw, style);
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
@@ -1208,6 +1212,7 @@ void *
 lxb_css_property_border_right_color_destroy(lxb_css_memory_t *memory,
                                             void *style, bool self_destroy)
 {
+    lxb_css_value_color_destroy(memory->mraw, style);
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
@@ -1229,6 +1234,7 @@ void *
 lxb_css_property_border_bottom_color_destroy(lxb_css_memory_t *memory,
                                              void *style, bool self_destroy)
 {
+    lxb_css_value_color_destroy(memory->mraw, style);
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
@@ -1250,6 +1256,7 @@ void *
 lxb_css_property_border_left_color_destroy(lxb_css_memory_t *memory,
                                            void *style, bool self_destroy)
 {
+    lxb_css_value_color_destroy(memory->mraw, style);
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
@@ -1523,6 +1530,7 @@ void *
 lxb_css_property_background_color_destroy(lxb_css_memory_t *memory,
                                           void *style, bool self_destroy)
 {
+    lxb_css_value_color_destroy(memory->mraw, style);
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
@@ -1545,6 +1553,7 @@ void *
 lxb_css_property_color_destroy(lxb_css_memory_t *memory,
                                void *property, bool self_destroy)
 {
+    lxb_css_value_color_destroy(memory->mraw, property);
     return lxb_css_property__undef_destroy(memory, property, self_destroy);
 }
 
@@ -3876,6 +3885,7 @@ LXB_API void *
 lxb_css_property_text_decoration_color_destroy(lxb_css_memory_t *memory,
                                                void *style, bool self_destroy)
 {
+    lxb_css_value_color_destroy(memory->mraw, style);
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
@@ -3899,6 +3909,9 @@ LXB_API void *
 lxb_css_property_text_decoration_destroy(lxb_css_memory_t *memory,
                                          void *style, bool self_destroy)
 {
+    if (style != NULL) {
+        lxb_css_value_color_destroy(memory->mraw, &((lxb_css_property_text_decoration_t *) style)->color);
+    }
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
@@ -3998,7 +4011,9 @@ lxb_css_property_text_decoration_longhand(lxb_css_memory_t *memory, const void *
 
     color = lxb_css_property_text_decoration_color_create(memory);
     if (color != NULL) {
-        *color = td->color;
+        if (lxb_css_value_color_copy(memory->mraw, color, &td->color) != LXB_STATUS_OK) {
+            return lxb_css_property_text_decoration_color_destroy(memory, color, true);
+        }
         if (wide) {
             color->type = td->line.type;
         }
@@ -4046,8 +4061,11 @@ lxb_css_property_text_decoration_compose(lxb_css_memory_t *memory,
             td->style = *st;
         }
 
-        if (color->type != LXB_CSS_COLOR_CURRENTCOLOR) {
-            td->color = *color;
+        if (color->type != LXB_CSS_COLOR_CURRENTCOLOR
+            && lxb_css_value_color_copy(memory->mraw, &td->color, color) != LXB_STATUS_OK)
+        {
+            (void) lxb_css_property_text_decoration_destroy(memory, td, true);
+            return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
         }
 
         if (line->type == LXB_CSS_TEXT_DECORATION_LINE_NONE
@@ -4112,6 +4130,8 @@ lxb_css_property_paint_destroy(lxb_css_memory_t *memory, void *style, bool self_
     if (paint->url.data != NULL) {
         (void) lexbor_str_destroy(&paint->url, memory->mraw, false);
     }
+
+    lxb_css_value_color_destroy(memory->mraw, &paint->color);
 
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }

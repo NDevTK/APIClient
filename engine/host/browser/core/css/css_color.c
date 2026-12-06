@@ -418,12 +418,18 @@ static bool css_color_srgb(const double rgb[3], double alpha, CssColor *out)
 /* Answers false when the value lexbor produced is not a `<color>` at all — which is the CSS-wide keywords, the
    only other thing `lxb_css_property_state_color` writes into this record. `initial` is a valid value of the
    `color` PROPERTY and is not a colour, so `<input type=color value=initial>` is opaque black in a browser. */
-static bool css_color_to_used(const lxb_css_value_color_t *c, CssColor *out)
+static bool css_color_to_used(const lxb_css_value_color_t *c, const CssColor *current, CssColorScheme scheme,
+                              CssColor *out)
 {
     const lxb_css_data_t *kw;
     const CssNamedColor *named;
     double rgb[3];
     bool missing;
+
+    /* css-color-5 §7: light-dark() is its first colour in a light used colour scheme and its second in a dark
+       one, at any depth. */
+    while (c->type == LXB_CSS_VALUE_LIGHT_DARK)
+        c = scheme == CSS_COLOR_SCHEME_DARK ? c->u.light_dark.dark : c->u.light_dark.light;
 
     switch (c->type) {
     case LXB_CSS_VALUE_INITIAL: case LXB_CSS_VALUE_INHERIT:
@@ -524,35 +530,32 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, CssColor *out)
         return true;
     }
 
-    /* §4.5 STEP 2's USED-COLOUR RESOLUTION, for the two kinds of value that need one. This entry point has no
-       context element to resolve against — §4.5 says "use element if it was passed, or the initial values of
-       the properties if not" — so `currentcolor` is the initial value of the `color` property, which §3.2
-       gives as CanvasText, and each `<system-color>` is §15.5's "corresponding color in its color space" read
-       from this UA's own theme. The keyword carries no alpha of its own in this grammar, so §15.5's "paired
-       with the specified alpha component" pairs it with the fully-opaque default the theme already answers. */
+    /* §4.5 step 2's used colour for the two kinds of value that need context: `currentcolor` is the caller's
+       current colour, or `color`'s initial CanvasText; a `<system-color>` is §15.5's colour in the used
+       colour scheme. */
     case LXB_CSS_VALUE_CURRENTCOLOR:
-        *out = css_system_color(CSS_SYSTEM_COLOR_CANVASTEXT);
+        *out = current != NULL ? *current : css_system_color(CSS_SYSTEM_COLOR_CANVASTEXT, scheme);
         return true;
 
-    case LXB_CSS_VALUE_CANVAS:           *out = css_system_color(CSS_SYSTEM_COLOR_CANVAS);           return true;
-    case LXB_CSS_VALUE_CANVASTEXT:       *out = css_system_color(CSS_SYSTEM_COLOR_CANVASTEXT);       return true;
-    case LXB_CSS_VALUE_LINKTEXT:         *out = css_system_color(CSS_SYSTEM_COLOR_LINKTEXT);         return true;
-    case LXB_CSS_VALUE_VISITEDTEXT:      *out = css_system_color(CSS_SYSTEM_COLOR_VISITEDTEXT);      return true;
-    case LXB_CSS_VALUE_ACTIVETEXT:       *out = css_system_color(CSS_SYSTEM_COLOR_ACTIVETEXT);       return true;
-    case LXB_CSS_VALUE_BUTTONFACE:       *out = css_system_color(CSS_SYSTEM_COLOR_BUTTONFACE);       return true;
-    case LXB_CSS_VALUE_BUTTONTEXT:       *out = css_system_color(CSS_SYSTEM_COLOR_BUTTONTEXT);       return true;
-    case LXB_CSS_VALUE_BUTTONBORDER:     *out = css_system_color(CSS_SYSTEM_COLOR_BUTTONBORDER);     return true;
-    case LXB_CSS_VALUE_FIELD:            *out = css_system_color(CSS_SYSTEM_COLOR_FIELD);            return true;
-    case LXB_CSS_VALUE_FIELDTEXT:        *out = css_system_color(CSS_SYSTEM_COLOR_FIELDTEXT);        return true;
-    case LXB_CSS_VALUE_HIGHLIGHT:        *out = css_system_color(CSS_SYSTEM_COLOR_HIGHLIGHT);        return true;
-    case LXB_CSS_VALUE_HIGHLIGHTTEXT:    *out = css_system_color(CSS_SYSTEM_COLOR_HIGHLIGHTTEXT);    return true;
-    case LXB_CSS_VALUE_SELECTEDITEM:     *out = css_system_color(CSS_SYSTEM_COLOR_SELECTEDITEM);     return true;
-    case LXB_CSS_VALUE_SELECTEDITEMTEXT: *out = css_system_color(CSS_SYSTEM_COLOR_SELECTEDITEMTEXT); return true;
-    case LXB_CSS_VALUE_MARK:             *out = css_system_color(CSS_SYSTEM_COLOR_MARK);             return true;
-    case LXB_CSS_VALUE_MARKTEXT:         *out = css_system_color(CSS_SYSTEM_COLOR_MARKTEXT);         return true;
-    case LXB_CSS_VALUE_GRAYTEXT:         *out = css_system_color(CSS_SYSTEM_COLOR_GRAYTEXT);         return true;
-    case LXB_CSS_VALUE_ACCENTCOLOR:      *out = css_system_color(CSS_SYSTEM_COLOR_ACCENTCOLOR);      return true;
-    case LXB_CSS_VALUE_ACCENTCOLORTEXT:  *out = css_system_color(CSS_SYSTEM_COLOR_ACCENTCOLORTEXT);  return true;
+    case LXB_CSS_VALUE_CANVAS:           *out = css_system_color(CSS_SYSTEM_COLOR_CANVAS, scheme);           return true;
+    case LXB_CSS_VALUE_CANVASTEXT:       *out = css_system_color(CSS_SYSTEM_COLOR_CANVASTEXT, scheme);       return true;
+    case LXB_CSS_VALUE_LINKTEXT:         *out = css_system_color(CSS_SYSTEM_COLOR_LINKTEXT, scheme);         return true;
+    case LXB_CSS_VALUE_VISITEDTEXT:      *out = css_system_color(CSS_SYSTEM_COLOR_VISITEDTEXT, scheme);      return true;
+    case LXB_CSS_VALUE_ACTIVETEXT:       *out = css_system_color(CSS_SYSTEM_COLOR_ACTIVETEXT, scheme);       return true;
+    case LXB_CSS_VALUE_BUTTONFACE:       *out = css_system_color(CSS_SYSTEM_COLOR_BUTTONFACE, scheme);       return true;
+    case LXB_CSS_VALUE_BUTTONTEXT:       *out = css_system_color(CSS_SYSTEM_COLOR_BUTTONTEXT, scheme);       return true;
+    case LXB_CSS_VALUE_BUTTONBORDER:     *out = css_system_color(CSS_SYSTEM_COLOR_BUTTONBORDER, scheme);     return true;
+    case LXB_CSS_VALUE_FIELD:            *out = css_system_color(CSS_SYSTEM_COLOR_FIELD, scheme);            return true;
+    case LXB_CSS_VALUE_FIELDTEXT:        *out = css_system_color(CSS_SYSTEM_COLOR_FIELDTEXT, scheme);        return true;
+    case LXB_CSS_VALUE_HIGHLIGHT:        *out = css_system_color(CSS_SYSTEM_COLOR_HIGHLIGHT, scheme);        return true;
+    case LXB_CSS_VALUE_HIGHLIGHTTEXT:    *out = css_system_color(CSS_SYSTEM_COLOR_HIGHLIGHTTEXT, scheme);    return true;
+    case LXB_CSS_VALUE_SELECTEDITEM:     *out = css_system_color(CSS_SYSTEM_COLOR_SELECTEDITEM, scheme);     return true;
+    case LXB_CSS_VALUE_SELECTEDITEMTEXT: *out = css_system_color(CSS_SYSTEM_COLOR_SELECTEDITEMTEXT, scheme); return true;
+    case LXB_CSS_VALUE_MARK:             *out = css_system_color(CSS_SYSTEM_COLOR_MARK, scheme);             return true;
+    case LXB_CSS_VALUE_MARKTEXT:         *out = css_system_color(CSS_SYSTEM_COLOR_MARKTEXT, scheme);         return true;
+    case LXB_CSS_VALUE_GRAYTEXT:         *out = css_system_color(CSS_SYSTEM_COLOR_GRAYTEXT, scheme);         return true;
+    case LXB_CSS_VALUE_ACCENTCOLOR:      *out = css_system_color(CSS_SYSTEM_COLOR_ACCENTCOLOR, scheme);      return true;
+    case LXB_CSS_VALUE_ACCENTCOLORTEXT:  *out = css_system_color(CSS_SYSTEM_COLOR_ACCENTCOLORTEXT, scheme);  return true;
 
     case LXB_CSS_VALUE_COLOR:
         DFAIL("lexbor's <color> grammar returned a parsed `color()` function — its own colour handler answers "
@@ -585,7 +588,8 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, CssColor *out)
 /* CSSOM §6.7.1 "Parsing CSS Values" for the `color` property, whose grammar is `<color>`: lexbor's value parse,
    which answers no declaration where the bytes are not one `<color>` (trailing tokens, `!important` and an
    empty value included). */
-static bool css_color_parse_lexbor(const char *text, size_t len, CssColor *out)
+static bool css_color_parse_lexbor(const char *text, size_t len, const CssColor *current, CssColorScheme scheme,
+                                   CssColor *out)
 {
     const lxb_css_rule_declaration_t *d;
     CssValueParse vp;
@@ -593,7 +597,7 @@ static bool css_color_parse_lexbor(const char *text, size_t len, CssColor *out)
 
     css_value_parse_begin(&vp);
     d = css_value_parse(&vp, LXB_CSS_PROPERTY_COLOR, text, len);
-    if (d != NULL) ok = css_color_to_used((const lxb_css_value_color_t *)d->u.color, out);
+    if (d != NULL) ok = css_color_to_used((const lxb_css_value_color_t *)d->u.color, current, scheme, out);
     css_value_parse_end(&vp);
     return ok;
 }
@@ -605,7 +609,7 @@ static bool css_color_lexbor_accepts(const char *text, size_t len)
 {
     CssColor scratch;
 
-    return css_color_parse_lexbor(text, len, &scratch);
+    return css_color_parse_lexbor(text, len, NULL, CSS_COLOR_SCHEME_LIGHT, &scratch);
 }
 
 /* ---- §10.1's `color()`, the production lexbor does not have ------------------------------------------------
@@ -768,10 +772,11 @@ bool css_color_is_currentcolor(const char *text, size_t len)
 
 bool css_color_parse(const char *text, size_t len, CssColor *out)
 {
-    return css_color_parse_in(text, len, NULL, out);
+    return css_color_parse_in(text, len, NULL, CSS_COLOR_SCHEME_LIGHT, out);
 }
 
-bool css_color_parse_in(const char *text, size_t len, const CssColor *current, CssColor *out)
+bool css_color_parse_in(const char *text, size_t len, const CssColor *current, CssColorScheme scheme,
+                        CssColor *out)
 {
     CssColorFnResult r;
     CssColorMixResult m;
@@ -781,7 +786,7 @@ bool css_color_parse_in(const char *text, size_t len, const CssColor *current, C
         *out = *current;
         return true;
     }
-    m = css_color_mix_parse(text, len, current, out);
+    m = css_color_mix_parse(text, len, current, scheme, out);
     if (m != CSS_COLOR_MIX_NOT_A_MIX) {
         DCHECK(!css_color_lexbor_accepts(text, len),
                "lexbor's <color> grammar has gained CSS Color 5's color-mix(), which css_color_mix.c reads "
@@ -796,7 +801,7 @@ bool css_color_parse_in(const char *text, size_t len, const CssColor *current, C
                "and the routing below, and read the parsed value out of lexbor's record");
         return r == CSS_COLOR_FN_PARSED;
     }
-    return css_color_parse_lexbor(text, len, out);
+    return css_color_parse_lexbor(text, len, current, scheme, out);
 }
 
 void css_color_convert(CssColor *c, CssColorSpace dest)

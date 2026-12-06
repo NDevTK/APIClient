@@ -13,6 +13,7 @@
 #include "check.h"
 #include "core/canvas/canvas_path.h"
 #include "core/canvas/svg_path_data.h"
+#include "core/css/css_color_scheme.h"
 #include "core/css/css_color.h"
 #include "core/css/css_paint.h"
 #include "core/css/css_computed_value.h"
@@ -415,7 +416,7 @@ static bool svg_paint_color(lxb_dom_element_t *el, const char *prop, const char 
     }
     ok = css_used_color(el, "color", &current);
     DCHECK(ok, "the used `color` of an SVG element came back as none; CSSOM §9 derives one for every element");
-    ok = css_color_parse_in(paint.color, paint.color_len, &current, out);
+    ok = css_color_parse_in(paint.color, paint.color_len, &current, css_element_color_scheme(el), out);
     DCHECKF(ok, "the computed `%s: %s` holds no <color>; lexbor's row typed it as one", prop, v);
     free(v);
     if (!ok) return false;

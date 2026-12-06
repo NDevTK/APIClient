@@ -198,19 +198,29 @@ typedef struct {
 }
 lxb_css_value_color_lch_t;
 
+typedef struct lxb_css_value_color lxb_css_value_color_t;
+
+/* css-color-5 §7's light-dark(): the colour for a light and for a dark used colour scheme, each in mraw and owned
+   by the colour that holds them (lxb_css_value_color_destroy, lxb_css_value_color_copy). */
 typedef struct {
+    lxb_css_value_color_t *light;
+    lxb_css_value_color_t *dark;
+}
+lxb_css_value_color_light_dark_t;
+
+struct lxb_css_value_color {
     lxb_css_value_type_t type;
 
     union {
-        lxb_css_value_color_hex_t  hex;
-        lxb_css_value_color_rgba_t rgb;
-        lxb_css_value_color_hsla_t hsl;
-        lxb_css_value_color_hsla_t hwb;
-        lxb_css_value_color_lab_t  lab;
-        lxb_css_value_color_lch_t  lch;
+        lxb_css_value_color_hex_t        hex;
+        lxb_css_value_color_rgba_t       rgb;
+        lxb_css_value_color_hsla_t       hsl;
+        lxb_css_value_color_hsla_t       hwb;
+        lxb_css_value_color_lab_t        lab;
+        lxb_css_value_color_lch_t        lch;
+        lxb_css_value_color_light_dark_t light_dark;
     } u;
-}
-lxb_css_value_color_t;
+};
 
 
 LXB_API const lxb_css_data_t *
@@ -286,6 +296,15 @@ lxb_css_value_hue_sr(const lxb_css_value_hue_t *hue,
 LXB_API lxb_status_t
 lxb_css_value_color_serialize(const lxb_css_value_color_t *color,
                               lexbor_serialize_cb_f cb, void *ctx);
+
+/* Frees the colours `color` owns (a light-dark()'s two, at any depth), not `color` itself. */
+LXB_API void
+lxb_css_value_color_destroy(lexbor_mraw_t *mraw, lxb_css_value_color_t *color);
+
+/* `*dst` becomes a copy of `*src` that owns its own nested colours, allocated in `mraw`. */
+LXB_API lxb_status_t
+lxb_css_value_color_copy(lexbor_mraw_t *mraw, lxb_css_value_color_t *dst,
+                         const lxb_css_value_color_t *src);
 
 #ifdef __cplusplus
 } /* extern "C" */

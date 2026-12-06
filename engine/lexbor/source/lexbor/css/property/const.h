@@ -653,7 +653,8 @@ enum {
     LXB_CSS_COLOR_LCH                  = LXB_CSS_VALUE_LCH,
     LXB_CSS_COLOR_OKLAB                = LXB_CSS_VALUE_OKLAB,
     LXB_CSS_COLOR_OKLCH                = LXB_CSS_VALUE_OKLCH,
-    LXB_CSS_COLOR_COLOR                = LXB_CSS_VALUE_COLOR
+    LXB_CSS_COLOR_COLOR                = LXB_CSS_VALUE_COLOR,
+    LXB_CSS_COLOR_LIGHT_DARK           = LXB_CSS_VALUE_LIGHT_DARK
 };
 typedef unsigned int lxb_css_color_type_t;
 

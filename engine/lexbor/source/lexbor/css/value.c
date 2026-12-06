@@ -642,9 +642,188 @@ lxb_css_value_color_lch_sr(const lxb_css_value_color_lch_t *lch,
     return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
 }
 
+/* A heap stack of colours with a step each, so a walk over nested colours takes no C stack per level. */
+typedef struct {
+    const lxb_css_value_color_t *color;
+    lxb_css_value_color_t       *dst;
+    unsigned                    step;
+}
+lxb_css_value_color_frame_t;
+
+typedef struct {
+    lxb_css_value_color_frame_t *v;
+    size_t                      n, cap;
+}
+lxb_css_value_color_stack_t;
+
+static bool
+lxb_css_value_color_push(lxb_css_value_color_stack_t *s, const lxb_css_value_color_t *color,
+                         lxb_css_value_color_t *dst)
+{
+    lxb_css_value_color_frame_t *v;
+
+    if (s->n == s->cap) {
+        s->cap = s->cap ? s->cap * 2 : 8;
+        v = lexbor_realloc(s->v, s->cap * sizeof(*v));
+        if (v == NULL) {
+            return false;
+        }
+        s->v = v;
+    }
+
+    s->v[s->n].color = color;
+    s->v[s->n].dst = dst;
+    s->v[s->n].step = 0;
+    s->n++;
+
+    return true;
+}
+
+static lxb_status_t
+lxb_css_value_color_leaf_sr(const lxb_css_value_color_t *color,
+                            lexbor_serialize_cb_f cb, void *ctx);
+
+/* css-color-5 §7's light-dark() serializes as `light-dark(` its two colours separated by `, ` `)`, as Chrome
+   155 writes it. */
 lxb_status_t
 lxb_css_value_color_serialize(const lxb_css_value_color_t *color,
                               lexbor_serialize_cb_f cb, void *ctx)
+{
+    static const lexbor_str_t str_ld = lexbor_str("light-dark(");
+
+    lxb_status_t status = LXB_STATUS_OK;
+    lxb_css_value_color_stack_t s = {NULL, 0, 0};
+    lxb_css_value_color_frame_t *f;
+
+    if (color->type != LXB_CSS_VALUE_LIGHT_DARK) {
+        return lxb_css_value_color_leaf_sr(color, cb, ctx);
+    }
+
+    if (!lxb_css_value_color_push(&s, color, NULL)) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    while (s.n > 0 && status == LXB_STATUS_OK) {
+        f = &s.v[s.n - 1];
+
+        if (f->color->type != LXB_CSS_VALUE_LIGHT_DARK) {
+            status = lxb_css_value_color_leaf_sr(f->color, cb, ctx);
+            s.n--;
+            continue;
+        }
+
+        switch (f->step++) {
+            case 0:
+                status = cb(str_ld.data, str_ld.length, ctx);
+                if (status == LXB_STATUS_OK
+                    && !lxb_css_value_color_push(&s, f->color->u.light_dark.light, NULL))
+                {
+                    status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+                }
+                break;
+
+            case 1:
+                status = cb(lxb_str_comma.data, lxb_str_comma.length, ctx);
+                if (status == LXB_STATUS_OK
+                    && !lxb_css_value_color_push(&s, f->color->u.light_dark.dark, NULL))
+                {
+                    status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+                }
+                break;
+
+            default:
+                status = cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
+                s.n--;
+                break;
+        }
+    }
+
+    lexbor_free(s.v);
+
+    return status;
+}
+
+void
+lxb_css_value_color_destroy(lexbor_mraw_t *mraw, lxb_css_value_color_t *color)
+{
+    lxb_css_value_color_stack_t s = {NULL, 0, 0};
+    lxb_css_value_color_t *c;
+
+    if (color == NULL || color->type != LXB_CSS_VALUE_LIGHT_DARK) {
+        return;
+    }
+
+    /* A failed push leaks the subtree into mraw, which frees it with the stylesheet's memory. */
+    (void) lxb_css_value_color_push(&s, NULL, color->u.light_dark.light);
+    (void) lxb_css_value_color_push(&s, NULL, color->u.light_dark.dark);
+    color->u.light_dark.light = NULL;
+    color->u.light_dark.dark = NULL;
+
+    while (s.n > 0) {
+        c = s.v[--s.n].dst;
+        if (c == NULL) {
+            continue;
+        }
+
+        if (c->type == LXB_CSS_VALUE_LIGHT_DARK) {
+            (void) lxb_css_value_color_push(&s, NULL, c->u.light_dark.light);
+            (void) lxb_css_value_color_push(&s, NULL, c->u.light_dark.dark);
+        }
+
+        (void) lexbor_mraw_free(mraw, c);
+    }
+
+    lexbor_free(s.v);
+}
+
+lxb_status_t
+lxb_css_value_color_copy(lexbor_mraw_t *mraw, lxb_css_value_color_t *dst,
+                         const lxb_css_value_color_t *src)
+{
+    lxb_css_value_color_stack_t s = {NULL, 0, 0};
+    const lxb_css_value_color_t *from;
+    lxb_css_value_color_t *to, *light, *dark;
+    lxb_status_t status = LXB_STATUS_OK;
+
+    if (!lxb_css_value_color_push(&s, src, dst)) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    while (s.n > 0) {
+        s.n--;
+        from = s.v[s.n].color;
+        to = s.v[s.n].dst;
+        *to = *from;
+
+        if (from->type != LXB_CSS_VALUE_LIGHT_DARK) {
+            continue;
+        }
+
+        light = lexbor_mraw_calloc(mraw, sizeof(*light));
+        dark = lexbor_mraw_calloc(mraw, sizeof(*dark));
+        to->u.light_dark.light = light;
+        to->u.light_dark.dark = dark;
+
+        if (light == NULL || dark == NULL
+            || !lxb_css_value_color_push(&s, from->u.light_dark.light, light)
+            || !lxb_css_value_color_push(&s, from->u.light_dark.dark, dark))
+        {
+            /* What was copied so far is owned by `dst`; a NULL child is a plain colour of type _UNDEF. */
+            if (light != NULL) light->type = LXB_CSS_VALUE__UNDEF;
+            if (dark != NULL) dark->type = LXB_CSS_VALUE__UNDEF;
+            status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+            break;
+        }
+    }
+
+    lexbor_free(s.v);
+
+    return status;
+}
+
+static lxb_status_t
+lxb_css_value_color_leaf_sr(const lxb_css_value_color_t *color,
+                            lexbor_serialize_cb_f cb, void *ctx)
 {
     switch (color->type) {
         case LXB_CSS_COLOR_HEX:

@@ -17,8 +17,9 @@ typedef enum {
 } CssColorMixResult;
 
 /* The whole of `text` as one color-mix(), resolved to its colour in the mixing colour space (CSS Color 5 §10.1
-   "Resolving color-mix() Values"). `current` is what a `currentcolor` argument resolves to, NULL for CSS Color
-   4 §4.5's context-free parse. `out` is written only on CSS_COLOR_MIX_PARSED. */
-CssColorMixResult css_color_mix_parse(const char *text, size_t len, const CssColor *current, CssColor *out);
+   "Resolving color-mix() Values"). `current` and `scheme` are css_color_parse_in's context for each argument.
+   `out` is written only on CSS_COLOR_MIX_PARSED. */
+CssColorMixResult css_color_mix_parse(const char *text, size_t len, const CssColor *current, CssColorScheme scheme,
+                                      CssColor *out);
 
 #endif

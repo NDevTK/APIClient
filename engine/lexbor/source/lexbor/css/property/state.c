@@ -1119,17 +1119,12 @@ lxb_css_property_state_color_lch(lxb_css_parser_t *parser,
     return true;
 }
 
-/*
- * Return:
- *     true  and status always LXB_STATUS_OK — token consumed, ok.
- *     false and status != LXB_STATUS_OK     — token consumed, not ok.
- *     false and status == LXB_STATUS_OK     — token not consumed, not ok.
- */
+/* One `<color>` that holds no other colour. Returns as lxb_css_property_state_color_handler does. */
 static bool
-lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
-                                     const lxb_css_syntax_token_t *token,
-                                     lxb_css_value_color_t *color,
-                                     lxb_status_t *status)
+lxb_css_property_state_color_leaf(lxb_css_parser_t *parser,
+                                  const lxb_css_syntax_token_t *token,
+                                  lxb_css_value_color_t *color,
+                                  lxb_status_t *status)
 {
     bool res;
     lxb_css_value_type_t type;
@@ -1375,6 +1370,125 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
     lxb_css_syntax_parser_consume(parser);
 
     return true;
+}
+
+static bool
+lxb_css_property_state_color_is_function(const lxb_css_syntax_token_t *token, lxb_css_value_type_t type)
+{
+    return token->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION
+           && lxb_css_value_by_name(lxb_css_syntax_token_function(token)->data,
+                                    lxb_css_syntax_token_function(token)->length) == type;
+}
+
+/*
+ * A `<color>`, including css-color-5 §7's `light-dark( <color>, <color> )` at any depth, which is walked with a
+ * heap stack of the light-dark() values still open, so nesting costs no C stack. Each child is in mraw.
+ * Return:
+ *     true  and status always LXB_STATUS_OK — token consumed, ok.
+ *     false and status != LXB_STATUS_OK     — token consumed, not ok.
+ *     false and status == LXB_STATUS_OK     — token not consumed, not ok.
+ */
+static bool
+lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token,
+                                     lxb_css_value_color_t *color,
+                                     lxb_status_t *status)
+{
+    lxb_css_value_color_t **open = NULL, **grown, *ld;
+    size_t n = 0, cap = 0;
+    lexbor_mraw_t *mraw = parser->memory->mraw;
+
+    *status = LXB_STATUS_OK;
+
+    if (!lxb_css_property_state_color_is_function(token, LXB_CSS_VALUE_LIGHT_DARK)) {
+        return lxb_css_property_state_color_leaf(parser, token, color, status);
+    }
+
+    for (;;) {
+        /* Open every light-dark() at the front of this argument, descending into its light colour. */
+        while (lxb_css_property_state_color_is_function(token, LXB_CSS_VALUE_LIGHT_DARK)) {
+            if (n == cap) {
+                cap = cap ? cap * 2 : 8;
+                grown = lexbor_realloc(open, cap * sizeof(*open));
+                if (grown == NULL) {
+                    goto memory;
+                }
+                open = grown;
+            }
+
+            color->type = LXB_CSS_VALUE_LIGHT_DARK;
+            color->u.light_dark.light = lexbor_mraw_calloc(mraw, sizeof(lxb_css_value_color_t));
+            color->u.light_dark.dark = lexbor_mraw_calloc(mraw, sizeof(lxb_css_value_color_t));
+            if (color->u.light_dark.light == NULL || color->u.light_dark.dark == NULL) {
+                goto memory;
+            }
+
+            open[n++] = color;
+            color = color->u.light_dark.light;
+
+            lxb_css_syntax_parser_consume(parser);
+            token = lxb_css_syntax_parser_token_wo_ws(parser);
+            if (token == NULL) {
+                goto memory;
+            }
+        }
+
+        if (!lxb_css_property_state_color_leaf(parser, token, color, status)) {
+            goto failed;
+        }
+
+        /* Close each light-dark() whose dark colour this was; move to the dark colour of the innermost other. */
+        for (;;) {
+            if (n == 0) {
+                lexbor_free(open);
+                return true;
+            }
+
+            ld = open[n - 1];
+
+            token = lxb_css_syntax_parser_token_wo_ws(parser);
+            if (token == NULL) {
+                goto memory;
+            }
+
+            if (color == ld->u.light_dark.light) {
+                if (token->type != LXB_CSS_SYNTAX_TOKEN_COMMA) {
+                    goto failed;
+                }
+
+                lxb_css_syntax_parser_consume(parser);
+                token = lxb_css_syntax_parser_token_wo_ws(parser);
+                if (token == NULL) {
+                    goto memory;
+                }
+
+                color = ld->u.light_dark.dark;
+                break;
+            }
+
+            if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
+                goto failed;
+            }
+
+            lxb_css_syntax_parser_consume(parser);
+            color = ld;
+            n--;
+        }
+    }
+
+memory:
+
+    lexbor_free(open);
+    *status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    return false;
+
+failed:
+
+    lexbor_free(open);
+    if (*status == LXB_STATUS_OK) {
+        *status = LXB_STATUS_ERROR_UNEXPECTED_DATA;
+    }
+    return false;
 }
 
 /* A keyword row's value: one keyword of its entry's `keywords` (the property's `Value:` line), or a CSS-wide

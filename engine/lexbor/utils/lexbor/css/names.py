@@ -66,15 +66,19 @@ color_named = ["aliceblue", "antiquewhite", "aqua", "aquamarine", "azure",
                "tomato", "turquoise", "violet", "wheat", "white", "whitesmoke",
                "yellow", "yellowgreen"]
 
-color_system = ["Canvas", "CanvasText", "LinkText", "VisitedText", "ActiveText",
-                "ButtonFace", "ButtonText", "ButtonBorder", "Field", "FieldText",
-                "Highlight", "HighlightText", "SelectedItem", "SelectedItemText",
-                "Mark", "MarkText", "GrayText", "AccentColor", "AccentColorText"]
+# Lower case, because CSS Color 4 §15.5 "Resolving other colors" makes a system colour's declared value "itself,
+# converted to ASCII lowercase".
+color_system = ["canvas", "canvastext", "linktext", "visitedtext", "activetext",
+                "buttonface", "buttontext", "buttonborder", "field", "fieldtext",
+                "highlight", "highlighttext", "selecteditem", "selecteditemtext",
+                "mark", "marktext", "graytext", "accentcolor", "accentcolortext"]
 
 color_function = ["rgb", "rgba",
                   "hsl", "hsla", "hwb",
                   "lab", "lch", "oklab", "oklch",
-                  "color"]
+                  "color",
+                  # css-color-5 §7 "Reacting to the used color-scheme: the light-dark() Function"
+                  "light-dark"]
 
 color_values = ["currentcolor", "transparent", "hex"] + color_named + color_system + color_function
 

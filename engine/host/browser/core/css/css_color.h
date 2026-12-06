@@ -36,6 +36,7 @@
 #include <stddef.h>
 
 #include "core/css/css_color_convert.h"
+#include "core/css/css_color_scheme.h"
 
 /* A `<color>`: three components in `space`, an alpha, and which of the four are MISSING.
    The components are NOT clamped into the [0, 1] reference range, because a colour that came from lab(),
@@ -69,18 +70,18 @@ typedef struct {
 /* CSS Color 4's "opaque black" — `rgb(0 0 0 / 100%)`, the colour §4.10.5.1.14 falls to when the parse fails. */
 extern const CssColor CSS_COLOR_OPAQUE_BLACK;
 
-/* CSS Color 4 §4.5's "PARSE A CSS `<color>` VALUE", given a string and NO context element: parse the input as a
-   `<color>`, and resolve it to a used colour. Answers false on failure — which is the answer HTML's colour well
-   control turns into opaque black and its constraint validation turns into SUFFERING FROM BAD INPUT.
-   The optional context element is not a parameter because no caller has one to pass: §4.10.5.1.14 calls this
-   algorithm with the string alone, so `currentcolor` and the system colours resolve against the initial values
-   of the properties rather than against an element — `currentcolor` to the `color` property's initial value,
-   CanvasText, and each `<system-color>` to this UA's own theme in css_system_color.h. */
+/* CSS Color 4 §4.5's "parse a CSS <color> value", given a string and no context element: parse the input as a
+   `<color>` and resolve it to a used colour, or answer false on failure. With no element §4.5 resolves against
+   the initial values of the properties: `currentcolor` is `color`'s initial CanvasText, and the system colours
+   and css-color-5 §7's light-dark() take `color-scheme`'s initial `normal`, the UA default light scheme. */
 bool css_color_parse(const char *text, size_t len, CssColor *out);
 
-/* §4.5 for a caller that has a context element: `currentcolor`, whole or as a CSS Color 5 color-mix() argument,
-   is `*current` (§6.4 "The currentcolor keyword"'s used value of `color`). NULL is css_color_parse. */
-bool css_color_parse_in(const char *text, size_t len, const CssColor *current, CssColor *out);
+/* §4.5 for a caller that has a context element: `currentcolor`, anywhere in the value, is `*current` (§6.4 "The
+   currentcolor keyword"'s used value of `color`), and the system colours and light-dark() resolve in the
+   element's used colour scheme `scheme` (core/css/css_color_scheme.h). A NULL `current` is `color`'s initial
+   value in `scheme`. */
+bool css_color_parse_in(const char *text, size_t len, const CssColor *current, CssColorScheme scheme,
+                        CssColor *out);
 
 /* CSS Color 4 §10.1's `<predefined-rgb> | <xyz-space>` keyword `name`, ASCII case-insensitively, as the space
    it names. False for any other ident, the lab family and the polar spaces included. */
