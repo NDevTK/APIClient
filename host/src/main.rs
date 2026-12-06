@@ -489,11 +489,13 @@ fn sandbox_selftest() -> ! {
 /// row's control.
 const SELFTEST_NAME: &str = "example.com";
 
-/// The broker's row: the network process `net` opens a socket before its seal (the control: the act is the process's to make until the seal), and after it opens one
-/// and looks up SELFTEST_NAME, both of which its sandbox refuses (armed); the zone's own lookup of the same name
-/// is the lookup's control. Prints the row and answers whether it holds.
+/// The broker's row: the sealed network process `net` opens a socket of its own and looks up SELFTEST_NAME, both
+/// of which its sandbox refuses (armed); the zone making the same socket and lookup is the control. Prints the row
+/// and answers whether it holds.
 fn network_selftest(net: &Path) -> bool {
-    let zone = match std::net::ToSocketAddrs::to_socket_addrs(&(SELFTEST_NAME, 443)) {
+    let zone = match std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|_| std::net::ToSocketAddrs::to_socket_addrs(&(SELFTEST_NAME, 443)))
+    {
         Ok(_) => "ok".to_owned(),
         Err(e) => e.to_string(),
     };
@@ -520,14 +522,13 @@ fn network_selftest(net: &Path) -> bool {
     let exit = p.end(apiclient_sandbox::END_GRACE);
     let has = |k: &str| line.split_whitespace().any(|f| f == k);
     let holds = exit == apiclient_sandbox::Exit::Code(0)
-        && has("socket_before=ok")
-        && !has("socket_after=ok")
-        && line.contains("socket_after=")
+        && line.contains("socket=")
+        && !has("socket=ok")
         && line.contains("lookup=")
         && !has("lookup=ok")
         && zone == "ok";
     println!(
-        "sandbox selftest: network role: {} | zone lookup of {SELFTEST_NAME}: {zone} | {exit:?} | {}",
+        "sandbox selftest: network role: {} | zone socket and lookup of {SELFTEST_NAME}: {zone} | {exit:?} | {}",
         line.trim(),
         if holds { "holds" } else { "FAILS" }
     );

@@ -7,12 +7,6 @@
 //! every role but the chrome, on an alternate window station and desktop (desktop.rs); it seals by prohibiting
 //! dynamic code. Its channel is one end of an overlapped named pipe, which it holds as its standard input and
 //! nothing else.
-//!
-//! Named residual. Not covered: the network role's resolver configuration (the registry's TCP/IP parameters,
-//! the hosts file), system objects the zone cannot grant, which the role reads only where Windows grants every
-//! restricted app package (the probe reports `hosts=`). Next diff, once the network process builds here: the
-//! capabilities its resolver needs (SetupAppContainerProfile adds kRegistryRead to every Chromium profile).
-//! Its absence shows as the network process failing to resolve names on Windows.
 
 mod appcontainer;
 mod desktop;

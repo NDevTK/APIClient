@@ -56,7 +56,7 @@
 )
 
 ; The spawner's grants, canonical paths each with everything beneath, passed as READ_PATH_COUNT and
-; READ_PATH_0 onwards, the shape network.sb's NETWORK_SERVICE_STORAGE_PATH_ parameters take.
+; READ_PATH_0 onwards, the shape Chromium's network.sb NETWORK_SERVICE_STORAGE_PATH_ parameters take.
 (let ((count (string->number (param "READ_PATH_COUNT"))))
   (let loop ((i 0))
     (if (< i count)

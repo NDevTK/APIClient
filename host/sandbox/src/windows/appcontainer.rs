@@ -24,14 +24,11 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     ACL, CopySid, DACL_SECURITY_INFORMATION, DuplicateTokenEx, FreeSid, GetLengthSid,
-    GetSidSubAuthority, InitializeSid, PSECURITY_DESCRIPTOR, PSID, SECURITY_APP_PACKAGE_AUTHORITY,
-    SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
-    SecurityImpersonation, TOKEN_ALL_ACCESS, TokenImpersonation,
+    PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
+    SUB_CONTAINERS_AND_OBJECTS_INHERIT, SecurityImpersonation, TOKEN_ALL_ACCESS,
+    TokenImpersonation,
 };
-use windows_sys::Win32::System::SystemServices::{
-    SE_GROUP_ENABLED, SECURITY_CAPABILITY_BASE_RID, SECURITY_CAPABILITY_INTERNET_CLIENT,
-    SECURITY_CAPABILITY_PRIVATE_NETWORK_CLIENT_SERVER,
-};
+use windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 use super::spawn::trustee;
@@ -44,76 +41,20 @@ pub(super) struct AppContainer {
     capabilities: Vec<Vec<u8>>,
 }
 
-/// The AppContainer `role`'s program runs in: the network role's alone, holding the capabilities its TCP
-/// connect needs: registryRead, which sandbox_win.cc's SetupAppContainerProfile grants every profile (Winsock
-/// reads its catalog from the registry when a socket is made), and internetClient and
-/// privateNetworkClientServer, which it grants the network service among others; the others reach Windows' own
-/// authentication and crypto services and Chrome's install files, which this network stack does not use.
-///
-/// Named residual. Not covered: dropping internetClient and privateNetworkClientServer, which the socket broker
-/// leaves unused: the zone connects every socket the process speaks over and duplicates it in (socket.rs). Next
-/// diff: the network role's container without them, registryRead kept only where opening a duplicated socket
-/// measures that it reads the Winsock catalog. Its absence shows as the probe's row "network role sealed: own
-/// socket and name lookup" failing on Windows.
+/// The AppContainer `role`'s program runs in: the network role's alone, holding no capability. The zone resolves
+/// and connects every socket the process speaks over and duplicates it in (socket.rs), so the process makes no
+/// connection of its own for internetClient or privateNetworkClientServer to allow, and reads no resolver
+/// configuration; sandbox_win.cc's SetupAppContainerProfile grants every Chromium profile registryRead, which
+/// opening a duplicated socket (WSASocketW from its WSAPROTOCOL_INFOW) does not need (the probe's row "network
+/// role sealed: a handed socket sends and receives").
 pub(super) fn of(role: Role, program: &Path) -> Option<AppContainer> {
     match role {
         Role::Network => Some(AppContainer {
             package: package_sid(program),
-            capabilities: vec![
-                named_capability("registryRead"),
-                capability(SECURITY_CAPABILITY_INTERNET_CLIENT),
-                capability(SECURITY_CAPABILITY_PRIVATE_NETWORK_CLIENT_SERVER),
-            ],
+            capabilities: Vec::new(),
         }),
         Role::Engine | Role::Chrome => None,
     }
-}
-
-/// The well-known capability `rid`'s SID, S-1-15-3-`rid` (base/win/sid.cc's FromKnownCapability).
-fn capability(rid: i32) -> Vec<u8> {
-    let mut sid = vec![0u8; 16];
-    let p: PSID = sid.as_mut_ptr().cast();
-    // SAFETY: 16 bytes hold a SID of two sub-authorities (8 of header, 4 each), which this writes.
-    unsafe {
-        assert!(
-            InitializeSid(p, &SECURITY_APP_PACKAGE_AUTHORITY, 2) != 0,
-            "InitializeSid failed: {}",
-            last_error()
-        );
-        *GetSidSubAuthority(p, 0) = SECURITY_CAPABILITY_BASE_RID as u32;
-        *GetSidSubAuthority(p, 1) = rid as u32;
-    }
-    sid
-}
-
-/// winnt.h's SECURITY_CAPABILITY_APP_RID, the first sub-authority after the base of a named capability's SID.
-const CAPABILITY_APP_RID: u32 = 1024;
-
-/// The named capability `name`'s SID, as base/win/sid.cc's FromNamedCapability derives one that is not
-/// well-known: S-1-15-3-1024- and the eight 32-bit words of the SHA-256 of its upper-cased UTF-16LE name.
-fn named_capability(name: &str) -> Vec<u8> {
-    let upper: Vec<u8> = name
-        .to_ascii_uppercase()
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    let digest = Sha256::digest(&upper);
-    let mut sid = vec![0u8; 8 + 4 * 10];
-    let p: PSID = sid.as_mut_ptr().cast();
-    // SAFETY: the buffer holds a SID of ten sub-authorities (8 bytes of header, 4 each), which this writes.
-    unsafe {
-        assert!(
-            InitializeSid(p, &SECURITY_APP_PACKAGE_AUTHORITY, 10) != 0,
-            "InitializeSid failed: {}",
-            last_error()
-        );
-        *GetSidSubAuthority(p, 0) = SECURITY_CAPABILITY_BASE_RID as u32;
-        *GetSidSubAuthority(p, 1) = CAPABILITY_APP_RID;
-        for (i, w) in digest.chunks_exact(4).enumerate() {
-            *GetSidSubAuthority(p, 2 + i as u32) = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-        }
-    }
-    sid
 }
 
 /// HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), CreateAppContainerProfile's answer for a registered profile.

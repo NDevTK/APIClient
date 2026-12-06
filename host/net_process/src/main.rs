@@ -10,8 +10,8 @@
 //!
 //! The zone starts it through host/sandbox (apiclient_net::NetProcess::spawn). `--sandbox-control exec` is the
 //! sandbox's armed control: once sealed, the process attempts execve(2), which the allowlist kills with SIGSYS.
-//! `--sandbox-control lookup:<name>` is the broker's: the process opens a socket of its own before and after the
-//! seal and looks up `<name>` after it, writes what each answered on its channel (`network_acts`), and ends.
+//! `--sandbox-control lookup:<name>` is the broker's: once sealed, the process opens a socket of its own and looks
+//! up `<name>`, writes what each answered on its channel (`network_acts`), and ends.
 
 mod boringssl;
 mod broker;
@@ -81,10 +81,9 @@ fn main() {
     });
 }
 
-/// The broker's sandbox control: a socket of the process's own, opened before the seal (allowed) and after it
-/// (refused), and a lookup of `name` after it (refused: no resolver file, socket or network is left to it), each
-/// written as `ok` or the error's OS code, on one line of the channel: `socket_before=ok socket_after=1
-/// lookup=...`.
+/// The broker's sandbox control: a socket of the process's own and a lookup of `name`, both after the seal and
+/// both refused (no socket, resolver file or network is left to it), each written as `ok` or the error's OS
+/// code, on one line of the channel: `socket=1 lookup=...`. The zone making both is the control.
 fn network_acts(locked: apiclient_sandbox::Locked, chan: &Channel, name: &str) {
     let outcome = |r: std::io::Result<()>| match r {
         Ok(()) => "ok".to_owned(),
@@ -92,17 +91,11 @@ fn network_acts(locked: apiclient_sandbox::Locked, chan: &Channel, name: &str) {
             .raw_os_error()
             .map_or_else(|| format!("{:?}", e.kind()), |c| c.to_string()),
     };
-    let socket = || std::net::UdpSocket::bind("0.0.0.0:0").map(drop);
-    let before = outcome(socket());
     let _sealed = locked.seal();
-    let after = outcome(socket());
+    let socket = outcome(std::net::UdpSocket::bind("0.0.0.0:0").map(drop));
     let lookup = outcome(std::net::ToSocketAddrs::to_socket_addrs(&(name, 443)).map(drop));
     let mut w = chan;
-    writeln!(
-        w,
-        "socket_before={before} socket_after={after} lookup={lookup}"
-    )
-    .expect("the zone's channel is writable");
+    writeln!(w, "socket={socket} lookup={lookup}").expect("the zone's channel is writable");
 }
 
 /// The channel as a byte stream whose reads keep the sockets that arrive beside the bytes.

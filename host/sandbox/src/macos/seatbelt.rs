@@ -26,14 +26,15 @@ unsafe extern "C" {
 }
 
 const COMMON: &str = include_str!("profiles/common.sb");
-const NETWORK: &str = include_str!("profiles/network.sb");
 
-/// `role`'s profile. The engine and the chrome hold nothing beyond common.sb, as Chromium's utility.sb adds
-/// nothing to it.
+/// `role`'s profile: common.sb for every role. The engine and the chrome hold nothing beyond it, as Chromium's
+/// utility.sb adds nothing to it. The network role holds none of Chromium's network.sb either: the zone resolves
+/// and connects every socket it speaks over and hands it in (socket.rs), so it makes no socket, connect, bind
+/// or name lookup of its own, and XNU checks a TCP socket's sends and receives against no Seatbelt operation
+/// once it is connected (the probe's row "network role sealed: a handed socket sends and receives").
 fn profile(role: Role) -> String {
     match role {
-        Role::Network => format!("{COMMON}\n{NETWORK}"),
-        Role::Engine | Role::Chrome => COMMON.to_owned(),
+        Role::Network | Role::Engine | Role::Chrome => COMMON.to_owned(),
     }
 }
 

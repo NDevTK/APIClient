@@ -188,6 +188,9 @@ mod common {
         if args.len() == 3 && args[1] == "--peer" {
             peer_main(&args[2]);
         }
+        if args.len() == 3 && args[1] == "--handed-socket" {
+            handed_socket_main(args[2].parse().expect("a port"));
+        }
         if let Some(role) = args.iter().find_map(|a| match a.as_str() {
             "--sealed-engine" => Some(Role::Engine),
             "--sealed-network" => Some(Role::Network),
@@ -242,6 +245,134 @@ mod common {
         )
     }
 
+    /// A socket as this process owns it.
+    #[cfg(unix)]
+    fn stream_of(raw: apiclient_sandbox::socket::RawSocket) -> std::net::TcpStream {
+        // SAFETY: the zone handed this process the socket, which this call now owns.
+        unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) }
+    }
+
+    #[cfg(windows)]
+    fn stream_of(raw: apiclient_sandbox::socket::RawSocket) -> std::net::TcpStream {
+        // SAFETY: as above.
+        unsafe { std::os::windows::io::FromRawSocket::from_raw_socket(raw) }
+    }
+
+    /// `ok`, or the OS error code of what `r` refused.
+    fn outcome<T>(r: std::io::Result<T>) -> String {
+        match r {
+            Ok(_) => "ok".to_owned(),
+            Err(e) => e
+                .raw_os_error()
+                .map_or_else(|| format!("{:?}", e.kind()), |c| c.to_string()),
+        }
+    }
+
+    /// The sealed network role handed a socket: it reads one frame, a little-endian u16 length and the socket's
+    /// bytes, takes the socket that came with it, sends `ping` and reads `pong` on it, then connects to loopback
+    /// `port` on a socket of its own, and reports `handed=<outcome> own=<outcome>` on its channel.
+    fn handed_socket_main(port: u16) -> ! {
+        use std::io::Read;
+        let mut locked = lockdown(Role::Network, &[]);
+        let mut chan = locked.channel();
+        let _sealed = locked.seal();
+        let mut inbox = apiclient_sandbox::socket::Inbox::default();
+        let mut frame = Vec::new();
+        let mut buf = [0u8; 1024];
+        while frame.len() < 2
+            || frame.len() < 2 + usize::from(u16::from_le_bytes([frame[0], frame[1]]))
+        {
+            let n = chan
+                .read_receiving(&mut buf, &mut inbox)
+                .expect("the zone's channel reads");
+            assert!(
+                n > 0,
+                "the zone closed its channel before it handed a socket"
+            );
+            frame.extend_from_slice(&buf[..n]);
+        }
+        let mut s = stream_of(inbox.take(&frame[2..]));
+        let handed = outcome(s.write_all(b"ping").and_then(|()| {
+            let mut b = [0u8; 4];
+            s.read_exact(&mut b)?;
+            if &b == b"pong" {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(format!("the peer answered {b:?}")))
+            }
+        }));
+        let own = outcome(std::net::TcpStream::connect(("127.0.0.1", port)));
+        write!(chan, "handed={handed} own={own}").expect("the report");
+        std::process::exit(0);
+    }
+
+    /// The socket broker's hand-off: the sealed network role sends and receives on a TCP socket the zone
+    /// connected to a loopback listener and handed over (armed: `handed=ok`), while its own connect to the same
+    /// listener is refused; the control is this probe, unsandboxed, connecting there itself.
+    fn probe_handed_socket(exe: &Path) -> Row {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+        let port = listener.local_addr().expect("its address").port();
+        let pump = Pump::new();
+        let (zone, child) = channel();
+        let port_arg = port.to_string();
+        let s = Sandboxed::spawn(Spec {
+            role: Role::Network,
+            program: exe,
+            args: &[
+                OsStr::new("sandbox_probe"),
+                OsStr::new("--handed-socket"),
+                OsStr::new(&port_arg),
+            ],
+            env: &[],
+            read: &[],
+            channel: child,
+        })
+        .unwrap_or_else(|r| panic!("{}", r.0));
+        let mut peer = pump.add(s, zone);
+        let socket = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the zone's connect");
+        let accepting = listener.try_clone().expect("the listener's second handle");
+        let served = std::thread::spawn(move || {
+            let (mut c, _) = accepting.accept().expect("the handed socket's peer");
+            c.set_read_timeout(Some(std::time::Duration::from_secs(30)))
+                .expect("a read timeout");
+            let mut b = [0u8; 4];
+            let read = c.read_exact(&mut b).map(|()| b);
+            if read.as_ref().is_ok_and(|b| b == b"ping") {
+                c.write_all(b"pong").expect("the listener's answer");
+            }
+            outcome(read.map(|b| String::from_utf8_lossy(&b).into_owned()))
+        });
+        let h = peer
+            .hand_off(socket)
+            .expect("the hand-off to a running sandbox");
+        let mut frame = u16::try_from(h.bytes.len())
+            .expect("a socket's bytes fit a u16 length")
+            .to_le_bytes()
+            .to_vec();
+        frame.extend_from_slice(&h.bytes);
+        peer.send_handing(frame, h);
+        let events = conversation(&mut peer);
+        let read = served.join().expect("the listener's thread");
+        let report = match events.first() {
+            Some(PeerEvent::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            _ => String::new(),
+        };
+        let control = outcome(std::net::TcpStream::connect(("127.0.0.1", port)));
+        drop(listener);
+        let has = |k: &str| report.split(' ').any(|f| f == k);
+        row(
+            "network role sealed: a handed socket sends and receives, its own connect is refused",
+            (&report, events.last(), &read),
+            &control,
+            has("handed=ok")
+                && report.contains("own=")
+                && !has("own=ok")
+                && matches!(events.last(), Some(PeerEvent::Ended(Exit::Code(0))))
+                && control == "ok",
+        )
+    }
+
     /// Each role's final policy, sealed: running another program ends the process as the backend's refusal
     /// does (SIGSYS on Linux, the job's process limit on Windows, Seatbelt's EPERM on macOS), and the same
     /// sealed process exiting is the control.
@@ -250,6 +381,7 @@ mod common {
             probe_closed_peer(),
             probe_silent_peer(),
             probe_network_acts(exe),
+            probe_handed_socket(exe),
         ];
         for (role, flag) in [
             (Role::Engine, "--sealed-engine"),
@@ -720,20 +852,18 @@ mod probe {
 
     /// A network-role child that reports opening a file every app package may read (`packages`) under its
     /// initial token, an ordinary AppContainer token, and after lockdown; then whether its token is an
-    /// AppContainer token, opening the file its spawner granted it and one it did not, and opening the
-    /// system's hosts file, which its resolver reads.
-    fn app_container_child(packages: &str, granted: &str, ungranted: &str, hosts: &str) -> ! {
+    /// AppContainer token, and opening the file its spawner granted it and one it did not.
+    fn app_container_child(packages: &str, granted: &str, ungranted: &str) -> ! {
         let before = open_code(packages);
         let mut locked = lockdown(Role::Network, &[std::path::Path::new(granted)]);
         let mut chan = locked.channel();
         write!(
             chan,
-            "ac={} granted={} ungranted={} packages_before={before} packages_after={} hosts={}",
+            "ac={} granted={} ungranted={} packages_before={before} packages_after={}",
             is_app_container(),
             open_code(granted),
             open_code(ungranted),
-            open_code(packages),
-            open_code(hosts)
+            open_code(packages)
         )
         .expect("the report");
         std::process::exit(0);
@@ -957,8 +1087,8 @@ mod probe {
         if args.len() == 2 && args[1] == "--desktop" {
             desktop_child();
         }
-        if args.len() == 6 && args[1] == "--app-container" {
-            app_container_child(&args[2], &args[3], &args[4], &args[5]);
+        if args.len() == 5 && args[1] == "--app-container" {
+            app_container_child(&args[2], &args[3], &args[4]);
         }
         let me = std::env::current_exe().expect("this binary's path");
         let mut rows = common::rows(&me);
@@ -1060,8 +1190,7 @@ mod probe {
         // refused (ERROR_ACCESS_DENIED, 5), though both grant the user, whose token the role holds; and it is
         // low-privilege: a file granted to every app package is refused after lockdown, while the same
         // process read it before, under its initial token, an ordinary AppContainer token. The control is the
-        // probe itself, no AppContainer, reading the three. `hosts` is reported, not judged: it is the reading
-        // the Windows backend's residual names.
+        // probe itself, no AppContainer, reading the three.
         let temp = |which: &str| {
             let f = std::env::temp_dir().join(format!(
                 "apiclient-probe-{which}-{}.txt",
@@ -1072,14 +1201,10 @@ mod probe {
         };
         let (packages, granted, ungranted) = (temp("packages"), temp("granted"), temp("ungranted"));
         grant_only_user_and_packages(&packages);
-        let hosts = std::env::var_os("SystemRoot")
-            .map(|r| std::path::PathBuf::from(r).join(r"System32\drivers\etc\hosts"))
-            .expect("Windows names its SystemRoot");
-        let (p, g, u, h) = (
+        let (p, g, u) = (
             packages.to_string_lossy().into_owned(),
             granted.to_string_lossy().into_owned(),
             ungranted.to_string_lossy().into_owned(),
-            hosts.to_string_lossy().into_owned(),
         );
         let (armed, armed_exit) = report_reading(
             &me,
@@ -1091,17 +1216,15 @@ mod probe {
                 OsStr::new(&p),
                 OsStr::new(&g),
                 OsStr::new(&u),
-                OsStr::new(&h),
             ],
             &[granted.as_path()],
         );
         let control = format!(
-            "ac={} granted={} ungranted={} packages={} hosts={}",
+            "ac={} granted={} ungranted={} packages={}",
             is_app_container(),
             open_code(&g),
             open_code(&u),
-            open_code(&p),
-            open_code(&h)
+            open_code(&p)
         );
         for f in [&packages, &granted, &ungranted] {
             std::fs::remove_file(f).expect("removing the probe's file");
@@ -1131,9 +1254,9 @@ mod probe {
     }
 }
 
-/// The macOS backend's rows: each role's Seatbelt profile refusing a file outside its grant, a bind, a signal
-/// to another process and a fork and, for the engine role, the TCP connect and UDP send the network role makes,
-/// beside the probe itself, unsandboxed, as the control; and a sandbox ending with the spawner that started it.
+/// The macOS backend's rows: each role's Seatbelt profile refusing a file outside its grant, a TCP connect, a
+/// UDP send, a bind, a signal to another process and a fork, beside the probe itself, unsandboxed, as the
+/// control; and a sandbox ending with the spawner that started it.
 #[cfg(target_os = "macos")]
 mod probe {
     use std::ffi::OsStr;
@@ -1170,8 +1293,8 @@ mod probe {
         std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)
     }
 
-    /// 0 where a datagram to loopback `port` is sent from an unbound socket connected to it, as curl's QUIC
-    /// and c-ares's DNS queries send theirs, else the errno of the step refused.
+    /// 0 where a datagram to loopback `port` is sent from an unbound socket connected to it, as a QUIC or DNS
+    /// client sends its own, else the errno of the step refused.
     fn udp_errno(port: &str) -> i32 {
         let port: u16 = port.parse().expect("a port");
         // SAFETY: integer arguments only.
@@ -1494,16 +1617,16 @@ mod probe {
                 && has(&control, "ungranted=0"),
         ));
         rows.push(row(
-            "Seatbelt: TCP connect, refused to the engine role and made by the network role",
+            "Seatbelt: TCP connect, refused to both roles",
             (&engine, &network),
             &control,
-            has(&engine, &eperm("tcp")) && has(&network, "tcp=0") && has(&control, "tcp=0"),
+            has(&engine, &eperm("tcp")) && has(&network, &eperm("tcp")) && has(&control, "tcp=0"),
         ));
         rows.push(row(
-            "Seatbelt: UDP send, refused to the engine role and made by the network role",
+            "Seatbelt: UDP send, refused to both roles",
             (&engine, &network),
             &control,
-            has(&engine, &eperm("udp")) && has(&network, "udp=0") && has(&control, "udp=0"),
+            has(&engine, &eperm("udp")) && has(&network, &eperm("udp")) && has(&control, "udp=0"),
         ));
         rows.push(row(
             "Seatbelt: bind, refused to both roles",
