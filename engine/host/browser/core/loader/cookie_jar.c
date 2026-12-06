@@ -78,27 +78,27 @@ static JSValueConst cj_jar(void)
  *
  * The classification, the three conditions and why the producer is in this file are all in cookie_jar.h. */
 
-/* ONE member of §7.4's change set — « key, entry, type », this store's own two codec strings plus the
-   classification.
-   Named residual. Not covered: a change carries its value's bytes, not the JS string it was set from, so a
-   `change` event's value cut from an unknown is a concrete string. Next diff builds: the entry pair on the
-   record. Absence shows as: a `cookiechange` listener's write of a changed value forking nothing. THE TWO STRINGS ARE THE RECORD'S OWN COPY AND NOT A LOOKUP: a DELETED change names a cookie
-   that is no longer in the store, so a filter resolving the key against the jar would find nothing to read for
-   exactly the half §2.2's second condition produces. */
-static void cj_record_change(JSContext *ctx, const char *key, size_t klen,
-                             const char *entry, size_t elen, CookieChangeType type)
+/* One member of §7.4's change set — « key, entry, type »: the store's key string, the cookie's entry pair
+   (cj_entry_pair, borrowed and kept by reference: an entry is never written after it is built), and the
+   classification. The entry carries the value as the JS string it was set from, so a changed value cut from an
+   unknown is that unknown, as the cookie-list reads it. The key and entry are the record's own and not a
+   lookup: a deleted change names a cookie that is no longer in the store, so a filter resolving the key against
+   the jar would find nothing to read for exactly the half §2.2's second condition produces. */
+static void cj_record_change(JSContext *ctx, const char *key, size_t klen, JSValueConst entry,
+                             CookieChangeType type)
 {
     JSValue rec, k, e, len;
     uint32_t n = 0;
 
     DCHECK(g_ready, "a cookie change was recorded before cookie_jar_init built the store");
+    DCHECK(JS_IsArray(entry), "a cookie change was recorded with an entry that is not cj_entry_pair's pair");
     rec = JS_NewArray(ctx);
     CHECK(!JS_IsException(rec), "OOM building a Cookie Store API §7.4 cookie change");
     k = JS_NewStringLen(ctx, key, klen);
-    e = JS_NewStringLen(ctx, entry, elen);
-    CHECK(!JS_IsException(k) && !JS_IsException(e),
-          "OOM recording a cookie change's own key and entry, and a change nothing recorded is a page that "
-          "never learns its cookie moved");
+    e = JS_DupValue(ctx, entry);
+    CHECK(!JS_IsException(k),
+          "OOM recording a cookie change's own key, and a change nothing recorded is a page that never learns "
+          "its cookie moved");
     CHECK(JS_DefinePropertyValueUint32(ctx, rec, 0, k, JS_PROP_C_W_E) >= 0 &&
           JS_DefinePropertyValueUint32(ctx, rec, 1, e, JS_PROP_C_W_E) >= 0 &&
           JS_DefinePropertyValueUint32(ctx, rec, 2, JS_NewInt32(ctx, (int)type), JS_PROP_C_W_E) >= 0,
@@ -967,14 +967,13 @@ static void cj_store_cookie(JSContext *ctx, const UrlRecord *uri, const char *na
         char *entry = cj_entry(attrs->secure, http_api && attrs->http_only, expiry,
                                attrs->have_expiry, value, value_len, &elen);
         bool immediately_evicted = attrs->have_expiry && expiry <= now;
+        JSValue v = cj_entry_pair(ctx, entry, elen, JS_DupValue(ctx, value_js));
 
         if (immediately_evicted) {
             JS_DeleteProperty(ctx, jar, atom, 0);
         } else {
-            JSValue v = cj_entry_pair(ctx, entry, elen, JS_DupValue(ctx, value_js));
-
             /* A property write on the agent's one jar, so the heap COW captures it for this flow alone. */
-            CHECK(JS_SetProperty(ctx, jar, atom, v) >= 0,
+            CHECK(JS_SetProperty(ctx, jar, atom, JS_DupValue(ctx, v)) >= 0,
                   "document.cookie: the cookie store refused a write, and nothing of the page's is on it");
         }
         /* The jar is the user agent's, so this write survives a fresh load of the page: the load-again act's
@@ -985,8 +984,8 @@ static void cj_store_cookie(JSContext *ctx, const UrlRecord *uri, const char *na
            considered changed", "immediately evicted is considered deleted". The replaced old cookie records
            nothing: "A cookie which is removed due to an insertion of another cookie with the same name,
            domain, and path is ignored." */
-        cj_record_change(ctx, key, klen, entry, elen,
-                         immediately_evicted ? COOKIE_CHANGE_DELETED : COOKIE_CHANGE_CHANGED);
+        cj_record_change(ctx, key, klen, v, immediately_evicted ? COOKIE_CHANGE_DELETED : COOKIE_CHANGE_CHANGED);
+        JS_FreeValue(ctx, v);
         free(entry);
     }
     JS_FreeAtom(ctx, atom);
@@ -1101,7 +1100,6 @@ static CjHit *cj_collect(JSContext *ctx, const UrlRecord *uri, uint32_t *out_nhi
 
         CHECK(!JS_IsException(v), "a stored cookie could not be read back");
         e = cj_entry_text(ctx, v, &elen, &val);
-        JS_FreeValue(ctx, v);
         CHECK(k != NULL, "a stored cookie's key could not be read as a string");
         cj_key_parse(k, klen, &name, &nlen, &dom, &dlen, &host_only, &path, &plen);
         cj_entry_parse(ctx, e, elen, &secure, &http_only, &expired, &value, &vlen);
@@ -1113,8 +1111,9 @@ static CjHit *cj_collect(JSContext *ctx, const UrlRecord *uri, uint32_t *out_nhi
            removed is considered deleted." */
         if (expired) {
             JS_DeleteProperty(ctx, jar, tab[i].atom, 0);
-            cj_record_change(ctx, k, klen, e, elen, COOKIE_CHANGE_DELETED);
+            cj_record_change(ctx, k, klen, v, COOKIE_CHANGE_DELETED);
         }
+        JS_FreeValue(ctx, v);
         if (!keep) {
             JS_FreeCString(ctx, k);
             JS_FreeCString(ctx, e);
@@ -1278,7 +1277,7 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
     JS_FreeValue(ctx, len);
     for (i = 0; i < n; i++) {
         JSValue rec = JS_GetPropertyUint32(ctx, g_changes, i);
-        JSValue kv, ev, tv, pair, nameval, valueval;
+        JSValue kv, ev, tv, pair, nameval, valueval = JS_UNDEFINED;
         size_t klen = 0, elen = 0;
         const char *k, *e;
         const char *name, *dom, *path, *value;
@@ -1293,8 +1292,8 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
         tv = JS_GetPropertyUint32(ctx, rec, 2);
         JS_FreeValue(ctx, rec);
         k = JS_ToCStringLen(ctx, &klen, kv);
-        e = JS_ToCStringLen(ctx, &elen, ev);
-        CHECK(k != NULL && e != NULL && JS_ToInt32(ctx, &type, tv) >= 0,
+        e = cj_entry_text(ctx, ev, &elen, &valueval);
+        CHECK(k != NULL && JS_ToInt32(ctx, &type, tv) >= 0,
               "a cookie change could not be read back as the key, entry and type it was recorded with");
         JS_FreeValue(ctx, kv);
         JS_FreeValue(ctx, ev);
@@ -1308,17 +1307,16 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
         if (!cj_retrievable(&r, dom, dlen, host_only, path, plen, secure, http_only)) {
             JS_FreeCString(ctx, k);
             JS_FreeCString(ctx, e);
+            JS_FreeValue(ctx, valueval);
             continue;
         }
         pair = JS_NewArray(ctx);
         CHECK(!JS_IsException(pair), "OOM building an observable change");
         /* §5.7's stored fields, decoded where the standard that reads them decodes — §7.1's `create a
            CookieListItem` runs UTF-8 decode without BOM on each of the two, and JS_NewStringLen is that
-           decode. Same answer, same reason, as cookie_jar_cookie_list's entries. */
+           decode; the value is the JS string it was set from, as cookie_jar_cookie_list's entries carry it. */
         nameval = JS_NewStringLen(ctx, name, nlen);
-        valueval = JS_NewStringLen(ctx, value, vlen);
-        CHECK(!JS_IsException(nameval) && !JS_IsException(valueval),
-              "OOM building an observable change's name and value");
+        CHECK(!JS_IsException(nameval), "OOM building an observable change's name");
         CHECK(JS_DefinePropertyValueUint32(ctx, pair, 0, nameval, JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 1, valueval, JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 2,
