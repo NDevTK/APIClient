@@ -70,9 +70,10 @@ const RECORD_NAME = /^[0-9a-f]{32}\.deps$/;
 const TREE_NAME = /^[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*-[0-9a-f]{32}$/;
 const LEGACY_TREE_NAME = /^wasmtime-[0-9a-f]{16}$/;
 const TREE_MANIFEST = ".manifest";
-/* The object formats the compilers here emit: wasm (emcc), ELF (clang, gcc), and an ar archive. */
+/* The object formats the compilers here emit: wasm (emcc), ELF (clang, gcc), an ar archive, and LLVM bitcode (clang
+   -emit-llvm, the audit program's objects). */
 const OBJECT_MAGICS = [Buffer.from("\0asm", "latin1"), Buffer.from("\x7fELF", "latin1"),
-                       Buffer.from("!<arch>\n", "latin1")];
+                       Buffer.from("!<arch>\n", "latin1"), Buffer.from("BC\xc0\xde", "latin1")];
 
 function checkObjectBytes(path, name) {
   const size = statSync(path).size;
