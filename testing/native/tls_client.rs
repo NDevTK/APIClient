@@ -1,0 +1,128 @@
+//! Runs apiclient-net-stack's Ssl over a TCP connection to a local TLS server for testing/tls_server_oracle.mjs:
+//! Chrome's ClientHello for `host`, the handshake, one HTTP/1.1 request written as soon as the connection may
+//! write (before the server's Finished under False Start), and the reply read to the peer's close. It prints one
+//! JSON line: what the handshake negotiated, the session the zone would keep, the NSS key log line of the
+//! master secret (TLS 1.2) for the server's own to be compared with, and the reply's first line; or the error.
+//!
+//!   tls_client <port> <host>
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
+
+use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
+use apiclient_net_stack::ssl::client_hello::{Platform, client_hello};
+use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
+use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
+use apiclient_net_stack::ssl::tls_record::SslError;
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Hands the socket's bytes to `ssl` until `step` answers something other than a want-read.
+fn pump<T>(
+    sock: &mut TcpStream,
+    ssl: &mut Ssl,
+    mut step: impl FnMut(&mut Ssl) -> Result<Option<T>, SslError>,
+) -> Result<T, SslError> {
+    loop {
+        let r = step(ssl);
+        sock.write_all(&ssl.take_output())
+            .expect("the socket writes");
+        if let Some(v) = r? {
+            return Ok(v);
+        }
+        let mut buf = [0u8; 16384];
+        let n = sock.read(&mut buf).expect("the socket reads");
+        assert!(n > 0, "the server closed the connection without an alert");
+        ssl.provide_input(&buf[..n]);
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    assert!(args.len() == 2, "usage: tls_client <port> <host>");
+    let port: u16 = args[0].parse().expect("a port");
+    let host = &args[1];
+    let context = SslContextConfig::chrome();
+    let config = SslConfig::https();
+    let platform = Platform {
+        aes_hardware: has_aes_hardware(),
+    };
+    let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+    let hello = client_hello(host, &context, &config, platform, &mut rng);
+    let client_random = hello.client_random;
+    let mut ssl = Ssl::connect_with_hello(host, context, config, platform, hello, Box::new(rng));
+    let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("the server accepts");
+    sock.set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("a timeout is set");
+
+    let result = (|| -> Result<String, SslError> {
+        pump(&mut sock, &mut ssl, |ssl| {
+            Ok(match ssl.do_handshake()? {
+                HandshakeStatus::WantRead => None,
+                status => Some(status),
+            })
+        })?;
+        let false_start = ssl.in_false_start();
+        ssl.write(
+            format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes(),
+        )?;
+        let mut reply = Vec::new();
+        loop {
+            match pump(&mut sock, &mut ssl, |ssl| {
+                Ok(match ssl.read()? {
+                    ReadStatus::WantRead => None,
+                    status => Some(status),
+                })
+            })? {
+                ReadStatus::Data(d) => reply.extend(d),
+                ReadStatus::CloseNotify => break,
+                ReadStatus::WantRead => unreachable!("pump reads until data"),
+            }
+        }
+        let new_sessions = ssl.take_new_sessions();
+        let session = ssl.session().expect("the handshake established a session");
+        let first_line = String::from_utf8_lossy(&reply)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_owned();
+        Ok(format!(
+            concat!(
+                "{{\"result\":\"ok\",\"version\":\"{:#06x}\",\"cipher\":\"{:#06x}\",\"group\":{},",
+                "\"sigalg\":\"{:#06x}\",\"alpn\":\"{}\",\"ems\":{},\"false_start\":{},",
+                "\"session_id_len\":{},\"ticket_len\":{},\"ocsp_len\":{},\"sct\":{},",
+                "\"new_sessions\":{},\"certs\":{},\"keylog\":\"CLIENT_RANDOM {} {}\",\"reply\":{:?}}}"
+            ),
+            session.ssl_version,
+            session.cipher,
+            session.group_id,
+            session.peer_signature_algorithm,
+            String::from_utf8_lossy(ssl.alpn_selected()),
+            session.extended_master_secret,
+            false_start,
+            session.session_id.len(),
+            session.ticket.len(),
+            session.ocsp_response.as_ref().map_or(0, Vec::len),
+            session.signed_cert_timestamp_list.is_some(),
+            new_sessions.len(),
+            session.certs.len(),
+            hex(&client_random),
+            hex(&session.secret),
+            first_line,
+        ))
+    })();
+    match result {
+        Ok(line) => println!("{line}"),
+        Err(e) => {
+            sock.write_all(&ssl.take_output()).ok();
+            println!(
+                "{{\"result\":\"error\",\"reason\":\"{:?}\",\"alert\":{}}}",
+                e.reason,
+                e.alert.map_or("null".into(), |a| a.to_string())
+            );
+        }
+    }
+}

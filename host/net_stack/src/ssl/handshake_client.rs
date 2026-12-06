@@ -1,26 +1,70 @@
-//! The client handshake's version-independent start, as BoringSSL's ssl/handshake_client.cc runs it: the
-//! ClientHello is sent, the ServerHello (RFC 8446 §4.1.3 Server Hello) picks the protocol version, and the
-//! version's handshake runs to the established session; and tls13_client.cc's checks of a TLS 1.3
-//! ServerHello's legacy fields.
+//! The client handshake as BoringSSL's ssl/handshake_client.cc runs it: the ClientHello is sent, the ServerHello
+//! (RFC 8446 §4.1.3 Server Hello) picks the protocol version, TLS 1.3 continues in tls13_client.rs, and TLS 1.2
+//! (RFC 5246 §7.3 Handshake Protocol Overview) runs here to the established session: the server's Certificate,
+//! CertificateStatus, ServerKeyExchange and CertificateRequest, the ECDHE (RFC 8422) or static RSA key exchange,
+//! extended_master_secret (RFC 7627), a NewSessionTicket (RFC 5077), and False Start (RFC 7918) as Chrome enables
+//! it. Also tls13_client.cc's checks of a TLS 1.3 ServerHello's legacy fields.
 //!
-//! Named residual. Not covered: the TLS 1.2 handshake (handshake_client.cc's states from
-//! read_server_certificate on, with the ECDHE and static RSA key exchanges, the CBC suites and False Start).
-//! Next diff: those states. Absence shows as a server that chooses TLS 1.2 failing here with internal_error
-//! where Chrome completes.
+//! Named residual. Not covered: offering a session (TLS 1.2 resumption by ticket or ID, whose abbreviated
+//! handshake reads the server's Finished first), and verification of the server's chain (ssl_verify_peer_cert,
+//! as in tls13_client.rs). Next diff: the session offer, the zone handing the Send a session it keeps. Absence
+//! shows as every TLS 1.2 connection running a full handshake where Chrome resumes.
 
-use super::bytestring::Cbs;
+use sha2::Digest as _;
+use subtle::ConstantTimeEq;
+
+use super::bytestring::{Cbb, Cbs};
+use super::cipher_suites::{KeyExchange, SslCipher, tls12_cipher};
 use super::client_hello::ext;
-use super::handshake::{ClientState, SslExtension, SslHandshake, Wait, ssl_parse_extensions};
+use super::extensions::{
+    ssl_parse_serverhello_tlsext, tls1_check_group_id, tls1_parse_peer_sigalgs,
+};
+use super::handshake::{
+    ClientState, SslExtension, SslHandshake, Wait, ssl_check_message_type, ssl_parse_extensions,
+};
+use super::key_share::SslKeyShare;
 use super::s3_both::SslMessage;
+use super::ssl_cert::{
+    KeyUsage, KeyUsageError, ssl_cert_check_key_usage, ssl_check_leaf_certificate,
+    ssl_parse_ca_list, ssl_parse_cert_chain,
+};
 use super::ssl_config::{SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION};
+use super::ssl_privkey::{PeerKey, ssl_public_key_verify};
+use super::ssl_session::{CHROME_SESSION_TIMEOUT, SslSession};
+use super::t1_enc::{tls1_change_cipher_state, tls1_generate_master_secret, tls12_finished_mac};
 use super::tls_record::{
-    Reason, SSL_AD_DECODE_ERROR, SSL_AD_INTERNAL_ERROR, SSL_AD_PROTOCOL_VERSION,
-    SSL_AD_UNEXPECTED_MESSAGE, Ssl3State, SslError,
+    Reason, SSL_AD_DECODE_ERROR, SSL_AD_DECRYPT_ERROR, SSL_AD_ILLEGAL_PARAMETER,
+    SSL_AD_PROTOCOL_VERSION, SSL_AD_UNEXPECTED_MESSAGE, Ssl3State, SslError,
+};
+use super::tls13_both::{
+    SSL3_MT_CERTIFICATE, SSL3_MT_CERTIFICATE_REQUEST, SSL3_MT_FINISHED, SSL3_MT_NEW_SESSION_TICKET,
+    handshake_message, tls12_check_peer_sigalg,
 };
 use super::tls13_client::tls13_client_handshake;
+use super::tls13_enc::Direction;
 
-/// RFC 8446 §4 HandshakeType server_hello.
+/// RFC 8446 §4 HandshakeType server_hello, and TLS 1.2's own types (RFC 5246 §7.4).
 pub const SSL3_MT_SERVER_HELLO: u8 = 2;
+pub const SSL3_MT_HELLO_REQUEST: u8 = 0;
+pub const SSL3_MT_SERVER_KEY_EXCHANGE: u8 = 12;
+pub const SSL3_MT_SERVER_HELLO_DONE: u8 = 14;
+pub const SSL3_MT_CLIENT_KEY_EXCHANGE: u8 = 16;
+pub const SSL3_MT_CERTIFICATE_STATUS: u8 = 22;
+
+/// RFC 8446 §4.1.3's downgrade sentinels, the last 8 bytes of ServerHello.random: "DOWNGRD" then 0 from a
+/// TLS 1.2 server negotiating below TLS 1.2 (kTLS12DowngradeRandom), then 1 from a TLS 1.3 server negotiating
+/// TLS 1.2 (kTLS13DowngradeRandom); and the value JDK 11 sent in their place (kJDK11DowngradeRandom).
+const K_TLS12_DOWNGRADE_RANDOM: [u8; 8] = *b"DOWNGRD\x00";
+const K_TLS13_DOWNGRADE_RANDOM: [u8; 8] = *b"DOWNGRD\x01";
+const K_JDK11_DOWNGRADE_RANDOM: [u8; 8] = [0xed, 0xbf, 0xb4, 0xa8, 0xc2, 0x47, 0x10, 0xff];
+
+/// RFC 8422 §5.4 ECCurveType named_curve, and RFC 6066 §8 CertificateStatusType ocsp.
+const NAMED_CURVE_TYPE: u8 = 3;
+const TLSEXT_STATUSTYPE_OCSP: u8 = 1;
+
+/// SSL_MAX_MASTER_KEY_LENGTH: static RSA's premaster secret, the client's version then 46 random bytes (RFC
+/// 5246 §7.4.7.1).
+const SSL_MAX_MASTER_KEY_LENGTH: usize = 48;
 
 /// RFC 8446 §4.1.3: a HelloRetryRequest is a ServerHello whose random is SHA-256("HelloRetryRequest").
 pub const K_HELLO_RETRY_REQUEST: [u8; 32] = [
@@ -162,8 +206,10 @@ fn do_start_connect(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, S
     Ok(Wait::Flush)
 }
 
-/// do_read_server_hello: the server's version choice fixes the record version and the handshake to run. The
-/// message stays held for the version's own first state.
+/// do_read_server_hello: the server's version choice fixes the record version and the handshake to run. A TLS
+/// 1.3 ServerHello stays held for tls13_client.rs's first state; a TLS 1.2 one is read here: no downgrade
+/// sentinel (Chrome's maximum is TLS 1.3), a suite this client offers, no echo of the compatibility-mode
+/// session ID (no session was offered), null compression, then the extensions.
 fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
     let Some(msg) = s3.get_message() else {
         return Ok(Wait::ReadMessage);
@@ -175,10 +221,433 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
         hs.state = ClientState::Tls13;
         return Ok(Wait::Ok);
     }
-    Err(SslError::alert(
-        Reason::NotBuilt("the TLS 1.2 client handshake, the module's named residual"),
-        SSL_AD_INTERNAL_ERROR,
-    ))
+
+    // The TLS 1.3 shares are no longer needed.
+    hs.hello.key_shares.clear();
+    s3.server_random.copy_from_slice(server_hello.random);
+    if hs.context.version_max >= TLS1_3_VERSION {
+        let suffix = &s3.server_random[24..];
+        if [
+            K_TLS12_DOWNGRADE_RANDOM,
+            K_TLS13_DOWNGRADE_RANDOM,
+            K_JDK11_DOWNGRADE_RANDOM,
+        ]
+        .iter()
+        .any(|sentinel| suffix == sentinel)
+        {
+            return Err(SslError::alert(
+                Reason::TLS13_DOWNGRADE,
+                SSL_AD_ILLEGAL_PARAMETER,
+            ));
+        }
+    }
+    let Some(cipher) = tls12_cipher(server_hello.cipher_suite) else {
+        return Err(SslError::alert(
+            Reason::WRONG_CIPHER_RETURNED,
+            SSL_AD_ILLEGAL_PARAMETER,
+        ));
+    };
+    hs.new_cipher = Some(cipher.id);
+    if !hs.hello.session_id.is_empty() && server_hello.session_id == hs.hello.session_id {
+        // Echoing the compatibility-mode session ID claims a resumption no session was offered for.
+        return Err(SslError::alert(
+            Reason::SERVER_ECHOED_INVALID_SESSION_ID,
+            SSL_AD_ILLEGAL_PARAMETER,
+        ));
+    }
+    // ssl_get_new_session, with the server's session ID (empty when it will not cache, or will send a ticket).
+    hs.new_session = Some(SslSession {
+        ssl_version: TLS1_2_VERSION,
+        cipher: cipher.id,
+        session_id: server_hello.session_id.to_vec(),
+        timeout: CHROME_SESSION_TIMEOUT,
+        auth_timeout: CHROME_SESSION_TIMEOUT,
+        ..SslSession::default()
+    });
+    hs.transcript.init_hash(cipher.prf);
+    hs.transcript.update(&msg.raw);
+    if server_hello.compression_method != 0 {
+        return Err(SslError::alert(
+            Reason::UNSUPPORTED_COMPRESSION_ALGORITHM,
+            SSL_AD_ILLEGAL_PARAMETER,
+        ));
+    }
+    ssl_parse_serverhello_tlsext(hs, s3, server_hello.extensions)?;
+    s3.next_message();
+    hs.state = ClientState::ReadServerCertificate;
+    Ok(Wait::Ok)
+}
+
+/// The suite the server chose, whose kCiphers row every TLS 1.2 state reads.
+fn new_cipher(hs: &SslHandshake) -> SslCipher {
+    tls12_cipher(hs.new_cipher.expect("chosen at ServerHello"))
+        .expect("the server's suite was checked at ServerHello")
+}
+
+/// do_read_server_certificate (RFC 5246 §7.4.2): a non-empty chain with nothing after it, whose leaf suits the
+/// suite. Every suite Chrome offers authenticates by certificate.
+fn do_read_server_certificate(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    let Some(msg) = s3.get_message() else {
+        return Ok(Wait::ReadMessage);
+    };
+    ssl_check_message_type(&msg, SSL3_MT_CERTIFICATE)?;
+    hs.transcript.update(&msg.raw);
+    let mut body = Cbs::new(msg.body());
+    let (certs, pubkey) = ssl_parse_cert_chain(&mut body)?;
+    let Some(pubkey) = pubkey.filter(|_| body.is_empty()) else {
+        return Err(decode_error());
+    };
+    ssl_check_leaf_certificate(hs, new_cipher(hs).auth, &pubkey)?;
+    hs.peer_pubkey = Some(pubkey);
+    hs.new_session().certs = certs;
+    s3.next_message();
+    hs.state = ClientState::ReadCertificateStatus;
+    Ok(Wait::Ok)
+}
+
+/// do_read_certificate_status (RFC 6066 §8): only after status_request, and optional even then; an OCSP
+/// response that is not empty.
+fn do_read_certificate_status(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    if !hs.certificate_status_expected {
+        hs.state = ClientState::VerifyServerCertificate;
+        return Ok(Wait::Ok);
+    }
+    let Some(msg) = s3.get_message() else {
+        return Ok(Wait::ReadMessage);
+    };
+    if msg.msg_type != SSL3_MT_CERTIFICATE_STATUS {
+        hs.state = ClientState::VerifyServerCertificate;
+        return Ok(Wait::Ok);
+    }
+    hs.transcript.update(&msg.raw);
+    let mut body = Cbs::new(msg.body());
+    let (Some(TLSEXT_STATUSTYPE_OCSP), Some(response)) =
+        (body.get_u8(), body.get_u24_length_prefixed())
+    else {
+        return Err(decode_error());
+    };
+    if response.is_empty() || !body.is_empty() {
+        return Err(decode_error());
+    }
+    hs.new_session().ocsp_response = Some(response.data().to_vec());
+    s3.next_message();
+    hs.state = ClientState::VerifyServerCertificate;
+    Ok(Wait::Ok)
+}
+
+/// do_verify_server_certificate: ssl_verify_peer_cert, the module's named residual; no verdict refuses the
+/// chain yet.
+fn do_verify_server_certificate(hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    hs.state = ClientState::ReadServerKeyExchange;
+    Ok(Wait::Ok)
+}
+
+/// do_read_server_key_exchange (RFC 8422 §5.4 Server Key Exchange): required for ECDHE and refused for static
+/// RSA; a named curve this client supports at TLS 1.2 and its point, signed with an algorithm this client lists
+/// over client_random, server_random and the parameters.
+fn do_read_server_key_exchange(
+    s3: &mut Ssl3State,
+    hs: &mut SslHandshake,
+) -> Result<Wait, SslError> {
+    let Some(msg) = s3.get_message() else {
+        return Ok(Wait::ReadMessage);
+    };
+    let cipher = new_cipher(hs);
+    if msg.msg_type != SSL3_MT_SERVER_KEY_EXCHANGE {
+        if cipher.mkey == KeyExchange::Ecdhe {
+            return Err(unexpected_message());
+        }
+        hs.state = ClientState::ReadCertificateRequest;
+        return Ok(Wait::Ok);
+    }
+    hs.transcript.update(&msg.raw);
+    if cipher.mkey != KeyExchange::Ecdhe {
+        return Err(unexpected_message());
+    }
+    let mut body = Cbs::new(msg.body());
+    let (Some(NAMED_CURVE_TYPE), Some(group_id), Some(point)) =
+        (body.get_u8(), body.get_u16(), body.get_u8_length_prefixed())
+    else {
+        return Err(decode_error());
+    };
+    if !tls1_check_group_id(hs, TLS1_2_VERSION, group_id) {
+        return Err(SslError::alert(
+            Reason::WRONG_CURVE,
+            SSL_AD_ILLEGAL_PARAMETER,
+        ));
+    }
+    hs.new_session().group_id = group_id;
+    hs.peer_key = point.data().to_vec();
+    let parameters = &msg.body()[..msg.body().len() - body.len()];
+
+    let sigalg = body.get_u16().ok_or_else(decode_error)?;
+    tls12_check_peer_sigalg(hs, TLS1_2_VERSION, sigalg)?;
+    hs.new_session().peer_signature_algorithm = sigalg;
+    let signature = body
+        .get_u16_length_prefixed()
+        .filter(|_| body.is_empty())
+        .ok_or_else(decode_error)?;
+    let signed = [
+        hs.hello.client_random.as_slice(),
+        &s3.server_random,
+        parameters,
+    ]
+    .concat();
+    let key = hs
+        .peer_pubkey
+        .as_ref()
+        .expect("checked by tls12_check_peer_sigalg");
+    if !ssl_public_key_verify(key, sigalg, TLS1_2_VERSION, signature.data(), &signed) {
+        return Err(SslError::alert(Reason::BAD_SIGNATURE, SSL_AD_DECRYPT_ERROR));
+    }
+    s3.next_message();
+    hs.state = ClientState::ReadCertificateRequest;
+    Ok(Wait::Ok)
+}
+
+/// do_read_certificate_request (RFC 5246 §7.4.4): optional; certificate types, signature algorithms and CA
+/// names. Without one, the buffered transcript a client CertificateVerify would sign is freed.
+fn do_read_certificate_request(
+    s3: &mut Ssl3State,
+    hs: &mut SslHandshake,
+) -> Result<Wait, SslError> {
+    let Some(msg) = s3.get_message() else {
+        return Ok(Wait::ReadMessage);
+    };
+    if msg.msg_type == SSL3_MT_SERVER_HELLO_DONE {
+        hs.transcript.free_buffer();
+        hs.state = ClientState::ReadServerHelloDone;
+        return Ok(Wait::Ok);
+    }
+    ssl_check_message_type(&msg, SSL3_MT_CERTIFICATE_REQUEST)?;
+    hs.transcript.update(&msg.raw);
+    let mut body = Cbs::new(msg.body());
+    // The certificate types decide only which credential answers, and this client has none to choose.
+    body.get_u8_length_prefixed().ok_or_else(decode_error)?;
+    match body.get_u16_length_prefixed() {
+        Some(sigalgs) if tls1_parse_peer_sigalgs(hs, sigalgs) => {}
+        _ => return Err(decode_error()),
+    }
+    hs.ca_names = ssl_parse_ca_list(&mut body)?;
+    if !body.is_empty() {
+        return Err(decode_error());
+    }
+    hs.cert_request = true;
+    s3.next_message();
+    hs.state = ClientState::ReadServerHelloDone;
+    Ok(Wait::Ok)
+}
+
+/// do_read_server_hello_done: empty, and the end of the server's flight.
+fn do_read_server_hello_done(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    let Some(msg) = s3.get_message() else {
+        return Ok(Wait::ReadMessage);
+    };
+    ssl_check_message_type(&msg, SSL3_MT_SERVER_HELLO_DONE)?;
+    hs.transcript.update(&msg.raw);
+    if !msg.body().is_empty() {
+        return Err(decode_error());
+    }
+    if s3.has_unprocessed_handshake_data() {
+        return Err(SslError::alert(
+            Reason::EXCESS_HANDSHAKE_DATA,
+            SSL_AD_UNEXPECTED_MESSAGE,
+        ));
+    }
+    s3.next_message();
+    hs.state = ClientState::SendClientCertificate;
+    Ok(Wait::Ok)
+}
+
+/// do_send_client_certificate: answered only when the server asked, as tls13_client.rs answers: the person's
+/// choice, which here is always to send none (an empty certificate_list, so no CertificateVerify follows and
+/// the buffered transcript is freed), or a stop to ask.
+fn do_send_client_certificate(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    if !hs.cert_request {
+        hs.state = ClientState::SendClientKeyExchange;
+        return Ok(Wait::Ok);
+    }
+    if !hs.config.send_client_cert {
+        return Ok(Wait::X509Lookup);
+    }
+    hs.transcript.free_buffer();
+    let msg = handshake_message(SSL3_MT_CERTIFICATE, |c| c.add_u24_length_prefixed(|_| {}));
+    hs.transcript.update(&msg);
+    s3.add_message(&msg)?;
+    hs.state = ClientState::SendClientKeyExchange;
+    Ok(Wait::Ok)
+}
+
+/// do_send_client_key_exchange (RFC 5246 §7.4.7): the leaf's KeyUsage must allow the suite's use of its key;
+/// static RSA encrypts a premaster secret of the ClientHello's version and 46 random bytes under it (RFC 8017
+/// §7.2 RSAES-PKCS1-v1_5), ECDHE sends a fresh share in the server's group (RFC 8422 §5.7). The master secret
+/// follows, over the transcript through this message when extended_master_secret was negotiated.
+fn do_send_client_key_exchange(
+    s3: &mut Ssl3State,
+    hs: &mut SslHandshake,
+) -> Result<Wait, SslError> {
+    let cipher = new_cipher(hs);
+    let leaf = &hs.new_session.as_ref().expect("made at ServerHello").certs[0];
+    let intended_use = match cipher.mkey {
+        KeyExchange::Rsa => KeyUsage::KeyEncipherment,
+        KeyExchange::Ecdhe => KeyUsage::DigitalSignature,
+    };
+    // BoringSSL fails here without an alert.
+    ssl_cert_check_key_usage(leaf, intended_use).map_err(|e| SslError {
+        reason: match e {
+            KeyUsageError::CannotParseLeafCert => Reason::CANNOT_PARSE_LEAF_CERT,
+            KeyUsageError::KeyUsageBitIncorrect => Reason::KEY_USAGE_BIT_INCORRECT,
+        },
+        alert: None,
+    })?;
+
+    let mut body = Cbb::new();
+    let premaster = match cipher.mkey {
+        KeyExchange::Rsa => {
+            let Some(PeerKey::Rsa(rsa)) = hs.peer_pubkey.as_ref() else {
+                unreachable!("ssl_check_leaf_certificate admitted only an RSA key for {cipher:?}")
+            };
+            let mut pms = vec![0u8; SSL_MAX_MASTER_KEY_LENGTH];
+            // hs->client_version: TLS 1.2 whenever TLS 1.2 is offered.
+            pms[..2].copy_from_slice(&TLS1_2_VERSION.to_be_bytes());
+            hs.rng.fill_bytes(&mut pms[2..]);
+            let encrypted = rsa
+                .encrypt(&mut *hs.rng, rsa::Pkcs1v15Encrypt, &pms)
+                .expect("a key of 512 bits or more holds a 48-byte PKCS#1 v1.5 message");
+            body.add_u16_length_prefixed(|c| c.add_bytes(&encrypted));
+            pms
+        }
+        KeyExchange::Ecdhe => {
+            let group_id = hs.new_session().group_id;
+            let (public, secret) = SslKeyShare::encap(group_id, &hs.peer_key, &mut *hs.rng)?;
+            body.add_u8_length_prefixed(|c| c.add_bytes(&public));
+            hs.peer_key = Vec::new();
+            secret
+        }
+    };
+    let msg = handshake_message(SSL3_MT_CLIENT_KEY_EXCHANGE, |c| {
+        c.add_bytes(&body.into_bytes())
+    });
+    hs.transcript.update(&msg);
+    s3.add_message(&msg)?;
+    let master = tls1_generate_master_secret(hs, s3, &premaster);
+    let extended_master_secret = hs.extended_master_secret;
+    let session = hs.new_session();
+    session.secret = master;
+    session.extended_master_secret = extended_master_secret;
+    // do_send_client_certificate_verify passes: no credential signs.
+    hs.state = ClientState::SendClientFinished;
+    Ok(Wait::Ok)
+}
+
+/// do_send_client_finished: ChangeCipherSpec, the client write keys, and the Finished (ssl_send_finished),
+/// whose verify_data renegotiation_info binds.
+fn do_send_client_finished(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    s3.add_change_cipher_spec()?;
+    tls1_change_cipher_state(s3, hs, Direction::Seal)?;
+    let master = &hs.new_session.as_ref().expect("made at ServerHello").secret;
+    let finished = tls12_finished_mac(hs, master, false);
+    s3.previous_client_finished = finished.clone();
+    let msg = handshake_message(SSL3_MT_FINISHED, |c| c.add_bytes(&finished));
+    hs.transcript.update(&msg);
+    s3.add_message(&msg)?;
+    hs.state = ClientState::FinishFlight;
+    Ok(Wait::Flush)
+}
+
+/// can_false_start: TLS 1.2 with ECDHE and an AEAD, the strongest settings before TLS 1.3 (the ServerHello
+/// downgrade sentinel guards the step from TLS 1.3), and ALPN negotiated, which BoringSSL requires unless
+/// false_start_allowed_without_alpn is set, as Chrome does not.
+fn can_false_start(s3: &Ssl3State, cipher: SslCipher) -> bool {
+    cipher.mkey == KeyExchange::Ecdhe && cipher.aead && !s3.alpn_selected.is_empty()
+}
+
+/// do_finish_flight: with SSL_MODE_ENABLE_FALSE_START, which Chrome sets, the handshake reports completion
+/// before the server's Finished where can_false_start allows, and application data may follow.
+fn do_finish_flight(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    hs.state = ClientState::ReadSessionTicket;
+    if can_false_start(s3, new_cipher(hs)) {
+        hs.in_false_start = true;
+        hs.can_early_write = true;
+        return Ok(Wait::EarlyReturn);
+    }
+    Ok(Wait::Ok)
+}
+
+/// do_read_session_ticket (RFC 5077 §3.3 NewSessionTicket): only after the session_ticket extension. An empty
+/// ticket withdraws it; otherwise the session carries the ticket, its lifetime hint and the session ID
+/// OpenSSL's convention derives from it.
+fn do_read_session_ticket(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    if !hs.ticket_expected {
+        hs.state = ClientState::ProcessChangeCipherSpec;
+        return Ok(Wait::ReadChangeCipherSpec);
+    }
+    let Some(msg) = s3.get_message() else {
+        return Ok(Wait::ReadMessage);
+    };
+    ssl_check_message_type(&msg, SSL3_MT_NEW_SESSION_TICKET)?;
+    hs.transcript.update(&msg.raw);
+    let mut body = Cbs::new(msg.body());
+    let (Some(lifetime_hint), Some(ticket)) = (body.get_u32(), body.get_u16_length_prefixed())
+    else {
+        return Err(decode_error());
+    };
+    if !body.is_empty() {
+        return Err(decode_error());
+    }
+    if ticket.is_empty() {
+        hs.ticket_expected = false;
+    } else {
+        let session = hs.new_session();
+        session.ticket = ticket.data().to_vec();
+        session.ticket_lifetime_hint = lifetime_hint;
+        session.session_id = sha2::Sha256::digest(ticket.data()).to_vec();
+    }
+    s3.next_message();
+    hs.state = ClientState::ProcessChangeCipherSpec;
+    Ok(Wait::ReadChangeCipherSpec)
+}
+
+/// do_process_change_cipher_spec: the server's ChangeCipherSpec was read; its write keys open what follows.
+fn do_process_change_cipher_spec(
+    s3: &mut Ssl3State,
+    hs: &mut SslHandshake,
+) -> Result<Wait, SslError> {
+    tls1_change_cipher_state(s3, hs, Direction::Open)?;
+    hs.state = ClientState::ReadServerFinished;
+    Ok(Wait::Ok)
+}
+
+/// do_read_server_finished (ssl_get_finished): the server's verify_data over the transcript before it,
+/// compared in constant time; the Finished ends the flight.
+fn do_read_server_finished(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    let Some(msg) = s3.get_message() else {
+        return Ok(Wait::ReadMessage);
+    };
+    ssl_check_message_type(&msg, SSL3_MT_FINISHED)?;
+    let master = &hs.new_session.as_ref().expect("made at ServerHello").secret;
+    let expected = tls12_finished_mac(hs, master, true);
+    hs.transcript.update(&msg.raw);
+    if !bool::from(msg.body().ct_eq(&expected)) {
+        return Err(SslError::alert(
+            Reason::DIGEST_CHECK_FAILED,
+            SSL_AD_DECRYPT_ERROR,
+        ));
+    }
+    s3.previous_server_finished = expected;
+    if s3.has_unprocessed_handshake_data() {
+        return Err(SslError::alert(
+            Reason::EXCESS_HANDSHAKE_DATA,
+            SSL_AD_UNEXPECTED_MESSAGE,
+        ));
+    }
+    s3.next_message();
+    hs.state = ClientState::FinishClientHandshake;
+    Ok(Wait::Ok)
+}
+
+fn unexpected_message() -> SslError {
+    SslError::alert(Reason::UNEXPECTED_MESSAGE, SSL_AD_UNEXPECTED_MESSAGE)
 }
 
 /// do_finish_client_handshake: the record layer leaves the handshake and the new session is established.
@@ -189,6 +658,7 @@ fn do_finish_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Resu
             .take()
             .expect("a completed handshake made a session"),
     );
+    hs.in_false_start = false;
     hs.state = ClientState::Done;
     Ok(Wait::Ok)
 }
@@ -206,6 +676,19 @@ pub fn ssl_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result
                 }
                 wait
             }
+            ClientState::ReadServerCertificate => do_read_server_certificate(s3, hs)?,
+            ClientState::ReadCertificateStatus => do_read_certificate_status(s3, hs)?,
+            ClientState::VerifyServerCertificate => do_verify_server_certificate(hs)?,
+            ClientState::ReadServerKeyExchange => do_read_server_key_exchange(s3, hs)?,
+            ClientState::ReadCertificateRequest => do_read_certificate_request(s3, hs)?,
+            ClientState::ReadServerHelloDone => do_read_server_hello_done(s3, hs)?,
+            ClientState::SendClientCertificate => do_send_client_certificate(s3, hs)?,
+            ClientState::SendClientKeyExchange => do_send_client_key_exchange(s3, hs)?,
+            ClientState::SendClientFinished => do_send_client_finished(s3, hs)?,
+            ClientState::FinishFlight => do_finish_flight(s3, hs)?,
+            ClientState::ReadSessionTicket => do_read_session_ticket(s3, hs)?,
+            ClientState::ProcessChangeCipherSpec => do_process_change_cipher_spec(s3, hs)?,
+            ClientState::ReadServerFinished => do_read_server_finished(s3, hs)?,
             ClientState::FinishClientHandshake => do_finish_client_handshake(s3, hs)?,
             ClientState::Done => return Ok(Wait::Ok),
         };
@@ -345,6 +828,824 @@ mod tests {
                 Reason::UNEXPECTED_MESSAGE,
                 SSL_AD_UNEXPECTED_MESSAGE
             ))
+        );
+    }
+}
+
+/// TLS 1.2 handshakes against a server written from RFC 5246's messages: RFC 8448 §2's RSA key or a P-256 key in
+/// minimal certificates, an X25519 ServerKeyExchange, and the client's real ClientHello. The node and OpenSSL
+/// oracle (testing/tls_server_oracle.mjs) checks the same states against a real server; these rows check the
+/// refusals a conforming server never provokes, each with BoringSSL's reason and alert.
+#[cfg(test)]
+mod tls12_tests {
+    use super::*;
+    use crate::ssl::client_hello::{Platform, client_hello};
+    use crate::ssl::ssl_aead_ctx::SslAeadContext;
+    use crate::ssl::ssl_config::SslConfig;
+    use crate::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
+    use crate::ssl::t1_enc::tls1_prf;
+    use crate::ssl::test_vector;
+    use crate::ssl::tls_record::{SSL_AD_HANDSHAKE_FAILURE, SSL_AD_UNSUPPORTED_EXTENSION};
+    use rand_core::CryptoRng;
+    use rsa::BoxedUint;
+    use x25519_dalek::{PublicKey, StaticSecret};
+
+    const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
+
+    fn rng() -> Box<dyn CryptoRng + Send> {
+        Box::new(rand_core::UnwrapErr(getrandom::SysRng))
+    }
+
+    fn der(tag: u8, body: &[u8]) -> Vec<u8> {
+        let mut v = vec![tag];
+        match body.len() {
+            n @ 0..128 => v.push(n as u8),
+            n @ 128..256 => v.extend([0x81, n as u8]),
+            n => v.extend([0x82, (n >> 8) as u8, n as u8]),
+        }
+        v.extend(body);
+        v
+    }
+
+    /// A Certificate whose TBSCertificate holds only what ssl_cert reads: version, serial, the four skipped
+    /// fields (empty), `spki`, and `extensions` if any.
+    fn certificate_der(spki: &[u8], extensions: Option<&[u8]>) -> Vec<u8> {
+        let mut tbs = der(0xa0, &der(0x02, &[2]));
+        tbs.extend(der(0x02, &[1]));
+        for _ in 0..4 {
+            tbs.extend(der(0x30, &[]));
+        }
+        tbs.extend(spki);
+        if let Some(e) = extensions {
+            tbs.extend(der(0xa3, &der(0x30, e)));
+        }
+        let mut cert = der(0x30, &tbs);
+        cert.extend(der(0x30, &[]));
+        cert.extend(der(0x03, &[0]));
+        der(0x30, &cert)
+    }
+
+    /// RFC 8448 §2's server RSA key.
+    fn rsa_key() -> rsa::PrivateKey {
+        let n = |name| BoxedUint::from_be_slice_vartime(&test_vector(MESSAGES, name));
+        rsa::PrivateKey::from_components(
+            n("server_rsa_modulus"),
+            n("server_rsa_public_exponent"),
+            n("server_rsa_private_exponent"),
+            vec![n("server_rsa_prime1"), n("server_rsa_prime2")],
+        )
+        .unwrap()
+    }
+
+    fn rsa_spki() -> Vec<u8> {
+        let int = |name| {
+            let mut v = test_vector(MESSAGES, name);
+            if v[0] & 0x80 != 0 {
+                v.insert(0, 0);
+            }
+            der(0x02, &v)
+        };
+        let key = der(
+            0x30,
+            &[int("server_rsa_modulus"), int("server_rsa_public_exponent")].concat(),
+        );
+        let algorithm = der(
+            0x30,
+            &[
+                der(
+                    0x06,
+                    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01],
+                ),
+                vec![0x05, 0x00],
+            ]
+            .concat(),
+        );
+        der(
+            0x30,
+            &[algorithm, der(0x03, &[&[0][..], &key].concat())].concat(),
+        )
+    }
+
+    fn ec_spki(curve_oid: &[u8], point: &[u8]) -> Vec<u8> {
+        let algorithm = der(
+            0x30,
+            &[
+                der(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]),
+                der(0x06, curve_oid),
+            ]
+            .concat(),
+        );
+        der(
+            0x30,
+            &[algorithm, der(0x03, &[&[0][..], point].concat())].concat(),
+        )
+    }
+
+    const PRIME256V1: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+    const SECP521R1: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x23];
+
+    fn p256_key() -> p256::ecdsa::SigningKey {
+        p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap()
+    }
+
+    fn p256_cert(compressed: bool) -> Vec<u8> {
+        let point = p256_key().verifying_key().to_sec1_point(compressed);
+        certificate_der(&ec_spki(PRIME256V1, point.as_bytes()), None)
+    }
+
+    fn record(content_type: u8, payload: &[u8]) -> Vec<u8> {
+        let mut r = vec![content_type, 3, 3];
+        r.extend((payload.len() as u16).to_be_bytes());
+        r.extend(payload);
+        r
+    }
+
+    /// What the server signs or proves its messages with.
+    enum ServerKey {
+        Rsa,
+        P256,
+    }
+
+    /// One handshake: the client, its ClientHello, the server's randomness and X25519 share, and the transcript.
+    struct Peer {
+        ssl: Ssl,
+        client_random: [u8; 32],
+        client_session_id: Vec<u8>,
+        server_random: [u8; 32],
+        ecdhe: StaticSecret,
+        transcript: Vec<u8>,
+    }
+
+    impl Peer {
+        fn new(alpn: bool) -> Self {
+            let context = SslContextConfig::chrome();
+            let mut config = SslConfig::https();
+            if !alpn {
+                config.alpn_protos.clear();
+                config.application_settings.clear();
+            }
+            let platform = Platform { aes_hardware: true };
+            let mut r = rng();
+            let hello = client_hello("server", &context, &config, platform, &mut *r);
+            let (client_random, client_session_id) =
+                (hello.client_random, hello.session_id.clone());
+            let transcript = hello.message.clone();
+            let mut ssl = Ssl::connect_with_hello("server", context, config, platform, hello, r);
+            assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+            ssl.take_output();
+            let mut server_random = [0x42u8; 32];
+            server_random[0] = 1;
+            Self {
+                ssl,
+                client_random,
+                client_session_id,
+                server_random,
+                ecdhe: StaticSecret::from([9u8; 32]),
+                transcript,
+            }
+        }
+
+        /// The server's message: it enters the transcript and is returned as a plaintext record.
+        fn send(&mut self, msg: Vec<u8>) -> Vec<u8> {
+            self.transcript.extend(&msg);
+            record(22, &msg)
+        }
+
+        fn server_hello(&mut self, suite: u16, extensions: &[(u16, &[u8])]) -> Vec<u8> {
+            let random = self.server_random;
+            self.send(handshake_message(SSL3_MT_SERVER_HELLO, |c| {
+                c.add_u16(TLS1_2_VERSION);
+                c.add_bytes(&random);
+                c.add_u8_length_prefixed(|c| c.add_bytes(&[0x33; 32]));
+                c.add_u16(suite);
+                c.add_u8(0);
+                c.add_u16_length_prefixed(|c| {
+                    for (t, body) in extensions {
+                        c.add_u16(*t);
+                        c.add_u16_length_prefixed(|c| c.add_bytes(body));
+                    }
+                });
+            }))
+        }
+
+        fn certificate(&mut self, chain: &[&[u8]]) -> Vec<u8> {
+            self.send(handshake_message(SSL3_MT_CERTIFICATE, |c| {
+                c.add_u24_length_prefixed(|c| {
+                    for cert in chain {
+                        c.add_u24_length_prefixed(|c| c.add_bytes(cert));
+                    }
+                })
+            }))
+        }
+
+        /// An X25519 ServerKeyExchange signed by `key` with `sigalg`; `tamper` flips a signature bit.
+        fn server_key_exchange(
+            &mut self,
+            group: u16,
+            key: ServerKey,
+            sigalg: u16,
+            tamper: bool,
+        ) -> Vec<u8> {
+            let mut params = vec![NAMED_CURVE_TYPE];
+            params.extend(group.to_be_bytes());
+            let public = PublicKey::from(&self.ecdhe).to_bytes();
+            params.push(public.len() as u8);
+            params.extend(public);
+            let signed = [&self.client_random[..], &self.server_random, &params].concat();
+            let mut signature = match key {
+                ServerKey::Rsa => {
+                    let hashed = sha2::Sha256::digest(&signed);
+                    rsa_key()
+                        .sign(rsa::Pkcs1v15Sign::new::<sha2::Sha256>(), &hashed)
+                        .unwrap()
+                }
+                ServerKey::P256 => {
+                    use ecdsa::signature::Signer;
+                    let sig: p256::ecdsa::Signature = p256_key().sign(&signed);
+                    sig.to_der().as_bytes().to_vec()
+                }
+            };
+            if tamper {
+                *signature.last_mut().unwrap() ^= 1;
+            }
+            self.send(handshake_message(SSL3_MT_SERVER_KEY_EXCHANGE, |c| {
+                c.add_bytes(&params);
+                c.add_u16(sigalg);
+                c.add_u16_length_prefixed(|c| c.add_bytes(&signature));
+            }))
+        }
+
+        fn server_hello_done(&mut self) -> Vec<u8> {
+            self.send(handshake_message(SSL3_MT_SERVER_HELLO_DONE, |_| {}))
+        }
+
+        /// A conforming first flight for ECDHE_RSA_WITH_AES_128_GCM_SHA256 with `extensions`.
+        fn rsa_flight(&mut self, extensions: &[(u16, &[u8])]) -> Vec<u8> {
+            let cert = certificate_der(&rsa_spki(), None);
+            [
+                self.server_hello(0xc02f, extensions),
+                self.certificate(&[&cert]),
+                self.server_key_exchange(29, ServerKey::Rsa, 0x0401, false),
+                self.server_hello_done(),
+            ]
+            .concat()
+        }
+
+        fn handshake(&mut self, input: &[u8]) -> Result<HandshakeStatus, SslError> {
+            self.ssl.provide_input(input);
+            self.ssl.do_handshake()
+        }
+
+        /// Reads the client's second flight (ClientKeyExchange, ChangeCipherSpec, the sealed Finished), checks
+        /// its Finished, and returns the server's last flight: `ticket` as a NewSessionTicket if any, its
+        /// ChangeCipherSpec and Finished (corrupted when `tamper`); and a sealer of the server's later records.
+        fn finish(
+            &mut self,
+            ems: bool,
+            suite: u16,
+            tamper: bool,
+            ticket: Option<&[u8]>,
+        ) -> (Vec<u8>, SslAeadContext) {
+            let out = self.ssl.take_output();
+            let (cke_len, rest) = (usize::from(u16::from_be_bytes([out[3], out[4]])), &out[5..]);
+            let cke = rest[..cke_len].to_vec();
+            assert_eq!(cke[0], SSL3_MT_CLIENT_KEY_EXCHANGE);
+            assert_eq!(&rest[cke_len..cke_len + 6], &[20, 3, 3, 0, 1, 1]);
+            let sealed = &rest[cke_len + 6..];
+            let client_public: [u8; 32] = cke[5..].try_into().unwrap();
+            let premaster = self.ecdhe.diffie_hellman(&PublicKey::from(client_public));
+            self.transcript.extend(&cke);
+            let digest = tls12_cipher(suite).unwrap().prf;
+            let master = if ems {
+                tls1_prf(
+                    digest,
+                    48,
+                    premaster.as_bytes(),
+                    b"extended master secret",
+                    &digest.hash(&self.transcript),
+                    &[],
+                )
+            } else {
+                tls1_prf(
+                    digest,
+                    48,
+                    premaster.as_bytes(),
+                    b"master secret",
+                    &self.client_random,
+                    &self.server_random,
+                )
+            };
+            let (key_len, mac_len, iv_len) = SslAeadContext::tls12_key_lengths(suite);
+            let block = tls1_prf(
+                digest,
+                2 * (key_len + mac_len + iv_len),
+                &master,
+                b"key expansion",
+                &self.server_random,
+                &self.client_random,
+            );
+            let (ck, sk) = (&block[..key_len], &block[key_len..2 * key_len]);
+            let (civ, siv) = (
+                &block[2 * key_len..2 * key_len + iv_len],
+                &block[2 * key_len + iv_len..],
+            );
+            let mut client = SslAeadContext::tls12(suite, ck, &[], civ);
+            let finished = client
+                .open_tls12(22, TLS1_2_VERSION, &sealed[5..])
+                .expect("the client's Finished opens under the client write key");
+            let client_verify = tls1_prf(
+                digest,
+                12,
+                &master,
+                b"client finished",
+                &digest.hash(&self.transcript),
+                &[],
+            );
+            assert_eq!(finished[4..], client_verify[..], "the client's Finished");
+            self.transcript.extend(&finished);
+            let mut flight = Vec::new();
+            if let Some(ticket) = ticket {
+                flight = self.send(handshake_message(SSL3_MT_NEW_SESSION_TICKET, |c| {
+                    c.add_u32(300);
+                    c.add_u16_length_prefixed(|c| c.add_bytes(ticket));
+                }));
+            }
+            let mut server_verify = tls1_prf(
+                digest,
+                12,
+                &master,
+                b"server finished",
+                &digest.hash(&self.transcript),
+                &[],
+            );
+            if tamper {
+                server_verify[11] ^= 1;
+            }
+            let mut server = SslAeadContext::tls12(suite, sk, &[], siv);
+            let fin = handshake_message(SSL3_MT_FINISHED, |c| c.add_bytes(&server_verify));
+            flight.extend([20, 3, 3, 0, 1, 1]);
+            flight.extend(record(
+                22,
+                &server.seal_tls12(22, TLS1_2_VERSION, &fin).unwrap(),
+            ));
+            (flight, server)
+        }
+    }
+
+    fn refused(reason: Reason, alert: u8) -> Result<HandshakeStatus, SslError> {
+        Err(SslError::alert(reason, alert))
+    }
+
+    /// A full ECDHE_RSA handshake with EMS: the client's Finished checks, False Start returns early once ALPN
+    /// is negotiated, a write goes out under the new keys, and a read finishes the handshake and hands the
+    /// session with its ticket to the zone.
+    #[test]
+    fn ecdhe_rsa_false_start_and_ticket() {
+        let mut p = Peer::new(true);
+        let alpn = [0, 9, 8, b'h', b't', b't', b'p', b'/', b'1', b'.', b'1'];
+        let flight = p.rsa_flight(&[(23, &[]), (35, &[]), (16, &alpn), (0xff01, &[0])]);
+        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::Complete));
+        assert!(p.ssl.in_false_start());
+        let (finished, mut server) = p.finish(true, 0xc02f, false, Some(b"opaque ticket"));
+        p.ssl.write(b"early").unwrap();
+        let early = p.ssl.take_output();
+        assert_eq!(early[0], 23, "application data under the new keys");
+        p.ssl.provide_input(&finished);
+        let data = server.seal_tls12(23, TLS1_2_VERSION, b"reply").unwrap();
+        p.ssl.provide_input(&record(23, &data));
+        assert_eq!(p.ssl.read(), Ok(ReadStatus::Data(b"reply".to_vec())));
+        assert!(!p.ssl.in_false_start());
+        let session = p.ssl.session().unwrap();
+        assert!(session.extended_master_secret);
+        assert_eq!(
+            (
+                session.ticket.as_slice(),
+                session.ticket_lifetime_hint,
+                session.timeout
+            ),
+            (&b"opaque ticket"[..], 300, CHROME_SESSION_TIMEOUT)
+        );
+        assert_eq!(p.ssl.take_new_sessions().len(), 1);
+    }
+
+    /// Without ALPN there is no False Start: the handshake completes at the server's Finished, and the session
+    /// goes to the zone by the server's session ID.
+    #[test]
+    fn no_alpn_completes_at_finished() {
+        let mut p = Peer::new(false);
+        let flight = p.rsa_flight(&[]);
+        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
+        assert!(!p.ssl.in_false_start());
+        let (finished, _) = p.finish(false, 0xc02f, false, None);
+        assert_eq!(p.handshake(&finished), Ok(HandshakeStatus::Complete));
+        assert!(!p.ssl.session().unwrap().extended_master_secret);
+        let sessions = p.ssl.take_new_sessions();
+        assert_eq!(
+            (sessions.len(), sessions[0].session_id.as_slice()),
+            (1, &[0x33; 32][..])
+        );
+    }
+
+    #[test]
+    fn server_finished_mismatch() {
+        let mut p = Peer::new(false);
+        let flight = p.rsa_flight(&[]);
+        p.handshake(&flight).unwrap();
+        let (finished, _) = p.finish(false, 0xc02f, true, None);
+        assert_eq!(
+            p.handshake(&finished),
+            refused(Reason::DIGEST_CHECK_FAILED, SSL_AD_DECRYPT_ERROR)
+        );
+    }
+
+    /// An ECDSA leaf for ECDHE_ECDSA_WITH_AES_128_GCM_SHA256; the same leaf for an RSA suite, a P-521 leaf, and
+    /// a compressed P-256 point are refused at Certificate.
+    #[test]
+    fn ecdsa_leaf() {
+        let mut p = Peer::new(false);
+        let cert = p256_cert(false);
+        let flight = [
+            p.server_hello(0xc02b, &[]),
+            p.certificate(&[&cert]),
+            p.server_key_exchange(23, ServerKey::P256, 0x0403, false),
+        ]
+        .concat();
+        // The ServerKeyExchange names P-256 but carries an X25519 point, which encapsulation refuses.
+        p.handshake(&flight).unwrap();
+        let done = p.server_hello_done();
+        assert_eq!(
+            p.handshake(&done),
+            refused(Reason::BAD_ECPOINT, SSL_AD_ILLEGAL_PARAMETER)
+        );
+
+        let mut p = Peer::new(false);
+        let flight = [
+            p.server_hello(0xc02b, &[]),
+            p.certificate(&[&cert]),
+            p.server_key_exchange(29, ServerKey::P256, 0x0403, false),
+            p.server_hello_done(),
+        ]
+        .concat();
+        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
+        let (finished, _) = p.finish(false, 0xc02b, false, None);
+        assert_eq!(p.handshake(&finished), Ok(HandshakeStatus::Complete));
+
+        for (suite, leaf, reason) in [
+            (0xc02f, p256_cert(false), Reason::WRONG_CERTIFICATE_TYPE),
+            (
+                0xc02b,
+                certificate_der(&rsa_spki(), None),
+                Reason::WRONG_CERTIFICATE_TYPE,
+            ),
+            (0xc02b, p256_cert(true), Reason::BAD_ECC_CERT),
+        ] {
+            let mut p = Peer::new(false);
+            let flight = [p.server_hello(suite, &[]), p.certificate(&[&leaf])].concat();
+            assert_eq!(
+                p.handshake(&flight),
+                refused(reason, SSL_AD_ILLEGAL_PARAMETER)
+            );
+        }
+        let p521 = {
+            let k = p521::ecdsa::SigningKey::from_slice(&[1u8; 66]).unwrap();
+            let point = p521::ecdsa::VerifyingKey::from(&k).to_sec1_point(false);
+            certificate_der(&ec_spki(SECP521R1, point.as_bytes()), None)
+        };
+        let mut p = Peer::new(false);
+        let flight = [p.server_hello(0xc02b, &[]), p.certificate(&[&p521])].concat();
+        assert_eq!(
+            p.handshake(&flight),
+            refused(Reason::BAD_ECC_CERT, SSL_AD_ILLEGAL_PARAMETER)
+        );
+    }
+
+    /// RFC 8446 §4.1.3: each downgrade sentinel ends the handshake, since Chrome's maximum is TLS 1.3.
+    #[test]
+    fn downgrade_sentinels() {
+        for sentinel in [
+            K_TLS12_DOWNGRADE_RANDOM,
+            K_TLS13_DOWNGRADE_RANDOM,
+            K_JDK11_DOWNGRADE_RANDOM,
+        ] {
+            let mut p = Peer::new(false);
+            p.server_random[24..].copy_from_slice(&sentinel);
+            let sh = p.server_hello(0xc02f, &[]);
+            assert_eq!(
+                p.handshake(&sh),
+                refused(Reason::TLS13_DOWNGRADE, SSL_AD_ILLEGAL_PARAMETER)
+            );
+        }
+    }
+
+    /// ServerHello refusals: a suite not offered at TLS 1.2 (a TLS 1.3 suite, 3DES), the compatibility-mode
+    /// session ID echoed, a compression method, and extensions TLS 1.2 refuses.
+    #[test]
+    fn server_hello_refusals() {
+        for suite in [0x1301, 0x000a, 0xc009] {
+            let mut p = Peer::new(false);
+            let sh = p.server_hello(suite, &[]);
+            assert_eq!(
+                p.handshake(&sh),
+                refused(Reason::WRONG_CIPHER_RETURNED, SSL_AD_ILLEGAL_PARAMETER),
+                "{suite:#06x}"
+            );
+        }
+
+        let mut p = Peer::new(false);
+        let id = p.client_session_id.clone();
+        let random = p.server_random;
+        let echo = handshake_message(SSL3_MT_SERVER_HELLO, |c| {
+            c.add_u16(TLS1_2_VERSION);
+            c.add_bytes(&random);
+            c.add_u8_length_prefixed(|c| c.add_bytes(&id));
+            c.add_u16(0xc02f);
+            c.add_u8(0);
+        });
+        assert_eq!(
+            p.handshake(&record(22, &echo)),
+            refused(
+                Reason::SERVER_ECHOED_INVALID_SESSION_ID,
+                SSL_AD_ILLEGAL_PARAMETER
+            )
+        );
+
+        let mut p = Peer::new(false);
+        let mut compressed = handshake_message(SSL3_MT_SERVER_HELLO, |c| {
+            c.add_u16(TLS1_2_VERSION);
+            c.add_bytes(&random);
+            c.add_u8(0);
+            c.add_u16(0xc02f);
+            c.add_u8(1);
+        });
+        assert_eq!(
+            p.handshake(&record(22, &compressed)),
+            refused(
+                Reason::UNSUPPORTED_COMPRESSION_ALGORITHM,
+                SSL_AD_ILLEGAL_PARAMETER
+            )
+        );
+        compressed.clear();
+
+        let parse = |e: SslError| e;
+        for (ext, body, expected) in [
+            (
+                17613u16,
+                &[][..],
+                parse(SslError::alert(
+                    Reason::UNEXPECTED_EXTENSION,
+                    SSL_AD_UNSUPPORTED_EXTENSION,
+                )),
+            ),
+            (
+                0xfe0d,
+                &[0, 0][..],
+                SslError::alert(Reason::UNEXPECTED_EXTENSION, SSL_AD_UNSUPPORTED_EXTENSION),
+            ),
+            (
+                51,
+                &[0, 29, 0, 0][..],
+                SslError::alert(Reason::UNEXPECTED_EXTENSION, SSL_AD_UNSUPPORTED_EXTENSION),
+            ),
+            (
+                23,
+                &[0][..],
+                SslError::alert(Reason::ERROR_PARSING_EXTENSION, SSL_AD_DECODE_ERROR),
+            ),
+            (
+                35,
+                &[1][..],
+                SslError::alert(Reason::ERROR_PARSING_EXTENSION, SSL_AD_DECODE_ERROR),
+            ),
+            (
+                11,
+                &[1, 1][..],
+                SslError::alert(Reason::ERROR_PARSING_EXTENSION, SSL_AD_ILLEGAL_PARAMETER),
+            ),
+            (
+                0xff01,
+                &[1, 0][..],
+                SslError::alert(Reason::RENEGOTIATION_MISMATCH, SSL_AD_HANDSHAKE_FAILURE),
+            ),
+            (
+                0xff01,
+                &[0, 0][..],
+                SslError::alert(Reason::RENEGOTIATION_ENCODING_ERR, SSL_AD_ILLEGAL_PARAMETER),
+            ),
+            (
+                27,
+                &[1, 0, 2][..],
+                SslError::alert(Reason::ERROR_PARSING_EXTENSION, SSL_AD_DECODE_ERROR),
+            ),
+        ] {
+            let mut p = Peer::new(false);
+            let sh = p.server_hello(0xc02f, &[(ext, body)]);
+            assert_eq!(p.handshake(&sh), Err(expected), "extension {ext}");
+        }
+    }
+
+    /// ServerKeyExchange refusals: missing for ECDHE, sent for static RSA, a group not supported at TLS 1.2, a
+    /// signature algorithm Chrome does not list, and a signature that does not verify.
+    #[test]
+    fn server_key_exchange_refusals() {
+        let cert = certificate_der(&rsa_spki(), None);
+        let mut p = Peer::new(false);
+        let flight = [
+            p.server_hello(0xc02f, &[]),
+            p.certificate(&[&cert]),
+            p.server_hello_done(),
+        ]
+        .concat();
+        assert_eq!(
+            p.handshake(&flight),
+            refused(Reason::UNEXPECTED_MESSAGE, SSL_AD_UNEXPECTED_MESSAGE)
+        );
+
+        let mut p = Peer::new(false);
+        let flight = [
+            p.server_hello(0x009c, &[]),
+            p.certificate(&[&cert]),
+            p.server_key_exchange(29, ServerKey::Rsa, 0x0401, false),
+        ]
+        .concat();
+        assert_eq!(
+            p.handshake(&flight),
+            refused(Reason::UNEXPECTED_MESSAGE, SSL_AD_UNEXPECTED_MESSAGE)
+        );
+
+        for (group, sigalg, tamper, expected) in [
+            (
+                0x11ec,
+                0x0401,
+                false,
+                refused(Reason::WRONG_CURVE, SSL_AD_ILLEGAL_PARAMETER),
+            ),
+            (
+                25,
+                0x0401,
+                false,
+                refused(Reason::WRONG_CURVE, SSL_AD_ILLEGAL_PARAMETER),
+            ),
+            (
+                29,
+                0x0201,
+                false,
+                refused(Reason::WRONG_SIGNATURE_TYPE, SSL_AD_ILLEGAL_PARAMETER),
+            ),
+            (
+                29,
+                0x0403,
+                false,
+                refused(Reason::WRONG_SIGNATURE_TYPE, SSL_AD_ILLEGAL_PARAMETER),
+            ),
+            (
+                29,
+                0x0401,
+                true,
+                refused(Reason::BAD_SIGNATURE, SSL_AD_DECRYPT_ERROR),
+            ),
+        ] {
+            let mut p = Peer::new(false);
+            let flight = [
+                p.server_hello(0xc02f, &[]),
+                p.certificate(&[&cert]),
+                p.server_key_exchange(group, ServerKey::Rsa, sigalg, tamper),
+            ]
+            .concat();
+            assert_eq!(
+                p.handshake(&flight),
+                expected,
+                "{group} {sigalg:#06x} {tamper}"
+            );
+        }
+    }
+
+    /// Static RSA: the premaster secret decrypts under the server's key to TLS 1.2's version and 46 bytes, and
+    /// the handshake completes; a leaf whose KeyUsage lacks keyEncipherment fails without an alert.
+    #[test]
+    fn static_rsa() {
+        let mut p = Peer::new(false);
+        let cert = certificate_der(&rsa_spki(), None);
+        let flight = [
+            p.server_hello(0x009c, &[]),
+            p.certificate(&[&cert]),
+            p.server_hello_done(),
+        ]
+        .concat();
+        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
+        let out = p.ssl.take_output();
+        let cke = &out[5..5 + usize::from(u16::from_be_bytes([out[3], out[4]]))];
+        let pms = rsa_key().decrypt(rsa::Pkcs1v15Encrypt, &cke[6..]).unwrap();
+        assert_eq!((pms.len(), &pms[..2]), (48, &[3u8, 3][..]));
+
+        // KeyUsage { digitalSignature }: an RSA key that may not encipher.
+        let ku = [
+            0x30, 0x0e, 0x06, 0x03, 0x55, 0x1d, 0x0f, 0x01, 0x01, 0xff, 0x04, 0x04, 0x03, 0x02,
+            0x07, 0x80,
+        ];
+        let sign_only = certificate_der(&rsa_spki(), Some(&ku));
+        let mut p = Peer::new(false);
+        let flight = [
+            p.server_hello(0x009c, &[]),
+            p.certificate(&[&sign_only]),
+            p.server_hello_done(),
+        ]
+        .concat();
+        assert_eq!(
+            p.handshake(&flight),
+            Err(SslError {
+                reason: Reason::KEY_USAGE_BIT_INCORRECT,
+                alert: None
+            })
+        );
+    }
+
+    /// A CertificateRequest stops the handshake to ask for the person's choice; with "no certificate" chosen
+    /// the client sends an empty Certificate before its ClientKeyExchange.
+    #[test]
+    fn certificate_request() {
+        let request = handshake_message(SSL3_MT_CERTIFICATE_REQUEST, |c| {
+            c.add_u8_length_prefixed(|c| c.add_u8(1));
+            c.add_u16_length_prefixed(|c| c.add_u16(0x0401));
+            c.add_u16_length_prefixed(|c| c.add_u16_length_prefixed(|c| c.add_bytes(b"CA")));
+        });
+        let mut p = Peer::new(false);
+        let cert = certificate_der(&rsa_spki(), None);
+        let flight = [
+            p.server_hello(0xc02f, &[]),
+            p.certificate(&[&cert]),
+            p.server_key_exchange(29, ServerKey::Rsa, 0x0401, false),
+            p.send(request.clone()),
+            p.server_hello_done(),
+        ]
+        .concat();
+        assert_eq!(
+            p.handshake(&flight),
+            Ok(HandshakeStatus::WantClientCertificate)
+        );
+
+        let mut p = Peer::new(false);
+        p.ssl = {
+            let context = SslContextConfig::chrome();
+            let mut config = SslConfig::https();
+            config.alpn_protos.clear();
+            config.application_settings.clear();
+            config.send_client_cert = true;
+            let platform = Platform { aes_hardware: true };
+            let mut r = rng();
+            let hello = client_hello("server", &context, &config, platform, &mut *r);
+            p.client_random = hello.client_random;
+            p.transcript = hello.message.clone();
+            let mut ssl = Ssl::connect_with_hello("server", context, config, platform, hello, r);
+            ssl.do_handshake().unwrap();
+            ssl.take_output();
+            ssl
+        };
+        let flight = [
+            p.server_hello(0xc02f, &[]),
+            p.certificate(&[&cert]),
+            p.server_key_exchange(29, ServerKey::Rsa, 0x0401, false),
+            p.send(request),
+            p.server_hello_done(),
+        ]
+        .concat();
+        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
+        let out = p.ssl.take_output();
+        assert_eq!(
+            &out[..12],
+            &[22, 3, 3, 0, 7, 11, 0, 0, 3, 0, 0, 0],
+            "an empty certificate_list first"
+        );
+    }
+
+    /// Flight-shape refusals: an empty chain, a non-empty ServerHelloDone, and a message after it.
+    #[test]
+    fn flight_refusals() {
+        let mut p = Peer::new(false);
+        let flight = [p.server_hello(0xc02f, &[]), p.certificate(&[])].concat();
+        assert_eq!(
+            p.handshake(&flight),
+            refused(Reason::DECODE_ERROR, SSL_AD_DECODE_ERROR)
+        );
+
+        let mut p = Peer::new(false);
+        let mut flight = p.rsa_flight(&[]);
+        let n = flight.len();
+        flight.truncate(n - 9);
+        flight.extend(record(22, &[14, 0, 0, 1, 0]));
+        assert_eq!(
+            p.handshake(&flight),
+            refused(Reason::DECODE_ERROR, SSL_AD_DECODE_ERROR)
+        );
+
+        let mut p = Peer::new(false);
+        let mut flight = p.rsa_flight(&[]);
+        flight.extend(record(22, &[14, 0, 0, 0]));
+        let n = flight.len();
+        // The second ServerHelloDone in the same record as the first.
+        let merged = [&flight[..n - 18], &record(22, &[14, 0, 0, 0, 14, 0, 0, 0])].concat();
+        assert_eq!(
+            p.handshake(&merged),
+            refused(Reason::EXCESS_HANDSHAKE_DATA, SSL_AD_UNEXPECTED_MESSAGE)
         );
     }
 }

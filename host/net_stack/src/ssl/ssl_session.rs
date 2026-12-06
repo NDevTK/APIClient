@@ -36,9 +36,26 @@ pub struct SslSession {
     pub ticket_max_early_data: u32,
     pub is_resumable_across_names: bool,
     pub session_id: Vec<u8>,
+    /// TLS 1.2: the master secret was derived over the session hash (RFC 7627), and the NewSessionTicket's
+    /// lifetime hint in seconds (RFC 5077 §3.3).
+    pub extended_master_secret: bool,
+    pub ticket_lifetime_hint: u32,
+}
+
+impl SslSession {
+    /// SSL_SESSION_is_resumable for an established session: one the server can find again, by its session ID
+    /// or by a ticket.
+    pub fn is_resumable(&self) -> bool {
+        !self.session_id.is_empty() || !self.ticket.is_empty()
+    }
 }
 
 /// SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT and SSL_DEFAULT_SESSION_AUTH_TIMEOUT, which Chrome leaves at their
 /// defaults: a TLS 1.3 session resumes for two days and authenticates for seven.
 pub const SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT: u32 = 2 * 24 * 60 * 60;
 pub const SSL_DEFAULT_SESSION_AUTH_TIMEOUT: u32 = 7 * 24 * 60 * 60;
+
+/// The session_timeout Chrome sets with SSL_CTX_set_timeout (net/socket/ssl_client_socket_impl.cc's
+/// SSLContext): a TLS 1.2 session, which mixes in no new key material on resumption, resumes and
+/// authenticates for one hour.
+pub const CHROME_SESSION_TIMEOUT: u32 = 60 * 60;

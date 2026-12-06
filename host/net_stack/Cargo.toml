@@ -52,5 +52,10 @@ elliptic-curve = { version = "=0.14.3", default-features = false }
 name = "client_hello_send"
 path = "../../testing/native/client_hello_send.rs"
 
+# testing/tls_server_oracle.mjs's client: the stack's handshake and one request against a local TLS server.
+[[example]]
+name = "tls_client"
+path = "../../testing/native/tls_client.rs"
+
 [lints]
 workspace = true

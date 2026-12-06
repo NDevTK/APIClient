@@ -1,17 +1,20 @@
 //! A client connection (BoringSSL's SSL from ssl/ssl_lib.cc) over a byte stream the caller owns: its handshake
 //! driver (ssl/handshake.cc's ssl_run_handshake), application data in both directions with the post-handshake
 //! messages read among it, and shutdown. The caller hands in what the socket read and writes out what the
-//! connection flushed; sessions from NewSessionTickets are handed out for the zone, which keeps them.
+//! connection flushed; resumable sessions (a TLS 1.2 handshake's, TLS 1.3's NewSessionTickets) are handed out
+//! for the zone, which keeps them.
 
 use rand_core::CryptoRng;
 
 use super::client_hello::{ClientHello, Platform, client_hello};
 use super::handshake::{SslHandshake, Wait};
-use super::handshake_client::ssl_client_handshake;
+use super::handshake_client::{SSL3_MT_HELLO_REQUEST, ssl_client_handshake};
+use super::ssl_config::TLS1_3_VERSION;
 use super::ssl_config::{SslConfig, SslContextConfig};
 use super::ssl_session::SslSession;
 use super::tls_record::{
-    Open, Reason, SSL_AD_CLOSE_NOTIFY, SSL3_AL_FATAL, SSL3_AL_WARNING, Ssl3State, SslError,
+    Open, Reason, SSL_AD_CLOSE_NOTIFY, SSL_AD_DECODE_ERROR, SSL3_AL_FATAL, SSL3_AL_WARNING,
+    Ssl3State, SslError,
 };
 use super::tls13_both::tls13_post_handshake;
 
@@ -23,6 +26,8 @@ pub enum HandshakeStatus {
     /// SSL_ERROR_WANT_X509_LOOKUP: the server asked for a client certificate and the configuration has no
     /// choice, so the connection fails as Chrome's does, ERR_SSL_CLIENT_AUTH_CERT_NEEDED.
     WantClientCertificate,
+    /// The handshake completed, or returned early for TLS 1.2 False Start (SSL_in_false_start), when the
+    /// connection may write and a read finishes the handshake first.
     Complete,
 }
 
@@ -106,22 +111,46 @@ impl Ssl {
         self.s3.established_session.as_ref()
     }
 
-    /// The sessions NewSessionTickets made since the last call, for the zone's session cache.
+    /// SSL_in_false_start: the handshake reported completion early and has not ended.
+    pub fn in_false_start(&self) -> bool {
+        self.hs.as_ref().is_some_and(|hs| hs.in_false_start)
+    }
+
+    /// The resumable sessions made since the last call, for the zone's session cache: a TLS 1.2 handshake's
+    /// at its end (ssl_update_cache), TLS 1.3's from NewSessionTickets.
     pub fn take_new_sessions(&mut self) -> Vec<SslSession> {
         std::mem::take(&mut self.new_sessions)
     }
 
-    /// SSL_read through ssl_read_impl once the handshake completed: post-handshake messages as they
-    /// complete, then the next record's application data. A record with no data to return (an empty record, a handshake
-    /// fragment, a skipped alert) is consumed and the next one read.
+    /// SSL_read through ssl_read_impl once the handshake completed or returned early for False Start: a False
+    /// Start handshake is finished first; then post-handshake messages as they complete, then the next
+    /// record's application data. A record with no data to return (an empty record, a handshake fragment, a
+    /// skipped alert) is consumed and the next one read.
     pub fn read(&mut self) -> Result<ReadStatus, SslError> {
         if let Some(e) = self.error {
             return Err(e);
         }
-        assert!(self.hs.is_none(), "SSL_read follows a completed handshake");
+        assert!(
+            self.hs.as_ref().is_none_or(|hs| hs.in_false_start),
+            "SSL_read follows a completed handshake or False Start"
+        );
+        while self.hs.is_some() {
+            match self.do_handshake()? {
+                HandshakeStatus::WantRead => return Ok(ReadStatus::WantRead),
+                HandshakeStatus::WantClientCertificate => {
+                    unreachable!("False Start follows any CertificateRequest")
+                }
+                HandshakeStatus::Complete => {}
+            }
+        }
         loop {
             if let Some(msg) = self.s3.get_message() {
-                if let Err(e) = tls13_post_handshake(&mut self.s3, &msg, &mut self.new_sessions) {
+                let result = if self.s3.version() >= Some(TLS1_3_VERSION) {
+                    tls13_post_handshake(&mut self.s3, &msg, &mut self.new_sessions)
+                } else {
+                    ssl_do_post_handshake_tls12(&msg)
+                };
+                if let Err(e) = result {
                     return Err(self.fail(e));
                 }
                 self.s3.next_message();
@@ -146,13 +175,17 @@ impl Ssl {
         }
     }
 
-    /// SSL_write once the handshake completed: any queued handshake flight (a KeyUpdate acknowledgment) and
-    /// then `data` as application data records, all flushed. A write clears key_update_pending.
+    /// SSL_write once the handshake completed or returned early for False Start (ssl_can_write): any queued
+    /// handshake flight (a KeyUpdate acknowledgment) and then `data` as application data records, all flushed.
+    /// A write clears key_update_pending.
     pub fn write(&mut self, data: &[u8]) -> Result<(), SslError> {
         if let Some(e) = self.error {
             return Err(e);
         }
-        assert!(self.hs.is_none(), "SSL_write follows a completed handshake");
+        assert!(
+            self.hs.as_ref().is_none_or(|hs| hs.can_early_write),
+            "SSL_write follows a completed handshake or False Start"
+        );
         if let Err(e) = self.s3.write_app_data(data) {
             return Err(self.fail(e));
         }
@@ -167,6 +200,19 @@ impl Ssl {
         if self.hs.is_none() {
             self.s3.send_alert(SSL3_AL_WARNING, SSL_AD_CLOSE_NOTIFY);
             self.output.extend(self.s3.take_output());
+        }
+    }
+
+    /// ssl_update_cache for a client: a completed handshake's session goes to the zone's cache when the server
+    /// can find it again (a TLS 1.3 handshake's never can; its tickets come after).
+    fn ssl_update_cache(&mut self) {
+        let session = self
+            .s3
+            .established_session
+            .as_ref()
+            .expect("a completed handshake established its session");
+        if session.is_resumable() {
+            self.new_sessions.push(session.clone());
         }
     }
 
@@ -220,13 +266,38 @@ impl Ssl {
                         Open::Error(e) => return Err(self.fail(e)),
                     }
                 }
+                Wait::ReadChangeCipherSpec => {
+                    match self.s3.open_change_cipher_spec(&self.read_buffer) {
+                        Open::Partial(_) => return Ok(HandshakeStatus::WantRead),
+                        Open::Discard(n) => {
+                            self.read_buffer.drain(..n);
+                            continue;
+                        }
+                        Open::Success(n, ()) => {
+                            self.read_buffer.drain(..n);
+                        }
+                        Open::CloseNotify(n) => {
+                            self.read_buffer.drain(..n);
+                            return Err(self.fail(SslError {
+                                reason: Reason::ZeroReturn,
+                                alert: None,
+                            }));
+                        }
+                        Open::Error(e) => return Err(self.fail(e)),
+                    }
+                }
                 Wait::X509Lookup => return Ok(HandshakeStatus::WantClientCertificate),
+                Wait::EarlyReturn => {
+                    hs.wait = Wait::Ok;
+                    return Ok(HandshakeStatus::Complete);
+                }
             }
             let hs = self.hs.as_mut().expect("checked above");
             hs.wait = Wait::Ok;
             match ssl_client_handshake(&mut self.s3, hs) {
                 Ok(Wait::Ok) => {
                     self.hs = None;
+                    self.ssl_update_cache();
                     return Ok(HandshakeStatus::Complete);
                 }
                 Ok(wait) => hs.wait = wait,
@@ -234,6 +305,28 @@ impl Ssl {
             }
         }
     }
+}
+
+/// ssl_do_post_handshake below TLS 1.3, where the only post-handshake message is an empty HelloRequest (RFC
+/// 5246 §7.4.1.1).
+///
+/// Named residual. Not covered: renegotiation. Chrome sets ssl_renegotiate_explicit, and once the handshake ends
+/// keeps it only where IsRenegotiationAllowed: HTTP/1.1 or no ALPN protocol (HttpStreamPool::AttemptManager sets
+/// renego_allowed_for_protos and renego_allowed_default). There a HelloRequest starts a new handshake over the
+/// connection; elsewhere SSL_renegotiate fails without an alert. Next diff: the renegotiation handshake, the
+/// caller saying whether the protocol allows it. Absence shows as a TLS 1.2 HTTP/1.1 server that renegotiates
+/// (for a client certificate) failing the connection where Chrome continues.
+fn ssl_do_post_handshake_tls12(msg: &super::s3_both::SslMessage) -> Result<(), SslError> {
+    if msg.msg_type != SSL3_MT_HELLO_REQUEST || !msg.body().is_empty() {
+        return Err(SslError::alert(
+            Reason::BAD_HELLO_REQUEST,
+            SSL_AD_DECODE_ERROR,
+        ));
+    }
+    Err(SslError {
+        reason: Reason::NotBuilt("renegotiation, ssl_do_post_handshake_tls12's named residual"),
+        alert: None,
+    })
 }
 
 #[cfg(test)]

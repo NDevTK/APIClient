@@ -16,6 +16,7 @@ pub mod ssl_lib;
 pub mod ssl_privkey;
 pub mod ssl_session;
 pub mod ssl_transcript;
+pub mod t1_enc;
 pub mod tls13_both;
 pub mod tls13_client;
 pub mod tls13_enc;

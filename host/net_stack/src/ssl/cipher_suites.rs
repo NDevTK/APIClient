@@ -1,7 +1,10 @@
 //! The cipher suites Chrome 155 offers, in its order. SSLClientSocketImpl::Init sets the TLS 1.2 list with
 //! SSL_set_strict_cipher_list("ALL:!aPSK:!ECDSA+SHA1:!3DES") (no `disabled_cipher_suites` and no
 //! `require_ecdhe` without policy) and leaves TLS 1.3 at BoringSSL's default; both orders depend on whether the
-//! machine has AES hardware, as BoringSSL's ssl/ssl_cipher.cc decides them.
+//! machine has AES hardware, as BoringSSL's ssl/ssl_cipher.cc decides them; and the kCiphers properties of
+//! each TLS 1.2 suite that the handshake reads.
+
+use super::tls13_enc::Digest;
 
 /// BoringSSL's EVP_has_aes_hardware (crypto/fipsmodule/cipher/e_aes.cc.inc): hardware AES and the carry-less
 /// multiply GCM uses: on x86 AES-NI with crypto_gcm_clmul_enabled's PCLMULQDQ and SSSE3, on ARM the ARMv8 AES and
@@ -67,6 +70,70 @@ pub fn tls12_cipher_suites(aes_hardware: bool) -> [u16; 12] {
     out
 }
 
+/// SSL_CIPHER's algorithm_mkey for the TLS 1.2 suites Chrome offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyExchange {
+    /// SSL_kECDHE: the server's ephemeral share in a signed ServerKeyExchange.
+    Ecdhe,
+    /// SSL_kRSA: the premaster secret encrypted under the leaf's RSA key.
+    Rsa,
+}
+
+/// SSL_CIPHER's algorithm_auth for the TLS 1.2 suites Chrome offers. Every one authenticates by certificate
+/// (SSL_aCERT).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Auth {
+    /// SSL_aRSA_SIGN: an RSA key signs the ServerKeyExchange.
+    RsaSign,
+    /// SSL_aRSA_DECRYPT: an RSA key decrypts the premaster secret.
+    RsaDecrypt,
+    /// SSL_aECDSA: an EC key signs the ServerKeyExchange.
+    Ecdsa,
+}
+
+/// The kCiphers row of a TLS 1.2 suite: key exchange, authentication, whether the record protection is an AEAD
+/// (algorithm_mac SSL_AEAD; the others are HMAC-SHA1 CBC), and the PRF and transcript hash
+/// (ssl_get_handshake_digest: SHA-384 where the suite names it, else TLS 1.2's default SHA-256).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SslCipher {
+    pub id: u16,
+    pub mkey: KeyExchange,
+    pub auth: Auth,
+    pub aead: bool,
+    pub prf: Digest,
+}
+
+/// SSL_get_cipher_by_value for the TLS 1.2 suites, and None for any value Chrome's TLS 1.2 list lacks, which a
+/// server cannot choose (do_read_server_hello's SSL_get_ciphers check).
+pub fn tls12_cipher(id: u16) -> Option<SslCipher> {
+    use Auth::*;
+    use KeyExchange::*;
+    let (mkey, auth, aead, prf) = match id {
+        0xc02b => (Ecdhe, Ecdsa, true, Digest::Sha256),
+        0xc02f => (Ecdhe, RsaSign, true, Digest::Sha256),
+        0xc02c => (Ecdhe, Ecdsa, true, Digest::Sha384),
+        0xc030 => (Ecdhe, RsaSign, true, Digest::Sha384),
+        0xcca9 => (Ecdhe, Ecdsa, true, Digest::Sha256),
+        0xcca8 => (Ecdhe, RsaSign, true, Digest::Sha256),
+        0xc013 | 0xc014 => (Ecdhe, RsaSign, false, Digest::Sha256),
+        0x009c => (Rsa, RsaDecrypt, true, Digest::Sha256),
+        0x009d => (Rsa, RsaDecrypt, true, Digest::Sha384),
+        0x002f | 0x0035 => (Rsa, RsaDecrypt, false, Digest::Sha256),
+        _ => return None,
+    };
+    debug_assert!(
+        tls12_cipher_suites(true).contains(&id),
+        "a described suite is one Chrome offers"
+    );
+    Some(SslCipher {
+        id,
+        mkey,
+        auth,
+        aead,
+        prf,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +152,15 @@ mod tests {
                 0xc014, 0x009c, 0x009d, 0x002f, 0x0035
             ]
         );
+    }
+
+    #[test]
+    fn every_offered_suite_is_described() {
+        for id in tls12_cipher_suites(true) {
+            assert_eq!(tls12_cipher(id).map(|c| c.id), Some(id));
+        }
+        assert_eq!(tls12_cipher(0x1301), None);
+        assert_eq!(tls12_cipher(0x000a), None, "3DES is not offered");
     }
 
     #[test]

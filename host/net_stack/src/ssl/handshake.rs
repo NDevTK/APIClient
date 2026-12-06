@@ -27,6 +27,11 @@ pub enum Wait {
     ReadMessage,
     /// ssl_hs_x509_lookup: the server asked for a client certificate and the configuration has made no choice.
     X509Lookup,
+    /// ssl_hs_read_change_cipher_spec: read TLS 1.2's ChangeCipherSpec record.
+    ReadChangeCipherSpec,
+    /// ssl_hs_early_return: the handshake reports completion before it ends (TLS 1.2 False Start); the
+    /// connection may write, and the next read resumes the handshake.
+    EarlyReturn,
 }
 
 /// handshake_client.cc's client_hs_state_t, for the states this client reaches.
@@ -35,6 +40,19 @@ pub enum ClientState {
     StartConnect,
     ReadServerHello,
     Tls13,
+    ReadServerCertificate,
+    ReadCertificateStatus,
+    VerifyServerCertificate,
+    ReadServerKeyExchange,
+    ReadCertificateRequest,
+    ReadServerHelloDone,
+    SendClientCertificate,
+    SendClientKeyExchange,
+    SendClientFinished,
+    FinishFlight,
+    ReadSessionTicket,
+    ProcessChangeCipherSpec,
+    ReadServerFinished,
     FinishClientHandshake,
     Done,
 }
@@ -93,6 +111,19 @@ pub struct SslHandshake {
     /// (draft-ietf-tls-trust-anchor-ids).
     pub(super) peer_matched_trust_anchor: bool,
     pub(super) peer_available_trust_anchors: Vec<u8>,
+    /// TLS 1.2's negotiation results: extended_master_secret (RFC 7627), a NewSessionTicket to come (RFC 5077
+    /// §3.2), and a CertificateStatus that may come (RFC 6066 §8).
+    pub(super) extended_master_secret: bool,
+    pub(super) ticket_expected: bool,
+    pub(super) certificate_status_expected: bool,
+    /// The server's ECDHE public value from its ServerKeyExchange (hs->peer_key), dropped once encapsulated to.
+    pub(super) peer_key: Vec<u8>,
+    /// TLS 1.2's key block, derived once and cut for each direction (hs->key_block).
+    pub(super) key_block: Vec<u8>,
+    /// The handshake returned early for False Start (in_false_start), and application data may be written
+    /// before it ends (can_early_write).
+    pub(super) in_false_start: bool,
+    pub(super) can_early_write: bool,
 }
 
 impl SslHandshake {
@@ -130,6 +161,13 @@ impl SslHandshake {
             ca_names: Vec::new(),
             peer_matched_trust_anchor: false,
             peer_available_trust_anchors: Vec::new(),
+            extended_master_secret: false,
+            ticket_expected: false,
+            certificate_status_expected: false,
+            peer_key: Vec::new(),
+            key_block: Vec::new(),
+            in_false_start: false,
+            can_early_write: false,
         }
     }
 

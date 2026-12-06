@@ -1,12 +1,18 @@
 //! What the handshake reads from the server's leaf certificate before any verification, as BoringSSL's
 //! ssl/ssl_cert.cc does: its public key, and whether its KeyUsage allows the key's use (RFC 5280 §4.1 Basic
 //! Certificate Fields, §4.2.1.3 Key Usage). Only these fields are parsed; the certificate is otherwise opaque here.
+//! Also TLS 1.2's Certificate chain and leaf checks, and the CA name list a CertificateRequest carries.
 
 use super::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_BOOLEAN, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC,
     CBS_ASN1_INTEGER, CBS_ASN1_OBJECT, CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbs,
 };
-use super::ssl_privkey::{PeerKey, ssl_parse_peer_subject_public_key_info};
+use super::cipher_suites::Auth;
+use super::extensions::tls1_check_group_id;
+use super::handshake::SslHandshake;
+use super::ssl_config::TLS1_2_VERSION;
+use super::ssl_privkey::{PeerKey, PointConversion, ssl_parse_peer_subject_public_key_info};
+use super::tls_record::{Reason, SSL_AD_DECODE_ERROR, SSL_AD_ILLEGAL_PARAMETER, SslError};
 
 /// ssl_key_usage_t: KeyUsage bits by their RFC 5280 §4.2.1.3 position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +105,73 @@ pub fn ssl_cert_check_key_usage(cert: &[u8], bit: KeyUsage) -> Result<(), KeyUsa
         };
     }
     Ok(())
+}
+
+/// ssl_parse_cert_chain (TLS 1.2's Certificate, RFC 5246 §7.4.2): a u24-prefixed list of u24-prefixed,
+/// non-empty certificates, leaf first, and the leaf's key. An empty list is a chain with no key, which the
+/// caller refuses.
+pub fn ssl_parse_cert_chain(cbs: &mut Cbs) -> Result<(Vec<Vec<u8>>, Option<PeerKey>), SslError> {
+    let decode_error = |reason| SslError::alert(reason, SSL_AD_DECODE_ERROR);
+    let mut list = cbs
+        .get_u24_length_prefixed()
+        .ok_or(decode_error(Reason::DECODE_ERROR))?;
+    let (mut chain, mut pubkey) = (Vec::new(), None);
+    while !list.is_empty() {
+        let certificate = list
+            .get_u24_length_prefixed()
+            .filter(|c| !c.is_empty())
+            .ok_or(decode_error(Reason::CERT_LENGTH_MISMATCH))?;
+        if chain.is_empty() {
+            pubkey = Some(
+                ssl_cert_parse_pubkey(certificate.data())
+                    .ok_or(decode_error(Reason::DECODE_ERROR))?,
+            );
+        }
+        chain.push(certificate.data().to_vec());
+    }
+    Ok((chain, pubkey))
+}
+
+/// ssl_check_leaf_certificate (TLS 1.2): the leaf's key type serves the suite's authentication, and an EC key
+/// names a group this client supports in the uncompressed form. KeyUsage is checked at ClientKeyExchange.
+pub fn ssl_check_leaf_certificate(
+    hs: &SslHandshake,
+    auth: Auth,
+    key: &PeerKey,
+) -> Result<(), SslError> {
+    if !key.serves_auth(auth) {
+        return Err(SslError::alert(
+            Reason::WRONG_CERTIFICATE_TYPE,
+            SSL_AD_ILLEGAL_PARAMETER,
+        ));
+    }
+    if let Some((group_id, form)) = key.ec_group()
+        && (!tls1_check_group_id(hs, TLS1_2_VERSION, group_id)
+            || form != PointConversion::Uncompressed)
+    {
+        return Err(SslError::alert(
+            Reason::BAD_ECC_CERT,
+            SSL_AD_ILLEGAL_PARAMETER,
+        ));
+    }
+    Ok(())
+}
+
+/// SSL_parse_CA_list: a u16-prefixed list of u16-prefixed distinguished names, which Chrome's buffer-backed
+/// context keeps as opaque bytes (ssl_noop_x509_method's check_CA_list accepts any).
+pub fn ssl_parse_ca_list(cbs: &mut Cbs) -> Result<Vec<Vec<u8>>, SslError> {
+    let mut child = cbs.get_u16_length_prefixed().ok_or(SslError::alert(
+        Reason::LENGTH_MISMATCH,
+        SSL_AD_DECODE_ERROR,
+    ))?;
+    let mut names = Vec::new();
+    while !child.is_empty() {
+        let name = child
+            .get_u16_length_prefixed()
+            .ok_or(SslError::alert(Reason::CA_DN_TOO_LONG, SSL_AD_DECODE_ERROR))?;
+        names.push(name.data().to_vec());
+    }
+    Ok(names)
 }
 
 #[cfg(test)]

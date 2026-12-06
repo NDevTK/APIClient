@@ -10,7 +10,11 @@ use sha2::Digest as _;
 use super::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbs,
 };
-use super::ssl_config::TLS1_3_VERSION;
+use super::cipher_suites::Auth;
+use super::ssl_config::{SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, TLS1_3_VERSION};
+
+/// secp521r1's TLS group codepoint (RFC 8422 §5.1.1), which no Chrome configuration lists.
+const SSL_GROUP_SECP521R1: u16 = 25;
 
 /// RFC 8446 §4.2.3 SignatureScheme values (BoringSSL's SSL_SIGN_*).
 pub const SSL_SIGN_RSA_PKCS1_SHA256: u16 = 0x0401;
@@ -50,13 +54,21 @@ pub enum Curve {
     P521,
 }
 
+/// How an EC public key's point was encoded (EVP_PKEY_get_ec_point_conv_form, X9.62 §4.3.6), which TLS 1.2's
+/// ssl_check_leaf_certificate reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointConversion {
+    Compressed,
+    Uncompressed,
+}
+
 /// A peer's public key, by the key types ssl_parse_peer_subject_public_key_info accepts (EVP_PKEY).
 #[derive(Clone, Debug)]
 pub enum PeerKey {
     Rsa(Box<rsa::PublicKey>),
-    EcP256(p256::ecdsa::VerifyingKey),
-    EcP384(p384::ecdsa::VerifyingKey),
-    EcP521(Box<p521::ecdsa::VerifyingKey>),
+    EcP256(p256::ecdsa::VerifyingKey, PointConversion),
+    EcP384(p384::ecdsa::VerifyingKey, PointConversion),
+    EcP521(Box<p521::ecdsa::VerifyingKey>, PointConversion),
     /// An Ed25519 key parses, as BoringSSL's does, but no verify preference names Ed25519, so it never checks a
     /// signature: tls12_check_peer_sigalg refuses every algorithm for it.
     Ed25519([u8; 32]),
@@ -273,12 +285,18 @@ fn ec_key_from_bytes(curve: Curve, key: &[u8]) -> Option<PeerKey> {
     if !well_formed {
         return None;
     }
+    let form = if key[0] == 4 {
+        PointConversion::Uncompressed
+    } else {
+        PointConversion::Compressed
+    };
     Some(match curve {
-        Curve::P256 => PeerKey::EcP256(p256::ecdsa::VerifyingKey::from_sec1_bytes(key).ok()?),
-        Curve::P384 => PeerKey::EcP384(p384::ecdsa::VerifyingKey::from_sec1_bytes(key).ok()?),
-        Curve::P521 => PeerKey::EcP521(Box::new(
-            p521::ecdsa::VerifyingKey::from_sec1_bytes(key).ok()?,
-        )),
+        Curve::P256 => PeerKey::EcP256(p256::ecdsa::VerifyingKey::from_sec1_bytes(key).ok()?, form),
+        Curve::P384 => PeerKey::EcP384(p384::ecdsa::VerifyingKey::from_sec1_bytes(key).ok()?, form),
+        Curve::P521 => PeerKey::EcP521(
+            Box::new(p521::ecdsa::VerifyingKey::from_sec1_bytes(key).ok()?),
+            form,
+        ),
     })
 }
 
@@ -339,10 +357,34 @@ pub fn ssl_parse_peer_subject_public_key_info(spki: &[u8]) -> Option<PeerKey> {
 }
 
 impl PeerKey {
+    /// ssl_cipher_auth_mask_for_key with signing allowed: an RSA key both signs and decrypts, an EC or Ed25519
+    /// key signs for the ECDSA suites, and no other key serves TLS 1.2.
+    pub fn serves_auth(&self, auth: Auth) -> bool {
+        match self {
+            PeerKey::Rsa(_) => matches!(auth, Auth::RsaSign | Auth::RsaDecrypt),
+            PeerKey::EcP256(..)
+            | PeerKey::EcP384(..)
+            | PeerKey::EcP521(..)
+            | PeerKey::Ed25519(_) => auth == Auth::Ecdsa,
+            PeerKey::MlDsa44(_) | PeerKey::MlDsa65(_) | PeerKey::MlDsa87(_) => false,
+        }
+    }
+
+    /// An EC key's curve as a TLS group (ssl_nid_to_group_id: secp521r1 is group 25) and how its point was
+    /// encoded; None for any other key.
+    pub fn ec_group(&self) -> Option<(u16, PointConversion)> {
+        match self {
+            PeerKey::EcP256(_, form) => Some((SSL_GROUP_SECP256R1, *form)),
+            PeerKey::EcP384(_, form) => Some((SSL_GROUP_SECP384R1, *form)),
+            PeerKey::EcP521(_, form) => Some((SSL_GROUP_SECP521R1, *form)),
+            _ => None,
+        }
+    }
+
     fn key_type(&self) -> Option<KeyType> {
         Some(match self {
             PeerKey::Rsa(_) => KeyType::Rsa,
-            PeerKey::EcP256(_) | PeerKey::EcP384(_) | PeerKey::EcP521(_) => KeyType::Ec,
+            PeerKey::EcP256(..) | PeerKey::EcP384(..) | PeerKey::EcP521(..) => KeyType::Ec,
             PeerKey::MlDsa44(_) => KeyType::MlDsa44,
             PeerKey::MlDsa65(_) => KeyType::MlDsa65,
             PeerKey::MlDsa87(_) => KeyType::MlDsa87,
@@ -352,9 +394,9 @@ impl PeerKey {
 
     fn curve(&self) -> Option<Curve> {
         match self {
-            PeerKey::EcP256(_) => Some(Curve::P256),
-            PeerKey::EcP384(_) => Some(Curve::P384),
-            PeerKey::EcP521(_) => Some(Curve::P521),
+            PeerKey::EcP256(..) => Some(Curve::P256),
+            PeerKey::EcP384(..) => Some(Curve::P384),
+            PeerKey::EcP521(..) => Some(Curve::P521),
             _ => None,
         }
     }
@@ -480,14 +522,18 @@ pub fn ssl_public_key_verify(
             };
             ok.is_ok()
         }
-        (PeerKey::EcP256(_) | PeerKey::EcP384(_) | PeerKey::EcP521(_), Some(_), Some(hashed)) => {
+        (
+            PeerKey::EcP256(..) | PeerKey::EcP384(..) | PeerKey::EcP521(..),
+            Some(_),
+            Some(hashed),
+        ) => {
             let Some((r, s)) = ecdsa_sig_parse(signature) else {
                 return false;
             };
             match key {
-                PeerKey::EcP256(k) => ecdsa_verify(k, hashed, r, s),
-                PeerKey::EcP384(k) => ecdsa_verify(k, hashed, r, s),
-                PeerKey::EcP521(k) => ecdsa_verify(k, hashed, r, s),
+                PeerKey::EcP256(k, _) => ecdsa_verify(k, hashed, r, s),
+                PeerKey::EcP384(k, _) => ecdsa_verify(k, hashed, r, s),
+                PeerKey::EcP521(k, _) => ecdsa_verify(k, hashed, r, s),
                 _ => unreachable!("matched as an EC key"),
             }
         }

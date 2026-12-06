@@ -58,7 +58,9 @@ const K_MAX_WARNING_ALERTS: u8 = 4;
 pub enum Reason {
     BAD_ALERT,
     BAD_CHANGE_CIPHER_SPEC,
+    BAD_ECC_CERT,
     BAD_ECPOINT,
+    BAD_HELLO_REQUEST,
     BAD_SIGNATURE,
     CANNOT_PARSE_LEAF_CERT,
     CA_DN_TOO_LONG,
@@ -86,7 +88,11 @@ pub enum Reason {
     PARSE_TLSEXT,
     PEER_DID_NOT_RETURN_A_CERTIFICATE,
     PROTOCOL_IS_SHUTDOWN,
+    RENEGOTIATION_ENCODING_ERR,
+    RENEGOTIATION_MISMATCH,
     SECOND_SERVERHELLO_VERSION_MISMATCH,
+    SERVER_ECHOED_INVALID_SESSION_ID,
+    TLS13_DOWNGRADE,
     TOO_MANY_EMPTY_FRAGMENTS,
     TOO_MANY_KEY_UPDATES,
     TOO_MANY_WARNING_ALERTS,
@@ -96,7 +102,9 @@ pub enum Reason {
     UNEXPECTED_RECORD,
     UNKNOWN_ALERT_TYPE,
     UNKNOWN_CERT_COMPRESSION_ALG,
+    UNSUPPORTED_COMPRESSION_ALGORITHM,
     UNSUPPORTED_PROTOCOL,
+    WRONG_CERTIFICATE_TYPE,
     WRONG_CIPHER_RETURNED,
     WRONG_CURVE,
     WRONG_SIGNATURE_TYPE,
@@ -198,6 +206,10 @@ pub struct Ssl3State {
     /// whether a KeyUpdate this side sent awaits the next write, which suppresses another acknowledgment.
     pub(super) key_update_count: u8,
     pub(super) key_update_pending: bool,
+    /// TLS 1.2's Finished verify_data of each side in the latest handshake (previous_client_finished and
+    /// previous_server_finished), empty before the first, which renegotiation_info binds (RFC 5746 §3.2).
+    pub(super) previous_client_finished: Vec<u8>,
+    pub(super) previous_server_finished: Vec<u8>,
 }
 
 impl Default for Ssl3State {
@@ -230,6 +242,8 @@ impl Ssl3State {
             write_traffic_secret: Vec::new(),
             key_update_count: 0,
             key_update_pending: false,
+            previous_client_finished: Vec::new(),
+            previous_server_finished: Vec::new(),
         }
     }
 

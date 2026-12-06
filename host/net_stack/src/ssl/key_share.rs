@@ -118,6 +118,22 @@ impl SslKeyShare {
         }
     }
 
+    /// SSLKeyShare::Encap for TLS 1.2's ECDHE: a fresh share in `group_id`, a group tls1_check_group_id
+    /// admitted at TLS 1.2, used as the ciphertext, and the secret with the server's `peer_key`, refused as Decap
+    /// refuses it. Returns the client's public value and the premaster secret.
+    pub fn encap<R: CryptoRng + ?Sized>(
+        group_id: u16,
+        peer_key: &[u8],
+        rng: &mut R,
+    ) -> Result<(Vec<u8>, Vec<u8>), SslError> {
+        debug_assert_ne!(
+            group_id, SSL_GROUP_X25519_MLKEM768,
+            "a post-quantum group needs TLS 1.3"
+        );
+        let (share, public) = Self::generate(group_id, rng);
+        Ok((public, share.decap(peer_key)?))
+    }
+
     pub fn group_id(&self) -> u16 {
         match self {
             SslKeyShare::X25519(_) => SSL_GROUP_X25519,
@@ -169,6 +185,29 @@ mod tests {
         assert_eq!(share.decap(&wire.as_bytes()[..64]), refused);
         let (share, public) = SslKeyShare::generate(SSL_GROUP_SECP384R1, &mut rng);
         assert_eq!((share.group_id(), public.len()), (SSL_GROUP_SECP384R1, 97));
+    }
+
+    /// TLS 1.2's encapsulation: the client's public value and the secret the server derives from it agree;
+    /// a bad server point is refused as decap refuses it.
+    #[test]
+    fn encap() {
+        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+        let server = StaticSecret::random_from_rng(&mut rng);
+        let server_public = PublicKey::from(&server).to_bytes();
+        let (public, secret) =
+            SslKeyShare::encap(SSL_GROUP_X25519, &server_public, &mut rng).unwrap();
+        let client: [u8; 32] = public.try_into().unwrap();
+        assert_eq!(
+            server.diffie_hellman(&PublicKey::from(client)).as_bytes()[..],
+            secret[..]
+        );
+        assert_eq!(
+            SslKeyShare::encap(SSL_GROUP_SECP384R1, &[4; 97], &mut rng),
+            Err(SslError::alert(
+                Reason::BAD_ECPOINT,
+                SSL_AD_ILLEGAL_PARAMETER
+            ))
+        );
     }
 
     /// RFC 7748 §6.1's Alice and Bob: each side's decap of the other's public value is the shared secret it
