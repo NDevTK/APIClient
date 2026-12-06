@@ -239,23 +239,6 @@ static const JSTrampStepDef js_win_report_error_def = {
     .steps = WRE_STEPS
 };
 
-/* §7.2.2.1 `close()`. THE METHOD IS ONE ALGORITHM AND THIS IS ONE OF ITS TWO SPELLINGS — `window.close()` here
-   and `w.close()` through the WindowProxy are the same six steps on the same navigable, and each carried a body
-   of its own that was step 2's early return and then a single byte: is closing went true and nothing else
-   happened. So `closed` reported a closed window over a document that was still running — its beforeunload and
-   unload listeners never fired, its timers stayed scheduled, its subframes stayed live. Steps 4-6 are what was
-   missing, and they live in document_lifecycle.c because what step 6 queues is §7.3's definitely close, which
-   unloads the subtree and then destroys it. */
-static JSValue js_win_close(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
-{
-    JSValueConst nav = window_proxy_this_navigable(ctx, this_val);
-
-    (void)argc; (void)argv; (void)magic;
-    if (JS_IsUninitialized(nav)) return JS_EXCEPTION;
-    document_lifecycle_window_close(ctx, nav);
-    return JS_UNDEFINED;
-}
-
 /* HTML §7.2.2.1 "Opening and closing windows"' `stop()`, WHICH HAS REAL STEPS AND IS NOT HTML §6.6.6 "Focus
  * management APIs"' NO-EFFECT. HTML §7.2.2.1 states two: "If this's navigable is null, then return. Stop
  * loading this's navigable." Step 1 is written below because this engine can answer it; step 2 is the
@@ -1390,7 +1373,8 @@ void window_init(JSContext *ctx)
         g_id_named_domain_step = idl_method_id_step(ctx, NAMED_ARGS, 4, NULL, 0, &WND_DECL, 0);
     }
     concolic_set_markup_composer("window", win_named_markup);
-    g_id_close = idl_method_id(ctx, NULL, 0, js_win_close, 0);
+    /* §7.2.2.1 close(): one machine for both spellings (core/frame/document_lifecycle.h). */
+    g_id_close = idl_method_id_step(ctx, NULL, 0, NULL, 0, &DOCUMENT_LIFECYCLE_CLOSE_DECL, 0);
     /* ONE BODY PER MEMBER. `stop` and §6.6.6's `blur` shared `js_win_noeffect` and were told apart only by a
        magic, which is how §6.6.6's specified do-nothing and §7.2.2.1's unbuilt two steps came to be
        byte-identical at every call site; the magic is unused and stays 0, because what distinguishes them is

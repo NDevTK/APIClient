@@ -1127,38 +1127,72 @@ static bool traversable_is_script_closable(JSContext *ctx, JSValueConst proxy)
     return session_history_length(tctx) == 1;
 }
 
-/* §7.2.2.1 close() step 6's third conjunct: "the incumbent global object's navigable is allowed by sandboxing to
-   navigate thisTraversable, given sourceSnapshotParams" (core/frame/navigation_sandboxing.h). */
-static bool close_allowed_by_sandboxing(JSContext *ctx, JSValueConst proxy)
-{
-    NavigationSandboxing answer = navigation_sandboxing_allowed(ctx, proxy);
+/* §7.2.2.1 close(), its stages: steps 1-6, and step 6's third conjunct when §7.4.2.4 asks for the source
+   snapshot params' has transient activation. */
+#define CLOSE_STAGES(X) \
+    X(CLOSE_RUN = IDL_STEP_FIRST, "HTML §7.2.2.1 Opening and closing windows — close() steps 1-6") \
+    X(CLOSE_ACTIVATION, \
+      "HTML §7.4.2.4 Preventing navigation's allowed by sandboxing to navigate, steps 3.2-3.3, for close() step " \
+      "6's third conjunct — does the source snapshot params' has transient activation hold (§6.4.1)")
+enum { CLOSE_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const CLOSE_STEPS[] = { CLOSE_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-    if (answer == NAVIGATION_SANDBOXING_ASK_ACTIVATION)
-        DFAIL("§7.4.2.4 steps 3.2-3.3 need sourceSnapshotParams's has transient activation to decide whether a "
-              "sandboxed nested document may close its top-level traversable, a suspending read "
-              "(user_activation_transient_run) that §7.2.2.1's close(), a plain C body, cannot make. Make close() a "
-              "step machine, as §7.4.2.2 navigate's check is (navigable_navigate_run)");
-    return answer != NAVIGATION_SANDBOXING_DISALLOWED;
-}
+typedef struct {
+    uint8_t ua_phase;   /* user_activation_transient_run's sub-sequence */
+} CloseState;
 
-void document_lifecycle_window_close(JSContext *ctx, JSValueConst proxy)
+/* Steps 6.1-6.2, once step 6's conjunction holds. */
+static void close_definitely(JSContext *ctx, JSValueConst proxy)
 {
-    /* STEP 1: thisTraversable is this's navigable — the caller holds the proxy, which IS that navigable, so
-       both spellings of close() arrive here having resolved it the same way. */
-    DCHECK(window_proxy_is(proxy), "§7.2.2.1's close() was called on something that is not a WindowProxy");
-    if (!window_proxy_is_top_level(proxy)) return;                        /* step 2 */
-    if (window_proxy_closing(proxy)) return;                              /* step 3 */
-    /* STEPS 4-5 bind the browsing context and snapshot the source snapshot params; both are operands of the
-       conjunction below, which reads the state they name directly. */
-    if (!traversable_is_script_closable(ctx, proxy)) return;               /* step 6, first conjunct */
-    if (!window_proxy_familiar_with(ctx, proxy)) return;                  /* step 6, second conjunct */
-    if (!close_allowed_by_sandboxing(ctx, proxy)) return;                 /* step 6, third conjunct */
     window_proxy_set_closing(ctx, proxy);                                 /* step 6.1 */
     /* STEP 6.2: queue a task to DEFINITELY CLOSE — never a call, so the page's own line after `close()` runs
        first and reads the `closed` step 6.1 just made true. */
     enqueue_job(ctx, proxy, g_close_stepid, "definitelyClose", LC_AFTER_NONE,
                 TASK_SOURCE_DOM_MANIPULATION);   /* §7.2.2.1 step 6.2 */
 }
+
+static int js_window_close_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
+                                JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    CloseState *s = st;
+    /* STEP 1: thisTraversable is this's navigable; both spellings' receivers name it (§3.7.7's receiver
+       sentence: a detached `close` closes the incumbent realm's own navigable). */
+    JSValueConst proxy = window_proxy_this_navigable(ctx, hdr->this_val);
+    bool activated = false;
+    int rc;
+
+    (void)argc; (void)argv; (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);
+    *presult = JS_UNDEFINED;
+    if (JS_IsUninitialized(proxy)) return JS_STEP_ABRUPT;   /* §3.7.7's TypeError, already thrown */
+    DCHECK(hdr->stage == CLOSE_RUN || hdr->stage == CLOSE_ACTIVATION,
+           "close() resumed at a stage CLOSE_STAGES does not name");
+    if (hdr->stage == CLOSE_RUN) {
+        if (!window_proxy_is_top_level(proxy)) return JS_STEP_DONE;                  /* step 2 */
+        if (window_proxy_closing(proxy)) return JS_STEP_DONE;                        /* step 3 */
+        /* STEPS 4-5 bind the browsing context and snapshot the source snapshot params; both are operands of the
+           conjunction below, which reads the state they name directly. */
+        if (!traversable_is_script_closable(ctx, proxy)) return JS_STEP_DONE;        /* step 6, conjunct 1 */
+        if (!window_proxy_familiar_with(ctx, proxy)) return JS_STEP_DONE;            /* step 6, conjunct 2 */
+        switch (navigation_sandboxing_allowed(ctx, proxy)) {                         /* step 6, conjunct 3 */
+        case NAVIGATION_SANDBOXING_DISALLOWED:
+            return JS_STEP_DONE;
+        case NAVIGATION_SANDBOXING_ALLOWED:
+            close_definitely(ctx, proxy);
+            return JS_STEP_DONE;
+        case NAVIGATION_SANDBOXING_ASK_ACTIVATION:
+            STEP_GOTO(hdr->stage, CLOSE_ACTIVATION, &s->ua_phase, NULL);
+            break;
+        }
+    }
+    rc = user_activation_transient_run(ctx, hdr, &s->ua_phase, &activated);
+    if (rc) return rc;
+    if (navigation_sandboxing_allowed_given_activation(ctx, activated)) close_definitely(ctx, proxy);
+    return JS_STEP_DONE;
+}
+
+const IdlStepDecl DOCUMENT_LIFECYCLE_CLOSE_DECL = { js_window_close_step, sizeof(CloseState), NULL, NULL,
+                                                    "HTML §7.2.2.1 close()", CLOSE_STEPS };
 
 void document_lifecycle_close_traversable(JSContext *ctx)
 {

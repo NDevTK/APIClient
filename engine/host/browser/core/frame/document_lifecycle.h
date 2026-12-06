@@ -50,6 +50,7 @@
 #define ENGINE_HOST_BROWSER_CORE_FRAME_DOCUMENT_LIFECYCLE_H
 
 #include "quickjs.h"
+#include "core/idl_args.h"
 
 /* §7.3.1.6 "Navigable destruction"'s DESTROY A CHILD NAVIGABLE, STEP 5 — the container has already dropped its
    content navigable (step 3, which belongs to the element, since that is where the slot is) and its Navigation
@@ -76,8 +77,10 @@ void document_lifecycle_destroy_child(JSContext *ctx, JSValueConst proxy);
    browsing context is familiar with the one being closed, and whether the incumbent's navigable is allowed by
    sandboxing to navigate it. `proxy` is thisTraversable — the navigable the receiver names.
    It sets is closing SYNCHRONOUSLY (so the caller's next line reads `closed` as true) and QUEUES §7.3's
-   definitely close, which fires beforeunload over the whole subtree, then unloads it, then destroys it. */
-void document_lifecycle_window_close(JSContext *ctx, JSValueConst proxy);
+   definitely close, which fires beforeunload over the whole subtree, then unloads it, then destroys it.
+   A step machine, because step 6's third conjunct may read the incumbent's transient activation (§7.4.2.4 steps
+   3.2-3.3), a suspending read; both spellings declare their member with it. */
+extern const IdlStepDecl DOCUMENT_LIFECYCLE_CLOSE_DECL;
 
 /* HTML §7.3.1.6 "Navigable destruction"'s close a top-level traversable, performed by the agent that holds
    the traversable's active document when another agent's definitely-close task asks it (a `windowproxy.close`

@@ -3978,23 +3978,6 @@ static JSValue proxy_opener_set(JSContext *ctx, JSValueConst this_val, JSValueCo
     return r < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
-/* §7.2.2.1's `close()`. The whole method is document_lifecycle.c's, and this member is one of its two spellings:
-   `w.close()` from an opener and `window.close()` inside the popup are one method on one navigable, which runs
-   past step 3's is closing through steps 4-6. The navigable is this agent's whether or not its active document
-   is, so there is nothing to delegate and no peer to ask: `this_val` is thisTraversable, and `ctx` is the
-   incumbent realm step 6 asks about. */
-static JSValue proxy_close(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
-{
-    /* §3.7.7 Operations carries §3.7.6's receiver sentence verbatim, so a detached `close` closes the realm's own
-       navigable, which is what `window.close.call(undefined)` means. */
-    JSValueConst nav = window_proxy_this_navigable(ctx, this_val);
-
-    (void)argc; (void)argv; (void)magic;
-    if (JS_IsUninitialized(nav)) return JS_EXCEPTION;   /* §3.7.7's TypeError, already thrown */
-    document_lifecycle_window_close(ctx, nav);
-    return JS_UNDEFINED;
-}
-
 /* Is this navigable a top-level traversable: one fact, asked from one place. §7.2.2.1's close() returns early for
    anything else and §7.3's is closing is only set on one, and both spellings of close() (the Window member and
    the proxy's) must make the same test. */
@@ -4524,7 +4507,8 @@ void window_proxy_init(JSContext *ctx)
     /* §7.2.2.4's `attribute any opener`: IDL_ANY, so the value reaches the body unconverted, and each of
        opener-setter.window.js's seven values (a symbol among them) is stored as it stands. */
     g_wp_opener_setter_id = idl_setter_id(ctx, IDL_ANY, false, proxy_opener_set, WP_OPENER);
-    g_wp_close_id       = idl_method_id(ctx, NULL, 0, proxy_close, 0);
+    /* §7.2.2.1 close(): one machine for both spellings (core/frame/document_lifecycle.h). */
+    g_wp_close_id       = idl_method_id_step(ctx, NULL, 0, NULL, 0, &DOCUMENT_LIFECYCLE_CLOSE_DECL, 0);
     /* §7.2.2's `[PutForwards=href, LegacyUnforgeable] readonly attribute Location location`, the same IDL line
        location.c installs on the global, so it carries the same setter here and `frames[0].location = u` and
        `otherW.location = u` navigate as `window.location = u` does. The forwarding's Get lands on WP_LOCATION
