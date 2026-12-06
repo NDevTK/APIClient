@@ -359,7 +359,8 @@ void layout_job_decline(const SelectorUndet *u);
 bool layout_job_declined(const LayoutJob *job);
 /* The owning step machine's ask: with a decline held, keeps its predicate (SelectorPred, owned, carried by the
    job's fork clone) and forks the flow over it (step_fork_run, two completions, "does not hold" first), and on
-   the answered entry settles the arm (selector_pred_settle); the match reads it back from the flow's
+   the answered entry settles the arm (selector_pred_settle) and empties the job, so every arm and a replay
+   re-derive from the state the sibling's clone starts in; the match reads the arm back from the flow's
    constraint when it runs again. Returns step_fork_run's nonzero code for the machine to return, or 0 when
    nothing was held or the arm is settled. Called with the job left, before the machine yields, at the stage the
    decline was taken in, and first on every entry, since a held decline is consumed before the drive runs

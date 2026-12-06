@@ -274,15 +274,62 @@ static bool lj_all_suspended(const LayoutJob *job)
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
 
+/* The empty job's fields past the zeroed allocation: the state layout_job_new makes and lj_restart returns to. */
+static void lj_init(LayoutJob *job)
+{
+    job->gen = 1;
+    job->decline.over = JS_UNDEFINED;
+    selector_pred_init(&job->kept);
+}
+
+/* Releases everything the job owns and leaves its fields dangling; the job's allocation and its alive links stay. */
+static void lj_release(LayoutJob *job)
+{
+    DCHECKF(job->ctx == 0, "a layout job was released inside grid row context %u", job->ctx);
+    lj_contexts_release(job);
+    free(job->ctxs);
+    flow_placement_record_release(&job->placement);
+    css_cascade_record_release(&job->cascade);
+    line_box_record_release(&job->line_boxes);
+    intrinsic_size_record_release(&job->intrinsic);
+    intrinsic_size_record_release(&job->shared);
+    free(job->stack);
+    free(job->memo);
+    lj_answers_free(job);
+}
+
+/* Returns a left, resting job to the empty state layout_job_new makes, keeping its allocation, its alive links and
+   the flow that entered it. A fork's arms continue from here (layout_job_fork): the sibling's clone is empty, so
+   the asking arm and a replay re-derive from the same state rather than from the memo, records and suspended
+   questions their own path left, which would charge work the sibling's recording did not. */
+static void lj_restart(LayoutJob *job)
+{
+    LayoutJob *prev = job->alive_prev, *next = job->alive_next;
+    const Flow *flow = job->flow;
+    int64_t own = job->own;
+
+    DCHECK(job != g_entered, "a layout job was restarted while its activation holds the thread");
+    DCHECKF(lj_all_suspended(job) && job->drives == 0 && !job->resting,
+            "a layout job was restarted with a computing question on its stack of %zu or %u drives open; a fork "
+            "is answered only with its job left", job->n, job->drives);
+    DCHECK(!job->decline.undetermined && !job->kept.held,
+           "a layout job was restarted holding a decline; its fork settles and releases the predicate first");
+    lj_release(job);
+    memset(job, 0, sizeof *job);
+    lj_init(job);
+    job->alive_prev = prev;
+    job->alive_next = next;
+    job->flow = flow;
+    job->own = job->held = own;
+}
+
 LayoutJob *layout_job_new(void)
 {
     size_t live = c_alloc_live();
     LayoutJob *job = lexbor_calloc(1, sizeof *job);
 
     CHECK(job != NULL, "a layout job could not be allocated");
-    job->gen = 1;
-    job->decline.over = JS_UNDEFINED;
-    selector_pred_init(&job->kept);
+    lj_init(job);
     job->own = job->held = (int64_t)c_alloc_live() - (int64_t)live;
     job->alive_next = g_alive_head;
     if (g_alive_head != NULL) g_alive_head->alive_prev = job;
@@ -307,17 +354,7 @@ void layout_job_free(LayoutJob *job)
     if (job->alive_prev != NULL) job->alive_prev->alive_next = job->alive_next;
     else g_alive_head = job->alive_next;
     if (job->alive_next != NULL) job->alive_next->alive_prev = job->alive_prev;
-    DCHECKF(job->ctx == 0, "a layout job was freed inside grid row context %u", job->ctx);
-    lj_contexts_release(job);
-    free(job->ctxs);
-    flow_placement_record_release(&job->placement);
-    css_cascade_record_release(&job->cascade);
-    line_box_record_release(&job->line_boxes);
-    intrinsic_size_record_release(&job->intrinsic);
-    intrinsic_size_record_release(&job->shared);
-    free(job->stack);
-    free(job->memo);
-    lj_answers_free(job);
+    lj_release(job);
     free(job);
 }
 
@@ -371,8 +408,8 @@ static void *lj_step_clone(JSContext *ctx, void *root, void **cursors[], int ncu
            "a layout job was forked while its activation holds the thread — a job is entered only inside one "
            "step re-entry, and no fork is taken inside layout");
     DCHECK(!src->decline.undetermined, "a layout job was forked holding a borrowed decline it never kept");
-    /* The clone is a new job with an empty memo and records: all are re-derivable, so the arm re-derives them.
-       The kept predicate is not: it is the fork the sibling arm answers at its next entry. */
+    /* The clone is an empty job, the state every arm continues from once its fork settles (lj_restart), plus the
+       kept predicate: the fork the sibling answers at its next entry. */
     copy = layout_job_new();
     if (src->kept.held) {
         copy->kept = src->kept;
@@ -829,6 +866,7 @@ int layout_job_fork(JSContext *ctx, JSStepHdr *hdr, LayoutJob *job)
     /* The arm is now settled in the flow's constraint, where the value seam reads it when the match runs again. */
     selector_pred_settle(ctx, &job->kept, arm == 1);
     selector_pred_release(ctx, &job->kept);
+    lj_restart(job);
     return 0;
 }
 
