@@ -61,7 +61,7 @@
 #define APICLIENT_DEV 1   /* development is the default; a release build compiles with -DAPICLIENT_DEV=0 */
 #endif
 #ifndef APICLIENT_DCHECK_AUDIT
-#define APICLIENT_DCHECK_AUDIT 0   /* engine/dcheckgate.mjs compiles with 1; see quickjs-dcheck-audit.h */
+#define APICLIENT_DCHECK_AUDIT 0   /* engine/build.mjs `native audit` compiles with 1; see quickjs-dcheck-audit.h */
 #endif
 
 #include "quickjs-unpriced.h"   /* the span a dev DCHECK evaluates its condition in */
@@ -313,7 +313,7 @@ static inline int apiclient_assert_fmt_check(const char *fmt, ...) { (void) fmt;
 /* DCHECK — dev-only fatal; compiled out in release (side-effect-free condition required). The condition is
    evaluated inside an unpriced span (quickjs-unpriced.h), so what it reads is no engine work. */
 #if APICLIENT_DCHECK_AUDIT
-#include "quickjs-dcheck-audit.h"   /* engine/dcheckgate.mjs's compile: each dev-only expression a marked region */
+#include "quickjs-dcheck-audit.h"   /* the audit regime: each dev-only expression a marked region */
 #elif APICLIENT_DEV
 #define DCHECK(cond, msg) \
   do { if (!APICLIENT_UNPRICED(cond)) { APICLIENT_ASSERT_EMIT("@WHY", #cond, (msg)); abort(); } } while (0)

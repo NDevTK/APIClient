@@ -53,8 +53,8 @@ export const SAN_KIND = {
   undefined: { lib: "ubsan", deb: "libubsan1", recovers: true  },
 };
 
-/* The audit regime's code generation and the LLVM passes its link runs (engine/build.mjs `native audit`), shared
-   with engine/dcheckgate.mjs's control compile so the control is read as the program is. `-O1` without its passes
+/* The audit regime's code generation and the LLVM passes its link runs (engine/build.mjs `native audit`), over the
+   program and engine/dcheckgate.mjs's control unit alike. `-O1` without its passes
    keeps the front end from marking every function optnone, which function-attrs skips; the value names stay so
    a report names the program's variables. inferattrs states the C library's effects, SROA makes a scalar local an
    SSA value, and function-attrs writes each function's `memory(...)` and per-parameter readonly/writeonly. */

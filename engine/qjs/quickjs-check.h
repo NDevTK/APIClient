@@ -114,7 +114,7 @@ static inline void apiclient_qjs_reason_mark(char *r, int n)
 }
 
 #if defined(APICLIENT_DCHECK_AUDIT) && APICLIENT_DCHECK_AUDIT
-#include "quickjs-dcheck-audit.h"   /* engine/dcheckgate.mjs's compile: each dev-only expression a marked region */
+#include "quickjs-dcheck-audit.h"   /* the audit regime: each dev-only expression a marked region */
 #elif defined(APICLIENT_DEV) && APICLIENT_DEV == 0
 /* A release DFAIL records its construct as reached and continues, as engine/host/check.h's does. */
 #define DFAIL(msg)         APICLIENT_GAP_REACH((msg))
