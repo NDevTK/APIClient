@@ -210,6 +210,9 @@ lxb_css_value_length_type_sr(const lxb_css_value_length_type_t *lt,
         case LXB_CSS_VALUE__NUMBER:
             return lxb_css_value_length_sr(&lt->length, cb, ctx);
 
+        case LXB_CSS_VALUE__MATH:
+            return lxb_css_math_serialize(lt->math, cb, ctx);
+
         case LXB_CSS_VALUE__UNDEF:
             /* FIXME: ???? */
             break;

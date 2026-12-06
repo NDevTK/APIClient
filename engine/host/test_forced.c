@@ -46444,6 +46444,9 @@ TF_UNIT void css_math_property_selftest(void)
         { LXB_CSS_PROPERTY_ORDER, "calc(2)", "calc(2)", "an <integer> row reads a math function" },
         { LXB_CSS_PROPERTY_Z_INDEX, "calc(-3)", "calc(-3)", "z-index's <integer> reads a math function" },
         { LXB_CSS_PROPERTY_Z_INDEX, "calc(1px)", NULL, "§10.9: a <length> matches no <integer>" },
+        { LXB_CSS_PROPERTY_LETTER_SPACING, "calc(-2px)", "calc(-2px)",
+          "letter-spacing's <length> reads a math function" },
+        { LXB_CSS_PROPERTY_WORD_SPACING, "calc(50%)", NULL, "§10.9: a <percentage> matches no <length>" },
     };
     size_t i;
 

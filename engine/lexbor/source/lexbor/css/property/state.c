@@ -120,10 +120,10 @@ lxb_css_property_state_length(lxb_css_parser_t *parser,
    no math function. The parse consumes a math function through its closing parenthesis, so refusing one fails
    the rule here: the stream is past the token the caller holds, and no grammar calling this takes a math
    function by another branch.
-   Named residual: the <length>, <percentage> and mixed number states, float-defer's <integer> and the `flex`
-   row's numbers do not read a math function yet. The next diff gives each this arm with its own production.
-   Until then a math function there makes the declaration `__UNDEF`, which the host's cssd_undef_is_declaration
-   re-judges. */
+   Named residual: the border widths' <length>, the <percentage> and mixed number states, float-defer's
+   <integer> and the `flex` row's numbers do not read a math function yet. The next diff gives each this arm
+   with its own production. Until then a math function there makes the declaration `__UNDEF`, which the host's
+   cssd_undef_is_declaration re-judges. */
 static lxb_css_math_node_t *
 lxb_css_property_state_math(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
                             lxb_css_math_production_t production)
@@ -3448,6 +3448,12 @@ lxb_css_property_state_word_spacing(lxb_css_parser_t *parser,
     bool res;
     lxb_css_value_type_t type;
     lxb_css_rule_declaration_t *declar = ctx;
+
+    /* letter-spacing shares this state; both rows are `normal | <length>`. */
+    if (lxb_css_property_state_value_math(parser, token, LXB_CSS_MATH_PRODUCTION_LENGTH,
+                                          &declar->u.word_spacing->type, &declar->u.word_spacing->math, &res)) {
+        return res;
+    }
 
     res = lxb_css_property_state_length(parser, token,
                                         &declar->u.word_spacing->length);

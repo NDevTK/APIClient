@@ -1093,7 +1093,8 @@ typedef unsigned int lxb_css_left_type_t;
 
 enum {
     LXB_CSS_LETTER_SPACING_NORMAL  = LXB_CSS_VALUE_NORMAL,
-    LXB_CSS_LETTER_SPACING__LENGTH = LXB_CSS_VALUE__LENGTH
+    LXB_CSS_LETTER_SPACING__LENGTH = LXB_CSS_VALUE__LENGTH,
+    LXB_CSS_LETTER_SPACING__MATH   = LXB_CSS_VALUE__MATH
 };
 typedef unsigned int lxb_css_letter_spacing_type_t;
 
@@ -1587,7 +1588,8 @@ typedef unsigned int lxb_css_word_break_type_t;
 
 enum {
     LXB_CSS_WORD_SPACING_NORMAL  = LXB_CSS_VALUE_NORMAL,
-    LXB_CSS_WORD_SPACING__LENGTH = LXB_CSS_VALUE__LENGTH
+    LXB_CSS_WORD_SPACING__LENGTH = LXB_CSS_VALUE__LENGTH,
+    LXB_CSS_WORD_SPACING__MATH   = LXB_CSS_VALUE__MATH
 };
 typedef unsigned int lxb_css_word_spacing_type_t;
 

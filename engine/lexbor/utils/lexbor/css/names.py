@@ -220,8 +220,8 @@ styles = {
     "hyphens": {"values": ["none", "manual", "auto"], "initial": "&(lxb_css_property_hyphens_t) {.type = LXB_CSS_HYPHENS_MANUAL}"},
     "overflow-wrap": {"values": ["normal", "break-word", "anywhere"], "initial": "&(lxb_css_property_overflow_wrap_t) {.type = LXB_CSS_OVERFLOW_WRAP_NORMAL}"},
     "word-wrap": {"values": ["normal", "break-word", "anywhere"], "initial": "&(lxb_css_property_word_wrap_t) {.type = LXB_CSS_WORD_WRAP_NORMAL}"},
-    "word-spacing": {"values": ["normal", "_length"], "initial": "&(lxb_css_property_word_spacing_t) {.type = LXB_CSS_WORD_SPACING_NORMAL}"},
-    "letter-spacing": {"values": ["normal", "_length"], "initial": "&(lxb_css_property_letter_spacing_t) {.type = LXB_CSS_LETTER_SPACING_NORMAL}"},
+    "word-spacing": {"values": ["normal", "_length", "_math"], "initial": "&(lxb_css_property_word_spacing_t) {.type = LXB_CSS_WORD_SPACING_NORMAL}"},
+    "letter-spacing": {"values": ["normal", "_length", "_math"], "initial": "&(lxb_css_property_letter_spacing_t) {.type = LXB_CSS_LETTER_SPACING_NORMAL}"},
     "hanging-punctuation": {"values": ["none", "first", "force-end", "allow-end", "last"], "initial": "&(lxb_css_property_hanging_punctuation_t) {.type_first = LXB_CSS_HANGING_PUNCTUATION_NONE}"},
 
     # https://drafts.csswg.org/css-fonts/
