@@ -17,6 +17,7 @@ typedef struct {
     char               *value;            /* the declared value, OWNED */
     const CssLayerNode *layer;            /* §6.4.3's node, or NULL for §6.1's implicit final layer */
     uint32_t            specificity;
+    uint32_t            proximity;        /* CSS Cascade 6 §3.1's Scope Proximity; fewer hops wins */
     uint32_t            seq;              /* §6.1's Order of Appearance, and the rule's identity */
     /* @LOGICAL — §6.1's Order of Appearance WITHIN the block `seq` names: the declaration's index in the
        §6.6 declaration list of its rule or style attribute. `seq` alone was §6.1's whole answer while the
@@ -67,8 +68,8 @@ void css_cascade_free(CssCascade *c)
 }
 
 void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool element_attached,
-                     const CssLayerNode *layer, uint32_t specificity, uint32_t seq, uint32_t decl_order,
-                     const char *value)
+                     const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
+                     uint32_t decl_order, const char *value)
 {
     CssCascadeDecl *d;
 
@@ -96,6 +97,7 @@ void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool eleme
                             "cascade that answers as if the rule had never been written");
     d->layer = layer;
     d->specificity = specificity;
+    d->proximity = proximity;
     d->seq = seq;
     d->decl_order = decl_order;
     d->origin = (unsigned)origin;
@@ -171,13 +173,16 @@ static uint64_t cascade_decl_level(const CssCascade *c, const CssCascadeDecl *d)
 }
 
 /* §6.1 entire, over two declarations: the level above, then "the declaration with the highest specificity
-   wins", then "the last declaration in document order wins". */
+   wins", then CSS Cascade 6 §3.1's Scope Proximity ("the declaration with the fewest generational or
+   sibling-element hops between the scoping root and the scoped style rule subject wins"), then "the last
+   declaration in document order wins". */
 static bool cascade_beats(const CssCascade *c, const CssCascadeDecl *a, const CssCascadeDecl *b)
 {
     uint64_t la = cascade_decl_level(c, a), lb = cascade_decl_level(c, b);
 
     if (la != lb) return la > lb;
     if (a->specificity != b->specificity) return a->specificity > b->specificity;
+    if (a->proximity != b->proximity) return a->proximity < b->proximity;
     if (a->seq != b->seq) return a->seq > b->seq;
     /* @LOGICAL — THE SAME BLOCK, WHICH ONLY css-logical-1 §4's PAIRING CAN REACH. Two declarations share a
        `seq` exactly when they came from one rule or one style attribute, and §6.6's collapse leaves one

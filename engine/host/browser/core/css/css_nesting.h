@@ -90,6 +90,12 @@ bool css_nesting_is_relative(const char *sel, size_t len);
    `&` or the parser implied one. */
 char *css_nesting_absolutize(const char *sel, size_t len);
 
+/* CSS Cascade 6 §3.5.3 "Scoped Style Rules"' absolutize of a scoped style rule's `<relative-selector-list>`:
+   as css_nesting_absolutize, except that a complex selector not beginning with a combinator and containing
+   `:scope` is also "interpreted as a non-relative selector" and kept as written. OWNED; never NULL. */
+char *css_nesting_absolutize_scoped(const char *sel, size_t len);
+/* Does any complex selector of the list begin with one of Selectors 4 §16's combinators. */
+bool css_nesting_leading_combinator(const char *sel, size_t len);
 /* §4's DESUGARING of one absolutized nested selector against its parent style rule's selector list: every
    nesting selector in `sel` replaced by `:is(<parent>)`. OWNED: the caller frees. Never NULL.
    `parent` is the parent style rule's selector list AS THAT RULE WOULD BE EMITTED — already resolved if the

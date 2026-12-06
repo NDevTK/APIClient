@@ -129,6 +129,7 @@
 #include "core/css/css_property_numeric.h"
 #include "core/css/css_presentational_hints.h"
 #include "core/css/css_rule.h"
+#include "core/css/css_scope.h"
 #include "core/css/css_sheet_parse.h"
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/css_background_shorthand.h"
@@ -1690,6 +1691,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                 lxb_css_rule_style_t *st = lxb_css_rule_style(r);
                 const CssLayerNode *layer = view->layer[at->rule];
                 lxb_css_selector_specificity_t spec = 0;
+                uint32_t proximity = CSS_SCOPE_PROXIMITY_NONE;
                 CssDecls rd = { 0 };
                 uint32_t j;
 
@@ -1704,7 +1706,20 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                    (layout_job_decline) and the build parks at this rule, which the next run tests again with
                    the arm settled in the flow's constraint. A build that cannot rest passes no record, and
                    selector_match_node aborts naming the reader to convert if a match would fork. */
-                if (rests) {
+                if (view->scope[at->rule] != NULL) {
+                    /* CSS Cascade 6 §3.5.3: a scoped style rule matches an element in scope, with its root as
+                       `:scope`, and carries §3.1's Scope Proximity. */
+                    SelectorUndet u;
+                    CssScopeMatch hit = css_scope_match(view->scope[at->rule], css_match_result_element(m),
+                                                        sheet->implicit_scope_root, st->selector, &spec,
+                                                        &proximity, rests ? &u : NULL);
+
+                    if (hit == CSS_SCOPE_UNDETERMINED) {
+                        layout_job_decline(&u);
+                        goto out;
+                    }
+                    if (hit == CSS_SCOPE_MISS) continue;
+                } else if (rests) {
                     SelectorUndet u;
                     bool hit = selector_match_node(self, NULL, st->selector, &spec, &u);
 
@@ -1730,7 +1745,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                 for (j = 0; j < rd.n; j++)
                     if (rd.v[j].value)
                         css_match_result_add(m, rd.v[j].name, rd.v[j].value, rd.v[j].important, layer,
-                                             (uint32_t)spec, at->seq + at->rule, j);
+                                             (uint32_t)spec, proximity, at->seq + at->rule, j);
                 cssd_decls_free(&rd);
             }
         }
@@ -1760,8 +1775,7 @@ static uint32_t cssd_author_collect(const CssMatchResult *m, CssCascadedStyle *s
     for (i = 0; i < css_match_result_count(m); i++) {
         const CssMatchedDeclaration *d = css_match_result_at(m, i);
 
-        css_cascaded_style_add_held(s, d->name, CSS_ORIGIN_AUTHOR, d->important, false, d->layer,
-                                    d->specificity, d->seq, d->decl_order, d->value);
+        css_cascaded_style_add_matched(s, d);
     }
     return css_match_result_span(m);
 }

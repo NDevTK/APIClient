@@ -27,6 +27,7 @@ typedef struct {
     bool                important;
     const CssLayerNode *layer;        /* borrowed from the sheet set's order, which outlives the result */
     uint32_t            specificity;
+    uint32_t            proximity;    /* CSS Cascade 6 §3.1's Scope Proximity, as css_cascade_add takes it */
     uint32_t            seq;
     uint32_t            decl_order;
 } CssMatchedDeclaration;
@@ -39,7 +40,8 @@ void css_match_result_free(CssMatchResult *m);
 
 /* Append one declaration; `name` and `value` are copied. Only before `finish`; `seq` never decreases. */
 void css_match_result_add(CssMatchResult *m, const char *name, const char *value, bool important,
-                          const CssLayerNode *layer, uint32_t specificity, uint32_t seq, uint32_t decl_order);
+                          const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
+                          uint32_t decl_order);
 
 /* Close the result. `span` is how many rules the set emitted: every `seq` is below it, and the cascade's Order
    of Appearance continues from it after the author origin. The readers below need a closed result. */

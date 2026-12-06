@@ -4,7 +4,7 @@
  * CSSSupportsRule (the `@media` and `@supports` halves of the same object), CSS Fonts 5 §9.1's CSSFontFaceRule,
  * CSS Animations §6.2/§6.3's CSSKeyframeRule and CSSKeyframesRule, CSS Cascade 5 §8.1/§8.2's CSSLayerBlockRule and
  * CSSLayerStatementRule, CSS Properties and Values API 1 §6.1's CSSPropertyRule, CSS Transitions 2 §3.3.1's
- * CSSStartingStyleRule and CSS View Transitions 2 §8.3.3's CSSViewTransitionRule.
+ * CSSStartingStyleRule, CSS View Transitions 2 §8.3.3's CSSViewTransitionRule and CSS Cascade 6 §4.1's CSSScopeRule.
  *
  * A CSSPropertyRule HAS NO `style`, AND THAT IS THE ONE STRUCTURAL THING TO KNOW ABOUT IT.
  * CSS Properties and Values API 1 §6.1's IDL is `interface CSSPropertyRule : CSSRule` with four readonly attributes —
@@ -184,7 +184,7 @@ void css_rule_install_proto(JSContext *ctx);
 /* `CSSRule`, `CSSGroupingRule`, `CSSStyleRule`, `CSSConditionRule`, `CSSMediaRule`, `CSSSupportsRule`,
    `CSSContainerRule`, `CSSImportRule`, `CSSNamespaceRule`, `CSSFontFaceRule`, `CSSPageRule`, `CSSMarginRule`,
    `CSSKeyframeRule`, `CSSKeyframesRule`, `CSSLayerBlockRule`, `CSSLayerStatementRule`, `CSSPropertyRule`,
-   `CSSStartingStyleRule`, `CSSFontFeatureValuesRule` and `CSSViewTransitionRule` as globals. */
+   `CSSStartingStyleRule`, `CSSFontFeatureValuesRule`, `CSSViewTransitionRule` and `CSSScopeRule` as globals. */
 void css_rule_install(JSContext *ctx, JSValueConst global);
 void css_rule_free(JSRuntime *rt);
 
@@ -403,6 +403,12 @@ typedef struct {
     const struct ContainerQuery **cq;
     struct ContainerQuery **cq_owned;
     uint32_t             ncq_owned;
+    /* one entry per emitted rule: the innermost CSS Cascade 6 §3.5 `@scope` it is a scoped style rule of, which
+       the match result matches its selector under (core/css/css_scope.h), or NULL. The array is OWNED and its
+       scopes are `scope_owned`'s. */
+    const struct CssScope **scope;
+    struct CssScope    **scope_owned;
+    uint32_t             nscope_owned;
     uint32_t             n;       /* how many rules were emitted, and how long `layer` is */
     CssPropertyRegistrationEntry *regs;   /* the sheet's `@property` registrations in document order. OWNED. */
     uint32_t             nregs;

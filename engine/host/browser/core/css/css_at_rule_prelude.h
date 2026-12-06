@@ -316,6 +316,13 @@ typedef struct {
 bool css_prelude_property_names(const char *prelude, size_t len, CssPropertyNames *out);
 void css_property_names_free(CssPropertyNames *p);
 
+/* CSS Cascade 6 §3.5.2 "Syntax of @scope": `<scope-boundaries>?`, where `<scope-boundaries>` is
+ * `[ [ ( <scope-start> ) ]? [ to ( <scope-end> ) ]? ]!`. `*pstart` and `*pend` are the parenthesized contents as
+ * trimmed raw source, each NULL where the prelude has none (OWNED). The contents are not parsed here: whether
+ * each is a selector list depends on the rule's nesting context, which the rule's creator knows. False, with
+ * nothing allocated, when the prelude does not match, an empty `()` included. */
+bool css_prelude_scope(const char *prelude, size_t len, char **pstart, char **pend);
+
 /* §3.1's `syntax` descriptor — `Value: <string>`, so the descriptor's declared value must be ONE `<string>` and
  * nothing else, and what it denotes is that string's own VALUE: `syntax: "I\\ dent|none"` declares the syntax
  * `I\ dent|none`, one backslash. §6.1's `syntax` is "the syntax associated with the @property, EXACTLY AS

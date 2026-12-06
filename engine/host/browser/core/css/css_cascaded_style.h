@@ -21,6 +21,7 @@
 
 #include "core/css/css_cascade.h"
 #include "core/css/css_layer_order.h"
+#include "core/css/css_match_result.h"
 
 typedef struct CssCascadedStyle CssCascadedStyle;
 
@@ -40,6 +41,9 @@ void css_cascaded_style_add_held(CssCascadedStyle *s, const char *name, CssOrigi
                                  bool element_attached, const CssLayerNode *layer, uint32_t specificity,
                                  uint32_t seq, uint32_t decl_order, const char *value);
 
+/* One author origin declaration of a match result (core/css/css_match_result.h), borrowed as `_held` borrows,
+   with its scope proximity; the declarations of every other origin match no scoped style rule. */
+void css_cascaded_style_add_matched(CssCascadedStyle *s, const CssMatchedDeclaration *d);
 /* Close the collection and resolve every declared property in no logical group. The record must already be
    findable by its element: phase two's pairing asks this element's phase-one values back. */
 void css_cascaded_style_resolve(CssCascadedStyle *s);

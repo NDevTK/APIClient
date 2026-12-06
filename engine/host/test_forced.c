@@ -3000,6 +3000,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/jsonrest.h"
 #include "fixture/linkrest.h"
 #include "fixture/linknest.h"
+#include "fixture/scope.h"
 #include "fixture/collattr.h"
 #include "fixture/collenum.h"
 #include "fixture/collvisible.h"
@@ -4080,6 +4081,7 @@ TF_DOCS[] = {
     { "jsonrest", HTML_JSONREST },
     { "linkrest", HTML_LINKREST },
     { "linknest", HTML_LINKNEST },
+    { "scope", HTML_SCOPE },
     { "collattr", HTML_COLLATTR },
     { "collforin", HTML_COLLFORIN },
     { "collkeys", HTML_COLLKEYS },
@@ -31758,6 +31760,25 @@ TF_UNIT void probes_linknest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `scope` document (fixture/scope.h): CSS Cascade 6 §3.5's `@scope` through CSSOM and the
+   cascade answers what Chrome 155.0.8059.84 answers on the same page. */
+TF_UNIT void probes_scope(const char *js, Probe *tab, int *n) {
+    const char *sc_why = NULL; int sc_tt = 1;
+    fold_row(&sc_tt, &sc_why, !!strstr(js, "\"/api/scope\""),
+             "NOT REACHED: no /api/scope record, so the `@scope` document never reported");
+    fold_row(&sc_tt, &sc_why,
+             param_value_is(js, "/api/scope", "r",
+                            "5_T_T_T_T_T_T_T_.foo%7C%3Ascope%20%3E%20.b_c1%3D1_c1o%3Dauto_c2%3D2_c2l%3Dauto_c3%3D3"
+                            "_c4%3Dauto_q1%3D1_q2%3D2_q4%3D1_q5%3Dauto_q6%3Dauto_sb%3D1_sb3%3D2_nc%3D1_nco%3Dauto"
+                            "_amp%3D5_rel1%3D6_rel2%3Dauto_imp%3D8_impp%3D9_impo%3Dauto"),
+             "the `@scope` page's CSSOM or cascade answers differ from Chrome 155's: compare the reported `r` "
+             "field by field with fixture/scope.h's order");
+    const Probe rows[] = {
+        { "css-scope", sc_tt, "/api/scope", SESS_EXPLORE, sc_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `collvisible` document (fixture/collvisible.h): an HTMLCollection's named property is invisible
    under a prototype member of the same name. */
 TF_UNIT void probes_collvisible(const char *js, Probe *tab, int *n) {
@@ -41159,6 +41180,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_jsonrest);
     PROBES_DOC(probes_linkrest);
     PROBES_DOC(probes_linknest);
+    PROBES_DOC(probes_scope);
     PROBES_DOC(probes_collattr);
     PROBES_DOC(probes_collenum);
     PROBES_DOC(probes_collvisible);

@@ -851,6 +851,71 @@ fail:
     return false;
 }
 
+/* ---- CSS Cascade 6 §3.5.2's `@scope` ------------------------------------------------------------------------ */
+
+/* The contents of the `(` block whose token is current, as trimmed raw source, with the block consumed. NULL when
+   it is unterminated or empty. */
+static char *pre_paren_contents(Prelude *p)
+{
+    lxb_css_syntax_token_t *t = pre_peek(p);
+    size_t begin, depth = 1;
+
+    DCHECK(t != NULL && t->type == LXB_CSS_SYNTAX_TOKEN_L_PARENTHESIS,
+           "an at-rule prelude's block contents were taken while the cursor was not on a `(` token");
+    begin = pre_end_of(p, t);
+    pre_take(p);
+    for (;;) {
+        t = pre_peek(p);
+        if (!t || t->type == LXB_CSS_SYNTAX_TOKEN__EOF) return NULL;
+        if (t->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION || t->type == LXB_CSS_SYNTAX_TOKEN_L_PARENTHESIS) depth++;
+        else if (t->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS && --depth == 0) {
+            size_t end = pre_at(p, t);
+            char *out;
+
+            pre_take(p);
+            out = pre_span_trimmed(p, begin, end);
+            if (out[0] == '\0') { free(out); return NULL; }
+            return out;
+        }
+        pre_take(p);
+    }
+}
+
+bool css_prelude_scope(const char *prelude, size_t len, char **pstart, char **pend)
+{
+    Prelude p = { NULL, NULL, 0 };
+    lxb_css_syntax_token_t *t;
+    char *start = NULL, *end = NULL;
+
+    DCHECK(pstart != NULL && pend != NULL, "an `@scope` prelude was parsed with nowhere to report its selectors");
+    if (!pre_open(&p, prelude, len)) return false;
+    t = pre_peek_ws(&p);
+    if (t && t->type == LXB_CSS_SYNTAX_TOKEN_L_PARENTHESIS) {
+        start = pre_paren_contents(&p);
+        if (!start) goto fail;
+        t = pre_peek_ws(&p);
+    }
+    if (t && t->type == LXB_CSS_SYNTAX_TOKEN_IDENT && pre_name_is(t, "to")) {
+        pre_take(&p);
+        t = pre_peek_ws(&p);
+        if (!t || t->type != LXB_CSS_SYNTAX_TOKEN_L_PARENTHESIS) goto fail;
+        end = pre_paren_contents(&p);
+        if (!end) goto fail;
+        t = pre_peek_ws(&p);
+    }
+    if (!t || t->type != LXB_CSS_SYNTAX_TOKEN__EOF) goto fail;
+    pre_close(&p);
+    *pstart = start;
+    *pend = end;
+    return true;
+
+fail:
+    free(start);
+    free(end);
+    pre_close(&p);
+    return false;
+}
+
 /* ---- CSS Properties and Values API 1 §3's `@property` — its prelude AND its descriptors --------------------
  *
  * See css_at_rule_prelude.h for why one at-rule's grammar stays in one file even when half of it is a body,

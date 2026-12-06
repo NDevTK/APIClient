@@ -16,6 +16,7 @@
 #include "core/css/css_style_sheet.h"
 #include "core/css/style_sheet_list.h"
 #include "core/dom/document.h"
+#include "core/dom/shadow_root.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
 
@@ -35,7 +36,20 @@ struct CssAuthorSheets {
     bool                sealed;
 };
 
-static void cas_push(CssAuthorSheets *s, uint32_t si, CssRuleCascadeSheet view)
+/* CSS Cascade 6 §3.5.4 "Identifying Scoping Roots and Limits"' root for an `@scope` with no `<scope-start>` in
+   `sheet`: "the parent element of the owner node"; with none, the shadow host of a shadow tree; otherwise "the root
+   of the containing node tree", the document, which Chrome 155.0.8059.84 never matches as a scoping root
+   (measured: a document's adopted `@scope { p { z-index: 11 } }` leaves every `p` at `auto`), so NULL. */
+static const lxb_dom_node_t *cas_implicit_scope_root(const CssAuthorSheets *s, JSValueConst sheet)
+{
+    const lxb_dom_node_t *owner = css_style_sheet_owner_node(sheet);
+
+    if (owner && owner->parent && owner->parent->type == LXB_DOM_NODE_TYPE_ELEMENT) return owner->parent;
+    if (shadow_root_is(s->root)) return lxb_dom_interface_node(shadow_root_host(s->root));
+    return NULL;
+}
+
+static void cas_push(CssAuthorSheets *s, uint32_t si, CssRuleCascadeSheet view, const lxb_dom_node_t *implicit)
 {
     if (s->n == s->cap) {
         uint32_t cap = s->cap ? s->cap * 2 : 8;
@@ -47,6 +61,7 @@ static void cas_push(CssAuthorSheets *s, uint32_t si, CssRuleCascadeSheet view)
     }
     s->v[s->n].si = si;
     s->v[s->n].view = view;
+    s->v[s->n].implicit_scope_root = implicit;
     s->v[s->n].len = strlen(view.text);
     s->v[s->n].digest = 0xcbf29ce484222325ULL;
     for (size_t i = 0; i < s->v[s->n].len; i++) {
@@ -199,7 +214,12 @@ bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
         cas_take_font_faces(s, &view);
         /* A sheet of `@layer a, b;` alone emits no rule and has already declared its layers. */
         if (view.text == NULL) { css_rule_cascade_sheet_free(&view); continue; }
-        cas_push(s, s->at, view);
+        {
+            JSValue sheet = JS_GetPropertyUint32(ctx, sheets, s->at);
+
+            cas_push(s, s->at, view, cas_implicit_scope_root(s, sheet));
+            JS_FreeValue(ctx, sheet);
+        }
     }
     media_query_memo_close(memo);
     JS_FreeValue(ctx, sheets);

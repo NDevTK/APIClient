@@ -110,7 +110,40 @@ static bool nest_combinator(char c) { return c == '>' || c == '+' || c == '~'; }
 
 /* §3.1 for ONE `<relative-selector>`, appended to `b` in its absolutized form. `s`/`n` is the part the comma
    split produced, already trimmed of the whitespace around it. */
-static void nest_absolutize_one(NBuf *b, const char *s, size_t n)
+/* CSS Cascade 6 §3.5.3 "Scoped Style Rules"' second anchor: does the selector contain the `:scope`
+   pseudo-class, at any depth, outside strings, comments and escapes. The name is matched ASCII
+   case-insensitively and must end there; an escaped spelling of it is not recognised. */
+static bool nest_contains_scope(const char *s, size_t n)
+{
+    size_t i = 0;
+
+    while (i < n) {
+        size_t j = nest_step(s, n, i);
+
+        if (j == i + 1 && s[i] == ':' && i + 6 <= n && (i == 0 || s[i - 1] != ':')) {
+            static const char NAME[] = "scope";
+            size_t k;
+
+            for (k = 0; k < 5; k++) {
+                char c = s[i + 1 + k];
+
+                if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+                if (c != NAME[k]) break;
+            }
+            if (k == 5) {
+                char c = i + 6 < n ? s[i + 6] : '\0';
+                bool name_char = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                                 c == '-' || c == '_' || c == '(' || c == '\\' || (unsigned char)c >= 0x80;
+
+                if (!name_char) return true;
+            }
+        }
+        i = j;
+    }
+    return false;
+}
+
+static void nest_absolutize_one(NBuf *b, const char *s, size_t n, bool scope_anchors)
 {
     size_t before = b->len;
 
@@ -120,9 +153,11 @@ static void nest_absolutize_one(NBuf *b, const char *s, size_t n)
        one and DOES contain the nesting selector "is interpreted as a non-relative selector" and goes in
        untouched. Everything else is relative with Selectors 4 §3.4 "Relative Selectors"' implied descendant
        combinator, and the SPACE in `"& "` is that combinator. */
-    if (nest_combinator(s[0]) || !css_nesting_contains(s, n)) nbuf_add(b, "& ");
+    if (nest_combinator(s[0]) ||
+        !(css_nesting_contains(s, n) || (scope_anchors && nest_contains_scope(s, n)))) nbuf_add(b, "& ");
     nbuf_add_n(b, s, n);
-    DCHECK(css_nesting_contains(b->s + before, b->len - before),
+    DCHECK(css_nesting_contains(b->s + before, b->len - before) ||
+               (scope_anchors && nest_contains_scope(b->s + before, b->len - before)),
            "§6's absolutize produced a complex selector that does not contain the nesting selector — the whole "
            "point of the operation is that every later reader has ONE shape to handle, and css_nesting_resolve "
            "asserts the same premise from the other side");
@@ -130,34 +165,12 @@ static void nest_absolutize_one(NBuf *b, const char *s, size_t n)
 
 bool css_nesting_is_relative(const char *sel, size_t len)
 {
-    size_t i = 0, depth = 0;
-    bool at_start = true;
-
     DCHECK(sel != NULL || len == 0, "§3.1's relative-shape test was asked about a NULL span of non-zero length");
     if (!sel) return false;
-    if (css_nesting_contains(sel, len)) return true;
-    /* The remaining half of §3.1's question: does any complex selector in the list BEGIN with a combinator.
-       `at_start` is true at the head of the list and after every top-level comma, and the leading whitespace a
-       trim would have removed is skipped rather than removed because nothing here builds a string. */
-    while (i < len) {
-        size_t j = nest_step(sel, len, i);
-        char c = sel[i];
-        bool one = (j == i + 1);
-
-        if (one && nest_space(c)) { i = j; continue; }
-        if (one && depth == 0 && c == ',') { at_start = true; i = j; continue; }
-        if (at_start && one && nest_combinator(c)) return true;
-        at_start = false;
-        if (one) {
-            if (c == '(' || c == '[') depth++;
-            else if ((c == ')' || c == ']') && depth) depth--;
-        }
-        i = j;
-    }
-    return false;
+    return css_nesting_contains(sel, len) || css_nesting_leading_combinator(sel, len);
 }
 
-char *css_nesting_absolutize(const char *sel, size_t len)
+static char *nest_absolutize(const char *sel, size_t len, bool scope_anchors)
 {
     NBuf b = { NULL, 0, 0 };
     size_t i = 0, start = 0, depth = 0, parts = 0;
@@ -178,7 +191,7 @@ char *css_nesting_absolutize(const char *sel, size_t len)
             while (a < z && nest_space(sel[a])) a++;
             while (z > a && nest_space(sel[z - 1])) z--;
             if (parts++) nbuf_add(&b, ", ");
-            nest_absolutize_one(&b, sel + a, z - a);
+            nest_absolutize_one(&b, sel + a, z - a, scope_anchors);
             start = i + 1;
         } else if (j == i + 1) {
             if (sel[i] == '(' || sel[i] == '[') depth++;
@@ -190,6 +203,36 @@ char *css_nesting_absolutize(const char *sel, size_t len)
            "§6's absolutize emitted no complex selector at all — the loop above ends BY splitting at the end "
            "of the text, so it writes one part per comma and one more besides");
     return nbuf_finish(&b);
+}
+
+char *css_nesting_absolutize(const char *sel, size_t len) { return nest_absolutize(sel, len, false); }
+
+/* `:scope` anchors a complex selector as `&` does (CSS Cascade 6 §3.5.3 "Scoped Style Rules"). */
+
+char *css_nesting_absolutize_scoped(const char *sel, size_t len) { return nest_absolutize(sel, len, true); }
+
+/* `at_start` is true at the head of the list and after every top-level comma; leading whitespace is skipped. */
+bool css_nesting_leading_combinator(const char *sel, size_t len)
+{
+    size_t i = 0, depth = 0;
+    bool at_start = true;
+
+    while (i < len) {
+        size_t j = nest_step(sel, len, i);
+        char c = sel[i];
+        bool one = (j == i + 1);
+
+        if (one && nest_space(c)) { i = j; continue; }
+        if (one && depth == 0 && c == ',') { at_start = true; i = j; continue; }
+        if (at_start && one && nest_combinator(c)) return true;
+        at_start = false;
+        if (one) {
+            if (c == '(' || c == '[') depth++;
+            else if ((c == ')' || c == ']') && depth) depth--;
+        }
+        i = j;
+    }
+    return false;
 }
 
 /* ---- §4's desugaring ------------------------------------------------------------------------------------ */

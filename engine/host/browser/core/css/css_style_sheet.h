@@ -97,7 +97,7 @@ void css_style_sheet_remove(JSContext *ctx, JSValueConst sheet);
 bool css_style_sheet_is(JSValueConst v);
 
 /* §6.1's OWNER NODE, as a node — for §6.2's "at the appropriate location", which is tree order over the owner
-   nodes, and for nothing else. BORROWED; NULL for a sheet that has none (one that has been removed, or one no
+   nodes, and for CSS Cascade 6 §3.5.4's implicit scoping root, its parent element. BORROWED; NULL for a sheet that has none (one that has been removed, or one no
    node created). */
 lxb_dom_node_t *css_style_sheet_owner_node(JSValueConst sheet);
 

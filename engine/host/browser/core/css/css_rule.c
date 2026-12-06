@@ -32,6 +32,7 @@
 #include "core/css/css_font_feature_values.h"   /* CSS Fonts 4 §12.2's CSSFontFeatureValuesMap */
 #include "core/css/css_nesting.h"
 #include "core/css/css_page.h"
+#include "core/css/css_scope.h"
 #include "core/css/css_property_syntax.h"
 #include "core/css/css_syntax_match.h"
 #include "core/css/css_rule.h"
@@ -116,7 +117,9 @@ enum { RULE_TYPE_STYLE = 1, RULE_TYPE_IMPORT = 3, RULE_TYPE_MEDIA = 4, RULE_TYPE
        RULE_TYPE_STARTING_STYLE,
        /* CSS View Transitions 2 §8.3.3's CSSViewTransitionRule, numberless: that standard adds no
           `partial interface CSSRule`, so its `type` is 0. */
-       RULE_TYPE_VIEW_TRANSITION };
+       RULE_TYPE_VIEW_TRANSITION,
+       /* CSS Cascade 6 §4.1's CSSScopeRule, numberless: that standard adds no `partial interface CSSRule`. */
+       RULE_TYPE_SCOPE };
 
 /* WHERE A RULE MAY SIT IN A STYLE SHEET. A sheet's rules are a PROLOGUE followed by a body, and three standards
    write that prologue between them:
@@ -317,6 +320,10 @@ typedef struct CssRuleData {
     JSValue view_transition_navigation;
     JSValue view_transition_types;
     JSValue view_transition_types_text;
+    /* CSS Cascade 6 §4.1's `start` and `end`: the `<scope-start>` and `<scope-end>` as serialized, each JS_NULL
+       where the `@scope` rule has none, and on every rule that is not an `@scope`. (OWNED) */
+    JSValue scope_start;
+    JSValue scope_end;
     uint16_t type;
 } CssRuleData;
 
@@ -328,7 +335,7 @@ static JSClassID g_rule_class;
 enum { PROTO_RULE = 0, PROTO_GROUPING, PROTO_STYLE, PROTO_CONDITION, PROTO_MEDIA, PROTO_SUPPORTS,
        PROTO_CONTAINER, PROTO_IMPORT, PROTO_NAMESPACE, PROTO_FONT_FACE, PROTO_PAGE, PROTO_MARGIN,
        PROTO_KEYFRAMES, PROTO_KEYFRAME, PROTO_LAYER_BLOCK, PROTO_LAYER_STATEMENT, PROTO_PROPERTY,
-       PROTO_STARTING_STYLE, PROTO_FONT_FEATURE_VALUES, PROTO_VIEW_TRANSITION, PROTO_N };
+       PROTO_STARTING_STYLE, PROTO_FONT_FEATURE_VALUES, PROTO_VIEW_TRANSITION, PROTO_SCOPE, PROTO_N };
 static JSClassID g_proto_slot[PROTO_N];
 static int g_id_set_font_family = -1;
 static int g_id_set_selector = -1, g_id_set_page_selector = -1, g_id_set_key_text = -1,
@@ -362,6 +369,8 @@ static const uint16_t RULE_VALS[] = {
     (uint16_t)offsetof(CssRuleData, view_transition_navigation),
     (uint16_t)offsetof(CssRuleData, view_transition_types),
     (uint16_t)offsetof(CssRuleData, view_transition_types_text),
+    (uint16_t)offsetof(CssRuleData, scope_start),
+    (uint16_t)offsetof(CssRuleData, scope_end),
 };
 /* The type is the record's only plain field, so a rebuilt record is valid when it is one of the enum's rows. */
 static bool rule_record_valid(const void *rec)
@@ -369,7 +378,7 @@ static bool rule_record_valid(const void *rec)
     uint16_t t = ((const CssRuleData *)rec)->type;
 
     return (t >= RULE_TYPE_STYLE && t <= RULE_TYPE_FONT_FEATURE_VALUES && t != 2 && t != 11 && t != 13) ||
-           (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_VIEW_TRANSITION);
+           (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_SCOPE);
 }
 /* The record crosses a session as its owned values and its type, since it holds no pointer; it is its owner's one
    record (cow.h's CowRecordCross). */
@@ -638,7 +647,7 @@ static bool rule_type_has_child_rules(uint16_t type)
 {
     return type == RULE_TYPE_STYLE || type == RULE_TYPE_MEDIA || type == RULE_TYPE_SUPPORTS ||
            type == RULE_TYPE_CONTAINER || type == RULE_TYPE_PAGE || type == RULE_TYPE_KEYFRAMES ||
-           type == RULE_TYPE_LAYER_BLOCK || type == RULE_TYPE_STARTING_STYLE;
+           type == RULE_TYPE_LAYER_BLOCK || type == RULE_TYPE_STARTING_STYLE || type == RULE_TYPE_SCOPE;
 }
 
 /* IS THIS RULE TYPE A CSSOM §6.4.5 GROUPING RULE — "an at-rule that CONTAINS OTHER RULES nested inside itself", plus
@@ -665,7 +674,7 @@ static bool rule_type_is_grouping(uint16_t type)
 {
     bool grouping = type == RULE_TYPE_STYLE || type == RULE_TYPE_MEDIA || type == RULE_TYPE_SUPPORTS ||
                     type == RULE_TYPE_CONTAINER || type == RULE_TYPE_PAGE || type == RULE_TYPE_LAYER_BLOCK ||
-                    type == RULE_TYPE_STARTING_STYLE;
+                    type == RULE_TYPE_STARTING_STYLE || type == RULE_TYPE_SCOPE;
 
     DCHECK(!grouping || rule_type_has_child_rules(type),
            "a rule type is a CSSOM §6.4.5 grouping rule and yet holds no child rules — CSSGroupingRule is DEFINED as "
@@ -785,6 +794,8 @@ static JSValue rule_new(JSContext *ctx, int proto_slot, uint16_t type, JSValueCo
     r->view_transition_navigation = JS_NULL;
     r->view_transition_types = JS_NULL;
     r->view_transition_types_text = JS_NULL;
+    r->scope_start = JS_NULL;
+    r->scope_end = JS_NULL;
     JS_SetOpaque(obj, r);
     return obj;
 }
@@ -1757,6 +1768,85 @@ static JSValueConst rule_nesting_parent(JSValueConst parent_rule)
     return JS_NULL;
 }
 
+/* What a nested qualified rule's relative selectors are relative to: the nearest ancestor style rule (CSS
+   Nesting 1 §3.1 "Syntax") or `@scope` rule (CSS Cascade 6 §3.5.3 "Scoped Style Rules"), or JS_NULL. Borrowed. */
+static JSValueConst rule_relative_anchor(JSValueConst parent_rule)
+{
+    JSValueConst cur = parent_rule;
+
+    while (!JS_IsNull(cur)) {
+        const CssRuleData *r = rule_of(cur);
+
+        DCHECK(r != NULL, "a rule's enclosing chain holds something that is not a CSS rule");
+        if (r->type == RULE_TYPE_STYLE || r->type == RULE_TYPE_SCOPE) return cur;
+        cur = r->parent_rule;
+    }
+    return JS_NULL;
+}
+
+static char *selector_list_reserialize(const char *sel, size_t len);
+
+/* What an `@scope` rule's `start` or `end` stores for the raw parenthesized contents `raw` (CSS Cascade 6 §3.5.2
+   "Syntax of @scope"), or NULL when they are no selector list: `relative` admits a `<relative-selector-list>`,
+   which a `<scope-end>` always is and a `<scope-start>` is inside a style rule or another `@scope` (§3.5.5
+   "Scope Nesting"; Chrome 155.0.8059.84 drops a top-level `@scope (> .a)`, measured). Validity is asked of the
+   absolutized text with every `&` as `:scope`, the one simple selector both stand for there. OWNED.
+   Named residual: not covered is CSSOM §2.1's serialization of a list holding `&` or a leading combinator,
+   which is kept as the page wrote it. The next diff gives lexbor's selector parser the nesting selector and the
+   relative list, so one serializer writes every selector. Its absence shows as `start`, `end` or a scoped rule's
+   `selectorText` keeping the page's own spacing around a combinator where Chrome writes one space. */
+static char *scope_selector_text(const char *raw, bool relative)
+{
+    size_t n = strlen(raw);
+    char *abs, *probe, *valid;
+
+    if (!relative && css_nesting_leading_combinator(raw, n)) return NULL;
+    abs = css_nesting_absolutize_scoped(raw, n);
+    probe = css_nesting_contains(abs, strlen(abs)) ? css_nesting_resolve(abs, strlen(abs), ":scope", 6)
+                                                   : reclaim_strdup(abs);
+    CHECK(probe != NULL, "cssom: OOM resolving an `@scope` rule's selectors");
+    free(abs);
+    valid = selector_list_reserialize(probe, strlen(probe));
+    free(probe);
+    if (!valid) return NULL;
+    free(valid);
+    if (!css_nesting_contains(raw, n) && !css_nesting_leading_combinator(raw, n)) {
+        char *canonical = selector_list_reserialize(raw, n);
+
+        if (canonical) return canonical;
+    }
+    valid = reclaim_strdup(raw);
+    CHECK(valid != NULL, "cssom: OOM storing an `@scope` rule's selectors");
+    return valid;
+}
+
+/* A CSS Cascade 6 §4.1 "The CSSScopeRule interface" CSSScopeRule over the `@scope` at-rule's prelude, or
+   JS_UNDEFINED, CSS Syntax 3 §8's drop, when the prelude fails §3.5.2's grammar. */
+static JSValue scope_rule_new(JSContext *ctx, JSValueConst parent_style_sheet, JSValueConst parent_rule,
+                              const char *prelude)
+{
+    char *start_raw = NULL, *end_raw = NULL, *start = NULL, *end = NULL;
+    bool relative = !JS_IsNull(rule_relative_anchor(parent_rule)), ok;
+    JSValue obj = JS_UNDEFINED;
+
+    DCHECK(prelude != NULL, "an `@scope` rule was built with no prelude; the parse reports an empty one");
+    if (!css_prelude_scope(prelude, strlen(prelude), &start_raw, &end_raw)) return JS_UNDEFINED;
+    ok = (!start_raw || (start = scope_selector_text(start_raw, relative)) != NULL) &&
+         (!end_raw || (end = scope_selector_text(end_raw, true)) != NULL);
+    if (ok) {
+        obj = rule_new(ctx, PROTO_SCOPE, RULE_TYPE_SCOPE, parent_style_sheet, parent_rule);
+        if (!JS_IsException(obj)) {
+            rule_set(ctx, obj, scope_start, start ? JS_NewString(ctx, start) : JS_NULL);
+            rule_set(ctx, obj, scope_end, end ? JS_NewString(ctx, end) : JS_NULL);
+        }
+    }
+    free(start_raw);
+    free(end_raw);
+    free(start);
+    free(end);
+    return obj;
+}
+
 static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst parent_rule)
 {
     uint16_t enclosing = enclosing_rule_type(parent_rule);
@@ -1833,12 +1923,17 @@ static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst p
        VALIDITY is not decided here: CSS Nesting 1 §3.1's "An invalid nested style rule is ignored, along with its
        contents" is discharged by the cascade, which parses the RESOLVED text and emits nothing for a rule that is not
        a selector list — the same parse that decides validity for every other selector in the sheet. */
-    if (!pr->at_name && !JS_IsNull(rule_nesting_parent(parent_rule))) {
+    if (!pr->at_name && !JS_IsNull(rule_relative_anchor(parent_rule))) {
         size_t plen = strlen(pr->prelude);
         char *absolutized;
         JSValue out;
 
         if (!pr->prelude_is_selectors && !css_nesting_is_relative(pr->prelude, plen)) return JS_UNDEFINED;
+        /* CSS Cascade 6 §3.5.3's scoped style rule keeps its relative form: its selectors are relative to
+           `:scope`, not to a parent rule's, and Chrome 155.0.8059.84 serializes `> .foo` directly in an `@scope`
+           as written (WPT css/css-cascade/at-scope-relative-syntax.html). The cascade absolutizes it. */
+        if (rule_of(rule_relative_anchor(parent_rule))->type == RULE_TYPE_SCOPE)
+            return style_rule_new(b->ctx, b->sheet, parent_rule, pr->prelude, pr->block ? pr->block : "");
         absolutized = css_nesting_absolutize(pr->prelude, plen);
         out = style_rule_new(b->ctx, b->sheet, parent_rule, absolutized, pr->block ? pr->block : "");
         free(absolutized);
@@ -1888,6 +1983,15 @@ static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst p
        parse walk already records. */
     if (strcmp(at, "container") == 0)
         return pr->has_block ? container_rule_new(b->ctx, b->sheet, parent_rule, pr->prelude) : JS_UNDEFINED;
+    /* CSS Cascade 6 §3.5.2 "Syntax of @scope": a block at-rule over `<scope-boundaries>?`, so `@scope (.a);` fails
+       its grammar and CSS Syntax 3 §8 drops it.
+       Named residual: not covered is §3.5.6 "Scoped Declarations", the declarations written directly in the
+       block, which become CSS Nesting 1's nested declarations rules matching `:where(:scope)`. The next diff
+       builds CSSNestedDeclarations, which a style rule's and a nested group rule's interleaved declarations
+       need too. Its absence shows as a declaration written directly in an `@scope` block styling nothing and
+       the rule's `cssRules` holding only its qualified and at-rules. */
+    if (strcmp(at, "scope") == 0)
+        return pr->has_block ? scope_rule_new(b->ctx, b->sheet, parent_rule, pr->prelude) : JS_UNDEFINED;
     /* CSS Transitions 2 §3.3 "Defining before-change style: the @starting-style rule" makes `@starting-style` a
        BLOCK at-rule and gives it NO PRELUDE AT ALL — every example in that section is `@starting-style {`, and the
        at-rule's own definition states no production for one — so both `@starting-style;` and
@@ -2113,9 +2217,6 @@ static const struct {
     { "position-try",       "CSSPositionTryRule",
       "CSS Anchor Positioning 1 §8.1 \"The CSSPositionTryRule interface\" — whose descriptors are that same "
       "section's CSSPositionTryDescriptors" },
-    { "scope",              "CSSScopeRule",
-      "CSS Cascade 6 §4.1 \"The CSSScopeRule interface\" — no CSSOM §6.4.2 type number at all (that table is frozen, "
-      "so its `type` is 0, like the CSSLayer*, CSSProperty and CSSContainer rules already built)" },
 };
 
 /* The crash that names what to build: the at-rule the page shipped, its interface and the clause declaring it.
@@ -2136,7 +2237,8 @@ static void rule_unbuilt_fail(const char *name)
     "CSS Cascade 5 §8.1's CSSLayerBlockRule and CSS Cascade 5 §8.2's CSSLayerStatementRule, " \
     "CSS Properties and Values API 1 §6.1's "    \
     "CSSPropertyRule, CSS Fonts 4 §12.2's CSSFontFeatureValuesRule, CSS Transitions 2 §3.3.1's "                  \
-    "CSSStartingStyleRule and CSS View Transitions 2 §8.3.3's CSSViewTransitionRule are built. The interface to " \
+    "CSSStartingStyleRule, CSS View Transitions 2 §8.3.3's CSSViewTransitionRule and CSS Cascade 6 §4.1's "      \
+    "CSSScopeRule are built. The interface to "                                                                  \
     "build is %s — %s. %s"
 
     static const char ACT_BUILD[] =
@@ -3404,6 +3506,27 @@ static bool margin_rule_serialize(JSContext *ctx, const CssRuleData *r, RBuf *ou
     return ok;
 }
 
+/* CSS Cascade 6 §4.1's arm, derived as `layer_block_rule_serialize`'s is: CSSOM §6.4 states none, so the prefix is
+   §3.5.2's grammar over the rule's `start` and `end` (each parenthesized, the second after `to`), then the grouping
+   rule's body. Chrome 155.0.8059.84 writes `@scope (.a) to (.b) {\n  div { display: block; }\n}` (WPT
+   css/css-cascade/scope-cssom.html). */
+static bool scope_rule_serialize(JSContext *ctx, const CssRuleData *r, JSValueConst rule, RBuf *out)
+{
+    RBuf prefix = { NULL, 0, 0 };
+    const char *start = JS_IsNull(r->scope_start) ? NULL : JS_ToCString(ctx, r->scope_start);
+    const char *end = JS_IsNull(r->scope_end) ? NULL : JS_ToCString(ctx, r->scope_end);
+    bool ok = (JS_IsNull(r->scope_start) || start) && (JS_IsNull(r->scope_end) || end);
+
+    rbuf_add(&prefix, "@scope");
+    if (start) { rbuf_add(&prefix, " ("); rbuf_add(&prefix, start); rbuf_add(&prefix, ")"); }
+    if (end) { rbuf_add(&prefix, " to ("); rbuf_add(&prefix, end); rbuf_add(&prefix, ")"); }
+    if (start) JS_FreeCString(ctx, start);
+    if (end) JS_FreeCString(ctx, end);
+    if (ok) ok = group_rules_serialize(ctx, rule, prefix.s, prefix.len, out);
+    free(prefix.s);
+    return ok;
+}
+
 /* CSS View Transitions 2 §8.3.3 states no serialization and CSSOM §6.4's list has no arm for this rule, so it
    is derived from the shape CSS Properties and Values API 1 §6.1 states for its descriptor rule: the
    at-keyword, `{ `, each declared descriptor as `name: value; ` in the order the specification defines
@@ -3457,6 +3580,7 @@ static bool rule_serialize(JSContext *ctx, JSValueConst rule, RBuf *out)
     case RULE_TYPE_STARTING_STYLE:  return starting_style_rule_serialize(ctx, rule, out);
     case RULE_TYPE_FONT_FEATURE_VALUES: return font_feature_values_rule_serialize(ctx, r, out);
     case RULE_TYPE_VIEW_TRANSITION: return view_transition_rule_serialize(ctx, r, out);
+    case RULE_TYPE_SCOPE:           return scope_rule_serialize(ctx, r, rule, out);
     default:
         DCHECK(r->type == RULE_TYPE_STYLE, "CSSOM §6.4's serialize a CSS rule met a rule type it has no arm for");
         return style_rule_serialize(ctx, r, rule, out);
@@ -3476,7 +3600,7 @@ enum { CR_PARENT_RULE = 0, CR_PARENT_STYLE_SHEET, CR_TYPE, CR_CSS_TEXT, CR_SELEC
           only in WHICH index of the rule's map list they read, and that index is the attribute's own position
           in `FEATURE_MAPS`, so a magic apiece would be six identical bodies whose one difference a table
           already states. The index is carried as `magic - CR_FEATURE_MAP_0`. */
-       CR_VIEW_TRANSITION_NAVIGATION, CR_VIEW_TRANSITION_TYPES,
+       CR_VIEW_TRANSITION_NAVIGATION, CR_VIEW_TRANSITION_TYPES, CR_SCOPE_START, CR_SCOPE_END,
        CR_FONT_FAMILY, CR_FEATURE_MAP_0 };
 
 /* CSSOM §6.4.5's `[SameObject] cssRules` and CSS Animations §6.3.2's, which are one read of one Array. The
@@ -3746,6 +3870,12 @@ static JSValue js_rule_get(JSContext *ctx, JSValueConst this_val, int magic)
        ONE MEMBER (no name declared, more than one condition, or — for the query — a bare `<container-name>` with no
        query) and CSS Conditional 5 §9.1 collapses all three deliberately. Nothing here may un-collapse them:
        `conditions` is where a caller that needs them apart looks, which is the whole reason it exists. */
+    /* CSS Cascade 6 §4.1: the serialized `<scope-start>` or `<scope-end>`, or null where the rule has none. */
+    case CR_SCOPE_START:
+    case CR_SCOPE_END:
+        r = rule_here_typed(ctx, this_val, RULE_TYPE_SCOPE, "CSSScopeRule");
+        if (!r) return JS_EXCEPTION;
+        return JS_DupValue(ctx, magic == CR_SCOPE_START ? r->scope_start : r->scope_end);
     case CR_CONTAINER_NAME:
     case CR_CONTAINER_QUERY: {
         char *part;
@@ -3933,7 +4063,8 @@ static JSValue js_rule_set_selector(JSContext *ctx, JSValueConst this_val, JSVal
            leading combinator — so `nested.selectorText = '&:hover'` takes CSSOM §6.4.3's OWN null branch ("do
            nothing") where a browser accepts it. The capability to build is a relative-selector-list parse;
            until it exists this write is refused rather than stored unparsed. */
-        if (!JS_IsNull(rule_nesting_parent(r->parent_rule))) {
+        if (!JS_IsNull(rule_relative_anchor(r->parent_rule)) &&
+            rule_of(rule_relative_anchor(r->parent_rule))->type == RULE_TYPE_STYLE) {
             char *absolutized = css_nesting_absolutize(reserialized, strlen(reserialized));
 
             /* THE ASSERT STANDS AT THE READER AND NOT AT THAT ENTRY'S OWN RETURN, because this is where the
@@ -4557,11 +4688,16 @@ typedef struct {
     const CssLayerNode **layer;
     /* beside `layer`, the innermost `@container` query each emitted rule sits in, NULL outside every one */
     const ContainerQuery **cq;
+    /* beside `layer`, the innermost `@scope` each emitted rule is a scoped style rule of, NULL outside every one */
+    const CssScope     **scope;
     uint32_t             n, cap;
     CssLayerOrder       *order;
     /* the `@container` queries the walk met, owned */
     ContainerQuery     **cq_owned;
     uint32_t             ncq_owned, cq_owned_cap;
+    /* the `@scope` rules the walk met, owned */
+    CssScope           **scope_owned;
+    uint32_t             nscope_owned, scope_owned_cap;
     /* CSS Properties and Values API 1 §3's registrations the walk met, in document order, owned; a scratch
        emitter records none, since what it writes is discarded */
     CssPropertyRegistrationEntry *regs;
@@ -4589,19 +4725,24 @@ STATIC_ACTIVATION static MediaQueryMemo *g_emit_memo;
 /* Record which cascade layer the rule just written into `e->out` belongs to, and which `@container` query `cq`
    it is nested in. NULL layer is CSSOM §6.4's non-style rules — see the header for why the caller reads that as
    a statement rather than as a hole. */
-static void cascade_emit_mark(CascadeEmit *e, const CssLayerNode *layer, const ContainerQuery *cq)
+static void cascade_emit_mark(CascadeEmit *e, const CssLayerNode *layer, const ContainerQuery *cq,
+                              const CssScope *scope)
 {
     if (e->n == e->cap) {
         uint32_t cap = e->cap ? e->cap * 2 : 16;
         const CssLayerNode **grown = lexbor_realloc(e->layer, (size_t)cap * sizeof(*grown));
         const ContainerQuery **grown_cq = lexbor_realloc(e->cq, (size_t)cap * sizeof(*grown_cq));
+        const CssScope **grown_scope = lexbor_realloc(e->scope, (size_t)cap * sizeof(*grown_scope));
 
-        CHECK(grown != NULL && grown_cq != NULL, "cssom: OOM recording a rule's cascade layer for the author cascade");
+        CHECK(grown != NULL && grown_cq != NULL && grown_scope != NULL,
+              "cssom: OOM recording a rule's cascade layer for the author cascade");
         e->layer = grown;
         e->cq = grown_cq;
+        e->scope = grown_scope;
         e->cap = cap;
     }
     e->cq[e->n] = cq;
+    e->scope[e->n] = scope;
     e->layer[e->n++] = layer;
 }
 
@@ -4644,6 +4785,12 @@ static void cascade_emit_queries_free(CascadeEmit *e)
     e->cq_owned = NULL;
     e->cq = NULL;
     e->ncq_owned = e->cq_owned_cap = 0;
+    for (i = 0; i < e->nscope_owned; i++) css_scope_free(e->scope_owned[i]);
+    free(e->scope_owned);
+    free((void *)e->scope);
+    e->scope_owned = NULL;
+    e->scope = NULL;
+    e->nscope_owned = e->scope_owned_cap = 0;
 }
 
 /* WHAT `&` NAMES WHERE THE WALK CURRENTLY IS — CSS Nesting §4's "the elements matched by the parent rule", as
@@ -4654,7 +4801,9 @@ static void cascade_emit_queries_free(CascadeEmit *e)
    `:is(:is(.a) .b) .c` — whose specificity, by Selectors 4 §15 "Calculating a selector's specificity", is the
    (0,3,0) the flattened `.a .b .c` has. Resolving against the STORED `& .b` would leave an unresolved nesting
    selector in the sheet the matcher parses. */
-typedef struct { const char *sel; size_t len; } CascadeNest;
+/* `scoped` is a context whose selectors are relative to `:scope` rather than to a style rule's, so one may hold no
+   `&`: an `@scope` body (`sel` is `:where(:scope)`) or a `<scope-start>` at a sheet's top level (`:scope`). */
+typedef struct { const char *sel; size_t len; bool scoped; } CascadeNest;
 
 /* One rule list the walk is in: the list (owned) and the next index; the emitter its rules write into, which is
    `scratch` when the frame owns one; the layer they sit in; and what their `&` resolves to, which is `own` (its
@@ -4672,6 +4821,7 @@ struct CascadeFrame {
     const CascadeNest *nest;
     CascadeNest        own;
     const ContainerQuery *cq;   /* the innermost `@container` query the list is in, owned by an emitter above */
+    const CssScope       *scope;   /* the innermost `@scope` the list is in, owned by an emitter above */
 };
 
 /* A frame over `kids` (taken), writing into `e` or, for `scratch`, into a scratch emitter that shares only `e`'s
@@ -4679,7 +4829,7 @@ struct CascadeFrame {
    `nest`. */
 static CascadeFrame *cascade_frame_new(JSContext *ctx, JSValue kids, CascadeEmit *e, bool scratch,
                                        CssLayerNode *cur, const CascadeNest *nest, char *own_sel, size_t own_len,
-                                       const ContainerQuery *cq)
+                                       const ContainerQuery *cq, const CssScope *scope)
 {
     CascadeFrame *f = lexbor_calloc(1, sizeof *f);
 
@@ -4696,6 +4846,7 @@ static CascadeFrame *cascade_frame_new(JSContext *ctx, JSValue kids, CascadeEmit
     }
     f->cur = cur;
     f->cq = cq;
+    f->scope = scope;
     f->own.sel = own_sel;
     f->own.len = own_len;
     f->nest = own_sel ? &f->own : nest;
@@ -4719,6 +4870,65 @@ static void cascade_frame_free(JSContext *ctx, CascadeFrame *f)
     free(f);
 }
 
+/* `sel` with every `&` replaced by `:is(<nest>)` (CSS Nesting 1 §4); a scoped selector anchored by `:scope`
+   alone has none to replace. OWNED. */
+static char *cascade_resolve(const char *sel, const CascadeNest *nest)
+{
+    size_t n = strlen(sel);
+    char *out;
+
+    if (css_nesting_contains(sel, n)) return css_nesting_resolve(sel, n, nest->sel, nest->len);
+    DCHECK(nest->scoped, "a nested style rule's stored selector holds no nesting selector; it is absolutized");
+    out = reclaim_strdup(sel);
+    CHECK(out != NULL, "cssom: OOM resolving a scoped style rule's selector");
+    return out;
+}
+
+/* CSS Cascade 6 §3.5.4's scope of the `@scope` rule `r`, its selectors resolved in the walk's context, held by
+   `e`; nested in `up`. `<scope-start>` is relative to the nesting context: a style rule's `&`, an enclosing
+   `@scope`'s `:scope`, or at a sheet's top level `&` as `:scope` (§3.5.5 "Scope Nesting"). `<scope-end>` is
+   relative to the rule's own root, as its scoped style rules are. NULL when a resolved list is no selector list:
+   the rule then has no root. */
+static const CssScope *cascade_scope(JSContext *ctx, CascadeEmit *e, const CssRuleData *r, const CascadeNest *nest,
+                                     const CssScope *up)
+{
+    static const CascadeNest TOP = { ":scope", 6, true }, SCOPED = { ":where(:scope)", 14, true };
+    char *start = rule_opt_text(ctx, r->scope_start), *end = rule_opt_text(ctx, r->scope_end);
+    char *start_text = NULL, *end_text = NULL;
+    CssScope *s;
+
+    if (start) {
+        char *abs = !nest        ? NULL
+                  : nest->scoped ? css_nesting_absolutize_scoped(start, strlen(start))
+                                 : css_nesting_absolutize(start, strlen(start));
+
+        start_text = cascade_resolve(abs ? abs : start, nest ? nest : &TOP);
+        free(abs);
+    }
+    if (end) {
+        char *abs = css_nesting_absolutize_scoped(end, strlen(end));
+
+        end_text = cascade_resolve(abs, &SCOPED);
+        free(abs);
+    }
+    s = css_scope_new(start_text, end_text, up);
+    free(start);
+    free(end);
+    free(start_text);
+    free(end_text);
+    if (!s) return NULL;
+    if (e->nscope_owned == e->scope_owned_cap) {
+        uint32_t cap = e->scope_owned_cap ? e->scope_owned_cap * 2 : 4;
+        CssScope **grown = lexbor_realloc(e->scope_owned, (size_t)cap * sizeof(*grown));
+
+        CHECK(grown != NULL, "cssom: OOM holding an `@scope` rule for the author cascade");
+        e->scope_owned = grown;
+        e->scope_owned_cap = cap;
+    }
+    e->scope_owned[e->nscope_owned] = s;
+    return e->scope_owned[e->nscope_owned++];
+}
+
 /* One rule's contribution to the text the selector matcher re-parses, and to CSS Cascade 5 §6.4.3's layer
    order. A STYLE rule contributes itself, in the layer it is nested in, FOLLOWED BY ITS OWN NESTED RULES;
    a CONDITIONAL GROUP rule contributes its children when its condition holds and nothing when it does not, which
@@ -4727,7 +4937,8 @@ static void cascade_frame_free(JSContext *ctx, CascadeFrame *f)
    a `@layer` block declares inside it. `nest` is what a nested rule's `&` resolves to; see above. A rule whose
    children are walked next hands back their frame in `*descend`. */
 static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, CssLayerNode *cur,
-                             const CascadeNest *nest, const ContainerQuery *cq, CascadeFrame **descend)
+                             const CascadeNest *nest, const ContainerQuery *cq, const CssScope *scope,
+                             CascadeFrame **descend)
 {
     const CssRuleData *r = rule_of(rule);
     size_t sl = 0, bl = 0;
@@ -4752,7 +4963,7 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
            arm is the element-sensitive conditional, which `@container` below is and which is why that rule cannot
            reach this shape however much its IDL resembles this one's. */
         if (!applies) return true;
-        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, cur, nest, NULL, 0, cq);
+        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, cur, nest, NULL, 0, cq, scope);
         return true;
     }
     /* CSS Conditional 3 §6's `@supports`, the OTHER conditional group rule, and CSS Conditional 3 §2's sentence covers
@@ -4763,7 +4974,7 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
        walked. It is not the element-sensitive conditional that sentence's second arm is about. */
     if (r->type == RULE_TYPE_SUPPORTS) {
         if (!rule_supports_matches(ctx, r)) return true;
-        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, cur, nest, NULL, 0, cq);
+        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, cur, nest, NULL, 0, cq, scope);
         return true;
     }
     /* CSS Conditional 5 §5.4 "Container Queries: the @container rule" is the element-sensitive conditional: "for
@@ -4776,7 +4987,7 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
     if (r->type == RULE_TYPE_CONTAINER) {
         const ContainerQuery *q = cascade_container_query(ctx, e, r, cq);
 
-        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, cur, nest, NULL, 0, q);
+        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, cur, nest, NULL, 0, q, scope);
         return true;
     }
     /* AN `@namespace` IS EMITTED, and it is the one non-style rule that must be: it declares a prefix the
@@ -4792,7 +5003,7 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
         if (!namespace_rule_serialize(ctx, r, &one)) { free(one.s); return false; }
         rbuf_add(&e->out, one.s);
         free(one.s);
-        cascade_emit_mark(e, NULL, NULL);
+        cascade_emit_mark(e, NULL, NULL, NULL);
         return true;
     }
     /* AN `@import` CONTRIBUTES NO STYLE RULE TO THIS SHEET AND STILL CONTRIBUTES TO THE LAYER ORDER. Its declarations
@@ -4919,7 +5130,7 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
                        "grammar is `<layer-name>?`, and its creator refuses a prelude carrying a list");
         node = css_layer_order_declare(e->order, cur, n ? names[0] : NULL);
         serialized_free(names, n);
-        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, node, nest, NULL, 0, cq);
+        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, node, nest, NULL, 0, cq, scope);
         return true;
     }
     /* A CSS Transitions 2 §3.3 `@starting-style` CONTRIBUTES NO STYLE RULE TO THE STYLE THIS WALK BUILDS, which
@@ -4953,7 +5164,21 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
        deleted, while that band takes no declaration from any sheet. RETIREMENT: this note goes when that band has
        a producer. */
     if (r->type == RULE_TYPE_STARTING_STYLE) {
-        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, true, cur, nest, NULL, 0, cq);
+        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, true, cur, nest, NULL, 0, cq, scope);
+        return true;
+    }
+    /* CSS Cascade 6 §3.5 "Scoping Styles: the @scope rule": its style rules are emitted as scoped style rules,
+       each marked with the scope its selector is matched under, and its children's `&` is `:where(:scope)`
+       (§3.5.1 "Effects of @scope"). Name-defining rules inside it are walked as anywhere else (§3.5.5). */
+    if (r->type == RULE_TYPE_SCOPE) {
+        const CssScope *inner = cascade_scope(ctx, e, r, nest, scope);
+        char *own = reclaim_strdup(":where(:scope)");
+
+        CHECK(own != NULL, "cssom: OOM walking an `@scope` rule for the author cascade");
+        if (!inner) { free(own); return true; }
+        *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, cur, nest, own, strlen(own), cq,
+                                     inner);
+        (*descend)->own.scoped = true;
         return true;
     }
     DCHECK(r->type == RULE_TYPE_STYLE, "the author cascade met a rule type it has no arm for");
@@ -4983,9 +5208,12 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
        the re-parse, so a rule that came back as a different kind of rule would shift every rule after it into a
        neighbour's layer. Emitting the parse's own serialization makes that impossible rather than merely unlikely. */
     if (nest) {
-        char *desugared = css_nesting_resolve(sel, sl, nest->sel, nest->len);
+        /* A scoped style rule stores CSS Cascade 6 §3.5.3's relative form, absolutized here against `:scope`. */
+        char *abs = nest->scoped ? css_nesting_absolutize_scoped(sel, sl) : NULL;
+        char *desugared = cascade_resolve(abs ? abs : sel, nest);
         char *canonical = selector_list_reserialize(desugared, strlen(desugared));
 
+        free(abs);
         free(desugared);
         free(sel);
         if (!canonical) return true;
@@ -4998,7 +5226,7 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
     if (block) rbuf_add_n(&e->out, block, bl);
     rbuf_add(&e->out, "}");
     free(block);
-    cascade_emit_mark(e, cur, cq);
+    cascade_emit_mark(e, cur, cq, scope);
     /* AND THEN ITS OWN NESTED RULES, AFTER IT, which CSS Nesting 1 §3.4 "Mixing Nesting Rules and Declarations"
        requires rather than merely permits: "For the purpose of determining the Order Of Appearance, nested style rules
        and nested group rules are considered to come after their parent rule." So the parent's declarations go in first
@@ -5007,7 +5235,7 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
        rule's emitted selector, at the rule tree's own depth: CSS Nesting places no limit on it and neither does
        this walk, whose frames are on the heap. */
     if (array_len(ctx, r->child_rules) == 0) { free(sel); return true; }
-    *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, cur, nest, sel, sl, cq);
+    *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, false, cur, nest, sel, sl, cq, scope);
     return true;
 }
 
@@ -5033,7 +5261,7 @@ CssRuleCascadeWalk *css_rule_cascade_walk_open(JSContext *ctx, JSValueConst list
     w->e.order = order;
     w->ok = true;
     w->top = cascade_frame_new(ctx, JS_DupValue(ctx, list), &w->e, false, css_layer_order_root(order), NULL,
-                               NULL, 0, NULL);
+                               NULL, 0, NULL, NULL);
     return w;
 }
 
@@ -5056,7 +5284,8 @@ CssRuleCascadeStep css_rule_cascade_walk_run(JSContext *ctx, CssRuleCascadeWalk 
                 return CSS_RULE_CASCADE_PARKED;
             }
             rule = JS_GetPropertyUint32(ctx, w->top->kids, w->top->i++);
-            w->ok = cascade_emit_one(ctx, rule, w->top->e, w->top->cur, w->top->nest, w->top->cq, &descend);
+            w->ok = cascade_emit_one(ctx, rule, w->top->e, w->top->cur, w->top->nest, w->top->cq, w->top->scope,
+                                     &descend);
             JS_FreeValue(ctx, rule);
             DCHECK(w->ok || descend == NULL, "a rule both failed and asked the author cascade to walk its children");
             if (descend != NULL) {
@@ -5076,6 +5305,9 @@ CssRuleCascadeStep css_rule_cascade_walk_run(JSContext *ctx, CssRuleCascadeWalk 
     out->cq = w->e.cq;
     out->cq_owned = w->e.cq_owned;
     out->ncq_owned = w->e.ncq_owned;
+    out->scope = w->e.scope;
+    out->scope_owned = w->e.scope_owned;
+    out->nscope_owned = w->e.nscope_owned;
     out->n = w->e.n;
     out->regs = w->e.regs;
     out->nregs = w->e.nregs;
@@ -5090,6 +5322,9 @@ CssRuleCascadeStep css_rule_cascade_walk_run(JSContext *ctx, CssRuleCascadeWalk 
     w->e.cq = NULL;
     w->e.cq_owned = NULL;
     w->e.ncq_owned = w->e.cq_owned_cap = 0;
+    w->e.scope = NULL;
+    w->e.scope_owned = NULL;
+    w->e.nscope_owned = w->e.scope_owned_cap = 0;
     w->e.n = 0;
     w->e.regs = NULL;
     w->e.nregs = w->e.regs_cap = 0;
@@ -5131,6 +5366,12 @@ void css_rule_cascade_sheet_free(CssRuleCascadeSheet *s)
     s->cq = NULL;
     s->cq_owned = NULL;
     s->ncq_owned = 0;
+    free((void *)s->scope);
+    for (i = 0; i < s->nscope_owned; i++) css_scope_free(s->scope_owned[i]);
+    free(s->scope_owned);
+    s->scope = NULL;
+    s->scope_owned = NULL;
+    s->nscope_owned = 0;
     for (i = 0; i < s->nregs; i++) css_property_registration_entry_free(&s->regs[i]);
     free(s->regs);
     for (i = 0; i < s->nkeyframes; i++) free(s->keyframes[i]);
@@ -5387,6 +5628,7 @@ void css_rule_init(JSContext *ctx)
     RULE_PROTO_SLOT(ctx, PROTO_FONT_FEATURE_VALUES,
                     "CSS Fonts 4 §12.2 CSSFontFeatureValuesRule.prototype");
     RULE_PROTO_SLOT(ctx, PROTO_VIEW_TRANSITION, "CSS View Transitions 2 §8.3.3 CSSViewTransitionRule.prototype");
+    RULE_PROTO_SLOT(ctx, PROTO_SCOPE, "CSS Cascade 6 §4.1 CSSScopeRule.prototype");
     g_id_set_selector = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_selector, 0);
     g_id_set_page_selector = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_page_selector, 0);
     g_id_set_key_text = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_key_text, 0);
@@ -5425,7 +5667,7 @@ void css_rule_install_proto(JSContext *ctx)
     JSValue base, grouping, style, condition, media, supports, container, import_rule, ns, font_face, page,
             margin;
     JSValue keyframes, keyframe, layer_block, layer_statement, property_rule, starting_style;
-    JSValue font_feature_values, view_transition;
+    JSValue font_feature_values, view_transition, scope;
 
     DCHECK(g_rule_class != 0, "a realm asked for the rule prototypes before the interfaces existed");
 
@@ -5468,6 +5710,13 @@ void css_rule_install_proto(JSContext *ctx)
     starting_style = JS_NewObjectProto(ctx, grouping);
     CHECK(!JS_IsException(starting_style), "CSSStartingStyleRule.prototype could not be allocated");
     idl_interface_tag(ctx, starting_style, "CSSStartingStyleRule");
+
+    /* CSS Cascade 6 §4.1: `interface CSSScopeRule : CSSGroupingRule` with two readonly nullable attributes. */
+    scope = JS_NewObjectProto(ctx, grouping);
+    CHECK(!JS_IsException(scope), "CSSScopeRule.prototype could not be allocated");
+    idl_interface_tag(ctx, scope, "CSSScopeRule");
+    idl_install_accessor(ctx, scope, "start", js_rule_get, CR_SCOPE_START, -1);
+    idl_install_accessor(ctx, scope, "end", js_rule_get, CR_SCOPE_END, -1);
 
     /* CSS Conditional 3 §7.2's CSSConditionRule.prototype — "all the conditional at-rules, which consist of a
        condition and a statement block". `conditionText` is READONLY: the setter older drafts gave it is gone
@@ -5666,6 +5915,7 @@ void css_rule_install_proto(JSContext *ctx)
 
     /* Each into the realm's own slot, which asserts on its own that this install ran once in this realm. */
     realm_value_set(ctx, g_proto_slot[PROTO_VIEW_TRANSITION], view_transition);
+    realm_value_set(ctx, g_proto_slot[PROTO_SCOPE], scope);
     realm_value_set(ctx, g_proto_slot[PROTO_FONT_FEATURE_VALUES], font_feature_values);
     realm_value_set(ctx, g_proto_slot[PROTO_PROPERTY], property_rule);
     realm_value_set(ctx, g_proto_slot[PROTO_STARTING_STYLE], starting_style);
@@ -5741,6 +5991,8 @@ void css_rule_install(JSContext *ctx, JSValueConst global)
         { "CSSFontFeatureValuesRule", PROTO_FONT_FEATURE_VALUES, 0 },
         /* CSS View Transitions 2 §8.3.3 declares `interface CSSViewTransitionRule : CSSRule` — index 0. */
         { "CSSViewTransitionRule",    PROTO_VIEW_TRANSITION,     0 },
+        /* CSS Cascade 6 §4.1 declares `interface CSSScopeRule : CSSGroupingRule` — index 1. */
+        { "CSSScopeRule",             PROTO_SCOPE,               1 },
     };
     JSValue iface[sizeof(IFACES) / sizeof(IFACES[0])];
     unsigned i, n = sizeof(IFACES) / sizeof(IFACES[0]);

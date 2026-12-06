@@ -27,6 +27,8 @@ typedef struct {
     CssRuleCascadeSheet view;
     size_t              len;
     uint64_t            digest;
+    /* CSS Cascade 6 §3.5.4's root for the sheet's `@scope` rules with no `<scope-start>`, or NULL for none */
+    const lxb_dom_node_t *implicit_scope_root;
 } CssAuthorSheet;
 
 typedef struct CssAuthorSheets CssAuthorSheets;

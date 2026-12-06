@@ -19,6 +19,7 @@ typedef struct {
     const char         *value;        /* never NULL; owned when `owned` */
     const CssLayerNode *layer;        /* borrowed from the layer order */
     uint32_t            specificity;
+    uint32_t            proximity;
     uint32_t            seq;
     uint32_t            decl_order;
     CssOrigin           origin;
@@ -104,8 +105,8 @@ static char *csd_strdup(const char *t)
 }
 
 static void csd_add(CssCascadedStyle *s, const char *name, CssOrigin origin, bool important, bool element_attached,
-                    const CssLayerNode *layer, uint32_t specificity, uint32_t seq, uint32_t decl_order,
-                    const char *value, bool owned)
+                    const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
+                    uint32_t decl_order, const char *value, bool owned)
 {
     CsdDecl *d;
 
@@ -125,6 +126,7 @@ static void csd_add(CssCascadedStyle *s, const char *name, CssOrigin origin, boo
     d->owned = owned;
     d->layer = layer;
     d->specificity = specificity;
+    d->proximity = proximity;
     d->seq = seq;
     d->decl_order = decl_order;
     d->origin = origin;
@@ -136,14 +138,23 @@ void css_cascaded_style_add(CssCascadedStyle *s, const char *name, CssOrigin ori
                             bool element_attached, const CssLayerNode *layer, uint32_t specificity, uint32_t seq,
                             uint32_t decl_order, const char *value)
 {
-    csd_add(s, name, origin, important, element_attached, layer, specificity, seq, decl_order, value, true);
+    csd_add(s, name, origin, important, element_attached, layer, specificity, CSS_SCOPE_PROXIMITY_NONE, seq,
+            decl_order, value, true);
 }
 
 void css_cascaded_style_add_held(CssCascadedStyle *s, const char *name, CssOrigin origin, bool important,
                                  bool element_attached, const CssLayerNode *layer, uint32_t specificity,
                                  uint32_t seq, uint32_t decl_order, const char *value)
 {
-    csd_add(s, name, origin, important, element_attached, layer, specificity, seq, decl_order, value, false);
+    csd_add(s, name, origin, important, element_attached, layer, specificity, CSS_SCOPE_PROXIMITY_NONE, seq,
+            decl_order, value, false);
+}
+
+void css_cascaded_style_add_matched(CssCascadedStyle *s, const CssMatchedDeclaration *d)
+{
+    DCHECK(d != NULL, "an author match result's declaration was added through nothing");
+    csd_add(s, d->name, CSS_ORIGIN_AUTHOR, d->important, false, d->layer, d->specificity, d->proximity, d->seq,
+            d->decl_order, d->value, false);
 }
 
 static int csd_ref_cmp(const void *a, const void *b)
@@ -218,8 +229,8 @@ static void csd_add_run(const CssCascadedStyle *s, CssCascade *c, uint32_t start
 
         if (d->origin == CSS_ORIGIN_PRESENTATIONAL_HINT) ++*hints;
         if (d->origin == CSS_ORIGIN_UA) ++*uas;
-        css_cascade_add(c, d->origin, d->important, d->element_attached, d->layer, d->specificity, d->seq,
-                        d->decl_order, d->value);
+        css_cascade_add(c, d->origin, d->important, d->element_attached, d->layer, d->specificity, d->proximity,
+                        d->seq, d->decl_order, d->value);
     }
 }
 

@@ -49,7 +49,8 @@ void css_match_result_free(CssMatchResult *m)
 }
 
 void css_match_result_add(CssMatchResult *m, const char *name, const char *value, bool important,
-                          const CssLayerNode *layer, uint32_t specificity, uint32_t seq, uint32_t decl_order)
+                          const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
+                          uint32_t decl_order)
 {
     CssMatchedDeclaration *d;
 
@@ -75,6 +76,7 @@ void css_match_result_add(CssMatchResult *m, const char *name, const char *value
     d->important = important;
     d->layer = layer;
     d->specificity = specificity;
+    d->proximity = proximity;
     d->seq = seq;
     d->decl_order = decl_order;
     m->n++;
