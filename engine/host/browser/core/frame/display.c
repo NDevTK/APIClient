@@ -116,7 +116,8 @@ static DisplayRect display_rect_of(EnvApi api)
     long n[4];
     const char *v = display_answer(api);
 
-    DCHECK(display_ints(v, 4, 2, n), "the environment record holds a display rectangle outside its form");
+    /* The parse is the value, so it runs in release too; adoption held the record to display_rect_form. */
+    CHECK(display_ints(v, 4, 2, n), "the environment record holds a display rectangle outside its form");
     return (DisplayRect){ (double)n[0], (double)n[1], (double)n[2], (double)n[3] };
 }
 
@@ -125,7 +126,8 @@ DisplayRect display_viewport(void)
     long n[2];
     const char *v = display_answer(ENV_VIEWPORT_SIZE);
 
-    DCHECK(display_ints(v, 2, 0, n), "the environment record holds a viewport size outside its form");
+    /* The parse is the value, so it runs in release too; adoption held the record to display_size_form. */
+    CHECK(display_ints(v, 2, 0, n), "the environment record holds a viewport size outside its form");
     return (DisplayRect){ 0.0, 0.0, (double)n[0], (double)n[1] };
 }
 
