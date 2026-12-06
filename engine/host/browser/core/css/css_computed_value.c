@@ -1,5 +1,6 @@
 /* CSS Cascade §Computed Value + CSSOM §9's resolved value. See css_computed_value.h for the split. */
 #include <ctype.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1742,6 +1743,10 @@ static char *computed_font_weight(lxb_dom_element_t *el, char *spec)
         DCHECK(end != spec && *end == '\0', "a cascaded font-weight is neither a keyword nor a number, and the "
                                             "property's grammar admits nothing else");
         free(spec);
+        /* css-fonts-4 §2.2 computes "a number"; Chrome 155 holds it in quarters, truncated (549.4 and 549.3
+           compute to 549.25, 549.9 to 549.75, 400.125 to 400; css6-chrome/fs-chrome155.txt, paint6-chrome's
+           fonts.conf), and a page reads that, so the engine follows it. */
+        out = floor(out * 4.0) / 4.0;
         return css_length_serialize_number(out, "");
     }
     free(spec);
