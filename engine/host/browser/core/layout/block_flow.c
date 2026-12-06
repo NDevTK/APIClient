@@ -3315,6 +3315,15 @@ bool block_flow_laid_out_height_ask(lxb_dom_element_t *el, CssPx *out)
             box_subject(el, nbuf, sizeof nbuf));
     if (!bf_walk(el, BF_BASELINE_NONE, &b)) return false;
     *out = b.content_h;
+    /* The walk adds §10.6.7's float bottoms only where the height behaves as auto, so a context root of any
+       height asks them here; the maximum is idempotent where the walk already took them. */
+    if (bf_is_context_root(el)) {
+        CssPx bottom;
+        bool any;
+
+        if (!bf_float_bottom_ask(el, &bottom, &any)) return false;
+        if (any) *out = css_px_max(*out, bottom);
+    }
     return true;
 }
 
