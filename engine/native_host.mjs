@@ -13,7 +13,8 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync }
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync,
+         writeFileSync }
   from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -82,21 +83,65 @@ export function sourceRevision(root) {
   return h.digest("hex");
 }
 
+/* Whether process `pid` exists (signal 0 delivers nothing; Node answers it on every OS). */
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
+
+/* Takes `target`'s install lock and answers its release. The lock is a directory published by one rename, with
+   its holder's process id already inside, so it appears whole or not at all on every OS (flock(1) is Linux's
+   alone). A waiter takes over a lock whose holder's process is gone, by moving it aside and checking that what it
+   moved is still that holder's; anything else is two takers racing over one dead holder, which is refused. */
+function installLock(target) {
+  const lock = join(target, ".apiclient-install.lock"), mine = lock + "." + process.pid;
+  const holder = (dir) => Number(readFileSync(join(dir, "pid"), "utf8"));
+  mkdirSync(mine);
+  writeFileSync(join(mine, "pid"), String(process.pid));
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  for (let waited = false; ; waited = true) {
+    try {
+      renameSync(mine, lock);
+      return () => rmSync(lock, { recursive: true });
+    } catch (e) {
+      /* POSIX refuses a rename onto a non-empty directory with EEXIST or ENOTEMPTY, Windows with EPERM. */
+      if (!["EEXIST", "ENOTEMPTY", "EPERM"].includes(e.code)) throw e;
+    }
+    let pid;
+    try { pid = holder(lock); } catch (e) { if (e.code === "ENOENT") continue; throw e; }
+    if (!alive(pid)) {
+      const aside = lock + ".dead." + process.pid;
+      try { renameSync(lock, aside); } catch (e) { if (e.code === "ENOENT") continue; throw e; }
+      if (holder(aside) !== pid)
+        throw new Error("[native-host] the install lock of " + target + " changed holder while its dead holder " +
+                        pid + " was being replaced; another build took it over at the same instant");
+      rmSync(aside, { recursive: true });
+      continue;
+    }
+    if (!waited) console.log("[native-host] waiting for process " + pid + "'s install lock on " + target);
+    Atomics.wait(nap, 0, 0, 500);
+  }
+}
+
 /* `cargo build <args>` in the workspace at `root` into `target` under `env`, then each [from, to] of `copies`
    (paths in the target, then out of it) copied, with the target's install lock held across both, so no build
    of another checkout replaces an artifact between its build and its copy. Answers whether both succeeded. */
 function lockedBuild(root, target, env, args, copies) {
   mkdirSync(target, { recursive: true });
-  const script = 'set -e; cargo build "$@"' + copies.map((_, k) =>
-    `; cp -f "$APICLIENT_COPY_FROM_${k}" "$APICLIENT_COPY_TO_${k}"`).join("");
-  const copyEnv = Object.fromEntries(copies.flatMap(([from, to], k) =>
-    [["APICLIENT_COPY_FROM_" + k, from], ["APICLIENT_COPY_TO_" + k, to]]));
   console.log("[native-host] cargo build " + args.join(" ") + " (target " + target + ", locked with its copies)");
-  const c = run("flock", [join(target, ".apiclient-install.lock"), "sh", "-c", script, "sh", ...args],
-                { cwd: join(root, "host"), env: { ...env, ...copyEnv }, stdio: ["ignore", "inherit", "inherit"] });
-  if (c.error) throw new Error("[native-host] flock could not run: " + c.error.message);
-  return c.status === 0;
+  const release = installLock(target);
+  try {
+    const c = run("cargo", ["build", ...args], { cwd: join(root, "host"), env, stdio: ["ignore", "inherit", "inherit"] });
+    if (c.error) throw new Error("[native-host] cargo could not run: " + c.error.message);
+    if (c.status !== 0) return false;
+    for (const [from, to] of copies) copyFileSync(from, to);
+    return true;
+  } finally {
+    release();
+  }
 }
+
+/* An executable's file name on this OS. */
+const exe = (name) => (process.platform === "win32" ? name + ".exe" : name);
 
 /* Where a checkout's drivers are installed out of the shared target. */
 const driverDir = (root) => join(root, "engine", "host", "out", "native-drivers");
@@ -105,24 +150,24 @@ const driverDir = (root) => join(root, "engine", "host", "out", "native-drivers"
    host-dev profile (debug assertions armed) and installed in the checkout, answering the installed path. `env`
    adds what the package's build script reads (host/net's names the network stack). */
 export function hostExample(root, store, pkg, name, env = {}) {
-  const target = cargoTarget(root, store), to = join(driverDir(root), name);
+  const target = cargoTarget(root, store), to = join(driverDir(root), exe(name));
   mkdirSync(driverDir(root), { recursive: true });
   if (!lockedBuild(root, target, { ...process.env, ...env, CARGO_TARGET_DIR: target,
                                     APICLIENT_REVISION: sourceRevision(root) },
                    ["--locked", "--profile", "host-dev", "-p", pkg, "--example", name],
-                   [[join(target, "host-dev", "examples", name), to]]))
+                   [[join(target, "host-dev", "examples", exe(name)), to]]))
     throw new Error("[native-host] cargo did not build and install the example " + name);
   return to;
 }
 
 /* The binary `name` of the workspace package `pkg`, built and installed as hostExample installs an example. */
 export function hostBin(root, store, pkg, name, env = {}) {
-  const target = cargoTarget(root, store), to = join(driverDir(root), name);
+  const target = cargoTarget(root, store), to = join(driverDir(root), exe(name));
   mkdirSync(driverDir(root), { recursive: true });
   if (!lockedBuild(root, target, { ...process.env, ...env, CARGO_TARGET_DIR: target,
                                     APICLIENT_REVISION: sourceRevision(root) },
                    ["--locked", "--profile", "host-dev", "-p", pkg, "--bin", name],
-                   [[join(target, "host-dev", name), to]]))
+                   [[join(target, "host-dev", exe(name)), to]]))
     throw new Error("[native-host] cargo did not build and install the binary " + name);
   return to;
 }
