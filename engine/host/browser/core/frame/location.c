@@ -97,6 +97,8 @@
 #include "core/url/url.h"
 #include "core/dom/document.h"   /* this realm's address — the one place a document's URL lives */
 #include "core/encoding/encoding.h"      /* §7.2.4's search setter parses in the DOCUMENT's encoding */
+#include "core/frame/navigation_sandboxing.h"   /* §7.4.2.2 step 6, asked before a fragment destination */
+#include "core/html/user_activation.h"   /* §7.4.2.4 steps 3.2-3.3's transient activation */
 #include "core/frame/navigable.h"        /* §7.4.2.2's navigate — what "Location-object navigate" performs —
                                             and §7.4.3's reload, which `reload()`'s last step IS */
 #include "core/frame/remote_location.h"   /* §7.2.1.3.1's CrossOriginProperties(Location), spelled once */
@@ -818,8 +820,10 @@ static JSValue js_loc_to_string(JSContext *ctx, JSValueConst this_val, int argc,
 /* §7.2.4 step 4 / §7.4.2.2, PERFORMED. Answers which arm `w` now holds, begun over `dest`, the destination as an
  * address value (borrowed), and `dest_nav`, its provenance per component (core/dom/document.h's document_url_nav):
  * LOC_ARM_FRAGMENT for §7.4.2.3.3, LOC_ARM_DOCUMENT for a cross-document destination whose navigate event is
- * owed. Both run the page's listeners, so the caller's next stage drives the record. LOC_ARM_NONE means the
- * navigation was performed (or, for an unknown destination, not) and the member is finished.
+ * owed. Both run the page's listeners, so the caller's next stage drives the record. LOC_ARM_FRAGMENT_SANDBOX is
+ * §7.4.2.3.3 begun and waiting on §7.4.2.4's question of the incumbent's transient activation (step 6), which
+ * the caller's next stage asks. LOC_ARM_NONE means the navigation was performed (or, for an unknown destination,
+ * not) and the member is finished; LOC_ARM_THREW, that step 6 threw.
  *
  * §7.4.2.2's FIRST TWO CONJUNCTS ARE STRUCTURAL AT THIS CALL AND SAY SO: `documentResource` is a POST resource
  * that only §4.10.22's form submission produces, and `response` is what §7.4.2.3.1's cross-document case
@@ -827,13 +831,15 @@ static JSValue js_loc_to_string(JSContext *ctx, JSValueConst this_val, int argc,
 /* The two arms of §7.4.2.2 a Location-object navigate parks in, and the record each drives: §7.4.2.3.3's for a
    fragment destination, and navigable.h's navigate record for a cross-document one whose navigate event is owed.
    One member entry begins at most one. */
-typedef enum { LOC_ARM_NONE = 0, LOC_ARM_FRAGMENT, LOC_ARM_DOCUMENT, LOC_ARM_THREW } LocArm;
+typedef enum { LOC_ARM_NONE = 0, LOC_ARM_FRAGMENT, LOC_ARM_FRAGMENT_SANDBOX, LOC_ARM_DOCUMENT, LOC_ARM_THREW } LocArm;
 typedef struct {
     SessionHistoryFragmentNav frag;
     NavigableNavigateWork doc;
     /* §7.2.4 step 2's sourceDocument's navigable: the incumbent global object's WindowProxy, which the
-       cross-document arm's navigate runs as (owned; JS_UNDEFINED before the arm begins). */
+       cross-document arm's navigate runs as and the fragment arm's step 6 asks of (owned; JS_UNDEFINED before
+       either arm needs it). */
     JSValue source;
+    uint8_t ua_phase;   /* user_activation_transient_run's sub-sequence, for step 6 before a fragment */
 } LocNavigate;
 
 static void loc_navigate_start(LocNavigate *w)
@@ -841,6 +847,7 @@ static void loc_navigate_start(LocNavigate *w)
     session_history_fragment_nav_start(&w->frag);
     navigable_navigate_start(&w->doc);
     w->source = JS_UNDEFINED;
+    w->ua_phase = 0;
 }
 
 static void loc_navigate_visit(JSContext *ctx, LocNavigate *w, JSStepVisit *v)
@@ -873,6 +880,22 @@ static JSContext *loc_navigate_source(JSContext *ctx, const LocNavigate *w)
     return src;
 }
 
+/* §7.4.2.2 step 6 for the fragment arm loc_navigate_begin left waiting on §7.4.2.4 steps 3.2-3.3: the incumbent's
+   transient activation, asked through its realm (a fork). Answers 0 where step 6 allows the navigation, the
+   question's request code while it is outstanding, or JS_STEP_ABRUPT with step 6's SecurityError thrown. */
+static int loc_fragment_sandbox_run(JSContext *ctx, JSStepHdr *hdr, LocNavigate *w)
+{
+    JSContext *src = loc_navigate_source(ctx, w);
+    bool activated = false;
+    int r = user_activation_transient_run(src, hdr, &w->ua_phase, &activated);
+
+    if (r != 0) return r;
+    if (navigation_sandboxing_allowed_given_activation(src, activated)) return 0;
+    JS_ThrowDOMException(ctx, "SecurityError", "the navigating document is not allowed by sandboxing to navigate "
+                                               "this Location's navigable");
+    return JS_STEP_ABRUPT;
+}
+
 static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord *target,
                                  JSValueConst dest, unsigned dest_nav, const char *requested_handling)
 {
@@ -889,15 +912,25 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
     CHECK(addr != NULL, "location: the destination could not be serialized");
     /* The initiator is this realm's document (loc_assert_this_realm), which navigable_history_handling assumes. */
     history_handling = navigable_history_handling(ctx, addr, requested_handling);
-    /* Named residual. Not covered: §7.4.2.2 step 6's §7.4.2.4 for a fragment destination, which step 15 reaches
-       only after it; this arm is taken first. Next diff asks step 6 of the incumbent before routing here, with
-       its activation stage. Its absence shows as a sandboxed frame's `top.location.hash = x` changing top's URL
-       where a cross-document `top.location.href` throws SecurityError. */
+    /* §7.4.2.2 step 6 comes before step 15's fragment arm: §7.4.2.4 is asked of the incumbent's document, and a
+       refusal throws, exceptionsEnabled being true. Chrome 155.0.8059.84 throws SecurityError for
+       `top.location.hash = x` from `<iframe sandbox="allow-scripts allow-same-origin">`, with or without
+       allow-top-navigation-by-user-activation and no activation, and navigates with allow-top-navigation. */
     if (session_history_is_fragment_navigation(ctx, addr)) {
+        JSContext *src = loc_incumbent(ctx);
+        NavigationSandboxing allowed = navigation_sandboxing_allowed(src, document_window_proxy(ctx));
+
+        free(addr);
+        if (allowed == NAVIGATION_SANDBOXING_DISALLOWED) {
+            JS_ThrowDOMException(ctx, "SecurityError", "the navigating document is not allowed by sandboxing to "
+                                                       "navigate this Location's navigable");
+            return LOC_ARM_THREW;
+        }
         session_history_fragment_nav_begin(ctx, &w->frag, dest, dest_nav, history_handling,
                                            USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL);
-        free(addr);
-        return LOC_ARM_FRAGMENT;
+        if (allowed == NAVIGATION_SANDBOXING_ALLOWED) return LOC_ARM_FRAGMENT;
+        w->source = JS_DupValue(ctx, document_window_proxy(src));
+        return LOC_ARM_FRAGMENT_SANDBOX;
     }
     /* Named residual. Not covered: §7.4.2.2's cross-document arm to a destination the run computed from unknown
        input (`location.search = x`); the exploring flow keeps its document, as §7.2.2.1's window open steps keep
@@ -1136,6 +1169,8 @@ static bool loc_encoding_parse(JSContext *ctx, const char *v, size_t vlen, UrlRe
     X(LOC_NAV_COMPUTE,  "HTML §7.2.4's attribute setters and its `assign`/`replace` (the relevant-Document "   \
                         "and same origin-domain checks, and the one write into a copy of this Location's "     \
                         "url that the member is), ending at §7.2.4's Location-object navigate step 4")         \
+    X(LOC_NAV_FRAGMENT_SANDBOX, "HTML §7.4.2.2 beginning navigation step 6 for a fragment destination (§7.4.2.4 " \
+                        "steps 3.2-3.3: does the source snapshot params' has transient activation hold, §6.4.1)") \
     X(LOC_NAV_FRAGMENT, "HTML §7.4.2.2 beginning navigation step 15 (navigate to a fragment given navigable, " \
                         "url, historyHandling, userInvolvement, sourceElement, navigationAPIState and "        \
                         "navigationId — §7.4.2.3.3, whose own steps its work record names)")                  \
@@ -1276,6 +1311,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
         if (arm == LOC_ARM_THREW) return JS_STEP_ABRUPT;
         if (arm == LOC_ARM_DOCUMENT) STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
+        else if (arm == LOC_ARM_FRAGMENT_SANDBOX) STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT_SANDBOX, &w->ua_phase, NULL);
         else STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
         return JS_STEP_YIELD;
     }
@@ -1438,7 +1474,14 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
        for the next stage's request site to collect the answer of. Reaching into the record's own phases from
        here would be this file reading fields session_history.h says nobody outside it reads. */
     if (arm == LOC_ARM_DOCUMENT) STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
+    else if (arm == LOC_ARM_FRAGMENT_SANDBOX) STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT_SANDBOX, &w->ua_phase, NULL);
     else STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
+    return JS_STEP_YIELD;
+
+    STEP_ARM(LOC_NAV_FRAGMENT_SANDBOX);
+    r = loc_fragment_sandbox_run(ctx, hdr, w);
+    if (r != 0) return r;
+    STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
     return JS_STEP_YIELD;
 
     STEP_ARM(LOC_NAV_FRAGMENT);
@@ -1538,7 +1581,14 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
     if (arm == LOC_ARM_THREW) return JS_STEP_ABRUPT;
     if (arm == LOC_ARM_DOCUMENT) STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
+    else if (arm == LOC_ARM_FRAGMENT_SANDBOX) STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT_SANDBOX, &w->ua_phase, NULL);
     else STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
+    return JS_STEP_YIELD;
+
+    STEP_ARM(LOC_NAV_FRAGMENT_SANDBOX);
+    r = loc_fragment_sandbox_run(ctx, hdr, w);
+    if (r != 0) return r;
+    STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
     return JS_STEP_YIELD;
 
     STEP_ARM(LOC_NAV_FRAGMENT);
