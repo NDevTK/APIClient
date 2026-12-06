@@ -58,6 +58,7 @@ use crate::fetch::{
     origin_of_url, site_of_url,
 };
 use crate::level1::{self, Level1};
+use crate::navigation_controller::{NavigationController, NavigationId};
 use crate::notice::{
     self, Create, Effect, Open, Provision, declined, marks_ok, navigable_identity, sandbox_word,
 };
@@ -259,8 +260,12 @@ enum Then {
     Provision(Box<Provisioning>),
     /// Seats a top-level traversable's document.
     TopLevel(Box<TopLevel>),
-    /// Seats the person's top-level document in a new engine process.
-    Seed { seed: String },
+    /// Seats the person's top-level document in a new engine process: the seed, or a navigation of the person's
+    /// traversable the window's session history began.
+    Seed {
+        seed: String,
+        navigation: Option<NavigationId>,
+    },
 }
 
 /// A `navigable.create` whose load is out: what seating its document needs once the load ends.
@@ -425,24 +430,36 @@ struct PageView {
     intents: Receiver<Intent>,
     /// The chrome's state as the zone keeps it.
     shown: ChromeState,
+    /// The session history of the person's top-level traversable.
+    history: NavigationController,
 }
 
 impl PageView {
     /// The chrome's state for a top-level traversable at `address`, loading or not, handed to the chrome
-    /// thread; an edit of the omnibox ends, and the tab is titled with the address until the document's first
-    /// whole picture states its title. Named residual. Not covered: the session history's entries before and
-    /// after the current one; both history buttons are off. Next diff builds the zone's session history of the
-    /// person's traversable. How its absence would show: both buttons off after a second navigation.
+    /// thread; an edit of the omnibox ends, the history buttons show the session history's entries around the
+    /// current one, and the tab is titled with the address until the document's first whole picture states its
+    /// title.
     fn state(&mut self, address: &str, loading: bool) {
         self.shown = ChromeState {
             title: address.to_owned(),
             address: address.to_owned(),
             loading,
             crashed: false,
-            can_back: false,
-            can_forward: false,
+            can_back: self.history.can_go_back(),
+            can_forward: self.history.can_go_forward(),
             editing: None,
         };
+        self.show_state();
+    }
+
+    /// The ongoing navigation `id`'s document, at `url`, made the traversable's active one: the omnibox shows its
+    /// address, redirects included, and the history buttons the entries around it.
+    fn committed(&mut self, id: NavigationId, url: &str) {
+        self.history.finalize(id, url);
+        self.shown.title = url.to_owned();
+        self.shown.address = url.to_owned();
+        self.shown.can_back = self.history.can_go_back();
+        self.shown.can_forward = self.history.can_go_forward();
         self.show_state();
     }
 
@@ -845,12 +862,14 @@ impl Session {
     /// The person's navigation to the address `seed` they named, as a browser loads a typed address; its
     /// document is seated in an engine process of its own once the load ends.
     pub fn navigate_seed(&mut self, seed: &str) {
-        self.navigate(seed, false);
+        let navigation = self.view.as_mut().map(|v| v.history.navigate(seed));
+        self.navigate(seed, false, navigation);
     }
 
     /// The person's navigation to `address`, a reload of it where `reload` (HTML §7.4.3 Reloading and
-    /// traversing's reload pending, which its request carries as Fetch's reload-navigation flag).
-    fn navigate(&mut self, seed: &str, reload: bool) {
+    /// traversing's reload pending, which its request carries as Fetch's reload-navigation flag), as the window's
+    /// session history began it (`navigation`).
+    fn navigate(&mut self, seed: &str, reload: bool, navigation: Option<NavigationId>) {
         if let Some(v) = &mut self.view {
             v.state(seed, true);
         }
@@ -861,6 +880,7 @@ impl Session {
             id,
             Then::Seed {
                 seed: seed.to_owned(),
+                navigation,
             },
         );
     }
@@ -905,6 +925,7 @@ impl Session {
                 can_forward: false,
                 editing: None,
             },
+            history: NavigationController::new(),
         });
         self.environment.push_str(&environment);
     }
@@ -1325,7 +1346,9 @@ impl Session {
             self.chrome_intent(intent);
         }
         if let Some(address) = typed {
-            self.navigate_person(&address, false);
+            let v = self.view.as_mut().expect("tested above");
+            let id = v.history.navigate(&address);
+            self.navigate_person(&address, false, id);
         }
         let Some(v) = &mut self.view else {
             unreachable!("tested above")
@@ -1369,10 +1392,8 @@ impl Session {
     }
 
     /// The intent of the chrome's element the person clicked, validated against the state the zone showed: an
-    /// intent the shown state disables is refused, as a disabled control does nothing. Named residual. Not
-    /// covered: back and forward, which traverse the session history (HTML §7.4.3 Reloading and traversing);
-    /// the zone shows both off until it keeps the entries. Next diff builds the traversal of the person's
-    /// traversable. How its absence would show: both buttons off after a second navigation.
+    /// intent the shown state disables is refused, as a disabled control does nothing. Back and forward traverse
+    /// the session history by a delta of one (HTML §7.4.3 Reloading and traversing, from the browser UI).
     fn chrome_intent(&mut self, intent: Intent) {
         let v = self
             .view
@@ -1389,7 +1410,13 @@ impl Session {
             Intent::Forward if !v.shown.can_forward => {
                 refused("the session history has no entry after")
             }
-            Intent::Back | Intent::Forward => unreachable!("the zone shows no history entry yet"),
+            Intent::Back | Intent::Forward => {
+                let delta = if intent == Intent::Back { -1 } else { 1 };
+                let (id, url) = v.history.traverse_by_delta(delta).expect(
+                    "the zone enables a history button only over an entry its history holds",
+                );
+                self.navigate_person(&url, false, id);
+            }
             Intent::Address => {
                 if v.shown.editing.is_none() {
                     let a = v.shown.address.clone();
@@ -1401,24 +1428,28 @@ impl Session {
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
             Intent::Reload => {
                 let a = v.shown.address.clone();
-                self.navigate_person(&a, true);
+                let id = v.history.reload();
+                self.navigate_person(&a, true, id);
             }
         }
     }
 
-    /// The person's navigation of their top-level traversable to `address`, which they typed or reloaded
-    /// (`reload`): its document is seated in a new instance once the load ends, as the seed's is. Named residual.
+    /// The person's navigation of their top-level traversable to `address`, which they typed, reloaded (`reload`)
+    /// or traversed to, as its session history began it (`id`): its document is seated in a new instance once the
+    /// load ends, as the seed's is. Named residual.
     /// Not covered:
     /// the document the person leaves unloaded and destroyed (HTML §7.5.9 Unloading documents, §7.5.10 Destroying
     /// documents); it rests in its instance, no longer presented, until the session ends. Next diff builds the
     /// person's instance unloading its document and ending. How its absence would show: one resting engine
     /// process per navigation the person made, alive until the window closes.
-    fn navigate_person(&mut self, address: &str, reload: bool) {
-        if let Some(v) = &mut self.view {
-            v.root = None;
-            v.owed.clear();
-        }
-        self.navigate(address, reload);
+    fn navigate_person(&mut self, address: &str, reload: bool, id: NavigationId) {
+        let v = self
+            .view
+            .as_mut()
+            .expect("the person navigates a traversable a window shows");
+        v.root = None;
+        v.owed.clear();
+        self.navigate(address, reload, Some(id));
     }
 
     /// Whether the window presents a person's world that has not ended: it rests on the person's next act, so
@@ -1489,7 +1520,9 @@ impl Session {
                     }
                     Then::Provision(p) => self.provisioned(*p, Load::of(outcome))?,
                     Then::TopLevel(t) => self.top_level_loaded(*t, Load::of(outcome))?,
-                    Then::Seed { seed } => self.seat_seed(&seed, outcome)?,
+                    Then::Seed { seed, navigation } => {
+                        self.seat_seed(&seed, navigation, outcome)?
+                    }
                 }
             }
         }
@@ -1521,12 +1554,35 @@ impl Session {
     /// document a person names has the facts engine/top_level_facts.mjs states for one: nothing inherited, no
     /// parent, opener or container, the empty creation sandboxing flag set, no peer reference, and the arrival
     /// `observed,undriven,unpinned`. The seed's own load failing ends the session with no result, since there is
-    /// no document.
-    fn seat_seed(&mut self, seed: &str, outcome: Outcome) -> Result<(), EngineFailure> {
+    /// no document. A navigation of the window's traversable that a later one superseded seats nothing (HTML
+    /// §7.4.2.5 Aborting navigation); the ongoing one's document becomes the traversable's active one first.
+    fn seat_seed(
+        &mut self,
+        seed: &str,
+        navigation: Option<NavigationId>,
+        outcome: Outcome,
+    ) -> Result<(), EngineFailure> {
+        if let Some(id) = navigation {
+            let v = self
+                .view
+                .as_ref()
+                .expect("a window's navigation answers its view");
+            if !v.history.is_ongoing(id) {
+                eprintln!(
+                    "[host] @NAVIGATIONABORTED {}",
+                    serde_json::json!({"url": seed, "why": "superseded"})
+                );
+                return Ok(());
+            }
+        }
         let doc = pay::seed_document(seed, outcome).unwrap_or_else(|why| {
             eprintln!("[host] the session ended: {why}");
             std::process::exit(1);
         });
+        if let Some(id) = navigation {
+            let v = self.view.as_mut().expect("tested above");
+            v.committed(id, &doc.url);
+        }
         let person = pay::observed_record(pay::PERSON_ROOT_NAME, &doc.url)
             .expect("the zone's response URL is a URL");
         self.seat_root(&doc, person, false)?;

@@ -137,12 +137,15 @@ engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <ob
 
 - The chrome is a script-free document that a sandboxed chrome process draws (`host/src/chrome.rs`) from view
   state the zone hands it: one tab, whose title, loading spinner and crashed state it shows, and a toolbar with
-  reload, an address bar that edits and navigates, and back and forward buttons that stay disabled because the
-  zone keeps no session history yet.
+  reload, an address bar that edits and navigates, and back and forward buttons.
+- The zone keeps the session history of the person's tab (`host/src/navigation_controller.rs`): an entry for each
+  document the person's navigations load. Back and forward load the entry's document again, since no
+  back/forward cache keeps it.
 - In the page's area the person's primary-button clicks, typed text and keys reach their world.
 
-Not built yet: session history (back and forward), more than one tab, scrolling, resizing the window after it
-opens, a docked solver panel, and a timeline of the worlds that solving forked.
+Not built yet: session history entries that a page's own navigations make (`pushState`, fragments, links), more
+than one tab, scrolling, resizing the window after it opens, a docked solver panel, and a timeline of the worlds
+that solving forked.
 
 ## CI
 
