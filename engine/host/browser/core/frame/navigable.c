@@ -4938,10 +4938,9 @@ static bool url_matches_about_blank(JSContext *ctx, const char *url)
  * it reads as authoritative and sends the reader somewhere that does not say this. The steps below are
  * §7.2.2.1's; the choice they delegate is §7.3.1.7's. Only this block is corrected — the rest of this file's
  * §7.4 citations are a separate reading, and a sweep would be a diff nobody can check. */
-/* Where this machine rests. The navigate is the load job's to suspend, not this member's; what rests here is
-   §7.3.1.7 step 8, whose popup blocker asks §6.4.1's transient activation (a fork) and whose create consumes
-   user activation (§6.4.2), each at a stage of its own. Every entry re-derives the arguments, which the IDL
-   layer has already converted. */
+/* Where this machine rests: §7.3.1.7 step 8, whose popup blocker asks §6.4.1's transient activation (a fork) and
+   whose create consumes user activation (§6.4.2), and step 16.1's navigate event; the load is the load job's to
+   suspend. Every entry re-derives the arguments, which the IDL layer has already converted. */
 #define OPEN_STAGES(X) \
     X(OPEN_CHOOSE = IDL_STEP_FIRST, \
       "HTML §7.2.2.1 Opening and closing windows — the window open steps (the features, §7.3.1.7's rules for " \
@@ -4952,7 +4951,10 @@ static bool url_matches_about_blank(JSContext *ctx, const char *url)
       "have transient activation (§6.4.1), the popup blocker being enabled") \
     X(OPEN_CONSUME, \
       "HTML §7.3.1.7 step 8's third option — consume user activation of currentNavigable's active window " \
-      "(§6.4.2), then create a new top-level traversable")
+      "(§6.4.2), then create a new top-level traversable") \
+    X(OPEN_NAVIGATE, \
+      "HTML §7.2.2.1 step 16.1's navigate of the existing navigable, through §7.4.2.2's cross-document " \
+      "navigate event")
 enum { OPEN_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const OPEN_STEPS[] = { OPEN_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -4960,11 +4962,13 @@ typedef struct {
     JSValue result;   /* the chosen navigable's proxy (owned) */
     uint8_t noopener; /* §7.2.2.1 step 18 needs it after the navigable is made */
     uint8_t ua_phase; /* user_activation_transient_run's and _consume_run's sub-sequence */
+    NavigableNavigateWork nav;   /* step 16.1's navigate, held across the page's `navigate` listeners */
 } OpenState;
 
 static void open_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     v->val(ctx, &((OpenState *)st)->result);
+    navigable_navigate_visit(ctx, &((OpenState *)st)->nav, v);
 }
 
 static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
@@ -4989,11 +4993,17 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        two questions the next reader happened to ask. */
     bool url_is_unknown;
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
-    DCHECK(hdr->stage == OPEN_CHOOSE || hdr->stage == OPEN_ACTIVATION || hdr->stage == OPEN_CONSUME,
-           "window.open resumed at a stage OPEN_STAGES does not name");
-    if (hdr->stage == OPEN_CHOOSE) s->result = JS_UNDEFINED;
+    /* Only step 16.1's navigate consumes a resumption's value: it is the answer of a `navigate` listener call. */
+    if (hdr->stage != OPEN_NAVIGATE) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
+    DCHECK(hdr->stage == OPEN_CHOOSE || hdr->stage == OPEN_ACTIVATION || hdr->stage == OPEN_CONSUME ||
+           hdr->stage == OPEN_NAVIGATE, "window.open resumed at a stage OPEN_STAGES does not name");
+    if (hdr->stage == OPEN_CHOOSE) {
+        s->result = JS_UNDEFINED;
+        navigable_navigate_start(&s->nav);
+    }
     /* §7.2.2.1 STEP 4's ENCODING-PARSE IS WHERE THE PAGE'S VALUE BECOMES A DESTINATION, so the question asked
        here is the one §7.2.4's `href` setter asks at its own step 2, and it is asked with the same two calls
        rather than with a second mechanism beside them. What it is NOT is a second detector: solver/solve.h
@@ -5181,9 +5191,28 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
            `var w = window.open(location.hash.slice(1))` leaves `w` at about:blank for ever, so a document
            reachable ONLY through `window.open(tainted)` contributes no @H endpoints from exploration and is
            seen only when an @S candidate run substitutes real bytes at the source. */
+        /* Its navigate fires §7.4.2.2's navigate event when the navigable is this realm's own (`_self`, or
+           `_top`/`_parent` naming it), so it is driven across the page's listeners: Chrome 155 fires it inside
+           open(), with sourceElement null and userInitiated false, and open() returns the WindowProxy whether a
+           listener canceled it or not. Step 15's navigate needs no event, since a created navigable holds its
+           initial about:blank. */
         if (!url_is_null && !url_is_unknown) {
-            JSValue r = navigable_navigate(ctx, s->result, url, /*documentResource*/ NULL, /*post*/ NULL,
-                                           feat.noreferrer ? "no-referrer" : "");
+            JSValue r = JS_UNDEFINED;
+
+            if (hdr->stage != OPEN_NAVIGATE &&
+                navigable_navigate_begin(ctx, &s->nav, s->result, url, /*post*/ NULL,
+                                         feat.noreferrer ? "no-referrer" : "", "auto",
+                                         USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL, &r))
+                STEP_GOTO(hdr->stage, OPEN_NAVIGATE, NULL);
+            if (hdr->stage == OPEN_NAVIGATE) {
+                int rc = navigable_navigate_run(ctx, &s->nav, cb_result, out_cb, out_argc, &r);
+
+                if (rc != 0) {
+                    if (url) JS_FreeCString(ctx, url);
+                    if (target) JS_FreeCString(ctx, target);
+                    return rc;
+                }
+            }
             JS_FreeValue(ctx, s->result);
             s->result = r;
         }

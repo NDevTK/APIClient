@@ -1,9 +1,10 @@
 /* The cross-document navigate event document: HTML §7.4.2.2 fires a navigate event, with isSameDocument false,
    for a navigation of this document's own navigable to another document of a fetch scheme, before it fetches
-   anything; a listener that cancels it keeps the document. Three navigations, each canceled: `location.href`,
-   a script `click()` on a link, and `requestSubmit()` on a GET form. Chrome for Testing 155.0.8059.84, headless:
-   sourceElement null, the link, and the form; userInitiated false for all three; destination.sameDocument false
-   and cancelable true; and the page stays where it was. One of test_forced.c's exploring documents (its TF_DOCS
+   anything; a listener that cancels it keeps the document. Four navigations, each canceled: `location.href`,
+   a script `click()` on a link, `requestSubmit()` on a GET form, and `open(url, '_self')`. Chrome for Testing
+   155.0.8059.84, headless: sourceElement null, the link, the form, and null; userInitiated false for all four;
+   destination.sameDocument false and cancelable true; open() returns this window; and the page stays where it
+   was. One of test_forced.c's exploring documents (its TF_DOCS
    table); it ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_NAVXDOC_H
 #define ENGINE_HOST_FIXTURE_NAVXDOC_H
@@ -26,7 +27,9 @@ static const char HTML_NAVXDOC[] =
     "location.href = '/nxd/loc';"
     "document.getElementById('nxdLink').click();"
     "document.getElementById('nxdForm').requestSubmit();"
-    "setTimeout(function () { fetch('/api/nxd-done?same=' + (location.pathname === nxdPath)); }, 0);"
+    "var nxdOpened = open('/nxd/open', '_self');"
+    "setTimeout(function () { fetch('/api/nxd-done?same=' + (location.pathname === nxdPath) +"
+    "                               '&ow=' + (nxdOpened === window)); }, 0);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

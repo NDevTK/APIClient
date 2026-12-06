@@ -34191,17 +34191,18 @@ TF_UNIT void probes_loaddelay(const char *js, Probe *tab, int *n) {
 }
 
 /* The rows of the `navxdoc` document (fixture/navxdoc.h): HTML §7.4.2.2's cross-document navigate event for
-   `location.href`, a script `click()` on a link and `requestSubmit()`, with Chrome 155's members, each canceled
-   so the document stays. */
+   `location.href`, a script `click()` on a link, `requestSubmit()` and `open(url, '_self')`, with Chrome 155's
+   members, each canceled so the document stays. */
 TF_UNIT void probes_navxdoc(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *url, *src; } nav[] = {
         { "navxdoc-location", "/api/nxd-loc", "null" },
         { "navxdoc-link", "/api/nxd-link", "nxdLink" },
         { "navxdoc-form", "/api/nxd-form", "nxdForm" },
+        { "navxdoc-open", "/api/nxd-open", "null" },
     };
-    Probe rows[4];
+    Probe rows[5];
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         const char *w = NULL; int tt = 1;
 
         fold_row(&tt, &w, !!strstr(js, nav[i].url),
@@ -34221,9 +34222,11 @@ TF_UNIT void probes_navxdoc(const char *js, Probe *tab, int *n) {
                  "NOT REACHED: there is no /api/nxd-done record, so the document did not survive to its timer");
         fold_row(&tt, &w, param_value_only(js, "/api/nxd-done", "same", "true"),
                  "a canceled cross-document navigation moved the document");
-        rows[3] = (Probe){ "navxdoc-cancel", tt, "/api/nxd-done", SESS_EXPLORE, w };
+        fold_row(&tt, &w, param_value_only(js, "/api/nxd-done", "ow", "true"),
+                 "HTML §7.2.2.1 step 19: open(url, '_self') did not return this window's WindowProxy");
+        rows[4] = (Probe){ "navxdoc-cancel", tt, "/api/nxd-done", SESS_EXPLORE, w };
     }
-    probes_append(tab, n, rows, 4);
+    probes_append(tab, n, rows, 5);
 }
 
 /* The row of the `lochashbail` document (fixture/lochashbail.h): HTML §7.2.4's hash setter step 8 over a reply's
