@@ -4,6 +4,7 @@ pub mod bytestring;
 pub mod cipher_suites;
 pub mod client_hello;
 pub mod key_share;
+pub mod ssl_aead_ctx;
 pub mod ssl_config;
 pub mod tls13_enc;
 pub mod tls_record;
