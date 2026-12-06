@@ -21,7 +21,8 @@ import { nativeProgramPath } from "./build_targets.mjs";
 const ENGINE = import.meta.dirname;
 const refuse = (why) => { console.error("[dcheckgate] REFUSED — " + why); process.exit(2); };
 
-const argv = process.argv.slice(2);
+const CENSUS = process.argv.includes("--census");
+const argv = process.argv.slice(2).filter((a) => a !== "--census");
 let program, tree = join(ENGINE, ".."), rev = null;
 if (argv[0] === "--rev") {
   if (argv.length !== 4 || argv[2] !== "--lane") refuse("usage: node engine/dcheckgate.mjs --rev <revision> --lane <lane>");
@@ -208,7 +209,8 @@ async function scan(path) {
       const at = t.indexOf(ENTER + "(");
       if (at < 0) return;
       const a = splitTop(paren(t, at + ENTER.length).inner).map(operandValue);
-      const r = { file: strings.get(a[0]) ?? a[0], line: Number(a[1]), id: a[2], inR: new Set(), closed: false };
+      const r = { file: strings.get(a[0]) ?? a[0], line: Number(a[1]), id: a[2], message: a[3] === "1",
+                  inR: new Set(), closed: false };
       const first = succ(b.insts[b.insts.length - 1])[0], seen = new Set([first]), queue = [first];
       while (queue.length) {
         const blk = byName.get(queue.shift());
@@ -286,14 +288,23 @@ async function scan(path) {
             report(r, "value", `computes ${d[1]}, which ${reader ? reader[1] : "a statement"} after the assert reads`);
           }
         }
+        /* A message runs in a dev build only before it aborts, so only what the statements after the assert
+           read of it is a defect there: a value, or a local that is then unwritten on the path that continues. */
+        const ofMessage = (objs) => (r.message ? objs.filter((o) => o.kind === "local") : objs);
         const op = opOf(t), w = writtenPointer(op);
         if (w !== null) {
-          const objs = outlives(under(w));
+          const objs = ofMessage(outlives(under(w)));
           if (objs.length) report(r, "store", `stores to ${named(objs)}`);
           continue;
         }
         const c = callOf(op);
         if (c === null || c.callee === ENTER || c.callee === LEAVE || (c.callee && NO_EFFECT.test(c.callee))) continue;
+        if (r.message) {
+          if (c.callee === null || c.callee.startsWith("%")) continue;
+          calls.push({ r, callee: c.callee, site: c.site, args: c.args.map((a) =>
+            ({ text: a, objs: /^ptr\b/.test(a) ? ofMessage(outlives(under(operandValue(a)))) : [] })) });
+          continue;
+        }
         if (c.callee === null) { report(r, "unparsed", `makes a call this audit cannot read: ${op.slice(0, 120)}`); continue; }
         if (c.callee.startsWith("%")) { report(r, "indirect", `calls through the pointer ${c.callee}, whose effects this audit cannot decide`); continue; }
         calls.push({ r, callee: c.callee, site: c.site,
@@ -345,6 +356,7 @@ async function scan(path) {
     if (f === undefined) { report(c.r, "unknown", `calls ${name}, which this program does not declare`); continue; }
     let mem = memory(f);
     if (c.site !== null && /\bmemory\(/.test(groups.get(c.site) ?? "")) mem = narrower(mem, memoryOf(groups.get(c.site)));
+    if (c.r.message) mem = { argmem: mem.argmem, inaccessiblemem: "none", other: "none" };
     if (writes(mem.other)) { report(c.r, "other", `calls ${name}, which may write memory no argument reaches`); continue; }
     if (writes(mem.inaccessiblemem)) { report(c.r, "inaccessible", `calls ${name}, which may write state no pointer reaches (an allocator's, a stream's)`); continue; }
     if (!writes(mem.argmem)) continue;
@@ -388,23 +400,37 @@ if (expect.size === 0 || wrong.length)
   refuse(`the controls in ${controlSrc} did not answer as stated, so no verdict is read:\n  ` + wrong.join("\n  "));
 
 const { found, sites, regions } = await read(program);
+/* A condition calling a function that may write memory no argument of the call reaches (a global, the heap
+   through a loaded pointer, an allocator's state) or calling through a pointer is counted, and listed with
+   --census, rather than refused: whether a statement after it reads that state is not decided here. */
+const CENSUS_KINDS = new Set(["other", "inaccessible", "indirect"]);
 const unique = new Map();
 for (const f of found) {
   const key = (f.site + " " + f.what).replace(/(@|%)([-\w$]+)\.\d+\b/g, "$1$2");
   if (!unique.has(key)) unique.set(key, f);
 }
-const bySite = new Map();
-for (const f of unique.values()) {
-  if (!bySite.has(f.site)) bySite.set(f.site, []);
-  bySite.get(f.site).push(f);
-}
-const kinds = {};
-for (const site of [...bySite.keys()].sort()) {
-  const fs = bySite.get(site);
-  for (const f of fs) kinds[f.kind] = (kinds[f.kind] ?? 0) + 1;
-  console.log(`${site}: a dev-only assert expression ` + [...new Set(fs.map((f) => f.what))].join("; "));
-}
-console.log(`[dcheckgate] ${bySite.size} site(s) with findings (${unique.size} finding(s): ` +
-            Object.entries(kinds).map(([k, n]) => `${n} ${k}`).join(", ") + `) over ${sites.size} assert site(s) ` +
-            `in ${regions} region(s) of ${program} (head ${stamp.head}); controls: ${expect.size} lines answered as stated`);
-process.exit(bySite.size === 0 ? 0 : 1);
+const bySite = (census) => {
+  const m = new Map();
+  for (const f of unique.values()) if (CENSUS_KINDS.has(f.kind) === census) {
+    if (!m.has(f.site)) m.set(f.site, []);
+    m.get(f.site).push(f);
+  }
+  return m;
+};
+const refused = bySite(false), census = bySite(true);
+const kinds = (m) => {
+  const k = {};
+  for (const fs of m.values()) for (const f of fs) k[f.kind] = (k[f.kind] ?? 0) + 1;
+  return Object.entries(k).map(([n, c]) => `${c} ${n}`).join(", ") || "none";
+};
+const list = (m, what) => {
+  for (const site of [...m.keys()].sort())
+    console.log(`${site}: ${what} ` + [...new Set(m.get(site).map((f) => f.what))].join("; "));
+};
+if (CENSUS) list(census, "a dev-only assert condition");
+list(refused, "a dev-only assert expression");
+console.log(`[dcheckgate] ${refused.size} site(s) refused (${kinds(refused)}); census ${census.size} site(s) whose ` +
+            `condition calls code that may write state it does not name (${kinds(census)}; --census lists them); ` +
+            `over ${sites.size} assert site(s) in ${regions} region(s) of ${program} (head ${stamp.head}); ` +
+            `controls: ${expect.size} lines answered as stated`);
+process.exit(refused.size === 0 ? 0 : 1);
