@@ -1191,8 +1191,15 @@ static int js_window_close_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
     return JS_STEP_DONE;
 }
 
-const IdlStepDecl DOCUMENT_LIFECYCLE_CLOSE_DECL = { js_window_close_step, sizeof(WindowCloseState), NULL, NULL,
-                                                    "HTML §7.2.2.1 close()", WINDOW_CLOSE_STEPS };
+/* The state owns no value: its one byte is the activation read's cursor. */
+static void window_close_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    (void)ctx; (void)st; (void)v;
+}
+
+const IdlStepDecl DOCUMENT_LIFECYCLE_CLOSE_DECL = { js_window_close_step, sizeof(WindowCloseState),
+                                                    window_close_visit, NULL, "HTML §7.2.2.1 close()",
+                                                    WINDOW_CLOSE_STEPS };
 
 void document_lifecycle_close_traversable(JSContext *ctx)
 {
