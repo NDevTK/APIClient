@@ -95,16 +95,17 @@ JSValue dom_cow_attr_taint(lxb_dom_element_t *el, const char *name);
    attr_value_concolic. */
 JSValue dom_cow_attr_taint_ns(lxb_dom_element_t *el, const char *ns, const char *local);
 /* DOM §4.2.3 remove's per-node primitives, for core/dom/node_remove.h's machine, which runs the steps around
-   them. `_index_element` takes one element of the subtree out of `doc`'s name index while the subtree is still
-   linked, captured; `_detach` is step 7's unlink, captured, which then walks no index. Capture comes first, so
+   them. `_index_element` takes one element of the subtree rooted at `root` out of `doc`'s name index while the
+   subtree is still linked, captured when the root's unlink will be; `_detach` is step 7's unlink, captured, which then walks no index. Capture comes first, so
    a subtree a flow removes comes back on unapply; an unlink of the flow's own tree, which is not captured, gives
    the node a creation claim instead, since no tree owns it after. */
-void dom_cow_remove_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el);
+void dom_cow_remove_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el, const lxb_dom_node_t *root);
 void dom_cow_remove_detach(lxb_dom_node_t *node);
 /* DOM §4.2.3 insert's, for core/dom/node_insert.h's machine: `_link` is steps 7.2-7.3, captured, which walks no
-   index; `_index_element` then adds one element of the linked subtree to `doc`'s name index, captured. */
+   index; `_index_element` then adds one element of the subtree linked at `root` to `doc`'s name index, captured
+   when that link was. */
 void dom_cow_insert_link(lxb_dom_node_t *parent, lxb_dom_node_t *node, lxb_dom_node_t *ref);
-void dom_cow_insert_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el);
+void dom_cow_insert_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el, const lxb_dom_node_t *root);
 /* Whether the tree link or unlink in progress carries its subtree's name-index upkeep per element, so lexbor's
    tree observer walks none of it (core/dom/document_name_index.c). */
 bool dom_cow_name_index_apart(void);

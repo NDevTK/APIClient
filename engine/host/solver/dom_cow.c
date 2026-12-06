@@ -1217,26 +1217,30 @@ uint64_t dom_cow_version(void) { return g_dom_version; }
 static int g_dom_index_apart;
 bool dom_cow_name_index_apart(void) { return g_dom_index_apart > 0; }
 
-void dom_cow_remove_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el) {
+/* A kind-9 entry undoes its element's upkeep where the unapply undoes the link that carried it. A link the delta does
+   not capture (the subtree root, its parent and the tree's root all the flow's own, dom_link_is_flows) is not
+   undone, so its subtree's upkeep is not recorded either: the index keeps describing the tree the unapply leaves. */
+static void dom_index_element_push(lxb_dom_document_t *doc, lxb_dom_element_t *el, const lxb_dom_node_t *root,
+                                   int sign) {
     DomUndo u;
 
-    if (!document_name_index_element(doc, el, -1) || !g_dom_capture) return;
+    DCHECK(root != NULL && root->parent != NULL,
+           "a subtree's name-index upkeep was recorded with its root out of every tree — the insert asks after its "
+           "link and the removal before its unlink, so the root's own link is what the capture decided");
+    if (!g_dom_capture || dom_cow_link_is_flows(root->parent, root)) return;
     memset(&u, 0, sizeof u);
     dom_capture_begin();
-    u.kind = 9; u.el = el; u.index_doc = doc; u.sign = -1;
+    u.kind = 9; u.el = el; u.index_doc = doc; u.sign = sign;
     dom_undo_push(u);
     dom_capture_end();
 }
 
-void dom_cow_insert_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el) {
-    DomUndo u;
+void dom_cow_remove_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el, const lxb_dom_node_t *root) {
+    if (document_name_index_element(doc, el, -1)) dom_index_element_push(doc, el, root, -1);
+}
 
-    if (!document_name_index_element(doc, el, +1) || !g_dom_capture) return;
-    memset(&u, 0, sizeof u);
-    dom_capture_begin();
-    u.kind = 9; u.el = el; u.index_doc = doc; u.sign = +1;
-    dom_undo_push(u);
-    dom_capture_end();
+void dom_cow_insert_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el, const lxb_dom_node_t *root) {
+    if (document_name_index_element(doc, el, +1)) dom_index_element_push(doc, el, root, +1);
 }
 
 void dom_cow_insert_link(lxb_dom_node_t *parent, lxb_dom_node_t *node, lxb_dom_node_t *ref) {

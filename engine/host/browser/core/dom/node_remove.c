@@ -75,7 +75,7 @@ int node_remove_run(JSContext *ctx, JSStepHdr *hdr, NodeRemoveState *s, int base
         if (s->cursor) {
             DCHECK(s->node->parent == s->parent, "§4.2.3 remove's subtree left its parent before step 7");
             if (s->cursor->type == LXB_DOM_NODE_TYPE_ELEMENT)
-                dom_cow_remove_index_element(s->index_doc, lxb_dom_interface_element(s->cursor));
+                dom_cow_remove_index_element(s->index_doc, lxb_dom_interface_element(s->cursor), s->node);
             thread_work_charge(THREAD_WORK_DOM_WALK, 1);
             s->cursor = node_next_in(s->cursor, s->node);
             return JS_STEP_YIELD;

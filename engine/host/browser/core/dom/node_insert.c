@@ -208,7 +208,7 @@ int node_insert_run(JSContext *ctx, JSStepHdr *hdr, NodeInsertState *s, int base
         if (s->cursor) {
             DCHECK(s->node->parent == s->parent, "§4.2.3 insert's subtree left its parent during the index upkeep");
             if (s->cursor->type == LXB_DOM_NODE_TYPE_ELEMENT)
-                dom_cow_insert_index_element(s->index_doc, lxb_dom_interface_element(s->cursor));
+                dom_cow_insert_index_element(s->index_doc, lxb_dom_interface_element(s->cursor), s->node);
             thread_work_charge(THREAD_WORK_DOM_WALK, 1);
             s->cursor = node_next_in(s->cursor, s->node);
             return JS_STEP_YIELD;
