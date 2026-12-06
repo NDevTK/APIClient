@@ -1,21 +1,16 @@
 #!/usr/bin/env node
-/* A dev-only assert expression that writes. A release build does not evaluate a DCHECK's or DCHECKF's condition
-   and message or a DFAILF's arguments (check.h), so what they write a release build never writes, and a value
-   read after one is uncomputed there. This gate reads the program engine/build.mjs `native audit` compiles:
-   every engine source in check.h's audit regime, where each such expression is an IR region between two
-   marker calls, linked into one module whose functions LLVM's function-attrs has given inferred memory effects.
-   A region is reported when it stores to memory that outlives it, computes a value read after it, or calls a
-   function whose inferred effects write anything but memory the region itself made and nothing else reads: a
-   global, the heap, or a pointer argument whose parameter is not readonly. An indirect call and a callee the
-   program does not define are reported too, as not decidable here. A finding is fixed by making the
-   computation a statement and asserting its result.
-   Floor: the native configuration only (a `__EMSCRIPTEN__` arm is not compiled), and `#if APICLIENT_DEV`
-   statements outside an assert are not regions. Every run first reads the control unit
-   (engine/tests/dcheckgate_control.c) and refuses its verdict unless every positive line is reported and no
-   negative line is.
-   Usage: node engine/dcheckgate.mjs [<audit program>], defaulting to this tree's installed one; or
-   node engine/dcheckgate.mjs --rev <revision> --lane <lane>, which freezes the revision, builds its audit
-   program in that lane's build slot (engine/frozen_snapshot.sh) and reads it.
+/* A dev-only assert expression that writes. Release does not evaluate a DCHECK's or DCHECKF's condition and message
+   or a DFAILF's arguments (check.h), so what they write release never writes. This reads the program engine/build.mjs
+   `native audit` compiles: each such expression an IR region between two markers (quickjs-dcheck-audit.h), in one
+   module whose functions carry LLVM function-attrs' inferred memory effects. A region is reported when it stores to
+   memory that outlives it, computes a value read after it, or calls a function that may write a global, the heap,
+   an allocator's state, or through a non-readonly pointer argument to memory that outlives it; an indirect call and
+   an undeclared callee are reported as undecidable. Fix: make the computation a statement and assert its result.
+   Floor: the native configuration only (no `__EMSCRIPTEN__` arm), and `#if APICLIENT_DEV` statements are no region.
+   Each run first reads engine/tests/dcheckgate_control.c and refuses its verdict unless every positive line is
+   reported and no negative line is.
+   Usage: node engine/dcheckgate.mjs [<audit program>], defaulting to this tree's installed one; or --rev <revision>
+   --lane <lane>, which freezes the revision, builds its audit program in that lane's slot and reads it.
    Exit 0 with no finding, 1 with findings, 2 when the instrument or its input is refused. */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
