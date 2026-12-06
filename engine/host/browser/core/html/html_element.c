@@ -51,6 +51,7 @@
 #include "core/dom/node.h"
 #include "core/dom/document.h"   /* §8.1.8.1 step 3's active document and step 4's relevant global object */
 #include "core/frame/window.h"   /* §8.1.8.1 step 3.1's Window arm */
+#include "core/frame/window_proxy.h"   /* …reached as its WindowProxy */
 #include "core/scripting.h"   /* §8.1.8.1 step 3.2, §8.1.3.4's predicate over step 3.1's document */
 #include "core/dom/element.h"
 #include "core/dom/dom_token_list.h"
@@ -939,12 +940,18 @@ static JSValue eh_form_owner(JSContext *ctx, JSValueConst target)
 
 /* Step 3.2's condition over step 3.1's `document`: the element's node document, or the Window's associated
    Document, which is its realm's. For a Document it is exactly §8.1.3.4's platform-object predicate, since a
-   Document with a browsing context has its own Window as its relevant global. */
+   Document with a browsing context has its own Window as its relevant global. A Window reached as its
+   WindowProxy (an IDL getter's unsubstituted receiver) is the proxy's active Window, held in this agent. */
 static bool eh_scripts_refused(JSContext *ctx, JSValueConst target)
 {
     lxb_dom_node_t *n = node_of(target);
 
-    if (n == NULL) {
+    if (n == NULL && window_proxy_is(target)) {
+        DCHECK(!window_proxy_is_remote(target),
+               "§8.1.8.1 step 3.1 was asked of a WindowProxy whose active Window a peer instance holds — a raw "
+               "uncompiled handler is set by a content attribute in this agent's tree");
+        n = node_of(document_object(window_proxy_realm(ctx, target)));
+    } else if (n == NULL) {
         DCHECK(window_is(target), "§8.1.8.1 step 3.1 was asked of a target that is neither an element nor a Window");
         n = node_of(document_object(realm_of_global(ctx, target)));
     } else {
