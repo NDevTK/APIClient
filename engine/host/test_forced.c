@@ -2883,6 +2883,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gridcontain.h"
 #include "fixture/buttonlayout.h"
 #include "fixture/colwrap.h"
+#include "fixture/flexcolcb.h"
 #include "fixture/ioclip.h"
 #include "fixture/floatlogical.h"
 #include "fixture/floatkeywords.h"
@@ -3963,6 +3964,7 @@ TF_DOCS[] = {
     { "gridcontain", HTML_GRIDCONTAIN },
     { "buttonlayout", HTML_BUTTONLAYOUT },
     { "colwrap", HTML_COLWRAP },
+    { "flexcolcb", HTML_FLEXCOLCB },
     { "ioclip", HTML_IOCLIP },
     { "floatlogical", HTML_FLOATLOGICAL },
     { "floatkeywords", HTML_FLOATKEYWORDS },
@@ -26761,6 +26763,33 @@ TF_UNIT void probes_floatkeywords(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `flexcolcb` document (fixture/flexcolcb.h): a column flex item's block child's clientWidth, its
+   border box width and left, and the item's; Chrome for Testing 155.0.8059.84 gives every value they expect. */
+TF_UNIT void probes_flexcolcb(const char *js, Probe *tab, int *n) {
+    static const struct { const char *key, *want, *why; } ROWS[] = {
+        { "a", "70_70_0_140_0", "a `flex-start` item's fit-content width is not its child's percentage basis" },
+        { "b", "50_50_0_100_0", "a `flex-start` item's fit-content width is not capped by the available space" },
+        { "c", "70_70_80_140_80", "an `align-self: center` item is not fit-content and centred" },
+        { "d", "70_70_160_140_160", "an `auto` left margin does not keep the item fit-content at the end" },
+        { "e", "150_150_0_300_0", "a stretched item is not the line's cross size" },
+        { "f", "65_65_0_130_0", "a multi-line stretched item is not its line's stretched cross size" },
+        { "g", "85_85_130_170_130", "the second line is not after the first's stretched cross size" },
+        { "k", "40_40_0_80_0", "a multi-line `flex-start` item is not its max-content width" },
+        { "l", "60_60_130_120_130", "a multi-line `flex-start` item is not on its stretched line" },
+    };
+    const char *cb_why = NULL; int cb_tt = !!strstr(js, "\"/api/flexcolcb\"");
+    unsigned i;
+
+    fold_row(&cb_tt, &cb_why, cb_tt,
+             "NOT REACHED: there is no /api/flexcolcb record at all, so the document aborted before its fetch");
+    for (i = 0; i < COUNTOF(ROWS); i++)
+        fold_row(&cb_tt, &cb_why, param_value_is(js, "/api/flexcolcb", ROWS[i].key, ROWS[i].want), ROWS[i].why);
+    const Probe rows[] = {
+        { "flex-column-item-cb", cb_tt, "/api/flexcolcb", SESS_EXPLORE, cb_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `colwrap` document (fixture/colwrap.h): each multi-line column flex container's border box in
    the viewport, WxH@X_Y; Chrome for Testing 155.0.8059.84 gives every value they expect. */
 TF_UNIT void probes_colwrap(const char *js, Probe *tab, int *n) {
@@ -41481,6 +41510,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_gridcontain);
     PROBES_DOC(probes_buttonlayout);
     PROBES_DOC(probes_colwrap);
+    PROBES_DOC(probes_flexcolcb);
     PROBES_DOC(probes_ioclip);
     PROBES_DOC(probes_floatlogical);
     PROBES_DOC(probes_floatkeywords);

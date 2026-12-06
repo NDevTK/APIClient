@@ -2246,7 +2246,8 @@ bool used_value_width_ask(lxb_dom_element_t *el)
     case UV_BOX_ITEM: {
         /* A grid item's width is its column's, whose operands are every item's intrinsic sizes, and a fit-content
            item's `auto` width reads its own too; a `row` flex item's is its line's §9.7 used main size
-           (`uv_flex_item_main_size`), whose operands are its siblings'. */
+           (`uv_flex_item_main_size`), whose operands are its siblings'; a `column` flex item's `auto` width is
+           css-flexbox-1 §9.4 step 11's cross size (`flex_cross_size_used_item_cross`). */
         lxb_dom_element_t *grid = uv_grid_item_container(el), *flex;
 
         if (grid != NULL)
@@ -2254,7 +2255,10 @@ bool used_value_width_ask(lxb_dom_element_t *el)
                    (!uv_len_is_auto(width) || !uv_grid_item_fits_content(el, grid, false) ||
                     intrinsic_inline_sizes_ask(el));
         flex = uv_flex_item_container(el, UV_BOX_ITEM);
-        return flex == NULL || flex_container_axis_is_vertical(flex, FLEX_AXIS_MAIN) || flex_line_lines_ask(flex);
+        if (flex == NULL) return true;
+        if (flex_container_axis_is_vertical(flex, FLEX_AXIS_MAIN))
+            return !uv_len_is_auto(width) || flex_cross_size_used_item_cross_ask(flex, el);
+        return flex_line_lines_ask(flex);
     }
     case UV_BOX_INLINE:
     case UV_BOX_BLOCK_FLOW:
@@ -5189,11 +5193,12 @@ static bool uv_operands_ask(lxb_dom_element_t *el, bool vertical)
         table_grid_release(&grid);
         if (!ready) return false;
     }
-    /* A flex item's length on its container's cross axis is its line's where it stretches (css-flexbox-1 §9.4
+    /* A flex item's height on its container's cross axis is its line's where it stretches (css-flexbox-1 §9.4
        step 11): the container's inner cross size for a single line, and for several, step 8's measurement of
        every member of every line; otherwise step 7's hypothetical cross size, which reads none of the
-       container's cross-axis lengths (`flex_cross_size_used_item_cross_ask` asks each arm's own). */
-    if (uv_flex_item_cross_axis(el, uv_box_kind(el), vertical) &&
+       container's cross-axis lengths (`flex_cross_size_used_item_cross_ask` asks each arm's own). A cross-axis
+       width is asked with every width on the chain, by `used_value_width_ask`. */
+    if (vertical && uv_flex_item_cross_axis(el, uv_box_kind(el), true) &&
         !flex_cross_size_used_item_cross_ask(uv_flex_item_container(el, UV_BOX_ITEM), el))
         return false;
     /* A flex item's length on its container's main axis is its line's css-flexbox-1 §9.7 used main size
