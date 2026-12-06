@@ -266,6 +266,9 @@ lxb_css_value_integer_type_sr(const lxb_css_value_integer_type_t *num,
         case LXB_CSS_VALUE__INTEGER:
             return lxb_css_value_integer_sr(&num->integer, cb, ctx);
 
+        case LXB_CSS_VALUE__MATH:
+            return lxb_css_math_serialize(num->math, cb, ctx);
+
         default:
             return lxb_css_value_serialize(num->type, cb, ctx);
     }

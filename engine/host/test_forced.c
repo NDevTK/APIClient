@@ -46279,6 +46279,9 @@ TF_UNIT void css_math_property_selftest(void)
         { LXB_CSS_PROPERTY_FLEX_GROW, "calc(1px)", NULL, "§10.9: a <length> matches no <number>" },
         { LXB_CSS_PROPERTY_FLEX_SHRINK, "calc(50%)", NULL, "§10.9: a <percentage> matches no <number>" },
         { LXB_CSS_PROPERTY_STROKE_MITERLIMIT, "calc(1 + 1s)", NULL, "§10.9: a sum of a number and a time is failure" },
+        { LXB_CSS_PROPERTY_ORDER, "calc(2)", "calc(2)", "an <integer> row reads a math function" },
+        { LXB_CSS_PROPERTY_Z_INDEX, "calc(-3)", "calc(-3)", "z-index's <integer> reads a math function" },
+        { LXB_CSS_PROPERTY_Z_INDEX, "calc(1px)", NULL, "§10.9: a <length> matches no <integer>" },
     };
     size_t i;
 

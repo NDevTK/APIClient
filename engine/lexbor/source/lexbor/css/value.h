@@ -92,9 +92,15 @@ typedef struct {
 }
 lxb_css_value_number_type_t;
 
+/* `type` is LXB_CSS_VALUE__MATH where the value is a math function typed in the <integer> context (§10.9: it
+   rounds as it resolves), whose tree `math` is and lives in the declaration's memory. */
 typedef struct {
-    lxb_css_value_type_t    type;
-    lxb_css_value_integer_t integer;
+    lxb_css_value_type_t type;
+
+    union {
+        lxb_css_value_integer_t  integer;
+        struct lxb_css_math_node *math;
+    };
 }
 lxb_css_value_integer_type_t;
 

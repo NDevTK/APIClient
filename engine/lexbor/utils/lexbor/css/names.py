@@ -124,7 +124,7 @@ styles = {
         "initial": "&(lxb_css_property_display_t) {.a = LXB_CSS_DISPLAY_INLINE, .b = LXB_CSS_PROPERTY__UNDEF, .c = LXB_CSS_PROPERTY__UNDEF}"
     },
 
-    "order": {"values": ["_integer"], "initial": "&(lxb_css_property_order_t) {.type = LXB_CSS_ORDER__INTEGER, .integer = {.num = 0}}"},
+    "order": {"values": ["_integer", "_math"], "initial": "&(lxb_css_property_order_t) {.type = LXB_CSS_ORDER__INTEGER, .integer = {.num = 0}}"},
     "visibility": {"values": ["visible", "hidden", "collapse"], "initial": "&(lxb_css_property_visibility_t) {.type = LXB_CSS_VISIBILITY_VISIBLE}"},
 
     # https://drafts.csswg.org/css-sizing-3/
@@ -318,7 +318,7 @@ styles = {
 
     # https://drafts.csswg.org/css2/#z-index
 
-    "z-index": {"values": ["auto", "_integer"], "initial": "&(lxb_css_property_z_index_t) {.type = LXB_CSS_Z_INDEX_AUTO}"},
+    "z-index": {"values": ["auto", "_integer", "_math"], "initial": "&(lxb_css_property_z_index_t) {.type = LXB_CSS_Z_INDEX_AUTO}"},
 
     # https://drafts.csswg.org/css-writing-modes/
 

@@ -1234,7 +1234,8 @@ enum {
 typedef unsigned int lxb_css_opacity_type_t;
 
 enum {
-    LXB_CSS_ORDER__INTEGER = LXB_CSS_VALUE__INTEGER
+    LXB_CSS_ORDER__INTEGER = LXB_CSS_VALUE__INTEGER,
+    LXB_CSS_ORDER__MATH    = LXB_CSS_VALUE__MATH
 };
 typedef unsigned int lxb_css_order_type_t;
 
@@ -1625,7 +1626,8 @@ typedef unsigned int lxb_css_writing_mode_type_t;
 
 enum {
     LXB_CSS_Z_INDEX_AUTO     = LXB_CSS_VALUE_AUTO,
-    LXB_CSS_Z_INDEX__INTEGER = LXB_CSS_VALUE__INTEGER
+    LXB_CSS_Z_INDEX__INTEGER = LXB_CSS_VALUE__INTEGER,
+    LXB_CSS_Z_INDEX__MATH    = LXB_CSS_VALUE__MATH
 };
 typedef unsigned int lxb_css_z_index_type_t;
 
