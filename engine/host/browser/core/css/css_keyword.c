@@ -135,13 +135,12 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
     /* css-sizing-3 §3.3 "Box Edges for Sizing: the box-sizing property": `content-box | border-box`. */
     case CSS_KEYWORDS_BOX_SIZING:
         return k == CSS_KEYWORD_CONTENT_BOX || k == CSS_KEYWORD_BORDER_BOX;
-    /* css-page-floats-3 §4 "The clear property": `inline-start | inline-end | block-start | block-end | left |
-       right | top | bottom | both-inline | both-block | both | none`. */
+    /* CSS 2 §9.5.2 "Controlling flow next to floats: the clear property"'s `none | left | right | both` and
+       css-logical-1 §2.2 "Flow-Relative Values for the float and clear Properties"' `inline-start | inline-end`:
+       Chrome 155's set, lexbor's `clear` row (names.py states the measurement). */
     case CSS_KEYWORDS_CLEAR:
-        return k == CSS_KEYWORD_INLINE_START || k == CSS_KEYWORD_INLINE_END || k == CSS_KEYWORD_BLOCK_START ||
-               k == CSS_KEYWORD_BLOCK_END || k == CSS_KEYWORD_LEFT || k == CSS_KEYWORD_RIGHT ||
-               k == CSS_KEYWORD_TOP || k == CSS_KEYWORD_BOTTOM || k == CSS_KEYWORD_BOTH_INLINE ||
-               k == CSS_KEYWORD_BOTH_BLOCK || k == CSS_KEYWORD_BOTH || k == CSS_KEYWORD_NONE;
+        return k == CSS_KEYWORD_INLINE_START || k == CSS_KEYWORD_INLINE_END || k == CSS_KEYWORD_LEFT ||
+               k == CSS_KEYWORD_RIGHT || k == CSS_KEYWORD_BOTH || k == CSS_KEYWORD_NONE;
     /* css-backgrounds-3 §3.3 "Line Thickness: the border-width properties": `<line-width> = <length [0,∞]> |
        thin | medium | thick`. */
     case CSS_KEYWORDS_LINE_WIDTH:

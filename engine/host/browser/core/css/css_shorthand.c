@@ -2465,11 +2465,11 @@ bool css_shorthand_complete_for(const char *longhand)
          clear — NO shorthand in CSS sets it. CSS 2.1 §9.5.2 "Controlling flow next to floats: the 'clear'
            property" declares it as a standalone property with its own `Value:`, `Initial:` and `Computed
            value:` lines, and CSS 2.1 states no container over it; CSS Page Floats 3 redeclares the same
-           property name with a wider keyword set and adds no shorthand either. It shares its section's
+           property name and adds no shorthand either. It shares its section's
            subject with `float` and its name with nothing — CSS 2.1 §9.5.1 "Positioning the float: the
            'float' property" declares `float` separately, and the two are siblings rather than longhands of
            anything. IT IS IN lexbor's PROPERTY REGISTRY
-           (`LXB_CSS_PROPERTY_CLEAR`, initial `LXB_CSS_CLEAR_NONE`), so the row is what lets a declaration
+           (`LXB_CSS_PROPERTY_CLEAR`, initial `none`), so the row is what lets a declaration
            the cascade already carries be READ as a computed value;
          the four margins — `margin` is the only shorthand that sets them (CSS 2.1 §8.3; the logical
            `margin-block`/`margin-inline` set the logical longhands, which are different properties);

@@ -39,8 +39,6 @@
     X(BLOCK_END,   "block-end")            \
     X(LEFT,        "left")                 \
     X(RIGHT,       "right")                \
-    X(BOTH_INLINE, "both-inline")          \
-    X(BOTH_BLOCK,  "both-block")           \
     X(BOTH,        "both")                 \
     X(THIN,        "thin")                 \
     X(MEDIUM,      "medium")               \

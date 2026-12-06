@@ -2885,6 +2885,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/colwrap.h"
 #include "fixture/ioclip.h"
 #include "fixture/floatlogical.h"
+#include "fixture/floatkeywords.h"
 #include "fixture/floatbfc.h"
 #include "fixture/floatreplaced.h"
 #include "fixture/floattable.h"
@@ -3964,6 +3965,7 @@ TF_DOCS[] = {
     { "colwrap", HTML_COLWRAP },
     { "ioclip", HTML_IOCLIP },
     { "floatlogical", HTML_FLOATLOGICAL },
+    { "floatkeywords", HTML_FLOATKEYWORDS },
     { "floatbfc", HTML_FLOATBFC },
     { "floatreplaced", HTML_FLOATREPLACED },
     { "floattable", HTML_FLOATTABLE },
@@ -26733,6 +26735,32 @@ TF_UNIT void probes_floatlogical(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `floatkeywords` document (fixture/floatkeywords.h): computed and inline `float` and `clear` and
+   the box's offset; Chrome for Testing 155.0.8059.84 gives every value they expect. */
+TF_UNIT void probes_floatkeywords(const char *js, Probe *tab, int *n) {
+    static const struct { const char *key, *want, *why; } ROWS[] = {
+        { "a", "none_none_-_-_0_0", "`float: block-start` was not dropped" },
+        { "b", "none_none_-_-_0_10", "`float: snap-block(10px)` was not dropped" },
+        { "c", "none_none_-_-_0_20", "`float: top` was not dropped" },
+        { "e", "none_none_-_-_0_30", "`clear: block-end` was not dropped" },
+        { "f", "none_none_-_-_0_40", "`clear: both-inline` was not dropped" },
+        { "g", "none_inline-start_-_inline-start_0_50", "`clear: inline-start` does not read back" },
+        { "h", "none_inline-end_-_inline-end_0_60", "`clear: INLINE-END` does not read back lower-cased" },
+    };
+    const char *fk_why = NULL; int fk_tt = !!strstr(js, "\"/api/floatkeywords\"");
+    unsigned i;
+
+    fold_row(&fk_tt, &fk_why, fk_tt,
+             "NOT REACHED: there is no /api/floatkeywords record at all, so the document aborted before its fetch");
+    for (i = 0; i < COUNTOF(ROWS); i++)
+        fold_row(&fk_tt, &fk_why, param_value_is(js, "/api/floatkeywords", ROWS[i].key, ROWS[i].want),
+                 ROWS[i].why);
+    const Probe rows[] = {
+        { "float-chrome-keywords", fk_tt, "/api/floatkeywords", SESS_EXPLORE, fk_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `colwrap` document (fixture/colwrap.h): each multi-line column flex container's border box in
    the viewport, WxH@X_Y; Chrome for Testing 155.0.8059.84 gives every value they expect. */
 TF_UNIT void probes_colwrap(const char *js, Probe *tab, int *n) {
@@ -41455,6 +41483,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_colwrap);
     PROBES_DOC(probes_ioclip);
     PROBES_DOC(probes_floatlogical);
+    PROBES_DOC(probes_floatkeywords);
     PROBES_DOC(probes_floatbfc);
     PROBES_DOC(probes_floatreplaced);
     PROBES_DOC(probes_floattable);

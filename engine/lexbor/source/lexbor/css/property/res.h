@@ -87,6 +87,15 @@ static const uintptr_t lxb_css_property_caption_side_keywords[2] = {
     LXB_CSS_VALUE_BOTTOM
 };
 
+static const uintptr_t lxb_css_property_clear_keywords[6] = {
+    LXB_CSS_VALUE_LEFT,
+    LXB_CSS_VALUE_RIGHT,
+    LXB_CSS_VALUE_BOTH,
+    LXB_CSS_VALUE_NONE,
+    LXB_CSS_VALUE_INLINE_START,
+    LXB_CSS_VALUE_INLINE_END
+};
+
 static const uintptr_t lxb_css_property_fill_rule_keywords[2] = {
     LXB_CSS_VALUE_NONZERO,
     LXB_CSS_VALUE_EVENODD
@@ -95,6 +104,14 @@ static const uintptr_t lxb_css_property_fill_rule_keywords[2] = {
 static const uintptr_t lxb_css_property_flex_flow_longhands[2] = {
     LXB_CSS_PROPERTY_FLEX_DIRECTION,
     LXB_CSS_PROPERTY_FLEX_WRAP
+};
+
+static const uintptr_t lxb_css_property_float_keywords[5] = {
+    LXB_CSS_VALUE_LEFT,
+    LXB_CSS_VALUE_RIGHT,
+    LXB_CSS_VALUE_NONE,
+    LXB_CSS_VALUE_INLINE_START,
+    LXB_CSS_VALUE_INLINE_END
 };
 
 static const uintptr_t lxb_css_property_font_kerning_keywords[3] = {
@@ -353,9 +370,10 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
      &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_TOP}, NULL, 0, NULL, NULL,
      lxb_css_property_caption_side_keywords, 2},
-    {(lxb_char_t *) "clear", 5, LXB_CSS_PROPERTY_CLEAR, lxb_css_property_state_clear,
-     lxb_css_property_clear_create, lxb_css_property_clear_destroy, lxb_css_property_clear_serialize,
-     &(lxb_css_property_clear_t) {.type = LXB_CSS_CLEAR_NONE}, NULL, 0, NULL, NULL, NULL, 0},
+    {(lxb_char_t *) "clear", 5, LXB_CSS_PROPERTY_CLEAR, lxb_css_property_state__keyword,
+     lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
+     &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}, NULL, 0, NULL, NULL,
+     lxb_css_property_clear_keywords, 6},
     {(lxb_char_t *) "color", 5, LXB_CSS_PROPERTY_COLOR, lxb_css_property_state_color,
      lxb_css_property_color_create, lxb_css_property_color_destroy, lxb_css_property_color_serialize,
      &(lxb_css_value_color_t) {.type = LXB_CSS_COLOR_CANVASTEXT}, NULL, 0, NULL, NULL, NULL, 0},
@@ -406,9 +424,10 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
     {(lxb_char_t *) "flex-wrap", 9, LXB_CSS_PROPERTY_FLEX_WRAP, lxb_css_property_state_flex_wrap,
      lxb_css_property_flex_wrap_create, lxb_css_property_flex_wrap_destroy, lxb_css_property_flex_wrap_serialize,
      &(lxb_css_property_flex_wrap_t) {.type = LXB_CSS_FLEX_WRAP_NOWRAP}, NULL, 0, NULL, NULL, NULL, 0},
-    {(lxb_char_t *) "float", 5, LXB_CSS_PROPERTY_FLOAT, lxb_css_property_state_float,
-     lxb_css_property_float_create, lxb_css_property_float_destroy, lxb_css_property_float_serialize,
-     &(lxb_css_property_float_t) {.type = LXB_CSS_FLOAT_NONE}, NULL, 0, NULL, NULL, NULL, 0},
+    {(lxb_char_t *) "float", 5, LXB_CSS_PROPERTY_FLOAT, lxb_css_property_state__keyword,
+     lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
+     &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}, NULL, 0, NULL, NULL,
+     lxb_css_property_float_keywords, 5},
     {(lxb_char_t *) "font-family", 11, LXB_CSS_PROPERTY_FONT_FAMILY, lxb_css_property_state_font_family,
      lxb_css_property_font_family_create, lxb_css_property_font_family_destroy, lxb_css_property_font_family_serialize,
      NULL, NULL, 0, NULL, NULL, NULL, 0},

@@ -271,10 +271,12 @@ styles = {
     # float-defer and float-offset, nor css-exclusions' wrap-flow and wrap-through (CSS.supports false, no style
     # member; css8-chrome/fd-chrome155.txt), so lexbor has no row for them.
 
-    "float": {"values": ["block-start", "block-end", "inline-start", "inline-end", "snap-block", "start", "end", "near", "snap-inline", "left", "right", "top", "bottom", "none"], "initial": "&(lxb_css_property_float_t) {.type = LXB_CSS_FLOAT_NONE}"},
-    # CSS 2 §9.5.2 "Controlling flow next to floats: the clear property" has `both`, which css-page-floats'
-    # `clear` does not; the two value sets are not nested, so `both` is kept beside the draft's.
-    "clear": {"values": ["inline-start", "inline-end", "block-start", "block-end", "left", "right", "top", "bottom", "none", "both"], "initial": "&(lxb_css_property_clear_t) {.type = LXB_CSS_CLEAR_NONE}"},
+    # css-logical-1 §2.2 "Flow-Relative Values for the float and clear Properties" over CSS 2 §9.5.1 and §9.5.2.
+    # A measured difference from css-page-floats: Chrome 155.0.8059.84 parses `float` as `left | right | none |
+    # inline-start | inline-end` and `clear` as those and `both`, and refuses the draft's block-axis, snap and
+    # top/bottom values (CSS.supports false; css8-chrome/fl-chrome155.txt).
+    "float": {"values": ["left", "right", "none", "inline-start", "inline-end"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
+    "clear": {"values": ["left", "right", "both", "none", "inline-start", "inline-end"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
 
 
     # Keyword rows: each `Value:` line is one keyword; they share lxb_css_property_state__keyword.

@@ -493,7 +493,7 @@ bool used_value_width_is_definite(lxb_dom_element_t *el);
 lxb_dom_element_t *used_value_containing_block_mode_element(lxb_dom_element_t *el);
 
 /* That element's `direction`, true for `rtl`: which line-relative side (css-writing-modes-4 §6.3) is the
-   inline-start one, in any writing mode, as css-page-floats-3's `clear: inline-start` reads it. */
+   inline-start one, in any writing mode, as css-logical-1 §2.2's `float` and `clear` values read it. */
 bool used_value_containing_block_is_rtl(lxb_dom_element_t *el);
 
 /* Whether `el`'s containing block ends, on the physical axis `vertical`, at that axis's leading side (top or

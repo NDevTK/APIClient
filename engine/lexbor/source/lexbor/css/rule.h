@@ -184,8 +184,6 @@ struct lxb_css_rule_declaration {
         lxb_css_property_font_stretch_t          *font_stretch;
         lxb_css_property_font_style_t            *font_style;
         lxb_css_property_font_size_t             *font_size;
-        lxb_css_property_float_t                 *floatp;
-        lxb_css_property_clear_t                 *clear;
         lxb_css_property_flex_direction_t        *flex_direction;
         lxb_css_property_flex_wrap_t             *flex_wrap;
         lxb_css_property_flex_flow_t             *flex_flow;

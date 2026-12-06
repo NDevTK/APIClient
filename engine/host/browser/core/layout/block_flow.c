@@ -1863,24 +1863,17 @@ bool block_flow_clear_sides(lxb_dom_element_t *el, bool *left, bool *right)
     char nbuf[160];
 
     *left = *right = false;
-    /* The computed value is css-page-floats-3 §4's set. `inline-start` and `inline-end` are `left` and `right`
-       under the containing block's `direction`; the block-axis values clear only page floats, of which a CSS 2
-       float is none, so like `none` they clear nothing here. */
+    /* `inline-start` and `inline-end` are `left` and `right` under the containing block's `direction`
+       (css-logical-1 §2.2 "Flow-Relative Values for the float and clear Properties"). */
     switch (css_computed_keyword(el, "clear")) {
     case CSS_KEYWORD_LEFT:         *left = true; break;
     case CSS_KEYWORD_RIGHT:        *right = true; break;
-    case CSS_KEYWORD_BOTH:
-    case CSS_KEYWORD_BOTH_INLINE:  *left = *right = true; break;
+    case CSS_KEYWORD_BOTH:         *left = *right = true; break;
     case CSS_KEYWORD_INLINE_START: *(used_value_containing_block_is_rtl(el) ? right : left) = true; break;
     case CSS_KEYWORD_INLINE_END:   *(used_value_containing_block_is_rtl(el) ? left : right) = true; break;
-    case CSS_KEYWORD_NONE:
-    case CSS_KEYWORD_BLOCK_START:
-    case CSS_KEYWORD_BLOCK_END:
-    case CSS_KEYWORD_TOP:
-    case CSS_KEYWORD_BOTTOM:
-    case CSS_KEYWORD_BOTH_BLOCK:   break;
+    case CSS_KEYWORD_NONE:         break;
     default:
-        DFAILF("%s: computed `clear` is outside css-page-floats-3 §4's set", box_subject(el, nbuf, sizeof nbuf));
+        DFAILF("%s: computed `clear` is outside lexbor's `clear` row", box_subject(el, nbuf, sizeof nbuf));
         break;
     }
     return *left || *right;
