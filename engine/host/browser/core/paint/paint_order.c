@@ -582,6 +582,19 @@ PaintOrderCursor *paint_order_begin(lxb_dom_element_t *context_el)
     return c;
 }
 
+PaintOrderCursor *paint_order_begin_atomic_inline(lxb_dom_element_t *el)
+{
+    PaintOrderCursor *c;
+
+    DCHECK(el != NULL && paint_order_inline_kind(el) == PAINT_INLINE_ATOMIC && !replaced_element_of(el).replaced,
+           "CSS 2.1 §E.2 step 7.2.1 item 4's pseudo-context was asked of a box outside its second list, which is a "
+           "non-replaced atomic inline-level box (inline-block, inline-table)");
+    c = lexbor_calloc(1, sizeof *c);
+    CHECK(c != NULL, "paint: OOM allocating CSS 2.1 §E.2's walk");
+    po_push_context(c, el, true);
+    return c;
+}
+
 bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **el)
 {
     DCHECK(c != NULL && step != NULL && el != NULL, "CSS 2.1 §E.2's walk was advanced with nowhere to put its offer");
@@ -694,8 +707,10 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
         case PO_CTX_CONTENT:
             /* Steps 6 and 7, one test with two answers: "If the element is an inline element that generates a
                stacking context, then:" its line boxes, "Otherwise: first for the element, then for all its
-               in-flow, non-positioned, block-level descendants in tree order:" their content. */
-            if (po_is_inline_level(ce)) {
+               in-flow, non-positioned, block-level descendants in tree order:" their content. An inline-block's
+               pseudo-context takes step 7: it is a block container with line boxes of its own, not an inline
+               element. */
+            if (paint_order_inline_kind(ce) == PAINT_INLINE_NON_ATOMIC) {
                 po_list_free(&f->blocks);
                 f->phase = PO_CTX_ZERO;
                 *step = PAINT_STEP_INLINE_LINE_BOXES;

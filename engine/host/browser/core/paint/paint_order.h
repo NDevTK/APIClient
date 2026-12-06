@@ -200,6 +200,12 @@ typedef enum {
    `free` releases it at any point. */
 typedef struct PaintOrderCursor PaintOrderCursor;
 PaintOrderCursor *paint_order_begin(lxb_dom_element_t *context_el);
+/* The same cursor over a non-replaced atomic inline-level box (an inline-block or an inline-table), which CSS 2.1
+   §E.2 step 7.2.1 item 4's second list treats "as if it created a new stacking context, but any positioned
+   descendants and descendants which actually create a new stacking context should be considered part of the
+   parent stacking context": a pseudo-context whose own background and border are the line box's items 1-3, so
+   its sequence begins at step 4. Asserted of the box's kind. */
+PaintOrderCursor *paint_order_begin_atomic_inline(lxb_dom_element_t *el);
 bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **el);
 void paint_order_free(PaintOrderCursor *c);
 

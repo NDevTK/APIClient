@@ -1350,6 +1350,26 @@ static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, s
  * no marks therefore keeps the CHARACTERS where they were while adding ink for the boxes §E.2 gives ink to,
  * and a box that contributes no character (an atomic inline reaches the line as one U+FFFC item, which
  * `line_box_glyphs` does not emit) consumes nothing and costs nothing. */
+static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user);
+
+/* CSS 2.1 §E.2 step 7.2.1 item 4's second list for `box`, a non-replaced atomic inline-level box: its
+   pseudo-context's offers (core/paint/paint_order.h's paint_order_begin_atomic_inline), each served as an offer
+   nested inside the line box offer being painted, at the box's place in tree order, as the replaced sub-offer is.
+   The outer offer's decline mask is restored after them. box_paint_ready asked every operand they read. */
+static bool bp_atomic_inline_context(BpState *st, lxb_dom_element_t *box)
+{
+    PaintOrderCursor *c = paint_order_begin_atomic_inline(box);
+    unsigned outer_why = st->why;
+    PaintStep step;
+    lxb_dom_element_t *el;
+    bool ok = true;
+
+    while (ok && paint_order_next(c, &step, &el)) ok = bp_visit(step, el, st);
+    paint_order_free(c);
+    st->why = outer_why;
+    return ok;
+}
+
 static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxTreeChild from)
 {
     BoxTreeChild member;
@@ -1395,6 +1415,7 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
         }
         if (child->type == LXB_DOM_NODE_TYPE_ELEMENT) {
             lxb_dom_element_t *box = lxb_dom_interface_element(child);
+            PaintInlineKind kind;
 
             /* A CHILD THAT CONTRIBUTES NO BOX IS NOT A MEMBER OF THIS LINE AND IS NOT ASKED ANYTHING ELSE.
                The paragraph above says every element child is descended into and only a non-atomic inline box
@@ -1422,13 +1443,20 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
                deliberately not folded into that kind and does not need to be: line_box.c aborts on one before
                any cursor exists. So the set skipped here is the set that contributed nothing to `g`. */
             if (block_flow_child_kind(parent, member) == BLOCK_FLOW_CHILD_NO_BOX) continue;
-            if (paint_order_inline_kind(box) == PAINT_INLINE_NON_ATOMIC && !bp_inline_box_marks(st, box))
-                return false;
-            /* ITEM 4's THIRD ARM. `PAINT_INLINE_ATOMIC` is item 4's second AND third arms together —
+            kind = paint_order_inline_kind(box);
+            /* ITEMS 1-3, which CSS 2.1 §E.2 states for every box in the line box: an inline box's over each of
+               its fragments, an atomic box's over its one border box. */
+            if (kind == PAINT_INLINE_NON_ATOMIC && !bp_inline_box_marks(st, box)) return false;
+            if (kind == PAINT_INLINE_ATOMIC && !(bp_background_color(st, box) && bp_border(st, box))) return false;
+            /* ITEM 4's SECOND LIST: a non-replaced atomic box is painted as its own pseudo-context, whose text is
+               its own formatting context's, so the walk does not descend into it with this run's cursor. */
+            if (kind == PAINT_INLINE_ATOMIC && !replaced_element_of(box).replaced) {
+                if (!bp_atomic_inline_context(st, box)) return false;
+                continue;
+            }
+            /* ITEM 4's THIRD LIST. `PAINT_INLINE_ATOMIC` is the second and third lists together —
                core/paint/paint_order.c answers it for an inline-block and an inline-table as well as for a
-               replaced element — so the `replaced` test is what separates the two, and without it an
-               `inline-block` would be asked for a replaced content it does not have. The second arm is a
-               pseudo-stacking-context and is core/paint/paint_order.h's own residual, not this one's.
+               replaced element — so the `replaced` test separates the two.
                THE OFFER IS COUNTED HERE AND NOT INSIDE THE PRODUCER, which is where it used to be and is a
                move rather than a change: `bp_visit` counts every box core/paint/paint_order.c OFFERS, and a
                box on a line is not one of those — this enumeration is box_paint.c's own, so its sub-offer has
@@ -1448,7 +1476,7 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
                outer offer's reading was taken before every character on every line of this container: an
                image credited with the ink of the text around it would report `BOX_PAINT_INKED` for a
                replaced element that composited nothing. */
-            if (paint_order_inline_kind(box) == PAINT_INLINE_ATOMIC && replaced_element_of(box).replaced) {
+            if (kind == PAINT_INLINE_ATOMIC) {
                 unsigned outer_why = st->why;
                 size_t   sub_before = st->out->n;
                 bool     sub_ok;
@@ -1996,6 +2024,42 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
     return ready;
 }
 
+/* What the nested offers inside `el`'s line boxes read before bp_visit serves them: the border box of each atomic
+   inline-level box on a line (CSS 2.1 §E.2 step 7.2.1 items 1-3), and for a non-replaced one every operand its
+   pseudo-context's offers read. The walk follows the in-flow inline-level members bp_step_7_2_1 reaches. */
+static bool bp_atomic_inlines_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
+{
+    BoxTreeChild m;
+
+    for (m = box_tree_first_child(el); box_tree_child_exists(m); m = box_tree_next_sibling(el, m)) {
+        lxb_dom_element_t *box;
+
+        if (box_tree_child_is_label(m) || box_tree_child_is_marker(m) ||
+            m.node->type != LXB_DOM_NODE_TYPE_ELEMENT ||
+            block_flow_child_kind(el, m) != BLOCK_FLOW_CHILD_INLINE)
+            continue;
+        box = lxb_dom_interface_element(m.node);
+        if (paint_order_inline_kind(box) != PAINT_INLINE_ATOMIC) {
+            if (!bp_atomic_inlines_ask(box, d)) return false;
+            continue;
+        }
+        if (!element_view_client_rects_ask(box, d)) return false;
+        if (!replaced_element_of(box).replaced) {
+            PaintOrderCursor *c = paint_order_begin_atomic_inline(box);
+            PaintStep step;
+            lxb_dom_element_t *o;
+            bool ready = true;
+
+            while (ready && paint_order_next(c, &step, &o))
+                ready = element_view_client_rects_ask(o, d) &&
+                        (step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(o) && bp_atomic_inlines_ask(o, d)));
+            paint_order_free(c);
+            if (!ready) return false;
+        }
+    }
+    return true;
+}
+
 /* One rest unit of the decode the next pending image mark waits on, filling its slot once the decode has ended
    with the frame, or leaving it empty when the decoder produced none. True when no image is left to decode. The
    elements and their records are unchanged since the walk laid the marks, by layout_job.h's memo validity. */
@@ -2037,7 +2101,8 @@ bool box_paint_ready(BoxPaintWalk *w)
     if (!bp_hold_next(w)) return bp_decode_pending(w);
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_drive_begin_resting(&d);
-    ready = element_view_client_rects_ask(w->el, &d) && (w->step != PAINT_STEP_LINE_BOXES || bp_line_boxes_ask(w->el));
+    ready = element_view_client_rects_ask(w->el, &d) &&
+            (w->step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(w->el) && bp_atomic_inlines_ask(w->el, &d)));
     layout_job_drive_end(&d);
     rest_unit_end();
     return ready;
