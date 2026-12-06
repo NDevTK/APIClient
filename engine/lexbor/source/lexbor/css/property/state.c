@@ -120,8 +120,8 @@ lxb_css_property_state_length(lxb_css_parser_t *parser,
    no math function. The parse consumes a math function through its closing parenthesis, so refusing one fails
    the rule here: the stream is past the token the caller holds, and no grammar calling this takes a math
    function by another branch.
-   Named residual: the border widths' <length>, the <percentage> and mixed number states, float-defer's
-   <integer> and the `flex` row's numbers do not read a math function yet. The next diff gives each this arm
+   Named residual: the border widths' <length>, the <percentage> and mixed number states and the `flex` row's
+   numbers do not read a math function yet. The next diff gives each this arm
    with its own production. Until then a math function there makes the declaration `__UNDEF`, which the host's
    cssd_undef_is_declaration re-judges. */
 static lxb_css_math_node_t *
@@ -3898,42 +3898,6 @@ lxb_css_property_state_font_size(lxb_css_parser_t *parser,
 }
 
 bool
-lxb_css_property_state_float_reference(lxb_css_parser_t *parser,
-                                       const lxb_css_syntax_token_t *token, void *ctx)
-{
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_FLOAT_REFERENCE_INLINE:
-        case LXB_CSS_FLOAT_REFERENCE_COLUMN:
-        case LXB_CSS_FLOAT_REFERENCE_REGION:
-        case LXB_CSS_FLOAT_REFERENCE_PAGE:
-            declar->u.float_reference->type = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return lxb_css_parser_success(parser);
-}
-
-bool
 lxb_css_property_state_float(lxb_css_parser_t *parser,
                              const lxb_css_syntax_token_t *token, void *ctx)
 {
@@ -4104,161 +4068,6 @@ lxb_css_property_state_clear(lxb_css_parser_t *parser,
            `clear: both` reads back as the initial `none`. */
         case LXB_CSS_CLEAR_BOTH:
             declar->u.clear->type = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return lxb_css_parser_success(parser);
-}
-
-bool
-lxb_css_property_state_float_defer(lxb_css_parser_t *parser,
-                                   const lxb_css_syntax_token_t *token, void *ctx)
-{
-    bool res;
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
-    lxb_css_property_float_defer_t *fd = declar->u.float_defer;
-
-    res = lxb_css_property_state_integer(parser, token, &fd->integer);
-    if (res) {
-        fd->type = LXB_CSS_FLOAT_DEFER__INTEGER;
-
-        return lxb_css_parser_success(parser);
-    }
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_FLOAT_DEFER_LAST:
-        case LXB_CSS_FLOAT_DEFER_NONE:
-            fd->type = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return lxb_css_parser_success(parser);
-}
-
-bool
-lxb_css_property_state_float_offset(lxb_css_parser_t *parser,
-                                    const lxb_css_syntax_token_t *token, void *ctx)
-{
-    bool res;
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
-    lxb_css_property_float_offset_t *fo = declar->u.float_offset;
-
-    res = lxb_css_property_state_length_percentage(parser, token,
-                                     (lxb_css_value_length_percentage_t *) fo);
-    if (res) {
-        return lxb_css_parser_success(parser);
-    }
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-            fo->type = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return lxb_css_parser_success(parser);
-}
-
-bool
-lxb_css_property_state_wrap_flow(lxb_css_parser_t *parser,
-                                 const lxb_css_syntax_token_t *token, void *ctx)
-{
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_WRAP_FLOW_AUTO:
-        case LXB_CSS_WRAP_FLOW_BOTH:
-        case LXB_CSS_WRAP_FLOW_START:
-        case LXB_CSS_WRAP_FLOW_END:
-        case LXB_CSS_WRAP_FLOW_MINIMUM:
-        case LXB_CSS_WRAP_FLOW_MAXIMUM:
-        case LXB_CSS_WRAP_FLOW_CLEAR:
-            declar->u.wrap_flow->type = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return lxb_css_parser_success(parser);
-}
-
-bool
-lxb_css_property_state_wrap_through(lxb_css_parser_t *parser,
-                                    const lxb_css_syntax_token_t *token, void *ctx)
-{
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_WRAP_THROUGH_WRAP:
-        case LXB_CSS_WRAP_THROUGH_NONE:
-            declar->u.wrap_through->type = type;
             break;
 
         default:

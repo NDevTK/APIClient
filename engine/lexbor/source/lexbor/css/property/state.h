@@ -218,26 +218,11 @@ LXB_API bool
 lxb_css_property_state_font_size(lxb_css_parser_t *parser,
                                  const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
-lxb_css_property_state_float_reference(lxb_css_parser_t *parser,
-                                       const lxb_css_syntax_token_t *token, void *ctx);
-LXB_API bool
 lxb_css_property_state_float(lxb_css_parser_t *parser,
                              const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
 lxb_css_property_state_clear(lxb_css_parser_t *parser,
                              const lxb_css_syntax_token_t *token, void *ctx);
-LXB_API bool
-lxb_css_property_state_float_defer(lxb_css_parser_t *parser,
-                                   const lxb_css_syntax_token_t *token, void *ctx);
-LXB_API bool
-lxb_css_property_state_float_offset(lxb_css_parser_t *parser,
-                                    const lxb_css_syntax_token_t *token, void *ctx);
-LXB_API bool
-lxb_css_property_state_wrap_flow(lxb_css_parser_t *parser,
-                                 const lxb_css_syntax_token_t *token, void *ctx);
-LXB_API bool
-lxb_css_property_state_wrap_through(lxb_css_parser_t *parser,
-                                    const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
 lxb_css_property_state_flex_direction(lxb_css_parser_t *parser,
                                       const lxb_css_syntax_token_t *token, void *ctx);

@@ -256,20 +256,15 @@ styles = {
     "font-style": {"values": ["normal", "italic", "oblique"], "initial": "&(lxb_css_property_font_style_t) {.type = LXB_CSS_FONT_STYLE_NORMAL}"},
     "font-size": {"values": ["xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "larger", "smaller", "math", "_length", "_math"], "initial": "&(lxb_css_property_font_size_t) {.type = LXB_CSS_FONT_SIZE_MEDIUM}"},
 
-    # https://drafts.csswg.org/css-page-floats/
+    # https://drafts.csswg.org/css-page-floats/ — Chrome 155.0.8059.84 implements none of its float-reference,
+    # float-defer and float-offset, nor css-exclusions' wrap-flow and wrap-through (CSS.supports false, no style
+    # member; css8-chrome/fd-chrome155.txt), so lexbor has no row for them.
 
-    "float-reference": {"values": ["inline", "column", "region", "page"], "initial": "&(lxb_css_property_float_reference_t) {.type = LXB_CSS_FLOAT_REFERENCE_INLINE}"},
     "float": {"values": ["block-start", "block-end", "inline-start", "inline-end", "snap-block", "start", "end", "near", "snap-inline", "left", "right", "top", "bottom", "none"], "initial": "&(lxb_css_property_float_t) {.type = LXB_CSS_FLOAT_NONE}"},
     # CSS 2 §9.5.2 "Controlling flow next to floats: the clear property" has `both`, which css-page-floats'
     # `clear` does not; the two value sets are not nested, so `both` is kept beside the draft's.
     "clear": {"values": ["inline-start", "inline-end", "block-start", "block-end", "left", "right", "top", "bottom", "none", "both"], "initial": "&(lxb_css_property_clear_t) {.type = LXB_CSS_CLEAR_NONE}"},
-    "float-defer": {"values": ["_integer", "last", "none"], "initial": "&(lxb_css_property_float_defer_t) {.type = LXB_CSS_FLOAT_DEFER_NONE}"},
-    "float-offset": {"values": ["_length", "_percentage", "_math"], "initial": "&(lxb_css_property_float_offset_t) {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}"},
 
-    # https://drafts.csswg.org/css-exclusions/
-
-    "wrap-flow": {"values": ["auto", "both", "start", "end", "minimum", "maximum", "clear"], "initial": "&(lxb_css_property_wrap_flow_t) {.type = LXB_CSS_WRAP_FLOW_AUTO}"},
-    "wrap-through": {"values": ["wrap", "none"], "initial": "&(lxb_css_property_wrap_through_t) {.type = LXB_CSS_WRAP_THROUGH_WRAP}"},
 
     # Keyword rows: each `Value:` line is one keyword; they share lxb_css_property_state__keyword.
     # css-backgrounds-3 §3.2 "Line Patterns: the border-style properties": <line-style>.

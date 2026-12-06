@@ -253,11 +253,6 @@ typedef lxb_css_value_angle_type_t lxb_css_property_font_style_t;
 typedef lxb_css_value_length_percentage_type_t lxb_css_property_font_size_t;
 
 typedef struct {
-    lxb_css_float_reference_type_t type;
-}
-lxb_css_property_float_reference_t;
-
-typedef struct {
     lxb_css_float_type_t        type;
     lxb_css_value_length_type_t length;
     lxb_css_float_type_t        snap_type;
@@ -268,19 +263,6 @@ typedef struct {
     lxb_css_clear_type_t type;
 }
 lxb_css_property_clear_t;
-
-typedef lxb_css_value_length_percentage_t lxb_css_property_float_offset_t;
-typedef lxb_css_value_integer_type_t lxb_css_property_float_defer_t;
-
-typedef struct {
-    lxb_css_wrap_flow_type_t type;
-}
-lxb_css_property_wrap_flow_t;
-
-typedef struct {
-    lxb_css_wrap_through_type_t type;
-}
-lxb_css_property_wrap_through_t;
 
 typedef struct {
     lxb_css_flex_direction_type_t type;
@@ -1390,19 +1372,6 @@ LXB_API lxb_status_t
 lxb_css_property_font_size_serialize(const void *style,
                                      lexbor_serialize_cb_f cb, void *ctx);
 
-/* Float-reference. */
-
-LXB_API void *
-lxb_css_property_float_reference_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_float_reference_destroy(lxb_css_memory_t *memory,
-                                         void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_float_reference_serialize(const void *style,
-                                           lexbor_serialize_cb_f cb, void *ctx);
-
 /* Float. */
 
 LXB_API void *
@@ -1428,58 +1397,6 @@ lxb_css_property_clear_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_clear_serialize(const void *style,
                                  lexbor_serialize_cb_f cb, void *ctx);
-
-/* Float-defer. */
-
-LXB_API void *
-lxb_css_property_float_defer_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_float_defer_destroy(lxb_css_memory_t *memory,
-                                     void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_float_defer_serialize(const void *style,
-                                       lexbor_serialize_cb_f cb, void *ctx);
-
-/* Float-offset. */
-
-LXB_API void *
-lxb_css_property_float_offset_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_float_offset_destroy(lxb_css_memory_t *memory,
-                                      void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_float_offset_serialize(const void *style,
-                                        lexbor_serialize_cb_f cb, void *ctx);
-
-/* Wrap-flow. */
-
-LXB_API void *
-lxb_css_property_wrap_flow_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_wrap_flow_destroy(lxb_css_memory_t *memory,
-                                   void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_wrap_flow_serialize(const void *style,
-                                     lexbor_serialize_cb_f cb, void *ctx);
-
-/* Wrap-through. */
-
-LXB_API void *
-lxb_css_property_wrap_through_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_wrap_through_destroy(lxb_css_memory_t *memory,
-                                      void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_wrap_through_serialize(const void *style,
-                                        lexbor_serialize_cb_f cb, void *ctx);
 
 /* Flex-direction. */
 

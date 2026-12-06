@@ -83,8 +83,6 @@ typedef struct {
      css-display-3 §3 "Display Order: the order property"               `<integer>`
      css-writing-modes-4 §9.1 "Horizontal-in-Vertical Composition: the text-combine-upright property" —
                   `none | all | [ digits <integer [2,4]>? ]`
-     css-page-floats-3 §5.1 "The float-defer property" `<integer> | last | none`, §7 "The float-offset
-                  property" `<length-percentage>`
      CSS 2.1 §9.9.1 "Specifying the stack level: the 'z-index' property" `auto | <integer> | inherit`
      css-inline-3 §4.2 "Transverse Box Alignment: the vertical-align property" —
                   `[ first | last ] || <'alignment-baseline'> || <'baseline-shift'>`, a SHORTHAND, so its
@@ -166,9 +164,6 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "flex-shrink",               S_WHOL,     N_(NUMBER) },
     { "flex-wrap",                 S_NONE,      0 },
     { "float",                     S_NONE,      0 },
-    { "float-defer",               S_WHOL,     N_(INTEGER) },
-    { "float-offset",              S_WHOL,     N_(LENGTH_PERCENTAGE) },
-    { "float-reference",           S_NONE,      0 },
     { "font",                      S_COMP, N_(NUMBER) | N_(LENGTH_PERCENTAGE) },
     { "font-family",               S_NONE,      0 },
     { "font-feature-settings",     S_COMP, N_(INTEGER) },
@@ -272,8 +267,6 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "word-break",                S_NONE,      0 },
     { "word-spacing",              S_WHOL,     N_(LENGTH) },
     { "word-wrap",                 S_NONE,      0 },
-    { "wrap-flow",                 S_NONE,      0 },
-    { "wrap-through",              S_NONE,      0 },
     { "writing-mode",              S_NONE,      0 },
     { "z-index",                   S_WHOL,     N_(INTEGER) },
 };
