@@ -215,7 +215,7 @@ __extension__ typedef unsigned __int128 CssEnvSet __attribute__((aligned(8)));
 _Static_assert(CSS_ENV_FACT_COUNT < 128, "the environment facts outgrow CssEnvSet; widen it");
 
 /* One monomial of a length's form: `k · Π fact_f^e[f]`, times an ATOM `A` where `atom` is non-zero: an opaque
-   function of the facts the form cannot state, named by `atom` and valued `aval` in this realm. A monomial
+   function of the facts the form cannot state, named by `atom` and valued by its definition in this realm. A monomial
    holds at most one atom and names an atom or a fact. An atom is named by its definition, the operation over
    its operands' forms, so every derivation of one function names one atom and a sum that adds it and takes it
    away again cancels it. The name is interned in the realm's table, beside its forms; what another session
@@ -226,7 +226,6 @@ typedef struct {
     unsigned      atom;
     unsigned char e[CSS_ENV_FACT_COUNT];
     double        k;
-    double        aval;
 } CssPxMonomial;
 
 /* The polynomial form of a length over its facts: `px = c + Σ m[i]` in every world. Fact f's value is one

@@ -50,13 +50,15 @@ typedef struct {
     int            n;
     CssPxMonomial *m;
 } CssPxExpanded;
-/* `name` is the SHA-256 of the atom's key and `facts` every fact its operands reach (css_px_atom_name); `exp`
-   is recorded once, at the mint, for an enclosed atom. */
+/* `name` is the SHA-256 of the atom's key and `facts` every fact its operands reach (css_px_atom_name); `val`
+   is its value in this realm and `exp`, for an enclosed atom, its expansion, each recorded once, at the first
+   mint. */
 typedef struct {
     char          *op;
     int            nargs;
     CssPxAtomArg  *args;
     CssPxEnclosure enc;
+    double         val;
     CssPxExpanded  exp;
     unsigned char  name[CSS_PX_ATOM_NAME_SIZE];
     CssEnvSet      facts;
@@ -140,8 +142,8 @@ void css_length_free(void)
     g_css_px_form_table_class = 0;
 }
 
-/* A form's identity, over exactly the fields equality reads: the constant and each monomial's atom, exponents,
-   coefficient and atom value, a zero of either sign hashed as one. */
+/* A form's identity, over exactly the fields equality reads: the constant and each monomial's atom, exponents
+   and coefficient, a zero of either sign hashed as one. */
 static uint64_t css_px_form_hash(const CssPxForm *f)
 {
     uint64_t h = 1469598103934665603ull;
@@ -164,7 +166,6 @@ static uint64_t css_px_form_hash(const CssPxForm *f)
         CSS_PX_HASH_BYTES(&f->m[i].atom, sizeof f->m[i].atom);
         CSS_PX_HASH_BYTES(f->m[i].e, sizeof f->m[i].e);
         CSS_PX_HASH_DOUBLE(f->m[i].k);
-        CSS_PX_HASH_DOUBLE(f->m[i].aval);
     }
 #undef CSS_PX_HASH_DOUBLE
 #undef CSS_PX_HASH_BYTES
@@ -178,7 +179,7 @@ static bool css_px_form_equal(const CssPxForm *a, const CssPxForm *b)
     if (a->n != b->n || a->c != b->c) return false;
     for (i = 0; i < a->n; i++)
         if (a->m[i].atom != b->m[i].atom || memcmp(a->m[i].e, b->m[i].e, sizeof a->m[i].e) != 0 ||
-            a->m[i].k != b->m[i].k || a->m[i].aval != b->m[i].aval)
+            a->m[i].k != b->m[i].k)
             return false;
     return true;
 }
@@ -459,9 +460,11 @@ static void css_px_key_end(CssPxKey *k)
 }
 
 /* The name `key` (borrowed) is interned under in `realm`'s table; a new name is copied and records `op` over
-   `args` (borrowed, copied) as its definition. */
+   `args` (borrowed, copied) as its definition, valued `px`. An existing name's value is the first mint's: a later
+   mint computed its example over operands whose own examples may round differently than the form they share,
+   so it agrees to the tolerance a form and its example agree to (css_px_extreme). */
 static unsigned css_px_atom_intern(JSContext *realm, const CssPxKey *key, const char *op, const CssPxAtomArg *args,
-                                   int nargs, CssPxEnclosure enc)
+                                   int nargs, CssPxEnclosure enc, double px)
 {
     CssPxFormTable *t = css_px_realm_table(realm);
     CssPxAtomDef *d;
@@ -489,9 +492,15 @@ static unsigned css_px_atom_intern(JSContext *realm, const CssPxKey *key, const 
         if (t->atoms[i].len == key->n && !memcmp(t->atoms[i].key, key->b, key->n)) {
             const CssPxEnclosure *had = &t->atom_defs[t->atoms[i].id - 1].enc;
 
+            double val = t->atom_defs[t->atoms[i].id - 1].val;
+
             DCHECKF(had->enclosed == enc.enclosed && (!enc.enclosed || (had->lo == enc.lo && had->hi == enc.hi)),
                     "the atom `%s` was minted twice over one definition with two enclosures — its op names the "
                     "function, and one function has one enclosure", op);
+            DCHECKF(val == px || fabs(val - px) <= 1e-9 * fmax(1.0, fmax(fabs(val), fabs(px))),
+                    "the atom `%s` was minted over one definition valued %.17g and %.17g — a definition over one "
+                    "realm's facts has one value, and two examples of it differ by more than their operands' "
+                    "rounding", op, val, px);
             return t->atoms[i].id;
         }
     DCHECK(t->atoms_n != UINT_MAX, "a realm's atom table ran out of names");
@@ -514,6 +523,7 @@ static unsigned css_px_atom_intern(JSContext *realm, const CssPxKey *key, const 
     d->op = reclaim_strdup(op);
     d->nargs = nargs;
     d->enc = enc;
+    d->val = px;
     d->facts = CSS_ENV_NONE;
     d->args = lexbor_calloc((size_t)(nargs > 0 ? nargs : 1), sizeof *d->args);
     CHECK(d->op && d->args, "css_length: OOM recording an atom's definition");
@@ -605,9 +615,8 @@ static void css_px_form_atom_named(CssPx *out, const CssPxKey *key, const char *
     memset(&f, 0, sizeof f);
     f.known = true;
     f.n = 1;
-    f.m[0].atom = css_px_atom_intern(out->realm, key, op, args, nargs, enc);
+    f.m[0].atom = css_px_atom_intern(out->realm, key, op, args, nargs, enc, out->px);
     f.m[0].k = 1.0;
-    f.m[0].aval = out->px;
     out->form = css_px_form_intern(out->realm, &f);
 }
 
@@ -695,13 +704,7 @@ static bool css_px_form_normal(CssPx *out, CssPxPoly *p, CssPxForm *f)
     while (i < p->n) {
         CssPxMonomial t = p->m[i++];
 
-        while (i < p->n && css_px_mono_cmp(&t, &p->m[i]) == 0) {
-            DCHECKF(!t.atom || t.aval == p->m[i].aval,
-                    "the atom `%s` reached a sum valued %.17g and %.17g — an atom is one function named by its "
-                    "definition, and a definition over one realm's facts has one value",
-                    css_px_realm_table(out->realm)->atom_defs[t.atom - 1].op, t.aval, p->m[i].aval);
-            t.k += p->m[i++].k;
-        }
+        while (i < p->n && css_px_mono_cmp(&t, &p->m[i]) == 0) t.k += p->m[i++].k;
         if (t.k != 0.0) p->m[n++] = t;
     }
     if (out->env == CSS_ENV_NONE) {
@@ -762,7 +765,7 @@ double css_px_form_eval(CssPx a)
     for (i = 0; i < a.form->n; i++) {
         double t = a.form->m[i].k;
 
-        if (a.form->m[i].atom) t *= a.form->m[i].aval;
+        if (a.form->m[i].atom) t *= css_px_realm_table(a.realm)->atom_defs[a.form->m[i].atom - 1].val;
         for (f = 0; f < CSS_ENV_FACT_COUNT; f++)
             if (a.form->m[i].e[f]) t *= pow(viewport_env_fact_value(a.realm, (CssEnvFact)f), a.form->m[i].e[f]);
         v += t;
@@ -1010,7 +1013,6 @@ CssPx css_px_mul(CssPx a, CssPx b)
                 }
                 memset(&m, 0, sizeof m);
                 m.atom = a.form->m[i].atom ? a.form->m[i].atom : b.form->m[j].atom;
-                m.aval = a.form->m[i].atom ? a.form->m[i].aval : b.form->m[j].aval;
                 for (f = 0; f < CSS_ENV_FACT_COUNT; f++) {
                     DCHECK(a.form->m[i].e[f] + b.form->m[j].e[f] <= 255, "a monomial's exponent overflowed");
                     m.e[f] = (unsigned char)(a.form->m[i].e[f] + b.form->m[j].e[f]);
