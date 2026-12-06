@@ -174,7 +174,8 @@ void document_paint_finish(DocumentPaintFrame *f)
 
 /* The layout of a finished frame (quickjs.h's JSRecordLayout), by which a published frame's object releases,
    marks and writes it: the title's bytes, the display list's marks, its bitmaps with their pixels and its paths
-   with their doubles and their gradients' stops, each array exactly its count (display_list_seal), and the three pointers a frame holds only
+   with their doubles and their gradients' stops, its gradient images with their stops and interpolations, each
+   array exactly its count (display_list_seal), and the three pointers a frame holds only
    while it paints. */
 static uint32_t dp_bitmap_bytes(const void *r)
 {
@@ -199,6 +200,28 @@ static const JSRecordField DP_PATH_FIELDS[] = {
       dp_path_stops, NULL },
 };
 static const JSRecordLayout DP_PATH_LAYOUT = { sizeof(DisplayPath), NULL, 0, DP_PATH_FIELDS, 2, NULL };
+static uint32_t dp_gradient_stops(const void *r)
+{
+    return (uint32_t)((const DisplayGradient *)r)->g.nstops;
+}
+static uint32_t dp_gradient_pairs(const void *r)
+{
+    return (uint32_t)((const DisplayGradient *)r)->g.npairs;
+}
+static const JSRecordField DP_GRADIENT_FIELDS[] = {
+    { offsetof(DisplayGradient, g) + offsetof(CssGradientUsed, stops), JS_REC_POD_ARRAY,
+      sizeof(CssGradientUsedStop), dp_gradient_stops, NULL },
+    { offsetof(DisplayGradient, g) + offsetof(CssGradientUsed, pair), JS_REC_POD_ARRAY,
+      sizeof(CssColorInterpolation), dp_gradient_pairs, NULL },
+};
+static const JSRecordLayout DP_GRADIENT_LAYOUT = { sizeof(DisplayGradient), NULL, 0, DP_GRADIENT_FIELDS, 2, NULL };
+static uint32_t dp_gradients(const void *r)
+{
+    const DocumentPaintFrame *f = r;
+    DCHECK(f->dl.grad_cap == f->dl.grad_n,
+           "a published frame's gradients hold spare capacity — document_paint_finish seals them");
+    return (uint32_t)f->dl.grad_n;
+}
 static uint32_t dp_paths(const void *r)
 {
     const DocumentPaintFrame *f = r;
@@ -231,12 +254,14 @@ static const JSRecordField DP_FRAME_FIELDS[] = {
       &DP_BITMAP_LAYOUT },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, path), JS_REC_INLINE_ARRAY, 0, dp_paths,
       &DP_PATH_LAYOUT },
+    { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, grad), JS_REC_INLINE_ARRAY, 0, dp_gradients,
+      &DP_GRADIENT_LAYOUT },
     { offsetof(DocumentPaintFrame, walk), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, ctx), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, root), JS_REC_NULL, 0, NULL, NULL },
 };
 const JSRecordLayout DOCUMENT_PAINT_FRAME_LAYOUT = {
-    sizeof(DocumentPaintFrame), NULL, 0, DP_FRAME_FIELDS, 7, NULL
+    sizeof(DocumentPaintFrame), NULL, 0, DP_FRAME_FIELDS, 8, NULL
 };
 
 bool document_paint_finished(const DocumentPaintFrame *f)
