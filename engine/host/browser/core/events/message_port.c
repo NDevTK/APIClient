@@ -85,7 +85,8 @@ typedef struct {
        or JS_UNDEFINED. A port is entangled through `entangled` or through this, never both. */
     JSValue remote;
     uint8_t enabled;     /* §9.4.4: the queue starts DISABLED */
-    uint8_t detached;    /* §9.4.4's [[Detached]], set by close() */
+    uint8_t detached;    /* §9.4.4's [[Detached]], set by close() and by the transfer steps */
+    uint8_t transferred; /* the transfer steps ran on this port: its queue and entanglement move with the holder */
 } PortData;
 
 static JSClassID g_port_class;
@@ -746,6 +747,21 @@ static JSValue js_port_start(JSContext *ctx, JSValueConst this_val, int argc, JS
     return JS_UNDEFINED;
 }
 
+/* Disentangles `port` from its entangled port, if it has one: §9.4.4's disentangle steps, both sides cleared. */
+static void port_disentangle(JSContext *ctx, JSValueConst port)
+{
+    PortData *d = port_of_for_write(port);
+    JSValue other = d->entangled;
+
+    if (JS_IsUndefined(other)) return;
+    DCHECK(port_of(other) != NULL, "HTML §9.4.4's disentangle steps assert otherPort exists, and this port "
+                                   "was entangled with something that is not a MessagePort");
+    /* The slot's reference moves to `other` and is released after the other side is cleared. */
+    d->entangled = JS_UNDEFINED;
+    mp_set(ctx, other, entangled, JS_UNDEFINED);
+    JS_FreeValue(ctx, other);
+}
+
 /* §9.4.4's `close()` and the disentangle steps it runs: "Set this's [[Detached]] internal slot value to true. If
  * this is entangled, disentangle it", and the disentangle steps take otherPort, assert it exists, and leave the
  * two no longer entangled. Entanglement is symmetric, so both sides are cleared.
@@ -759,21 +775,17 @@ static JSValue js_port_close(JSContext *ctx, JSValueConst this_val, int argc, JS
     (void)argc; (void)argv; (void)magic;
     if (!d) return JS_ThrowTypeError(ctx, "close called on something that is not a MessagePort");
     d->detached = 1;
+    /* A transferred port's entanglement belongs to the data holder in flight, which the transfer-receiving steps
+       hand to the new port. The steps' disentangle would leave the kept end's later messages nowhere; Chrome
+       155.0.8059.84 delivers them to the port that arrives (measured headless: close() on the transferred object
+       between the post and the receive, then two posts from the kept end; both arrive). */
+    if (d->transferred) return JS_UNDEFINED;
     if (!JS_IsUndefined(d->remote)) {
         DFAIL("HTML §9.4.4 close(): this port is entangled with a port another instance holds. Build the "
               "routed disentangle record for the pair's other end");
         mp_set(ctx, this_val, remote, JS_UNDEFINED);
     }
-    if (!JS_IsUndefined(d->entangled)) {
-        JSValue other = d->entangled;
-
-        DCHECK(port_of(other) != NULL, "HTML §9.4.4's disentangle steps assert otherPort exists, and this port "
-                                       "was entangled with something that is not a MessagePort");
-        /* The slot's reference moves to `other` and is released after the other side is cleared. */
-        d->entangled = JS_UNDEFINED;
-        mp_set(ctx, other, entangled, JS_UNDEFINED);
-        JS_FreeValue(ctx, other);
-    }
+    port_disentangle(ctx, this_val);
     return JS_UNDEFINED;
 }
 
@@ -795,25 +807,25 @@ static void port_handler_set(JSContext *ctx, JSValueConst target, const char *na
 /* ---- §9.4.4's TRANSFER STEPS ---------------------------------------------------------------------------------
  *
  * A transferred port is MOVED, not copied: the queue and the entanglement leave the old object and arrive at a
- * new one, and the old one is detached. The holder is a three-element Array — the queue, how much of it has
- * been taken, and the port on the other end — because a holder is a value that has to ride the frontier like
- * everything else, and a JS Array is what the snapshot machinery already carries.
+ * new one, and the old one is detached. The holder is an Array — the queue, how much of it has been taken, and
+ * the port the transfer steps ran on — because a holder is a value that rides the frontier like everything else.
  *
- * THE REMOTE IS DISENTANGLED HERE AND RE-ENTANGLED AT THE RECEIVE, which is the standard's own order and the
- * reason it works: between the two steps the remote is entangled with nothing, so a message posted into it in
- * that window is queued on it and delivered when the new port arrives — which is the invariant
- * wpt/webmessaging/Channel_postMessage_with_transfer_outgoing_messages.any.js asserts: that outgoing messages
- * sent at each transfer step are received in order BY THE ENTANGLED PORT. That trailing clause is the half
- * this paragraph rests on and was cut off when the sentence stood here in quotation marks, where, owning no
- * standard and sitting beside a § number, it read as a standard's words. No standard states it; the test
- * does, and the test is the thing to go and read. */
+ * The entanglement stays on the old port until the receive, as the transfer steps leave it: a message the other
+ * end posts in between lands on the old port's queue, which is the holder's queue, so the new port receives it
+ * in order (wpt/webmessaging/Channel_postMessage_with_transfer_incoming_messages.any.js and Chrome 155). The
+ * transfer-receiving steps then entangle the new port with the old port's entangled port at the receive, where
+ * §9.4.4 names dataHolder.[[RemotePort]], the one taken at the transfer. The two differ only when that port has
+ * itself moved since, and Chrome 155.0.8059.84 follows the port that moved (measured headless: both ends of a
+ * channel transferred, then the first receiver posts to the second; the message arrives), as
+ * wpt/webmessaging/Channel_postMessage_with_transfer_entangled.any.js asserts. */
 
-enum { TH_QUEUE = 0, TH_HEAD, TH_REMOTE, TH_N };
+enum { TH_QUEUE = 0, TH_HEAD, TH_FROM, TH_N };
 
 static JSValue port_transfer_out(JSContext *ctx, JSValueConst v, StructuredRecordSymbols *symbols)
 {
     (void)symbols;   /* a port's holder carries no value */
     PortData *d = port_of_for_write(v);
+    uint32_t qn = 0;
     JSValue h;
 
     DCHECK(d != NULL, "the port transfer steps ran on something that is not a MessagePort");
@@ -827,21 +839,20 @@ static JSValue port_transfer_out(JSContext *ctx, JSValueConst v, StructuredRecor
               "trusted zone's registry");
         mp_set(ctx, v, remote, JS_UNDEFINED);
     }
+    /* The queue the holder carries is the old port's own, built now if no message made it yet, so a message
+       posted to the old port before the receive is on it. */
+    if (!port_queue_len(ctx, v, &qn)) return JS_EXCEPTION;
     h = JS_NewArray(ctx);
     if (JS_IsException(h)) return h;
     JS_SetPropertyUint32(ctx, h, TH_QUEUE, JS_DupValue(ctx, d->queue));
     JS_SetPropertyUint32(ctx, h, TH_HEAD, JS_NewUint32(ctx, d->head));
-    JS_SetPropertyUint32(ctx, h, TH_REMOTE, JS_DupValue(ctx, d->entangled));
-    /* The old object keeps nothing: its queue has moved and it is detached. */
-    mp_set(ctx, v, queue, JS_UNDEFINED);
-    d->head = 0;
+    JS_SetPropertyUint32(ctx, h, TH_FROM, JS_DupValue(ctx, v));
+    /* The old object delivers nothing more: its queue is disabled, so a delivery task already queued for it
+       finds nothing, and the tasks move with the holder (wpt/webmessaging's
+       Channel_postMessage_transfer_xsite_incoming_messages.window.js, an enabled port's queued message). */
     d->enabled = 0;
     d->detached = 1;
-    if (!JS_IsUndefined(d->entangled)) {
-        const PortData *o = port_of(d->entangled);
-        if (o) mp_set(ctx, d->entangled, entangled, JS_UNDEFINED);
-        mp_set(ctx, v, entangled, JS_UNDEFINED);
-    }
+    d->transferred = 1;
     return h;
 }
 
@@ -864,7 +875,7 @@ static JSValue port_transfer_in(JSContext *ctx, JSValueConst holder, StructuredR
     /* §9.4.4: the arriving port's queue starts DISABLED however full it is — the receiver must start() it or
        set onmessage, exactly as for a port it made itself. */
     d->enabled = 0;
-    remote = JS_GetPropertyUint32(ctx, holder, TH_REMOTE);
+    remote = JS_GetPropertyUint32(ctx, holder, TH_FROM);
     /* A holder that crossed an instance names its [[RemotePort]] by the pair (message_port_holder_landed). */
     if (JS_IsArray(remote)) {
         JSValue pv = JS_GetPropertyUint32(ctx, remote, 0);
@@ -890,9 +901,19 @@ static JSValue port_transfer_in(JSContext *ctx, JSValueConst holder, StructuredR
         JS_FreeAtom(ctx, pair);
         JS_FreeValue(ctx, pv);
     } else if (!JS_IsUndefined(remote)) {
-        const PortData *o = port_of(remote);
-        mp_set(ctx, obj, entangled, JS_DupValue(ctx, remote));
-        if (o) mp_set(ctx, remote, entangled, JS_DupValue(ctx, obj));
+        /* The transferred port: the port entangled with it now is the one the new port entangles with, and the
+           entangle steps disentangle the two first. */
+        const PortData *from = port_of(remote);
+        JSValue other;
+
+        DCHECK(from != NULL && from->transferred, "a port's data holder names no port its transfer steps ran on");
+        other = JS_DupValue(ctx, from->entangled);
+        mp_set(ctx, remote, queue, JS_UNDEFINED);
+        if (!JS_IsUndefined(other)) {
+            port_disentangle(ctx, remote);
+            message_port_entangle(ctx, obj, other);
+        }
+        JS_FreeValue(ctx, other);
     }
     JS_FreeValue(ctx, remote);
     return obj;
@@ -922,16 +943,22 @@ static void port_wire_put(char **w, size_t *len, size_t *cap, const char *src, s
 
 char *message_port_holder_ship(JSContext *ctx, JSValueConst holder, const char *pair, const char *peer_doc)
 {
-    JSValue kept = JS_GetPropertyUint32(ctx, holder, TH_REMOTE), queue = JS_GetPropertyUint32(ctx, holder, TH_QUEUE);
-    JSValue hv = JS_GetPropertyUint32(ctx, holder, TH_HEAD);
-    const PortData *k = port_of(kept);
+    JSValue from = JS_GetPropertyUint32(ctx, holder, TH_FROM), queue = JS_GetPropertyUint32(ctx, holder, TH_QUEUE);
+    JSValue hv = JS_GetPropertyUint32(ctx, holder, TH_HEAD), kept;
+    const PortData *f = port_of(from), *k;
     uint32_t head = 0, n = 0, i, shipped = 0;
     size_t len = 0, cap = 0;
     char *w = NULL;
 
     DCHECK(pair != NULL && *pair && strspn(pair, "0123456789abcdef.") == strlen(pair) && peer_doc && *peer_doc,
            "a port was shipped under a pair name outside the wire grammar or to no document");
-    DCHECK(JS_IsUndefined(kept) || k != NULL, "a port's data holder names a [[RemotePort]] that is not a port");
+    DCHECK(f != NULL && f->transferred, "a port's data holder names no port its transfer steps ran on");
+    /* The kept end is the port entangled with the transferred one now: a message it posted since the transfer is
+       on the holder's queue below, and one it posts from here on crosses as messageport.post. */
+    kept = JS_DupValue(ctx, f->entangled);
+    k = port_of(kept);
+    DCHECK(JS_IsUndefined(kept) || k != NULL, "a transferred port is entangled with something that is not a port");
+    port_disentangle(ctx, from);
     CHECK(JS_ToUint32(ctx, &head, hv) == 0, "message port: a data holder's queue head could not be read");
     JS_FreeValue(ctx, hv);
     port_wire_put(&w, &len, &cap, pair, strlen(pair));
@@ -943,7 +970,7 @@ char *message_port_holder_ship(JSContext *ctx, JSValueConst holder, const char *
 
         CHECK(!JS_IsException(desc), "message port: OOM naming a port's remote end");
         DCHECK(JS_IsUndefined(k->entangled) && JS_IsUndefined(k->remote),
-               "the kept end of a shipped port is still entangled: the transfer steps disentangle it");
+               "the kept end of a shipped port is still entangled after its disentangle from the transferred port");
         JS_SetPropertyUint32(ctx, desc, 0, JS_NewString(ctx, pair));
         JS_SetPropertyUint32(ctx, desc, 1, JS_NewString(ctx, peer_doc));
         mp_set(ctx, kept, remote, desc);
@@ -996,8 +1023,10 @@ char *message_port_holder_ship(JSContext *ctx, JSValueConst holder, const char *
         JS_FreeValue(ctx, buf);
         JS_FreeValue(ctx, e);
     }
+    mp_set(ctx, from, queue, JS_UNDEFINED);
     JS_FreeValue(ctx, queue);
     JS_FreeValue(ctx, kept);
+    JS_FreeValue(ctx, from);
     return w;
 }
 
@@ -1111,9 +1140,9 @@ JSValue message_port_holder_landed(JSContext *ctx, const char *wire, const char 
         CHECK(!JS_IsException(desc), "message port: OOM naming a shipped port's remote end");
         JS_SetPropertyUint32(ctx, desc, 0, JS_NewStringLen(ctx, wire, (size_t)(c1 - wire)));
         JS_SetPropertyUint32(ctx, desc, 1, JS_NewString(ctx, sender_doc));
-        JS_SetPropertyUint32(ctx, holder, TH_REMOTE, desc);
+        JS_SetPropertyUint32(ctx, holder, TH_FROM, desc);
     } else {
-        JS_SetPropertyUint32(ctx, holder, TH_REMOTE, JS_UNDEFINED);
+        JS_SetPropertyUint32(ctx, holder, TH_FROM, JS_UNDEFINED);
     }
     return holder;
 }

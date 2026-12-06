@@ -3110,6 +3110,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/csident.h"
 #include "fixture/pmident.h"
 #include "fixture/pmxfer.h"
+#include "fixture/portmove.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
@@ -4200,6 +4201,7 @@ TF_DOCS[] = {
     { "csident", HTML_CSIDENT },
     { "pmident", HTML_PMIDENT },
     { "pmxfer", HTML_PMXFER },
+    { "portmove", HTML_PORTMOVE },
     { "seqenumrec", HTML_SEQENUMREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
@@ -34688,6 +34690,32 @@ TF_UNIT void probes_pmxfer(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `portmove` document (fixture/portmove.h): a channel's other end receives, in Chrome's order,
+   what was posted across a MessagePort's transfer. A row's value is the case's Chrome 155 report. */
+TF_UNIT void probes_portmove(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *value, *why; } R[] = {
+        { "portmove-kept", "kept-before.transit.after",
+          "the kept end's message posted between the transfer and the receive did not reach the port that arrived" },
+        { "portmove-both", "both-1.2.3",
+          "with both ends transferred, the port that arrived second did not receive the first one's messages" },
+        { "portmove-first", "first-fromNew1",
+          "a message posted to an end still in flight did not move with that end's holder" },
+        { "portmove-close", "close-afterClose.later",
+          "close() on a transferred port disentangled the channel the port that arrived holds" },
+        { "portmove-out", "out-First.Second.Third.Fourth",
+          "a port transferred twice did not deliver its outgoing messages in order" },
+    };
+    Probe rows[COUNTOF(R)];
+
+    for (size_t i = 0; i < COUNTOF(R); i++) {
+        const char *why = NULL; int tt = 1;
+
+        fold_row(&tt, &why, param_value_is(js, "/api/portmove", "v", R[i].value), R[i].why);
+        rows[i] = (Probe){ R[i].row, tt, "/api/portmove", SESS_EXPLORE, why };
+    }
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `cfchl` document (fixture/cfchl.h): a query the page wrote ahead of the attacker's fragment is
    the page's in every world, so location.search and location.pathname after the replaceState answer Chrome's
    ?tk=1 and /cf as values no world varies. */
@@ -41461,6 +41489,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_csident);
     PROBES_DOC(probes_pmident);
     PROBES_DOC(probes_pmxfer);
+    PROBES_DOC(probes_portmove);
     PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
