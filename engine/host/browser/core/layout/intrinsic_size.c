@@ -1562,21 +1562,17 @@ static bool is_table_ask(lxb_dom_element_t *el)
 }
 
 /* css-contain-2 §3.2 "Inline-Size Containment" (and §3.1, which implies it): "the inline-axis intrinsic sizes of
-   the principal box are determined as if the element had no content". A block container or a flex container
-   with no content has intrinsic inline sizes of zero; a replaced element's are its natural ones, which
-   core/layout/replaced_element.h already answers under containment. True with `*out` written where this
-   answers. */
+   the principal box are determined as if the element had no content", by §3.1's "sizing as if empty". A block
+   container or a flex container with no content has intrinsic inline sizes of zero; a replaced element's are its
+   natural ones, which core/layout/replaced_element.h already answers under containment; a grid container keeps
+   its explicit tracks and gutters, which its own arm sizes (`grid_container_inline_sizes_ask`'s `as_if_empty`).
+   True with `*out` written where this answers. */
 static bool is_contained_as_empty(lxb_dom_element_t *el, IntrinsicInlineSizes *out)
 {
     CssDisplay d;
-    char nbuf[160];
 
     if (!containment_inline_size(el) || replaced_element_of(el).replaced) return false;
     d = css_computed_display(el);
-    if (css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID))
-        DFAILF("%s is a grid container under css-contain-2 §3.2 \"Inline-Size Containment\", sized \"as if the "
-               "element had no content\". BUILD css-grid-1 §11's track sizing over no grid items, whose explicit "
-               "tracks and gutters still have sizes", box_subject(el, nbuf, sizeof nbuf));
     if (!block_flow_display_is_block_container(d) && !flex_item_display_is_flex_container(d)) return false;
     out->min_content = css_px(0.0);
     out->max_content = css_px(0.0);
@@ -1600,7 +1596,7 @@ bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
     if (css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID)) {
         CssPx min_content, max_content;
 
-        return grid_container_inline_sizes_ask(el, &min_content, &max_content);
+        return grid_container_inline_sizes_ask(el, containment_inline_size(el), &min_content, &max_content);
     }
     if (!block_flow_display_is_block_container(d)) return true;
     if (!block_flow_establishes_inline_context_ask(el, &ifc)) return false;
@@ -1652,7 +1648,8 @@ IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
             LayoutJobDrive drive;
 
             layout_job_drive_begin(&drive);
-            while (!grid_container_inline_sizes_ask(el, &out.min_content, &out.max_content))
+            while (!grid_container_inline_sizes_ask(el, containment_inline_size(el), &out.min_content,
+                                                    &out.max_content))
                 (void)block_flow_drive_deferred(&drive);
             layout_job_drive_end(&drive);
             return out;

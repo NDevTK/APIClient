@@ -26,7 +26,7 @@
      renders as a parameter.
    - LAYOUT_Q_BF_WALK: the stack of the element's own children LAYOUT_Q_BF_BOX's body asks for, run whatever
      its `height` says; parameters as LAYOUT_Q_BF_BOX.
-   - LAYOUT_Q_GRID_AXIS: a grid container; `name` NULL; `code` the axis and constraint (grid_track.c's, not 0).
+   - LAYOUT_Q_GRID_AXIS: a grid container; `name` NULL; `code` the axis, constraint and emptiness (grid_track.c's).
    - LAYOUT_Q_FLEX_CROSS: a flex container; `name` NULL; `code` 1.
    - LAYOUT_Q_FLEX_LINES: a flex container; `name` NULL; `code` 1.
    - LAYOUT_Q_FLEX_PLACE: a flex container; `name` NULL; `code` 1. */

@@ -7,9 +7,9 @@
  * drive can stop at any item and the next activation continues at the same one with the measurement held.
  * The track arithmetic after the last item is a constant step. Columns are sized before rows (css-grid-1 §11
  * "Grid Layout Algorithm"), so a row's item contributes at its used column width. A sized axis is a layout job
- * question (core/layout/layout_job.h's LAYOUT_Q_GRID_AXIS), keyed by the container, the axis and the
- * constraint: the job's drive runs the steps once and memoizes the tracks, and every reader asks the memo. An
- * `_ask` reader returns "not yet" with the question suspended; the other readers are drives over the ask. */
+ * question (core/layout/layout_job.h's LAYOUT_Q_GRID_AXIS), keyed by the container, the axis, the constraint
+ * and css-contain-2's sizing as if empty: the job's drive runs the steps once and memoizes the tracks, and
+ * every reader asks the memo. An `_ask` reader returns "not yet" with the question suspended; the other readers are drives over the ask. */
 /* Named residual. Not covered: a percentage gutter without a definite available grid space, content alignment that
  * moves a track, and every grid property but `display`, the two track lists (core/css/css_grid_track_list.h's
  * residual covers their grammar), `grid-template-areas`, `grid-auto-rows` and `grid-auto-columns`, the gaps,
@@ -72,6 +72,7 @@ typedef struct {
     lxb_dom_element_t   *container;
     bool                 vertical;
     GridSizingConstraint constraint;
+    bool                 as_if_empty;   /* css-contain-2 §3.1's sizing as if empty: no item is placed */
     BoxTreeChild         cursor;
     bool                 items_done, sized;
     GridPlacement        placement;
@@ -91,9 +92,10 @@ typedef struct {
 
 /* Begin §11.3 over `container`'s columns (`vertical` false) or rows. `container` must generate a grid
    container box. A row run whose container's
-   height is indefinite is sized under a max-content constraint whatever `constraint` says. */
+   height is indefinite is sized under a max-content constraint whatever `constraint` says. `as_if_empty` sizes
+   the explicit grid with no items, under a min- or max-content constraint only (asserted). */
 void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, bool vertical,
-                            GridSizingConstraint constraint);
+                            GridSizingConstraint constraint, bool as_if_empty);
 /* One step: fold the next grid item, or, after the last, size the tracks. False is "not yet": the item's
    measurement is not ready under a resting drive, and the same step is retried. */
 bool grid_axis_sizing_step(GridAxisSizing *g);
@@ -128,8 +130,10 @@ bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_element_t 
 bool grid_container_max_content_block_size_ask(lxb_dom_element_t *container, CssPx *out);
 /* §5.2's min-content and max-content inline sizes of `container`: "the sum of the grid container's track sizes
    (including gutters) in the appropriate axis, when the grid is sized under a max-content constraint
-   (min-content constraint)". Content-box extents. False is "not yet". */
-bool grid_container_inline_sizes_ask(lxb_dom_element_t *container, CssPx *min_content, CssPx *max_content);
+   (min-content constraint)". Content-box extents. False is "not yet". `as_if_empty` is css-contain-2 §3.2
+   "Inline-Size Containment"'s "as if the element had no content": the explicit tracks and gutters, no items. */
+bool grid_container_inline_sizes_ask(lxb_dom_element_t *container, bool as_if_empty, CssPx *min_content,
+                                     CssPx *max_content);
 
 /* §6.6 "Automatic Minimum Size of Grid Items"' track conditions for `item` on one axis: it "spans at least one
    track in that axis whose min track sizing function is auto" (`auto` and a bare `<flex>`, not a length), and

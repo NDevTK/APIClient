@@ -323,7 +323,7 @@ static CssPx gt_gutters(const GridAxisSizing *g, size_t start, size_t n)
 }
 
 void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, bool vertical,
-                            GridSizingConstraint constraint)
+                            GridSizingConstraint constraint, bool as_if_empty)
 {
     char buf[160];
 
@@ -332,11 +332,17 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
                 css_computed_display_is(container, CSS_KEYWORD_INLINE_GRID),
             "css-grid-1 §11.3 was begun over %s, which generates no grid container box",
             box_subject(container, buf, sizeof buf));
+    /* §3.1's empty box is a measurement; the layout in place sizes the tracks over the content. */
+    DCHECK(!as_if_empty || constraint != GRID_SIZING_AVAILABLE,
+           "a grid axis was laid out as if empty, but css-contain-2 §3.1 sizes only the intrinsic sizes that way "
+           "and lays the content out in place in the box they give");
     g->container = container;
     g->vertical = vertical;
     g->constraint = constraint;
+    g->as_if_empty = as_if_empty;
     g->cursor = box_tree_first_child(container);
-    g->items_done = g->sized = false;
+    g->items_done = as_if_empty;
+    g->sized = false;
     g->items = 0;
     g->tracks = NULL;
     g->ntracks = g->capacity = 0;
@@ -345,7 +351,7 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
     g->avail = css_px(0.0);
     g->min_definite = false;
     g->min_avail = css_px(0.0);
-    grid_placement_run(container, constraint != GRID_SIZING_AVAILABLE, &g->placement);
+    grid_placement_run(container, constraint != GRID_SIZING_AVAILABLE, as_if_empty, &g->placement);
     /* §11.2 "Track Sizing Terminology"'s available grid space: "If the grid container's size is definite, then
        use the size of its content box." A container whose size depends on its tracks is sized under the
        max-content constraint its §5.2 auto size is defined by. */
@@ -1125,10 +1131,10 @@ struct GridAxisAnswer {
     const size_t             *start, *span;
 };
 
-/* The question's parameter: the axis and the constraint, never zero. */
-static unsigned gt_code(bool vertical, GridSizingConstraint constraint)
+/* The question's parameter: the axis, the constraint and whether the grid is sized as if empty, never zero. */
+static unsigned gt_code(bool vertical, GridSizingConstraint constraint, bool as_if_empty)
 {
-    return 1u + (vertical ? 3u : 0u) + (unsigned)constraint;
+    return 1u + (as_if_empty ? 6u : 0u) + (vertical ? 3u : 0u) + (unsigned)constraint;
 }
 
 /* The finished run `g`, copied into the current job's answer storage. */
@@ -1151,8 +1157,9 @@ static const struct GridAxisAnswer *gt_answer_of(const GridAxisSizing *g)
         o = css_px_add(o, g->tracks[t].base);
         if (!g->tracks[t].collapsed) o = css_px_add(o, css_px_add(g->gap, between));
     }
-    /* The steps' own walk, so item `k` is placement cell `k`. */
-    for (c = box_tree_first_child(g->container); box_tree_child_exists(c); c = box_tree_next_sibling(g->container, c)) {
+    /* The steps' own walk, so item `k` is placement cell `k`; an empty run placed none. */
+    for (c = box_tree_first_child(g->container); !g->as_if_empty && box_tree_child_exists(c);
+         c = box_tree_next_sibling(g->container, c)) {
         lxb_dom_element_t *it = grid_item_of(g->container, c);
         const GridCell *cell;
 
@@ -1183,25 +1190,26 @@ void grid_track_question_run(LayoutQuestion q, size_t at)
     GridAxisSizing g;
     LayoutAnswer a;
     ThreadWorkSpan tw;
-    bool vertical;
+    bool vertical, as_if_empty;
     GridSizingConstraint constraint;
     CssPx avail;
 
-    DCHECKF(q.kind == LAYOUT_Q_GRID_AXIS && q.element != NULL && q.code >= 1 && q.code <= 6,
+    DCHECKF(q.kind == LAYOUT_Q_GRID_AXIS && q.element != NULL && q.code >= 1 && q.code <= 12,
             "a grid axis body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    vertical = q.code > 3;
+    as_if_empty = q.code > 6;
+    vertical = (q.code - 1) % 6 >= 3;
     constraint = (GridSizingConstraint)((q.code - 1) % 3);
     thread_work_begin(&tw);
     /* css-grid-1 §8's placement, which the run begins with, reads every item's style, and §11.2's available
        grid space is the container's content box where it is definite (`grid_axis_sizing_begin`), whose width
        can be a shrink-to-fit over this grid's own intrinsic sizes. */
-    if (box_tree_children_style_ask(q.element) &&
+    if ((as_if_empty || box_tree_children_style_ask(q.element)) &&
         (constraint != GRID_SIZING_AVAILABLE || (vertical && used_value_height_behaves_as_auto(q.element)) ||
          used_value_content_ask(q.element, vertical, &avail))) {
-        grid_axis_sizing_begin(&g, q.element, vertical, constraint);
+        grid_axis_sizing_begin(&g, q.element, vertical, constraint, as_if_empty);
         /* §11 sizes the columns before the rows, whose items are laid out at their used column widths; they are
-           asked inside the row context, where those items' layout reads them. */
-        if (!vertical || grid_track_columns_ask(q.element))
+           asked inside the row context, where those items' layout reads them. An empty run has no items. */
+        if (!vertical || as_if_empty || grid_track_columns_ask(q.element))
             while (!grid_axis_sizing_done(&g))
                 if (!grid_axis_sizing_step(&g)) break;
         if (grid_axis_sizing_done(&g)) {
@@ -1220,9 +1228,10 @@ void grid_track_question_run(LayoutQuestion q, size_t at)
 /* The axis asked of the job: true with `*out` the memoized answer, or false ("not yet") with the question
    suspended for the caller's drive. */
 static bool gt_axis_ask(lxb_dom_element_t *container, bool vertical, GridSizingConstraint constraint,
-                        const struct GridAxisAnswer **out)
+                        bool as_if_empty, const struct GridAxisAnswer **out)
 {
-    LayoutQuestion q = layout_question(LAYOUT_Q_GRID_AXIS, container, NULL, gt_code(vertical, constraint));
+    LayoutQuestion q = layout_question(LAYOUT_Q_GRID_AXIS, container, NULL,
+                                       gt_code(vertical, constraint, as_if_empty));
     LayoutAnswer a;
 
     LAYOUT_QUESTION_REPEAT_CHECK(q,
@@ -1241,7 +1250,8 @@ static const struct GridAxisAnswer *gt_axis_drive(LayoutJobDrive *d, lxb_dom_ele
     const struct GridAxisAnswer *a;
 
     layout_job_drive_begin(d);
-    while (!gt_axis_ask(container, vertical, GRID_SIZING_AVAILABLE, &a)) (void)block_flow_drive_deferred(d);
+    while (!gt_axis_ask(container, vertical, GRID_SIZING_AVAILABLE, false, &a))
+        (void)block_flow_drive_deferred(d);
     return a;
 }
 
@@ -1274,14 +1284,14 @@ static CssPx gt_area_extent(const struct GridAxisAnswer *a, const lxb_dom_elemen
 void grid_track_placement(lxb_dom_element_t *container, GridPlacement *out)
 {
     DCHECK(container != NULL && out != NULL, "a grid's placement was asked for with no container or no out");
-    grid_placement_run(container, false, out);
+    grid_placement_run(container, false, false, out);
 }
 
 bool grid_track_columns_ask(lxb_dom_element_t *container)
 {
     const struct GridAxisAnswer *a;
 
-    return gt_axis_ask(container, false, GRID_SIZING_AVAILABLE, &a);
+    return gt_axis_ask(container, false, GRID_SIZING_AVAILABLE, false, &a);
 }
 
 CssPx grid_item_area_inline_size(lxb_dom_element_t *container, lxb_dom_element_t *item)
@@ -1317,8 +1327,8 @@ bool grid_item_area_origin_ask(lxb_dom_element_t *container, lxb_dom_element_t *
     const struct GridAxisAnswer *c, *r;
 
     DCHECK(item != NULL && x != NULL && y != NULL, "a grid area's origin was asked for with nowhere to put it");
-    if (!gt_axis_ask(container, false, GRID_SIZING_AVAILABLE, &c)) return false;
-    if (!gt_axis_ask(container, true, GRID_SIZING_AVAILABLE, &r)) return false;
+    if (!gt_axis_ask(container, false, GRID_SIZING_AVAILABLE, false, &c)) return false;
+    if (!gt_axis_ask(container, true, GRID_SIZING_AVAILABLE, false, &r)) return false;
     *x = gt_area_start(c, item);
     *y = gt_area_start(r, item);
     return true;
@@ -1332,8 +1342,8 @@ bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_element_t 
     DCHECK(!layout_job_grid_rows_sizing(container),
            "a grid area's block extent was asked while its container's rows are being sized, which is the size "
            "those rows compute");
-    if (!gt_axis_ask(container, false, GRID_SIZING_AVAILABLE, &c)) return false;
-    if (!gt_axis_ask(container, true, GRID_SIZING_AVAILABLE, &r)) return false;
+    if (!gt_axis_ask(container, false, GRID_SIZING_AVAILABLE, false, &c)) return false;
+    if (!gt_axis_ask(container, true, GRID_SIZING_AVAILABLE, false, &r)) return false;
     *w = gt_area_extent(c, item);
     *h = gt_area_extent(r, item);
     return true;
@@ -1344,19 +1354,20 @@ bool grid_container_max_content_block_size_ask(lxb_dom_element_t *container, Css
     const struct GridAxisAnswer *a;
 
     DCHECK(out != NULL, "a grid container's max-content block size was asked for with nowhere to put it");
-    if (!gt_axis_ask(container, true, GRID_SIZING_MAX_CONTENT, &a)) return false;
+    if (!gt_axis_ask(container, true, GRID_SIZING_MAX_CONTENT, false, &a)) return false;
     *out = a->sum;
     return true;
 }
 
-bool grid_container_inline_sizes_ask(lxb_dom_element_t *container, CssPx *min_content, CssPx *max_content)
+bool grid_container_inline_sizes_ask(lxb_dom_element_t *container, bool as_if_empty, CssPx *min_content,
+                                     CssPx *max_content)
 {
     const struct GridAxisAnswer *mn, *mx;
 
     DCHECK(min_content != NULL && max_content != NULL,
            "a grid container's intrinsic inline sizes were asked for with nowhere to put them");
-    if (!gt_axis_ask(container, false, GRID_SIZING_MIN_CONTENT, &mn)) return false;
-    if (!gt_axis_ask(container, false, GRID_SIZING_MAX_CONTENT, &mx)) return false;
+    if (!gt_axis_ask(container, false, GRID_SIZING_MIN_CONTENT, as_if_empty, &mn)) return false;
+    if (!gt_axis_ask(container, false, GRID_SIZING_MAX_CONTENT, as_if_empty, &mx)) return false;
     *min_content = mn->sum;
     *max_content = mx->sum;
     return true;

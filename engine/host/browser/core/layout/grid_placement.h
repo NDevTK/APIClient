@@ -38,8 +38,9 @@ typedef struct {
 lxb_dom_element_t *grid_item_of(lxb_dom_element_t *container, BoxTreeChild c);
 
 /* §8.5 over `container`'s grid items, in its explicit grid (core/layout/grid_explicit_tracks.h, whose
-   `intrinsic` this passes on). A grid with no items and no explicit tracks has none. */
-void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, GridPlacement *out);
+   `intrinsic` this passes on). A grid with no items and no explicit tracks has none. `as_if_empty` places no
+   item, css-contain-2 §3.1's "treated as having no content", leaving the explicit grid alone. */
+void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if_empty, GridPlacement *out);
 void grid_placement_free(GridPlacement *p);
 
 #endif
