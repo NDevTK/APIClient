@@ -641,6 +641,7 @@ impl Fetch {
             page_headers: &h.pairs,
             body_length: h.body_length,
             origin: h.origin_header.as_deref(),
+            redirected: h.index > 0,
             fetch_metadata: &h.fetch_metadata,
             referer: h.referer.as_deref(),
             cookie,

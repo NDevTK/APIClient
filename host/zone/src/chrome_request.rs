@@ -2,16 +2,16 @@
 //! fields (Fetch §4.1 Main fetch's `Accept` and `Accept-Language`, User-Agent Client Hints, `Upgrade-Insecure-
 //! Requests`, RFC 9218 `Priority`) around the fields the zone computed (Fetch Metadata, `Origin`, `Referer`,
 //! `Cookie`) and the page's own, each name spelled as Chromium's request holds it (HTTP/2 lowercases them).
-//! Measured from Chrome for Testing 155.0.8059.84 on Linux: values and orders over HTTP/2 (testing/
-//! fetch_metadata_site.mjs through testing/wire_capture.mjs --site, lane host6, 2026-11-28), and spellings over
-//! cleartext HTTP/1.1 (testing/wire_h1_native.mjs's page, lane host7, 2026-11-28).
+//! Measured from Chrome for Testing 155.0.8059.84 on Linux with every feature at its default
+//! (--disable-field-trial-config): values and orders over HTTP/2 (testing/fetch_metadata_site.mjs through
+//! testing/wire_capture.mjs --site), and spellings over cleartext HTTP/1.1 (testing/wire_h1_native.mjs's page).
 //!
 //! Named residual. Not covered: the position of a page's own fields among the client hints, which Chromium
-//! takes from a hash map's iteration (`content-type` stood before `user-agent` on a POST, `x-a` after it on a
-//! PUT); priorities other than each destination's measured default (an async script, an in-viewport image, a
-//! beacon); a navigation with a body; a worker's list, which carries no client hints. Next diff: those rows
-//! measured and stated here. Their absence shows as testing/wire_native.mjs's comparison differing from Chrome
-//! on one of those requests.
+//! takes from a hash map's iteration (`content-type` and `x-a` stood between `sec-ch-ua` and `sec-ch-ua-mobile`);
+//! priorities other than each destination's measured default (an async script, an in-viewport image, a
+//! beacon); a navigation with a body; a shared or service worker's list; `Origin` on a redirected request whose
+//! destination is not empty. Next diff: those rows measured and stated here. Their absence shows as Chrome's
+//! capture differing from the zone's composition on one of those requests.
 
 use crate::followed_chromium;
 use crate::request_referrer::url_potentially_trustworthy;
@@ -43,6 +43,7 @@ fn priority(destination: &str) -> (&'static str, u16) {
         "style" => ("u=0", 256),
         "script" | "font" => ("u=1", 220),
         "image" => ("u=2, i", 183),
+        "worker" => ("u=4, i", 110),
         _ => ("u=1, i", 220),
     }
 }
@@ -58,6 +59,9 @@ pub struct Composition<'a> {
     pub page_headers: &'a [(Vec<u8>, Vec<u8>)],
     pub body_length: Option<usize>,
     pub origin: Option<&'a str>,
+    /// Whether this request follows a redirect (Fetch §4.4 HTTP-redirect fetch's recursive main fetch), whose
+    /// `Origin` Chrome sets anew after the Fetch Metadata fields where the destination is empty.
+    pub redirected: bool,
     /// Fetch Metadata's fields by their names, as fetch_metadata::metadata_fields answers them.
     pub fetch_metadata: &'a [(&'static str, String)],
     pub referer: Option<&'a str>,
@@ -100,6 +104,8 @@ pub fn compose(c: &Composition<'_>) -> Composed {
             .find(|(k, _)| k.eq_ignore_ascii_case(n))
             .map(|(_, v)| v.as_bytes())
     };
+    // A redirected fetch's `Origin` follows its Fetch Metadata fields.
+    let origin_after_metadata = !c.navigation && c.destination.is_empty() && c.redirected;
     // User-Agent Client Hints are sent over a secure transport only.
     let hints = url_potentially_trustworthy(c.url);
     let accept = accept(c.destination);
@@ -132,12 +138,17 @@ pub fn compose(c: &Composition<'_>) -> Composed {
             put("sec-ch-ua-mobile", id.sec_ch_ua_mobile.as_bytes());
             put("sec-ch-ua-platform", id.sec_ch_ua_platform.as_bytes());
         }
-        put("Accept-Language", ACCEPT_LANGUAGE.as_bytes());
         put("Upgrade-Insecure-Requests", b"1");
         put("User-Agent", id.user_agent.as_bytes());
         if let Some(o) = c.origin {
             put("Origin", o.as_bytes());
         }
+        page(&mut put);
+        if !page_has("accept") {
+            put("Accept", accept.as_bytes());
+        }
+    } else if c.destination == "worker" {
+        // A dedicated worker's script carries no client hints, and its user agent follows its Referer.
         page(&mut put);
         if !page_has("accept") {
             put("Accept", accept.as_bytes());
@@ -153,21 +164,18 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         if hints {
             put("sec-ch-ua-platform", id.sec_ch_ua_platform.as_bytes());
         }
-        if !page_has("accept-language") {
-            put("Accept-Language", ACCEPT_LANGUAGE.as_bytes());
-        }
+        put("User-Agent", id.user_agent.as_bytes());
         if hints {
             put("sec-ch-ua", id.sec_ch_ua.as_bytes());
         }
         page(&mut put);
-        put("User-Agent", id.user_agent.as_bytes());
         if hints {
             put("sec-ch-ua-mobile", id.sec_ch_ua_mobile.as_bytes());
         }
         if !page_has("accept") {
             put("Accept", accept.as_bytes());
         }
-        if let (Some(o), true) = (c.origin, fetch) {
+        if let (Some(o), true) = (c.origin, fetch && !origin_after_metadata) {
             put("Origin", o.as_bytes());
         }
     }
@@ -181,10 +189,21 @@ pub fn compose(c: &Composition<'_>) -> Composed {
             put(n, v);
         }
     }
+    if let (Some(o), true) = (c.origin, origin_after_metadata) {
+        put("Origin", o.as_bytes());
+    }
     if let Some(r) = c.referer {
         put("Referer", r.as_bytes());
     }
+    if c.destination == "worker" {
+        put("User-Agent", id.user_agent.as_bytes());
+    }
+    // net::URLRequestHttpJob::Start adds `Referer`, then AddExtraHeaders adds `Accept-Encoding` and the
+    // `Accept-Language` a request does not already carry, then AddCookieHeaderAndStart adds `Cookie`.
     put("Accept-Encoding", ACCEPT_ENCODING.as_bytes());
+    if !page_has("accept-language") {
+        put("Accept-Language", ACCEPT_LANGUAGE.as_bytes());
+    }
     if let Some(k) = c.cookie {
         put("Cookie", k);
     }
@@ -278,6 +297,7 @@ mod tests {
             page_headers: &[],
             body_length: None,
             origin: None,
+            redirected: false,
             fetch_metadata: &md,
             referer: None,
             cookie: None,
@@ -286,8 +306,8 @@ mod tests {
         });
         assert_eq!(
             names(&nav).join(","),
-            "sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Accept-Language,Upgrade-Insecure-Requests,User-Agent,\
-             Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,Sec-Fetch-Dest,Accept-Encoding,priority"
+            "sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Upgrade-Insecure-Requests,User-Agent,Accept,\
+             Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,Sec-Fetch-Dest,Accept-Encoding,Accept-Language,priority"
         );
         assert_eq!(nav.priority_weight, 256);
         let md = [
@@ -302,6 +322,7 @@ mod tests {
             page_headers: &[],
             body_length: None,
             origin: None,
+            redirected: false,
             fetch_metadata: &md,
             referer: Some("https://wire.test:48491/"),
             cookie: None,
@@ -310,14 +331,15 @@ mod tests {
         });
         assert_eq!(
             names(&script).join(","),
-            "sec-ch-ua-platform,Accept-Language,sec-ch-ua,User-Agent,sec-ch-ua-mobile,Accept,Sec-Fetch-Site,\
-             Sec-Fetch-Mode,Sec-Fetch-Dest,Referer,Accept-Encoding,priority"
+            "sec-ch-ua-platform,User-Agent,sec-ch-ua,sec-ch-ua-mobile,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,\
+             Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language,priority"
         );
         assert_eq!(script.priority_weight, 220);
     }
 
     /// A reload of a document the cache holds with `Last-Modified`, as Chrome 155.0.8059.84 sent it over
-    /// cleartext HTTP/1.1 after `Host` and `Connection` (lane ui9's CDP Page.reload, 2026-12-05).
+    /// cleartext HTTP/1.1 after `Host` and `Connection` (CDP Page.reload), with `Accept-Language` where
+    /// URLRequestHttpJob::AddExtraHeaders puts it, before the HTTP cache's validators.
     #[test]
     fn measured_reload_order() {
         let md = [
@@ -337,6 +359,7 @@ mod tests {
             page_headers: &[],
             body_length: None,
             origin: None,
+            redirected: false,
             fetch_metadata: &md,
             referer: None,
             cookie: None,
@@ -345,9 +368,9 @@ mod tests {
         });
         assert_eq!(
             names(&reload).join(","),
-            "Cache-Control,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Accept-Language,\
-             Upgrade-Insecure-Requests,User-Agent,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,\
-             Sec-Fetch-Dest,Accept-Encoding,If-Modified-Since,priority"
+            "Cache-Control,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Upgrade-Insecure-Requests,User-Agent,\
+             Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,Sec-Fetch-Dest,Accept-Encoding,Accept-Language,\
+             If-Modified-Since,priority"
         );
         assert_eq!(reload.headers[0].1, b"max-age=0");
         // The reload bypassing the cache, which the HTTP cache sends with no validator.
@@ -358,6 +381,7 @@ mod tests {
             page_headers: &[],
             body_length: None,
             origin: None,
+            redirected: false,
             fetch_metadata: &md,
             referer: None,
             cookie: None,
@@ -366,11 +390,97 @@ mod tests {
         });
         assert_eq!(
             names(&hard).join(","),
-            "Pragma,Cache-Control,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Accept-Language,\
-             Upgrade-Insecure-Requests,User-Agent,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,\
-             Sec-Fetch-Dest,Accept-Encoding,priority"
+            "Pragma,Cache-Control,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Upgrade-Insecure-Requests,\
+             User-Agent,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,Sec-Fetch-Dest,Accept-Encoding,\
+             Accept-Language,priority"
         );
         assert_eq!(hard.headers[1].1, b"no-cache");
+    }
+
+    /// The capture's cross-origin and fetch rows, field for field: a cross-site font, a cross-site `fetch()`, a
+    /// same-origin POST with its `Content-Type`, the cross-site hop of a redirected `fetch()`, and a dedicated
+    /// worker's script.
+    #[test]
+    fn measured_cors_fetch_and_worker_orders() {
+        let row = |destination: &str,
+                   mode: &str,
+                   site: &str,
+                   page: &[(Vec<u8>, Vec<u8>)],
+                   body: Option<usize>,
+                   origin: Option<&str>,
+                   redirected: bool| {
+            let md = [
+                (
+                    "Sec-Fetch-Dest",
+                    if destination.is_empty() {
+                        "empty"
+                    } else {
+                        destination
+                    }
+                    .to_owned(),
+                ),
+                ("Sec-Fetch-Mode", mode.to_owned()),
+                ("Sec-Fetch-Site", site.to_owned()),
+            ];
+            names(&compose(&Composition {
+                url: "https://other.test:48460/x",
+                destination,
+                navigation: false,
+                page_headers: page,
+                body_length: body,
+                origin,
+                redirected,
+                fetch_metadata: &md,
+                referer: Some("https://wire.test:48460/"),
+                cookie: None,
+                validators: &[],
+                cache_mode: CacheMode::Default,
+            }))
+            .join(",")
+        };
+        let o = Some("https://wire.test:48460");
+        let tail = "Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language,priority";
+        assert_eq!(
+            row("font", "cors", "cross-site", &[], None, o, false),
+            format!(
+                "Origin,sec-ch-ua-platform,User-Agent,sec-ch-ua,sec-ch-ua-mobile,Accept,{tail}"
+            )
+        );
+        assert_eq!(
+            row("", "cors", "cross-site", &[], None, o, false),
+            format!(
+                "sec-ch-ua-platform,User-Agent,sec-ch-ua,sec-ch-ua-mobile,Accept,Origin,{tail}"
+            )
+        );
+        let ct = [(
+            b"content-type".to_vec(),
+            b"text/plain;charset=UTF-8".to_vec(),
+        )];
+        assert_eq!(
+            row("", "cors", "same-origin", &ct, Some(1), o, false),
+            format!(
+                "Content-Length,sec-ch-ua-platform,User-Agent,sec-ch-ua,content-type,sec-ch-ua-mobile,Accept,\
+                 Origin,{tail}"
+            )
+        );
+        assert_eq!(
+            row("", "cors", "cross-site", &[], None, Some("null"), true),
+            "sec-ch-ua-platform,User-Agent,sec-ch-ua,sec-ch-ua-mobile,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,\
+             Sec-Fetch-Dest,Origin,Referer,Accept-Encoding,Accept-Language,priority"
+        );
+        assert_eq!(
+            row(
+                "worker",
+                "same-origin",
+                "same-origin",
+                &[],
+                None,
+                None,
+                false
+            ),
+            "Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-Dest,Referer,User-Agent,Accept-Encoding,\
+             Accept-Language,priority"
+        );
     }
 
     /// The capture's preflight: a cross-site `fetch()` PUT with `X-A`.
