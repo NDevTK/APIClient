@@ -187,7 +187,7 @@ bool message_port_is(JSValueConst v)
     return g_port_class != 0 && JS_GetOpaque(v, g_port_class) != NULL;
 }
 
-/* THE LIVE PORTS OF THIS AGENT, BY BORROWED POINTER: the key is a record the collector owns, so the entry is
+/* The live ports of this agent, by borrowed pointer: the key is a record the collector owns, so the entry is
  * removed where the record is destroyed and the list is therefore bounded by LIVE ports rather than by every
  * port the run ever had.
  *

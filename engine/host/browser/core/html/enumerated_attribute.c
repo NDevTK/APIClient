@@ -15,7 +15,7 @@
  * byte comparison says it is not; and an unrecognised value is the INVALID VALUE DEFAULT, so `="bogus"` is a
  * real state rather than a value nothing matches. A byte comparison is wrong in both directions and silently.
  *
- * THE STATE IS READ OFF LEXBOR'S BYTES AND NOT THE ATTRIBUTE'S CONCOLIC VALUE, for the reason global_attributes.c
+ * The state is read off Lexbor's bytes and not the attribute's concolic value, for the reason global_attributes.c
  * states in full: the concolic value keeps an attacker value a flow stashed in an attribute, and what §2.3.3
  * asks for is not the attribute's VALUE but its STATE, which a fixed keyword set decides. A concolic value
  * matches no keyword, so both reads give the same state and this one gives it without wrapping anything.

@@ -60,7 +60,7 @@ void selector_list_destroy(JSContext *ctx, void *p);
  * matcher already carries that outward (`lxb_selectors_t::unknown`) and this is where a caller reads it. When
  * it is false every other field is zero and means nothing.
  *
- * `over` IS THE UNKNOWN VALUE THE TEST WAS DECIDED FROM and is `step_fork_run`'s `over`. It is BORROWED from
+ * `over` is the unknown value the test was decided from and is `step_fork_run`'s `over`. It is borrowed from
  * the attribute's concolic value and is valid until the NEXT match, so a caller that keeps it across a rest point
  * keeps the record as a SelectorPred, which owns it.
  *

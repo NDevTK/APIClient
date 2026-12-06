@@ -264,7 +264,7 @@ static uint32_t tl_size(JSContext *ctx, JSValueConst this_val)
  * source supplied are not what the attribute holds afterwards. A mutation whose tokens are all concrete
  * therefore passes it, and that is a claim rather than an omission.
  *
- * ONE VALUE NAMES EVERY SOURCE. A sink reads the whole attribute (`el.className`, `getAttribute("class")`), so the
+ * One value names every source. A sink reads the whole attribute (`el.className`, `getAttribute("class")`), so the
  * attribute holds one concolic value (core/dom/attr.h's attr_value_concolic) and tl_mutation_taint makes it name
  * every source that reached the set. It composes through `concolic_add_hook`, which concolic.h installs as
  * `JSConcolicHooks.add`, so the component performs the concatenation the page's own `+` performs: re-execution,

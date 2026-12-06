@@ -10,10 +10,8 @@
  * the same attribute differently and each reads back its own. Never raw Lexbor, which would make the write
  * global and the flows visible to each other.
  *
- * setAttribute also carries the concolic value. Lexbor stores bytes, so an attacker value written into an
- * attribute and read back would come out a plain string with its provenance gone; the Attr keeps the value in
- * its own internal slot (core/dom/attr.h), so `el.setAttribute("data-x", location.hash)` followed later by a
- * sink read is still solved. */
+ * setAttribute also carries the concolic value, which Lexbor's bytes cannot hold: the Attr keeps it in its own
+ * internal slot (core/dom/attr.h), so a source stashed by `setAttribute` and read by a sink is still solved. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -405,7 +403,7 @@ static int js_el_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
     *presult = JS_UNDEFINED;
 
     if (hdr->stage == SETATTR_NAME) {
-        /* THE NAME, WHICH CAN ALSO BE UNKNOWN. The VALUE has a concolic path through the attribute's
+        /* The name, which can also be unknown. The value has a concolic path through the attribute's
            slot; the name had none, so `setAttribute(someParameter, v)` crashed at the coercion while
            `setAttribute("href", someParameter)` worked. An unknown name denotes its shape, stable per source. */
         const char *name;

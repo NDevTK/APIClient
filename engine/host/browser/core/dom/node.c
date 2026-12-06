@@ -2320,7 +2320,7 @@ static JSValue js_pi_target(JSContext *ctx, JSValueConst this_val, int magic)
  * ARRAY-INDEX key first in numeric order, so the one name §1.4 admits and XML's `Name` production does not —
  * `0` — is also the one an object would silently move to the front. The pair layout has no such rule.
  *
- * A VALUE IS STORED AS THE PAGE'S OWN JSValue rather than as bytes, for the reason an element's attribute keeps
+ * A value is stored as the page's own JSValue rather than as bytes, for the reason an element's attribute keeps
  * its concolic value (core/dom/attr.h): `pi.setAttribute("href", location.hash)` puts unknown external input into the
  * DOM, and storing the ToString'd concrete string is what loses the provenance a later `getAttribute` read
  * needs to carry to a sink. The NAME is stored as a string because it is a KEY and is compared as one. */
