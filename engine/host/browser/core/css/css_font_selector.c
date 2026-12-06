@@ -130,6 +130,8 @@ static JSValue sel_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
             "document and writes `loading` before it parks", url);
     sel_set_state(ctx, url, ok ? SEL_LOADED : SEL_ERROR);
     JS_FreeCString(ctx, url);
+    if (!JS_IsNull(func_data[1]))   /* the load-event delay sel_fetch raised */
+        document_load_event_delay_lower(ctx, JS_DupValue(ctx, func_data[1]));
     return JS_UNDEFINED;
 }
 
@@ -141,8 +143,8 @@ static bool sel_fetch(JSContext *ctx, const char *url, const char *referrer)
 {
     CspRequestMetadata meta = csp_request_metadata_unstated();
     FetchRequest req = { 0 };
-    JSValueConst data[1];
-    JSValue urlv, deliver;
+    JSValueConst data[2];
+    JSValue urlv, deliver, delay;
     char *abs = reclaim_strdup(url), *up;
 
     CHECK(abs != NULL, "css-fonts: OOM copying a font request's address");
@@ -160,10 +162,16 @@ static bool sel_fetch(JSContext *ctx, const char *url, const char *referrer)
     }
     urlv = JS_NewString(ctx, url);
     CHECK(!JS_IsException(urlv), "css-fonts: OOM keeping a font request's address for its reply");
+    /* Chrome 155 holds the window's `load` for a font a page's text uses (a font answered 2 s late: `load` at 2058
+       ms, headless); css-fonts-4 states no load-event delay, so the delay follows Chrome. It is the document's,
+       lowered by the delivery. */
+    delay = document_load_event_delay_raise(ctx, lxb_dom_interface_node(document_associated(ctx)));
     data[0] = urlv;
-    deliver = JS_NewCFunctionData(ctx, sel_deliver, 1, 0, 1, data);
+    data[1] = delay;
+    deliver = JS_NewCFunctionData(ctx, sel_deliver, 1, 0, 2, data);
     CHECK(!JS_IsException(deliver), "css-fonts: OOM allocating a font reply's processResponse steps");
     JS_FreeValue(ctx, urlv);
+    JS_FreeValue(ctx, delay);
     sel_set_state(ctx, url, SEL_LOADING);
     req.method = "GET";
     req.url = abs;

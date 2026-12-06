@@ -916,9 +916,9 @@ static void media_set_ready_state(JSContext *ctx, JSValueConst el, JSValueConst 
  * the three sources its predicate does not carry, and says the honest place for its absence is the element's own
  * component rather than a guess in its own `||` chain. WHAT IS NOT COVERED: the media element is never a
  * delayer, at any point of this algorithm, in either direction. WHAT THE NEXT DIFF BUILDS: the per-element
- * flag on the state record beside `sourceWait`, raised through document.c's `document_load_event_delayed`
- * predicate so a document with a loading media element spins at §13.2.7 The end step 10 — grep that entry before
- * building to this clause, because it is a claim about a file this component does not own. HOW ITS ABSENCE
+ * flag on the state record beside `sourceWait`, as a token core/dom/document.h's
+ * document_load_event_delay_raise returns and document_load_event_delay_lower takes back, so a document with a
+ * loading media element spins at §13.2.7 The end step 10. HOW ITS ABSENCE
  * WOULD SHOW: a document whose only outstanding work is a `<video>` still walking its `source` children
  * reaches `load` while the walk is running, so a page listening for `load` and then reading `currentSrc` sees
  * the empty string where a real browser has already picked a resource. */

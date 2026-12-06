@@ -214,7 +214,7 @@ bool document_dcl_queued(JSContext *ctx);
 
 /* What HTML §13.2.7 "The end" step 10 waits for ("until there is nothing that delays the load event") from an
    element whose fetch must delay the load event of its node document: §4.8.4.3.5's image, §4.10.5.1.19's Image
-   Button, §4.2.4's link. One count per Document, in the running timeline, as Blink's
+   Button, §4.2.4's link, and the fonts Chrome 155 waits for. One count per Document, in the running timeline, as Blink's
    Document::IncrementLoadEventDelayCount. `raise` counts one delay against `node`'s node document and returns a
    token (owned): that Document's object, or JS_NULL for a document that is no navigable's active document, which
    has no load event to delay. `lower` takes back one token `raise` returned (not JS_NULL), consuming it; each
