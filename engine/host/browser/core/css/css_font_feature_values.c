@@ -578,18 +578,11 @@ static JSValue js_ffv_member(JSContext *ctx, JSValueConst this_val, int argc, JS
             JS_FreeValue(ctx, len);
         } else {
             /* §12.2's NUMERIC ARM — "a single unsigned long value is treated as a sequence of a single value",
-               so the count is 1 and the value goes in as itself.
-               UNKNOWN EXTERNAL INPUT IS THE SAME ARM AND IS NOT AN ERROR HERE, which is why there is no
-               refusal and no fork. `IDL_UNSIGNED_LONG_OR_SEQUENCE` CROSSES an unknown (core/idl_args.h says
-               why, and why declaring a fork would be one union of that shape answering differently from its
-               sibling), so a `map.set(k, location.hash.length)` arrives holding the unknown — and a feature
-               index is DATA this engine never branches on, so storing it is `a sequence of a single value` for
-               exactly the same reason a known number is and the opacity survives the boundary. What the
-               declaration DOES guarantee is that the value is one of the two, which is this codebase's own
-               invariant and not a claim about the page's bytes. */
+               so the count is 1 and the value goes in as itself. Over unknown input the declaration forked the
+               union's arm and placed the Number §3.2.4.6 derives, which is stored as a known one is. */
             DCHECK(JS_IsNumber(argv[1]) || concolic_is(argv[1]),
                    "css-fonts-4 §12.2's `set` reached its body with a `values` argument that is neither a "
-                   "sequence, a number, nor unknown external input. Web IDL §3.2.25 \"Union types\" over "
+                   "sequence, a number, nor a Number derived from unknown input. Web IDL §3.2.25 \"Union types\" over "
                    "`(unsigned long or sequence<unsigned long>)` has exactly two arms and §3.2.6 "
                    "\"unsigned long\" refuses nothing, so a third shape means the declaration does not carry "
                    "IDL_UNSIGNED_LONG_OR_SEQUENCE at this position");

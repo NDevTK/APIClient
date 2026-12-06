@@ -1191,14 +1191,14 @@ static int js_usp_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             [IDL_UNION_ARM_SEQUENCE | IDL_UNION_ARM_RECORD] =
                 "§3.2.25 (sequence<sequence<USVString>> or record<USVString, USVString> or USVString) "
                 "arm: sequence, record",
-            [IDL_UNION_ARM_STRING | IDL_UNION_ARM_SEQUENCE | IDL_UNION_ARM_RECORD] =
+            [IDL_UNION_ARM_FLAT | IDL_UNION_ARM_SEQUENCE | IDL_UNION_ARM_RECORD] =
                 "§3.2.25 (sequence<sequence<USVString>> or record<USVString, USVString> or USVString) "
                 "arm: string, sequence, record",
         };
         unsigned arm = 0;
 
         r = idl_union_unknown_arm(ctx, hdr, init,
-                                  IDL_UNION_ARM_STRING | IDL_UNION_ARM_SEQUENCE | IDL_UNION_ARM_RECORD, OPS, &in,
+                                  IDL_UNION_ARM_FLAT | IDL_UNION_ARM_SEQUENCE | IDL_UNION_ARM_RECORD, OPS, &in,
                                   &arm);
         if (r) return r;
         JS_FreeValue(ctx, in);

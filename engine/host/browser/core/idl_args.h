@@ -156,19 +156,14 @@ typedef enum {
     /* `(unsigned long or sequence<unsigned long>)` — §3.2.25, as CSS Fonts' `CSSFontFeatureValuesMap.set`
        declares. Same step 11.2 arm resolver; the non-sequence arm is `unsigned long`, so `set("k", null)` and
        `set("k", Infinity)` are 0 and never throw. Declaring IDL_DOUBLE_OR_SEQUENCE here would throw on
-       Infinity, and engine/idl_typename.mjs answers null for a union, so no audit sees that difference.
-       Its concolic rule is the sibling's default CROSSES: the resolution site asks no fork, and the body stores
-       the unknown, matching the spec's "a single unsigned long value is treated as a sequence of a single
-       value". */
+       Infinity, and engine/idl_typename.mjs answers null for a union, so no audit sees that difference. */
     IDL_UNSIGNED_LONG_OR_SEQUENCE,
     /* `sequence<unrestricted double>` — §3.2.21 with §3.2.8 unrestricted double as the element conversion:
-       ToNumber, a rest point per element, refusing nothing; unknown external input crosses as itself, as it
-       does at an `unrestricted double` position. Reached through the union below. */
+       ToNumber, a rest point per element, refusing nothing. Reached through the union below. */
     IDL_SEQUENCE_UNRESTRICTED_DOUBLE,
     /* `(DOMString or sequence<unrestricted double>)` — Geometry Interfaces §6.3's matrix constructors. The
        same step 11.2 read as the unions above: a callable @@iterator takes the sequence, every other value
-       step 15's string arm (`new DOMMatrix(matrix)` stringifies the matrix). Unknown input crosses, and the
-       body decides from it. */
+       step 15's string arm (`new DOMMatrix(matrix)` stringifies the matrix). */
     IDL_DOMSTRING_OR_SEQUENCE_UNRESTRICTED_DOUBLE,
     /* `sequence<I>`, I an interface (HTML's `GetHTMLOptions.shadowRoots`). The protocol parks per element; the
        element conversion is Web IDL §3.2.15 Interface types' brand test, which runs no page code. The interface
@@ -480,11 +475,15 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
        since the numeric fallback always names the shorter entry; one entry allocates transparent black from
        `sw`/`sh`, the other takes the page's buffer. */
     case IDL_ULONG_OR_IMAGE_DATA_ARRAY:
-    /* `(DOMString or sequence<DOMString>)`: step 11.2's sequence arm builds a list whose length and elements a
-       body reads (a transaction's scope, a key path), the string arm one name, and the nullable spelling's
-       step 2 the IDL null. Asked at both boundaries by idl_union_seq_unknown, over the arms the facet admits. */
+    /* `(F or sequence<E>)`: step 11.2's sequence arm builds a list whose length and elements a body reads (a
+       transaction's scope, a key path, a threshold list), the flat arm F's conversion (one name, or a Number
+       with its own throw), and a nullable spelling's step 2 the IDL null. Asked at both boundaries by
+       idl_args.c's idl_union_seq_unknown, over the arms the facet admits. */
     case IDL_DOMSTRING_OR_SEQUENCE:
     case IDL_DOMSTRING_OR_SEQUENCE_NULLABLE:
+    case IDL_DOUBLE_OR_SEQUENCE:
+    case IDL_UNSIGNED_LONG_OR_SEQUENCE:
+    case IDL_DOMSTRING_OR_SEQUENCE_UNRESTRICTED_DOUBLE:
     /* §3.2.21 over §3.2.18: each element's conversion is the enumeration's fork, so the list a body reads is
        built at both boundaries (idl_args.c's idl_seq_unknown) rather than crossed for a body to walk. */
     case IDL_SEQUENCE_ENUM:
@@ -536,9 +535,6 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
     case IDL_SEQUENCE_BLOBPART:
     /* Unions whose arms all place the value itself or convert it to a string or number: the body decides,
        as the arm block's comment in idl_args.c states. */
-    case IDL_DOUBLE_OR_SEQUENCE:
-    case IDL_UNSIGNED_LONG_OR_SEQUENCE:
-    case IDL_DOMSTRING_OR_SEQUENCE_UNRESTRICTED_DOUBLE:
     case IDL_STRING_UNLESS_CALLABLE:
     case IDL_STRING_UNLESS_IFACE:
     case IDL_DOUBLE_UNLESS_IFACE:
@@ -869,11 +865,12 @@ int64_t idl_integer_of(IdlArgType t, double x);
 int idl_number_of(JSContext *ctx, IdlArgType t, JSValueConst v, double *out);
 
 /* Web IDL §3.2.25 Union types over unknown external input, whose arm is a type test the input does not answer.
-   `declared` is the union's arm set (IDL_UNION_ARM_*; the string arm is required). The arms the value's type
+   `declared` is the union's arm set (IDL_UNION_ARM_*; the flat arm, the string or numeric type every value no
+   other arm takes converts to, is required). The arms the value's type
    facet admits are forked at the outcome seam, outcome 0 the lowest bit; `ops[admitted]` names the fork of each
    admissible set of two or more (a static string, the fork's key). `*pin` is released before a fork. Returns >0
    parked (the caller returns it), or 0 with `*parm` the chosen IDL_UNION_ARM_* bit. */
-enum { IDL_UNION_ARM_STRING = 1, IDL_UNION_ARM_SEQUENCE = 2, IDL_UNION_ARM_RECORD = 4, IDL_UNION_ARM_NULL = 8 };
+enum { IDL_UNION_ARM_FLAT = 1, IDL_UNION_ARM_SEQUENCE = 2, IDL_UNION_ARM_RECORD = 4, IDL_UNION_ARM_NULL = 8 };
 int idl_union_unknown_arm(JSContext *ctx, JSStepHdr *hdr, JSValueConst v, unsigned declared,
                           const char *const ops[16], JSValue *pin, unsigned *parm);
 

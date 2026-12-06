@@ -2593,8 +2593,9 @@ static int idl_union_seq_arm(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w, ui
 }
 
 /* The arms of `declared` a type facet `ty` admits, in §3.2.25's order: an Object takes step 11.2's sequence arm
-   (an @@iterator) or, with none, step 11.5's record arm, and falls to step 15's string arm only when no record
-   arm is declared; null and undefined take step 2's null arm when the union is nullable. */
+   (an @@iterator) or, with none, step 11.5's record arm, and falls to the flat arm (step 15's string type, or
+   step 17's numeric type) only when no record arm is declared; null and undefined take step 2's null arm when
+   the union is nullable. */
 static unsigned idl_union_arms_admitted(unsigned ty, unsigned declared)
 {
     const unsigned objs = CONCOLIC_TYF_OBJECT | CONCOLIC_TYF_FUNCTION;
@@ -2602,7 +2603,7 @@ static unsigned idl_union_arms_admitted(unsigned ty, unsigned declared)
     unsigned admitted = 0;
 
     if ((ty & ~objs & ~nullish) || ((ty & objs) && !(declared & IDL_UNION_ARM_RECORD)))
-        admitted |= IDL_UNION_ARM_STRING;
+        admitted |= IDL_UNION_ARM_FLAT;
     if ((ty & objs) && (declared & IDL_UNION_ARM_SEQUENCE)) admitted |= IDL_UNION_ARM_SEQUENCE;
     if ((ty & objs) && (declared & IDL_UNION_ARM_RECORD)) admitted |= IDL_UNION_ARM_RECORD;
     if (ty & nullish) admitted |= IDL_UNION_ARM_NULL;
@@ -2611,7 +2612,7 @@ static unsigned idl_union_arms_admitted(unsigned ty, unsigned declared)
 
 /* §3.2.25 step 11's arm for an Object example, run on the example where that runs no page code: step 11.2's
    GetMethod(V, %Symbol.iterator%) over the own data slots of a chain of ordinary objects, its absence taking
-   step 11.5's record arm, or step 15's string arm where no record arm is declared. -1 (unstated) where a link
+   step 11.5's record arm, or the flat arm where no record arm is declared. -1 (unstated) where a link
    is not an ordinary object or the slot is an accessor, whose answer is the page's code, and where the method
    is present and not callable, which is GetMethod's TypeError rather than an arm. */
 static int idl_union_object_example_arm(JSContext *ctx, JSValueConst ex, unsigned declared)
@@ -2629,7 +2630,7 @@ static int idl_union_object_example_arm(JSContext *ctx, JSValueConst ex, unsigne
         if (has) {
             if ((d.flags & JS_PROP_TMASK) == JS_PROP_GETSET) arm = -1;
             else if (JS_IsUndefined(d.value) || JS_IsNull(d.value))
-                arm = (declared & IDL_UNION_ARM_RECORD) ? IDL_UNION_ARM_RECORD : IDL_UNION_ARM_STRING;
+                arm = (declared & IDL_UNION_ARM_RECORD) ? IDL_UNION_ARM_RECORD : IDL_UNION_ARM_FLAT;
             else arm = JS_IsFunction(ctx, d.value) ? IDL_UNION_ARM_SEQUENCE : -1;
             JS_FreeValue(ctx, d.value);
             JS_FreeValue(ctx, d.getter);
@@ -2640,7 +2641,7 @@ static int idl_union_object_example_arm(JSContext *ctx, JSValueConst ex, unsigne
         JS_FreeValue(ctx, o);
         o = next;
         if (JS_IsNull(o))
-            arm = (declared & IDL_UNION_ARM_RECORD) ? IDL_UNION_ARM_RECORD : IDL_UNION_ARM_STRING;
+            arm = (declared & IDL_UNION_ARM_RECORD) ? IDL_UNION_ARM_RECORD : IDL_UNION_ARM_FLAT;
     }
     JS_FreeValue(ctx, o);
     return arm;
@@ -2656,7 +2657,7 @@ int idl_union_unknown_arm(JSContext *ctx, JSStepHdr *hdr, JSValueConst v, unsign
     int n = 0, ex_arm = -1, real = JS_OUTCOME_REAL_UNSTATED, arm = 0, r;
 
     DCHECK(concolic_is(v), "§3.2.25's arm was asked over unknown input of a value this flow determined");
-    DCHECK(declared & IDL_UNION_ARM_STRING, "a union over unknown input was declared without its string arm");
+    DCHECK(declared & IDL_UNION_ARM_FLAT, "a union over unknown input was declared without its flat arm");
     /* The declaration's fork table is checked over every facet, not only this value's: the admitted set depends
        only on which of Object, null-or-undefined and any other type the facet holds, so these seven classes
        reach every set a later unknown can. */
@@ -2671,14 +2672,14 @@ int idl_union_unknown_arm(JSContext *ctx, JSStepHdr *hdr, JSValueConst v, unsign
     }
     DCHECK(admitted != 0, "an unknown reached a union with a type facet that admits no type — the flow that "
                           "excluded every type is infeasible and should have been pruned there");
-    for (unsigned b = IDL_UNION_ARM_STRING; b <= IDL_UNION_ARM_NULL; b <<= 1)
+    for (unsigned b = IDL_UNION_ARM_FLAT; b <= IDL_UNION_ARM_NULL; b <<= 1)
         if (admitted & b) arms[n++] = b;
     if (concolic_example_present(v)) {
         JSValue ex = concolic_example(ctx, v);
 
         ex_arm = (nullish && (JS_IsNull(ex) || JS_IsUndefined(ex))) ? IDL_UNION_ARM_NULL
                : JS_IsArray(ex) ? IDL_UNION_ARM_SEQUENCE
-               : JS_IsObject(ex) ? idl_union_object_example_arm(ctx, ex, declared) : IDL_UNION_ARM_STRING;
+               : JS_IsObject(ex) ? idl_union_object_example_arm(ctx, ex, declared) : IDL_UNION_ARM_FLAT;
         JS_FreeValue(ctx, ex);
     }
     for (int i = 0; i < n; i++)
@@ -2696,123 +2697,13 @@ int idl_union_unknown_arm(JSContext *ctx, JSStepHdr *hdr, JSValueConst v, unsign
     if (r) return r;
     *parm = arms[arm];
     /* The arm is a fact about the value's type: a sequence or a record is an Object, null is null or
-       undefined, and the string arm is neither beside a null arm, nor an Object beside a record arm (step
+       undefined, and the flat arm is neither beside a null arm, nor an Object beside a record arm (step
        11.5 takes every Object step 11.2 does not). */
     if (*parm == IDL_UNION_ARM_SEQUENCE || *parm == IDL_UNION_ARM_RECORD) concolic_type_facet_file(v, objs);
     else if (*parm == IDL_UNION_ARM_NULL) concolic_type_facet_file(v, nullish);
     else if (nullish || (declared & IDL_UNION_ARM_RECORD))
         concolic_type_facet_file(v, CONCOLIC_TYF_ALL & ~nullish &
                                     ~((declared & IDL_UNION_ARM_RECORD) ? objs : 0u));
-    return 0;
-}
-
-/* §3.2.25 Union types over `(S or sequence<S>)`, S the string type `elem` names (DOMString, and its nullable
-   spelling, or USVString), for unknown external input, whose arm is a type test the input does not answer. Step 2's IDL null, step 11.2's sequence (an Object
-   whose GetMethod(V, %Symbol.iterator%) is not undefined) and step 15's string are each a world where the
-   value's type set admits it, so the arms its type facet leaves are forked, outcome 0 the string arm; a String
-   takes the string arm with no ask. The sequence arm is §3.2.21.1 over §23.1.5.2.1 %ArrayIteratorPrototype%.next
-   steps 9-14: §7.3.18 LengthOfArrayLike's per-position chain, then Get(V, index), so each element keeps its path.
-   Named residual. Not covered: an unknown standing for app state whose iterator is the page's own (a Set, a
-   generator) is iterated as an Array. Next diff: fork the @@iterator member's worlds at its read. How its
-   absence shows: such a value's elements carry index paths no read of the page names.
-   *pv receives the IDL value (owned): `v` itself on the string arm, since a string type crosses unknown input,
-   null, or the built Array. Returns >0 (the caller returns it), 0, or -1 with a throw live. */
-static int idl_union_seq_unknown(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w, uint8_t *phase, JSValueConst v,
-                                 IdlArgType elem, bool nullable, JSValue *pin, JSValue *pv, JSValue **out_cb,
-                                 int *out_argc)
-{
-    DCHECK(elem == IDL_DOMSTRING || (elem == IDL_USVSTRING && !nullable),
-           "the unknown arm of a string-or-sequence union was asked for an element type no declared union has");
-    DCHECK(concolic_is(v), "the unknown arm of a string-or-sequence union was asked of a value that is not "
-                           "unknown input — a concrete value answers §3.2.25's type tests through idl_union_seq_arm");
-    if (*phase == IDL_UNI_ASK) {
-        static const char *const OPS[2][2][16] = {
-            { { [IDL_UNION_ARM_STRING | IDL_UNION_ARM_SEQUENCE] =
-                    "§3.2.25 (DOMString or sequence<DOMString>) arm: string, sequence" },
-              { [IDL_UNION_ARM_STRING | IDL_UNION_ARM_SEQUENCE] =
-                    "§3.2.25 (DOMString or sequence<DOMString>)? arm: string, sequence",
-                [IDL_UNION_ARM_STRING | IDL_UNION_ARM_NULL] =
-                    "§3.2.25 (DOMString or sequence<DOMString>)? arm: string, null",
-                [IDL_UNION_ARM_STRING | IDL_UNION_ARM_SEQUENCE | IDL_UNION_ARM_NULL] =
-                    "§3.2.25 (DOMString or sequence<DOMString>)? arm: string, sequence, null" } },
-            { { [IDL_UNION_ARM_STRING | IDL_UNION_ARM_SEQUENCE] =
-                    "§3.2.25 (USVString or sequence<USVString>) arm: string, sequence" },
-              { NULL } },
-        };
-        unsigned arm = 0;
-        int r;
-
-        r = idl_union_unknown_arm(ctx, hdr, v,
-                                  IDL_UNION_ARM_STRING | IDL_UNION_ARM_SEQUENCE | (nullable ? IDL_UNION_ARM_NULL : 0),
-                                  OPS[elem == IDL_USVSTRING][nullable], pin, &arm);
-        if (r) return r;
-        *phase = arm == IDL_UNION_ARM_SEQUENCE ? IDL_UNI_UNKNOWN_SEQUENCE
-               : arm == IDL_UNION_ARM_NULL     ? IDL_UNI_NULL : IDL_UNI_STRING;
-        if (*phase == IDL_UNI_UNKNOWN_SEQUENCE) {
-            DCHECK(w->seq_phase == 0, "the union's sequence arm was chosen while a sequence was already in flight "
-                                      "on this machine — one argument is converted at a time");
-            w->seq_list = JS_NewArray(ctx);
-            if (JS_IsException(w->seq_list)) {
-                w->seq_list = JS_UNDEFINED;
-                return -1;
-            }
-            w->seq_n = 0;
-            w->seq_len = 0;
-        }
-    }
-    if (*phase == IDL_UNI_STRING) {
-        *pv = JS_DupValue(ctx, v);
-        return 0;
-    }
-    if (*phase == IDL_UNI_NULL) {
-        *pv = JS_NULL;
-        return 0;
-    }
-    DCHECK(*phase == IDL_UNI_UNKNOWN_SEQUENCE,
-           "an unknown's string-or-sequence union resumed at an arm idl_union_seq_unknown does not choose");
-    if (w->seq_phase == 0) {
-        int64_t len = 0;
-        int r = step_length_run(ctx, hdr, v, *pin, &len, out_cb, out_argc);
-
-        *pin = JS_UNDEFINED;
-        if (r > 0) return r;
-        if (r < 0) return -1;
-        w->seq_len = len;
-        w->seq_phase = 1;
-    }
-    while ((int64_t)w->seq_n < w->seq_len) {
-        JSAtom key = JS_NewAtomUInt32(ctx, w->seq_n);
-        JSValue e = JS_UNDEFINED;
-        int r;
-
-        CHECK(key != JS_ATOM_NULL, "OOM interning a sequence index");
-        r = step_getprop_run(ctx, hdr, v, key, *pin, &e, out_cb, out_argc);
-        JS_FreeAtom(ctx, key);
-        *pin = JS_UNDEFINED;
-        if (r > 0) return r;
-        if (r < 0) return -1;
-        /* The element's string conversion (§3.2.10, or §3.2.12 with its scalar value replacement): an unknown
-           crosses as itself, and a member read of an unknown answers an unknown or a pinned primitive, whose
-           ToString runs no page code. */
-        if (!concolic_is(e)) {
-            JSValue str;
-
-            DCHECK(!JS_IsObject(e), "a member read of unknown input answered an Object that is not unknown input "
-                                    "— its ToString would be the page's code, which this synchronous arm cannot run");
-            str = JS_ToString(ctx, e);
-            JS_FreeValue(ctx, e);
-            if (!JS_IsException(str) && elem == IDL_USVSTRING) str = JS_ToScalarValueString(ctx, str);
-            if (JS_IsException(str)) return -1;
-            e = str;
-        }
-        CHECK(w->seq_n < UINT32_MAX, "an IDL sequence outgrew the Array that represents it");
-        idl_list_put(ctx, w->seq_list, w->seq_n++, e);
-    }
-    *pv = w->seq_list;
-    w->seq_list = JS_UNDEFINED;
-    w->seq_n = 0;
-    w->seq_len = 0;
-    w->seq_phase = 0;
     return 0;
 }
 
@@ -2903,15 +2794,69 @@ static int idl_seq_object_element(JSContext *ctx, JSStepHdr *hdr, JSValueConst e
     return 0;
 }
 
-/* Web IDL §3.2.21 `sequence<T>`, T an enumeration (`t` IDL_SEQUENCE_ENUM, `values` its list) or `object`
-   (IDL_SEQUENCE_OBJECT, `values` NULL), over unknown external input: step 1's Object test over the type facet
+/* The element type of the `sequence<E>` row `t`, E a string or numeric type, that idl_seq_unknown converts
+   through idl_seq_flat_element; IDL_ANY for every other row. */
+static IdlArgType idl_seq_flat_elem(IdlArgType t)
+{
+    switch (t) {
+    case IDL_SEQUENCE_DOMSTRING:            return IDL_DOMSTRING;
+    case IDL_SEQUENCE_USVSTRING:            return IDL_USVSTRING;
+    case IDL_SEQUENCE_DOUBLE:               return IDL_DOUBLE;
+    case IDL_SEQUENCE_UNSIGNED_LONG:        return IDL_UNSIGNED_LONG;
+    case IDL_SEQUENCE_UNRESTRICTED_DOUBLE:  return IDL_UNRESTRICTED_DOUBLE;
+    default:                                return IDL_ANY;
+    }
+}
+
+/* Web IDL §3.2.21's element conversion for `sequence<E>`, E a string type (§3.2.10, §3.2.12) or a numeric one,
+   over the element `e` (borrowed) at index `idx` read off unknown input: an unknown crosses a string type as
+   itself and takes a numeric type's idl_numeric_unknown, asked as `ask` (the caller's scratch buffer, `cap`
+   bytes); a primitive runs the conversion, which calls no page code. `subj` names the position. Returns >0 (the
+   caller returns it, `e` held where the resume finds it), 0 with *pout the element (owned), or -1 with a throw
+   live. */
+static int idl_seq_flat_element(JSContext *ctx, JSStepHdr *hdr, JSValueConst e, IdlArgType elem, char *ask,
+                                size_t cap, uint32_t idx, const char *subj, JSValue *pout)
+{
+    double x;
+
+    *pout = JS_UNDEFINED;
+    if (concolic_is(e)) {
+        if (!idl_is_numeric(elem)) {
+            *pout = JS_DupValue(ctx, e);
+            return 0;
+        }
+        snprintf(ask, cap, "%s, element %u of %s", idl_numeric_op(elem), (unsigned)idx, subj);
+        return idl_numeric_unknown(ctx, hdr, elem, e, ask, pout);
+    }
+    DCHECK(!JS_IsObject(e), "a sequence element read off unknown input answered an Object that is not unknown "
+                            "input — its conversion would be the page's code, which this arm cannot run");
+    if (!idl_is_numeric(elem)) {
+        JSValue str = JS_ToString(ctx, e);
+
+        if (!JS_IsException(str) && elem == IDL_USVSTRING) str = JS_ToScalarValueString(ctx, str);
+        if (JS_IsException(str)) return -1;
+        *pout = str;
+        return 0;
+    }
+    if (JS_ToFloat64(ctx, &x, e) < 0) return -1;
+    *pout = idl_num_of(ctx, elem, x);
+    if (JS_IsException(*pout)) {
+        *pout = JS_UNDEFINED;
+        return -1;
+    }
+    return 0;
+}
+
+/* Web IDL §3.2.21 `sequence<T>` over unknown external input, `t` the sequence row: T an enumeration
+   (IDL_SEQUENCE_ENUM, `values` its list), `object` (IDL_SEQUENCE_OBJECT), or a string or numeric type
+   (idl_seq_flat_elem), `values` NULL for those. Step 1's Object test over the type facet
    (idl_object_test_unknown), then §3.2.21.1 Creating a sequence from an iterable over §23.1.5.2.1
-   %ArrayIteratorPrototype%.next, as idl_union_seq_unknown's sequence arm walks it (§7.3.18 LengthOfArrayLike's
-   per-position chain, then Get(V, index)), each element through idl_seq_enum_element or
-   idl_seq_object_element. The element read is held in `w->seq.value` across its conversion's fork.
-   Named residual. Not covered: an iterable whose iterator is the page's own (idl_union_seq_unknown's
-   residual). Next diff builds: the @@iterator member's worlds at its read. Absence shows as: a sequence over
-   app state whose elements carry index paths no read of the page names.
+   %ArrayIteratorPrototype%.next steps 9-14 (§7.3.18 LengthOfArrayLike's per-position chain, then Get(V,
+   index)), so each element keeps its path, each through idl_seq_enum_element, idl_seq_object_element or
+   idl_seq_flat_element. The element read is held in `w->seq.value` across its conversion's fork.
+   Named residual. Not covered: an unknown standing for app state whose iterator is the page's own (a Set, a
+   generator) is iterated as an Array. Next diff builds: the @@iterator member's worlds at its read. Absence
+   shows as: a sequence over app state whose elements carry index paths no read of the page names.
    `w->seq_phase`: 0 not started, 1 the length, 2 read the next element, 3 convert the one read. *pin is the
    request answer, consumed. Returns >0 (the caller returns it), 0 with *pv the built Array (owned), or -1 with
    a throw live. */
@@ -2923,9 +2868,10 @@ static int idl_seq_unknown(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w, JSVa
 
     DCHECK(concolic_is(v), "the unknown arm of a sequence<T> conversion was asked of a value that is not unknown "
                            "input — a concrete value walks its own iterator");
-    DCHECK((t == IDL_SEQUENCE_ENUM) == (values != NULL) && (t == IDL_SEQUENCE_ENUM || t == IDL_SEQUENCE_OBJECT),
-           "a sequence<T> over unknown input was asked for a T other than an enumeration with its value list or "
-           "object with none");
+    DCHECK((t == IDL_SEQUENCE_ENUM) == (values != NULL) &&
+           (t == IDL_SEQUENCE_ENUM || t == IDL_SEQUENCE_OBJECT || idl_seq_flat_elem(t) != IDL_ANY),
+           "a sequence<T> over unknown input was asked for a T other than an enumeration with its value list, "
+           "object, or a string or numeric type with none");
     if (w->seq_phase == 0) {
         bool is_object;
 
@@ -2983,7 +2929,10 @@ static int idl_seq_unknown(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w, JSVa
         *pin = JS_UNDEFINED;
         r = t == IDL_SEQUENCE_ENUM
                 ? idl_seq_enum_element(ctx, hdr, w->seq.value, values, ask, cap, w->seq_n, subj, &str)
-                : idl_seq_object_element(ctx, hdr, w->seq.value, ask, cap, w->seq_n, subj, &str);
+            : t == IDL_SEQUENCE_OBJECT
+                ? idl_seq_object_element(ctx, hdr, w->seq.value, ask, cap, w->seq_n, subj, &str)
+                : idl_seq_flat_element(ctx, hdr, w->seq.value, idl_seq_flat_elem(t), ask, cap, w->seq_n, subj,
+                                       &str);
         if (r) return r;
         CHECK(w->seq_n < UINT32_MAX, "an IDL sequence outgrew the Array that represents it");
         idl_list_put(ctx, w->seq_list, w->seq_n++, str);
@@ -2997,6 +2946,102 @@ static int idl_seq_unknown(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w, JSVa
     w->seq_len = 0;
     w->seq_phase = 0;
     return 0;
+}
+
+/* A `(F or sequence<E>)` union, F a string or numeric type: F, the sequence row, whether the union is nullable,
+   and the name of the arm fork for each arm set a type facet reaches (idl_union_unknown_arm's table). */
+typedef struct {
+    IdlArgType flat, seq;
+    bool       nullable;
+    const char *ops[16];
+} IdlUnionSeqDecl;
+
+static const IdlUnionSeqDecl IDL_UNION_DOMSTRING_SEQ = {
+    IDL_DOMSTRING, IDL_SEQUENCE_DOMSTRING, false,
+    { [IDL_UNION_ARM_FLAT | IDL_UNION_ARM_SEQUENCE] =
+          "§3.2.25 (DOMString or sequence<DOMString>) arm: string, sequence" } };
+static const IdlUnionSeqDecl IDL_UNION_DOMSTRING_SEQ_NULLABLE = {
+    IDL_DOMSTRING, IDL_SEQUENCE_DOMSTRING, true,
+    { [IDL_UNION_ARM_FLAT | IDL_UNION_ARM_SEQUENCE] =
+          "§3.2.25 (DOMString or sequence<DOMString>)? arm: string, sequence",
+      [IDL_UNION_ARM_FLAT | IDL_UNION_ARM_NULL] =
+          "§3.2.25 (DOMString or sequence<DOMString>)? arm: string, null",
+      [IDL_UNION_ARM_FLAT | IDL_UNION_ARM_SEQUENCE | IDL_UNION_ARM_NULL] =
+          "§3.2.25 (DOMString or sequence<DOMString>)? arm: string, sequence, null" } };
+/* §3.2.23's record value type `(USVString or sequence<USVString>)`, which no position declares alone. */
+static const IdlUnionSeqDecl IDL_UNION_USVSTRING_SEQ = {
+    IDL_USVSTRING, IDL_SEQUENCE_USVSTRING, false,
+    { [IDL_UNION_ARM_FLAT | IDL_UNION_ARM_SEQUENCE] =
+          "§3.2.25 (USVString or sequence<USVString>) arm: string, sequence" } };
+static const IdlUnionSeqDecl IDL_UNION_DOUBLE_SEQ = {
+    IDL_DOUBLE, IDL_SEQUENCE_DOUBLE, false,
+    { [IDL_UNION_ARM_FLAT | IDL_UNION_ARM_SEQUENCE] =
+          "§3.2.25 (double or sequence<double>) arm: double, sequence" } };
+static const IdlUnionSeqDecl IDL_UNION_ULONG_SEQ = {
+    IDL_UNSIGNED_LONG, IDL_SEQUENCE_UNSIGNED_LONG, false,
+    { [IDL_UNION_ARM_FLAT | IDL_UNION_ARM_SEQUENCE] =
+          "§3.2.25 (unsigned long or sequence<unsigned long>) arm: unsigned long, sequence" } };
+static const IdlUnionSeqDecl IDL_UNION_DOMSTRING_UDOUBLE_SEQ = {
+    IDL_DOMSTRING, IDL_SEQUENCE_UNRESTRICTED_DOUBLE, false,
+    { [IDL_UNION_ARM_FLAT | IDL_UNION_ARM_SEQUENCE] =
+          "§3.2.25 (DOMString or sequence<unrestricted double>) arm: string, sequence" } };
+
+/* The `(F or sequence<E>)` union a declared position's type `t` is, or NULL. */
+static const IdlUnionSeqDecl *idl_union_seq_decl(IdlArgType t)
+{
+    switch (t) {
+    case IDL_DOMSTRING_OR_SEQUENCE:                     return &IDL_UNION_DOMSTRING_SEQ;
+    case IDL_DOMSTRING_OR_SEQUENCE_NULLABLE:            return &IDL_UNION_DOMSTRING_SEQ_NULLABLE;
+    case IDL_DOUBLE_OR_SEQUENCE:                        return &IDL_UNION_DOUBLE_SEQ;
+    case IDL_UNSIGNED_LONG_OR_SEQUENCE:                 return &IDL_UNION_ULONG_SEQ;
+    case IDL_DOMSTRING_OR_SEQUENCE_UNRESTRICTED_DOUBLE: return &IDL_UNION_DOMSTRING_UDOUBLE_SEQ;
+    default:                                            return NULL;
+    }
+}
+
+/* §3.2.25 Union types over the `(F or sequence<E>)` union `d` for unknown external input, whose arm is a type
+   test the input does not answer. Step 2's IDL null (a nullable union), step 11.2's sequence (an Object whose
+   GetMethod(V, %Symbol.iterator%) is not undefined) and the flat clause (step 15's string type, or steps 13 and
+   17's numeric type) are each a world where the type facet admits it, so the arms it leaves are forked
+   (idl_union_unknown_arm), outcome 0 the flat arm. The flat arm places F's conversion over the unknown: the
+   unknown itself for a string type, which crosses, and the Number idl_numeric_unknown derives for a numeric
+   one, a second fork asked once `*phase` holds the arm, so a resume does not re-ask the first. The sequence arm
+   is idl_seq_unknown over `d->seq`.
+   `ask` (`cap` bytes, in the machine's state, since the driver reads a fork's name after the return) and `subj`
+   (the position) serve the asks after the arm's. *pin is the request answer, consumed. *pv receives the IDL
+   value (owned). Returns >0 (the caller returns it), 0, or -1 with a throw live. */
+static int idl_union_seq_unknown(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w, uint8_t *phase, JSValueConst v,
+                                 const IdlUnionSeqDecl *d, char *ask, size_t cap, const char *subj, JSValue *pin,
+                                 JSValue *pv, JSValue **out_cb, int *out_argc)
+{
+    DCHECK(concolic_is(v), "the unknown arm of a sequence union was asked of a value that is not unknown input — "
+                           "a concrete value answers §3.2.25's type tests through idl_union_seq_arm");
+    if (*phase == IDL_UNI_ASK) {
+        unsigned arm = 0;
+        int r = idl_union_unknown_arm(ctx, hdr, v,
+                                      IDL_UNION_ARM_FLAT | IDL_UNION_ARM_SEQUENCE |
+                                      (d->nullable ? IDL_UNION_ARM_NULL : 0u), d->ops, pin, &arm);
+
+        if (r) return r;
+        *phase = arm == IDL_UNION_ARM_SEQUENCE ? IDL_UNI_UNKNOWN_SEQUENCE
+               : arm == IDL_UNION_ARM_NULL     ? IDL_UNI_NULL : IDL_UNI_STRING;
+    }
+    if (*phase == IDL_UNI_UNKNOWN_SEQUENCE)
+        return idl_seq_unknown(ctx, hdr, w, v, d->seq, NULL, ask, cap, subj, pin, pv, out_cb, out_argc);
+    DCHECK(*phase == IDL_UNI_STRING || *phase == IDL_UNI_NULL,
+           "an unknown's sequence union resumed at an arm idl_union_seq_unknown does not choose");
+    JS_FreeValue(ctx, *pin);
+    *pin = JS_UNDEFINED;
+    if (*phase == IDL_UNI_NULL) {
+        *pv = JS_NULL;
+        return 0;
+    }
+    if (!idl_is_numeric(d->flat)) {
+        *pv = JS_DupValue(ctx, v);
+        return 0;
+    }
+    snprintf(ask, cap, "%s, %s", idl_numeric_op(d->flat), subj);
+    return idl_numeric_unknown(ctx, hdr, d->flat, v, ask, pv);
 }
 
 /* ---- §3.2.23's record<K, V>, AS A PUSHED FRAME ------------------------------------------------------------
@@ -3148,8 +3193,9 @@ static int idl_conv_rec_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
             /* Unknown external input is not asked for @@iterator: its arms are forked, as at the argument and
                member boundaries. A record of unknown keys reaches here with unknown values. */
             if (concolic_is(f->rec.value)) {
-                r = idl_union_seq_unknown(ctx, hdr, &f->lvl, &f->lvl.uni_phase, f->rec.value, IDL_USVSTRING,
-                                          false, &in, &str, out_cb, out_argc);
+                r = idl_union_seq_unknown(ctx, hdr, &f->lvl, &f->lvl.uni_phase, f->rec.value,
+                                          &IDL_UNION_USVSTRING_SEQ, w->ask, sizeof w->ask, "a record<K, V> value",
+                                          &in, &str, out_cb, out_argc);
                 in = JS_UNDEFINED;
                 if (r > 0) return r;   /* parked on the value's arm fork, length chain or element read */
                 if (r < 0) return -1;
@@ -3570,13 +3616,12 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
            a member does not have. A member declared one would fall past every arm below and be placed
            unconverted. The assert asks idl_concolic_rule, so a row added there is covered the day it lands. */
         DCHECK(!concolic_is(w->mv) || idl_concolic_rule(mt) != IDL_CONCOLIC_FORKS ||
-               mt == IDL_BOOLEAN || mt == IDL_BOOLEAN_NO_DEFAULT || mt == IDL_ENUM ||
-               mt == IDL_DOMSTRING_OR_SEQUENCE || mt == IDL_DOMSTRING_OR_SEQUENCE_NULLABLE ||
+               mt == IDL_BOOLEAN || mt == IDL_BOOLEAN_NO_DEFAULT || mt == IDL_ENUM || idl_union_seq_decl(mt) ||
                mt == IDL_SEQUENCE_ENUM || mt == IDL_SEQUENCE_OBJECT,
                "a dictionary member declared a type whose conversion FORKS over unknown external input, and "
                "this member loop has an arm for five of those — Web IDL §3.2.3 boolean, §3.2.18's "
-               "enumeration, §3.2.21's sequence of one or of §3.2.13 object, and §3.2.25's string-or-sequence "
-               "union. Every other type that answers FORKS is "
+               "enumeration, §3.2.21's sequence of one or of §3.2.13 object, and §3.2.25's `(F or "
+               "sequence<E>)` unions. Every other type that answers FORKS is "
                "resolved at an ARGUMENT position by the conversion above, not here, so a member declared one "
                "reaches no arm and is placed unconverted. Give the type its arm in this loop, beside those");
         /* §3.2.20 Nullable types — T? OVER A NUMERIC INNER TYPE, rewritten BEFORE the arms rather than tested
@@ -3598,6 +3643,23 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
            itself, and rewrote the member to IDL_ANY. */
         if (idl_numeric_nullable_inner(mt) != IDL_ANY)
             mt = JS_IsNull(w->mv) ? IDL_ANY : idl_numeric_nullable_inner(mt);
+        /* §3.2.25 over a `(F or sequence<E>)` union for unknown external input: its arms forked over the type
+           facet as at an argument position (idl_union_seq_unknown). */
+        if (concolic_is(w->mv) && idl_union_seq_decl(mt)) {
+            JSValue v = JS_UNDEFINED;
+            char subj[160];
+
+            snprintf(subj, sizeof subj, "member `%s` (level %u) of %s", dm->name, (unsigned)dm->level,
+                     idl_dict_where(w));
+            r = idl_union_seq_unknown(ctx, hdr, w, &w->uni_phase, w->mv, idl_union_seq_decl(mt), walk->ask,
+                                      sizeof walk->ask, subj, &in, &v, out_cb, out_argc);
+            in = JS_UNDEFINED;
+            if (r > 0) return r;   /* parked on this member's arm fork, length chain, element read or numeric ask */
+            if (r < 0) return -1;
+            JS_FreeValue(ctx, w->mv);
+            w->mv = v;
+            mt = IDL_ANY;
+        }
         /* §3.2.25 over `(DOMString or sequence<DOMString>)` ON A DICTIONARY MEMBER — the same union the
            argument path resolves, resolved here so the arm's @@iterator read parks on the MEMBER it is
            on. It rewrites `mt` and the arms below convert what it chose; step 2's null is placed
@@ -3607,16 +3669,6 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                 (JS_IsNull(w->mv) || JS_IsUndefined(w->mv))) {
                 JS_FreeValue(ctx, w->mv);
                 w->mv = JS_NULL;
-                mt = IDL_ANY;
-            } else if (concolic_is(w->mv)) {
-                JSValue v = JS_UNDEFINED;
-
-                r = idl_union_seq_unknown(ctx, hdr, w, &w->uni_phase, w->mv, IDL_DOMSTRING,
-                                          mt == IDL_DOMSTRING_OR_SEQUENCE_NULLABLE, &in, &v, out_cb, out_argc);
-                if (r > 0) return r;   /* parked on this member's arm fork, length chain or element read */
-                if (r < 0) return -1;
-                JS_FreeValue(ctx, w->mv);
-                w->mv = v;
                 mt = IDL_ANY;
             } else {
                 r = idl_union_seq_arm(ctx, hdr, w, &w->uni_phase, w->mv, &in, &mt,
@@ -5789,6 +5841,28 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             t = IDL_INTERFACE;
         }
 
+        /* §3.2.25 over a `(F or sequence<E>)` union for unknown external input, which is not asked for
+           @@iterator (that would read a property off an attacker's value and answer from the solver's carrier):
+           idl_union_seq_unknown forks its arms over the type facet. */
+        if (concolic_is(a) && idl_union_seq_decl(t)) {
+            JSValue v = JS_UNDEFINED;
+            char subj[160];
+
+            DCHECK(idl_concolic_rule(t) == IDL_CONCOLIC_FORKS,
+                   "this conversion forked §3.2.25's arm for a type idl_args.h does not declare as one it "
+                   "forks — the site and the rule are the two halves of one statement");
+            snprintf(subj, sizeof subj, "argument %d of %s", s->i + 1, m->name);
+            r = idl_union_seq_unknown(ctx, &s->hdr, &s->dw.lvl, &s->dw.lvl.uni_phase, a, idl_union_seq_decl(t),
+                                      s->dw.ask, sizeof s->dw.ask, subj, &cb_result, &v, out_cb, out_argc);
+            if (r > 0) return r;
+            if (r < 0) return JS_STEP_ABRUPT;
+            JS_FreeValue(ctx, cb_result);
+            cb_result = JS_UNDEFINED;
+            JS_FreeValue(ctx, *slot);
+            *slot = v;
+            goto placed;
+        }
+
         /* §3.2.25 over `(DOMString or sequence<DOMString>)`, whose arm is decided by a READ of the page's value
            and is therefore the only union here that can park. Step 2 first — the nullable spelling makes null
            and undefined the IDL null before anything is looked at — and then the arm, which for everything but
@@ -5797,29 +5871,12 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
            type or bigint" — a clause this union names no entry for. Its sibling copy in
            this file (idl_union_seq_arm's own banner) had step 11.2 against "the flat clause below it" and was
            right; two statements of one sentence are diffed against each other before either is diffed against
-           the spec. Unknown external input is not asked for @@iterator, which would read a property off an
-           attacker's value and answer from the solver's carrier: idl_union_seq_unknown forks its arms. */
+           the spec. */
         if (t == IDL_DOMSTRING_OR_SEQUENCE || t == IDL_DOMSTRING_OR_SEQUENCE_NULLABLE) {
             if (t == IDL_DOMSTRING_OR_SEQUENCE_NULLABLE && (JS_IsNull(a) || JS_IsUndefined(a))) {
                 JS_FreeValue(ctx, cb_result);
                 cb_result = JS_UNDEFINED;
                 *slot = JS_NULL;
-                goto placed;
-            }
-            if (concolic_is(a)) {
-                JSValue v = JS_UNDEFINED;
-
-                DCHECK(idl_concolic_rule(t) == IDL_CONCOLIC_FORKS,
-                       "this conversion forked §3.2.25's arm for a type idl_args.h does not declare as one it "
-                       "forks — the site and the rule are the two halves of one statement");
-                r = idl_union_seq_unknown(ctx, &s->hdr, &s->dw.lvl, &s->dw.lvl.uni_phase, a, IDL_DOMSTRING,
-                                          t == IDL_DOMSTRING_OR_SEQUENCE_NULLABLE, &cb_result, &v, out_cb, out_argc);
-                if (r > 0) return r;
-                if (r < 0) return JS_STEP_ABRUPT;
-                JS_FreeValue(ctx, cb_result);
-                cb_result = JS_UNDEFINED;
-                JS_FreeValue(ctx, *slot);
-                *slot = v;
                 goto placed;
             }
             r = idl_union_seq_arm(ctx, &s->hdr, &s->dw.lvl, &s->dw.lvl.uni_phase, a, &cb_result, &t,
@@ -5828,9 +5885,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             if (r < 0) return JS_STEP_ABRUPT;
         }
 
-        /* §3.2.25 over `(double or sequence<double>)` — the same step 11.2 read, the same park, two other arms.
-           Resolved AFTER the concolic pass-through above for the reason every union here is: unknown external
-           input IS an object, and asking it for @@iterator would read a property off an attacker's value. */
+        /* §3.2.25 over `(double or sequence<double>)` — the same step 11.2 read, the same park, two other arms. */
         if (t == IDL_DOUBLE_OR_SEQUENCE) {
             r = idl_union_seq_arm(ctx, &s->hdr, &s->dw.lvl, &s->dw.lvl.uni_phase, a, &cb_result, &t,
                                   IDL_SEQUENCE_DOUBLE, IDL_DOUBLE, out_cb, out_argc);
@@ -5841,9 +5896,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         /* §3.2.25 over `(unsigned long or sequence<unsigned long>)` — the same step 11.2 read as the two unions
            above, two other arms. The numeric arm is §3.2.6 "unsigned long" and NOT §3.2.7 `double`, which is the
            whole reason this row exists rather than being spelled as the one above: §3.2.6 has no refusal in it,
-           so `set("di", Infinity)` is 0 where a restricted `double` throws. Resolved AFTER the concolic
-           pass-through above for the reason every union here is: unknown external input IS an object, and
-           asking it for @@iterator would read a property off an attacker's value. */
+           so `set("di", Infinity)` is 0 where a restricted `double` throws. */
         if (t == IDL_UNSIGNED_LONG_OR_SEQUENCE) {
             r = idl_union_seq_arm(ctx, &s->hdr, &s->dw.lvl, &s->dw.lvl.uni_phase, a, &cb_result, &t,
                                   IDL_SEQUENCE_UNSIGNED_LONG, IDL_UNSIGNED_LONG, out_cb, out_argc);
@@ -5925,7 +5978,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    dictionary clause, an Object step 12.10's sequence clause where its @@iterator is callable
                    and the dictionary's where it is absent (idl_union_object_example_arm, unstated where that
                    would run the page's code), and any other primitive step 12.20's TypeError. */
-                ex_arm = JS_IsObject(ex) ? idl_union_object_example_arm(ctx, ex, IDL_UNION_ARM_STRING |
+                ex_arm = JS_IsObject(ex) ? idl_union_object_example_arm(ctx, ex, IDL_UNION_ARM_FLAT |
                                                                                   IDL_UNION_ARM_SEQUENCE |
                                                                                   IDL_UNION_ARM_RECORD)
                                          : -2;
