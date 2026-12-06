@@ -194,6 +194,21 @@ JSValue keyboard_event_new(JSContext *ctx)
     return ev;
 }
 
+JSValue keyboard_event_new_trusted(JSContext *ctx, const char *type, JSValueConst init)
+{
+    JSValue t, ev;
+
+    DCHECK(g_ready, "a user agent KeyboardEvent was minted before keyboard_event_init declared the interface");
+    DCHECK(type != NULL && *type, "a user agent KeyboardEvent was given no type");
+    DCHECK(JS_IsObject(init), "a user agent KeyboardEvent is built from a KeyboardEventInit record");
+    t = JS_NewString(ctx, type);
+    if (JS_IsException(t))
+        return t;
+    ev = keyboard_event_new_derived(ctx, keyboard_event_proto(ctx), t, init, /*trusted*/ true);
+    JS_FreeValue(ctx, t);
+    return ev;
+}
+
 /* ---- the attributes ----------------------------------------------------------------------------------------- */
 
 enum { KE_KEY = 0, KE_CODE, KE_LOCATION, KE_REPEAT, KE_IS_COMPOSING, KE_CHAR_CODE, KE_KEY_CODE };

@@ -61,6 +61,9 @@ RangeBounds *abstract_range_of_for_write(JSValueConst v);
    WRAPPERS and are BORROWED. OWNED. */
 JSValue static_range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSValueConst enode, uint32_t eoff);
 
+/* Web IDL §3.2.15's "V implements StaticRange", as a dictionary member's realm-taking predicate. */
+bool static_range_is_value(JSContext *ctx, JSValueConst v);
+
 void abstract_range_init(JSContext *ctx);
 /* §5.3's and §5.5's INTERFACE PROTOTYPE OBJECTS for one realm — declared into core/realm.h's list. */
 void abstract_range_install_protos(JSContext *ctx);

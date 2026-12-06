@@ -19,6 +19,12 @@ JSValue keyboard_event_proto(JSContext *ctx);
    createEvent is the caller. */
 JSValue keyboard_event_new(JSContext *ctx);
 
+/* A trusted KeyboardEvent the user agent dispatches, built from `init`, a KeyboardEventInit record whose
+   members are already engine values of their IDL types (idl_slots_new plus the members the event states;
+   borrowed) — the record `new KeyboardEvent(type, init)` reaches construction with, so the user agent's events
+   and a page's are one construction path. Owned. */
+JSValue keyboard_event_new_trusted(JSContext *ctx, const char *type, JSValueConst init);
+
 /* Does this object carry KeyboardEvent's own slot record — this interface's brand. */
 bool keyboard_event_is(JSContext *ctx, JSValueConst v);
 

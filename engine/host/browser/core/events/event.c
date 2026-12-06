@@ -19,7 +19,7 @@
  * own words — so the citation audit could not tell it from a sentence claiming to be DOM §2.2's, and reported
  * it as a quotation that standard does not contain. A phrase this file coined is written without the mark.)
  *
- * WHAT IS ABSENT AND WHY. The typed events this tree has not reached yet (InputEvent, TouchEvent…) are their
+ * What is absent and why. The typed events this tree has not reached yet (CompositionEvent, TouchEvent…) are their
  * own interfaces with their own state; they are honestly missing rather than approximated by an Event with
  * extra properties, and the IDL audit names them. CustomEvent and FocusEvent were in that list and are not
  * any more — core/events/custom_event.c and core/events/focus_event.c — which is why this sentence now names
@@ -66,6 +66,7 @@
 #include "core/events/drag_event.h"
 #include "core/events/keyboard_event.h"
 #include "core/events/focus_event.h"
+#include "core/events/input_event.h"
 #include "core/events/event_path.h"
 #include "core/frame/window_proxy.h"   /* a Window target is handed to script as its WindowProxy */
 #include "core/timing/hr_time.h"
@@ -1120,6 +1121,7 @@ static void event_declare_subclasses(JSContext *ctx)
     drag_event_init(ctx);
     keyboard_event_init(ctx);
     focus_event_init(ctx);
+    input_event_init(ctx);   /* `InputEvent : UIEvent` */
     /* A person's click mints PointerEvents and MouseEvents, so it declares after both interfaces. */
     mouse_event_manager_init(ctx);
 }
@@ -1133,6 +1135,7 @@ static void event_declare_subclasses(JSContext *ctx)
 static void event_free_subclasses(JSRuntime *rt)
 {
     mouse_event_manager_free();
+    input_event_free(rt);
     focus_event_free(rt);
     keyboard_event_free(rt);
     drag_event_free(rt);

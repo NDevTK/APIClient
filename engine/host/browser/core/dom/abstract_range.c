@@ -196,6 +196,13 @@ static void static_range_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *m
     range_bounds_mark(rt, b, mark_func);
 }
 
+bool static_range_is_value(JSContext *ctx, JSValueConst v)
+{
+    (void)ctx;
+    DCHECK(g_static_class != 0, "a StaticRange brand was asked for before abstract_range_init declared the class");
+    return JS_IsObject(v) && JS_GetClassID(v) == g_static_class;
+}
+
 JSValue static_range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSValueConst enode, uint32_t eoff)
 {
     JSValue obj, proto = JS_GetClassProto(ctx, g_static_class);

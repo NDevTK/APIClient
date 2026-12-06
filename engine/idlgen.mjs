@@ -211,6 +211,7 @@ const INTERFACES = {
   FocusEvent:          ["core/events/focus_event.c", "core/events/ui_event.c", "core/events/event.c"],
   MouseEvent:          ["core/events/mouse_event.c", "core/events/ui_event.c", "core/events/event.c"],
   KeyboardEvent:       ["core/events/keyboard_event.c", "core/events/ui_event.c", "core/events/event.c"],
+  InputEvent:          ["core/events/input_event.c", "core/events/ui_event.c", "core/events/event.c"],
   /* DOM §2.4 Interface CustomEvent — the one Event subclass DOM itself declares, and the one an application
      constructs for itself. Its own file plus event.c, whose Event.prototype members really are reachable on
      one; without the row the audit would find it from its §3.7.3 tag alone and report every INHERITED member
