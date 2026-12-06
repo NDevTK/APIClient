@@ -65,6 +65,8 @@ typedef lxb_css_value_length_percentage_t lxb_css_property_padding_top_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_padding_right_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_padding_bottom_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_padding_left_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_row_gap_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_column_gap_t;
 
 typedef struct {
     lxb_css_box_sizing_type_t type;
@@ -86,6 +88,13 @@ typedef struct {
     lxb_css_property_padding_left_t   left;
 }
 lxb_css_property_padding_t;
+
+/* CSS Gaps 1 §2.2's `gap`: `column` is __UNDEF when the value omits it. */
+typedef struct {
+    lxb_css_property_row_gap_t    row;
+    lxb_css_property_column_gap_t column;
+}
+lxb_css_property_gap_t;
 
 typedef struct {
     lxb_css_value_type_t        style;
@@ -484,6 +493,11 @@ lxb_css_property_by_name(const lxb_char_t *name, size_t length);
 
 LXB_API const lxb_css_entry_data_t *
 lxb_css_property_by_id(uintptr_t id);
+
+/* css-cascade-5 §3.1 "Property Aliasing"'s legacy name aliases, which lxb_css_property_by_name resolves to
+   the property they alias: the `i`th as its name and the aliased property's id, or NULL past the last. */
+LXB_API const lxb_css_data_t *
+lxb_css_property_alias_at(size_t i);
 
 LXB_API const void *
 lxb_css_property_initial_by_id(uintptr_t id);
@@ -1869,6 +1883,45 @@ lxb_css_property_padding_longhand(lxb_css_memory_t *memory, const void *style, s
 
 LXB_API lxb_status_t
 lxb_css_property_padding_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
+
+LXB_API void *
+lxb_css_property_gap_longhand(lxb_css_memory_t *memory, const void *style, size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_gap_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
+
+LXB_API void *
+lxb_css_property_row_gap_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_row_gap_destroy(lxb_css_memory_t *memory,
+                                 void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_row_gap_serialize(const void *style,
+                                   lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_column_gap_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_column_gap_destroy(lxb_css_memory_t *memory,
+                                    void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_column_gap_serialize(const void *style,
+                                      lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_gap_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_gap_destroy(lxb_css_memory_t *memory,
+                             void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_gap_serialize(const void *style,
+                               lexbor_serialize_cb_f cb, void *ctx);
 
 LXB_API void *
 lxb_css_property_overflow_longhand(lxb_css_memory_t *memory, const void *style,

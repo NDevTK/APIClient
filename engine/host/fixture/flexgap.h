@@ -1,11 +1,12 @@
 /* The flex gap document (`flexgap`): CSS Gaps §2.1's `column-gap` and `row-gap` on flex containers, between
-   adjacent flex items and between flex lines. Seven containers of fixed-size, glyph-free items,
-   each in a block of fixed height so no case moves another: fixed items, `space-between`, items that grow,
-   a wrapping container with both gaps, a column, an `inline-flex` container's max-content width, and percentage
-   gaps against a definite and an indefinite size. One of test_forced.c's exploring documents (its TF_DOCS
-   table). Each row reports a box's border box and its offset in the viewport, WxH@X_Y, or its width alone;
-   Chrome for Testing 155.0.8059.84 gives every value expected. It ends with TF_CANVAS_INK, which test_forced.c
-   defines before including it. */
+   adjacent flex items and between flex lines. Ten containers of fixed-size, glyph-free items, each in a block
+   of fixed height so no case moves another: fixed items, `space-between`, items that grow, a wrapping
+   container with both gaps, a column, an `inline-flex` container's max-content width, percentage gaps against
+   a definite and an indefinite size, and two containers declaring the column gap under two names (§2.4's
+   legacy `grid-column-gap` and the §2.2 `gap` shorthand), which the cascade orders as one property. One of
+   test_forced.c's exploring documents (its TF_DOCS table). Each row reports a box's border box and its offset
+   in the viewport, WxH@X_Y, its width alone, or a declared `gap` read back; Chrome for Testing 155.0.8059.84
+   gives every value expected. It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FLEXGAP_H
 #define ENGINE_HOST_FIXTURE_FLEXGAP_H
 #ifndef TF_CANVAS_INK
@@ -35,6 +36,8 @@ static const char HTML_FLEXGAP[] =
     "<div class=\"case\"><div id=\"c5\" class=\"f\"><div></div><div></div><div id=\"k3\"></div></div></div>"
     "<div class=\"case\"><div id=\"c6\" class=\"i\"><div></div><div></div><div></div></div></div>"
     "<div class=\"case\"><div id=\"c7\" class=\"f\"><div></div><div id=\"p2\"></div><div id=\"p3\"></div></div></div>"
+    "<div class=\"case\"><div id=\"c9\" class=\"f\" style=\"gap:1px;grid-column-gap:15px\"><div></div><div></div><div id=\"r3\"></div></div></div>"
+    "<div class=\"case\"><div id=\"c10\" class=\"f\" style=\"grid-column-gap:15px;gap:2px\"><div></div><div></div><div id=\"s3\"></div></div></div>"
     "<div class=\"case\"><div id=\"c8\" class=\"i\"><div></div><div id=\"q2\"></div></div></div>"
     "<script>"
     "function R(i){var r=document.getElementById(i).getBoundingClientRect();"
@@ -43,7 +46,8 @@ static const char HTML_FLEXGAP[] =
     "function X(i){return document.getElementById(i).getBoundingClientRect().left;}"
     "fetch('/api/flexgap?a3='+R('a3')+'&b2='+R('b2')+'&b3='+R('b3')+'&g1='+R('g1')+'&g2='+R('g2')+'&g3='+R('g3')+"
     "'&c4='+R('c4')+'&w5='+R('w5')+'&c5='+R('c5')+'&k3='+R('k3')+'&c6='+W('c6')+"
-    "'&c7='+R('c7')+'&p2='+R('p2')+'&p3='+R('p3')+'&c8='+W('c8')+'&q2='+X('q2'));"
+    "'&c7='+R('c7')+'&p2='+R('p2')+'&p3='+R('p3')+'&c8='+W('c8')+'&q2='+X('q2')+'&r3='+R('r3')+'&s3='+R('s3')+"
+    "'&t9='+document.getElementById('c9').style.gridGap.replace(/ /g,'_')+'&t10='+document.getElementById('c10').style.gap);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

@@ -26406,6 +26406,10 @@ TF_UNIT void probes_flexgap(const char *js, Probe *tab, int *n) {
         { "p3", "150x10@0_610", "CSS Gaps §2.3: a `row-gap` percentage of an indefinite height is not zero" },
         { "c8", "100", "CSS Gaps §2.3: a percentage gap is not zero in a max-content width" },
         { "q2", "60", "Chrome: a percentage gap does not resolve against the content box its layout determined" },
+        { "r3", "50x10@130_700", "css-cascade-5 §3.1: a later `grid-column-gap` is not `column-gap` in the cascade" },
+        { "s3", "50x10@104_800", "css-cascade-5 §3.1: a later `gap` does not override an earlier `grid-column-gap`" },
+        { "t9", "1px_15px", "CSSOM §6.7.2: `gap` and a `column-gap` alias are not composed into one `gap`" },
+        { "t10", "2px", "CSS Gaps §2.2: a `gap` declared after a legacy alias does not win the block" },
     };
     const char *fg_why = NULL; int fg_tt = !!strstr(js, "\"/api/flexgap\"");
     unsigned i;
@@ -45844,6 +45848,128 @@ TF_UNIT void css_four_side_selftest(void)
     }
 }
 
+/* css-gaps-1 §2.1 and §2.2's `row-gap`, `column-gap` and `gap` as lexbor registry rows, and §2.4's legacy names
+   as css-cascade-5 §3.1 legacy name aliases, as Chrome 155.0.8059.84 gives each (css7-chrome/gap-chrome155.txt,
+   gapkw-chrome155.txt, gapkw2-chrome155.txt): a `gap` value through its longhands and back, a longhand pair
+   composed, and an alias parsed as its property. `ser` NULL is a value or pair Chrome does not write as `gap`. */
+TF_UNIT void css_gap_selftest(void)
+{
+    static const struct { const char *v; const char *row, *column, *ser; } GAP[] = {
+        { "5px", "5px", "5px", "5px" }, { "5px 6px", "5px", "6px", "5px 6px" },
+        { "normal 1px", "normal", "1px", "normal 1px" }, { "1px normal", "1px", "normal", "1px normal" },
+        { "10%", "10%", "10%", "10%" }, { "0", "0px", "0px", "0px" }, { "1px 0%", "1px", "0%", "1px 0%" },
+        { "1q", "1q", "1q", "1q" }, { "inherit", "inherit", "inherit", "inherit" },
+        { "-1px", NULL, NULL, NULL }, { "thin", NULL, NULL, NULL }, { "1px 2px 3px", NULL, NULL, NULL },
+        { "inherit 1px", NULL, NULL, NULL }, { "auto", NULL, NULL, NULL },
+    };
+    static const struct { const char *row, *column, *ser; } PAIR[] = {
+        { "1px", "1px", "1px" }, { "1px", "1.0px", "1px" }, { "1PX", "NORMAL", "1px normal" },
+        { "calc(1px)", "calc(1px)", "calc(1px)" }, { "normal", "normal", "normal" },
+        { "initial", "1px", "initial 1px" }, { "1px", "initial", "1px initial" },
+        { "initial", "normal", "initial normal" }, { "initial", "initial", "initial" },
+        { "revert", "revert", "revert" }, { "inherit", "1px", NULL }, { "1px", "unset", NULL },
+        { "initial", "inherit", NULL }, { "inherit", "initial", NULL },
+    };
+    static const struct { const char *decl; uintptr_t id; const char *ser; } ALIAS[] = {
+        { "grid-row-gap: 3px", LXB_CSS_PROPERTY_ROW_GAP, "3px" },
+        { "grid-column-gap: 4px", LXB_CSS_PROPERTY_COLUMN_GAP, "4px" },
+        { "GRID-GAP: 5px 6px", LXB_CSS_PROPERTY_GAP, "5px 6px" },
+    };
+    const lxb_css_entry_data_t *e = lxb_css_property_by_id(LXB_CSS_PROPERTY_GAP);
+    size_t i, k;
+
+    CHECK(e->longhands_length == 2 && e->longhands[0] == LXB_CSS_PROPERTY_ROW_GAP &&
+              e->longhands[1] == LXB_CSS_PROPERTY_COLUMN_GAP,
+          "gap is no registry row over row-gap and column-gap");
+    for (i = 0; i < COUNTOF(GAP); i++) {
+        const lxb_css_rule_declaration_t *d;
+        const void *parsed[2];
+        char *side[2], *ser;
+        void *whole = NULL;
+        CssValueParse vp;
+
+        css_value_parse_begin(&vp);
+        d = css_value_parse(&vp, LXB_CSS_PROPERTY_GAP, GAP[i].v, strlen(GAP[i].v));
+        if (GAP[i].ser == NULL) {
+            CHECKF(d == NULL, "lexbor typed `gap: %s`, which Chrome 155 drops", GAP[i].v);
+            css_value_parse_end(&vp);
+            continue;
+        }
+        CHECKF(d != NULL, "lexbor refused `gap: %s`", GAP[i].v);
+        for (k = 0; k < 2; k++) {
+            const lxb_css_rule_declaration_t *ld;
+
+            side[k] = css_value_parse_serialize(&vp, e->longhand(vp.mem, d->u.user, k), e->longhands[k]);
+            CHECKF(strcmp(side[k], k == 0 ? GAP[i].row : GAP[i].column) == 0,
+                   "`gap: %s` set longhand %zu to `%s`", GAP[i].v, k, side[k]);
+            ld = css_value_parse(&vp, e->longhands[k], side[k], strlen(side[k]));
+            CHECKF(ld != NULL, "the longhand value `%s` of `gap: %s` does not parse back", side[k], GAP[i].v);
+            parsed[k] = ld->u.user;
+        }
+        CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK && whole != NULL,
+              "the longhands of one gap value did not compose");
+        ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_GAP);
+        CHECKF(strcmp(ser, GAP[i].ser) == 0, "`gap: %s` composed back as `%s`, not Chrome 155's `%s`", GAP[i].v,
+               ser, GAP[i].ser);
+        free(ser);
+        free(side[0]);
+        free(side[1]);
+        css_value_parse_end(&vp);
+    }
+    for (i = 0; i < COUNTOF(PAIR); i++) {
+        const lxb_css_rule_declaration_t *r, *c;
+        const void *parsed[2];
+        void *whole = NULL;
+        CssValueParse vp;
+
+        css_value_parse_begin(&vp);
+        r = css_value_parse(&vp, LXB_CSS_PROPERTY_ROW_GAP, PAIR[i].row, strlen(PAIR[i].row));
+        c = css_value_parse(&vp, LXB_CSS_PROPERTY_COLUMN_GAP, PAIR[i].column, strlen(PAIR[i].column));
+        CHECKF(r != NULL && c != NULL, "lexbor refused `row-gap: %s` or `column-gap: %s`", PAIR[i].row,
+               PAIR[i].column);
+        parsed[0] = r->u.user;
+        parsed[1] = c->u.user;
+        CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK, "gap's composer ran out of memory");
+        if (PAIR[i].ser == NULL) {
+            CHECKF(whole == NULL, "`row-gap: %s; column-gap: %s` composed into a gap, which Chrome 155 does not "
+                   "write", PAIR[i].row, PAIR[i].column);
+        } else {
+            char *ser;
+
+            CHECKF(whole != NULL, "`row-gap: %s; column-gap: %s` did not compose", PAIR[i].row, PAIR[i].column);
+            ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_GAP);
+            CHECKF(strcmp(ser, PAIR[i].ser) == 0, "`row-gap: %s; column-gap: %s` composed as `%s`, not `%s`",
+                   PAIR[i].row, PAIR[i].column, ser, PAIR[i].ser);
+            free(ser);
+        }
+        css_value_parse_end(&vp);
+    }
+    for (i = 0; i < COUNTOF(ALIAS); i++) {
+        lxb_css_parser_t *parser = lxb_css_parser_create();
+        lxb_css_memory_t *mem = lxb_css_memory_create();
+        lxb_css_rule_declaration_list_t *list;
+        const lxb_css_rule_declaration_t *d;
+        char buf[64] = "";
+
+        CHECK(parser != NULL && lxb_css_parser_init(parser, NULL) == LXB_STATUS_OK &&
+              mem != NULL && lxb_css_memory_init(mem, 64) == LXB_STATUS_OK, "a test CSS parser was not created");
+        lxb_css_parser_memory_set(parser, mem);
+        list = lxb_css_declaration_list_parse(parser, (const lxb_char_t *)ALIAS[i].decl, strlen(ALIAS[i].decl));
+        CHECKF(list != NULL && list->first != NULL, "lexbor parsed no declaration from `%s`", ALIAS[i].decl);
+        d = (const lxb_css_rule_declaration_t *)list->first;
+        CHECKF(d->type == ALIAS[i].id, "`%s` was not parsed as the property its name aliases", ALIAS[i].decl);
+        CHECK(lxb_css_property_serialize(d->u.user, d->type, css_serialize_test_cb, buf) == LXB_STATUS_OK,
+              "lexbor could not serialize a gap declaration");
+        CHECKF(strcmp(buf, ALIAS[i].ser) == 0, "`%s` serialized as `%s`", ALIAS[i].decl, buf);
+        lxb_css_parser_memory_set(parser, NULL);
+        lxb_css_memory_destroy(mem, true);
+        lxb_css_parser_destroy(parser, true);
+    }
+    for (k = 0; lxb_css_property_alias_at(k) != NULL; k++) {}
+    CHECKF(k == COUNTOF(ALIAS), "lexbor enumerates %zu legacy name aliases where css-gaps-1 §2.4 names %zu", k,
+           COUNTOF(ALIAS));
+}
+
 /* css-color-adjust-1 §2.2's `color-scheme` as a lexbor registry row, parsed and serialized as Chrome
    155.0.8059.84's style.colorScheme gives each (css5-chrome/m1-light.txt); `ser` NULL is a value Chrome drops. */
 TF_UNIT void css_color_scheme_selftest(void)
@@ -56078,6 +56204,7 @@ int main(int argc, char **argv) {
     css_math_property_selftest();
     css_serialize_url_selftest();
     css_four_side_selftest();
+    css_gap_selftest();
     css_color_scheme_selftest();
     css_light_dark_selftest();
     css_math_selftest();   /* css-values-4 §10's grammar, §10.9's type algebra and §10.10.1's reduction —

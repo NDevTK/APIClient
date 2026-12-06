@@ -286,6 +286,15 @@ LXB_API bool
 lxb_css_property_state_place_items(lxb_css_parser_t *parser,
                                    const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
+lxb_css_property_state_row_gap(lxb_css_parser_t *parser,
+                               const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
+lxb_css_property_state_column_gap(lxb_css_parser_t *parser,
+                                  const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
+lxb_css_property_state_gap(lxb_css_parser_t *parser,
+                           const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
 lxb_css_property_state_z_index(lxb_css_parser_t *parser,
                                const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool

@@ -37,6 +37,8 @@ typedef struct {
                                          `auto | <length-percentage [0,∞]> | min-content | max-content | ...`
      css-box-4 §3.1 "Page-relative (Physical) Margin Properties"        `<length-percentage> | auto`
      css-box-4 §4.1 "Page-relative (Physical) Padding Properties"       `<length-percentage [0,∞]>`
+     css-gaps-1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties"
+                                         `normal | <length-percentage [0,∞]>` (Chrome refuses <line-width>)
      css-position-3 §3.1 "Box Insets: the top, right, bottom, left, inset-block-start, inset-inline-start,
                   inset-block-end, and inset-inline-end properties"     `auto | <length-percentage>`
      css-logical-1 §4.3 "Flow-Relative Offsets" makes the four `inset-*` longhands `<'top'>`, which is why they
@@ -151,6 +153,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "clear",                     S_NONE,      0 },
     { "color",                     S_NONE,      0 },
     { "color-scheme",              S_NONE,      0 },
+    { "column-gap",                S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "direction",                 S_NONE,      0 },
     { "display",                   S_NONE,      0 },
     { "dominant-baseline",         S_NONE,      0 },
@@ -187,6 +190,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "font-variant-position",     S_NONE,      0 },
     { "font-variation-settings",   S_COMP, N_(NUMBER) },
     { "font-weight",               S_WHOL,     N_(NUMBER) },
+    { "gap",                       S_COMP, N_(LENGTH_PERCENTAGE) },
     { "hanging-punctuation",       S_NONE,      0 },
     { "height",                    S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "hyphens",                   S_NONE,      0 },
@@ -232,6 +236,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "pointer-events",            S_NONE,      0 },
     { "position",                  S_NONE,      0 },
     { "right",                     S_WHOL,     N_(LENGTH_PERCENTAGE) },
+    { "row-gap",                   S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "stroke",                    S_NONE,     0 },
     { "stroke-dasharray",          S_COMP,     N_(NUMBER) | N_(LENGTH_PERCENTAGE) },
     { "stroke-dashoffset",         S_WHOL,     N_(NUMBER) | N_(LENGTH_PERCENTAGE) },

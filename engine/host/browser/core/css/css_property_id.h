@@ -55,7 +55,8 @@ typedef enum {
  * its own rule. `baseline-shift` (css-inline-3 §4.2.3 "Post-Alignment Shift: the baseline-shift longhand") and
  * `flex-basis` (css-flexbox-1 §7.2.3 "The flex-basis property") take the first rows' rule whole but are neither
  * box-model lengths nor limits: a baseline shift's percentage refers to the used `line-height`, which no cascade
- * step holds, so it survives to the computed value; a flex basis adds `content` to `width`'s keywords.
+ * step holds, so it survives to the computed value; a flex basis adds `content` to `width`'s keywords. The gaps
+ * are css-gaps-1 §2.1's "specified keyword, else a computed <length-percentage> value".
  * Each KEYWORD row's property states `Computed value: specified keyword`, or `specified value` over a
  * keyword-only grammar, and is held as its ID; css_keyword.c cites the property with its set. The overflow axes'
  * one value-to-value rule is css_computed_value.c's cv_keyword. */
@@ -85,6 +86,8 @@ typedef enum {
     X(FONT_SIZE,           "font-size",           LXB_CSS_PROPERTY_FONT_SIZE,      LENGTH, NON_NEGATIVE, FONT_SIZE) \
     X(BASELINE_SHIFT,      "baseline-shift",      LXB_CSS_PROPERTY_BASELINE_SHIFT, LENGTH, ALL, BASELINE_SHIFT)   \
     X(FLEX_BASIS,          "flex-basis",          LXB_CSS_PROPERTY_FLEX_BASIS,     LENGTH, NON_NEGATIVE, FLEX_BASIS) \
+    X(ROW_GAP,             "row-gap",             LXB_CSS_PROPERTY_ROW_GAP,        LENGTH, NON_NEGATIVE, GAP)     \
+    X(COLUMN_GAP,          "column-gap",          LXB_CSS_PROPERTY_COLUMN_GAP,     LENGTH, NON_NEGATIVE, GAP)     \
     X(LINE_HEIGHT,         "line-height",         LXB_CSS_PROPERTY_LINE_HEIGHT,    LINE_HEIGHT, NON_NEGATIVE, NONE) \
     X(BORDER_SPACING,      "border-spacing",      LXB_CSS_PROPERTY__UNDEF,         BORDER_SPACING, NON_NEGATIVE, NONE) \
     X(TAB_SIZE,            "tab-size",            LXB_CSS_PROPERTY_TAB_SIZE,       TAB_SIZE, NON_NEGATIVE, NONE)  \

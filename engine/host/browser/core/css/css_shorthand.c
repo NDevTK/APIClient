@@ -1966,6 +1966,9 @@ char *css_shorthand_serialize_value(const char *shorthand, const char *const *va
         if (css_pending_serialize(values, row->n, &pending)) return pending;
     }
     w = css_sh_wide_value(values, row->n, &wide);
+    /* Chrome 155 writes `gap` over an `initial` longhand beside a value (`row-gap: initial; column-gap: 1px`
+       reads back `gap: initial 1px`), so lexbor's `gap` composer, which states that rule, decides the mixture. */
+    if (w < 0 && strcmp(row->name, "gap") == 0) return css_sh_lexbor_value(row, values);
     if (w != 0) return w > 0 ? wide : NULL;
     switch (row->kind) {
     case CSS_SH_FOUR_SIDE: return css_sh_four_side_value(values);
@@ -2794,6 +2797,9 @@ bool css_shorthand_complete_for(const char *longhand)
         "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",
         /* css-color-adjust-1 §2.2's `color-scheme`; no shorthand sets it. */
         "color-scheme",
+        /* css-gaps-1 §2.2's `gap`, a registry row, is the only shorthand over these two (§2.4's `grid-gap` is a
+           name of it). */
+        "row-gap", "column-gap",
         "align-items", "align-self", "justify-items", "justify-self",
         /* css-align-3 §5.2's `place-content`, a registry row, is the only shorthand over these two, and
            none sets css-display-3 §3's `order`. */

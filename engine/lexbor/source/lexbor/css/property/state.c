@@ -6790,3 +6790,108 @@ lxb_css_property_state_color_scheme(lxb_css_parser_t *parser,
         }
     }
 }
+
+/* CSS Gaps 1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties": one gap, `normal |
+   <length-percentage [0,∞]>`, consumed into `gap`. §2.1 also admits <line-width>, which Chrome 155 refuses in
+   all four names, so this does too. A negative literal is refused; a math function's range is checked on its
+   result (css-values-4 §10.12), as for padding. */
+static bool
+lxb_css_property_state_gap_value(lxb_css_parser_t *parser,
+                                 const lxb_css_syntax_token_t *token,
+                                 lxb_css_value_length_percentage_t *gap)
+{
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        if (lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                  lxb_css_syntax_token_ident(token)->length) != LXB_CSS_VALUE_NORMAL)
+        {
+            return false;
+        }
+
+        gap->type = LXB_CSS_VALUE_NORMAL;
+        lxb_css_syntax_parser_consume(parser);
+
+        return true;
+    }
+
+    return lxb_css_property_state_length_percentage(parser, token, gap)
+           && !lxb_css_property_state_negative(gap);
+}
+
+/* A gap longhand's value: a CSS-wide keyword alone (css-cascade-5 §7.3 "Explicit Defaulting") or one gap. */
+static bool
+lxb_css_property_state_gap_longhand(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token,
+                                    lxb_css_value_length_percentage_t *gap)
+{
+    lxb_css_value_type_t type = lxb_css_property_state_css_wide(token);
+
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        gap->type = type;
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    return lxb_css_property_state_gap_value(parser, token, gap) ? lxb_css_parser_success(parser)
+                                                                : lxb_css_parser_failed(parser);
+}
+
+bool
+lxb_css_property_state_row_gap(lxb_css_parser_t *parser,
+                               const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_gap_longhand(parser, token, declar->u.row_gap);
+}
+
+bool
+lxb_css_property_state_column_gap(lxb_css_parser_t *parser,
+                                  const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_gap_longhand(parser, token, declar->u.column_gap);
+}
+
+/* CSS Gaps 1 §2.2 "Gap Shorthand: the gap property": `<'row-gap'> <'column-gap'>?`. A CSS-wide keyword is the
+   whole value (Chrome 155 refuses `gap: inherit 1px`); an omitted column gap stays __UNDEF. */
+bool
+lxb_css_property_state_gap(lxb_css_parser_t *parser,
+                           const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_gap_t *gap = declar->u.gap;
+    lxb_css_value_type_t type = lxb_css_property_state_css_wide(token);
+
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        gap->row.type = type;
+        gap->column.type = type;
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    if (!lxb_css_property_state_gap_value(parser, token, &gap->row)) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    token = lxb_css_syntax_parser_token_wo_ws(parser);
+    lxb_css_property_state_check_token(parser, token);
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN__END) {
+        gap->column.type = LXB_CSS_VALUE__UNDEF;
+
+        return lxb_css_parser_success(parser);
+    }
+
+    if (!lxb_css_property_state_gap_value(parser, token, &gap->column)) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    token = lxb_css_syntax_parser_token_wo_ws(parser);
+    lxb_css_property_state_check_token(parser, token);
+
+    return token->type == LXB_CSS_SYNTAX_TOKEN__END ? lxb_css_parser_success(parser)
+                                                    : lxb_css_parser_failed(parser);
+}

@@ -5469,10 +5469,35 @@ static const char *cssd_property_name_of(uintptr_t id)
     return g_own[id - LXB_CSS_PROPERTY__LAST_ENTRY];
 }
 
-/* The whole space's extent, which every §6.6.1 installer walks. */
+/* The whole space's extent. */
 static uintptr_t cssd_property_id_end(void)
 {
     return (uintptr_t)LXB_CSS_PROPERTY__LAST_ENTRY + g_own_n;
+}
+
+/* The `k`th spelling every §6.6.1 installer walks: each id's own name, then lexbor's css-cascade-5 §3.1 legacy
+   name aliases, each under the id of the property it aliases ("requests for the old property name transparently
+   transfer to the new property name"). `*id` is the property's; NULL for an excluded row, and past the last
+   with `*end` set. */
+static const char *cssd_property_spelling(uintptr_t k, uintptr_t *id, bool *end)
+{
+    const lxb_css_data_t *alias;
+
+    *end = false;
+    if (k < cssd_property_id_end()) {
+        *id = k;
+        return cssd_property_name_of(k);
+    }
+    alias = lxb_css_property_alias_at(k - cssd_property_id_end());
+    if (alias == NULL) {
+        *end = true;
+        return NULL;
+    }
+    DCHECK(alias->unique > LXB_CSS_PROPERTY__CUSTOM && alias->unique < LXB_CSS_PROPERTY__LAST_ENTRY &&
+               cssd_property_name_of(alias->unique) != NULL,
+           "a lexbor legacy name alias names no supported property of the registry");
+    *id = alias->unique;
+    return (const char *)alias->name;
 }
 
 const char *cssom_supported_css_property_named(const char *name)
@@ -5597,10 +5622,11 @@ static void cssom_install_property_attribute(JSContext *ctx, JSValueConst proto,
 
 static void cssom_install_camel_cased_attributes(JSContext *ctx, JSValueConst proto)
 {
-    uintptr_t id;
+    uintptr_t k, id;
+    bool end = false;
 
-    for (id = 0; id < cssd_property_id_end(); id++) {
-        const char *p = cssd_property_name_of(id);
+    for (k = 0; !end; k++) {
+        const char *p = cssd_property_spelling(k, &id, &end);
         char name[CSSOM_IDL_ATTRIBUTE_MAX];
 
         if (p == NULL) continue;
@@ -5612,10 +5638,11 @@ static void cssom_install_camel_cased_attributes(JSContext *ctx, JSValueConst pr
 static void cssom_install_webkit_cased_attributes(JSContext *ctx, JSValueConst proto)
 {
     static const char PREFIX[] = "-webkit-";
-    uintptr_t id;
+    uintptr_t k, id;
+    bool end = false;
 
-    for (id = 0; id < cssd_property_id_end(); id++) {
-        const char *p = cssd_property_name_of(id);
+    for (k = 0; !end; k++) {
+        const char *p = cssd_property_spelling(k, &id, &end);
         char name[CSSOM_IDL_ATTRIBUTE_MAX];
 
         if (p == NULL) continue;
@@ -5628,10 +5655,11 @@ static void cssom_install_webkit_cased_attributes(JSContext *ctx, JSValueConst p
 
 static void cssom_install_dashed_attributes(JSContext *ctx, JSValueConst proto)
 {
-    uintptr_t id;
+    uintptr_t k, id;
+    bool end = false;
 
-    for (id = 0; id < cssd_property_id_end(); id++) {
-        const char *p = cssd_property_name_of(id);
+    for (k = 0; !end; k++) {
+        const char *p = cssd_property_spelling(k, &id, &end);
 
         if (p == NULL) continue;
         /* "except for properties that have no "-" (U+002D) in the property name" — and "dashed attribute is

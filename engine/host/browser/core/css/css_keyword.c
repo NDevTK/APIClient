@@ -121,6 +121,10 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
         return k == CSS_KEYWORD_SUB || k == CSS_KEYWORD_SUPER || k == CSS_KEYWORD_TOP ||
                k == CSS_KEYWORD_CENTER || k == CSS_KEYWORD_BOTTOM;
     /* css-flexbox-1 §7.2.3 "The flex-basis property": `content | <'width'>`. */
+    /* css-gaps-1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties": `normal |
+       <length-percentage [0,∞]> | <line-width>`, whose <line-width> keywords Chrome 155 refuses. */
+    case CSS_KEYWORDS_GAP:
+        return k == CSS_KEYWORD_NORMAL;
     case CSS_KEYWORDS_FLEX_BASIS:
         return k == CSS_KEYWORD_CONTENT || kw_size(k);
     /* css-position-3 §2 "Choosing A Positioning Scheme: position property": `static | relative | absolute |

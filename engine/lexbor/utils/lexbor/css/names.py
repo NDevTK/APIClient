@@ -291,6 +291,14 @@ styles = {
     "place-self": {"values": [], "longhands": ["align-self", "justify-self"], "initial": "&(lxb_css_property_place_self_t) {.align = {.type = LXB_CSS_ALIGN_SELF_AUTO}, .justify = {.type = LXB_CSS_JUSTIFY_SELF_AUTO}}"},
     "place-items": {"values": [], "longhands": ["align-items", "justify-items"], "initial": "&(lxb_css_property_place_items_t) {.align = {.type = LXB_CSS_ALIGN_ITEMS_NORMAL}, .justify = {.type = LXB_CSS_JUSTIFY_ITEMS_LEGACY}}"},
 
+    # https://drafts.csswg.org/css-gaps-1/ §2.1 "Row and Column Gutters: the row-gap and column-gap properties"
+    # and §2.2 "Gap Shorthand: the gap property". §2.1's <line-width> alternative is left out because Chrome
+    # 155 refuses it in all four names. §2.4 "Legacy Gap Properties" makes each grid-* name a legacy name alias
+    # (css-cascade-5 §3.1 "Property Aliasing"): "name_aliases" are further names of the row's one property.
+    "row-gap": {"values": ["normal", "_length", "_percentage", "_math"], "name_aliases": ["grid-row-gap"], "initial": "&(lxb_css_property_row_gap_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "column-gap": {"values": ["normal", "_length", "_percentage", "_math"], "name_aliases": ["grid-column-gap"], "initial": "&(lxb_css_property_column_gap_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "gap": {"values": [], "longhands": ["row-gap", "column-gap"], "name_aliases": ["grid-gap"], "initial": "&(lxb_css_property_gap_t) {.row = {.type = LXB_CSS_VALUE_NORMAL}, .column = {.type = LXB_CSS_VALUE_NORMAL}}"},
+
     # https://drafts.csswg.org/css-inline/
 
     "dominant-baseline": {"values": ["auto", "text-bottom", "alphabetic", "ideographic", "middle", "central", "mathematical", "hanging", "text-top"], "initial": "&(lxb_css_property_dominant_baseline_t) {.type = LXB_CSS_DOMINANT_BASELINE_AUTO}"},
@@ -426,6 +434,7 @@ class Pseudo:
         entries = []
         callbacks = []
         longhand_arrays = []
+        aliases = []
         data_name = "lxb_css_{}_data".format(prefix)
 
         arr = list(values.keys())
@@ -517,6 +526,13 @@ class Pseudo:
                 entries.append({"key": origin,
                                 "value": "(void *) &{}[{}]".format(data_name, enum_name)})
 
+                # A legacy name alias is one more key of the name hash onto the same entry, and a row of
+                # the alias table, which names it for the spellings a CSSOM installer enumerates.
+                for alias in values[origin].get("name_aliases", []):
+                    entries.append({"key": alias,
+                                    "value": "(void *) &{}[{}]".format(data_name, enum_name)})
+                    aliases.append("{{(lxb_char_t *) \"{}\", {}, {}}}".format(alias, len(alias), enum_name))
+
             if is_at_rule:
                 func_name = re.sub(r'^\&', '', func_name)
 
@@ -544,6 +560,9 @@ class Pseudo:
         result_res = res.create(rate = 1, is_const = True)
         if longhand_arrays:
             result_res = "\n".join(longhand_arrays) + "\n" + "".join(result_res)
+        if aliases:
+            result_res = "".join(result_res) + "\nstatic const lxb_css_data_t {}_aliases[{}] = {{\n    {}\n}};\n".format(
+                "lxb_css_{}".format(prefix), len(aliases), ",\n    ".join(aliases))
         result_sh = shs.create("lxb_css_{}_shs".format(prefix), rate = 1)
 
         print(self.shs_stat(shs))

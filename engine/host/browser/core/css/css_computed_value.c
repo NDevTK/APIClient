@@ -2635,56 +2635,13 @@ static char *css_cv_component(const char *text, int i, int *count)
 
 bool css_computed_gap(lxb_dom_element_t *el, bool rows, CssLength *out)
 {
-    const char *names[4] = { rows ? "row-gap" : "column-gap", rows ? "grid-row-gap" : "grid-column-gap", "gap",
-                             "grid-gap" };
-    char *declared[4], *text = NULL;
-    int i, from = -1, n = 0, count;
-    bool parsed = false;
+    CssLength gap;
 
     DCHECK(el != NULL && out != NULL, "a computed gap was asked for with no element or nowhere to put it");
-    for (i = 0; i < 4; i++) {
-        declared[i] = css_cv_cascaded(el, names[i]);
-        if (declared[i] != NULL) { n++; from = i; }
-    }
-    if (n > 1)
-        DFAILF("an element declares its `%s` under two of `%s`, `%s`, `%s` and `%s`, which only the cascade "
-               "order of the declarations decides. BUILD CSS Gaps 1 §2.2's shorthand and §2.4's aliases in the "
-               "cascade", names[0], names[0], names[1], names[2], names[3]);
-    /* §2.2: "If <'column-gap'> is omitted, it's set to the same value as <'row-gap'>." */
-    if (from >= 2) {
-        text = css_cv_component(declared[from], rows ? 0 : 1, &count);
-        if (!rows && text == NULL && count == 1) text = css_cv_component(declared[from], 0, &count);
-        if (count > 2) { free(text); text = NULL; }
-    } else if (from >= 0) {
-        text = declared[from];
-        declared[from] = NULL;
-    }
-    for (i = 0; i < 4; i++) free(declared[i]);
-    if (text == NULL) return false;
-    switch (css_defaulting_of(names[0], text)) {
-    case CSS_DEFAULTING_DECLARED:
-        if (strcasecmp(text, "normal") == 0) break;
-        if (strcasecmp(text, "thin") == 0 || strcasecmp(text, "medium") == 0 || strcasecmp(text, "thick") == 0)
-            DFAILF("`%s: %s` is a `<line-width>`, which CSS Gaps 1 §2.1 admits. BUILD its length", names[0], text);
-        {
-            CssCvFontCtx slot;
-            CssFontMetrics font = css_cv_font_metrics(&slot, el, names[0]);
-
-            /* `<length-percentage [0,∞]>`: "Negative values are invalid." */
-            parsed = css_length_parse(css_cv_realm(el), &font, text, CSS_KEYWORDS_NONE, out) &&
-                     !(out->kind == CSS_LENGTH_ABSOLUTE && out->px.px < 0.0) &&
-                     !(out->kind == CSS_LENGTH_PERCENTAGE && out->pct < 0.0);
-        }
-        break;
-    case CSS_DEFAULTING_INHERITED:
-        DFAILF("`%s: inherit`, whose value is the parent's computed gap (CSS Cascade 5 §7.2 \"Inheritance\"). "
-               "BUILD that read", names[0]);
-        break;
-    case CSS_DEFAULTING_INITIAL:
-        break;
-    }
-    free(text);
-    return parsed;
+    gap = css_computed_length(el, rows ? "row-gap" : "column-gap");
+    if (css_length_is_keyword(gap, CSS_KEYWORD_NORMAL)) return false;
+    *out = gap;
+    return true;
 }
 
 void css_computed_border_radius(lxb_dom_element_t *el, int corner, CssLength out[2])

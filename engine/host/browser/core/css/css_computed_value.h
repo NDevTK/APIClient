@@ -232,9 +232,7 @@ CssGridAutoFlow css_computed_grid_auto_flow(lxb_dom_element_t *el);
 
 /* CSS Gaps 1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties"' computed `row-gap` (`rows`)
    or `column-gap` on `el`: "specified keyword, else a computed <length-percentage> value". False for `normal`,
-   the initial value, which an invalid declaration also computes to. The value comes from the longhand, its §2.4
-   legacy alias, or the §2.2 `gap` shorthand (or its alias `grid-gap`); two of them declared on one element are
-   refused by name, since only their cascade order would decide. */
+   the initial value. The §2.2 `gap` shorthand and §2.4's legacy names reach the cascade as these longhands. */
 bool css_computed_gap(lxb_dom_element_t *el, bool rows, CssLength *out);
 
 /* css-backgrounds-3 §4.1 "Curve Radii: the border-radius properties"' computed `border-*-radius` of `el`: a

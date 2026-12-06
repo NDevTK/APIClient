@@ -38,6 +38,16 @@ lxb_css_property_by_id(uintptr_t id)
     return &lxb_css_property_data[id];
 }
 
+const lxb_css_data_t *
+lxb_css_property_alias_at(size_t i)
+{
+    if (i >= sizeof(lxb_css_property_aliases) / sizeof(lxb_css_property_aliases[0])) {
+        return NULL;
+    }
+
+    return &lxb_css_property_aliases[i];
+}
+
 const void *
 lxb_css_property_initial_by_id(uintptr_t id)
 {
@@ -936,6 +946,135 @@ lxb_css_property_padding_compose(lxb_css_memory_t *memory, const void *const *va
     }
 
     *(lxb_css_property_padding_t *) *out = p;
+
+    return LXB_STATUS_OK;
+}
+
+/* Row-gap and column-gap: CSS Gaps 1 §2.1, `normal | <length-percentage [0,∞]>`. */
+
+void *
+lxb_css_property_row_gap_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_row_gap_t));
+}
+
+void *
+lxb_css_property_row_gap_destroy(lxb_css_memory_t *memory,
+                                 void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_row_gap_serialize(const void *property,
+                                   lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_percentage_sr(property, cb, ctx);
+}
+
+void *
+lxb_css_property_column_gap_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_column_gap_t));
+}
+
+void *
+lxb_css_property_column_gap_destroy(lxb_css_memory_t *memory,
+                                    void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_column_gap_serialize(const void *property,
+                                      lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_percentage_sr(property, cb, ctx);
+}
+
+/* Gap: CSS Gaps 1 §2.2, `<'row-gap'> <'column-gap'>?`. */
+
+void *
+lxb_css_property_gap_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_gap_t));
+}
+
+void *
+lxb_css_property_gap_destroy(lxb_css_memory_t *memory,
+                             void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_gap_serialize(const void *property,
+                               lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    const lxb_css_property_gap_t *gap = property;
+
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+
+    status = lxb_css_value_length_percentage_sr(&gap->row, cb, ctx);
+    if (status != LXB_STATUS_OK || gap->column.type == LXB_CSS_VALUE__UNDEF) {
+        return status;
+    }
+
+    lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+
+    return lxb_css_value_length_percentage_sr(&gap->column, cb, ctx);
+}
+
+/* §2.2: "If <'column-gap'> is omitted, it's set to the same value as <'row-gap'>." `index` 0 is row-gap. */
+LXB_API void *
+lxb_css_property_gap_longhand(lxb_css_memory_t *memory, const void *style, size_t index)
+{
+    const lxb_css_property_gap_t *gap = style;
+    lxb_css_property_row_gap_t *one = lxb_css_property_row_gap_create(memory);
+
+    DCHECK(index < 2, "the gap shorthand was asked for a third longhand");
+
+    if (one != NULL) {
+        *one = (index == 0 || gap->column.type == LXB_CSS_VALUE__UNDEF) ? gap->row : gap->column;
+    }
+
+    return one;
+}
+
+/* The two gaps as CSSOM §6.7.2's shortest `gap`, the column omitted when it equals the row. Chrome 155 writes
+   an `initial` longhand beside any value that is no other CSS-wide keyword (`row-gap: initial; column-gap: 1px`
+   reads back `gap: initial 1px`), though no `gap` value sets that pair; the other CSS-wide keywords compose
+   only when both longhands hold the same one, as for every shorthand. */
+LXB_API lxb_status_t
+lxb_css_property_gap_compose(lxb_css_memory_t *memory, const void *const *values, void **out)
+{
+    const lxb_css_property_row_gap_t *row = values[0];
+    const lxb_css_property_column_gap_t *column = values[1];
+    lxb_css_property_gap_t *gap;
+
+    *out = NULL;
+
+    if (row->type != column->type
+        && ((row->type != LXB_CSS_VALUE_INITIAL && lxb_css_property_value_is_wide(row->type))
+            || (column->type != LXB_CSS_VALUE_INITIAL && lxb_css_property_value_is_wide(column->type))))
+    {
+        return LXB_STATUS_OK;
+    }
+
+    gap = lxb_css_property_gap_create(memory);
+    if (gap == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    gap->row = *row;
+    gap->column = *column;
+
+    if (lxb_css_property_length_percentage_equal(&gap->row, &gap->column)) {
+        gap->column.type = LXB_CSS_VALUE__UNDEF;
+    }
+
+    *out = gap;
 
     return LXB_STATUS_OK;
 }

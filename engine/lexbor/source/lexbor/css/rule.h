@@ -207,6 +207,9 @@ struct lxb_css_rule_declaration {
         lxb_css_property_place_content_t         *place_content;
         lxb_css_property_place_self_t            *place_self;
         lxb_css_property_place_items_t           *place_items;
+        lxb_css_property_row_gap_t               *row_gap;
+        lxb_css_property_column_gap_t            *column_gap;
+        lxb_css_property_gap_t                   *gap;
         lxb_css_property_dominant_baseline_t     *dominant_baseline;
         lxb_css_property_vertical_align_t        *vertical_align;
         lxb_css_property_baseline_source_t       *baseline_source;
