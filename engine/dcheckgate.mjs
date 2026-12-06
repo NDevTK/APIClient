@@ -36,6 +36,7 @@ if (argv[0] === "--rev") {
     console.error(out.split("\n").slice(-40).join("\n"));
     refuse(`the audit program of ${rev} did not build (exit ${frozen.status})`);
   }
+  for (const l of out.split("\n")) if (/^(slot |distance |act |\[build\] (clang|OK))/.test(l)) console.error(l);
   tree = dir[1];
   program = nativeProgramPath("none", "audit", "none").replace(join(ENGINE, ".."), tree);
 } else if (argv.length <= 1) {
@@ -427,8 +428,9 @@ const list = (m, what) => {
   for (const site of [...m.keys()].sort())
     console.log(`${site}: ${what} ` + [...new Set(m.get(site).map((f) => f.what))].join("; "));
 };
-if (CENSUS) list(census, "a dev-only assert condition");
-list(refused, "a dev-only assert expression");
+/* A site is the line an assert's invocation ends on, which is clang's `__LINE__` for a macro call over lines. */
+if (CENSUS) list(census, "the condition of the assert ending here");
+list(refused, "a dev-only expression of the assert ending here");
 console.log(`[dcheckgate] ${refused.size} site(s) refused (${kinds(refused)}); census ${census.size} site(s) whose ` +
             `condition calls code that may write state it does not name (${kinds(census)}; --census lists them); ` +
             `over ${sites.size} assert site(s) in ${regions} region(s) of ${program} (head ${stamp.head}); ` +
