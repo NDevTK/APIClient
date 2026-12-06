@@ -65,10 +65,16 @@ static SgRange g_sg_act;               /* the activation-scoped statics, and the
 static SgSyms g_sg_act_objs;
 static uint8_t *g_sg_act_idle;
 static long g_sg_page;
-/* The record pages opened in the open step (static_guard_record_open), kept so a re-arm inside the step (a capture
-   route that went away and came back) opens them again; emptied when the step closes. */
+/* The record extents opened in the open step (static_guard_record_open), kept so a re-arm inside the step (a capture
+   route that went away and came back) opens their pages again; emptied when the step closes. */
 static SgRange *g_sg_opened;
 static size_t g_sg_opened_n, g_sg_opened_cap;
+/* An opened page also holds records nobody opened, which its write protection no longer covers. Each page an armed
+   window makes writable keeps its bytes as they stood at the opening, sorted by address; when the window ends,
+   every byte outside the opened extents must still read the same (sg_shadow_check). */
+typedef struct { uintptr_t pg; uint8_t *copy; } SgShadow;
+static SgShadow *g_sg_shadow;
+static size_t g_sg_shadow_n, g_sg_shadow_cap;
 /* The pages a census step unprotected for the one instruction it lets retire (two when a store straddles). */
 static uintptr_t g_sg_step_pages[2];
 static int g_sg_step_n;
@@ -326,6 +332,96 @@ static void sg_segv(int sig, siginfo_t *si, void *uc_) {
     uc->uc_mcontext.gregs[REG_EFL] |= 0x100;   /* EFLAGS.TF */
 }
 
+/* The index of the shadow of page `pg`, or the index it would be inserted at, with `*hit` saying which. */
+static size_t sg_shadow_at(uintptr_t pg, int *hit) {
+    size_t lo = 0, hi = g_sg_shadow_n;
+
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (g_sg_shadow[mid].pg < pg) lo = mid + 1; else hi = mid;
+    }
+    *hit = lo < g_sg_shadow_n && g_sg_shadow[lo].pg == pg;
+    return lo;
+}
+
+/* Keep the bytes of every page of [lo, hi) not kept yet in this window, before the window makes them writable. */
+static void sg_shadow_pages(uintptr_t lo, uintptr_t hi) {
+    for (uintptr_t pg = lo; pg < hi; pg += (uintptr_t)g_sg_page) {
+        int hit;
+        size_t at = sg_shadow_at(pg, &hit);
+        uint8_t *copy;
+
+        if (hit) continue;
+        if (g_sg_shadow_n == g_sg_shadow_cap) {
+            size_t cap = g_sg_shadow_cap ? g_sg_shadow_cap * 2 : 64;
+            SgShadow *t = realloc(g_sg_shadow, cap * sizeof *t);
+            CHECK(t != NULL, "static guard: OOM keeping an opened record page's bytes");
+            g_sg_shadow = t;
+            g_sg_shadow_cap = cap;
+        }
+        copy = malloc((size_t)g_sg_page);
+        CHECK(copy != NULL, "static guard: OOM keeping an opened record page's bytes");
+        memcpy(copy, (const void *)pg, (size_t)g_sg_page);
+        memmove(g_sg_shadow + at + 1, g_sg_shadow + at, (g_sg_shadow_n - at) * sizeof *g_sg_shadow);
+        g_sg_shadow[at] = (SgShadow){ pg, copy };
+        g_sg_shadow_n++;
+    }
+}
+
+/* The page range an extent's opening makes writable. */
+static SgRange sg_pages_of(SgRange e) {
+    return (SgRange){ e.lo & ~(uintptr_t)(g_sg_page - 1),
+                      (e.hi + (uintptr_t)g_sg_page - 1) & ~(uintptr_t)(g_sg_page - 1) };
+}
+
+/* The end of an armed window (`edge`): a byte of a kept page that changed outside every opened extent is a write to
+   a record the window never opened, which the page's protection did not stop because a neighbour opened it. The
+   opened extents' own bytes are copied over the kept ones first, so a difference left is one of those writes. The
+   shadows are released either way. */
+static void sg_shadow_check(const char *edge) {
+    for (size_t i = 0; i < g_sg_opened_n; i++) {
+        SgRange e = g_sg_opened[i], pr = sg_pages_of(e);
+
+        for (uintptr_t pg = pr.lo; pg < pr.hi; pg += (uintptr_t)g_sg_page) {
+            int hit;
+            size_t at = sg_shadow_at(pg, &hit);
+            uintptr_t lo = e.lo > pg ? e.lo : pg, hi = e.hi < pg + (uintptr_t)g_sg_page ? e.hi : pg + (uintptr_t)g_sg_page;
+
+            DCHECKF(hit, "static guard: the opened record page 0x%lx has no kept bytes at the %s of its window",
+                    (unsigned long)pg, edge);
+            memcpy(g_sg_shadow[at].copy + (lo - pg), (const void *)lo, hi - lo);
+        }
+    }
+    for (size_t i = 0; i < g_sg_shadow_n; i++) {
+        const uint8_t *now = (const uint8_t *)g_sg_shadow[i].pg;
+        size_t off = 0;
+
+        if (memcmp(now, g_sg_shadow[i].copy, (size_t)g_sg_page)) {
+            uintptr_t a, start;
+            size_t size;
+            char obj[160];
+
+            while (now[off] == g_sg_shadow[i].copy[off]) off++;
+            a = g_sg_shadow[i].pg + off;
+            size = c_alloc_record_size((const void *)a);
+            start = size ? (uintptr_t)c_alloc_record_block((const void *)a) : a;
+            snprintf(obj, sizeof obj, "record%zu+%zu(block 0x%lx)", size, (size_t)(a - start), (unsigned long)start);
+            if (g_sg_mode == STATIC_GUARD_ABORT)
+                DFAILF("a flow wrote the component record %s without opening it, found at the %s of the window in "
+                       "which another record on its page was opened: the write reaches every sibling world. Take "
+                       "the record through its component's for-write accessor", obj, edge);
+            else {
+                char line[400];
+                int m = snprintf(line, sizeof line, "@COWSTATIC part=record static=%s writer=(page-shared, found at "
+                                 "%s) pc=0x0 callers=\n", obj, edge);
+                if (m > 0) (void)!write(2, line, (size_t)m < sizeof line ? (size_t)m : sizeof line - 1);
+            }
+        }
+        free(g_sg_shadow[i].copy);
+    }
+    g_sg_shadow_n = 0;
+}
+
 static void sg_trap(int sig, siginfo_t *si, void *uc_) {
     ucontext_t *uc = uc_;
     (void)si;
@@ -448,18 +544,24 @@ static void sg_rearm(void) {
     if (g_sg_state != SG_READY) return;
     int want = g_sg_mode != STATIC_GUARD_OFF && g_sg_route && g_sg_step;
     if (want == g_sg_armed) return;
+    if (!want) sg_shadow_check(g_sg_step ? "disarming" : "close");
+    DCHECKF(!want || g_sg_shadow_n == 0, "static guard: %zu opened page(s) kept their bytes past their window",
+            g_sg_shadow_n);
     g_sg_armed = want;
     sg_protect(g_sg_armed ? PROT_READ : PROT_READ | PROT_WRITE);
-    for (size_t i = 0; g_sg_armed && i < g_sg_opened_n; i++)
-        CHECK(mprotect((void *)g_sg_opened[i].lo, g_sg_opened[i].hi - g_sg_opened[i].lo, PROT_READ | PROT_WRITE) == 0,
-              "static guard: reopening a record failed");
+    for (size_t i = 0; g_sg_armed && i < g_sg_opened_n; i++) {
+        SgRange pr = sg_pages_of(g_sg_opened[i]);
+
+        sg_shadow_pages(pr.lo, pr.hi);
+        CHECK(mprotect((void *)pr.lo, pr.hi - pr.lo, PROT_READ | PROT_WRITE) == 0, "static guard: reopening a record failed");
+    }
 }
 void static_guard_route(int current) { g_sg_route = !!current; sg_rearm(); }
 void static_guard_step(int open) {
     if (g_sg_state == SG_READY) sg_check_idle(open ? "opening" : "close");
-    if (!open) g_sg_opened_n = 0;   /* the step closed: what it opened is no later step's */
     g_sg_step = !!open;
-    sg_rearm();
+    sg_rearm();   /* a close checks the window against what it opened, so the list is emptied after */
+    if (!open) g_sg_opened_n = 0;   /* the step closed: what it opened is no later step's */
 }
 
 int static_guard_armed(void) { return g_sg_state == SG_READY; }
@@ -481,13 +583,16 @@ void static_guard_record_open(const void *p, size_t n) {
        page carved since is writable only until a re-arm inside the step protects that page too, and the re-arm
        reopens what this list holds. */
     if (g_sg_state != SG_READY || !g_sg_step || !n || !g_sg_rec_on || !c_alloc_record_size(p)) return;
-    lo = (uintptr_t)p & ~(uintptr_t)(g_sg_page - 1);
-    hi = ((uintptr_t)p + n + (uintptr_t)g_sg_page - 1) & ~(uintptr_t)(g_sg_page - 1);
+    lo = (uintptr_t)p;
+    hi = (uintptr_t)p + n;
     /* Kept for the rest of the step, also while no capture route is current, since arming re-protects the arena;
        a repeat of the last opening (a record captured at every entry of its machine) is kept once. */
     if (g_sg_opened_n && g_sg_opened[g_sg_opened_n - 1].lo == lo && g_sg_opened[g_sg_opened_n - 1].hi == hi) {
-        if (g_sg_armed)
-            CHECK(mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE) == 0, "static guard: opening a record failed");
+        if (g_sg_armed) {
+            SgRange pr = sg_pages_of((SgRange){ lo, hi });
+            CHECK(mprotect((void *)pr.lo, pr.hi - pr.lo, PROT_READ | PROT_WRITE) == 0,
+                  "static guard: opening a record failed");
+        }
         return;
     }
     if (g_sg_opened_n == g_sg_opened_cap) {
@@ -498,8 +603,13 @@ void static_guard_record_open(const void *p, size_t n) {
         g_sg_opened_cap = cap;
     }
     g_sg_opened[g_sg_opened_n++] = (SgRange){ lo, hi };
-    if (g_sg_armed)
-        CHECK(mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE) == 0, "static guard: opening a record failed");
+    if (g_sg_armed) {
+        SgRange pr = sg_pages_of((SgRange){ lo, hi });
+
+        sg_shadow_pages(pr.lo, pr.hi);
+        CHECK(mprotect((void *)pr.lo, pr.hi - pr.lo, PROT_READ | PROT_WRITE) == 0,
+              "static guard: opening a record failed");
+    }
 }
 
 void static_guard_record_share(const void *p, size_t n) {

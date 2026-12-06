@@ -14,11 +14,12 @@
  * that step, or static_guard_record_share for a span every world shares) opens a record's pages to the running
  * flow until the step closes.
  * A record quickjs frees by its layout is in the arena when the layout names c_record_allocator (solver/c_alloc.h).
- * Named residual. Not covered: a write to a record sharing a page another record opened in the same step, and a
- * write into malloc'd tables reached through a static (a lexbor hash). Next diff builds: opening a record's own
- * extent rather than its pages, the fault checking the address against the opened extents. Absence shows as: a
- * sibling arm reading a component record field its own timeline never wrote, in a document whose census names no
- * `part=record` row. */
+ * An opening makes the record's pages writable, which uncovers its page neighbours; the guard keeps each such page's
+ * bytes as the armed window opened it and, when the window ends, refuses a change outside every opened extent.
+ * Named residual. Not covered: a write into malloc'd tables reached through a static (a lexbor hash). Next diff
+ * builds: those tables allocated from a guarded arena of their own, opened by the same capture. Absence shows as: a
+ * sibling arm reading a table entry its own timeline never wrote, in a document whose census names no `part=record`
+ * row. */
 #ifndef ENGINE_HOST_SOLVER_STATIC_GUARD_H
 #define ENGINE_HOST_SOLVER_STATIC_GUARD_H
 

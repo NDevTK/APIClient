@@ -10758,7 +10758,9 @@ static int g_tf_sg_unguarded;
    (`activation` 0), opens it with the activation probe set (1), or writes a component record made before the
    step, unopened (2), opened through static_guard_record_open (3) or inside a span static_guard_record_share
    opened (4), or shares a span running past its record's end (5), or arms with RLIMIT_DATA just above its data
-   and the data account then filled to that limit, and disarms (6); `out` receives its stderr. Answers its status. */
+   and the data account then filled to that limit, and disarms (6), or opens a record and writes another record on
+   the same page, then closes the step (7); 3 closes its step too, so 7's refusal has a control that opened what it
+   wrote. `out` receives its stderr. Answers its status. */
 static int tf_static_guard_child(int activation, char *out, size_t cap)
 {
     int fds[2], status = 0;
@@ -10776,7 +10778,11 @@ static int tf_static_guard_child(int activation, char *out, size_t cap)
         setrlimit(RLIMIT_CORE, &no_core);
         dup2(fds[1], 2);
         close(fds[0]);
-        volatile char *rec = activation >= 2 && activation <= 5 ? c_alloc_record(64) : NULL;
+        volatile char *rec = (activation >= 2 && activation <= 5) || activation == 7 ? c_alloc_record(64) : NULL;
+        volatile char *nb = NULL;   /* 7's neighbour: a record of the same class on the same page */
+
+        while (activation == 7 && (!nb || ((uintptr_t)nb ^ (uintptr_t)rec) >> 12))
+            nb = c_alloc_record(64);
         cow_set_current(cow_delta_new());
         if (activation == 1) static_guard_activation_probe_set(1);
         if (activation == 6) {
@@ -10800,10 +10806,12 @@ static int tf_static_guard_child(int activation, char *out, size_t cap)
             static_guard_step(0);   /* the disarm, which must need nothing the full data account refuses */
         }
         if (activation == 0) static_guard_probe_write();
-        if (activation == 3) static_guard_record_open((const void *)rec, 64);
+        if (activation == 3 || activation == 7) static_guard_record_open((const void *)rec, 64);
         if (activation == 4) static_guard_record_share((const void *)(rec + 8), 16);
         if (activation == 5) static_guard_record_share((const void *)(rec + 56), 16);
-        if (rec) rec[8] = 1;
+        if (activation == 7) nb[8] = 1;
+        else if (rec) rec[8] = 1;
+        if (activation == 3 || activation == 7) static_guard_step(0);
         _exit(0);
     }
     close(fds[1]);
@@ -10847,8 +10855,9 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
     char out_share[8192], out_past[8192];
     int share = tf_static_guard_child(4, out_share, sizeof out_share);
     int past = tf_static_guard_child(5, out_past, sizeof out_past);
-    char out_floor[8192];
+    char out_floor[8192], out_nb[8192];
     int floor = tf_static_guard_child(6, out_floor, sizeof out_floor);
+    int nbw = tf_static_guard_child(7, out_nb, sizeof out_nb);
     static_guard_set_mode(was);
     int aborted = WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
     int named = strstr(out, "g_static_guard_probe") != NULL;
@@ -10861,14 +10870,18 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
     int past_refused = WIFSIGNALED(past) && WTERMSIG(past) == SIGABRT &&
                        strstr(out_past, "runs past the end of its component record") != NULL;
     int floor_ok = WIFEXITED(floor) && WEXITSTATUS(floor) == 0;
-    printf("@STATICGUARD {\"armed\":1,\"census\":%d,\"childAborted\":%d,\"childExit\":%d,\"named\":%d,"
+    int nb_named = strstr(out_nb, census ? "writer=(page-shared" : "found at the close") != NULL;
+    int nb_refused = census ? WIFEXITED(nbw) && WEXITSTATUS(nbw) == 0 : WIFSIGNALED(nbw) && WTERMSIG(nbw) == SIGABRT;
+    printf("@STATICGUARD {\"armed\":1,\"pageNeighbourRefused\":%d,\"census\":%d,\"childAborted\":%d,\"childExit\":%d,\"named\":%d,"
            "\"idleAborted\":%d,\"idleNamed\":%d,\"recordRefused\":%d,\"recordNamed\":%d,\"openedRetired\":%d,"
            "\"sharedRetired\":%d,\"sharePastRefused\":%d,\"dataFloorDisarmed\":%d}\n",
-           census, aborted, WIFEXITED(status) ? WEXITSTATUS(status) : -1, named, act_aborted, act_named, rec_refused,
+           nb_refused && nb_named, census, aborted, WIFEXITED(status) ? WEXITSTATUS(status) : -1, named, act_aborted, act_named, rec_refused,
            rec_named, open_ok, share_ok, past_refused, floor_ok);
     CHECK(rec_refused && rec_named, "a flow's write to a component record it never opened was not refused by the "
                                     "guard naming the record arena");
     CHECK(open_ok, "a flow's write to a component record it opened through the capture door was refused");
+    CHECKF(nb_refused && nb_named, "a flow's write to a component record on the page of a record it opened was not "
+           "refused at the step's close: %s", out_nb);
     CHECK(share_ok, "a flow's write inside a component record span it shared was refused");
     CHECK(past_refused, "a shared span running past its component record's end was not refused naming the record");
     CHECKF(floor_ok, "the guard's disarm with the data account at RLIMIT_DATA ended its child (status 0x%x): the "
