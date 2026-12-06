@@ -42,12 +42,22 @@ typedef struct { bool enclosed; double lo, hi; } CssPxEnclosure;
 /* One operand of an atom's definition: a determined length `px`, or the polynomial `c + Σ m[0..n)` over facts by
    index, whose monomials may name further atoms. */
 typedef struct { bool determined; double px; double c; int n; const CssPxMonomial *m; } CssPxAtomArg;
-/* `name` is the SHA-256 of the atom's key and `facts` every fact its operands reach (css_px_atom_name). */
+/* An enclosed atom's expansion: its operand with every enclosed atom inside it replaced by that atom's own
+   expansion, so the atom lies in `c + Σ m[0..n) + [ilo, ihi]` in every world. Its monomials name facts or
+   unenclosed atoms only, sorted and merged. */
+typedef struct {
+    double         c, ilo, ihi;
+    int            n;
+    CssPxMonomial *m;
+} CssPxExpanded;
+/* `name` is the SHA-256 of the atom's key and `facts` every fact its operands reach (css_px_atom_name); `exp`
+   is recorded once, at the mint, for an enclosed atom. */
 typedef struct {
     char          *op;
     int            nargs;
     CssPxAtomArg  *args;
     CssPxEnclosure enc;
+    CssPxExpanded  exp;
     unsigned char  name[CSS_PX_ATOM_NAME_SIZE];
     CssEnvSet      facts;
 } CssPxAtomDef;
@@ -89,6 +99,7 @@ static void css_px_form_table_finalizer(JSRuntime *rt, JSValue v)
 
         for (a = 0; a < t->atom_defs[i].nargs; a++) free((void *)t->atom_defs[i].args[a].m);
         free(t->atom_defs[i].args);
+        free(t->atom_defs[i].exp.m);
         free(t->atom_defs[i].op);
     }
     free(t->atom_defs);
@@ -170,6 +181,66 @@ static bool css_px_form_equal(const CssPxForm *a, const CssPxForm *b)
             a->m[i].k != b->m[i].k || a->m[i].aval != b->m[i].aval)
             return false;
     return true;
+}
+
+/* A form being expanded: its monomials, with every enclosed atom replaced by its recorded expansion, the
+   constant, and the interval the replaced atoms' enclosures add. */
+typedef struct {
+    CssPxMonomial *m;
+    int            n, cap;
+    double         c, ilo, ihi;
+} CssPxExpansion;
+
+static void css_px_expansion_push(CssPxExpansion *x, const CssPxMonomial *mono, double k)
+{
+    if (x->n == x->cap) {
+        int cap = x->cap ? 2 * x->cap : 16;
+        CssPxMonomial *grown = lexbor_realloc(x->m, (size_t)cap * sizeof *grown);
+
+        CHECK(grown, "css_length: OOM expanding a form for its range");
+        x->m = grown;
+        x->cap = cap;
+    }
+    x->m[x->n] = *mono;
+    x->m[x->n++].k = k;
+}
+
+/* `x += k·mono`: an enclosed atom enters as its expansion, which names no enclosed atom, so one level is the
+   whole of it; any other monomial enters as itself. */
+static void css_px_expansion_term(CssPxExpansion *x, const CssPxFormTable *t, const CssPxMonomial *mono, double k)
+{
+    const CssPxAtomDef *d;
+    int j, f;
+
+    d = mono->atom ? &t->atom_defs[mono->atom - 1] : NULL;
+    if (d == NULL || !d->enc.enclosed) {
+        css_px_expansion_push(x, mono, k);
+        return;
+    }
+    for (f = 0; f < CSS_ENV_FACT_COUNT; f++)
+        DCHECK(!mono->e[f], "a monomial holds an enclosed atom and a fact, and a form's monomial names one or the "
+                            "other");
+    x->c += k * d->exp.c;
+    x->ilo += k > 0.0 ? k * d->exp.ilo : k * d->exp.ihi;
+    x->ihi += k > 0.0 ? k * d->exp.ihi : k * d->exp.ilo;
+    for (j = 0; j < d->exp.n; j++) css_px_expansion_push(x, &d->exp.m[j], k * d->exp.m[j].k);
+}
+
+static int css_px_mono_cmp(const void *x, const void *y);
+
+/* `x`'s monomials sorted and merged, the ones that cancel dropped. */
+static void css_px_expansion_merge(CssPxExpansion *x)
+{
+    int i = 0, n = 0;
+
+    if (x->n > 1) qsort(x->m, (size_t)x->n, sizeof *x->m, css_px_mono_cmp);
+    while (i < x->n) {
+        CssPxMonomial mono = x->m[i++];
+
+        while (i < x->n && css_px_mono_cmp(&mono, &x->m[i]) == 0) mono.k += x->m[i++].k;
+        if (mono.k != 0.0) x->m[n++] = mono;
+    }
+    x->n = n;
 }
 
 /* `realm`'s table of forms and atoms. */
@@ -395,7 +466,7 @@ static unsigned css_px_atom_intern(JSContext *realm, const CssPxKey *key, const 
     CssPxFormTable *t = css_px_realm_table(realm);
     CssPxAtomDef *d;
     SecureHash h;
-    int a;
+    int a, j;
     size_t i;
 
     if (2 * ((size_t)t->atoms_n + 1) > t->atoms_cap) {
@@ -451,7 +522,7 @@ static unsigned css_px_atom_intern(JSContext *realm, const CssPxKey *key, const 
     secure_hash_finish(&h, d->name, sizeof d->name);
     for (a = 0; a < nargs; a++) {
         CssPxMonomial *m = NULL;
-        int j, f;
+        int f;
 
         d->args[a] = args[a];
         if (!args[a].determined && args[a].n > 0) {
@@ -463,14 +534,22 @@ static unsigned css_px_atom_intern(JSContext *realm, const CssPxKey *key, const 
         for (j = 0; !args[a].determined && j < args[a].n; j++) {
             /* A nested atom was interned before the definition naming it, so its set is already whole. */
             if (args[a].m[j].atom) d->facts |= t->atom_defs[args[a].m[j].atom - 1].facts;
-            DCHECKF(!enc.enclosed || !args[a].m[j].atom || !t->atom_defs[args[a].m[j].atom - 1].enc.enclosed,
-                    "the enclosed atom `%s` was minted over an operand naming the enclosed atom `%s`, and "
-                    "css_px_poly_range expands an enclosed atom's operand once per occurrence, which walks nested "
-                    "enclosures as a tree; record each atom's expansion here, once, before minting one",
-                    op, t->atom_defs[args[a].m[j].atom - 1].op);
             for (f = 0; f < CSS_ENV_FACT_COUNT; f++)
                 if (args[a].m[j].e[f]) d->facts |= CSS_ENV_BIT(f);
         }
+    }
+    memset(&d->exp, 0, sizeof d->exp);
+    if (enc.enclosed) {
+        /* The operand's own enclosed atoms were minted before it, so their expansions are recorded and this
+           one is a single level over them. */
+        CssPxExpansion x = { NULL, 0, 0, args[0].determined ? args[0].px : args[0].c, enc.lo, enc.hi };
+
+        DCHECKF(nargs == 1, "the enclosed atom `%s` has %d operands, and an enclosure is stated over one", op,
+                nargs);
+        for (j = 0; !args[0].determined && j < args[0].n; j++)
+            css_px_expansion_term(&x, t, &args[0].m[j], args[0].m[j].k);
+        css_px_expansion_merge(&x);
+        d->exp = (CssPxExpanded){ x.c, x.ilo, x.ihi, x.n, x.m };
     }
     return t->atoms[i].id;
 }
@@ -783,80 +862,33 @@ static const struct { double lo, hi; } CSS_ENV_RANGE[CSS_ENV_FACT_COUNT] = {
 #undef CSS_ENV_FONT_FACT_RANGE
 };
 
-/* A form being expanded for its range: its monomials, with every enclosed atom replaced by its operand, the
-   constant, and the interval the replaced atoms' enclosures add. */
-typedef struct {
-    CssPxMonomial *m;
-    int            n, cap;
-    double         c, ilo, ihi;
-} CssPxExpansion;
-
-static void css_px_expansion_push(CssPxExpansion *x, const CssPxMonomial *mono, double k)
-{
-    if (x->n == x->cap) {
-        int cap = x->cap ? 2 * x->cap : 16;
-        CssPxMonomial *grown = lexbor_realloc(x->m, (size_t)cap * sizeof *grown);
-
-        CHECK(grown, "css_length: OOM expanding a form for its range");
-        x->m = grown;
-        x->cap = cap;
-    }
-    x->m[x->n] = *mono;
-    x->m[x->n++].k = k;
-}
-
-/* The bounds of `c + Σ m` over every world. An atom whose op states an enclosure is its operand plus an offset
-   in `[lo, hi]`, so it is replaced by the operand, which keeps the operand's facts beside the form's other
-   monomials and lets them cancel; an atom whose op states none is a function the form cannot bound. */
+/* The bounds of `c + Σ m` over every world. An atom whose op states an enclosure is its recorded expansion, which
+   keeps the facts beneath it beside the form's other monomials and lets them cancel; an atom whose op states none
+   and survives the merge is a function the form cannot bound. */
 static void css_px_poly_range(JSContext *realm, double c, const CssPxMonomial *m, int n, double *lo, double *hi)
 {
     CssPxExpansion x = { NULL, 0, 0, c, 0.0, 0.0 };
-    CssPxFormTable *t = css_px_realm_table(realm);
-    int i, j, f;
+    const CssPxFormTable *t = css_px_realm_table(realm);
+    int i, f;
 
-    for (i = 0; i < n; i++) css_px_expansion_push(&x, &m[i], m[i].k);
-    for (i = 0; i < x.n; i++) {
-        CssPxMonomial mono = x.m[i];
-        const CssPxAtomDef *d;
-        double k = mono.k;
-
-        if (!mono.atom) continue;
-        d = &t->atom_defs[mono.atom - 1];
-        if (!d->enc.enclosed) {
-            free(x.m);
-            *lo = -INFINITY;
-            *hi = INFINITY;
-            return;
-        }
-        for (f = 0; f < CSS_ENV_FACT_COUNT; f++)
-            DCHECK(!mono.e[f], "a monomial holds an atom and a fact, and a form's monomial names one or the other");
-        DCHECK(d->nargs == 1, "an enclosed atom has other than its one operand");
-        x.ilo += k > 0.0 ? k * d->enc.lo : k * d->enc.hi;
-        x.ihi += k > 0.0 ? k * d->enc.hi : k * d->enc.lo;
-        x.m[i].k = 0.0;
-        if (d->args[0].determined) {
-            x.c += k * d->args[0].px;
-            continue;
-        }
-        x.c += k * d->args[0].c;
-        for (j = 0; j < d->args[0].n; j++) css_px_expansion_push(&x, &d->args[0].m[j], k * d->args[0].m[j].k);
-    }
-    qsort(x.m, (size_t)x.n, sizeof *x.m, css_px_mono_cmp);
+    for (i = 0; i < n; i++) css_px_expansion_term(&x, t, &m[i], m[i].k);
+    css_px_expansion_merge(&x);
     *lo = x.c + x.ilo;
     *hi = x.c + x.ihi;
-    for (i = 0; i < x.n;) {
-        CssPxMonomial mono = x.m[i++];
-        double k = mono.k, mlo = 1.0, mhi = 1.0;
+    for (i = 0; i < x.n; i++) {
+        double k = x.m[i].k, mlo = 1.0, mhi = 1.0;
 
-        while (i < x.n && css_px_mono_cmp(&mono, &x.m[i]) == 0) k += x.m[i++].k;
-        if (k == 0.0) continue;
-        DCHECK(!mono.atom, "an expanded form kept an atom after every enclosed one was replaced");
+        if (x.m[i].atom) {
+            *lo = -INFINITY;
+            *hi = INFINITY;
+            break;
+        }
         for (f = 0; f < CSS_ENV_FACT_COUNT; f++) {
-            if (!mono.e[f]) continue;
+            if (!x.m[i].e[f]) continue;
             DCHECK(CSS_ENV_RANGE[f].lo >= 0.0, "a fact's range reaches below zero, so its monomials are not "
                                                "monotone and their ranges are not their facts' products");
-            mlo *= pow(CSS_ENV_RANGE[f].lo, mono.e[f]);
-            mhi *= pow(CSS_ENV_RANGE[f].hi, mono.e[f]);
+            mlo *= pow(CSS_ENV_RANGE[f].lo, x.m[i].e[f]);
+            mhi *= pow(CSS_ENV_RANGE[f].hi, x.m[i].e[f]);
         }
         *lo += k > 0.0 ? k * mlo : k * mhi;
         *hi += k > 0.0 ? k * mhi : k * mlo;
