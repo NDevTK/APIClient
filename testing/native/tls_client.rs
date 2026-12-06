@@ -3,8 +3,10 @@
 //! write (before the server's Finished under False Start), and the reply read to the peer's close. It prints one
 //! JSON line: what the handshake negotiated, the session the zone would keep, the NSS key log line of the
 //! master secret (TLS 1.2) for the server's own to be compared with, and the reply's first line; or the error.
+//! With `resume`, a second connection offers the first one's last session for the zone's cache, and prints its
+//! own line.
 //!
-//!   tls_client <port> <host>
+//!   tls_client <port> <host> [resume]
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -14,6 +16,7 @@ use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::{Platform, client_hello};
 use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
 use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
+use apiclient_net_stack::ssl::ssl_session::SslSession;
 use apiclient_net_stack::ssl::tls_record::SslError;
 
 fn hex(b: &[u8]) -> String {
@@ -42,11 +45,22 @@ fn pump<T>(
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    assert!(args.len() == 2, "usage: tls_client <port> <host>");
+    assert!(
+        args.len() == 2 || (args.len() == 3 && args[2] == "resume"),
+        "usage: tls_client <port> <host> [resume]"
+    );
     let port: u16 = args[0].parse().expect("a port");
-    let host = &args[1];
+    let mut sessions = connect(port, &args[1], None);
+    if args.len() == 3 {
+        connect(port, &args[1], sessions.pop());
+    }
+}
+
+/// One connection offering `session`; prints its line and returns the sessions it made for the cache.
+fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession> {
     let context = SslContextConfig::chrome();
-    let config = SslConfig::https();
+    let mut config = SslConfig::https();
+    config.session = session;
     let platform = Platform {
         aes_hardware: has_aes_hardware(),
     };
@@ -58,7 +72,8 @@ fn main() {
     sock.set_read_timeout(Some(Duration::from_secs(10)))
         .expect("a timeout is set");
 
-    let result = (|| -> Result<String, SslError> {
+    let mut new_sessions = Vec::new();
+    let mut result = || -> Result<String, SslError> {
         pump(&mut sock, &mut ssl, |ssl| {
             Ok(match ssl.do_handshake()? {
                 HandshakeStatus::WantRead => None,
@@ -82,7 +97,7 @@ fn main() {
                 ReadStatus::WantRead => unreachable!("pump reads until data"),
             }
         }
-        let new_sessions = ssl.take_new_sessions();
+        new_sessions = ssl.take_new_sessions();
         let session = ssl.session().expect("the handshake established a session");
         let first_line = String::from_utf8_lossy(&reply)
             .lines()
@@ -94,7 +109,8 @@ fn main() {
                 "{{\"result\":\"ok\",\"version\":\"{:#06x}\",\"cipher\":\"{:#06x}\",\"group\":{},",
                 "\"sigalg\":\"{:#06x}\",\"alpn\":\"{}\",\"ems\":{},\"false_start\":{},",
                 "\"session_id_len\":{},\"ticket_len\":{},\"ocsp_len\":{},\"sct\":{},",
-                "\"new_sessions\":{},\"certs\":{},\"keylog\":\"CLIENT_RANDOM {} {}\",\"reply\":{:?}}}"
+                "\"new_sessions\":{},\"reused\":{},\"certs\":{},\"keylog\":\"CLIENT_RANDOM {} {}\",",
+                "\"reply\":{:?}}}"
             ),
             session.ssl_version,
             session.cipher,
@@ -108,12 +124,14 @@ fn main() {
             session.ocsp_response.as_ref().map_or(0, Vec::len),
             session.signed_cert_timestamp_list.is_some(),
             new_sessions.len(),
+            ssl.session_reused(),
             session.certs.len(),
             hex(&client_random),
             hex(&session.secret),
             first_line,
         ))
-    })();
+    };
+    let result = result();
     match result {
         Ok(line) => println!("{line}"),
         Err(e) => {
@@ -125,4 +143,5 @@ fn main() {
             );
         }
     }
+    new_sessions
 }

@@ -63,7 +63,7 @@ pub fn tls1_generate_master_secret(hs: &SslHandshake, s3: &Ssl3State, premaster:
 }
 
 /// tls1_change_cipher_state (tls1_configure_aead): the key block, PRF(master_secret, "key expansion",
-/// server_random + client_random) computed once per handshake, is cut into client and server MAC keys, keys
+/// server_random + client_random) over the handshake session's secret, computed once per handshake, is cut into client and server MAC keys, keys
 /// and fixed IVs, and `direction`'s half keys the next record protection. The client seals with the client
 /// write keys and opens with the server's.
 pub fn tls1_change_cipher_state(
@@ -71,10 +71,7 @@ pub fn tls1_change_cipher_state(
     hs: &mut SslHandshake,
     direction: Direction,
 ) -> Result<(), SslError> {
-    let session = hs
-        .new_session
-        .as_ref()
-        .expect("the session is made at ServerHello");
+    let session = hs.handshake_session();
     let (suite, cipher) = (
         session.cipher,
         super::cipher_suites::tls12_cipher(session.cipher)

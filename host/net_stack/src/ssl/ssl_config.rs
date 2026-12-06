@@ -138,6 +138,9 @@ pub struct SslConfig {
     /// certificates as zone state, whose key signs in the zone. Absence shows as a site that requires a client
     /// certificate refusing a handshake Chrome completes with the person's certificate.
     pub send_client_cert: bool,
+    /// The session the zone's cache found for this connection (SSL_set_session from SSLClientSessionCache's
+    /// Lookup), already judged unexpired by the zone, which owns the clock.
+    pub session: Option<super::ssl_session::SslSession>,
 }
 
 impl SslConfig {
@@ -150,6 +153,7 @@ impl SslConfig {
             application_settings: vec![(NextProto::Http2, Vec::new())],
             ech_enabled: true,
             send_client_cert: false,
+            session: None,
         }
     }
 }

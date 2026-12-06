@@ -40,6 +40,7 @@ pub enum ClientState {
     StartConnect,
     ReadServerHello,
     Tls13,
+    ReverifyServerCertificate,
     ReadServerCertificate,
     ReadCertificateStatus,
     VerifyServerCertificate,
@@ -124,6 +125,11 @@ pub struct SslHandshake {
     /// before it ends (can_early_write).
     pub(super) in_false_start: bool,
     pub(super) can_early_write: bool,
+    /// The zone's session this handshake offered (ssl->session), kept only while a TLS 1.2 server resumes it.
+    pub(super) session: Option<SslSession>,
+    /// The handshake made a session for the zone's cache (do_finish_client_handshake's has_new_session): a full
+    /// handshake's, or a resumption's with a renewed ticket.
+    pub(super) has_new_session: bool,
 }
 
 impl SslHandshake {
@@ -168,7 +174,18 @@ impl SslHandshake {
             key_block: Vec::new(),
             in_false_start: false,
             can_early_write: false,
+            session: None,
+            has_new_session: false,
         }
+    }
+
+    /// ssl_handshake_session: the resumed session when the server resumed one, else the session being
+    /// negotiated; the one TLS 1.2's keys and Finished derive from.
+    pub(super) fn handshake_session(&self) -> &SslSession {
+        self.session
+            .as_ref()
+            .or(self.new_session.as_ref())
+            .expect("a session exists from ServerHello on")
     }
 
     /// The session being negotiated, which exists from ServerHello on.

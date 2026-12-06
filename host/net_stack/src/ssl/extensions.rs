@@ -398,8 +398,11 @@ fn parse_serverhello(
         CertificateTimestamp if tls13 || !ssl_is_sct_list_valid(contents.data()) => {
             Err(parse_error(SSL_AD_DECODE_ERROR))
         }
+        // A resumption keeps the original session's SCTs; RFC 6962 does not forbid resending them.
         CertificateTimestamp => {
-            hs.new_session().signed_cert_timestamp_list = Some(contents.data().to_vec());
+            if !s3.session_reused {
+                hs.new_session().signed_cert_timestamp_list = Some(contents.data().to_vec());
+            }
             Ok(())
         }
         // The server may not echo it; it negotiates in its CertificateRequest.
@@ -500,7 +503,11 @@ pub fn ssl_parse_serverhello_tlsext(
     }
 
     // ssl_check_serverhello_tlsext.
-    if hs.new_session().has_application_settings {
+    if hs
+        .new_session
+        .as_ref()
+        .is_some_and(|s| s.has_application_settings)
+    {
         if s3.alpn_selected.is_empty() {
             return Err(SslError::alert(
                 Reason::NEGOTIATED_ALPS_WITHOUT_ALPN,

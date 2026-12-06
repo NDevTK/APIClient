@@ -84,12 +84,15 @@ pub enum Reason {
     MISSING_EXTENSION,
     MISSING_KEY_SHARE,
     NEGOTIATED_ALPS_WITHOUT_ALPN,
+    OLD_SESSION_CIPHER_NOT_RETURNED,
     OVERFLOW,
     PARSE_TLSEXT,
     PEER_DID_NOT_RETURN_A_CERTIFICATE,
     PROTOCOL_IS_SHUTDOWN,
     RENEGOTIATION_ENCODING_ERR,
     RENEGOTIATION_MISMATCH,
+    RESUMED_EMS_SESSION_WITHOUT_EMS_EXTENSION,
+    RESUMED_NON_EMS_SESSION_WITH_EMS_EXTENSION,
     SECOND_SERVERHELLO_VERSION_MISMATCH,
     SERVER_ECHOED_INVALID_SESSION_ID,
     TLS13_DOWNGRADE,
@@ -210,6 +213,8 @@ pub struct Ssl3State {
     /// previous_server_finished), empty before the first, which renegotiation_info binds (RFC 5746 §3.2).
     pub(super) previous_client_finished: Vec<u8>,
     pub(super) previous_server_finished: Vec<u8>,
+    /// The server resumed the offered session (session_reused).
+    pub(super) session_reused: bool,
 }
 
 impl Default for Ssl3State {
@@ -244,6 +249,7 @@ impl Ssl3State {
             key_update_pending: false,
             previous_client_finished: Vec::new(),
             previous_server_finished: Vec::new(),
+            session_reused: false,
         }
     }
 

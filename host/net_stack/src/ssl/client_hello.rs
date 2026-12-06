@@ -20,6 +20,7 @@ use crate::ssl::ssl_config::{
     SslConfig, SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION, is_post_quantum_group,
 };
 use crate::ssl::ssl_privkey::VERIFY_PREFS;
+use crate::ssl::ssl_session::{SslSession, SslSessionType};
 
 /// RFC 8446 §4 HandshakeType client_hello.
 const SSL3_MT_CLIENT_HELLO: u8 = 1;
@@ -229,7 +230,13 @@ impl Hello<'_> {
             EcPointFormats if pre_tls13 => extension(out, ext::EC_POINT_FORMATS, |c| {
                 c.add_u8_length_prefixed(|c| c.add_u8(0))
             }),
-            SessionTicket if pre_tls13 => extension(out, ext::SESSION_TICKET, |_| {}),
+            SessionTicket if pre_tls13 => extension(out, ext::SESSION_TICKET, |c| {
+                if let Some(s) = ssl_offered_session(self.context, self.config)
+                    .filter(|s| s.session_type() == SslSessionType::Ticket)
+                {
+                    c.add_bytes(&s.ticket);
+                }
+            }),
             Alpn if !self.config.alpn_protos.is_empty() => extension(out, ext::ALPN, |c| {
                 c.add_u16_length_prefixed(|c| {
                     for p in &self.config.alpn_protos {
@@ -377,8 +384,13 @@ pub fn client_hello<R: CryptoRng + ?Sized>(
     let mut client_random = [0u8; 32];
     rng.fill_bytes(&mut client_random);
     let tls13 = context.version_max >= TLS1_3_VERSION;
+    // A session offered by ID sends its ID; a ticket needs a placeholder ID to signal resumption, and TLS 1.3's
+    // compatibility mode sends a random one.
+    let offered = ssl_offered_session(context, config).map(SslSession::session_type);
     let mut session_id = Vec::new();
-    if tls13 {
+    if offered == Some(SslSessionType::Id) {
+        session_id = config.session.as_ref().expect("offered").session_id.clone();
+    } else if offered == Some(SslSessionType::Ticket) || tls13 {
         session_id.resize(32, 0);
         rng.fill_bytes(&mut session_id);
     }
@@ -446,6 +458,25 @@ fn ssl_setup_key_shares<R: CryptoRng + ?Sized>(
         key_shares.push(share);
     }
     (key_shares, key_share_bytes.into_bytes())
+}
+
+/// do_start_connect's choice of the zone's session to offer: one of a version this connection supports that
+/// can be resumed. A server's session or one from another QUIC mode never reaches a client's TLS connection.
+///
+/// Named residual. Not covered: offering a TLS 1.3 session (ssl_setup_pre_shared_keys' pre_shared_key with its
+/// binder, and the PSK key schedule). Next diff: TLS 1.3 resumption from the zone's NewSessionTicket sessions.
+/// Absence shows as every TLS 1.3 connection running a full handshake where Chrome resumes.
+pub fn ssl_offered_session<'a>(
+    context: &SslContextConfig,
+    config: &'a SslConfig,
+) -> Option<&'a SslSession> {
+    config.session.as_ref().filter(|s| {
+        (context.version_min..=context.version_max).contains(&s.ssl_version)
+            && matches!(
+                s.session_type(),
+                SslSessionType::Id | SslSessionType::Ticket
+            )
+    })
 }
 
 impl ClientHello {

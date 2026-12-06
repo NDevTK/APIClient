@@ -6,7 +6,7 @@
 
 use rand_core::CryptoRng;
 
-use super::client_hello::{ClientHello, Platform, client_hello};
+use super::client_hello::{ClientHello, Platform, client_hello, ssl_offered_session};
 use super::handshake::{SslHandshake, Wait};
 use super::handshake_client::{SSL3_MT_HELLO_REQUEST, ssl_client_handshake};
 use super::ssl_config::TLS1_3_VERSION;
@@ -79,11 +79,13 @@ impl Ssl {
         hello: ClientHello,
         rng: Box<dyn CryptoRng + Send>,
     ) -> Self {
+        let mut hs = Box::new(SslHandshake::new(
+            host, context, config, platform, hello, rng,
+        ));
+        hs.session = ssl_offered_session(&hs.context, &hs.config).cloned();
         Self {
             s3: Ssl3State::new(),
-            hs: Some(Box::new(SslHandshake::new(
-                host, context, config, platform, hello, rng,
-            ))),
+            hs: Some(hs),
             read_buffer: Vec::new(),
             output: Vec::new(),
             error: None,
@@ -109,6 +111,11 @@ impl Ssl {
     /// The session the completed handshake established (SSL_get_session).
     pub fn session(&self) -> Option<&SslSession> {
         self.s3.established_session.as_ref()
+    }
+
+    /// SSL_session_reused: the handshake resumed the session the zone offered.
+    pub fn session_reused(&self) -> bool {
+        self.s3.session_reused
     }
 
     /// SSL_in_false_start: the handshake reported completion early and has not ended.
@@ -203,8 +210,8 @@ impl Ssl {
         }
     }
 
-    /// ssl_update_cache for a client: a completed handshake's session goes to the zone's cache when the server
-    /// can find it again (a TLS 1.3 handshake's never can; its tickets come after).
+    /// ssl_update_cache for a client, after a handshake that made a session: it goes to the zone's cache when
+    /// the server can find it again (a TLS 1.3 handshake's never can; its tickets come after).
     fn ssl_update_cache(&mut self) {
         let session = self
             .s3
@@ -296,8 +303,11 @@ impl Ssl {
             hs.wait = Wait::Ok;
             match ssl_client_handshake(&mut self.s3, hs) {
                 Ok(Wait::Ok) => {
+                    let has_new_session = hs.has_new_session;
                     self.hs = None;
-                    self.ssl_update_cache();
+                    if has_new_session {
+                        self.ssl_update_cache();
+                    }
                     return Ok(HandshakeStatus::Complete);
                 }
                 Ok(wait) => hs.wait = wait,

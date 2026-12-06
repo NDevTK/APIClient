@@ -5,10 +5,13 @@
 //! extended_master_secret (RFC 7627), a NewSessionTicket (RFC 5077), and False Start (RFC 7918) as Chrome enables
 //! it. Also tls13_client.cc's checks of a TLS 1.3 ServerHello's legacy fields.
 //!
-//! Named residual. Not covered: offering a session (TLS 1.2 resumption by ticket or ID, whose abbreviated
-//! handshake reads the server's Finished first), and verification of the server's chain (ssl_verify_peer_cert,
-//! as in tls13_client.rs). Next diff: the session offer, the zone handing the Send a session it keeps. Absence
-//! shows as every TLS 1.2 connection running a full handshake where Chrome resumes.
+//! A TLS 1.2 session the zone handed in is resumed when the server echoes its session ID: the abbreviated
+//! handshake (RFC 5246 §7.3, RFC 5077 §3.1) reads the server's ChangeCipherSpec and Finished first.
+//!
+//! Named residual. Not covered: verification of the server's chain (ssl_verify_peer_cert, and on resumption
+//! ssl_reverify_peer_cert, which Chrome's SSL_CTX_set_reverify_on_resume asks for), as in tls13_client.rs. Next
+//! diff: design §5's verifier (gate G2). Absence shows as a handshake completing with a certificate Chrome
+//! refuses.
 
 use sha2::Digest as _;
 use subtle::ConstantTimeEq;
@@ -33,8 +36,9 @@ use super::ssl_privkey::{PeerKey, ssl_public_key_verify};
 use super::ssl_session::{CHROME_SESSION_TIMEOUT, SslSession};
 use super::t1_enc::{tls1_change_cipher_state, tls1_generate_master_secret, tls12_finished_mac};
 use super::tls_record::{
-    Reason, SSL_AD_DECODE_ERROR, SSL_AD_DECRYPT_ERROR, SSL_AD_ILLEGAL_PARAMETER,
-    SSL_AD_PROTOCOL_VERSION, SSL_AD_UNEXPECTED_MESSAGE, Ssl3State, SslError,
+    Reason, SSL_AD_DECODE_ERROR, SSL_AD_DECRYPT_ERROR, SSL_AD_HANDSHAKE_FAILURE,
+    SSL_AD_ILLEGAL_PARAMETER, SSL_AD_PROTOCOL_VERSION, SSL_AD_UNEXPECTED_MESSAGE, Ssl3State,
+    SslError,
 };
 use super::tls13_both::{
     SSL3_MT_CERTIFICATE, SSL3_MT_CERTIFICATE_REQUEST, SSL3_MT_FINISHED, SSL3_MT_NEW_SESSION_TICKET,
@@ -208,8 +212,9 @@ fn do_start_connect(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, S
 
 /// do_read_server_hello: the server's version choice fixes the record version and the handshake to run. A TLS
 /// 1.3 ServerHello stays held for tls13_client.rs's first state; a TLS 1.2 one is read here: no downgrade
-/// sentinel (Chrome's maximum is TLS 1.3), a suite this client offers, no echo of the compatibility-mode
-/// session ID (no session was offered), null compression, then the extensions.
+/// sentinel (Chrome's maximum is TLS 1.3), a suite this client offers, the session ID (an echo resumes the
+/// offered session, whose suite and extended_master_secret must match), null compression, then the
+/// extensions.
 fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
     let Some(msg) = s3.get_message() else {
         return Ok(Wait::ReadMessage);
@@ -218,6 +223,8 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
     let version = parse_server_version(&server_hello, &hs.context)?;
     s3.set_version(version);
     if version >= TLS1_3_VERSION {
+        // Only TLS 1.2 sessions are offered, and TLS 1.3 never resumes one.
+        hs.session = None;
         hs.state = ClientState::Tls13;
         return Ok(Wait::Ok);
     }
@@ -249,23 +256,44 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
     };
     hs.new_cipher = Some(cipher.id);
     if !hs.hello.session_id.is_empty() && server_hello.session_id == hs.hello.session_id {
-        // Echoing the compatibility-mode session ID claims a resumption no session was offered for.
-        return Err(SslError::alert(
-            Reason::SERVER_ECHOED_INVALID_SESSION_ID,
-            SSL_AD_ILLEGAL_PARAMETER,
-        ));
+        // An echo resumes the offered session. Without one it was the compatibility-mode placeholder, and the
+        // server claims a session it cannot hold (crbug.com/796910).
+        let Some(session) = &hs.session else {
+            return Err(SslError::alert(
+                Reason::SERVER_ECHOED_INVALID_SESSION_ID,
+                SSL_AD_ILLEGAL_PARAMETER,
+            ));
+        };
+        debug_assert_eq!(
+            session.ssl_version, version,
+            "only TLS 1.2 sessions are offered, and this is TLS 1.2"
+        );
+        if session.cipher != cipher.id {
+            return Err(SslError::alert(
+                Reason::OLD_SESSION_CIPHER_NOT_RETURNED,
+                SSL_AD_ILLEGAL_PARAMETER,
+            ));
+        }
+        s3.session_reused = true;
+    } else {
+        // ssl_get_new_session, with the server's session ID (empty when it will not cache, or will send a
+        // ticket).
+        hs.session = None;
+        hs.new_session = Some(SslSession {
+            ssl_version: TLS1_2_VERSION,
+            cipher: cipher.id,
+            session_id: server_hello.session_id.to_vec(),
+            timeout: CHROME_SESSION_TIMEOUT,
+            auth_timeout: CHROME_SESSION_TIMEOUT,
+            ..SslSession::default()
+        });
     }
-    // ssl_get_new_session, with the server's session ID (empty when it will not cache, or will send a ticket).
-    hs.new_session = Some(SslSession {
-        ssl_version: TLS1_2_VERSION,
-        cipher: cipher.id,
-        session_id: server_hello.session_id.to_vec(),
-        timeout: CHROME_SESSION_TIMEOUT,
-        auth_timeout: CHROME_SESSION_TIMEOUT,
-        ..SslSession::default()
-    });
     hs.transcript.init_hash(cipher.prf);
     hs.transcript.update(&msg.raw);
+    // A resumption has no CertificateRequest, so no client CertificateVerify signs the buffer.
+    if s3.session_reused {
+        hs.transcript.free_buffer();
+    }
     if server_hello.compression_method != 0 {
         return Err(SslError::alert(
             Reason::UNSUPPORTED_COMPRESSION_ALGORITHM,
@@ -273,12 +301,35 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
         ));
     }
     ssl_parse_serverhello_tlsext(hs, s3, server_hello.extensions)?;
+    if let Some(session) = &hs.session
+        && hs.extended_master_secret != session.extended_master_secret
+    {
+        return Err(SslError::alert(
+            if session.extended_master_secret {
+                Reason::RESUMED_EMS_SESSION_WITHOUT_EMS_EXTENSION
+            } else {
+                Reason::RESUMED_NON_EMS_SESSION_WITH_EMS_EXTENSION
+            },
+            SSL_AD_HANDSHAKE_FAILURE,
+        ));
+    }
     s3.next_message();
-    hs.state = ClientState::ReadServerCertificate;
+    hs.state = if s3.session_reused {
+        ClientState::ReverifyServerCertificate
+    } else {
+        ClientState::ReadServerCertificate
+    };
     Ok(Wait::Ok)
 }
 
-/// The suite the server chose, whose kCiphers row every TLS 1.2 state reads.
+/// do_reverify_server_certificate: Chrome verifies a resumed session's chain again (reverify_on_resume);
+/// ssl_reverify_peer_cert is the module's named residual, and no verdict refuses the chain yet.
+fn do_reverify_server_certificate(hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    hs.state = ClientState::ReadSessionTicket;
+    Ok(Wait::Ok)
+}
+
+/// The suite the server chose (equal to a resumed session's), whose kCiphers row every TLS 1.2 state reads.
 fn new_cipher(hs: &SslHandshake) -> SslCipher {
     tls12_cipher(hs.new_cipher.expect("chosen at ServerHello"))
         .expect("the server's suite was checked at ServerHello")
@@ -545,8 +596,7 @@ fn do_send_client_key_exchange(
 fn do_send_client_finished(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
     s3.add_change_cipher_spec()?;
     tls1_change_cipher_state(s3, hs, Direction::Seal)?;
-    let master = &hs.new_session.as_ref().expect("made at ServerHello").secret;
-    let finished = tls12_finished_mac(hs, master, false);
+    let finished = tls12_finished_mac(hs, &hs.handshake_session().secret, false);
     s3.previous_client_finished = finished.clone();
     let msg = handshake_message(SSL3_MT_FINISHED, |c| c.add_bytes(&finished));
     hs.transcript.update(&msg);
@@ -562,9 +612,14 @@ fn can_false_start(s3: &Ssl3State, cipher: SslCipher) -> bool {
     cipher.mkey == KeyExchange::Ecdhe && cipher.aead && !s3.alpn_selected.is_empty()
 }
 
-/// do_finish_flight: with SSL_MODE_ENABLE_FALSE_START, which Chrome sets, the handshake reports completion
-/// before the server's Finished where can_false_start allows, and application data may follow.
+/// do_finish_flight: a resumption's flight is its last. With SSL_MODE_ENABLE_FALSE_START, which Chrome sets, a
+/// full handshake reports completion before the server's Finished where can_false_start allows, and
+/// application data may follow.
 fn do_finish_flight(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    if s3.session_reused {
+        hs.state = ClientState::FinishClientHandshake;
+        return Ok(Wait::Ok);
+    }
     hs.state = ClientState::ReadSessionTicket;
     if can_false_start(s3, new_cipher(hs)) {
         hs.in_false_start = true;
@@ -576,7 +631,8 @@ fn do_finish_flight(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, S
 
 /// do_read_session_ticket (RFC 5077 §3.3 NewSessionTicket): only after the session_ticket extension. An empty
 /// ticket withdraws it; otherwise the session carries the ticket, its lifetime hint and the session ID
-/// OpenSSL's convention derives from it.
+/// OpenSSL's convention derives from it. A resumption's new ticket goes in a copy of the resumed session,
+/// which stays as it was.
 fn do_read_session_ticket(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
     if !hs.ticket_expected {
         hs.state = ClientState::ProcessChangeCipherSpec;
@@ -598,6 +654,10 @@ fn do_read_session_ticket(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<W
     if ticket.is_empty() {
         hs.ticket_expected = false;
     } else {
+        if let Some(resumed) = &hs.session {
+            debug_assert!(hs.new_session.is_none(), "a resumption makes no session");
+            hs.new_session = Some(resumed.clone());
+        }
         let session = hs.new_session();
         session.ticket = ticket.data().to_vec();
         session.ticket_lifetime_hint = lifetime_hint;
@@ -625,8 +685,7 @@ fn do_read_server_finished(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<
         return Ok(Wait::ReadMessage);
     };
     ssl_check_message_type(&msg, SSL3_MT_FINISHED)?;
-    let master = &hs.new_session.as_ref().expect("made at ServerHello").secret;
-    let expected = tls12_finished_mac(hs, master, true);
+    let expected = tls12_finished_mac(hs, &hs.handshake_session().secret, true);
     hs.transcript.update(&msg.raw);
     if !bool::from(msg.body().ct_eq(&expected)) {
         return Err(SslError::alert(
@@ -642,7 +701,11 @@ fn do_read_server_finished(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<
         ));
     }
     s3.next_message();
-    hs.state = ClientState::FinishClientHandshake;
+    hs.state = if s3.session_reused {
+        ClientState::SendClientFinished
+    } else {
+        ClientState::FinishClientHandshake
+    };
     Ok(Wait::Ok)
 }
 
@@ -650,13 +713,16 @@ fn unexpected_message() -> SslError {
     SslError::alert(Reason::UNEXPECTED_MESSAGE, SSL_AD_UNEXPECTED_MESSAGE)
 }
 
-/// do_finish_client_handshake: the record layer leaves the handshake and the new session is established.
+/// do_finish_client_handshake: the record layer leaves the handshake and the new session is established, or
+/// the resumed one when no ticket renewed it.
 fn do_finish_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
     s3.on_handshake_complete();
+    hs.has_new_session = hs.new_session.is_some();
     s3.established_session = Some(
         hs.new_session
             .take()
-            .expect("a completed handshake made a session"),
+            .or_else(|| hs.session.take())
+            .expect("a completed handshake made or resumed a session"),
     );
     hs.in_false_start = false;
     hs.state = ClientState::Done;
@@ -676,6 +742,7 @@ pub fn ssl_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result
                 }
                 wait
             }
+            ClientState::ReverifyServerCertificate => do_reverify_server_certificate(hs)?,
             ClientState::ReadServerCertificate => do_read_server_certificate(s3, hs)?,
             ClientState::ReadCertificateStatus => do_read_certificate_status(s3, hs)?,
             ClientState::VerifyServerCertificate => do_verify_server_certificate(hs)?,
@@ -845,7 +912,7 @@ mod tls12_tests {
     use crate::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
     use crate::ssl::t1_enc::tls1_prf;
     use crate::ssl::test_vector;
-    use crate::ssl::tls_record::{SSL_AD_HANDSHAKE_FAILURE, SSL_AD_UNSUPPORTED_EXTENSION};
+    use crate::ssl::tls_record::SSL_AD_UNSUPPORTED_EXTENSION;
     use rand_core::CryptoRng;
     use rsa::BoxedUint;
     use x25519_dalek::{PublicKey, StaticSecret};
@@ -978,8 +1045,14 @@ mod tls12_tests {
 
     impl Peer {
         fn new(alpn: bool) -> Self {
+            Self::offering(alpn, None)
+        }
+
+        /// A client offering the zone's `session`.
+        fn offering(alpn: bool, session: Option<SslSession>) -> Self {
             let context = SslContextConfig::chrome();
             let mut config = SslConfig::https();
+            config.session = session;
             if !alpn {
                 config.alpn_protos.clear();
                 config.application_settings.clear();
@@ -1012,11 +1085,20 @@ mod tls12_tests {
         }
 
         fn server_hello(&mut self, suite: u16, extensions: &[(u16, &[u8])]) -> Vec<u8> {
+            self.server_hello_with_id(&[0x33; 32], suite, extensions)
+        }
+
+        fn server_hello_with_id(
+            &mut self,
+            session_id: &[u8],
+            suite: u16,
+            extensions: &[(u16, &[u8])],
+        ) -> Vec<u8> {
             let random = self.server_random;
             self.send(handshake_message(SSL3_MT_SERVER_HELLO, |c| {
                 c.add_u16(TLS1_2_VERSION);
                 c.add_bytes(&random);
-                c.add_u8_length_prefixed(|c| c.add_bytes(&[0x33; 32]));
+                c.add_u8_length_prefixed(|c| c.add_bytes(session_id));
                 c.add_u16(suite);
                 c.add_u8(0);
                 c.add_u16_length_prefixed(|c| {
@@ -1190,6 +1272,215 @@ mod tls12_tests {
             ));
             (flight, server)
         }
+    }
+
+    impl Peer {
+        /// The record keys of `master` for these randoms: the client's and the server's sealers.
+        fn keys(&self, master: &[u8], suite: u16) -> (SslAeadContext, SslAeadContext) {
+            let digest = tls12_cipher(suite).unwrap().prf;
+            let (key_len, mac_len, iv_len) = SslAeadContext::tls12_key_lengths(suite);
+            assert_eq!(mac_len, 0, "the rows here use AEAD suites");
+            let block = tls1_prf(
+                digest,
+                2 * (key_len + iv_len),
+                master,
+                b"key expansion",
+                &self.server_random,
+                &self.client_random,
+            );
+            let (ck, sk) = (&block[..key_len], &block[key_len..2 * key_len]);
+            let (civ, siv) = (
+                &block[2 * key_len..2 * key_len + iv_len],
+                &block[2 * key_len + iv_len..],
+            );
+            (
+                SslAeadContext::tls12(suite, ck, &[], civ),
+                SslAeadContext::tls12(suite, sk, &[], siv),
+            )
+        }
+
+        /// A resumption's server flight after its ServerHello: a NewSessionTicket if `ticket`, the
+        /// ChangeCipherSpec and the Finished under `master`; and the client's Finished it then expects.
+        fn resumed_flight(
+            &mut self,
+            master: &[u8],
+            suite: u16,
+            ticket: Option<&[u8]>,
+        ) -> (Vec<u8>, Vec<u8>) {
+            let digest = tls12_cipher(suite).unwrap().prf;
+            let mut flight = Vec::new();
+            if let Some(ticket) = ticket {
+                flight = self.send(handshake_message(SSL3_MT_NEW_SESSION_TICKET, |c| {
+                    c.add_u32(600);
+                    c.add_u16_length_prefixed(|c| c.add_bytes(ticket));
+                }));
+            }
+            let (_, mut server) = self.keys(master, suite);
+            let verify = tls1_prf(
+                digest,
+                12,
+                master,
+                b"server finished",
+                &digest.hash(&self.transcript),
+                &[],
+            );
+            let fin = handshake_message(SSL3_MT_FINISHED, |c| c.add_bytes(&verify));
+            self.transcript.extend(&fin);
+            flight.extend([20, 3, 3, 0, 1, 1]);
+            flight.extend(record(
+                22,
+                &server.seal_tls12(22, TLS1_2_VERSION, &fin).unwrap(),
+            ));
+            let client = tls1_prf(
+                digest,
+                12,
+                master,
+                b"client finished",
+                &digest.hash(&self.transcript),
+                &[],
+            );
+            (flight, client)
+        }
+    }
+
+    /// A TLS 1.2 session as the zone would hand it back: `ticket` or, without one, `id`.
+    fn cached_session(suite: u16, ems: bool, id: &[u8], ticket: &[u8]) -> SslSession {
+        SslSession {
+            ssl_version: TLS1_2_VERSION,
+            cipher: suite,
+            secret: vec![0x61; 48],
+            session_id: id.to_vec(),
+            ticket: ticket.to_vec(),
+            extended_master_secret: ems,
+            certs: vec![certificate_der(&rsa_spki(), None)],
+            ..SslSession::default()
+        }
+    }
+
+    /// The ClientHello offers a ticket in session_ticket under a fresh placeholder ID, and an ID-only session
+    /// by its ID; a TLS 1.3 session is not offered (client_hello.rs's named residual).
+    #[test]
+    fn session_offer() {
+        let offered = |session: SslSession| {
+            let mut config = SslConfig::https();
+            config.session = Some(session);
+            let mut r = rng();
+            client_hello(
+                "server",
+                &SslContextConfig::chrome(),
+                &config,
+                Platform { aes_hardware: true },
+                &mut *r,
+            )
+        };
+        let ticket_of = |message: &[u8]| {
+            let i = message
+                .windows(4)
+                .position(|w| w[..2] == [0, 35])
+                .expect("session_ticket is sent");
+            let len = usize::from(u16::from_be_bytes([message[i + 2], message[i + 3]]));
+            message[i + 4..i + 4 + len].to_vec()
+        };
+        let h = offered(cached_session(0xc02f, true, &[], b"the ticket"));
+        assert_eq!(ticket_of(&h.message), b"the ticket");
+        assert_eq!(h.session_id.len(), 32);
+        let h = offered(cached_session(0xc02f, true, &[7; 20], &[]));
+        assert_eq!(
+            (h.session_id.as_slice(), ticket_of(&h.message)),
+            (&[7u8; 20][..], vec![])
+        );
+        let mut tls13 = cached_session(0x1301, false, &[], b"psk identity");
+        tls13.ssl_version = TLS1_3_VERSION;
+        let h = offered(tls13);
+        assert_eq!((h.session_id.len(), ticket_of(&h.message)), (32, vec![]));
+    }
+
+    /// A ticket resumed: the server echoes the placeholder ID, renews the ticket and finishes first; the client
+    /// answers with its ChangeCipherSpec and Finished, establishes the renewed session, and hands it to the
+    /// zone. The resumed session itself stays as it was.
+    #[test]
+    fn ticket_resumption_with_renewal() {
+        let session = cached_session(0xc02f, true, &[], b"old ticket");
+        let mut p = Peer::offering(true, Some(session.clone()));
+        let id = p.client_session_id.clone();
+        let sh = p.server_hello_with_id(&id, 0xc02f, &[(23, &[]), (35, &[])]);
+        let (flight, client_verify) =
+            p.resumed_flight(&session.secret, 0xc02f, Some(b"new ticket"));
+        assert_eq!(
+            p.handshake(&[sh, flight].concat()),
+            Ok(HandshakeStatus::Complete)
+        );
+        assert!(p.ssl.session_reused() && !p.ssl.in_false_start());
+        let out = p.ssl.take_output();
+        assert_eq!(&out[..6], &[20, 3, 3, 0, 1, 1]);
+        let (mut client, _) = p.keys(&session.secret, 0xc02f);
+        let fin = client.open_tls12(22, TLS1_2_VERSION, &out[11..]).unwrap();
+        assert_eq!(fin[4..], client_verify[..]);
+        let established = p.ssl.session().unwrap();
+        assert_eq!(
+            (established.ticket.as_slice(), established.secret.as_slice()),
+            (&b"new ticket"[..], session.secret.as_slice())
+        );
+        assert_eq!(p.ssl.take_new_sessions().len(), 1);
+    }
+
+    /// A session ID resumed without a new ticket establishes the resumed session and gives the zone nothing
+    /// new; SCTs a resuming server sends do not replace the session's.
+    #[test]
+    fn id_resumption() {
+        let session = cached_session(0x009c, false, &[7; 32], &[]);
+        let mut p = Peer::offering(false, Some(session.clone()));
+        let sct = [0u8, 3, 0, 1, 9];
+        let sh = p.server_hello_with_id(&[7; 32], 0x009c, &[(18, &sct)]);
+        let (flight, _) = p.resumed_flight(&session.secret, 0x009c, None);
+        assert_eq!(
+            p.handshake(&[sh, flight].concat()),
+            Ok(HandshakeStatus::Complete)
+        );
+        assert_eq!(p.ssl.session(), Some(&session));
+        assert!(p.ssl.take_new_sessions().is_empty());
+    }
+
+    /// A resumption must keep the session's suite and its extended_master_secret; a server that does not
+    /// echo the ID runs a full handshake, which drops the offered session.
+    #[test]
+    fn resumption_refusals() {
+        let session = cached_session(0xc02f, true, &[7; 32], &[]);
+        let mut p = Peer::offering(false, Some(session.clone()));
+        let sh = p.server_hello_with_id(&[7; 32], 0xc030, &[(23, &[])]);
+        assert_eq!(
+            p.handshake(&sh),
+            refused(
+                Reason::OLD_SESSION_CIPHER_NOT_RETURNED,
+                SSL_AD_ILLEGAL_PARAMETER
+            )
+        );
+        let mut p = Peer::offering(false, Some(session.clone()));
+        let sh = p.server_hello_with_id(&[7; 32], 0xc02f, &[]);
+        assert_eq!(
+            p.handshake(&sh),
+            refused(
+                Reason::RESUMED_EMS_SESSION_WITHOUT_EMS_EXTENSION,
+                SSL_AD_HANDSHAKE_FAILURE
+            )
+        );
+        let non_ems = cached_session(0xc02f, false, &[7; 32], &[]);
+        let mut p = Peer::offering(false, Some(non_ems));
+        let sh = p.server_hello_with_id(&[7; 32], 0xc02f, &[(23, &[])]);
+        assert_eq!(
+            p.handshake(&sh),
+            refused(
+                Reason::RESUMED_NON_EMS_SESSION_WITH_EMS_EXTENSION,
+                SSL_AD_HANDSHAKE_FAILURE
+            )
+        );
+        let mut p = Peer::offering(false, Some(session));
+        let flight = p.rsa_flight(&[]);
+        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
+        let (finished, _) = p.finish(false, 0xc02f, false, None);
+        assert_eq!(p.handshake(&finished), Ok(HandshakeStatus::Complete));
+        assert!(!p.ssl.session_reused());
+        assert_eq!(p.ssl.session().unwrap().session_id, [0x33; 32]);
     }
 
     fn refused(reason: Reason, alert: u8) -> Result<HandshakeStatus, SslError> {

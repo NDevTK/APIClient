@@ -42,7 +42,36 @@ pub struct SslSession {
     pub ticket_lifetime_hint: u32,
 }
 
+/// SSLSessionType: how a session would be offered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SslSessionType {
+    NotResumable,
+    /// TLS 1.2 by its session ID (RFC 5246 §7.4.1.2).
+    Id,
+    /// TLS 1.2 by a ticket in session_ticket (RFC 5077 §3.1).
+    Ticket,
+    /// TLS 1.3 by a PSK identity (RFC 8446 §4.2.11).
+    PreSharedKey,
+}
+
 impl SslSession {
+    /// ssl_session_get_type for a session the zone hands in, which it marks resumable by handing it.
+    pub fn session_type(&self) -> SslSessionType {
+        if self.ssl_version >= super::ssl_config::TLS1_3_VERSION {
+            if self.ticket.is_empty() {
+                SslSessionType::NotResumable
+            } else {
+                SslSessionType::PreSharedKey
+            }
+        } else if !self.ticket.is_empty() {
+            SslSessionType::Ticket
+        } else if !self.session_id.is_empty() {
+            SslSessionType::Id
+        } else {
+            SslSessionType::NotResumable
+        }
+    }
+
     /// SSL_SESSION_is_resumable for an established session: one the server can find again, by its session ID
     /// or by a ticket.
     pub fn is_resumable(&self) -> bool {

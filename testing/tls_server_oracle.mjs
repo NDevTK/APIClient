@@ -97,8 +97,16 @@ rows.push({ name: 'static RSA with a keyEncipherment-only RSA leaf',
 rows.push({ name: 'static RSA with a digitalSignature-only RSA leaf',
             server: { ciphers: 'AES128-GCM-SHA256', ...certs.rsaSignOnly },
             expect: { error: 'KEY_USAGE_BIT_INCORRECT', alert: null } });
-const runClient = (port) => new Promise((resolve) => {
-  const c = spawn(client, [String(port), 'oracle.test'], { stdio: ['ignore', 'pipe', 'pipe'] });
+// Resumption: the client's second connection offers the first one's session (a ticket, or with tickets off the
+// session ID, which the server's own cache resolves through its newSession and resumeSession events).
+for (const [name, ciphers, secureOptions] of [['ticket', 'ECDHE-RSA-AES128-GCM-SHA256', 0],
+                                              ['ticket, CBC suite', 'ECDHE-RSA-AES256-SHA', 0],
+                                              ['ticket, no extended_master_secret', 'AES128-GCM-SHA256', 1],
+                                              ['session ID', 'AES256-GCM-SHA384', 0x4000]])
+  rows.push({ name: 'resume by ' + name, resume: true, server: { ciphers, ...RSA, secureOptions }, expect: {} });
+const runClient = (port, resume) => new Promise((resolve) => {
+  const argv = [String(port), 'oracle.test', ...(resume ? ['resume'] : [])];
+  const c = spawn(client, argv, { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '';
   c.stdout.on('data', (d) => { out += d; });
   c.stderr.on('data', (d) => { err += d; });
@@ -113,18 +121,30 @@ for (const row of rows) {
   const server = createServer(opts, (sock) => {
     seen.protocol = sock.getProtocol();
     seen.cipher = sock.getCipher().standardName;
+    (seen.reused ??= []).push(sock.isSessionReused());
     sock.on('data', () => sock.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'));
     sock.on('error', () => {});
   });
   server.on('keylog', (line) => seen.keylog.push(line.toString().trim()));
   server.on('tlsClientError', (e) => { seen.serverError = e.code || e.message; });
   if (row.ocsp) server.on('OCSPRequest', (_c, _i, cb) => cb(null, row.ocsp));
+  const cache = new Map();
+  server.on('newSession', (id, data, cb) => { cache.set(id.toString('hex'), data); cb(); });
+  server.on('resumeSession', (id, cb) => cb(null, cache.get(id.toString('hex')) || null));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const ran = await runClient(server.address().port);
+  const ran = await runClient(server.address().port, row.resume);
   await new Promise((r) => server.close(r));
-  let got;
-  try { got = JSON.parse(ran.out.trim()); } catch { got = { result: 'no report', out: ran.out, err: ran.err }; }
+  let got, again;
+  try { [got, again] = ran.out.trim().split('\n').map((l) => JSON.parse(l)); }
+  catch { got = { result: 'no report', out: ran.out, err: ran.err }; }
   const problems = [];
+  if (row.resume) {
+    if (!again || again.result !== 'ok' || !again.reused || JSON.stringify(seen.reused) !== '[false,true]')
+      problems.push('the second connection did not resume on both sides');
+    else if (!seen.keylog.includes(again.keylog) || again.cipher !== got.cipher || again.false_start ||
+             again.reply !== 'HTTP/1.1 200 OK')
+      problems.push('the resumed connection differs from the server\'s or the first');
+  }
   const e = row.expect;
   if (e.error) {
     if (got.result !== 'error' || got.reason !== e.error || got.alert !== e.alert)
