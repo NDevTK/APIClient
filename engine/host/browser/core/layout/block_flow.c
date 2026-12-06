@@ -203,15 +203,20 @@ bool block_flow_is_floated(lxb_dom_element_t *el)
 
 bool block_flow_float_is_right(lxb_dom_element_t *f)
 {
-    bool right;
+    bool end;
     char fbuf[160];
 
     DCHECKF(block_flow_is_floated(f), "%s: the side of a box that does not float was asked",
             box_subject(f, fbuf, sizeof fbuf));
-    right = bf_computed_is(f, "float", "right");
-    DCHECKF(right || bf_computed_is(f, "float", "left"), "%s floats and its computed `float` is neither `left` nor "
-            "`right`", box_subject(f, fbuf, sizeof fbuf));
-    return right;
+    if (bf_computed_is(f, "float", "left")) return false;
+    if (bf_computed_is(f, "float", "right")) return true;
+    /* css-logical-1 §2.2: "The mapping on these properties uses the writing mode of the element's containing
+       block", whose `direction` decides which line-relative side is inline-start. */
+    if (bf_computed_is(f, "float", "inline-start")) return used_value_containing_block_is_rtl(f);
+    end = bf_computed_is(f, "float", "inline-end");
+    DCHECKF(end, "%s floats and its computed `float` is none of Chrome 155's `left | right | inline-start | "
+            "inline-end`", box_subject(f, fbuf, sizeof fbuf));
+    return !used_value_containing_block_is_rtl(f);
 }
 
 static bool bf_establishes_block_formatting_context(lxb_dom_element_t *el)

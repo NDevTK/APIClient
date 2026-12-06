@@ -492,7 +492,9 @@ bool block_flow_hypothetical_is_block_level(lxb_dom_element_t *el);
    §9.2.1.1's runs that generates line boxes, where core/layout/line_box.c's fill holds its placeholder and
    states its static position (`line_box_static_position_ask`). */
 bool block_flow_static_box_on_line(lxb_dom_element_t *el);
-/* Whether floated `f` floats to the right: §9.5.1's `Value:` line is `left | right | none`. */
+/* Whether floated `f` floats to the right: CSS 2.2 §9.5.1's `left | right`, or css-logical-1 §2.2
+   "Flow-Relative Values for the float and clear Properties"' `inline-start | inline-end`, which map through the
+   writing mode of `f`'s containing block. */
 bool block_flow_float_is_right(lxb_dom_element_t *f);
 /* CSS 2.2 §9.5.2's sides `el`'s computed `clear` clears, physical: whether it clears any. */
 bool block_flow_clear_sides(lxb_dom_element_t *el, bool *left, bool *right);
