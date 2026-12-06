@@ -1,7 +1,8 @@
 /* The sandboxed navigation document: HTML §7.4.2.4 Preventing navigation's "allowed by sandboxing to navigate",
    which §7.4.2.2 navigate step 6 asks of sourceDocument's node navigable. Same-origin frames (allow-same-origin,
-   so the parent reads each) try three navigations under the sandboxed navigation and top-level navigation flags:
-   `open(url, '_top')`, `open(url, 'sib')` naming a sibling, and a script click on a `target=_top` link; a frame
+   so the parent reads each) try four navigations under the sandboxed navigation and top-level navigation flags:
+   `open(url, '_top')`, `open(url, 'sib')` naming a sibling, `top.location.href = url` (§7.2.4's sourceDocument is
+   the incumbent's, the frame's), and a script click on a `target=_top` link; a frame
    with allow-top-navigation-by-user-activation clicks one too, so the observed run has no transient activation
    and steps 3.2-3.3 ask for it. A frame with allow-popups opens `open(url, 'sib')` too: §7.3.1.7 step 7 passes the
    sibling it may not navigate, so step 8's popup blocker answers null on the observed run and its activated arm
@@ -39,6 +40,7 @@ static const char HTML_SBXNAVIGATE[] =
     " catch (e) { parent.R.top = e.name; }"
     " try { w = open('/api/sbxland?k=sib', 'sib'); parent.R.sib = w === null ? 'null' : 'win'; }"
     " catch (e) { parent.R.sib = e.name; }"
+    " try { top.location.href = '/api/sbxland?k=loc'; parent.R.loc = 'set'; } catch (e) { parent.R.loc = e.name; }"
     " document.getElementById('a').click(); parent.R.link = 'clicked'; parent.done();</script>\"></iframe>"
     "<iframe id=f2 sandbox='allow-scripts allow-same-origin allow-top-navigation-by-user-activation'"
     " srcdoc=\"<a id=a href='/api/sbxland?k=tlact' target=_top>a</a>"

@@ -827,22 +827,50 @@ static JSValue js_loc_to_string(JSContext *ctx, JSValueConst this_val, int argc,
 /* The two arms of §7.4.2.2 a Location-object navigate parks in, and the record each drives: §7.4.2.3.3's for a
    fragment destination, and navigable.h's navigate record for a cross-document one whose navigate event is owed.
    One member entry begins at most one. */
-typedef enum { LOC_ARM_NONE = 0, LOC_ARM_FRAGMENT, LOC_ARM_DOCUMENT } LocArm;
+typedef enum { LOC_ARM_NONE = 0, LOC_ARM_FRAGMENT, LOC_ARM_DOCUMENT, LOC_ARM_THREW } LocArm;
 typedef struct {
     SessionHistoryFragmentNav frag;
     NavigableNavigateWork doc;
+    /* §7.2.4 step 2's sourceDocument's navigable: the incumbent global object's WindowProxy, which the
+       cross-document arm's navigate runs as (owned; JS_UNDEFINED before the arm begins). */
+    JSValue source;
 } LocNavigate;
 
 static void loc_navigate_start(LocNavigate *w)
 {
     session_history_fragment_nav_start(&w->frag);
     navigable_navigate_start(&w->doc);
+    w->source = JS_UNDEFINED;
 }
 
 static void loc_navigate_visit(JSContext *ctx, LocNavigate *w, JSStepVisit *v)
 {
     session_history_fragment_nav_visit(ctx, &w->frag, v);
     navigable_navigate_visit(ctx, &w->doc, v);
+    v->val(ctx, &w->source);
+}
+
+/* §7.2.4 step 2's incumbent global object's realm: the realm of the script whose call reached this member
+   (JS_GetActiveScriptRealm), which a member of another same-agent realm's Location is not. */
+static JSContext *loc_incumbent(JSContext *ctx)
+{
+    JSContext *incumbent = JS_GetActiveScriptRealm(ctx);
+
+    DCHECK(incumbent != NULL,
+           "a Location member navigated with no script on the stack, so §7.2.4 step 2 has no incumbent global "
+           "object; build HTML §8.1.4.4's backup incumbent settings object stack for the caller that reached it");
+    return incumbent;
+}
+
+/* The incumbent's realm the cross-document arm began in, on a later entry of the member's machine. */
+static JSContext *loc_navigate_source(JSContext *ctx, const LocNavigate *w)
+{
+    JSContext *src;
+
+    DCHECK(window_proxy_is(w->source), "a Location member drove its cross-document arm before beginning it");
+    src = window_proxy_realm(ctx, w->source);
+    DCHECK(src != NULL, "the incumbent realm a Location-object navigate began in has no active realm left");
+    return src;
 }
 
 static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord *target,
@@ -861,6 +889,10 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
     CHECK(addr != NULL, "location: the destination could not be serialized");
     /* The initiator is this realm's document (loc_assert_this_realm), which navigable_history_handling assumes. */
     history_handling = navigable_history_handling(ctx, addr, requested_handling);
+    /* Named residual. Not covered: §7.4.2.2 step 6's §7.4.2.4 for a fragment destination, which step 15 reaches
+       only after it; this arm is taken first. Next diff asks step 6 of the incumbent before routing here, with
+       its activation stage. Its absence shows as a sandboxed frame's `top.location.hash = x` changing top's URL
+       where a cross-document `top.location.href` throws SecurityError. */
     if (session_history_is_fragment_navigation(ctx, addr)) {
         session_history_fragment_nav_begin(ctx, &w->frag, dest, dest_nav, history_handling,
                                            USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL);
@@ -876,22 +908,31 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
         free(addr);
         return LOC_ARM_NONE;
     }
-    /* §7.4.2.2's other arm. navigable_navigate answers JS_UNDEFINED only for an address that does not parse,
-       and this one is a SERIALIZATION of a record the parser produced, so a failure here is this file's bug. */
+    /* §7.4.2.2's other arm, run as §7.2.4 step 2's sourceDocument, the incumbent's, so step 6's §7.4.2.4 asks
+       whether that document's navigable may navigate this one. navigable_navigate answers JS_UNDEFINED only for
+       an address that does not parse, and this one is a SERIALIZATION of a record the parser produced, so a
+       failure here is this file's bug. */
     /* NO §7.4.2.2 `documentResource`: the `Location` members reach that algorithm with a URL and state none —
        the string arm of that argument belongs to §4.8.5's `srcdoc` and to nothing a page can reach here. */
     /* §7.2.4's Location-object navigate states no referrerPolicy, so §7.4.2.2's default, the empty string. Its
        cross-document navigate event runs the page's `navigate` listeners, so the member parks on the record. */
-    if (navigable_navigate_begin(ctx, &w->doc, document_window_proxy(ctx), addr, /*post*/ NULL, "",
-                                 requested_handling, USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL,
-                                 /*exceptionsEnabled*/ true, &r)) {
-        free(addr);
-        return LOC_ARM_DOCUMENT;
+    {
+        JSContext *src = loc_incumbent(ctx);
+
+        w->source = JS_DupValue(ctx, document_window_proxy(src));
+        if (navigable_navigate_begin(src, &w->doc, document_window_proxy(ctx), addr, /*post*/ NULL, "",
+                                     requested_handling, USER_NAVIGATION_INVOLVEMENT_NONE,
+                                     /*source_element*/ JS_NULL, /*exceptionsEnabled*/ true, &r)) {
+            free(addr);
+            return LOC_ARM_DOCUMENT;
+        }
     }
     free(addr);
     CHECK(!JS_IsUndefined(r),
           "§7.4.2.2's navigate refused a URL this component serialized out of a parsed record — a serialized "
           "URL re-parses, so this is a round-trip the URL component broke rather than anything a page did");
+    /* Step 6's SecurityError, exceptionsEnabled being true. */
+    if (JS_IsException(r)) return LOC_ARM_THREW;
     JS_FreeValue(ctx, r);
     return LOC_ARM_NONE;
 }
@@ -1233,6 +1274,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         JS_FreeValue(ctx, dest);
         url_record_free(&target);
         if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
+        if (arm == LOC_ARM_THREW) return JS_STEP_ABRUPT;
         if (arm == LOC_ARM_DOCUMENT) STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
         else STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
         return JS_STEP_YIELD;
@@ -1390,6 +1432,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     }
     url_record_free(&copy);
     if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
+    if (arm == LOC_ARM_THREW) return JS_STEP_ABRUPT;
     /* THE PHASE LIST STEP_GOTO WOULD ASSERT OVER IS EMPTY BY CONSTRUCTION, not by inspection: the work record
        was started at the top of THIS entry and nothing has issued a request since, so there is no sub-sequence
        for the next stage's request site to collect the answer of. Reaching into the record's own phases from
@@ -1418,7 +1461,8 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
 
         /* §7.4.2.2's cross-document navigate event and then the load, driven; a canceled navigation answers as a
            completed one does, since the member returns undefined either way. */
-        r = navigable_navigate_run(ctx, hdr, &w->doc, cb_result, out_cb, out_argc, &nav_result);
+        r = navigable_navigate_run(loc_navigate_source(ctx, w), hdr, &w->doc, cb_result, out_cb, out_argc,
+                                   &nav_result);
         if (r != 0) return r;
         JS_FreeValue(ctx, nav_result);
     }
@@ -1492,6 +1536,7 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     JS_FreeValue(ctx, dest);
     url_record_free(&target);
     if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
+    if (arm == LOC_ARM_THREW) return JS_STEP_ABRUPT;
     if (arm == LOC_ARM_DOCUMENT) STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
     else STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
     return JS_STEP_YIELD;
@@ -1511,7 +1556,8 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
 
         /* §7.4.2.2's cross-document navigate event and then the load, driven; a canceled navigation answers as a
            completed one does, since the member returns undefined either way. */
-        r = navigable_navigate_run(ctx, hdr, &w->doc, cb_result, out_cb, out_argc, &nav_result);
+        r = navigable_navigate_run(loc_navigate_source(ctx, w), hdr, &w->doc, cb_result, out_cb, out_argc,
+                                   &nav_result);
         if (r != 0) return r;
         JS_FreeValue(ctx, nav_result);
     }
