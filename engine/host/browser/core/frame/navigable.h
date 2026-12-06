@@ -308,6 +308,14 @@ typedef struct {
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
                            const PostResource *post, const char *referrer_policy);
 
+/* HTML §4.8.5's navigate an iframe or frame of `proxy`, a navigable this agent holds, to `destination`: unknown
+   external input with no example, so no address. The navigable keeps its active document; the navigation is
+   recorded on the @H surface with what the run computed (the unknown, its provenance, the running path's marks)
+   and its load job's request is declined by this engine before any host sees it, since a request holding a value
+   with no example never leaves (solver/engine.h's engine_host_request_unaddressed). Borrows `destination`. */
+void navigable_navigate_unknown(JSContext *ctx, JSValueConst proxy, JSValueConst destination,
+                                const char *referrer_policy);
+
 /* HTML §7.4.3 "Reloading and traversing"'s RELOAD, over the navigable whose ACTIVE DOCUMENT is this realm's.
  *
  * IT IS NOT "NAVIGATE TO MY OWN ADDRESS", and the difference is not academic — it is why this is its own

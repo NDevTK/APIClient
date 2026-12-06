@@ -1274,6 +1274,71 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     JS_FreeCString(ctx, iss);
 }
 
+/* §7.4 step 14's request as the zone is asked for it, owned (free()): `document.fetch<TAB><document><TAB>
+   <provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB><method><TAB><content-type><TAB>
+   <body><TAB><url>`, the address last, as on the pending line, so the URL is the remainder. The document is
+   `incoming`, the name of the Document this navigation creates if its response is this agent's, minted by the
+   caller from the navigable's active document so the zone records the response's policies under it
+   (host/src/requests.rs); a navigation supersedes its navigable's document, so the name is always new. The marks
+   are the running path's (nav_path_marks); the destination and referrer policy are §7.4.5's request's. The method,
+   content-type and body are §7.4.5 step 6's: `GET`, the empty string and `-` without a POST resource, else `POST`,
+   its request content-type and its request body as RFC 4648 §4 base64. `addr` is the address, or an unknown's
+   display shape. */
+static char *nav_load_fetch_op(JSContext *ctx, const NavLoadState *s, JSValueConst proxy, const char *incoming,
+                               const char *addr)
+{
+    const NavMarks m = nav_path_marks();
+    char *dest = nav_request_destination(ctx, proxy);
+    char *refpol = nav_request_referrer_policy(ctx, s);
+    const char *ctype = NULL;
+    char *b64 = NULL;
+    char *op;
+
+    nav_post_resource(ctx, s, &ctype, &b64);                                           /* §7.4.5 step 6 */
+    op = lexbor_malloc(strlen(incoming) + strlen(addr) + strlen(m.provenance) + strlen(m.driven) + strlen(m.pinned) +
+                       strlen(dest) + strlen(refpol) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 40);
+    CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");
+    sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", incoming, m.provenance, m.driven, m.pinned,
+            dest, refpol, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", addr);
+    free(b64);
+    if (ctype) JS_FreeCString(ctx, ctype);
+    free(refpol);
+    free(dest);
+    return op;
+}
+
+/* §7.4 step 14's fetch for a load whose address is unknown input with no example (navigable_navigate_unknown).
+   The request names the unknown by its display shape and is asked with it as its address
+   (engine_host_request_unaddressed_async), which this engine declines before any host is shown it, so the
+   response task's only answer is Fetch §2.2.6's network error and §7.4.5's `return null` leaves the navigable's
+   active document in place. */
+static int nav_load_fetch_unaddressed(JSContext *ctx, NavLoadState *s, JSValueConst proxy)
+{
+    JSValueConst address = nav_load_arg(s, NAV_LOAD_ARG_URL);
+    const char *shape = concolic_shape_c(address);
+    JSValue deliver;
+    uint32_t incoming;
+    char *op;
+
+    if (nav_load_responded(s)) {
+        DCHECK(JS_IsNull(step_arg(&s->hdr, 0)),
+               "a document load to an unknown address was answered with a response — its request is declined "
+               "before any host sees it, so the only answer is the network error");
+        return JS_STEP_DONE;
+    }
+    DCHECK(shape != NULL, "a document load's unknown address has no display shape to name its request by");
+    DCHECK(JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE)),
+           "a document load to an unknown address carries a document resource — navigable_navigate_unknown "
+           "states none");
+    incoming = world_mint_doc(window_proxy_doc(proxy));
+    op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), shape);
+    deliver = nav_load_response_closure(ctx, s, incoming);
+    engine_host_request_unaddressed_async(ctx, op, address, deliver);
+    JS_FreeValue(ctx, deliver);
+    free(op);
+    return JS_STEP_DONE;
+}
+
 /* THE RESPONSE IS `{url, body, headers}` — one answer, because everything §7.5.1 creates a Document from is a
    property of THE RESPONSE and asking for any of it separately is asking a second time and may get a second
    answer. It was `{body, csp}`, one policy the trusted zone had pulled out of the list, and that is why a
@@ -1453,16 +1518,14 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     STEP_JUMP(NAV_LOAD_FETCH);
 
     STEP_ARM(NAV_LOAD_FETCH);
-    addr = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL));
-    if (!addr) return JS_STEP_ABRUPT;
     /* §7.4.2.2's in-parallel steps and §7.4.5's fetch abort a navigation whose navigable's "ongoing navigation is
        no longer navigationId": a later navigation of the navigable, begun since this one, replaces it. Asked at
        both entries, before the request is asked and when its response arrives, so a superseded load neither
        fetches nor commits. */
-    if (window_proxy_ongoing_navigation(proxy) != nav_load_navigation_id(ctx, s)) {
-        JS_FreeCString(ctx, addr);
-        return JS_STEP_DONE;
-    }
+    if (window_proxy_ongoing_navigation(proxy) != nav_load_navigation_id(ctx, s)) return JS_STEP_DONE;
+    if (concolic_is(nav_load_arg(s, NAV_LOAD_ARG_URL))) return nav_load_fetch_unaddressed(ctx, s, proxy);
+    addr = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL));
+    if (!addr) return JS_STEP_ABRUPT;
     /* IS THERE ANYTHING TO FETCH — one spec fact about the SCHEME, asked where the fetch is. `about:blank` has
        no response and no content, so navigating to it produces a Document from nothing: asking the host for it
        would be a GET of the literal text `about:blank`, and every host would answer 404 or nothing at all.
@@ -1497,44 +1560,15 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        navigation to the destination's renderer. So the navigable keeps its active document until the response
        arrives, and a request the zone refuses is §7.4.5's network error, which leaves it there. */
     if (fetches && !nav_load_responded(s)) {
-        JSValue deliver;
-        /* `document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB>
-           <referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><url>` — the address last, as on the
-           pending line, so every other token comes first and the URL is the remainder. The document is the name
-           of the Document this navigation creates if its response is this agent's, minted here from the
-           navigable's active document so the zone records the response's policies under it (host/src/
-           requests.rs); a navigation supersedes its navigable's document, so the name is always new, even for
-           a navigable whose initial about:blank has no realm yet. The provenance says what the load is evidence of,
-           the drive mark whose act it is and the witness mark whether its path chose a value; the host decides
-           from all three. The destination and referrer policy are §7.4.5's request's. The method, content-type
-           and body are §7.4.5 step 6's: `GET`, the empty string and `-` without a POST resource, else `POST`, its
-           request content-type and its request body as RFC 4648 §4 base64 (empty for no bytes). */
-        const NavMarks m = nav_path_marks();
-        char *dest = nav_request_destination(ctx, proxy);
-        char *refpol = nav_request_referrer_policy(ctx, s);
         const uint32_t incoming = world_mint_doc(window_proxy_doc(proxy));
-        const char *incoming_name = world_doc_name(incoming);
-        const char *ctype = NULL;
-        char *b64 = NULL;
-        char *op;
+        char *op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), addr);
+        JSValue deliver = nav_load_response_closure(ctx, s, incoming);
 
-        nav_post_resource(ctx, s, &ctype, &b64);                                       /* §7.4.5 step 6 */
-        op = lexbor_malloc(strlen(incoming_name) + strlen(addr) + strlen(m.provenance) + strlen(m.driven) +
-                           strlen(m.pinned) + strlen(dest) + strlen(refpol) + (ctype ? strlen(ctype) : 0) +
-                           (b64 ? strlen(b64) : 1) + 40);
-        CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");
-        sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", incoming_name, m.provenance, m.driven,
-                m.pinned, dest, refpol, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", addr);
         /* §7.4.2.2 step 24.9's populate fetches in parallel, so this task ends here and the agent runs on. The
            answer lands at its due point as a task of this flow, which is the closure's other entry. */
-        deliver = nav_load_response_closure(ctx, s, incoming);
         engine_host_request_async(ctx, op, deliver);
         JS_FreeValue(ctx, deliver);
         free(op);
-        free(b64);
-        if (ctype) JS_FreeCString(ctx, ctype);
-        free(refpol);
-        free(dest);
         JS_FreeCString(ctx, addr);
         return JS_STEP_DONE;
     }
@@ -2259,6 +2293,20 @@ static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_loa
                                                 .steps = NAV_LOAD_STEPS,
                                                 .host_steps = 1 /* minted only as a queued task's callee */ };
 
+/* Whether the load address `address` is bytes starting with `prefix`. A read for the enqueue's asserts. */
+static bool nav_address_has_prefix(JSContext *ctx, JSValueConst address, const char *prefix)
+{
+    const char *a;
+    bool has;
+
+    if (!JS_IsString(address)) return false;
+    a = JS_ToCString(ctx, address);
+    CHECK(a != NULL, "navigable: OOM reading a document load's address");
+    has = strncmp(a, prefix, strlen(prefix)) == 0;
+    JS_FreeCString(ctx, a);
+    return has;
+}
+
 /* `inherit_policy` is HTML §7.1.7's CLONE OF THE INITIATING DOCUMENT'S POLICY CONTAINER, and WHOSE it is
    depends on the OPERATION rather than on the navigable's state — the CREATOR's when §7.4 creates a navigable,
    the INITIATOR's when §7.4.2.2 navigates one. So the caller states it and it travels with the job, which is
@@ -2296,10 +2344,12 @@ static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_loa
    the RUNNING FLOW's DOM delta, which by the time this job runs may have been written by an arm that is not
    this one. So it is read at the enqueue exactly as the address and the base URL are, and for the identical
    reason: the operation takes its inputs with it. NULL for every destination that has a response of its own. */
-static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const char *addr, const Origin *origin,
-                                   SerializedPolicyContainer inherit_policy, const char *about_base,
-                                   const char *document_resource, const PostResource *post,
-                                   const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
+/* `address` is the destination, a String or unknown input with no example (navigable_navigate_unknown); borrowed.
+   navigable_load_enqueue below is the form for an address of bytes. */
+static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValueConst address, const Origin *origin,
+                                     SerializedPolicyContainer inherit_policy, const char *about_base,
+                                     const char *document_resource, const PostResource *post,
+                                     const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
 {
     /* THE SIZE IS THE SLOT LIST'S LAST MEMBER AND EVERY ASSIGNMENT BELOW NAMES ITS SLOT — see the enum beside
        NAV_LOAD_STEPS for the incident that cost, and for why a hand-written extent standing beside a
@@ -2313,8 +2363,11 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
        abandons any load of this navigable enqueued before it (js_nav_load_step). Every caller begins a
        navigation: a navigate, a reload, a create's first navigation and a fresh open. */
     const uint32_t navigation_id = window_proxy_set_ongoing_navigation(proxy);
-    url = JS_NewString(ctx, addr);
-    CHECK(!JS_IsException(url), "the document-load job's address could not be allocated");
+    DCHECK(JS_IsString(address) ||
+               (concolic_is(address) && document_resource == NULL && post == NULL && about_base == NULL),
+           "a document load was enqueued with an address that is neither bytes nor an unknown, or with an unknown "
+           "beside a resource or an about base URL, which only an `about:` destination of bytes carries");
+    url = JS_DupValue(ctx, address);
     /* §7.4.2.2's initiatorOriginSnapshot — "set initiatorOriginSnapshot to sourceDocument's origin" — WHICH IS
        NOT THE DESTINATION'S. The job determines the destination's with §7.3.2.1 when the response arrives, out
        of this value and the response's own final sandboxing flag set (§7.4.5); what rides here is the INPUT
@@ -2398,7 +2451,7 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
        because the step reads the resource off one slot and the ADDRESS off another: a disagreement between the
        two makes a Document whose body came from one navigation and whose origin, base URL and policy container
        were determined for a different one. */
-    DCHECK(document_resource == NULL || strncmp(addr, "about:srcdoc", sizeof "about:srcdoc" - 1) == 0,
+    DCHECK(document_resource == NULL || nav_address_has_prefix(ctx, address, "about:srcdoc"),
            "a document load was enqueued with §7.4.2.2's DOCUMENT RESOURCE on a destination that is not "
            "`about:srcdoc` — §7.4.5 \"Populating a session history entry\" reads a resource in exactly one "
            "constructor, create navigation params from a srcdoc resource, and that constructor states its own "
@@ -2510,6 +2563,19 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     JS_FreeValue(ctx, org);
     JS_FreeValue(ctx, url);
     JS_FreeValue(ctx, fn);
+}
+
+static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const char *addr, const Origin *origin,
+                                   SerializedPolicyContainer inherit_policy, const char *about_base,
+                                   const char *document_resource, const PostResource *post,
+                                   const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
+{
+    JSValue address = JS_NewString(ctx, addr);
+
+    CHECK(!JS_IsException(address), "the document-load job's address could not be allocated");
+    nav_load_enqueue_address(ctx, proxy, address, origin, inherit_policy, about_base, document_resource, post,
+                             request_referrer_policy, target_sandbox_flags);
+    JS_FreeValue(ctx, address);
 }
 
 /* §7.4.2.2's NAVIGATE, for a navigable this agent already holds. It RESOLVES the destination and ENQUEUES the
@@ -2857,6 +2923,32 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
            "observe a refusal. Route the caller through navigable_navigate_begin/_run, as window.open's step 16 "
            "does");
     return nav_navigate_load(ctx, proxy, url, document_resource, post, referrer_policy);
+}
+
+/* See navigable.h. §7.4.2.2 step 6's sandboxing question is asked as navigable_navigate asks it, for the same
+   caller. The load job's request is declined in nav_load_fetch_unaddressed.
+   Named residual. Not covered: the arms an address decides before the fetch — §7.4.2.2 step 21's `javascript:`
+   URL (a URL sink) and §4.8.5's shared attribute processing steps 3 and 4 (self-nesting, about:blank). Next diff
+   builds: those questions forked over the unknown's string domain, with solve_url_sink announced on the
+   `javascript:` arm. Absence shows as: an `<iframe>` whose `src` an attacker source roots producing no URL-sink
+   finding. */
+void navigable_navigate_unknown(JSContext *ctx, JSValueConst proxy, JSValueConst destination,
+                                const char *referrer_policy)
+{
+    DCHECK(window_proxy_is(proxy) && !window_proxy_is_remote(proxy),
+           "a navigation to an unknown destination was asked of something that is not a navigable this agent holds");
+    DCHECK(concolic_is(destination) && !concolic_example_present(destination),
+           "navigable_navigate_unknown was given a destination with bytes or with an example — those have an "
+           "address and navigate through navigable_navigate");
+    DCHECK(navigation_sandboxing_allowed(ctx, proxy) == NAVIGATION_SANDBOXING_ALLOWED,
+           "§7.4.2.4 refused, or needs transient activation for, a navigation whose caller cannot suspend or "
+           "observe a refusal");
+    endpoint_record(ctx, "GET", destination, NULL, 0, NULL, engine_prov_of_running_path(),
+                    engine_driven_of_running_path(), EPD_NAVIGATION, FETCH_CREDENTIALS_UNPLACED);
+    nav_load_enqueue_address(ctx, proxy, destination, origin_agent(),
+                             serialized_policy_container_of(document_policy(ctx)), /*about_base*/ NULL,
+                             /*document_resource*/ NULL, /*post*/ NULL, referrer_policy,
+                             nav_snapshot_sandbox_flags(ctx, proxy));
 }
 
 /* ---- §7.4.2.2's navigate with its cross-document navigate event --------------------------------------------- */

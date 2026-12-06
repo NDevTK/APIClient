@@ -230,109 +230,55 @@ static char *iframe_srcdoc_resource(JSContext *ctx, JSValueConst wrap, const cha
     return out;
 }
 
-/* HTML §4.8.5 "The `iframe` element"'s `src`, READ AS THE VALUE IT IS BEFORE IT IS ASKED FOR BYTES — the one
- * gate both of this file's DESTINATIONS pass through.
+/* HTML §4.8.5 "The `iframe` element"'s `src`, read as the value it is before it is asked for bytes: the one gate
+ * both of this file's destinations pass through. iframe_create_navigable reads it to fold the navigate of the
+ * post-connection steps step 4 into step 3's create; the shared attribute processing steps step 2 reads it to
+ * encoding-parse. `algorithm` names the caller's step.
  *
- * WHY IT IS A FUNCTION WITH TWO CALLERS AND NOT AN `if` AT EACH OF THEM. Two entries here build a destination
- * out of this one attribute. One is the shared attribute processing steps for `iframe` and `frame` elements'
- * step 2 — "let maybeURL be the result of ENCODING-PARSING A URL given that attribute's value, relative to
- * element's node document" — which is what an attribute WRITE navigates an existing content navigable to. The
- * other is iframe_create_navigable, and its `src` read is THIS ENGINE'S rather than the standard's: the iframe
- * HTML element post-connection steps are FOUR steps, of which step 3 is "create a new child navigable for
- * insertedNode" (HTML §7.3.1.3 "Child navigables", which takes no url and navigates nothing) and step 4 is
- * "process the iframe attributes for insertedNode, with initialInsertion set to true", and navigable_create
- * FOLDS that navigate into the create — the fold iframe_process_attributes' own `initial_insertion` test
- * exists to compensate for. THE NUMBERS WERE 2 AND 3 UNDER THE WORD "THREE", which is an off-by-one over a
- * whole algorithm rather than a typo: the steps open with "If insertedNode's node document's browsing context
- * is null, then return" and continue with the `sandbox` parse, so every later number shifts and a reader
- * checking the create against "step 2" is handed the sandboxing directive. So the
- * two reads are two algorithms in the standard and two callers here for the same reason, and each names its
- * own at the call. An entry that skipped the question would not report a missing capability — it would report
- * core/dom/element.c's BYTES accessor failing on a value that accessor should never have been shown, which is
- * CLAUDE.md §A-QUESTION-SOME-ENTRIES-ASK's crash landing in the wrong file.
- *
- * AND THAT ACCESSOR'S REMEDY IS WRONG FOR THIS FILE, which is the whole reason the question is asked here
- * rather than left to it. element_attr_get tells a site to "read it with element_attr_get_value and carry the
- * value", and that is right for a component that can HOLD a JSValue — core/html/hyperlink.c takes the value
- * and makes its own §4.6.5 assertion over it. There is nothing here to carry it TO: navigable_create and
- * navigable_navigate both take a `const char *`, so a value read and not converted is converted one line
- * later or dropped. What is missing is not the read. It is the DESTINATION, and it is the same capability
- * core/frame/navigable.c's §7.2.2.1 window-open residual names from the other side of the same gap.
- *
- * THE TWO ARMS ARE DIFFERENT CAPABILITIES RATHER THAN TWO SPELLINGS OF ONE, exactly as they are at
- * core/frame/history.c's §7.2.5 step 5. WITH AN EXAMPLE the run COMPUTED a real address by running the real
- * operations on real concretes (`"/embed/" + {reply}.id` ⇒ `/embed/8812`) — a page the bundle NAMES, which no
- * link exposes and no session reached, which is §What-the-tool-produces' whole subject. WITH NO EXAMPLE the
- * run does not know where this frame points, and §4.8.5's step 2 has nothing to encoding-parse; falling to its
- * step 1 `about:blank` would CHOOSE that arm silently, so a document reachable only through a computed `src`
- * would contribute nothing and the frame would be indistinguishable from an ordinary srcless one.
- *
- * IT DOES NOT TAKE THE EXAMPLE AND WRITE IT INTO THE BYTES. That collapses a value that is opaque-for-control-
- * flow to bare-concrete, so a later `frame.contentWindow.location.pathname.startsWith("/admin")` would be
- * DECIDED where it must FORK, and the arm would be gone with nothing to say so. It does not take the SHAPE
- * either: this string is fetched, over the person's own session, by the one chokepoint — a shape seeds an
- * address no server has and then the reply's fields are examples that shape the next endpoint.
- *
- * Answers OWNED bytes, or NULL for an attribute that is absent — §4.8.5 asks presence and value separately and
- * so must this, which is why an absent `src` and `src=""` do not arrive here as one answer. */
-static char *iframe_src_destination(JSContext *ctx, JSValueConst wrap, const char *algorithm)
+ * Answers owned bytes, or NULL for an absent attribute (§4.8.5 asks presence and value separately). Unknown
+ * external input with no example has no bytes: the answer is NULL and `*unknown` holds the value (owned), which
+ * the caller navigates to with navigable_navigate_unknown; `*unknown` is JS_UNDEFINED on every other answer.
+ * Writing the example or the shape into the bytes instead would collapse a value that forks into one that does
+ * not, and a shape is an address no server has. */
+static char *iframe_src_destination(JSContext *ctx, JSValueConst wrap, const char *algorithm, JSValue *unknown)
 {
     JSValue v = element_attr_get_value(ctx, wrap, "src");
     const char *c;
     char *out = NULL;
 
     DCHECK(algorithm != NULL, "§4.8.5's `src` was read for a destination by a caller that did not name the "
-                              "algorithm reading it — the two entries are two different steps of two different "
-                              "sections and the assert below is the only place that difference is visible");
-#if APICLIENT_DEV
-    APICLIENT_UNPRICED_BLOCK
+                              "algorithm reading it");
+    *unknown = JS_UNDEFINED;
     if (concolic_is(v)) {
-        const char *sh = concolic_shape_c(v);
         JSValue ex = concolic_example(ctx, v);
         int has_example = !JS_IsUndefined(ex);
 
         JS_FreeValue(ctx, ex);
-        DCHECK(sh != NULL,
-               "an unknown reached §4.8.5's `src` with no display shape — the shape is the only thing this "
-               "site can say about a destination it cannot know, and a value that has lost it names neither "
-               "the frame that was pointed somewhere nor the source it was pointed there from");
-        DFAILF("%s read an `<iframe>`'s `src` and it holds UNKNOWN EXTERNAL INPUT `%s`, and %s. This is the "
-               "one gate both of this file's destinations pass through, and the value becomes an address this "
-               "engine FETCHES. DO NOT COERCE IT AND DO NOT TAKE ITS SHAPE. %s",
-               algorithm, sh,
-               has_example ? "IT CARRIES A CONCRETE EXAMPLE, so the run computed a real address"
-                           : "IT CARRIES NO EXAMPLE, so the run does not know where this frame points",
-               has_example
-                 ? "BUILD: a child navigable whose ADDRESS carries an EXAMPLE AND A DOMAIN, so the create's "
-                   "load and §4.8.5's navigate take the computed address while a later read of that frame's "
-                   "`location.pathname` still forks. Writing the bare example into the bytes below instead "
-                   "collapses an opaque-for-control-flow value to bare-concrete and silently deletes that arm. "
-                   "It is the same capability core/frame/navigable.c's §7.2.2.1 residual names for "
-                   "`window.open`, reached from the element side. THE DOCUMENT HALF ALREADY EXISTS AND MUST "
-                   "NOT BE REBUILT: core/dom/document.h's document_set_url takes a VALUE, document_url_value "
-                   "answers with one, and document_address_example is the one place a value is spent for its "
-                   "bytes — §7.2.5's `pushState` arrives through it today. WHAT IS MISSING HERE IS THE ROUTE "
-                   "TO IT: this function answers OWNED BYTES and navigable_create takes a `const char *src`, "
-                   "so the value is destroyed at this line and again at that signature. Carry it through both "
-                   "— destination as a value, the loader spending it for its fetch and handing the same value "
-                   "to the child Document's install — and this crash goes with them."
-                 : "BUILD: the child navigable whose DESTINATION IS UNKNOWN. §4.8.5's shared attribute "
-                   "processing steps step 2 encoding-parses \"that attribute's value\" and there is no value "
-                   "to parse; taking step 1's about:blank instead would choose that arm silently, and the "
-                   "frame would then be indistinguishable from a srcless one.");
+        DCHECK(concolic_shape_c(v) != NULL,
+               "an unknown reached §4.8.5's `src` with no display shape, which is what names the request its "
+               "navigation records");
+        if (!has_example) {
+            *unknown = v;
+            return NULL;
+        }
+        DFAILF("%s read an `<iframe>`'s `src` and it holds UNKNOWN EXTERNAL INPUT `%s` that carries a concrete "
+               "example. BUILD: a child navigable whose address carries the example and the domain, so the "
+               "create's load and §4.8.5's navigate take the computed address while a later read of that frame's "
+               "`location.pathname` still forks; writing the bare example into the bytes collapses that arm. "
+               "core/dom/document.h's document_set_url and document_address_example are the document half; the "
+               "route missing is the value through navigable_create and the load job, as "
+               "navigable_navigate_unknown carries one with no example",
+               algorithm, concolic_shape_c(v));
     }
-#endif
     if (!JS_IsNull(v) && !JS_IsException(v)) {
         c = JS_ToCString(ctx, v);
-        /* FATAL RATHER THAN "THE ATTRIBUTE IS ABSENT", which is what core/dom/element.c's bytes accessor
-           answers here and is the concealment CLAUDE.md §A-FIELD-A-CONSUMER-DEFAULTS names: a frame silently
-           left at about:blank with a throw still pending, and a destination gone with nothing saying so. Two
-           things reach it — OOM, and a RELEASE build where the arm above is compiled out and a concolic's
-           ToString throws — and the second is precisely the case that must not be swallowed. */
+        /* Fatal rather than "the attribute is absent", which would leave the frame at about:blank with a throw
+           pending. Two things reach it: OOM, and a release build past the DFAIL above, where a concolic's
+           ToString throws. */
         CHECK(c != NULL,
               "§4.8.5's `src` would not convert to bytes: either the allocation failed, or this is a release "
-              "build and the attribute holds unknown external input, whose ToString has no concolic semantics "
-              "— a dev build names the capability to build at the arm above this line");
+              "build and the attribute holds unknown external input with an example, whose ToString has no "
+              "concolic semantics — a dev build names the capability to build at the arm above this line");
         out = reclaim_strdup(c);
         CHECK(out != NULL, "§4.8.5: OOM copying an `<iframe>`'s destination");
         JS_FreeCString(ctx, c);
@@ -383,11 +329,16 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
         src = reclaim_strdup("about:srcdoc");
         CHECK(src != NULL, "§4.8.5: OOM naming step 1's destination");
     } else {
+        JSValue unknown;
+
         src = iframe_src_destination(ctx, wrap,
                                      "HTML §4.8.5 \"The `iframe` element\"'s iframe HTML element "
                                      "post-connection steps step 3, \"create a new child navigable for "
                                      "insertedNode\" (HTML §7.3.1.3 \"Child navigables\"), into which this "
-                                     "engine folds step 4's navigate");
+                                     "engine folds step 4's navigate", &unknown);
+        /* An unknown destination is not folded: step 3 creates the navigable holding its initial about:blank
+           (src NULL) and step 4's process the iframe attributes navigates it (navigable_navigate_unknown). */
+        JS_FreeValue(ctx, unknown);
     }
     name = element_attr_get(ctx, wrap, "name");
     /* §7.1.5's IFRAME SANDBOXING FLAG SET: "every iframe element has an iframe sandboxing flag set … which
@@ -431,56 +382,39 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
     JS_DefinePropertyValue(ctx, (JSValue)wrap, g_atom_navigable, proxy, JS_PROP_WRITABLE);
 }
 
-/* HTML §4.8.5 "The iframe element" — the SHARED ATTRIBUTE PROCESSING STEPS FOR IFRAME AND FRAME ELEMENTS.
- * Answers the url as a serialized string (owned, never NULL) and, separately, whether it MATCHES about:blank —
- * the two facts the caller's two branches split on, so neither has to re-parse what this already parsed.
+/* HTML §4.8.5 "The iframe element"'s shared attribute processing steps for iframe and frame elements. Answers
+ * the url serialized (owned, never NULL) and, separately, whether it matches about:blank, the two facts the
+ * caller branches on. For a `src` holding unknown input with no example it answers a NULL url and the value in
+ * `*out_unknown` (owned; JS_UNDEFINED otherwise), since step 2 has no bytes to parse.
  *
- *   1. Let url be the URL record about:blank.
- *   2. If element has a src attribute specified, and its value is not the empty string: let maybeURL be the
- *      result of encoding-parsing a URL given that attribute's value, relative to element's node document. If
- *      maybeURL is not failure, then set url to maybeURL.
- *
- * BOTH SPELLINGS OF "NO ADDRESS" ANSWER about:blank AND THEY ARE DIFFERENT FACTS THE READ TELLS APART: an
- * ABSENT attribute and `src=""` are step 2's two disqualifiers, and element_attr_get answers NULL for the first
- * and "" for the second. A PARSE FAILURE also answers about:blank, and that is step 2's own wording rather than
- * a fallback — "if maybeURL is not failure, then set url" leaves url at step 1's about:blank, which is why
- * `<iframe src="::">` has a navigable holding the initial about:blank and gets this load event.
- * THE QUERY IS NOT PART OF THE RELATION. URL's "matches about:blank" tests the scheme, the opaque path, the
- * username, the password and a null host and says nothing about the query — which is precisely why the shared
- * steps carry step 4, "if url matches about:blank and initialInsertion is true, then perform the URL and
- * history update steps given element's content navigable's active document and url", for `about:blank?foo`.
- * STEP 4 IS NOT BUILT. Its effect is one member's value — §7.4.4's URL and history update steps write the child
- * Document's ADDRESS, so a frame at `src="about:blank?foo"` reports `about:blank` where a browser reports the
- * query. It is not a wrong BRANCH: the relation ignores the query, so every caller below takes the same arm it
- * would take with step 4 present, which is why building it is a change to the child's session history entry and
- * to nothing here.
- *
- * THE BASE IS "element's NODE DOCUMENT"'s, which is the realm the caller is standing in: core/dom/element.c's
- * tree-steps drain re-points `ctx` at document_realm_of(n) before running §4.2.3's steps, exactly so that a
- * `frame.contentDocument.body.appendChild(subframe)` resolves the subframe's `src` against the document it was
- * inserted into and not the one that performed the write.
- *
- * STEP 3 IS THE SELF-NESTING GUARD — "if the INCLUSIVE ANCESTOR NAVIGABLES of element's node navigable contains
- * a navigable whose active document's URL equals url with exclude fragments set to true, then return null" —
- * and it is the whole of why an `<iframe src>` pointing at its own page does not recurse until the heap is
- * gone. It is asked over the ANCESTOR chain and over ACTIVE DOCUMENT URLs, both of which this component can
- * reach, so it is built here rather than deferred: window_proxy_parent_navigable walks the chain and the
- * navigable's own realm answers its address. `exclude fragments` is url_serialize's second argument, which is
- * why the comparison is over serializations rather than over records.
- *
- * A NULL RESULT IS "DO NOTHING", NOT AN ERROR, and it is the ONE case the caller must not confuse with
- * about:blank: returning null means the whole of process-the-iframe-attributes returns, so neither the load
- * event steps nor the navigate runs. */
-static bool iframe_shared_attribute_steps(JSContext *ctx, JSValueConst wrap, char **out_url, bool *out_blank)
+ * Step 1's about:blank answers an absent attribute, `src=""` (element_attr_get answers NULL and "" apart) and a
+ * parse failure ("if maybeURL is not failure, then set url"), so `<iframe src="::">` keeps its initial
+ * about:blank and gets the load event. "Matches about:blank" ignores the query. Step 4's URL and history update
+ * steps for `about:blank?foo` are not built: the child reports `about:blank` where a browser reports the query;
+ * no branch here changes with it. The base is element's node document's, the realm `ctx` is (core/dom/element.c's
+ * tree-steps drain re-points it at document_realm_of(n)). Step 3 is the self-nesting guard over the inclusive
+ * ancestor navigables' active document URLs with fragments excluded (url_serialize's second argument), which is
+ * what stops `<iframe src>` at its own page recursing. A false result is step 3's null: process the iframe
+ * attributes returns, so neither the load event steps nor the navigate runs. */
+static bool iframe_shared_attribute_steps(JSContext *ctx, JSValueConst wrap, char **out_url, bool *out_blank,
+                                          JSValue *out_unknown)
 {
     char *src = iframe_src_destination(ctx, wrap,
                                        "HTML §4.8.5 \"The `iframe` element\"'s shared attribute processing "
-                                       "steps for `iframe` and `frame` elements, step 2's encoding-parse");
+                                       "steps for `iframe` and `frame` elements, step 2's encoding-parse",
+                                       out_unknown);
     UrlRecord base, rec;
     const char *base_url;
     bool have_base, parsed = false;
     JSValue nav, up;
 
+    /* Step 2 has a value with no bytes to encoding-parse: the caller navigates to the value itself. */
+    if (!JS_IsUndefined(*out_unknown)) {
+        DCHECK(src == NULL, "§4.8.5's `src` answered both bytes and an unknown");
+        *out_url = NULL;
+        *out_blank = false;
+        return true;
+    }
     url_record_init(&rec);
     if (src && *src) {                                                                        /* STEP 2 */
         base_url = document_base_url(ctx);
@@ -571,6 +505,7 @@ void iframe_process_attributes(JSContext *ctx, JSValueConst wrap, bool initial_i
 {
     char *url = NULL;
     bool blank = false;
+    JSValue unknown;
 
     /* §4.8.5's own step 1 for the load event steps below is "Assert: element's content navigable is not null".
        Both callers reach this through a relation that names the navigable — the post-connection steps created
@@ -610,8 +545,17 @@ void iframe_process_attributes(JSContext *ctx, JSValueConst wrap, bool initial_i
         free(resource);
         return;
     }
-    if (!iframe_shared_attribute_steps(ctx, wrap, &url, &blank))
+    if (!iframe_shared_attribute_steps(ctx, wrap, &url, &blank, &unknown))
         return;                     /* step 3's null: the frame is nested in itself — do nothing at all */
+    /* An unknown destination: the create did not fold this navigate, so both callers run it. */
+    if (!JS_IsUndefined(unknown)) {
+        JSValue nav = iframe_navigable(ctx, wrap);
+
+        navigable_navigate_unknown(ctx, nav, unknown, iframe_element_referrer_policy(wrap));
+        JS_FreeValue(ctx, nav);
+        JS_FreeValue(ctx, unknown);
+        return;
+    }
     /* "If url matches about:blank and initialInsertion is true: Run the iframe load event steps given
        element. Return." */
     if (blank) {
