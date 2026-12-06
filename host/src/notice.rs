@@ -796,6 +796,7 @@ mod tests {
                     top_level_site: "https://a.test".to_owned(),
                     sandbox: 0,
                     navigable: Navigable::TopLevel(None),
+                    declared: Default::default(),
                 },
             );
         }

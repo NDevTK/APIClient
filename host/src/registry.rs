@@ -18,7 +18,7 @@ use fetch_metadata::Origin;
 use apiclient_zone::egress_policy::Role;
 
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_url};
-use crate::permissions_policy::InheritedPolicy;
+use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 
 /// HTML §7.5.1 Shared document creation infrastructure's requestsOAC for a response whose header list is
 /// `headers` and whose reserved environment is a secure context when `secure`, as Chromium answers it: the
@@ -100,6 +100,18 @@ pub struct Seated {
     /// HTML §7.1.5's creation sandboxing flag set the zone computed for it (notice.rs's sandbox_mask).
     pub sandbox: u16,
     pub navigable: Navigable,
+    /// Permissions Policy §9.1's declared policy of the response it was created from (empty for none).
+    pub declared: DeclaredPolicy,
+}
+
+impl Seated {
+    /// Permissions Policy §4.2's policy of the document, as the zone records it.
+    pub fn policy(&self) -> DocumentPolicy {
+        DocumentPolicy {
+            inherited: self.navigable.inherited_policy(),
+            declared: self.declared.clone(),
+        }
+    }
 }
 
 struct Instance {
@@ -403,6 +415,7 @@ mod tests {
                 top_level_site: "https://a.test".to_owned(),
                 sandbox: 0,
                 navigable: Navigable::TopLevel(None),
+                declared: DeclaredPolicy::default(),
             },
         );
         assert_eq!(r.asker(InstanceId(1), "d1").unwrap().record.name, "d1");
@@ -442,6 +455,7 @@ mod tests {
                     top_level_site: "https://a.test".to_owned(),
                     sandbox: 0,
                     navigable,
+                    declared: DeclaredPolicy::default(),
                 },
             )
         };

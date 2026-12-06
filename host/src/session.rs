@@ -74,7 +74,7 @@ use crate::panel_document::Panel;
 use crate::panel_document::{PanelIntent, PanelState, Tab};
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
-use crate::permissions_policy::InheritedPolicy;
+use crate::permissions_policy::{DeclaredPolicy, InheritedPolicy};
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, name_parent,
     requests_oac, serialized_origin,
@@ -293,7 +293,8 @@ struct Provisioning {
     c: Create,
     creator: Seated,
     sandbox: u16,
-    /// Permissions Policy §4.2's inherited policy the child's document is handed, floored.
+    /// Permissions Policy §9.5's inherited policy the instance stated for the child's document, which the zone
+    /// floors once the load has given the child its origin.
     policy: InheritedPolicy,
     record: DocRecord,
     what: String,
@@ -1059,6 +1060,27 @@ fn site_of_origin(o: &Origin) -> String {
         ),
         Origin::Opaque(_) => stamp_of(o),
     }
+}
+
+/// Permissions Policy §9.7 steps 2 and 3 over the zone's record `creator` of the document the instance named
+/// `named` as a child's creator: the instance's §9.5 answer `stated` for a child document of `origin`, floored by
+/// that record's policy at the creator's origin and at the child's.
+/// Named residual. Not covered: the declared policy of a creator the instance minted, which binds the document
+/// that response created and not one minted later in its navigable, and the zone attributes no minted document
+/// to a response. Next diff: the engine names the incoming document on `document.fetch` and the zone records that
+/// response's declared policy under the name. Its absence shows as a child holding a feature its minted creator's
+/// header disabled, under an instance that misstates §9.5.
+fn container_floor(
+    stated: InheritedPolicy,
+    creator: &Seated,
+    named: &str,
+    origin: &Origin,
+) -> InheritedPolicy {
+    let mut container = creator.policy();
+    if named != creator.record.name {
+        container.declared = DeclaredPolicy::default();
+    }
+    stated.floored(&container, &creator.record.origin, origin)
 }
 
 /// The record and creation sandboxing flag set of an auxiliary navigable `creator` opened, whose notice states
@@ -2189,6 +2211,10 @@ impl Session {
                     return Ok(());
                 }
             };
+        let declared = DeclaredPolicy::from_response(
+            doc.headers.iter().map(|(n, v)| (&n[..], &v[..])),
+            &record.origin,
+        );
         let seated = Seated {
             top_level_site: site_of_url(
                 &Url::parse(&doc.url).expect("the zone's response URL is a URL"),
@@ -2196,6 +2222,7 @@ impl Session {
             record,
             sandbox: 0,
             navigable: Navigable::TopLevel(None),
+            declared,
         };
         self.add_root(process, seated, oac, reporter, role)
     }
@@ -3023,6 +3050,8 @@ impl Session {
                 },
                 sandbox,
                 navigable: Navigable::TopLevel(opener.map(|(_, o)| o)),
+                // HTML §7.3.2.1's initial about:blank has no response, so §9.5's policy declares nothing.
+                declared: DeclaredPolicy::default(),
             },
         );
         Ok(())
@@ -3048,18 +3077,9 @@ impl Session {
         // HTML §7.1.5: a child's creation sandboxing flag set holds its parent's active set, so the zone's record
         // of the creator is a floor under the engine's statement.
         let sandbox = c.sandbox | creator.sandbox;
-        // Permissions Policy §9.7 steps 2 and 3 likewise read the container document's own policy, so the
-        // zone's record of the creator's navigable floors the instance's §9.5 answer.
-        // Named residual. Not covered: the creator's declared policy (its response's `Permissions-Policy`),
-        // which binds the document that response created and not one the instance minted in its navigable,
-        // and the zone attributes no minted document to a response. Next diff: the zone records the response
-        // of each document an instance mints, then floors steps 2 and 3 with that document's declared policy.
-        // Its absence shows as a child holding a feature its creator's header disabled, under an instance that
-        // misstates §9.5.
         let container_policy = c
             .container_policy
-            .expect("notice.rs pairs a child's parent with its container")
-            .floored(creator.navigable.inherited_policy());
+            .expect("notice.rs pairs a child's parent with its container");
         let record = join(
             creator.record.record,
             DocRecord {
@@ -3459,6 +3479,11 @@ impl Session {
             );
             return Ok(());
         }
+        let policy = container_floor(policy, &creator, &c.creator, &origin);
+        let declared = DeclaredPolicy::from_response(
+            headers.iter().map(|h| (&h.name[..], &h.value[..])),
+            &origin,
+        );
         let block = header_block(&headers);
         let sandbox_flags = sandbox_word(sandbox);
         let container_policy = policy.serialize();
@@ -3499,6 +3524,7 @@ impl Session {
             top_level_site: creator.top_level_site.clone(),
             sandbox,
             navigable: Navigable::Child(policy),
+            declared,
         };
         self.seat_in_cluster(NewDocument {
             by: at,
@@ -3545,6 +3571,10 @@ impl Session {
             );
             return Ok(());
         }
+        let declared = DeclaredPolicy::from_response(
+            headers.iter().map(|h| (&h.name[..], &h.value[..])),
+            &origin,
+        );
         let block = header_block(&headers);
         let sandbox_flags = sandbox_word(t.sandbox);
         let opener = t.opener.as_ref().map_or("N", |(token, _)| token.as_str());
@@ -3568,6 +3598,7 @@ impl Session {
             top_level_site: site_of_url(&u),
             sandbox: t.sandbox,
             navigable: Navigable::TopLevel(t.opener.as_ref().map(|(_, o)| o.clone())),
+            declared,
         };
         self.seat_in_cluster(NewDocument {
             by: t.at,
@@ -4053,6 +4084,45 @@ mod tests {
         assert_eq!(arrival_word(forced), "forced,undriven,pinned");
     }
 
+    /// An instance stating every feature for a child is floored by the zone's record of the creator it named:
+    /// the creator's navigable's inherited policy and its response's header, at both origins of §9.7.
+    #[test]
+    fn dishonest_container_policy() {
+        let a = crate::fetch::origin_of_url(&Url::parse("https://a.test/").unwrap());
+        let b = crate::fetch::origin_of_url(&Url::parse("https://b.test/").unwrap());
+        let header: &[u8] = b"fullscreen=self, autoplay=()";
+        let inherited = InheritedPolicy::parse(
+            "autoplay=Enabled;cross-origin-isolated=Disabled;focus-without-user-activation=Enabled;\
+             fullscreen=Enabled",
+        )
+        .unwrap()
+        .unwrap();
+        let creator = Seated {
+            record: crate::pay::observed_record("d1", "https://a.test/").unwrap(),
+            top_level_site: "https://a.test".to_owned(),
+            sandbox: 0,
+            navigable: Navigable::Child(inherited),
+            declared: DeclaredPolicy::from_response([(&b"Permissions-Policy"[..], header)], &a),
+        };
+        let all = InheritedPolicy::TOP_LEVEL;
+        assert_eq!(
+            container_floor(all, &creator, "d1", &b).serialize(),
+            "autoplay=Disabled;cross-origin-isolated=Disabled;focus-without-user-activation=Enabled;\
+             fullscreen=Disabled"
+        );
+        assert_eq!(
+            container_floor(all, &creator, "d1", &a).serialize(),
+            "autoplay=Disabled;cross-origin-isolated=Disabled;focus-without-user-activation=Enabled;\
+             fullscreen=Enabled"
+        );
+        // A minted name the zone walked to `d1` keeps the navigable's floor; its header is the residual's.
+        assert_eq!(
+            container_floor(all, &creator, "d1.1-0123456789abcdef", &b).serialize(),
+            "autoplay=Enabled;cross-origin-isolated=Disabled;focus-without-user-activation=Enabled;\
+             fullscreen=Enabled"
+        );
+    }
+
     #[test]
     fn auxiliaries() {
         let creator = |sandbox| Seated {
@@ -4060,6 +4130,7 @@ mod tests {
             top_level_site: "https://a.test".to_owned(),
             sandbox,
             navigable: Navigable::TopLevel(None),
+            declared: DeclaredPolicy::default(),
         };
         let forced = DocRecord {
             reach: Reach::Forced,

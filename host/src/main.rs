@@ -61,7 +61,7 @@ use url::Url;
 use apiclient_zone::egress_policy::Role;
 use apiclient_zone::record_store::{RecordStore, Reporter};
 use fetch::DocumentRecord;
-use permissions_policy::InheritedPolicy;
+use permissions_policy::{DeclaredPolicy, InheritedPolicy};
 use registry::{Navigable, Seated, requests_oac};
 use session::{Begin, EngineBinary, Session, learn, seat_document};
 
@@ -231,6 +231,10 @@ fn seat(
         })
         .collect();
     let top_level = String::from_utf8_lossy(top_level_url).into_owned();
+    let declared = DeclaredPolicy::from_response(
+        header_list.iter().map(|(n, v)| (&n[..], &v[..])),
+        &record.origin,
+    );
     Ok(Seating {
         reporter,
         requests_oac: requests_oac(&header_list, secure_context(&top_level)),
@@ -241,6 +245,7 @@ fn seat(
                 || panic!("the record's creation sandboxing flag set is outside §7.1.5's"),
             ),
             navigable,
+            declared,
         },
     })
 }
