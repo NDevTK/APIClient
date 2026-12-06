@@ -16,7 +16,7 @@ static inline bool JS_IsHTMLDDA(JSContext *ctx, JSValueConst obj)
     return p->is_HTMLDDA;
 }
 
-static int JS_ToBoolFree(JSContext *ctx, JSValue val)
+static int JS_ToBoolFreeKnown(JSContext *ctx, JSValue val)
 {
     int tag = JS_VALUE_GET_TAG(val);
     switch(tag) {
@@ -81,8 +81,17 @@ static int JS_ToBoolFree(JSContext *ctx, JSValue val)
     }
 }
 
-int JS_ToBool(JSContext *ctx, JSValueConst val)
+int JS_ToBoolKnown(JSContext *ctx, JSValueConst val)
 {
-    return JS_ToBoolFree(ctx, js_dup(val));
+    return JS_ToBoolFreeKnown(ctx, js_dup(val));
+}
+
+void JS_ToBoolUnknownAt(const char *file, int line)
+{
+    fflush(stdout);
+    fprintf(stderr, "@WHY §7.1.2 ToBoolean over unknown external input at this call answers from the concolic's "
+                    "cell, which decides an arm; route the caller through step_tobool_run, or g_concolic.to_bool "
+                    "where the value is the result (%s:%d)\n", file, line);
+    abort();
 }
 

@@ -2920,7 +2920,13 @@ static JSValue JS_ToPrimitiveFree(JSContext *ctx, JSValue val, int hint);
 static JSValue JS_ToStringFreeAt(JSContext *ctx, JSValue val, const char *file, int line);
 #define JS_ToStringFree(ctx, val) \
     JS_ToStringFreeAt((ctx), (val), __FILE__, __LINE__)
-static int JS_ToBoolFree(JSContext *ctx, JSValue val);
+static int JS_ToBoolFreeKnown(JSContext *ctx, JSValue val);
+/* JS_ToBool's owned form, refusing an unknown at the caller's site as JS_ToBool does. */
+#define JS_ToBoolFree(ctx, val) __extension__ ({                                            \
+        JSValue js_toboolfree_v_ = (val);                                                    \
+        if (JS_VALUE_GET_TAG(js_toboolfree_v_) == JS_TAG_CONCOLIC) JS_TOBOOL_UNKNOWN_SITE(); \
+        JS_ToBoolFreeKnown((ctx), js_toboolfree_v_);                                         \
+    })
 /* THE NUMERIC FAMILY'S OWN CALL SITES, exactly as the §7.1.19 / §7.1.21 spellings above carry theirs and
    against the assertion in JS_ToNumberHintFree's object arm — the contract is stated in full over the public
    declarations in quickjs.h. EVERY internal spelling is a MACRO here too, so a helper written as

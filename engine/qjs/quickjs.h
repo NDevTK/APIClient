@@ -1616,11 +1616,31 @@ JS_EXTERN void JS_FreeValueRT(JSRuntime *rt, JSValue v);
 #define JS_FreeValuesRT(rt, ...) JS_CALLX_(JS_FreeValueRT, rt, JS_COUNT_ARGS(__VA_ARGS__), __VA_ARGS__)
 JS_EXTERN JSValue JS_DupValue(JSContext *ctx, JSValueConst v);
 JS_EXTERN JSValue JS_DupValueRT(JSRuntime *rt, JSValueConst v);
-JS_EXTERN int JS_ToBool(JSContext *ctx, JSValueConst val); /* return -1 for JS_EXCEPTION */
-static inline JSValue JS_ToBoolean(JSContext *ctx, JSValueConst val)
-{
-    return JS_NewBool(ctx, JS_ToBool(ctx, val));
-}
+/* §7.1.2 ToBoolean ( arg ) of a value the caller determined: -1 for JS_EXCEPTION. A concolic's cell is an
+   object, which this answers `true` for, so over unknown input it decides an arm the value does not; JS_ToBool
+   is the spelling every caller uses, and it refuses an unknown at the caller's own site. */
+JS_EXTERN int JS_ToBoolKnown(JSContext *ctx, JSValueConst val);
+/* The dev form of that refusal: `@WHY` naming the caller's file and line, then abort. */
+JS_EXTERN void JS_ToBoolUnknownAt(const char *file, int line);
+#define JS_TOBOOL_STR_(x) #x
+#define JS_TOBOOL_STR(x) JS_TOBOOL_STR_(x)
+/* A per-site record, expanded at the call: a release DFAIL's identity is its literal and file, so the line is
+   part of the literal and two callers in one file are two rows. */
+#if APICLIENT_DEV
+#define JS_TOBOOL_UNKNOWN_SITE() JS_ToBoolUnknownAt(__FILE__, __LINE__)
+#else
+#include "quickjs-gap.h"
+#define JS_TOBOOL_UNKNOWN_SITE() \
+    APICLIENT_GAP_REACH("§7.1.2 ToBoolean over unknown external input at this call (line " JS_TOBOOL_STR(__LINE__) \
+                        ") answers from the concolic's cell, which decides an arm; route the caller through " \
+                        "step_tobool_run, or g_concolic.to_bool where the value is the result")
+#endif
+#define JS_ToBool(ctx, val) __extension__ ({                                                 \
+        JSValueConst js_tobool_v_ = (val);                                                   \
+        if (JS_VALUE_GET_TAG(js_tobool_v_) == JS_TAG_CONCOLIC) JS_TOBOOL_UNKNOWN_SITE();     \
+        JS_ToBoolKnown((ctx), js_tobool_v_);                                                 \
+    })
+#define JS_ToBoolean(ctx, val) JS_NewBool((ctx), JS_ToBool((ctx), (val)))
 /* THE COERCING SITE'S OWN ADDRESS TRAVELS WITH THE REQUEST, for the SAME reason the converter's and the byte
    consumer's do below and against an abort of the same shape. ECMAScript §7.1.4 ToNumber ( arg ) hands the
    remaining Object case to §7.1.1 ToPrimitive ( input [ , preferredType ] ), and §7.1.1 over UNKNOWN EXTERNAL
