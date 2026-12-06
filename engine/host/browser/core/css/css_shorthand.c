@@ -919,6 +919,13 @@ static char *list_style_longhand_value(const char *longhand, const char *value)
     /* Each of the three `Value:` lines is a single component value with NO multiplier over it, so a second one
        is an invalid declaration, which the split reports by refusing to write past `max`. */
     if (css_shorthand_components(value, w, wl, 1) != 1) return NULL;
+    /* §3.5 "Positioning Markers: The list-style-position property": `inside | outside`, asked first because
+       `none` is no value of it. */
+    if (strcmp(longhand, "list-style-position") == 0) {
+        if (css_word_is(w[0], wl[0], "inside")) return css_sh_strdup("inside");
+        if (css_word_is(w[0], wl[0], "outside")) return css_sh_strdup("outside");
+        return NULL;
+    }
     /* §3.3's and §3.4's `none` is each property's own term and is answered before either production, because
        neither admits it: core/css/css_image.h refuses `none` by name and css-counter-styles-3 §3 excludes it
        from a `<counter-style-name>`. */
@@ -926,8 +933,7 @@ static char *list_style_longhand_value(const char *longhand, const char *value)
     if (strcmp(longhand, "list-style-image") == 0)
         return css_image_is_image(w[0], wl[0]) ? css_sh_dupn(w[0], wl[0]) : NULL;
     DCHECK(strcmp(longhand, "list-style-type") == 0,
-           "a longhand outside css-lists-3 §3.6's image and type reached the list-style grammar (the position is "
-           "a keyword row, parsed above). This function and "
+           "a longhand outside css-lists-3 §3.6's three reached the list-style grammar. This function and "
            "`css_shorthand_validates_longhand`'s §3.6 arm are one list and have come apart, and the failure is "
            "silent in the direction that matters: a property with a grammar of its own would have that grammar "
            "replaced by `<counter-style> | <string> | none`");
