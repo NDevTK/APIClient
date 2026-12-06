@@ -1,7 +1,8 @@
 # The native host's portability matrix (testing/ci/host_matrix.sh) on Linux, Windows and macOS, and a package of
 # the browser per platform built from the same revision. Started by hand only, because the main branch takes many
 # commits a day. Each job's result file is committed to the ci-results branch as ci/<revision>/<name>.md, so a
-# reader fetches that branch instead of the run's logs; a package result names its artifact's download address.
+# reader fetches that branch instead of the run's logs; a package result names its artifact's download address,
+# and a smoke result says whether that package ran a real seed on its own platform's runner.
 name: host-matrix
 
 on:
@@ -230,8 +231,67 @@ jobs:
           path: ${{ runner.temp }}/result/package-${{ matrix.platform }}.md
           if-no-files-found: error
 
+  # Each package run on its own platform's runner against a real seed (testing/ci/smoke_package.sh), headless
+  # and in its window, as README.md tells a person to run it.
+  smoke:
+    needs: package
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+          - os: windows-latest
+            platform: windows-x64
+          - os: macos-latest
+            platform: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        id: rev
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+          echo "name=apiclient-${{ matrix.platform }}-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Xvfb
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.rev.outputs.name }}
+          path: ${{ runner.temp }}/download
+      - name: Run
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/download"
+          if [ -f "$d/${{ steps.rev.outputs.name }}.tar.gz" ]; then
+            tar -xzf "$d/${{ steps.rev.outputs.name }}.tar.gz" -C "$RUNNER_TEMP" && pkg="$RUNNER_TEMP/${{ steps.rev.outputs.name }}"
+          else
+            pkg="$d"
+          fi
+          bash testing/ci/smoke_package.sh "$pkg" https://example.com/ 180 "$RUNNER_TEMP/result/smoke-${{ matrix.platform }}.md"
+      - name: Record a job that ended before its script wrote a result
+        if: failure()
+        shell: bash
+        run: bash testing/ci/ended_early.sh "$RUNNER_TEMP/result/smoke-${{ matrix.platform }}.md" "${{ inputs.ref }}"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-smoke-${{ matrix.platform }}
+          path: ${{ runner.temp }}/result/smoke-${{ matrix.platform }}.md
+          if-no-files-found: error
+
   publish:
-    needs: [matrix, engine, host, package]
+    needs: [matrix, engine, host, package, smoke]
     if: always()
     runs-on: ubuntu-latest
     permissions:

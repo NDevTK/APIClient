@@ -139,8 +139,9 @@ opens, a docked solver panel, and a timeline of the worlds that solving forked.
 `.github/workflows/host-matrix.yml` runs only when started by hand. Given a revision, it tests the Rust host on
 Linux, Windows and macOS (`testing/ci/host_matrix.sh`), builds the release WASM engine and the Linux host with
 `node engine/build.mjs release native-host` (`testing/ci/build_linux.sh`) and the Windows and macOS hosts with
-cargo (`testing/ci/build_host.sh`), and uploads one package per platform as a workflow artifact
-(`testing/ci/package.sh`). It commits each job's result to the `ci-results` branch under `ci/<revision>/`: a
-matrix runner's as `<runner>.md`, a build's as `build-<platform>.md` and a package's, with its download address,
-as `package-<platform>.md`. The newest result is the branch's tip commit (`git log origin/ci-results`): the
+cargo (`testing/ci/build_host.sh`), uploads one package per platform as a workflow artifact
+(`testing/ci/package.sh`), and runs each package on its own platform's runner against https://example.com/,
+headless and in its window (`testing/ci/smoke_package.sh`). It commits each job's result to the `ci-results`
+branch under `ci/<revision>/`: a matrix runner's as `<runner>.md`, a build's as `build-<platform>.md`, a
+package's, with its download address, as `package-<platform>.md`, and its run's as `smoke-<platform>.md`. The newest result is the branch's tip commit (`git log origin/ci-results`): the
 directories are named by revision, so they sort by hash, not by time.
