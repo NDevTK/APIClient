@@ -622,8 +622,7 @@ static void worker_global_scope_install_realm(JSContext *ctx)
        would be the first thing that could.
 
        THE MASK IS A SET AND NOT A LIST OF NAMES. core/events/event_target.h's EH_PORT is the bit for exactly
-       {`onmessage`, `onmessageerror`} — that header's EH_MESSAGE_PORT note says so in its own words, and says
-       why `onclose` had to leave it — so it is §9.4.3's whole set and nothing else. Spelling the two names out
+       {`onmessage`, `onmessageerror`}, so it is §9.4.3's whole set and nothing else. Spelling the two names out
        here instead would be the hand-copied list core/realm.h exists to abolish, and it would put a second
        copy of §9.4.3's table in this file beside event_target.c's.
        ITS NAME SAYS MessagePort AND ITS POPULATION IS FOUR INTERFACES, WHICH IS NOT A DEBT — the reflex on

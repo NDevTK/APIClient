@@ -246,17 +246,6 @@ enum { EH_GLOBAL = 1, EH_WINDOW = 2, EH_DOCUMENT = 4, EH_SIGNAL = 8, EH_PORT = 1
        EH_NAVIGATION_HISTORY_ENTRY = 4096, EH_IDB_REQUEST = 8192, EH_IDB_TRANSACTION = 16384,
        EH_IDB_OPEN_REQUEST = 32768, EH_IDB_DATABASE = 65536, EH_FILE_READER = 131072,
        EH_WINDOW_REFLECTING = 262144,
-       /* HTML §9.4.4 Message ports' OWN `onclose`, which is not the MessageEventTarget mixin's set:
-          EH_PORT is `onmessage`/`onmessageerror`, which §9.5 Broadcasting to other browsing contexts
-          includes on BroadcastChannel too, and no BroadcastChannel declares an `onclose`. A bit of its own
-          is what keeps one name off a prototype whose IDL does not declare it.
-          IT INSTALLS, AND IS THEREFORE NOT A "MEMBERSHIP BIT" IN EH_WINDOW_REFLECTING's SENSE — that phrase
-          stood here and blurred the one distinction this enum's notes turn on. core/events/message_port.c
-          passes `EH_PORT | EH_MESSAGE_PORT`, and this bit is what puts `onclose` on MessagePort.prototype;
-          EH_WINDOW_REFLECTING adds no member to any prototype anywhere and marks SET MEMBERSHIP for one
-          algorithm's test. Every other bit in this enum is an install bit like this one, which is why the
-          reflecting note calls itself THE ONE BIT NOBODY INSTALLS BY. */
-       EH_MESSAGE_PORT = 524288,
        /* HTML §6.10.3 The CloseWatcher interface's OWN two, `oncancel` and `onclose`, which that interface
           declares on itself ("the event handlers … that must be supported, as event handler IDL attributes, by
           all objects implementing the CloseWatcher interface"). Both names belong to GlobalEventHandlers as
@@ -277,8 +266,7 @@ enum { EH_GLOBAL = 1, EH_WINDOW = 2, EH_DOCUMENT = 4, EH_SIGNAL = 8, EH_PORT = 1
           them, so installing by either would put a whole mixin's set on WorkerGlobalScope.prototype, whose
           IDL includes neither mixin. A name declared by two interfaces is installed by both and each carries
           only its own set, which is exactly what a bitmask over names is for.
-          IT INSTALLS, which EH_MESSAGE_PORT's note above already states of every bit here but
-          EH_WINDOW_REFLECTING: core/workers/worker_global_scope.c passes
+          IT INSTALLS, as every bit here but EH_WINDOW_REFLECTING does: core/workers/worker_global_scope.c passes
           it alone, at Web IDL §3.7.3 Interface prototype object's not-[Global] arm, because WorkerGlobalScope
           is `[Exposed=Worker]` and is not the [Global] interface — DedicatedWorkerGlobalScope is. */
        EH_WORKER_GLOBAL_SCOPE = 2097152,
