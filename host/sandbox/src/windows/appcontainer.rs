@@ -24,11 +24,11 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     ACL, CopySid, DACL_SECURITY_INFORMATION, DuplicateTokenEx, FreeSid, GetLengthSid,
-    PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
-    SUB_CONTAINERS_AND_OBJECTS_INHERIT, SecurityImpersonation, TOKEN_ALL_ACCESS,
-    TokenImpersonation,
+    GetSidSubAuthority, InitializeSid, PSECURITY_DESCRIPTOR, PSID, SECURITY_APP_PACKAGE_AUTHORITY,
+    SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    SecurityImpersonation, TOKEN_ALL_ACCESS, TokenImpersonation,
 };
-use windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED;
+use windows_sys::Win32::System::SystemServices::{SE_GROUP_ENABLED, SECURITY_CAPABILITY_BASE_RID};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 use super::spawn::trustee;
@@ -41,20 +41,50 @@ pub(super) struct AppContainer {
     capabilities: Vec<Vec<u8>>,
 }
 
-/// The AppContainer `role`'s program runs in: the network role's alone, holding no capability. The zone resolves
-/// and connects every socket the process speaks over and duplicates it in (socket.rs), so the process makes no
-/// connection of its own for internetClient or privateNetworkClientServer to allow, and reads no resolver
-/// configuration; sandbox_win.cc's SetupAppContainerProfile grants every Chromium profile registryRead, which
-/// opening a duplicated socket (WSASocketW from its WSAPROTOCOL_INFOW) does not need (the probe's row "network
-/// role sealed: a handed socket sends and receives").
+/// The AppContainer `role`'s program runs in: the network role's alone, holding registryRead alone. The zone
+/// resolves and connects every socket the process speaks over and duplicates it in (socket.rs), so the process
+/// makes no connection of its own for internetClient or privateNetworkClientServer to allow, and reads no
+/// resolver configuration. registryRead, which sandbox_win.cc's SetupAppContainerProfile grants every Chromium
+/// profile, is what WSAStartup reads the Winsock catalog with: without it WSAStartup answers WSASYSCALLFAILURE,
+/// so no handed socket opens.
 pub(super) fn of(role: Role, program: &Path) -> Option<AppContainer> {
     match role {
         Role::Network => Some(AppContainer {
             package: package_sid(program),
-            capabilities: Vec::new(),
+            capabilities: vec![named_capability("registryRead")],
         }),
         Role::Engine | Role::Chrome => None,
     }
+}
+
+/// winnt.h's SECURITY_CAPABILITY_APP_RID, the first sub-authority after the base of a named capability's SID.
+const CAPABILITY_APP_RID: u32 = 1024;
+
+/// The named capability `name`'s SID, as base/win/sid.cc's FromNamedCapability derives one that is not
+/// well-known: S-1-15-3-1024- and the eight 32-bit words of the SHA-256 of its upper-cased UTF-16LE name.
+fn named_capability(name: &str) -> Vec<u8> {
+    let upper: Vec<u8> = name
+        .to_ascii_uppercase()
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let digest = Sha256::digest(&upper);
+    let mut sid = vec![0u8; 8 + 4 * 10];
+    let p: PSID = sid.as_mut_ptr().cast();
+    // SAFETY: the buffer holds a SID of ten sub-authorities (8 bytes of header, 4 each), which this writes.
+    unsafe {
+        assert!(
+            InitializeSid(p, &SECURITY_APP_PACKAGE_AUTHORITY, 10) != 0,
+            "InitializeSid failed: {}",
+            last_error()
+        );
+        *GetSidSubAuthority(p, 0) = SECURITY_CAPABILITY_BASE_RID as u32;
+        *GetSidSubAuthority(p, 1) = CAPABILITY_APP_RID;
+        for (i, w) in digest.chunks_exact(4).enumerate() {
+            *GetSidSubAuthority(p, 2 + i as u32) = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        }
+    }
+    sid
 }
 
 /// HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), CreateAppContainerProfile's answer for a registered profile.
