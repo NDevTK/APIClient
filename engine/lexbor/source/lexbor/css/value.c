@@ -683,19 +683,143 @@ static lxb_status_t
 lxb_css_value_color_leaf_sr(const lxb_css_value_color_t *color,
                             lexbor_serialize_cb_f cb, void *ctx);
 
-/* css-color-5 §7's light-dark() serializes as `light-dark(` its two colours separated by `, ` `)`, as Chrome
-   155 writes it. */
+/* The colours `color` holds: light-dark()'s two, or color-mix()'s two, in argument order. */
+static unsigned
+lxb_css_value_color_children(const lxb_css_value_color_t *color, lxb_css_value_color_t *kids[2])
+{
+    switch (color->type) {
+        case LXB_CSS_VALUE_LIGHT_DARK:
+            kids[0] = color->u.light_dark.light;
+            kids[1] = color->u.light_dark.dark;
+            return 2;
+
+        case LXB_CSS_VALUE_COLOR_MIX:
+            kids[0] = color->u.mix.color[0];
+            kids[1] = color->u.mix.color[1];
+            return 2;
+
+        default:
+            return 0;
+    }
+}
+
+/* color-mix()'s interpolation method as Chrome 155 writes it: none for the default `in oklab`, and no
+   `shorter hue`, which is the default hue interpolation method. */
+static lxb_status_t
+lxb_css_value_color_mix_method_sr(const lxb_css_value_color_mix_t *mix,
+                                  lexbor_serialize_cb_f cb, void *ctx)
+{
+    static const lexbor_str_t str_in = lexbor_str("in ");
+    static const lexbor_str_t str_hue = lexbor_str(" hue");
+
+    lxb_status_t status;
+
+    if (mix->space == LXB_CSS_VALUE__UNDEF
+        || (mix->space == LXB_CSS_VALUE_OKLAB
+            && (mix->hue == LXB_CSS_VALUE__UNDEF || mix->hue == LXB_CSS_VALUE_SHORTER)))
+    {
+        return LXB_STATUS_OK;
+    }
+
+    lexbor_serialize_write(cb, str_in.data, str_in.length, ctx, status);
+
+    status = lxb_css_value_serialize(mix->space, cb, ctx);
+    if (status != LXB_STATUS_OK) {
+        return status;
+    }
+
+    if (mix->hue != LXB_CSS_VALUE__UNDEF && mix->hue != LXB_CSS_VALUE_SHORTER) {
+        lexbor_serialize_write(cb, lxb_css_value_str_ws.data, lxb_css_value_str_ws.length, ctx, status);
+
+        status = lxb_css_value_serialize(mix->hue, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+
+        lexbor_serialize_write(cb, str_hue.data, str_hue.length, ctx, status);
+    }
+
+    return cb(lxb_str_comma.data, lxb_str_comma.length, ctx);
+}
+
+/* Argument `i`'s percentage, after its colour, as Chrome 155 writes it: two literal percentages (an omitted one
+   being what the other leaves of 100%) are both written unless both are 50%; with a math function each is
+   written as specified. */
+static lxb_status_t
+lxb_css_value_color_mix_pct_sr(const lxb_css_value_color_mix_t *mix, unsigned i,
+                               lexbor_serialize_cb_f cb, void *ctx)
+{
+    static const lexbor_str_t str_pct = lexbor_str("%");
+
+    lxb_status_t status;
+    lxb_css_value_number_t num;
+    double p[2];
+    unsigned k;
+
+    if (mix->pct[0].type == LXB_CSS_VALUE__MATH || mix->pct[1].type == LXB_CSS_VALUE__MATH) {
+        if (mix->pct[i].type == LXB_CSS_VALUE__UNDEF) {
+            return LXB_STATUS_OK;
+        }
+
+        lexbor_serialize_write(cb, lxb_css_value_str_ws.data, lxb_css_value_str_ws.length, ctx, status);
+
+        if (mix->pct[i].type == LXB_CSS_VALUE__MATH) {
+            return lxb_css_math_serialize(mix->pct[i].math, cb, ctx);
+        }
+
+        num.num = mix->pct[i].num;
+    }
+    else {
+        for (k = 0; k < 2; k++) {
+            p[k] = mix->pct[k].type == LXB_CSS_VALUE__UNDEF ? -1.0 : mix->pct[k].num;
+        }
+
+        if (p[0] < 0.0 && p[1] < 0.0) {
+            return LXB_STATUS_OK;
+        }
+
+        for (k = 0; k < 2; k++) {
+            if (p[k] < 0.0) {
+                p[k] = 100.0 - p[1 - k];
+            }
+        }
+
+        if (p[0] == 50.0 && p[1] == 50.0) {
+            return LXB_STATUS_OK;
+        }
+
+        lexbor_serialize_write(cb, lxb_css_value_str_ws.data, lxb_css_value_str_ws.length, ctx, status);
+        num.num = p[i];
+    }
+
+    num.is_float = true;
+
+    status = lxb_css_value_number_sr(&num, cb, ctx);
+    if (status != LXB_STATUS_OK) {
+        return status;
+    }
+
+    return cb(str_pct.data, str_pct.length, ctx);
+}
+
+/* css-color-5 §7's light-dark() serializes as `light-dark(a, b)` and §3's color-mix() as `color-mix(` its method,
+   then each colour and its percentage `)`, as Chrome 155 writes them, by a heap-stack walk. */
 lxb_status_t
 lxb_css_value_color_serialize(const lxb_css_value_color_t *color,
                               lexbor_serialize_cb_f cb, void *ctx)
 {
     static const lexbor_str_t str_ld = lexbor_str("light-dark(");
+    static const lexbor_str_t str_mix = lexbor_str("color-mix(");
 
     lxb_status_t status = LXB_STATUS_OK;
     lxb_css_value_color_stack_t s = {NULL, 0, 0};
     lxb_css_value_color_frame_t *f;
+    lxb_css_value_color_t *kids[2];
+    const lxb_css_value_color_t *c;
+    unsigned step;
+    bool mix;
 
-    if (color->type != LXB_CSS_VALUE_LIGHT_DARK) {
+    if (lxb_css_value_color_children(color, kids) == 0) {
         return lxb_css_value_color_leaf_sr(color, cb, ctx);
     }
 
@@ -705,36 +829,44 @@ lxb_css_value_color_serialize(const lxb_css_value_color_t *color,
 
     while (s.n > 0 && status == LXB_STATUS_OK) {
         f = &s.v[s.n - 1];
+        c = f->color;
 
-        if (f->color->type != LXB_CSS_VALUE_LIGHT_DARK) {
-            status = lxb_css_value_color_leaf_sr(f->color, cb, ctx);
+        if (lxb_css_value_color_children(c, kids) == 0) {
+            status = lxb_css_value_color_leaf_sr(c, cb, ctx);
             s.n--;
             continue;
         }
 
-        switch (f->step++) {
-            case 0:
-                status = cb(str_ld.data, str_ld.length, ctx);
-                if (status == LXB_STATUS_OK
-                    && !lxb_css_value_color_push(&s, f->color->u.light_dark.light, NULL))
-                {
-                    status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-                }
-                break;
+        mix = c->type == LXB_CSS_VALUE_COLOR_MIX;
+        step = f->step++;
 
-            case 1:
-                status = cb(lxb_str_comma.data, lxb_str_comma.length, ctx);
-                if (status == LXB_STATUS_OK
-                    && !lxb_css_value_color_push(&s, f->color->u.light_dark.dark, NULL))
-                {
-                    status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-                }
-                break;
+        if (step == 0) {
+            status = mix ? cb(str_mix.data, str_mix.length, ctx) : cb(str_ld.data, str_ld.length, ctx);
+            if (status == LXB_STATUS_OK && mix) {
+                status = lxb_css_value_color_mix_method_sr(&c->u.mix, cb, ctx);
+            }
+        }
+        else {
+            if (mix) {
+                status = lxb_css_value_color_mix_pct_sr(&c->u.mix, step - 1, cb, ctx);
+            }
+            if (status == LXB_STATUS_OK) {
+                status = step == 1 ? cb(lxb_str_comma.data, lxb_str_comma.length, ctx)
+                                   : cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
+            }
+        }
 
-            default:
-                status = cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
-                s.n--;
-                break;
+        if (status != LXB_STATUS_OK) {
+            break;
+        }
+
+        if (step < 2) {
+            if (!lxb_css_value_color_push(&s, kids[step], NULL)) {
+                status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+            }
+        }
+        else {
+            s.n--;
         }
     }
 
@@ -747,17 +879,18 @@ void
 lxb_css_value_color_destroy(lexbor_mraw_t *mraw, lxb_css_value_color_t *color)
 {
     lxb_css_value_color_stack_t s = {NULL, 0, 0};
-    lxb_css_value_color_t *c;
+    lxb_css_value_color_t *c, *kids[2];
+    unsigned n, i;
 
-    if (color == NULL || color->type != LXB_CSS_VALUE_LIGHT_DARK) {
+    if (color == NULL || (n = lxb_css_value_color_children(color, kids)) == 0) {
         return;
     }
 
     /* A failed push leaks the subtree into mraw, which frees it with the stylesheet's memory. */
-    (void) lxb_css_value_color_push(&s, NULL, color->u.light_dark.light);
-    (void) lxb_css_value_color_push(&s, NULL, color->u.light_dark.dark);
-    color->u.light_dark.light = NULL;
-    color->u.light_dark.dark = NULL;
+    for (i = 0; i < n; i++) {
+        (void) lxb_css_value_color_push(&s, NULL, kids[i]);
+    }
+    color->type = LXB_CSS_VALUE__UNDEF;
 
     while (s.n > 0) {
         c = s.v[--s.n].dst;
@@ -765,9 +898,9 @@ lxb_css_value_color_destroy(lexbor_mraw_t *mraw, lxb_css_value_color_t *color)
             continue;
         }
 
-        if (c->type == LXB_CSS_VALUE_LIGHT_DARK) {
-            (void) lxb_css_value_color_push(&s, NULL, c->u.light_dark.light);
-            (void) lxb_css_value_color_push(&s, NULL, c->u.light_dark.dark);
+        n = lxb_css_value_color_children(c, kids);
+        for (i = 0; i < n; i++) {
+            (void) lxb_css_value_color_push(&s, NULL, kids[i]);
         }
 
         (void) lexbor_mraw_free(mraw, c);
@@ -782,37 +915,39 @@ lxb_css_value_color_copy(lexbor_mraw_t *mraw, lxb_css_value_color_t *dst,
 {
     lxb_css_value_color_stack_t s = {NULL, 0, 0};
     const lxb_css_value_color_t *from;
-    lxb_css_value_color_t *to, *light, *dark;
+    lxb_css_value_color_t *to, *kids[2], *copies[2];
     lxb_status_t status = LXB_STATUS_OK;
+    unsigned n, i;
 
     if (!lxb_css_value_color_push(&s, src, dst)) {
         return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
     }
 
-    while (s.n > 0) {
+    while (s.n > 0 && status == LXB_STATUS_OK) {
         s.n--;
         from = s.v[s.n].color;
         to = s.v[s.n].dst;
         *to = *from;
 
-        if (from->type != LXB_CSS_VALUE_LIGHT_DARK) {
-            continue;
+        n = lxb_css_value_color_children(from, kids);
+        for (i = 0; i < n; i++) {
+            copies[i] = lexbor_mraw_calloc(mraw, sizeof(lxb_css_value_color_t));
+        }
+        if (to->type == LXB_CSS_VALUE_LIGHT_DARK) {
+            to->u.light_dark.light = copies[0];
+            to->u.light_dark.dark = copies[1];
+        }
+        else if (to->type == LXB_CSS_VALUE_COLOR_MIX) {
+            to->u.mix.color[0] = copies[0];
+            to->u.mix.color[1] = copies[1];
         }
 
-        light = lexbor_mraw_calloc(mraw, sizeof(*light));
-        dark = lexbor_mraw_calloc(mraw, sizeof(*dark));
-        to->u.light_dark.light = light;
-        to->u.light_dark.dark = dark;
-
-        if (light == NULL || dark == NULL
-            || !lxb_css_value_color_push(&s, from->u.light_dark.light, light)
-            || !lxb_css_value_color_push(&s, from->u.light_dark.dark, dark))
-        {
-            /* What was copied so far is owned by `dst`; a NULL child is a plain colour of type _UNDEF. */
-            if (light != NULL) light->type = LXB_CSS_VALUE__UNDEF;
-            if (dark != NULL) dark->type = LXB_CSS_VALUE__UNDEF;
-            status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-            break;
+        /* A math percentage's tree is shared: trees live in mraw and are never freed one by one. What was
+           copied so far is owned by `dst`; a calloc'd child is a colour of type _UNDEF. */
+        for (i = 0; i < n && status == LXB_STATUS_OK; i++) {
+            if (copies[i] == NULL || !lxb_css_value_color_push(&s, kids[i], copies[i])) {
+                status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+            }
         }
     }
 

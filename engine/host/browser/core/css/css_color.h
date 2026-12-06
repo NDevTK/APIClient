@@ -10,8 +10,8 @@
  *
  * Lexbor owns the grammar, through `lxb_css_property_state_color` and the one `<color>` handler every colour
  * property's state calls: hex, the legacy and modern functions, the Lab family, §10.1's color(), css-color-5's
- * light-dark(), the named and system colours, `transparent` and `currentcolor`. CSS Color 5's color-mix() is the
- * one production still read here (css_color_mix.h), over lexbor's tokenizer.
+ * light-dark() and color-mix(), the named and system colours, `transparent` and `currentcolor`. This component
+ * resolves what lexbor parsed (css_color_mix.h computes a mix).
  * What is NOT lexbor's either way is the numeric part — the named colours by §6.1's own table, and every
  * conversion between spaces (§7.1's and §8.1's HSL and HWB included) by §11 in its own component
  * (css_color_convert.c), all ported as data and arithmetic.

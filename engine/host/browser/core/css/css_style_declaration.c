@@ -749,18 +749,6 @@ static bool cssd_undef_is_declaration(const char *name, const char *value)
        was right and the transcription was a typo, and core/css/css_pending_substitution.h now holds the
        sentence checked against the fetched draft.) */
     if (css_var_references(value)) return true;
-    /* A `<color>` a later level defines than the vendored grammar — css-color-4 §10.1's color() and CSS Color
-       5 §3's color-mix() — is the same question for a property whose value is one: core/css/css_color.h owns
-       that grammar, and a value it refuses stays CSS Syntax 3's invalid declaration.
-       Named residual: a shorthand lexbor types with such a colour as one component (`border`, `background`,
-       `text-decoration`) is not admitted. The next diff routes those shorthands through css_shorthand.c's
-       expansion asking css_color_parse for the colour component. Its absence shows as such a shorthand
-       computing every longhand it sets to its initial value. */
-    if (css_property_value_is_color(name)) {
-        CssColor scratch;
-
-        return css_color_parse(value, strlen(value), &scratch);
-    }
     if (!cssd_has_math_function(value)) return false;
     shape = css_property_numeric(name, &prods);
     /* The grammar names no numeric production anywhere, so a math function is not a value of this property and
@@ -3459,9 +3447,7 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
    AND NO ROW'S NAME IS IN LEXBOR'S REGISTRY, which is the condition `cssom_initial_value` used to assert at the
    row it was looking up and could not fire for — the record at that loop says why. It is asked HERE, of every
    row, with no reference to `e->initial`, so a vendored-parser bump that gives one of these properties a
-   registry entry is a crash at the table rather than a row that quietly stops being read. CSSD_INITIAL_WRONG's
-   rows are NOT in scope: those exist to disagree with an answer the registry GIVES, so their condition is the
-   opposite one and is asserted where it is reachable. */
+   registry entry is a crash at the table rather than a row that quietly stops being read. */
 static void cssd_initial_unregistered_check(void)
 {
 #if APICLIENT_DEV
@@ -3481,8 +3467,8 @@ static void cssd_initial_unregistered_check(void)
                 "— one fact with two answers, and the registry's is the one every other property in CSS "
                 "reads, because `cssom_initial_value` asks it FIRST and returns. So this row is already dead: "
                 "DELETE it and let the registry answer, after checking that what it now says is the property's "
-                "own `Initial:` line. If it is to be OVERRIDDEN rather than adopted the row belongs in "
-                "CSSD_INITIAL_WRONG, which records the answer it disagrees with so the disagreement expires too",
+                "own `Initial:` line; a registry answer that disagrees with that line is corrected in "
+                "engine/lexbor/utils/lexbor/css/names.py, lexbor being this project's own code",
                 CSSD_INITIAL_UNREGISTERED[i].name);
         for (j = 0; j < i; j++)
             DCHECKF(strcmp(CSSD_INITIAL_UNREGISTERED[i].name, CSSD_INITIAL_UNREGISTERED[j].name) != 0,
@@ -3495,24 +3481,8 @@ static void cssd_initial_unregistered_check(void)
 #endif
 }
 
-/* THE INITIAL VALUES LEXBOR'S REGISTRY GETS WRONG, each with the answer it gives today so the row EXPIRES.
-   This is a different table from the one above and deliberately so: there the registry is silent and the fact
-   has one source, here it SPEAKS and disagrees with the property's own `Initial:` line, so the row has to say
-   what it is overriding or it is one fact with two sources and no way to tell which is stale. The DCHECK below
-   re-reads the registry every time and fires the day lexbor's answer changes — which is the same shape
-   css_color.c uses for the one `<color>` production it reads itself, and for the same reason: a vendored
-   parser is a moving target and a silent divergence from it is worse than a crash.
-   CSS Color 4 §3.2 gives `color` an `Initial:` line of `CanvasText`; lexbor answers `currentcolor`, which
-   cannot be an initial value at all — CSS Color 4 §6.4 makes currentcolor's used value the used value of
-   `color` on the same element, so on the root element, where css-cascade-5 §7.2's inherited value IS the
-   initial value, it would be a
-   definition of itself with no base case. */
-static const struct { const char *name; const char *initial; const char *registry; } CSSD_INITIAL_WRONG[] = {
-    { "color", "canvastext", "currentcolor" },
-};
-
 /* CSS Cascade §7.1's INITIAL VALUE, straight out of Lexbor's registry, which is where the spec's own initial
-   values live, and out of the table above for the properties it has no entry for.
+   values live, and out of CSSD_INITIAL_UNREGISTERED for the properties it has no entry for.
    IT IS NOT A LAYER OF THE CASCADE, which is why it is no longer the last thing `cssom_cascaded_value` tries.
    css-cascade-5 §6 Cascading answers which DECLARATION won and css-cascade-5 §7 Defaulting is a separate step
    over that answer — and the difference is
@@ -3527,34 +3497,13 @@ char *cssom_initial_value(const char *name)
     CssBuf b = { 0 };
     unsigned i;
 
-    for (i = 0; i < sizeof(CSSD_INITIAL_WRONG) / sizeof(CSSD_INITIAL_WRONG[0]); i++) {
-        char *out;
-
-        if (strcmp(CSSD_INITIAL_WRONG[i].name, name) != 0) continue;
-        DCHECK(e != NULL && e->initial != NULL,
-               "a property this file OVERRIDES the registry's initial value for has no registry entry at all — "
-               "the row exists to disagree with lexbor, so with nothing to disagree with it belongs in "
-               "CSSD_INITIAL_UNREGISTERED instead");
-        lxb_css_property_serialize(e->initial, e->unique, css_buf_cb, &b);
-        DCHECK(b.s != NULL && strcmp(b.s, CSSD_INITIAL_WRONG[i].registry) == 0,
-               "lexbor's registry no longer answers the initial value this row was written to override. That "
-               "is the row's own expiry condition: DELETE it and let the registry answer, after checking that "
-               "what it now says is the property's `Initial:` line");
-        free(b.s);
-        out = reclaim_strdup(CSSD_INITIAL_WRONG[i].initial);
-        CHECK(out != NULL, "cssom: OOM copying an initial value — a dropped one reads as no value at all, "
-                           "which is a cascade that stopped before its last layer");
-        return out;
-    }
     /* THE INITIAL VALUE NO PARSER CAN CARRY, because the property's own line does not state one:
        css-fonts-4 §2.1 "Font family: the font-family property" gives `Initial:` as "depends on user agent".
        That is why the registry's pointer is NULL here, and it is the only property whose generated row
-       (engine/lexbor/utils/lexbor/css/names.py) states no initial. So the silence is CORRECT and is not an omission to be filed
-       in either table above. CSSD_INITIAL_UNREGISTERED is for a property
-       lexbor does not carry AT ALL and asserts `e == NULL`; CSSD_INITIAL_WRONG is for one whose answer lexbor
-       GIVES and this file disagrees with, and asserts `e->initial != NULL`. This property is registered AND
-       unanswered, which is a third state neither assertion admits — and that is not an accident of the
-       parser, it is the spec declining to state a value that belongs to the user agent.
+       (engine/lexbor/utils/lexbor/css/names.py) states no initial. So the silence is correct and is not an omission to
+       be filed in the table above, which is for a property lexbor does not carry at all and asserts `e == NULL`.
+       This property is registered and unanswered, a state that assertion does not admit — and that is not an
+       accident of the parser, it is the spec declining to state a value that belongs to the user agent.
 
        ANSWERING NULL IS NOT "NOT SET", AND THE DEFECT IS THE ONE THE BACKGROUND LONGHANDS BELOW ALREADY
        RECORD. core/css/css_computed_value.c's `css_resolved_computed` reads a NULL from this entry as
@@ -3600,9 +3549,7 @@ char *cssom_initial_value(const char *name)
                "beside the other properties lexbor does not carry, whose assertion is the one it would then "
                "pass. AN ENTRY CARRYING AN INITIAL VALUE means a vendored parser is now stating a value "
                "css-fonts-4 §2.1's own `Initial:` line makes the USER AGENT's to state: read what it says, and "
-               "if it is to be overridden rather than adopted the row belongs in CSSD_INITIAL_WRONG, which is "
-               "the table for disagreeing with an answer the registry gives and which records the answer it is "
-               "disagreeing with so the disagreement expires too");
+               "correct names.py's row where it disagrees with that line");
         out = reclaim_strdup("\"Times New Roman\"");
         CHECK(out != NULL, "cssom: OOM copying an initial value — a dropped one reads as no value at all, "
                            "which is a cascade that stopped before its last layer");

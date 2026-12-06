@@ -78,13 +78,19 @@ color_function = ["rgb", "rgba",
                   "lab", "lch", "oklab", "oklch",
                   "color",
                   # css-color-5 §7 "Reacting to the used color-scheme: the light-dark() Function"
-                  "light-dark"]
+                  "light-dark",
+                  # css-color-5 §3 "Mixing Colors: the color-mix() Function"
+                  "color-mix"]
 
 # CSS Color 4 §10.1's `<predefined-rgb>` and `<xyz-space>`, the colour spaces a color() names.
 color_spaces = ["srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020",
                 "xyz", "xyz-d50", "xyz-d65"]
 
-color_values = ["currentcolor", "transparent", "hex"] + color_named + color_system + color_function + color_spaces
+# CSS Color 4 §13.3's `<color-interpolation-method>` and §13.6's `<hue-interpolation-method>` keywords.
+color_interpolation = ["in", "shorter", "longer", "increasing", "decreasing", "hue"]
+
+color_values = ["currentcolor", "transparent", "hex"] + color_named + color_system + color_function + color_spaces \
+               + color_interpolation
 
 length_0 = ".u.length = {.num = 0, .is_float = false}"
 length_percentage_0 = "{.type = LXB_CSS_VALUE__LENGTH, %s}" % (length_0)
@@ -174,7 +180,8 @@ styles = {
 
     # https://drafts.csswg.org/css-color/
 
-    "color": {"values": color_values, "initial": "&(lxb_css_value_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
+    # CSS Color 4 §3.2: `Initial: CanvasText`.
+    "color": {"values": color_values, "initial": "&(lxb_css_value_color_t) {.type = LXB_CSS_COLOR_CANVASTEXT}"},
     # css-color-adjust-1 §2.2 "Overriding the Page Color Scheme: the color-scheme property".
     "color-scheme": {"values": ["normal", "light", "dark", "only", "_custom_ident", "_list"], "initial": "&(lxb_css_property_color_scheme_t) {.type = LXB_CSS_VALUE_NORMAL}"},
     "opacity": {"values": ["_number", "_percentage"], "initial": "&(lxb_css_property_opacity_t) {.type = LXB_CSS_OPACITY__NUMBER, .u = {.number = {.num = 1, .is_float = false}}}"},

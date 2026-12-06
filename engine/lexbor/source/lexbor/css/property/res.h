@@ -324,7 +324,7 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      &(lxb_css_property_clear_t) {.type = LXB_CSS_CLEAR_NONE}, NULL, 0, NULL, NULL, NULL, 0},
     {(lxb_char_t *) "color", 5, LXB_CSS_PROPERTY_COLOR, lxb_css_property_state_color,
      lxb_css_property_color_create, lxb_css_property_color_destroy, lxb_css_property_color_serialize,
-     &(lxb_css_value_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}, NULL, 0, NULL, NULL, NULL, 0},
+     &(lxb_css_value_color_t) {.type = LXB_CSS_COLOR_CANVASTEXT}, NULL, 0, NULL, NULL, NULL, 0},
     {(lxb_char_t *) "color-scheme", 12, LXB_CSS_PROPERTY_COLOR_SCHEME, lxb_css_property_state_color_scheme,
      lxb_css_property_color_scheme_create, lxb_css_property_color_scheme_destroy, lxb_css_property_color_scheme_serialize,
      &(lxb_css_property_color_scheme_t) {.type = LXB_CSS_VALUE_NORMAL}, NULL, 0, NULL, NULL, NULL, 0},

@@ -1471,17 +1471,161 @@ lxb_css_property_state_color_leaf(lxb_css_parser_t *parser,
     return true;
 }
 
-static bool
-lxb_css_property_state_color_is_function(const lxb_css_syntax_token_t *token, lxb_css_value_type_t type)
+static lxb_css_value_type_t
+lxb_css_property_state_color_function_type(const lxb_css_syntax_token_t *token)
 {
-    return token->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION
-           && lxb_css_value_by_name(lxb_css_syntax_token_function(token)->data,
-                                    lxb_css_syntax_token_function(token)->length) == type;
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_FUNCTION) {
+        return LXB_CSS_VALUE__UNDEF;
+    }
+
+    return lxb_css_value_by_name(lxb_css_syntax_token_function(token)->data,
+                                 lxb_css_syntax_token_function(token)->length);
 }
 
+static lxb_css_value_type_t
+lxb_css_property_state_ident_type(const lxb_css_syntax_token_t *token)
+{
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        return LXB_CSS_VALUE__UNDEF;
+    }
+
+    return lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length);
+}
+
+/* css-color-5 §3's `<percentage [0,100]>` of a color-mix() argument: a percentage token in range ("Negative
+   percentages are specifically disallowed"), or a math function of the <percentage> type (css-values-4
+   §10.12 clamps its result where it is used). 1 parsed and consumed, 0 not a percentage, -1 refused. */
+static int
+lxb_css_property_state_color_mix_pct(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                     lxb_css_value_color_mix_percentage_t *pct)
+{
+    lxb_css_math_node_t *root;
+    double num;
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_PERCENTAGE) {
+        num = lxb_css_syntax_token_percentage(token)->num;
+        if (!(num >= 0.0 && num <= 100.0)) {
+            return -1;
+        }
+
+        pct->type = LXB_CSS_VALUE__PERCENTAGE;
+        pct->num = num;
+        lxb_css_syntax_parser_consume(parser);
+        return 1;
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_FUNCTION
+        || lxb_css_math_function_by_name(lxb_css_syntax_token_function(token)->data,
+                                         lxb_css_syntax_token_function(token)->length)
+           == LXB_CSS_MATH_FUNCTION__UNDEF)
+    {
+        return 0;
+    }
+
+    root = lxb_css_math_parse(parser, token, LXB_CSS_MATH_PRODUCTION_PERCENTAGE);
+    if (root == NULL || lxb_css_math_type_is_failure(&root->type)
+        || !lxb_css_math_type_matches(&root->type, LXB_CSS_MATH_PRODUCTION_PERCENTAGE))
+    {
+        return -1;
+    }
+
+    pct->type = LXB_CSS_VALUE__MATH;
+    pct->math = root;
+    return 1;
+}
+
+/* CSS Color 4 §13.3's `<color-interpolation-method>` and its comma at the front of a color-mix(), when the first
+   token is `in`: `in <rectangular-color-space>` or `in <polar-color-space> <hue-interpolation-method>?`, where
+   §13.6's method is `[ shorter | longer | increasing | decreasing ] hue`. `*token` is advanced past the comma.
+   False for a method this grammar refuses. */
+static bool
+lxb_css_property_state_color_mix_method(lxb_css_parser_t *parser, const lxb_css_syntax_token_t **token,
+                                        lxb_css_value_color_mix_t *mix)
+{
+    const lxb_css_syntax_token_t *t = *token;
+    bool polar;
+
+    mix->space = LXB_CSS_VALUE__UNDEF;
+    mix->hue = LXB_CSS_VALUE__UNDEF;
+
+    if (lxb_css_property_state_ident_type(t) != LXB_CSS_VALUE_IN) {
+        return true;
+    }
+
+    lxb_css_syntax_parser_consume(parser);
+    t = lxb_css_syntax_parser_token_wo_ws(parser);
+    if (t == NULL) {
+        return false;
+    }
+
+    mix->space = lxb_css_property_state_ident_type(t);
+    switch (mix->space) {
+        case LXB_CSS_VALUE_SRGB: case LXB_CSS_VALUE_SRGB_LINEAR: case LXB_CSS_VALUE_DISPLAY_P3:
+        case LXB_CSS_VALUE_DISPLAY_P3_LINEAR: case LXB_CSS_VALUE_A98_RGB: case LXB_CSS_VALUE_PROPHOTO_RGB:
+        case LXB_CSS_VALUE_REC2020: case LXB_CSS_VALUE_LAB: case LXB_CSS_VALUE_OKLAB:
+        case LXB_CSS_VALUE_XYZ_D50: case LXB_CSS_VALUE_XYZ_D65:
+            polar = false;
+            break;
+
+        case LXB_CSS_VALUE_XYZ:
+            mix->space = LXB_CSS_VALUE_XYZ_D65;
+            polar = false;
+            break;
+
+        case LXB_CSS_VALUE_HSL: case LXB_CSS_VALUE_HWB: case LXB_CSS_VALUE_LCH: case LXB_CSS_VALUE_OKLCH:
+            polar = true;
+            break;
+
+        default:
+            return false;
+    }
+
+    lxb_css_syntax_parser_consume(parser);
+    t = lxb_css_syntax_parser_token_wo_ws(parser);
+    if (t == NULL) {
+        return false;
+    }
+
+    if (polar && t->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        mix->hue = lxb_css_property_state_ident_type(t);
+        if (mix->hue != LXB_CSS_VALUE_SHORTER && mix->hue != LXB_CSS_VALUE_LONGER
+            && mix->hue != LXB_CSS_VALUE_INCREASING && mix->hue != LXB_CSS_VALUE_DECREASING)
+        {
+            return false;
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+        t = lxb_css_syntax_parser_token_wo_ws(parser);
+        if (t == NULL || lxb_css_property_state_ident_type(t) != LXB_CSS_VALUE_HUE) {
+            return false;
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+        t = lxb_css_syntax_parser_token_wo_ws(parser);
+        if (t == NULL) {
+            return false;
+        }
+    }
+
+    if (t->type != LXB_CSS_SYNTAX_TOKEN_COMMA) {
+        return false;
+    }
+
+    lxb_css_syntax_parser_consume(parser);
+    *token = lxb_css_syntax_parser_token_wo_ws(parser);
+    return *token != NULL;
+}
+
+/* After a percentage this state consumed, the next token, or NULL for the allocation floor. */
+#define lxb_css_property_state_color_after_pct(took, parser, token)                       \
+    ((took) > 0 ? ((token) = lxb_css_syntax_parser_token_wo_ws(parser)) != NULL : true)
+
 /*
- * A `<color>`, including css-color-5 §7's `light-dark( <color>, <color> )` at any depth, which is walked with a
- * heap stack of the light-dark() values still open, so nesting costs no C stack. Each child is in mraw.
+ * A `<color>`, including css-color-5 §7's `light-dark( <color>, <color> )` and §3's `color-mix(
+ * <color-interpolation-method>? , [ <color> && <percentage [0,100]>? ]#{2} )` at any depth, walked with a heap
+ * stack of the functions still open, so nesting costs no C stack. Each child colour is in mraw. color-mix()
+ * takes exactly two colours, as Chrome 155 does (one and three are refused, css6-chrome/fn-light-pref.txt).
  * Return:
  *     true  and status always LXB_STATUS_OK — token consumed, ok.
  *     false and status != LXB_STATUS_OK     — token consumed, not ok.
@@ -1493,19 +1637,30 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
                                      lxb_css_value_color_t *color,
                                      lxb_status_t *status)
 {
-    lxb_css_value_color_t **open = NULL, **grown, *ld;
+    lxb_css_value_color_t **open = NULL, **grown, *fn, *kids[2];
+    unsigned *arg = NULL, *grown_arg;
     size_t n = 0, cap = 0;
+    lxb_css_value_type_t type;
+    lxb_css_value_color_mix_percentage_t *pct;
     lexbor_mraw_t *mraw = parser->memory->mraw;
+    int took;
 
     *status = LXB_STATUS_OK;
 
-    if (!lxb_css_property_state_color_is_function(token, LXB_CSS_VALUE_LIGHT_DARK)) {
+    type = lxb_css_property_state_color_function_type(token);
+    if (type != LXB_CSS_VALUE_LIGHT_DARK && type != LXB_CSS_VALUE_COLOR_MIX) {
         return lxb_css_property_state_color_leaf(parser, token, color, status);
     }
 
     for (;;) {
-        /* Open every light-dark() at the front of this argument, descending into its light colour. */
-        while (lxb_css_property_state_color_is_function(token, LXB_CSS_VALUE_LIGHT_DARK)) {
+        /* Open every light-dark() and color-mix() at the front of this argument, descending into its first
+           colour. */
+        for (;;) {
+            type = lxb_css_property_state_color_function_type(token);
+            if (type != LXB_CSS_VALUE_LIGHT_DARK && type != LXB_CSS_VALUE_COLOR_MIX) {
+                break;
+            }
+
             if (n == cap) {
                 cap = cap ? cap * 2 : 8;
                 grown = lexbor_realloc(open, cap * sizeof(*open));
@@ -1513,44 +1668,89 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
                     goto memory;
                 }
                 open = grown;
+                grown_arg = lexbor_realloc(arg, cap * sizeof(*arg));
+                if (grown_arg == NULL) {
+                    goto memory;
+                }
+                arg = grown_arg;
             }
 
-            color->type = LXB_CSS_VALUE_LIGHT_DARK;
-            color->u.light_dark.light = lexbor_mraw_calloc(mraw, sizeof(lxb_css_value_color_t));
-            color->u.light_dark.dark = lexbor_mraw_calloc(mraw, sizeof(lxb_css_value_color_t));
-            if (color->u.light_dark.light == NULL || color->u.light_dark.dark == NULL) {
+            kids[0] = lexbor_mraw_calloc(mraw, sizeof(lxb_css_value_color_t));
+            kids[1] = lexbor_mraw_calloc(mraw, sizeof(lxb_css_value_color_t));
+            color->type = type;
+            if (type == LXB_CSS_VALUE_LIGHT_DARK) {
+                color->u.light_dark.light = kids[0];
+                color->u.light_dark.dark = kids[1];
+            }
+            else {
+                memset(&color->u.mix, 0, sizeof(color->u.mix));
+                color->u.mix.color[0] = kids[0];
+                color->u.mix.color[1] = kids[1];
+            }
+            if (kids[0] == NULL || kids[1] == NULL) {
                 goto memory;
             }
-
-            open[n++] = color;
-            color = color->u.light_dark.light;
 
             lxb_css_syntax_parser_consume(parser);
             token = lxb_css_syntax_parser_token_wo_ws(parser);
             if (token == NULL) {
                 goto memory;
             }
+
+            if (type == LXB_CSS_VALUE_COLOR_MIX) {
+                if (!lxb_css_property_state_color_mix_method(parser, &token, &color->u.mix)) {
+                    goto failed;
+                }
+
+                /* `<percentage>? <color>`: a percentage may lead the first argument. */
+                took = lxb_css_property_state_color_mix_pct(parser, token, &color->u.mix.pct[0]);
+                if (took < 0) {
+                    goto failed;
+                }
+                if (!lxb_css_property_state_color_after_pct(took, parser, token)) {
+                    goto memory;
+                }
+            }
+
+            open[n] = color;
+            arg[n++] = 0;
+            color = kids[0];
         }
 
         if (!lxb_css_property_state_color_leaf(parser, token, color, status)) {
             goto failed;
         }
 
-        /* Close each light-dark() whose dark colour this was; move to the dark colour of the innermost other. */
+        /* Close each function whose last colour this was; move to the next colour of the innermost other. */
         for (;;) {
             if (n == 0) {
                 lexbor_free(open);
+                lexbor_free(arg);
                 return true;
             }
 
-            ld = open[n - 1];
+            fn = open[n - 1];
 
             token = lxb_css_syntax_parser_token_wo_ws(parser);
             if (token == NULL) {
                 goto memory;
             }
 
-            if (color == ld->u.light_dark.light) {
+            /* `<color> <percentage>?`: a percentage may follow the colour, unless one led it. */
+            if (fn->type == LXB_CSS_VALUE_COLOR_MIX) {
+                pct = &fn->u.mix.pct[arg[n - 1]];
+                if (pct->type == LXB_CSS_VALUE__UNDEF) {
+                    took = lxb_css_property_state_color_mix_pct(parser, token, pct);
+                    if (took < 0) {
+                        goto failed;
+                    }
+                    if (!lxb_css_property_state_color_after_pct(took, parser, token)) {
+                        goto memory;
+                    }
+                }
+            }
+
+            if (arg[n - 1] == 0) {
                 if (token->type != LXB_CSS_SYNTAX_TOKEN_COMMA) {
                     goto failed;
                 }
@@ -1561,7 +1761,18 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
                     goto memory;
                 }
 
-                color = ld->u.light_dark.dark;
+                arg[n - 1] = 1;
+                color = fn->type == LXB_CSS_VALUE_LIGHT_DARK ? fn->u.light_dark.dark : fn->u.mix.color[1];
+
+                if (fn->type == LXB_CSS_VALUE_COLOR_MIX) {
+                    took = lxb_css_property_state_color_mix_pct(parser, token, &fn->u.mix.pct[1]);
+                    if (took < 0) {
+                        goto failed;
+                    }
+                    if (!lxb_css_property_state_color_after_pct(took, parser, token)) {
+                        goto memory;
+                    }
+                }
                 break;
             }
 
@@ -1570,7 +1781,7 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
             }
 
             lxb_css_syntax_parser_consume(parser);
-            color = ld;
+            color = fn;
             n--;
         }
     }
@@ -1578,12 +1789,14 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
 memory:
 
     lexbor_free(open);
+    lexbor_free(arg);
     *status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
     return false;
 
 failed:
 
     lexbor_free(open);
+    lexbor_free(arg);
     if (*status == LXB_STATUS_OK) {
         *status = LXB_STATUS_ERROR_UNEXPECTED_DATA;
     }

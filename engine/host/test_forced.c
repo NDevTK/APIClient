@@ -32171,8 +32171,12 @@ TF_UNIT void probes_colormix(const char *js, Probe *tab, int *n) {
              "CSS Color 5 §3.2: a percentage over 100% does not drop the declaration to the initial currentcolor");
     fold_row(&ca_tt, &ca_why, CM_IS("t", "0_0_255_0.4"),
              "CSS Color 4 §13.5: blue 40% with transparent is not premultiplied to rgba(0, 0, 255, 0.4)");
-    fold_row(&ca_tt, &ca_why, CM_IS("l", "128_0_128_0.6") && CM_IS("s", "255_0_0_0.5"),
+    fold_row(&ca_tt, &ca_why, CM_IS("l", "128_0_128_0.6"),
              "css-values-5 §6.1: percentages summing under 100% do not leave their leftover as alpha");
+    /* Chrome for Testing 155.0.8059.84 refuses a one-item color-mix() (css6-chrome/fn-light-pref.txt), so `#s`
+       keeps the initial `currentcolor`, its black `color`. */
+    fold_row(&ca_tt, &ca_why, CM_IS("s", "0_0_0_1"),
+             "CSS Color 5 §3: a one-item color-mix(), which Chrome 155 refuses, was accepted");
     /* Expected values are WPT's css/css-color/parsing/color-computed-color-mix-function.html at three
        significant figures; k2 and k5 are CSS Color 4 §19's sample code where WPT prints fewer figures. */
     fold_row(&kl_tt, &kl_why, reached, nr);
@@ -45893,6 +45897,27 @@ TF_UNIT void css_light_dark_selftest(void)
         { "color(srgb 1,0,0)", NULL },
         { "color(srgb 1 0)", NULL },
         { "color(foo 1 0 0)", NULL },
+        /* css-color-5 §3's color-mix(), Chrome 155's specified values (css6-chrome/fn-light-pref.txt). */
+        { "color-mix(in srgb, red, blue)", "color-mix(in srgb, red, blue)" },
+        { "color-mix(red, blue)", "color-mix(red, blue)" },
+        { "color-mix(in oklab, red 30%, blue)", "color-mix(red 30%, blue 70%)" },
+        { "color-mix(in hsl longer hue, red, blue)", "color-mix(in hsl longer hue, red, blue)" },
+        { "color-mix(in hsl shorter hue, red, blue)", "color-mix(in hsl, red, blue)" },
+        { "color-mix(in srgb, currentcolor 50%, red)", "color-mix(in srgb, currentcolor, red)" },
+        { "COLOR-MIX(IN SRGB, RED, BLUE)", "color-mix(in srgb, red, blue)" },
+        { "color-mix(in srgb, red 50%, blue 50%)", "color-mix(in srgb, red, blue)" },
+        { "color-mix(in srgb, 30% red, blue)", "color-mix(in srgb, red 30%, blue 70%)" },
+        { "color-mix(in srgb, red, blue 0%)", "color-mix(in srgb, red 100%, blue 0%)" },
+        { "color-mix(in oklch, red, blue)", "color-mix(in oklch, red, blue)" },
+        { "color-mix(in srgb, light-dark(red, blue), white)", "color-mix(in srgb, light-dark(red, blue), white)" },
+        { "color-mix(in lab, red, blue)", "color-mix(in lab, red, blue)" },
+        { "color-mix(in xyz, red, blue)", "color-mix(in xyz-d65, red, blue)" },
+        { "color-mix(in srgb,red,blue)", "color-mix(in srgb, red, blue)" },
+        { "color-mix(in srgb, red 0%, blue 0%)", "color-mix(in srgb, red 0%, blue 0%)" },
+        { "color-mix(in srgb, red)", NULL },
+        { "color-mix(in srgb, red, blue, green)", NULL },
+        { "color-mix(in srgb, red 120%, blue)", NULL },
+        { "color-mix(in srgb, red -1%, blue)", NULL },
     };
     static const struct { const char *v; CssColorScheme scheme; unsigned rgb; } USED[] = {
         { "light-dark(rgb(1, 2, 3), rgb(4, 5, 6))", CSS_COLOR_SCHEME_LIGHT, 0x010203 },
@@ -45903,6 +45928,12 @@ TF_UNIT void css_light_dark_selftest(void)
         { "Canvas", CSS_COLOR_SCHEME_DARK, 0x121212 },
         { "light-dark(currentcolor, red)", CSS_COLOR_SCHEME_LIGHT, 0x0a0b0c },
         { "light-dark(red, color(srgb 0 0.5 1))", CSS_COLOR_SCHEME_DARK, 0x0080ff },
+        /* Chrome 155: color(srgb 0.5 0 0.5), color(srgb 1 0.5 0.5) and color(srgb 0.3 0 0.7). */
+        { "color-mix(in srgb, red, blue)", CSS_COLOR_SCHEME_LIGHT, 0x800080 },
+        { "color-mix(in srgb, light-dark(red, blue), white)", CSS_COLOR_SCHEME_LIGHT, 0xff8080 },
+        { "color-mix(in srgb, red calc(10% + 20%), blue)", CSS_COLOR_SCHEME_LIGHT, 0x4d00b3 },
+        { "color-mix(in srgb, color-mix(in srgb, red, blue), light-dark(white, black))", CSS_COLOR_SCHEME_DARK,
+          0x400040 },
     };
     const CssColor current = { CSS_COLOR_SPACE_SRGB, { 10 / 255.0, 11 / 255.0, 12 / 255.0 }, 1.0, 0u };
     size_t i;
@@ -45926,7 +45957,15 @@ TF_UNIT void css_light_dark_selftest(void)
         free(ser);
         css_value_parse_end(&vp);
     }
-    /* SVG 2 §13.2's `<paint>` takes the same `<color>`: Chrome 155 accepts color() in `fill`. */
+    /* SVG 2 §13.2's `<paint>` takes the same `<color>`: Chrome 155 accepts color() and color-mix() in `fill`. */
+    {
+        CssValueParse vp;
+
+        css_value_parse_begin(&vp);
+        CHECK(css_value_parse(&vp, LXB_CSS_PROPERTY_FILL, "color-mix(in srgb, red, blue)", 29) != NULL,
+              "lexbor's <paint> refused `fill: color-mix(in srgb, red, blue)`, which Chrome 155 accepts");
+        css_value_parse_end(&vp);
+    }
     {
         CssValueParse vp;
         const lxb_css_rule_declaration_t *d;

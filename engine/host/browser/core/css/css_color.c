@@ -418,19 +418,16 @@ static bool css_color_srgb(const double rgb[3], double alpha, CssColor *out)
 /* Answers false when the value lexbor produced is not a `<color>` at all — which is the CSS-wide keywords, the
    only other thing `lxb_css_property_state_color` writes into this record. `initial` is a valid value of the
    `color` PROPERTY and is not a colour, so `<input type=color value=initial>` is opaque black in a browser. */
-static bool css_color_to_used(const lxb_css_value_color_t *c, const CssColor *current, CssColorScheme scheme,
-                              CssColor *out)
+static bool css_color_leaf_to_used(const lxb_css_value_color_t *c, const CssColor *current,
+                                   CssColorScheme scheme, CssColor *out)
 {
     const lxb_css_data_t *kw;
     const CssNamedColor *named;
     double rgb[3];
     bool missing;
 
-    /* css-color-5 §7: light-dark() is its first colour in a light used colour scheme and its second in a dark
-       one, at any depth. */
-    while (c->type == LXB_CSS_VALUE_LIGHT_DARK)
-        c = scheme == CSS_COLOR_SCHEME_DARK ? c->u.light_dark.dark : c->u.light_dark.light;
-
+    DCHECK(c->type != LXB_CSS_VALUE_LIGHT_DARK && c->type != LXB_CSS_VALUE_COLOR_MIX,
+           "a colour that holds other colours reached the leaf resolution; css_color_to_used walks those");
     switch (c->type) {
     case LXB_CSS_VALUE_INITIAL: case LXB_CSS_VALUE_INHERIT:
     case LXB_CSS_VALUE_UNSET:   case LXB_CSS_VALUE_REVERT:
@@ -594,6 +591,60 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, const CssColor *cu
     return false;
 }
 
+/* One open color-mix() of css_color_to_used's walk: the colours of its arguments resolved so far. */
+typedef struct {
+    const lxb_css_value_color_t *mix;
+    CssColor got[2];
+    unsigned n;
+} CcMixFrame;
+
+/* §4.5 step 2 over a parsed `<color>` at any depth, post-order with a heap stack (nesting is page input):
+   css-color-5 §7's light-dark() is its first colour in a light used colour scheme and its second in a dark one,
+   and §3's color-mix() is the mix of its two colours resolved first. */
+static bool css_color_to_used(const lxb_css_value_color_t *c, const CssColor *current, CssColorScheme scheme,
+                              CssColor *out)
+{
+    CcMixFrame *open = NULL, *grown;
+    size_t n = 0, cap = 0;
+    CssColor got;
+    bool ok = true;
+
+    for (;;) {
+        while (c->type == LXB_CSS_VALUE_LIGHT_DARK || c->type == LXB_CSS_VALUE_COLOR_MIX) {
+            if (c->type == LXB_CSS_VALUE_LIGHT_DARK) {
+                c = scheme == CSS_COLOR_SCHEME_DARK ? c->u.light_dark.dark : c->u.light_dark.light;
+                continue;
+            }
+            if (n == cap) {
+                cap = cap ? 2 * cap : 4;
+                grown = lexbor_realloc(open, cap * sizeof *open);
+                CHECK(grown != NULL, "css color: OOM resolving a nested color-mix()");
+                open = grown;
+            }
+            open[n].mix = c;
+            open[n].n = 0;
+            n++;
+            c = c->u.mix.color[0];
+        }
+        if (!css_color_leaf_to_used(c, current, scheme, &got)) {
+            ok = false;
+            break;
+        }
+        /* Hand the colour to the innermost open mix; a mix with both colours computes and is handed up. */
+        while (n > 0) {
+            open[n - 1].got[open[n - 1].n++] = got;
+            if (open[n - 1].n < 2) break;
+            got = css_color_mix_compute(&open[n - 1].mix->u.mix, open[n - 1].got);
+            n--;
+        }
+        if (n == 0) break;
+        c = open[n - 1].mix->u.mix.color[1];
+    }
+    free(open);
+    if (ok) *out = got;
+    return ok;
+}
+
 bool css_color_resolve_parsed(const lxb_css_value_color_t *c, const CssColor *current, CssColorScheme scheme,
                               CssColor *out)
 {
@@ -618,16 +669,6 @@ static bool css_color_parse_lexbor(const char *text, size_t len, const CssColor 
     if (d != NULL) ok = css_color_to_used((const lxb_css_value_color_t *)d->u.color, current, scheme, out);
     css_value_parse_end(&vp);
     return ok;
-}
-
-/* THE SEAM, from lexbor's side. Only a DCHECK calls this, and only after this component's own reader has
-   claimed the string: the two grammars must not both accept one input, and the day lexbor's does, its answer
-   is the one to use and the reader below is the code to delete. */
-static bool css_color_lexbor_accepts(const char *text, size_t len)
-{
-    CssColor scratch;
-
-    return css_color_parse_lexbor(text, len, NULL, CSS_COLOR_SCHEME_LIGHT, &scratch);
 }
 
 /* The next token, whitespace skipped, still unconsumed. Lexbor's tokenizer returns NULL only where it failed to
@@ -670,20 +711,7 @@ bool css_color_parse(const char *text, size_t len, CssColor *out)
 bool css_color_parse_in(const char *text, size_t len, const CssColor *current, CssColorScheme scheme,
                         CssColor *out)
 {
-    CssColorMixResult m;
-
     DCHECK(out != NULL, "css color: a parse was asked for with nowhere to put the result");
-    if (current != NULL && css_color_is_currentcolor(text, len)) {
-        *out = *current;
-        return true;
-    }
-    m = css_color_mix_parse(text, len, current, scheme, out);
-    if (m != CSS_COLOR_MIX_NOT_A_MIX) {
-        DCHECK(!css_color_lexbor_accepts(text, len),
-               "lexbor's <color> grammar has gained CSS Color 5's color-mix(), which css_color_mix.c reads "
-               "itself; delete that reader's routing here and read the value out of lexbor's record");
-        return m == CSS_COLOR_MIX_PARSED;
-    }
     return css_color_parse_lexbor(text, len, current, scheme, out);
 }
 

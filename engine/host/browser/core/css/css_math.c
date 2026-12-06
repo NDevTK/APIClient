@@ -1488,14 +1488,15 @@ char *css_math_tree_serialize(const CssMathTree *tree)
 /* `text` as one math function, parsed by lexbor with percentages typed in the calculation context `want` names
    (§10.9.1), answered at the rung `gate` names; then, where `res` is given, §10.10.1 simplified. The syntax
    rung's answer does not depend on `want`: §10.9's algebra is total over failure, so no type stops the parse. */
+static bool mth_tree(const lxb_css_math_node_t *root, const CssMathResolver *res, lxb_css_math_production_t want,
+                     MthGate gate, CssMathValue *out, char **specified);
+
 static bool mth_top(const char *text, size_t len, const CssMathResolver *res, lxb_css_math_production_t want,
                     MthGate gate, CssMathValue *out, char **specified)
 {
-    Mth m = { res, NULL, specified != NULL };
     CssValueParse vp;
     lxb_css_math_node_t *root = NULL;
     lxb_status_t status;
-    MthVal v;
     bool ok = false;
 
     DCHECK(text != NULL || len == 0,
@@ -1511,7 +1512,19 @@ static bool mth_top(const char *text, size_t len, const CssMathResolver *res, lx
     lxb_css_parser_memory_set(vp.parser, NULL);
     CHECK(status == LXB_STATUS_OK, "css math: lexbor's math function parse failed as a run (memory, stage or "
                                    "arguments), which is not text that is no math function");
-    if (root == NULL) goto done;
+    if (root != NULL) ok = mth_tree(root, res, want, gate, out, specified);
+    css_value_parse_end(&vp);
+    return ok;
+}
+
+/* mth_top's answer for the calculation tree `root` lexbor already parsed. */
+static bool mth_tree(const lxb_css_math_node_t *root, const CssMathResolver *res, lxb_css_math_production_t want,
+                     MthGate gate, CssMathValue *out, char **specified)
+{
+    Mth m = { res, NULL, specified != NULL };
+    MthVal v;
+    bool ok = false;
+
     /* §10.9: "For each of the above, if the type is failure, the math function is invalid", which precedes
        every match because lxb_css_math_type_matches is never handed a failure. */
     if (gate != MTH_GATE_SYNTAX && lxb_css_math_type_is_failure(&root->type)) goto done;
@@ -1576,7 +1589,6 @@ done:
         free(m.arena);
         m.arena = next;
     }
-    css_value_parse_end(&vp);
     return ok;
 }
 
@@ -1622,6 +1634,14 @@ static CssPx mth_specified_length(void *ctx, double n, const char *unit, size_t 
     DFAIL("a `<length>` was converted through the specified-value resolver. The specified simplification "
           "converts §6.2's absolute units itself and keeps every other unit, so nothing asks this");
     return css_px(0.0);
+}
+
+bool css_math_eval_tree(const lxb_css_math_node_t *root, const CssMathResolver *res, lxb_css_math_production_t want,
+                        CssMathValue *out)
+{
+    DCHECK(root != NULL && res != NULL && out != NULL,
+           "a calculation tree was evaluated with no tree, no resolver or nowhere to write the result");
+    return mth_tree(root, res, want, MTH_GATE_PRODUCTION, out, NULL);
 }
 
 char *css_math_specified_serialize(const char *text, size_t len, lxb_css_math_production_t want)

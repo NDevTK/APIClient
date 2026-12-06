@@ -219,6 +219,27 @@ typedef struct {
 }
 lxb_css_value_color_light_dark_t;
 
+/* One argument's percentage of a css-color-5 §3 color-mix(): `type` LXB_CSS_VALUE__UNDEF where omitted,
+   LXB_CSS_VALUE__PERCENTAGE with `num` in [0, 100], or LXB_CSS_VALUE__MATH with `math`, a calculation tree of
+   the <percentage> type in the declaration's mraw. */
+typedef struct {
+    lxb_css_value_type_t        type;
+    double                      num;
+    struct lxb_css_math_node    *math;
+}
+lxb_css_value_color_mix_percentage_t;
+
+/* css-color-5 §3's color-mix(): CSS Color 4 §13.3's interpolation method (`space`, a colour-space keyword with
+   `xyz` held as `xyz-d65`, LXB_CSS_VALUE__UNDEF where omitted; `hue`, §13.6's keyword or __UNDEF) and two
+   colours in mraw, owned as light-dark()'s are, each with its percentage. */
+typedef struct {
+    lxb_css_value_type_t                 space;
+    lxb_css_value_type_t                 hue;
+    lxb_css_value_color_t                *color[2];
+    lxb_css_value_color_mix_percentage_t pct[2];
+}
+lxb_css_value_color_mix_t;
+
 struct lxb_css_value_color {
     lxb_css_value_type_t type;
 
@@ -231,6 +252,7 @@ struct lxb_css_value_color {
         lxb_css_value_color_lch_t        lch;
         lxb_css_value_color_light_dark_t light_dark;
         lxb_css_value_color_function_t   function;
+        lxb_css_value_color_mix_t        mix;
     } u;
 };
 

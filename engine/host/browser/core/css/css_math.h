@@ -168,6 +168,11 @@ typedef struct {
 bool css_math_eval(const char *text, size_t len, const CssMathResolver *res,
                    lxb_css_math_production_t want, CssMathValue *out);
 
+/* css_math_eval over the calculation tree `root` lexbor already parsed as part of a larger value (a color-mix()
+   percentage), so the text is not parsed twice. */
+bool css_math_eval_tree(const struct lxb_css_math_node *root, const CssMathResolver *res,
+                        lxb_css_math_production_t want, CssMathValue *out);
+
 /* §10.11 "Computed Value": "The calculation tree is again simplified at used value time; with used value time
    information, a math function always simplifies down to a single numeric value." Every percentage leaf of
    `tree` is resolved against `basis` (§10.10.1's first step: "If root is a percentage that will be resolved
