@@ -1004,6 +1004,9 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/chunk/rrinit.js", "text/javascript", "var rrInit = 1;" },
     /* HTML_REPLYCSP's parsing-blocking script, fetched before its document's meta policy is delivered. */
     { "https://x.test/chunk/rcinit.js", "text/javascript", "var rcInit = 1;" },
+    /* HTML_SEEDBASE's nonce-admitted script (fixture/seedbase.h), whose function writes the fragment as markup. */
+    { "https://x.test/chunk/sblate.js", "text/javascript",
+      "function sbRender() { document.getElementById('sbOut').innerHTML = decodeURIComponent(location.hash.slice(1)); }" },
     /* HTML_SCRIPTLOAD's scripts (fixture/scriptload.h), each queueing a microtask that must run before its `load`. */
     { "https://x.test/chunk/slblock.js", "text/javascript",
       "slo.push('B'); Promise.resolve().then(function () { slo.push('Bm'); });" },
@@ -2928,6 +2931,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowwrap.h"
 #include "fixture/cowport.h"
 #include "fixture/cownav.h"
+#include "fixture/seedbase.h"
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
@@ -4018,6 +4022,7 @@ TF_DOCS[] = {
     { "cowwrap", HTML_COWWRAP },
     { "cowport", HTML_COWPORT },
     { "cownav", HTML_COWNAV },
+    { "seedbase", HTML_SEEDBASE },
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
@@ -29622,6 +29627,33 @@ TF_UNIT void probes_scriptsrccsp(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `seedbase` document (fixture/seedbase.h): an @S candidate seeded from the baseline reads the
+   markup nonce of the script its seed parks, not the rewritten nonce in the base chain of the member that was
+   switched in at the pick. The fired PoC is the positive control; /api/sbmiss, which only a run that refused the
+   script reaches, is the negative one. */
+TF_UNIT void probes_seedbase(const char *js, Probe *tab, int *n) {
+    static const char FINDING[] = "\"sink\":\"innerHTML\",\"source\":\"{location.hash}.slice(1)\"";
+    static const char FIRED[] = "\"sink\":\"innerHTML\",\"source\":\"{location.hash}.slice(1)\",\"poc\":";
+    const char *fd_why = NULL, *fr_why = NULL, *ms_why = NULL;
+    int fd_tt = 1, fr_tt = 1, ms_tt = 1;
+    int has = strstr(js, FINDING) != NULL;
+
+    fold_row(&fd_tt, &fd_why, has,
+             "NOT REACHED: no innerHTML record's source is the fragment's `slice(1)`, so the drive of sblate.js's "
+             "sbRender never reached its write tainted");
+    fold_row(&fr_tt, &fr_why, has && strstr(js, FIRED) != NULL,
+             "the candidate for sbRender's markup write fired no PoC: its baseline seed refused sblate.js");
+    fold_row(&ms_tt, &ms_why, has && !strstr(js, "\"/api/sbmiss\""),
+             "a run reached /api/sbmiss, so a seed's park read the nonce another member's chain rewrote and CSP "
+             "refused sblate.js");
+    const Probe rows[] = {
+        { "sb-found", fd_tt, "sbRender", SESS_EXPLORE, fd_why },
+        { "sb-fired", fr_tt, "sbRender", SESS_EXPLORE, fr_why, .gate = "sb-found" },
+        { "sb-seed-reads-baseline", ms_tt, "/api/sbmiss", SESS_EXPLORE, ms_why, .gate = "sb-found" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `scriptsrcmodule` document: an eval record rooted in the attacker's answer to the fragment's
    module script request, which fires when the module the attacker's server writes runs the breakout. */
 TF_UNIT void probes_scriptsrcmodule(const char *js, Probe *tab, int *n) {
@@ -41564,6 +41596,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_requestsink);
     PROBES_DOC(probes_scriptsrc);
     PROBES_DOC(probes_scriptsrccsp);
+    PROBES_DOC(probes_seedbase);
     PROBES_DOC(probes_scriptsrcmodule);
     PROBES_DOC(probes_scriptsrcimport);
     PROBES_DOC(probes_tuplegate);
