@@ -45,13 +45,16 @@ pub(super) struct AppContainer {
 }
 
 /// The AppContainer `role`'s program runs in: the network role's alone, holding the capabilities its TCP
-/// connect needs. Chromium's SetupAppContainerProfile grants its network service these two among others; the
-/// others reach Windows' own authentication and crypto services, which this network stack does not call.
+/// connect needs: registryRead, which sandbox_win.cc's SetupAppContainerProfile grants every profile (Winsock
+/// reads its catalog from the registry when a socket is made), and internetClient and
+/// privateNetworkClientServer, which it grants the network service among others; the others reach Windows' own
+/// authentication and crypto services and Chrome's install files, which this network stack does not use.
 pub(super) fn of(role: Role, program: &Path) -> Option<AppContainer> {
     match role {
         Role::Network => Some(AppContainer {
             package: package_sid(program),
             capabilities: vec![
+                named_capability("registryRead"),
                 capability(SECURITY_CAPABILITY_INTERNET_CLIENT),
                 capability(SECURITY_CAPABILITY_PRIVATE_NETWORK_CLIENT_SERVER),
             ],
@@ -73,6 +76,36 @@ fn capability(rid: i32) -> Vec<u8> {
         );
         *GetSidSubAuthority(p, 0) = SECURITY_CAPABILITY_BASE_RID as u32;
         *GetSidSubAuthority(p, 1) = rid as u32;
+    }
+    sid
+}
+
+/// winnt.h's SECURITY_CAPABILITY_APP_RID, the first sub-authority after the base of a named capability's SID.
+const CAPABILITY_APP_RID: u32 = 1024;
+
+/// The named capability `name`'s SID, as base/win/sid.cc's FromNamedCapability derives one that is not
+/// well-known: S-1-15-3-1024- and the eight 32-bit words of the SHA-256 of its upper-cased UTF-16LE name.
+fn named_capability(name: &str) -> Vec<u8> {
+    let upper: Vec<u8> = name
+        .to_ascii_uppercase()
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let digest = Sha256::digest(&upper);
+    let mut sid = vec![0u8; 8 + 4 * 10];
+    let p: PSID = sid.as_mut_ptr().cast();
+    // SAFETY: the buffer holds a SID of ten sub-authorities (8 bytes of header, 4 each), which this writes.
+    unsafe {
+        assert!(
+            InitializeSid(p, &SECURITY_APP_PACKAGE_AUTHORITY, 10) != 0,
+            "InitializeSid failed: {}",
+            last_error()
+        );
+        *GetSidSubAuthority(p, 0) = SECURITY_CAPABILITY_BASE_RID as u32;
+        *GetSidSubAuthority(p, 1) = CAPABILITY_APP_RID;
+        for (i, w) in digest.chunks_exact(4).enumerate() {
+            *GetSidSubAuthority(p, 2 + i as u32) = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        }
     }
     sid
 }
