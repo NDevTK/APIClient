@@ -566,6 +566,7 @@ static bool css_color_leaf_to_used(const lxb_css_value_color_t *c, const CssColo
         DCHECK(known, "lexbor's color() state kept a colour space CSS Color 4 §10.1 does not name");
         if (!known) return false;
         out->missing = 0u;
+        out->legacy_srgb = false;
         for (i = 0; i < 3; i++) css_color_component(out, i, fn->c[i], (fn->none & (1u << i)) != 0);
         out->a = fn->alpha;
         if (fn->none & (1u << 3)) out->missing |= CSS_COLOR_MISSING_ALPHA;
