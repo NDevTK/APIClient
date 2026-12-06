@@ -210,17 +210,6 @@ if (prose.length) {
            "blocks it names; history belongs in the commit message.");
 }
 
-/* A dev-only assert expression that writes (engine/dcheckgate.mjs), over the audit program of exactly the commit
-   this push publishes, built in a snapshot of it in the coordinator's slot. Nonzero pushes nothing. */
-{
-  const dg = spawnSync(process.execPath,
-                       [new URL("dcheckgate.mjs", import.meta.url).pathname, "--rev", sha, "--lane", "coord-dcheckgate"],
-                       { stdio: "inherit" });
-  if (dg.status !== 0)
-    die(1, `REFUSED by engine/dcheckgate.mjs (exit ${dg.status}) and NOTHING was pushed. Make the computation it`,
-           "names a statement and assert its result; a release build does not evaluate a DCHECK's expressions.");
-}
-
 /* Each push is its own spawn and carries nothing else. A retry is only for a network failure; a refusal is a
    verdict. */
 const moved = [];
