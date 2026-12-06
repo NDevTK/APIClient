@@ -636,7 +636,11 @@ static DocumentLoad *child_document_open(lxb_html_document_t *dom, const char *b
 {
     HtmlScriptingMode scripting = scripting_parser_mode(lxb_dom_interface_node(dom));
 
-    static const char EMPTY[] = "<!doctype html><html><head></head><body></body></html>";
+    /* HTML §7.3.2.1 "Creating browsing contexts": the initial about:blank Document's mode is "quirks" and its
+       tree is what "populate with html/head/body" appends, with no doctype. Chrome 155.0.8059.84 (headless, fresh
+       profile) agrees for a srcless iframe: doctype null, compatMode BackCompat, children html{head, body}. The
+       parse reaches both: no DOCTYPE token sets quirks mode (§13.2.6.4.1 'The "initial" insertion mode'). */
+    static const char EMPTY[] = "<html><head></head><body></body></html>";
     DocumentLoad *load;
 
     DCHECK(dom != NULL, "a child navigable's §7.5 load was opened with no Document");
