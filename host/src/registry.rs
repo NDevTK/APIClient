@@ -302,7 +302,7 @@ impl Registry {
         self.instances.get(&id).map_or_else(Vec::new, |i| {
             i.documents
                 .iter()
-                .filter(|d| matches!(d.navigable, Navigable::Child))
+                .filter(|d| matches!(d.navigable, Navigable::Child(_)))
                 .map(|d| d.record.name.clone())
                 .collect()
         })
