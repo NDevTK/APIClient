@@ -164,7 +164,7 @@
  * is that it is complete and in order, and nothing downstream could tell that list from a shorter document.
  *
  * NAMED RESIDUAL — THE KINDS CSS 2.1 §E.2's SUB-LISTS NAME AND THIS VOCABULARY STILL HAS NO WORD FOR.
- * WHAT IS NOT COVERED: every remaining item is an IMAGE, a DECORATION LINE or a SURFACE. CSS 2.1 §E.2's step
+ * Not covered: every remaining item is an image or a decoration line. CSS 2.1 §E.2's step
  * 1 is TWO items and only the first has a kind here, the second being "background image of element, over the
  * entire canvas, anchored at the origin that would be used if it was painted for the root element"; its step
  * 2 block arm is three marks in a fixed sequence — "background color of element", "background image of
@@ -175,9 +175,8 @@
  * rather than a mark. It is this kind for the elements whose contents are PIXELS: core/paint/box_paint.c's
  * `bp_replaced_content` is ONE producer under both of §E.2's two replaced-content items, so step 7.1 and step
  * 7.2.1's item 4 third arm append the same mark and the word this vocabulary was said to lack is
- * `DISPLAY_MARK_IMAGE`. THE SURFACE THAT REMAINS IS ONE REPLACED ELEMENT RATHER THAN A STEP: an `iframe`'s
- * replaced content is its child navigable's own rendering, which is a SECOND document's display list and not
- * a bitmap, and that is the only thing in either item this vocabulary still has no word for.
+ * `DISPLAY_MARK_IMAGE`; an `iframe`'s replaced content, its child navigable's own rendering, is
+ * `DISPLAY_MARK_SURFACE`.
  * WHAT THE NEXT DIFF BUILDS: the remaining items' PRODUCERS. The image MARK now exists and so does the
  * operand it wanted — an `<image>` that has become PIXELS — but only §E.2's REPLACED-CONTENT items produce
  * one, and they do it because HTML §4.8.4.3.5 "Updating the image data" already fetched an `img`'s bytes or
@@ -261,10 +260,13 @@ typedef enum {
                                     `path` names, painted in `color` and clipped to `rect` */
     DISPLAY_MARK_GRADIENT,       /* a css-images-4 §3 gradient's tiles, painted inside `rect` and its `radii`:
                                     the list's gradient `gradient` names */
-    DISPLAY_MARK_IMAGE           /* ONE image, composited into `rect`. CSS 2.1 §E.2 "Painting order" reaches an
+    DISPLAY_MARK_IMAGE,          /* ONE image, composited into `rect`. CSS 2.1 §E.2 "Painting order" reaches an
                                     image at four separate items and this is the ONE kind all four want — see
                                     the header's own paragraph for why the pixels are the LIST's and the mark
                                     carries an INDEX */
+    DISPLAY_MARK_SURFACE         /* an embedded surface: the child navigable `surface` names presents its
+                                    document's own rendering in `rect` (its container's content box), clipped
+                                    to `rect` and its inner `radii` (HTML §15.4.1 "Embedded content"'s iframe) */
 } DisplayMarkKind;
 
 /* CSS 2.1 §8.5.3 "Border style: 'border-top-style', 'border-right-style', 'border-bottom-style',
@@ -457,6 +459,9 @@ typedef struct {
     uint32_t          path;
     /* The GRADIENT kind's index into the list's own gradients. */
     uint32_t          gradient;
+    /* The SURFACE kind's child document (solver/world.h's document id, never 0): the active document of the
+       child navigable whose rendering the mark embeds, resolved when the list is composited, not when painted. */
+    uint32_t          surface;
 } DisplayMark;
 
 /* A SEQUENCE OF MARKS, in the order CSS 2.1 §E.2 "Painting order" offered them. A zeroed struct is a valid

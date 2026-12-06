@@ -128,6 +128,7 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_PAINT_DISPLAY_LIST_RASTER_H
 #define ENGINE_HOST_BROWSER_CORE_PAINT_DISPLAY_LIST_RASTER_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "core/css/css_length.h"
@@ -163,5 +164,21 @@ typedef struct {
    `count` IS REQUIRED for the reason the header gives, and is written even when nothing is drawn. */
 void display_list_raster(const DisplayList *dl, double device_px_per_css_px, RasterSurface *surface,
                          DisplayListRasterCount *count);
+
+/* Where a `DISPLAY_MARK_SURFACE`'s picture comes from, as Chromium's SurfaceAggregator resolves an embedded
+   surface when it composites rather than when the embedder paints. `picture` rasterizes child document `doc`'s
+   rendering at `s` device pixels per CSS pixel into `out`, which it initialises at the device origin and the
+   caller frees on every arm, and answers false where the child has no picture in this world. */
+typedef struct DisplaySurfaceSource DisplaySurfaceSource;
+struct DisplaySurfaceSource {
+    bool (*picture)(const DisplaySurfaceSource *src, uint32_t doc, double s, RasterSurface *out);
+    void *cx;
+};
+
+/* `display_list_raster` over a list that may embed surfaces, each resolved through `surfaces` and composited at
+   its mark's place in the order. `display_list_raster` is this with no source, for a list that holds none. */
+void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px,
+                                   const DisplaySurfaceSource *surfaces, RasterSurface *surface,
+                                   DisplayListRasterCount *count);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_DISPLAY_LIST_RASTER_H */

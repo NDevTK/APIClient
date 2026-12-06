@@ -43,6 +43,7 @@ static bool dl_kind_is_defined(DisplayMarkKind kind)
     case DISPLAY_MARK_PATH:
     case DISPLAY_MARK_GRADIENT:
     case DISPLAY_MARK_IMAGE:
+    case DISPLAY_MARK_SURFACE:
         return true;
     }
     return false;
@@ -81,6 +82,8 @@ static bool dl_colors_are_srgb(const DisplayMark *m)
     case DISPLAY_MARK_IMAGE:
     /* A gradient's colours are its stops', converted to sRGB per pixel by css_gradient_used_color_at. */
     case DISPLAY_MARK_GRADIENT:
+    /* A surface's colours are the child document's own frame's. */
+    case DISPLAY_MARK_SURFACE:
         return true;
     }
     return false;
@@ -107,6 +110,8 @@ static bool dl_alphas_are_in_range(const DisplayMark *m)
     case DISPLAY_MARK_IMAGE:
     /* A gradient's colours are its stops', converted to sRGB per pixel by css_gradient_used_color_at. */
     case DISPLAY_MARK_GRADIENT:
+    /* A surface's colours are the child document's own frame's. */
+    case DISPLAY_MARK_SURFACE:
         return true;
     }
     return false;
@@ -226,6 +231,8 @@ static bool dl_kind_has_rect(DisplayMarkKind kind)
     /* A path's rectangle is the clip of the SVG viewport it is drawn in, a gradient's its painting area. */
     case DISPLAY_MARK_PATH:
     case DISPLAY_MARK_GRADIENT:
+    /* A surface's rectangle is its container's content box, the child navigable's viewport. */
+    case DISPLAY_MARK_SURFACE:
         return true;
     case DISPLAY_MARK_GLYPH:
     case DISPLAY_MARK_GROUP_BEGIN:
@@ -565,6 +572,7 @@ static bool dl_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env, bo
     case DISPLAY_MARK_IMAGE:
     case DISPLAY_MARK_GRADIENT:
     case DISPLAY_MARK_PATH:
+    case DISPLAY_MARK_SURFACE:
         for (int k = 0; k < 4; k++) *env |= m->rect[k].env;
         r[0] = m->rect[0].px;
         r[1] = m->rect[1].px;
@@ -643,6 +651,7 @@ static void dl_track_groups(DisplayList *dl, size_t at)
     case DISPLAY_MARK_PATH:
     case DISPLAY_MARK_GRADIENT:
     case DISPLAY_MARK_IMAGE:
+    case DISPLAY_MARK_SURFACE:
         break;
     }
     if (dl->open_group == 0) return;
@@ -687,11 +696,14 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
            "than one an author wrote, and the border area it describes would extend OUTSIDE the box's border "
            "box");
     DCHECKF((mark->kind == DISPLAY_MARK_FILL_RECT || mark->kind == DISPLAY_MARK_BORDER ||
-             mark->kind == DISPLAY_MARK_GRADIENT) ? dl_radii_fit(mark)
+             mark->kind == DISPLAY_MARK_GRADIENT || mark->kind == DISPLAY_MARK_SURFACE) ? dl_radii_fit(mark)
                                                    : dl_radii_are_zero(mark),
             "a display mark of kind %d carries corner radii that are negative, non-finite or past §4.5's scaling "
             "for a %g x %g box, or radii on a kind that has no corners. used_value_border_radii_px derives them",
             (int)mark->kind, mark->rect[2].px, mark->rect[3].px);
+    DCHECKF((mark->kind == DISPLAY_MARK_SURFACE) == (mark->surface != 0),
+            "a display mark of kind %d names child document %u: a surface names the document it embeds and no "
+            "other kind names one", (int)mark->kind, mark->surface);
     DCHECKF(mark->kind == DISPLAY_MARK_GROUP_BEGIN ? mark->opacity >= 0.0 && mark->opacity < 1.0
                                                    : mark->opacity == 0.0,
             "a display mark of kind %d carries opacity %g: a group composites at an opacity in [0, 1), which "
@@ -826,6 +838,8 @@ CssEnvSet display_list_env(const DisplayList *dl)
            this engine models and contribute CSS_ENV_NONE, exactly as a colour does. What DOES move is the area
            it is composited into, and that is `rect`. */
         case DISPLAY_MARK_IMAGE:
+        /* A surface's lengths are its embedding's; the child's own ink is in the child's frame. */
+        case DISPLAY_MARK_SURFACE:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
             for (k = 0; k < 8; k++) env |= dl->v[i].radii[k / 2][k % 2].env;
             break;

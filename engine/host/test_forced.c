@@ -48732,6 +48732,90 @@ static void tf_dlr_pixel(const DisplayList *dl, double scale, int w, int h, int 
     raster_surface_free(&s);
 }
 
+/* A child's picture for the @SURFACE row: document 7 is a 40x30 opaque blue picture, document 9 has none. */
+static bool tf_surface_picture(const DisplaySurfaceSource *src, uint32_t doc, double s, RasterSurface *out)
+{
+    (void)src;
+    raster_surface_init(out, 0, 0);
+    if (doc == 9) return false;
+    CHECKF(doc == 7 && s == 1.0, "@SURFACE's source was asked for document %u at %g", doc, s);
+    raster_surface_init(out, 40, 30);
+    for (size_t k = 0; k < (size_t)40 * 30; k++) {
+        out->px[k * 4 + 2] = 0xff;
+        out->px[k * 4 + 3] = 0xff;
+    }
+    return true;
+}
+
+static void tf_surface_expect(const RasterSurface *s, int x, int y, int r, int g, int b, const char *why)
+{
+    uint8_t q[4];
+
+    raster_surface_get(s, x, y, q);
+    CHECKF(abs(q[0] - r) <= 1 && abs(q[1] - g) <= 1 && abs(q[2] - b) <= 1 && q[3] == 0xff,
+           "@SURFACE (%d, %d) is %u,%u,%u,%u, want %d,%d,%d: %s", x, y, q[0], q[1], q[2], q[3], r, g, b, why);
+}
+
+/* DISPLAY_MARK_SURFACE composited (core/paint/display_list_raster.h's embedding entry): the child's picture placed
+   at its content box, clipped to the content edge's curve, under the marks after it and inside its group. */
+TF_UNIT void display_list_surface_selftest(void)
+{
+    static const DisplaySurfaceSource SRC = { tf_surface_picture, NULL };
+    DisplayList dl;
+    DisplayMark m;
+    RasterSurface s;
+    DisplayListRasterCount c;
+
+    display_list_init(&dl);
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_FILL_RECT;
+    m.rect[2].px = m.rect[3].px = 60;
+    m.color = (CssColor){ .space = CSS_COLOR_SPACE_SRGB, .c = { 0, 128.0 / 255.0, 0 }, .a = 1 };
+    display_list_append(&dl, &m);
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_SURFACE;
+    m.surface = 7;
+    m.rect[0].px = m.rect[1].px = 10;
+    m.rect[2].px = 40;
+    m.rect[3].px = 30;
+    for (int k = 0; k < 8; k++) m.radii[k / 2][k % 2].px = 10;
+    display_list_append(&dl, &m);
+    m.surface = 9;   /* a child with no picture lays nothing */
+    display_list_append(&dl, &m);
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_FILL_RECT;
+    m.rect[0].px = 40;
+    m.rect[1].px = 30;
+    m.rect[2].px = m.rect[3].px = 20;
+    m.color = (CssColor){ .space = CSS_COLOR_SPACE_SRGB, .c = { 1, 0, 0 }, .a = 1 };
+    display_list_append(&dl, &m);
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_GROUP_BEGIN;
+    m.opacity = 0.5;
+    display_list_append(&dl, &m);
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_SURFACE;
+    m.surface = 7;
+    m.rect[1].px = 50;
+    m.rect[2].px = m.rect[3].px = 10;
+    display_list_append(&dl, &m);
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_GROUP_END;
+    display_list_append(&dl, &m);
+    display_list_seal(&dl);
+    raster_surface_init(&s, 60, 60);
+    display_list_raster_embedding(&dl, 1.0, &SRC, &s, &c);
+    CHECKF(c.marks == dl.n, "@SURFACE counted %zu of %zu marks", c.marks, dl.n);
+    tf_surface_expect(&s, 25, 25, 0, 0, 255, "the child's picture is not at its content box");
+    tf_surface_expect(&s, 10, 10, 0, 128, 0, "the picture is not clipped to the content edge's curve");
+    tf_surface_expect(&s, 5, 5, 0, 128, 0, "the picture reaches outside its content box");
+    tf_surface_expect(&s, 45, 35, 255, 0, 0, "a mark after the surface is not painted over it");
+    tf_surface_expect(&s, 5, 55, 0, 64, 128, "a surface inside a group is not composited at the group's opacity");
+    printf("@SURFACE marks=%zu spans=%zu pixels=%zu\n", c.marks, c.spans, c.pixels);
+    raster_surface_free(&s);
+    display_list_free(&dl);
+}
+
 /* core/paint/display_list_raster.h's ENTRY, over lists this file BUILDS — the one half of the road that
  * needs no realm, no document and no viewport, which is what makes the kind discrimination below something a
  * run can fail rather than something the header merely states.
@@ -56796,6 +56880,7 @@ int main(int argc, char **argv) {
        handed. It needs no realm either: the lists it rasterizes are ones this file states, which is what
        lets it separate the two FILL kinds by arithmetic rather than by a document. */
     display_list_raster_selftest();
+    display_list_surface_selftest();
     display_list_path_selftest();
     display_list_gradient_selftest();
     /* AND core/paint/display_list.h's GLYPH KIND all the way to pixels, immediately after the fill it goes

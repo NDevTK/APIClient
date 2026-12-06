@@ -895,6 +895,22 @@ typedef struct {
     size_t               pixels;
 } DlrImagePaint;
 
+
+/* Straight-alpha source-over of `src`, its alpha scaled by `coverage`, onto the pixel `q`. */
+static void dlr_over(uint8_t *q, const uint8_t *src, double coverage)
+{
+    double as = ((double)src[3] / 255.0) * coverage, keep, ao;
+
+    if (as <= 0.0) return;    /* a fully transparent source pixel changes no byte, whatever the coverage */
+    keep = ((double)q[3] / 255.0) * (1.0 - as);
+    ao = as + keep;
+    if (ao <= 0.0) { q[0] = q[1] = q[2] = q[3] = 0; return; }
+    q[0] = raster_surface_quantize((((double)src[0] / 255.0) * as + ((double)q[0] / 255.0) * keep) / ao);
+    q[1] = raster_surface_quantize((((double)src[1] / 255.0) * as + ((double)q[1] / 255.0) * keep) / ao);
+    q[2] = raster_surface_quantize((((double)src[2] / 255.0) * as + ((double)q[2] / 255.0) * keep) / ao);
+    q[3] = raster_surface_quantize(ao);
+}
+
 /* ONE RUN OF AN IMAGE, COMPOSITED. This is `raster_paint_span`'s job with a PER-PIXEL source instead of one
  * colour, and it is a second sink rather than a parameter on that one for the reason core/graphics/
  * raster_surface.h gives about keeping its own counters: a sink that sometimes read a colour and sometimes
@@ -955,7 +971,6 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
     for (i = 0; i < len; i++) {
         uint8_t *q = row + (size_t)i * 4;
         const uint8_t *src;
-        double as, keep, ad, ao;
         long sx, sy;
         uint32_t ex, ey;
 
@@ -984,16 +999,7 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
         image_orientation_source_pixel(p->orientation, bm->w, bm->h, (uint32_t)sx, (uint32_t)sy, &ex, &ey);
         src = bm->rgba + ((size_t)ey * (size_t)bm->w + (size_t)ex) * 4;
 
-        as = ((double)src[3] / 255.0) * coverage;
-        if (as <= 0.0) continue;    /* a fully transparent source pixel changes no byte, whatever the coverage */
-        ad = (double)q[3] / 255.0;
-        keep = ad * (1.0 - as);
-        ao = as + keep;
-        if (ao <= 0.0) { q[0] = q[1] = q[2] = q[3] = 0; continue; }
-        q[0] = raster_surface_quantize((((double)src[0] / 255.0) * as + ((double)q[0] / 255.0) * keep) / ao);
-        q[1] = raster_surface_quantize((((double)src[1] / 255.0) * as + ((double)q[1] / 255.0) * keep) / ao);
-        q[2] = raster_surface_quantize((((double)src[2] / 255.0) * as + ((double)q[2] / 255.0) * keep) / ao);
-        q[3] = raster_surface_quantize(ao);
+        dlr_over(q, src, coverage);
     }
 }
 
@@ -1246,6 +1252,73 @@ static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, 
     count->pixels += paint.pixels;
 }
 
+/* One surface mark's sampler: the child's picture placed with its pixel (0, 0) on device pixel (ox, oy). */
+typedef struct {
+    const RasterSurface *pic;
+    RasterSurface *surface;
+    int ox, oy;
+    size_t spans, pixels;
+} DlrSurfacePaint;
+
+static void dlr_surface_span(void *user, int y, int x, int len, double coverage)
+{
+    DlrSurfacePaint *p = (DlrSurfacePaint *)user;
+    const RasterSurface *s = p->surface, *pic = p->pic;
+    int py = y - p->oy;
+
+    CHECKF(y >= s->y && y - s->y < s->height && x >= s->x && len >= 1 && x - s->x <= s->width - len,
+           "a surface span outside the surface it is composited into: row %d, columns %d..%d of a %dx%d surface "
+           "at (%d, %d)", y, x, x + len - 1, s->width, s->height, s->x, s->y);
+    DCHECKF(coverage > 0.0 && coverage <= 1.0, "a surface span of coverage %g", coverage);
+    p->spans++;
+    if (s->px == NULL || py < 0 || py >= pic->height) return;
+    for (int i = 0; i < len; i++) {
+        int px = x + i - p->ox;
+
+        if (px < 0 || px >= pic->width) continue;
+        dlr_over(raster_surface_at(s, x + i, y), raster_surface_at(pic, px, py), coverage);
+        p->pixels++;
+    }
+}
+
+/* An embedded surface (HTML §15.4.1 "Embedded content"'s iframe): the child navigable's picture, its origin on
+   the device pixel nearest the content box's corner, as Blink snaps a frame's paint offset, clipped to the
+   content box's curve (css-backgrounds-3 §4.3 "Corner Clipping": replaced content clips to the content edge). */
+static void dlr_surface(const DisplayMark *m, double s, const DisplaySurfaceSource *src, RasterSurface *surface,
+                        DisplayListRasterCount *count)
+{
+    DlrRRect b = dlr_mark_rrect(m, s);
+    DlrSurfacePaint paint;
+    RasterSurface pic;
+    RasterPath p;
+    RasterEdges e;
+    size_t nspans;
+
+    DCHECKF(src != NULL, "display mark for child document %u embeds a surface in a list rasterized with no "
+                         "surface source; rasterize it through display_list_raster_embedding", m->surface);
+    if (src == NULL || !(b.x1 > b.x0) || !(b.y1 > b.y0)) return;
+    if (!src->picture(src, m->surface, s, &pic)) {
+        raster_surface_free(&pic);
+        return;
+    }
+    DCHECKF(pic.x == 0 && pic.y == 0, "child document %u's picture lies at (%d, %d), not the device origin",
+            m->surface, pic.x, pic.y);
+    paint = (DlrSurfacePaint){ &pic, surface, (int)lround(b.x0), (int)lround(b.y0), 0, 0 };
+    raster_path_init(&p);
+    dlr_rrect_contour(&p, &b);
+    raster_edges_init(&e);
+    raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
+    nspans = raster_fill(&e, RASTER_FILL_NONZERO, surface->x, surface->y, surface->width, surface->height,
+                         dlr_surface_span, &paint);
+    DCHECKF(nspans == paint.spans, "a surface fill emitted %zu runs and the sampler received %zu", nspans,
+            paint.spans);
+    raster_edges_free(&e);
+    raster_path_free(&p);
+    raster_surface_free(&pic);
+    count->spans += paint.spans;
+    count->pixels += paint.pixels;
+}
+
 /* Whether device box `b` (x0, y0, x1, y1), clipped to `target`, lies on `layer`. */
 static bool dlr_ink_within(const double b[4], const RasterSurface *target, const RasterSurface *layer)
 {
@@ -1287,6 +1360,13 @@ static void dlr_group_surface(const DisplayMark *m, double s, const RasterSurfac
 
 void display_list_raster(const DisplayList *dl, double device_px_per_css_px, RasterSurface *surface,
                          DisplayListRasterCount *count)
+{
+    display_list_raster_embedding(dl, device_px_per_css_px, NULL, surface, count);
+}
+
+void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px,
+                                   const DisplaySurfaceSource *surfaces, RasterSurface *surface,
+                                   DisplayListRasterCount *count)
 {
     /* css-color-4 §3.3's offscreen images, one per open group, innermost last, each bounded by its group's
        bounds within the surface it composites into. A mark draws into the innermost open group, else into
@@ -1383,6 +1463,10 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
             break;
         case DISPLAY_MARK_GRADIENT:
             dlr_gradient(m, dl, s, dst, count);
+            count->marks++;
+            break;
+        case DISPLAY_MARK_SURFACE:
+            dlr_surface(m, s, surfaces, dst, count);
             count->marks++;
             break;
         }

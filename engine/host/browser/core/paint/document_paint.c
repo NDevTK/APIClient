@@ -14,12 +14,14 @@
 #include "core/dom/document.h"
 #include "core/encoding/encoding.h"
 #include "core/frame/viewport.h"
+#include "core/frame/window_proxy.h"
 #include "core/graphics/raster_surface.h"
 #include "core/layout/layout_job.h"
 #include "core/paint/box_paint.h"
 #include "core/paint/display_list.h"
 #include "core/paint/display_list_raster.h"
 #include "core/paint/document_paint.h"
+#include "core/paint/painted_frame.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 #include "core/dom/flat_tree.h"
 #include "quickjs.h"
@@ -261,6 +263,29 @@ const DisplayList *document_paint_list(const DocumentPaintFrame *f)
     return &f->dl;
 }
 
+/* A same-instance child navigable's picture: the frame its own step 22 last published in the running world,
+   rasterized at the embedder's ratio. A container document is ordered before its children in HTML §8.1.7.3
+   update the rendering step 2, so the child's frame is read here, at the composite, and not copied at the
+   embedder's paint, which would show the child's previous frame. A document no longer active in this world (a
+   navigation replaced it or §7.5.10 destroyed it since the embedder painted) has no picture to show. */
+static bool dp_surface_picture(const DisplaySurfaceSource *src, uint32_t doc, double s, RasterSurface *out)
+{
+    const DocumentPaintFrame *cf;
+    DisplayListRasterCount rc;
+    int w, h;
+
+    raster_surface_init(out, 0, 0);
+    if (window_proxy_document_state(doc) != WP_DOC_ACTIVE) return false;
+    cf = painted_frame_last(window_proxy_realm_of_document(doc));
+    if (cf == NULL || !cf->region) return false;
+    display_list_raster_region_size(cf->rect, s, &w, &h);
+    raster_surface_init(out, w, h);
+    if (cf->walked) display_list_raster_embedding(&cf->dl, s, src, out, &rc);
+    return true;
+}
+
+static const DisplaySurfaceSource DP_SURFACES = { dp_surface_picture, NULL };
+
 bool document_paint_raster(const DocumentPaintFrame *f, RasterSurface *out, DocumentPaintCount *count)
 {
     DisplayListRasterCount rc;
@@ -276,7 +301,7 @@ bool document_paint_raster(const DocumentPaintFrame *f, RasterSurface *out, Docu
     count->complete = f->complete;
     count->elements = f->elements;
     if (f->walked) {
-        display_list_raster(&f->dl, f->dpr, out, &rc);
+        display_list_raster_embedding(&f->dl, f->dpr, &DP_SURFACES, out, &rc);
         count->marks = rc.marks;
         count->spans = rc.spans;
         count->pixels = rc.pixels;

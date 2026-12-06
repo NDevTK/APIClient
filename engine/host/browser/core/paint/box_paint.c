@@ -26,8 +26,10 @@
 #include "core/dom/element_scroll_position.h"
 #include "core/dom/element_view.h"
 #include "core/frame/viewport.h"
+#include "core/frame/window_proxy.h"
 #include "core/html/html_canvas_element.h" /* canvas_bitmap_get — HTML §15.4.1's "the contents of such
                                               elements are the element's bitmap, if any" */
+#include "core/html/html_iframe.h"    /* iframe_navigable — HTML §4.8.5's content navigable */
 #include "core/html/html_image.h"    /* html_image_bitmap — CSS 2.1 §E.2's "the replaced content", for
                                         an `img` */
 #include "core/html/image_input_type.h"   /* image_input_bitmap — an Image Button's image */
@@ -932,6 +934,42 @@ static bool bp_replaced_canvas(BpState *st, lxb_dom_element_t *el)
     return true;
 }
 
+/* HTML §15.4.1 "Embedded content": "The iframe element is expected to be treated as a replaced element", its
+ * contents its content navigable's rendering. The mark embeds that navigable's active document in the content
+ * box, clipped to the content edge's curve (css-backgrounds-3 §4.3 "Corner Clipping"); the composite reads the
+ * child's own frame. An iframe with no content navigable in this flow (removed, or never connected to a document
+ * with a browsing context) represents nothing. */
+static bool bp_replaced_iframe(BpState *st, lxb_dom_element_t *el)
+{
+    JSValue wrapper = element_wrap(st->ctx, el), proxy;
+    DisplayMark mark;
+    CssPx rect[4];
+
+    if (JS_IsNull(wrapper) || !iframe_has_navigable(st->ctx, wrapper)) {
+        JS_FreeValue(st->ctx, wrapper);
+        bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
+        return true;
+    }
+    proxy = iframe_navigable(st->ctx, wrapper);
+    JS_FreeValue(st->ctx, wrapper);
+    DCHECK(window_proxy_is(proxy), "an iframe with a content navigable answered no WindowProxy for it");
+    if (window_proxy_is_remote(proxy)) {
+        JS_FreeValue(st->ctx, proxy);
+        bp_decline(st, BOX_PAINT_DECLINE_UNBUILT_REPLACED);
+        return true;
+    }
+    memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
+    mark.kind = DISPLAY_MARK_SURFACE;
+    mark.surface = window_proxy_doc(proxy);
+    JS_FreeValue(st->ctx, proxy);
+    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
+    bp_radii(el, rect, &mark);
+    bp_clip_to_area(el, rect, 2, &mark);
+    display_list_append(st->out, &mark);
+    return true;
+}
+
 /* CSS 2.1 §E.2 "Painting order"'s TWO "the replaced content, atomically" ITEMS, WHICH ARE ONE PRODUCER UNDER
  * TWO STEPS — its step 7.1, "If the element is a block-level replaced element, then: the replaced content,
  * atomically", and the third arm of its step 7.2.1 item 4, "For inline-level replaced elements: the replaced
@@ -975,22 +1013,11 @@ static bool bp_replaced_canvas(BpState *st, lxb_dom_element_t *el)
  * the walk and keeps the prefix, and an image nobody fetched is not that — it is a box that contributed no
  * ink, exactly as a `background-color: transparent` does.
  *
- * Named residual: three of the seven replaced elements contribute no ink, as follows.
- * WHAT IS NOT COVERED: an `iframe`'s replaced content is its child navigable's own rendering, which is a
- * SURFACE composed from a SECOND document's display list and is the one thing in this paragraph that
- * core/paint/display_list.h genuinely has no kind for. A `video`'s is HTML §15.4.1's "When a video element
- * represents a poster frame or frame of video", and this agent has neither a poster fetch nor a frame source,
- * so no video represents one. An `embed`'s is a plugin, and this agent has none.
- * WHAT THE NEXT DIFF BUILDS: the `video` arm, because it is the only one of the three whose operand is
- * already a road this engine has — HTML §4.8.8 "The video element"'s `poster` attribute names an IMAGE, so
- * its pixels come through the same §4.8.4.3 "Processing model" fetch an `img`'s do and the arm is
- * `bp_replaced_image` under a different address. The `iframe` arm waits on a cross-document surface and the
- * `embed` arm on nothing this agent will have.
- * HOW ITS ABSENCE WOULD SHOW: a document whose only content is an `<iframe>`, a `<video poster>` or an
- * `<embed>` paints its borders and its background and nothing inside them, so the display list's mark count
- * is that box's chrome alone — which `box_paint_begin`'s census's offer count beside it is what separates
- * from a walk that never reached the box.
- * RETIREMENT: this record loses a clause as each arm lands, and goes when every arm below composites. */
+ * Named residual. Not covered: a `video`'s poster frame or frame of video (HTML §15.4.1 "Embedded content"),
+ * an `embed`'s plugin, and an `iframe` whose child navigable's document another instance holds. Next diff builds
+ * the cross-instance surface: its mark, the instance's picture split into layers around it, and the zone
+ * compositing the child instance's picture there. Absence shows as: such an element painting its border and
+ * background and nothing inside, its offer declined `BOX_PAINT_DECLINE_UNBUILT_REPLACED`. */
 static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
@@ -1004,11 +1031,10 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
     if (lxb_html_tree_node_is(n, LXB_TAG_IMG)) return bp_replaced_image(st, el);
     if (lxb_html_tree_node_is(n, LXB_TAG_CANVAS)) return bp_replaced_canvas(st, el);
     if (lxb_html_tree_node_is(n, LXB_TAG_INPUT)) return bp_replaced_image(st, el);
-    /* THE THREE THAT REPRESENT NOTHING THIS AGENT CAN COMPOSITE — see the residual above for which sentence
-       makes each of them empty. They are spelled out rather than folded into the tail so that the tail stays
-       a statement about `replaced_element_of` growing a row. */
-    if (lxb_html_tree_node_is(n, LXB_TAG_IFRAME) || lxb_html_tree_node_is(n, LXB_TAG_VIDEO)
-        || lxb_html_tree_node_is(n, LXB_TAG_EMBED)) {
+    if (lxb_html_tree_node_is(n, LXB_TAG_IFRAME)) return bp_replaced_iframe(st, el);
+    /* The two that represent nothing this agent can composite (the residual above). They are spelled out rather
+       than folded into the tail so that the tail stays a statement about `replaced_element_of` growing a row. */
+    if (lxb_html_tree_node_is(n, LXB_TAG_VIDEO) || lxb_html_tree_node_is(n, LXB_TAG_EMBED)) {
         bp_decline(st, BOX_PAINT_DECLINE_UNBUILT_REPLACED);
         return true;
     }
