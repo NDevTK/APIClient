@@ -1573,6 +1573,14 @@ static bool link_stylesheet_steps_2_3(JSContext *realm, JSValueConst el, lxb_dom
 
 /* STEP 5 — "Otherwise, fire an event named error at el." — and STEP 7, "Unblock rendering on el". STEP 6 is
    the script-blocking style sheet set, not modelled. */
+/* §4.2.4's delay for a stylesheet: "the element must delay the load event of the element's node document until
+   all the attempts to fetch and process the linked resource and its critical subresources are complete".
+   `token` is the delivery's datum link_stylesheet raised, lowered by each of the process steps' exits. */
+static void link_stylesheet_delay_end(JSContext *ctx, JSValueConst token)
+{
+    if (!JS_IsNull(token)) document_load_event_delay_lower(ctx, JS_DupValue(ctx, token));
+}
+
 static void link_stylesheet_failed(JSContext *ctx, JSValueConst el, lxb_dom_element_t *elem)
 {
     link_queue_fire(ctx, el, "error", TASK_SOURCE_NOT_A_TASK);   /* §4.6.8.23 step 5, a bare fire */
@@ -1609,6 +1617,7 @@ static JSValue link_stylesheet_refused(JSContext *ctx, JSValueConst this_val, in
            "a refused stylesheet request was delivered something other than the network error — "
            "link_fetch_request calls this with the host's null and nothing else");
     if (link_stylesheet_steps_2_3(realm, func_data[0], elem)) link_stylesheet_failed(ctx, func_data[0], elem);
+    link_stylesheet_delay_end(ctx, func_data[2]);
     return JS_UNDEFINED;
 }
 
@@ -1755,12 +1764,14 @@ static int link_sheet_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
         if (!link_stylesheet_steps_2_3(realm, el, elem)) {
             if (have_mime) mime_type_free(&mt);
             JS_FreeValue(ctx, body);
+            link_stylesheet_delay_end(ctx, JS_StepClosureData(&s->hdr, 2));
             return JS_STEP_DONE;
         }
         if (!success) {
             if (have_mime) mime_type_free(&mt);
             JS_FreeValue(ctx, body);
             link_stylesheet_failed(ctx, el, elem);
+            link_stylesheet_delay_end(ctx, JS_StepClosureData(&s->hdr, 2));
             return JS_STEP_DONE;
         }
         /* STEP 4 — "If success is true: Create a CSS style sheet with the following properties …" */
@@ -1840,6 +1851,7 @@ static int link_sheet_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
        statement of the script that appended it. */
     link_queue_fire(ctx, el, "load", TASK_SOURCE_NOT_A_TASK);   /* §4.6.8.23 fires BARE */
     render_blocking_unblock(elem);   /* STEP 7; STEP 6 is the script-blocking set, not modelled */
+    link_stylesheet_delay_end(ctx, JS_StepClosureData(&s->hdr, 2));
     return JS_STEP_DONE;
 }
 
@@ -1948,10 +1960,16 @@ static void link_stylesheet(JSContext *ctx, lxb_dom_element_t *el, bool by_parse
        render-blocking when its node document's parser created it; the parser's own act stands at el. */
     if (link_parser_created(ctx, wrap) && link_media_matches(ctx, el))
         render_blocking_block(el, by_parser ? lxb_dom_interface_node(el) : NULL);
-    link_fetch_request(ctx, el, wrap, abs, "style", CSP_PARSER_METADATA_EMPTY,
-                       cors_potential_request_credentials(cors_settings_attribute_state(el)),
-                       cors_potential_request_mode(cors_settings_attribute_state(el)),
-                       link_stylesheet_refused, g_sheet_stepid, JS_UNDEFINED);
+    {
+        /* §4.2.4's delay, carried to the process steps as the delivery's datum. */
+        JSValue delay = document_load_event_delay_raise(ctx, lxb_dom_interface_node(el));
+
+        link_fetch_request(ctx, el, wrap, abs, "style", CSP_PARSER_METADATA_EMPTY,
+                           cors_potential_request_credentials(cors_settings_attribute_state(el)),
+                           cors_potential_request_mode(cors_settings_attribute_state(el)),
+                           link_stylesheet_refused, g_sheet_stepid, delay);
+        JS_FreeValue(ctx, delay);
+    }
     JS_FreeValue(ctx, wrap);
     free(abs);
 }

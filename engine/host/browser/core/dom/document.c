@@ -3321,12 +3321,10 @@ int document_lifecycle_step(JSContext *ctx)
            cannot express. A `script` element's own delaying-the-load-event flag is not a source here: it is set
            only while the element is fetching, and a fetching script is on one of the lists step 7 or step 9
            waits for until it has run.
-           Named residual. Not covered: the link element's external resources (§4.2.4 "the element must delay the
-           load event of the element's node document until all the attempts to fetch and process the linked
-           resource and its critical subresources are complete"), the media elements' §4.8.11.5 "Loading the
-           media resource" delaying-the-load-event flag, and the fonts Chrome 155 also waits for. Next diff
-           builds: each as a document_load_event_delay_raise its own component holds. How its absence would show:
-           a document reaching `load` before such an element finished. */
+           Named residual. Not covered: the media elements' §4.8.11.5 "Loading the media resource"
+           delaying-the-load-event flag, and the font loads Chrome 155 also waits for. Next diff builds: each as
+           a document_load_event_delay_raise its own component holds. How its absence would show: a document
+           reaching `load` while a media element selects its resource or a font it uses is loading. */
         /* Step 9, the spin over the two as-soon-as-possible lists, asked before step 10's. */
         if (document_readiness(realm) == 1 && document_dcl_queued(realm) && !ready_flag(realm, "load") &&
             !engine_document_load_scripts_held(document_doc(realm)) &&

@@ -1038,6 +1038,7 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/img/ld2.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
     { "https://x.test/img/ld3.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
     { "https://x.test/data/ld.txt", "text/plain", "d" },
+    { "https://x.test/sheet/ld.css", "text/css", "p { color: green }" },
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-s.json", "application/json", JSONREST_BODY },
@@ -34134,18 +34135,19 @@ TF_UNIT void probes_lochashset(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `loaddelay` document (fixture/loaddelay.h): in the observed run each image's `load` listener ran
-   before the window's, because HTML §13.2.7 step 10 waits for the image fetches. */
+/* The rows of the `loaddelay` document (fixture/loaddelay.h): in the observed run each element's `load` listener ran
+   before the window's, because HTML §13.2.7 step 10 waits for the images' and the stylesheet's fetches. */
 TF_UNIT void probes_loaddelay(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *param, *what; } img[] = {
         { "loaddelay-img", "a", "the markup <img>" },
         { "loaddelay-new-image", "b", "the `new Image()`" },
         { "loaddelay-image-button", "c", "the Image Button" },
+        { "loaddelay-link-stylesheet", "d", "the stylesheet <link>" },
     };
-    Probe rows[3];
-    static char why[3][256];
+    Probe rows[4];
+    static char why[4][256];
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         const char *w = NULL; int tt = 1;
 
         fold_row(&tt, &w, !!strstr(js, "\"/api/ldload"),
@@ -34155,7 +34157,7 @@ TF_UNIT void probes_loaddelay(const char *js, Probe *tab, int *n) {
         fold_row(&tt, &w, param_value_only_observed(js, "/api/ldload", img[i].param, "1"), why[i]);
         rows[i] = (Probe){ img[i].row, tt, "/api/ldload", SESS_EXPLORE, w };
     }
-    probes_append(tab, n, rows, 3);
+    probes_append(tab, n, rows, 4);
 }
 
 /* The row of the `lochashbail` document (fixture/lochashbail.h): HTML §7.2.4's hash setter step 8 over a reply's

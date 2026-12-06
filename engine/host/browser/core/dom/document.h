@@ -213,11 +213,12 @@ bool     document_parse_stopped(JSContext *realm);
 bool document_dcl_queued(JSContext *ctx);
 
 /* What HTML §13.2.7 "The end" step 10 waits for ("until there is nothing that delays the load event") from an
-   element whose fetch must delay the load event of its node document (§4.8.4.3.5's image, §4.10.5.1.19's Image Button). One count per Document,
-   in the running timeline, as Blink's Document::IncrementLoadEventDelayCount. `raise` counts one delay against
-   `node`'s node document and returns a token (owned): that Document's object, or JS_NULL for a document that is
-   no navigable's active document, which has no load event to delay. `lower` takes back one token `raise` returned
-   (not JS_NULL), consuming it; each token is lowered once, where the source's fetch ends. */
+   element whose fetch must delay the load event of its node document: §4.8.4.3.5's image, §4.10.5.1.19's Image
+   Button, §4.2.4's link. One count per Document, in the running timeline, as Blink's
+   Document::IncrementLoadEventDelayCount. `raise` counts one delay against `node`'s node document and returns a
+   token (owned): that Document's object, or JS_NULL for a document that is no navigable's active document, which
+   has no load event to delay. `lower` takes back one token `raise` returned (not JS_NULL), consuming it; each
+   token is lowered once, where the source's fetch ends. */
 JSValue document_load_event_delay_raise(JSContext *ctx, const lxb_dom_node_t *node);
 void    document_load_event_delay_lower(JSContext *ctx, JSValue token);
 
