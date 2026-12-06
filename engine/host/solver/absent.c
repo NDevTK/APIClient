@@ -774,11 +774,11 @@ static int ns_member_written(JSContext *ctx, JSValueConst holder, JSAtom name, c
    JSConcolicHooks.present's contract says which base the engine asks about.
    Membership is js_publish_document_member's: any container an inline script built and left reachable from
    the global, which includes a record an inline script keeps as its own working state, so a comparison over a
-   value this run computed forks. Whether an inline reader should be off the channel is open. Two inline
-   scripts of one document, one writing `window.__FLAGS={admin:false}` and the next reading it, is an ordinary
-   server-rendered shape that must stay on it. flow_dyn_kind cannot decide it either: it describes the
-   top-level program, and a bundle function called from an inline program would read as inline. The reader's
-   JS_EVAL_FLAG_INLINE_SCRIPT is the discriminator, and only the engine holds it. */
+   value this run computed forks. Such records stay on the channel because an inline script's top-level
+   record is how a server-rendered app injects per-user state (`window.__INITIAL_STATE__ = {...}`), and exploring
+   its values with the literal as the held example is what lets a logged-out run reach the logged-in surface. A
+   record of page constants costs forks, but a fork over a value the observed state holds is not an assumption,
+   so it is priced as the observed world; every Web API taking a dictionary built from one carries unknowns. */
 JSValue absent_present_hook(JSContext *ctx, JSValueConst holder, JSAtom name, JSValueConst value)
 {
     const char *s = ns_key_str(ctx, name);
