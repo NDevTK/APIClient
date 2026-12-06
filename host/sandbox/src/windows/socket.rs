@@ -7,7 +7,7 @@ use std::os::windows::io::IntoRawSocket;
 
 use windows_sys::Win32::Networking::WinSock::{
     FROM_PROTOCOL_INFO, INVALID_SOCKET, SOCKET, WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED,
-    WSADuplicateSocketW, WSAGetLastError, WSAPROTOCOL_INFOW, WSASocketW,
+    WSADATA, WSADuplicateSocketW, WSAGetLastError, WSAPROTOCOL_INFOW, WSASocketW, WSAStartup,
 };
 
 pub(crate) type RawSocket = std::os::windows::io::RawSocket;
@@ -56,7 +56,22 @@ pub(crate) fn read_receiving(
     r.read(buf)
 }
 
+/// Winsock initialized for this process, version 2.2, once: WSASocketW refuses a process that has not
+/// (WSANOTINITIALISED), and a receiver need not link anything else that does. WSAStartup counts its callers,
+/// so another library's own startup and cleanup leave this one standing; it is never cleaned up.
+fn winsock() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        // SAFETY: a zeroed WSADATA is valid output storage.
+        let mut data: WSADATA = unsafe { std::mem::zeroed() };
+        // SAFETY: a writable WSADATA.
+        let rc = unsafe { WSAStartup(0x0202, &mut data) };
+        assert!(rc == 0, "WSAStartup failed: Winsock error {rc}");
+    });
+}
+
 pub(crate) fn take(_inbox: &mut Inbox, bytes: &[u8]) -> RawSocket {
+    winsock();
     assert!(
         bytes.len() == INFO,
         "a socket handed to a Windows process carries its {INFO}-byte WSAPROTOCOL_INFOW, and this one {}",
