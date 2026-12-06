@@ -78,7 +78,7 @@ use crate::surface_list::{Acted, SurfaceList};
 use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
-use apiclient_view::surface::{PassiveOutcome as ViewOutcome, PassiveRow};
+use apiclient_view::surface::{Feed, PassiveOutcome as ViewOutcome, PassiveRow};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
@@ -462,13 +462,13 @@ struct PanelView {
 }
 
 impl PanelView {
-    /// The list's state handed to the panel thread while the panel is open.
-    fn show(&self) {
+    /// The list's state, a detail read from `feed`, handed to the panel thread while the panel is open.
+    fn show(&self, feed: &Feed) {
         if self.open {
             // The panel thread ends only when the zone drops its end.
             let _ = self.link.to.send(ChromeInput::State(Panel {
                 slots: self.link.slots,
-                state: self.list.view(self.link.slots),
+                state: self.list.view(self.link.slots, feed),
             }));
         }
     }
@@ -519,11 +519,11 @@ impl PageView {
 
     /// The solver panel opened or closed: the window docks it, the toolbar's toggle shows it, and an opened panel
     /// is handed the list.
-    fn toggle_panel(&mut self) {
+    fn toggle_panel(&mut self, feed: &Feed) {
         let p = &mut self.panel;
         p.open = !p.open;
         (p.link.layout)(p.open);
-        p.show();
+        p.show(feed);
         self.shown.panel_open = p.open;
         self.show_state();
     }
@@ -1432,7 +1432,7 @@ impl Session {
                 // Chromium binds F12 to the developer tools' toggle, which the browser handles before the page or
                 // the omnibox (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 155.0.8059.84);
                 // the solver panel stands where the developer tools dock.
-                PersonAct::Key(ref k) if k == "F12" => v.toggle_panel(),
+                PersonAct::Key(ref k) if k == "F12" => v.toggle_panel(self.store.feed()),
                 PersonAct::Text(_) | PersonAct::Key(_) => typed = v.edit(&act).or(typed),
             }
         }
@@ -1443,10 +1443,11 @@ impl Session {
         }
         let v = self.view.as_mut().expect("tested above");
         let panel: Vec<_> = v.panel.link.intents.try_iter().collect();
+        let feed = self.store.feed();
         for (intent, _, seen) in panel {
             match v.panel.list.act(intent, &seen, v.panel.link.slots) {
-                Ok(Acted::Changed) => v.panel.show(),
-                Ok(Acted::Close) if v.panel.open => v.toggle_panel(),
+                Ok(Acted::Changed) => v.panel.show(feed),
+                Ok(Acted::Close) if v.panel.open => v.toggle_panel(feed),
                 Ok(Acted::Close) => {}
                 Err(why) => eprintln!(
                     "[host] @PANELREFUSED {}",
@@ -1455,14 +1456,14 @@ impl Session {
             }
         }
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
-        if v.panel.list.fold(self.store.feed()) {
+        if v.panel.list.fold(feed) {
             let (records, findings) = v.panel.list.counts();
             if (records, findings) != (v.shown.records, v.shown.findings) {
                 v.shown.records = records;
                 v.shown.findings = findings;
                 v.show_state();
             }
-            v.panel.show();
+            v.panel.show(feed);
         }
         if let Some(address) = typed {
             let v = self.view.as_mut().expect("tested above");
@@ -1544,7 +1545,7 @@ impl Session {
                     v.show_state();
                 }
             }
-            Intent::Panel => v.toggle_panel(),
+            Intent::Panel => v.toggle_panel(self.store.feed()),
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
             // Chromium's reload button reloads bypassing the cache when Shift or Control is held
             // (chrome/browser/ui/views/toolbar/reload_button.cc, 155.0.8059.84), and validates otherwise.

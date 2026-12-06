@@ -3,6 +3,7 @@
 //! class and the computed facts the person turned on, sorted by the column they chose, and shown from a scroll
 //! offset the zone owns. The list holds only the rows the filters pass, ordered, and is updated per change, so a
 //! fold costs the changes and a view the rows before the offset plus the slots, never a sort of the whole list.
+//! A selected record's detail is read from the feed's row at each view, so it shows the record as it stands.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
@@ -13,7 +14,10 @@ use apiclient_view::surface::{
     Row, RowKey, Verification,
 };
 
-use crate::panel_document::{CLASSES, FACTS, Fact, PanelIntent, PanelState, RowView, SORTS, Sort};
+use crate::panel_document::{
+    self, CLASSES, Detail, FACTS, Fact, PanelIntent, PanelState, RowView, SORTS, Sort,
+};
+use crate::record_detail;
 
 type Key = (String, Identity);
 
@@ -74,6 +78,9 @@ pub struct SurfaceList {
     list: BTreeSet<Place>,
     first: usize,
     selected: Option<Key>,
+    /// Whether the selected record's detail is shown in place of the list, and its first line in view.
+    detail: bool,
+    detail_first: usize,
 }
 
 impl Default for SurfaceList {
@@ -90,6 +97,8 @@ impl Default for SurfaceList {
             list: BTreeSet::new(),
             first: 0,
             selected: None,
+            detail: false,
+            detail_first: 0,
         }
     }
 }
@@ -385,7 +394,10 @@ impl SurfaceList {
                     };
                     self.put(key, r);
                 }
-                None if self.selected.as_ref() == Some(&key) => self.selected = None,
+                // A removed record's detail stays open, saying it has gone, until the person leaves it.
+                None if self.selected.as_ref() == Some(&key) && !self.detail => {
+                    self.selected = None
+                }
                 None => {}
             }
         }
@@ -406,8 +418,34 @@ impl SurfaceList {
         )
     }
 
-    /// The panel's state with `slots` row slots.
-    pub fn view(&self, slots: usize) -> PanelState {
+    /// The selected record's detail from its row in `feed`, the window of it from its offset in `n` lines.
+    fn detail(&self, feed: &Feed, n: usize) -> Option<Detail> {
+        if !self.detail {
+            return None;
+        }
+        let (p, i) = self
+            .selected
+            .as_ref()
+            .expect("a detail is shown of the selected record");
+        let row = feed.get(&RowKey::Record(p.clone(), *i));
+        let lines = row.map(record_detail::lines).unwrap_or_default();
+        // The list may not have folded the feed's latest change yet; the identity titles the detail meanwhile.
+        let title = self.records.get(&(p.clone(), *i)).map_or_else(
+            || i.to_string(),
+            |r| format!("{} {}", r.view.method, r.view.address),
+        );
+        let first = self.detail_first.min(lines.len().saturating_sub(1));
+        Some(Detail {
+            title,
+            total: lines.len(),
+            lines: lines.into_iter().skip(first).take(n).collect(),
+            first,
+            gone: row.is_none(),
+        })
+    }
+
+    /// The panel's state with `slots` row slots, a selected record's detail read from `feed`.
+    pub fn view(&self, slots: usize, feed: &Feed) -> PanelState {
         let rows: Vec<RowView> = self
             .list
             .iter()
@@ -432,18 +470,47 @@ impl SurfaceList {
             selected,
             first: self.first,
             total: self.list.len(),
+            detail: self.detail(feed, panel_document::lines(slots)),
         }
     }
 
     /// The person's `intent` on the panel that showed `seen` in `slots` slots, validated against it: a slot
-    /// names the record it showed, and a pager acts only where the shown state enabled it. A refusal says why.
+    /// names the record it showed, and a pager acts only where the shown state enabled it, on the view it
+    /// showed. A refusal says why.
     pub fn act(
         &mut self,
         intent: PanelIntent,
         seen: &PanelState,
         slots: usize,
     ) -> Result<Acted, String> {
+        let list_shown = seen.detail.is_none();
         match intent {
+            PanelIntent::Class(_)
+            | PanelIntent::Fact(_)
+            | PanelIntent::Sort(_)
+            | PanelIntent::Row(_)
+                if !list_shown =>
+            {
+                return Err("the panel showed a detail, not the list".to_owned());
+            }
+            PanelIntent::List if list_shown => {
+                return Err("the panel showed the list".to_owned());
+            }
+            PanelIntent::List => self.detail = false,
+            PanelIntent::PageUp | PanelIntent::PageDown if !list_shown => {
+                let d = seen.detail.as_ref().expect("tested above");
+                let n = panel_document::lines(slots);
+                self.detail_first = match intent {
+                    PanelIntent::PageUp if d.first == 0 => {
+                        return Err("the detail showed its first line".to_owned());
+                    }
+                    PanelIntent::PageUp => d.first - d.first.min(n),
+                    _ if d.first + d.lines.len() >= d.total => {
+                        return Err("the detail showed its last line".to_owned());
+                    }
+                    _ => d.first + d.lines.len(),
+                };
+            }
             PanelIntent::Close => return Ok(Acted::Close),
             PanelIntent::Class(c) => {
                 let k = class_index(c);
@@ -470,11 +537,9 @@ impl SurfaceList {
                 if !self.records.contains_key(&key) {
                     return Err("the record the slot showed is no longer in the store".to_owned());
                 }
-                self.selected = if self.selected.as_ref() == Some(&key) {
-                    None
-                } else {
-                    Some(key)
-                };
+                self.selected = Some(key);
+                self.detail = true;
+                self.detail_first = 0;
             }
             PanelIntent::PageUp if seen.first == 0 => {
                 return Err("the list showed its first row".to_owned());
@@ -549,13 +614,13 @@ mod tests {
         feed.upsert(api(3, RecordClass::PlainApi, "/a"));
         assert!(l.fold(&feed));
         assert!(!l.fold(&feed), "an unchanged feed is no change");
-        assert_eq!(addresses(&l.view(10)), ["/b", "/a", "/s"]);
+        assert_eq!(addresses(&l.view(10, &feed)), ["/b", "/a", "/s"]);
         assert_eq!(l.counts(), (3, 0));
         feed.upsert(api(2, RecordClass::PlainApi, "/z"));
         feed.remove(&api(3, RecordClass::PlainApi, "/a").key());
         l.fold(&feed);
-        assert_eq!(addresses(&l.view(10)), ["/z", "/s"]);
-        assert_eq!(l.view(10).classes[0], (true, 1));
+        assert_eq!(addresses(&l.view(10, &feed)), ["/z", "/s"]);
+        assert_eq!(l.view(10, &feed).classes[0], (true, 1));
     }
 
     /// The person's filters and sort, validated against what the panel showed.
@@ -566,39 +631,67 @@ mod tests {
             feed.upsert(api(d, RecordClass::PlainApi, a));
         }
         l.fold(&feed);
-        let shown = l.view(2);
+        let shown = l.view(2, &feed);
         assert_eq!(
             l.act(PanelIntent::Sort(Sort::Address), &shown, 2),
             Ok(Acted::Changed)
         );
-        assert_eq!(addresses(&l.view(3)), ["/a", "/b", "/c"]);
+        assert_eq!(addresses(&l.view(3, &feed)), ["/a", "/b", "/c"]);
         l.act(PanelIntent::Sort(Sort::Address), &shown, 2).unwrap();
-        assert_eq!(addresses(&l.view(3)), ["/c", "/b", "/a"]);
-        let shown = l.view(2);
+        assert_eq!(addresses(&l.view(3, &feed)), ["/c", "/b", "/a"]);
+        let shown = l.view(2, &feed);
         assert!(l.act(PanelIntent::PageUp, &shown, 2).is_err());
         assert!(
             l.act(PanelIntent::Row(2), &shown, 2).is_err(),
             "slot 2 showed nothing"
         );
-        l.act(PanelIntent::Row(1), &shown, 2).unwrap();
-        assert_eq!(l.view(2).selected, Some(1));
+        assert!(l.act(PanelIntent::List, &shown, 2).is_err());
         l.act(PanelIntent::PageDown, &shown, 2).unwrap();
-        let shown = l.view(2);
-        assert_eq!(
-            (addresses(&shown), shown.first, shown.selected),
-            (vec!["/a"], 2, None)
-        );
+        let shown = l.view(2, &feed);
+        assert_eq!((addresses(&shown), shown.first), (vec!["/a"], 2));
         assert!(l.act(PanelIntent::PageDown, &shown, 2).is_err());
         // The verified filter passes none: every witness is a candidate.
         l.act(PanelIntent::Fact(Fact::Verified), &shown, 2).unwrap();
-        assert_eq!(l.view(2).total, 0);
+        assert_eq!(l.view(2, &feed).total, 0);
         l.act(PanelIntent::Fact(Fact::Verified), &shown, 2).unwrap();
         l.act(PanelIntent::Fact(Fact::Credentialed), &shown, 2)
             .unwrap();
-        assert_eq!(l.view(2).total, 3);
+        assert_eq!(l.view(2, &feed).total, 3);
         l.act(PanelIntent::Class(RecordClass::PlainApi), &shown, 2)
             .unwrap();
-        assert_eq!(l.view(2).total, 0);
+        assert_eq!(l.view(2, &feed).total, 0);
         assert_eq!(l.act(PanelIntent::Close, &shown, 2), Ok(Acted::Close));
+    }
+
+    /// A slot opens its record's detail in place of the list; the detail pages, refuses the list's intents, says
+    /// when its record has gone, and goes back to the list with the record still selected.
+    #[test]
+    fn a_records_detail() {
+        let (mut feed, mut l) = (Feed::default(), SurfaceList::default());
+        feed.upsert(api(1, RecordClass::SecurityApi, "/s"));
+        l.fold(&feed);
+        let shown = l.view(1, &feed);
+        l.act(PanelIntent::Row(0), &shown, 1).unwrap();
+        let shown = l.view(1, &feed);
+        let d = shown.detail.clone().expect("the detail is shown");
+        assert_eq!((d.title.as_str(), d.first, d.gone), ("GET /s", 0, false));
+        assert!(d.total > d.lines.len(), "one slot's area pages the detail");
+        let whole = l.view(40, &feed).detail.unwrap();
+        assert!(
+            whole
+                .lines
+                .iter()
+                .any(|x| x.label == "verification" && x.value == "a candidate, not fired")
+        );
+        assert!(l.act(PanelIntent::Sort(Sort::Method), &shown, 1).is_err());
+        assert!(l.act(PanelIntent::PageUp, &shown, 1).is_err());
+        l.act(PanelIntent::PageDown, &shown, 1).unwrap();
+        assert_eq!(l.view(1, &feed).detail.unwrap().first, d.lines.len());
+        feed.remove(&api(1, RecordClass::SecurityApi, "/s").key());
+        l.fold(&feed);
+        let shown = l.view(1, &feed);
+        assert!(shown.detail.as_ref().unwrap().gone);
+        l.act(PanelIntent::List, &shown, 1).unwrap();
+        assert_eq!(l.view(1, &feed).detail, None);
     }
 }

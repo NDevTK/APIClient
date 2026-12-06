@@ -1,0 +1,568 @@
+//! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled
+//! lines of a fixed width the panel pages through. A request record states its egress signals, what an attacker
+//! source roots, its minimal input classes, the state it assumed, its params, and each witness with its
+//! verification, the person's steps, the attack's steps and the recipe; an entry point states its act, its
+//! listener and the sources the act hands it; a finding states its sink, source, the exact payload that fired,
+//! its delivery, the person's steps and the attack. Values are the engine's statements, so a JSON text that does
+//! not parse is shown as its text, never asserted.
+
+use apiclient_view::surface::{
+    AddressRoot, ApiRow, Assumed, BodyClaim, EntryRow, EntryValue, FindingRow, InputClass,
+    Performer, Proof, Provenance, RecordClass, Row, UrlAuthority, Verification,
+};
+use serde_json::Value;
+
+/// How many columns a detail line's value holds: the value column is 327 CSS pixels wide at the panel's width,
+/// and the engine's monospace face (DejaVu Sans Mono, fonts/font_matching.c) advances 1233/2048 em, 6.62 pixels
+/// at the value's 11px, so 49 columns fit; 46 leave the line's end clear.
+pub const COLUMNS: usize = 46;
+
+/// One line of a detail: a heading, or a label and a value; a value wider than COLUMNS continues on lines with
+/// no label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DetailLine {
+    pub heading: bool,
+    pub label: String,
+    pub value: String,
+}
+
+/// The columns `c` takes: two for an East Asian wide or fullwidth character, which the engine's CJK fallback
+/// draws a full em wide (UAX 11's W and F ranges that face covers), one otherwise.
+fn columns(c: char) -> usize {
+    match c as u32 {
+        0x1100..=0x115F
+        | 0x2E80..=0x303E
+        | 0x3041..=0x33FF
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xA000..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE4F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+/// `s` with every control character and the backslash escaped, so a value's exact bytes stay readable on one
+/// line: `\\`, `\t`, `\n`, `\r`, and `\u{..}` for the rest.
+pub fn escaped(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The detail being built.
+#[derive(Default)]
+struct Lines(Vec<DetailLine>);
+
+impl Lines {
+    fn heading(&mut self, h: &str) {
+        self.0.push(DetailLine {
+            heading: true,
+            label: h.to_owned(),
+            value: String::new(),
+        });
+    }
+
+    /// `label` and `value`, escaped and broken into lines of COLUMNS columns.
+    fn field(&mut self, label: &str, value: &str) {
+        let value = escaped(value);
+        let mut chunks: Vec<String> = vec![String::new()];
+        let mut used = 0;
+        for c in value.chars() {
+            let w = columns(c);
+            if used + w > COLUMNS {
+                chunks.push(String::new());
+                used = 0;
+            }
+            chunks.last_mut().expect("one chunk stands").push(c);
+            used += w;
+        }
+        for (k, chunk) in chunks.into_iter().enumerate() {
+            self.0.push(DetailLine {
+                heading: false,
+                label: if k == 0 {
+                    label.to_owned()
+                } else {
+                    String::new()
+                },
+                value: chunk,
+            });
+        }
+    }
+
+    fn opt(&mut self, label: &str, value: &Option<String>) {
+        if let Some(v) = value {
+            self.field(label, v);
+        }
+    }
+}
+
+pub fn class_name(c: RecordClass) -> &'static str {
+    match c {
+        RecordClass::PlainApi => "plain API record",
+        RecordClass::SecurityApi => "security-relevant API record",
+        RecordClass::RequestFinding => "request-class finding",
+        RecordClass::SinkFinding => "sink finding",
+    }
+}
+
+fn provenance(p: Provenance) -> &'static str {
+    match p {
+        Provenance::Observed => "observed",
+        Provenance::Derived => "derived",
+        Provenance::Forced => "forced",
+    }
+}
+
+fn input(c: InputClass) -> &'static str {
+    match c {
+        InputClass::Any => "any value",
+        InputClass::Type => "a type",
+        InputClass::Domain => "a string domain",
+        InputClass::Exact => "one exact value",
+    }
+}
+
+/// A JSON value's text on one line: a string as its own text, anything else as compact JSON.
+fn text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+
+/// The person's acts (solver/act_list.h's array), one line each: its kind, then its other members.
+fn acts(l: &mut Lines, label: &str, json: &str) {
+    let Ok(Value::Array(acts)) = serde_json::from_str::<Value>(json) else {
+        l.field(label, json);
+        return;
+    };
+    if acts.is_empty() {
+        l.field(label, "none");
+    }
+    for (k, act) in acts.iter().enumerate() {
+        let line = match act {
+            Value::Object(o) => {
+                let kind = o.get("kind").map_or_else(|| "act".to_owned(), text);
+                let rest: Vec<String> = o
+                    .iter()
+                    .filter(|(name, _)| *name != "kind")
+                    .map(|(name, v)| format!("{name} {}", text(v)))
+                    .collect();
+                format!("{kind} {}", rest.join(", "))
+            }
+            v => text(v),
+        };
+        l.field(&format!("{label} {}", k + 1), &line);
+    }
+}
+
+/// The attack's steps (solver/attack.h's array), one line each.
+fn attack(l: &mut Lines, json: &str) {
+    let Ok(Value::Array(steps)) = serde_json::from_str::<Value>(json) else {
+        l.field("attack", json);
+        return;
+    };
+    for (k, step) in steps.iter().enumerate() {
+        let get = |name: &str| step.get(name).map(text);
+        let line = match get("step").as_deref() {
+            Some("open") => {
+                let mut s = format!("open {}", get("address").unwrap_or_default());
+                if let Some(n) = get("name") {
+                    s.push_str(&format!(" as window name {n}"));
+                }
+                if let Some(r) = get("referrer") {
+                    s.push_str(&format!(" from {r}"));
+                }
+                s
+            }
+            Some("post") => format!(
+                "post {} from {} ({}) by {} after {} person acts",
+                get("data").unwrap_or_default(),
+                get("origin").unwrap_or_default(),
+                get("originOwned").unwrap_or_default(),
+                get("route").unwrap_or_default(),
+                get("after").unwrap_or_default()
+            ),
+            Some("serve") => format!(
+                "serve {} {} with {}",
+                get("method").unwrap_or_default(),
+                get("url").unwrap_or_default(),
+                get("body").unwrap_or_default()
+            ),
+            _ => step.to_string(),
+        };
+        l.field(&format!("step {}", k + 1), &line);
+    }
+}
+
+/// A recipe in hex, as its digest and size.
+fn recipe(l: &mut Lines, digest: &str, hex: &str) {
+    l.field(
+        "recipe",
+        &format!("sha256 {digest}, {} bytes", hex.len() / 2),
+    );
+}
+
+fn api(l: &mut Lines, a: &ApiRow) {
+    l.heading("Request");
+    l.field("class", class_name(a.class));
+    l.field("method", &a.method);
+    l.field("address", &a.address);
+    l.field("origin", &a.partition);
+    l.field("identity", &a.identity.to_string());
+    l.field("provenance", provenance(a.provenance));
+    if a.driven {
+        l.field("reached", "in a drive of a function the page never called");
+    }
+    l.field("door", &a.door);
+    l.field("address class", &a.address_class);
+    l.field("witness class", &a.witness_class);
+    l.field(
+        "address root",
+        &match &a.address_root {
+            AddressRoot::Concrete => "concrete".to_owned(),
+            AddressRoot::Unrooted => "no source".to_owned(),
+            AddressRoot::Sources(s) => s.clone(),
+        },
+    );
+    l.heading("Egress signals");
+    l.field("destination", &a.destinations.join(", "));
+    for c in &a.credentials {
+        l.field("credentials", c.as_deref().unwrap_or("unstated"));
+    }
+    l.field(
+        "URL authority",
+        match &a.url_authority {
+            UrlAuthority::Found(m) => m,
+            UrlAuthority::Unknown => "unknown",
+        },
+    );
+    if let Some(r) = &a.attacker {
+        l.heading("Attacker roots");
+        l.opt("address", &r.address);
+        for (name, root) in &r.headers {
+            l.field(&format!("header {name}"), root);
+        }
+        for root in &r.body {
+            l.field("body", root);
+        }
+        l.field(
+            "victim act",
+            if r.victim_act { "needed" } else { "not needed" },
+        );
+    }
+    if let Some(n) = &a.needs {
+        l.heading("Delivery");
+        l.field(
+            "address only",
+            if n.common {
+                "some sighting"
+            } else {
+                "no sighting"
+            },
+        );
+        for (k, d) in n.deliveries.iter().enumerate() {
+            let act = if d.victim_act {
+                "with a victim act"
+            } else {
+                "with no victim act"
+            };
+            l.field(
+                &format!("delivery {}", k + 1),
+                &format!("{act}: {}", d.sources),
+            );
+        }
+    }
+    match &a.input_class {
+        None => {}
+        Some(s) => {
+            l.heading("Minimal input class");
+            if s.is_empty() {
+                l.field("sources", "none: a path needs no attacker input");
+            }
+            for i in s {
+                l.field(&i.source, input(i.class));
+            }
+        }
+    }
+    if let Some(sets) = &a.assumes {
+        l.heading("Assumed state");
+        for (k, set) in sets.iter().enumerate() {
+            let v: Vec<String> = set
+                .iter()
+                .map(|x| format!("{} {}", x.kind, x.name))
+                .collect();
+            let v = if v.is_empty() {
+                "nothing: observed state".to_owned()
+            } else {
+                v.join(", ")
+            };
+            l.field(&format!("way {}", k + 1), &v);
+        }
+    }
+    if !a.params.is_empty() {
+        l.heading("Params");
+    }
+    for p in &a.params {
+        l.field(&p.name, &format!("{} in {}", p.value_class, p.location));
+        for e in &p.examples {
+            l.field(
+                "example",
+                &format!("{} ({})", e.text, provenance(e.provenance)),
+            );
+        }
+        if !p.excludes.is_empty() {
+            l.field("excludes", &p.excludes.join(", "));
+        }
+        for (label, b) in [("minimum", &p.minimum), ("maximum", &p.maximum)] {
+            if let Some(b) = b {
+                let incl = if b.inclusive {
+                    "inclusive"
+                } else {
+                    "exclusive"
+                };
+                l.field(label, &format!("{} {incl}", b.value));
+            }
+        }
+        for pr in &p.predicates {
+            let holds = if pr.holds { "holds" } else { "fails" };
+            l.field(
+                "predicate",
+                &format!("{}({}) {holds}", pr.method, pr.arguments.join(", ")),
+            );
+        }
+        for e in &p.loosely_equals {
+            l.field("== ", &format!("{} ({})", e.value, e.kind));
+        }
+    }
+    if !a.headers.is_empty() {
+        l.heading("Headers");
+    }
+    for (name, value) in &a.headers {
+        l.field(name, value);
+    }
+    if let Some(b) = &a.body {
+        l.heading("Body");
+        l.opt("type", &b.mime);
+        match &b.claim {
+            BodyClaim::Sent(s) => l.field("sent (base64)", s),
+            BodyClaim::Shape(s) => l.field("shape", s),
+            BodyClaim::Example(s) => l.field("example (base64)", s),
+        }
+    }
+    for (k, w) in a.witnesses.iter().enumerate() {
+        l.heading(&format!("Witness {}", k + 1));
+        let Some(w) = w else {
+            l.field("verification", "no flow stood at the sighting");
+            continue;
+        };
+        l.field(
+            "verification",
+            match w.verification {
+                Verification::Verified => "fire-verified",
+                Verification::Candidate => "a candidate, not fired",
+                Verification::NoCandidate => "no candidate",
+            },
+        );
+        l.field("world", &format!("{} at work {}", w.world, w.work));
+        match &w.acts {
+            Some(j) => acts(l, "person step", j),
+            None => l.field(
+                "person steps",
+                "a called member has no act a person performs",
+            ),
+        }
+        for x in &w.assumed {
+            let v = match x {
+                Assumed::Pin {
+                    source,
+                    value,
+                    kind,
+                } => format!("{source} === {value} ({kind})"),
+                Assumed::Branch { decision, taken } => format!("{decision} taken {taken}"),
+                Assumed::Outcome {
+                    decision,
+                    completion,
+                } => format!("{decision} completes {completion}"),
+            };
+            l.field("assumed", &v);
+        }
+        match &w.proof {
+            None => {}
+            Some(Proof::Proven {
+                attack: a,
+                recipe_digest,
+                recipe: r,
+            }) => {
+                attack(l, a);
+                recipe(l, recipe_digest, r);
+            }
+            Some(Proof::Refused(why)) => l.field("not a PoC", why),
+        }
+    }
+}
+
+fn entry(l: &mut Lines, e: &EntryRow) {
+    l.heading("Entry point");
+    l.field("class", class_name(e.class));
+    l.field("act", &e.act);
+    l.field("event", &e.event_type);
+    l.field("target", &e.target);
+    l.opt("handler", &e.handler);
+    l.field("listener", &e.listener);
+    l.field("origin", &e.origin);
+    l.field("identity", &e.identity.to_string());
+    l.field(
+        "performed by",
+        match e.by {
+            Performer::Attacker => "the attacker's document",
+            Performer::Victim => "the victim, whom the attacker induces",
+        },
+    );
+    l.opt("route", &e.route);
+    l.opt("route refused", &e.route_refused);
+    if !e.sources.is_empty() {
+        l.heading("Sources the act hands it");
+    }
+    for s in &e.sources {
+        let v = match &s.value {
+            EntryValue::Js(types) => types.join(" | "),
+            EntryValue::Bytes => "bytes".to_owned(),
+        };
+        l.field(&s.name, &v);
+    }
+    if !e.paths.is_empty() {
+        l.heading("Paths that reached it");
+    }
+    for (k, path) in e.paths.iter().enumerate() {
+        let v: Vec<String> = e
+            .sources
+            .iter()
+            .zip(path)
+            .map(|(s, c)| format!("{}: {}", s.name, input(*c)))
+            .collect();
+        let v = if v.is_empty() {
+            "no source".to_owned()
+        } else {
+            v.join(", ")
+        };
+        l.field(&format!("path {}", k + 1), &v);
+    }
+}
+
+fn finding(l: &mut Lines, f: &FindingRow) {
+    l.heading("Finding");
+    l.field("class", class_name(f.class));
+    l.field("sink", &f.sink);
+    l.field("source", &f.source);
+    l.field("payload", &f.poc);
+    l.field("fires on", &f.fires_on);
+    l.field("verification", "fire-verified");
+    l.field("origin", &f.partition);
+    l.field("identity", &f.identity.to_string());
+    l.opt("CSP blocks", &f.csp_blocks);
+    l.opt("Trusted Types", &f.trusted_types);
+    l.field("search", &format!("{} document re-runs", f.searched));
+    if let Some(n) = f.delivery_probed {
+        l.field("delivery probe", &format!("reached the sink in {n} runs"));
+    }
+    let d = &f.delivery;
+    l.heading("Delivery");
+    l.opt("kind", &d.kind);
+    l.opt("prefix", &d.prefix);
+    l.opt("key", &d.key);
+    l.opt("source encodes", &d.source_encodes);
+    l.opt("source delivers", &d.source_delivers);
+    if let Some(r) = &d.message_routes {
+        l.field("message routes", &r.join(", "));
+    }
+    l.opt("attacker policy", &d.attacker_policy);
+    l.opt("precondition", &d.precondition);
+    l.opt("principal", &d.principal_demand);
+    l.opt("principal pins", &d.principal_pins);
+    l.opt("origin candidates", &d.origin_candidates);
+    l.opt("pinned sources", &f.pinned_sources);
+    l.heading("Proof");
+    match &f.acts {
+        Some(j) => acts(l, "person step", j),
+        None => l.field("person steps", "none: a bare delivery"),
+    }
+    attack(l, &f.attack);
+    recipe(l, &f.recipe_digest, &f.recipe);
+}
+
+/// `row`'s detail lines; a row that is no record (a gap, a passive exchange) has none.
+pub fn lines(row: &Row) -> Vec<DetailLine> {
+    let mut l = Lines::default();
+    match row {
+        Row::Api(a) => api(&mut l, a),
+        Row::Entry(e) => entry(&mut l, e),
+        Row::Finding(f) => finding(&mut l, f),
+        Row::Gap(_) | Row::Passive(_) => {}
+    }
+    l.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A value's exact bytes stay readable: control characters and the backslash are escaped.
+    #[test]
+    fn exact_bytes_are_escaped() {
+        assert_eq!(
+            escaped("a\\b\tc\nd\re\0f\u{7f}"),
+            "a\\\\b\\tc\\nd\\re\\u{0}f\\u{7f}"
+        );
+    }
+
+    /// A value breaks at COLUMNS columns, a wide character taking two, and only its first line is labelled.
+    #[test]
+    fn values_wrap_by_columns() {
+        let mut l = Lines::default();
+        l.field("k", &"x".repeat(COLUMNS + 1));
+        l.field("w", &"\u{6f22}".repeat(COLUMNS / 2 + 1));
+        let v: Vec<(&str, usize)> =
+            l.0.iter()
+                .map(|x| (x.label.as_str(), x.value.chars().count()))
+                .collect();
+        assert_eq!(v, [("k", COLUMNS), ("", 1), ("w", COLUMNS / 2), ("", 1)]);
+    }
+
+    /// The attack's steps read as steps, and a text that is no JSON array is shown as it stands.
+    #[test]
+    fn attack_steps() {
+        let mut l = Lines::default();
+        attack(
+            &mut l,
+            r#"[{"step":"open","address":"https://v.test/#x","name":"n"},{"step":"post","route":"opener","origin":"https://a.test","originOwned":"attacker-site","data":{"k":1},"after":0}]"#,
+        );
+        acts(&mut l, "person step", "not json");
+        let v: Vec<&str> = l.0.iter().map(|x| x.value.as_str()).collect();
+        assert_eq!(v[0], "open https://v.test/#x as window name n");
+        let post: String = l.0[1..l.0.len() - 1]
+            .iter()
+            .map(|x| x.value.as_str())
+            .collect();
+        assert_eq!(l.0[1].label, "step 2");
+        assert_eq!(
+            post,
+            "post {\"k\":1} from https://a.test (attacker-site) by opener after 0 person acts"
+        );
+        assert_eq!(l.0.last().unwrap().value, "not json");
+    }
+}

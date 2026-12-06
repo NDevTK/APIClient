@@ -3,24 +3,35 @@
 //! toolbar's, the document is a constant for its number of row slots: every page-derived string (an address, a
 //! method, an origin, a source's name) becomes one element's Text node through the DOM's own textContent setter,
 //! and every attribute value is the zone's own word. The list is virtual: the document holds as many row slots as
-//! the panel's height fits, and the zone shows the rows from its scroll offset in them. Each element the person
-//! can act on carries `data-intent`.
+//! the panel's height fits, and the zone shows the rows from its scroll offset in them. A selected record's detail
+//! replaces the list in the same area, in fixed-height lines (record_detail.rs) the zone pages through. Each
+//! element the person can act on carries `data-intent`.
 
 use apiclient_view::identity::Identity;
 use apiclient_view::surface::RecordClass;
 
 use crate::chrome::Shown;
+use crate::record_detail::DetailLine;
 
 /// The panel's width in CSS pixels, docked at the right of the page's area.
 pub const WIDTH: u32 = 440;
 
 /// The heights the document's style gives its fixed parts and one row slot, in CSS pixels.
-const HEAD: u32 = 28 + 26 + 26 + 24 + 26;
+const CHIPS: u32 = 26 + 26 + 24;
+const HEAD: u32 = 28 + CHIPS + 26;
 const ROW: u32 = 34;
+/// A detail's head and one of its lines.
+const DETAIL_HEAD: u32 = 24;
+const LINE: u32 = 16;
 
 /// How many row slots a panel `height` CSS pixels tall holds below its fixed parts; at least one.
 pub fn slots(height: u32) -> usize {
     (height.saturating_sub(HEAD) / ROW).max(1) as usize
+}
+
+/// How many detail lines the area of `slots` row slots and the chips it hides holds; at least one.
+pub fn lines(slots: usize) -> usize {
+    ((slots as u32 * ROW + CHIPS).saturating_sub(DETAIL_HEAD) / LINE).max(1) as usize
 }
 
 /// The four record classes in CLAUDE.md's order, which groups the list, with the words the document names them by.
@@ -90,7 +101,21 @@ pub struct RowView {
     pub facts: String,
 }
 
-/// What the panel shows: the Surface list's controls, the rows in its slots and where they stand in the list.
+/// A record's detail as the panel shows it in place of the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detail {
+    pub title: String,
+    /// The lines in view, from the first; never more than the document's detail lines.
+    pub lines: Vec<DetailLine>,
+    /// The detail's position of the first line in view, and how many lines it has.
+    pub first: usize,
+    pub total: usize,
+    /// Whether the record has left the store since it was selected.
+    pub gone: bool,
+}
+
+/// What the panel shows: the Surface list's controls, the rows in its slots and where they stand in the list,
+/// or a selected record's detail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PanelState {
     /// Per class in CLAUDE.md's order: whether it is shown, and how many records of it the store holds.
@@ -106,6 +131,8 @@ pub struct PanelState {
     /// The list's position of the first slot's row, and how many rows the filters pass.
     pub first: usize,
     pub total: usize,
+    /// The selected record's detail, shown in place of the list; None while the list is shown.
+    pub detail: Option<Detail>,
 }
 
 /// What an element of the panel asks of the zone, as its `data-intent` names it.
@@ -115,8 +142,10 @@ pub enum PanelIntent {
     Class(RecordClass),
     Fact(Fact),
     Sort(Sort),
-    /// The record in a slot, by the slot's number.
+    /// The record in a slot, by the slot's number: its detail opened.
     Row(usize),
+    /// Back from a detail to the list.
+    List,
     PageUp,
     PageDown,
 }
@@ -138,6 +167,15 @@ font-size: 11px; white-space: nowrap; color: #5f6368; border: 1px solid #dadce0;
 .sort.on { color: #1a73e8; font-weight: bold; }\
 #empty { padding: 12px 10px; color: #5f6368; }\
 #empty.off { display: none; }\
+#detail-head { height: 24px; display: flex; align-items: center; padding: 0 8px; \
+border-bottom: 1px solid #dadce0; }\
+#to-list { flex-shrink: 0; margin-right: 10px; color: #1a73e8; }\
+#detail-title { flex-grow: 1; overflow: hidden; white-space: nowrap; font-weight: bold; }\
+.chips.off, #list.off, #detail.off, .dl.off { display: none; }\
+.dl { height: 16px; line-height: 16px; display: flex; white-space: nowrap; padding: 0 8px; }\
+.dl.heading { font-weight: bold; color: #1a73e8; }\
+.dk { width: 96px; flex-shrink: 0; overflow: hidden; color: #5f6368; font-size: 11px; }\
+.dv { flex-grow: 1; overflow: hidden; font-family: monospace; font-size: 11px; }\
 .row { height: 33px; padding: 1px 8px 0 8px; border-bottom: 1px solid #f1f3f4; }\
 .row.selected { background: #e8f0fe; }\
 .row.off { display: none; }\
@@ -183,7 +221,7 @@ pub fn document(slots: usize) -> String {
         ));
     }
     sorts.push_str("</div>");
-    let mut rows = String::new();
+    let mut rows = String::from("<div id=\"list\">");
     for k in 0..slots {
         rows.push_str(&format!(
             "<div id=\"r{k}\" class=\"row off\" data-intent=\"row-{k}\"><div class=\"line\">\
@@ -192,6 +230,17 @@ pub fn document(slots: usize) -> String {
              <div id=\"r{k}-origin\" class=\"origin\"></div><div id=\"r{k}-facts\" class=\"facts\"></div></div></div>"
         ));
     }
+    rows.push_str(
+        "</div><div id=\"detail\" class=\"off\"><div id=\"detail-head\"><div id=\"to-list\" \
+         data-intent=\"list\">&#x2190; Surface</div><div id=\"detail-title\"></div></div>",
+    );
+    for k in 0..lines(slots) {
+        rows.push_str(&format!(
+            "<div id=\"d{k}\" class=\"dl off\"><div id=\"d{k}-k\" class=\"dk\"></div>\
+             <div id=\"d{k}-v\" class=\"dv\"></div></div>"
+        ));
+    }
+    rows.push_str("</div>");
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}</style></head>\
          <body><div id=\"head\"><div id=\"title\">Surface</div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
@@ -246,6 +295,47 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         }
     };
     let mut r: Vec<(String, &str, String)> = Vec::new();
+    let list = state.detail.is_none();
+    for id in ["classes", "facts", "sorts"] {
+        r.push((
+            id.to_owned(),
+            "class",
+            if list { "chips" } else { "chips off" }.to_owned(),
+        ));
+    }
+    r.push((
+        "list".to_owned(),
+        "class",
+        if list { "" } else { "off" }.to_owned(),
+    ));
+    r.push((
+        "detail".to_owned(),
+        "class",
+        if list { "off" } else { "" }.to_owned(),
+    ));
+    let n = lines(slots);
+    let detail_lines = state.detail.as_ref().map_or(&[][..], |d| &d.lines[..]);
+    assert!(
+        detail_lines.len() <= n,
+        "the zone shows {} detail lines in {n}",
+        detail_lines.len()
+    );
+    let title = match &state.detail {
+        None => String::new(),
+        Some(d) if d.gone => format!("{} (no longer in the store)", field(&d.title)),
+        Some(d) => field(&d.title),
+    };
+    r.push(("detail-title".to_owned(), "#text", title));
+    for k in 0..n {
+        let (class, key, value) = match detail_lines.get(k) {
+            None => ("dl off", String::new(), String::new()),
+            Some(l) if l.heading => ("dl heading", field(&l.label), String::new()),
+            Some(l) => ("dl", field(&l.label), field(&l.value)),
+        };
+        r.push((format!("d{k}"), "class", class.to_owned()));
+        r.push((format!("d{k}-k"), "#text", key));
+        r.push((format!("d{k}-v"), "#text", value));
+    }
     for (k, (_, word, label)) in CLASSES.iter().enumerate() {
         let (shown, n) = state.classes[k];
         r.push((format!("class-{word}"), "class", on(shown, "chip")));
@@ -309,24 +399,20 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         r.push((format!("r{k}-origin"), "#text", origin));
         r.push((format!("r{k}-facts"), "#text", facts));
     }
-    let range = if state.total == 0 {
+    // The pager pages the view shown: the detail's lines, or the list's rows.
+    let (first, shown, total, unit) = match &state.detail {
+        Some(d) => (d.first, d.lines.len(), d.total, "lines"),
+        None => (state.first, state.rows.len(), state.total, "records"),
+    };
+    let range = if total == 0 {
         String::new()
     } else {
-        format!(
-            "{}\u{2013}{} of {}",
-            state.first + 1,
-            state.first + state.rows.len(),
-            state.total
-        )
+        format!("{unit} {}\u{2013}{} of {total}", first + 1, first + shown)
     };
     r.push(("range".into(), "#text", range));
     let pager = |on: bool| if on { "pager" } else { "pager off" }.to_owned();
-    r.push(("page-up".into(), "class", pager(state.first > 0)));
-    r.push((
-        "page-down".into(),
-        "class",
-        pager(state.first + state.rows.len() < state.total),
-    ));
+    r.push(("page-up".into(), "class", pager(first > 0)));
+    r.push(("page-down".into(), "class", pager(first + shown < total)));
     r.iter()
         .map(|(id, name, value)| format!("{id}\t{name}\t{value}\n"))
         .collect()
@@ -339,6 +425,7 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
     let named = |prefix: &str| v.strip_prefix(prefix);
     Some(match v {
         "close" => PanelIntent::Close,
+        "list" => PanelIntent::List,
         "page-up" => PanelIntent::PageUp,
         "page-down" => PanelIntent::PageDown,
         _ => {
@@ -413,6 +500,7 @@ mod tests {
             rows,
             selected: None,
             first: 0,
+            detail: None,
         }
     }
 
@@ -426,7 +514,7 @@ mod tests {
             .skip(1)
             .map(|s| s.split('"').next().unwrap())
             .collect();
-        assert_eq!(words.len(), 1 + 4 + 5 + 6 + 3 + 2);
+        assert_eq!(words.len(), 1 + 4 + 5 + 6 + 3 + 1 + 2);
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");
         }
@@ -453,7 +541,7 @@ mod tests {
         }
         assert!(r.contains("r0-address\t#text\t<img src=x onerror=alert(1)> x y\n"));
         assert!(r.contains("r0\tclass\trow\n") && r.contains("r1\tclass\trow off\n"));
-        assert!(r.contains("range\t#text\t1\u{2013}1 of 1\n"));
+        assert!(r.contains("range\t#text\trecords 1\u{2013}1 of 1\n"));
         assert!(r.contains("page-down\tclass\tpager off\n"));
     }
 

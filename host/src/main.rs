@@ -27,6 +27,7 @@ mod panel_document;
 mod park_store;
 mod pay;
 mod profile;
+mod record_detail;
 mod registry;
 mod requests;
 mod session;
