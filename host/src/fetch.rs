@@ -23,7 +23,7 @@ use url::Url;
 use apiclient_check::dfail;
 use apiclient_net::{Header, NetProcess, Protocol, Reply, Request, SendError};
 use apiclient_zone::chrome_request::{
-    Composed, Composition, PreflightComposition, compose, compose_preflight,
+    CacheMode, Composed, Composition, PreflightComposition, compose, compose_preflight,
 };
 use apiclient_zone::cors::{
     cors_check, has_unsafe_request_header, safelisted_method, unsafe_request_header_names,
@@ -89,9 +89,8 @@ pub struct FetchRequest {
     pub unsafe_request: bool,
     /// Fetch §2.2.5's use-CORS-preflight flag: XHR §3.5.6 step 6 sets it when the upload listener is true.
     pub use_cors_preflight: bool,
-    /// Fetch §2.2.5's reload-navigation flag, which HTML §7.4.5's create navigation params by fetching sets for
-    /// an entry whose reload is pending (HTML §7.4.3 Reloading and traversing).
-    pub reload_navigation: bool,
+    /// Fetch §2.2.5's cache mode: "default" but for the person's reload (chrome_request.rs's CacheMode).
+    pub cache_mode: CacheMode,
     pub client: Option<DocumentRecord>,
     /// The asker re-executes the person's world (a solving instance): its act on the unforced run is the
     /// observed world's, which the person's own instance performs, so it is answered from that act's record and
@@ -505,7 +504,7 @@ impl Fetch {
             referer: h.referer.as_deref(),
             cookie,
             validators,
-            reload_navigation: self.r.reload_navigation,
+            cache_mode: self.r.cache_mode,
         })
     }
 }

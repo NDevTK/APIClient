@@ -66,8 +66,18 @@ pub struct Composition<'a> {
     /// appends to the request's fields after `Cookie`; `priority` follows them, since HTTP/2's header block
     /// (net/spdy/spdy_http_utils.cc) appends it last.
     pub validators: &'a [(Vec<u8>, Vec<u8>)],
-    /// Fetch §2.2.5's reload-navigation flag, a navigation's only.
-    pub reload_navigation: bool,
+    /// Fetch §2.2.5's cache mode, which only the person's reload sets.
+    pub cache_mode: CacheMode,
+}
+
+/// The values of Fetch §2.2.5's cache mode the zone sets: "default", and the two the followed Chromium's reloads
+/// map to (content's reload types to net's load flags): its reload validates ("no-cache") and its reload
+/// bypassing the cache, which a Shift- or Control-click on the reload button asks, does not read it ("reload").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheMode {
+    Default,
+    NoCache,
+    Reload,
 }
 
 pub struct Composed {
@@ -100,20 +110,22 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         }
     };
     debug_assert!(
-        c.navigation || !c.reload_navigation,
-        "the reload-navigation flag is set on a request to {} that is no navigation",
+        c.navigation || c.cache_mode == CacheMode::Default,
+        "the cache mode {:?} is set on a request to {} that is no navigation, which only a reload sets",
+        c.cache_mode,
         c.url
     );
     if c.navigation {
-        // A reload validates the document with its server, as Chrome 155.0.8059.84's reload does: its
-        // `Cache-Control: max-age=0` first, which the HTTP cache reads as a validation (http_cache's load flags),
-        // the validator then appended. Fetch states no cache behaviour for the flag, so this is Chrome's
-        // measured wire (lane ui9, 2026-12-05, cleartext HTTP/1.1, CDP Page.reload). Named residual. Not covered:
-        // a hard reload (Shift with Reload), which Chrome sends as `Pragma: no-cache` then `Cache-Control:
-        // no-cache` with no validator; the next diff builds the chrome's click carrying its modifiers. How its
-        // absence would show: a hard reload answered by a validation.
-        if c.reload_navigation {
-            put("Cache-Control", b"max-age=0");
+        // Fetch §4.5 HTTP-network-or-cache fetch's cache-mode fields, first, as Chrome 155.0.8059.84 sends them
+        // (lane ui9, 2026-12-05, cleartext HTTP/1.1, CDP Page.reload with and without ignoreCache). The HTTP cache
+        // reads them as its load flags: a validation for `max-age=0`, no read for `no-cache`.
+        match c.cache_mode {
+            CacheMode::Default => {}
+            CacheMode::NoCache => put("Cache-Control", b"max-age=0"),
+            CacheMode::Reload => {
+                put("Pragma", b"no-cache");
+                put("Cache-Control", b"no-cache");
+            }
         }
         if hints {
             put("sec-ch-ua", id.sec_ch_ua.as_bytes());
@@ -270,7 +282,7 @@ mod tests {
             referer: None,
             cookie: None,
             validators: &[],
-            reload_navigation: false,
+            cache_mode: CacheMode::Default,
         });
         assert_eq!(
             names(&nav).join(","),
@@ -294,7 +306,7 @@ mod tests {
             referer: Some("https://wire.test:48491/"),
             cookie: None,
             validators: &[],
-            reload_navigation: false,
+            cache_mode: CacheMode::Default,
         });
         assert_eq!(
             names(&script).join(","),
@@ -329,7 +341,7 @@ mod tests {
             referer: None,
             cookie: None,
             validators: &validators,
-            reload_navigation: true,
+            cache_mode: CacheMode::NoCache,
         });
         assert_eq!(
             names(&reload).join(","),
@@ -338,6 +350,27 @@ mod tests {
              Sec-Fetch-Dest,Accept-Encoding,If-Modified-Since,priority"
         );
         assert_eq!(reload.headers[0].1, b"max-age=0");
+        // The reload bypassing the cache, which the HTTP cache sends with no validator.
+        let hard = compose(&Composition {
+            url: "http://127.0.0.1:8796/probe.html",
+            destination: "document",
+            navigation: true,
+            page_headers: &[],
+            body_length: None,
+            origin: None,
+            fetch_metadata: &md,
+            referer: None,
+            cookie: None,
+            validators: &[],
+            cache_mode: CacheMode::Reload,
+        });
+        assert_eq!(
+            names(&hard).join(","),
+            "Pragma,Cache-Control,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Accept-Language,\
+             Upgrade-Insecure-Requests,User-Agent,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,\
+             Sec-Fetch-Dest,Accept-Encoding,priority"
+        );
+        assert_eq!(hard.headers[1].1, b"no-cache");
     }
 
     /// The capture's preflight: a cross-site `fetch()` PUT with `X-A`.

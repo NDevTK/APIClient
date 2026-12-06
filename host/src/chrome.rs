@@ -15,6 +15,8 @@ use apiclient_sandbox::Role;
 use apiclient_sandbox::pump::{Pump, Waker};
 
 use crate::bad_message::{self, World, received_bad_message};
+use apiclient_window::Modifiers;
+
 use crate::chrome_document::{self, ChromeState, Intent};
 use crate::session::{Begin, EngineBinary, refuse_unless, seat_document, top_level_facts};
 
@@ -45,6 +47,8 @@ pub enum ChromeInput {
     Click {
         client: (f64, f64),
         screen: (f64, f64),
+        /// The modifier keys held at the release, which the zone reads beside the intent.
+        modifiers: Modifiers,
     },
     /// The session has ended: the instance is torn down and the thread ends.
     End,
@@ -59,7 +63,7 @@ pub enum ChromeInput {
 pub fn run(
     e: ChromeEngine,
     inputs: Receiver<ChromeInput>,
-    intents: Sender<Intent>,
+    intents: Sender<(Intent, Modifiers)>,
     zone: Waker,
     show: impl FnMut(Picture),
 ) {
@@ -93,10 +97,14 @@ pub fn run(
             // that has gone has no instance to hit-test it, and seats a fresh one instead.
             ChromeInput::Click { .. } if c.latest.is_none() => continue,
             ChromeInput::Click { .. } if c.process.is_none() => c.draw(),
-            ChromeInput::Click { client, screen } => c.click(client, screen).map(|intent| {
+            ChromeInput::Click {
+                client,
+                screen,
+                modifiers,
+            } => c.click(client, screen).map(|intent| {
                 // A zone that has ended takes nothing.
                 if let Some(intent) = intent
-                    && intents.send(intent).is_ok()
+                    && intents.send((intent, modifiers)).is_ok()
                 {
                     zone.wake();
                 }

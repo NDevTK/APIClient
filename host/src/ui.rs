@@ -144,6 +144,7 @@ impl Shell for Ui {
             Input::PointerButton {
                 button: Button::Primary,
                 pressed: true,
+                ..
             } => {
                 self.pressed = self
                     .pointer
@@ -152,6 +153,7 @@ impl Shell for Ui {
             Input::PointerButton {
                 button: Button::Primary,
                 pressed: false,
+                modifiers,
             } => {
                 let (Some(down), Some(at)) = (self.pressed.take(), self.pointer) else {
                     return;
@@ -162,6 +164,7 @@ impl Shell for Ui {
                     let _ = self.chrome_acts.send(ChromeInput::Click {
                         client,
                         screen: (inner.x + client.0, inner.y + client.1),
+                        modifiers,
                     });
                     return;
                 }

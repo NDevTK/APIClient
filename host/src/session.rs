@@ -44,6 +44,8 @@ use apiclient_engine::protocol::{Grade, Picture};
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::Role;
 use apiclient_sandbox::pump::{Next, Pump};
+use apiclient_window::Modifiers;
+use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{
     Actor, Admission, Body, Bytes, DocRecord, Driven, Pinned, Reach, signal_name, signal_value_name,
 };
@@ -240,7 +242,7 @@ fn navigation_request(
         actor: Actor::Page,
         unsafe_request: false,
         use_cors_preflight: false,
-        reload_navigation: false,
+        cache_mode: CacheMode::Default,
         client: Some(client.record.clone()),
         replays,
     }
@@ -427,7 +429,7 @@ struct PageView {
     /// Where the chrome's state goes: the chrome thread, which draws each one (chrome.rs); and the intents its
     /// hit test found, which the zone validates against the state it showed.
     chrome: Sender<ChromeInput>,
-    intents: Receiver<Intent>,
+    intents: Receiver<(Intent, Modifiers)>,
     /// The chrome's state as the zone keeps it.
     shown: ChromeState,
     /// The session history of the person's top-level traversable.
@@ -863,19 +865,18 @@ impl Session {
     /// document is seated in an engine process of its own once the load ends.
     pub fn navigate_seed(&mut self, seed: &str) {
         let navigation = self.view.as_mut().map(|v| v.history.navigate(seed));
-        self.navigate(seed, false, navigation);
+        self.navigate(seed, CacheMode::Default, navigation);
     }
 
-    /// The person's navigation to `address`, a reload of it where `reload` (HTML §7.4.3 Reloading and
-    /// traversing's reload pending, which its request carries as Fetch's reload-navigation flag), as the window's
-    /// session history began it (`navigation`).
-    fn navigate(&mut self, seed: &str, reload: bool, navigation: Option<NavigationId>) {
+    /// The person's navigation to `address`, under a reload's `cache_mode` (HTML §7.4.3 Reloading and traversing),
+    /// as the window's session history began it (`navigation`).
+    fn navigate(&mut self, seed: &str, cache_mode: CacheMode, navigation: Option<NavigationId>) {
         if let Some(v) = &mut self.view {
             v.state(seed, true);
         }
         let id = self
             .zone
-            .begin(&mut self.net, pay::seed_request(seed, reload), None);
+            .begin(&mut self.net, pay::seed_request(seed, cache_mode), None);
         self.waiting.insert(
             id,
             Then::Seed {
@@ -903,7 +904,7 @@ impl Session {
         environment: String,
         acts: Receiver<PersonAct>,
         chrome: Sender<ChromeInput>,
-        intents: Receiver<Intent>,
+        intents: Receiver<(Intent, Modifiers)>,
     ) {
         assert!(
             self.instances.is_empty(),
@@ -1341,14 +1342,14 @@ impl Session {
                 PersonAct::Text(_) | PersonAct::Key(_) => typed = v.edit(&act).or(typed),
             }
         }
-        let intents: Vec<Intent> = v.intents.try_iter().collect();
-        for intent in intents {
-            self.chrome_intent(intent);
+        let intents: Vec<(Intent, Modifiers)> = v.intents.try_iter().collect();
+        for (intent, modifiers) in intents {
+            self.chrome_intent(intent, modifiers);
         }
         if let Some(address) = typed {
             let v = self.view.as_mut().expect("tested above");
             let id = v.history.navigate(&address);
-            self.navigate_person(&address, false, id);
+            self.navigate_person(&address, CacheMode::Default, id);
         }
         let Some(v) = &mut self.view else {
             unreachable!("tested above")
@@ -1394,7 +1395,7 @@ impl Session {
     /// The intent of the chrome's element the person clicked, validated against the state the zone showed: an
     /// intent the shown state disables is refused, as a disabled control does nothing. Back and forward traverse
     /// the session history by a delta of one (HTML §7.4.3 Reloading and traversing, from the browser UI).
-    fn chrome_intent(&mut self, intent: Intent) {
+    fn chrome_intent(&mut self, intent: Intent, modifiers: Modifiers) {
         let v = self
             .view
             .as_mut()
@@ -1415,7 +1416,7 @@ impl Session {
                 let (id, url) = v.history.traverse_by_delta(delta).expect(
                     "the zone enables a history button only over an entry its history holds",
                 );
-                self.navigate_person(&url, false, id);
+                self.navigate_person(&url, CacheMode::Default, id);
             }
             Intent::Address => {
                 if v.shown.editing.is_none() {
@@ -1426,30 +1427,37 @@ impl Session {
                 }
             }
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
+            // Chromium's reload button reloads bypassing the cache when Shift or Control is held
+            // (chrome/browser/ui/views/toolbar/reload_button.cc, 155.0.8059.84), and validates otherwise.
             Intent::Reload => {
                 let a = v.shown.address.clone();
                 let id = v.history.reload();
-                self.navigate_person(&a, true, id);
+                let mode = if modifiers.shift || modifiers.control {
+                    CacheMode::Reload
+                } else {
+                    CacheMode::NoCache
+                };
+                self.navigate_person(&a, mode, id);
             }
         }
     }
 
-    /// The person's navigation of their top-level traversable to `address`, which they typed, reloaded (`reload`)
-    /// or traversed to, as its session history began it (`id`): its document is seated in a new instance once the
-    /// load ends, as the seed's is. Named residual.
+    /// The person's navigation of their top-level traversable to `address`, which they typed, reloaded (under a
+    /// reload's `cache_mode`) or traversed to, as its session history began it (`id`): its document is seated in
+    /// a new instance once the load ends, as the seed's is. Named residual.
     /// Not covered:
     /// the document the person leaves unloaded and destroyed (HTML §7.5.9 Unloading documents, §7.5.10 Destroying
     /// documents); it rests in its instance, no longer presented, until the session ends. Next diff builds the
     /// person's instance unloading its document and ending. How its absence would show: one resting engine
     /// process per navigation the person made, alive until the window closes.
-    fn navigate_person(&mut self, address: &str, reload: bool, id: NavigationId) {
+    fn navigate_person(&mut self, address: &str, cache_mode: CacheMode, id: NavigationId) {
         let v = self
             .view
             .as_mut()
             .expect("the person navigates a traversable a window shows");
         v.root = None;
         v.owed.clear();
-        self.navigate(address, reload, Some(id));
+        self.navigate(address, cache_mode, Some(id));
     }
 
     /// Whether the window presents a person's world that has not ended: it rests on the person's next act, so

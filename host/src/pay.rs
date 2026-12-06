@@ -9,6 +9,7 @@ use url::Url;
 use apiclient_engine::abi::RequestIdentity;
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_net::NetProcess;
+use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Bytes, DocRecord, Driven, Pinned, Reach};
 use apiclient_zone::pending::{Content, PendingLine, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -63,10 +64,10 @@ const ROOT_NAME: &str = "d1";
 /// (registry.rs's name_parent), so the person's world and its re-execution never share a name.
 pub const PERSON_ROOT_NAME: &str = "p1";
 
-/// The navigation to the address a person typed or reloaded (`reload`, Fetch's reload-navigation flag): a GET
+/// The navigation to the address a person typed, reloaded or traversed to, under `cache_mode` (a reload's): a GET
 /// whose destination is `document`, mode `navigate`, credentials `include`, with no initiator; the egress
 /// decision's tool arm admits it.
-pub fn seed_request(seed: &str, reload: bool) -> FetchRequest {
+pub fn seed_request(seed: &str, cache_mode: CacheMode) -> FetchRequest {
     FetchRequest {
         method: "GET".to_owned(),
         url: seed.to_owned(),
@@ -85,7 +86,7 @@ pub fn seed_request(seed: &str, reload: bool) -> FetchRequest {
         actor: Actor::Tool,
         unsafe_request: false,
         use_cors_preflight: false,
-        reload_navigation: reload,
+        cache_mode,
         client: None,
         replays: false,
     }
@@ -269,7 +270,7 @@ pub fn pay_line(
             actor: Actor::Page,
             unsafe_request: p.destination.is_empty() && mode != Mode::Websocket,
             use_cors_preflight: false,
-            reload_navigation: false,
+            cache_mode: CacheMode::Default,
             client: Some(doc.clone()),
             replays: reg.replays(at),
         },

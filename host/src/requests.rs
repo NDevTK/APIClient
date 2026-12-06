@@ -15,6 +15,7 @@ use url::Url;
 
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_net::{Header, NetProcess};
+use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach};
 use apiclient_zone::pending::{PendingLine, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -344,7 +345,7 @@ pub fn answer(
             actor: Actor::Page,
             unsafe_request: false,
             use_cors_preflight: false,
-            reload_navigation: false,
+            cache_mode: CacheMode::Default,
             client: Some(doc.clone()),
             replays: reg.replays(at),
         },
@@ -530,7 +531,7 @@ fn answer_xhr_send(
             actor: Actor::Page,
             unsafe_request: true,
             use_cors_preflight: x.use_cors_preflight,
-            reload_navigation: false,
+            cache_mode: CacheMode::Default,
             client: Some(doc.clone()),
             replays,
         },

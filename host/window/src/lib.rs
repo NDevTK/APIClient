@@ -95,6 +95,15 @@ pub enum Button {
     Forward,
 }
 
+/// The modifier keys held as an input arrived (UI Events §3.4 modifier keys `Shift`, `Control`, `Alt`, `Meta`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub meta: bool,
+}
+
 /// The person's input to the window, in window pixels from its inner area's top left corner.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
@@ -106,6 +115,7 @@ pub enum Input {
     PointerButton {
         button: Button,
         pressed: bool,
+        modifiers: Modifiers,
     },
     /// Text the person typed, as the platform's input method composed it.
     Text(String),
@@ -164,6 +174,8 @@ struct App<S: Shell> {
     spec: Spec,
     shell: S,
     open: Option<Open>,
+    /// The modifier keys the platform last stated held.
+    modifiers: Modifiers,
 }
 
 impl<S: Shell> ApplicationHandler<Wake> for App<S> {
@@ -246,6 +258,16 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                 y: position.y,
             },
             WindowEvent::CursorLeft { .. } => Input::PointerLeft,
+            WindowEvent::ModifiersChanged(m) => {
+                let s = m.state();
+                self.modifiers = Modifiers {
+                    shift: s.shift_key(),
+                    control: s.control_key(),
+                    alt: s.alt_key(),
+                    meta: s.super_key(),
+                };
+                return;
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {
                     MouseButton::Left => Button::Primary,
@@ -258,6 +280,7 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                 Input::PointerButton {
                     button,
                     pressed: state == ElementState::Pressed,
+                    modifiers: self.modifiers,
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -315,6 +338,7 @@ pub fn run<S: Shell>(spec: Spec, make: impl FnOnce(Waker) -> S) {
         spec,
         shell,
         open: None,
+        modifiers: Modifiers::default(),
     };
     el.run_app(&mut app)
         .unwrap_or_else(|e| panic!("the window's event loop failed: {e}"));
