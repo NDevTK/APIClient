@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 19;
+pub const VERSION: u16 = 21;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -155,6 +155,9 @@ pub enum Call {
     /// qjs_paint and the registers beside it: the frame the standing world last painted, answered by
     /// `Picture`.
     Paint,
+    /// qjs_paint_document: `Paint` for the document of the instance with this name, a child the zone composes
+    /// into its embedder's picture.
+    PaintDocument(Vec<u8>),
     /// qjs_request_paint_every_world: from the next step on, the engine yields at each world's closing edge
     /// with that world standing.
     RequestPaintEveryWorld,
@@ -219,7 +222,7 @@ impl Call {
             | Call::HostDecline { .. }
             | Call::HostAnswerRemote { .. }
             | Call::Join { .. } => AnswerType::I32,
-            Call::Paint => AnswerType::Picture,
+            Call::Paint | Call::PaintDocument(_) => AnswerType::Picture,
             Call::Pending
             | Call::HostRequests
             | Call::HostNotices
@@ -266,7 +269,7 @@ impl Call {
 }
 
 /// A message from the engine process to the zone.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Event {
     Ready,
     I32(i32),
@@ -308,7 +311,7 @@ pub enum Grade {
 /// `Picture` satisfies `Picture::check`: `rgba` is `4 * width * height` bytes, a world no rendering
 /// opportunity painted (`framed` false) is zero by zero, and a `complete` walk laid a non-empty region. Its
 /// `title` is UTF-8 by its type, which `decode` refuses bytes that are not.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     /// The timeline the ink is of: solver/world.h's `doc:session:serial`, or `baseline`.
     pub world: Vec<u8>,
@@ -324,7 +327,29 @@ pub struct Picture {
     pub loaded: bool,
     pub width: u32,
     pub height: u32,
+    /// The first picture layer, the whole picture where no other instance paints a child of it.
     pub rgba: Vec<u8>,
+    /// The layers above `rgba`, in paint order (core/paint/display_list_raster.h's DisplayLayer).
+    pub layers: Vec<PaintLayer>,
+}
+
+/// One layer of a picture above its first: the zone composes them (compositor::flatten).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaintLayer {
+    /// Ink over the whole picture, `4 * width * height` bytes.
+    Picture(Vec<u8>),
+    /// The picture of `document`, a child another instance paints: its pixel (0, 0) on device pixel `origin`,
+    /// clipped to the device rectangle `clip` (x0, y0, x1, y1) with corner radii `radii` (top-left first, each
+    /// horizontal then vertical).
+    Surface {
+        document: String,
+        origin: (i32, i32),
+        clip: [f64; 4],
+        radii: [f64; 8],
+    },
+    /// The layers up to the matching end compose into one image blended at this opacity, in [0, 1).
+    GroupBegin(f64),
+    GroupEnd,
 }
 
 impl Picture {
@@ -348,6 +373,47 @@ impl Picture {
         }
         if self.complete && area == 0 {
             return bad("a complete walk that laid no region".to_owned());
+        }
+        let mut depth = 0usize;
+        for l in &self.layers {
+            match l {
+                PaintLayer::Picture(px) if px.len() as u64 != area * 4 => {
+                    return bad(format!(
+                        "a {}-byte layer of a {}x{} picture",
+                        px.len(),
+                        self.width,
+                        self.height
+                    ));
+                }
+                PaintLayer::Picture(_) => {}
+                PaintLayer::Surface {
+                    document,
+                    clip,
+                    radii,
+                    ..
+                } => {
+                    let finite = clip.iter().chain(radii.iter()).all(|v| v.is_finite());
+                    if document.is_empty() || !finite || clip[2] < clip[0] || clip[3] < clip[1] {
+                        return bad(format!(
+                            "a surface layer of {document:?} clipped to {clip:?}"
+                        ));
+                    }
+                    if radii.iter().any(|r| *r < 0.0) {
+                        return bad(format!("a surface layer with radii {radii:?}"));
+                    }
+                }
+                PaintLayer::GroupBegin(o) if !(0.0..1.0).contains(o) => {
+                    return bad(format!("a layer group at opacity {o}"));
+                }
+                PaintLayer::GroupBegin(_) => depth += 1,
+                PaintLayer::GroupEnd if depth == 0 => {
+                    return bad("a layer group closed twice".to_owned());
+                }
+                PaintLayer::GroupEnd => depth -= 1,
+            }
+        }
+        if depth != 0 {
+            return bad(format!("{depth} layer group(s) left open"));
         }
         if self.world.is_empty() || (self.grade == Grade::Baseline) != (self.world == b"baseline") {
             return bad(format!(
@@ -426,6 +492,7 @@ const PARK_BLOB: u8 = 49;
 const PARK_BLOB_PUT: u8 = 50;
 const PERSON_TRAVERSE: u8 = 51;
 const PERSON_RESIZE: u8 = 52;
+const PAINT_DOCUMENT: u8 = 53;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -649,6 +716,7 @@ impl Call {
             Call::Teardown => bare(TEARDOWN),
             Call::RequestPark => bare(REQUEST_PARK),
             Call::Paint => bare(PAINT),
+            Call::PaintDocument(b) => one(PAINT_DOCUMENT, b),
             Call::RequestPaintEveryWorld => bare(REQUEST_PAINT_EVERY_WORLD),
             Call::SetObservedWorld => bare(SET_OBSERVED_WORLD),
             Call::SetPresented => bare(SET_PRESENTED),
@@ -890,6 +958,7 @@ impl Call {
             TEARDOWN => Call::Teardown,
             REQUEST_PARK => Call::RequestPark,
             PAINT => Call::Paint,
+            PAINT_DOCUMENT => Call::PaintDocument(r.bytes()?),
             REQUEST_PAINT_EVERY_WORLD => Call::RequestPaintEveryWorld,
             SET_OBSERVED_WORLD => Call::SetObservedWorld,
             SET_PRESENTED => Call::SetPresented,
@@ -1063,6 +1132,34 @@ impl Event {
                 w.u64(u64::from(p.width));
                 w.u64(u64::from(p.height));
                 w.bytes(&p.rgba);
+                w.u64(p.layers.len() as u64);
+                for l in &p.layers {
+                    match l {
+                        PaintLayer::Picture(px) => {
+                            w.u8(0);
+                            w.bytes(px);
+                        }
+                        PaintLayer::Surface {
+                            document,
+                            origin,
+                            clip,
+                            radii,
+                        } => {
+                            w.u8(1);
+                            w.bytes(document.as_bytes());
+                            w.u64(i64::from(origin.0) as u64);
+                            w.u64(i64::from(origin.1) as u64);
+                            for v in clip.iter().chain(radii.iter()) {
+                                w.u64(v.to_bits());
+                            }
+                        }
+                        PaintLayer::GroupBegin(o) => {
+                            w.u8(2);
+                            w.u64(o.to_bits());
+                        }
+                        PaintLayer::GroupEnd => w.u8(3),
+                    }
+                }
                 w.frame()
             }
         }
@@ -1122,7 +1219,7 @@ impl Event {
                 };
                 let width = side(&mut r)?;
                 let height = side(&mut r)?;
-                let p = Picture {
+                let mut p = Picture {
                     world,
                     title,
                     grade,
@@ -1132,7 +1229,41 @@ impl Event {
                     width,
                     height,
                     rgba: r.bytes()?,
+                    layers: Vec::new(),
                 };
+                let n = r.u64()?;
+                for _ in 0..n {
+                    let layer = match r.u8()? {
+                        0 => PaintLayer::Picture(r.bytes()?),
+                        1 => {
+                            let document = String::from_utf8(r.bytes()?).map_err(|e| {
+                                Malformed(format!(
+                                    "a surface layer's document that is not UTF-8: {e}"
+                                ))
+                            })?;
+                            let coord = |r: &mut Reader<'_>| {
+                                let v = r.u64()? as i64;
+                                i32::try_from(v)
+                                    .map_err(|_| Malformed(format!("a surface origin of {v}")))
+                            };
+                            let origin = (coord(&mut r)?, coord(&mut r)?);
+                            let mut v = [0f64; 12];
+                            for x in &mut v {
+                                *x = f64::from_bits(r.u64()?);
+                            }
+                            PaintLayer::Surface {
+                                document,
+                                origin,
+                                clip: [v[0], v[1], v[2], v[3]],
+                                radii: [v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11]],
+                            }
+                        }
+                        2 => PaintLayer::GroupBegin(f64::from_bits(r.u64()?)),
+                        3 => PaintLayer::GroupEnd,
+                        k => return Err(Malformed(format!("a picture layer of kind {k}"))),
+                    };
+                    p.layers.push(layer);
+                }
                 p.check()?;
                 Event::Picture(p)
             }
@@ -1320,6 +1451,7 @@ mod tests {
                 width: 0,
                 height: 0,
                 rgba: vec![],
+                layers: Vec::new(),
             }),
         ];
         for e in events {
@@ -1339,6 +1471,7 @@ mod tests {
             width: 2,
             height: 1,
             rgba: vec![255, 0, 0, 255, 0, 0, 255, 128],
+            layers: Vec::new(),
         }
     }
 
@@ -1351,6 +1484,7 @@ mod tests {
         };
         refused(Picture {
             rgba: vec![0; 7],
+            layers: Vec::new(),
             ..picture()
         });
         refused(Picture {
@@ -1366,6 +1500,7 @@ mod tests {
             width: 0,
             height: 0,
             rgba: vec![],
+            layers: Vec::new(),
             ..picture()
         });
         refused(Picture {

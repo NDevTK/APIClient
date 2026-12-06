@@ -937,7 +937,7 @@ static bool bp_replaced_canvas(BpState *st, lxb_dom_element_t *el)
 /* HTML §15.4.1 "Embedded content": "The iframe element is expected to be treated as a replaced element", its
  * contents its content navigable's rendering. The mark embeds that navigable's active document in the content
  * box, clipped to the content edge's curve (css-backgrounds-3 §4.3 "Corner Clipping"); the composite reads the
- * child's own frame. An iframe with no content navigable in this flow (removed, or never connected to a document
+ * child's own frame, or, for a child a peer instance paints, the zone composes the child's picture there. An iframe with no content navigable in this flow (removed, or never connected to a document
  * with a browsing context) represents nothing. */
 static bool bp_replaced_iframe(BpState *st, lxb_dom_element_t *el)
 {
@@ -953,11 +953,6 @@ static bool bp_replaced_iframe(BpState *st, lxb_dom_element_t *el)
     proxy = iframe_navigable(st->ctx, wrapper);
     JS_FreeValue(st->ctx, wrapper);
     DCHECK(window_proxy_is(proxy), "an iframe with a content navigable answered no WindowProxy for it");
-    if (window_proxy_is_remote(proxy)) {
-        JS_FreeValue(st->ctx, proxy);
-        bp_decline(st, BOX_PAINT_DECLINE_UNBUILT_REPLACED);
-        return true;
-    }
     memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
     mark.kind = DISPLAY_MARK_SURFACE;
     mark.surface = window_proxy_doc(proxy);
@@ -1013,11 +1008,10 @@ static bool bp_replaced_iframe(BpState *st, lxb_dom_element_t *el)
  * the walk and keeps the prefix, and an image nobody fetched is not that — it is a box that contributed no
  * ink, exactly as a `background-color: transparent` does.
  *
- * Named residual. Not covered: a `video`'s poster frame or frame of video (HTML §15.4.1 "Embedded content"),
- * an `embed`'s plugin, and an `iframe` whose child navigable's document another instance holds. Next diff builds
- * the cross-instance surface: its mark, the instance's picture split into layers around it, and the zone
- * compositing the child instance's picture there. Absence shows as: such an element painting its border and
- * background and nothing inside, its offer declined `BOX_PAINT_DECLINE_UNBUILT_REPLACED`. */
+ * Named residual. Not covered: a `video`'s poster frame or frame of video (HTML §15.4.1 "Embedded content")
+ * and an `embed`'s plugin. Next diff builds the `video` arm: its `poster` names an image fetched as an `img`'s
+ * is. Absence shows as: such an element painting its border and background and nothing inside, its offer
+ * declined `BOX_PAINT_DECLINE_UNBUILT_REPLACED`. */
 static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);

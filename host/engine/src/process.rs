@@ -839,6 +839,14 @@ impl EngineProcess {
         }
     }
 
+    /// qjs_paint_document: the picture of this instance's document named `doc`.
+    pub fn qjs_paint_document(&mut self, doc: &str) -> Result<Picture, EngineFailure> {
+        match self.call(Call::PaintDocument(doc.as_bytes().to_vec()))? {
+            Event::Picture(p) => Ok(p),
+            e => unreachable!("call checked the answer's type, and {e:?} is not Picture"),
+        }
+    }
+
     pub fn qjs_request_park(&mut self) -> Result<(), EngineFailure> {
         self.unit_call(Call::RequestPark)
     }

@@ -54,6 +54,11 @@ impl Frame {
         })
     }
 
+    /// The run, row-major non-premultiplied RGBA.
+    pub fn into_rgba(self) -> Vec<u8> {
+        self.rgba
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }
@@ -127,6 +132,181 @@ pub fn compose(target: &mut [u32], width: u32, height: u32, background: u32, lay
     }
 }
 
+/// One layer of a picture as the zone composes it: a picture's own ink, a child's picture placed and clipped, or
+/// an opacity group's bounds (the engine's protocol::PaintLayer, its child already composed).
+pub enum Ink<'a> {
+    Picture(&'a [u8]),
+    /// `child` is None where the child has no picture yet, which composes nothing.
+    Surface {
+        child: Option<&'a Frame>,
+        origin: (i32, i32),
+        clip: [f64; 4],
+        radii: [f64; 8],
+    },
+    GroupBegin(f64),
+    GroupEnd,
+}
+
+/// Whether (x, y) lies inside the rectangle `c` (x0, y0, x1, y1) rounded by `r` (top-left first, each
+/// horizontal then vertical).
+fn in_rrect(x: f64, y: f64, c: &[f64; 4], r: &[f64; 8]) -> bool {
+    if x < c[0] || x >= c[2] || y < c[1] || y >= c[3] {
+        return false;
+    }
+    let corners = [
+        (
+            c[0] + r[0],
+            c[1] + r[1],
+            r[0],
+            r[1],
+            x < c[0] + r[0] && y < c[1] + r[1],
+        ),
+        (
+            c[2] - r[2],
+            c[1] + r[3],
+            r[2],
+            r[3],
+            x > c[2] - r[2] && y < c[1] + r[3],
+        ),
+        (
+            c[2] - r[4],
+            c[3] - r[5],
+            r[4],
+            r[5],
+            x > c[2] - r[4] && y > c[3] - r[5],
+        ),
+        (
+            c[0] + r[6],
+            c[3] - r[7],
+            r[6],
+            r[7],
+            x < c[0] + r[6] && y > c[3] - r[7],
+        ),
+    ];
+    corners.iter().all(|&(cx, cy, rx, ry, inside_box)| {
+        !inside_box
+            || rx <= 0.0
+            || ry <= 0.0
+            || ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0
+    })
+}
+
+/// The fraction of device pixel (px, py) the rounded rectangle covers: whole inside its straight part, else
+/// sampled on a 4x4 grid.
+fn coverage(px: i64, py: i64, c: &[f64; 4], r: &[f64; 8]) -> f64 {
+    let (x, y) = (px as f64, py as f64);
+    let rx = r[0].max(r[2]).max(r[4]).max(r[6]);
+    let ry = r[1].max(r[3]).max(r[5]).max(r[7]);
+    if x >= c[0] && x + 1.0 <= c[2] && y >= c[1] && y + 1.0 <= c[3] {
+        let straight =
+            x >= c[0] + rx && x + 1.0 <= c[2] - rx || y >= c[1] + ry && y + 1.0 <= c[3] - ry;
+        if straight {
+            return 1.0;
+        }
+    }
+    let mut n = 0;
+    for j in 0..4 {
+        for i in 0..4 {
+            if in_rrect(
+                x + (f64::from(i) + 0.5) / 4.0,
+                y + (f64::from(j) + 0.5) / 4.0,
+                c,
+                r,
+            ) {
+                n += 1;
+            }
+        }
+    }
+    f64::from(n) / 16.0
+}
+
+/// Straight-alpha source-over of `s` (its alpha scaled by `k`) onto `d`, both in [0, 1].
+fn blend(d: &mut [f64; 4], s: [f64; 4], k: f64) {
+    let a = s[3] * k;
+    if a <= 0.0 {
+        return;
+    }
+    let keep = d[3] * (1.0 - a);
+    let out = a + keep;
+    for i in 0..3 {
+        d[i] = (s[i] * a + d[i] * keep) / out;
+    }
+    d[3] = out;
+}
+
+fn sample(frame: &Frame, x: u32, y: u32) -> [f64; 4] {
+    frame.at(x, y).map(|v| f64::from(v) / 255.0)
+}
+
+/// The picture `width` x `height` that `layers` compose to, as Chromium's SurfaceAggregator draws an embedder's
+/// quads: pictures source-over in order, a group composed apart and blended at its opacity, a child's picture
+/// with its pixel (0, 0) on its origin, clipped to its rounded rectangle. Each pixel is blended in floating point
+/// and rounded once. A layer outside this shape (an unbalanced group, a picture of another size) is the caller's
+/// to have refused (protocol::Picture::check), asserted.
+pub fn flatten(width: u32, height: u32, layers: &[Ink<'_>]) -> Frame {
+    let (w, h) = (width as usize, height as usize);
+    let mut stack: Vec<(Vec<[f64; 4]>, f64)> = vec![(vec![[0.0; 4]; w * h], 1.0)];
+    for l in layers {
+        let top = &mut stack.last_mut().expect("the base image is never popped").0;
+        match l {
+            Ink::Picture(px) => {
+                assert_eq!(px.len(), w * h * 4, "a picture layer of the wrong size");
+                for (d, s) in top.iter_mut().zip(px.chunks_exact(4)) {
+                    blend(
+                        d,
+                        [s[0], s[1], s[2], s[3]].map(|v| f64::from(v) / 255.0),
+                        1.0,
+                    );
+                }
+            }
+            Ink::Surface {
+                child,
+                origin,
+                clip,
+                radii,
+            } => {
+                let Some(child) = child else { continue };
+                let x0 = clip[0].floor().max(0.0) as i64;
+                let y0 = clip[1].floor().max(0.0) as i64;
+                let x1 = (clip[2].ceil() as i64).min(width as i64);
+                let y1 = (clip[3].ceil() as i64).min(height as i64);
+                for py in y0..y1 {
+                    for px in x0..x1 {
+                        let (cx, cy) = (px - i64::from(origin.0), py - i64::from(origin.1));
+                        if cx < 0
+                            || cy < 0
+                            || cx >= i64::from(child.width)
+                            || cy >= i64::from(child.height)
+                        {
+                            continue;
+                        }
+                        let k = coverage(px, py, clip, radii);
+                        if k > 0.0 {
+                            let s = sample(child, cx as u32, cy as u32);
+                            blend(&mut top[py as usize * w + px as usize], s, k);
+                        }
+                    }
+                }
+            }
+            // The opacity as an 8-bit alpha, truncated: Chrome 155 blends a cross-process frame's 0.5 group at
+            // 127/255 (paint7-pages/frames-cross.html: #8080ff over white, #80d580 for #00aa00).
+            Ink::GroupBegin(o) => stack.push((vec![[0.0; 4]; w * h], (*o * 255.0).floor() / 255.0)),
+            Ink::GroupEnd => {
+                assert!(stack.len() > 1, "a layer group closed that none opened");
+                let (group, o) = stack.pop().expect("checked above");
+                let below = &mut stack.last_mut().expect("checked above").0;
+                for (d, s) in below.iter_mut().zip(group) {
+                    blend(d, s, o);
+                }
+            }
+        }
+    }
+    assert_eq!(stack.len(), 1, "a layer group left open");
+    let quantize = |v: f64| (v * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8;
+    let rgba = stack[0].0.iter().flat_map(|p| p.map(quantize)).collect();
+    Frame::new(width, height, rgba).expect("the composed run is the frame's shape by construction")
+}
+
 /// Non-premultiplied `src` over the opaque `dst` word.
 fn over([r, g, b, a]: [u8; 4], dst: u32) -> u32 {
     let mix = |s: u8, d: u32| {
@@ -142,6 +322,42 @@ mod tests {
 
     fn solid(width: u32, height: u32, px: [u8; 4]) -> Frame {
         Frame::new(width, height, px.repeat((width * height) as usize)).expect("a frame")
+    }
+
+    #[test]
+    fn layers_flatten_with_groups_and_clipped_surfaces() {
+        let white = [255u8, 255, 255, 255].repeat(20 * 20);
+        let mut top = vec![0u8; 20 * 20 * 4];
+        top[(15 * 20 + 15) * 4..(15 * 20 + 15) * 4 + 4].copy_from_slice(&[255, 0, 0, 255]);
+        let green = solid(8, 8, [0, 170, 0, 255]);
+        let f = flatten(
+            20,
+            20,
+            &[
+                Ink::Picture(&white),
+                Ink::GroupBegin(0.5),
+                Ink::Surface {
+                    child: Some(&green),
+                    origin: (10, 10),
+                    clip: [10.0, 10.0, 18.0, 18.0],
+                    radii: [4.0; 8],
+                },
+                Ink::GroupEnd,
+                Ink::Surface {
+                    child: None,
+                    origin: (0, 0),
+                    clip: [0.0, 0.0, 20.0, 20.0],
+                    radii: [0.0; 8],
+                },
+                Ink::Picture(&top),
+            ],
+        );
+        // A 0.5 group over white, as Chrome 155 composes a cross-process frame's.
+        assert_eq!(f.at(13, 13), [128, 213, 128, 255]);
+        // The rounded corner leaves the backdrop, outside the box nothing is drawn, and the last picture wins.
+        assert_eq!(f.at(10, 10), [255, 255, 255, 255]);
+        assert_eq!(f.at(5, 5), [255, 255, 255, 255]);
+        assert_eq!(f.at(15, 15), [255, 0, 0, 255]);
     }
 
     #[test]

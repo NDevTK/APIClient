@@ -358,6 +358,10 @@ fn window_main() -> ! {
             let frames = |to: std::sync::mpsc::Sender<apiclient_compositor::Frame>,
                           waker: apiclient_window::Waker| {
                 move |p: apiclient_engine::protocol::Picture| {
+                    assert!(
+                        p.layers.is_empty(),
+                        "the chrome's picture embeds a surface no zone composes"
+                    );
                     let f = apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
                         .expect("a picture the protocol admitted is a frame");
                     if to.send(f).is_ok() {
@@ -391,6 +395,10 @@ fn window_main() -> ! {
                 let (to, waker) = (to_ui, waker);
                 move |p: Option<apiclient_engine::protocol::Picture>| {
                     let f = p.map(|p| {
+                        assert!(
+                            p.layers.is_empty(),
+                            "the session shows only composed pictures"
+                        );
                         apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
                             .expect("a picture the protocol admitted is a frame")
                     });

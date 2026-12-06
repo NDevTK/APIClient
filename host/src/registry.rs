@@ -296,6 +296,24 @@ impl Registry {
         inst.documents.push(seated);
     }
 
+    /// The names of the documents instance `id` holds that are child navigables' (HTML §7.3.1.3 Child
+    /// navigables), in the order the zone seated them.
+    pub fn child_documents(&self, id: InstanceId) -> Vec<String> {
+        self.instances.get(&id).map_or_else(Vec::new, |i| {
+            i.documents
+                .iter()
+                .filter(|d| matches!(d.navigable, Navigable::Child))
+                .map(|d| d.record.name.clone())
+                .collect()
+        })
+    }
+
+    /// The name of instance `id`'s first document, the one its qjs_paint paints.
+    pub fn first_document(&self, id: InstanceId) -> Option<&str> {
+        let i = self.instances.get(&id)?;
+        i.documents.first().map(|d| d.record.name.as_str())
+    }
+
     /// The zone's record an asking document of instance `id` is judged by: a document seated in that instance,
     /// or the nearest one it was minted from (solver/world.c's world_mint_doc names a document
     /// `<creator>.<ordinal>-<sixteen hex digits>`). None for a name no document of the instance accounts for,

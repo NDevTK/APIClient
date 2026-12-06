@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use wasmtime::{Func, Instance, Store, Val};
 
 use super::instance::{EngineInstance, guest_address, spell, to_guest_i64};
-use super::protocol::{Grade, Picture};
+use super::protocol::{Grade, PaintLayer, Picture};
 
 /// Every export the host calls, with its type.
 pub const EXPORTS: &[(&str, &str)] = &[
@@ -67,6 +67,9 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_teardown", "()"),
     ("qjs_request_park", "()"),
     ("qjs_paint", "i64()"),
+    ("qjs_paint_document", "i64(i64)"),
+    ("qjs_paint_layers", "i64()"),
+    ("qjs_paint_picture", "i64(i32)"),
     ("qjs_paint_bytes", "i32()"),
     ("qjs_paint_framed", "i32()"),
     ("qjs_paint_title", "i64()"),
@@ -671,7 +674,21 @@ impl EngineInstance {
     pub fn qjs_paint(&mut self) -> Picture {
         let mut r = [Val::I64(0)];
         self.call("qjs_paint", &[], &mut r);
-        let px = guest_address(&r[0]);
+        self.picture(guest_address(&r[0]))
+    }
+
+    /// qjs_paint_document: `qjs_paint` for the instance's document named `doc`.
+    pub fn qjs_paint_document(&mut self, doc: &[u8]) -> Picture {
+        let a = [self.str_arg(doc)];
+        let mut r = [Val::I64(0)];
+        self.call("qjs_paint_document", &a, &mut r);
+        let p = self.picture(guest_address(&r[0]));
+        self.release_args(&a);
+        p
+    }
+
+    /// The picture whose first run `qjs_paint` or `qjs_paint_document` answered at `px`, with its registers.
+    fn picture(&mut self, px: u64) -> Picture {
         let n = u64::from(self.u32_entry("qjs_paint_bytes"));
         let framed = self.u32_entry("qjs_paint_framed") == 1;
         let complete = self.u32_entry("qjs_paint_complete") == 1;
@@ -688,8 +705,8 @@ impl EngineInstance {
         let mut r = [Val::I64(0)];
         self.call("qjs_paint_title", &[], &mut r);
         let at = guest_address(&r[0]);
-        let n = u64::from(self.u32_entry("qjs_paint_title_bytes"));
-        let title = String::from_utf8(self.bytes_at(at, n)).unwrap_or_else(|e| {
+        let title_n = u64::from(self.u32_entry("qjs_paint_title_bytes"));
+        let title = String::from_utf8(self.bytes_at(at, title_n)).unwrap_or_else(|e| {
             panic!("qjs_paint_title answered bytes that are not UTF-8, which main.c asserts: {e}")
         });
         let grade = match self.string_entry("qjs_paint_forced").as_slice() {
@@ -711,7 +728,68 @@ impl EngineInstance {
             width,
             height,
             rgba,
+            layers: self.paint_layers(n),
         }
+    }
+
+    /// The layers above a picture's first (qjs_paint_layers' lines, main.c's grammar), each further picture
+    /// `n` bytes. A line outside the grammar is the engine's own defect and ends this process.
+    fn paint_layers(&mut self, n: u64) -> Vec<PaintLayer> {
+        let text = String::from_utf8(self.string_entry("qjs_paint_layers"))
+            .unwrap_or_else(|e| panic!("qjs_paint_layers answered bytes that are not UTF-8: {e}"));
+        let mut lines = text.lines();
+        let mut layers = Vec::new();
+        let mut k = 0u32;
+        let num = |w: Option<&str>| -> f64 {
+            let w = w
+                .unwrap_or_else(|| panic!("qjs_paint_layers ended a surface line early: {text:?}"));
+            w.parse()
+                .unwrap_or_else(|e| panic!("qjs_paint_layers wrote {w:?}, not a number: {e}"))
+        };
+        if text.is_empty() {
+            return layers;
+        }
+        assert_eq!(
+            lines.next(),
+            Some("picture"),
+            "qjs_paint_layers does not open with the first picture: {text:?}"
+        );
+        for line in lines {
+            let mut w = line.split(' ');
+            layers.push(match w.next() {
+                Some("picture") => {
+                    k += 1;
+                    let mut r = [Val::I64(0)];
+                    self.call("qjs_paint_picture", &[Val::I32(k as i32)], &mut r);
+                    PaintLayer::Picture(self.bytes_at(guest_address(&r[0]), n))
+                }
+                Some("surface") => {
+                    let document = w
+                        .next()
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "qjs_paint_layers wrote a surface line with no document: {line:?}"
+                            )
+                        })
+                        .to_owned();
+                    let origin = (num(w.next()) as i32, num(w.next()) as i32);
+                    let mut v = [0f64; 12];
+                    for x in &mut v {
+                        *x = num(w.next());
+                    }
+                    PaintLayer::Surface {
+                        document,
+                        origin,
+                        clip: [v[0], v[1], v[2], v[3]],
+                        radii: [v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11]],
+                    }
+                }
+                Some("group") => PaintLayer::GroupBegin(num(w.next())),
+                Some("end") => PaintLayer::GroupEnd,
+                _ => panic!("qjs_paint_layers wrote the line {line:?}, outside main.c's grammar"),
+            });
+        }
+        layers
     }
 
     /// An entry answering an `int` or `unsigned` (an i32 on the wire), as the u32 its bits are.

@@ -145,7 +145,11 @@ static const JsonChunk     *g_result_next;
  * `g_painted` is not `g_paint.px != NULL`: a zero-area image (a world never painted, or a frame CSS 2.1 §2.3.1 "The
  * canvas" established no rendered region for) holds NULL pixels and zero bytes as a real answer, while an instance
  * never asked to paint holds the same values and has answered nothing. `g_paint_framed` separates the first two. */
-static RasterSurface        g_paint;
+static RasterSurface        g_paint;    /* borrowed from g_layers: its first picture, or a zero-area surface */
+/* The image's layers (core/paint/document_paint.h's document_paint_raster_layers), which own every picture, and
+   their description as `qjs_paint_layers` answers it. */
+static DisplayLayers        g_layers;
+static char                *g_layers_text;
 static int                  g_painted;
 static int                  g_paint_framed;
 
@@ -1724,18 +1728,103 @@ static const char *paint_forced_word(Flow *f)
    The pair is ordered: `qjs_paint_bytes` aborts if asked before a render. The address is valid until the next
    `qjs_paint` or `qjs_teardown`, and the host never frees it. NULL is an answer with two readings that
    `qjs_paint_framed` separates: the world has no painted frame, or its frame holds no rendered region. */
+static const uint8_t *paint_document(JSContext *docctx);
+
 QJS_EXPORT const uint8_t *qjs_paint(void)
+{
+    DCHECK(g_ctx != NULL && g_dom != NULL,
+           "an image was asked of an instance that was never initialised — there is no document to render and "
+           "no realm holding the viewport whose region would size it");
+    return paint_document(g_ctx);
+}
+
+/* `qjs_paint` for the document of this instance the zone names `doc` (solver/world.h's document name), which the
+   zone composes into its embedder's picture: its realm in the standing world, or no frame where this world holds
+   no active document of that name (it was never materialized, was replaced or destroyed). */
+QJS_EXPORT const uint8_t *qjs_paint_document(const char *doc)
+{
+    uint32_t id;
+
+    DCHECK(g_ctx != NULL && doc != NULL, "a document's image was asked of an uninitialised instance, or of no name");
+    id = world_doc_intern(doc);
+    if (id == document_doc(g_ctx)) return paint_document(g_ctx);
+    return paint_document(window_proxy_document_state(id) == WP_DOC_ACTIVE ? window_proxy_realm_of_document(id)
+                                                                            : NULL);
+}
+
+/* The layers of the image `qjs_paint` last answered, one line each in paint order: `picture` (the next of the
+   pictures `qjs_paint_picture` answers, every one the image's shape), `surface <document> <ox> <oy> <x0> <y0>
+   <x1> <y1>` then eight corner radii (a child document another instance paints, its picture's origin on device
+   pixel (ox, oy), clipped to the rounded device rectangle), `group <opacity>` and `end`. Valid until the next
+   paint. */
+QJS_EXPORT const char *qjs_paint_layers(void)
+{
+    DCHECK(g_painted, "an image's layers were asked before one was rendered");
+    return g_layers_text;
+}
+
+/* The `k`th picture layer's pixels, `qjs_paint_bytes` long; `k` is the zone's to keep in range, asserted. */
+QJS_EXPORT const uint8_t *qjs_paint_picture(unsigned k)
+{
+    DCHECK(g_painted, "an image's picture was asked before one was rendered");
+    for (size_t i = 0; i < g_layers.n; i++)
+        if (g_layers.v[i].kind == DISPLAY_LAYER_PICTURE && k-- == 0) return g_layers.v[i].picture.px;
+    CHECK_FAIL("qjs_paint_picture: the zone asked for a picture past the ones qjs_paint_layers states");
+}
+
+/* The layers' description (`qjs_paint_layers`), owned. */
+static char *paint_layers_text(const DisplayLayers *l)
+{
+    JsonBuf b = { 0 };
+    char *text;
+
+    for (size_t i = 0; i < l->n; i++) {
+        const DisplayLayer *y = &l->v[i];
+        char line[512];
+        const char *name;
+        int n = 0;
+
+        switch (y->kind) {
+        case DISPLAY_LAYER_PICTURE: n = snprintf(line, sizeof line, "picture\n"); break;
+        case DISPLAY_LAYER_GROUP_BEGIN: n = snprintf(line, sizeof line, "group %.17g\n", y->opacity); break;
+        case DISPLAY_LAYER_GROUP_END: n = snprintf(line, sizeof line, "end\n"); break;
+        case DISPLAY_LAYER_SURFACE:
+            name = world_doc_name(y->doc);
+            DCHECKF(name != NULL && name[0] != '\0' && strpbrk(name, " \t\n") == NULL,
+                    "child document %u has no name a layer line can carry", y->doc);
+            json_buf_raw_n(&b, "surface ", 8);
+            json_buf_raw(&b, name);
+            n = snprintf(line, sizeof line, " %d %d %.17g %.17g %.17g %.17g", y->ox, y->oy, y->clip[0], y->clip[1],
+                         y->clip[2], y->clip[3]);
+            CHECK(n > 0 && (size_t)n < sizeof line, "a surface layer's line overflowed its buffer");
+            json_buf_raw_n(&b, line, (size_t)n);
+            for (int c = 0; c < 8; c++) {
+                n = snprintf(line, sizeof line, " %.17g", y->radii[c / 2][c % 2]);
+                json_buf_raw_n(&b, line, (size_t)n);
+            }
+            n = snprintf(line, sizeof line, "\n");
+            break;
+        }
+        CHECK(n > 0 && (size_t)n < sizeof line, "a layer's line overflowed its buffer");
+        json_buf_raw_n(&b, line, (size_t)n);
+    }
+    text = json_buf_take(&b);
+    CHECK(text != NULL, "out of memory describing an image's layers");
+    return text;
+}
+
+/* The image of `docctx`'s document (NULL: a document this world holds no frame for). */
+static const uint8_t *paint_document(JSContext *docctx)
 {
     const DocumentPaintFrame *frame;
     bool region;
     Flow *f;
 
-    DCHECK(g_ctx != NULL && g_dom != NULL,
-           "an image was asked of an instance that was never initialised — there is no document to render and "
-           "no realm holding the viewport whose region would size it");
-    /* The previous image, released before a new one, as in `qjs_result`. A zero-area surface frees nothing, so this
-       is correct on the first call too. */
-    raster_surface_free(&g_paint);
+    /* The previous image, released before a new one, as in `qjs_result`. */
+    display_layers_free(&g_layers);
+    raster_surface_init(&g_paint, 0, 0);
+    free(g_layers_text);
+    g_layers_text = NULL;
     /* The previous image's world and title with it: the three are one artifact. */
     free(g_paint_world);
     free(g_paint_title);
@@ -1752,9 +1841,9 @@ QJS_EXPORT const uint8_t *qjs_paint(void)
     /* What that timeline's appearance is worth, on the adjacent line from the same read, since the two are one
        artifact. */
     g_paint_forced = paint_forced_word(f);
-    frame = painted_frame_last(g_ctx);
+    frame = docctx != NULL ? painted_frame_last(docctx) : NULL;
     g_paint_framed = frame != NULL;
-    g_paint_loaded = document_completely_loaded(g_ctx);
+    g_paint_loaded = docctx != NULL && document_completely_loaded(docctx);
     {
         size_t n = 0;
         const char *t = frame != NULL ? document_paint_title(frame, &n) : "";
@@ -1769,12 +1858,15 @@ QJS_EXPORT const uint8_t *qjs_paint(void)
                 "core/paint/document_paint.c's capture converts it to", n);
     }
     if (frame != NULL) {
-        region = document_paint_raster(frame, &g_paint, &g_paint_count);
+        region = document_paint_raster_layers(frame, &g_layers, &g_paint_count);
+        DCHECK(!region || (g_layers.n > 0 && g_layers.v[0].kind == DISPLAY_LAYER_PICTURE),
+               "a frame's layers do not open with a picture: a cut ends the picture before it, so the first is one");
+        if (region) g_paint = g_layers.v[0].picture;
     } else {
-        raster_surface_init(&g_paint, 0, 0);
         memset(&g_paint_count, 0, sizeof g_paint_count);
         region = false;
     }
+    g_layers_text = paint_layers_text(&g_layers);
     g_painted = 1;
     DCHECKF(region || (g_paint_count.census.offers == 0u && g_paint_count.marks == 0u &&
                        !g_paint_count.complete),
@@ -2105,7 +2197,10 @@ QJS_EXPORT void qjs_teardown(void)
     /* The last image, this file's for the same reason: outside the runtime's heap, so only this line releases it,
        after the realm because the surface outlives the objects the paint read. `g_painted` goes with it, so a
        resumed session that painted nothing does not answer a length from the previous one's register. */
-    raster_surface_free(&g_paint);
+    display_layers_free(&g_layers);
+    raster_surface_init(&g_paint, 0, 0);
+    free(g_layers_text);
+    g_layers_text = NULL;
     /* The name of the world it was taken in and its document's title, released with the pixels they describe. */
     free(g_paint_world);
     g_paint_world = NULL;

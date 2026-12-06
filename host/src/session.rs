@@ -39,9 +39,10 @@ use fetch_metadata::{Mode, Origin};
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use apiclient_compositor::{Frame, Ink, flatten};
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
-use apiclient_engine::protocol::{Grade, Picture};
+use apiclient_engine::protocol::{Grade, PaintLayer, Picture};
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_window::Modifiers;
@@ -461,6 +462,10 @@ struct PageView {
     /// The session history of the person's top-level traversable.
     history: NavigationController,
     panel: PanelView,
+    /// The last whole picture of the person's top-level document, and the last picture of each child document
+    /// another of the person's instances paints, which the zone composes into it (`composed`).
+    last: Option<Picture>,
+    surfaces: BTreeMap<String, Picture>,
 }
 
 /// The zone's end of the solver panel: the panel thread that draws it (chrome.rs over panel_document.rs) and
@@ -771,6 +776,67 @@ pub fn learn(inst: &mut EngineProcess, texts: &[String]) -> Result<(), EngineFai
         inst.qjs_novelty_learn(text.as_bytes())?;
     }
     Ok(())
+}
+
+/// Refuses a picture of document `doc` that embeds a surface the zone's record does not make a child of `doc`:
+/// an instance names only the documents its own document created, so composing descends and ends.
+fn surfaces_of(p: &Picture, doc: &str) -> Result<(), EngineFailure> {
+    for l in &p.layers {
+        if let PaintLayer::Surface { document, .. } = l {
+            refuse_unless(
+                name_parent(document) == Some(doc),
+                format!("a picture of {doc} embeds {document}, which is not a child of it"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `p` with each child's picture composed in at its surface (compositor::flatten), each child composed first; a
+/// child with no picture yet shows nothing there.
+fn composed(p: &Picture, surfaces: &BTreeMap<String, Picture>) -> Picture {
+    let mut out = p.clone();
+    out.rgba = flat(p, surfaces).into_rgba();
+    out.layers.clear();
+    out
+}
+
+fn flat(p: &Picture, surfaces: &BTreeMap<String, Picture>) -> Frame {
+    if p.layers.is_empty() {
+        return Frame::new(p.width, p.height, p.rgba.clone())
+            .expect("a checked picture is a frame");
+    }
+    let children: Vec<Option<Frame>> = p
+        .layers
+        .iter()
+        .map(|l| match l {
+            PaintLayer::Surface { document, .. } => surfaces
+                .get(document)
+                .filter(|c| c.framed)
+                .map(|c| flat(c, surfaces)),
+            _ => None,
+        })
+        .collect();
+    let mut inks = vec![Ink::Picture(&p.rgba)];
+    for (l, child) in p.layers.iter().zip(&children) {
+        inks.push(match l {
+            PaintLayer::Picture(px) => Ink::Picture(px),
+            PaintLayer::Surface {
+                origin,
+                clip,
+                radii,
+                ..
+            } => Ink::Surface {
+                child: child.as_ref(),
+                origin: *origin,
+                clip: *clip,
+                radii: *radii,
+            },
+            PaintLayer::GroupBegin(o) => Ink::GroupBegin(*o),
+            PaintLayer::GroupEnd => Ink::GroupEnd,
+        });
+    }
+    flatten(p.width, p.height, &inks)
 }
 
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
@@ -1149,6 +1215,8 @@ impl Session {
                 asks: 0,
                 asked: None,
             },
+            last: None,
+            surfaces: BTreeMap::new(),
         });
         self.environment.push_str(&environment);
     }
@@ -2187,6 +2255,25 @@ impl Session {
     /// delivery wakes it.
     fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
+        // The child documents a person's instance holds are painted for the zone to compose into their
+        // embedders' pictures (Chromium's surface embedding): the embedder's instance never holds their pixels.
+        let mut recompose = false;
+        if let Some(v) = &mut self.view
+            && self.instances[i].observed
+        {
+            for doc in self.reg.child_documents(at) {
+                let p = self.instances[i].process.qjs_paint_document(&doc)?;
+                refuse_unless(
+                    p.grade != Grade::Forced,
+                    "the person's own instance painted a forced world".to_owned(),
+                )?;
+                surfaces_of(&p, &doc)?;
+                if v.surfaces.get(&doc) != Some(&p) {
+                    v.surfaces.insert(doc, p);
+                    recompose = v.root != Some(at);
+                }
+            }
+        }
         if let Some(v) = &mut self.view
             && v.root == Some(at)
         {
@@ -2208,9 +2295,15 @@ impl Session {
                 v.shown.loading = false;
                 v.show_state();
             }
+            let root = self
+                .reg
+                .first_document(at)
+                .expect("the person's root instance was seated with its document");
+            surfaces_of(&p, root)?;
             if p.framed && p.complete {
                 let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
-                (v.show)(Some(p));
+                v.last = Some(p);
+                recompose = true;
                 // The tab shows the document's title, or its address where it has none.
                 let title = title.unwrap_or_else(|| v.shown.address.clone());
                 if v.shown.title != title {
@@ -2218,6 +2311,13 @@ impl Session {
                     v.show_state();
                 }
             }
+        }
+        if recompose
+            && let Some(v) = &mut self.view
+            && let Some(last) = &v.last
+        {
+            let p = composed(last, &v.surfaces);
+            (v.show)(Some(p));
         }
         fold_passive(&mut self.store, &self.zone, &mut self.passive_seen);
         fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);

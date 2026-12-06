@@ -15,7 +15,7 @@ use apiclient_sandbox::{Channel, Locked, Role, lockdown};
 use super::abi::{InitFacts, RequestIdentity};
 use super::instance::{ENGINE_THREAD_STACK_BYTES, EngineInstance, Host, Storage};
 use super::protocol::{
-    Call, Event, IDENTITY, LEN_BYTES, SPILL_BYTES_HEAD, spill_bytes_head, spill_write_head,
+    Call, Event, IDENTITY, LEN_BYTES, Picture, SPILL_BYTES_HEAD, spill_bytes_head, spill_write_head,
 };
 
 /// The switch that makes the host binary an engine process (Chromium's `--type=renderer`).
@@ -98,6 +98,14 @@ fn identity(id: &[Vec<u8>; IDENTITY]) -> RequestIdentity<'_> {
         occurrence: &id[6],
         url: &id[7],
     }
+}
+
+/// A picture the engine answered, held to the shape the zone refuses others by, as main.c's DCHECKs hold it.
+fn painted(p: Picture) -> Event {
+    if let Err(m) = p.check() {
+        panic!("qjs_paint answered a picture the zone refuses: {}", m.0);
+    }
+    Event::Picture(p)
 }
 
 fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
@@ -313,13 +321,8 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             Event::Unit
         }
         // The engine's answer is held to the shape the zone refuses others by, as main.c's DCHECKs hold it.
-        Call::Paint => {
-            let p = inst.qjs_paint();
-            if let Err(m) = p.check() {
-                panic!("qjs_paint answered a picture the zone refuses: {}", m.0);
-            }
-            Event::Picture(p)
-        }
+        Call::Paint => painted(inst.qjs_paint()),
+        Call::PaintDocument(doc) => painted(inst.qjs_paint_document(&doc)),
         Call::Teardown => {
             inst.qjs_teardown();
             send(&Event::Unit);

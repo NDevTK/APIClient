@@ -1,4 +1,4 @@
-/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 18):
+/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs):
  * each zone call read from the channel at descriptor 3 is answered by the main.c entry it names, one call at a
  * time, and the instance's disk tier is the zone's, asked for through the protocol's storage requests.
  *
@@ -25,7 +25,7 @@
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 19
+#define ACEP_VERSION 21
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -46,7 +46,7 @@ enum {
     K_SET_OBSERVED_WORLD, K_SET_PRESENTED,
     K_NOVELTY_LEARN = 40, K_NOVELTY_TAKE, K_RECORD_TAKE, K_LEVEL1_ACCOUNT,
     K_SET_POPUPS_ALLOWED = 44, K_ADOPT_ENVIRONMENT, K_PERSON_CLICK, K_APPLY_VIEW_STATE, K_PERSON_HIT_INTENT,
-    K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE, K_PERSON_RESIZE,
+    K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE, K_PERSON_RESIZE, K_PAINT_DOCUMENT,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -258,18 +258,120 @@ static void answer_string(const char *s, const char *entry)
     answer(K_ANSWER_BYTES, f, sizeof f, s, n);
 }
 
-/* `qjs_paint` and its registers as protocol.rs's `Picture`: the world, the title, its grade, the framed, complete
-   and loaded flags, the two sides and the run. The shape rules `Picture::check` refuses by are asserted here before the send, so a
-   picture the zone would refuse is this engine's defect at its origin. */
-static void answer_picture(void)
+/* The layers `qjs_paint_layers` states above the image's first picture, as protocol.rs's `Picture.layers`: their
+   count, then each one's kind byte (0 picture, 1 surface, 2 group, 3 end) and fields, every picture `n` bytes.
+   Answers the encoding's length and writes it when `send`, so the frame's length is known before its head. */
+static uint64_t picture_layers(const char *text, uint64_t n, int send)
 {
-    const uint8_t *px = qjs_paint();
+    const char *p = text, *eol;
+    uint64_t total = 8, count = 0;
+    unsigned k = 0;
+    uint8_t f[9];
+    struct iovec v[2];
+
+    for (const char *e = text; *e != '\0'; e++) count += *e == '\n';
+    CHECKF(count == 0 || !strncmp(text, "picture\n", 8), "qjs_paint_layers does not open with the first "
+           "picture: `%s`", text);
+    if (count > 0) {
+        count--;
+        p += 8;
+    }
+    if (send) {
+        put_u64(f, count);
+        v[0] = (struct iovec){ f, 8 };
+        write_all(v, 1);
+    }
+    for (; *p != '\0'; p = eol + 1) {
+        uint8_t num[14 * 8];
+        size_t name_n = 0, num_n = 0;
+        const char *name = NULL;
+        char *end;
+
+        eol = strchr(p, '\n');
+        CHECKF(eol != NULL, "qjs_paint_layers ends with an unterminated line: `%s`", p);
+        if (!strncmp(p, "picture\n", 8)) {
+            const uint8_t *px = qjs_paint_picture(++k);
+
+            f[0] = 0;
+            put_u64(f + 1, n);
+            total += 9 + n;
+            if (send) {
+                v[0] = (struct iovec){ f, 9 };
+                v[1] = (struct iovec){ (void *)px, n };
+                write_all(v, 2);
+            }
+            continue;
+        }
+        if (!strncmp(p, "end\n", 4)) {
+            f[0] = 3;
+        } else if (!strncmp(p, "group ", 6)) {
+            double o = strtod(p + 6, &end);
+            uint64_t bits;
+
+            CHECKF(end == eol, "qjs_paint_layers wrote a group line outside main.c's grammar: `%.*s`",
+                   (int)(eol - p), p);
+            memcpy(&bits, &o, 8);
+            f[0] = 2;
+            put_u64(num, bits);
+            num_n = 8;
+        } else {
+            const char *q;
+
+            CHECKF(!strncmp(p, "surface ", 8), "qjs_paint_layers wrote a line outside main.c's grammar: `%.*s`",
+                   (int)(eol - p), p);
+            name = p + 8;
+            q = strchr(name, ' ');
+            CHECKF(q != NULL && q < eol && q > name, "qjs_paint_layers wrote a surface line with no document: "
+                   "`%.*s`", (int)(eol - p), p);
+            name_n = (size_t)(q - name);
+            /* The origin's two integers, then the clip's four and the radii's eight doubles. */
+            for (int i = 0; i < 14; i++) {
+                uint64_t bits;
+
+                if (i < 2) {
+                    long long o = strtoll(q, &end, 10);
+
+                    CHECKF(end != q && o >= INT32_MIN && o <= INT32_MAX, "qjs_paint_layers wrote a surface "
+                           "origin outside an i32: `%.*s`", (int)(eol - p), p);
+                    bits = (uint64_t)(int64_t)o;
+                } else {
+                    double d = strtod(q, &end);
+
+                    CHECKF(end != q, "qjs_paint_layers ended a surface line early: `%.*s`", (int)(eol - p), p);
+                    memcpy(&bits, &d, 8);
+                }
+                put_u64(num + num_n, bits);
+                num_n += 8;
+                q = end;
+            }
+            CHECKF(q == eol, "qjs_paint_layers wrote a surface line past its fields: `%.*s`", (int)(eol - p), p);
+            f[0] = 1;
+            put_u64(f + 1, name_n);
+        }
+        /* A surface's kind and name length, then its name; a group's or an end's kind; then the numbers. */
+        total += (name != NULL ? 9 + name_n : 1) + num_n;
+        if (send) {
+            struct iovec w[3] = { { f, name != NULL ? 9 : 1 }, { (void *)name, name_n }, { num, num_n } };
+
+            write_all(w, 3);
+        }
+    }
+    return total;
+}
+
+/* The image `px` that `qjs_paint` or `qjs_paint_document` answered, with its registers, as protocol.rs's
+   `Picture`: the world, the title, its grade, the framed, complete and loaded flags, the two sides, the first
+   picture's run and the layers above it. The shape rules `Picture::check` refuses by are asserted here before
+   the send, so a picture the zone would refuse is this engine's defect at its origin. */
+static void answer_picture(const uint8_t *px)
+{
     unsigned n = qjs_paint_bytes(), w = qjs_paint_width(), h = qjs_paint_height();
     int framed = qjs_paint_framed(), complete = qjs_paint_complete(), loaded = qjs_paint_loaded();
     const char *world = qjs_paint_world(), *forced = qjs_paint_forced(), *title = qjs_paint_title();
+    const char *layers = qjs_paint_layers();
     uint8_t head[FRAME_HEAD], wl[8], tl[8], mid[4 + 16 + 8];
     size_t world_n = strlen(world), title_n = qjs_paint_title_bytes();
-    uint64_t area = (uint64_t)w * h;
+    uint64_t area = (uint64_t)w * h, layers_n = picture_layers(layers, n, 0);
     int grade = !strcmp(forced, "baseline") ? 0 : !strcmp(forced, "unforced") ? 1 : 2;
     struct iovec v[6];
 
@@ -288,7 +390,7 @@ static void answer_picture(void)
     put_u64(mid + 12, h);
     put_u64(mid + 20, n);
     CHECK(fflush(stdout) == 0 && fflush(stderr) == 0, "the engine process could not flush its streams");
-    put_head(head, ACEP_HEAD + 8 + world_n + 8 + title_n + sizeof mid + n, K_PICTURE);
+    put_head(head, ACEP_HEAD + 8 + world_n + 8 + title_n + sizeof mid + n + layers_n, K_PICTURE);
     v[0] = (struct iovec){ head, sizeof head };
     v[1] = (struct iovec){ wl, sizeof wl };
     v[2] = (struct iovec){ (void *)world, world_n };
@@ -301,6 +403,7 @@ static void answer_picture(void)
 
         write_all(&run, 1);
     }
+    CHECK(picture_layers(layers, n, 1) == layers_n, "a picture's layers encoded to two lengths");
 }
 
 /* One call's payload and the operands copied out of it, freed together once the entry has run. */
@@ -561,7 +664,8 @@ int engine_process_main(void)
             break;
         }
         case K_REQUEST_PARK: qjs_request_park(); answer_unit(); break;
-        case K_PAINT: answer_picture(); break;
+        case K_PAINT: answer_picture(qjs_paint()); break;
+        case K_PAINT_DOCUMENT: answer_picture(qjs_paint_document(take_str(&c, "document name"))); break;
         case K_REQUEST_PAINT_EVERY_WORLD: qjs_request_paint_every_world(); answer_unit(); break;
         case K_SET_OBSERVED_WORLD: qjs_set_observed_world(); answer_unit(); break;
         case K_SET_PRESENTED: qjs_set_presented(); answer_unit(); break;

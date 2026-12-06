@@ -213,6 +213,12 @@ QJS_EXPORT const char *qjs_record_take(void);
    ownership, the lifetime and the order they must be asked in are at their bodies in main.c. */
 QJS_EXPORT const uint8_t *qjs_paint(void);
 QJS_EXPORT unsigned qjs_paint_bytes(void);
+/* `qjs_paint` for the document of this instance named `doc`, a child the zone composes into its embedder; then
+   the image's layers as text (main.c states the grammar) and the `k`th picture layer, each `qjs_paint_bytes` long.
+   The first picture is the run `qjs_paint` answers. */
+QJS_EXPORT const uint8_t *qjs_paint_document(const char *doc);
+QJS_EXPORT const char *qjs_paint_layers(void);
+QJS_EXPORT const uint8_t *qjs_paint_picture(unsigned k);
 /* …AND WHETHER THERE WAS A FRAME TO READ. `qjs_paint` reads the frame update the rendering step 22 last painted in
    the standing world (core/paint/painted_frame.h), and a world no rendering opportunity painted has none: a NULL
    image is that, or a frame with no rendered region, and this entry is the bit that tells the two apart. */
