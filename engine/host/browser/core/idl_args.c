@@ -334,6 +334,21 @@ int idl_number_of(JSContext *ctx, IdlArgType t, JSValueConst v, double *out)
     return 1;
 }
 
+/* The CONCOLIC_TYF_* type of the concrete example `ex`, so a conversion over an unknown reads an example only
+   where the running flow's type facet admits it: a present arm taken against an example of `undefined` holds
+   no bytes for the member, and computing from that example would invent them. */
+static unsigned idl_example_type(JSContext *ctx, JSValueConst ex)
+{
+    if (JS_IsUndefined(ex)) return CONCOLIC_TYF_UNDEFINED;
+    if (JS_IsNull(ex)) return CONCOLIC_TYF_NULL;
+    if (JS_IsBool(ex)) return CONCOLIC_TYF_BOOLEAN;
+    if (JS_IsString(ex)) return CONCOLIC_TYF_STRING;
+    if (JS_IsSymbol(ex)) return CONCOLIC_TYF_SYMBOL;
+    if (JS_IsNumber(ex)) return CONCOLIC_TYF_NUMBER;
+    if (JS_IsBigInt(ex)) return CONCOLIC_TYF_BIGINT;
+    return JS_IsFunction(ctx, ex) ? CONCOLIC_TYF_FUNCTION : CONCOLIC_TYF_OBJECT;
+}
+
 /* The numeric conversion `t` as its derivation is named: the section stating the type, and the extended
    attribute that changes its arithmetic. */
 static const char *idl_numeric_op(IdlArgType t)
@@ -400,9 +415,16 @@ static int idl_numeric_unknown(JSContext *ctx, JSStepHdr *hdr, IdlArgType t, JSV
         JSValue ex = concolic_example(ctx, v);
         double x;
 
+        if (!(idl_example_type(ctx, ex) & ty)) {
+            JS_FreeValue(ctx, ex);
+            ex = JS_UNINITIALIZED;   /* the facet excludes it: no outcome is computed from it */
+        }
+
         /* An Object example is a structured record, whose ToNumber would run the page's valueOf: no outcome is
            computed from it. */
-        if (nulls && (JS_IsNull(ex) || JS_IsUndefined(ex))) {
+        if (JS_IsUninitialized(ex)) {
+            /* no example this flow may read */
+        } else if (nulls && (JS_IsNull(ex) || JS_IsUndefined(ex))) {
             ex_out = IDL_NUM_NULL;
         } else if (!JS_IsObject(ex)) {
             if (JS_ToFloat64(ctx, &x, ex) < 0 || JS_IsException(conv = idl_num_of(ctx, nt, x))) {
@@ -469,7 +491,7 @@ static int idl_interface_unknown(JSContext *ctx, JSStepHdr *hdr, bool nullable, 
         if (concolic_example_present(v)) {
             JSValue ex = concolic_example(ctx, v);
 
-            real = (JS_IsNull(ex) || JS_IsUndefined(ex)) ? 0 : 1;
+            if (idl_example_type(ctx, ex) & ty) real = (JS_IsNull(ex) || JS_IsUndefined(ex)) ? 0 : 1;
             JS_FreeValue(ctx, ex);
         }
         r = step_fork_run(ctx, hdr, v, ask, 2, real, &arm);
@@ -996,10 +1018,10 @@ bool idl_declared_before_seal(int stepid)
    where the other one (`Type identifier Default ;`) is the only place a default can be written. So no IDL can
    declare both, and a table in this tree that does states two answers to what an ABSENT member means:
    §3.2.17's step 4.1.5 would place the default and step 4.1.6's TypeError would never run.
-   IT IS CHECKED AT THE DECLARATION AND NOT WHERE IT IS READ, because the reader
-   (idl_member_absence_is_a_world) is reached only for a member whose SOURCE is unknown external input — so a
-   contradictory declaration on a dictionary no flow ever hands an unknown would sit there unreported, and the
-   fact is about the table rather than about any conversion of it. Both roads a member list arrives by call
+   It is checked at the declaration and not where it is read, because the reader (step 4.1.4's presence fork)
+   is reached only for a member whose value is unknown external input — so a contradictory declaration on a
+   dictionary no flow ever hands an unknown would sit there unreported, and the fact is about the table rather
+   than about any conversion of it. Both roads a member list arrives by call
    this, exactly as they both call the order check. */
 static void idl_dict_default_check(const IdlDictMember *m)
 {
@@ -3327,47 +3349,6 @@ static const char *idl_member_iface_subject(const IdlDictMember *dm)
     return dm->iface_name ? dm->iface_name : "the declared interface";
 }
 
-/* IS "THE MEMBER IS ABSENT" A WORLD OF ITS OWN — the one predicate behind the presence fork below, and it is
- * READ OFF WEB IDL §2.7 Dictionaries rather than decided here.
- *
- * §2.7 states the whole enumeration in two sentences and this is those two sentences in C. "Dictionary members
- * that are specified as required, or that are specified as having a default value, will always have such
- * corresponding entries. Other members' entries might or might not exist in the dictionary value." And, for
- * what an absence then DOES: "In the JavaScript binding, a value of undefined for the property corresponding to
- * a dictionary member is treated the same as omitting that property. Thus, it will cause an error if the member
- * is required, or will trigger the default value if one is present, or will result in no entry existing in the
- * dictionary value otherwise."
- *
- * SO A DEFAULTED MEMBER'S PRESENCE IS NOT A QUESTION ANY CONSUMER CAN ASK, WHICH IS A PROOF AND NOT A JUDGEMENT
- * — and it is the general form of the argument the boolean exception used to make for itself. §3.2.17's
- * IDL-to-JavaScript direction says the consequence outright, in the note under its step 3.1.2: "Recall that if
- * member has a default value, then key will always exist in V." An absent defaulted member and a present one
- * differ ONLY in the member's VALUE, and over an unknown source the value this loop places is the unconstrained
- * unknown itself, whose domain CONTAINS the default — so every predicate that could tell the two apart forks
- * and pins at the seam that owns it. Forking presence there buys an arm for a world the domain already spans,
- * which §Solver-half's "err toward MORE exploration" does not license and this file's own boolean proof already
- * refused one type over. `boolean` carries its default in the TYPE and not in `dflt` (ToBoolean(undefined) is
- * false, which IS the `= false` such a member declares — see IDL_BOOLEAN in idl_args.h and the absent-member
- * rewrite in the loop below), so it is read here as the defaulted member it is.
- *
- * AND THE TWO REMAINING SHAPES ARE DISTINCT FOR EVERY DECLARED TYPE, WHICH IS WHY THIS ASKS THE DECLARATION AND
- * NEVER THE TYPE. A `required` member's absent world is step 4.1.6's TypeError — a completion, not a value, so
- * no value placed on the map can stand for it, and it is the arm a `catch` reaches. A member with no default
- * and no `required` has no entry at all when absent, and no unknown can carry that either: an unknown IS a
- * member that exists. DOM §2.7 Interface EventTarget's flatten more options step 4.2 ("If options["passive"]
- * exists, then set passive to options["passive"]") and DOM §4.3.1 Interface MutationObserver's `observe` both
- * branch on exactly that, over members that are not booleans as well as over ones that are.
- *
- * REQUIRED AND A DEFAULT CANNOT BOTH BE DECLARED, so the two tests below are exclusive rather than ordered —
- * §2.7's grammar gives `required` a production with no `Default` on it. That is asserted at the DECLARATION
- * (idl_dict_default_check) and not here, because this reader runs only for a member whose source is unknown
- * external input and a contradictory table on a dictionary no flow hands an unknown would go unreported. */
-static bool idl_member_absence_is_a_world(const IdlDictMember *dm)
-{
-    if (dm->required) return true;
-    return dm->dflt == IDL_DEFAULT_NONE && dm->type != IDL_BOOLEAN;
-}
-
 /* DRIVE THE LEVEL ON TOP one re-entry's worth — WEB IDL §3.2.17 Dictionary types (ES-to-IDL list) step 4.1's
    member loop, "For each dictionary member member declared on dictionary, in lexicographical order", and THE
    ONLY COPY OF IT. Level zero and every pushed level run this same loop, which is what makes a nested
@@ -3403,11 +3384,11 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
         }
         /* §3.2.17 (ES-to-IDL list) STEP 4.1.4's OWN QUESTION, ASKED — "If jsMemberValue is not undefined,
            then:", which is the branch every later step of this loop hangs off (4.1.5's default and 4.1.6's
-           TypeError are its two "otherwise" arms). It HAS an answer whenever `src` is a real object: the get
-           read a property, and a concolic is a value the property really holds. It has NONE when `src` is
-           ITSELF unknown external input, because step 4.1.3.1's `? Get` did not read a property at all — it
-           MINTED a value whose unconstrained domain contains `undefined`, so "the member is absent" is a world
-           nothing here has ruled out and the loop used to take the present arm for every one of them.
+           TypeError are its two "otherwise" arms). Over unknown external input whose type facet admits
+           `undefined` it has no answer: a member read off an unknown source, and a page's own read of a member
+           its object lacks (`{rootMargin: cfg.rootMargin}`, solver/absent.c's mint, holding the example
+           `undefined`), are both values that may be undefined. So both arms run for every declared member,
+           a defaulted one included: the absent arm places the default, which is a value the unknown is not.
            IT IS THE OUTCOME SEAM AND NOT THE BRANCH SEAM, WHICH IS THE ONE DESIGN DECISION HERE. The branch
            seam is for a predicate a page WRITES, and the page's spelling of this one is `opts.k === undefined`
            — an equality whose taken arm PINS through concolic_pin, and a pin is stored and read back as a
@@ -3439,17 +3420,16 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
            and an ask standing in front of it would free the answer the parked conversion is waiting for — the
            same hazard the §3.2.25 arm guards with `started`, one level in. */
         if (w->mphase == 3) {
-            if (concolic_is(w->mv) && concolic_is(w->src) && idl_member_absence_is_a_world(dm)) {
-                JSValue srcex = concolic_example(ctx, w->src);
+            if (concolic_is(w->mv) && (concolic_operand_types(w->mv) & CONCOLIC_TYF_UNDEFINED) &&
+                (concolic_operand_types(w->mv) & ~CONCOLIC_TYF_UNDEFINED)) {
                 int arm = 0, real = JS_OUTCOME_REAL_UNSTATED;
 
-                if (JS_IsObject(srcex)) {
+                if (concolic_example_present(w->mv)) {
                     JSValue mex = concolic_example(ctx, w->mv);
 
                     real = JS_IsUndefined(mex) ? 1 : 0;
                     JS_FreeValue(ctx, mex);
                 }
-                JS_FreeValue(ctx, srcex);
                 JS_FreeValue(ctx, in);
                 in = JS_UNDEFINED;
                 /* THE ASK NAMES THE MEMBER AND NAMES ITSELF APART FROM THE BOOLEAN ONE, because
@@ -3469,6 +3449,9 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                        "§3.2.17 step 4.1.4's presence question came back on a third arm — a member is present "
                        "or it is not, and the two 'otherwise' steps below (4.1.5's default, 4.1.6's "
                        "TypeError) are what the second one MEANS rather than a third world it could be in");
+                /* The arm is a fact about the value's type, filed where the value owns its source. */
+                concolic_type_facet_file(w->mv, arm == 1 ? CONCOLIC_TYF_UNDEFINED
+                                                         : CONCOLIC_TYF_ALL & ~CONCOLIC_TYF_UNDEFINED);
                 if (arm == 1) {
                     /* THE ABSENT ARM IS THE STATE THIS LOOP ALREADY PRODUCES FOR A MEMBER THAT REALLY IS
                        ABSENT, and it is written as that state rather than as a second spelling of it: every
