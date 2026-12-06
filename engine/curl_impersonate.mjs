@@ -44,6 +44,7 @@ const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest(
 function gitCommit(url, commit, dir) {
   rmSync(dir, { recursive: true, force: true });
   must(run("git", ["init", "-q", dir]), "git init " + dir);
+  must(run("git", ["-C", dir, "config", "core.autocrlf", "false"]), "git config " + dir);
   must(run("git", ["-C", dir, "fetch", "-q", "--depth", "1", url, commit]), "git fetch " + url + " " + commit);
   const got = must(run("git", ["-C", dir, "rev-parse", "FETCH_HEAD^{commit}"]), "git rev-parse").trim();
   if (got !== commit) throw new Error("[curl-impersonate] " + url + " answered " + got + " for commit " + commit);
@@ -64,15 +65,23 @@ function cmakeSets(text) {
 
 /* The tarball `url` names, at `out`. A release asset is fetched as served. A GitHub archive of a tag is
    reproduced from git: GitHub serves `git archive --format=tar` of the tag under `<repo>-<tag less a leading
-   v>/`, compressed by `gzip -n`, which matches the pinned hash of both archives the superbuild names. */
+   v>/`, compressed by GNU `gzip -n`, which matches the pinned hash of both archives the superbuild names. The
+   archive takes no end-of-line conversion (a Windows git's core.autocrlf would rewrite its text files), and
+   another gzip's deflate (macOS's own) writes other bytes, so GNU gzip is required. */
 function obtain(url, out, work) {
   let m;
   if ((m = /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//.exec(url))) {
     must(run("curl", ["-fsSL", "--retry", "3", "-o", out, url]), "curl " + url);
   } else if ((m = /^(https:\/\/github\.com\/[^/]+\/([^/]+))\/archive\/(?:refs\/tags\/)?([^/]+)\.tar\.gz$/.exec(url))) {
     const [, repo, name, tag] = m, dir = join(work, "git-" + name);
+    const gzip = run("gzip", ["--version"]);
+    if (!/^gzip [0-9]/.test(gzip.stdout || ""))
+      throw new Error("[curl-impersonate] `gzip` is not GNU gzip (" + JSON.stringify((gzip.stdout || gzip.stderr ||
+                      String(gzip.error)).split("\n")[0]) + "); install it (macOS: brew install gzip) ahead of the " +
+                      "system's on PATH");
     rmSync(dir, { recursive: true, force: true });
     must(run("git", ["init", "-q", dir]), "git init " + dir);
+    must(run("git", ["-C", dir, "config", "core.autocrlf", "false"]), "git config " + dir);
     must(run("git", ["-C", dir, "fetch", "-q", "--depth", "1", repo + ".git", "refs/tags/" + tag + ":refs/tags/" + tag]),
          "git fetch " + repo + " tag " + tag);
     const prefix = name + "-" + tag.replace(/^v(?=[0-9])/, "") + "/";
@@ -84,30 +93,53 @@ function obtain(url, out, work) {
 
 /* This OS's compile of the tree, as the host's Rust target links it: the compilers, the tools whose versions name
    the tree ([name, program, version argv, version pattern]), the superbuild's own arguments, and the static
-   library's file name. On Windows (x86_64-pc-windows-msvc) that is the superbuild's MSVC route, run inside a
-   Visual Studio x64 developer environment: clang-cl, MSVC's link.exe named by its path because Git for Windows
+   library's file name, and the environment cmake runs in. On Windows (x86_64-pc-windows-msvc) that is the
+   superbuild's MSVC route in the x64 developer environment of the newest Visual Studio with the x64 C++ tools,
+   which this finds and enters itself (vswhere, vcvars64.bat) as upstream's win/build.bat does, so the caller's
+   environment stays one cargo can link in: clang-cl, MSVC's link.exe named by its path because Git for Windows
    puts a coreutils `link` on PATH, the static runtime the host's .cargo/config.toml links (MultiThreaded), and
    NASM for BoringSSL's assembly; curl names its static archive `<name>.lib` beside the DLL's `<name>_imp.lib`.
    On macOS the deployment target is rustc's default for aarch64-apple-darwin, so neither half is newer than the
    link. */
-function platform() {
-  const unix = (args) => ({ cc: "clang", cxx: "clang++", args, lib: "libcurl-impersonate.a",
+let PLATFORM = null;
+const platform = () => (PLATFORM ??= platformOf());
+function platformOf() {
+  const unix = (args) => ({ cc: "clang", cxx: "clang++", args, lib: "libcurl-impersonate.a", env: process.env,
                             tools: [["clang", "clang", ["--version"], /clang version/],
                                     ["clang++", "clang++", ["--version"], /clang version/]] });
   if (process.platform === "linux") return unix([]);
   if (process.platform === "darwin") return unix(["-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"]);
   if (process.platform !== "win32") throw new Error("[curl-impersonate] no build for platform " + process.platform);
-  const vc = process.env.VCToolsInstallDir;
-  if (!vc) throw new Error("[curl-impersonate] VCToolsInstallDir is unset: build from a Visual Studio x64 developer " +
-                           "environment (vcvars64.bat, or an x64 Native Tools prompt)");
+  const env = msvcEnvironment(), vc = env.VCToolsInstallDir;
+  if (!vc) throw new Error("[curl-impersonate] vcvars64.bat set no VCToolsInstallDir");
   const link = join(vc, "bin", "Hostx64", "x64", "link.exe");
   if (!existsSync(link)) throw new Error("[curl-impersonate] the developer environment has no x64 linker at " + link);
-  return { cc: "clang-cl", cxx: "clang-cl", lib: "libcurl-impersonate.lib",
+  return { cc: "clang-cl", cxx: "clang-cl", lib: "libcurl-impersonate.lib", env,
            args: ["-DCMAKE_LINKER=" + link, "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
                   "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW"],
            tools: [["clang-cl", "clang-cl", ["--version"], /clang version/],
                    ["link", link, ["/?"], /Incremental Linker Version/],
                    ["nasm", "nasm", ["-v"], /NASM version/]] };
+}
+
+/* The environment vcvars64.bat of the newest Visual Studio with the x64 C++ tools sets, as `set` prints it. */
+function msvcEnvironment() {
+  const vswhere = join(process.env["ProgramFiles(x86)"] || "", "Microsoft Visual Studio", "Installer", "vswhere.exe");
+  if (!existsSync(vswhere)) throw new Error("[curl-impersonate] no Visual Studio installer at " + vswhere);
+  const install = must(run(vswhere, ["-latest", "-products", "*", "-requires",
+                                     "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property",
+                                     "installationPath"]), "vswhere").trim();
+  if (!install) throw new Error("[curl-impersonate] no Visual Studio holds the x64 C++ tools (VC.Tools.x86.x64)");
+  const vcvars = join(install, "VC", "Auxiliary", "Build", "vcvars64.bat");
+  /* cmd's /s /c drops the outer quotes and runs the rest as written. */
+  const out = must(run("cmd.exe", ["/d", "/s", "/c", "\"\"" + vcvars + "\" >nul && set\""],
+                       { windowsVerbatimArguments: true }), "vcvars64.bat");
+  const env = {};
+  for (const line of out.split(/\r?\n/)) {
+    const eq = line.indexOf("=");
+    if (eq > 0) env[line.slice(0, eq)] = line.slice(eq + 1);
+  }
+  return env;
 }
 
 /* The tree's identity: every pin is in this file, so its text stands for them, beside the tools that compile. */
@@ -143,7 +175,7 @@ export function curlImpersonate(store) {
   const hit = store.pinTree(name);
   if (hit) { console.log("[curl-impersonate] " + id + " (stored) -> " + hit); return answer(hit); }
 
-  const os = platform();
+  const os = platform(), inEnv = { env: os.env };
   const work = join(dirname(store.dir), "curl-impersonate-work-" + id + "." + process.pid);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(join(work, "dl"), { recursive: true });
@@ -188,10 +220,10 @@ export function curlImpersonate(store) {
                      "-DCMAKE_CXX_COMPILER=" + os.cxx, ...os.args,
                      "-DUSE_LIBIDN2=OFF", "-DCURL_IMPERSONATE_VERSION=" + COMMIT.slice(0, 9),
                      "-DSUBJOBS=" + availableParallelism(), "-DCMAKE_INSTALL_PREFIX=" + prefix],
-           { stdio: ["ignore", "inherit", "pipe"] }), "cmake configure");
-  must(run("cmake", ["--build", build, "--target", "curl-impersonate"], { stdio: ["ignore", "inherit", "pipe"] }),
-       "cmake --build");
-  must(run("cmake", ["--install", build], { stdio: ["ignore", "inherit", "pipe"] }), "cmake --install");
+           { stdio: ["ignore", "inherit", "pipe"], ...inEnv }), "cmake configure");
+  must(run("cmake", ["--build", build, "--target", "curl-impersonate"],
+           { stdio: ["ignore", "inherit", "pipe"], ...inEnv }), "cmake --build");
+  must(run("cmake", ["--install", build], { stdio: ["ignore", "inherit", "pipe"], ...inEnv }), "cmake --install");
 
   /* The static link line is curl's own Libs.private, with the private dependency directory the install wrote. */
   const pc = readFileSync(join(prefix, "lib", "pkgconfig", "libcurl-impersonate.pc"), "utf8");

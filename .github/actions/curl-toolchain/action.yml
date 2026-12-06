@@ -1,7 +1,7 @@
 # The tools engine/curl_impersonate.mjs builds libcurl-impersonate with on this runner's OS: clang, cmake and
-# ninja; on Windows also NASM for BoringSSL's assembly and the Visual Studio x64 developer environment the
-# superbuild's MSVC route runs in, with the object store at a short path so the superbuild's deepest object paths
-# stay under Windows' MAX_PATH.
+# ninja; GNU gzip, whose output the pinned tag archives' hashes are; on Windows NASM for BoringSSL's assembly
+# (the builder enters Visual Studio's x64 developer environment itself, so no later step's cargo sees it), and
+# the object store at a short path so the superbuild's deepest object paths stay under Windows' MAX_PATH.
 name: curl-toolchain
 description: Installs what engine/curl_impersonate.mjs needs on this runner
 runs:
@@ -17,13 +17,10 @@ runs:
       run: |
         command -v cmake > /dev/null || brew install cmake
         command -v ninja > /dev/null || brew install ninja
+        brew install gzip
     - if: runner.os == 'Windows'
       shell: bash
       run: |
         choco install nasm ninja -y --no-progress
         echo "C:\\Program Files\\NASM" >> "$GITHUB_PATH"
         echo "APICLIENT_OBJ_STORE=C:\\o\\store" >> "$GITHUB_ENV"
-    - if: runner.os == 'Windows'
-      uses: ilammy/msvc-dev-cmd@v1
-      with:
-        arch: x64
