@@ -47,6 +47,7 @@ typedef struct RemoteOp RemoteOp;
 /* `record` is the text the asking instance emitted, verbatim, tab-separated:
      windowproxy.get   <doc> <world+ancestry> <marks> <addressee> <member>
      windowproxy.close <doc> <world+ancestry> <marks> <addressee>
+     windowproxy.beforeunload|unload|destroy (and each + `ed`, the report) <doc> <world+ancestry> <marks> <addressee>
      object.get        <doc> <world+ancestry> <marks> <addressee> <generation>:<id> <key>   (and .delete, .has)
      object.set        <doc> <world+ancestry> <marks> <addressee> <generation>:<id> <key> <value>
      object.apply      <doc> <world+ancestry> <marks> <addressee> <generation>:<id> <thisArg> <arg>*

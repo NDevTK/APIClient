@@ -45,8 +45,7 @@
  * recurse — but the SET is the same set, and the standard fixes no order over it ("in what order?" is an open
  * issue on the unload fan-out itself). A post-order walk of the subtree visits exactly the inclusive
  * descendants, so the shared fan-out IS §7.4.2.4's loop, and its completion is §7.4.2.4's "wait for
- * completedTasks to be totalTasks". */
-enum { LC_BEFOREUNLOAD, LC_UNLOAD, LC_DESTROY, LC_OP_N };
+ * completedTasks to be totalTasks". The operations' enum is in the header, for core/frame/remote_op.c's verbs. */
 
 /* The operations index the WindowProxy's per-operation wait, so a fourth cannot be added without widening
    that record — C says so here rather than a DCHECK saying it at run time. */
@@ -60,10 +59,21 @@ enum {
     /* §7.3 definitely close step 3, reached when §7.4.2.4 answered "continue" for the whole subtree. */
     LC_AFTER_UNLOAD,
     /* §7.3 definitely close step 3's afterAllUnloads: "an algorithm step which destroys traversable". */
-    LC_AFTER_DESTROY_TRAVERSABLE
+    LC_AFTER_DESTROY_TRAVERSABLE,
+    /* The operation was queued by the agent holding this subtree's container (document_lifecycle_peer_subtree):
+       its increment step runs there, so the root reports to that agent. */
+    LC_AFTER_REPORT_PEER
+};
+
+/* A cross-agent ask's verb, indexed by the operation for the ask that queues it in the child's agent and by
+   LC_OP_N plus the operation for the child's report back; core/frame/remote_op.c performs them. */
+static const char *const PEER_VERB[2 * LC_OP_N] = {
+    "windowproxy.beforeunload", "windowproxy.unload", "windowproxy.destroy",
+    "windowproxy.beforeunloaded", "windowproxy.unloaded", "windowproxy.destroyed"
 };
 
 static void descend_enqueue(JSContext *ctx, JSValueConst proxy, int op, int after);
+static void peer_ask_enqueue(JSContext *ctx, JSValueConst proxy, int verb);
 static void self_enqueue(JSContext *ctx, JSValueConst proxy, int op, int after);
 static void destroy_a_top_level_traversable(JSContext *ctx, JSValueConst proxy);
 /* §7.5.9's UNLOADING DOCUMENT CLEANUP STEPS — declared here because it has TWO ENTRIES, in two different
@@ -441,6 +451,14 @@ static void subtree_report(JSContext *ctx, JSValueConst proxy, int op, int after
         case LC_AFTER_DESTROY_TRAVERSABLE:
             destroy_a_top_level_traversable(ctx, proxy);
             break;
+        case LC_AFTER_REPORT_PEER:
+            /* The root of an operation the container's agent queued: its increment step runs there. */
+            CHECK(window_proxy_is(parent) && window_proxy_is_remote(parent),
+                  "a subtree operation a peer queued finished at a root whose parent navigable is not that peer's "
+                  "— document_lifecycle_peer_subtree starts it only at a navigable rooted under a peer parent, "
+                  "and navigable_root_take gives every timeline its proxy for that parent");
+            peer_ask_enqueue(ctx, parent, LC_OP_N + op);
+            break;
         default:
             DFAIL("a subtree operation finished with a continuation §7.3 and §7.5.9 do not define");
         }
@@ -749,29 +767,51 @@ typedef struct {
     uint32_t req;
 } CloseState;
 
-/* Sends HTML §7.3.1.6 "Navigable destruction"'s close a top-level traversable to the agent holding the
-   traversable's active document, as a `windowproxy.close` record (core/frame/remote_op.h's grammar: the
-   document, the asking world with its ancestry, and the addressee). The fit of every field is CHECKed,
-   for proxy_get_step's reason: a truncated name reaches no instance and a truncated addressee names a
-   timeline this flow never committed to. */
-static uint32_t close_request_peer(JSContext *ctx, JSValueConst proxy)
+/* Sends `verb`, one of core/frame/remote_op.h's `windowproxy.*` operations that carry no operand, about the peer's
+   navigable `proxy` to the agent holding its active document: the document, the asking world with its ancestry,
+   and the addressee. The fit of every field is CHECKed, for proxy_get_step's reason: a truncated name reaches no
+   instance and a truncated addressee names a timeline this flow never committed to. */
+static uint32_t peer_request(JSContext *ctx, JSValueConst proxy, const char *verb)
 {
     const char *doc = world_doc_name(window_proxy_doc(proxy));
     Flow *f = flow_running();
     char op[2048], *addr;
     int n;
 
-    DCHECK(f != NULL, "definitely close ran outside a flow, so there is nothing to park on the peer's answer");
+    DCHECK(f != NULL, "a cross-agent ask ran outside a flow, so there is nothing to park on the peer's answer");
     addr = engine_flow_addressee(ctx, f, doc);
     {
-        char *head = engine_record_head("windowproxy.close", doc, f);
+        char *head = engine_record_head(verb, doc, f);
 
         n = snprintf(op, sizeof op, "%s\t%s", head, addr ? addr : ENGINE_ADDRESSEE_NONE);
         free(head);
     }
     free(addr);
-    CHECK(n > 0 && (size_t)n < sizeof op, "a cross-agent close's record did not fit");
+    CHECK(n > 0 && (size_t)n < sizeof op, "a cross-agent ask's record did not fit");
     return engine_host_request(ctx, op);
+}
+
+/* One cross-agent ask as a sub-sequence of the caller's machine, which owns `*req` (0 until sent): sends `verb`,
+   parks until a peer timeline answers, and takes the answer. Answers JS_STEP_YIELD while parked and JS_STEP_DONE
+   with the completion in `*completion`. Every verb asked this way returns nothing, so the answer is an
+   acknowledgement and its value is not read. */
+static int peer_ask_run(JSContext *ctx, uint32_t *req, JSValueConst proxy, const char *verb, int *completion)
+{
+    JSValue ack;
+
+    if (*req == 0) {
+        *req = peer_request(ctx, proxy, verb);
+        return JS_STEP_YIELD;   /* park; siblings run until the peer answers */
+    }
+    if (!engine_host_answered(*req, NULL)) return JS_STEP_YIELD;
+    *completion = ENGINE_COMPLETION_NORMAL;
+    ack = engine_host_take(ctx, *req, completion);
+    *req = 0;
+    DCHECKF(*completion == ENGINE_COMPLETION_NORMAL || *completion == ENGINE_COMPLETION_DECLINED,
+            "a peer answered `%s` with a throw — its program is a C body of this file (through remote_op.c) that "
+            "completes normally on every path", verb);
+    JS_FreeValue(ctx, ack);
+    return JS_STEP_DONE;
 }
 
 static int js_close_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -794,23 +834,11 @@ static int js_close_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
        set by §7.2.2.1 step 6.1 before this task was queued, and it is monotonic, so this agent's own reads of
        `closed` are already the standard's answer. */
     if (window_proxy_is_remote(proxy)) {
-        JSValue ack;
-        int completion = ENGINE_COMPLETION_NORMAL;
+        int completion;
 
-        if (s->req == 0) {
-            s->req = close_request_peer(ctx, proxy);
-            return JS_STEP_YIELD;   /* park; siblings run until the peer answers */
-        }
-        if (!engine_host_answered(s->req, NULL)) return JS_STEP_YIELD;
-        ack = engine_host_take(ctx, s->req, &completion);
-        s->req = 0;
         /* A declined close (engine_host_declined) completes too: the algorithm returns nothing, so the absent
            answer of its type is the acknowledgement itself, and whether the peer closed is the peer's unknown. */
-        DCHECK(completion == ENGINE_COMPLETION_NORMAL || completion == ENGINE_COMPLETION_DECLINED,
-               "a peer answered a cross-agent close with a throw — its program is "
-               "document_lifecycle_close_traversable, a C body that completes normally on every path");
-        JS_FreeValue(ctx, ack);
-        return JS_STEP_DONE;
+        return peer_ask_run(ctx, &s->req, proxy, "windowproxy.close", &completion);
     }
 
     /* STEPS 1-2: toUnload is the active document's INCLUSIVE DESCENDANT NAVIGABLES, and checking if unloading
@@ -822,6 +850,60 @@ static int js_close_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
 }
 
 static void js_close_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    (void)ctx; (void)st; (void)v;
+}
+
+/* ---- a subtree operation across agents ------------------------------------------------------------------------
+ *
+ * §7.5.9 step 4 and §7.5.10 step 4 queue each child's task "given childNavigable's active window", and §7.4.2.4
+ * step 7 given the document's relevant global object, so for a child whose active document another agent holds
+ * the task runs in that agent: this task asks it (PEER_VERB[op]), and the child's root reports back
+ * (PEER_VERB[LC_OP_N + op]) when its whole subtree has finished, which runs the increment step here
+ * (document_lifecycle_peer_reported).
+ * Named residual. Not covered: this agent's other tasks while an ask is in flight; the ask parks the flow's task
+ * until the peer's program has run, as every cross-agent ask here does. Next diff builds: an ask whose answer is
+ * queued as a task, so the asking event loop keeps running. Absence shows as: a task of the asking document that
+ * the event loop would run between the ask and its answer runs after the answer. */
+#define PEER_ASK_STAGES(X) \
+    X(PEER_ASK, "HTML §7.5.9 / §7.5.10 step 4, §7.4.2.4 step 7: the global task queued given a peer's active " \
+                "window, asked of that peer; or that peer's increment step, reported back")
+enum { PEER_ASK_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const PEER_ASK_STEPS[] = { PEER_ASK_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr hdr;   /* the peer's navigable and the PEER_VERB index are the header's arguments */
+    uint32_t req;    /* the ask's rendezvous, 0 until it is sent; a POD the frame clone copies */
+} PeerAskState;
+
+static int js_peer_ask_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    PeerAskState *s = st;
+    JSValueConst proxy = step_arg(&s->hdr, 0), vv = step_arg(&s->hdr, 1);
+    int verb, completion, r;
+
+    (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);
+    DCHECK(s->hdr.stage == PEER_ASK, "a cross-agent subtree ask resumed at a stage it does not have");
+    DCHECK(window_proxy_is(proxy) && window_proxy_is_remote(proxy),
+           "a cross-agent subtree ask was queued about a navigable whose active document this agent holds");
+    DCHECK(JS_IsNumber(vv), "a cross-agent subtree ask was queued without its verb");
+    verb = JS_VALUE_GET_INT(vv);
+    DCHECK(verb >= 0 && verb < 2 * LC_OP_N, "a cross-agent subtree ask names a verb PEER_VERB does not hold");
+    r = peer_ask_run(ctx, &s->req, proxy, PEER_VERB[verb], &completion);
+    if (r != JS_STEP_DONE) return r;
+    /* A declined ask reached no peer, so the operation never runs there and no report will come: the waiting walk
+       is told the child finished, the one completion its wait can still reach. A declined report is the peer's
+       to lose. */
+    if (completion == ENGINE_COMPLETION_DECLINED && verb < LC_OP_N) {
+        int after = window_proxy_peer_wait_take(ctx, proxy, verb);
+
+        if (after >= 0) subtree_report(ctx, proxy, verb, after);
+    }
+    return JS_STEP_DONE;
+}
+
+static void js_peer_ask_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     (void)ctx; (void)st; (void)v;
 }
@@ -864,6 +946,12 @@ static const JSTrampStepDef js_self_destroy_def = { sizeof(SelfDestroyState), js
                                                                  "descendants, step 6",
                                                     .steps = SELF_DESTROY_STEPS,
                                                     .host_steps = 1 /* minted only as a queued task's callee */ };
+static const JSTrampStepDef js_peer_ask_def = { sizeof(PeerAskState), js_peer_ask_step, NULL, 0,
+                                                .visit = js_peer_ask_visit,
+                                                .algorithm = "HTML §7.5.9 / §7.5.10 / §7.4.2.4 a subtree operation "
+                                                             "across agents",
+                                                .steps = PEER_ASK_STEPS,
+                                                .host_steps = 1 /* minted only as a queued task's callee */ };
 static const JSTrampStepDef js_close_def = { sizeof(CloseState), js_close_step, NULL, 0,
                                              .visit = js_close_visit,
                                              .algorithm = "HTML §7.3 definitely close a top-level traversable",
@@ -885,8 +973,9 @@ static const char *const LC_SELF_NAME[LC_OP_N] = { "fireBeforeunload", "unloadDo
 static int g_descend_stepid[LC_OP_N] = { -1, -1, -1 };
 static int g_self_stepid[LC_OP_N] = { -1, -1, -1 };
 static int g_close_stepid = -1;
+static int g_peer_ask_stepid = -1;
 
-/* The seven machines are the runtime's, registered with the agent (core/platform.c's `document_lifecycle` row)
+/* The eight machines are the runtime's, registered with the agent (core/platform.c's `document_lifecycle` row)
    so no flow writes an id. */
 void document_lifecycle_init(JSContext *ctx)
 {
@@ -904,6 +993,9 @@ void document_lifecycle_init(JSContext *ctx)
     g_close_stepid = JS_RegisterStepDef(rt, &js_close_def);
     CHECK(g_close_stepid >= 0, "§7.3's definitely-close machine could not be registered with this runtime");
     agent_state_id("document_lifecycle", &g_close_stepid, "§7.3's definitely-close machine");
+    g_peer_ask_stepid = JS_RegisterStepDef(rt, &js_peer_ask_def);
+    CHECK(g_peer_ask_stepid >= 0, "the cross-agent subtree ask machine could not be registered with this runtime");
+    agent_state_id("document_lifecycle", &g_peer_ask_stepid, "the cross-agent subtree ask machine");
 }
 
 /* The ids index the runtime's step table, which goes with the agent. */
@@ -956,16 +1048,20 @@ static void descend_enqueue(JSContext *ctx, JSValueConst proxy, int op, int afte
        be the one taken here. A number that names a real step which says something else reads as authority and
        sends the next reader to check the wrong thing. */
     if (window_proxy_destroyed(proxy)) return;
-    /* A NAVIGABLE WHOSE ACTIVE DOCUMENT LIVES IN ANOTHER INSTANCE cannot be unloaded or destroyed from here:
-       its listeners, its ports and its child navigables are all in the peer's heap, and this side would walk an
-       empty tree and call it a subtree. */
-    DCHECK(!window_proxy_is_remote(proxy),
-           "a subtree operation reached a navigable whose ACTIVE DOCUMENT is a PEER instance's — BUILD the "
-           "cross-instance route: the beforeunload/pagehide/unload listeners are the peer's page code and run "
-           "in the peer's own scheduled turn, so this job has to be POSTED to the instance holding that "
-           "document (window_proxy_doc names which one) and its completion reported back the way a "
-           "cross-origin read's answer is");
+    /* A navigable whose active document another agent holds is operated on there: its listeners, ports and child
+       navigables are in that agent's heap. The walk's continuation stays here (window_proxy.h's peer wait). */
+    if (window_proxy_is_remote(proxy)) {
+        window_proxy_peer_wait_set(ctx, proxy, op, after);
+        peer_ask_enqueue(ctx, proxy, op);
+        return;
+    }
     enqueue_job(ctx, proxy, g_descend_stepid[op], LC_DESCEND_NAME[op], after,
+                TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.4, §7.5.9, §7.5.10 */
+}
+
+static void peer_ask_enqueue(JSContext *ctx, JSValueConst proxy, int verb)
+{
+    enqueue_job(ctx, proxy, g_peer_ask_stepid, verb < LC_OP_N ? "askPeer" : "reportToPeer", verb,
                 TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.4, §7.5.9, §7.5.10 */
 }
 
@@ -1182,4 +1278,37 @@ void document_lifecycle_unload_replaced(JSContext *ctx)
            "replaced twice, or naming the wrong one; unloading again would enqueue a walk over a subtree that "
            "is gone and report a destruction that already happened");
     descend_enqueue(ctx, proxy, LC_UNLOAD, LC_AFTER_NONE);
+}
+
+void document_lifecycle_peer_subtree(JSContext *ctx, int op)
+{
+    JSValueConst proxy = document_window_proxy(ctx);
+
+    DCHECK(op >= 0 && op < LC_OP_N, "a peer's subtree operation names an operation this file does not");
+    DCHECK(window_proxy_is(proxy), "a peer's subtree operation reached a realm whose global is not a navigable's");
+    /* The record is another instance's text: only the agent holding this navigable's container queues its
+       operation, and a destroyed navigable has no active document to operate on. */
+    if (!window_proxy_parent_is_peer(proxy) || window_proxy_destroyed(proxy)) return;
+    descend_enqueue(ctx, proxy, op, LC_AFTER_REPORT_PEER);
+}
+
+void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_world)
+{
+    WorldId w;
+    const WorldId *anc;
+    JSValue kid, parent;
+    int after = -1;
+
+    DCHECK(op >= 0 && op < LC_OP_N, "a peer's subtree report names an operation this file does not");
+    (void)world_parse(asker_world, &w, &anc);
+    kid = window_proxy_of_document(ctx, w.doc);
+    /* Refused unless the reporting document is the active document of a peer's navigable nested in this document's
+       navigable, with this operation asked of it: the record is another instance's text. */
+    if (window_proxy_is(kid) && window_proxy_is_remote(kid)) {
+        parent = window_proxy_parent_navigable(ctx, kid);
+        if (JS_IsSameValue(ctx, parent, document_window_proxy(ctx))) after = window_proxy_peer_wait_take(ctx, kid, op);
+        JS_FreeValue(ctx, parent);
+    }
+    if (after >= 0) subtree_report(ctx, kid, op, after);
+    JS_FreeValue(ctx, kid);
 }

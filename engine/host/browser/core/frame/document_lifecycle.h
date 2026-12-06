@@ -91,6 +91,25 @@ void document_lifecycle_window_close(JSContext *ctx, JSValueConst proxy);
    after a close() from an instance with no opener or ancestor link to it. */
 void document_lifecycle_close_traversable(JSContext *ctx);
 
+/* The three subtree operations: §7.4.2.4's check if unloading is canceled, §7.5.9's unload a document and its
+   descendants and §7.5.10's destroy a document and its descendants. Their order indexes the WindowProxy's
+   per-operation waits and core/frame/remote_op.c's verbs. */
+enum { LC_BEFOREUNLOAD, LC_UNLOAD, LC_DESTROY, LC_OP_N };
+
+/* Subtree operation `op` over a child navigable whose container another agent holds, which queued it with a
+   `windowproxy.beforeunload`, `.unload` or `.destroy` record (core/frame/remote_op.c): §7.5.9 step 4's and
+   §7.5.10 step 4's global task given childNavigable's active window, which runs the operation over that
+   child. `ctx` is the child's active document's realm. When the operation finishes it reports to the container's
+   agent. A record naming a navigable whose parent is not a peer's, or a destroyed one, is refused. */
+void document_lifecycle_peer_subtree(JSContext *ctx, int op);
+
+/* The report of `op` from the child navigable whose agent's timeline is `asker_world` (the record's world field,
+   world.h's wire form): §7.5.9 step 4.1's incrementUnloaded, §7.5.10 step 4.1's incrementDestroyed or §7.4.2.4
+   step 7.4's increment of completedTasks, run for the waiting walk of the agent holding the container. `ctx` is
+   the container document's realm. A report this agent did not ask for (window_proxy_peer_wait_take) is refused:
+   the record is another instance's text. */
+void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_world);
+
 /* HTML §7.4.6.1 "Updating the traversable"'s DEACTIVATE A DOCUMENT FOR A CROSS-DOCUMENT NAVIGATION, for the
  * Document a navigation has REPLACED — the entry a NAVIGATION reaches this file through, and it is NOT
  * §7.3.1.6's.

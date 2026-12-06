@@ -300,6 +300,9 @@ typedef struct {
        other's wait. Zero for a navigable not running that operation, which makes a child's report identify the
        operation's root. */
     uint32_t child_wait[WP_SUBTREE_OP_N];
+    /* The peer wait: the continuation, plus one, of the walk waiting on this remote navigable's report, per
+       operation; zero while none is outstanding. */
+    uint8_t peer_after[WP_SUBTREE_OP_N];
     /* Which document the navigable's active document is: the id the world registry names worlds by, so "is this
        remote?" is one comparison against one identity. A proxy whose doc is this instance's has a live `window`;
        any other doc is in a peer instance and has none. The two are asserted together, because a proxy where they
@@ -1836,6 +1839,33 @@ int window_proxy_child_wait_report(JSContext *ctx, JSValueConst proxy, int op)
            "WP_SUBTREE_OP_N with the operation");
     if (p->child_wait[op] == 0) return WP_WAIT_NONE;
     return --p->child_wait[op] == 0 ? WP_WAIT_LAST : WP_WAIT_MORE;
+}
+
+void window_proxy_peer_wait_set(JSContext *ctx, JSValueConst proxy, int op, int after)
+{
+    ProxyData *p = proxy_for_write(proxy);
+    (void)ctx;
+    DCHECK(p != NULL && window_proxy_is_remote(proxy),
+           "a peer wait was recorded on something that is not a remote navigable's WindowProxy");
+    DCHECK(op >= 0 && op < WP_SUBTREE_OP_N && after >= 0 && after < 255,
+           "a peer wait was recorded for an operation or continuation the record cannot hold");
+    DCHECK(p->peer_after[op] == 0,
+           "a subtree operation was asked of a peer's navigable while the same operation's report from it is still "
+           "outstanding — the child_wait assert on the parent forbids two walks of one kind over one subtree");
+    p->peer_after[op] = (uint8_t)(after + 1);
+}
+
+int window_proxy_peer_wait_take(JSContext *ctx, JSValueConst proxy, int op)
+{
+    ProxyData *p = proxy_for_write(proxy);
+    int after;
+    (void)ctx;
+    DCHECK(p != NULL, "a peer's report was matched against something that is not a WindowProxy");
+    DCHECK(op >= 0 && op < WP_SUBTREE_OP_N,
+           "a peer's report named an operation outside the WindowProxy record's capacity");
+    after = (int)p->peer_after[op] - 1;
+    p->peer_after[op] = 0;
+    return after;
 }
 
 /* §7.2.2.1 step 3's and §7.3's step 1's test: is closing alone, the half of `closed` that says a close is under way

@@ -18,7 +18,8 @@
 /* WHICH OPERATION A RECORD IS, and everything that is a fact about it, on one row. The verb, how many fields
    it carries and the program that performs it were three lists in the host this was hoisted out of, and the
    field count came back as the wrong one once already. */
-enum { OP_WPGET, OP_WPCLOSE, OP_GET, OP_SET, OP_DELETE, OP_APPLY, OP_HAS, OP_N };
+enum { OP_WPGET, OP_WPCLOSE, OP_GET, OP_SET, OP_DELETE, OP_APPLY, OP_HAS,
+       OP_WPBEFOREUNLOAD, OP_WPUNLOAD, OP_WPDESTROY, OP_WPBEFOREUNLOADED, OP_WPUNLOADED, OP_WPDESTROYED, OP_N };
 
 /* `need` is the MINIMUM: `object.apply` carries one field per argument and there is no ceiling on how many may
    cross — a bound on the argument count is a bound on which calls this engine can make.
@@ -65,9 +66,26 @@ static const struct { const char *verb; int need; const char *program; } OPS[OP_
        for every verb that is not OP_APPLY, and only OP_SET adds a third. A verb whose record shape is another
        verb's is a row here and nothing else, which is what the one-row-per-operation table is for. */
     { "object.has",      7, "__apiclientKey in __apiclientLent" },
+    /* HTML §7.5.9 Unloading documents' and §7.5.10 Destroying documents' global task queued given a child
+       navigable's active window, and §7.4.2.4's for each document whose beforeunload fires, asked by the agent
+       holding the child's container: the subtree operation over THIS document's navigable. In LC_* order, as
+       remote_op_program reads them. */
+    { "windowproxy.beforeunload",   5, "__apiclientOp()" },
+    { "windowproxy.unload",         5, "__apiclientOp()" },
+    { "windowproxy.destroy",        5, "__apiclientOp()" },
+    /* The report of that operation from the child's agent (incrementUnloaded, incrementDestroyed, completedTasks),
+       performed for the waiting walk of THIS document's child navigable. The operand is the asking world, whose
+       document names the child. In LC_* order. */
+    { "windowproxy.beforeunloaded", 5, "__apiclientOp(__apiclientKey)" },
+    { "windowproxy.unloaded",       5, "__apiclientOp(__apiclientKey)" },
+    { "windowproxy.destroyed",      5, "__apiclientOp(__apiclientKey)" },
 };
 
 struct RemoteOp { int op; char *text; char **f; int nf; };
+
+/* The two runs of subtree verbs are one row per LC_* operation each, in its order. */
+typedef char remote_op_lifecycle_rows[OP_WPDESTROY - OP_WPBEFOREUNLOAD + 1 == LC_OP_N &&
+                                      OP_WPDESTROYED - OP_WPBEFOREUNLOADED + 1 == LC_OP_N ? 1 : -1];
 
 /* The program's callee for `windowproxy.close`: `ctx` is the realm the function was made in, the named
    document's, so it names the traversable. Completes with undefined, as §7.3.1.6's algorithm returns nothing. */
@@ -75,6 +93,29 @@ static JSValue remote_op_close(JSContext *ctx, JSValueConst this_val, int argc, 
 {
     (void)this_val; (void)argc; (void)argv;
     document_lifecycle_close_traversable(ctx);
+    return JS_UNDEFINED;
+}
+
+/* The callees of the six subtree-operation verbs: `magic` is the operation (document_lifecycle.h's LC_*), and
+   `ctx` the named document's realm. Both complete with undefined; a report's completion only acknowledges it. */
+static JSValue remote_op_subtree(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+{
+    (void)this_val; (void)argc; (void)argv;
+    document_lifecycle_peer_subtree(ctx, magic);
+    return JS_UNDEFINED;
+}
+
+static JSValue remote_op_reported(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+{
+    const char *world;
+
+    (void)this_val;
+    DCHECK(argc == 1 && JS_IsString(argv[0]),
+           "a subtree report's program passed no asking world — remote_op_program hands it as __apiclientKey");
+    world = JS_ToCString(ctx, argv[0]);
+    CHECK(world != NULL, "remote op: OOM reading a subtree report's asking world");
+    document_lifecycle_peer_reported(ctx, magic, world);
+    JS_FreeCString(ctx, world);
     return JS_UNDEFINED;
 }
 
@@ -345,6 +386,22 @@ const char *remote_op_program(JSContext *ctx, const RemoteOp *op)
         remote_op_hand(ctx, g, "__apiclientThis", JS_GetGlobalObject(ctx));
         remote_op_hand(ctx, g, "__apiclientArgs", args);
         remote_op_hand(ctx, g, "__apiclientOp", realm_value_get(ctx, g_apply_slot));
+    } else if (op->op >= OP_WPBEFOREUNLOAD && op->op <= OP_WPDESTROYED) {
+        const int report = op->op >= OP_WPBEFOREUNLOADED;
+        const int lc = op->op - (report ? OP_WPBEFOREUNLOADED : OP_WPBEFOREUNLOAD);
+        JSValue fn = report ? JS_NewCFunctionMagic(ctx, remote_op_reported, OPS[op->op].verb, 1,
+                                                   JS_CFUNC_generic_magic, lc)
+                            : JS_NewCFunctionMagic(ctx, remote_op_subtree, OPS[op->op].verb, 0,
+                                                   JS_CFUNC_generic_magic, lc);
+
+        CHECK(!JS_IsException(fn), "remote op: the callee of a cross-agent subtree operation could not be allocated");
+        remote_op_hand(ctx, g, "__apiclientOp", fn);
+        if (report) {
+            JSValue w = JS_NewString(ctx, op->f[2]);
+
+            CHECK(!JS_IsException(w), "remote op: OOM handing a subtree report its asking world");
+            remote_op_hand(ctx, g, "__apiclientKey", w);
+        }
     } else if (op->op == OP_WPCLOSE) {
         JSValue fn = JS_NewCFunction(ctx, remote_op_close, "close", 0);
 

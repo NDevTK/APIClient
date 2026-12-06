@@ -478,6 +478,13 @@ void window_proxy_discard_browsing_context(JSContext *ctx, JSValueConst proxy);
 enum { WP_WAIT_NONE = 0, WP_WAIT_MORE, WP_WAIT_LAST };
 void window_proxy_child_wait_set(JSContext *ctx, JSValueConst proxy, int op, uint32_t n);
 int  window_proxy_child_wait_report(JSContext *ctx, JSValueConst proxy, int op);
+/* THE PEER WAIT — a child navigable whose active document another agent holds reports through that agent, so the
+   walk waiting on it keeps the continuation here instead of sending it: the peer is untrusted, and a continuation
+   it echoed back could run any of them. `_set` records `after` (>= 0) when the operation is asked of the peer and
+   asserts none is outstanding for `op`; `_take` answers it once and clears it, or -1 when none is outstanding,
+   which a report from the peer that was never asked for reads. Per flow, like the subtree wait. */
+void window_proxy_peer_wait_set(JSContext *ctx, JSValueConst proxy, int op, int after);
+int  window_proxy_peer_wait_take(JSContext *ctx, JSValueConst proxy, int op);
 
 /* §7.3.2.2's "browsing context A is FAMILIAR WITH browsing context B", asked as "is the INCUMBENT realm's
    browsing context familiar with the one `proxy` names" — which is the only form §7.2.2.1 step 6 uses, and the
