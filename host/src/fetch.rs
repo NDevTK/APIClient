@@ -860,12 +860,14 @@ impl ZoneFetch {
         }
         let mut permits = BTreeSet::new();
         let mut blocked = None;
+        let mut witnesses = 0;
         for r in self
             .refused
             .iter()
             .filter(|r| r.origin == origin && r.signal == signal && r.value == value)
         {
             for w in &r.witnesses {
+                witnesses += 1;
                 let lacks = self
                     .policy
                     .unpermitted(&w.facts.facts())
@@ -884,9 +886,14 @@ impl ZoneFetch {
             }
         }
         if permits.is_empty() {
-            return Grant::None(
-                blocked.unwrap_or_else(|| "no request is refused there".to_owned()),
-            );
+            return Grant::None(blocked.unwrap_or_else(|| {
+                if witnesses == 0 {
+                    "no request is refused there".to_owned()
+                } else {
+                    "every value they hold is permitted there now, so they leave when asked again"
+                        .to_owned()
+                }
+            }));
         }
         let permits: Vec<(&'static str, &'static str)> = permits
             .into_iter()
@@ -2082,6 +2089,17 @@ mod tests {
         assert_eq!(
             z.grant("https://b.test", "provenance", "forced"),
             Grant::None("no request is refused there".to_owned())
+        );
+        z.confirmed(
+            "https://a.test",
+            &[("provenance", "forced"), ("doc-reach", "forced")],
+        );
+        assert_eq!(
+            z.grant("https://a.test", "provenance", "forced"),
+            Grant::None(
+                "every value they hold is permitted there now, so they leave when asked again"
+                    .to_owned()
+            )
         );
     }
 
