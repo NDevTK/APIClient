@@ -25,6 +25,7 @@
 #include "core/dom/document.h"
 #include "solver/dom_cow.h"         /* dom_cow_note_created_document — a flow-made child tree is its delta's */
 #include "core/dom/node.h"           /* §7.3.1.3's container is an ELEMENT, and §7.1.4.2 wants its node document */
+#include "core/dom/element.h"   /* §7.4.2.1's snapshot re-parses the container's `sandbox` */
 #include "core/css/css_presentational_hints.h"   /* HTML §15.3.2's container frame element margins cross to a peer */
 #include "core/html/html_base_element.h"  /* §4.2.3 step 2's shape, which the rules below assert an element's
                                              target has already been through — see navigable_open */
@@ -951,6 +952,7 @@ enum {
                                                   resource as [ArrayBuffer body, content-type], or JS_NULL */
     NAV_LOAD_ARG_REQUEST_REFERRER_POLICY,      /* §7.4.2.2's referrerPolicy: the document state's request one */
     NAV_LOAD_ARG_INITIATOR_DOCUMENT,           /* §7.4.2.2's sourceDocument, by its world document name */
+    NAV_LOAD_ARG_SANDBOX_FLAGS,                /* §7.4.2.1's targetSnapshotParams' sandboxing flags (uint32) */
     NAV_LOAD_ARG_NAVIGATION_ID,                /* §7.4.2.2's navigationId, which the navigable's ongoing
                                                   navigation (§7.4.2.5) was set to when the load was enqueued */
     NAV_LOAD_ARG_COUNT
@@ -969,6 +971,17 @@ static bool nav_load_responded(const NavLoadState *s)
 {
     DCHECK(s->hdr.argc <= 1, "a document load closure was called with more than the response it is delivered");
     return s->hdr.argc == 1;
+}
+
+/* The target snapshot params' sandboxing flags the operation that began this load took (§7.4.2.1), which §7.4.5's
+   finalSandboxFlags unions with the response's CSP-derived set. */
+static SandboxFlags nav_load_sandbox_flags(JSContext *ctx, const NavLoadState *s)
+{
+    uint32_t flags = 0;
+
+    CHECK(JS_ToUint32(ctx, &flags, nav_load_arg(s, NAV_LOAD_ARG_SANDBOX_FLAGS)) == 0,
+          "navigable: the document-load job's sandboxing flags could not be read");
+    return (SandboxFlags)flags;
 }
 
 /* §7.4.2.2's navigationId the job was enqueued with. */
@@ -1551,8 +1564,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             DCHECK(JS_IsString(heldv) && held != NULL && *held,
                    "the zone answered a document load with a `peer` decision naming no held response — it states "
                    "the token of the response it holds for the destination on every such answer");
-            nav_load_to_peer(ctx, s, proxy, addr, origin_parse(peer), window_proxy_creation_sandbox_flags(proxy),
-                             held);
+            nav_load_to_peer(ctx, s, proxy, addr, origin_parse(peer), nav_load_sandbox_flags(ctx, s), held);
             JS_FreeCString(ctx, held);
             JS_FreeValue(ctx, heldv);
             JS_FreeCString(ctx, peer);
@@ -1856,7 +1868,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        address requested and handed the response's container where §7.1.7 clones the INITIATOR's. */
     policy = policy_container_determine_navigation_params(dest_url, response, inherited);
     csp_flags = policy_csp_derived_sandboxing_flags(policy.csp, policy.csp ? strlen(policy.csp) : 0);
-    final_flags = window_proxy_creation_sandbox_flags(proxy) | csp_flags;
+    final_flags = nav_load_sandbox_flags(ctx, s) | csp_flags;
     /* HTML §7.3.2.1 "Creating browsing contexts"' DETERMINE THE ORIGIN, RUN HERE BECAUSE HERE IS WHERE ITS
        INPUTS EXIST. §7.4.5 "Populating a session history entry", inside create-navigation-params-by-fetching:
        "Set responsePolicyContainer to the result of creating a policy container from a fetch response … Set
@@ -2246,7 +2258,7 @@ static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_loa
 static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const char *addr, const Origin *origin,
                                    SerializedPolicyContainer inherit_policy, const char *about_base,
                                    const char *document_resource, const PostResource *post,
-                                   const char *request_referrer_policy)
+                                   const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
 {
     /* THE SIZE IS THE SLOT LIST'S LAST MEMBER AND EVERY ASSIGNMENT BELOW NAMES ITS SLOT — see the enum beside
        NAV_LOAD_STEPS for the incident that cost, and for why a hand-written extent standing beside a
@@ -2435,6 +2447,7 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     argv[NAV_LOAD_ARG_DOCUMENT_RESOURCE] = res;
     argv[NAV_LOAD_ARG_REQUEST_REFERRER_POLICY] = reqpol;
     argv[NAV_LOAD_ARG_INITIATOR_DOCUMENT] = initdoc;
+    argv[NAV_LOAD_ARG_SANDBOX_FLAGS] = JS_NewUint32(ctx, target_sandbox_flags);
     argv[NAV_LOAD_ARG_NAVIGATION_ID] = JS_NewUint32(ctx, navigation_id);
     fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 0, COUNTOF(argv), argv);
     CHECK(!JS_IsException(fn), "the document-load job's callee could not be allocated");
@@ -2490,6 +2503,33 @@ const char *navigable_history_handling(JSContext *ctx, const char *url, const ch
     return resolved;
 }
 
+/* HTML §7.4.2.1 "Supporting concepts"' snapshot target snapshot params, its sandboxing flags: "the result of
+   determining the creation sandboxing flags given targetNavigable's active browsing context and targetNavigable's
+   container" (§7.1.5), taken when a navigation or reload begins. A child's `<iframe>` attribute is parsed as it
+   stands now, since §4.8.5's flags "only take effect when the content navigable of the iframe element is
+   navigated"; a navigable with no container answers its popup sandboxing flag set, fixed at §7.3.1.7's create and
+   held as its creation flags.
+   Named residual: a child whose container is in a peer instance answers the set its creation carried. Next diff
+   builds: the container's instance stating the re-snapshot on the navigation's record. Absence shows as a frame
+   whose cross-origin parent rewrote `sandbox` keeping its creation flags after a navigation. */
+static SandboxFlags nav_snapshot_sandbox_flags(JSContext *ctx, JSValueConst proxy)
+{
+    JSValue container = window_proxy_container(ctx, proxy);
+    SandboxEmbedder embedder;
+    char *attr;
+    JSContext *container_realm;
+
+    if (!JS_IsObject(container)) return window_proxy_creation_sandbox_flags(proxy);
+    attr = element_attr_get(ctx, container, "sandbox");
+    embedder.iframe_flags = attr ? sandbox_parse_directive(attr, strlen(attr)) : 0;
+    free(attr);
+    container_realm = document_realm_of(node_of(container));
+    DCHECK(container_realm != NULL, "a navigable's container element has a node document with no realm");
+    embedder.document_flags = document_active_sandbox_flags(container_realm);
+    JS_FreeValue(ctx, container);
+    return sandbox_creation_flags(&embedder, 0);
+}
+
 static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
                                  const PostResource *post, const char *referrer_policy)
 {
@@ -2499,6 +2539,7 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
        child_address, and the branch below for why it is served HERE and asserted unreachable at the create. */
     bool is_javascript = false;
     int prov, driven;
+    SandboxFlags target_flags;
 
     DCHECK(window_proxy_is(proxy), "something that is not a WindowProxy was navigated");
     /* AND IT IS ONE OF THIS AGENT'S, asked BEFORE anything is read off it. §7.1's rules for choosing a
@@ -2511,24 +2552,9 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
            "— the navigation's target snapshot params, its policy container and the Document it creates are "
            "all that instance's, so this is a host route like §7.4's create notice and not a load this agent "
            "can perform");
-    /* §7.4.2.1's SNAPSHOT TARGET SNAPSHOT PARAMS: "sandboxing flags — the result of determining the creation
-       sandboxing flags given targetNavigable's active browsing context and targetNavigable's CONTAINER". The
-       container is the `<iframe>` element, and this engine's WindowProxy does not carry one: what it holds is
-       the set computed when the navigable was CREATED. Those agree for every navigable created and navigated
-       in one operation, and §4.8.5 says they can disagree afterwards — "When an iframe element's sandbox
-       attribute is set or changed while it has a non-null content navigable, the user agent must parse the
-       sandboxing directive given the attribute's value and the iframe element's iframe sandboxing flag set",
-       and "These flags only take effect when the content navigable of the iframe element is navigated", which
-       is this call. So a re-snapshot is owed exactly
-       when a SANDBOXED navigable is navigated a second time, and that is where it crashes rather than reading
-       a set that may be one attribute write out of date. */
-    DCHECK(window_proxy_creation_sandbox_flags(proxy) == 0,
-           "a SANDBOXED navigable was navigated, and §7.4.2.1 re-snapshots its container's IFRAME SANDBOXING "
-           "FLAG SET at every navigation while this proxy carries only the set its creation computed — §4.8.5 "
-           "lets the two disagree the moment a page writes `sandbox`. Give the navigable its CONTAINER "
-           "(core/html/html_iframe.c holds the element) so this call can re-parse the attribute, rather than "
-           "navigating a document under flags from before the write");
-    if (!child_address(ctx, url, window_proxy_creation_sandbox_flags(proxy), &addr, &origin, &is_javascript)) {
+    /* §7.4.2.2 step 17's targetSnapshotParams, which the load job carries. */
+    target_flags = nav_snapshot_sandbox_flags(ctx, proxy);
+    if (!child_address(ctx, url, target_flags, &addr, &origin, &is_javascript)) {
         free(addr);
         return JS_UNDEFINED;   /* §7.4 step 4: the caller turns this into a SyntaxError */
     }
@@ -2660,8 +2686,9 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
        rather than discarded: an `about:` destination has no response, so the job's run sees the same null-URL/
        about:blank case with the same source origin and must reach the same RECORD — steps 3 and 4 return
        `sourceOrigin` itself, and that identity is what makes a `data:` document's about:blank child same origin
-       with it. The creation flag set is asserted empty above, so step 1 cannot separate them either. */
-    DCHECK(strncmp(addr, "about:", 6) != 0 || origin == origin_agent(),
+       with it. Step 1 mints a fresh opaque origin under the sandboxed origin flag, which the two runs read from the
+       one snapshot, so only that case may answer two records. */
+    DCHECK(strncmp(addr, "about:", 6) != 0 || (target_flags & SANDBOX_ORIGIN) || origin == origin_agent(),
            "§7.3.2.1's determine-the-origin answered something other than the INITIATOR's origin record for an "
            "`about:` destination — steps 3 and 4 return sourceOrigin ITSELF, and the load job re-runs the same "
            "algorithm over the same URL with the same source, so a second answer here means the two runs have "
@@ -2725,7 +2752,7 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
                            strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
                            /* §7.4.2.2's `documentResource`, straight from the caller — §4.8.5's srcdoc arm is
                               the only one that states it and every other navigation states null. */
-                           document_resource, post, referrer_policy);
+                           document_resource, post, referrer_policy, target_flags);
     free(addr);
     return JS_DupValue(ctx, proxy);
 }
@@ -2757,7 +2784,7 @@ static char *nav_event_destination(JSContext *ctx, JSValueConst proxy, const cha
     const Origin *origin = NULL;
     bool is_javascript = false;
 
-    if (!child_address(ctx, url, window_proxy_creation_sandbox_flags(proxy), &addr, &origin, &is_javascript) ||
+    if (!child_address(ctx, url, nav_snapshot_sandbox_flags(ctx, proxy), &addr, &origin, &is_javascript) ||
         is_javascript) {
         free(addr);
         return NULL;
@@ -3104,17 +3131,8 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
            NAV_RELOAD_ALGORITHM " was asked to reload a navigable whose ACTIVE DOCUMENT a PEER instance holds "
            "— §7.4.5's populate builds that Document, its policy container and its origin in the instance that "
            "holds the navigable, so this is a host route and not a load this agent can perform");
-    /* §7.4.6.1's "let targetSnapshotParams be the result of SNAPSHOTTING TARGET SNAPSHOT PARAMS given
-       navigable", whose sandboxing flags are determine-the-creation-sandboxing-flags over the navigable's
-       CONTAINER — the same re-snapshot navigable_navigate owes and for the same reason (§4.8.5 lets a written
-       `sandbox` attribute and the set computed at creation disagree, and its flags "only take effect when the
-       content navigable of the iframe element is navigated", which a reload is). */
-    DCHECK(window_proxy_creation_sandbox_flags(proxy) == 0,
-           "a SANDBOXED navigable was RELOADED, and §7.4.6.1 re-snapshots its container's IFRAME SANDBOXING "
-           "FLAG SET while this proxy carries only the set its creation computed — §4.8.5 lets the two "
-           "disagree the moment a page writes `sandbox`. Give the navigable its CONTAINER "
-           "(core/html/html_iframe.c holds the element) so this call can re-parse the attribute, rather than "
-           "re-populating a document under flags from before the write");
+    /* §7.4.6.1's "let targetSnapshotParams be the result of snapshotting target snapshot params given
+       navigable" is taken at the enqueue below (nav_snapshot_sandbox_flags), as navigable_navigate takes it. */
     DCHECK(session_history_active_entry_step(ctx) == 0,
            "§7.4.3's reload re-populates the navigable's EXISTING session history entry and keeps its document "
            "state — so `history.length`, `history.state` and every entry a page pushed survive it — and this "
@@ -3200,7 +3218,8 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
         navigable_load_enqueue(ctx, proxy, addr, origin_agent(),
                                serialized_policy_container_of(document_policy(ctx)),
                                strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                               resource, post.content_type ? &post : NULL, entry_policy);
+                               resource, post.content_type ? &post : NULL, entry_policy,
+                               nav_snapshot_sandbox_flags(ctx, proxy));
         free(entry_policy);
         if (resource) JS_FreeCString(ctx, resource);
         if (post.content_type) JS_FreeCString(ctx, post.content_type);
@@ -3225,7 +3244,7 @@ void navigable_open_again_load(JSContext *ctx, const char *addr)
     DCHECK(window_proxy_is(proxy) && !window_proxy_is_remote(proxy) && addr && strncmp(addr, "about:", 6) != 0,
            "a fresh open of the page was enqueued for a realm with no local navigable, or for no fetchable address");
     navigable_load_enqueue(ctx, proxy, addr, origin_agent(), serialized_policy_container_of(document_policy(ctx)),
-                           NULL, NULL, /*post*/ NULL, REFERRER_ATTACKER_POLICY);
+                           NULL, NULL, /*post*/ NULL, REFERRER_ATTACKER_POLICY, nav_snapshot_sandbox_flags(ctx, proxy));
 }
 
 int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSValue **out_cb, int *out_argc)
@@ -4029,7 +4048,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                enqueue use so the rule is stated one way. */
             navigable_load_enqueue(ctx, proxy, addr, origin, creator_policy,
                                    strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                                   document_resource, post, referrer_policy);
+                                   document_resource, post, referrer_policy, creation_flags);
     } else {
         /* AND A SRCDOC FRAME CAN REACH THIS ARM, WHICH IS A CAPABILITY AND NOT A CONTRADICTION. §7.3.2.1's
            determine the origin answers a srcdoc destination with the SOURCE origin — step 3, "if url is

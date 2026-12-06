@@ -24337,7 +24337,8 @@ TF_UNIT void probes_sbxscripts(const char *js, Probe *tab, int *n) {
         { "script", "none" }, { "scriptc", "ran" }, { "dyn", "none" }, { "module", "none" }, { "hget", "null" },
         { "wget", "null" }, { "aget", "null" }, { "arun", "none" }, { "idl", "ran" }, { "tfn", "none" },
         { "tstr", "none" }, { "eval", "ev" }, { "ns", "markup" }, { "nsc", "text" }, { "nsi", "markup" },
-        { "nsic", "text" },
+        { "nsic", "text" }, { "jhref", "none" }, { "jloc", "kept" }, { "jlocc", "replaced" }, { "resnap", "ran" },
+        { "resnapc", "none" },
     };
     const char *why = NULL;
     int tt = 1;

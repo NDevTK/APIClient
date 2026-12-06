@@ -4,8 +4,9 @@
    an inline, a parent-inserted and a module script; the getters of content-attribute handlers on an element and
    on the Window, and one the parent sets and clicks; a callback assigned through the IDL attribute; the frame's
    setTimeout with a function and a string; the frame's eval; `<noscript>` parsed by the document's parser and
-   through innerHTML. Every frame is markup, created once by the parse, and the parent reports one record after a
-   timer later than every timer it arms.
+   through innerHTML; javascript: URLs in a clicked link and assigned to a frame's location; and a `sandbox`
+   attribute rewritten before a srcdoc navigation, which §7.4.2.1's snapshot reads. Every frame is markup,
+   created once by the parse, and the parent reports one record after a timer later than every timer it arms.
    test_forced.c's probes_sbxscripts holds Chrome 155.0.8059.84's answer for each key.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
@@ -23,11 +24,15 @@ static const char HTML_SBXSCRIPTS[] =
     "<iframe id=s2 sandbox=allow-same-origin srcdoc=\"<script type=module>document.title='mod'</script>\">"
     "</iframe>"
     "<iframe id=s3 sandbox=allow-same-origin srcdoc=\"<body onload=&quot;document.title='l'&quot;>"
-    "<img id=i onerror=&quot;document.title='e'&quot;><p id=p>x</p></body>\"></iframe>"
+    "<img id=i onerror=&quot;document.title='e'&quot;><p id=p>x</p>"
+    "<a id=a href=&quot;javascript:document.title='jsa'&quot;>a</a></body>\"></iframe>"
     "<iframe id=s5 sandbox=allow-same-origin srcdoc=\"<noscript><p id=ns>x</p></noscript>\"></iframe>"
     "<iframe id=s5c sandbox='allow-same-origin allow-scripts' srcdoc=\"<noscript><p id=ns>x</p></noscript>\">"
     "</iframe>"
     "<iframe id=s6 sandbox=allow-same-origin srcdoc=\"<p>x</p>\"></iframe>"
+    "<iframe id=s6c sandbox='allow-same-origin allow-scripts' srcdoc=\"<p>x</p>\"></iframe>"
+    "<iframe id=s7 sandbox=allow-same-origin srcdoc=\"<p>x</p>\"></iframe>"
+    "<iframe id=s8 sandbox='allow-same-origin allow-scripts' srcdoc=\"<p>x</p>\"></iframe>"
     "<script>"
     "var R = {};"
     "function fr(id) { return document.getElementById(id); }"
@@ -44,6 +49,14 @@ static const char HTML_SBXSCRIPTS[] =
     "  R.arun = d3.title || 'none';"
     "  p.removeAttribute('onclick');"
     "  R.idl = 'none'; p.onclick = function () { R.idl = 'ran'; }; p.click();"
+    "  d3.getElementById('a').click();"
+    "  w6.location.href = \"javascript:'<p id=jl>js</p>'\";"
+    "  fr('s6c').contentWindow.location.href = \"javascript:'<p id=jl>js</p>'\";"
+    "  R.resnap = 'none'; R.resnapc = 'none';"
+    "  fr('s7').setAttribute('sandbox', 'allow-same-origin allow-scripts');"
+    "  fr('s7').srcdoc = \"<script>parent.R.resnap = 'ran'<\\/script>\";"
+    "  fr('s8').setAttribute('sandbox', 'allow-same-origin');"
+    "  fr('s8').srcdoc = \"<script>parent.R.resnapc = 'ran'<\\/script>\";"
     "  var s = d6.createElement('script'); s.textContent = \"document.title='dyn'\"; d6.body.appendChild(s);"
     "  R.dyn = d6.title || 'none';"
     "  R.tfn = 'none'; w6.setTimeout(function () { R.tfn = 'ran'; }, 0);"
@@ -58,6 +71,9 @@ static const char HTML_SBXSCRIPTS[] =
     "  R.nsic = dc.querySelector('#ns2') ? 'markup' : 'text';"
     "  setTimeout(function () {"
     "    R.script = title('s1'); R.scriptc = title('s1c'); R.module = title('s2');"
+    "    R.jhref = d3.title || 'none';"
+    "    R.jloc = fr('s6').contentDocument.getElementById('jl') ? 'replaced' : 'kept';"
+    "    R.jlocc = fr('s6c').contentDocument.getElementById('jl') ? 'replaced' : 'kept';"
     "    R.ns = fr('s5').contentDocument.getElementById('ns') ? 'markup' : 'text';"
     "    R.nsc = fr('s5c').contentDocument.getElementById('ns') ? 'markup' : 'text';"
     "    var q = [];"
