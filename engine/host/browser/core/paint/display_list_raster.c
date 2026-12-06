@@ -1009,9 +1009,11 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
    A ZERO-AREA DESTINATION LAYS NO INK AND IS NOT AN ERROR: a replaced element whose used width or height is
    zero is a legitimate box CSS 2.1 §10.3 admits, and `raster_fill` would emit no span for it anyway — the
    early return is what keeps the division in the sampler above from being asked about a zero extent. */
-/* A span clipped to a device rectangle: each pixel's coverage is scaled by the fraction of it inside. */
+/* A span clipped to a device rectangle: each pixel's coverage is scaled by the fraction of it inside, and the
+   clipped runs go to `sink`. */
 typedef struct {
-    RasterPaint *paint;
+    RasterSpanFn sink;
+    void *user;
     double x0, y0, x1, y1;
 } DlrClip;
 
@@ -1037,12 +1039,48 @@ static void dlr_clip_span(void *user, int y, int x, int len, double coverage)
         if (fx >= 1.0) {
             int run = end < (int)floor(c->x1) ? end : (int)floor(c->x1);
 
-            raster_paint_span(c->paint, y, px, run - px, coverage * fy);
+            c->sink(c->user, y, px, run - px, coverage * fy);
             px = run;
             continue;
         }
-        if (fx > 0) raster_paint_span(c->paint, y, px, 1, coverage * fx * fy);
+        if (fx > 0) c->sink(c->user, y, px, 1, coverage * fx * fy);
         px++;
+    }
+}
+
+static double dlr_dither(int x, int y);
+static void dlr_over_dithered(uint8_t *q, const CssColor *col, double coverage, int x, int y);
+
+/* One path mark's gradient sampler: each covered device pixel's centre is mapped back into the gradient's
+   coordinates (`inv`, the inverse of device scale, path matrix and gradient matrix) and coloured there. */
+typedef struct {
+    const SvgGradient *g;
+    double inv[6];
+    RasterSurface *surface;
+    size_t spans, pixels;
+} DlrServerPaint;
+
+static void dlr_server_span(void *user, int y, int x, int len, double coverage)
+{
+    DlrServerPaint *p = user;
+    const RasterSurface *s = p->surface;
+    double cy = (double)y + 0.5;
+
+    CHECKF(y >= s->y && y - s->y < s->height && x >= s->x && len >= 1 && x - s->x <= s->width - len,
+           "a gradient path span outside its surface: row %d, columns %d..%d of %dx%d at (%d, %d)", y, x,
+           x + len - 1, s->width, s->height, s->x, s->y);
+    DCHECKF(coverage > 0.0 && coverage <= 1.0, "a gradient path span of coverage %g", coverage);
+    p->spans++;
+    p->pixels += (size_t)len;
+    if (s->px == NULL) return;
+    for (int i = 0; i < len; i++) {
+        double cx = (double)(x + i) + 0.5;
+        CssColor col;
+
+        if (!svg_gradient_color_at(p->g, p->inv[0] * cx + p->inv[2] * cy + p->inv[4],
+                                   p->inv[1] * cx + p->inv[3] * cy + p->inv[5], &col))
+            continue;
+        dlr_over_dithered(raster_surface_at(s, x + i, y), &col, coverage, x + i, y);
     }
 }
 
@@ -1058,6 +1096,7 @@ static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, Rast
     RasterPath view;
     RasterEdges e;
     RasterPaint paint;
+    DlrServerPaint server;
     DlrClip clip;
 
     DCHECKF(m->color.space == CSS_COLOR_SPACE_SRGB, "a path mark's colour reached the rasterizer in colour "
@@ -1097,7 +1136,33 @@ static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, Rast
         raster_path_free(&view);
     }
     raster_paint_init(&paint, surface, m->color.c[0], m->color.c[1], m->color.c[2], m->color.a);
-    clip.paint = &paint;
+    clip.sink = raster_paint_span;
+    clip.user = &paint;
+    if (p->server.nstops > 0) {
+        /* Device = scale · path matrix · gradient matrix, inverted for the sampler. */
+        const double *g = p->server.m;
+        double D[6] = { M[0] * g[0] + M[2] * g[1], M[1] * g[0] + M[3] * g[1], M[0] * g[2] + M[2] * g[3],
+                        M[1] * g[2] + M[3] * g[3], M[0] * g[4] + M[2] * g[5] + M[4],
+                        M[1] * g[4] + M[3] * g[5] + M[5] };
+        double det = D[0] * D[3] - D[1] * D[2];
+
+        /* A singular map paints a gradient over no area of its own coordinates: nothing is drawn. */
+        if (!(fabs(det) > 0.0) || !isfinite(det)) {
+            raster_edges_free(&e);
+            return;
+        }
+        server.g = &p->server;
+        server.inv[0] = D[3] / det;
+        server.inv[1] = -D[1] / det;
+        server.inv[2] = -D[2] / det;
+        server.inv[3] = D[0] / det;
+        server.inv[4] = (D[2] * D[5] - D[3] * D[4]) / det;
+        server.inv[5] = (D[1] * D[4] - D[0] * D[5]) / det;
+        server.surface = surface;
+        server.spans = server.pixels = 0;
+        clip.sink = dlr_server_span;
+        clip.user = &server;
+    }
     clip.x0 = m->rect[0].px * s;
     clip.y0 = m->rect[1].px * s;
     clip.x1 = (m->rect[0].px + m->rect[2].px) * s;
@@ -1105,8 +1170,8 @@ static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, Rast
     raster_fill(&e, p->stroke ? RASTER_FILL_NONZERO : (RasterFillRule)p->fill_rule, surface->x, surface->y,
                 surface->width, surface->height, dlr_clip_span, &clip);
     raster_edges_free(&e);
-    count->spans += paint.spans;
-    count->pixels += paint.pixels;
+    count->spans += p->server.nstops > 0 ? server.spans : paint.spans;
+    count->pixels += p->server.nstops > 0 ? server.pixels : paint.pixels;
 }
 
 static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
@@ -1183,8 +1248,28 @@ static double dlr_dither(int x, int y)
     return ((double)m * (2.0 / 128.0) - 63.0 / 128.0) / 255.0;
 }
 
-/* Source-over of the gradient's colour on straight alpha, `dlr_image_span`'s operator: the colour is
-   premultiplied, dithered and clamped to [0, alpha] as Skia's pipeline does before its blend. */
+/* Source-over of a gradient's colour `col` at device pixel (x, y), whose bytes are `q`, on straight alpha,
+   `dlr_image_span`'s operator: the colour is premultiplied, dithered and clamped to [0, alpha] as Skia's pipeline
+   does before its blend. */
+static void dlr_over_dithered(uint8_t *q, const CssColor *col, double coverage, int x, int y)
+{
+    double c[3], a = fmin(1.0, fmax(0.0, col->a)), as, ad, keep, ao;
+    int k;
+
+    for (k = 0; k < 3; k++) {
+        c[k] = fmin(1.0, fmax(0.0, col->c[k])) * a + dlr_dither(x, y);
+        c[k] = fmin(a, fmax(0.0, c[k]));
+    }
+    as = a * coverage;
+    if (as <= 0.0) return;
+    ad = (double)q[3] / 255.0;
+    keep = ad * (1.0 - as);
+    ao = as + keep;
+    for (k = 0; k < 3; k++) q[k] = raster_surface_quantize((c[k] * coverage + ((double)q[k] / 255.0) * keep) / ao);
+    q[3] = raster_surface_quantize(ao);
+}
+
+/* One gradient image's sampler, through `dlr_over_dithered`. */
 static void dlr_gradient_span(void *user, int y, int x, int len, double coverage)
 {
     DlrGradientPaint *p = (DlrGradientPaint *)user;
@@ -1192,8 +1277,7 @@ static void dlr_gradient_span(void *user, int y, int x, int len, double coverage
     const RasterSurface *s = p->surface;
     double cy = ((double)y + 0.5) / p->s, v;
     bool row;
-    uint8_t *q;
-    int i, k;
+    int i;
 
     CHECKF(y >= s->y && y - s->y < s->height && x >= s->x && len >= 1 && x - s->x <= s->width - len,
            "a gradient span outside its surface: row %d, columns %d..%d of %dx%d at (%d, %d)", y, x, x + len - 1,
@@ -1205,24 +1289,12 @@ static void dlr_gradient_span(void *user, int y, int x, int len, double coverage
     row = dlr_tile_axis(cy, gr->tile[1].px, gr->tile[3].px, gr->step[1].px, &v);
     if (!row) return;
     for (i = 0; i < len; i++) {
-        double cx = ((double)(x + i) + 0.5) / p->s, u, c[3], a, as, ad, keep, ao;
+        double cx = ((double)(x + i) + 0.5) / p->s, u;
         CssColor col;
 
         if (!dlr_tile_axis(cx, gr->tile[0].px, gr->tile[2].px, gr->step[0].px, &u)) continue;
         col = css_gradient_used_color_at(&gr->g, css_gradient_used_line_position(&gr->g, u, v));
-        a = fmin(1.0, fmax(0.0, col.a));
-        for (k = 0; k < 3; k++) {
-            c[k] = fmin(1.0, fmax(0.0, col.c[k])) * a + dlr_dither(x + i, y);
-            c[k] = fmin(a, fmax(0.0, c[k]));
-        }
-        as = a * coverage;
-        if (as <= 0.0) continue;
-        q = raster_surface_at(s, x + i, y);
-        ad = (double)q[3] / 255.0;
-        keep = ad * (1.0 - as);
-        ao = as + keep;
-        for (k = 0; k < 3; k++) q[k] = raster_surface_quantize((c[k] * coverage + ((double)q[k] / 255.0) * keep) / ao);
-        q[3] = raster_surface_quantize(ao);
+        dlr_over_dithered(raster_surface_at(s, x + i, y), &col, coverage, x + i, y);
     }
 }
 

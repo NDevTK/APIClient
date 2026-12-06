@@ -158,4 +158,10 @@ void raster_path_walk(const RasterPath *p, double tolerance_px, const RasterPath
    path with no point. An ARC op's operands are not points, and no caller asks this of a path that holds one. */
 bool raster_path_control_bounds(const RasterPath *p, double out[4]);
 
+/* The tight bounding box of `p`'s drawn geometry as x0, y0, x1, y1: every segment's end points and each curve's
+   extrema along each axis, as Skia's SkPath::computeTightBounds answers it for Blink's SVG object bounding box
+   (SVG 2 §8.10 "Bounding boxes"). A move with no segment after it draws nothing and is not counted. False for a
+   path that draws no segment. The path holds no ARC op (asserted). */
+bool raster_path_tight_bounds(const RasterPath *p, double out[4]);
+
 #endif /* ENGINE_HOST_BROWSER_CORE_GRAPHICS_RASTER_PATH_H */

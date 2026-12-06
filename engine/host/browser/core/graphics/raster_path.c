@@ -232,6 +232,120 @@ bool raster_path_control_bounds(const RasterPath *p, double out[4])
     return any;
 }
 
+/* Unions the point (x, y) into the box `out`, the first point when `*any` is false. */
+static void rp_bound(double out[4], bool *any, double x, double y)
+{
+    if (!*any || x < out[0]) out[0] = x;
+    if (!*any || y < out[1]) out[1] = y;
+    if (!*any || x > out[2]) out[2] = x;
+    if (!*any || y > out[3]) out[3] = y;
+    *any = true;
+}
+
+/* The parameters in (0, 1) where the derivative of one coordinate of a quadratic (q[0..2]) or cubic (q[0..3])
+   Bézier is zero, written into `t`; answers how many. */
+static int rp_extrema(const double *q, int degree, double t[2])
+{
+    int n = 0;
+
+    if (degree == 2) {
+        double d = q[0] - 2.0 * q[1] + q[2];
+
+        if (d != 0.0) {
+            double r = (q[0] - q[1]) / d;
+
+            if (r > 0.0 && r < 1.0) t[n++] = r;
+        }
+        return n;
+    }
+    {
+        /* B'(t)/3 = a·t² + b·t + c over the control differences. */
+        double a = -q[0] + 3.0 * q[1] - 3.0 * q[2] + q[3], b = 2.0 * (q[0] - 2.0 * q[1] + q[2]), c = q[1] - q[0];
+
+        if (a == 0.0) {
+            if (b != 0.0 && -c / b > 0.0 && -c / b < 1.0) t[n++] = -c / b;
+            return n;
+        }
+        {
+            double disc = b * b - 4.0 * a * c;
+
+            if (disc < 0.0) return 0;
+            disc = sqrt(disc);
+            for (int k = -1; k <= 1; k += 2) {
+                double r = (-b + k * disc) / (2.0 * a);
+
+                if (r > 0.0 && r < 1.0) t[n++] = r;
+            }
+        }
+        return n;
+    }
+}
+
+/* One coordinate of a quadratic or cubic Bézier at `t`. */
+static double rp_bezier_at(const double *q, int degree, double t)
+{
+    double u = 1.0 - t;
+
+    if (degree == 2) return u * u * q[0] + 2.0 * u * t * q[1] + t * t * q[2];
+    return u * u * u * q[0] + 3.0 * u * u * t * q[1] + 3.0 * u * t * t * q[2] + t * t * t * q[3];
+}
+
+bool raster_path_tight_bounds(const RasterPath *p, double out[4])
+{
+    size_t i = 0;
+    bool any = false;
+    double cx = 0, cy = 0, sx = 0, sy = 0;
+
+    while (i < p->n) {
+        CanvasPathOp op = (CanvasPathOp)(int)p->v[i];
+        int w = canvas_path_op_width(op);
+        const double *a = p->v + i + 1;
+
+        DCHECK(op != CANVAS_PATH_OP_ARC, "tight bounds were asked of a path holding an arc, whose operands are a "
+                                         "centre, radii and angles rather than points");
+        DCHECKF(w >= 1 && i + (size_t)w <= p->n, "a path op of width %d at %zu overruns its %zu-slot stream", w, i,
+                p->n);
+        switch (op) {
+        case CANVAS_PATH_OP_MOVE:
+            cx = sx = a[0];
+            cy = sy = a[1];
+            break;
+        case CANVAS_PATH_OP_LINE:
+            rp_bound(out, &any, cx, cy);
+            rp_bound(out, &any, a[0], a[1]);
+            cx = a[0];
+            cy = a[1];
+            break;
+        case CANVAS_PATH_OP_QUAD:
+        case CANVAS_PATH_OP_CUBIC: {
+            int degree = op == CANVAS_PATH_OP_QUAD ? 2 : 3;
+            double xs[4] = { cx, a[0], a[2], degree == 3 ? a[4] : 0 };
+            double ys[4] = { cy, a[1], a[3], degree == 3 ? a[5] : 0 };
+            double t[4];
+            int n;
+
+            rp_bound(out, &any, cx, cy);
+            rp_bound(out, &any, xs[degree], ys[degree]);
+            n = rp_extrema(xs, degree, t);
+            n += rp_extrema(ys, degree, t + n);
+            for (int k = 0; k < n; k++)
+                rp_bound(out, &any, rp_bezier_at(xs, degree, t[k]), rp_bezier_at(ys, degree, t[k]));
+            cx = xs[degree];
+            cy = ys[degree];
+            break;
+        }
+        case CANVAS_PATH_OP_CLOSE:
+            cx = sx;
+            cy = sy;
+            break;
+        case CANVAS_PATH_OP_ARC:
+            break;
+        }
+        i += (size_t)w;
+    }
+    return any;
+}
+
 /* ---- the edge list --------------------------------------------------------------------------------------- */
 
 void raster_edges_init(RasterEdges *e) { e->v = NULL; e->n = 0; e->cap = 0; }

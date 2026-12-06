@@ -224,6 +224,7 @@
 #include "core/css/css_gradient.h"
 #include "core/fonts/installed_font.h"
 #include "core/image/image_orientation.h"
+#include "core/paint/svg_paint_server.h"
 
 /* A length as a mark holds it: its example and the set of facts it is a function of, which is everything a list's
    consumers read (the rasterizer the example, display_list_env the set). A CssPx also borrows its realm and its
@@ -388,7 +389,9 @@ typedef struct {
    the matrix to client CSS pixels, with what to do with it. `v` holds `ops` doubles of core/canvas/canvas_path.h's
    op stream (no ARC: an SVG arc is converted to cubics when the path is built) and then `dash_n` dash lengths. A
    fill is SVG 2 §13.4's, under `fill_rule`; a stroke is §13.5.7's stroke shape under the stroke fields, which
-   are user units, and is computed at raster time so its flattening matches the device scale. */
+   are user units, and is computed at raster time so its flattening matches the device scale. It is painted with
+   `server`, an SVG 2 §14 gradient in the path's user space, where that holds stops, and with its mark's colour
+   otherwise. */
 typedef struct {
     double  *v;
     uint32_t ops;
@@ -399,6 +402,7 @@ typedef struct {
     uint8_t  cap;         /* RasterLineCap */
     uint8_t  join;        /* RasterLineJoin */
     double   width, miter_limit, dash_offset;
+    SvgGradient server;
 } DisplayPath;
 
 /* One gradient image, owned by the list: its used gradient line for one gradient box (core/css/css_gradient.h),

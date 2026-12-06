@@ -344,7 +344,10 @@ void display_list_free(DisplayList *dl)
     free(dl->img);
     dl->img = NULL;
     dl->img_n = dl->img_cap = 0;
-    for (i = 0; i < dl->path_n; i++) free(dl->path[i].v);
+    for (i = 0; i < dl->path_n; i++) {
+        free(dl->path[i].v);
+        svg_gradient_free(&dl->path[i].server);
+    }
     free(dl->path);
     dl->path = NULL;
     dl->path_n = dl->path_cap = 0;
@@ -497,9 +500,17 @@ uint32_t display_list_add_path(DisplayList *dl, const DisplayPath *path)
     for (size_t k = 0; k < path->dash_n; k++)
         DCHECK(isfinite(path->v[path->ops + k]) && path->v[path->ops + k] >= 0,
                "a path mark's dash length is negative or not finite, which SVG 2 §13.5.6 makes invalid");
+    DCHECK(path->server.nstops == 0 || (path->server.nstops >= 2 && path->server.stops != NULL),
+           "a path mark's gradient holds one stop, which SVG 2 §14.2.4.3 paints as a solid colour");
+    for (uint32_t k = 0; k < path->server.nstops; k++)
+        DCHECK(path->server.stops[k].color.space == CSS_COLOR_SPACE_SRGB && path->server.stops[k].offset >= 0 &&
+                   path->server.stops[k].offset <= 1 &&
+                   (k == 0 || path->server.stops[k].offset >= path->server.stops[k - 1].offset),
+               "a path mark's gradient stop is not an sRGB colour at a used offset in [0, 1], non-decreasing");
     p.v = n ? lexbor_malloc(n * sizeof *p.v) : NULL;
     CHECK(n == 0 || p.v != NULL, "paint: OOM copying a path into a display list");
     if (n) memcpy(p.v, path->v, n * sizeof *p.v);
+    svg_gradient_copy(&path->server, &p.server);
     if (dl->path_n == dl->path_cap) {
         size_t cap = dl->path_cap ? dl->path_cap * 2 : 4;
         DisplayPath *v = lexbor_realloc(dl->path, cap * sizeof *v);

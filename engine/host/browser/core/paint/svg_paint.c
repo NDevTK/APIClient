@@ -27,6 +27,9 @@
 #include "core/graphics/rasterizer.h"
 #include "core/paint/display_list.h"
 #include "core/paint/svg_paint.h"
+#include "core/paint/svg_paint_server.h"
+#include "core/svg/svg_length.h"
+#include "core/svg/svg_uri_reference.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* An affine map, x' = a·x + c·y + e, y' = b·x + d·y + f. */
@@ -125,89 +128,6 @@ static bool svg_is_svg_element(lxb_dom_node_t *n)
     return n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT && n->ns == LXB_NS_SVG;
 }
 
-/* The value of attribute `name`, NUL-terminated and OWNED, or NULL when absent. */
-static char *svg_attr(lxb_dom_element_t *el, const char *name)
-{
-    lxb_dom_attr_t *a = lxb_dom_element_attr_by_name(el, (const lxb_char_t *)name, strlen(name));
-    const lxb_char_t *v;
-    size_t len = 0;
-    char *s;
-
-    if (a == NULL) return NULL;
-    v = lxb_dom_attr_value(a, &len);
-    s = lexbor_malloc(len + 1);
-    CHECK(s != NULL, "paint: OOM copying an SVG attribute");
-    if (len) memcpy(s, v, len);
-    s[len] = '\0';
-    return s;
-}
-
-static bool svg_wsp(char c)
-{
-    return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
-}
-
-/* css-syntax-3's number at `*p` (sign, digits, fraction, exponent), advancing past it; false when there is none. */
-static bool svg_number(const char **p, double *out)
-{
-    const char *s = *p, *q = s;
-    char *end;
-
-    if (*q == '+' || *q == '-') q++;
-    if (!isdigit((unsigned char)*q) && !(*q == '.' && isdigit((unsigned char)q[1]))) return false;
-    while (isdigit((unsigned char)*q)) q++;
-    if (*q == '.' && isdigit((unsigned char)q[1])) {
-        q++;
-        while (isdigit((unsigned char)*q)) q++;
-    }
-    if ((*q == 'e' || *q == 'E') &&
-        (isdigit((unsigned char)q[1]) || ((q[1] == '+' || q[1] == '-') && isdigit((unsigned char)q[2])))) {
-        q += 2;
-        while (isdigit((unsigned char)*q)) q++;
-    }
-    *out = strtod(s, &end);
-    if (end != q || !isfinite(*out)) return false;
-    *p = q;
-    return true;
-}
-
-typedef enum { SVG_AXIS_X, SVG_AXIS_Y, SVG_AXIS_OTHER } SvgAxis;
-
-/* SVG 2 §8.9 "Units": `text` as a `<length-percentage> | <number>` in user units of `el`, a percentage of the
-   nearest viewport's width, height or normalized diagonal by `axis`. False for a value outside the grammar,
-   which SVG 2 §4.2 "Attribute syntax" makes an error.
-   Named residual: of the font-relative and viewport units only `em` is resolved; the next diff resolves the rest
-   through core/css/css_length.h's computed-value road; its absence shows as an SVG geometry attribute in `ex`,
-   `rem` or a viewport unit being treated as in error, so its shape is not rendered. */
-static bool svg_length(lxb_dom_element_t *el, const char *text, SvgAxis axis, const SvgFrame *f, double *out)
-{
-    const char *p = text, *unit;
-    size_t ulen = 0;
-    double n, px;
-
-    while (svg_wsp(*p)) p++;
-    if (!svg_number(&p, &n)) return false;
-    unit = p;
-    while (isalpha((unsigned char)p[ulen]) || p[ulen] == '%') ulen++;
-    p += ulen;
-    while (svg_wsp(*p)) p++;
-    if (*p != '\0') return false;
-    if (ulen == 0 || (ulen == 2 && strncasecmp(unit, "px", 2) == 0)) {
-        *out = n;
-    } else if (ulen == 1 && unit[0] == '%') {
-        double basis = axis == SVG_AXIS_X ? f->vw : axis == SVG_AXIS_Y ? f->vh
-                                                   : sqrt(f->vw * f->vw + f->vh * f->vh) / sqrt(2.0);
-        *out = n / 100.0 * basis;
-    } else if (ulen == 2 && strncasecmp(unit, "em", 2) == 0) {
-        *out = n * css_font_size_px(el).px;
-    } else if (css_length_absolute_px(unit, ulen, n, &px)) {
-        *out = px;
-    } else {
-        return false;
-    }
-    return isfinite(*out);
-}
-
 /* The geometry attribute `name` of `el` in user units, or `dflt` when absent or in error (SVG 2 §4.2: an
    attribute in error takes its initial value, 0 for every one read here). */
 static double svg_geometry(lxb_dom_element_t *el, const char *name, SvgAxis axis, const SvgFrame *f, double dflt)
@@ -216,7 +136,7 @@ static double svg_geometry(lxb_dom_element_t *el, const char *name, SvgAxis axis
     double v;
 
     if (s == NULL) return dflt;
-    if (!svg_length(el, s, axis, f, &v)) v = dflt;
+    if (!svg_length(el, s, axis, f->vw, f->vh, &v)) v = dflt;
     free(s);
     return v;
 }
@@ -333,8 +253,8 @@ static bool svg_equivalent_path(lxb_dom_element_t *el, const SvgFrame *f, Raster
         double w = svg_size(el, "width", f, 0), h = svg_size(el, "height", f, 0);
         char *ra = svg_attr(el, "rx"), *rb = svg_attr(el, "ry");
         double rx = 0, ry = 0;
-        bool hx = ra != NULL && svg_length(el, ra, SVG_AXIS_X, f, &rx) && rx >= 0;
-        bool hy = rb != NULL && svg_length(el, rb, SVG_AXIS_Y, f, &ry) && ry >= 0;
+        bool hx = ra != NULL && svg_length(el, ra, SVG_AXIS_X, f->vw, f->vh, &rx) && rx >= 0;
+        bool hy = rb != NULL && svg_length(el, rb, SVG_AXIS_Y, f->vw, f->vh, &ry) && ry >= 0;
 
         free(ra);
         free(rb);
@@ -362,8 +282,8 @@ static bool svg_equivalent_path(lxb_dom_element_t *el, const SvgFrame *f, Raster
             rx = ry = svg_geometry(el, "r", SVG_AXIS_OTHER, f, 0);
         } else {
             char *ra = svg_attr(el, "rx"), *rb = svg_attr(el, "ry");
-            bool hx = ra != NULL && svg_length(el, ra, SVG_AXIS_X, f, &rx) && rx >= 0;
-            bool hy = rb != NULL && svg_length(el, rb, SVG_AXIS_Y, f, &ry) && ry >= 0;
+            bool hx = ra != NULL && svg_length(el, ra, SVG_AXIS_X, f->vw, f->vh, &rx) && rx >= 0;
+            bool hy = rb != NULL && svg_length(el, rb, SVG_AXIS_Y, f->vw, f->vh, &ry) && ry >= 0;
 
             free(ra);
             free(rb);
@@ -394,22 +314,47 @@ static bool svg_equivalent_path(lxb_dom_element_t *el, const SvgFrame *f, Raster
 
 /* ---- paint ----------------------------------------------------------------------------------------------- */
 
-/* SVG 2 §13.2 "Specifying paint": the used colour of `el`'s `prop` (fill or stroke) times its `opacity_prop`, in
-   sRGB. False for `none`, and for `context-fill` and `context-stroke` outside a marker or a use element's shadow
-   tree, which reference no paint. */
-static bool svg_paint_color(lxb_dom_element_t *el, const char *prop, const char *opacity_prop, CssColor *out)
+/* SVG 2 §13.2 "Specifying paint": the paint of `el`'s `prop` (fill or stroke) at its `opacity_prop`, for a shape
+   whose tight bounding box is `bbox` (NULL for none) under frame `f`: a colour in sRGB with the opacity in its
+   alpha (`server` left empty), or a §14 gradient in `server`, which the caller frees. False for `none`, for a
+   paint that lays no ink, and for `context-fill` and `context-stroke` outside a marker or a use element's shadow
+   tree, which reference no paint. A <url> whose paint server reference is invalid paints its fallback, "If a paint
+   server reference in a <paint> is invalid, and no fall-back value is given, no paint is rendered". */
+static bool svg_paint(lxb_dom_element_t *el, const char *prop, const char *opacity_prop, const double *bbox,
+                      const SvgFrame *f, CssColor *out, SvgGradient *server)
 {
     char *v = css_computed_value(el, prop), *o;
     CssColor current;
     CssPaint paint;
+    double opacity;
     bool ok;
 
+    memset(server, 0, sizeof *server);
     DCHECKF(v != NULL, "the computed `%s` came back as no value; its registry row has an initial value", prop);
     ok = css_paint_split(v, &paint);
     DCHECKF(ok, "the computed `%s: %s` is outside SVG 2 §13.2's <paint> as lexbor's row serializes it", prop, v);
-    if (ok && paint.kind == CSS_PAINT_URL)
-        DFAILF("`%s: %s`: SVG 2 §13.2's paint servers (linear and radial gradients, patterns) are not built. BUILD "
-               "§14 \"Paint Servers\" as a display list paint; until then the fallback paints", prop, v);
+    o = css_computed_value(el, opacity_prop);
+    DCHECKF(o != NULL, "the computed `%s` came back as no value", opacity_prop);
+    opacity = fmin(1.0, fmax(0.0, strtod(o, NULL)));
+    free(o);
+    if (ok && paint.kind == CSS_PAINT_URL) {
+        switch (svg_paint_server_resolve(el, paint.url, paint.url_len, bbox, f->vw, f->vh, opacity, out, server)) {
+        case SVG_PAINT_SERVER_INVALID:
+            break;
+        case SVG_PAINT_SERVER_NONE:
+            free(v);
+            return false;
+        case SVG_PAINT_SERVER_COLOR:
+            free(v);
+            return out->a > 0;
+        case SVG_PAINT_SERVER_GRADIENT:
+            /* The mark's colour is unread under a gradient; it is still an sRGB colour, as every mark's is. */
+            memset(out, 0, sizeof *out);
+            out->space = CSS_COLOR_SPACE_SRGB;
+            free(v);
+            return true;
+        }
+    }
     if (!ok || paint.color_len == 0) {
         free(v);
         return false;
@@ -421,12 +366,7 @@ static bool svg_paint_color(lxb_dom_element_t *el, const char *prop, const char 
     free(v);
     if (!ok) return false;
     css_color_convert(out, CSS_COLOR_SPACE_SRGB);
-    o = css_computed_value(el, opacity_prop);
-    DCHECKF(o != NULL, "the computed `%s` came back as no value", opacity_prop);
-    out->a *= strtod(o, NULL);
-    free(o);
-    if (out->a < 0) out->a = 0;
-    if (out->a > 1) out->a = 1;
+    out->a = fmin(1.0, fmax(0.0, out->a)) * opacity;
     return out->a > 0;
 }
 
@@ -439,6 +379,7 @@ static bool svg_kw(lxb_dom_element_t *el, const char *prop, const char *kw)
     return is;
 }
 
+/* One path mark painted with `color`, or with `path`'s gradient where it holds one (its colour then unread). */
 static void svg_mark(SvgWalk *w, const SvgFrame *f, DisplayPath *path, const CssColor *color)
 {
     DisplayMark m;
@@ -477,7 +418,7 @@ static void svg_dashes(lxb_dom_element_t *el, const SvgFrame *f, DisplayPath *dp
     for (tok = strtok_r(list, ", ", &save); tok != NULL; tok = strtok_r(NULL, ", ", &save)) {
         double d;
 
-        if (!svg_length(el, tok, SVG_AXIS_OTHER, f, &d) || d < 0) {
+        if (!svg_length(el, tok, SVG_AXIS_OTHER, f->vw, f->vh, &d) || d < 0) {
             DFAILF("the computed stroke-dasharray item `%s` is not a non-negative length", tok);
             n = 0;
             break;
@@ -491,7 +432,7 @@ static void svg_dashes(lxb_dom_element_t *el, const SvgFrame *f, DisplayPath *dp
         v[dp->ops + n++] = d;
         sum += d;
     }
-    if (!svg_length(el, off, SVG_AXIS_OTHER, f, &offset))
+    if (!svg_length(el, off, SVG_AXIS_OTHER, f->vw, f->vh, &offset))
         DFAILF("the computed stroke-dashoffset `%s` is not a length", off);
     free(list);
     free(off);
@@ -510,6 +451,9 @@ static void svg_shape(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame *f, SvgM
     RasterPath p;
     DisplayPath dp;
     CssColor color;
+    SvgGradient server;
+    double bbox[4];
+    bool has_bbox;
 
     if (!css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) return;
     raster_path_init(&p);
@@ -517,20 +461,25 @@ static void svg_shape(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame *f, SvgM
         raster_path_free(&p);
         return;
     }
+    /* SVG 2 §8.10 "Bounding boxes"' object bounding box, the fill geometry's, which §8.11's units read. */
+    has_bbox = raster_path_tight_bounds(&p, bbox);
     memset(&dp, 0, sizeof dp);
     dp.v = p.v;
     dp.ops = (uint32_t)p.n;
     dp.m[0] = m.a; dp.m[1] = m.b; dp.m[2] = m.c; dp.m[3] = m.d; dp.m[4] = m.e; dp.m[5] = m.f;
-    if (svg_paint_color(el, "fill", "fill-opacity", &color)) {
+    if (svg_paint(el, "fill", "fill-opacity", has_bbox ? bbox : NULL, f, &color, &server)) {
         dp.stroke = 0;
         dp.fill_rule = svg_kw(el, "fill-rule", "evenodd") ? RASTER_FILL_EVENODD : RASTER_FILL_NONZERO;
+        dp.server = server;
         svg_mark(w, f, &dp, &color);
+        svg_gradient_free(&server);
+        memset(&dp.server, 0, sizeof dp.server);
     }
-    if (svg_paint_color(el, "stroke", "stroke-opacity", &color)) {
+    if (svg_paint(el, "stroke", "stroke-opacity", has_bbox ? bbox : NULL, f, &color, &server)) {
         char *sw = css_computed_value(el, "stroke-width"), *ml = css_computed_value(el, "stroke-miterlimit");
         double width = 0, limit = strtod(ml, NULL);
 
-        if (!svg_length(el, sw, SVG_AXIS_OTHER, f, &width))
+        if (!svg_length(el, sw, SVG_AXIS_OTHER, f->vw, f->vh, &width))
             DFAILF("the computed `stroke-width: %s` is not a length or percentage", sw);
         free(sw);
         free(ml);
@@ -546,9 +495,11 @@ static void svg_shape(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame *f, SvgM
                     : RASTER_LINE_JOIN_MITER;
             dp.miter_limit = limit < 1 ? 1 : limit;
             svg_dashes(el, f, &dp);
+            dp.server = server;
             svg_mark(w, f, &dp, &color);
             if (dp.v != p.v) free(dp.v);
         }
+        svg_gradient_free(&server);
     }
     raster_path_free(&p);
 }
@@ -637,42 +588,15 @@ static SvgMatrix svg_viewport_transform(lxb_dom_element_t *el, double ex, double
     return sm_translate_scale(tx, ty, sx, sy);
 }
 
-/* The element a use element references (SVG 2 §5.6 "The ‘use’ element"): `href`, or `xlink:href` without one,
-   naming an element of the same document by its fragment. NULL when there is none.
-   Named residual: a reference into another document is not fetched. The next diff fetches the external resource
-   document through core/loader/ and renders the element there; its absence shows as an SVG sprite icon
-   (`<use href="sprite.svg#icon">`) rendering nothing. */
+/* The element a use element references (SVG 2 §5.6 "The ‘use’ element"): its `href`'s target, NULL when there is
+   none. */
 static lxb_dom_element_t *svg_use_target(lxb_dom_element_t *use)
 {
-    char *href = svg_attr(use, "href");
-    lxb_dom_node_t *n;
-    lxb_dom_element_t *found = NULL;
-    size_t klen;
+    char *href = svg_uri_reference_href(use);
+    lxb_dom_element_t *found;
 
-    if (href == NULL) href = svg_attr(use, "xlink:href");
     if (href == NULL) return NULL;
-    if (href[0] != '#') {
-        DFAILF("a use element references `%s` in another document; SVG 2 §5.6's external references are not "
-               "fetched. BUILD the resource document fetch and render its element", href);
-        free(href);
-        return NULL;
-    }
-    klen = strlen(href + 1);
-    n = lxb_dom_interface_node(lxb_dom_document_element(lxb_dom_interface_node(use)->owner_document));
-    while (n != NULL && found == NULL) {
-        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) {
-            size_t len = 0;
-            const lxb_char_t *id = element_id_bytes(lxb_dom_interface_element(n), &len);
-
-            if (id != NULL && len == klen && memcmp(id, href + 1, klen) == 0) found = lxb_dom_interface_element(n);
-        }
-        if (n->first_child != NULL) {
-            n = n->first_child;
-            continue;
-        }
-        while (n != NULL && n->next == NULL) n = n->parent;
-        if (n != NULL) n = n->next;
-    }
+    found = svg_uri_reference_target(use, href, strlen(href));
     free(href);
     return found;
 }

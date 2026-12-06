@@ -174,7 +174,7 @@ void document_paint_finish(DocumentPaintFrame *f)
 
 /* The layout of a finished frame (quickjs.h's JSRecordLayout), by which a published frame's object releases,
    marks and writes it: the title's bytes, the display list's marks, its bitmaps with their pixels and its paths
-   with their doubles, each array exactly its count (display_list_seal), and the three pointers a frame holds only
+   with their doubles and their gradients' stops, each array exactly its count (display_list_seal), and the three pointers a frame holds only
    while it paints. */
 static uint32_t dp_bitmap_bytes(const void *r)
 {
@@ -189,10 +189,16 @@ static uint32_t dp_path_doubles(const void *r)
     const DisplayPath *p = r;
     return p->ops + p->dash_n;
 }
+static uint32_t dp_path_stops(const void *r)
+{
+    return ((const DisplayPath *)r)->server.nstops;
+}
 static const JSRecordField DP_PATH_FIELDS[] = {
     { offsetof(DisplayPath, v), JS_REC_POD_ARRAY, sizeof(double), dp_path_doubles, NULL },
+    { offsetof(DisplayPath, server) + offsetof(SvgGradient, stops), JS_REC_POD_ARRAY, sizeof(SvgGradientStop),
+      dp_path_stops, NULL },
 };
-static const JSRecordLayout DP_PATH_LAYOUT = { sizeof(DisplayPath), NULL, 0, DP_PATH_FIELDS, 1, NULL };
+static const JSRecordLayout DP_PATH_LAYOUT = { sizeof(DisplayPath), NULL, 0, DP_PATH_FIELDS, 2, NULL };
 static uint32_t dp_paths(const void *r)
 {
     const DocumentPaintFrame *f = r;
