@@ -1,0 +1,28 @@
+# The network process's own stack: TLS, HTTP/1.1, HTTP/2, QUIC and HTTP/3 as state machines over bytes, each
+# component a port of the Chromium //net or BoringSSL component it is named after. Pure Rust, crypto included;
+# it opens no socket and resolves no name, and keeps no state across connections.
+[package]
+name = "apiclient-net-stack"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# The CSPRNG every handshake draws from (client random, GREASE, extension permutation, key shares).
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+rand_core = "=0.10.1"
+# X25519 (RFC 7748) on curve25519-dalek, constant time through `subtle`.
+x25519-dalek = { version = "=3.0.0", default-features = false }
+# ML-KEM-768 (FIPS 203), the post-quantum half of X25519MLKEM768.
+ml-kem = { version = "=0.3.4", default-features = false }
+
+# testing/wire_hello.mjs's driver: writes the stack's ClientHellos to a capture endpoint.
+[[example]]
+name = "client_hello_send"
+path = "../../testing/native/client_hello_send.rs"
+
+[lints]
+workspace = true

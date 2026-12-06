@@ -12,7 +12,7 @@
 //                                                                 cert-dir when one is named)
 //   node testing/wire_capture.mjs --chrome <chrome binary> <out.jsonl> <port> [--site <module>]
 //                                                                 (Chrome's own navigation, captured)
-//   node testing/wire_capture.mjs --compare <a.jsonl> <b.jsonl>
+//   node testing/wire_capture.mjs (--compare | --compare-hellos) <a.jsonl> <b.jsonl>   (all facts, or hellos only)
 "use strict";
 import { createServer } from 'node:net';
 import { TLSSocket } from 'node:tls';
@@ -432,6 +432,22 @@ function compare(a, b) {
   return diffs;
 }
 
+// The ClientHellos alone, for a stack that sends hellos and no request: each hello of B against the nearest of
+// A's, and whether each side permutes its extension order across connections.
+function compareHellos(a, b) {
+  const [CA, CB] = [connections(a), connections(b)].map((cs) => cs.filter((c) => c.client_hello));
+  const diffs = [];
+  const seen = new Set();
+  for (const c of CB) {
+    const near = CA.map((u) => transportDiff(hello(u), hello(c))).sort((p, q) => p.length - q.length)[0];
+    for (const d of near || ['no hello on the other side']) if (!seen.has(d)) { seen.add(d); diffs.push(`hello: ${d}`); }
+  }
+  const order = (cs) => new Set(cs.map((c) => c.client_hello.extensions.map((e) => e.type).join())).size > 1;
+  if (CA.length > 1 && CB.length > 1 && order(CA) !== order(CB)) diffs.push(`extension order permuted: A ${order(CA)} B ${order(CB)}`);
+  diffs.push(`hellos: A ${CA.length} B ${CB.length}`);
+  return diffs;
+}
+
 // Real Chrome's navigation to the endpoint: a fresh profile, headed (headless Chrome sends a different user-agent),
 // under Xvfb on Linux and on the session's own display elsewhere; wire.test mapped to loopback so the hello
 // carries SNI, and the certificate error ignored. Chrome for Testing is built with FIELDTRIAL_TESTING_ENABLED and
@@ -470,8 +486,8 @@ async function captureChrome(chrome, out, port) {
   process.exit(0);
 }
 
-if (process.argv[2] === '--compare') {
-  const d = compare(process.argv[3], process.argv[4]);
+if (process.argv[2] === '--compare' || process.argv[2] === '--compare-hellos') {
+  const d = (process.argv[2] === '--compare' ? compare : compareHellos)(process.argv[3], process.argv[4]);
   for (const l of d) console.log(l);
   console.log(`${d.length - 1} differences`);
 } else if (process.argv[2] === '--chrome') {

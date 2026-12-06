@@ -5,46 +5,17 @@
 use std::ffi::{c_int, c_long, c_void};
 use std::sync::OnceLock;
 
+use apiclient_net_stack::ssl::ssl_config::SslContextConfig;
+
 use crate::boringssl;
 use crate::curl::*;
 use crate::stack::Easy;
-
-/// The trust anchor IDs Chrome 155 requests (draft-ietf-tls-trust-anchor-ids), in the order it sends them.
-const TRUST_ANCHORS: &str = "44947.2.1,44947.2.6,44947.2.13,44947.2.14,44947.2.15,44947.2.18,44947.2.19,44947.2.20,\
-    52580.200109.1.7,52580.200109.1.8,52580.200109.1.9,52580.200109.1.10,52580.200109.1.11,52580.200109.1.12,\
-    52580.200109.1.13,52580.200109.1.18,52580.200109.1.19,11129.9.1,11129.9.4,11129.9.5,11129.9.6,11129.9.7,\
-    11129.9.8,11129.9.10,11129.9.11,11129.9.12,11129.9.13,11129.9.15";
-
-/// `ids` as SSL_CTX_set1_requested_trust_anchors takes them: each ID a non-empty 8-bit-length-prefixed relative
-/// OID, its arcs in base 128 with the high bit set on every byte but an arc's last (X.690 §8.20 Encoding of a
-/// relative object identifier value).
-fn encode_trust_anchors(ids: &str) -> Vec<u8> {
-    let mut out = Vec::new();
-    for id in ids.split(',') {
-        let mut enc: Vec<u8> = Vec::new();
-        for arc in id.split('.') {
-            let mut v: u32 = arc
-                .parse()
-                .expect("a trust anchor ID arc is a decimal number");
-            let mut bytes = vec![(v & 0x7f) as u8];
-            v >>= 7;
-            while v > 0 {
-                bytes.push((v & 0x7f) as u8 | 0x80);
-                v >>= 7;
-            }
-            enc.extend(bytes.iter().rev());
-        }
-        out.push(u8::try_from(enc.len()).expect("a trust anchor ID is at most 255 bytes"));
-        out.extend(enc);
-    }
-    out
-}
 
 /// curl's CURLOPT_SSL_CTX_FUNCTION: runs on each connection's SSL_CTX after curl's own TLS options and before
 /// the SSL is made from it.
 extern "C" fn on_ssl_ctx(_h: *mut Curl, ctx: *mut c_void, _user: *mut c_void) -> c_int {
     static IDS: OnceLock<Vec<u8>> = OnceLock::new();
-    let ids = IDS.get_or_init(|| encode_trust_anchors(TRUST_ANCHORS));
+    let ids = IDS.get_or_init(|| SslContextConfig::chrome().trust_anchor_ids);
     // SAFETY: `ctx` is the live SSL_CTX curl hands this callback for the duration of the call; BoringSSL
     // copies the ID list.
     unsafe {
@@ -107,21 +78,4 @@ pub(crate) fn apply(p: &Easy) {
     p.set_long(CURLOPT_HTTP2_WINDOW_UPDATE, 15663105);
     p.set_static_str(CURLOPT_HTTP2_PSEUDO_HEADERS_ORDER, c"masp");
     p.set_long(CURLOPT_STREAM_EXCLUSIVE, 1);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::encode_trust_anchors;
-
-    /// X.690 §8.20.5's example, {8571 3 2} as C2 7B 03 02, behind its length; and the 186-byte trust_anchors
-    /// extension Chrome 155 sends is these IDs behind its 2-byte list length.
-    #[test]
-    fn relative_oids() {
-        assert_eq!(encode_trust_anchors("8571.3.2"), [4, 0xc2, 0x7b, 3, 2]);
-        assert_eq!(
-            encode_trust_anchors("44947.2.1"),
-            [5, 0x82, 0xdf, 0x13, 2, 1]
-        );
-        assert_eq!(encode_trust_anchors(super::TRUST_ANCHORS).len() + 2, 186);
-    }
 }

@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 apiclient-check.workspace = true
 apiclient-net.workspace = true
+apiclient-net-stack.workspace = true
 apiclient-sandbox.workspace = true
 
 [lints]
