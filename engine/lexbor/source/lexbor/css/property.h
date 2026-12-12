@@ -471,6 +471,29 @@ typedef struct {
 }
 lxb_css_property_list_style_type_t;
 
+/* One item of CSS Generated Content 3 §1's <content-list> or <alt-text>: LXB_CSS_VALUE__STRING or __URL with
+   `str`; LXB_CSS_VALUE_COUNTER with the counter's name in `str` and `style` (css-lists-3 §4.8's counter(); type
+   LXB_CSS_VALUE__UNDEF where omitted, LXB_CSS_VALUE_NONE for `none`); LXB_CSS_VALUE_COUNTERS with `separator` too;
+   or one of the four quote keywords. Strings are in mraw. */
+typedef struct {
+    lxb_css_value_type_t          type;
+    lexbor_str_t                  str;
+    lexbor_str_t                  separator;
+    lxb_css_value_counter_style_t style;
+}
+lxb_css_property_content_item_t;
+
+/* CSS Generated Content 3 §1's content: `normal`, `none`, a CSS-wide keyword, or LXB_CSS_VALUE__LIST with
+   `length` items and `alt_length` <alt-text> items (0 where no `/` was written), in mraw. */
+typedef struct {
+    lxb_css_value_type_t             type;
+    lxb_css_property_content_item_t *items;
+    size_t                           length;
+    lxb_css_property_content_item_t *alt;
+    size_t                           alt_length;
+}
+lxb_css_property_content_t;
+
 /* css-transforms-2 §9 "The perspective-origin Property": a CSS-wide keyword, or LXB_CSS_VALUE__POSITION with
    `position`. */
 typedef struct {
@@ -2109,6 +2132,19 @@ lxb_css_property_list_style_type_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_list_style_type_serialize(const void *style,
                                            lexbor_serialize_cb_f cb, void *ctx);
+
+/* Content. */
+
+LXB_API void *
+lxb_css_property_content_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_content_destroy(lxb_css_memory_t *memory,
+                                 void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_content_serialize(const void *style,
+                                   lexbor_serialize_cb_f cb, void *ctx);
 
 /* Perspective-origin. */
 

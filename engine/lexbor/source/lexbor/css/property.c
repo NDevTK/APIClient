@@ -4532,6 +4532,111 @@ lxb_css_property_list_style_type_serialize(const void *style,
     }
 }
 
+/* Content: CSS Generated Content 3 §1. */
+
+void *
+lxb_css_property_content_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_content_t));
+}
+
+void *
+lxb_css_property_content_destroy(lxb_css_memory_t *memory,
+                                 void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+/* One item as CSSOM §6.7.2 "Serializing CSS Values" writes it: a string and a URL quoted, counter() and
+   counters() with their style omitted where it is css-lists-3's default `decimal` (Chrome 155 measured:
+   `counter(c,decimal)` reads back `counter(c)`). */
+static lxb_status_t
+lxb_css_property_content_item_serialize(const lxb_css_property_content_item_t *item,
+                                        lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    bool counters = item->type == LXB_CSS_VALUE_COUNTERS;
+
+    switch (item->type) {
+        case LXB_CSS_VALUE__STRING:
+            return lxb_css_serialize_string(item->str.data, item->str.length, cb, ctx);
+
+        case LXB_CSS_VALUE__URL:
+            return lxb_css_serialize_url(item->str.data, item->str.length, cb, ctx);
+
+        case LXB_CSS_VALUE_COUNTER:
+        case LXB_CSS_VALUE_COUNTERS:
+            lexbor_serialize_write(cb, counters ? "counters(" : "counter(", counters ? 9 : 8, ctx, status);
+            status = lxb_css_serialize_identifier(item->str.data, item->str.length, cb, ctx);
+            if (status != LXB_STATUS_OK) {
+                return status;
+            }
+
+            if (counters) {
+                lexbor_serialize_write(cb, ", ", 2, ctx, status);
+                status = lxb_css_serialize_string(item->separator.data, item->separator.length, cb, ctx);
+                if (status != LXB_STATUS_OK) {
+                    return status;
+                }
+            }
+
+            if (item->style.type != LXB_CSS_VALUE__UNDEF && item->style.type != LXB_CSS_VALUE_DECIMAL) {
+                lexbor_serialize_write(cb, ", ", 2, ctx, status);
+                status = item->style.type == LXB_CSS_VALUE_NONE
+                         ? lxb_css_value_serialize(LXB_CSS_VALUE_NONE, cb, ctx)
+                         : lxb_css_value_counter_style_serialize(&item->style, cb, ctx);
+                if (status != LXB_STATUS_OK) {
+                    return status;
+                }
+            }
+
+            lexbor_serialize_write(cb, ")", 1, ctx, status);
+            return LXB_STATUS_OK;
+
+        default:
+            return lxb_css_value_serialize(item->type, cb, ctx);
+    }
+}
+
+lxb_status_t
+lxb_css_property_content_serialize(const void *style,
+                                   lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    const lxb_css_property_content_t *c = style;
+    size_t i;
+
+    if (c->type != LXB_CSS_VALUE__LIST) {
+        return lxb_css_value_serialize(c->type, cb, ctx);
+    }
+
+    for (i = 0; i < c->length; i++) {
+        if (i != 0) {
+            lexbor_serialize_write(cb, " ", 1, ctx, status);
+        }
+
+        status = lxb_css_property_content_item_serialize(&c->items[i], cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    if (c->alt_length != 0) {
+        lexbor_serialize_write(cb, " /", 2, ctx, status);
+    }
+
+    for (i = 0; i < c->alt_length; i++) {
+        lexbor_serialize_write(cb, " ", 1, ctx, status);
+
+        status = lxb_css_property_content_item_serialize(&c->alt[i], cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    return LXB_STATUS_OK;
+}
+
 /* Perspective-origin: css-transforms-2 §9, `<position>`. */
 
 void *

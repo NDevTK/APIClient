@@ -6715,6 +6715,279 @@ lxb_css_property_state_list_style_type(lxb_css_parser_t *parser,
     return lxb_css_parser_success(parser);
 }
 
+/* Copy `str`'s `length` bytes into `out`, in the parser's mraw. */
+static bool
+lxb_css_property_state_content_str(lxb_css_parser_t *parser, lexbor_str_t *out,
+                                   const lxb_char_t *data, size_t length)
+{
+    return lexbor_str_init_append(out, parser->memory->mraw, data, length) != NULL;
+}
+
+/* css-lists-3 §4.8 "Counters in Generated Content"' counter() and counters(), after the function token:
+   `counter( <counter-name>, <counter-style>? )` and `counters( <counter-name>, <string>, <counter-style>? )`, the
+   style also `none`. Consumes through the `)`. */
+static bool
+lxb_css_property_state_content_counter(lxb_css_parser_t *parser,
+                                       lxb_css_property_content_item_t *item)
+{
+    const lxb_css_syntax_token_t *token;
+    lexbor_str_t name;
+
+    lxb_css_syntax_parser_consume(parser);
+    token = lxb_css_syntax_parser_token_wo_ws(parser);
+    lxb_css_property_state_check_token(parser, token);
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        return false;
+    }
+
+    name = lxb_css_property_state_token_str(lxb_css_syntax_token_ident(token));
+    if (lxb_css_property_state_custom_ident_excluded(&name)
+        || !lxb_css_property_state_content_str(parser, &item->str, name.data, name.length))
+    {
+        return false;
+    }
+
+    lxb_css_syntax_parser_consume(parser);
+    token = lxb_css_syntax_parser_token_wo_ws(parser);
+    lxb_css_property_state_check_token(parser, token);
+
+    if (item->type == LXB_CSS_VALUE_COUNTERS) {
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_COMMA) {
+            return false;
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_STRING
+            || !lxb_css_property_state_content_str(parser, &item->separator,
+                                                   lxb_css_syntax_token_string(token)->data,
+                                                   lxb_css_syntax_token_string(token)->length))
+        {
+            return false;
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+
+    item->style.type = LXB_CSS_VALUE__UNDEF;
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_COMMA) {
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+
+        if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+            && lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                     lxb_css_syntax_token_ident(token)->length) == LXB_CSS_VALUE_NONE)
+        {
+            item->style.type = LXB_CSS_VALUE_NONE;
+            lxb_css_syntax_parser_consume(parser);
+        }
+        else if (!lxb_css_property_state_counter_style(parser, token, &item->style)) {
+            return false;
+        }
+
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
+        return false;
+    }
+
+    lxb_css_syntax_parser_consume(parser);
+
+    return true;
+}
+
+/* One item of CSS Generated Content 3 §1's <content-list> (or, `alt`, of its <alt-text>) at `token`, consumed
+   into `item`. A <url> is an unquoted url token or `url(` <string> `)`.
+   Named residual. Not covered: the <image> functions (css-images-4's gradients and image-set()), which
+   <content-list> admits and Chrome 155 accepts, and attr(), which css-values-5 makes an arbitrary substitution
+   function (core/css/css_var.h names it). Next diff: an <image> item over the host's css-images grammar, and
+   attr() beside var() in that substitution. Its absence shows as a `content` declaration holding one of them
+   being dropped, so a ::before it names generates no box. */
+static bool
+lxb_css_property_state_content_item(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token,
+                                    lxb_css_property_content_item_t *item, bool alt)
+{
+    lexbor_str_t name;
+    lxb_css_value_type_t type;
+    const lxb_css_syntax_token_string_t *str;
+
+    memset(item, 0, sizeof(*item));
+
+    switch (token->type) {
+        case LXB_CSS_SYNTAX_TOKEN_STRING:
+            str = lxb_css_syntax_token_string(token);
+            item->type = LXB_CSS_VALUE__STRING;
+            if (!lxb_css_property_state_content_str(parser, &item->str, str->data, str->length)) {
+                return lxb_css_parser_memory_fail(parser);
+            }
+
+            lxb_css_syntax_parser_consume(parser);
+            return true;
+
+        case LXB_CSS_SYNTAX_TOKEN_URL:
+            if (alt) {
+                return false;
+            }
+
+            str = lxb_css_syntax_token_url(token);
+            item->type = LXB_CSS_VALUE__URL;
+            if (!lxb_css_property_state_content_str(parser, &item->str, str->data, str->length)) {
+                return lxb_css_parser_memory_fail(parser);
+            }
+
+            lxb_css_syntax_parser_consume(parser);
+            return true;
+
+        case LXB_CSS_SYNTAX_TOKEN_IDENT:
+            type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                         lxb_css_syntax_token_ident(token)->length);
+            if (alt || (type != LXB_CSS_VALUE_OPEN_QUOTE && type != LXB_CSS_VALUE_CLOSE_QUOTE
+                        && type != LXB_CSS_VALUE_NO_OPEN_QUOTE && type != LXB_CSS_VALUE_NO_CLOSE_QUOTE))
+            {
+                return false;
+            }
+
+            item->type = type;
+            lxb_css_syntax_parser_consume(parser);
+            return true;
+
+        case LXB_CSS_SYNTAX_TOKEN_FUNCTION:
+            name = lxb_css_property_state_token_str(lxb_css_syntax_token_function(token));
+
+            if (name.length == 7 && lexbor_str_data_ncasecmp(name.data, (const lxb_char_t *) "counter", 7)) {
+                item->type = LXB_CSS_VALUE_COUNTER;
+                return lxb_css_property_state_content_counter(parser, item);
+            }
+
+            if (name.length == 8 && lexbor_str_data_ncasecmp(name.data, (const lxb_char_t *) "counters", 8)) {
+                item->type = LXB_CSS_VALUE_COUNTERS;
+                return lxb_css_property_state_content_counter(parser, item);
+            }
+
+            if (!alt && name.length == 3 && lexbor_str_data_ncasecmp(name.data, (const lxb_char_t *) "url", 3)) {
+                lxb_css_syntax_parser_consume(parser);
+                token = lxb_css_syntax_parser_token_wo_ws(parser);
+                lxb_css_property_state_check_token(parser, token);
+                if (token->type != LXB_CSS_SYNTAX_TOKEN_STRING) {
+                    return false;
+                }
+
+                str = lxb_css_syntax_token_string(token);
+                item->type = LXB_CSS_VALUE__URL;
+                if (!lxb_css_property_state_content_str(parser, &item->str, str->data, str->length)) {
+                    return lxb_css_parser_memory_fail(parser);
+                }
+
+                lxb_css_syntax_parser_consume(parser);
+                token = lxb_css_syntax_parser_token_wo_ws(parser);
+                lxb_css_property_state_check_token(parser, token);
+                if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
+                    return false;
+                }
+
+                lxb_css_syntax_parser_consume(parser);
+                return true;
+            }
+
+            return false;
+
+        default:
+            return false;
+    }
+}
+
+/* Append `item` to the `*length` items at `*items`, growing them in mraw. */
+static bool
+lxb_css_property_state_content_push(lxb_css_parser_t *parser, lxb_css_property_content_item_t **items,
+                                    size_t *length, size_t *cap, const lxb_css_property_content_item_t *item)
+{
+    void *grown;
+
+    if (*length == *cap) {
+        *cap = *cap ? *cap * 2 : 4;
+        grown = *items == NULL
+                ? lexbor_mraw_alloc(parser->memory->mraw, *cap * sizeof(**items))
+                : lexbor_mraw_realloc(parser->memory->mraw, *items, *cap * sizeof(**items));
+        if (grown == NULL) {
+            return false;
+        }
+
+        *items = grown;
+    }
+
+    (*items)[(*length)++] = *item;
+
+    return true;
+}
+
+/* CSS Generated Content 3 §1 "Inserting and Replacing Content: the content property": `normal | none |
+   <content-list> [/ <alt-text>]?`, every item one of lxb_css_property_state_content_item's. */
+bool
+lxb_css_property_state_content(lxb_css_parser_t *parser,
+                               const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_value_type_t type;
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_content_t *content = declar->u.content;
+    lxb_css_property_content_item_t item;
+    size_t cap = 0, alt_cap = 0;
+    bool alt = false;
+
+    if (lxb_css_property_state_global(token, &type)) {
+        content->type = type;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                     lxb_css_syntax_token_ident(token)->length);
+        if (type == LXB_CSS_VALUE_NORMAL || type == LXB_CSS_VALUE_NONE) {
+            content->type = type;
+            lxb_css_syntax_parser_consume(parser);
+            return lxb_css_parser_success(parser);
+        }
+    }
+
+    content->type = LXB_CSS_VALUE__LIST;
+
+    for (;;) {
+        if (!lxb_css_property_state_content_item(parser, token, &item, alt)) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        if (!(alt ? lxb_css_property_state_content_push(parser, &content->alt, &content->alt_length,
+                                                         &alt_cap, &item)
+                  : lxb_css_property_state_content_push(parser, &content->items, &content->length,
+                                                         &cap, &item)))
+        {
+            return lxb_css_parser_memory_fail(parser);
+        }
+
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+
+        if (token->type == LXB_CSS_SYNTAX_TOKEN__END) {
+            return lxb_css_parser_success(parser);
+        }
+
+        if (!alt && token->type == LXB_CSS_SYNTAX_TOKEN_DELIM && lxb_css_syntax_token_delim_char(token) == '/') {
+            alt = true;
+            lxb_css_syntax_parser_consume(parser);
+            token = lxb_css_syntax_parser_token_wo_ws(parser);
+            lxb_css_property_state_check_token(parser, token);
+        }
+    }
+}
+
 /* CSS Gaps 1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties": one gap, `normal |
    <length-percentage [0,∞]>`, consumed into `gap`. §2.1 also admits <line-width>, which Chrome 155 refuses in
    all four names, so this does too. A negative literal is refused; a math function's range is checked on its

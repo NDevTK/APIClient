@@ -2810,6 +2810,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "grid-template-rows", "grid-template-columns", "grid-template-areas",
         "grid-auto-rows", "grid-auto-columns", "grid-auto-flow",
         "z-index",
+        /* CSS Generated Content 3 §1's `content` is declared standalone; no shorthand sets it. */
+        "content",
     };
     unsigned i;
 

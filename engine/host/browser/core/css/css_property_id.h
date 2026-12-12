@@ -197,6 +197,7 @@ typedef enum {
     X(Z_INDEX,             "z-index",             LXB_CSS_PROPERTY_Z_INDEX,        TEXT, ALL, UNTYPED)            \
     X(LIST_STYLE_TYPE,     "list-style-type",     LXB_CSS_PROPERTY_LIST_STYLE_TYPE, TEXT, ALL, UNTYPED)           \
     X(LIST_STYLE_IMAGE,    "list-style-image",    LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(CONTENT,             "content",             LXB_CSS_PROPERTY_CONTENT,        TEXT, ALL, UNTYPED)            \
     X(FONT_FAMILY,         "font-family",         LXB_CSS_PROPERTY_FONT_FAMILY,    TEXT, ALL, UNTYPED)            \
     X(FONT_WEIGHT,         "font-weight",         LXB_CSS_PROPERTY_FONT_WEIGHT,    TEXT, ALL, UNTYPED)            \
     X(FONT_STYLE,          "font-style",          LXB_CSS_PROPERTY_FONT_STYLE,     TEXT, ALL, UNTYPED)            \

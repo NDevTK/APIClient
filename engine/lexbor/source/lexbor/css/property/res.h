@@ -383,6 +383,9 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
     {(lxb_char_t *) "column-gap", 10, LXB_CSS_PROPERTY_COLUMN_GAP, lxb_css_property_state_column_gap,
      lxb_css_property_column_gap_create, lxb_css_property_column_gap_destroy, lxb_css_property_column_gap_serialize,
      &(lxb_css_property_column_gap_t) {.type = LXB_CSS_VALUE_NORMAL}, NULL, 0, NULL, NULL, NULL, 0},
+    {(lxb_char_t *) "content", 7, LXB_CSS_PROPERTY_CONTENT, lxb_css_property_state_content,
+     lxb_css_property_content_create, lxb_css_property_content_destroy, lxb_css_property_content_serialize,
+     &(lxb_css_property_content_t) {.type = LXB_CSS_VALUE_NORMAL}, NULL, 0, NULL, NULL, NULL, 0},
     {(lxb_char_t *) "direction", 9, LXB_CSS_PROPERTY_DIRECTION, lxb_css_property_state_direction,
      lxb_css_property_direction_create, lxb_css_property_direction_destroy, lxb_css_property_direction_serialize,
      &(lxb_css_property_direction_t) {.type = LXB_CSS_DIRECTION_LTR}, NULL, 0, NULL, NULL, NULL, 0},
@@ -870,7 +873,7 @@ static const lexbor_shs_entry_t lxb_css_property_shs[164] =
     {"overflow-x", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_OVERFLOW_X], 10, 0}, 
     {"mix-blend-mode", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_MIX_BLEND_MODE], 14, 0}, 
     {"border-top-left-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_TOP_LEFT_RADIUS], 22, 0}, 
-    {NULL, NULL, 0, 0}, 
+    {"border-bottom-right-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_BOTTOM_RIGHT_RADIUS], 26, 0}, 
     {"stroke-dashoffset", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_STROKE_DASHOFFSET], 17, 99}, 
     {NULL, NULL, 0, 0}, 
     {"font-synthesis-style", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_FONT_SYNTHESIS_STYLE], 20, 0}, 
@@ -908,7 +911,7 @@ static const lexbor_shs_entry_t lxb_css_property_shs[164] =
     {"border-top-right-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_TOP_RIGHT_RADIUS], 23, 0}, 
     {NULL, NULL, 0, 0}, 
     {"border-bottom-left-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_BOTTOM_LEFT_RADIUS], 25, 0}, 
-    {"border-bottom-right-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_BOTTOM_RIGHT_RADIUS], 26, 0}, 
+    {"content", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_CONTENT], 7, 124}, 
     {NULL, NULL, 0, 0}
 };
 

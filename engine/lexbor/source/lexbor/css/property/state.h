@@ -381,6 +381,9 @@ LXB_API bool
 lxb_css_property_state_list_style_type(lxb_css_parser_t *parser,
                                        const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
+lxb_css_property_state_content(lxb_css_parser_t *parser,
+                               const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
 lxb_css_property_state_perspective_origin(lxb_css_parser_t *parser,
                                           const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool

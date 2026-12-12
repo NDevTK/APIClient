@@ -145,6 +145,28 @@ static const char HTML_CSS[] =
     " 255),block,20px,9px|3,relative,rgb(0, 0, 255),flex,20px,50px|none|none|none|3,relative,rgb(0, 0, 25"
     "5),flex,20px,50px|3,relative,rgb(0, 0, 255),flex,20px,50px|99|3' ? 'GCSPSEUDOOK' : 'GCSPSEUDOBAD:' +"
     " gcv));</script>"
+    /* CSS Generated Content 3 §1's `content`: its grammar (CSS.supports and the specified serialization) and its
+       computed value on an element, ::before and ::after. The expected string is Chrome 155.0.8059.84's for this
+       page (css14-chrome/fx2.html in the lane scratchpad). */
+    "<p id=cnth>x</p><script> var cnh = document.getElementById('cnth'), cno = [], cns = document.createE"
+    "lement('style'); document.head.appendChild(cns); ['normal','none','\"\"','\"x\"',\"'x'\",'\"a\"  \"b\"','\"\\\\41"
+    "\"','\"a\\\\\"b\"','counter(c)','counter(c, upper-roman)','counter(c,decimal)','counters(c, \".\", lower-alp"
+    "ha)','open-quote','no-close-quote','\"a\" / \"alt\" \"z\"','contents','foo','\"a\" foo','inherit','counter(c"
+    ", none)','counter(C)','\"a\" counter(c) \"b\" \"c\"','\"a\" /'].forEach(function (v) {   cns.textContent = '"
+    "#cnth::before { content: ' + v + ' } #cnth { content: ' + v + ' } #cnth::after {}';   var r = cns.sh"
+    "eet.cssRules[0].style.content;   cno.push(CSS.supports('content', v) + ',' + r + ',' + getComputedSt"
+    "yle(cnh, '::before').content + ',' + getComputedStyle(cnh).content + ',' + getComputedStyle(cnh, '::"
+    "after').content); }); var cnv = cno.join('|'); fetch('/api/csscontent?v=' + (cnv === 'true,normal,no"
+    "ne,normal,none|true,none,none,normal,none|true,\"\",\"\",\"\",none|true,\"x\",\"x\",\"x\",none|true,\"x\",\"x\",\"x\","
+    "none|true,\"a\" \"b\",\"ab\",\"ab\",none|true,\"A\",\"A\",\"A\",none|true,\"a\\\\\"b\",\"a\\\\\"b\",\"a\\\\\"b\",none|true,counte"
+    "r(c),counter(c),counter(c),none|true,counter(c, upper-roman),counter(c, upper-roman),counter(c, uppe"
+    "r-roman),none|true,counter(c),counter(c),counter(c),none|true,counters(c, \".\", lower-alpha),counters"
+    "(c, \".\", lower-alpha),counters(c, \".\", lower-alpha),none|true,open-quote,open-quote,open-quote,none|"
+    "true,no-close-quote,no-close-quote,no-close-quote,none|true,\"a\" / \"alt\" \"z\",\"a\" / \"alt\" \"z\",\"a\" / \"a"
+    "lt\" \"z\",none|false,,none,normal,none|false,,none,normal,none|false,,none,normal,none|true,inherit,no"
+    "ne,normal,none|true,counter(c, none),counter(c, none),counter(c, none),none|true,counter(C),counter("
+    "C),counter(C),none|true,\"a\" counter(c) \"b\" \"c\",\"a\" counter(c) \"bc\",\"a\" counter(c) \"bc\",none|false,,n"
+    "one,normal,none' ? 'CSSCONTENTOK' : 'CSSCONTENTBAD:' + cnv));</script>"
     /* ---- CSS Compatibility Standard §3.1 "CSS At-rules": the `-webkit-` prefixed at-rules "must be supported as
        aliases of the corresponding unprefixed at-rules" — a NAME RESOLUTION: the same interface, `type`,
        `<keyframes-name>` grammar and body, and the one thing that differs.

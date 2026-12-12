@@ -3267,6 +3267,86 @@ static void computed_image_item(lxb_dom_element_t *el, const char *property, con
     json_buf_raw_n(b, item, len);
 }
 
+/* `n` items of `in` into `out`, each run of adjacent strings as one string; `owned[k]` is set where `out[k]`'s
+   string is this function's allocation. Answers the count written. */
+static size_t cv_content_merge(const lxb_css_property_content_item_t *in, size_t n,
+                               lxb_css_property_content_item_t *out, bool *owned)
+{
+    size_t i, k = 0;
+
+    for (i = 0; i < n; i++) {
+        lexbor_str_t *s;
+        lxb_char_t *joined;
+
+        if (in[i].type != LXB_CSS_VALUE__STRING || k == 0 || out[k - 1].type != LXB_CSS_VALUE__STRING) {
+            owned[k] = false;
+            out[k++] = in[i];
+            continue;
+        }
+        s = &out[k - 1].str;
+        joined = lexbor_malloc(s->length + in[i].str.length + 1);
+        CHECK(joined != NULL, "css: OOM joining the strings of a computed `content`");
+        memcpy(joined, s->data, s->length);
+        memcpy(joined + s->length, in[i].str.data, in[i].str.length);
+        joined[s->length + in[i].str.length] = '\0';
+        if (owned[k - 1]) free(s->data);
+        s->data = joined;
+        s->length += in[i].str.length;
+        owned[k - 1] = true;
+    }
+    return k;
+}
+
+/* CSS Generated Content 3 §1 "Inserting and Replacing Content: the content property", whose `Computed value:`
+   line is "See prose below": `normal` "For ::before and ::after ... computes to none", and to itself on
+   ::marker, ::placeholder and ::file-selector-button. Chrome 155.0.8059.84 departs where a page reads it,
+   measured (css14-chrome/content1.html in the lane scratchpad): `normal` and `none` read `normal` on an element,
+   `normal` reads `normal` on every pseudo-element but ::before and ::after, and adjacent strings read as one
+   (`"a" "b"` is `"ab"`) in the content list, where the alt text keeps them apart (`/ "alt" "z"`).
+   Named residual. Not covered: a <url> item computes as specified, as core/css/css_image.h decides for
+   <image>, where Chrome reads it resolved against the document's base URL. Next diff: the resolution, for
+   both. Its absence shows as getComputedStyle(el, '::before').content holding a relative url().
+   CONSUMES `spec`. */
+static char *computed_content(lxb_dom_element_t *el, char *spec)
+{
+    const PseudoElement *pe = pseudo_element_from(el);
+    bool before_after = pe != NULL && (pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE ||
+                                       pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER);
+    const lxb_css_property_content_t *c;
+    const lxb_css_rule_declaration_t *d;
+    lxb_css_property_content_t merged = { LXB_CSS_VALUE__LIST, NULL, 0, NULL, 0 };
+    bool *owned;
+    CssValueParse vp;
+    char *out;
+    size_t i;
+
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_CONTENT, spec, strlen(spec));
+    DCHECKF(d != NULL, "`content: %s` is a specified value its own registry row does not parse back", spec);
+    c = d != NULL ? d->u.content : NULL;
+    if (c == NULL || c->type != LXB_CSS_VALUE__LIST) {
+        bool none = c != NULL && c->type == LXB_CSS_VALUE_NONE;
+
+        css_value_parse_end(&vp);
+        free(spec);
+        return css_cv_strdup(before_after || (pe != NULL && none) ? "none" : "normal");
+    }
+    merged.items = lexbor_calloc(c->length + 1, sizeof *merged.items);
+    owned = lexbor_calloc(c->length + 1, sizeof *owned);
+    CHECK(merged.items != NULL && owned != NULL, "css: OOM computing `content`");
+    merged.length = cv_content_merge(c->items, c->length, merged.items, owned);
+    merged.alt = c->alt;
+    merged.alt_length = c->alt_length;
+    out = css_value_parse_serialize(&vp, &merged, LXB_CSS_PROPERTY_CONTENT);
+    for (i = 0; i < merged.length; i++)
+        if (owned[i]) free(merged.items[i].str.data);
+    free(merged.items);
+    free(owned);
+    css_value_parse_end(&vp);
+    free(spec);
+    return out;
+}
+
 /* css-lists-3 §3.3 "Image Markers: the list-style-image property": `Computed value: the keyword none or the
    computed <image>`. CSSOM §9 puts the property under "Any other property", so this is also its resolved value.
    CONSUMES `spec`. */
@@ -3636,6 +3716,8 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
         return css_animation_shorthand_computed(name, spec);
     case CSS_PROPERTY_FONT_FAMILY:
         return computed_font_family(el, spec);
+    case CSS_PROPERTY_CONTENT:
+        return computed_content(el, spec);
     /* `float` (CSS2 §9.5.1) states "Computed value: as specified", and a keyword has no absolutization to do —
        so the specified value IS the answer here rather than a stand-in for one. css-text-3's `white-space`
        carries the same line ("Computed value: specified keyword") and is asked for by CSS 2.1 §9.2.2.1's

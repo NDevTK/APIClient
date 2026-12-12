@@ -369,6 +369,11 @@ styles = {
     # `<counter-style> | <string> | none`, with css-counter-styles-3 §5's `<counter-style>`.
     "list-style-type": {"values": ["none", "_string", "_counter_style", "_custom_ident", "symbols"] + counter_style_names + symbols_type, "initial": "&(lxb_css_property_list_style_type_t) {.type = LXB_CSS_VALUE__COUNTER_STYLE, .counter_style = {.type = LXB_CSS_VALUE_DISC}}"},
 
+    # https://drafts.csswg.org/css-content-3/ §1 "Inserting and Replacing Content: the content property":
+    # `normal | none | [ <content-replacement> | <content-list> ] [/ <alt-text> ]?`, over the items Chrome 155
+    # accepts: <string>, <url>, counter(), counters() and the four quote keywords.
+    "content": {"values": ["normal", "none", "open-quote", "close-quote", "no-open-quote", "no-close-quote", "counter", "counters", "_string", "_url", "_list"], "initial": "&(lxb_css_property_content_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+
     # https://drafts.csswg.org/css-overflow/
 
     # css-overflow-3 §3.1 "Managing Overflow: the overflow-x, overflow-y, and overflow properties": `overlay`

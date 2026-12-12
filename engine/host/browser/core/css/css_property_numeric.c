@@ -151,6 +151,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "color",                     S_NONE,      0 },
     { "color-scheme",              S_NONE,      0 },
     { "column-gap",                S_WHOL,     N_(LENGTH_PERCENTAGE) },
+    { "content",                   S_NONE,      0 },
     { "direction",                 S_NONE,      0 },
     { "display",                   S_NONE,      0 },
     { "dominant-baseline",         S_NONE,      0 },
