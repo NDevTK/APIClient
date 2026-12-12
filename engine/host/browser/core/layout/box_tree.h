@@ -93,7 +93,7 @@ BoxTreeChild box_tree_next_sibling(lxb_dom_element_t *box, BoxTreeChild child);
    maximal text sequence and core/layout/block_flow.h's `BlockFlowRun` bounds are the callers. */
 BoxTreeChild box_tree_prev_sibling(lxb_dom_element_t *box, BoxTreeChild child);
 
-/* THE MEMBERS OF AN ANONYMOUS TABLE `table` (a `BOX_TREE_TABLE` member of `box`'s sequence): source-document
+/* The members of an anonymous table `table` (a `BOX_TREE_TABLE` member of `box`'s sequence): source-document
    members of `box`'s sequence from `table.node` to the run's last proper table child or cell, including the
    nodes between them that generate no box and the white space §17.2.1's first stage's fourth rule removes, which
    the table's own walk skips. The first entry answers the first; the second the one after `child`, or the end.
