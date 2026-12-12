@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2026 Alexander Borisov
+ * Copyright (C) 2020-2021 Alexander Borisov
  *
  * Author: Alexander Borisov <borisov@lexbor.com>
  */
@@ -27,6 +27,7 @@ static const lxb_css_selectors_pseudo_data_t lxb_css_selectors_pseudo_data_pseud
     {(lxb_char_t *) "checked", 7, LXB_CSS_SELECTOR_PSEUDO_CLASS_CHECKED},
     {(lxb_char_t *) "current", 7, LXB_CSS_SELECTOR_PSEUDO_CLASS_CURRENT},
     {(lxb_char_t *) "default", 7, LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFAULT},
+    {(lxb_char_t *) "defined", 7, LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFINED},
     {(lxb_char_t *) "disabled", 8, LXB_CSS_SELECTOR_PSEUDO_CLASS_DISABLED},
     {(lxb_char_t *) "empty", 5, LXB_CSS_SELECTOR_PSEUDO_CLASS_EMPTY},
     {(lxb_char_t *) "enabled", 7, LXB_CSS_SELECTOR_PSEUDO_CLASS_ENABLED},
@@ -45,12 +46,15 @@ static const lxb_css_selectors_pseudo_data_t lxb_css_selectors_pseudo_data_pseud
     {(lxb_char_t *) "last-of-type", 12, LXB_CSS_SELECTOR_PSEUDO_CLASS_LAST_OF_TYPE},
     {(lxb_char_t *) "link", 4, LXB_CSS_SELECTOR_PSEUDO_CLASS_LINK},
     {(lxb_char_t *) "local-link", 10, LXB_CSS_SELECTOR_PSEUDO_CLASS_LOCAL_LINK},
+    {(lxb_char_t *) "modal", 5, LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL},
     {(lxb_char_t *) "only-child", 10, LXB_CSS_SELECTOR_PSEUDO_CLASS_ONLY_CHILD},
     {(lxb_char_t *) "only-of-type", 12, LXB_CSS_SELECTOR_PSEUDO_CLASS_ONLY_OF_TYPE},
+    {(lxb_char_t *) "open", 4, LXB_CSS_SELECTOR_PSEUDO_CLASS_OPEN},
     {(lxb_char_t *) "optional", 8, LXB_CSS_SELECTOR_PSEUDO_CLASS_OPTIONAL},
     {(lxb_char_t *) "out-of-range", 12, LXB_CSS_SELECTOR_PSEUDO_CLASS_OUT_OF_RANGE},
     {(lxb_char_t *) "past", 4, LXB_CSS_SELECTOR_PSEUDO_CLASS_PAST},
     {(lxb_char_t *) "placeholder-shown", 17, LXB_CSS_SELECTOR_PSEUDO_CLASS_PLACEHOLDER_SHOWN},
+    {(lxb_char_t *) "popover-open", 12, LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN},
     {(lxb_char_t *) "read-only", 9, LXB_CSS_SELECTOR_PSEUDO_CLASS_READ_ONLY},
     {(lxb_char_t *) "read-write", 10, LXB_CSS_SELECTOR_PSEUDO_CLASS_READ_WRITE},
     {(lxb_char_t *) "required", 8, LXB_CSS_SELECTOR_PSEUDO_CLASS_REQUIRED},
@@ -61,11 +65,7 @@ static const lxb_css_selectors_pseudo_data_t lxb_css_selectors_pseudo_data_pseud
     {(lxb_char_t *) "user-invalid", 12, LXB_CSS_SELECTOR_PSEUDO_CLASS_USER_INVALID},
     {(lxb_char_t *) "valid", 5, LXB_CSS_SELECTOR_PSEUDO_CLASS_VALID},
     {(lxb_char_t *) "visited", 7, LXB_CSS_SELECTOR_PSEUDO_CLASS_VISITED},
-    {(lxb_char_t *) "warning", 7, LXB_CSS_SELECTOR_PSEUDO_CLASS_WARNING},
-    {(lxb_char_t *) "defined", 7, LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFINED},
-    {(lxb_char_t *) "popover-open", 12, LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN},
-    {(lxb_char_t *) "modal", 5, LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL},
-    {(lxb_char_t *) "open", 4, LXB_CSS_SELECTOR_PSEUDO_CLASS_OPEN}
+    {(lxb_char_t *) "warning", 7, LXB_CSS_SELECTOR_PSEUDO_CLASS_WARNING}
 };
 
 static const lxb_css_selectors_pseudo_data_func_t lxb_css_selectors_pseudo_data_pseudo_class_function[LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION__LAST_ENTRY] = 
@@ -157,22 +157,7 @@ static const lxb_css_selectors_pseudo_data_func_t lxb_css_selectors_pseudo_data_
       .cb.failed = lxb_css_state_failed, .cb.end = lxb_css_selectors_state_function_end}, false, false}
 };
 
-/* HAND-EDITED, and the header above says not to — so here is the invariant that makes an edit CHECKABLE
-   without the generator, which this tree does not carry.
-   lexbor_shs_entry_get_lower_static (core/shs.c) reads slot 0's key_len as the TABLE SIZE, starts at
-   ((((lower(k[0]) * lower(k[len-1])) * lower(k[0])) + len) % size) + 1, and walks `next`. Two properties are
-   what an added row can break, and only the second is obvious:
-     - the chain must be reachable from that bucket, and
-     - it must be sorted by ASCENDING key_len, because the walk RETURNS NULL the moment it meets an entry
-       whose key_len exceeds the key's — so a short key filed behind a long one is unreachable while every
-       row still looks present.
-   "defined" (len 7) hashes to bucket 48, which held "first-child" (len 11). Filing it behind that row would
-   have hit exactly the second rule, so "first-child" moved to the free slot 14 and "defined" took the bucket
-   with next=14. Verified by simulating the lookup above over every named key in the table (42 reachable, 0
-   unreachable) and over near-miss keys that must still miss.
-   "popover-open" (len 12), "modal" (len 5) and "open" (len 4) hash to the empty buckets 33, 54 and 65, each a
-   chain of one; the same simulation reaches all 45 keys. */
-static const lexbor_shs_entry_t lxb_css_selectors_pseudo_class_shs[79] =
+static const lexbor_shs_entry_t lxb_css_selectors_pseudo_class_shs[79] = 
 {
     {NULL, NULL, 78, 0}, 
     {"focus-visible", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE], 13, 0}, 
@@ -186,9 +171,9 @@ static const lexbor_shs_entry_t lxb_css_selectors_pseudo_class_shs[79] =
     {"placeholder-shown", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_PLACEHOLDER_SHOWN], 17, 0}, 
     {"target-within", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_TARGET_WITHIN], 13, 0}, 
     {"indeterminate", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_INDETERMINATE], 13, 0}, 
-    {"local-link", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_LOCAL_LINK], 10, 0}, 
-    {"user-invalid", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_USER_INVALID], 12, 0}, 
     {"first-child", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_FIRST_CHILD], 11, 0}, 
+    {"user-invalid", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_USER_INVALID], 12, 0}, 
+    {"local-link", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_LOCAL_LINK], 10, 0}, 
     {NULL, NULL, 0, 0}, 
     {NULL, NULL, 0, 0}, 
     {NULL, NULL, 0, 0}, 
@@ -222,7 +207,7 @@ static const lexbor_shs_entry_t lxb_css_selectors_pseudo_class_shs[79] =
     {"target", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_TARGET], 6, 0}, 
     {"read-only", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_READ_ONLY], 9, 10}, 
     {NULL, NULL, 0, 0}, 
-    {"defined", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFINED], 7, 14}, 
+    {"defined", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFINED], 7, 12}, 
     {"disabled", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_DISABLED], 8, 0}, 
     {NULL, NULL, 0, 0}, 
     {"required", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_REQUIRED], 8, 0}, 
@@ -233,7 +218,7 @@ static const lexbor_shs_entry_t lxb_css_selectors_pseudo_class_shs[79] =
     {"invalid", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_INVALID], 7, 0}, 
     {NULL, NULL, 0, 0}, 
     {NULL, NULL, 0, 0}, 
-    {"scope", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_SCOPE], 5, 12}, 
+    {"scope", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_SCOPE], 5, 14}, 
     {NULL, NULL, 0, 0}, 
     {NULL, NULL, 0, 0}, 
     {"blank", (void *) &lxb_css_selectors_pseudo_data_pseudo_class[LXB_CSS_SELECTOR_PSEUDO_CLASS_BLANK], 5, 0}, 
