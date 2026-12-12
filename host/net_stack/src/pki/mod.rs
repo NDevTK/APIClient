@@ -9,6 +9,8 @@
 pub mod cert_error_id;
 pub mod cert_error_params;
 pub mod cert_errors;
+pub mod cert_issuer_source;
+pub mod cert_issuer_source_static;
 pub mod certificate_policies;
 pub mod common_cert_errors;
 pub mod extended_key_usage;
@@ -25,6 +27,8 @@ pub mod signature_algorithm;
 pub mod simple_path_builder_delegate;
 pub mod string_util;
 pub mod trust_store;
+pub mod trust_store_collection;
+pub mod trust_store_in_memory;
 pub mod verify_certificate_chain;
 pub mod verify_name_match;
 pub mod verify_signed_data;

@@ -1,16 +1,12 @@
 //! How a trust anchor is trusted (BoringSSL pki/trust_store.cc): CertificateTrust, the Merkle Tree Certificates
-//! anchor MtcAnchor (draft-ietf-plants-merkle-tree-certs-04 §7.1 Relying Party Configuration), and TrustAnchor,
-//! which verify_certificate_chain takes as the trust of a path's last certificate.
-//!
-//! Named residual. Not covered: the TrustStore interface (a CertIssuerSource answering GetTrust and
-//! GetTrustedMTCIssuerOf), and with it any source of MTC anchors. Next diff: the design's step 3 builds
-//! TrustStore with cert_issuer_source and trust_store_in_memory, and step 5 the Chrome store's anchors. Its
-//! absence shows as every TrustAnchor coming from its caller, so a certificate signed by an MTC proof finds no
-//! anchor and fails verification.
+//! anchor MtcAnchor (draft-ietf-plants-merkle-tree-certs-04 §7.1 Relying Party Configuration), TrustAnchor,
+//! which verify_certificate_chain takes as the trust of a path's last certificate, and the TrustStore
+//! interface the path builder asks.
 
 use std::sync::Arc;
 
 use super::cert_errors::CertErrors;
+use super::cert_issuer_source::CertIssuerSource;
 use super::merkle_tree::{Subtree, TreeHash};
 use super::parse_certificate::ParseCertificateOptions;
 use super::parsed_certificate::ParsedCertificate;
@@ -437,6 +433,18 @@ impl TrustAnchor {
 
     pub fn mtc_anchor(&self) -> Option<&Arc<MtcAnchor>> {
         self.mtc_anchor.as_ref()
+    }
+}
+
+/// TrustStore: a CertIssuerSource that also answers how a certificate is trusted. Its async_get_issuers_of
+/// answers None, which BoringSSL makes `final` and the path builder asserts.
+pub trait TrustStore: CertIssuerSource {
+    /// GetTrust.
+    fn get_trust(&mut self, cert: &ParsedCertificate) -> CertificateTrust;
+
+    /// GetTrustedMTCIssuerOf: the MTC anchor that issued `cert`, if the store holds one.
+    fn get_trusted_mtc_issuer_of(&mut self, _cert: &ParsedCertificate) -> Option<Arc<MtcAnchor>> {
+        None
     }
 }
 
