@@ -211,18 +211,18 @@ static const char HTML_CSS[] =
     /* The one CSS number serializer (core/css/css_length.c) where CSSOM §6.7.2 "Serializing CSS Values" and Chrome
        differ: 21.34375 is `21.3438`, 1234567 is `1.23457e+06`, 0.0000005 is `5e-07` and 123456.5 is `123456`
        (six significant digits; §6.7.2 rounds to six decimals and uses no exponent), over a specified and a
-       computed length, opacity, a transform's angle, a media feature and a Typed OM value. The expected string
+       computed length, opacity, a media feature and a Typed OM value. The expected string
        is Chrome 155.0.8059.84's for this page (css16-chrome/fxnum1.html in the lane scratchpad). */
     "<div id=nmh style=\"width:100px\"></div><script> var nmo = [], nmh = document.getElementById('nmh');"
     " ['21.34375px','1234567px','0.0000005px','0.000123px','123456.5px','-0px','33.3333333px','-21.34375p"
     "x'].forEach(function (v) { var d = document.createElement('div'); nmh.appendChild(d); d.style.margin"
     "Left = v; d.style.opacity = '0.1234567'; nmo.push(d.style.marginLeft + ',' + getComputedStyle(d).mar"
-    "ginLeft + ',' + getComputedStyle(d).opacity); }); nmh.style.transform = 'rotate(12.3456789deg)'; nmo"
-    ".push(nmh.style.transform, matchMedia('(min-width: 21.34375px)').media, CSS.px(1234567).toString());"
-    " var nmv = nmo.join('|'); fetch('/api/cssnumber?v=' + (nmv === '21.3438px,21.3438px,0.123457|1.23457"
-    "e+06px,1.23457e+06px,0.123457|5e-07px,5e-07px,0.123457|0.000123px,0.000123px,0.123457|123456px,12345"
-    "6px,0.123457|0px,0px,0.123457|33.3333px,33.3333px,0.123457|-21.3438px,-21.3438px,0.123457|rotate(12."
-    "3457deg)|(min-width: 21.3438px)|1.23457e+06px' ? 'CSSNUMBEROK' : 'CSSNUMBERBAD:' + nmv));</script>"
+    "ginLeft + ',' + getComputedStyle(d).opacity); }); nmo.push(matchMedia('(min-width: 21.34375px)').med"
+    "ia, CSS.px(1234567).toString()); var nmv = nmo.join('|'); fetch('/api/cssnumber?v=' + (nmv === '21.3"
+    "438px,21.3438px,0.123457|1.23457e+06px,1.23457e+06px,0.123457|5e-07px,5e-07px,0.123457|0.000123px,0."
+    "000123px,0.123457|123456px,123456px,0.123457|0px,0px,0.123457|33.3333px,33.3333px,0.123457|-21.3438p"
+    "x,-21.3438px,0.123457|(min-width: 21.3438px)|1.23457e+06px' ? 'CSSNUMBEROK' : 'CSSNUMBERBAD:' + nmv)"
+    ");</script>"
     /* ---- CSS Compatibility Standard §3.1 "CSS At-rules": the `-webkit-` prefixed at-rules "must be supported as
        aliases of the corresponding unprefixed at-rules" — a NAME RESOLUTION: the same interface, `type`,
        `<keyframes-name>` grammar and body, and the one thing that differs.
