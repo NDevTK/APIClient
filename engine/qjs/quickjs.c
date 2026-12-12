@@ -20611,6 +20611,7 @@ static void *tramp_step_state_new(JSContext *ctx, const JSTrampStepDef *sd, JSVa
        absent must not read as a value for the reason two lines up: js_mallocz reads as the INTEGER 0, and a
        0 here would be handed to step_tobool_run as the predicate to fork over. */
     h->keys_pred = JS_UNINITIALIZED;
+    h->has_pred = JS_UNINITIALIZED;
     /* …AND HOW FAR ITS TRUE ARM HAS GOT. js_mallocz reads as 0, which is this cursor's FIRST POSITION and not
        its absence, so the one value that means "no chain" has to be written here by hand. */
     h->keys_probe = KEYS_PROBE_UNASKED;
@@ -20705,6 +20706,7 @@ static JSValue tramp_step_state_free_1(JSContext *ctx, void *st, JSStepEnd end)
        answer (a chain freed under a throw, a cold-tier tail dropped), which is exactly the window the field
        exists to span, so it is released here like the two above and named by no machine's `visit`. */
     JS_FreeValue(ctx, h->keys_pred); h->keys_pred = JS_UNINITIALIZED;
+    JS_FreeValue(ctx, h->has_pred); h->has_pred = JS_UNINITIALIZED;
     for (i = 0; i < h->argc; i++)
         JS_FreeValue(ctx, h->argv[i]);
     h->argc = 0;                     /* the block is freed below; nothing may read the captures after this */
@@ -21092,6 +21094,7 @@ static void tramp_step_state_mark(JSContext *ctx, void *st)
         tramp_mark_val(h->park_in);
         tramp_mark_val(h->park_exc);
         tramp_mark_val(h->keys_pred);
+        tramp_mark_val(h->has_pred);
         for (int i = 0; i < h->argc; i++) tramp_mark_val(h->argv[i]);
         h->def->visit(ctx, h, (JSStepVisit *)&js_step_visit_mark);
     }
@@ -21336,6 +21339,7 @@ static void tramp_step_hdr_refs(JSContext *ctx, JSStepHdr *h, const JSStepVisit 
     v->val(ctx, &h->park_in);
     v->val(ctx, &h->park_exc);
     v->val(ctx, &h->keys_pred);
+    v->val(ctx, &h->has_pred);
     v->val(ctx, &h->unknown_operand);
     v->val(ctx, &h->prog_src);
 }
@@ -52739,6 +52743,7 @@ static JSStepHdr *fg_rmachine(FGReader *r)
     h->park_in = fg_rvalue(r);
     h->park_exc = fg_rvalue(r);
     h->keys_pred = fg_rvalue(r);
+    h->has_pred = fg_rvalue(r);
     h->unknown_operand = fg_rvalue(r);
     h->prog_src = fg_rvalue(r);
     h->get_atom = fg_r8(r) ? fg_rkey(r) : JS_ATOM_NULL;
@@ -90985,6 +90990,7 @@ static void fg_machine(FGWriter *w, FGBuf *out, JSStepHdr *h)
     fg_value(w, out, h->park_in);
     fg_value(w, out, h->park_exc);
     fg_value(w, out, h->keys_pred);
+    fg_value(w, out, h->has_pred);
     fg_value(w, out, h->unknown_operand);
     fg_value(w, out, h->prog_src);
     fg_u8(out, h->get_atom != JS_ATOM_NULL);

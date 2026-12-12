@@ -748,6 +748,10 @@ typedef struct JSStepHdr {
        JS_UNINITIALIZED = this enumeration carries no question (an ordinary object, or a record whose example
        holds the answer). It IS carried across a fork, unlike `unknown_operand`, and that is the whole point. */
     JSValue keys_pred;
+    /* THE HasProperty ANSWER, held across the fork that asks it (step_has_answer): [[HasProperty]] over an
+       unknown link answers unknown input, and the machine that asked suspends at its §7.1.2 coercion, so the
+       operand lives where the sibling's snapshot carries it. Owned; JS_UNINITIALIZED = no answer is being asked. */
+    JSValue has_pred;
     /* THE UNKNOWN-MEMBER CHAIN's cursor and its operation string — see step_ownkeys_run. Once the predicate
        above answers TRUE the record holds a member, and how MANY it holds is a second unknown: every count is a
        world the program can be in, so the enumeration asks a chain of per-position questions ("beyond the n

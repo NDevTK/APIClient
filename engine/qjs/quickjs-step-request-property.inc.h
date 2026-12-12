@@ -844,11 +844,39 @@ static int step_delprop_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj, JSAt
     return 0;
 }
 
+/* §7.1.2 ToBoolean of a [[HasProperty]] answer, which is unknown input where the walk answered for an unknown
+   link: the answer is held on the header and asked with step_tobool_run, and the request re-enters here, with
+   nothing delivered, until the fork answers. `in` is owned. 0 = *pres is filled, else the step code to return. */
+static int step_has_answer(JSContext *ctx, JSStepHdr *h, JSValue in, int *pres)
+{
+    int r;
+
+    if (JS_IsUninitialized(h->has_pred)) {
+        if (!js_value_is_concolic(in)) {
+            *pres = JS_ToBool(ctx, in);
+            JS_FreeValue(ctx, in);
+            return 0;
+        }
+        h->has_pred = in;
+    } else {
+        DCHECK(JS_IsUndefined(in),
+               "a HasProperty answer's coercion was re-entered with a value placed on it while the answer it is "
+               "coercing is still held: the driver re-enters a forked machine with undefined");
+        JS_FreeValue(ctx, in);
+    }
+    r = step_tobool_run(ctx, h, h->has_pred, "§7.3.12 HasProperty ( O, P ) answer", pres);
+    if (r) return r < 0 ? -1 : r;
+    JS_FreeValue(ctx, h->has_pred);
+    h->has_pred = JS_UNINITIALIZED;
+    return 0;
+}
+
 /* HasProperty(O, key) for a NAMED key, borrowed from the caller — InstallErrorCause asks it of `options`, which
    can be a Proxy whose `has` trap is the page's code. Same request as the read, asking the other question. */
 static int step_hasprop_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj, JSAtom atom, JSValue in,
                             int *pres, JSValue **out_cb, int *out_argc)
 {
+    if (!JS_IsUninitialized(h->has_pred)) return step_has_answer(ctx, h, in, pres);
     if (h->get_phase == GET_PH_START) {
         int r;
         JS_FreeValue(ctx, in);
@@ -858,9 +886,7 @@ static int step_hasprop_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj, JSAt
     /* the END comes first, and so does the abrupt test: JS_ToBool of the JS_EXCEPTION marker would answer
        "present" for a `has` trap that threw, which is a membership answer invented out of a throw. */
     if (step_keyed_abrupt(ctx, h, in)) return -1;
-    *pres = JS_ToBool(ctx, in);
-    JS_FreeValue(ctx, in);
-    return 0;
+    return step_has_answer(ctx, h, in, pres);
 }
 
 int step_hasproperty_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj, JSAtom atom, JSValue in, int *pres,
@@ -875,6 +901,7 @@ int step_hasproperty_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj, JSAtom 
 static int step_hasidx_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj, int64_t idx, JSValue in,
                            int *pres, JSValue **out_cb, int *out_argc)
 {
+    if (!JS_IsUninitialized(h->has_pred)) return step_has_answer(ctx, h, in, pres);
     if (h->get_phase == GET_PH_START) {
         JSAtom atom;
         int r;
@@ -885,8 +912,6 @@ static int step_hasidx_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj, int64
         return (r == 6) ? 7 : r;   /* the same request, asking the other question */
     }
     if (step_keyed_abrupt(ctx, h, in)) return -1;   /* see the named form: a thrown `has` is not a "present" */
-    *pres = JS_ToBool(ctx, in);
-    JS_FreeValue(ctx, in);
-    return 0;
+    return step_has_answer(ctx, h, in, pres);
 }
 
