@@ -43,10 +43,19 @@ fn check_cert_revocation(
     has_issuer: bool,
     cert_errors: &mut crate::pki::cert_errors::CertErrors,
 ) -> bool {
-    if (!stapled_ocsp_response.is_empty() && has_issuer) || policy.check_revocation {
+    // DFAIL, a capability not built: the crate has no release gap record, so release refuses the path.
+    if !stapled_ocsp_response.is_empty() && has_issuer {
         debug_assert!(
             false,
-            "revocation checking reached the residual: build pki/ocsp.cc and the zone's CertNetFetcher"
+            "stapled OCSP is not built: port pki/ocsp.cc's CheckOCSP and read the server's stapled response with it"
+        );
+        cert_errors.add_error(&REVOCATION_CHECK_NOT_BUILT);
+        return false;
+    }
+    if policy.check_revocation {
+        debug_assert!(
+            false,
+            "online revocation checking is not built: build CertNetFetcher's OCSP and CRL fetches through the zone"
         );
         cert_errors.add_error(&REVOCATION_CHECK_NOT_BUILT);
         return false;
