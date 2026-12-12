@@ -406,7 +406,7 @@ static UvEdgeModel uv_edge_model(lxb_dom_element_t *el)
         if (table_border_collapse_selected(el)) model = UV_EDGES_COLLAPSED_TABLE;
         break;
     case TABLE_BOX_CELL:
-        if (table_border_collapse_selected(table_box_table_of(el))) model = UV_EDGES_COLLAPSED_CELL;
+        if (table_border_collapse_selected(table_ref_element(table_box_table_of(el)))) model = UV_EDGES_COLLAPSED_CELL;
         break;
     case TABLE_BOX_CAPTION:
     case TABLE_BOX_NOT_A_TABLE_BOX:
@@ -633,7 +633,7 @@ static CssPx uv_table_used_width(lxb_dom_element_t *el)
     TableUsedWidths widths;
     CssPx content;
 
-    table_grid_build(el, &grid);
+    table_grid_build(table_ref_of_element(el), &grid);
     table_widths(el, &grid, &widths);
     content = widths.content;
     table_widths_release(&widths);
@@ -694,14 +694,14 @@ static bool uv_abs_positioned(lxb_dom_element_t *el, UvBox box)
    table declared narrower than one cell's own padding and border leaves that cell no content box at all. */
 static CssPx uv_table_cell_used_width(lxb_dom_element_t *el)
 {
-    lxb_dom_element_t *table = table_box_table_of(el);
+    lxb_dom_element_t *table = table_ref_element(table_box_table_of(el));
     TableGrid grid;
     TableUsedWidths widths;
     const TableGridCell *cell;
     CssPx border_box, content;
     char nbuf[160], tbuf[160];
 
-    table_grid_build(table, &grid);
+    table_grid_build(table_ref_of_element(table), &grid);
     table_widths(table, &grid, &widths);
     cell = table_grid_cell_of(&grid, el);
     if (cell == NULL)
@@ -786,13 +786,13 @@ static CssPx uv_table_cell_used_width(lxb_dom_element_t *el)
    for a RECTANGLE, which §17.5 does define for both boxes. */
 static CssPx uv_table_row_used_width(lxb_dom_element_t *el)
 {
-    lxb_dom_element_t *table = table_box_table_of(el);
+    lxb_dom_element_t *table = table_ref_element(table_box_table_of(el));
     TableGrid grid;
     TableUsedWidths widths;
     CssPx w;
     size_t i;
 
-    table_grid_build(table, &grid);
+    table_grid_build(table_ref_of_element(table), &grid);
     table_widths(table, &grid, &widths);
     /* The N-1 spacings BETWEEN the columns, and none of the two §17.6.1 puts outside the end cells' border
        edges. `ncols - 1` is guarded rather than clamped because `ncols` is a `size_t`: the zero case is a real
@@ -887,7 +887,7 @@ static CssPx uv_table_used_height(lxb_dom_element_t *el)
     TableUsedHeights heights;
     CssPx content;
 
-    table_grid_build(el, &grid);
+    table_grid_build(table_ref_of_element(el), &grid);
     table_heights(el, &grid, &heights);
     content = heights.content;
     table_heights_release(&heights);
@@ -959,7 +959,7 @@ CssPx used_value_table_unassigned_px(lxb_dom_element_t *el, bool vertical)
     TableGrid grid;
     CssPx content;
 
-    table_grid_build(el, &grid);
+    table_grid_build(table_ref_of_element(el), &grid);
     if (vertical) {
         TableUsedHeights heights;
 
@@ -983,7 +983,7 @@ bool used_value_table_unassigned_height_ask(lxb_dom_element_t *el, CssPx *out)
     bool ready;
 
     if (!intrinsic_inline_sizes_ask(el)) return false;
-    table_grid_build(el, &grid);
+    table_grid_build(table_ref_of_element(el), &grid);
     ready = table_heights_ask(el, &grid);
     table_grid_release(&grid);
     if (!ready) return false;
@@ -1009,14 +1009,14 @@ bool used_value_table_unassigned_height_ask(lxb_dom_element_t *el, CssPx *out)
    CELL's containing block is a rectangle §10.1 cannot name. */
 static CssPx uv_table_cell_used_height(lxb_dom_element_t *el)
 {
-    lxb_dom_element_t *table = table_box_table_of(el);
+    lxb_dom_element_t *table = table_ref_element(table_box_table_of(el));
     TableGrid grid;
     TableUsedHeights heights;
     const TableGridCell *cell;
     CssPx border_box, content;
     char nbuf[160], tbuf[160];
 
-    table_grid_build(table, &grid);
+    table_grid_build(table_ref_of_element(table), &grid);
     table_heights(table, &grid, &heights);
     cell = table_grid_cell_of(&grid, el);
     if (cell == NULL)
@@ -1054,7 +1054,7 @@ static CssPx uv_table_cell_used_height(lxb_dom_element_t *el)
    phantom term — so replacing it with the routing is strictly more coverage and not less. */
 static CssPx uv_table_row_used_height(lxb_dom_element_t *el)
 {
-    lxb_dom_element_t *table = table_box_table_of(el);
+    lxb_dom_element_t *table = table_ref_element(table_box_table_of(el));
     TableGrid grid;
     TableUsedHeights heights;
     CssPx h = css_px(0.0);
@@ -1062,7 +1062,7 @@ static CssPx uv_table_row_used_height(lxb_dom_element_t *el)
     size_t row = 0;
     char nbuf[160], tbuf[160];
 
-    table_grid_build(table, &grid);
+    table_grid_build(table_ref_of_element(table), &grid);
     table_heights(table, &grid, &heights);
     /* §17.5's RULE 1 IS THE MAPPING AND IT IS READ, NOT RE-DERIVED. "Each row box occupies one row of grid
        cells", numbered in the order core/layout/table_box.h reports the rows, and core/layout/table_grid.h now
@@ -1099,12 +1099,12 @@ static CssPx uv_table_row_used_height(lxb_dom_element_t *el)
    "CSS 2.1 does not define the meaning of 'height' on row groups"), so only the edge queries below ask it. */
 static CssPx uv_table_row_group_extent(lxb_dom_element_t *el)
 {
-    lxb_dom_element_t *table = table_box_table_of(el);
+    lxb_dom_element_t *table = table_ref_element(table_box_table_of(el));
     TableGrid grid;
     TableUsedHeights heights;
     CssPx h;
 
-    table_grid_build(table, &grid);
+    table_grid_build(table_ref_of_element(table), &grid);
     table_heights(table, &grid, &heights);
     h = table_row_group_used_extent(&heights, table_grid_row_group_of(&grid, el));
     table_heights_release(&heights);
@@ -2242,7 +2242,7 @@ bool used_value_width_ask(lxb_dom_element_t *el)
     case UV_BOX_TABLE:
         /* A table-internal box's width is the grid's (`uv_pass_size`), so its operands are its table's. */
         return intrinsic_inline_sizes_ask(table_box_kind_generates_table_box(uv_table_box_kind(el))
-                                              ? el : table_box_table_of(el));
+                                              ? el : table_ref_element(table_box_table_of(el)));
     case UV_BOX_ITEM: {
         /* A grid item's width is its column's, whose operands are every item's intrinsic sizes, and a fit-content
            item's `auto` width reads its own too; a `row` flex item's is its line's §9.7 used main size
@@ -4047,7 +4047,7 @@ bool used_value_abs_solve_ask(lxb_dom_element_t *el, bool vertical)
 
         if (!intrinsic_inline_sizes_ask(el)) return false;
         if (!vertical) return true;
-        table_grid_build(el, &grid);
+        table_grid_build(table_ref_of_element(el), &grid);
         ready = table_heights_ask(el, &grid);
         table_grid_release(&grid);
         if (!ready) return false;
@@ -5219,11 +5219,11 @@ static bool uv_operands_ask(lxb_dom_element_t *el, bool vertical)
        operands are the cells' content heights and baselines. */
     if (vertical && uv_box_kind(el) == UV_BOX_TABLE) {
         lxb_dom_element_t *table =
-            table_box_kind_generates_table_box(uv_table_box_kind(el)) ? el : table_box_table_of(el);
+            table_box_kind_generates_table_box(uv_table_box_kind(el)) ? el : table_ref_element(table_box_table_of(el));
         TableGrid grid;
         bool ready;
 
-        table_grid_build(table, &grid);
+        table_grid_build(table_ref_of_element(table), &grid);
         ready = table_heights_ask(table, &grid);
         table_grid_release(&grid);
         if (!ready) return false;

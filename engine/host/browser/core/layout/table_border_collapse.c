@@ -359,8 +359,8 @@ TableCollapsedEdges table_collapsed_cell_edges(lxb_dom_element_t *cell)
     char nbuf[160], tbuf[160];
 
     DCHECK(cell != NULL, "CSS 2.1 §17.6.2's charge was asked for of no cell element");
-    table = table_box_table_of(cell);
-    table_grid_build(table, &grid);
+    table = table_ref_element(table_box_table_of(cell));
+    table_grid_build(table_ref_of_element(table), &grid);
     placed = table_grid_cell_of(&grid, cell);
     if (placed == NULL)
         DFAILF("%s: CSS 2.1 §17.5 Visual layout of table contents placed NO cell for this box in %s's grid, "
@@ -385,7 +385,7 @@ TableCollapsedEdges table_collapsed_table_edges(lxb_dom_element_t *table)
     TableGrid grid;
 
     DCHECK(table != NULL, "CSS 2.1 §17.6.2's table border widths were asked for of no element");
-    table_grid_build(table, &grid);
+    table_grid_build(table_ref_of_element(table), &grid);
     tbc_gather(table, &grid, &boxes);
     own = tbc_table_borders(&boxes);
     tbc_scatter(&boxes);

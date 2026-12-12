@@ -30,6 +30,8 @@
 
 #include <lexbor/dom/dom.h>
 
+#include "core/layout/table_box.h"
+
 /* One cell box's rectangle of grid cells. §17.5: "Each cell is thus a rectangular box, one or more grid cells
    wide and high." `element` is NULL for §17.2.1's anonymous 'table-cell' box, which is always 1×1. */
 typedef struct {
@@ -61,7 +63,7 @@ typedef struct {
 typedef struct {
     /* The table box this grid is of, stored so "not in this grid" and "in this grid, occupying nothing" (an
        empty `<tbody>`) are different answers; see `table_grid_row_group_of`. */
-    lxb_dom_element_t *table;
+    TableRef table;
     TableGridCell *cells;
     size_t ncells;
     /* §17.5's rule 1 as a placement: `rows[y]` is the row element whose box occupies grid row `y`, in
@@ -80,7 +82,7 @@ typedef struct {
 
 /* Builds `table`'s grid. `table` must generate a table box (core/layout/table_box.h's `table_box_kind`); the
    caller releases the result with `table_grid_release`. A table with no rows is a real grid (all counts zero). */
-void table_grid_build(lxb_dom_element_t *table, TableGrid *out);
+void table_grid_build(TableRef table, TableGrid *out);
 
 /* The rectangle one cell element was placed at, or NULL when this grid placed no cell for it (it is not a cell
    of this table, or no rule placed it; both are the consumer's crash). An entry so the one-match invariant,

@@ -104,6 +104,12 @@ TableRef table_ref_of_member(lxb_dom_element_t *container, BoxTreeChild table);
 /* Whether `a` and `b` name one table box. */
 bool table_ref_same(TableRef a, TableRef b);
 
+/* The element of a table box at a site whose table algorithm is not yet built for an anonymous table: the
+   element, or for an anonymous table a DFAIL naming the calling site (its release arm answers the run's first
+   part, a different box). */
+lxb_dom_element_t *table_ref_element_at(TableRef table, const char *file, int line);
+#define table_ref_element(t) table_ref_element_at((t), __FILE__, __LINE__)
+
 /* One cell box of one row, in the range convention above; `element` is NULL for the anonymous 'table-cell'
    box §17.2.1's second stage generates around content a row did not wrap. */
 typedef struct {
@@ -153,12 +159,12 @@ typedef struct {
    the table's row count. */
 size_t table_box_row_groups(TableRef table, TableBoxRowGroup **out);
 
-/* The table box an internal table box is inside: §17.2.1's box generation read upward. `internal` must satisfy
-   `table_box_kind_is_internal`; a 'table-caption' is not one, since §17.4 puts it in the wrapper beside the table
-   box. Never NULL: where no element generates the table box (a `display: table-cell` under ordinary blocks is
-   inside §17.2.1's anonymous table box), it crashes rather than naming the nearest `<table>` further up, which
-   is a different table. Exported so the permitted nesting (a row, a row group, nothing else) is stated once. */
-lxb_dom_element_t *table_box_table_of(lxb_dom_element_t *internal);
+/* The table box an internal table box is inside: §17.2.1's box generation read upward over box parents. `internal`
+   must satisfy `table_box_kind_is_internal`; a 'table-caption' is not one, since §17.4 puts it in the wrapper
+   beside the table box. Where the climb meets a box that is not a tabular container, the table is the anonymous
+   one §17.2.1's third stage generates in that box's sequence (core/layout/box_tree.h's `BOX_TREE_TABLE`), never
+   the nearest `<table>` further up. Exported so the permitted nesting (a row, a row group) is stated once. */
+TableRef table_box_table_of(lxb_dom_element_t *internal);
 
 /* §17.4's caption boxes of `table`, in document order: "The caption boxes are block-level boxes that retain
    their own content, padding, margin, and border areas, and are rendered as normal block boxes inside the table

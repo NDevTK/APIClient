@@ -197,9 +197,9 @@ typedef struct {
    box's origin or a walk §17.5.3 reads was deferred; nothing is then held. */
 static bool fp_table_frame_build_ask(lxb_dom_element_t *el, FpTableFrame *out)
 {
-    out->table = table_box_table_of(el);
+    out->table = table_ref_element(table_box_table_of(el));
     if (!flow_table_box_origin_ask(out->table, &out->origin)) return false;
-    table_grid_build(out->table, &out->grid);
+    table_grid_build(table_ref_of_element(out->table), &out->grid);
     table_widths(out->table, &out->grid, &out->widths);
     if (!table_heights_ask(out->table, &out->grid)) {
         table_widths_release(&out->widths);

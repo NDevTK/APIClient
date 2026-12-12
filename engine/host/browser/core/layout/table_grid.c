@@ -94,7 +94,7 @@ static size_t tg_group_runs(const TableBoxRow *rows, size_t nrows, TableGridRowG
     return n;
 }
 
-void table_grid_build(lxb_dom_element_t *table, TableGrid *out)
+void table_grid_build(TableRef table, TableGrid *out)
 {
     TableBoxRow *rows = NULL;
     size_t nrows, y, anchor;
@@ -109,7 +109,6 @@ void table_grid_build(lxb_dom_element_t *table, TableGrid *out)
     bool any_overlap = false;
     lxb_dom_element_t **row_els = NULL;
 
-    DCHECK(table != NULL, "CSS 2.1 §17.5's grid was asked for of no element");
     DCHECK(out != NULL,
            "CSS 2.1 §17.5's grid was asked for with nowhere to put it. A table's column count alone names no "
            "cell, so §17.5.2's column widths — which are taken across the cells that occupy each column — "
@@ -125,7 +124,7 @@ void table_grid_build(lxb_dom_element_t *table, TableGrid *out)
     out->any_overlap = false;
     /* Rule 1: "Each row box occupies one row of grid cells… the table occupies exactly as many grid rows as
        there are row elements." */
-    nrows = table_box_rows(table_ref_of_element(table), &rows);
+    nrows = table_box_rows(table, &rows);
     ngroups = tg_group_runs(rows, nrows, &groups);
     /* Rule 1's placement: "Together, the row boxes fill the table from top to bottom in the order they occur
        in the source document." `table_box_rows` answers in display order, so its index is the grid row. Copied,
@@ -335,7 +334,7 @@ const TableGridRowGroup *table_grid_row_group_of(const TableGrid *grid, lxb_dom_
            "the stretch whose rows' parent is the TABLE BOX itself and it names no box — CSS 2.1 §17.2.1 "
            "Anonymous table objects generates no anonymous row group — so a NULL would match the first such "
            "stretch and answer a question about a box that does not exist");
-    DCHECK(table_box_table_of(group) == grid->table,
+    DCHECK(table_ref_same(table_box_table_of(group), grid->table),
            "CSS 2.1 §17.5's rule 2 was asked about a ROW GROUP box that is not in this grid's table. This entry "
            "is the one place that distinction has to be made rather than handed to the consumer: an EMPTY "
            "`<tbody>` is a real row group box of this table holding no row, so the NULL this entry answers with "
@@ -370,7 +369,7 @@ size_t table_grid_empty_row_group_line(const TableGrid *grid, lxb_dom_element_t 
            "CSS 2.1 §17.5's rule 2 was asked which grid line a NULL row group stands on. The NULL-element run "
            "is the stretch whose rows' parent is the TABLE BOX itself and it names no box — §17.2.1 Anonymous "
            "table objects generates no anonymous row group — so there is no box here to place");
-    DCHECK(table_box_table_of(group) == grid->table,
+    DCHECK(table_ref_same(table_box_table_of(group), grid->table),
            "CSS 2.1 §17.5's rule 2 was asked about a ROW GROUP box that is not in this grid's table. The walk "
            "below re-runs §17.2's box generation over THIS grid's table box, so a group of another table would "
            "be absent from it and the crash a reader met would name the wrong absence");
@@ -382,7 +381,7 @@ size_t table_grid_empty_row_group_line(const TableGrid *grid, lxb_dom_element_t 
            "own first row's top edge, which is one `border-spacing` out under §17.6.1 The separated borders "
            "model and exactly right under §17.6.2 The collapsing border model — so a document would have to "
            "declare one to show it");
-    ngroups = table_box_row_groups(table_ref_of_element(grid->table), &groups);
+    ngroups = table_box_row_groups(grid->table, &groups);
     for (i = 0; i < ngroups; i++) {
         if (groups[i].element != group) continue;
         DCHECK(!found,
@@ -450,7 +449,7 @@ void table_grid_release(TableGrid *grid)
     free(grid->cells);
     free(grid->rows);
     free(grid->groups);
-    grid->table = NULL;
+    grid->table = (TableRef){ NULL, NULL, NULL };
     grid->cells = NULL;
     grid->ncells = 0;
     grid->rows = NULL;

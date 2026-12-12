@@ -224,7 +224,7 @@ void table_height_distribute(lxb_dom_element_t *table, const TableGrid *grid, Cs
     ThdGroup *s;
     size_t g, r, i;
 
-    DCHECK(table != NULL && grid != NULL && grid->table == table && (rows != NULL || grid->nrows == 0),
+    DCHECK(table != NULL && grid != NULL && table_ref_same(grid->table, table_ref_of_element(table)) && (rows != NULL || grid->nrows == 0),
            "a table's height was distributed over a grid that is not its own, or with no row heights");
     if (grid->nrows == 0) return;
     t = lexbor_calloc(grid->nrows, sizeof *t);

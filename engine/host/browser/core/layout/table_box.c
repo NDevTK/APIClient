@@ -575,13 +575,12 @@ void table_box_rows_free(TableBoxRow *rows, size_t nrows)
 }
 
 /* §17.2's box nesting read upward. Between a cell and its table box stand only a row and a row group (a column
-   only a column group), so the chain is at most two links before the table. A non-table box in the chain means
-   §17.2.1's third stage's anonymous table box, which no element names; returning the next `<table>` up would
-   size this box from another table's columns, so it crashes by name. */
-lxb_dom_element_t *table_box_table_of(lxb_dom_element_t *internal)
+   only a column group); the climb stops at the first box parent that is not an internal box, which generates the
+   table or holds the anonymous one around the climb's last box. */
+TableRef table_box_table_of(lxb_dom_element_t *internal)
 {
-    lxb_dom_node_t *n;
-    char nbuf[160], abuf[160];
+    lxb_dom_element_t *cur = internal, *p;
+    char nbuf[160];
 
     DCHECK(internal != NULL, "CSS 2.1 §17.2's box nesting was asked for the table box of no element");
     {
@@ -592,38 +591,38 @@ lxb_dom_element_t *table_box_table_of(lxb_dom_element_t *internal)
                 "%s: CSS 2.1 §17.2's box nesting was asked which TABLE BOX this box is inside, and it is not "
                 "an INTERNAL table box — §17.2's own definition is \"A 'table-cell' box, 'table-row' box, row "
                 "group box, 'table-column' box, or 'table-column-group' box\". A 'table-caption' is the near "
-                "miss and is the one this test exists to stop: §17.4 Tables in the visual formatting model "
-                "puts it in the table WRAPPER box beside the table box, not inside it, so the table returned "
-                "for one would be the wrong box and every number taken from it would be a real width of a "
-                "rectangle the caption is not in",
-                box_subject(internal, nbuf, sizeof nbuf));
+                "miss: §17.4 Tables in the visual formatting model puts it in the table WRAPPER box beside the "
+                "table box, not inside it", box_subject(internal, nbuf, sizeof nbuf));
     }
-    for (n = flat_tree_parent(lxb_dom_interface_node(internal));
-         n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT;
-         n = flat_tree_parent(n)) {
-        lxb_dom_element_t *anc = lxb_dom_interface_element(n);
-        CssDisplay d = css_computed_display(anc);
-        TableBoxKind k = table_box_kind(d);
+    for (;;) {
+        TableBoxKind k;
 
-        if (table_box_kind_generates_table_box(k)) return anc;
-        if (table_box_kind_is_internal(k)) continue;
-        DFAILF("%s, whose ancestor %s generates neither a TABLE box nor an INTERNAL table box: CSS 2.1 "
-               "§17.2.1 Anonymous table objects' third stage puts an ANONYMOUS 'table' box around a run of "
-               "internal boxes whose parent is not a tabular container, so this box IS inside a table box and "
-               "that box is one NO ELEMENT NAMES. Walking past this ancestor to the next `<table>` above would "
-               "answer with a different table entirely — its columns, its cell spacing, its width — and every "
-               "number taken from it would be a real measurement of a rectangle this box is not in. BUILD "
-               "§17.2.1's third stage as a BOX this walk can return, which is the same anonymous box "
-               "core/layout/used_value.c's §10.1 containing-block walk needs for the table WRAPPER and is "
-               "the reason neither can be answered by an element",
-               box_subject(internal, nbuf, sizeof nbuf), box_subject(anc, abuf, sizeof abuf));
+        p = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(cur)));
+        DCHECKF(p != NULL,
+                "%s: CSS 2.1 §17.2's box nesting climbed off the top of the box tree from an internal table box; "
+                "the root element's box is a block container, which holds the anonymous table around its run",
+                box_subject(internal, nbuf, sizeof nbuf));
+        k = table_box_kind(css_computed_display(p));
+        if (table_box_kind_generates_table_box(k)) return table_ref_of_element(p);
+        if (!table_box_kind_is_internal(k) || k == TABLE_BOX_CELL)
+            return table_ref_of_member(p, box_tree_table_holding(p, lxb_dom_interface_node(cur)));
+        cur = p;
     }
-    DFAILF("%s: CSS 2.1 §17.2's box nesting walked off the top of the tree without reaching a TABLE box. "
-           "§17.2.1 Anonymous table objects' third stage generates one over every run of internal boxes, so "
-           "this box is inside an ANONYMOUS table box that no element names — the same crash as the ancestor "
-           "arm above, reached where the run has no element ancestor at all",
-           box_subject(internal, nbuf, sizeof nbuf));
-    return NULL;
+}
+
+lxb_dom_element_t *table_ref_element_at(TableRef table, const char *file, int line)
+{
+    char nbuf[160];
+
+    if (table.element == NULL)
+        DFAILF("%s:%d reached CSS 2.1 §17.2.1's anonymous table box around %s, in a table algorithm built only "
+               "for a table an element generates. BUILD that site's TableRef arm: an anonymous table's "
+               "non-inherited properties are their initial values and its inherited ones its container's (CSS 2 "
+               "§9.2.1.1)", file, line, box_subject_node(table.first, nbuf, sizeof nbuf));
+    (void) file;
+    (void) line;
+    (void) nbuf;
+    return table.element != NULL ? table.element : lxb_dom_interface_element(table.first);
 }
 
 size_t table_box_captions(TableRef table, lxb_dom_element_t ***out)

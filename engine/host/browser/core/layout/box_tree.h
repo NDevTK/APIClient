@@ -99,6 +99,10 @@ BoxTreeChild box_tree_prev_sibling(lxb_dom_element_t *box, BoxTreeChild child);
    the table's own walk skips. The first entry answers the first; the second the one after `child`, or the end.
    Stepping `box`'s own sequence from `table` answers the member after the run. */
 BoxTreeChild box_tree_table_first_child(BoxTreeChild table);
+
+/* The anonymous table member of `box`'s sequence whose run holds `part`, a 'table-cell' or proper table child
+   whose box parent is `box`, a box the third stage generates anonymous tables in. */
+BoxTreeChild box_tree_table_holding(lxb_dom_element_t *box, lxb_dom_node_t *part);
 BoxTreeChild box_tree_table_next_sibling(lxb_dom_element_t *box, BoxTreeChild table, BoxTreeChild child);
 
 /* The characters of `e`'s text sequence (`box_tree_child_is_text`), borrowed for the life of the current layout

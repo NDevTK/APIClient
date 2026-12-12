@@ -345,6 +345,17 @@ static BoxTreeChild bt_table_ending_at(lxb_dom_element_t *box, BoxTreeChild last
     return (BoxTreeChild){ first.node, BOX_TREE_TABLE };
 }
 
+BoxTreeChild box_tree_table_holding(lxb_dom_element_t *box, lxb_dom_node_t *part)
+{
+    BoxTreeChild c = box_tree_child_of_node(part);
+
+    DCHECK(box != NULL && part != NULL && box_tree_parent(c) == box && bt_generates_tables_in(box) &&
+               bt_is_table_part(c),
+           "an anonymous table was asked for around a node that is not a cell or proper table child in the "
+           "sequence of a box CSS 2.1 §17.2.1's third stage generates anonymous tables in");
+    return bt_table_ending_at(box, c);
+}
+
 BoxTreeChild box_tree_table_first_child(BoxTreeChild table)
 {
     DCHECK(box_tree_child_is_table(table), "an anonymous table's members were asked of a member that is not one");

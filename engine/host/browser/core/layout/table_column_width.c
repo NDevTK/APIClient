@@ -61,7 +61,7 @@ CssPx table_cell_border_edges(lxb_dom_element_t *cell)
            "adding and every column the box occupies is reported narrower than its content");
     /* §17.6's `border-collapse` applies to "'table' and 'inline-table' elements", so the model is the
        table's and one ask covers both sides. */
-    table = table_box_table_of(cell);
+    table = table_ref_element(table_box_table_of(cell));
     collapsing = table_border_collapse_selected(table);
     for (i = 0; i < 2; i++) {
         CssLength pad = css_computed_length(cell, PADDINGS[i]);

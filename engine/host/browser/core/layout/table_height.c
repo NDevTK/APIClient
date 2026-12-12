@@ -66,7 +66,7 @@ static void th_cell_vertical_edges_pair(lxb_dom_element_t *cell, CssPx *top, Css
            "coincide with the border edges of cells\" no longer places the row where this component puts it");
     /* `border-collapse` applies to "'table' and 'inline-table' elements", so the table's model covers both
        sides. */
-    table = table_box_table_of(cell);
+    table = table_ref_element(table_box_table_of(cell));
     collapsing = table_border_collapse_selected(table);
     charge.top = css_px(0.0);
     charge.right = css_px(0.0);
