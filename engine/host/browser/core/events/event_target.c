@@ -3445,25 +3445,26 @@ static void js_dispatch_visit(JSContext *ctx, void *st, JSStepVisit *v)
         v->val(ctx, &s->cb[k]);
 }
 
+/* HTML §6.5 Activation behavior of elements' click() step 5: "Unset this element's click in progress flag." Step 4
+   is the whole dispatch, so step 5 runs on both of its exits: the ordinary completion (js_dispatch_fini with a
+   result) and the abrupt one (`catches_abrupt`) the activation behaviour can still raise, here. A release of a
+   parked flow runs neither: that flow is not switched in, its flag lives in its own delta and goes with it, and
+   the teardown writes into no world. click_el is owned by the declaration and released after these return. */
+static void js_dispatch_onerror(JSContext *ctx, void *st)
+{
+    JSDispatchState *s = st;
+
+    if (JS_IsObject(s->click_el))
+        click_in_progress_set(ctx, s->click_el, false);
+}
+
 static JSValue js_dispatch_fini(JSContext *ctx, void *st, bool take_result)
 {
     JSDispatchState *s = st;
     JSValue r = take_result ? s->result : JS_UNDEFINED;
 
     if (take_result) s->result = JS_UNDEFINED;
-    /* HTML §6.5 Activation behavior of elements' click() STEP 5: "Unset this element's click in progress flag."
-       HERE BECAUSE THIS IS THE ALGORITHM'S OWN LAST STEP, not because the teardown is a convenient place —
-       quickjs-step.h's contract for `fini` names "a re-entrancy guard lowered" as one of the things a machine
-       "owes on the way out", and the click in progress flag is exactly that. Step 4 is the whole dispatch, so
-       step 5 is whatever runs after it, and this is the one point every exit from step 4 passes through: the
-       ordinary completion, and the abrupt one (`catches_abrupt`) that the activation behaviour at step 12.1 can
-       still raise. Written at the normal terminal alone it would leave the flag SET for ever on the abrupt
-       path, and the element would never accept another click() — a page-visible dead element from a failure
-       that had nothing to do with it.
-       IT READS AN OWNED VALUE AND FREES NOTHING: the declaration names click_el, so tramp_step_state_free_1
-       releases it after this returns, and a free here would be the second list this engine forbids. */
-    if (JS_IsObject(s->click_el))
-        click_in_progress_set(ctx, s->click_el, false);
+    if (take_result) js_dispatch_onerror(ctx, st);   /* step 5 on the ordinary completion */
     return r;
 }
 
@@ -4638,6 +4639,7 @@ activation:
 
 static const JSTrampStepDef js_dispatch_def = {
     sizeof(JSDispatchState), js_dispatch_step, js_dispatch_fini, DISPATCH_ARG, .catches_abrupt = 1, .visit = js_dispatch_visit,
+    .onerror = js_dispatch_onerror,
     .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS, .plain_rest = 1
 };
 /* HTML §6.5 Activation behavior of elements' click(). The SAME machine — the method's step 4 IS a dispatch, and
@@ -4647,6 +4649,7 @@ static const JSTrampStepDef js_dispatch_def = {
    DOM" and defines no method at all.) */
 static const JSTrampStepDef js_click_def = {
     sizeof(JSDispatchState), js_dispatch_step, js_dispatch_fini, CLICK_SYNTH, .catches_abrupt = 1, .visit = js_dispatch_visit,
+    .onerror = js_dispatch_onerror,
     .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS, .plain_rest = 1
 };
 
@@ -4778,6 +4781,7 @@ int event_target_fire_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_ca
    no execution context (host_steps). */
 static const JSTrampStepDef js_dispatch_pair_def = {
     sizeof(JSDispatchState), js_dispatch_step, js_dispatch_fini, DISPATCH_PAIR, .catches_abrupt = 1, .visit = js_dispatch_visit,
+    .onerror = js_dispatch_onerror,
     .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS, .plain_rest = 1, .host_steps = 1
 };
 
