@@ -11803,6 +11803,14 @@ static int cat_is(const Concolic *c)
     return c && c->cat_val;
 }
 
+/* A spelled length past the host's size type is SIZE_MAX, which states "at least": a value derived from itself in
+   a loop that runs without end (the world where its unknown is empty keeps the loop's test true) spells more bytes
+   than any host holds, so such a spelling is read only by windows at its ends, never whole. */
+static size_t size_sat_add(size_t x, size_t y)
+{
+    return x > SIZE_MAX - y ? SIZE_MAX : x + y;
+}
+
 /* The byte length of `c`'s spelling: a concatenation's kept length, any other value's display shape. */
 static size_t spell_len(const Concolic *c)
 {
@@ -11852,8 +11860,7 @@ static char *cat_compose(CatSide a, CatSide b, size_t *len, char **lead, uint8_t
     char *out;
     int i;
 
-    CHECK(la <= SIZE_MAX - lb, "concolic: a concatenation's spelled length overflows the host's size type");
-    *len = la + lb;
+    *len = size_sat_add(la, lb);
     *lead = NULL;
     *dig = NULL;
     if (*len <= CONCOLIC_SHAPE_SPELL_MAX) {
@@ -11933,7 +11940,7 @@ static char *spell_range(const Concolic *c, size_t start, size_t end, unsigned c
         const char *p = t.lit ? t.lit : k->shape;
         size_t l = t.lit ? strlen(t.lit) : spell_len(k), lo, hi;
 
-        if (at + l <= start) { at += l; continue; }
+        if (at <= start && l <= start - at) { at += l; continue; }
         if (cat_is(k)) { cat_push_sides(&st, k); continue; }
         lo = start > at ? start - at : 0;
         hi = end - at < l ? end - at : l;
@@ -12065,6 +12072,64 @@ static void cat_dag_free(CatDag *d)
 {
     free(d->node);
     free(d->mult);
+}
+
+/* The last `k` bytes of `c`'s spelling, owned and NUL-terminated, walked from its right end, so the cost is the
+   depth plus `k` and a spelling too long to index (size_sat_add) still answers. */
+static char *spell_suffix(const Concolic *c, size_t k)
+{
+    size_t pos = k;
+    char *out = reclaim_malloc(k + 1);
+
+    CHECK(out, "concolic: OOM spelling the end of a value's shape");
+    out[k] = '\0';
+    if (!cat_is(c)) {
+        size_t n = strlen(c->shape);
+
+        DCHECKF(k <= n, "the last %zu bytes were asked of a %zu-byte spelling", k, n);
+        memcpy(out, c->shape + n - k, k);
+        return out;
+    }
+    {
+        typedef struct { JSValueConst v; const char *lit; } RItem;
+        RItem *rs = NULL;
+        size_t rn = 0, rcap = 0;
+
+#define SUFFIX_PUSH(V, L)                                                                             \
+        do {                                                                                          \
+            if (rn == rcap) {                                                                         \
+                rcap = rcap ? 2 * rcap : 32;                                                          \
+                rs = reclaim_realloc(rs, rcap * sizeof *rs);                                          \
+                CHECK(rs, "concolic: OOM walking the end of a concatenation");                        \
+            }                                                                                         \
+            rs[rn].v = (V); rs[rn++].lit = (L);                                                       \
+        } while (0)
+#define SUFFIX_SIDES(K)                                                                               \
+        do {                                                                                          \
+            for (int i_ = 0; i_ < 2; i_++)                                                            \
+                SUFFIX_PUSH((K)->cat_val >> i_ & 1 ? (K)->cat_op[i_] : JS_UNDEFINED,                  \
+                            (K)->cat_val >> i_ & 1 ? NULL : (K)->cat_lit);                            \
+        } while (0)
+        SUFFIX_SIDES(c);
+        while (rn && pos) {
+            RItem t = rs[--rn];
+            const Concolic *q = t.lit ? NULL : JS_GetConcolicRecord(t.v);
+            const char *p;
+            size_t l, take;
+
+            if (cat_is(q)) { SUFFIX_SIDES(q); continue; }
+            p = t.lit ? t.lit : q->shape;
+            l = strlen(p);
+            take = l < pos ? l : pos;
+            memcpy(out + pos - take, p + l - take, take);
+            pos -= take;
+        }
+#undef SUFFIX_SIDES
+#undef SUFFIX_PUSH
+        free(rs);
+    }
+    DCHECKF(pos == 0, "the last %zu bytes of a spelling ran out %zu bytes short", k, pos);
+    return out;
 }
 
 static char *cat_prefix(const Concolic *c)
@@ -13054,17 +13119,16 @@ static int strings_differ_by_class(JSContext *ctx, JSValueConst a, JSValueConst 
    where a run holds a WTF-8 surrogate, whose units the UTF-8 spelling of a compared String does not reproduce. */
 static int concat_affixes(const Concolic *c, char **pre, size_t *plen, char **suf, size_t *slen)
 {
-    size_t n, end, i;
+    size_t n, i;
 
     if (!c || c->ty != CTY_STRING || !cat_is(c)) return 0;
     n = spell_len(c);
     *plen = c->cat_plen;
     *slen = c->cat_slen;
-    end = n - *slen;
-    DCHECKF(*plen <= end, "a concatenation's page bytes before its first hole (%zu) and after its last (%zu) "
-            "overlap in its %zu-byte spelling", *plen, *slen, n);
+    DCHECKF(*plen <= n && *slen <= n - *plen, "a concatenation's page bytes before its first hole (%zu) and after "
+            "its last (%zu) overlap in its %zu-byte spelling", *plen, *slen, n);
     *pre = spell_range(c, 0, *plen, NULL);
-    *suf = spell_range(c, end, n, NULL);
+    *suf = spell_suffix(c, *slen);
     for (i = 0; i < *plen; i++)
         if ((unsigned char)(*pre)[i] == 0xED) goto surrogate;
     for (i = 0; i < *slen; i++)
@@ -13339,9 +13403,9 @@ static void cat_facts(Concolic *c)
     CatFacts a = cat_side_facts(c, 0), b = cat_side_facts(c, 1);
 
     DCHECK(a.holes || b.holes, "a concatenation has no hole: one operand is concolic");
-    c->cat_plen = a.holes ? a.plen : a.len + b.plen;
-    c->cat_slen = b.holes ? b.slen : a.slen + b.len;
-    c->cat_pbytes = a.pbytes + b.pbytes;
+    c->cat_plen = a.holes ? a.plen : size_sat_add(a.len, b.plen);
+    c->cat_slen = b.holes ? b.slen : size_sat_add(a.slen, b.len);
+    c->cat_pbytes = size_sat_add(a.pbytes, b.pbytes);
     c->unit_class = uc_union(a.all, b.all);
     c->tail_class = a.holes ? uc_union(a.tail, b.all) : b.tail ? uc_dup(b.tail) : NULL;
     c->cat_hole_class = !a.holes ? (b.hcls ? uc_dup(b.hcls) : NULL)
@@ -13686,12 +13750,12 @@ const char *concolic_hole_ident(JSValueConst v, size_t start, size_t end)
             const Concolic *k = c->cat_val >> i & 1 ? JS_GetConcolicRecord(c->cat_op[i]) : NULL;
             size_t l = k ? spell_len(k) : strlen(c->cat_lit);
 
-            if (at <= start && end <= at + l) {
-                if (k && !cat_is(k)) return at == start && at + l == end ? concolic_ident_c(c->cat_op[i]) : NULL;
+            if (at <= start && end - at <= l) {
+                if (k && !cat_is(k)) return at == start && end - at == l ? concolic_ident_c(c->cat_op[i]) : NULL;
                 next = k;
                 break;
             }
-            at += l;
+            at = size_sat_add(at, l);
         }
         if (!next) return NULL;
         c = next;
@@ -13738,8 +13802,8 @@ char *concolic_shape_root(JSValueConst v, size_t start, size_t end)
                 const Concolic *k = p.c->cat_val >> i & 1 ? JS_GetConcolicRecord(p.c->cat_op[i]) : NULL;
                 size_t l = k ? spell_len(k) : strlen(p.c->cat_lit);
 
-                if (k && at < end && start < at + l) {
-                    if (!cat_is(k) || (start <= at && at + l <= end)) {
+                if (k && at < end && (at > start || l > start - at)) {
+                    if (!cat_is(k) || (start <= at && l <= end - at)) {
                         SHAPE_ROOT_ROOM(met, n, cap);
                         met[n++] = p.c->cat_op[i];
                     } else {
@@ -13748,7 +13812,7 @@ char *concolic_shape_root(JSValueConst v, size_t start, size_t end)
                         part[pn++].at = at;
                     }
                 }
-                at += l;
+                at = size_sat_add(at, l);
             }
         }
 #undef SHAPE_ROOT_ROOM
@@ -13766,6 +13830,7 @@ char *concolic_shape_spell(JSValueConst v, unsigned char **mask)
 
     if (!c) { *mask = NULL; return NULL; }
     n = spell_len(c);
+    CHECK(n < SIZE_MAX, "concolic: a spelling longer than the host's size type was asked for whole");
     *mask = reclaim_calloc(n + 1, 1);
     CHECK(*mask, "concolic: OOM marking which bytes of a spelling an unknown spells");
     return spell_range(c, 0, n, *mask);
