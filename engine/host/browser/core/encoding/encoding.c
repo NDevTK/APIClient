@@ -1192,11 +1192,12 @@ static int js_decoder_decode_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
             }
             /* Unknown input bytes make the output an unknown derived from them, whose example is this decode
                run over the bytes the block holds; what a `stream: true` call leaves held carries their identity
-               to the next call (TextDecoderRec). */
+               to the next call (TextDecoderRec). Behind held unknown bytes the output is a function of known
+               input too, so its bytes are named then as well. */
             {
                 bool example = true;
 
-                s->unknown = concolic_buffer_operands(ctx, argv[0], p, len, false, &example);
+                s->unknown = concolic_buffer_operands(ctx, argv[0], p, len, !JS_IsUndefined(rec->held), &example);
                 s->example = example ? 1u : 0u;
             }
             /* The borrowed view goes back HERE and not at the end: past this line the bytes this machine reads
@@ -1294,8 +1295,9 @@ static int js_decoder_decode_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
     if (!JS_IsException(*presult) && !JS_IsUndefined(s->unknown)) {
         char op[96];
 
-        snprintf(op, sizeof op, "TextDecoder(%s%s%s).decode", encoding_name_ascii_lowercased(d->enc),
-                 d->fatal ? ", fatal" : "", d->ignore_bom ? ", ignoreBOM" : "");
+        /* The output is a function of this call's do not flush too: step 5.2 leaves a held tail unflushed. */
+        snprintf(op, sizeof op, "TextDecoder(%s%s%s).decode%s", encoding_name_ascii_lowercased(d->enc),
+                 d->fatal ? ", fatal" : "", d->ignore_bom ? ", ignoreBOM" : "", s->stream ? "(stream)" : "");
         if (!s->example) {
             JS_FreeValue(ctx, *presult);
             *presult = JS_UNDEFINED;
