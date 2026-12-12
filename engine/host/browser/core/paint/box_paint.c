@@ -484,6 +484,17 @@ static void bp_repeat_axes(const char *repeat, char kw[2][16])
     if (n == 1) strcpy(kw[1], kw[0]);
 }
 
+/* A computed <length-percentage> (a `background-size` or `background-position` component) at used-value time
+   against `basis`: an absolute length is its own used value, and a percentage or a calculation holding one is
+   resolved against the basis (css-values-4 §10.11 "Computed Value"'s used-time simplification). */
+static double bp_length_percentage_px(CssLength len, double basis)
+{
+    if (len.kind == CSS_LENGTH_ABSOLUTE) return len.px.px;
+    DCHECKF(len.kind == CSS_LENGTH_PERCENTAGE || len.kind == CSS_LENGTH_CALCULATED,
+            "a computed <length-percentage> is of kind %d, neither a length nor a percentage", (int)len.kind);
+    return css_length_resolve_pct(len, css_px(basis)).px;
+}
+
 /* §2.4 and §2.6 along one axis: the tile's offset in the positioning area of extent `area`, its extent `*tile`
    (rounded for `round`) and the step between tiles (0 where it does not repeat). */
 static void bp_layer_axis(lxb_dom_element_t *src, const char *repeat, const char *pos, double area, double *tile,
@@ -500,7 +511,7 @@ static void bp_layer_axis(lxb_dom_element_t *src, const char *repeat, const char
     }
     ok = css_computed_length_text_on(src, pos, &len);
     DCHECKF(ok, "a computed background-position offset `%s` is not a <length-percentage>", pos);
-    *offset = ok ? css_length_resolve_pct(len, css_px(area - *tile)).px : 0.0;
+    *offset = ok ? bp_length_percentage_px(len, area - *tile) : 0.0;
     *step = 0.0;
     if (!strcmp(repeat, "repeat") || !strcmp(repeat, "round")) {
         *step = *tile;
@@ -588,7 +599,7 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
 
                 if (!strcmp(w[k], "auto")) continue;
                 if (css_computed_length_text_on(src, w[k], &len))
-                    tile[2 + k] = fmax(0.0, css_length_resolve_pct(len, css_px(area[2 + k])).px);
+                    tile[2 + k] = fmax(0.0, bp_length_percentage_px(len, area[2 + k]));
             }
         }
         k = sscanf(position, "%255s %255s", pos[0], pos[1]);

@@ -52079,6 +52079,41 @@ TF_UNIT void box_paint_bgclip_selftest(JSContext *ctx, lxb_html_document_t *dom)
     raster_surface_free(&s);
 }
 
+/* css-backgrounds-3 §2.9 "Sizing Images: the background-size property" and §2.6 "Positioning Images: the
+   background-position property" with absolute lengths, beside a percentage, over gradient layers. Chrome for
+   Testing 155.0.8059.84 gives every sample (paint12-chrome/bgsize-chrome155.png and .txt in the lane scratchpad,
+   over paint7-pages/paint12-bgsize.html). */
+TF_UNIT void box_paint_bgsize_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;width:100px;height:60px;background-image:linear-gradient(#ff0000,#ff0000);"
+        "background-repeat:no-repeat;background-position:10px 5px;background-size:20px 10px",
+        "left:130px;top:10px;width:100px;height:60px;"
+        "background-image:linear-gradient(to right,#0000ff 50%,#ffffff 50%);background-position:5px 5px;"
+        "background-size:20px 20px",
+        "left:250px;top:10px;width:100px;height:60px;background-image:linear-gradient(#ff0000,#ff0000);"
+        "background-repeat:no-repeat;background-position:100% 0;background-size:50% 10px",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 25, 18, 0xff0000, "§2.9: a 20px by 10px tile at 10px 5px is not painted there" },
+        { 15, 18, 0xffffff, "§2.6: a tile positioned 10px in is painted at the box's left edge" },
+        { 45, 18, 0xffffff, "§2.9: a 20px tile is painted wider than 20px" },
+        { 25, 30, 0xffffff, "§2.9: a 10px tall tile is painted taller than 10px" },
+        { 132, 30, 0xffffff, "§2.6: repeated 20px tiles are not offset by a 5px position" },
+        { 140, 30, 0x0000ff, "§2.4: a repeated tile's first half is not painted" },
+        { 150, 30, 0xffffff, "§2.4: a repeated tile's second half is painted" },
+        { 160, 30, 0x0000ff, "§2.4: the next repeated tile is not painted 20px on" },
+        { 325, 15, 0xff0000, "§2.9: a 50% by 10px tile at 100% 0 is not painted at the right" },
+        { 290, 15, 0xffffff, "§2.9: a 50% tile is painted wider than half the area" },
+        { 325, 30, 0xffffff, "§2.9: a 10px tall tile beside a percentage width is painted taller" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "BGSIZE");
+    raster_surface_free(&s);
+}
+
 /* SVG 2's rendering model through core/paint/svg_paint.h: viewBox scaling, a rounded rect, a circle, a stroke with
    round caps, a polygon, a use of a rect in defs, a group's opacity, a transform, and a nested shape clipped by its
    viewport. Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/svg.html in the lane scratchpad,
@@ -58203,6 +58238,7 @@ int main(int argc, char **argv) {
     box_paint_underline_selftest(ctx, dom);
     box_paint_svg_selftest(ctx, dom);
     box_paint_bgclip_selftest(ctx, dom);
+    box_paint_bgsize_selftest(ctx, dom);
     box_paint_overline_selftest(ctx, dom);
     box_paint_line_through_selftest(ctx, dom);
     font_matching_language_selftest();
