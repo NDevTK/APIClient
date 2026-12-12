@@ -1466,12 +1466,18 @@ lxb_selectors_state_nth_child_found(lxb_selectors_t *selectors,
 }
 
 /* Selectors 4 §8.4 "The Reference Element Pseudo-class: :scope"'s element, which CSS Nesting 1 §4's `&` also
-   represents outside a nested style rule. */
+   represents outside a nested style rule. DOM's "scope-match a selectors string" makes the context node the
+   scoping root, and §8.4 defines a virtual scoping root only as "some object representing the root of a document
+   fragment", so a Document scope is unspecified. §8.4's test scope-selector.html and Chrome 155.0.8059.84
+   (measured) answer its document element for `:scope` and `&`, with `:scope > body` matching body; the engine
+   follows that observable answer, so a Document is never the virtual root lxb_selectors_match admits. */
 static bool
 lxb_selectors_is_scope(const lxb_selectors_t *selectors,
                        const lxb_dom_node_t *node)
 {
-    if (selectors->scope != NULL) {
+    if (selectors->scope != NULL
+        && selectors->scope->type != LXB_DOM_NODE_TYPE_DOCUMENT)
+    {
         return node == selectors->scope;
     }
 
@@ -1493,6 +1499,7 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
        satisfies is the `:scope` that represents it. */
     if (node->type != LXB_DOM_NODE_TYPE_ELEMENT) {
         return node == selectors->scope
+               && node->type != LXB_DOM_NODE_TYPE_DOCUMENT
                && (entry->selector->type == LXB_CSS_SELECTOR_TYPE_NESTING
                    || (entry->selector->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS
                        && entry->selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_SCOPE));
