@@ -494,6 +494,29 @@ typedef struct {
 }
 lxb_css_property_content_t;
 
+/* One item of css-lists-3 §4.1 and §4.2's `[ <counter-name> <integer>? ]+`: the name as written (in mraw) and
+   its <integer>, LXB_CSS_VALUE__INTEGER clamped to a 32-bit signed integer, or LXB_CSS_VALUE__MATH. An omitted
+   <integer> is stored as the property's default (0, or 1 for counter-increment), which is how Chrome 155
+   serializes the specified value (`c` reads `c 0`). */
+typedef struct {
+    lexbor_str_t                 name;
+    lxb_css_value_integer_type_t value;
+}
+lxb_css_property_counter_t;
+
+/* counter-reset, counter-increment and counter-set: `none`, a CSS-wide keyword, or LXB_CSS_VALUE__LIST with
+   `length` items in mraw, in the order written (a repeated name is kept: §4.1 honours the last, §4.2 all). */
+typedef struct {
+    lxb_css_value_type_t        type;
+    lxb_css_property_counter_t *items;
+    size_t                      length;
+}
+lxb_css_property_counter_list_t;
+
+typedef lxb_css_property_counter_list_t lxb_css_property_counter_reset_t;
+typedef lxb_css_property_counter_list_t lxb_css_property_counter_increment_t;
+typedef lxb_css_property_counter_list_t lxb_css_property_counter_set_t;
+
 /* css-transforms-2 §9 "The perspective-origin Property": a CSS-wide keyword, or LXB_CSS_VALUE__POSITION with
    `position`. */
 typedef struct {
@@ -2145,6 +2168,45 @@ lxb_css_property_content_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_content_serialize(const void *style,
                                    lexbor_serialize_cb_f cb, void *ctx);
+
+/* Counter-reset. */
+
+LXB_API void *
+lxb_css_property_counter_reset_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_counter_reset_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_counter_reset_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+/* Counter-increment. */
+
+LXB_API void *
+lxb_css_property_counter_increment_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_counter_increment_destroy(lxb_css_memory_t *memory,
+                                           void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_counter_increment_serialize(const void *style,
+                                             lexbor_serialize_cb_f cb, void *ctx);
+
+/* Counter-set. */
+
+LXB_API void *
+lxb_css_property_counter_set_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_counter_set_destroy(lxb_css_memory_t *memory,
+                                     void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_counter_set_serialize(const void *style,
+                                       lexbor_serialize_cb_f cb, void *ctx);
 
 /* Perspective-origin. */
 

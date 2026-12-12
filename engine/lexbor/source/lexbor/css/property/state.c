@@ -6988,6 +6988,135 @@ lxb_css_property_state_content(lxb_css_parser_t *parser,
     }
 }
 
+/* css-lists-3 §4.1 "Creating Counters: the counter-reset property" and §4.2 "Manipulating Counter Values: the
+   counter-increment and counter-set properties": `[ <counter-name> <integer>? ]+ | none`, an omitted <integer>
+   stored as `dflt`. A <counter-name> is a <custom-ident> that "cannot match the keyword none" (§4). Chrome
+   155.0.8059.84 departs where a page observes it, and is followed (css15-chrome/ctr1-chrome155.txt and
+   css16-chrome/ctr2-chrome155.txt in the lane scratchpad): §4.1's reversed() is refused, a literal <integer>
+   (CSS Syntax §4.3.3's integer type flag, so `2.0` and `1e1` are refused) is clamped to a 32-bit signed integer,
+   and a math function in the <integer> context is kept. */
+static bool
+lxb_css_property_state_counter_list(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                    lxb_css_property_counter_list_t *list, long dflt)
+{
+    size_t cap = 0;
+    double num;
+    void *grown;
+    lexbor_str_t name;
+    lxb_css_value_type_t type;
+    lxb_css_property_counter_t *item;
+
+    type = lxb_css_property_state_css_wide(token);
+    if (type == LXB_CSS_VALUE__UNDEF && token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+        && lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length) == LXB_CSS_VALUE_NONE)
+    {
+        type = LXB_CSS_VALUE_NONE;
+    }
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        list->type = type;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    list->type = LXB_CSS_VALUE__LIST;
+    list->items = NULL;
+    list->length = 0;
+
+    for (;;) {
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        name = lxb_css_property_state_token_str(lxb_css_syntax_token_ident(token));
+        if (lxb_css_property_state_custom_ident_excluded(&name)
+            || (name.length == 4 && lexbor_str_data_ncasecmp(name.data, (const lxb_char_t *) "none", 4)))
+        {
+            return lxb_css_parser_failed(parser);
+        }
+
+        if (list->length == cap) {
+            cap = cap ? cap * 2 : 4;
+            grown = list->items == NULL
+                    ? lexbor_mraw_alloc(parser->memory->mraw, cap * sizeof(*list->items))
+                    : lexbor_mraw_realloc(parser->memory->mraw, list->items, cap * sizeof(*list->items));
+            if (grown == NULL) {
+                return lxb_css_parser_memory_fail(parser);
+            }
+
+            list->items = grown;
+        }
+
+        item = &list->items[list->length++];
+        memset(item, 0, sizeof(*item));
+        if (!lxb_css_property_state_content_str(parser, &item->name, name.data, name.length)) {
+            return lxb_css_parser_memory_fail(parser);
+        }
+
+        item->value.type = LXB_CSS_VALUE__INTEGER;
+        item->value.integer.num = dflt;
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+
+        if (token->type == LXB_CSS_SYNTAX_TOKEN_NUMBER) {
+            if (lxb_css_syntax_token_number(token)->is_float) {
+                return lxb_css_parser_failed(parser);
+            }
+
+            num = lxb_css_syntax_token_number(token)->num;
+            item->value.integer.num = num >= 2147483647.0 ? 2147483647L
+                                      : num <= -2147483648.0 ? -2147483648L : (long) num;
+
+            lxb_css_syntax_parser_consume(parser);
+            token = lxb_css_syntax_parser_token_wo_ws(parser);
+            lxb_css_property_state_check_token(parser, token);
+        }
+        else if (token->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION) {
+            item->value.math = lxb_css_property_state_math(parser, token, LXB_CSS_MATH_PRODUCTION_INTEGER);
+            if (item->value.math == NULL) {
+                return lxb_css_parser_failed(parser);
+            }
+
+            item->value.type = LXB_CSS_VALUE__MATH;
+            token = lxb_css_syntax_parser_token_wo_ws(parser);
+            lxb_css_property_state_check_token(parser, token);
+        }
+
+        if (token->type == LXB_CSS_SYNTAX_TOKEN__END) {
+            return lxb_css_parser_success(parser);
+        }
+    }
+}
+
+bool
+lxb_css_property_state_counter_reset(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_counter_list(parser, token, declar->u.counter_reset, 0);
+}
+
+bool
+lxb_css_property_state_counter_increment(lxb_css_parser_t *parser,
+                                         const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_counter_list(parser, token, declar->u.counter_increment, 1);
+}
+
+bool
+lxb_css_property_state_counter_set(lxb_css_parser_t *parser,
+                                   const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_counter_list(parser, token, declar->u.counter_set, 0);
+}
+
 /* CSS Gaps 1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties": one gap, `normal |
    <length-percentage [0,∞]>`, consumed into `gap`. §2.1 also admits <line-width>, which Chrome 155 refuses in
    all four names, so this does too. A negative literal is refused; a math function's range is checked on its

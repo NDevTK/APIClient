@@ -167,6 +167,32 @@ static const char HTML_CSS[] =
     "ne,normal,none|true,counter(c, none),counter(c, none),counter(c, none),none|true,counter(C),counter("
     "C),counter(C),none|true,\"a\" counter(c) \"b\" \"c\",\"a\" counter(c) \"bc\",\"a\" counter(c) \"bc\",none|false,,n"
     "one,normal,none' ? 'CSSCONTENTOK' : 'CSSCONTENTBAD:' + cnv));</script>"
+    /* css-lists-3 §4.1 and §4.2's counter-reset, counter-increment and counter-set: their grammar (CSS.supports
+       and the specified serialization) and their computed value. The expected string is Chrome 155.0.8059.84's
+       for this page (css16-chrome/fxctr1.html in the lane scratchpad). */
+    "<p id=ctrp>x</p><script> var ctp = document.getElementById('ctrp'), cto = [], cts = document.createE"
+    "lement('style'); document.head.appendChild(cts); ['counter-reset','counter-increment','counter-set']"
+    ".forEach(function (pr) { ['none','c','c 2','c -3 d','c d 4','reversed(c)','c 2.5','c calc(1 + 2)','n"
+    "one c','c c','C','inherit','list-item 3','0','c +4','default','auto 1','c 2.0','c 1e1','c 9999999999"
+    "9','c calc(1.5)','c calc(-1.5)','c calc(1/0)','c, d','\\\\31 x','c none'].forEach(function (v) { cts"
+    ".textContent = '#ctrp { ' + pr + ': ' + v + ' }'; cto.push(CSS.supports(pr, v) + ',' + cts.sheet.css"
+    "Rules[0].style.getPropertyValue(pr) + ',' + getComputedStyle(ctp).getPropertyValue(pr)); }); }); var"
+    " ctv = cto.join('|'); fetch('/api/csscounter?v=' + (ctv === 'true,none,none|true,c 0,c 0|true,c 2,c "
+    "2|true,c -3 d 0,c -3 d 0|true,c 0 d 4,c 0 d 4|false,,none|false,,none|true,c calc(3),c 3|false,,none"
+    "|true,c 0 c 0,c 0 c 0|true,C 0,C 0|true,inherit,none|true,list-item 3,list-item 3|false,,none|true,c"
+    " 4,c 4|false,,none|true,auto 1,auto 1|false,,none|false,,none|true,c 2147483647,c 2147483647|true,c "
+    "calc(1.5),c 2|true,c calc(-1.5),c -1|true,c calc(infinity),c 2147483647|false,,none|true,\\\\31 x 0,"
+    "\\\\31 x 0|false,,none|true,none,none|true,c 1,c 1|true,c 2,c 2|true,c -3 d 1,c -3 d 1|true,c 1 d 4,"
+    "c 1 d 4|false,,none|false,,none|true,c calc(3),c 3|false,,none|true,c 1 c 1,c 1 c 1|true,C 1,C 1|tru"
+    "e,inherit,none|true,list-item 3,list-item 3|false,,none|true,c 4,c 4|false,,none|true,auto 1,auto 1|"
+    "false,,none|false,,none|true,c 2147483647,c 2147483647|true,c calc(1.5),c 2|true,c calc(-1.5),c -1|t"
+    "rue,c calc(infinity),c 2147483647|false,,none|true,\\\\31 x 1,\\\\31 x 1|false,,none|true,none,none|"
+    "true,c 0,c 0|true,c 2,c 2|true,c -3 d 0,c -3 d 0|true,c 0 d 4,c 0 d 4|false,,none|false,,none|true,c"
+    " calc(3),c 3|false,,none|true,c 0 c 0,c 0 c 0|true,C 0,C 0|true,inherit,none|true,list-item 3,list-i"
+    "tem 3|false,,none|true,c 4,c 4|false,,none|true,auto 1,auto 1|false,,none|false,,none|true,c 2147483"
+    "647,c 2147483647|true,c calc(1.5),c 2|true,c calc(-1.5),c -1|true,c calc(infinity),c 2147483647|fals"
+    "e,,none|true,\\\\31 x 0,\\\\31 x 0|false,,none' ? 'CSSCOUNTEROK' : 'CSSCOUNTERBAD:' + ctv));</script"
+    ">"
     /* ---- CSS Compatibility Standard §3.1 "CSS At-rules": the `-webkit-` prefixed at-rules "must be supported as
        aliases of the corresponding unprefixed at-rules" — a NAME RESOLUTION: the same interface, `type`,
        `<keyframes-name>` grammar and body, and the one thing that differs.

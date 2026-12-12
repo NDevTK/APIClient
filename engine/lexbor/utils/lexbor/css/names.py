@@ -374,6 +374,13 @@ styles = {
     # accepts: <string>, <url>, counter(), counters() and the four quote keywords.
     "content": {"values": ["normal", "none", "open-quote", "close-quote", "no-open-quote", "no-close-quote", "counter", "counters", "_string", "_url", "_list"], "initial": "&(lxb_css_property_content_t) {.type = LXB_CSS_VALUE_NORMAL}"},
 
+    # css-lists-3 §4.1 "Creating Counters: the counter-reset property" and §4.2 "Manipulating Counter Values: the
+    # counter-increment and counter-set properties": `[ <counter-name> <integer>? ]+ | none`, without §4.1's
+    # reversed(), which Chrome 155 refuses (css15-chrome/ctr1-chrome155.txt).
+    "counter-reset": {"values": ["none", "_list"], "initial": "&(lxb_css_property_counter_reset_t) {.type = LXB_CSS_VALUE_NONE}"},
+    "counter-increment": {"values": ["none", "_list"], "initial": "&(lxb_css_property_counter_increment_t) {.type = LXB_CSS_VALUE_NONE}"},
+    "counter-set": {"values": ["none", "_list"], "initial": "&(lxb_css_property_counter_set_t) {.type = LXB_CSS_VALUE_NONE}"},
+
     # https://drafts.csswg.org/css-overflow/
 
     # css-overflow-3 §3.1 "Managing Overflow: the overflow-x, overflow-y, and overflow properties": `overlay`

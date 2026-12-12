@@ -199,6 +199,9 @@ typedef enum {
     X(LIST_STYLE_TYPE,     "list-style-type",     LXB_CSS_PROPERTY_LIST_STYLE_TYPE, TEXT, ALL, UNTYPED)           \
     X(LIST_STYLE_IMAGE,    "list-style-image",    LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(CONTENT,             "content",             LXB_CSS_PROPERTY_CONTENT,        TEXT, ALL, UNTYPED)            \
+    X(COUNTER_RESET,       "counter-reset",       LXB_CSS_PROPERTY_COUNTER_RESET,  TEXT, ALL, UNTYPED)            \
+    X(COUNTER_INCREMENT,   "counter-increment",   LXB_CSS_PROPERTY_COUNTER_INCREMENT, TEXT, ALL, UNTYPED)         \
+    X(COUNTER_SET,         "counter-set",         LXB_CSS_PROPERTY_COUNTER_SET,    TEXT, ALL, UNTYPED)            \
     X(FONT_FAMILY,         "font-family",         LXB_CSS_PROPERTY_FONT_FAMILY,    TEXT, ALL, UNTYPED)            \
     X(FONT_WEIGHT,         "font-weight",         LXB_CSS_PROPERTY_FONT_WEIGHT,    TEXT, ALL, UNTYPED)            \
     X(FONT_STYLE,          "font-style",          LXB_CSS_PROPERTY_FONT_STYLE,     TEXT, ALL, UNTYPED)            \

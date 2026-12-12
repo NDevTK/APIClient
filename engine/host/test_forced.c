@@ -38463,6 +38463,8 @@ TF_UNIT void probes_css(const char *js, Probe *tab, int *n) {
     int cssgcspseudo_tt = strstr(js, "GCSPSEUDOOK") != NULL;
     /* CSS Generated Content 3 §1's `content`: grammar, specified serialization and computed value. */
     int csscontent_tt = strstr(js, "CSSCONTENTOK") != NULL;
+    /* css-lists-3 §4.1 and §4.2's counter properties: grammar, specified serialization and computed value. */
+    int csscounter_tt = strstr(js, "CSSCOUNTEROK") != NULL;
     const Probe rows[] = {
         { "cssprop", cssprop_tt, "/api/cssprop?", SESS_EXPLORE, cssprop_why },
         { "cssprop-text", csspropText_tt, "/api/csspropText", SESS_EXPLORE, csspropText_why },
@@ -38476,6 +38478,7 @@ TF_UNIT void probes_css(const char *js, Probe *tab, int *n) {
         { "css-pseudo-element-selector", csspseudoel_tt, "/api/csspseudoel", SESS_EXPLORE },
         { "css-pseudo-element-computed-style", cssgcspseudo_tt, "/api/cssgcspseudo", SESS_EXPLORE },
         { "css-content-property", csscontent_tt, "/api/csscontent", SESS_EXPLORE },
+        { "css-counter-properties", csscounter_tt, "/api/csscounter", SESS_EXPLORE },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

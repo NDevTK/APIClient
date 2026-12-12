@@ -239,6 +239,9 @@ struct lxb_css_rule_declaration {
         lxb_css_property_color_scheme_t          *color_scheme;
         lxb_css_property_list_style_type_t       *list_style_type;
         lxb_css_property_content_t               *content;
+        lxb_css_property_counter_reset_t         *counter_reset;
+        lxb_css_property_counter_increment_t     *counter_increment;
+        lxb_css_property_counter_set_t           *counter_set;
         lxb_css_property_perspective_origin_t    *perspective_origin;
         lxb_css_property_background_position_t   *background_position;
         void                                     *user;

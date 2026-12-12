@@ -3356,6 +3356,58 @@ static char *computed_content(lxb_dom_element_t *el, char *spec)
     return out;
 }
 
+/* css-lists-3 §4.1 and §4.2's counter-reset, counter-increment and counter-set: `Computed value: the keyword none
+   or a list, each item an identifier ... paired with an integer`. A math function in the <integer> context
+   resolves here (css-values-4 §10.9: "the value is rounded to the nearest integer as it resolves") and is
+   clamped as Chrome 155.0.8059.84 clamps a literal, to a 32-bit signed integer, an infinity to its end
+   (css16-chrome/ctr2-chrome155.txt in the lane scratchpad: `c calc(1/0)` computes to `c 2147483647`).
+   CONSUMES `spec`. */
+static char *computed_counter_list(lxb_dom_element_t *el, CssPropertyId id, char *spec)
+{
+    const lxb_css_rule_declaration_t *d;
+    lxb_css_property_counter_list_t out;
+    const lxb_css_property_counter_list_t *c;
+    CssValueParse vp;
+    char *text;
+    size_t i;
+
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, css_property_lexbor_id(id), spec, strlen(spec));
+    DCHECKF(d != NULL, "`%s: %s` is a specified value its own registry row does not parse back",
+            css_property_name(id), spec);
+    c = d != NULL ? (const lxb_css_property_counter_list_t *)d->u.user : NULL;
+    if (c == NULL || c->type != LXB_CSS_VALUE__LIST) {
+        css_value_parse_end(&vp);
+        return spec;
+    }
+    out = *c;
+    out.items = lexbor_calloc(c->length, sizeof *out.items);
+    CHECK(out.items != NULL, "css: OOM computing a counter property");
+    for (i = 0; i < c->length; i++) {
+        out.items[i] = c->items[i];
+        if (c->items[i].value.type == LXB_CSS_VALUE__MATH) {
+            CssCvFontCtx slot;
+            CssFontMetrics font = css_cv_font_metrics(&slot, el, css_property_name(id));
+            CssLengthMathLeaves leaves = { css_cv_realm(el), &font };
+            CssMathResolver res = { css_length_math_leaf, &leaves, leaves.realm };
+            CssMathValue v;
+            double n = 0.0;
+
+            if (css_math_eval_tree(c->items[i].value.math, &res, LXB_CSS_MATH_PRODUCTION_INTEGER, &v)) n = v.num.px;
+            else DFAILF("`%s: %s`: an <integer> math function lexbor typed does not evaluate as one",
+                        css_property_name(id), spec);
+            out.items[i].value.type = LXB_CSS_VALUE__INTEGER;
+            out.items[i].value.integer.num = n >= 2147483647.0 ? 2147483647L
+                                             : n <= -2147483648.0 ? -2147483648L : (long)n;
+        }
+    }
+    text = css_value_parse_serialize(&vp, &out, css_property_lexbor_id(id));
+    free(out.items);
+    css_value_parse_end(&vp);
+    free(spec);
+    return text;
+}
+
 /* css-lists-3 §3.3 "Image Markers: the list-style-image property": `Computed value: the keyword none or the
    computed <image>`. CSSOM §9 puts the property under "Any other property", so this is also its resolved value.
    CONSUMES `spec`. */
@@ -3727,6 +3779,10 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
         return computed_font_family(el, spec);
     case CSS_PROPERTY_CONTENT:
         return computed_content(el, spec);
+    case CSS_PROPERTY_COUNTER_RESET:
+    case CSS_PROPERTY_COUNTER_INCREMENT:
+    case CSS_PROPERTY_COUNTER_SET:
+        return computed_counter_list(el, id, spec);
     /* `float` (CSS2 §9.5.1) states "Computed value: as specified", and a keyword has no absolutization to do —
        so the specified value IS the answer here rather than a stand-in for one. css-text-3's `white-space`
        carries the same line ("Computed value: specified keyword") and is asked for by CSS 2.1 §9.2.2.1's

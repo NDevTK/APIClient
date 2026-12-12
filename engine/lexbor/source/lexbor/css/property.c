@@ -4637,6 +4637,109 @@ lxb_css_property_content_serialize(const void *style,
     return LXB_STATUS_OK;
 }
 
+/* Counter-reset, counter-increment and counter-set: css-lists-3 §4.1 and §4.2, one list type. */
+
+static void *
+lxb_css_property_counter_list_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_counter_list_t));
+}
+
+/* CSSOM §6.7.2 "Serializing CSS Values"' space-separated list, each item its name as an identifier and its
+   <integer>, which Chrome 155 always writes (css15-chrome/ctr1-chrome155.txt: `c d 4` reads `c 0 d 4`). */
+static lxb_status_t
+lxb_css_property_counter_list_serialize(const void *style,
+                                        lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    const lxb_css_property_counter_list_t *list = style;
+    size_t i;
+
+    if (list->type != LXB_CSS_VALUE__LIST) {
+        return lxb_css_value_serialize(list->type, cb, ctx);
+    }
+
+    for (i = 0; i < list->length; i++) {
+        if (i != 0) {
+            lexbor_serialize_write(cb, " ", 1, ctx, status);
+        }
+
+        status = lxb_css_serialize_identifier(list->items[i].name.data, list->items[i].name.length, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+
+        lexbor_serialize_write(cb, " ", 1, ctx, status);
+
+        status = lxb_css_value_integer_type_sr(&list->items[i].value, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    return LXB_STATUS_OK;
+}
+
+void *
+lxb_css_property_counter_reset_create(lxb_css_memory_t *memory)
+{
+    return lxb_css_property_counter_list_create(memory);
+}
+
+void *
+lxb_css_property_counter_reset_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_counter_reset_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_counter_list_serialize(style, cb, ctx);
+}
+
+void *
+lxb_css_property_counter_increment_create(lxb_css_memory_t *memory)
+{
+    return lxb_css_property_counter_list_create(memory);
+}
+
+void *
+lxb_css_property_counter_increment_destroy(lxb_css_memory_t *memory,
+                                           void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_counter_increment_serialize(const void *style,
+                                             lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_counter_list_serialize(style, cb, ctx);
+}
+
+void *
+lxb_css_property_counter_set_create(lxb_css_memory_t *memory)
+{
+    return lxb_css_property_counter_list_create(memory);
+}
+
+void *
+lxb_css_property_counter_set_destroy(lxb_css_memory_t *memory,
+                                     void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_counter_set_serialize(const void *style,
+                                       lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_counter_list_serialize(style, cb, ctx);
+}
+
 /* Perspective-origin: css-transforms-2 §9, `<position>`. */
 
 void *

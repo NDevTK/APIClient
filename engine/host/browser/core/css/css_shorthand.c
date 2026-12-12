@@ -2814,6 +2814,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "z-index",
         /* CSS Generated Content 3 §1's `content` is declared standalone; no shorthand sets it. */
         "content",
+        /* css-lists-3 §4.1 and §4.2's counter properties are declared standalone; no shorthand sets them. */
+        "counter-reset", "counter-increment", "counter-set",
     };
     unsigned i;
 
