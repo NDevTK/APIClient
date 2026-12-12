@@ -24,6 +24,7 @@ pub mod parsed_certificate;
 pub mod parser;
 pub mod signature_algorithm;
 pub mod string_util;
+pub mod trust_store;
 pub mod verify_name_match;
 pub mod verify_signed_data;
 

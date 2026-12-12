@@ -273,6 +273,20 @@ impl<'a> Cbs<'a> {
     }
 }
 
+impl Cbs<'_> {
+    /// CBS_asn1_relative_oid_to_text (through CBB_add_asn1_relative_oid_from_der_to_text): a RELATIVE-OID's
+    /// contents (X.690 §8.20) in dotted decimal, every component as it is, with no first-arc split; None if it
+    /// is empty, or a component is not minimal, overflows or is cut short.
+    pub fn asn1_relative_oid_to_text(&self) -> Option<String> {
+        let mut copy = *self;
+        let mut text = copy.get_asn1_oid_component()?.to_string();
+        while !copy.is_empty() {
+            text += &format!(".{}", copy.get_asn1_oid_component()?);
+        }
+        Some(text)
+    }
+}
+
 /// unicode.cc's is_valid_code_point: a Unicode scalar value (Unicode 15.0.0 §3.4 D9, §3.2 C1) that is not a
 /// noncharacter (§3.4 D14): U+FDD0..U+FDEF and the last two of every plane are refused, as BoringSSL's APIs are
 /// meant for open interchange such as ASN.1. CBB_add_utf8 encodes what this accepts as `char` does.
@@ -397,6 +411,22 @@ impl Cbb {
         self.bytes.extend_from_slice(&child.bytes);
     }
 
+    /// CBB_add_asn1_uint64: `value` as a DER INTEGER, minimal, with a leading zero octet where its high bit
+    /// would otherwise read as a sign.
+    pub fn add_asn1_uint64(&mut self, value: u64) {
+        self.add_asn1(CBS_ASN1_INTEGER, |child| {
+            let bytes = value.to_be_bytes();
+            let first = bytes
+                .iter()
+                .position(|&b| b != 0)
+                .unwrap_or(bytes.len() - 1);
+            if bytes[first] & 0x80 != 0 {
+                child.add_u8(0);
+            }
+            child.add_bytes(&bytes[first..]);
+        });
+    }
+
     /// add_base128_integer: `v` big-endian in base 128, the high bit set on every byte but the last; zero is
     /// one byte.
     fn add_base128_integer(&mut self, v: u64) {
@@ -445,6 +475,75 @@ impl Cbb {
 #[cfg(test)]
 mod tests {
     use super::{Cbb, Cbs};
+
+    /// crypto/bytestring/bytestring_test.cc's CBSTest.ASN1Uint64, its CBB_add_asn1_uint64 half: kASN1Uint64Tests.
+    #[test]
+    fn add_asn1_uint64() {
+        let tests: [(u64, &[u8]); 7] = [
+            (0, b"\x02\x01\x00"),
+            (1, b"\x02\x01\x01"),
+            (127, b"\x02\x01\x7f"),
+            (128, b"\x02\x02\x00\x80"),
+            (0xdeadbeef, b"\x02\x05\x00\xde\xad\xbe\xef"),
+            (
+                0x0102030405060708,
+                b"\x02\x08\x01\x02\x03\x04\x05\x06\x07\x08",
+            ),
+            (u64::MAX, b"\x02\x09\x00\xff\xff\xff\xff\xff\xff\xff\xff"),
+        ];
+        for (value, encoding) in tests {
+            let mut cbb = Cbb::new();
+            cbb.add_asn1_uint64(value);
+            assert_eq!(cbb.into_bytes(), encoding, "{value}");
+        }
+    }
+
+    /// CBBTest.AddRelativeOIDFromText, its CBS_asn1_relative_oid_to_text half: kValidOIDs and kInvalidDER.
+    #[test]
+    fn asn1_relative_oid_to_text() {
+        let valid: [(&str, &[u8]); 8] = [
+            ("0", &[0x00]),
+            ("128", &[0x81, 0x00]),
+            ("128.129", &[0x81, 0x00, 0x81, 0x01]),
+            ("0.2.3.4", &[0x0, 0x2, 0x3, 0x4]),
+            ("1.2.3.4", &[0x1, 0x2, 0x3, 0x4]),
+            ("127.2.3.4", &[0x7f, 0x2, 0x3, 0x4]),
+            (
+                "1.2.840.113554.4.1.72585",
+                &[
+                    0x1, 0x2, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x04, 0x01, 0x84, 0xb7, 0x09,
+                ],
+            ),
+            (
+                "1.2.18446744073709551615",
+                &[
+                    0x1, 0x2, 0x81, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,
+                ],
+            ),
+        ];
+        for (text, der) in valid {
+            assert_eq!(
+                Cbs::new(der).asn1_relative_oid_to_text().as_deref(),
+                Some(text)
+            );
+        }
+        let invalid: [&[u8]; 4] = [
+            &[],
+            &[0x80, 0x01],
+            &[0x83],
+            &[
+                0x86, 0x48, 0x86, 0xf7, 0x12, 0x04, 0x01, 0x84, 0xb7, 0x09, 0x82, 0x80, 0x80, 0x80,
+                0x80, 0x80, 0x80, 0x80, 0x80, 0x00,
+            ],
+        ];
+        for der in invalid {
+            assert_eq!(
+                Cbs::new(der).asn1_relative_oid_to_text(),
+                None,
+                "{der:02x?}"
+            );
+        }
+    }
 
     #[test]
     fn reads() {

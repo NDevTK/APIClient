@@ -140,3 +140,10 @@ path = "fuzz_targets/merkle_tree.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "mtc_anchor"
+path = "fuzz_targets/mtc_anchor.rs"
+test = false
+doc = false
+bench = false
