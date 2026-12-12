@@ -2,9 +2,12 @@
 //! per BoringSSL file and named as it is (docs/net-stack-verify-design.md §3). der::Input is a byte slice here,
 //! its comparisons and string views the slice's own.
 //!
-//! Named residual. Not covered: path building (the design's step 3) and Chrome's net/cert layer above it.
-//! Next diff: path_builder with trust_store_in_memory and cert_issuer_source_static. Its absence shows as the network process having no verifier to ask, so a
-//! handshake's certificate wait is answered only by test code.
+//! Named residual. Not covered: Chrome's net/cert layer above the path builder (the design's steps 4 to 8),
+//! including CertVerifyProcBuiltin's 60 s kMaxVerificationTime, which its delegate's IsDeadlineExpired reads
+//! from the wall clock and which is reproduced only as the iteration limit's count. Next diff: the rest of
+//! path_builder_unittest, with PathBuilderMTCPlants04Test as VerifyMTC's oracle, then CertVerifyProcBuiltin.
+//! Its absence shows as the network process having no verifier to ask, so a handshake's certificate wait is
+//! answered only by test code; and a chain Chrome abandons at the deadline (kDeadlineExceeded) is searched on.
 
 pub mod cert_error_id;
 pub mod cert_error_params;
@@ -23,6 +26,7 @@ pub mod parse_name;
 pub mod parse_values;
 pub mod parsed_certificate;
 pub mod parser;
+pub mod path_builder;
 pub mod signature_algorithm;
 pub mod simple_path_builder_delegate;
 pub mod string_util;
@@ -30,6 +34,7 @@ pub mod trust_store;
 pub mod trust_store_collection;
 pub mod trust_store_in_memory;
 pub mod verify_certificate_chain;
+pub mod verify_error;
 pub mod verify_name_match;
 pub mod verify_signed_data;
 
@@ -38,8 +43,14 @@ mod mock_signature_verify_cache;
 #[cfg(test)]
 mod nist_pkits_unittest;
 #[cfg(test)]
+mod path_builder_unittest;
+#[cfg(test)]
+mod path_builder_verify_certificate_chain_unittest;
+#[cfg(test)]
 mod pem;
 #[cfg(test)]
 mod test_helpers;
 #[cfg(test)]
 mod verify_certificate_chain_pkits_unittest;
+#[cfg(test)]
+mod verify_certificate_chain_typed_unittest;

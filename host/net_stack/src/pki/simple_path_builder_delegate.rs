@@ -2,15 +2,12 @@
 //! chain. RSA keys of at least a minimum modulus length; RSA PKCS#1, RSASSA-PSS, ECDSA and ML-DSA signatures,
 //! SHA-1 ones only under DigestPolicy::WeakAllowSha1; ECDSA on P-256, P-384 and P-521; no cache, no debug
 //! log, no precertificates, no additional MTC cosigners and no cosigner requirement.
-//!
-//! Named residual. Not covered: the CertPathBuilderDelegate half, CheckPathAfterVerification and
-//! IsDeadlineExpired, both no-ops in BoringSSL. Next diff: path_builder (the design's step 3), which defines
-//! that trait. Its absence shows as this delegate serving verify_certificate_chain only, with no path builder
-//! to ask.
+//! As a CertPathBuilderDelegate it checks nothing after verification and has no deadline.
 
 use super::cert_error_id::CertErrorId;
 use super::cert_error_params::create_cert_error_params_2_size_t;
 use super::cert_errors::CertErrors;
+use super::path_builder::{CertPathBuilder, CertPathBuilderDelegate, CertPathBuilderResultPath};
 use super::signature_algorithm::SignatureAlgorithm;
 use super::trust_store::MtcAnchor;
 use super::verify_certificate_chain::{MtcCosigner, VerifyCertificateChainDelegate};
@@ -134,6 +131,19 @@ impl VerifyCertificateChainDelegate for SimplePathBuilderDelegate {
     }
 
     fn debug_log(&mut self, _msg: &str) {}
+}
+
+impl CertPathBuilderDelegate for SimplePathBuilderDelegate {
+    fn check_path_after_verification(
+        &mut self,
+        _path_builder: &CertPathBuilder<'_>,
+        _path: &mut CertPathBuilderResultPath,
+    ) {
+    }
+
+    fn is_deadline_expired(&mut self) -> bool {
+        false
+    }
 }
 
 /// pki/simple_path_builder_delegate_unittest.cc at b780f192.

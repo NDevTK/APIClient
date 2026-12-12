@@ -154,3 +154,10 @@ path = "fuzz_targets/verify_certificate_chain.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "path_builder"
+path = "fuzz_targets/path_builder.rs"
+test = false
+doc = false
+bench = false

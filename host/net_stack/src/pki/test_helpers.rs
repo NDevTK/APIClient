@@ -216,6 +216,27 @@ pub struct VerifyCertChainTest {
     pub digest_policy: DigestPolicy,
 }
 
+impl VerifyCertChainTest {
+    /// HasHighSeverityErrors: the expected errors hold an "ERROR: " line, CertError::ToDebugString's prefix for
+    /// a high-severity error, which the check below confirms.
+    pub fn has_high_severity_errors(&self) -> bool {
+        use super::cert_error_id::CertErrorId;
+        use super::cert_errors::{CertError, Severity};
+        static UNUSED: CertErrorId = CertErrorId::new("unused");
+        let error = |severity| CertError {
+            severity,
+            id: &UNUSED,
+            params: None,
+        };
+        assert_eq!("ERROR: unused\n", error(Severity::High).to_debug_string());
+        assert_eq!(
+            "WARNING: unused\n",
+            error(Severity::Warning).to_debug_string()
+        );
+        self.expected_errors.contains("ERROR: ")
+    }
+}
+
 /// GetValue: the rest of `line` after `prefix`, which a file states once.
 fn get_value<'l>(prefix: &str, line: &'l str, has_value: &mut bool) -> Option<&'l str> {
     let value = line.strip_prefix(prefix)?;
