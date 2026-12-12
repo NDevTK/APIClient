@@ -13830,6 +13830,11 @@ char *concolic_shape_spell(JSValueConst v, unsigned char **mask)
 
     if (!c) { *mask = NULL; return NULL; }
     n = spell_len(c);
+    /* Named residual: the address is spelled whole. Not covered: an address derived from a value doubled in a
+       loop without end spells more than the host's size type, and this CHECK stops the engine. Next diff:
+       endpoint.c lists an address's page pairs and segments over the kept operands, once per distinct leaf
+       with its multiplicity, so no consumer spells it whole. How its absence shows: this CHECK on a page that
+       sends a request whose address such a loop built. */
     CHECK(n < SIZE_MAX, "concolic: a spelling longer than the host's size type was asked for whole");
     *mask = reclaim_calloc(n + 1, 1);
     CHECK(*mask, "concolic: OOM marking which bytes of a spelling an unknown spells");
