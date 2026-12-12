@@ -11197,7 +11197,7 @@ int engine_running_javascript_url_holding(const char *s, size_t n) {
     const Flow *f = flow_running();
     const DynBody *b;
 
-    if (!f || flow_dyn_kind(f) != DYN_JAVASCRIPT_URL) return 0;
+    if (!f || (flow_dyn_kind(f) != DYN_JAVASCRIPT_URL && flow_dyn_kind(f) != DYN_JAVASCRIPT_URL_INSERTED)) return 0;
     b = f->dyn[f->script_i];
     return memmem(dyn_body_text(b), dyn_body_len(b), s, n) != NULL;
 }
@@ -11212,10 +11212,10 @@ int engine_running_javascript_url_holding(const char *s, size_t n) {
    `body_n` is step 3's answer: "Let scriptSource be the UTF-8 decoding of the percent-decoding of
    encodedScriptSource" reaches all 256 byte values, so `javascript:a=%00` has a U+0000, which ECMAScript §11.1
    Source Text permits. */
-void engine_queue_javascript_url(uint32_t doc, const char *body, size_t body_n) {
+void engine_queue_javascript_url(uint32_t doc, const char *body, size_t body_n, bool initial_insertion) {
     /* Classic: step 6 says "creating a classic script". */
-    engine_queue(doc, body, body_n, DYN_JAVASCRIPT_URL, SCRIPT_TYPE_CLASSIC, NULL,
-                 TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);
+    engine_queue(doc, body, body_n, initial_insertion ? DYN_JAVASCRIPT_URL_INSERTED : DYN_JAVASCRIPT_URL,
+                 SCRIPT_TYPE_CLASSIC, NULL, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);
 }
 
 /* A host instrument's program, queued into every live timeline (engine.h). Nothing runs inside this call: it is
@@ -14971,7 +14971,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
                active document. Every other completion is step 10's null, the ordinary `javascript:doThing()`,
                finished here. This is the only place the value exists, so the condition is asked here rather than
                at the row that queued the program. */
-            if (r == 0 && JS_IsString(cv) && flow_dyn_kind(f) == DYN_JAVASCRIPT_URL)
+            /* §7.4.2.3.2 navigate to a javascript: URL's "if newDocument is null" arm, for a navigation of an
+               `<iframe>` inserted with a `javascript:` src (navigable_javascript_url_null). */
+            if (r == 0 && !JS_IsString(cv) && flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED)
+                navigable_javascript_url_null(doc_realm(flow_dyn_doc(f)));
+            if (r == 0 && JS_IsString(cv) &&
+                (flow_dyn_kind(f) == DYN_JAVASCRIPT_URL || flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED))
                 DFAIL("a `javascript:` URL evaluated to a string, which HTML §7.4.2.3.2 step 9 turns into a new "
                       "Document replacing the active one, built from a synthesized `text/html;charset=utf-8` "
                       "response. §7.4's navigate here loads only addresses the host fetches; build a navigate that "

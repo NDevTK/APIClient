@@ -2673,7 +2673,7 @@ static SandboxFlags nav_snapshot_sandbox_flags(JSContext *ctx, JSValueConst prox
 }
 
 static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
-                                 const PostResource *post, const char *referrer_policy)
+                                 const PostResource *post, const char *referrer_policy, bool initial_insertion)
 {
     char *addr = NULL;
     const Origin *origin = NULL;
@@ -2745,17 +2745,11 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
      * rather than for want of the check.
      * STEP 7 IS THE EVALUATION, and steps 9-14's new Document is where the completion value goes — which is
      * the ONE place that value exists, so the string arm crashes by name in solver/engine.c rather than here.
-     * STEP 8 IS THE ARM EVERY PROGRAM WITH A NON-STRING COMPLETION VALUE TAKES, and its INNER step is the one
-     * thing this function cannot answer: "if initialInsertion is true and targetNavigable's active document's
-     * is initial about:blank is true, then run the iframe load event steps given targetNavigable's container".
-     * `initialInsertion` is an optional boolean of §7.4.2.2's navigate that nothing below it carries, and the
-     * only caller that passes true is §4.8.5's post-connection steps ("process the iframe attributes for
-     * insertedNode, with initialInsertion set to true") — an `<iframe>` or `<frame>` whose `src` is already a
-     * `javascript:` URL at the moment it is inserted, which navigable_create refuses outright for a child created
-     * at its destination (its residual names the build). So the branch is
-     * unreachable behind an existing crash rather than skipped, and the diff that creates a child unnavigated owes
-     * this function the parameter in the same breath: without it a markup `javascript:` frame would run its program
-     * and never fire its `load` event, which is a frame whose `onload` never runs and nothing to say why.
+     * Step 8 is the arm every program with a non-String completion value takes: "if initialInsertion is true,
+     * container is non-null, and targetNavigable's active document's is initial about:blank is true", the
+     * iframe load event steps (navigable_javascript_url_null). `initial_insertion` rides the queued program's
+     * row to the completion, and its one true caller is §4.8.5's post-connection steps for an `<iframe>` whose
+     * `src` is a `javascript:` URL at insertion.
      *
      * IT IS WRITTEN ABOVE STEP 15'S ASSERTION AND THE TWO ARMS ARE DISJOINT, which is why the order here does
      * not restate the standard's. Step 15's third conjunct is "url equals navigable's ACTIVE SESSION HISTORY
@@ -2803,7 +2797,7 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
            block cited them for this sentence until the two lists were told apart) — core/html/hyperlink.c
            hands this function a raw `href` attribute value, so `<a href="JavaScript:x()">` reaches here with a
            prefix step 2 would not find and the whole URL would run as the program. */
-        navigable_evaluate_javascript_url(target, addr);
+        navigable_evaluate_javascript_url(target, addr, initial_insertion);
         free(addr);
         return JS_DupValue(ctx, proxy);
     }
@@ -2937,7 +2931,7 @@ static char *nav_event_destination(JSContext *ctx, JSValueConst proxy, const cha
 /* See navigable.h. A caller that is not a machine cannot run the navigate event or ask §7.4.2.4's transient
    activation question, so it is asserted that §7.4.2.2 owes neither. */
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
-                           const PostResource *post, const char *referrer_policy)
+                           const PostResource *post, const char *referrer_policy, bool initial_insertion)
 {
     if (window_proxy_is(proxy) && !window_proxy_is_remote(proxy)) {
         char *addr = nav_event_destination(ctx, proxy, url);
@@ -2954,7 +2948,7 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
            "§7.4.2.4 refused, or needs transient activation for, a navigation whose caller cannot suspend or "
            "observe a refusal. Route the caller through navigable_navigate_begin/_run, as window.open's step 16 "
            "does");
-    return nav_navigate_load(ctx, proxy, url, document_resource, post, referrer_policy);
+    return nav_navigate_load(ctx, proxy, url, document_resource, post, referrer_policy, initial_insertion);
 }
 
 /* See navigable.h. §7.4.2.2 step 6's sandboxing question is asked as navigable_navigate asks it, for the same
@@ -3101,7 +3095,8 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
     if (addr != NULL) tctx = nav_event_owed(ctx, proxy, addr);
     if (tctx == NULL) {
         free(addr);
-        *presult = nav_navigate_load(ctx, proxy, url, document_resource, post, referrer_policy);
+        *presult = nav_navigate_load(ctx, proxy, url, document_resource, post, referrer_policy,
+                                     /*initialInsertion*/ false);
         return false;
     }
     w->proxy = JS_DupValue(ctx, proxy);
@@ -3226,7 +3221,7 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
     CHECK(url != NULL && refpol != NULL, "navigation: OOM reading a navigation's destination");
     post = nav_post_view(ctx, w->resource, &post_view, parts);
     srcdoc = nav_resource_string(ctx, w->resource);
-    *presult = nav_navigate_load(ctx, w->proxy, url, srcdoc, post, refpol);
+    *presult = nav_navigate_load(ctx, w->proxy, url, srcdoc, post, refpol, /*initialInsertion*/ false);
     if (srcdoc != NULL) JS_FreeCString(ctx, srcdoc);
     nav_post_release(ctx, post, parts);
     JS_FreeCString(ctx, refpol);
@@ -3648,7 +3643,7 @@ char *navigable_javascript_url_source(const char *url, size_t *out_n)
 }
 
 /* §7.4.2.3.2's EVALUATE A JAVASCRIPT: URL — see navigable.h for why it is not a load and not a fetch. */
-void navigable_evaluate_javascript_url(JSContext *ctx, const char *url)
+void navigable_evaluate_javascript_url(JSContext *ctx, const char *url, bool initial_insertion)
 {
     size_t n = 0;
     char *source;
@@ -3665,8 +3660,26 @@ void navigable_evaluate_javascript_url(JSContext *ctx, const char *url)
     /* IN THE TARGET NAVIGABLE'S ACTIVE DOCUMENT, which step 5 names as the settings object the script is
        created with. `ctx` is that document's realm — the activation behaviour that reached here ran in it — so
        the program is a program OF that document and is compiled there. */
-    engine_queue_javascript_url(document_doc(ctx), source, n);
+    engine_queue_javascript_url(document_doc(ctx), source, n, initial_insertion);
     free(source);
+}
+
+/* §7.4.2.3.2 navigate to a javascript: URL's "if newDocument is null" arm, for a navigation with initialInsertion
+   true: "Let container be targetNavigable's container. If initialInsertion is true, container is non-null, and
+   targetNavigable's active document's is initial about:blank is true: if container is an iframe element, then run
+   the iframe load event steps given container." `target` is targetNavigable's active document's realm. */
+void navigable_javascript_url_null(JSContext *target)
+{
+    JSValue container = window_proxy_container(target, document_window_proxy(target));
+    JSContext *cctx;
+
+    if (JS_IsObject(container) && session_history_is_initial_about_blank(target) &&
+        iframe_element_is(node_of(container))) {
+        cctx = document_realm_of(node_of(container));
+        DCHECK(cctx != NULL, "an iframe holding a navigable is in a document with no realm");
+        iframe_run_load_event_steps(cctx, container);
+    }
+    JS_FreeValue(target, container);
 }
 
 /* §7.1's RULES FOR CHOOSING A NAVIGABLE, for the four KEYWORD targets — the ones whose leading underscore says
@@ -4174,10 +4187,11 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
        its destination: §4.8.5's child (named residual below) and a noopener traversable, whose new browsing
        context group no document of this agent can reach. §7.4.2.3.2's evaluate-a-`javascript:`-URL needs the
        target's active document's settings object (its step 4), and such a navigable has none yet.
-       Named residual: `<iframe src="javascript:…">` and `open("javascript:…", "_blank", "noopener")` are not
-       covered. The next diff creates a child holding its initial about:blank and navigates it from §4.8.5's
-       process-the-iframe-attributes, with the nested peer arm the load job names. Its absence shows as this
-       DCHECK. */
+       An `<iframe src="javascript:…">` is created holding its initial about:blank and navigated by §4.8.5's
+       process the iframe attributes (core/html/html_iframe.c).
+       Named residual: `open("javascript:…", "_blank", "noopener")` is not covered. The next diff creates that
+       traversable holding its initial about:blank and navigates it, with the nested peer arm the load job names.
+       Its absence shows as this DCHECK. */
     DCHECK(!destination_is_javascript,
            "a navigable created at its destination was given a `javascript:` URL — §7.4.2.3.2 evaluates one in "
            "the target's active document, which a navigable created this way does not have yet. Create it "
@@ -5521,7 +5535,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     if (window_type != WINDOW_TYPE_EXISTING_OR_NONE && !at_destination && !url_is_null && !url_is_unknown &&
         !url_matches_about_blank(ctx, url)) {
         JSValue r = navigable_navigate(ctx, s->result, url, /*documentResource*/ NULL, /*post*/ NULL,
-                                       feat.noreferrer ? "no-referrer" : "");
+                                       feat.noreferrer ? "no-referrer" : "", /*initialInsertion*/ false);
         JS_FreeValue(ctx, s->result);
         s->result = r;
     }

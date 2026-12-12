@@ -3168,6 +3168,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/navxframe.h"
 #include "fixture/navxattr.h"
 #include "fixture/btnact.h"
+#include "fixture/jsframe.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -4277,6 +4278,7 @@ TF_DOCS[] = {
     { "navxframe", HTML_NAVXFRAME },
     { "navxattr", HTML_NAVXATTR },
     { "btnact", HTML_BTNACT },
+    { "jsframe", HTML_JSFRAME },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },
@@ -35264,6 +35266,23 @@ TF_UNIT void probes_btnact(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 5);
 }
 
+/* The row of the `jsframe` document (fixture/jsframe.h): a markup `<iframe src="javascript:…">` runs its program
+   once in its initial about:blank and fires one `load`, as Chrome does. */
+TF_UNIT void probes_jsframe(const char *js, Probe *tab, int *n) {
+    const char *w = NULL; int tt = 1;
+
+    fold_row(&tt, &w, !!strstr(js, "\"/api/jsf-done"),
+             "NOT REACHED: there is no /api/jsf-done record, so the page did not reach its timer");
+    fold_row(&tt, &w, param_value_only(js, "/api/jsf-done", "ran", "1"),
+             "the frame's javascript: URL did not run exactly once");
+    fold_row(&tt, &w, param_value_only(js, "/api/jsf-done", "loads", "1"),
+             "the frame's load event did not fire exactly once — §7.4.2.3.2's null arm runs the iframe load event "
+             "steps for initialInsertion");
+    fold_row(&tt, &w, param_value_only(js, "/api/jsf-done", "href", "about:blank"),
+             "the frame is not showing its initial about:blank");
+    probes_append(tab, n, (Probe[]){ { "jsframe-load", tt, "/api/jsf-done", SESS_EXPLORE, w } }, 1);
+}
+
 /* The row of the `lochashbail` document (fixture/lochashbail.h): HTML §7.2.4's hash setter step 8 over a reply's
    value is a question over the reply, so the observed run navigates as Chrome does with {"hash":"h"} and a
    world where the computed fragment equals the address's bails out as Chrome does with {"hash":""}. */
@@ -42231,6 +42250,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_navxframe);
     PROBES_DOC(probes_navxattr);
     PROBES_DOC(probes_btnact);
+    PROBES_DOC(probes_jsframe);
     PROBES_DOC(probes_lochashbail);
     PROBES_DOC(probes_lochashunk);
     PROBES_DOC(probes_cfchl);

@@ -307,9 +307,11 @@ typedef struct {
    as entity body; NULL otherwise. At most one of `document_resource` and `post` is non-NULL (asserted).
    This entry cannot suspend, so it is for a navigation §7.4.2.2 owes neither the navigate event nor §7.4.2.4's
    transient activation question (asserted): §7.2.2.1 step 15's navigate of a traversable holding its initial
-   about:blank. Every other caller is a machine over navigable_navigate_begin/_run or navigable_navigate_call. */
+   about:blank, and §4.8.5's post-connection navigate of an `<iframe>` inserted with a `javascript:` src (whose
+   scheme arm precedes the event), which passes §7.4.2.2's initialInsertion true. Every other caller is a machine
+   over navigable_navigate_begin/_run or navigable_navigate_call. */
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
-                           const PostResource *post, const char *referrer_policy);
+                           const PostResource *post, const char *referrer_policy, bool initial_insertion);
 
 /* HTML §4.8.5's navigate an iframe or frame of `proxy`, a navigable this agent holds, to `destination`: unknown
    external input with no example, so no address. The navigable keeps its active document; the navigation is
@@ -452,7 +454,11 @@ void navigable_open_again_load(JSContext *ctx, const char *addr);
  * because the source is the page's code and may hold a loop, an `await` or a recursion that has to park.
  *
  * `url` is the SERIALIZED URL, whose scheme must be `javascript`; the caller has already parsed it. */
-void navigable_evaluate_javascript_url(JSContext *ctx, const char *url);
+void navigable_evaluate_javascript_url(JSContext *ctx, const char *url, bool initial_insertion);
+/* §7.4.2.3.2 navigate to a javascript: URL's "if newDocument is null" arm for initialInsertion true, over the realm
+   of targetNavigable's active document: the iframe load event steps of its container, while it is showing its
+   initial about:blank. The scheduler calls it at the program's completion. */
+void navigable_javascript_url_null(JSContext *target);
 /* Its steps 1-3 over the serialized javascript: URL `url`: the script source, the UTF-8 decoding of the
    percent-decoding of `url` without its leading `javascript:`, a scalar value string of `*out_n` bytes. Owned. The
    @S navigation derivation reads the script source a candidate's address would run (solver/solve_url.c). */

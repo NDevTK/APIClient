@@ -30,7 +30,7 @@ struct Flow;
 
 /* What kind of program a queued body is: one queue, since all are code the page caused to run (or the host asked
    to run). The kind decides whether the program may fail to compile and whether anything reads its completion.
-   - DYN_PAGE_SCRIPT, DYN_JAVASCRIPT_URL: page programs.
+   - DYN_PAGE_SCRIPT, DYN_JAVASCRIPT_URL, and DYN_JAVASCRIPT_URL_INSERTED (initialInsertion true): page programs.
    - DYN_CROSS_AGENT_OP: the engine's own text (a compile failure is this engine's bug); its completion is the answer
      a peer's flow is parked on. DYN_CROSS_AGENT_REPLAY: that program re-performed by a replay from its path's record
      (flow.h's `op_log`); it answers nobody, the recording run having answered the peer (or handed it back unasked).
@@ -44,7 +44,8 @@ struct Flow;
      row, not a C evaluation between steps (preempt_hook asserts no slice-less evaluation consults the policy),
      attached to every live timeline, since each flow's DOM answers differently and each record carries its world. */
 typedef enum { DYN_PAGE_SCRIPT = 0, DYN_JAVASCRIPT_URL, DYN_CROSS_AGENT_OP,
-               DYN_SCRIPT_SRC, DYN_SCRIPT_FAILED, DYN_VALUE_DUMP, DYN_CROSS_AGENT_REPLAY, DYN_KIND_N } DynKind;
+               DYN_SCRIPT_SRC, DYN_SCRIPT_FAILED, DYN_VALUE_DUMP, DYN_CROSS_AGENT_REPLAY, DYN_JAVASCRIPT_URL_INSERTED,
+               DYN_KIND_N } DynKind;
 
 /* Queue a program whose bytes came from a response (a lazy chunk's reply) to run in the running flow after the
    current program, sharing its globals and COW delta. Lazy loading is not a separate system: a load sits
@@ -111,7 +112,7 @@ void engine_orphan_message_sources(const struct Flow *f, int k, char *data, char
    per-source order whichever carrier an item rides.
    Reply deliveries are stamped on the same clock (solver/pending.h's PEND_WORK_SEQ) but still precede every
    row of the sequence; that residual is stated at the delivery arm in solver/engine.c. */
-void engine_queue_javascript_url(uint32_t doc, const char *body, size_t body_n);
+void engine_queue_javascript_url(uint32_t doc, const char *body, size_t body_n, bool initial_insertion);
 /* Run a host instrument's program in every live timeline of the session's document and record its completion
  * value. A driver outside the engine (testing/render_diff.js's collector) needs a JS value computed in a
  * document's realm with unknowns on their concrete examples; the console printer cannot carry one, and the

@@ -287,6 +287,24 @@ static char *iframe_src_destination(JSContext *ctx, JSValueConst wrap, const cha
     return out;
 }
 
+/* Whether `src` encoding-parses, relative to this realm's document (§4.8.5's shared attribute processing steps
+   step 2), to a URL whose scheme is `javascript`. */
+static bool iframe_src_is_javascript(JSContext *ctx, const char *src)
+{
+    const char *base_url = document_base_url(ctx);
+    UrlRecord base, rec;
+    bool have_base, js;
+
+    url_record_init(&base);
+    url_record_init(&rec);
+    have_base = base_url && *base_url && url_parse(&base, base_url, strlen(base_url), NULL);
+    js = *src && url_parse(&rec, src, strlen(src), have_base ? &base : NULL) && rec.scheme &&
+         !strcmp(rec.scheme, "javascript");
+    url_record_free(&rec);
+    url_record_free(&base);
+    return js;
+}
+
 void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
 {
     char *src, *name, *sandbox;
@@ -337,8 +355,14 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
                                      "insertedNode\" (HTML §7.3.1.3 \"Child navigables\"), into which this "
                                      "engine folds step 4's navigate", &unknown);
         /* An unknown destination is not folded: step 3 creates the navigable holding its initial about:blank
-           (src NULL) and step 4's process the iframe attributes navigates it (navigable_navigate_unknown). */
+           (src NULL) and step 4's process the iframe attributes navigates it (navigable_navigate_unknown). Nor is
+           a `javascript:` one: §7.4.2.3.2 evaluates it in the navigable's active document, which a navigable
+           created at its destination does not have, so step 4 navigates the initial about:blank. */
         JS_FreeValue(ctx, unknown);
+        if (src && iframe_src_is_javascript(ctx, src)) {
+            free(src);
+            src = NULL;
+        }
     }
     name = element_attr_get(ctx, wrap, "name");
     /* §7.1.5's IFRAME SANDBOXING FLAG SET: "every iframe element has an iframe sandboxing flag set … which
@@ -485,7 +509,7 @@ static bool iframe_shared_attribute_steps(JSContext *ctx, JSValueConst wrap, cha
 /* HTML §4.8.5's process the iframe attributes with initialInsertion true — see html_iframe.h for why this exists
  * and what depends on it. The attribute change steps' call (initialInsertion false) is a machine below.
  *
- * Neither arm navigates here, and that is a fact about this engine's structure rather than a step skipped: the
+ * Neither arm navigates here but for a `javascript:` url, and that is a fact about this engine's structure rather than a step skipped: the
  * standard splits §4.8.5's post-connection steps in two — step 2 CREATES the navigable holding the initial
  * about:blank and step 3 NAVIGATES it — while navigable_create does both at once (its own
  * `if (strncmp(addr, "about:", 6) != 0)` is where §4.8.5's navigate is enqueued from), taking step 1's srcdoc
@@ -523,6 +547,19 @@ void iframe_process_attributes(JSContext *ctx, JSValueConst wrap)
     /* "If url matches about:blank and initialInsertion is true: Run the iframe load event steps given
        element. Return." */
     if (blank) iframe_run_load_event_steps(ctx, wrap);
+    /* A `javascript:` url was not folded into the create (iframe_create_navigable), so it is navigated here, with
+       initialInsertion true: §7.4.2.2's scheme arm queues its evaluation, before any navigate event.
+       Named residual: Chrome 155.0.8059.84 runs the program and fires the frame's `load` before the insertion
+       returns (measured headless: the next parser-inserted script reads both), where §7.4.2.2 queues a task, as
+       this does. Next diff runs the evaluation as this walk's request, as a script's post-connection steps run
+       theirs. Absence shows as a script just after such a frame not yet seeing what the program wrote. */
+    else if (!strncmp(url, "javascript:", 11)) {
+        JSValue nav = iframe_navigable(ctx, wrap);
+
+        JS_FreeValue(ctx, navigable_navigate(ctx, nav, url, /*documentResource*/ NULL, /*post*/ NULL,
+                                             iframe_element_referrer_policy(wrap), /*initialInsertion*/ true));
+        JS_FreeValue(ctx, nav);
+    }
     free(url);
 }
 

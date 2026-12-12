@@ -2084,7 +2084,7 @@ static int submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord *
                   "text on the wire");
         serialized = url_serialize(parsed, /*exclude_fragment*/ false);
         CHECK(serialized != NULL, "form: OOM serializing a javascript: action URL");
-        navigable_evaluate_javascript_url(ctx, serialized);
+        navigable_evaluate_javascript_url(ctx, serialized, /*initialInsertion*/ false);
         free(serialized);
         return JS_STEP_DONE;
     }
