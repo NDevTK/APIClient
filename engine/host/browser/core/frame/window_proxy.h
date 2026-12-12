@@ -692,6 +692,13 @@ bool window_proxy_is_remote(JSValueConst proxy);
 /* WHICH DOCUMENT the navigable's active document is — what the host routes a cross-document request by. */
 uint32_t window_proxy_doc(JSValueConst proxy);
 
+/* The navigable's identity across navigations: the Document it was created presenting (HTML §7.3.1.3's
+   initial about:blank, or an auxiliary's first), whose name every later active document's is minted below. */
+uint32_t window_proxy_navigable_document(JSValueConst proxy);
+/* The active document, in the running timeline, of the navigable `window_proxy_navigable_document` names, or 0
+   when this timeline holds no live navigable of that identity (it was closed or destroyed). */
+uint32_t window_proxy_active_document_of_navigable(uint32_t navigable);
+
 /* The navigable's CURRENT active Window, as this flow sees it (owned). Crashes for a proxy whose navigable is
    in another WASM instance — that resolve is a host round trip and is not built; see window_proxy.c. */
 JSValue window_proxy_window(JSContext *ctx, JSValueConst proxy);

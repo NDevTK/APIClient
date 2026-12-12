@@ -316,6 +316,13 @@ static bool dp_surface_picture(const DisplaySurfaceSource *src, uint32_t doc, do
     return true;
 }
 
+/* The active document of the child navigable a surface mark names, in the running world. */
+static uint32_t dp_surface_document(const DisplaySurfaceSource *src, uint32_t navigable)
+{
+    (void)src;
+    return window_proxy_active_document_of_navigable(navigable);
+}
+
 /* A child whose active document a peer instance holds: only the zone composites its picture. */
 static bool dp_surface_foreign(const DisplaySurfaceSource *src, uint32_t doc)
 {
@@ -323,7 +330,7 @@ static bool dp_surface_foreign(const DisplaySurfaceSource *src, uint32_t doc)
     return window_proxy_document_state(doc) == WP_DOC_REMOTE;
 }
 
-static const DisplaySurfaceSource DP_SURFACES = { dp_surface_foreign, dp_surface_picture, NULL };
+static const DisplaySurfaceSource DP_SURFACES = { dp_surface_document, dp_surface_foreign, dp_surface_picture, NULL };
 
 bool document_paint_raster(const DocumentPaintFrame *f, RasterSurface *out, DocumentPaintCount *count)
 {

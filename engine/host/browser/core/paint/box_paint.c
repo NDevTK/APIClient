@@ -936,7 +936,8 @@ static bool bp_replaced_canvas(BpState *st, lxb_dom_element_t *el)
 }
 
 /* HTML §15.4.1 "Embedded content": "The iframe element is expected to be treated as a replaced element", its
- * contents its content navigable's rendering. The mark embeds that navigable's active document in the content
+ * contents its content navigable's rendering. The mark names that navigable (its active document is resolved at
+ * the composite, so a child that navigates shows its new document without this paint running again) in the content
  * box, clipped to the content edge's curve (css-backgrounds-3 §4.3 "Corner Clipping"); the composite reads the
  * child's own frame, or, for a child a peer instance paints, the zone composes the child's picture there. An iframe with no content navigable in this flow (removed, or never connected to a document
  * with a browsing context) represents nothing. */
@@ -956,7 +957,7 @@ static bool bp_replaced_iframe(BpState *st, lxb_dom_element_t *el)
     DCHECK(window_proxy_is(proxy), "an iframe with a content navigable answered no WindowProxy for it");
     memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
     mark.kind = DISPLAY_MARK_SURFACE;
-    mark.surface = window_proxy_doc(proxy);
+    mark.surface = window_proxy_navigable_document(proxy);
     JS_FreeValue(st->ctx, proxy);
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
     for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);

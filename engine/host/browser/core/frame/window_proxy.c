@@ -2172,6 +2172,32 @@ uint32_t window_proxy_doc(JSValueConst proxy)
     return p->doc;
 }
 
+uint32_t window_proxy_navigable_document(JSValueConst proxy)
+{
+    const ProxyData *p = JS_GetOpaque(proxy, g_proxy_class);
+    DCHECK(p != NULL, "the identity of something that is not a WindowProxy was asked for");
+    return p->first_doc;
+}
+
+uint32_t window_proxy_active_document_of_navigable(uint32_t navigable)
+{
+    uint32_t doc = 0;
+
+    DCHECK(navigable != 0, "the active document of navigable zero was asked for — zero is the world registry's "
+                           "NONE");
+    for (int i = 0; i < g_live_navs_n; i++) {
+        const ProxyData *p;
+
+        if (nav_row_gone(g_live_navs[i])) continue;
+        p = JS_GetOpaque(g_live_navs[i], g_proxy_class);
+        DCHECK(p != NULL, "a row of the live-navigable table names an object with no §7.2.3 record");
+        if (p == NULL || p->first_doc != navigable || !proxy_of_this_timeline(p)) continue;
+        DCHECKF(doc == 0, "two of this timeline's navigables were created presenting document %u", navigable);
+        doc = p->doc;
+    }
+    return doc;
+}
+
 JSValue window_proxy_window(JSContext *ctx, JSValueConst proxy)
 {
     const ProxyData *p = proxy_of(proxy);

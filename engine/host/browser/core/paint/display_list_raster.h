@@ -139,12 +139,15 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
                          DisplayListRasterCount *count);
 
 /* Where a `DISPLAY_MARK_SURFACE`'s picture comes from, as Chromium's SurfaceAggregator resolves an embedded
-   surface when it composites rather than when the embedder paints. `foreign` answers whether another instance
-   paints child document `doc`, so only the zone may composite it. Otherwise `picture` rasterizes the child's
-   rendering at `s` device pixels per CSS pixel into `out`, which it initialises at the device origin and the
-   caller frees on every arm, and answers false where the child has no picture in this world. */
+   surface when it composites rather than when the embedder paints. A mark names a child navigable, and
+   `document` answers its active document now (0 for none), since the child can navigate without its embedder
+   painting again. `foreign` answers whether another instance paints child document `doc`, so only the zone may
+   composite it. Otherwise `picture` rasterizes the child's rendering at `s` device pixels per CSS pixel into
+   `out`, which it initialises at the device origin and the caller frees on every arm, and answers false where
+   the child has no picture in this world. */
 typedef struct DisplaySurfaceSource DisplaySurfaceSource;
 struct DisplaySurfaceSource {
+    uint32_t (*document)(const DisplaySurfaceSource *src, uint32_t navigable);
     bool (*foreign)(const DisplaySurfaceSource *src, uint32_t doc);
     bool (*picture)(const DisplaySurfaceSource *src, uint32_t doc, double s, RasterSurface *out);
     void *cx;

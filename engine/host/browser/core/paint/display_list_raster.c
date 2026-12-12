@@ -1405,6 +1405,14 @@ static void dlr_surface_span(void *user, int y, int x, int len, double coverage)
     }
 }
 
+/* Whether surface mark `m`'s child navigable has an active document another instance paints. */
+static bool dlr_surface_foreign(const DisplaySurfaceSource *src, const DisplayMark *m)
+{
+    uint32_t doc = src->document(src, m->surface);
+
+    return doc != 0 && src->foreign(src, doc);
+}
+
 /* An embedded surface (HTML §15.4.1 "Embedded content"'s iframe): the child navigable's picture, its origin on
    the device pixel nearest the content box's corner, as Blink snaps a frame's paint offset, clipped to the
    content box's curve (css-backgrounds-3 §4.3 "Corner Clipping": replaced content clips to the content edge). */
@@ -1418,15 +1426,19 @@ static void dlr_surface(const DisplayMark *m, double s, const DisplaySurfaceSour
     RasterEdges e;
     size_t nspans;
 
-    DCHECKF(src != NULL, "display mark for child document %u embeds a surface in a list rasterized with no "
+    uint32_t doc;
+
+    DCHECKF(src != NULL, "display mark for child navigable %u embeds a surface in a list rasterized with no "
                          "surface source; rasterize it through display_list_raster_embedding", m->surface);
     if (src == NULL || !(b.x1 > b.x0) || !(b.y1 > b.y0)) return;
-    if (!src->picture(src, m->surface, s, &pic)) {
+    doc = src->document(src, m->surface);
+    if (doc == 0) return;
+    if (!src->picture(src, doc, s, &pic)) {
         raster_surface_free(&pic);
         return;
     }
     DCHECKF(pic.x == 0 && pic.y == 0, "child document %u's picture lies at (%d, %d), not the device origin",
-            m->surface, pic.x, pic.y);
+            doc, pic.x, pic.y);
     paint = (DlrSurfacePaint){ &pic, surface, (int)lround(b.x0), (int)lround(b.y0), 0, 0 };
     raster_path_init(&p);
     dlr_rrect_contour(&p, &b);
@@ -1527,22 +1539,25 @@ static uint8_t *dlr_promoted_groups(const DisplayList *dl, const DisplaySurfaceS
 
         if (m->kind == DISPLAY_MARK_GROUP_BEGIN) open[depth++] = i;
         else if (m->kind == DISPLAY_MARK_GROUP_END && depth > 0) depth--;
-        else if (m->kind == DISPLAY_MARK_SURFACE && src != NULL && src->foreign(src, m->surface))
+        else if (m->kind == DISPLAY_MARK_SURFACE && src != NULL && dlr_surface_foreign(src, m))
             for (size_t k = 0; k < depth; k++) promoted[open[k]] = 1;
     }
     free(open);
     return promoted;
 }
 
-/* A foreign surface's layer: where its picture lands and what clips it, in device pixels. */
-static void dlr_foreign_surface(const DisplayMark *m, double s, DisplayLayers *layers)
+/* A foreign surface's layer: where its picture lands and what clips it, in device pixels, naming the child
+   navigable's active document, which the zone composes. */
+static void dlr_foreign_surface(const DisplayMark *m, double s, const DisplaySurfaceSource *src,
+                                DisplayLayers *layers)
 {
     DlrRRect b = dlr_mark_rrect(m, s);
     DisplayLayer l;
 
     memset(&l, 0, sizeof l);
     l.kind = DISPLAY_LAYER_SURFACE;
-    l.doc = m->surface;
+    l.doc = src->document(src, m->surface);
+    DCHECKF(l.doc != 0, "foreign surface mark for child navigable %u has no active document", m->surface);
     l.ox = (int)lround(b.x0);
     l.oy = (int)lround(b.y0);
     l.clip[0] = b.x0;
@@ -1729,11 +1744,11 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
                the same-instance child flat). Next diff builds: that child's own layers, placed and clipped by
                its embedding, spliced into the embedder's. Absence shows as: the nested frame's area painting
                nothing. */
-            if (surfaces != NULL && surfaces->foreign(surfaces, m->surface)) {
+            if (surfaces != NULL && dlr_surface_foreign(surfaces, m)) {
                 if (layers != NULL) {
                     DCHECKF(depth == 0, "foreign surface mark %zu lies in an offscreen group", i);
                     dlr_cut(layers, base);
-                    dlr_foreign_surface(m, s, layers);
+                    dlr_foreign_surface(m, s, surfaces, layers);
                 }
             } else {
                 dlr_surface(m, s, surfaces, dst, count);

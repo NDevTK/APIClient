@@ -266,7 +266,7 @@ typedef enum {
                                     the header's own paragraph for why the pixels are the LIST's and the mark
                                     carries an INDEX */
     DISPLAY_MARK_SURFACE         /* an embedded surface: the child navigable `surface` names presents its
-                                    document's own rendering in `rect` (its container's content box), clipped
+                                    active document's own rendering in `rect` (its container's content box), clipped
                                     to `rect` and its inner `radii` (HTML §15.4.1 "Embedded content"'s iframe) */
 } DisplayMarkKind;
 
@@ -463,8 +463,10 @@ typedef struct {
     uint32_t          path;
     /* The GRADIENT kind's index into the list's own gradients. */
     uint32_t          gradient;
-    /* The SURFACE kind's child document (solver/world.h's document id, never 0): the active document of the
-       child navigable whose rendering the mark embeds, resolved when the list is composited, not when painted. */
+    /* The SURFACE kind's child navigable, named by the document it was created presenting (solver/world.h's
+       document id, never 0; window_proxy_navigable_document). Its active document is resolved when the list is
+       composited, not when painted: a navigation of the child replaces its document without the embedder
+       painting again. */
     uint32_t          surface;
 } DisplayMark;
 

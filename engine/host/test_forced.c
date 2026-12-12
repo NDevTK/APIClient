@@ -49641,19 +49641,28 @@ static void tf_dlr_pixel(const DisplayList *dl, double scale, int w, int h, int 
 }
 
 /* The @SURFACE rows' children: document 11 is painted by another instance. */
+/* A surface mark names a child navigable and the composite asks its active document: navigable n presents
+   document n + 100, as one the child navigated to since the embedder painted; navigable 13 presents none. */
+static uint32_t tf_surface_document(const DisplaySurfaceSource *src, uint32_t navigable)
+{
+    (void)src;
+    return navigable == 13 ? 0 : navigable + 100;
+}
+
 static bool tf_surface_foreign(const DisplaySurfaceSource *src, uint32_t doc)
 {
     (void)src;
-    return doc == 11;
+    CHECKF(doc > 100, "@SURFACE's source was asked whether navigable %u, not a document, is foreign", doc);
+    return doc == 111;
 }
 
-/* A child's picture for the @SURFACE row: document 7 is a 40x30 opaque blue picture, document 9 has none. */
+/* A child's picture for the @SURFACE row: document 107 is a 40x30 opaque blue picture, document 109 has none. */
 static bool tf_surface_picture(const DisplaySurfaceSource *src, uint32_t doc, double s, RasterSurface *out)
 {
     (void)src;
     raster_surface_init(out, 0, 0);
-    if (doc == 9) return false;
-    CHECKF(doc == 7 && s == 1.0, "@SURFACE's source was asked for document %u at %g", doc, s);
+    if (doc == 109) return false;
+    CHECKF(doc == 107 && s == 1.0, "@SURFACE's source was asked for document %u at %g", doc, s);
     raster_surface_init(out, 40, 30);
     for (size_t k = 0; k < (size_t)40 * 30; k++) {
         out->px[k * 4 + 2] = 0xff;
@@ -49738,7 +49747,7 @@ TF_UNIT void display_list_border3d_selftest(void)
    at its content box, clipped to the content edge's curve, under the marks after it and inside its group. */
 TF_UNIT void display_list_surface_selftest(void)
 {
-    static const DisplaySurfaceSource SRC = { tf_surface_foreign, tf_surface_picture, NULL };
+    static const DisplaySurfaceSource SRC = { tf_surface_document, tf_surface_foreign, tf_surface_picture, NULL };
     DisplayList dl;
     DisplayMark m;
     RasterSurface s;
@@ -49759,6 +49768,8 @@ TF_UNIT void display_list_surface_selftest(void)
     for (int k = 0; k < 8; k++) m.radii[k / 2][k % 2].px = 10;
     display_list_append(&dl, &m);
     m.surface = 9;   /* a child with no picture lays nothing */
+    display_list_append(&dl, &m);
+    m.surface = 13;  /* nor does a navigable with no active document */
     display_list_append(&dl, &m);
     memset(&m, 0, sizeof m);
     m.kind = DISPLAY_MARK_FILL_RECT;
@@ -49837,9 +49848,9 @@ TF_UNIT void display_list_surface_selftest(void)
             CHECKF(layers.v[k].kind == WANT[k], "@SURFACE layer %zu is kind %d, want %d", k,
                    (int)layers.v[k].kind, (int)WANT[k]);
         sl = &layers.v[3];
-        CHECKF(sl->doc == 11 && sl->ox == 10 && sl->oy == 20 && sl->clip[0] == 10.4 && sl->clip[3] == 40.0 &&
+        CHECKF(sl->doc == 111 && sl->ox == 10 && sl->oy == 20 && sl->clip[0] == 10.4 && sl->clip[3] == 40.0 &&
                sl->radii[2][1] == 4.0 && layers.v[1].opacity == 0.5,
-               "@SURFACE's foreign layer is document %u at (%d, %d) clipped from (%g, %g) to (%g, %g), group %g",
+               "@SURFACE's foreign layer is document %u (want navigable 11's active 111) at (%d, %d) clipped from (%g, %g) to (%g, %g), group %g",
                sl->doc, sl->ox, sl->oy, sl->clip[0], sl->clip[1], sl->clip[2], sl->clip[3], layers.v[1].opacity);
         tf_surface_expect(&layers.v[0].picture, 50, 50, 0, 128, 0, "the canvas is not in the first picture");
         tf_surface_expect(&layers.v[6].picture, 20, 15, 0, 0, 255, "a same-instance surface after a cut is not "
