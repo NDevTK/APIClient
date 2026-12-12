@@ -15580,8 +15580,43 @@ static int param_value_only_undriven(const char *js, const char *url, const char
  * with-arguments call shape as a literal, so it is the one place that moves with that rule. */
 #define ATTR_SRC "{" LOCATION_HASH_SRC "}.slice(1)"
 
+/* THE NEXT @S ENTRY FOR `sink` AT OR AFTER `from` (NULL: the array's start) whose source is `src` (`exact`) or
+ * begins with it: its opening brace, with `*key` at its `"sink"` key, or NULL. A fired entry opens with its
+ * `identity` (solve.c's finding_row_json) and a parked one with its sink, so the key is searched and the brace
+ * found behind it. The search stops at the securitySinks array's end, where the re-fire records, which state
+ * the same two keys, begin. */
+static const char *s_entry(const char *js, const char *from, const char *sink, const char *src, int exact,
+                           const char **key) {
+    static const char ARRAY[] = "\"securitySinks\":[", AFTER[] = ",\"securityRefires\":";
+    const char *b = strstr(js, ARRAY), *end, *p;
+    char pat[1024];
+    int k = snprintf(pat, sizeof pat, "\"sink\":\"%s\",\"source\":\"%s%s", sink, src, exact ? "\"" : "");
+
+    CHECK(k > 0 && (size_t)k < sizeof pat,
+          "an @S entry pattern did not fit its buffer — a truncated pattern matches a PREFIX of the record key, "
+          "so the row would read a field out of some other sink's entry");
+    DCHECK(b != NULL, "an @S entry was looked for in a result document that carries no securitySinks array");
+    if (!b) return NULL;
+    end = strstr(b, AFTER);
+    CHECK(end != NULL, "the result document's securitySinks array is not followed by securityRefires — "
+                       "result_json writes the two adjacent, so this is not a result document");
+    for (p = from && from > b ? from : b; p < end && (p = memmem(p, (size_t)(end - p), pat, (size_t)k)); p++) {
+        const char *open = p - 1;
+
+        if (*open == ',')
+            while (open > b && *open != '{') open--;
+        if (*open != '{') continue;   /* the key text inside another value: json_buf_str escapes its quotes */
+        DCHECK(open == p - 1 || !strncmp(open, "{\"identity\":\"", 13),
+               "an @S entry's `sink` key follows a field other than its `identity` — finding_row_json writes "
+               "identity first and the parked composer writes sink first, and nothing else");
+        *key = p;
+        return open;
+    }
+    return NULL;
+}
+
 /* ONE @S RECORD'S OWN BOUNDS, which every reader below is a question asked INSIDE. An entry runs from its
- * `{"sink":` to its own closing brace, and that is the whole of what makes an answer a measurement rather than
+ * opening brace (s_entry) to its own closing brace, and that is the whole of what makes an answer a measurement rather than
  * a match: a loose `strstr` over the array reaches a field from ANY record, which is exactly how the URL row
  * came to be satisfied out of a different search's candidate list. Answers the record's start and writes its
  * span, or NULL when this (sink, source) has no entry at all.
@@ -15598,20 +15633,13 @@ static int param_value_only_undriven(const char *js, const char *url, const char
  * carries unescaped quotes, and json_buf_str escapes every quote inside a value, so no `poc` this search ever
  * derives can spell it. The edge was wrong about WHERE a record ends, not about what a value may say. */
 static const char *s_record(const char *js, const char *sink, const char *src, size_t *span) {
-    char pat[1024];
-    const char *e, *end;
-    int k = snprintf(pat, sizeof pat, "{\"sink\":\"%s\",\"source\":\"%s\"", sink, src);
+    const char *e, *key, *end;
 
-    CHECK(k > 0 && (size_t)k < sizeof pat,
-          "an @S row's record pattern did not fit its buffer — a truncated pattern matches a PREFIX of the "
-          "record key, so the row would read a field out of some other sink's entry");
     DCHECK(span != NULL, "an @S record was located with nowhere to put its bounds");
-    if (!(e = strstr(js, pat))) return NULL;
-    /* `e + 1` is the `"` opening this entry's `"sink"` key — inside the record and outside any string, which
-       is what the scan's own contract asks for — and the @S array is what result_json writes `,"pageErrors":`
-       immediately after. The span is INCLUSIVE of the closing brace, which is the extent the readers below
-       already assumed when the edge was the next record's first byte. */
-    end = emitted_rec_end(e + 1, "@S sink", ",\"securityRefires\":");
+    if (!(e = s_entry(js, NULL, sink, src, 1, &key))) return NULL;
+    /* `key` is the `"` opening this entry's `"sink"` key — inside the record and outside any string, which is
+       what the scan's own contract asks for. The span is INCLUSIVE of the closing brace. */
+    end = emitted_rec_end(key, "@S sink", ",\"securityRefires\":");
     *span = (size_t)(end - e) + 1;
     return e;
 }
@@ -15721,21 +15749,10 @@ static int s_arraylen(const char *js, const char *sink, const char *src, const c
 enum { S_UNSEEN = 0, S_SEEN, S_SEEDED, S_RAN, S_ARRIVED, S_ESCAPED, S_FIRED };
 static int s_stage(const char *js, const char *sink, const char *src) {
     static const char PARKED[] = ",\"search\":\"parked\",\"tried\":";
-    char pat[1024];
     const char *e;
-    int k = snprintf(pat, sizeof pat, "{\"sink\":\"%s\",\"source\":\"%s\"", sink, src);
 
-    CHECK(k > 0 && (size_t)k < sizeof pat,
-          "an @S stage pattern did not fit its buffer — a truncated pattern matches inside a longer source");
-    e = strstr(js, pat);
-    if (!e) {
-        DCHECK(strstr(js, "\"securitySinks\":[") != NULL,
-               "an @S stage was read out of a result document that carries no @S array at all — the row would "
-               "report `unseen` for every sink, which is a statement about the PAGE, and this is a statement "
-               "about the REPORT: either result.c stopped composing the array or solve.h's entry shape moved");
-        return S_UNSEEN;
-    }
-    e += strlen(pat);
+    if (!s_entry(js, NULL, sink, src, 1, &e)) return S_UNSEEN;
+    e += strlen("\"sink\":\"\",\"source\":\"\"") + strlen(sink) + strlen(src);
     if (!strncmp(e, ",\"poc\":", 7)) return S_FIRED;
     DCHECK(!strncmp(e, PARKED, sizeof PARKED - 1),
            "an @S entry is neither of the two shapes solve.h declares — it carries no `poc` and no parked "
@@ -16086,26 +16103,25 @@ static int s_kept_undeliverable(const char *js, const char *sink, const char *sr
 
 static int s_poc(const char *js, const char *sink, const char *src, const char *poc) {
     char pat[1024];
-    int k = snprintf(pat, sizeof pat, "{\"sink\":\"%s\",\"source\":\"%s\",\"poc\":\"%s", sink, src, poc);
+    const char *key;
+    int k = snprintf(pat, sizeof pat, "\"sink\":\"%s\",\"source\":\"%s\",\"poc\":\"%s", sink, src, poc);
 
     CHECK(k > 0 && (size_t)k < sizeof pat,
           "an @S PoC row's expected record did not fit its buffer — a truncated pattern matches a PREFIX of "
           "the record, so the row would assert less than it names and report green for a payload it never saw");
-    return strstr(js, pat) != NULL;
+    return s_entry(js, NULL, sink, src, 1, &key) && !strncmp(key, pat, (size_t)k);
 }
 
 /* The highest @S stage any record for `sink` whose source begins with `prefix` reached, with that record's
    source copied into `src` (empty where none matched). A delivery source carries a per-record id and a member
    read a derivation after its root, neither of which a row can spell before the run. */
 static int s_stage_prefix(const char *js, const char *sink, const char *prefix, char *src, size_t cap) {
-    char pat[192];
-    const char *e = js;
+    const char *e = NULL, *key;
     int best = S_UNSEEN;
 
     *src = 0;
-    snprintf(pat, sizeof pat, "{\"sink\":\"%s\",\"source\":\"%s", sink, prefix);
-    while ((e = strstr(e, pat)) != NULL) {
-        const char *b = e + strlen(pat) - strlen(prefix), *q;
+    while (s_entry(js, e, sink, prefix, 0, &key)) {
+        const char *b = key + strlen("\"sink\":\"\",\"source\":\"") + strlen(sink), *q;
         char one[1024];
         int st;
 
@@ -27928,13 +27944,12 @@ TF_UNIT void probes_boundpark(const char *js, Probe *tab, int *n) {
    document spells it (JSON-escaped) into `out`, or 0 when no such record exists. A derived source's identity
    is composed by solver/concolic.c, so a row names its root and reads the composition off the run. */
 static int s_rooted_source(const char *js, const char *sink, const char *root, char *out, size_t cap) {
-    char pat[96];
-    const char *e, *q;
-    int k = snprintf(pat, sizeof pat, "{\"sink\":\"%s\",\"source\":\"", sink);
+    const char *e = NULL, *q, *key;
 
-    CHECK(k > 0 && (size_t)k < sizeof pat, "an @S sink pattern did not fit its buffer");
-    for (e = strstr(js, pat); e; e = strstr(e + 1, pat)) {
-        const char *b = e + k;
+    while (s_entry(js, e, sink, "", 0, &key)) {
+        const char *b = key + strlen("\"sink\":\"\",\"source\":\"") + strlen(sink);
+
+        e = key + 1;
         for (q = b; *q && *q != '"'; q++)
             if (*q == '\\' && q[1]) q++;
         CHECK(*q == '"', "an @S record's source string is not terminated");
@@ -27955,14 +27970,13 @@ static int s_rooted_source(const char *js, const char *sink, const char *root, c
    the searches fired. */
 static int s_stored_source(const char *js, const char *sink, const char *root, char *out, size_t cap) {
     static const char *const attacker[] = { "{location.", "{window.name}", "{message.", "{document.referrer}" };
-    char pat[96];
-    const char *e, *q;
-    int k = snprintf(pat, sizeof pat, "{\"sink\":\"%s\",\"source\":\"", sink);
+    const char *e = NULL, *q, *key;
 
-    CHECK(k > 0 && (size_t)k < sizeof pat, "an @S sink pattern did not fit its buffer");
-    for (e = strstr(js, pat); e; e = strstr(e + 1, pat)) {
-        const char *b = e + k;
+    while (s_entry(js, e, sink, "", 0, &key)) {
+        const char *b = key + strlen("\"sink\":\"\",\"source\":\"") + strlen(sink);
         int ours = 1;
+
+        e = key + 1;
         for (q = b; *q && *q != '"'; q++)
             if (*q == '\\' && q[1]) q++;
         CHECK(*q == '"', "an @S record's source string is not terminated");
@@ -28145,16 +28159,15 @@ TF_UNIT void probes_closureflag(const char *js, Probe *tab, int *n) {
    search was keyed at, since a joined value is searched at whichever member owns its identity. */
 static int s_fired_stating(const char *js, const char *sink, const char *const *needles, int nn, const char *first,
                            const char *second) {
-    char head[64];
-    const char *at;
+    const char *at = NULL, *key;
 
-    snprintf(head, sizeof head, "{\"sink\":\"%s\",\"source\":\"", sink);
-    for (at = strstr(js, head); at; at = strstr(at + 1, head)) {
-        const char *b = at + strlen(head), *q, *a;
+    while (s_entry(js, at, sink, "", 0, &key)) {
+        const char *b = key + strlen("\"sink\":\"\",\"source\":\"") + strlen(sink), *q, *a;
         char one[1024];
         size_t span;
         int all = 1;
 
+        at = key + 1;
         for (q = b; *q && *q != '"'; q++)
             if (*q == '\\' && q[1]) q++;
         CHECK(*q == '"' && (size_t)(q - b) < sizeof one, "an @S record's source is unterminated or too long");
@@ -29099,7 +29112,8 @@ TF_UNIT void probes_pieceslice(const char *js, Probe *tab, int *n) {
              "NOT REACHED: there is no /api/cc-read record, so the constant-set cookie was not read back");
     fold_row(&cn_tt, &cn_why, !!strstr(js, "\"/api/cc-read\""),
              "NOT REACHED: there is no /api/cc-read record, so the constant-set cookie was not read back");
-    fold_row(&cn_tt, &cn_why, !strstr(js, "{\"sink\":\"innerHTML\""),
+    const char *cn_key;
+    fold_row(&cn_tt, &cn_why, !s_entry(js, NULL, "innerHTML", "", 0, &cn_key),
              "a constant-set cookie read back reached innerHTML as an unknown, so the page's own bytes carried a "
              "provenance");
     /* RFC 6265bis-22 §5.6/§5.7 over cookieStore.getAll()'s concrete names; each row reads the other value
@@ -30216,10 +30230,9 @@ TF_UNIT void probes_srcreach(const char *js, Probe *tab, int *n) {
         snprintf(q, sizeof q, "\"%s\"", SR[i].arm);
         arm = !!strstr(js, q);
         if (SR[i].exact) {
-            char pat[160];
+            const char *key;
 
-            snprintf(pat, sizeof pat, "{\"sink\":\"innerHTML\",\"source\":\"%s\"", SR[i].token);
-            rec = !!strstr(js, pat);
+            rec = s_entry(js, NULL, "innerHTML", SR[i].token, 1, &key) != NULL;
         } else {
             rec = s_rooted_source(js, "innerHTML", SR[i].token, src, sizeof src);
         }
@@ -40937,13 +40950,10 @@ TF_UNIT void probes_msgchain(const char *js, Probe *tab, int *n) {
    record's own object. */
 static int s_fired_with(const char *js, const char *sink, const char *const *needles, int n)
 {
-    char head[64];
-    const char *at;
+    const char *at, *key = NULL;
 
-    snprintf(head, sizeof head, "{\"sink\":\"%s\"", sink);
-    for (at = strstr(js, head); at; at = strstr(at + 1, head)) {
-        const char *next = strstr(at + 1, "{\"sink\":"), *end = next ? next : at + strlen(at);
-        size_t len = (size_t)(end - at);
+    while ((at = s_entry(js, key ? key + 1 : NULL, sink, "", 0, &key))) {
+        size_t len = (size_t)(emitted_rec_end(key, "@S sink", ",\"securityRefires\":") - at) + 1;
         int all = memmem(at, len, "\"poc\":", 6) != NULL;
 
         for (int i = 0; i < n && all; i++) all = memmem(at, len, needles[i], strlen(needles[i])) != NULL;
@@ -40958,13 +40968,12 @@ static int s_fired_with(const char *js, const char *sink, const char *const *nee
    wrote. */
 static int s_fired_act(const char *js, const char *sink, const char *handler, const char *data)
 {
-    char head[64], h[96];
-    const char *at;
+    char h[96];
+    const char *at, *key = NULL;
 
-    snprintf(head, sizeof head, "{\"sink\":\"%s\"", sink);
     snprintf(h, sizeof h, "\"handler\":\"%s\"", handler);
-    for (at = strstr(js, head); at; at = strstr(at + 1, head)) {
-        const char *next = strstr(at + 1, "{\"sink\":"), *end = next ? next : at + strlen(at);
+    while ((at = s_entry(js, key ? key + 1 : NULL, sink, "", 0, &key))) {
+        const char *end = emitted_rec_end(key, "@S sink", ",\"securityRefires\":") + 1;
         size_t len = (size_t)(end - at);
 
         if (!memmem(at, len, "\"poc\":", 6)) continue;
@@ -41039,7 +41048,8 @@ TF_UNIT void probes_mixedroot(const char *js, Probe *tab, int *n) {
     const char *mj_why = NULL; int mj_tt = 1;
     fold_row(&mj_tt, &mj_why, !!strstr(js, "\"/api/mr-alone\"") && !!strstr(js, "\"/api/mr-joined\""),
              "NOT REACHED: there is no /api/mr-alone or /api/mr-joined record, so the run did not pass both writes");
-    fold_row(&mj_tt, &mj_why, !!strstr(js, "{\"sink\":\"innerHTML\",\"source\":\"document.cookie\""),
+    const char *mj_key;
+    fold_row(&mj_tt, &mj_why, s_entry(js, NULL, "innerHTML", "document.cookie", 1, &mj_key) != NULL,
              "no innerHTML @S record is searched at document.cookie: the joined write's value carries the "
              "environment unknown's identity, and a search keyed by that identity injects where no party "
              "writes, while the member that declares application state is never searched");
@@ -41052,14 +41062,13 @@ TF_UNIT void probes_mixedroot(const char *js, Probe *tab, int *n) {
 /* The rows of the `envsink` document (fixture/envsink.h): an environment unknown and an attacker source each reach
    the markup sink, and only the attacker source opens a search; the other arrival is counted, not searched. */
 TF_UNIT void probes_envsink(const char *js, Probe *tab, int *n) {
-    static const char head[] = "{\"sink\":\"innerHTML\"",
-                      fragment[] = "{\"sink\":\"innerHTML\",\"source\":\"{location.hash}";
-    const char *es_why = NULL, *at, *und = strstr(js, "\"_sinkUndeclared\":");
+    static const char fragment[] = "\"sink\":\"innerHTML\",\"source\":\"{location.hash}";
+    const char *es_why = NULL, *key = NULL, *und = strstr(js, "\"_sinkUndeclared\":");
     int es_tt = 1, searches = 0, atk = 0;
 
-    for (at = strstr(js, head); at; at = strstr(at + 1, head)) {
+    while (s_entry(js, key ? key + 1 : NULL, "innerHTML", "", 0, &key)) {
         searches++;
-        atk += !strncmp(at, fragment, strlen(fragment));
+        atk += !strncmp(key, fragment, strlen(fragment));
     }
     fold_row(&es_tt, &es_why, !!strstr(js, "\"/api/es-env\"") && !!strstr(js, "\"/api/es-atk\""),
              "NOT REACHED: there is no /api/es-env or /api/es-atk record, so the run did not pass both writes");
@@ -41079,14 +41088,12 @@ TF_UNIT void probes_envsink(const char *js, Probe *tab, int *n) {
    states exactly `origins` as its candidate list, read within that record's own object. */
 static int s_member_candidates(const char *js, const char *sink, const char *member, const char *origins)
 {
-    char head[64], tail[96];
-    const char *at;
+    char tail[96];
+    const char *at, *key = NULL;
 
-    snprintf(head, sizeof head, "{\"sink\":\"%s\"", sink);
     snprintf(tail, sizeof tail, "}.%s\"", member);
-    for (at = strstr(js, head); at; at = strstr(at + 1, head)) {
-        const char *next = strstr(at + 1, "{\"sink\":"), *end = next ? next : at + strlen(at);
-        size_t len = (size_t)(end - at);
+    while ((at = s_entry(js, key ? key + 1 : NULL, sink, "", 0, &key))) {
+        size_t len = (size_t)(emitted_rec_end(key, "@S sink", ",\"securityRefires\":") - at) + 1;
 
         if (memmem(at, len, tail, strlen(tail)) && memmem(at, len, origins, strlen(origins))) return 1;
     }
