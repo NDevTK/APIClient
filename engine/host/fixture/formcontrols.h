@@ -7,7 +7,8 @@
    button's, `dy`, the field's top less the button's, `t`, the checkbox's and radio's sizes, their tops in their
    paragraph and its height, and `a`, the computed `appearance` of a checkbox and of a radio styled
    `-webkit-appearance: none`, and the sizes of the two styled `appearance: none` (Chrome: auto, none, 0x0, 0x0),
-   after a frame. One of test_forced.c's exploring
+   and `x`, a default textarea's size, a 10x3 one's with `overflow: hidden`, the first's computed `overflow-y`
+   and its top in its paragraph, after a frame. One of test_forced.c's exploring
    documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FORMCONTROLS_H
 #define ENGINE_HOST_FIXTURE_FORMCONTROLS_H
@@ -26,6 +27,8 @@ static const char HTML_FORMCONTROLS[] =
     "<p id=\"tp\">H<input id=\"cb\" type=\"checkbox\"><input id=\"rb\" type=\"radio\">x</p>"
     "<p>H<input id=\"cn\" type=\"checkbox\" style=\"appearance: none\">"
     "<input id=\"rn\" type=\"radio\" style=\"-webkit-appearance: none\">x</p>"
+    "<p id=\"xp\">H<textarea id=\"xa\"></textarea><textarea id=\"xb\" cols=\"10\" rows=\"3\" "
+    "style=\"overflow: hidden\"></textarea>x</p>"
     "<script>"
     "function ap(id) { return getComputedStyle(document.getElementById(id)).appearance; }"
     "function sz(id) { var q = document.getElementById(id).getBoundingClientRect(); return q.width + 'x' + q.height; }"
@@ -39,7 +42,10 @@ static const char HTML_FORMCONTROLS[] =
     "    fetch('/api/formcontrols?f=' + f.width + 'x' + f.height + '&b=' + b.width.toFixed(2) + 'x' + b.height +"
     "          '&dy=' + (f.top - b.top) + '&t=' + c.width + 'x' + c.height + ',' + r.width + 'x' + r.height + ',' +"
     "          (c.top - p.top) + ',' + (r.top - p.top) + ',' + p.height + '&a=' + ap('cb') + ',' + ap('rn') + ',' +"
-    "          sz('cn') + ',' + sz('rn'));"
+    "          sz('cn') + ',' + sz('rn') + '&x=' + sz('xa') + ',' + sz('xb') + ',' +"
+    "          getComputedStyle(document.getElementById('xa')).overflowY + ',' +"
+    "          (document.getElementById('xa').getBoundingClientRect().top -"
+    "           document.getElementById('xp').getBoundingClientRect().top));"
     "  }, 0);"
     "});"
     "</script>"

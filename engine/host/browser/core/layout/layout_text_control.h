@@ -1,6 +1,6 @@
 /* A form control's default intrinsic content size: Blink's LayoutBox::DefaultIntrinsicContentInlineSize and
- * DefaultIntrinsicContentBlockSize at Chromium 155.0.8059.84, for a text field over layout_text_control's
- * GetAvgCharWidth and for a checkbox or radio over its theme part. HTML §15.5.16 "The input element as a text
+ * DefaultIntrinsicContentBlockSize at Chromium 155.0.8059.84, for a text field and a textarea over
+ * layout_text_control's GetAvgCharWidth and for a checkbox or radio over its theme part. HTML §15.5.16 "The input element as a text
  * entry widget" states a field's inline size as "converting a character width to pixels" over the `size`
  * attribute and leaves the rounding to the agent; a page observes Chrome's, so it is followed (lane scratchpad
  * paint10-chrome/types-chrome155.txt). Like css-contain-2 §3.1's size containment, the default size replaces
@@ -21,7 +21,7 @@ bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size,
 
 /* A default-sized control's first and last baseline, as a distance from its top content edge: a text field's
    inner editor line's (Blink takes an inline-block's from that line), a checkbox's or radio's border-box
-   bottom. False for any other element. The control's content height has been asked. */
+   bottom. False for any other element, a textarea included. The control's content height has been asked. */
 bool layout_text_control_baseline(lxb_dom_element_t *el, CssPx *from_content_top);
 
 #endif

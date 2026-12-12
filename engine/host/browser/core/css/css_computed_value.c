@@ -8,6 +8,7 @@
 #include <strings.h>
 
 #include <lexbor/dom/dom.h>
+#include <lexbor/html/html.h>
 
 #include "check.h"
 #include "core/css/css_cascade_pass.h"
@@ -2064,14 +2065,21 @@ static bool overflow_scrollable(CssKeyword k)
    then the row's own value-to-value rule where its `Computed value:` line has one. The overflow axes' is
    css-overflow-3 §3.1's "usually specified value, but see text": "if the other axis specifies a scrollable
    value, a specified value of visible computes to auto, enabling scrolling in its axis". It reads the other
-   axis's SPECIFIED value, so there is no recursion between the two. */
+   axis's SPECIFIED value, so there is no recursion between the two. Blink's StyleAdjuster then computes a
+   textarea's `visible` to `auto` on both axes ("Textarea considers overflow visible as auto"), which
+   getComputedStyle reports (Chrome 155.0.8059.84: `auto` for a textarea with no author overflow, lane
+   scratchpad paint11-chrome/selta-chrome155.txt). */
 static CssKeyword cv_keyword(lxb_dom_element_t *el, CssPropertyId id)
 {
     CssKeyword k = cv_keyword_specified(el, id);
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    bool overflow = id == CSS_PROPERTY_OVERFLOW_X || id == CSS_PROPERTY_OVERFLOW_Y;
 
-    if ((id == CSS_PROPERTY_OVERFLOW_X || id == CSS_PROPERTY_OVERFLOW_Y) && k == CSS_KEYWORD_VISIBLE &&
+    if (overflow && k == CSS_KEYWORD_VISIBLE &&
         overflow_scrollable(cv_keyword_specified(el, id == CSS_PROPERTY_OVERFLOW_X ? CSS_PROPERTY_OVERFLOW_Y
                                                                                    : CSS_PROPERTY_OVERFLOW_X)))
+        return CSS_KEYWORD_AUTO;
+    if (overflow && k == CSS_KEYWORD_VISIBLE && n->ns == LXB_NS_HTML && lxb_html_tree_node_is(n, LXB_TAG_TEXTAREA))
         return CSS_KEYWORD_AUTO;
     return k;
 }

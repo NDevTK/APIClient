@@ -86,16 +86,17 @@ static double ltc_avg_char_width(lxb_dom_element_t *el)
     return fmax(w, round(w));
 }
 
-/* HTMLInputElement's `size`: §2.3.4.2's non-negative integer when it is 1..0x7fffffff, else 20. */
-static unsigned ltc_size_attribute(lxb_dom_element_t *el)
+/* Attribute `name` as §2.3.4.2's non-negative integer when it is 1..0x7fffffff, else `fallback`: an input's
+   `size` (HTML §4.10.5.3.2, 20), a textarea's `cols` and `rows` (HTML §4.10.11, 20 and 2). */
+static unsigned ltc_positive_attribute(lxb_dom_element_t *el, const char *name, unsigned fallback)
 {
     size_t len = 0;
-    const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"size", 4, &len);
+    const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)name, strlen(name), &len);
     HtmlInteger n;
 
     if (v == NULL || len == 0 || !html_parse_non_negative_integer((const char *)v, len, &n) || n.overflow ||
         n.value == 0 || n.value > 0x7fffffffLL)
-        return 20;
+        return fallback;
     return (unsigned)n.value;
 }
 
@@ -130,7 +131,7 @@ static CssPx ltc_text_field_inline_size(lxb_dom_element_t *el, HtmlInputState st
                    "of the two and `step`, plus its inner spin button. Build both",
                    box_subject(el, nbuf, sizeof nbuf));
     } else {
-        factor = ltc_size_attribute(el);
+        factor = ltc_positive_attribute(el, "size", 20);
     }
     result = avg * factor;
     if (ltc_has_valid_avg_char_width(el))
@@ -159,6 +160,37 @@ static CssPx ltc_text_field_block_size(lxb_dom_element_t *el)
     return css_used_line_height_px(el);
 }
 
+/* layout_text_control::ScrollbarThickness: the vertical scrollbar track's width, which Chrome 155 on desktop
+   Linux gives a textarea's default size though this engine renders no classic scrollbar. */
+static CssPx ltc_scrollbar_thickness(void)
+{
+    CssPx w, h;
+
+    native_theme_part_size(NATIVE_THEME_PART_SCROLLBAR_VERTICAL_TRACK, &w, &h);
+    return w;
+}
+
+/* TextAreaIntrinsicInlineSize: `cols` average characters, rounded up, plus a scrollbar where the block axis's
+   overflow (`overflow-y`, horizontal-tb) is `scroll` or `auto`. */
+static CssPx ltc_text_area_inline_size(lxb_dom_element_t *el)
+{
+    CssKeyword y = css_computed_keyword(el, "overflow-y");
+    double w = ceil(ltc_avg_char_width(el) * ltc_positive_attribute(el, "cols", 20));
+
+    if (y == CSS_KEYWORD_SCROLL || y == CSS_KEYWORD_AUTO) w += ltc_scrollbar_thickness().px;
+    return css_px(w);
+}
+
+/* TextAreaIntrinsicBlockSize: `rows` lines of the inner editor's computed line height, plus a scrollbar where
+   the inline axis's `overflow-x` is `scroll`. The inner editor inherits the textarea's line height. */
+static CssPx ltc_text_area_block_size(lxb_dom_element_t *el)
+{
+    double h = css_used_line_height_px(el).px * ltc_positive_attribute(el, "rows", 2);
+
+    if (css_computed_keyword_is(el, "overflow-x", CSS_KEYWORD_SCROLL)) h += ltc_scrollbar_thickness().px;
+    return css_px(h);
+}
+
 /* ThemePartIntrinsicSize, where `el`'s effective appearance is `checkbox` or `radio` (an author's `appearance:
    none` takes the arm away): the part's size at the effective zoom, made logical. The part is square, so both
    writing modes read it alike. */
@@ -183,9 +215,17 @@ bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size,
     DCHECK(el != NULL && inline_size != NULL && block_size != NULL,
            "a default intrinsic size was asked with no element or nowhere to put it");
     if (n->ns != LXB_NS_HTML) return false;
-    if (lxb_html_tree_node_is(n, LXB_TAG_TEXTAREA) || lxb_html_tree_node_is(n, LXB_TAG_SELECT)) {
-        DFAILF("%s: Blink sizes a textarea by `cols` and `rows` and a select by its options and the menu list "
-               "button (TextAreaIntrinsicInlineSize, MenuListIntrinsicInlineSize). Build them",
+    if (lxb_html_tree_node_is(n, LXB_TAG_TEXTAREA)) {
+        if (!css_computed_keyword_is(el, "writing-mode", CSS_KEYWORD_HORIZONTAL_TB))
+            DFAILF("%s: a textarea in a vertical writing mode takes its scrollbars from the other overflow axes "
+                   "(OverflowBlockDirection is `overflow-x`). Build that arm", box_subject(el, nbuf, sizeof nbuf));
+        *inline_size = ltc_text_area_inline_size(el);
+        *block_size = ltc_text_area_block_size(el);
+        return true;
+    }
+    if (lxb_html_tree_node_is(n, LXB_TAG_SELECT)) {
+        DFAILF("%s: Blink sizes a select by its options and the menu list button (MenuListIntrinsicInlineSize and "
+               "BlockSize) or by its list box items. Build them",
                box_subject(el, nbuf, sizeof nbuf));
         return false;
     }
@@ -219,6 +259,8 @@ bool layout_text_control_baseline(lxb_dom_element_t *el, CssPx *from_content_top
     HtmlInputState state;
 
     DCHECK(from_content_top != NULL, "a form control's baseline was asked with nowhere to put it");
+    /* A textarea's lines are its content's: its baseline is the inline-block's own (CSS 2.2 §10.8.1). */
+    if (lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_TEXTAREA)) return false;
     if (!layout_text_control_default_size(el, &inline_size, &line)) return false;
     state = html_form_input_state(lxb_dom_interface_node(el));
     if (state == INPUT_STATE_CHECKBOX || state == INPUT_STATE_RADIO) {
