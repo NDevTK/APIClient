@@ -236,7 +236,7 @@ static void tbc_gather(lxb_dom_element_t *table, const TableGrid *grid, TbcBoxes
     out->rows = NULL;
     /* The grid places the rows (§17.5's rule 1), but only `table_box_rows` gives each row's group, so both
        are read and asserted to agree: a mismatch would resolve a border from the wrong, still real, box. */
-    out->nrows = table_box_rows(table, &out->rows);
+    out->nrows = table_box_rows(table_ref_of_element(table), &out->rows);
     DCHECK(out->nrows == grid->nrows,
            "CSS 2.1 §17.5 Visual layout of table contents' rule 1 makes the grid's row count the table's own "
            "row count — \"the table occupies exactly as many grid rows as there are row elements\" — and "

@@ -191,7 +191,7 @@ static CssPx tw_capmin(lxb_dom_element_t *table)
 
     /* The caption boxes are the wrapper's (§17.4), listed by core/layout/table_box.h. "The greatest of the
        minimum caption outer widths is CAPMIN", and over no captions that is zero. */
-    n = table_box_captions(table, &captions);
+    n = table_box_captions(table_ref_of_element(table), &captions);
     DCHECK(captions != NULL || n == 0,
            "CSS 2.1 §17.4's caption boxes came back as a non-zero count with no array — `table_box_captions` "
            "stores NULL only for a table with no caption, so the two have been carried apart since it answered");

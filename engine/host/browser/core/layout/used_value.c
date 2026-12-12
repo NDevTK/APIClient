@@ -4118,7 +4118,7 @@ static UvAbs uv_abs_solve(lxb_dom_element_t *el, CssLength size_len, bool vertic
            "arriving here with another kind has had its section decided twice");
     if (uv_box_kind(el) == UV_BOX_TABLE) {
         lxb_dom_element_t **caps = NULL;
-        size_t ncaps = table_box_captions(el, &caps);
+        size_t ncaps = table_box_captions(table_ref_of_element(el), &caps);
         char nbuf[160];
 
         free(caps);

@@ -1534,7 +1534,7 @@ static bool is_table_steps(lxb_dom_element_t *el, IsHeld *h)
         h->table = lexbor_calloc(1, sizeof *h->table);
         CHECK(h->table != NULL, "out of memory holding one table's grid for its intrinsic inline sizes");
         table_grid_build(el, &h->table->grid);
-        h->table->ncaptions = table_box_captions(el, &h->table->captions);
+        h->table->ncaptions = table_box_captions(table_ref_of_element(el), &h->table->captions);
         DCHECK(h->table->captions != NULL || h->table->ncaptions == 0,
                "CSS 2.1 §17.4's caption boxes came back as a non-zero count with no array");
         layout_job_line_items_spend(h->table->grid.ncells + h->table->ncaptions + 1);

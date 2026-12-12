@@ -1495,7 +1495,7 @@ static size_t ev_table_fragments(lxb_dom_element_t *el, lxb_dom_element_t ***out
     DCHECK(out != NULL,
            "§6's getClientRects() step 3's second constraint was asked with nowhere to put its boxes — a count "
            "alone names no box for the list to measure");
-    ncaps = table_box_captions(el, &caps);
+    ncaps = table_box_captions(table_ref_of_element(el), &caps);
     frags = (lxb_dom_element_t **) lexbor_malloc((ncaps + 1) * sizeof *frags);
     CHECK(frags != NULL, "§6's getClientRects() step 3 could not allocate its fragment list");
     frags[0] = el;                      /* the TABLE BOX, which the split above makes this element's box */
@@ -1861,7 +1861,7 @@ void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4])
            "excludes, so no content clip can name it");
     if (kind == ELEMENT_VIEW_FRAGMENTS_TABLE) {
         lxb_dom_element_t **caps = NULL;
-        size_t ncaps = table_box_captions(el, &caps);
+        size_t ncaps = table_box_captions(table_ref_of_element(el), &caps);
 
         free(caps);
         if (ncaps > 0) {

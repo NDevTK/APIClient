@@ -499,8 +499,8 @@ static bool po_table_next(PoFrame *t, PaintStep *step, lxb_dom_element_t **el)
                    "core/layout/table_column_box.h sized its map to something other than what the column boxes "
                    "occupy after being asked for a zero-column grid — its own contract is that `ncols` is the "
                    "greater of the two");
-            t->nrows = table_box_rows(t->el, &t->rows);
-            t->ngroups = table_box_row_groups(t->el, &t->groups);
+            t->nrows = table_box_rows(table_ref_of_element(t->el), &t->rows);
+            t->ngroups = table_box_row_groups(table_ref_of_element(t->el), &t->groups);
             t->tphase = PO_TABLE_COLUMN_GROUPS;
             *step = t->background;
             *el = t->el;

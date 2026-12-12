@@ -150,8 +150,10 @@ static bool tb_text_is_all_whitespace(const lxb_dom_node_t *n)
    its Note names anonymous box generation), so a `display: contents` row's cells are children of the table
    box and "consecutive siblings" means consecutive in that sequence. The array exists because every §17.2.1
    rule reads a child's neighbours; callers index it and never step siblings. `none` elements are still yielded
-   by box_tree.h (it pierces only `contents`) and skipped below. */
-static size_t tb_children(lxb_dom_element_t *parent, TbChild **out)
+   by box_tree.h (it pierces only `contents`) and skipped below. `first`, when not NULL, starts the walk at that
+   member of `parent`'s sequence and `end` stops it (NULL: the sequence's end), which is an anonymous table's
+   range (`TableRef`). */
+static size_t tb_children(lxb_dom_element_t *parent, lxb_dom_node_t *first, lxb_dom_node_t *end, TbChild **out)
 {
     BoxTreeChild m;
     TbChild *v = NULL;
@@ -159,7 +161,8 @@ static size_t tb_children(lxb_dom_element_t *parent, TbChild **out)
     char nbuf[160], pbuf[160];
 
     *out = NULL;
-    for (m = box_tree_first_child(parent); box_tree_child_exists(m); m = box_tree_next_sibling(parent, m)) {
+    m = first != NULL ? box_tree_child_of_node(first) : box_tree_first_child(parent);
+    for (; box_tree_child_exists(m) && !box_tree_child_is_node(m, end); m = box_tree_next_sibling(parent, m)) {
         /* Every member is a node: a table, row group or row is not a list item (css-display-3 §2.3
            "Generating Marker Boxes: the list-item keyword" pairs `list-item` with `flow` or `flow-root`). */
         lxb_dom_node_t *n = box_tree_child_node(m);
@@ -329,7 +332,7 @@ static size_t tb_cells(const TbChild *v, size_t n, size_t from, size_t to, Table
 static size_t tb_cells_of_row_element(lxb_dom_element_t *row, TableBoxCell **out)
 {
     TbChild *v = NULL;
-    size_t n = tb_children(row, &v);
+    size_t n = tb_children(row, NULL, NULL, &v);
     size_t cnt;
 
     n = tb_remove_irrelevant(TABLE_BOX_ROW, v, n);
@@ -344,7 +347,7 @@ static size_t tb_cells_of_row_element(lxb_dom_element_t *row, TableBoxCell **out
 static void tb_rows_of_group(lxb_dom_element_t *group, TableBoxKind gk, TbRowSink *sink)
 {
     TbChild *v = NULL;
-    size_t n = tb_children(group, &v);
+    size_t n = tb_children(group, NULL, NULL, &v);
     size_t i = 0;
 
     n = tb_remove_irrelevant(gk, v, n);
@@ -381,13 +384,44 @@ static void tb_visit_group(lxb_dom_element_t *group, TableBoxKind gk, TbRowSink 
 
 /* ---- the answer -------------------------------------------------------------------------------------------- */
 
-/* The table box's own kind, with the caller's classification asserted rather than re-decided. */
-static TableBoxKind tb_table_kind(lxb_dom_element_t *table, const char *asked)
+TableRef table_ref_of_element(lxb_dom_element_t *table)
 {
+    TableRef r = { table, NULL, NULL, NULL };
+
+    DCHECK(table != NULL, "CSS 2.1 §17.2's table box was asked for of no element");
+    return r;
+}
+
+bool table_ref_same(TableRef a, TableRef b)
+{
+    if (a.element != NULL || b.element != NULL) return a.element == b.element;
+    return a.container == b.container && a.first == b.first;
+}
+
+/* `table`'s shape: an element alone, or a container and a non-empty run with no element. */
+static void tb_ref_check(TableRef table, const char *asked)
+{
+    DCHECKF(table.element != NULL
+                ? table.container == NULL && table.first == NULL && table.end == NULL
+                : table.container != NULL && table.first != NULL && table.first != table.end,
+            "CSS 2.1 §17.2's %s were asked of a table box that is neither an element's (element set, the rest "
+            "NULL) nor §17.2.1's anonymous one (no element, a container and a non-empty run of its children)",
+            asked);
+}
+
+/* The table box's own kind, with the caller's classification asserted rather than re-decided. An anonymous
+   table's is §17.2.1's third stage's: "If C's parent is an inline box, then T must be an inline-table box;
+   otherwise it must be a table box." */
+static TableBoxKind tb_table_kind(TableRef ref, const char *asked)
+{
+    lxb_dom_element_t *table = ref.element;
     CssDisplay d;
     TableBoxKind tk;
     char nbuf[160];
 
+    tb_ref_check(ref, asked);
+    if (table == NULL)
+        return css_computed_display_is(ref.container, CSS_KEYWORD_INLINE) ? TABLE_BOX_INLINE_TABLE : TABLE_BOX_TABLE;
     d = css_computed_display(table);
     tk = table_box_kind(d);
     DCHECKF(table_box_kind_generates_table_box(tk),
@@ -400,17 +434,24 @@ static TableBoxKind tb_table_kind(lxb_dom_element_t *table, const char *asked)
     return tk;
 }
 
+/* The child boxes of table box `table`: an element's own sequence, or an anonymous table's run. */
+static size_t tb_ref_children(TableRef table, TbChild **out)
+{
+    if (table.element != NULL) return tb_children(table.element, NULL, NULL, out);
+    return tb_children(table.container, table.first, table.end, out);
+}
+
 /* §17.2.1's second stage over a whole table box, run once for both answers: `sink` gets the rows and `gsink`,
    if passed, the row group boxes. The display order, the anonymous-box rules and "only the first is rendered
    as a header" are stated here only. */
-static void tb_generate(lxb_dom_element_t *table, const char *asked, TbRowSink *sink, TbGroupSink *gsink)
+static void tb_generate(TableRef table, const char *asked, TbRowSink *sink, TbGroupSink *gsink)
 {
     TbChild *v = NULL;
     TableBoxKind tk;
     size_t n, i, hdr, ftr;
 
     tk = tb_table_kind(table, asked);
-    n = tb_children(table, &v);
+    n = tb_ref_children(table, &v);
     n = tb_remove_irrelevant(tk, v, n);
     /* §17.2's two exceptions to source order apply to one group each: "If a table contains multiple elements
        with 'display: table-header-group', only the first is rendered as a header; the others are treated as if
@@ -468,11 +509,10 @@ static void tb_generate(lxb_dom_element_t *table, const char *asked, TbRowSink *
     free(v);
 }
 
-size_t table_box_rows(lxb_dom_element_t *table, TableBoxRow **out)
+size_t table_box_rows(TableRef table, TableBoxRow **out)
 {
     TbRowSink sink;
 
-    DCHECK(table != NULL, "CSS 2.1 §17.2.1's box generation was asked for the rows of no element");
     DCHECK(out != NULL,
            "CSS 2.1 §17.2.1's box generation was asked for a table's rows with nowhere to put them. A count "
            "alone names no row and no cell, so a caller holding one would know how many grid rows §17.5's "
@@ -487,12 +527,11 @@ size_t table_box_rows(lxb_dom_element_t *table, TableBoxRow **out)
     return sink.n;
 }
 
-size_t table_box_row_groups(lxb_dom_element_t *table, TableBoxRowGroup **out)
+size_t table_box_row_groups(TableRef table, TableBoxRowGroup **out)
 {
     TbRowSink sink;
     TbGroupSink gsink;
 
-    DCHECK(table != NULL, "CSS 2.1 §17.2's row group boxes were asked for of no element");
     DCHECK(out != NULL,
            "CSS 2.1 §17.2's row group boxes were asked for with nowhere to put them. A count alone names no "
            "box and no grid row, so a caller holding one could not tell which group it had counted — and the "
@@ -577,20 +616,19 @@ lxb_dom_element_t *table_box_table_of(lxb_dom_element_t *internal)
     return NULL;
 }
 
-size_t table_box_captions(lxb_dom_element_t *table, lxb_dom_element_t ***out)
+size_t table_box_captions(TableRef table, lxb_dom_element_t ***out)
 {
     TbChild *v = NULL;
     lxb_dom_element_t **caps = NULL;
     TableBoxKind tk;
     size_t n, i, cnt = 0, cap = 0;
 
-    DCHECK(table != NULL, "CSS 2.1 §17.4's caption boxes were asked for of no element");
     DCHECK(out != NULL,
            "CSS 2.1 §17.4's caption boxes were asked for with nowhere to put them — a count alone names no box "
            "for §17.4's wrapper to contain");
     *out = NULL;
     tk = tb_table_kind(table, "caption boxes");
-    n = tb_children(table, &v);
+    n = tb_ref_children(table, &v);
     n = tb_remove_irrelevant(tk, v, n);
     for (i = 0; i < n; i++) {
         if (v[i].kind != TABLE_BOX_CAPTION) continue;

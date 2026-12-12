@@ -1598,7 +1598,7 @@ static CssPx bf_static_margin_edge(CssPx pos, BfRun run, CssPx margin, bool esca
 static size_t bf_wrapper_boxes(lxb_dom_element_t *table, lxb_dom_element_t ***out)
 {
     lxb_dom_element_t **caps = NULL, **v;
-    size_t n = table_box_captions(table, &caps), i, k = 0;
+    size_t n = table_box_captions(table_ref_of_element(table), &caps), i, k = 0;
 
     v = lexbor_malloc((n + 1) * sizeof *v);
     CHECK(v != NULL, "out of memory listing one table wrapper box's children");

@@ -385,7 +385,7 @@ static void th_heights(lxb_dom_element_t *table, const TableGrid *grid, bool ass
            "CSS 2.1 §17.6.1 The separated borders model states \"Lengths may not be negative\" of "
            "`border-spacing`, and core/css/css_computed_value.c asserts that where it computes the pair — so a "
            "negative reaching here is arithmetic that lost a sign rather than a document");
-    nrows = table_box_rows(table, &rows);
+    nrows = table_box_rows(table_ref_of_element(table), &rows);
     DCHECK(nrows == grid->nrows,
            "CSS 2.1 §17.5 Visual layout of table contents' rule 1 makes the grid's row count the table's own "
            "row count — \"the table occupies exactly as many grid rows as there are row elements\" — and "

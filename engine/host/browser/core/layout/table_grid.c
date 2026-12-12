@@ -125,7 +125,7 @@ void table_grid_build(lxb_dom_element_t *table, TableGrid *out)
     out->any_overlap = false;
     /* Rule 1: "Each row box occupies one row of grid cells… the table occupies exactly as many grid rows as
        there are row elements." */
-    nrows = table_box_rows(table, &rows);
+    nrows = table_box_rows(table_ref_of_element(table), &rows);
     ngroups = tg_group_runs(rows, nrows, &groups);
     /* Rule 1's placement: "Together, the row boxes fill the table from top to bottom in the order they occur
        in the source document." `table_box_rows` answers in display order, so its index is the grid row. Copied,
@@ -382,7 +382,7 @@ size_t table_grid_empty_row_group_line(const TableGrid *grid, lxb_dom_element_t 
            "own first row's top edge, which is one `border-spacing` out under §17.6.1 The separated borders "
            "model and exactly right under §17.6.2 The collapsing border model — so a document would have to "
            "declare one to show it");
-    ngroups = table_box_row_groups(grid->table, &groups);
+    ngroups = table_box_row_groups(table_ref_of_element(grid->table), &groups);
     for (i = 0; i < ngroups; i++) {
         if (groups[i].element != group) continue;
         DCHECK(!found,

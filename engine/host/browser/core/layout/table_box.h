@@ -83,6 +83,24 @@ bool table_box_kind_is_tabular_container(TableBoxKind kind);
    box". */
 bool table_box_kind_generates_table_box(TableBoxKind kind);
 
+/* One table box: the one a 'table' or 'inline-table' element generates (`element`, with the other three NULL),
+   or the anonymous one §17.2.1's third stage, "Generate missing parents", generates around a run of misparented
+   proper table children (`element == NULL`), which is `[first, end)` of `container`'s child sequence in the range
+   convention above. Every entry below takes a table box as one of these, so a table no element names is asked
+   the same questions as one an element does. */
+typedef struct {
+    lxb_dom_element_t *element;
+    lxb_dom_element_t *container;
+    lxb_dom_node_t *first;
+    lxb_dom_node_t *end;
+} TableRef;
+
+/* The table box `table` generates; `table` must be one `table_box_kind` classifies as generating it. */
+TableRef table_ref_of_element(lxb_dom_element_t *table);
+
+/* Whether `a` and `b` name one table box. */
+bool table_ref_same(TableRef a, TableRef b);
+
 /* One cell box of one row, in the range convention above; `element` is NULL for the anonymous 'table-cell'
    box §17.2.1's second stage generates around content a row did not wrap. */
 typedef struct {
@@ -107,7 +125,7 @@ typedef struct {
    stage two's third rule leaves it. Answers the count and stores a newly allocated array at `*out`, which the
    caller owns and releases with `table_box_rows_free`; zero stores NULL. Zero rows is a real table
    (`<table></table>`). */
-size_t table_box_rows(lxb_dom_element_t *table, TableBoxRow **out);
+size_t table_box_rows(TableRef table, TableBoxRow **out);
 
 /* Releases what `table_box_rows` stored, including each row's own cell array. A NULL array with a count of
    zero is the answer that entry gives for a table with no rows and is accepted here. */
@@ -130,7 +148,7 @@ typedef struct {
    newly allocated array at `*out`, which the caller frees with `free` (entries own nothing); zero stores NULL.
    A row parented by the table box is in no group and appears nowhere here, so summing `nrows` does not give
    the table's row count. */
-size_t table_box_row_groups(lxb_dom_element_t *table, TableBoxRowGroup **out);
+size_t table_box_row_groups(TableRef table, TableBoxRowGroup **out);
 
 /* The table box an internal table box is inside: §17.2.1's box generation read upward. `internal` must satisfy
    `table_box_kind_is_internal`; a 'table-caption' is not one, since §17.4 puts it in the wrapper beside the table
@@ -144,6 +162,6 @@ lxb_dom_element_t *table_box_table_of(lxb_dom_element_t *internal);
    wrapper box." A separate entry because §17.5.3's height must not see them and §17.4's wrapper must. Answers
    the count and stores a newly allocated array of elements at `*out`, which the caller frees; zero stores NULL.
    Placement relative to the table box is `caption-side`'s (§17.4.1 Caption position and alignment). */
-size_t table_box_captions(lxb_dom_element_t *table, lxb_dom_element_t ***out);
+size_t table_box_captions(TableRef table, lxb_dom_element_t ***out);
 
 #endif
