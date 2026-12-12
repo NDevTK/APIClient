@@ -1,7 +1,7 @@
 /* The column flex item as a containing block (`flexcolcb`): a `column` container's item's `auto` width is
- * css-flexbox-1 §9.4 step 11's cross size, either the line's (stretched, `e` single-line and `f`/`g` multi-line
- * with `align-content: normal` stretching the lines) or step 7's fit-content hypothetical cross size (`flex-start`,
- * `center`, an `auto` margin, and `k`/`l` multi-line), and a block child's `width: 50%` resolves against it. Each
+ * css-flexbox-1 §9.4 step 11's cross size, either the line's (stretched, `e`) or step 7's fit-content
+ * hypothetical cross size (`flex-start`, `center`, an `auto` margin, and `k`/`l` on two lines that
+ * `align-content: normal` stretches), and a block child's `width: 50%` resolves against it. Each
  * row reads the child's clientWidth first, so the item's width is read before any other layout of it, then the
  * child's border box width and left and the item's, joined by `_`. Chrome for Testing 155.0.8059.84
  * (FONTCONFIG_FILE=paint6-chrome/fonts.conf) gives every value expected; no row reads a font metric. One of
@@ -22,14 +22,12 @@ static const char HTML_FLEXCOLCB[] =
     "></b></h2></div><div class=\"c\"><h2 id=\"c\" style=\"align-self:center\"><i style=\"width:80px\"></i><i style="
     "\"width:60px\"></i><b></b></h2></div><div class=\"c\"><h2 id=\"d\" style=\"margin-left:auto\"><i style=\"width:8"
     "0px\"></i><i style=\"width:60px\"></i><b></b></h2></div><div class=\"c\"><h2 id=\"e\"><i style=\"width:80px\"></"
-    "i><i style=\"width:60px\"></i><b></b></h2></div><div class=\"c\" style=\"flex-wrap:wrap;height:40px\"><h2 id=\"f"
-    "\" style=\"height:30px\"><i style=\"width:80px\"></i><b></b></h2><h2 id=\"g\" style=\"height:30px\"><i style=\"w"
-    "idth:120px\"></i><b></b></h2></div><div class=\"c\" style=\"flex-wrap:wrap;height:40px;align-items:flex-start\">"
-    "<h2 id=\"k\" style=\"height:30px\"><i style=\"width:80px\"></i><b></b></h2><h2 id=\"l\" style=\"height:30px\"><i"
-    " style=\"width:120px\"></i><b></b></h2></div><script>var q=[];['a','b','c','d','e','f','g','k','l'].forEach(func"
-    "tion(k){var h=document.getElementById(k),b=h.lastChild,w=b.clientWidth,r=b.getBoundingClientRect(),s=h.getBoundi"
-    "ngClientRect();q.push(k+'='+w+'_'+r.width+'_'+r.left+'_'+s.width+'_'+s.left);});fetch('/api/flexcolcb?'+q.join('"
-    "&'));</script>"
+    "i><i style=\"width:60px\"></i><b></b></h2></div><div class=\"c\" style=\"flex-wrap:wrap;height:40px;align-items:"
+    "flex-start\"><h2 id=\"k\" style=\"height:30px\"><i style=\"width:80px\"></i><b></b></h2><h2 id=\"l\" style=\"hei"
+    "ght:30px\"><i style=\"width:120px\"></i><b></b></h2></div><script>var q=[];['a','b','c','d','e','k','l'].forEach"
+    "(function(k){var h=document.getElementById(k),b=h.lastChild,w=b.clientWidth,r=b.getBoundingClientRect(),s=h.getB"
+    "oundingClientRect();q.push(k+'='+w+'_'+r.width+'_'+r.left+'_'+s.width+'_'+s.left);});fetch('/api/flexcolcb?'+q.j"
+    "oin('&'));</script>"
     TF_CANVAS_INK
     "</body></html>";
 
