@@ -60,6 +60,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include <lexbor/css/math/parse.h>
 #include <lexbor/css/math/type.h>
 
 #include "core/css/css_length.h"
@@ -170,7 +171,7 @@ bool css_math_eval(const char *text, size_t len, const CssMathResolver *res,
 
 /* css_math_eval over the calculation tree `root` lexbor already parsed as part of a larger value (a color-mix()
    percentage), so the text is not parsed twice. */
-bool css_math_eval_tree(const struct lxb_css_math_node *root, const CssMathResolver *res,
+bool css_math_eval_tree(const lxb_css_math_node_t *root, const CssMathResolver *res,
                         lxb_css_math_production_t want, CssMathValue *out);
 
 /* §10.11 "Computed Value": "The calculation tree is again simplified at used value time; with used value time
