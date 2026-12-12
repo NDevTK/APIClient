@@ -1342,9 +1342,16 @@ static int js_str_recv_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         switch (mode) {
         case STRRECV_AT: case STRRECV_CODEPOINTAT: case STRRECV_SUBSTRING:
         case STRRECV_CHARAT: case STRRECV_CHARCODEAT:
-        case STRRECV_SLICE: case STRRECV_SUBSTR: case STRRECV_REPEAT:
+        case STRRECV_SLICE: case STRRECV_SUBSTR:
         case STRRECV_PADSTART: case STRRECV_PADEND:
             r = step_toint64_run(ctx, &s->hdr, step_arg(&s->hdr, 0), cb_result, &s->idx, out_cb, out_argc);
+            cb_result = JS_UNDEFINED;
+            if (r) return r < 0 ? -1 : r;
+            break;
+        case STRRECV_REPEAT:
+            /* The Number, not a saturated int64: repeat's step 5 tells +∞ from a finite count, which an int64
+               cannot hold apart. */
+            r = step_todouble_run(ctx, &s->hdr, step_arg(&s->hdr, 0), cb_result, &s->dpos, out_cb, out_argc);
             cb_result = JS_UNDEFINED;
             if (r) return r < 0 ? -1 : r;
             break;
@@ -1535,15 +1542,18 @@ static int js_str_recv_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         return JS_IsException(s->result) ? (s->result = JS_UNDEFINED, -1) : 0;
     }
     if (mode == STRRECV_REPEAT) {
-        /* 22.1.3.16: ToIntegerOrInfinity(count), then the RangeError, then the build. Only the coercion is the
-           page's code; everything after it is arithmetic on a string this machine already holds. */
+        /* §22.1.3.18 String.prototype.repeat ( count ) step 4 is §7.1.5 ToIntegerOrInfinity over the coerced
+           Number, step 5 refuses n < 0 and n = +∞, and steps 6-7 build n copies, so the empty String repeats a
+           finite count of any size to itself. Only the coercion is the page's code. */
         StringBuffer rb_s, *rb = &rb_s;
-        int64_t cnt = s->idx;
-        if (cnt < 0 || cnt > INT32_MAX)
+        double n = isnan(s->dpos) ? 0 : trunc(s->dpos);
+        int64_t cnt;
+        if (n < 0 || isinf(n))
             return JS_ThrowRangeError(ctx, "invalid repeat count"), -1;
-        if (len == 0 || cnt == 1) { s->result = js_dup(s->str); return 0; }
-        if (cnt * len > JS_STRING_LEN_MAX)
+        if (len == 0 || n == 1) { s->result = js_dup(s->str); return 0; }
+        if (n * len > JS_STRING_LEN_MAX)
             return JS_ThrowStringLengthError(ctx), -1;
+        cnt = (int64_t)n;
         if (string_buffer_init2(ctx, rb, (int)(cnt * len), p->is_wide_char))
             return -1;
         if (len == 1) {
@@ -1556,7 +1566,7 @@ static int js_str_recv_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         return JS_IsException(s->result) ? (s->result = JS_UNDEFINED, -1) : 0;
     }
     if (mode == STRRECV_PADSTART || mode == STRRECV_PADEND) {
-        /* 22.1.3.17/22.1.3.18: both coercions ran on the tramp above, in spec order and under spec conditions, so
+        /* §22.1.3.17 padStart / §22.1.3.16 padEnd: both coercions ran on the tramp above, in spec order and under spec conditions, so
            everything here is arithmetic on strings this machine already holds. */
         StringBuffer pb_s, *pb = &pb_s;
         JSString *p1 = NULL;
