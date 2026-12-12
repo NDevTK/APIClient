@@ -411,7 +411,14 @@ styles = {
     # https://svgwg.org/svg2-draft/pservers.html — SVG 2 §14.2.4.2 "Properties" of a gradient stop.
 
     "stop-color": {"values": [], "initial": "&(lxb_css_property_stop_color_t) {.type = LXB_CSS_COLOR_BLACK}"},
-    "stop-opacity": {"values": ["_number", "_percentage"], "initial": "&(lxb_css_property_stop_opacity_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 1, .is_float = false}}}"}
+    "stop-opacity": {"values": ["_number", "_percentage"], "initial": "&(lxb_css_property_stop_opacity_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 1, .is_float = false}}}"},
+
+    # css-ui-4 §6.1 "Switching appearance: the appearance property", with its legacy name alias
+    # `-webkit-appearance`. Chrome 155.0.8059.84 parses none, auto, base-select, textfield, menulist-button and
+    # the <compat-auto> keywords, and refuses `base` and the non-standard push-button, square-button,
+    # slider-horizontal, inner-spin-button, media-* and searchfield-cancel-button (CSS.supports false under both
+    # names; paint11-chrome/appkw-chrome155.txt, lane scratchpad).
+    "appearance": {"values": ["none", "auto", "base-select", "textfield", "menulist-button", "searchfield", "textarea", "checkbox", "radio", "menulist", "listbox", "meter", "progress-bar", "button"], "keyword": True, "name_aliases": ["-webkit-appearance"], "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"}
 }
 
 compiles = [

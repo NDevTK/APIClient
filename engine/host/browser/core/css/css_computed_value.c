@@ -3761,6 +3761,9 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     /* css-fonts-4 §2.4 "Font style: the font-style property": `Computed value: the keyword specified, plus
        angle in degrees if specified`. css-fonts-4 §5.2 narrows a family's faces by it. */
     case CSS_PROPERTY_FONT_STYLE:
+    /* css-ui-4 §6.1 "Switching appearance: the appearance property": `Computed value: specified keyword`.
+       core/layout/layout_theme.h derives the effective appearance from it, as Blink's style adjuster does. */
+    case CSS_PROPERTY_APPEARANCE:
         return spec;
     default:
         DFAILF("`%s` reached the text derivation and is not a text-shaped row — css_computed_value refuses "

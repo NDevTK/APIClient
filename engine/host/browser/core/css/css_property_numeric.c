@@ -109,6 +109,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "align-items",               S_NONE,      0 },
     { "align-self",                S_NONE,      0 },
     { "alignment-baseline",        S_NONE,      0 },
+    { "appearance",                S_NONE,      0 },
     { "background-color",          S_NONE,      0 },
     { "background-position",       S_COMP, N_(LENGTH_PERCENTAGE) },
     { "baseline-shift",            S_WHOL,     N_(LENGTH_PERCENTAGE) },

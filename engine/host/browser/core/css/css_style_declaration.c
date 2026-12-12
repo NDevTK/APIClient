@@ -3207,7 +3207,10 @@ static const char *cssd_ua_display_conditional(lxb_dom_element_t *el, const lxb_
    and, in quirks mode, `input:not([type=image i]), textarea { box-sizing: border-box; }`.
    Then Chrome 155's html.css rules over the four controls, which HTML §15.5 leaves to the agent and a page
    observes through getComputedStyle (lane scratchpad paint10-chrome/fontlh-chrome155.txt, types-chrome155.txt):
-   applied in Specificity then sheet order, a later declaration replacing an earlier one of its property. */
+   applied in Specificity then sheet order, a later declaration replacing an earlier one of its property.
+   Named residual. Not covered: html.css's `meter` and `progress` rules (`appearance: auto`, inline-block, 1em
+   by 5em or 10em, `vertical-align: -0.2em`). Next diff builds them with the two parts' theme painting. Absence
+   shows as a meter or progress laid out as an empty inline box. */
 typedef struct { const char *prop; const char *value; bool important; } CssdUaDecl;
 #define CSSD_UA_FORM_MAX 48
 typedef struct { CssdUaDecl d[CSSD_UA_FORM_MAX]; unsigned n; } CssdUaForm;
@@ -3312,6 +3315,8 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     if (input && (cssd_type_in(v, vlen, SIZED) || (quirks && !cssd_attr_is_ascii_ci(v, vlen, "image"))))
         cssd_form_set(f, "box-sizing", "border-box", false);
 
+    /* (0,0,1): `button`, `textarea`, `input` and `select` each declare `appearance: auto`. */
+    cssd_form_set(f, "appearance", "auto", false);
     /* (0,0,1): `input, textarea, select, button`'s `font: -webkit-small-control` is LayoutThemeFontProvider's
        Arial at the default size less 2pt, 13.333333px, with every other `font` longhand reset. */
     cssd_form_set(f, "font-style", "normal", false);
@@ -3353,6 +3358,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
 
     /* (0,1,1), in sheet order. */
     if (input && cssd_type_in(v, vlen, BARE)) {
+        cssd_form_set(f, "appearance", "none", false);
         cssd_form_padding(f, "initial", "initial");
         cssd_form_set(f, "background-color", "initial", false);
         cssd_form_border(f, "initial", "initial", "initial");

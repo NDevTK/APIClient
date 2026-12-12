@@ -22,6 +22,7 @@
 #include "core/html/number_microsyntax.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/layout_text_control.h"
+#include "core/layout/layout_theme.h"
 #include "core/layout/layout_unit.h"
 #include "core/layout/used_value.h"
 #include "core/paint/native_theme.h"
@@ -158,6 +159,21 @@ static CssPx ltc_text_field_block_size(lxb_dom_element_t *el)
     return css_used_line_height_px(el);
 }
 
+/* ThemePartIntrinsicSize, where `el`'s effective appearance is `checkbox` or `radio` (an author's `appearance:
+   none` takes the arm away): the part's size at the effective zoom, made logical. The part is square, so both
+   writing modes read it alike. */
+static bool ltc_theme_part_size(lxb_dom_element_t *el, CssPx *inline_size, CssPx *block_size)
+{
+    LayoutThemeAppearance appearance = layout_theme_effective_appearance(el);
+
+    if (appearance != LAYOUT_THEME_APPEARANCE_CHECKBOX && appearance != LAYOUT_THEME_APPEARANCE_RADIO) return false;
+    native_theme_part_size(appearance == LAYOUT_THEME_APPEARANCE_CHECKBOX ? NATIVE_THEME_PART_CHECKBOX
+                                                                          : NATIVE_THEME_PART_RADIO,
+                           inline_size, block_size);
+    DCHECK(inline_size->px == block_size->px, "a checkbox or radio theme part is not square");
+    return true;
+}
+
 bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size, CssPx *block_size)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
@@ -182,17 +198,7 @@ bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size,
         *block_size = ltc_text_field_block_size(el);
         return true;
     case INPUT_STATE_CHECKBOX: case INPUT_STATE_RADIO:
-        /* ThemePartIntrinsicSize: the part's size at the effective zoom, made logical; the part is square, so
-           both writing modes read it alike. Blink takes this arm where the effective appearance is `checkbox`
-           or `radio`, which LayoutTheme::AdjustAppearanceWithElementType makes these states' auto appearance.
-           Named residual. Not covered: an author `appearance: none`, which takes the arm away, and
-           AdjustCheckboxStyle's reset of an author's padding and border; `appearance` is not a property here.
-           Next diff builds the property and LayoutTheme's effective appearance over it. Absence shows as a
-           checkbox styled `appearance: none` laid out 13x13 where Chrome gives it no default size. */
-        native_theme_part_size(state == INPUT_STATE_CHECKBOX ? NATIVE_THEME_PART_CHECKBOX : NATIVE_THEME_PART_RADIO,
-                               inline_size, block_size);
-        DCHECK(inline_size->px == block_size->px, "a checkbox or radio theme part is not square");
-        return true;
+        return ltc_theme_part_size(el, inline_size, block_size);
     case INPUT_STATE_HIDDEN: case INPUT_STATE_IMAGE: case INPUT_STATE_SUBMIT: case INPUT_STATE_RESET:
     case INPUT_STATE_BUTTON:
         return false;
@@ -216,8 +222,12 @@ bool layout_text_control_baseline(lxb_dom_element_t *el, CssPx *from_content_top
     if (!layout_text_control_default_size(el, &inline_size, &line)) return false;
     state = html_form_input_state(lxb_dom_interface_node(el));
     if (state == INPUT_STATE_CHECKBOX || state == INPUT_STATE_RADIO) {
-        /* LayoutTheme::AdjustCheckboxStyle and AdjustRadioStyle set the inline-block baseline edge to the
-           border box and ignore `overflow` for it. */
+        /* LayoutTheme::AdjustCheckboxStyle and AdjustRadioStyle, which run for the effective appearance that
+           gave the default size, set the inline-block baseline edge to the border box and ignore `overflow`
+           for it.
+           Named residual. Not covered: their reset of an author's padding and border to the initial values,
+           which getComputedStyle reports. Next diff builds LayoutTheme::AdjustStyle's resets at the computed
+           value. Absence shows as a checkbox an author gave a border or padding laid out larger than 13x13. */
         *from_content_top = css_px_sub(used_value_border_edge_px(el, true), used_value_leading_edge_px(el, true));
         return true;
     }

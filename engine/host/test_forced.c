@@ -32886,6 +32886,10 @@ TF_UNIT void probes_formcontrols(const char *js, Probe *tab, int *n) {
     fold_row(&tk_tt, &tk_why, param_value_is(js, "/api/formcontrols", "t", "13x13,13x13,3,3,20"),
              "a checkbox and a radio are not Chrome 155's 13x13, 3px below the top of a 20px line: the theme part's "
              "size (core/paint/native_theme.c) and the border-box baseline edge (layout_text_control_baseline)");
+    fold_row(&tk_tt, &tk_why, param_value_is(js, "/api/formcontrols", "a", "auto,none,0x0,0x0"),
+             "the computed `appearance` of a checkbox is not `auto`, or `-webkit-appearance: none` did not reach "
+             "it, or an `appearance: none` checkbox or radio kept the theme part's size (Chrome 155: 0x0; "
+             "core/layout/layout_theme.c's effective appearance)");
     fold_row(&bw_tt, &bw_why, !!strstr(js, "\"/api/formcontrols\""), "NOT REACHED: no /api/formcontrols record");
     fold_row(&bw_tt, &bw_why, param_value_is(js, "/api/formcontrols", "b", "64.17x21"),
              "a default button is not Chrome 155's 64.171875x21: its label's shrink-to-fit width in 13.333333px "
@@ -46686,6 +46690,8 @@ TF_UNIT void css_gap_selftest(void)
         { "grid-row-gap: 3px", LXB_CSS_PROPERTY_ROW_GAP, "3px" },
         { "grid-column-gap: 4px", LXB_CSS_PROPERTY_COLUMN_GAP, "4px" },
         { "GRID-GAP: 5px 6px", LXB_CSS_PROPERTY_GAP, "5px 6px" },
+        /* css-ui-4 §6.1's legacy name alias, here so the count below covers every alias lexbor enumerates. */
+        { "-WebKit-Appearance: textfield", LXB_CSS_PROPERTY_APPEARANCE, "textfield" },
     };
     const lxb_css_entry_data_t *e = lxb_css_property_by_id(LXB_CSS_PROPERTY_GAP);
     size_t i, k;
@@ -46771,14 +46777,14 @@ TF_UNIT void css_gap_selftest(void)
         d = (const lxb_css_rule_declaration_t *)list->first;
         CHECKF(d->type == ALIAS[i].id, "`%s` was not parsed as the property its name aliases", ALIAS[i].decl);
         CHECK(lxb_css_property_serialize(d->u.user, d->type, css_serialize_test_cb, buf) == LXB_STATUS_OK,
-              "lexbor could not serialize a gap declaration");
+              "lexbor could not serialize an aliased declaration");
         CHECKF(strcmp(buf, ALIAS[i].ser) == 0, "`%s` serialized as `%s`", ALIAS[i].decl, buf);
         lxb_css_parser_memory_set(parser, NULL);
         lxb_css_memory_destroy(mem, true);
         lxb_css_parser_destroy(parser, true);
     }
     for (k = 0; lxb_css_property_alias_at(k) != NULL; k++) {}
-    CHECKF(k == COUNTOF(ALIAS), "lexbor enumerates %zu legacy name aliases where css-gaps-1 §2.4 names %zu", k,
+    CHECKF(k == COUNTOF(ALIAS), "lexbor enumerates %zu legacy name aliases where this table names %zu", k,
            COUNTOF(ALIAS));
 }
 
