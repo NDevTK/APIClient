@@ -650,6 +650,31 @@ static char *ns_join(const char *base, JSAtom name, const char *key)
     return out;
 }
 
+/* `path` (consumed) with the record's creation name appended, `o(ob@<site>#<ordinal>)`: a path names a binding,
+   and one binding can hold several records over a run (a loop's `var o = {...}`), each published at the path by
+   the walk the next read starts. The creation name (JS_CreationName) is the record's own: its site and the
+   creating flow's ordinal, which a resume reproduces by replaying the prefix, so two records are two sources
+   whatever they hold and one record is one source. Across builds the site is JSObjectCreation's residual: a
+   mismatched name re-asks its question rather than answering another record's. A document-written container is
+   made by page code, so it carries one; a release build that meets one without keeps the bare path. */
+static char *ns_record_named(JSContext *ctx, char *path, JSValueConst record)
+{
+    char cn[JS_CREATION_NAME_MAX], *out;
+    int k = JS_CreationName(ctx, record, cn, sizeof cn);
+    size_t len;
+
+    DCHECKF(k > 0 && (size_t)k < sizeof cn,
+            "the published record at `%s` has no creation name — js_document_container_grant admits only a "
+            "container page code built, and JS_NewObjectFromShape names every such record", path);
+    if (k <= 0 || (size_t)k >= sizeof cn) return path;
+    len = strlen(path) + (size_t)k + 3;
+    out = (char *)malloc(len);
+    CHECK(out != NULL, "absent: OOM naming a published record");
+    snprintf(out, len, "%s(%s)", path, cn);
+    free(path);
+    return out;
+}
+
 void absent_publish_hook(JSContext *ctx, JSValueConst parent, JSAtom name, JSValueConst value)
 {
     int is_root = JS_IsGlobalReceiver(ctx, parent);   /* the global object or the WindowProxy over it */
@@ -666,6 +691,7 @@ void absent_publish_hook(JSContext *ctx, JSValueConst parent, JSAtom name, JSVal
            "document never published it at");
     path = ns_join(base, name, n);
     JS_FreeCString(ctx, n);
+    path = ns_record_named(ctx, path, value);
 
     if (g_ns_n == g_ns_cap) {
         int cap = g_ns_cap ? g_ns_cap * 2 : 8;
@@ -730,30 +756,6 @@ static char *ns_value_spell(JSContext *ctx, JSValueConst v)
     return out;
 }
 
-/* Names a served member by the value its record holds: `*src` becomes `<path> as served <value>` and `*shape` that
-   in braces, both replaced. A path names a binding, and a binding can hold several published records over a run
-   (a loop's `var o = {...}`), so the path alone would name two sources with two examples. The value is the
-   source's example, so one name holds one example, and it is the same on a resume and under another build. */
-static void ns_member_served(JSContext *ctx, JSValueConst value, char **shape, char **src)
-{
-    char *what = ns_value_spell(ctx, value), *label;
-    size_t n;
-
-    CHECK(what != NULL, "absent: OOM naming a served member by its value");
-    n = strlen(*src) + strlen(what) + 16;
-    label = (char *)malloc(n);
-    CHECK(label != NULL, "absent: OOM naming a served member by its value");
-    snprintf(label, n, "%s as served %s", *src, what);
-    free(what);
-    free(*src);
-    *src = label;
-    free(*shape);
-    n = strlen(label) + 3;
-    *shape = (char *)malloc(n);
-    CHECK(*shape != NULL, "absent: OOM spelling a served member's provenance");
-    snprintf(*shape, n, "{%s}", label);
-}
-
 /* A member of a published record the page's own program wrote (JS_RecordMemberWriteSeq: a [[Set]], or a
    [[Delete]] that left it absent) answers 1 with `*src` and `*shape` replaced. A write in this flow's current unit
    is proof by run-to-completion: nothing can run between it and this read, so the member reads as the program
@@ -795,7 +797,7 @@ static int ns_member_written(JSContext *ctx, JSValueConst holder, JSAtom name, c
 /* A member the published record holds. It is the same unknown as a member the record lacks, with the held
    value as its example, so the gate over it still forks and the report keeps the bytes the server sent. The
    mint goes through concolic_new like every source read, so an @S candidate substitutes at
-   `__FLAGS.admin as served false` (ns_member_served).
+   `__FLAGS(ob@<site>#<ordinal>).admin` (ns_record_named).
    JSConcolicHooks.present's contract says which base the engine asks about.
    Membership is js_publish_document_member's: any container an inline script built and left reachable from
    the global, which includes a record an inline script keeps as its own working state, so a comparison over a
@@ -826,13 +828,11 @@ JSValue absent_present_hook(JSContext *ctx, JSValueConst holder, JSAtom name, JS
         goto done;
     ns_member_spell(base, name, s, &shape, &src);
     /* A member the page's own program wrote (a [[Set]], not the literal) is ns_member_written's; with no program
-       write the member is the served value, named by it and minted below. */
+       write the member is the served value, minted below. */
     {
         int same;
 
-        if (!ns_member_written(ctx, holder, name, "wrote", value, &shape, &src, &same))
-            ns_member_served(ctx, value, &shape, &src);
-        else if (same)
+        if (ns_member_written(ctx, holder, name, "wrote", value, &shape, &src, &same) && same)
             goto done;
     }
     /* Served: the record holds the member and `value` is its bytes, written by an inline script of the
