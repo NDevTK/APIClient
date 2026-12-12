@@ -304,7 +304,10 @@ typedef struct {
  * §7.3.2.1's determine-the-origin, §2.4.3's base URL — parse a document out of a URL to answer a question
  * about a URL. */
 /* `post` is documentResource's POST resource arm, which §4.10.22.3's plan to navigate passes for a form submitted
-   as entity body; NULL otherwise. At most one of `document_resource` and `post` is non-NULL (asserted). */
+   as entity body; NULL otherwise. At most one of `document_resource` and `post` is non-NULL (asserted).
+   This entry cannot suspend, so it is for a navigation §7.4.2.2 owes neither the navigate event nor §7.4.2.4's
+   transient activation question (asserted): §7.2.2.1 step 15's navigate of a traversable holding its initial
+   about:blank. Every other caller is a machine over navigable_navigate_begin/_run or navigable_navigate_call. */
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
                            const PostResource *post, const char *referrer_policy);
 
@@ -382,11 +385,11 @@ typedef struct {
     uint8_t stage;                /* NAV_NAVIGATE_STAGES in navigable.c */
     JSValue proxy;                /* the navigable (owned) */
     /* The destination, parsed and serialized before the event as §7.4.2.2 parses it, so a listener that moves
-       the document's base URL cannot move it; with the referrer policy and documentResource's POST arm
-       ([ArrayBuffer body, content-type] or JS_NULL), the operation's inputs (owned). */
+       the document's base URL cannot move it; with the referrer policy and documentResource (its POST arm
+       [ArrayBuffer body, content-type], its string arm, or JS_NULL), the operation's inputs (owned). */
     JSValue url;
     JSValue referrer_policy;
-    JSValue post;
+    JSValue resource;
     /* While §7.4.2.4 waits on the source's transient activation (stage NAV_NAVIGATE_SANDBOX), `url` is the
        caller's unresolved url and these are the rest of navigable_navigate_begin's operands: sourceElement and
        formDataEntryList (owned, JS_NULL for none), the requested history handling ("replace" or "auto"), the user
@@ -405,17 +408,19 @@ typedef struct {
 
 void navigable_navigate_start(NavigableNavigateWork *w);
 void navigable_navigate_visit(JSContext *ctx, NavigableNavigateWork *w, JSStepVisit *v);
-/* Begins §7.4.2.2's navigate of `proxy` to `url` (resolved against this realm's document) with `post` (or NULL),
-   `referrer_policy`, the requested NavigationHistoryBehavior ("auto" or "replace"), `user_involvement`,
-   `source_element` (an Element of this realm's document, or JS_NULL; borrowed), `form_data_entry_list` (the
-   FormData holding a form submission's entry list, or JS_NULL; borrowed) and exceptionsEnabled, sourceDocument
-   being this realm's document. Answers true when `w` holds work for navigable_navigate_run to drive (§7.4.2.4's
-   transient activation question, the navigate event, or both); false when the navigation was performed or refused
+/* Begins §7.4.2.2's navigate of `proxy` to `url` (resolved against this realm's document) with documentResource
+   `document_resource` or `post` (at most one non-NULL, as navigable_navigate's), `referrer_policy`, the requested
+   NavigationHistoryBehavior ("auto" or "replace"), `user_involvement`, `source_element` (an Element of this realm's
+   document, or JS_NULL; borrowed), `form_data_entry_list` (the FormData holding a form submission's entry list, or
+   JS_NULL; borrowed) and exceptionsEnabled, sourceDocument being this realm's document. Answers true when `w`
+   holds work for navigable_navigate_run to drive (§7.4.2.4's transient activation question, the navigate event,
+   or both); false when the navigation was performed or refused
    without either, with navigable_navigate's answer in `*presult` (owned): the navigable for a navigation step 6
    refused with exceptionsEnabled false, and JS_EXCEPTION with a SecurityError pending for one refused with it true.
    The caller has routed a fragment navigation to §7.4.2.3.3 first. */
 bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
-                              const PostResource *post, const char *referrer_policy, const char *requested_handling,
+                              const char *document_resource, const PostResource *post, const char *referrer_policy,
+                              const char *requested_handling,
                               UserNavigationInvolvement user_involvement, JSValueConst source_element,
                               JSValueConst form_data_entry_list, bool exceptions_enabled, JSValue *presult);
 /* Drives the activation question and the event, then the load when it answered continue; `h` is the calling

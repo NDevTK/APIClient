@@ -1177,7 +1177,9 @@ bool    idl_dict_bool_at(JSContext *ctx, JSValueConst dict, const char *name,
    post-connection steps may (HTML §4.12.1.1 "Processing model": script1 removing script2 during
    `body.append(script1, script2)` stops script2), so which phase may request is asserted by the DOM layer.
    `in` is the completion of the walk's last request, owned by the walk, and JS_UNDEFINED otherwise; an answer
-   with no request outstanding is asserted. */
+   with no request outstanding is asserted. The same record carries HTML §4.8.5's iframe attribute change steps,
+   whose navigate fires the page's `navigate` listeners inside the write, so the member runs them before its
+   custom element reactions, as Chrome does. */
 typedef struct {
     void *(*take)(JSContext *ctx);                 /* everything recorded so far, or NULL; leaves none behind */
     /* Everything recorded since, appended to `buf`, a held batch whose `step_open` answered 0; returns the

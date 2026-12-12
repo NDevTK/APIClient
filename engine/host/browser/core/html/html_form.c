@@ -1427,14 +1427,16 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
         DCHECK(JS_IsString(pt) && (post.body != NULL || post.body_len == 0),
                "a planned navigation's postResource is not the [ArrayBuffer, content-type] pair it was queued with");
         CHECK(ctype != NULL, "form: OOM reading a planned navigation's request content-type");
-        owed = navigable_navigate_begin(ctx, &s->nav, target, url, &post, refpol, handling,      /* step 4.2 */
+        owed = navigable_navigate_begin(ctx, &s->nav, target, url, /*documentResource*/ NULL, &post, refpol,
+                                        handling,                                                /* step 4.2 */
                                         USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), step_arg(&s->hdr, 6),
                                         /*exceptionsEnabled*/ false, &r);
         JS_FreeCString(ctx, ctype);
         JS_FreeValue(ctx, pt);
         JS_FreeValue(ctx, pb);
     } else {
-        owed = navigable_navigate_begin(ctx, &s->nav, target, url, /*post*/ NULL, refpol, handling, /* step 4.2 */
+        owed = navigable_navigate_begin(ctx, &s->nav, target, url, /*documentResource*/ NULL, /*post*/ NULL,
+                                        refpol, handling,                                        /* step 4.2 */
                                         USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), step_arg(&s->hdr, 6),
                                         /*exceptionsEnabled*/ false, &r);
     }

@@ -482,72 +482,36 @@ static bool iframe_shared_attribute_steps(JSContext *ctx, JSValueConst wrap, cha
     return true;
 }
 
-/* HTML §4.8.5's PROCESS THE IFRAME ATTRIBUTES — see html_iframe.h for why this exists and what depends on it.
+/* HTML §4.8.5's process the iframe attributes with initialInsertion true — see html_iframe.h for why this exists
+ * and what depends on it. The attribute change steps' call (initialInsertion false) is a machine below.
  *
- * THE OTHERWISE BRANCH'S NAVIGATE IS RUN HERE FOR AN ATTRIBUTE CHANGE AND WAS ALREADY RUN FOR AN INSERTION,
- * and the second half of that is a fact about this engine's structure rather than a step skipped here. The
+ * Neither arm navigates here, and that is a fact about this engine's structure rather than a step skipped: the
  * standard splits §4.8.5's post-connection steps in two — step 2 CREATES the navigable holding the initial
  * about:blank and step 3 NAVIGATES it — while navigable_create does both at once (its own
- * `if (strncmp(addr, "about:", 6) != 0)` is where §4.8.5's navigate is enqueued from). So on the INSERTION
- * path the navigate has happened by the time this runs and calling it again would be the DOUBLE LOAD
- * navigable_create carries a paragraph about; on the ATTRIBUTE-CHANGE path nothing has navigated and this is
- * the only caller there is. Undoing the fold is what would remove the `initial_insertion` test below — it is
- * the one line in this function that describes this engine rather than the standard.
+ * `if (strncmp(addr, "about:", 6) != 0)` is where §4.8.5's navigate is enqueued from), taking step 1's srcdoc
+ * resource too. So the navigate has happened by the time this runs, and calling it again would load the address
+ * twice. Undoing the fold is what would make this function navigate.
  *
- * §7.4's `historyHandling` IS NOT CARRIED, and it is the one input of *navigate an iframe or frame* this call
- * cannot supply: step 2 is "if element's content navigable's active document is not COMPLETELY LOADED, then set
- * historyHandling to 'replace'", and navigable_navigate has no parameter for it because nothing below it does
- * either — the value would have to reach the session-history push through window_proxy_navigate. Its absence is
- * a session history entry too many for a frame navigated before its first document finished, which is the one
- * fact `assign_before_load.html` and `assign_after_load.html` exist as a PAIR to separate: one asserts
- * `history.length` unchanged and the other asserts it incremented, from the same navigation written twice. */
-void iframe_process_attributes(JSContext *ctx, JSValueConst wrap, bool initial_insertion)
+ * Lazy loading is not here. Step 1's and the `Otherwise` arm's will-lazy-load sub-steps need an intersection
+ * observer driving them, which this engine does not have, so it takes the eager path — what a browser does for
+ * `loading=eager` and for every frame in the viewport. Its absence is a frame that loads sooner than a browser's
+ * would, never one that does not load. */
+void iframe_process_attributes(JSContext *ctx, JSValueConst wrap)
 {
     char *url = NULL;
     bool blank = false;
     JSValue unknown;
 
-    /* §4.8.5's own step 1 for the load event steps below is "Assert: element's content navigable is not null".
-       Both callers reach this through a relation that names the navigable — the post-connection steps created
-       it one step earlier, and the attribute change steps test for it before calling — so an element without
-       one here means one of those two has come apart. */
+    /* §4.8.5's own step 1 for the load event steps below is "Assert: element's content navigable is not null",
+       and the post-connection steps created it one step earlier. */
     DCHECK(iframe_has_navigable(ctx, wrap),
-           "§4.8.5's process the iframe attributes ran for an `<iframe>` with no content navigable in this "
-           "flow — the post-connection steps create it in the step directly before this one and the attribute "
-           "change steps ask for it by name, so one of those two is calling this without its own precondition");
-    /* §4.8.5's STEP 1, WHICH IS THE WHOLE OF THIS ALGORITHM FOR A FRAME THAT HAS A `srcdoc`: "If element's
-       srcdoc attribute is specified: … Navigate to the srcdoc resource: Navigate an iframe or frame given
-       element, about:srcdoc, the empty string, and the value of element's srcdoc attribute." It is asked FIRST
-       and the `Otherwise` below is the standard's own else — a frame carrying both attributes never reads its
-       `src` at all, which is the precedence sentence §4.8.5 spells in prose beside the algorithm.
-       LAZY LOADING IS NOT HERE. Step 1's first three sub-steps are the `loading=lazy` machinery ("if the will
-       lazy load element steps given element return true: … set element's lazy load resumption steps to the rest
-       of this algorithm starting with the step labeled navigate to the srcdoc resource"), and this engine has
-       no intersection observer driving them, so it takes the eager path — which is what a browser does for
-       `loading=eager` and for every frame in the viewport. Its absence is a frame that loads sooner than a
-       browser's would, never one that does not load.
-       THE FOLD, WHICH IS THE ONE LINE HERE THAT IS ABOUT THIS ENGINE rather than the standard, and it is the
-       same fold the `Otherwise` arm carries below: navigable_create takes step 1's destination AND its resource,
-       so on the INSERTION path this navigate has already been enqueued and running it again would load the
-       document twice. */
-    if (iframe_has_srcdoc(ctx, wrap)) {
-        char *resource;
-        JSValue nav;
-
-        if (initial_insertion) return;
-        resource = iframe_srcdoc_resource(ctx, wrap,
-                                         "HTML §4.8.5 \"The `iframe` element\"'s process the iframe attributes "
-                                         "step 1, \"navigate to the srcdoc resource\"");
-        nav = iframe_navigable(ctx, wrap);
-        JS_FreeValue(ctx, navigable_navigate(ctx, nav, "about:srcdoc", resource, /*post*/ NULL,
-                                             iframe_element_referrer_policy(wrap)));
-        JS_FreeValue(ctx, nav);
-        free(resource);
-        return;
-    }
+           "§4.8.5's process the iframe attributes ran for an `<iframe>` with no content navigable in this flow — "
+           "the post-connection steps create it in the step directly before this one");
+    /* Step 1 is the whole algorithm for a frame that has a `srcdoc`, and the create folded its navigate. */
+    if (iframe_has_srcdoc(ctx, wrap)) return;
     if (!iframe_shared_attribute_steps(ctx, wrap, &url, &blank, &unknown))
         return;                     /* step 3's null: the frame is nested in itself — do nothing at all */
-    /* An unknown destination: the create did not fold this navigate, so both callers run it. */
+    /* An unknown destination: the create did not fold this navigate. */
     if (!JS_IsUndefined(unknown)) {
         JSValue nav = iframe_navigable(ctx, wrap);
 
@@ -558,28 +522,122 @@ void iframe_process_attributes(JSContext *ctx, JSValueConst wrap, bool initial_i
     }
     /* "If url matches about:blank and initialInsertion is true: Run the iframe load event steps given
        element. Return." */
-    if (blank) {
-        if (initial_insertion) iframe_run_load_event_steps(ctx, wrap);
-        free(url);
-        return;
-    }
-    /* THE FOLD, and the only line here that is about this engine: §7.3.1.3's create already enqueued this
-       navigate when the element was inserted, so running it again would load the address twice. */
-    if (initial_insertion) { free(url); return; }
-    /* §4.8.5's NAVIGATE AN IFRAME OR FRAME, whose last step is §7.4's navigate proper — "navigate element's
-       content navigable to url USING ELEMENT'S NODE DOCUMENT". `ctx` IS that document's realm (both callers
-       arrive in it), which is what makes navigable_navigate resolve the address and take the policy container
-       from the INITIATOR rather than from the frame being replaced. */
-    {
-        JSValue nav = iframe_navigable(ctx, wrap);
-        /* NO DOCUMENT RESOURCE ON THIS ARM: §4.8.5's step 1 above owns the one navigation that has one, and
-           this is its `Otherwise` — the frame has no `srcdoc` specified at all, which the branch above just
-           established. */
-        JS_FreeValue(ctx, navigable_navigate(ctx, nav, url, /*documentResource*/ NULL, /*post*/ NULL,
-                                             iframe_element_referrer_policy(wrap)));
-        JS_FreeValue(ctx, nav);
-    }
+    if (blank) iframe_run_load_event_steps(ctx, wrap);
     free(url);
+}
+
+/* HTML §4.8.5's navigate an iframe or frame steps 1-2: "Let historyHandling be "auto". If element's content
+   navigable's active document is not completely loaded, then set historyHandling to "replace"." The answer is
+   read by §7.4.2.2's navigate event, which fires only at a navigable whose active document this instance holds
+   (navigable.c's nav_event_owed), so a peer's navigable answers "auto" unasked; an unmaterialized one holds its
+   initial about:blank, which §7.5.8 completely loaded when it was created.
+   Named residual: the load does not carry historyHandling (navigable_navigate_begin's record has no slot below
+   the event). Next diff hands it to the session-history push through window_proxy_navigate. Its absence shows
+   as a session history entry too many for a frame navigated before its first document finished, which
+   `assign_before_load.html` and `assign_after_load.html` separate. */
+static const char *iframe_history_handling(JSContext *ctx, JSValueConst nav)
+{
+    if (!window_proxy_materialized(nav) || window_proxy_is_remote(nav) || window_proxy_destroyed(nav)) return "auto";
+    return document_completely_loaded(window_proxy_realm(ctx, nav)) ? "auto" : "replace";
+}
+
+/* Process the iframe attributes with initialInsertion false, up to §7.4.2.2's navigate, begun on `w`: true when
+   `w` holds work navigable_navigate_run drives, false when nothing is owed (step 3's null) or the navigation was
+   performed without suspending (an unknown destination, or a navigate that owes no event). `ctx` is the
+   element's node document's realm, which is §4.8.5's sourceDocument ("using element's node document"). */
+static bool iframe_attribute_change_begin(JSContext *ctx, JSValueConst wrap, NavigableNavigateWork *w)
+{
+    char *url = NULL, *resource = NULL;
+    bool blank = false, owed;
+    JSValue unknown, nav, result = JS_UNDEFINED;
+
+    DCHECK(iframe_has_navigable(ctx, wrap),
+           "§4.8.5's attribute change steps owed process the iframe attributes to an `<iframe>` that has no "
+           "content navigable at its drain — the trigger tested for one at the write, and nothing runs between "
+           "the write and the drain of the member that made it");
+    if (iframe_has_srcdoc(ctx, wrap)) {                                                  /* STEP 1 */
+        /* "Navigate an iframe or frame given element, about:srcdoc, the empty string, and the value of element's
+           srcdoc attribute." */
+        resource = iframe_srcdoc_resource(ctx, wrap,
+                                         "HTML §4.8.5 \"The `iframe` element\"'s process the iframe attributes "
+                                         "step 1, \"navigate to the srcdoc resource\"");
+        url = strdup("about:srcdoc");
+        CHECK(url != NULL, "§4.8.5: OOM naming about:srcdoc");
+    } else {
+        if (!iframe_shared_attribute_steps(ctx, wrap, &url, &blank, &unknown))
+            return false;           /* step 3's null: the frame is nested in itself — do nothing at all */
+        if (!JS_IsUndefined(unknown)) {
+            nav = iframe_navigable(ctx, wrap);
+            navigable_navigate_unknown(ctx, nav, unknown, iframe_element_referrer_policy(wrap));
+            JS_FreeValue(ctx, nav);
+            JS_FreeValue(ctx, unknown);
+            return false;
+        }
+        /* initialInsertion is false, so "if url matches about:blank and initialInsertion is true" is not taken
+           and the frame navigates to about:blank like any other url. */
+        (void)blank;
+    }
+    nav = iframe_navigable(ctx, wrap);
+    /* §4.8.5's navigate an iframe or frame step 4: "Navigate element's content navigable to url using element's
+       node document, with historyHandling …, referrerPolicy …, documentResource set to srcdocString". */
+    owed = navigable_navigate_begin(ctx, w, nav, url, resource, /*post*/ NULL, iframe_element_referrer_policy(wrap),
+                                    iframe_history_handling(ctx, nav), USER_NAVIGATION_INVOLVEMENT_NONE,
+                                    /*source_element*/ JS_NULL, /*form_data_entry_list*/ JS_NULL,
+                                    /*exceptionsEnabled*/ false, &result);
+    JS_FreeValue(ctx, result);
+    JS_FreeValue(ctx, nav);
+    free(resource);
+    free(url);
+    return owed;
+}
+
+void iframe_attribute_change_start(IframeAttributeChangeWork *w)
+{
+    w->begun = 0;
+    navigable_navigate_start(&w->nav);
+}
+
+void iframe_attribute_change_visit(JSContext *ctx, IframeAttributeChangeWork *w, JSStepVisit *v)
+{
+    navigable_navigate_visit(ctx, &w->nav, v);
+}
+
+bool iframe_attribute_change_owed(const IframeAttributeChangeWork *w)
+{
+    return w->begun != 0;
+}
+
+int iframe_attribute_change_run(JSContext *ctx, IframeAttributeChangeWork *w, lxb_dom_node_t *n, JSStepHdr *h,
+                                JSValue in, JSValue **out_cb, int *out_argc)
+{
+    JSValue result = JS_UNDEFINED;
+    int r;
+
+    DCHECK(document_realm_of(n) == ctx,
+           "§4.8.5's attribute change steps were driven outside the element's node document's realm, which is "
+           "the navigation's sourceDocument");
+    if (!w->begun) {
+        JSValue wrap = node_wrap(ctx, n);
+        bool owed;
+
+        DCHECK(JS_IsUndefined(in), "§4.8.5's attribute change steps were handed a completion before they asked");
+        JS_FreeValue(ctx, in);
+        owed = iframe_attribute_change_begin(ctx, wrap, &w->nav);
+        JS_FreeValue(ctx, wrap);
+        if (!owed) return 0;
+        /* The event's first entry runs the page's listeners, so it starts from the driver. */
+        w->begun = 1;
+        return JS_STEP_YIELD;
+    }
+    r = navigable_navigate_run(ctx, h, &w->nav, in, out_cb, out_argc, &result);
+    DCHECK(r != JS_STEP_ABRUPT,
+           "§4.8.5's navigate threw, and it navigates with exceptionsEnabled false, so §7.4.2.2 step 6 answers a "
+           "refusal with null rather than a SecurityError");
+    if (r) return r;
+    JS_FreeValue(ctx, result);
+    navigable_navigate_visit(ctx, &w->nav, JS_StepFreeVisitor());
+    iframe_attribute_change_start(w);
+    return 0;
 }
 
 /* HTML §4.8.5: "Similarly, whenever an `iframe` element with a non-null content navigable but with NO `srcdoc`
@@ -641,8 +699,11 @@ void iframe_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, 
        step 1 the attribute is gone — so the frame navigates to its `src`, or to `about:blank` when it has
        none. */
     if (!is_srcdoc && iframe_has_srcdoc(ctx, wrap)) { JS_FreeValue(ctx, wrap); return; }
-    iframe_process_attributes(ctx, wrap, /*initialInsertion*/ false);
     JS_FreeValue(ctx, wrap);
+    /* Process the iframe attributes runs §7.4.2.2's navigate, whose navigate event runs the page's listeners
+       inside this write; the write is a COW mutation that cannot suspend, so the declared member that made it
+       drives the steps before it returns (iframe_attribute_change_run). */
+    element_attribute_change_record(n);
 }
 
 /* §4.8.5's REMOVING STEPS: an <iframe> that leaves a document runs §7.3.1.6 "Navigable destruction"'s DESTROY
@@ -767,7 +828,7 @@ void iframe_post_connection_steps(JSContext *ctx, lxb_dom_node_t *n)
     /* STEP 4. A url that matches about:blank fires the iframe load event steps here and does not navigate:
        §7.5.8's note says the initial about:blank's container gets no asynchronous load event, so a srcless
        frame's one `load` comes from this call. */
-    iframe_process_attributes(ctx, w, /*initialInsertion*/ true);
+    iframe_process_attributes(ctx, w);
     JS_FreeValue(ctx, w);
 }
 

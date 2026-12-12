@@ -2146,9 +2146,18 @@ typedef struct {
        change under it, its TEXT did — so the first phase contributes it to staticNodeList and does nothing
        else, and the second phase treats it exactly like a node insert step 11 collected.
        IT IS AN ENTRY RATHER THAN A SECOND LIST because insert step 12 is where both families' work happens, and
-       one list drained in one order is what makes them impossible to interleave. */
-    uint8_t         pc_only;
+       one list drained in one order is what makes them impossible to interleave.
+       HTML §4.8.5's ATTRIBUTE CHANGE STEPS are the third family: one `<iframe>` whose process the iframe
+       attributes is owed, which navigates and so runs the page's `navigate` listeners. It has no part in an
+       insert, so a batch holding one holds nothing else (asserted at the take) and is walked in its own phase. */
+    uint8_t         kind;     /* TS_ENTRY_* */
 } TreeStepEntry;
+
+enum {
+    TS_ENTRY_INSERT = 0,          /* DOM §4.2.3 insert's subtree */
+    TS_ENTRY_CHILDREN_CHANGED,    /* HTML §4.12.1.1's children changed steps' one node */
+    TS_ENTRY_ATTRIBUTE_CHANGE     /* HTML §4.8.5's attribute change steps' one `<iframe>` */
+};
 
 /* WHERE THE WALK IS INSIDE THE NODE IT IS STANDING ON — the resume point a fork needs, one level finer than the
    cursor. Everything a node has already had done to it must be BEHIND the phase, because a re-entry without one
@@ -2202,7 +2211,8 @@ enum {
  * the same node." A second live traversal in phase two would be exactly what that sentence forbids. */
 enum {
     TS_PHASE_INSERTION = 0,       /* insert step 7.7's autofocus step, and step 11's collection */
-    TS_PHASE_POST_CONNECTION      /* insert step 12, over staticNodeList */
+    TS_PHASE_POST_CONNECTION,     /* insert step 12, over staticNodeList */
+    TS_PHASE_ATTRIBUTE_CHANGE     /* a batch of TS_ENTRY_ATTRIBUTE_CHANGE entries, in record order */
 };
 
 /* WHERE THE SECOND PHASE IS INSIDE ONE ENTRY. The post-connection steps are the phase that MAY run the page's
@@ -2242,6 +2252,8 @@ typedef struct {
        named by this buffer's own `visit` and given back by its `release` — the two halves quickjs-step.h keeps
        apart, and the reason the block below stopped being a plain byte copy across a fork. */
     ScriptExec       exec;
+    /* HTML §4.8.5's process the iframe attributes, in flight at entry `i` of an attribute-change batch. */
+    IframeAttributeChangeWork attr;
     TreeStepEntry    e[];
 } TreeStepBuf;
 
@@ -2448,7 +2460,7 @@ static void tree_steps_push(lxb_dom_node_t *root)
         g_ts = a; g_ts_cap = want;
     }
     g_ts[g_ts_n].root = g_ts[g_ts_n].cursor = root;
-    g_ts[g_ts_n].pc_only = 0;
+    g_ts[g_ts_n].kind = TS_ENTRY_INSERT;
     g_ts_n++;
 }
 
@@ -2485,9 +2497,41 @@ void element_post_connection_record(lxb_dom_node_t *n)
         g_ts = a; g_ts_cap = want;
     }
     g_ts[g_ts_n].root = g_ts[g_ts_n].cursor = n;
-    g_ts[g_ts_n].pc_only = 1;
+    g_ts[g_ts_n].kind = TS_ENTRY_CHILDREN_CHANGED;
     g_ts_n++;
 }
+
+void element_attribute_change_record(lxb_dom_node_t *n)
+{
+    DCHECK(n != NULL && iframe_element_is(n), "§4.8.5's attribute change steps recorded a node that is no iframe");
+    DCHECK(tree_steps_can_run(n),
+           "§4.8.5's attribute change steps recorded an `<iframe>` in a document with no realm — a content "
+           "navigable is created by the post-connection steps, which run only where there is one");
+    if (g_ts_n == g_ts_cap) {
+        int want = g_ts_cap ? g_ts_cap * 2 : 8;
+        TreeStepEntry *a = lexbor_realloc(g_ts, sizeof(*a) * (size_t)want);
+        CHECK(a != NULL, "the pending tree-steps list could not grow — dropping one means a frame whose `src` was "
+                         "just written never navigates, silently");
+        g_ts = a; g_ts_cap = want;
+    }
+    g_ts[g_ts_n].root = g_ts[g_ts_n].cursor = n;
+    g_ts[g_ts_n].kind = TS_ENTRY_ATTRIBUTE_CHANGE;
+    g_ts_n++;
+}
+
+/* Whether `n` entries from `e` are one family's: attribute-change entries batch only with each other. */
+static bool tree_steps_one_family(const TreeStepEntry *e, int n, bool attribute_change)
+{
+    for (int k = 0; k < n; k++)
+        if ((e[k].kind == TS_ENTRY_ATTRIBUTE_CHANGE) != attribute_change) return false;
+    return true;
+}
+
+#define TS_MIXED_FAMILIES                                                                                        \
+    "one member step both changed an `<iframe>`'s `src`/`srcdoc` and inserted nodes or rewrote a script — §4.9 " \
+    "runs the attribute change steps at the write and §4.2.3 runs the post-connection steps at the end of "     \
+    "insert, so one batch cannot keep their order. Record a batch boundary per write"
+
 
 /* Hand the running member everything recorded so far, and leave the global empty. Called at every boundary a
    body can return through, so nothing recorded outlives the member that caused it.
@@ -2528,6 +2572,9 @@ static void *element_tree_steps_take(JSContext *ctx)
     b->ua_phase = 0;
     b->pcphase = TS_PC_STEPS;
     html_script_exec_init(&b->exec);
+    iframe_attribute_change_start(&b->attr);
+    if (g_ts[0].kind == TS_ENTRY_ATTRIBUTE_CHANGE) b->phase = TS_PHASE_ATTRIBUTE_CHANGE;
+    DCHECK(tree_steps_one_family(g_ts, g_ts_n, b->phase == TS_PHASE_ATTRIBUTE_CHANGE), TS_MIXED_FAMILIES);
     /* §4.2.3 insert step 10 — "let staticNodeList be a list of nodes, initially « »". It is EMPTY here and
        filled by step 11 from step 7.7's own walk, which is why it is not sized with the block. */
     b->list = NULL;
@@ -2549,6 +2596,7 @@ static void *element_tree_steps_take_more(JSContext *ctx, void *vb)
            "records were appended to a tree-steps batch that has insertion steps left or has begun insert step "
            "12 — the member runs each node's insertion steps before it inserts the next one");
     if (!g_ts_n) return b;
+    DCHECK(tree_steps_one_family(g_ts, g_ts_n, false), TS_MIXED_FAMILIES);
     b = js_realloc(ctx, b, sizeof(TreeStepBuf) + sizeof(TreeStepEntry) * (size_t)(b->n + g_ts_n));
     CHECK(b != NULL, "the tree-steps buffer could not grow — dropping it means an inserted <script> never runs "
                      "and a custom element never upgrades, silently");
@@ -2720,6 +2768,27 @@ static int tree_steps_post_connection(JSContext *ctx, TreeStepBuf *b, JSStepHdr 
     return b->k < b->list_n ? JS_STEP_YIELD : 0;
 }
 
+/* HTML §4.8.5's attribute change steps for one entry: process the iframe attributes, in the element's node
+   document's realm, which is the navigation's sourceDocument. One entry per call, charged as one
+   THREAD_WORK_DOM_WALK unit once its navigate is over. */
+static int tree_steps_attribute_change(TreeStepBuf *b, JSStepHdr *h, JSValue in, JSValue **out_cb, int *out_argc)
+{
+    TreeStepEntry *e;
+    JSContext *dctx;
+    int r;
+
+    DCHECK(b->i < b->n, "§4.8.5's attribute change steps were stepped past the batch's end");
+    e = &b->e[b->i];
+    DCHECK(e->kind == TS_ENTRY_ATTRIBUTE_CHANGE, TS_MIXED_FAMILIES);
+    dctx = document_realm_of(e->root);
+    DCHECK(dctx != NULL, "§4.8.5's attribute change steps reached an `<iframe>` whose document lost its realm "
+                         "between the write and the drain of the member that made it");
+    r = iframe_attribute_change_run(dctx, &b->attr, e->root, h, in, out_cb, out_argc);
+    if (r) return r;
+    thread_work_charge(THREAD_WORK_DOM_WALK, 1);
+    return ++b->i < b->n ? JS_STEP_YIELD : 0;
+}
+
 /* §4.2.3 INSERT STEP 7.7's step that can fork, and step 11. ONE NODE per call, charged as one THREAD_WORK_DOM_WALK
    unit.
    JS_STEP_YIELD while there is more to do — which is what makes the caller's drain a yield per node —
@@ -2752,6 +2821,7 @@ static int tree_steps_walk(JSContext *ctx, TreeStepBuf *b, JSStepHdr *h, JSValue
        while the walk is standing in TS_PC_EXECUTE, and JS_UNDEFINED is required everywhere else. A check that
        only ever sees JS_UNDEFINED would prove nothing about a walk that has started asking. */
     if (b->phase == TS_PHASE_POST_CONNECTION) return tree_steps_post_connection(ctx, b, h, in, out_cb, out_argc);
+    if (b->phase == TS_PHASE_ATTRIBUTE_CHANGE) return tree_steps_attribute_change(b, h, in, out_cb, out_argc);
     DCHECK(JS_IsUndefined(in),
            "§4.2.3's tree-steps walk was re-entered carrying a completion its FIRST phase never asked for — "
            "§4.2.3 forbids the insertion steps to execute JavaScript, so this phase makes no request and the "
@@ -2786,7 +2856,8 @@ static int tree_steps_walk(JSContext *ctx, TreeStepBuf *b, JSStepHdr *h, JSValue
        IT DOES NOT GO THROUGH tree_steps_list_append, whose two assertions are step 11's own: this node is not
        reached by a walk from a recorded root, and its connectedness was tested by the children changed steps'
        step 1 at the moment the standard tests it rather than by the record at the insert. */
-    if (e->pc_only) {
+    DCHECK(e->kind != TS_ENTRY_ATTRIBUTE_CHANGE, TS_MIXED_FAMILIES);
+    if (e->kind == TS_ENTRY_CHILDREN_CHANGED) {
         DCHECK(n == e->root && b->nphase == TS_NODE_EFFECTS && b->ua_phase == 0,
                "a children-changed entry was resumed mid-node — it has no per-node steps to park inside, so "
                "its cursor is its root and its phase is the walk's initial one for the whole of its life");
@@ -2925,6 +2996,9 @@ static void element_tree_steps_free(JSContext *ctx, void *vb)
            "walk ends only when every staticNodeList entry's steps are over, so an outstanding nested program "
            "here is one whose §3.1.7 currentScript bracket was never closed");
     html_script_exec_release(ctx, &b->exec);
+    DCHECK(!iframe_attribute_change_owed(&b->attr),
+           "§4.2.3's tree-steps walk finished with §4.8.5's navigate still owed — an attribute-change entry is "
+           "consumed only when its navigate is over");
     js_free(ctx, b->list);   /* §4.2.3 insert step 10's staticNodeList — see the visit for why it is separate */
     js_free(ctx, b);
 }
@@ -2947,6 +3021,7 @@ static void tree_steps_block_elem(JSContext *ctx, void *elem, JSStepVisit *v)
        inside an injected script leaves both arms standing on §4.12.1.1's "execute the script element", each
        with its own request buffer, its own oldCurrentScript and its own report. */
     html_script_exec_visit(ctx, &b->exec, v);
+    iframe_attribute_change_visit(ctx, &b->attr, v);
 }
 
 /* THE BUFFER ACROSS A FORK. The ENTRIES and the LIST hold no reference — each names Lexbor nodes, and the tree

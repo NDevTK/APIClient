@@ -341,6 +341,10 @@ void element_reflect_double_set(JSContext *ctx, JSValueConst el, const char *att
    THE CONNECTEDNESS TEST IS THE CALLER'S — it is the children changed steps' own step 1 and is asked at the
    moment the standard asks it; insert step 12's is a separate and later read the drain performs per entry. */
 void element_post_connection_record(lxb_dom_node_t *n);
+/* HTML §4.8.5's iframe attribute change steps' process the iframe attributes for the `<iframe>` `n`, recorded for
+   the same drain: its navigate fires the page's `navigate` listeners inside the write, which the chokepoint cannot
+   run. The record is a batch of its own (one member step does not both change a frame's `src` and insert). */
+void element_attribute_change_record(lxb_dom_node_t *n);
 /* DOM §4.2.3 remove steps 11 and 14.1's removing steps HTML defines, for one node removed from a connected parent
    in a document with a realm; they cannot rest or run script. */
 void element_removing_steps(lxb_dom_node_t *n);

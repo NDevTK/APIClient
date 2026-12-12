@@ -6,6 +6,8 @@
 #include <stdbool.h>
 
 #include "quickjs.h"
+#include "quickjs-step.h"
+#include "core/frame/navigable.h"   /* NavigableNavigateWork: §4.8.5 ends in §7.4.2.2 navigate */
 
 void iframe_init(JSContext *ctx);
 /* IS THIS NODE AN `<iframe>` — the question §4.8.5's insertion steps, its removing steps, §7.2.2.2's child
@@ -60,16 +62,30 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrapper);
    event on the container element for such cases. Instead, a synchronous load event is fired in a special
    initial-insertion case when processing the iframe attributes." A srcless `<iframe>` therefore has exactly
    one `load`, it comes from here, and without this call it has none at all.
-   `initial_insertion` DECIDES WHICH OF THE TWO BRANCHES IS REACHABLE, which is the standard's own use of it:
-   true comes from the post-connection steps and can reach the load event steps; false comes from the `src`
-   attribute change steps below and reaches §4.8.5's navigate an iframe or frame. */
-void iframe_process_attributes(JSContext *ctx, JSValueConst wrapper, bool initial_insertion);
-/* HTML §4.8.5: "whenever an `iframe` element with a non-null content navigable but with no `srcdoc` attribute
-   specified has its `src` attribute set, changed, or removed, the user agent must process the iframe
-   attributes" — one of §4.9's attribute change steps, registered on core/dom/element.c's element_attr_changed
-   beside media_element_attr_changed and its three neighbours. A no-op for every element and attribute the
-   sentence above does not name. */
+   This is the initialInsertion true call; the attribute change steps' call is IframeAttributeChangeWork. */
+void iframe_process_attributes(JSContext *ctx, JSValueConst wrapper);
+/* HTML §4.8.5's iframe HTML element attribute change steps: for a `srcdoc` change, or a `src` change on an element
+   with no `srcdoc` attribute, of an `<iframe>` with a non-null content navigable, process the iframe attributes.
+   Registered on core/dom/element.c's element_attr_changed; a no-op for every element and attribute those steps do
+   not name. The processing is recorded (element_attribute_change_record) for the declared member that made the
+   write to drive, since its navigate fires the page's `navigate` listeners inside the write. */
 void iframe_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local);
+/* Process the iframe attributes with initialInsertion false, as a machine: navigate an iframe or frame (§4.8.5),
+   whose §7.4.2.2 navigate fires the navigate event at a same origin-domain frame synchronously (Chrome 155 fires
+   it before `setAttribute`, `removeAttribute` and the `srcdoc` setter return). Started with
+   iframe_attribute_change_start; its JSValues are named by the visit. */
+typedef struct {
+    uint8_t begun;                 /* 1 = the navigate is begun and `nav` holds its event */
+    NavigableNavigateWork nav;
+} IframeAttributeChangeWork;
+void iframe_attribute_change_start(IframeAttributeChangeWork *w);
+void iframe_attribute_change_visit(JSContext *ctx, IframeAttributeChangeWork *w, JSStepVisit *v);
+bool iframe_attribute_change_owed(const IframeAttributeChangeWork *w);
+/* Drives the steps for the `<iframe>` `n`, in `ctx`, its node document's realm; `h` is the driving machine's header.
+   JS_STEP_YIELD/JS_STEP_CALL/JS_STEP_FORK = return it and re-enter with the completion in `in` (owned), 0 = done
+   and `w` back at its start. */
+int iframe_attribute_change_run(JSContext *ctx, IframeAttributeChangeWork *w, lxb_dom_node_t *n, JSStepHdr *h,
+                                JSValue in, JSValue **out_cb, int *out_argc);
 /* §4.8.5's removing steps: DESTROY the child navigable. The element loses it (contentWindow goes null) and the
    proxy a page is still holding reports `closed`. A no-op for an element this flow never gave one. */
 void iframe_destroy_navigable(JSContext *ctx, JSValueConst wrapper);
