@@ -217,10 +217,8 @@ static CssPx ltc_font_height(lxb_dom_element_t *el)
    line height to the initial value where its effective appearance is `menulist`. */
 static CssPx ltc_menu_list_line(lxb_dom_element_t *el, LayoutThemeAppearance appearance)
 {
-    char *lh = css_computed_value(el, "line-height");
-    bool initial = strcmp(lh, "normal") == 0;
+    bool initial = css_computed_line_height(el).kind == CSS_LINE_HEIGHT_NORMAL;
 
-    free(lh);
     return appearance == LAYOUT_THEME_APPEARANCE_MENULIST || initial ? ltc_font_height(el)
                                                                      : css_used_line_height_px(el);
 }
