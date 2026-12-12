@@ -30,6 +30,7 @@
 #include "core/html/user_activation.h"
 #include "core/realm.h"
 #include "core/structured_clone.h"
+#include "core/url/origin.h"
 #include "core/url/url.h"
 #include "solver/concolic.h"
 
@@ -153,15 +154,20 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
            "three its name lists — a \"traverse\" arrives through fire-a-traverse-navigate-event, which takes "
            "a session history entry rather than a URL and which has its own call site");
     nef_assert_address(destination_url, "fire-a-push/replace/reload-navigate-event");
-    /* Inner step 16 nulls a sourceElement whose node document is not same origin-domain with this document.
-       Its producers are an element's activation behavior over the element's own navigable, so the element's
-       node document is this realm's document and the test compares a document with itself. */
+    /* Inner step 16: "If sourceElement is non-null and sourceElement's node document's origin and document's
+       origin are not same origin-domain, then set sourceElement to null." The element may be another
+       navigable's (a parent's link targeting this frame). A Document a realm creates beside its active one
+       (createHTMLDocument, DOMParser) takes its creator's origin, so the node document's origin is its realm's
+       Document's. */
     DCHECK(JS_IsNull(source_element) ||
-           (node_of(source_element) != NULL &&
-            node_of(source_element)->type == LXB_DOM_NODE_TYPE_ELEMENT &&
-            node_of(source_element)->owner_document == document_associated(ctx)),
-           "§7.2.6.10.4 was given a sourceElement that is not an Element of this realm's document — inner step "
-           "16's same origin-domain test is answered here only for this document's own elements");
+           (node_of(source_element) != NULL && node_of(source_element)->type == LXB_DOM_NODE_TYPE_ELEMENT &&
+            document_realm_of(node_of(source_element)) != NULL),
+           "§7.2.6.10.4 was given a sourceElement that is not an Element of a Document with a realm");
+    if (!JS_IsNull(source_element) &&
+        !origin_same_origin_domain(
+            window_proxy_origin(document_window_proxy(document_realm_of(node_of(source_element)))),
+            window_proxy_origin(document_window_proxy(ctx))))
+        source_element = JS_NULL;
     DCHECK(user_involvement != USER_NAVIGATION_INVOLVEMENT_BROWSER_UI,
            "§7.2.6.10.4 was given userInvolvement \"browser UI\", which inner step 8 answers through "
            "history-action activation; build that activation with the browser UI act that produces this value");
@@ -428,7 +434,7 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
          10 type "navigate", 11 navigationType, 12 destination, 13 downloadRequest (null — only
          fire-a-download-request-navigate-event passes a filename), 14 info (undefined — no tracker),
          15 hasUAVisualTransition (false — this user agent performs no visual transition),
-         16 sourceElement (the wrapper's, kept: its node document is this one, see the begin function),
+         16 sourceElement (the wrapper's, as the begin function's same origin-domain test left it),
          21 userInitiated (whether userInvolvement is not "none"), 22 formData (below). */
     /* THE CLASSIC HISTORY API STATE CROSSES AS THE BYTES IT IS. The record holds them in an ArrayBuffer
        because that is what parks; the event's constructor takes §2.7's serialized form, so this is a BORROWED

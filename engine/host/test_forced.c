@@ -3115,6 +3115,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lochashset.h"
 #include "fixture/loaddelay.h"
 #include "fixture/navxdoc.h"
+#include "fixture/navxframe.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -4208,6 +4209,7 @@ TF_DOCS[] = {
     { "lochashset", HTML_LOCHASHSET },
     { "loaddelay", HTML_LOADDELAY },
     { "navxdoc", HTML_NAVXDOC },
+    { "navxframe", HTML_NAVXFRAME },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },
@@ -34736,6 +34738,47 @@ TF_UNIT void probes_navxdoc(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 5);
 }
 
+/* The rows of the `navxframe` document (fixture/navxframe.h): HTML §7.4.2.2's cross-document navigate event for a
+   navigation a parent begins into its same-origin frame fires at the frame's Navigation, with Chrome's values. */
+TF_UNIT void probes_navxframe(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *url, *src; } nav[] = {
+        { "navxframe-location", "/api/nxf-loc", "null" },
+        { "navxframe-link", "/api/nxf-link", "nxfLink" },
+        { "navxframe-form", "/api/nxf-form", "nxfForm" },
+        { "navxframe-open", "/api/nxf-open", "null" },
+    };
+    Probe rows[5];
+
+    for (int i = 0; i < 4; i++) {
+        const char *w = NULL; int tt = 1;
+
+        fold_row(&tt, &w, !!strstr(js, nav[i].url),
+                 "NOT REACHED: the frame's Navigation heard no navigate event for this navigation");
+        fold_row(&tt, &w, param_value_only(js, nav[i].url, "src", nav[i].src),
+                 "the navigate event's sourceElement is not Chrome's");
+        fold_row(&tt, &w, param_value_only(js, nav[i].url, "ui", "false") &&
+                 param_value_only(js, nav[i].url, "sd", "false") && param_value_only(js, nav[i].url, "c", "true") &&
+                 param_value_only(js, nav[i].url, "type", "push"),
+                 "the navigate event's userInitiated, destination.sameDocument, cancelable or navigationType is "
+                 "not Chrome's false, false, true, push");
+        fold_row(&tt, &w, param_value_only(js, nav[i].url, "realm", "true"),
+                 "the navigate event was not created in the frame's realm");
+        rows[i] = (Probe){ nav[i].row, tt, "/api/nxf-", SESS_EXPLORE, w };
+    }
+    {
+        const char *w = NULL; int tt = 1;
+
+        fold_row(&tt, &w, !!strstr(js, "\"/api/nxf-done"),
+                 "NOT REACHED: there is no /api/nxf-done record, so the parent did not reach its timer");
+        fold_row(&tt, &w, param_value_only(js, "/api/nxf-done", "same", "true"),
+                 "a canceled navigation of the frame moved it");
+        fold_row(&tt, &w, param_value_only(js, "/api/nxf-done", "ow", "true"),
+                 "HTML §7.2.2.1: open(url, name) did not return the named frame's WindowProxy");
+        rows[4] = (Probe){ "navxframe-cancel", tt, "/api/nxf-done", SESS_EXPLORE, w };
+    }
+    probes_append(tab, n, rows, 5);
+}
+
 /* The row of the `lochashbail` document (fixture/lochashbail.h): HTML §7.2.4's hash setter step 8 over a reply's
    value is a question over the reply, so the observed run navigates as Chrome does with {"hash":"h"} and a
    world where the computed fragment equals the address's bails out as Chrome does with {"hash":""}. */
@@ -41583,6 +41626,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_lochashset);
     PROBES_DOC(probes_loaddelay);
     PROBES_DOC(probes_navxdoc);
+    PROBES_DOC(probes_navxframe);
     PROBES_DOC(probes_lochashbail);
     PROBES_DOC(probes_lochashunk);
     PROBES_DOC(probes_cfchl);

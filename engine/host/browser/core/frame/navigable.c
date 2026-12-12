@@ -2900,22 +2900,22 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
 }
 
 /* §7.4.2.2's condition for the cross-document navigate event, over the serialized destination `addr` of a
-   navigation this realm's script began (sourceDocument is this realm's document): userInvolvement is never
-   "browser UI" here, and this realm's own navigable's active document is same origin-domain with itself.
-   Named residual. Not covered: a navigable other than this realm's own (an `<iframe>`'s `src`, `open(url, name)`
-   into a frame), whose event fires at that navigable's Navigation in its own realm. Next diff builds: the door
-   running §7.2.6.10.4 in the target's realm, with §7.1.1's same origin-domain test asked of the target. How its
-   absence would show: a same-origin frame's `navigate` listener never hearing a navigation its parent began. */
-static bool nav_event_owed(JSContext *ctx, JSValueConst proxy, const char *addr)
+   navigation of `proxy` this realm's script began (sourceDocument is this realm's document; userInvolvement is
+   never "browser UI" here). Answers the realm of the navigable's active document, where the event fires, or NULL
+   where none is owed. A navigable another instance holds has a document of another origin, so it is never same
+   origin-domain; one never materialized holds its initial about:blank Document (active_realm's reading). */
+static JSContext *nav_event_owed(JSContext *ctx, JSValueConst proxy, const char *addr)
 {
     static const char *const FETCH_SCHEMES[] = { "about:", "blob:", "data:", "file:", "http:", "https:" };
     bool fetch_scheme = false;
+    JSContext *tctx;
 
-    if (JS_VALUE_GET_PTR(proxy) != JS_VALUE_GET_PTR(document_window_proxy(ctx))) return false;
-    if (session_history_is_initial_about_blank(ctx)) return false;
     for (size_t i = 0; i < COUNTOF(FETCH_SCHEMES); i++)   /* Fetch §2.1's fetch scheme, of the serialization */
         fetch_scheme |= strncmp(addr, FETCH_SCHEMES[i], strlen(FETCH_SCHEMES[i])) == 0;
-    return fetch_scheme;
+    if (!fetch_scheme || window_proxy_is_remote(proxy) || !window_proxy_materialized(proxy)) return NULL;
+    if (!window_proxy_same_origin_domain_of(ctx, proxy)) return NULL;   /* §7.1.1, against sourceDocument */
+    tctx = window_proxy_realm(ctx, proxy);
+    return session_history_is_initial_about_blank(tctx) ? NULL : tctx;
 }
 
 /* The serialized destination of `url` for a navigation of `proxy`, or NULL where it does not parse or is a
@@ -2941,12 +2941,12 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
 {
     if (window_proxy_is(proxy) && !window_proxy_is_remote(proxy)) {
         char *addr = nav_event_destination(ctx, proxy, url);
-        bool owed = addr != NULL && document_resource == NULL && nav_event_owed(ctx, proxy, addr);
+        bool owed = addr != NULL && document_resource == NULL && nav_event_owed(ctx, proxy, addr) != NULL;
 
         free(addr);
         if (owed)
-            DFAIL("§7.4.2.2 navigate owes this cross-document navigation of this realm's own navigable a navigate "
-                  "event, and its caller cannot suspend for the page's listeners. Route the caller through "
+            DFAIL("§7.4.2.2 navigate owes this cross-document navigation a navigate event in the navigable's "
+                  "realm, and its caller cannot suspend for the page's listeners. Route the caller through "
                   "navigable_navigate_begin/_run (a machine's own record) or navigable_navigate_call (a door), as "
                   "hyperlink.c's activation behaviour and location.c's members do");
     }
@@ -2999,6 +2999,7 @@ void navigable_navigate_start(NavigableNavigateWork *w)
 {
     w->stage = NAV_NAVIGATE_EVENT;
     w->proxy = w->url = w->referrer_policy = w->post = w->source_element = w->form_data = JS_UNDEFINED;
+    w->target_global = JS_UNDEFINED;
     w->handling_replace = w->user_involvement = w->exceptions_enabled = w->ua_phase = 0;
     navigate_event_fire_work_start(&w->fire);
 }
@@ -3012,6 +3013,7 @@ void navigable_navigate_visit(JSContext *ctx, NavigableNavigateWork *w, JSStepVi
     v->val(ctx, &w->post);
     v->val(ctx, &w->source_element);
     v->val(ctx, &w->form_data);
+    v->val(ctx, &w->target_global);
     navigate_event_fire_work_visit(ctx, &w->fire, v);
 }
 
@@ -3075,14 +3077,17 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
     char *addr;
     StructuredData undef = { 0 };
     JSValue state;
+    JSContext *tctx = NULL;
 
     addr = window_proxy_is_remote(proxy) ? NULL : nav_event_destination(ctx, proxy, url);
-    if (addr == NULL || !nav_event_owed(ctx, proxy, addr)) {
+    if (addr != NULL) tctx = nav_event_owed(ctx, proxy, addr);
+    if (tctx == NULL) {
         free(addr);
         *presult = nav_navigate_load(ctx, proxy, url, /*documentResource*/ NULL, post, referrer_policy);
         return false;
     }
     w->proxy = JS_DupValue(ctx, proxy);
+    w->target_global = JS_GetGlobalObject(tctx);
     w->url = JS_NewString(ctx, addr);
     w->referrer_policy = JS_NewString(ctx, referrer_policy);
     CHECK(!JS_IsException(w->url) && !JS_IsException(w->referrer_policy),
@@ -3094,7 +3099,8 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
     state = JS_NewArrayBufferCopy(ctx, undef.buf, undef.len);
     structured_data_free(ctx, &undef);
     CHECK(!JS_IsException(state), "navigation: OOM holding the serialization of undefined");
-    navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, navigable_history_handling(ctx, addr, requested_handling),
+    navigate_event_fire_push_replace_reload_begin(tctx, &w->fire,
+                                                  navigable_history_handling(tctx, addr, requested_handling),
                                                   w->url, /*is_same_document*/ false, /*classic_state*/ NULL, state,
                                                   user_involvement, source_element,
                                                   /* §7.4.2.2: "Let entryListForFiring be formDataEntryList if
@@ -3184,8 +3190,9 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
     }
 
     STEP_ARM(NAV_NAVIGATE_EVENT);
-    DCHECK(JS_IsString(w->url), NAV_NAVIGATE_ALGORITHM " was driven over a record nothing began");
-    r = navigate_event_fire_run(ctx, &w->fire, in, out_cb, out_argc, &proceed);
+    DCHECK(JS_IsString(w->url) && JS_IsObject(w->target_global),
+           NAV_NAVIGATE_ALGORITHM " was driven over a record nothing began");
+    r = navigate_event_fire_run(realm_of_global(ctx, w->target_global), &w->fire, in, out_cb, out_argc, &proceed);
     if (r != 0) return r;
     if (!proceed) {                                     /* "If continue is false, then return." */
         *presult = JS_DupValue(ctx, w->proxy);

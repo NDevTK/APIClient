@@ -397,6 +397,9 @@ typedef struct {
     uint8_t user_involvement;
     uint8_t exceptions_enabled;
     uint8_t ua_phase;             /* user_activation_transient_run's sub-sequence */
+    /* The navigable's active window when the event began (owned): `navigation` is its navigation API, so the
+       event fires in its realm, which is the source's only when the source navigates its own navigable. */
+    JSValue target_global;
     NavigateEventFireWork fire;
 } NavigableNavigateWork;
 
