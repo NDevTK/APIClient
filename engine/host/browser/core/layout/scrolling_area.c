@@ -631,9 +631,8 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
     }
     w->stage = SA_STAGE_EDGE;
     w->anon = 0;
-    if (descend && flat_tree_first_child(n) != NULL) { w->n = flat_tree_first_child(n); return true; }
-    while (n != root && flat_tree_next_sibling(n) == NULL) n = flat_tree_parent(n);
-    w->n = n == root ? NULL : flat_tree_next_sibling(n);
+    /* The box tree's pre-order, so a ::before or ::after box folds in where css-pseudo-4 §4.1 generates it. */
+    w->n = box_tree_next_in(n, root, descend);
     return true;
 }
 

@@ -13,7 +13,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_transform.h"
 #include "core/dom/node.h"
-#include "core/dom/flat_tree.h"
+#include "core/layout/box_tree.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
@@ -411,7 +411,7 @@ StackingLayer stacking_layer_of(lxb_dom_element_t *el)
 /* TREE ORDER between two boxes that sit in ONE stacking context — §9.9.1's tie-break, "Boxes with the same
    stack level in a stacking context are stacked back-to-front according to document tree order", over the tree
    Appendix E §E.1 names: "Preorder depth-first traversal of the rendering tree", which is css-shadow-1 §4.1's
-   flat tree walked by flat_tree_next_in, the walker paint_order.c offers boxes with. The cost is one walk of the
+   flat tree with its generated boxes walked by box_tree_next_in, the walker paint_order.c offers boxes with. The cost is one walk of the
    context's subtree per tie, and it is paid only on a tie. */
 static int so_tree_order(lxb_dom_element_t *context, lxb_dom_element_t *a, lxb_dom_element_t *b)
 {
@@ -419,7 +419,7 @@ static int so_tree_order(lxb_dom_element_t *context, lxb_dom_element_t *a, lxb_d
     lxb_dom_node_t *an = lxb_dom_interface_node(a), *bn = lxb_dom_interface_node(b);
     lxb_dom_node_t *n;
 
-    for (n = root; n != NULL; n = flat_tree_next_in(n, root, false)) {
+    for (n = root; n != NULL; n = box_tree_next_in(n, root, true)) {
         if (n == an) return -1;
         if (n == bn) return 1;
     }
@@ -427,7 +427,7 @@ static int so_tree_order(lxb_dom_element_t *context, lxb_dom_element_t *a, lxb_d
           "meeting one of the two boxes it was asked to order. Both reached this walk through "
           "`stacking_context_of`, which climbs the flat-tree parent chain from each of them and returned this "
           "element for both, so the pre-order walk and the parent chain disagree about one tree; the fix is in "
-          "core/dom/flat_tree.c, never an order invented here");
+          "core/dom/flat_tree.c or core/layout/box_tree.c, never an order invented here");
     return 0;
 }
 

@@ -22,6 +22,7 @@
 #include "core/dom/element_scroll_position.h"
 #include "core/dom/element_scrolling.h"
 #include "core/dom/element_view.h"
+#include "core/dom/pseudo_element.h"
 #include "core/dom/node.h"
 #include "core/dom/perform_scroll.h"
 #include "core/frame/viewport.h"
@@ -32,6 +33,7 @@
 #include "core/layout/block_flow.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/generated_content.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
@@ -253,7 +255,12 @@ static JSValue ev_env_long(JSContext *ctx, const EvTarget *t, const char *member
 /* Whether `n` is in a document a viewport presents, the half of the subtree question no `display` decides. */
 static bool ev_in_presented_document(const lxb_dom_node_t *n)
 {
+    const PseudoElement *pe = n->type == LXB_DOM_NODE_TYPE_ELEMENT ? pseudo_element_from((const lxb_dom_element_t *)n)
+                                                                   : NULL;
     JSContext *dctx;
+
+    /* A pseudo-element is in no tree; it is presented where its originating element is. */
+    if (pe != NULL) n = lxb_dom_interface_node(pe->originating);
 
     /* A node whose root is not a document has no boxes in any user agent. */
     if (!node_is_connected(n)) return false;
@@ -351,7 +358,16 @@ bool element_view_has_box(const lxb_dom_node_t *n)
        sequences as normal", so it is asked of `n` alone and never of an ancestor. */
     d = css_computed_display(lxb_dom_interface_element((lxb_dom_node_t *)n));
     contents = css_display_spells(d, CSS_KEYWORD_CONTENTS);
-    return !contents;
+    if (contents) return false;
+    /* A pseudo-element record exists for any pseudo-element whose style was asked; css-pseudo-4 §4.1's
+       ::before and ::after have a box only where core/layout/generated_content.h generates one. */
+    if (pseudo_element_from((const lxb_dom_element_t *)n) != NULL) {
+        const PseudoElement *pe = pseudo_element_from((const lxb_dom_element_t *)n);
+
+        return (pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER) &&
+               generated_content_box(pe->originating, pe->id) == (const lxb_dom_element_t *)n;
+    }
+    return true;
 }
 
 /* CSSOM VIEW's "POTENTIALLY SCROLLABLE IN AN AXIS" — the branch four of §6's steps take and none of them could

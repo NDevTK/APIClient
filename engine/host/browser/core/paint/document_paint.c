@@ -23,11 +23,12 @@
 #include "core/paint/document_paint.h"
 #include "core/paint/painted_frame.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
-#include "core/dom/flat_tree.h"
+#include "core/layout/box_tree.h"
 #include "quickjs.h"
 
 /* How big the tree is that CSS 2.1 §E.2 "Painting order" is about to be walked over: the elements of `root`'s
- * flat subtree (css-shadow-1 §4.1), walked by flat_tree_next_in as core/paint/paint_order.c walks it, so the
+ * flat subtree (css-shadow-1 §4.1) with its generated boxes, walked by box_tree_next_in as core/paint/paint_order.c
+ * walks it, so the
  * offer count beside it is read against the population the painter could have collected from. No ratio between
  * the two is asserted; core/paint/document_paint.h's field states why. One tree walk per paint. */
 static unsigned dp_element_count(lxb_dom_element_t *root)
@@ -36,7 +37,7 @@ static unsigned dp_element_count(lxb_dom_element_t *root)
     lxb_dom_node_t *n;
     unsigned count = 0;
 
-    for (n = r; n != NULL; n = flat_tree_next_in(n, r, false))
+    for (n = r; n != NULL; n = box_tree_next_in(n, r, true))
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) count++;
     DCHECK(count >= 1u,
            "the flat-tree inclusive descendants of a root ELEMENT hold no element at all — the walk starts AT "

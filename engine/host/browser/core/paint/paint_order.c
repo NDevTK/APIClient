@@ -11,8 +11,8 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
-#include "core/dom/flat_tree.h"
 #include "core/layout/box_subject.h"
+#include "core/layout/box_tree.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
@@ -150,13 +150,14 @@ static void po_list_free(PoList *l)
 }
 
 /* One step of Appendix E §E.1's tree order — "Preorder depth-first traversal of the rendering tree" — over
-   css-shadow-1 §4.1's flat tree, the tree boxes are generated from (core/dom/flat_tree.h), with the option to
-   pass over the subtree of the node just visited. A host's light child no slot takes is in no flat tree and is
+   css-shadow-1 §4.1's flat tree, the tree boxes are generated from (core/dom/flat_tree.h), with css-pseudo-4
+   §4.1's ::before and ::after boxes in their places (core/layout/box_tree.h's `box_tree_next_in`), with the
+   option to pass over the subtree of the node just visited. A host's light child no slot takes is in no flat tree and is
    never offered; a slotted one is offered under its slot. A child navigable's Document hangs off the `iframe`'s
    wrapper (core/html/html_iframe.h) and no flat-tree edge reaches it, so the walk stays in one document. */
 static lxb_dom_node_t *po_next(lxb_dom_node_t *n, lxb_dom_node_t *root, bool skip_subtree)
 {
-    return flat_tree_next_in(n, root, skip_subtree);
+    return box_tree_next_in(n, root, !skip_subtree);
 }
 
 /* WHICH OF CSS 2.1 §E.2's THREE DESCENDANT SETS IS BEING COLLECTED. They are three walks and not one filtered walk,

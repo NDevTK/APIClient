@@ -1,7 +1,7 @@
 /* The hit test: which element's box is the target at a point of the viewport, the user agent's own half of
  * CSSOM View §5 "Extensions to the Document Interface"' "a box in the viewport that would be a target for hit
  * testing at coordinates x,y", which that section and css-ui-4 §6.2 leave unspecified. Blink's HitTestResult over
- * the layout tree, here over the flat tree's boxes:
+ * the layout tree, here over the box tree's boxes (core/layout/box_tree.h's pre-order, generated boxes included):
  *   - geometry: each element's client rectangles (core/dom/element_view.h, CSSOM View §6's getClientRects()),
  *     asked under the caller's resting drive, so a wide layout rests between activations;
  *   - order: core/paint/stacking_order.h's comparator, CSS 2.1 Appendix E's painting order of boxes, so the
@@ -33,7 +33,8 @@ void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y);
 /* Walks on under the caller's resting drive `d` on its entered layout job: false when the drive rested, and the
    caller rests and asks again; true once every box has been tested. */
 bool hit_test_ask(HitTest *h, struct LayoutJobDrive *d);
-/* The target after hit_test_ask answered true: the frontmost box's element, NULL when no box is a target. */
+/* The target after hit_test_ask answered true: the frontmost box's element (a generated box's originating element),
+   NULL when no box is a target. */
 lxb_dom_element_t *hit_test_target(const HitTest *h);
 
 #endif
