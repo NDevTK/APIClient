@@ -2816,6 +2816,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "content",
         /* css-lists-3 §4.1 and §4.2's counter properties are declared standalone; no shorthand sets them. */
         "counter-reset", "counter-increment", "counter-set",
+        /* css-content-3 §4.1's `quotes` is declared standalone; no shorthand sets it. */
+        "quotes",
     };
     unsigned i;
 

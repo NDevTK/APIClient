@@ -241,6 +241,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "place-self",                S_NONE,      0 },
     { "pointer-events",            S_NONE,      0 },
     { "position",                  S_NONE,      0 },
+    { "quotes",                    S_NONE,      0 },
     { "right",                     S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "row-gap",                   S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "stop-color",                S_NONE,      0 },

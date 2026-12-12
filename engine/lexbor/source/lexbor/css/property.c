@@ -4740,6 +4740,48 @@ lxb_css_property_counter_set_serialize(const void *style,
     return lxb_css_property_counter_list_serialize(style, cb, ctx);
 }
 
+/* Quotes: css-content-3 §4.1. */
+
+void *
+lxb_css_property_quotes_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_quotes_t));
+}
+
+void *
+lxb_css_property_quotes_destroy(lxb_css_memory_t *memory,
+                                void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+/* CSSOM §6.7.2 "Serializing CSS Values"' space-separated list of strings. */
+lxb_status_t
+lxb_css_property_quotes_serialize(const void *style,
+                                  lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    const lxb_css_property_quotes_t *q = style;
+    size_t i;
+
+    if (q->type != LXB_CSS_VALUE__LIST) {
+        return lxb_css_value_serialize(q->type, cb, ctx);
+    }
+
+    for (i = 0; i < q->length; i++) {
+        if (i != 0) {
+            lexbor_serialize_write(cb, " ", 1, ctx, status);
+        }
+
+        status = lxb_css_serialize_string(q->marks[i].data, q->marks[i].length, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    return LXB_STATUS_OK;
+}
+
 /* Perspective-origin: css-transforms-2 §9, `<position>`. */
 
 void *

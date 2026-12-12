@@ -517,6 +517,15 @@ typedef lxb_css_property_counter_list_t lxb_css_property_counter_reset_t;
 typedef lxb_css_property_counter_list_t lxb_css_property_counter_increment_t;
 typedef lxb_css_property_counter_list_t lxb_css_property_counter_set_t;
 
+/* css-content-3 §4.1's quotes: `auto`, `none`, a CSS-wide keyword, or LXB_CSS_VALUE__LIST with `length` strings
+   in mraw, an even number of at least two, each pair an opening and a closing mark, outermost first. */
+typedef struct {
+    lxb_css_value_type_t type;
+    lexbor_str_t         *marks;
+    size_t               length;
+}
+lxb_css_property_quotes_t;
+
 /* css-transforms-2 §9 "The perspective-origin Property": a CSS-wide keyword, or LXB_CSS_VALUE__POSITION with
    `position`. */
 typedef struct {
@@ -2207,6 +2216,19 @@ lxb_css_property_counter_set_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_counter_set_serialize(const void *style,
                                        lexbor_serialize_cb_f cb, void *ctx);
+
+/* Quotes. */
+
+LXB_API void *
+lxb_css_property_quotes_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_quotes_destroy(lxb_css_memory_t *memory,
+                                void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_quotes_serialize(const void *style,
+                                  lexbor_serialize_cb_f cb, void *ctx);
 
 /* Perspective-origin. */
 

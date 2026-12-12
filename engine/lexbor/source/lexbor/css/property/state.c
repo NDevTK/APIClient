@@ -7117,6 +7117,68 @@ lxb_css_property_state_counter_set(lxb_css_parser_t *parser,
     return lxb_css_property_state_counter_list(parser, token, declar->u.counter_set, 0);
 }
 
+/* css-content-3 §4.1 "Quotation Mark System: the quotes property": `auto | none | [ <string> <string> ]+`. */
+bool
+lxb_css_property_state_quotes(lxb_css_parser_t *parser,
+                              const lxb_css_syntax_token_t *token, void *ctx)
+{
+    size_t cap = 0;
+    void *grown;
+    lxb_css_value_type_t type;
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_quotes_t *q = declar->u.quotes;
+    const lxb_css_syntax_token_string_t *str;
+
+    type = lxb_css_property_state_css_wide(token);
+    if (type == LXB_CSS_VALUE__UNDEF && token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                     lxb_css_syntax_token_ident(token)->length);
+        if (type != LXB_CSS_VALUE_AUTO && type != LXB_CSS_VALUE_NONE) {
+            return lxb_css_parser_failed(parser);
+        }
+    }
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        q->type = type;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    q->type = LXB_CSS_VALUE__LIST;
+    q->marks = NULL;
+    q->length = 0;
+
+    while (token->type == LXB_CSS_SYNTAX_TOKEN_STRING) {
+        if (q->length == cap) {
+            cap = cap ? cap * 2 : 4;
+            grown = q->marks == NULL
+                    ? lexbor_mraw_alloc(parser->memory->mraw, cap * sizeof(*q->marks))
+                    : lexbor_mraw_realloc(parser->memory->mraw, q->marks, cap * sizeof(*q->marks));
+            if (grown == NULL) {
+                return lxb_css_parser_memory_fail(parser);
+            }
+
+            q->marks = grown;
+        }
+
+        str = lxb_css_syntax_token_string(token);
+        memset(&q->marks[q->length], 0, sizeof(*q->marks));
+        if (!lxb_css_property_state_content_str(parser, &q->marks[q->length], str->data, str->length)) {
+            return lxb_css_parser_memory_fail(parser);
+        }
+        q->length++;
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN__END || q->length == 0 || q->length % 2 != 0) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    return lxb_css_parser_success(parser);
+}
+
 /* CSS Gaps 1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties": one gap, `normal |
    <length-percentage [0,∞]>`, consumed into `gap`. §2.1 also admits <line-width>, which Chrome 155 refuses in
    all four names, so this does too. A negative literal is refused; a math function's range is checked on its

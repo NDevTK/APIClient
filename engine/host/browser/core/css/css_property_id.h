@@ -202,6 +202,7 @@ typedef enum {
     X(COUNTER_RESET,       "counter-reset",       LXB_CSS_PROPERTY_COUNTER_RESET,  TEXT, ALL, UNTYPED)            \
     X(COUNTER_INCREMENT,   "counter-increment",   LXB_CSS_PROPERTY_COUNTER_INCREMENT, TEXT, ALL, UNTYPED)         \
     X(COUNTER_SET,         "counter-set",         LXB_CSS_PROPERTY_COUNTER_SET,    TEXT, ALL, UNTYPED)            \
+    X(QUOTES,              "quotes",              LXB_CSS_PROPERTY_QUOTES,         TEXT, ALL, UNTYPED)            \
     X(FONT_FAMILY,         "font-family",         LXB_CSS_PROPERTY_FONT_FAMILY,    TEXT, ALL, UNTYPED)            \
     X(FONT_WEIGHT,         "font-weight",         LXB_CSS_PROPERTY_FONT_WEIGHT,    TEXT, ALL, UNTYPED)            \
     X(FONT_STYLE,          "font-style",          LXB_CSS_PROPERTY_FONT_STYLE,     TEXT, ALL, UNTYPED)            \

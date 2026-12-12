@@ -242,6 +242,7 @@ struct lxb_css_rule_declaration {
         lxb_css_property_counter_reset_t         *counter_reset;
         lxb_css_property_counter_increment_t     *counter_increment;
         lxb_css_property_counter_set_t           *counter_set;
+        lxb_css_property_quotes_t                *quotes;
         lxb_css_property_perspective_origin_t    *perspective_origin;
         lxb_css_property_background_position_t   *background_position;
         void                                     *user;

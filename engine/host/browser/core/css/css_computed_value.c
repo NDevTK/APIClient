@@ -3828,6 +3828,10 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     /* css-ui-4 §6.1 "Switching appearance: the appearance property": `Computed value: specified keyword`.
        core/layout/layout_theme.h derives the effective appearance from it, as Blink's style adjuster does. */
     case CSS_PROPERTY_APPEARANCE:
+    /* css-content-3 §4.1's `quotes`: `Computed value: the keyword none, the keyword auto, a content language, or a
+       list, each item a pair of string values`; Chrome 155's grammar has no content-language value, so the
+       computed value is the specified one (lexbor's row serializes each string quoted). */
+    case CSS_PROPERTY_QUOTES:
         return spec;
     default:
         DFAILF("`%s` reached the text derivation and is not a text-shaped row — css_computed_value refuses "

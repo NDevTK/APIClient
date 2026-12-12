@@ -380,6 +380,9 @@ styles = {
     "counter-reset": {"values": ["none", "_list"], "initial": "&(lxb_css_property_counter_reset_t) {.type = LXB_CSS_VALUE_NONE}"},
     "counter-increment": {"values": ["none", "_list"], "initial": "&(lxb_css_property_counter_increment_t) {.type = LXB_CSS_VALUE_NONE}"},
     "counter-set": {"values": ["none", "_list"], "initial": "&(lxb_css_property_counter_set_t) {.type = LXB_CSS_VALUE_NONE}"},
+    # css-content-3 §4.1 "Quotation Mark System: the quotes property": `auto | none | [ <string> <string> ]+`, the
+    # grammar Chrome 155 parses (no `bikeshed-this` and no `match-parent`; css16-chrome/qt1-chrome155.txt).
+    "quotes": {"values": ["auto", "none", "_list"], "initial": "&(lxb_css_property_quotes_t) {.type = LXB_CSS_VALUE_AUTO}"},
 
     # https://drafts.csswg.org/css-overflow/
 

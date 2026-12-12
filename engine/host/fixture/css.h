@@ -193,6 +193,21 @@ static const char HTML_CSS[] =
     "647,c 2147483647|true,c calc(1.5),c 2|true,c calc(-1.5),c -1|true,c calc(infinity),c 2147483647|fals"
     "e,,none|true,\\\\31 x 0,\\\\31 x 0|false,,none' ? 'CSSCOUNTEROK' : 'CSSCOUNTERBAD:' + ctv));</script"
     ">"
+    /* css-content-3 §4.1's `quotes`: its grammar (CSS.supports and the specified serialization) and its computed
+       value on the element and, inherited, on its child. The expected string is Chrome 155.0.8059.84's for this
+       page (css16-chrome/fxqt1.html in the lane scratchpad). */
+    "<p id=qtp><span id=qtc>x</span></p><script> var qtp = document.getElementById('qtp'), qtc = document"
+    ".getElementById('qtc'), qto = [], qts = document.createElement('style'); document.head.appendChild(q"
+    "ts); ['auto','none','\"a\" \"b\"','\"a\" \"b\" \"c\" \"d\"','\"a\"','\"a\" \"b\" \"c\"','match-paren"
+    "t','inherit','\"a\" b',\"'a' \\\"b\\\"\",'AUTO','none \"a\" \"b\"','\"\\\\201C\" \"\\\\201D\"'].forE"
+    "ach(function (v) { qts.textContent = '#qtp { quotes: ' + v + ' }'; qto.push(CSS.supports('quotes', v"
+    ") + ',' + qts.sheet.cssRules[0].style.getPropertyValue('quotes') + ',' + getComputedStyle(qtp).quote"
+    "s + ',' + getComputedStyle(qtc).quotes); }); var qtv = qto.join('|'); fetch('/api/cssquotes?v=' + (q"
+    "tv === 'true,auto,auto,auto|true,none,none,none|true,\"a\" \"b\",\"a\" \"b\",\"a\" \"b\"|true,\"a\" "
+    "\"b\" \"c\" \"d\",\"a\" \"b\" \"c\" \"d\",\"a\" \"b\" \"c\" \"d\"|false,,auto,auto|false,,auto,auto|"
+    "false,,auto,auto|true,inherit,auto,auto|false,,auto,auto|true,\"a\" \"b\",\"a\" \"b\",\"a\" \"b\"|tr"
+    "ue,auto,auto,auto|false,,auto,auto|true,\"\342\200\234\" \"\342\200\235\",\"\342\200\234\" \"\342"
+    "\200\235\",\"\342\200\234\" \"\342\200\235\"' ? 'CSSQUOTESOK' : 'CSSQUOTESBAD:' + qtv));</script>"
     /* ---- CSS Compatibility Standard §3.1 "CSS At-rules": the `-webkit-` prefixed at-rules "must be supported as
        aliases of the corresponding unprefixed at-rules" — a NAME RESOLUTION: the same interface, `type`,
        `<keyframes-name>` grammar and body, and the one thing that differs.
