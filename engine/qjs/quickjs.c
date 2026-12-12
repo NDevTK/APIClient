@@ -92867,6 +92867,15 @@ int JS_RunningSiteHash(JSContext *ctx, uint64_t *out)
     return 1;
 }
 
+int JS_MintCreation(JSContext *ctx, uint64_t *site, uint32_t *ord)
+{
+    DCHECK(site != NULL && ord != NULL, "a creation name was minted with nowhere to put its two halves");
+    if (!JS_RunningSiteHash(ctx, site))
+        return 0;
+    *ord = js_mint_creation_ord(ctx);
+    return *ord != 0;
+}
+
 int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out)
 {
     JSRuntime *rt = ctx->rt;

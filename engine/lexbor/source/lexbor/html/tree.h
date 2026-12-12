@@ -72,6 +72,10 @@ struct lxb_html_tree {
 
     lexbor_array_obj_t             *parse_errors;
 
+    /* How many elements this parse has named by their creation in it (the embedder's lxb_html_tree_node_created):
+       the last ordinal given, 0 before the first. */
+    uint32_t                       elements_named;
+
     bool                           foster_parenting;
     bool                           frameset_ok;
     bool                           scripting;

@@ -2103,6 +2103,16 @@ void dom_cow_set_text(lxb_dom_node_t *node, const char *val, size_t val_len) {
    "created since the running flow's last fork" is one question over both halves of the world. */
 uint32_t lxb_dom_capture_generation(void) { return JS_FlowGen(); }
 
+/* An element made where page code stands is named by that code's site and the flow's next creation ordinal, as
+   JS_CreationName names a closure or a plain object; one made at host time keeps no name here, and a parse names
+   its own (lxb_html_tree_node_created). */
+void lxb_dom_capture_element_created(lxb_dom_element_t *el) {
+    DCHECK(el != NULL && el->creation.kind == LXB_DOM_ELEMENT_CREATION_NONE && el->node.parent == NULL,
+           "an element was announced as created twice, or after it was linked into a tree");
+    if (g_cow_ctx && JS_MintCreation(g_cow_ctx, &el->creation.site, &el->creation.ord))
+        el->creation.kind = LXB_DOM_ELEMENT_CREATION_SCRIPT;
+}
+
 /* lexbor/dom/capture.h's writes are recorded before lexbor makes them, unless what they change is the running
    flow's own: a node born after its last fork, or a link inside a tree whose root is (dom_link_is_flows), which no
    other flow can read. A created node linked that way is owned by the root it hangs under (dom_release_created).
@@ -2310,6 +2320,16 @@ void lxb_html_tree_node_created(lxb_html_tree_t *tree, lxb_dom_node_t *node)
            "taken for the second time, which is a double free at discard");
     /* HTML §13.2.6.1 creates the node in its target parent's node document, and the token's names are ids in the
        parser's Document's tables, which a template contents owner borrows (document_template_contents_owner). */
+    /* An element no page code made is named by its ordinal in the parse of its document's bytes. A fragment's
+       parse at host time has no bytes of a document to count in, so its elements stay unnamed. */
+    if (node->type == LXB_DOM_NODE_TYPE_ELEMENT && tree->fragment == NULL &&
+        lxb_dom_interface_element(node)->creation.kind == LXB_DOM_ELEMENT_CREATION_NONE) {
+        lxb_dom_element_creation_t *c = &lxb_dom_interface_element(node)->creation;
+
+        DCHECK(tree->elements_named != UINT32_MAX, "a parse named more elements than its ordinal can count");
+        c->ord = ++tree->elements_named;
+        c->kind = LXB_DOM_ELEMENT_CREATION_PARSE;
+    }
     if (node->owner_document->tags != tree->document->dom_document.tags)
         DFAIL("§13.2.6.1 created a node in a document whose name tables are not the parse's: a template the page "
               "adopted into another document while it was open on the stack of open elements. Build the token's "

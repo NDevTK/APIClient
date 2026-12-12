@@ -30483,6 +30483,54 @@ static int rf_recipe_canonical(const char *js) {
     return ok;
 }
 
+/* Whether recipe.h's `A` grammar holds both ways: a recipe stating a person's click at a parsed element, due after a
+   reply, and the tool's activation of a child document, due after that click, writes, reads back and re-writes to
+   its own bytes; and the reader refuses a target named by an author's id and an act due after itself. */
+static int rf_act_grammar(void) {
+    static const char *const refused[] = {
+        "A6:person5:click0:6:#rfOut2:{}0:8:complete\n",
+        "A4:tool10:activation0:8:document2:{}3:A 08:complete\n",
+    };
+    RecipeAct click = { "person", "click", "", "parse#7", "{\"clientX\":3,\"clientY\":4}",
+                        "R 0 GET https://x.test/data/a.json", "interactive" };
+    RecipeAct act = { "tool", "activation", ".1-00000000000000ab", "document", "{}", "A 0", "complete" };
+    Recipe *r = recipe_new(), *back;
+    char *text, *again = NULL;
+    const char *why = NULL;
+    size_t n, m = 0;
+    int ok;
+
+    r->sink = strdup("innerHTML"); r->src = strdup(LOCATION_HASH_SRC); r->root = strdup(LOCATION_HASH_SRC);
+    CHECK(r->sink && r->src && r->root, "the fixture could not build a recipe");
+    recipe_pieced_of(&r->payload, "<b>");
+    recipe_add_act(r, &click);
+    recipe_add_act(r, &act);
+    text = recipe_write(r, &n);
+    back = recipe_read(text, n, &why);
+    if (back) again = recipe_write(back, &m);
+    ok = back && back->nact == 2 && !strcmp(back->act[0].target, "parse#7") && !strcmp(back->act[1].after, "A 0") &&
+         m == n && !memcmp(again, text, n);
+    for (size_t i = 0; ok && i < COUNTOF(refused); i++) {
+        size_t head = strlen(text) - strlen(strstr(text, "A6:person"));
+        char *bad = malloc(head + strlen(refused[i]) + 1);
+        Recipe *no;
+
+        CHECK(bad, "the fixture could not build a refused recipe");
+        memcpy(bad, text, head);
+        strcpy(bad + head, refused[i]);
+        why = NULL;
+        no = recipe_read(bad, strlen(bad), &why);
+        ok = no == NULL && why != NULL && !strncmp(why, "an act", 6);
+        recipe_free(no);
+        free(bad);
+    }
+    recipe_free(back);
+    recipe_free(r);
+    free(again);
+    free(text);
+    return ok;
+}
+
 /* Whether the re-fire record for `marker` in `js` carries `needle` in its `poc` (in_attack 0) or its `attack`
    (in_attack 1); -1 for no such record. The record is `{"marker":M,"poc":…[,"acts":…],"attack":[…]}`, and its
    attack ends at the first `}]}` after the key. */
@@ -30693,6 +30741,12 @@ TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
     fold_row(&c_tt, &c_why, g_rf_canon == 1,
              "the finding's recipe does not read back and re-write to its own bytes and stated digest, or it "
              "carries the analysis marker rather than a witness slot");
+    int g_tt = 1;
+    const char *g_why = NULL;
+
+    fold_row(&g_tt, &g_why, rf_act_grammar(),
+             "a recipe's `A` entries do not write and read back to their own bytes, or an act targeting an author's "
+             "id or due after itself was read");
     {
         int n_tt = 1, l_tt = 1;
         const char *n_why = NULL, *l_why = NULL, *wn = "postMessage(" TF_REFIRE_FRESH ",";
@@ -30718,6 +30772,7 @@ TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
         { "rf-filtered", x_tt, "rfOut", SESS_EXPLORE, x_why, .gate = "rf-session-a" },
         { "rf-own", o_tt, "rfOut", SESS_EXPLORE, o_why, .gate = "rf-fired" },
         { "rf-recipe", c_tt, "rfOut", SESS_EXPLORE, c_why, .gate = "rf-fired" },
+        { "rf-act-grammar", g_tt, "rfOut", SESS_EXPLORE, g_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

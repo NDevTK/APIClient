@@ -46,6 +46,7 @@
 #include "solver/request_observe.h"
 #include "solver/post_index.h"
 #include "solver/flow.h"
+#include "solver/act_record.h"
 #include "solver/dyn_body.h"  /* a queued program's source text — one buffer, every timeline that holds it */
 #include "solver/decide.h"
 #include "solver/concolic.h"
@@ -9666,6 +9667,7 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
     if (arm == 1) {   /* a replay whose recorded path scrolled: this flow is the scrolling arm */
         DCHECK(dblob == NULL, "a recorded scroll choice handed back a sibling's decision state");
         flow_user_act_push(f, act, at);
+        act_record(f, ctx, "tool", "scroll", target, NULL, "{}");
         flow_install_base(f, ctx, user_scroll_flow(ctx, target));
     } else if (dblob != NULL) {   /* a new choice: this flow does not scroll, its sibling does */
         Flow *sib;
@@ -9673,6 +9675,7 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
         base = user_scroll_flow(ctx, target);
         sib = engine_sibling_assemble(ctx, f, base, NULL, dblob, concolic_pins_suspend(), flow_path_marks(f));
         flow_user_act_push(sib, act, at);
+        act_record(sib, ctx, "tool", "scroll", target, NULL, "{}");
     } else {
         free(act);   /* a replay whose recorded path did not scroll */
     }
@@ -9733,6 +9736,7 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
     if (arm == 1) {   /* a replay whose recorded path sent it: this flow is the arm that performs it */
         DCHECK(dblob == NULL, "a recorded close-request choice handed back a sibling's decision state");
         flow_user_act_push(f, act, at);
+        act_record(f, ctx, "tool", "close-request", NULL, "document", "{}");
         flow_install_base(f, ctx, close_request_flow(ctx, document));
         f->close_req = 1;
         DCHECK(flow_path_driven(f),
@@ -9744,6 +9748,7 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
 
         sib->close_req = 1;
         flow_user_act_push(sib, act, at);
+        act_record(sib, ctx, "tool", "close-request", NULL, "document", "{}");
         DCHECK(flow_path_driven(sib),
                "a modelled close request's arm is not graded driven — its requests would be graded the page's "
                "although no user sent the gesture");
@@ -9823,6 +9828,58 @@ static JSContext *engine_click_realm(JSContext *ctx, uint32_t doc) {
     return window_proxy_document_state(doc) == WP_DOC_ACTIVE ? window_proxy_realm_of_document(doc) : NULL;
 }
 
+/* The detail of presented act `c` other than a click, whose detail its hit test states (mouse_event_manager.c): its
+   own fields as a JSON object, malloc'd. A view state's records are the zone's text, carried as one string. */
+static char *presented_act_detail(const PresentedAct *c) {
+    JsonBuf b = { 0 };
+    char *out;
+
+    json_buf_raw(&b, "{");
+    switch (c->kind) {
+    case PRESENTED_VIEW_STATE:
+        json_buf_key(&b, "records"); json_buf_str_n(&b, c->records, c->records_len);
+        break;
+    case PRESENTED_TRAVERSE:
+        json_buf_printf(&b, "\"delta\":%d", (int)c->delta);
+        break;
+    case PRESENTED_KEY:
+        json_buf_printf(&b, "\"pressed\":%s,\"repeat\":%s,", c->key.pressed ? "true" : "false",
+                        c->key.repeat ? "true" : "false");
+        json_buf_key(&b, "key"); json_buf_str(&b, c->key.key); json_buf_raw(&b, ",");
+        json_buf_key(&b, "code"); json_buf_str(&b, c->key.code); json_buf_raw(&b, ",");
+        json_buf_key(&b, "text"); json_buf_str(&b, c->key.text);
+        json_buf_printf(&b, ",\"location\":%u,\"keyCode\":%u,\"modifiers\":%u", (unsigned)c->key.location,
+                        (unsigned)c->key.key_code, (unsigned)c->key.modifiers);
+        break;
+    case PRESENTED_RESIZE:
+        json_buf_printf(&b, "\"displayCall\":%u", (unsigned)c->display_call);
+        break;
+    case PRESENTED_LEAVE:
+        break;
+    default:
+        DFAIL("a presented act's detail was asked of a click or of a kind engine_presented_act_queue does not queue");
+        break;
+    }
+    json_buf_raw(&b, "}");
+    out = json_buf_take(&b);
+    CHECK(out != NULL, "engine: OOM stating a presented act's detail");
+    return out;
+}
+
+/* The `A` entry kind of presented act kind `k` (solver/recipe.h's RECIPE_ACT_KINDS). */
+static const char *presented_act_kind(PresentedActKind k) {
+    switch (k) {
+    case PRESENTED_CLICK: return "click";
+    case PRESENTED_VIEW_STATE: return "view-state";
+    case PRESENTED_TRAVERSE: return "traverse";
+    case PRESENTED_RESIZE: return "resize";
+    case PRESENTED_KEY: return "key";
+    case PRESENTED_LEAVE: return "leave";
+    }
+    DFAIL("a presented act of a kind engine_presented_act_queue's writers do not produce");
+    return "";
+}
+
 /* The oldest presented act, taken by `f` at a task boundary as its task source's next task (HTML §8.1.7.1 Generic
    task sources): a person's click on the user interaction task source, its call core/input/mouse_event_manager.h's
    person click, and a key, its call core/input/keyboard_event_manager.h's; the zone's view state on the DOM manipulation task source, its call core/frame/view_state.h's. The
@@ -9850,6 +9907,15 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
                "the person's input to the instance holding the active document");
         if (doc == NULL && c.kind == PRESENTED_VIEW_STATE) free(c.records);
         if (doc == NULL && c.kind == PRESENTED_KEY) presented_key_free(&c.key);
+    }
+    /* The path's record of the act, before any of it runs; a click's target is its hit test's answer, which the
+       click's machine records. A key addresses the document's focus and every other act the window. */
+    if (c.kind != PRESENTED_CLICK) {
+        char *detail = presented_act_detail(&c);
+
+        act_record(f, doc, "person", presented_act_kind(c.kind), NULL,
+                   c.kind == PRESENTED_KEY ? "document" : "window", detail);
+        free(detail);
     }
     switch (c.kind) {
     case PRESENTED_VIEW_STATE:

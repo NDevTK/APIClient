@@ -615,6 +615,11 @@ typedef struct Flow {
     int   *user_act_at;
     unsigned char *user_act_attacker;
     int    user_acts_n;
+    /* The acts this path performed that its recipe states as `A` entries (solver/act_record.h), in performed
+       order: the person's, as the window relayed them, and the tool's for the victim. Copied by a fork, owned. A
+       rebuild drops them, since its replay records each again at the rung it re-reaches. */
+    struct FlowAct *recipe_acts;
+    int             recipe_acts_n;
     /* The acts another party performs this flow has been asked about since its page code last ran, whichever arm
        it took (engine.c's engine_user_scroll and engine_listener_act), each a key naming the act (malloc'd);
        copied by a fork, owned, and released when page code runs (flow_acts_asked_release), since what an act
@@ -2359,6 +2364,14 @@ void  flow_user_act_push(Flow *f, char *act, int at);
    victim performed it (flow_path_victim_driven). */
 void  flow_attacker_act_push(Flow *f, char *act, int at);
 void  flow_user_acts_copy(Flow *dst, const Flow *src);
+/* One act of a path's recipe (`recipe_acts`): who performed it (`person` or `tool`), its kind, the handle of the
+   document it targets, its target (`document`, `window` or an element's creation name), its detail (a JSON
+   object) and that document's readiness, all owned; and how many replies the path had consumed before it, as
+   reply_trail rows with consecutive repeats folded, which places its due point. */
+typedef struct FlowAct { char *by, *kind, *target, *detail, *readiness; uint32_t doc; int replies; } FlowAct;
+/* Appends one to `f`'s acts (every string copied), its replies counted from `f`'s trail now. */
+void  flow_recipe_act_push(Flow *f, const char *by, const char *kind, uint32_t doc, const char *target,
+                           const char *detail, const char *readiness);
 /* Add the delivery of `val` (JSON text) at the source `src` to `f`'s candidate (both copied; one per source);
    the value `f` delivers at `src`, NULL for none; copy `src`'s deliveries onto `dst`, which has none. */
 void  flow_delivery_add(Flow *f, const char *src, const char *val);

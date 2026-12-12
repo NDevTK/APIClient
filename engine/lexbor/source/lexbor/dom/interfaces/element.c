@@ -65,6 +65,7 @@ lxb_dom_element_interface_clone(lxb_dom_document_t *document,
     if (lxb_dom_element_interface_copy(new, element) != LXB_STATUS_OK) {
         return lxb_dom_element_interface_destroy(new);
     }
+    lxb_dom_capture_element_created(new);
 
     return new;
 }

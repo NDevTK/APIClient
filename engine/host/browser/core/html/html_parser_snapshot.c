@@ -44,6 +44,7 @@ typedef struct {
     /* HTML §13.2.4 Parse state. */
     lxb_html_form_element_t          *form;
     bool                              foster_parenting, frameset_ok, have_non_ws;
+    uint32_t                          elements_named;
     lxb_html_tree_insertion_mode_f    mode, original_mode;
     size_t                            n_open, n_active, n_template, template_size, n_pending;
 } HtmlParserSnapshot;
@@ -130,6 +131,7 @@ JSValue html_parser_snapshot_take(JSContext *ctx, const lxb_html_parser_t *parse
     h.form = tree->form;
     h.foster_parenting = tree->foster_parenting;
     h.frameset_ok = tree->frameset_ok;
+    h.elements_named = tree->elements_named;
     h.have_non_ws = tree->pending_table.have_non_ws;
     h.mode = tree->mode;
     h.original_mode = tree->original_mode;
@@ -245,6 +247,7 @@ void html_parser_snapshot_restore(JSContext *ctx, lxb_html_parser_t *parser, JSV
     tree->form = h.form;
     tree->foster_parenting = h.foster_parenting;
     tree->frameset_ok = h.frameset_ok;
+    tree->elements_named = h.elements_named;
     tree->pending_table.have_non_ws = h.have_non_ws;
     tree->mode = h.mode;
     tree->original_mode = h.original_mode;

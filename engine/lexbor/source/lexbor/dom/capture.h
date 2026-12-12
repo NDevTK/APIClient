@@ -13,12 +13,18 @@ extern "C" {
 #endif
 
 #include "lexbor/dom/interfaces/character_data.h"
+#include "lexbor/dom/interfaces/element.h"
 
 
 /* The embedder's generation now. Every node records it at creation, so the embedder can tell a node its running
    writer created from one that another reader of the document shares. */
 LXB_API uint32_t
 lxb_dom_capture_generation(void);
+
+/* `element` was just made by an element dispatcher (lexbor's html and dom interface creates and the dom clone), in
+   no tree and with its names set: the embedder writes its creation name. */
+LXB_API void
+lxb_dom_capture_element_created(lxb_dom_element_t *element);
 
 /* DOM §4.10 Interface CharacterData: `ch_data`'s data is about to be replaced or appended to. */
 LXB_API void

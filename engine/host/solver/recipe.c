@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "core/crypto/secure_hash.h"
+#include "core/dom/creation_name.h"
 #include "check.h"
 #include "solver/recipe.h"
 #include "solver/reclaim.h"
@@ -12,8 +13,8 @@
 
 /* The kinds in recipe order, the one table the writer's order and the reader's refusal both read. */
 static const char RECIPE_ORDER[] = { RECIPE_FINDING, RECIPE_PAYLOAD, RECIPE_WRITE, RECIPE_HEAD, RECIPE_LEAD, RECIPE_GATE,
-                                     RECIPE_COSOURCE, RECIPE_DELIVERY, RECIPE_SERVE, RECIPE_DRIVE, RECIPE_ANSWER, RECIPE_REPLY,
-                                     RECIPE_ENVIRONMENT };
+                                     RECIPE_COSOURCE, RECIPE_DELIVERY, RECIPE_SERVE, RECIPE_DRIVE, RECIPE_ACT,
+                                     RECIPE_ANSWER, RECIPE_REPLY, RECIPE_ENVIRONMENT };
 
 static int recipe_rank(char kind) {
     for (int i = 0; i < (int)sizeof RECIPE_ORDER; i++)
@@ -67,6 +68,11 @@ void recipe_free(Recipe *r) {
     free(r->serve);
     for (int i = 0; i < r->ndrive; i++) free(r->drive[i].doc);
     free(r->drive);
+    for (int i = 0; i < r->nact; i++) {
+        RecipeAct *a = &r->act[i];
+        free(a->by); free(a->kind); free(a->doc); free(a->target); free(a->detail); free(a->after); free(a->readiness);
+    }
+    free(r->act);
     free(r->write);
     for (int i = 0; i < r->nans; i++) free(r->ans[i].key);
     free(r->ans);
@@ -165,6 +171,65 @@ void recipe_add_drive(Recipe *r, uint64_t locator, const char *doc) {
     DCHECK(doc != NULL, "a drive was recorded with no document");
     d->locator = locator;
     d->doc = recipe_strdup(doc);
+}
+
+static int is_seed_path(const char *s);
+static int is_hex(const char *s, size_t n);
+static int dec_of(const char *s, long max, long *v);
+
+/* Whether `word` is one of the space-separated words of `list`. */
+static int word_in(const char *word, const char *list) {
+    size_t n = strlen(word);
+
+    for (const char *p = list; n && (p = strstr(p, word)) != NULL; p += n)
+        if ((p == list || p[-1] == ' ') && (p[n] == ' ' || p[n] == 0)) return 1;
+    return 0;
+}
+
+/* Why `a`, the `index`-th act of its recipe, is not an `A` entry recipe.h's grammar states, or NULL. */
+static const char *act_refusal(const RecipeAct *a, int index) {
+    size_t dn = strlen(a->detail);
+    long v;
+
+    if (strcmp(a->by, "person") && strcmp(a->by, "tool")) return "an act performed by neither the person nor the tool";
+    if (!word_in(a->kind, RECIPE_ACT_KINDS)) return "an act of a kind this format does not name";
+    if (!is_seed_path(a->doc)) return "an act's document is not a creation path below the seed document";
+    if (strcmp(a->target, "document") && strcmp(a->target, "window") && !element_creation_name_well_formed(a->target))
+        return "an act's target is neither the document, the window nor an element's creation name";
+    if (dn < 2 || a->detail[0] != '{' || a->detail[dn - 1] != '}') return "an act's detail is not a JSON object";
+    if (a->after[0] == 'A') {
+        if (a->after[1] != ' ' || !dec_of(a->after + 2, 1L << 30, &v) || v >= index)
+            return "an act is due after an act that does not come before it";
+    } else if (a->after[0] == 'R') {
+        const char *occ = a->after + 2, *method, *url, *body;
+        char num[16];
+        size_t on;
+
+        if (a->after[1] != ' ' || (on = strcspn(occ, " ")) == 0 || on >= sizeof num || !occ[on])
+            return "an act's due reply names no occurrence";
+        memcpy(num, occ, on);
+        num[on] = 0;
+        method = occ + on + 1;
+        url = strchr(method, ' ');
+        if (!dec_of(num, 1L << 30, &v) || url == NULL || url == method || !url[1] || url[1] == ' ')
+            return "an act's due reply is not an occurrence, a method and a URL";
+        body = strchr(url + 1, ' ');
+        if (body && !is_hex(body + 1, 64)) return "an act's due reply names a request body that is not SHA-256 hex";
+    } else if (a->after[0]) {
+        return "an act's due point names neither a reply nor an act";
+    }
+    if (strcmp(a->readiness, "loading") && strcmp(a->readiness, "interactive") && strcmp(a->readiness, "complete"))
+        return "an act's readiness is not one of HTML's three";
+    return NULL;
+}
+
+void recipe_add_act(Recipe *r, const RecipeAct *a) {
+    RecipeAct *p = recipe_grow(&r->act, &r->nact, sizeof *r->act);
+
+    p->by = recipe_strdup(a->by); p->kind = recipe_strdup(a->kind); p->doc = recipe_strdup(a->doc);
+    p->target = recipe_strdup(a->target); p->detail = recipe_strdup(a->detail); p->after = recipe_strdup(a->after);
+    p->readiness = recipe_strdup(a->readiness);
+    DCHECK(act_refusal(p, r->nact - 1) == NULL, "a recorded act is not an `A` entry recipe.h's grammar states");
 }
 
 void recipe_add_write(Recipe *r, int frames, uint64_t path) {
@@ -369,6 +434,14 @@ char *recipe_write(const Recipe *r, size_t *len) {
         snprintf(num, sizeof num, "%016llx", (unsigned long long)r->drive[i].locator);
         put_str(&w, num);
         put_str(&w, r->drive[i].doc);
+        put_end(&w);
+    }
+    for (int i = 0; i < r->nact; i++) {
+        const RecipeAct *a = &r->act[i];
+
+        put_kind(&w, RECIPE_ACT);
+        put_str(&w, a->by); put_str(&w, a->kind); put_str(&w, a->doc); put_str(&w, a->target);
+        put_str(&w, a->detail); put_str(&w, a->after); put_str(&w, a->readiness);
         put_end(&w);
     }
     {
@@ -614,6 +687,14 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
             free(loc);
             LIT(d->doc);
             if (!is_seed_path(d->doc)) REFUSE("a drive's document is not a creation path below the seed document");
+            break;
+        }
+        case RECIPE_ACT: {
+            RecipeAct *a = recipe_grow(&r->act, &r->nact, sizeof *r->act);
+            const char *no;
+
+            LIT(a->by); LIT(a->kind); LIT(a->doc); LIT(a->target); LIT(a->detail); LIT(a->after); LIT(a->readiness);
+            if ((no = act_refusal(a, r->nact - 1)) != NULL) REFUSE(no);
             break;
         }
         case RECIPE_ANSWER: {

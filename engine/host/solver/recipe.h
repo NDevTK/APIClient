@@ -7,7 +7,7 @@
  * that order, so two writes of one recipe are byte-equal and no two byte strings read as one recipe.
  *
  *     recipe  = magic entry*
- *     magic   = "apiclient-recipe/3" "\n"
+ *     magic   = "apiclient-recipe/4" "\n"
  *     entry   = kind field* "\n"         kinds appear in the order of RecipeKind below
  *     field   = length ":" octets        a literal: `length` in decimal without a leading zero, then that many
  *                                        octets, none of them NUL
@@ -19,13 +19,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define RECIPE_MAGIC "apiclient-recipe/3\n"
+#define RECIPE_MAGIC "apiclient-recipe/4\n"
 /* The slot class of the witness marker: a recipe states the witness by its class, never by a marker, so its
    digest is the same for every session that fills it. */
 #define RECIPE_SLOT_WITNESS 'w'
 
-/* The entry kinds, in the order a recipe holds them. `F` and `P` occur once; `H` and `L` at most once; `O` keeps
-   the order the fired path called its drives in; every other kind is a set, written sorted by its fields. */
+/* The entry kinds, in the order a recipe holds them. `F` and `P` occur once; `H` and `L` at most once; `O` and `A`
+   keep the order the fired path performed them in; every other kind is a set, written sorted by its fields. */
 typedef enum {
     /* F sink source root chain: the finding the recipe fires — solve.c's sink class name, the injection identity
        a payload is substituted at, the declared browser source the bytes arrive through, and that root's derived
@@ -61,6 +61,17 @@ typedef enum {
        JS_OrphanHash locator) and the document its body belongs to, by its creation path below the session's seed
        document (solver/world.h's world_doc_seed_path; empty for the seed itself). */
     RECIPE_DRIVE = 'O',
+    /* A by kind document target detail after readiness: an act a person performed in the window presenting the
+       session (`by` is `person`), or one the tool performed for the victim (`tool`: a scroll, a close request, an
+       activation), in performed order. `kind` is the act's event (RECIPE_ACT_KINDS); `document` the document it
+       targets, by its creation path below the seed (as `O`'s); `target` `document`, `window`, or the target
+       element's creation name (core/dom/creation_name.h), never a position in the tree; `detail` a JSON object of
+       the kind's own fields (a click's point, a key's key, code and text, a traversal's delta). The due point is
+       `after`, the last recorded input the path consumed before the act — `R <occurrence> <method> <url>` and
+       ` <body digest>` when the request has a body, naming an `R` entry, or `A <index>`, the act before it in this
+       sequence, or empty for none — and `readiness`, the document's readiness then (HTML §3.1.5 Reporting document
+       loading status: `loading`, `interactive` or `complete`). */
+    RECIPE_ACT = 'A',
     /* Q key arm: a forced arm — a question the fired path decided with no example of its run answering it, keyed
        by the question's constraint key itself (decide.c's decide_key or outcome_key text) and answered `0` or `1`.
        A question its replay re-derives (an example answered it, the constraint entailed it, or its subject is a
@@ -89,9 +100,10 @@ typedef enum {
    asks is a premise that failed, so the run is new exploration and is never stated as resumed; a question the
    recipe does not answer forks as any question does; an anchor that never occurs is stated by name.
    An `E` entry is met by adoption: a re-fire is refused, never run, under an environment other than its own.
-   Named residual. Not covered: the person's acts by a spec-level anchor rather than by the name of the listener
-   their act reaches. Next diff builds: an `A` kind naming the act by its event and target. Absence shows as: a
-   re-fire whose act's listener was renamed by a build never seating its drive. */
+   Named residual. Not covered: an `A` act delivered by the replay, and so the rule's reading of `A`; a re-fire
+   forks the tool's act again and performs no person's act. Next diff builds: each act delivered at the first task
+   boundary where its due point holds, and the rule requiring each delivered. Absence shows as: a re-fire of a
+   recipe holding a person's act firing on a path that never performed it. */
 
 /* How cold.c's park document maps onto this format, for the diff that moves the cold tier onto it: an `s` slot
    whose question is a predicate is a `Q` entry once the park writes the key itself rather than its 32-bit hash; a
@@ -106,6 +118,10 @@ typedef struct { char *src, *val; } RecipeGate;
 typedef struct { char *src; RecipePieced val; } RecipeDelivery;
 typedef struct { char *method, *url, *src; } RecipeServe;
 typedef struct { uint64_t locator; char *doc; } RecipeDrive;
+typedef struct { char *by, *kind, *doc, *target, *detail, *after, *readiness; } RecipeAct;
+/* The act kinds an `A` entry names, space-separated. */
+#define RECIPE_ACT_KINDS "click key scroll close-request activation traverse leave resize view-state"
+
 typedef struct { int frames; uint64_t path; } RecipeWrite;
 typedef struct { char *key; int arm; } RecipeAnswer;
 typedef struct { char *api; uint32_t call; char *value; } RecipeEnv;
@@ -132,6 +148,7 @@ typedef struct Recipe {
     RecipeDelivery *dl; int ndl;
     RecipeServe *serve; int nserve;
     RecipeDrive *drive; int ndrive;
+    RecipeAct *act; int nact;
     RecipeAnswer *ans; int nans;
     RecipeReply *reply; int nreply;
     RecipeEnv *env; int nenv;
@@ -151,6 +168,7 @@ void    recipe_add_cosource(Recipe *r, const char *src);
 void    recipe_add_delivery(Recipe *r, const char *src, const char *val);
 void    recipe_add_serve(Recipe *r, const char *method, const char *url, const char *src);
 void    recipe_add_drive(Recipe *r, uint64_t locator, const char *doc);
+void    recipe_add_act(Recipe *r, const RecipeAct *a);
 void    recipe_add_write(Recipe *r, int frames, uint64_t path);
 void    recipe_add_answer(Recipe *r, const char *key, int arm);
 void    recipe_add_reply(Recipe *r, const RecipeReply *rep);

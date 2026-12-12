@@ -2326,6 +2326,41 @@ void flow_cosources_parse(Flow *f, const char *text)
 }
 
 void flow_user_act_push(Flow *f, char *act, int at) { user_act_append(f, act, at, 0); }
+
+void flow_recipe_act_push(Flow *f, const char *by, const char *kind, uint32_t doc, const char *target,
+                          const char *detail, const char *readiness)
+{
+    FlowAct *grown = realloc(f->recipe_acts, (size_t)(f->recipe_acts_n + 1) * sizeof *grown), *a;
+    uint64_t last = 0;
+    int replies = 0;
+
+    CHECK(grown != NULL, "flow: OOM recording an act of a path's recipe");
+    f->recipe_acts = grown;
+    for (const ReplyTrailRow *t = f->trail; t; t = reply_trail_up(t)) {
+        if (replies && last == reply_trail_id(t)) continue;
+        last = reply_trail_id(t);
+        replies++;
+    }
+    a = &f->recipe_acts[f->recipe_acts_n++];
+    a->by = reclaim_strdup(by); a->kind = reclaim_strdup(kind); a->target = reclaim_strdup(target);
+    a->detail = reclaim_strdup(detail); a->readiness = reclaim_strdup(readiness);
+    CHECK(a->by && a->kind && a->target && a->detail && a->readiness, "flow: OOM recording an act of a path's recipe");
+    a->doc = doc;
+    a->replies = replies;
+}
+
+/* Releases `f`'s recipe acts. */
+static void recipe_acts_release(Flow *f)
+{
+    for (int i = 0; i < f->recipe_acts_n; i++) {
+        FlowAct *a = &f->recipe_acts[i];
+
+        free(a->by); free(a->kind); free(a->target); free(a->detail); free(a->readiness);
+    }
+    free(f->recipe_acts);
+    f->recipe_acts = NULL;
+    f->recipe_acts_n = 0;
+}
 void flow_attacker_act_push(Flow *f, char *act, int at) { user_act_append(f, act, at, 1); }
 
 /* How many of the flow's acts a victim performs. */
@@ -2377,6 +2412,13 @@ void flow_user_acts_copy(Flow *dst, const Flow *src)
 
         CHECK(key, "engine: OOM copying an act question");
         flow_act_asked_push(dst, key);
+    }
+    DCHECK(dst->recipe_acts_n == 0, "an arm's recipe acts were copied over ones it already had");
+    for (int i = 0; i < src->recipe_acts_n; i++) {
+        const FlowAct *a = &src->recipe_acts[i];
+
+        flow_recipe_act_push(dst, a->by, a->kind, a->doc, a->target, a->detail, a->readiness);
+        dst->recipe_acts[i].replies = a->replies;
     }
 }
 
@@ -4016,6 +4058,7 @@ void flow_rebuild_begin(Flow *f) {
     free(f->user_acts); free(f->user_act_at); free(f->user_act_attacker);
     f->user_acts = NULL; f->user_act_at = NULL; f->user_act_attacker = NULL; f->user_acts_n = 0;
     flow_acts_asked_release(f);
+    recipe_acts_release(f);
     source_cut_flow_rebuild(f);
     /* And it stands where a from-baseline member stands, at its family's keyless site, so its stand series is
        re-derived from the series' start. */
@@ -9532,6 +9575,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->user_act_at);
         free(f->user_act_attacker);
         flow_acts_asked_release(f);
+        recipe_acts_release(f);
         free(f->agents);
         JS_FreeValue(ctx, f->orphan_claim_fn);
         JS_FreeValue(ctx, f->orphan_held);

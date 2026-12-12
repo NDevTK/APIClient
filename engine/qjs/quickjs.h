@@ -3952,6 +3952,11 @@ JS_EXTERN uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn);
    It allocates no JS value. The position is read from the body's pc2line table, decoded on the first ask of a
    body and binary-searched after, so it is a fact of the page's bytes and the same under every build. */
 JS_EXTERN int JS_RunningSiteHash(JSContext *ctx, uint64_t *out);
+/* A creation name for a value the host makes on the page's behalf (an element a DOM mutator or a fragment parse
+   creates): JS_RunningSiteHash's site and an ordinal from the flow's creation counter, the two halves
+   JS_CreationName composes for a closure or a plain object. Answers 1 and writes both when a page frame stands
+   and the host minted an ordinal; 0 at host time, in a compile stint, or under a host that mints none. */
+JS_EXTERN int JS_MintCreation(JSContext *ctx, uint64_t *site, uint32_t *ord);
 /* The call path the page's code is standing on: JS_RunningSiteHash's (body, position) pair for every bytecode frame
    on the stack, innermost first, folded into one name, so one write reached through two callers is two names
    where JS_RunningSiteHash gives it one. Answers how many frames it folded, 0 at host time, and writes `*out`

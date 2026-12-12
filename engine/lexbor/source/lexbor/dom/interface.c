@@ -5,6 +5,7 @@
  */
 
 #include "lexbor/dom/interface.h"
+#include "lexbor/dom/capture.h"
 #include "lexbor/dom/interfaces/attr.h"
 #include "lexbor/dom/interfaces/cdata_section.h"
 #include "lexbor/dom/interfaces/character_data.h"
@@ -33,6 +34,7 @@ lxb_dom_interface_create(lxb_dom_document_t *document, lxb_tag_id_t tag_id,
 
     domel->node.local_name = tag_id;
     domel->node.ns = ns;
+    lxb_dom_capture_element_created(domel);
 
     return domel;
 }

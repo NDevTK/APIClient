@@ -22,6 +22,7 @@
 #include "core/html/user_activation.h"
 #include "core/timing/hr_time.h"
 #include "core/timing/event_loop.h"   /* the unsafe moment a deferred Window's notification is stored at */
+#include "solver/act_record.h"
 #include "solver/compose.h"
 #include "solver/concolic.h"
 #include "solver/decide.h"
@@ -215,6 +216,7 @@ static void ua_push_act(JSContext *ctx)
         }
     at = !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
     flow_user_act_push(f, act, at);
+    act_record(f, ctx, "tool", "activation", NULL, "document", "{}");
 }
 
 static int ua_ask(JSContext *ctx, JSStepHdr *h, JSValue last, const char *op, bool *out)

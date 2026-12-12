@@ -13,6 +13,7 @@
  * its target's layout box. Absence shows as: a coordinate or hover listener reaching a value no person's click
  * gives it, or a task a pointerdown listener queued running after the click it precedes in Chrome. */
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +34,8 @@
 #include "core/frame/viewport.h"
 #include "core/layout/hit_test.h"
 #include "core/layout/layout_job.h"
+#include "solver/act_record.h"
+#include "solver/flow.h"
 #include "solver/rest_unit.h"
 
 #define CLICK_STAGES(X) \
@@ -283,6 +286,16 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
         if (r || none) {
             JS_FreeValue(ctx, in);
             return r;
+        }
+        {
+            /* The person's act as its path records it: at the element the hit test found, its point the example
+               a replay may click at. */
+            char detail[160];
+
+            snprintf(detail, sizeof detail, "{\"clientX\":%.17g,\"clientY\":%.17g,\"screenX\":%.17g,\"screenY\":%.17g}",
+                     s->client_x, s->client_y, s->screen_x, s->screen_y);
+            act_record(flow_running(), ctx, "person", "click", lxb_dom_interface_element(node_of(s->target)), NULL,
+                       detail);
         }
         STEP_GOTO(s->hdr.stage, CLICK_POINTERDOWN, &s->fphase, NULL);
     }

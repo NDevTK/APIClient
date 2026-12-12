@@ -114,6 +114,7 @@ lxb_html_tree_init(lxb_html_tree_t *tree, lxb_html_tokenizer_t *tkz)
 
     tree->form = NULL;
 
+    tree->elements_named = 0;
     tree->foster_parenting = false;
     tree->frameset_ok = true;
 
@@ -173,6 +174,7 @@ lxb_html_tree_clean(lxb_html_tree_t *tree)
 
     tree->form = NULL;
 
+    tree->elements_named = 0;
     tree->foster_parenting = false;
     tree->frameset_ok = true;
 

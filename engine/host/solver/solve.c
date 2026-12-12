@@ -749,11 +749,12 @@ static char *reply_url_list_text(JSContext *ctx, JSValueConst v)
 
 /* The replies flow `f`'s path consumed, appended to `r` as `R` entries: each answered record of its trail once, in
    arrival order, with the occurrence of its identity among them. A reply this engine modelled (an unobserved
-   record) is no input of the run and states none. */
-static void trail_replies(JSContext *ctx, const Flow *f, Recipe *r)
+   record) is no input of the run and states none. With `at` non-NULL, `*at` takes (malloc'd) for each appended
+   entry how many of the trail's replies, consecutive repeats folded, the path had consumed once it arrived. */
+static void trail_replies(JSContext *ctx, const Flow *f, Recipe *r, int **at)
 {
     uint64_t *ids = NULL;
-    int n = 0;
+    int n = 0, first = r->nreply;
 
     for (const ReplyTrailRow *t = f->trail; t; t = reply_trail_up(t)) {
         if (n && ids[n - 1] == reply_trail_id(t)) continue;
@@ -769,6 +770,11 @@ static void trail_replies(JSContext *ctx, const Flow *f, Recipe *r)
         char *hdr = NULL, *text = NULL, *sniffed = NULL, *urls = NULL;
 
         if (!JS_IsNull(v) && fetch_reply_unobserved(ctx, v)) { JS_FreeValue(ctx, v); continue; }
+        if (at) {
+            *at = realloc(*at, (size_t)(r->nreply + 1 - first) * sizeof **at);
+            CHECK(*at != NULL, "solve: OOM placing a fired path's replies");
+            (*at)[r->nreply - first] = n - i;
+        }
         reply_record_key(rec, &k);
         rep.method = (char *)k.method; rep.mode = (char *)k.mode; rep.policy = (char *)k.referrer_policy;
         rep.referrer = (char *)k.referrer; rep.url = (char *)k.url; rep.credentials = (char *)k.credentials;
@@ -825,6 +831,44 @@ static void trail_replies(JSContext *ctx, const Flow *f, Recipe *r)
     free(ids);
 }
 
+/* The due point of act `a`, the `i`-th of `f`'s path (recipe.h's `after`), malloc'd: the act before it when no reply
+   arrived between the two, else the last `R` entry of `r` (its first `nreply`, placed by `at`) that had arrived,
+   else none. */
+static char *act_after(const Flow *f, int i, const Recipe *r, int nreply, const int *at)
+{
+    const FlowAct *a = &f->recipe_acts[i];
+    int j = nreply - 1;
+    char *out;
+
+    if (i > 0 && f->recipe_acts[i - 1].replies == a->replies) {
+        out = composef("A %d", i - 1);
+    } else {
+        while (j >= 0 && at[j] > a->replies) j--;
+        if (j < 0) out = reclaim_strdup("");
+        else {
+            const RecipeReply *p = &r->reply[j];
+
+            out = composef("R %ld %s %s%s%s", p->occurrence, p->method, p->url, *p->body ? " " : "", p->body);
+        }
+    }
+    CHECK(out != NULL, "solve: OOM stating an act's due point");
+    return out;
+}
+
+/* The `A` entries of `f`'s acts, after `r`'s replies were appended in arrival order (`at`, trail_replies). */
+static void recipe_acts_of(const Flow *f, Recipe *r, int nreply, const int *at)
+{
+    for (int i = 0; i < f->recipe_acts_n; i++) {
+        const FlowAct *a = &f->recipe_acts[i];
+        char *after = act_after(f, i, r, nreply, at);
+        RecipeAct e = { (char *)a->by, (char *)a->kind, (char *)world_doc_seed_path(a->doc), a->target, a->detail,
+                        after, a->readiness };
+
+        recipe_add_act(r, &e);
+        free(after);
+    }
+}
+
 /* Why the fire of re-fire `rf`'s member `f` (the running flow) is not the recipe's re-fire, by recipe.h's
    divergence rule, or NULL when every entry the recipe states was met. */
 static const char *refire_divergence(JSContext *ctx, Refire *rf, const Flow *f)
@@ -843,7 +887,7 @@ static const char *refire_divergence(JSContext *ctx, Refire *rf, const Flow *f)
         if (chain[i] != r->drive[i].locator || strcmp(world_doc_seed_path(doc[i]), r->drive[i].doc))
             why = "a drive the recipe states was never called";
     free(chain); free(doc);
-    trail_replies(ctx, f, now);
+    trail_replies(ctx, f, now, NULL);
     for (int i = 0; !why && i < r->nreply; i++) {
         const RecipeReply *a = &r->reply[i];
         int met = 0;
@@ -1828,12 +1872,13 @@ static void fired_env(const char *api, uint32_t call, const char *value, void *u
 }
 
 /* The entries of `r` the running candidate world `f` states of itself: its payload, its further deliveries, the
-   drives it called, the forced arms it took, the replies it consumed and the environment values it read. */
+   drives it called, the acts performed on it, the forced arms it took, the replies it consumed and the environment
+   values it read. */
 static void recipe_of_world(JSContext *ctx, const Flow *f, Recipe *r)
 {
     uint64_t *chain;
     uint32_t *doc;
-    int called;
+    int called, *at = NULL;
 
     recipe_pieced_of(&r->payload, f->cand_payload);
     for (int i = 0; i < f->cand_dn; i++) recipe_add_delivery(r, f->cand_dsrc[i], f->cand_dval[i]);
@@ -1846,7 +1891,10 @@ static void recipe_of_world(JSContext *ctx, const Flow *f, Recipe *r)
         concolic_truths_each(fired_answer, &fa);
         decide_asked_free(fa.asked);
     }
-    trail_replies(ctx, f, r);
+    DCHECK(r->nreply == 0, "a world's replies were appended to a recipe that already holds some");
+    trail_replies(ctx, f, r, &at);
+    recipe_acts_of(f, r, r->nreply, at);
+    free(at);
     env_record_each_read(fired_env, r);
 }
 

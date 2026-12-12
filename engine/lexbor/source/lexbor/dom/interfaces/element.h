@@ -46,6 +46,23 @@ typedef enum {
 }
 lxb_dom_element_condition_t;
 
+/* How an element's creation name was made (lxb_dom_element_creation_t). */
+typedef enum {
+    LXB_DOM_ELEMENT_CREATION_NONE = 0,   /* made at host time: nothing the page ran or parsed names it */
+    LXB_DOM_ELEMENT_CREATION_PARSE,      /* `ord` counts the elements its document's parse made, from 1 */
+    LXB_DOM_ELEMENT_CREATION_SCRIPT      /* `site` and `ord` are JS_MintCreation's, minted where page code stood */
+}
+lxb_dom_element_creation_kind_t;
+
+/* An element's creation name: written once, when the element is made, and never after, so it is no state a flow's
+   delta captures. */
+typedef struct {
+    uint64_t                        site;
+    uint32_t                        ord;
+    lxb_dom_element_creation_kind_t kind;
+}
+lxb_dom_element_creation_t;
+
 typedef lxb_status_t
 (*lxb_dom_element_attr_change_f)(lxb_dom_element_t *element,
                                  lxb_dom_attr_id_t local_name,
@@ -102,6 +119,9 @@ struct lxb_dom_element {
 
     /* DOM 4.8's shadow root, as an OWNING edge -- see the block above the struct. */
     lxb_dom_shadow_root_t          *baseline_shadow_root;
+
+    /* Named by lxb_dom_capture_element_created; the parse arm by the embedder's tree hook. */
+    lxb_dom_element_creation_t     creation;
 };
 
 
