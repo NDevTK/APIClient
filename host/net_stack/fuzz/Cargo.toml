@@ -91,3 +91,10 @@ path = "fuzz_targets/verify_name_match.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "name_constraints"
+path = "fuzz_targets/name_constraints.rs"
+test = false
+doc = false
+bench = false

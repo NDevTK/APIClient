@@ -11,8 +11,10 @@
 pub mod cert_error_id;
 pub mod cert_error_params;
 pub mod cert_errors;
+pub mod common_cert_errors;
 pub mod general_names;
 pub mod ip_util;
+pub mod name_constraints;
 pub mod parse_certificate;
 pub mod parse_name;
 pub mod parse_values;
