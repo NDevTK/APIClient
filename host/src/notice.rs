@@ -248,8 +248,9 @@ pub enum Effect {
     Open(Box<Open>),
     /// `document.seed`: an address the page declared one of its pages, judged by its issuer's record.
     Seed(Box<RouteSeed>),
-    /// `windowproxy.post` or `messageport.post`: the routed record (the notice up to its clock), the target document, the sending
-    /// timeline's world vector and marks, the sending document named by that world, and the posting flow's clock.
+    /// `windowproxy.post` or `messageport.post`: the routed record (the notice up to its clock), the target
+    /// document, the sending timeline's world vector and marks, the sending document named by that world, and the
+    /// posting flow's clock.
     Post {
         record: String,
         target: String,
