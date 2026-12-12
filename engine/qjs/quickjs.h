@@ -4292,7 +4292,8 @@ JS_EXTERN void JS_FlowReachEnd(JSFlowReach *out);
    parked ring, the runtime's own parks (the switched-in flow's) or a realm. Each `Step` marks at most `budget`
    objects, adds them to `*read`'s fresh count, and answers true once nothing is left to mark. The answer describes
    the world as it stood at the feed, so the caller begins again when anything of that world ran since, and an
-   object of it cannot be freed meanwhile. Host memory; a refused growth is fatal. */
+   object of it cannot be freed meanwhile. The runtime's memory: a refused growth sells through the refusal edge,
+   and is fatal where nothing is left to sell. */
 JS_EXTERN JSFlowMark *JS_FlowMarkNew(JSRuntime *rt);
 JS_EXTERN void JS_FlowMarkValue(JSFlowMark *m, JSValueConst v);
 JS_EXTERN void JS_FlowMarkFrame(JSFlowMark *m, void *frame);

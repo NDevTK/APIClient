@@ -49733,9 +49733,12 @@ void JS_FlowReachEnd(JSFlowReach *out)
 }
 
 /* JS_FlowMark* — see quickjs.h. An open-addressed set of the objects marked and a stack of those whose edges are
-   not yet read, both host memory for the reason the reach census gives. An object enters the set when it is first
-   pushed, so the stack holds each once. The mark callback takes no argument, so the walk being stepped is a static
-   for the length of one step, which never re-enters. */
+   not yet read. An object enters the set when it is first pushed, so the stack holds each once. The mark callback
+   takes no argument, so the walk being stepped is a static for the length of one step, which never re-enters.
+   The reach is fed and stepped by a running flow, never inside a sale (unlike the reach census), so its memory is
+   the runtime's: a refused growth asks the refusal edge to sell the frontier's tail first (solver/reclaim.h), and
+   its CHECK is the floor where nothing is left to sell. A sale writes no world the reach marked: it releases
+   another member's own creations. */
 struct JSFlowMark {
     JSRuntime *rt;
     const void **set; size_t set_cap, set_n;
@@ -49766,7 +49769,7 @@ static void flow_mark_push(JSFlowMark *m, JSGCObjectHeader *gp)
 
     if (m->set_n * 2 >= m->set_cap) {
         size_t ncap = m->set_cap ? m->set_cap * 2 : 4096;
-        const void **ns = calloc(ncap, sizeof *ns);
+        const void **ns = js_mallocz_rt(m->rt, ncap * sizeof *ns);
 
         CHECK(ns != NULL, "quickjs: OOM growing a world reach's marked set");
         m->rt->flow_mark_bytes += (ncap - m->set_cap) * sizeof *ns;
@@ -49775,7 +49778,7 @@ static void flow_mark_push(JSFlowMark *m, JSGCObjectHeader *gp)
             for (h = flow_mark_slot(m->set[i], ncap); ns[h]; h = (h + 1) & (ncap - 1)) {}
             ns[h] = m->set[i];
         }
-        (free)(m->set);
+        js_free_rt(m->rt, m->set);
         m->set = ns; m->set_cap = ncap;
     }
     for (h = flow_mark_slot(gp, m->set_cap); m->set[h]; h = (h + 1) & (m->set_cap - 1))
@@ -49784,7 +49787,7 @@ static void flow_mark_push(JSFlowMark *m, JSGCObjectHeader *gp)
     m->set_n++;
     if (m->stk_n == m->stk_cap) {
         size_t ncap = m->stk_cap ? m->stk_cap * 2 : 1024;
-        JSGCObjectHeader **ns = (realloc)(m->stk, ncap * sizeof *ns);
+        JSGCObjectHeader **ns = js_realloc_rt(m->rt, m->stk, ncap * sizeof *ns);
 
         CHECK(ns != NULL, "quickjs: OOM growing a world reach's work stack");
         m->rt->flow_mark_bytes += (ncap - m->stk_cap) * sizeof *ns;
@@ -49813,7 +49816,7 @@ static void flow_mark_end(void)
 
 JSFlowMark *JS_FlowMarkNew(JSRuntime *rt)
 {
-    JSFlowMark *m = calloc(1, sizeof *m);
+    JSFlowMark *m = js_mallocz_rt(rt, sizeof *m);
 
     CHECK(m != NULL, "quickjs: OOM beginning a world reach");
     m->rt = rt;
@@ -49915,9 +49918,9 @@ void JS_FlowMarkFree(JSFlowMark *m)
             held, (unsigned long long)m->rt->flow_marks_live, (unsigned long long)m->rt->flow_mark_bytes);
     m->rt->flow_marks_live--;
     m->rt->flow_mark_bytes -= held;
-    (free)(m->set);
-    (free)(m->stk);
-    (free)(m);
+    js_free_rt(m->rt, m->set);
+    js_free_rt(m->rt, m->stk);
+    js_free_rt(m->rt, m);
 }
 
 /* JS_FlowGraph* — see quickjs.h. Host memory throughout, spelled `(free)`/`(realloc)` for the reason the reach
