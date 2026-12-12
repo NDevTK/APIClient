@@ -2,10 +2,10 @@
 //! per BoringSSL file and named as it is (docs/net-stack-verify-design.md §3). der::Input is a byte slice here,
 //! its comparisons and string views the slice's own.
 //!
-//! Named residual. Not covered: the rest of the design's step 1 (parsed_certificate with CertPathErrors,
-//! verify_signed_data), then chain verification, path building and Chrome's net/cert layer. Next diff:
-//! parsed_certificate.rs with its pki/testdata cases. Its absence shows as the network process having no
-//! verifier to ask, so a handshake's certificate wait is answered only by test code.
+//! Named residual. Not covered: the rest of the design's step 1 (verify_signed_data), then chain verification,
+//! path building and Chrome's net/cert layer. Next diff: verify_signed_data.rs with its pki/testdata cases. Its
+//! absence shows as the network process having no verifier to ask, so a handshake's certificate wait is answered
+//! only by test code.
 
 pub mod cert_error_id;
 pub mod cert_error_params;
@@ -19,6 +19,7 @@ pub mod name_constraints;
 pub mod parse_certificate;
 pub mod parse_name;
 pub mod parse_values;
+pub mod parsed_certificate;
 pub mod parser;
 pub mod signature_algorithm;
 pub mod string_util;

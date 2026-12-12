@@ -199,6 +199,7 @@ dependencies = [
  "sha2 0.11.3",
  "subtle",
  "x25519-dalek",
+ "yoke",
 ]
 
 [[package]]

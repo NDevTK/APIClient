@@ -769,6 +769,7 @@ mod tests {
     use crate::pki::general_names::{
         GENERAL_NAME_DIRECTORY_NAME, GENERAL_NAME_UNIFORM_RESOURCE_IDENTIFIER,
     };
+    use crate::pki::parsed_certificate::ParsedCertificate;
     use crate::pki::test_helpers::{
         optional, read_test_data_from_pem_file, required, verify_cert_errors,
     };
@@ -1067,22 +1068,21 @@ mod tests {
         }
     }
 
-    /// ParseCrlDistributionPointsTest::GetCrlDps. BoringSSL reads the extension through ParsedCertificate,
-    /// which is not ported yet; this reads it through the parsers ParsedCertificate::Create itself calls.
+    /// ParseCrlDistributionPointsTest::GetCrlDps: the CRL distribution points extension's value, read through
+    /// ParsedCertificate.
     fn get_crl_dps(file_name: &str) -> Vec<u8> {
         let path = get_file_path(file_name);
         let blocks = read_test_data_from_pem_file(&path, &[required("CERTIFICATE")]);
         let mut errors = CertErrors::new();
-        let cert = parse_certificate(&blocks["CERTIFICATE"], &mut errors).expect("a Certificate");
-        let tbs = parse_tbs_certificate(
-            cert.tbs_certificate_tlv,
+        let cert = ParsedCertificate::create(
+            std::sync::Arc::from(blocks["CERTIFICATE"].as_slice()),
             &ParseCertificateOptions::default(),
             &mut errors,
         )
-        .expect("a TBSCertificate");
-        let extensions =
-            parse_extensions(tbs.extensions_tlv.expect("extensions")).expect("Extensions");
-        extensions[CRL_DISTRIBUTION_POINTS_OID].value.to_vec()
+        .expect("a ParsedCertificate");
+        cert.extensions()[CRL_DISTRIBUTION_POINTS_OID]
+            .value
+            .to_vec()
     }
 
     #[test]

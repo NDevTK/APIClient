@@ -46,6 +46,9 @@ subtle = { version = "=2.6.1", default-features = false }
 # The curve-generic ECDSA verification the three curves share, the versions p256/p384/p521 lock.
 ecdsa = { version = "=0.17.0", default-features = false }
 elliptic-curve = { version = "=0.14.3", default-features = false }
+# pki/'s ParsedCertificate owns its DER, as a CRYPTO_BUFFER does, while its parsed views borrow from it: a
+# yoke is the borrow-checked form of that self-reference, the version the workspace already locks.
+yoke = { version = "=0.8.4", default-features = false, features = ["alloc", "derive"] }
 
 [dev-dependencies]
 # Gate G3's Wycheproof and ACVP files are JSON (src/vectors.rs).
