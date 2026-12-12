@@ -1,5 +1,5 @@
 /* CSS Nesting Module Level 1 §3 "Nesting Style Rules", §3.1 "Syntax", §4 "Nesting Selector: the & selector"
- * and §6 "CSSOM" — the nesting selector, as the two text operations a nested style rule is made of.
+ * and §6 "CSSOM" — a nested style rule's relative prelude, and the two text operations over its text.
  *
  * IT IS TEXT BECAUSE A RULE IS TEXT, and that is core/css/css_rule.h's decision rather than this file's: a
  * lexbor selector lives in an arena and is named by a pointer with no cross-tier identity, so a rule stores the
@@ -73,15 +73,11 @@
    at any nesting depth, outside strings, comments and escapes. */
 bool css_nesting_contains(const char *sel, size_t len);
 
-/* §3.1's `<relative-selector-list>` SHAPE: does this prelude have it — does it contain the nesting selector,
-   or does any of its complex selectors begin with one of Selectors 4 §16's combinators?
-   IT EXISTS BECAUSE THE ENGINE'S SELECTOR PARSER KNOWS NEITHER. A `<selector-list>` parser refuses `&:hover`
-   and `> .baz` exactly as it refuses `!!!`, so without this question a nested rule the author wrote and a
-   piece of garbage are the same event and the rule silently vanishes from `cssRules` with the page's styles
-   quietly wrong. It is a SHAPE and not a validity test: `&!!!` has the shape and is not a selector, and §3.1's
-   "An invalid nested style rule is ignored, along with its contents" is discharged where every other selector's
-   validity is — by the parse the cascade runs over the resolved text. */
-bool css_nesting_is_relative(const char *sel, size_t len);
+/* §3.1's prelude of a nested style rule: "A nested style rule accepts a <relative-selector-list> as its prelude
+   (rather than just a <selector-list>)". Parses `sel` as Selectors 4 §16's `<relative-selector-list>` with
+   lexbor and answers its serialization (one space around each combinator, a leading one included), or NULL for
+   Selectors 4 §17.1's `failure`, which §3.1 makes an ignored rule. OWNED: the caller frees. */
+char *css_nesting_relative_list_serialize(const char *sel, size_t len);
 
 /* §6's ABSOLUTIZE: the `<relative-selector-list>` a nested style rule's prelude is, rewritten so that every
    complex selector in it contains the nesting selector explicitly. OWNED: the caller frees. Never NULL.
@@ -94,8 +90,6 @@ char *css_nesting_absolutize(const char *sel, size_t len);
    as css_nesting_absolutize, except that a complex selector not beginning with a combinator and containing
    `:scope` is also "interpreted as a non-relative selector" and kept as written. OWNED; never NULL. */
 char *css_nesting_absolutize_scoped(const char *sel, size_t len);
-/* Does any complex selector of the list begin with one of Selectors 4 §16's combinators. */
-bool css_nesting_leading_combinator(const char *sel, size_t len);
 /* §4's DESUGARING of one absolutized nested selector against its parent style rule's selector list: every
    nesting selector in `sel` replaced by `:is(<parent>)`. OWNED: the caller frees. Never NULL.
    `parent` is the parent style rule's selector list AS THAT RULE WOULD BE EMITTED — already resolved if the

@@ -1789,39 +1789,26 @@ static JSValueConst rule_relative_anchor(JSValueConst parent_rule)
 
 static char *selector_list_reserialize(const char *sel, size_t len);
 
-/* What an `@scope` rule's `start` or `end` stores for the raw parenthesized contents `raw` (CSS Cascade 6 §3.5.2
-   "Syntax of @scope"), or NULL when they are no selector list: `relative` admits a `<relative-selector-list>`,
-   which a `<scope-end>` always is and a `<scope-start>` is inside a style rule or another `@scope` (§3.5.5
-   "Scope Nesting"; Chrome 155.0.8059.84 drops a top-level `@scope (> .a)`, measured). Validity is asked of the
-   absolutized text with every `&` as `:scope`, the one simple selector both stand for there. OWNED.
-   Named residual: not covered is CSSOM §2.1's serialization of a list holding a leading combinator, which is
-   kept as the page wrote it. The next diff parses a `<relative-selector-list>` with lexbor
-   (lxb_css_selectors_parse_relative_list), so one serializer writes every selector. Its absence shows as `start`,
-   `end` or a scoped rule's `selectorText` keeping the page's own spacing after a leading combinator where Chrome
-   writes one space. */
-static char *scope_selector_text(const char *raw, bool relative)
+/* What an `@scope` rule's `start` or `end` stores for the raw parenthesized contents `raw`, or NULL when they are
+   no selector list; `anchor` is the rule's nearest enclosing style or `@scope` rule, or JS_NULL. OWNED.
+   CSS Cascade 6 §3.5.2 "Syntax of @scope" makes both a `<selector-list>`, while §3.5.5 "Scope Nesting" makes a
+   nested `<scope-start>` "relative to the nesting context" and `<scope-end>` relative to the scoping root. WPT
+   css/css-cascade/at-scope-parsing.html asserts `@scope (.a) to (> .b)` valid and serialized as written, and
+   Chrome 155.0.8059.84 (measured) parses a `<scope-end>` and a nested `<scope-start>` as a
+   `<relative-selector-list>`, drops a top-level `@scope (> .a)`, and serializes a start inside a style rule
+   absolutized as CSS Nesting 1 §6 "CSSOM" does (`& .a`, `& > .a`) and one directly in an `@scope` relative
+   (`> .y`). The engine follows that observable answer. */
+static char *scope_selector_text(const char *raw, bool end, JSValueConst anchor)
 {
     size_t n = strlen(raw);
-    char *abs, *probe, *valid;
+    char *canonical, *absolutized;
 
-    if (!relative && css_nesting_leading_combinator(raw, n)) return NULL;
-    abs = css_nesting_absolutize_scoped(raw, n);
-    probe = css_nesting_contains(abs, strlen(abs)) ? css_nesting_resolve(abs, strlen(abs), ":scope", 6)
-                                                   : reclaim_strdup(abs);
-    CHECK(probe != NULL, "cssom: OOM resolving an `@scope` rule's selectors");
-    free(abs);
-    valid = selector_list_reserialize(probe, strlen(probe));
-    free(probe);
-    if (!valid) return NULL;
-    free(valid);
-    if (!css_nesting_leading_combinator(raw, n)) {
-        char *canonical = selector_list_reserialize(raw, n);
-
-        if (canonical) return canonical;
-    }
-    valid = reclaim_strdup(raw);
-    CHECK(valid != NULL, "cssom: OOM storing an `@scope` rule's selectors");
-    return valid;
+    if (!end && JS_IsNull(anchor)) return selector_list_reserialize(raw, n);
+    canonical = css_nesting_relative_list_serialize(raw, n);
+    if (!canonical || end || rule_of(anchor)->type != RULE_TYPE_STYLE) return canonical;
+    absolutized = css_nesting_absolutize(canonical, strlen(canonical));
+    free(canonical);
+    return absolutized;
 }
 
 /* A CSS Cascade 6 §4.1 "The CSSScopeRule interface" CSSScopeRule over the `@scope` at-rule's prelude, or
@@ -1830,13 +1817,14 @@ static JSValue scope_rule_new(JSContext *ctx, JSValueConst parent_style_sheet, J
                               const char *prelude)
 {
     char *start_raw = NULL, *end_raw = NULL, *start = NULL, *end = NULL;
-    bool relative = !JS_IsNull(rule_relative_anchor(parent_rule)), ok;
+    JSValueConst anchor = rule_relative_anchor(parent_rule);
+    bool ok;
     JSValue obj = JS_UNDEFINED;
 
     DCHECK(prelude != NULL, "an `@scope` rule was built with no prelude; the parse reports an empty one");
     if (!css_prelude_scope(prelude, strlen(prelude), &start_raw, &end_raw)) return JS_UNDEFINED;
-    ok = (!start_raw || (start = scope_selector_text(start_raw, relative)) != NULL) &&
-         (!end_raw || (end = scope_selector_text(end_raw, true)) != NULL);
+    ok = (!start_raw || (start = scope_selector_text(start_raw, false, anchor)) != NULL) &&
+         (!end_raw || (end = scope_selector_text(end_raw, true, anchor)) != NULL);
     if (ok) {
         obj = rule_new(ctx, PROTO_SCOPE, RULE_TYPE_SCOPE, parent_style_sheet, parent_rule);
         if (!JS_IsException(obj)) {
@@ -1946,34 +1934,27 @@ static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst p
        @annotation!") is invalid in this context and CSS Syntax 3 §8 "CSS stylesheets" discards it. */
     if (enclosing == RULE_TYPE_FONT_FEATURE_VALUES) return JS_UNDEFINED;
     if (pr->at_name && css_font_feature_value_at_rule(pr->at_name)) return JS_UNDEFINED;
-    /* A QUALIFIED RULE INSIDE A STYLE RULE IS CSS NESTING CSS Nesting 1 §3's NESTED STYLE RULE, and it differs from
-       the one below in exactly the way CSS Nesting 1 §3.1 "Syntax" says it does: "A nested style rule accepts a
-       <relative-selector-list> as its prelude (rather than just a <selector-list>)". This engine's selector parser
-       implements neither the nesting selector nor a relative selector list, so BOTH extra shapes reach here as a
-       prelude it refused — `&:hover` and `> .baz` arrive exactly as `!!!` does — and telling them apart is what
-       CSS Nesting 1 §3.1's shape test is for. Getting it wrong in the other direction is what a
-       drop-everything-refused rule DID: every `&`-written nested rule vanished from `cssRules` and out of the cascade
-       with it, which is the silent version of the page's styles simply being wrong. WHAT IS STORED IS CSS Nesting 1 §6
-       "CSSOM"'s ABSOLUTIZED FORM — "When serializing a relative selector in a nested style rule, the selector must be
-       absolutized, with the implied nesting selector inserted" — so `.bar` nested inside `.foo` has a `selectorText`
-       of `& .bar`, and every later reader (the cascade above all) has ONE shape to resolve instead of three. Its
-       VALIDITY is not decided here: CSS Nesting 1 §3.1's "An invalid nested style rule is ignored, along with its
-       contents" is discharged by the cascade, which parses the RESOLVED text and emits nothing for a rule that is not
-       a selector list — the same parse that decides validity for every other selector in the sheet. */
+    /* A qualified rule inside a style rule is CSS Nesting 1 §3's nested style rule, and inside an `@scope` CSS
+       Cascade 6 §3.5.3 "Scoped Style Rules"' scoped style rule. CSS Nesting 1 §3.1 "Syntax": "A nested style rule
+       accepts a <relative-selector-list> as its prelude (rather than just a <selector-list>)", and "An invalid
+       nested style rule is ignored, along with its contents", so the prelude is parsed as that list, whichever
+       way lexbor's sheet parse took it, and a failure drops the rule. A nested style rule stores CSS Nesting 1 §6
+       "CSSOM"'s absolutized form ("the selector > .foo will serialize as & > .foo"); a scoped style rule keeps its
+       relative form, as Chrome 155.0.8059.84 serializes `> .foo` directly in an `@scope` (WPT
+       css/css-cascade/at-scope-relative-syntax.html), and the cascade absolutizes it. */
     if (!pr->at_name && !JS_IsNull(rule_relative_anchor(parent_rule))) {
-        size_t plen = strlen(pr->prelude);
-        char *absolutized;
+        char *canonical = css_nesting_relative_list_serialize(pr->prelude, strlen(pr->prelude));
         JSValue out;
 
-        if (!pr->prelude_is_selectors && !css_nesting_is_relative(pr->prelude, plen)) return JS_UNDEFINED;
-        /* CSS Cascade 6 §3.5.3's scoped style rule keeps its relative form: its selectors are relative to
-           `:scope`, not to a parent rule's, and Chrome 155.0.8059.84 serializes `> .foo` directly in an `@scope`
-           as written (WPT css/css-cascade/at-scope-relative-syntax.html). The cascade absolutizes it. */
-        if (rule_of(rule_relative_anchor(parent_rule))->type == RULE_TYPE_SCOPE)
-            return style_rule_new(b->ctx, b->sheet, parent_rule, pr->prelude, pr->block ? pr->block : "");
-        absolutized = css_nesting_absolutize(pr->prelude, plen);
-        out = style_rule_new(b->ctx, b->sheet, parent_rule, absolutized, pr->block ? pr->block : "");
-        free(absolutized);
+        if (!canonical) return JS_UNDEFINED;
+        if (rule_of(rule_relative_anchor(parent_rule))->type == RULE_TYPE_STYLE) {
+            char *absolutized = css_nesting_absolutize(canonical, strlen(canonical));
+
+            free(canonical);
+            canonical = absolutized;
+        }
+        out = style_rule_new(b->ctx, b->sheet, parent_rule, canonical, pr->block ? pr->block : "");
+        free(canonical);
         return out;
     }
     /* AND ITS MIRROR: outside a `@keyframes` a qualified rule whose prelude is not a selector list is an
@@ -4094,43 +4075,27 @@ static JSValue js_rule_set_selector(JSContext *ctx, JSValueConst this_val, JSVal
     const CssRuleData *r = rule_here_typed(ctx, this_val, RULE_TYPE_STYLE, "CSSStyleRule");
     const char *v;
     char *reserialized;
+    JSValueConst anchor;
     JSValue text;
 
     (void)magic;
     if (!r) return JS_EXCEPTION;
     v = JS_ToCString(ctx, val);
     if (!v) return JS_EXCEPTION;
-    reserialized = selector_list_reserialize(v, strlen(v));
+    /* CSSOM §6.4.3 parses "a group of selectors"; a nested or scoped rule's value is a
+       `<relative-selector-list>` in Chrome 155.0.8059.84 (measured: a nested `selectorText = '> .a'` stores
+       `& > .a`, a scoped `'+ .q'` stores `+ .q`, a top-level `'> .top'` changes nothing), as its prelude is in
+       CSS Nesting 1 §3.1 "Syntax". A nested rule stays in CSS Nesting 1 §6 "CSSOM"'s absolutized form, the
+       premise css_nesting_resolve asserts. */
+    anchor = rule_relative_anchor(r->parent_rule);
+    reserialized = JS_IsNull(anchor) ? selector_list_reserialize(v, strlen(v))
+                                     : css_nesting_relative_list_serialize(v, strlen(v));
     JS_FreeCString(ctx, v);
     if (reserialized) {
-        /* A NESTED RULE'S SELECTOR STAYS ABSOLUTIZED THROUGH A WRITE, because that is what every reader of it
-           is entitled to assume: CSS Nesting §6 "CSSOM" absolutizes what a nested rule serializes, and
-           core/css/css_nesting.h's resolve asserts the same premise from the other side, so storing a bare
-           `.bar` here would leave a nested rule whose text names no parent at all.
-           Named residual: not covered is a leading combinator. CSSOM §6.4.3's "parse a group of selectors" is
-           a `<relative-selector-list>` for a nested rule, and the parser above takes the nesting selector but
-           no leading combinator, so `nested.selectorText = '> .a'` takes the null branch ("do nothing"). The
-           next diff parses the relative list (lxb_css_selectors_parse_relative_list). Its absence shows as such
-           a write leaving the rule's selectorText unchanged where Chrome stores `& > .a`. */
-        if (!JS_IsNull(rule_relative_anchor(r->parent_rule)) &&
-            rule_of(rule_relative_anchor(r->parent_rule))->type == RULE_TYPE_STYLE) {
+        if (!JS_IsNull(anchor) && rule_of(anchor)->type == RULE_TYPE_STYLE) {
             char *absolutized = css_nesting_absolutize(reserialized, strlen(reserialized));
 
-            /* THE ASSERT STANDS AT THE READER AND NOT AT THAT ENTRY'S OWN RETURN, because this is where the
-               question gets asked. `reserialized` is REASSIGNED here, AFTER the `if (reserialized)` that
-               established it, so the mint below reads a pointer whose non-nullness was proven for a DIFFERENT
-               value — and `JS_NewString` is a `strlen` of it. The shape therefore reads like a null
-               dereference to anyone arriving at the mint, and it is not one; a reader who re-derives that
-               reads here why, instead of repairing a crash that cannot happen. */
-            DCHECK(absolutized != NULL,
-                   "CSS Nesting §6 \"CSSOM\"'s absolutize answered NULL. core/css/css_nesting.h declares that "
-                   "entry \"OWNED: the caller frees. Never NULL\", and its body makes that true rather than "
-                   "merely promising it: every arm returns `nbuf_finish`, which materialises the EMPTY "
-                   "STRING for a buffer nothing was ever written into, and the one allocation beneath it is "
-                   "a CHECK that aborts rather than "
-                   "answering null — so neither an OOM nor a selector with no absolutized form comes back as "
-                   "a pointer. A null here is that contract broken upstream, never a value this setter was "
-                   "handed");
+            DCHECK(absolutized != NULL, "css_nesting_absolutize answered NULL; its contract is never NULL");
             free(reserialized);
             reserialized = absolutized;
         }

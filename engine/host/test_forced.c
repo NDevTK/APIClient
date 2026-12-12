@@ -31945,6 +31945,14 @@ TF_UNIT void probes_scope(const char *js, Probe *tab, int *n) {
              "CSS Nesting 1 §4's `&` serialized or matched differently from Chrome 155 (start, three nested and two "
              "top-level selectorText, the root's z-index, matches('&'), and a Document's `&` and `:scope` as its "
              "root element): compare the reported `a` field by field with fixture/scope.h's order");
+    fold_row(&sc_tt, &sc_why,
+             param_value_is(js, "/api/atscope", "n",
+                            "5%7C%26%20%3E%20.c%2F%26%20~%20.s%2C%20%26%20%2B%20.t%2F%26%20.k%7C%3E%20.y%2F.z%20~%20"
+                            "%3Ascope%7C%26%20%3E%20.a%7C~%20.b%7C%26%20.a%7C%3E%20.y%7C.z%7C%26%20%3E%20.n%7C%26%20"
+                            "%3E%20.a%7C%2B%20.q%7C.p%7C%26%20%3E%20.ins"),
+             "a `<relative-selector-list>` (nested and scoped rules, `@scope` start and end, the selectorText setter, "
+             "insertRule) parsed or serialized differently from Chrome 155: compare the reported `n` field by field "
+             "with fixture/scope.h's order");
     const Probe rows[] = {
         { "css-scope", sc_tt, "/api/atscope", SESS_EXPLORE, sc_why },
     };

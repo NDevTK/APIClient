@@ -10,6 +10,7 @@
 #include "check.h"
 #include "core/css/css_nesting.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include <lexbor/css/css.h>
 
 /* ---- the buffer ---------------------------------------------------------------------------------------- */
 
@@ -163,13 +164,6 @@ static void nest_absolutize_one(NBuf *b, const char *s, size_t n, bool scope_anc
            "asserts the same premise from the other side");
 }
 
-bool css_nesting_is_relative(const char *sel, size_t len)
-{
-    DCHECK(sel != NULL || len == 0, "§3.1's relative-shape test was asked about a NULL span of non-zero length");
-    if (!sel) return false;
-    return css_nesting_contains(sel, len) || css_nesting_leading_combinator(sel, len);
-}
-
 static char *nest_absolutize(const char *sel, size_t len, bool scope_anchors)
 {
     NBuf b = { NULL, 0, 0 };
@@ -211,28 +205,25 @@ char *css_nesting_absolutize(const char *sel, size_t len) { return nest_absoluti
 
 char *css_nesting_absolutize_scoped(const char *sel, size_t len) { return nest_absolutize(sel, len, true); }
 
-/* `at_start` is true at the head of the list and after every top-level comma; leading whitespace is skipped. */
-bool css_nesting_leading_combinator(const char *sel, size_t len)
+/* ---- §3.1's prelude grammar ------------------------------------------------------------------------- */
+
+char *css_nesting_relative_list_serialize(const char *sel, size_t len)
 {
-    size_t i = 0, depth = 0;
-    bool at_start = true;
+    lxb_css_parser_t *parser;
+    lxb_css_selector_list_t *list;
+    char *out;
 
-    while (i < len) {
-        size_t j = nest_step(sel, len, i);
-        char c = sel[i];
-        bool one = (j == i + 1);
-
-        if (one && nest_space(c)) { i = j; continue; }
-        if (one && depth == 0 && c == ',') { at_start = true; i = j; continue; }
-        if (at_start && one && nest_combinator(c)) return true;
-        at_start = false;
-        if (one) {
-            if (c == '(' || c == '[') depth++;
-            else if ((c == ')' || c == ']') && depth) depth--;
-        }
-        i = j;
-    }
-    return false;
+    DCHECK(sel != NULL, "§3.1's prelude parse was handed no text");
+    parser = lxb_css_parser_create();
+    CHECK(parser != NULL && lxb_css_parser_init(parser, NULL) == LXB_STATUS_OK,
+          "the CSS selector parser could not be initialised");
+    list = lxb_css_selectors_parse_relative_list(parser, (const lxb_char_t *)sel, len);
+    lxb_css_parser_destroy(parser, true);
+    if (!list) return NULL;   /* Selectors 4 §17.1's `failure` */
+    out = (char *)lxb_css_selector_serialize_list_chain_char(list, NULL);
+    lxb_css_selector_list_destroy_memory(list);
+    CHECK(out != NULL, "cssom: OOM serializing a relative selector list");
+    return out;
 }
 
 /* ---- §4's desugaring ------------------------------------------------------------------------------------ */
