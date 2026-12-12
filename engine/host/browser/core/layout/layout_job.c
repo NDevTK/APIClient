@@ -100,6 +100,7 @@ struct LayoutJob {
     unsigned    ctx;     /* the current one, an index into `ctxs` plus one; 0 is none */
     FlowPlacementRecord placement;   /* core/layout/flow_placement.h's three facts, for this job */
     CssCascadeRecord    cascade;     /* core/css/css_cascade_pass.h's cascaded values, for this job */
+    CountersAttachmentRecord counters; /* core/layout/counters_attachment_context.h's walks, for this job */
     LineBoxRecord       line_boxes;  /* core/layout/line_box.h's fills, for this job */
     IntrinsicSizeRecord intrinsic;   /* core/layout/intrinsic_size.h's measurements, for this job */
     IntrinsicSizeRecord shared;      /* the run answers no grid row context decided, which every context serves */
@@ -291,6 +292,7 @@ static void lj_release(LayoutJob *job)
     free(job->ctxs);
     flow_placement_record_release(&job->placement);
     css_cascade_record_release(&job->cascade);
+    counters_attachment_record_release(&job->counters);
     line_box_record_release(&job->line_boxes);
     intrinsic_size_record_release(&job->intrinsic);
     intrinsic_size_record_release(&job->shared);
@@ -494,6 +496,7 @@ size_t layout_job_shed(LayoutJob *job)
         if (job->memo[i].gen == job->gen) job->memo[i].a = NULL;
     lj_answers_free(job);
     css_cascade_record_shed(&job->cascade);
+    counters_attachment_record_release(&job->counters);
     line_box_record_shed(&job->line_boxes);
     intrinsic_size_record_shed(&job->intrinsic);
     intrinsic_size_record_shed(&job->shared);
@@ -533,6 +536,11 @@ FlowPlacementRecord *layout_job_placement(void)
 CssCascadeRecord *layout_job_cascade(void)
 {
     return g_entered != NULL ? &g_entered->cascade : NULL;
+}
+
+CountersAttachmentRecord *layout_job_counters(void)
+{
+    return g_entered != NULL ? &g_entered->counters : NULL;
 }
 
 LineBoxRecord *layout_job_line_boxes(void)

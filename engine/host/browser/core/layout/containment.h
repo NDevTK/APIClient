@@ -3,8 +3,8 @@
  * computed `container-type` applies name the types the author asked for; each type's section then lists the boxes on which it "has no effect", and this component
  * applies those lists, so every reader asks whether a type is in effect rather than what was declared.
  *
- * Style containment (§3.4) is not answered here: it scopes counters and quote depth, and this engine generates
- * no `content` for a pseudo-element, so nothing reads either. */
+ * Style containment (§3.4) is not answered here: it scopes counters and quote depth, and
+ * core/layout/counters_attachment_context.c crashes on it where it would scope a counter. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_CONTAINMENT_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_CONTAINMENT_H
 

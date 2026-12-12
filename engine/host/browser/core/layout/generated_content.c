@@ -12,11 +12,13 @@
 #include "check.h"
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/counter_style.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_value_parse.h"
 #include "core/dom/pseudo_element.h"
 #include "core/html/html_form.h"
 #include "core/layout/box_subject.h"
+#include "core/layout/counters_attachment_context.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_box.h"
@@ -114,18 +116,68 @@ static void gc_append(PseudoElement *pe, size_t *cap, const lxb_char_t *d, size_
     pe->text[pe->text_len] = '\0';
 }
 
+/* css-lists-3 §4.7 "Outputting Counters: the counter() and counters() functions": counter() "represents the value
+   of the innermost counter ... named <counter-name> using the counter style named <counter-style>", counters()
+   "the values of all the counters ... sorted in outermost-first to innermost-last order and joined by the
+   specified <string>", the style `decimal` where omitted. A style of `none` represents each value as the empty
+   string, as Chrome 155 does (Blink's LayoutCounter keeps CSS 2.1's `none`). */
+static void gc_append_counter(PseudoElement *pe, size_t *cap, const lxb_css_property_content_item_t *it)
+{
+    lxb_dom_element_t *el = lxb_dom_interface_element(lxb_dom_interface_node(pe));
+    bool counters = it->type == LXB_CSS_VALUE_COUNTERS;
+    lxb_css_value_counter_style_t decimal = { LXB_CSS_VALUE_DECIMAL, { NULL, 0 }, LXB_CSS_VALUE__UNDEF, NULL, 0 };
+    const lxb_css_value_counter_style_t *style = it->style.type == LXB_CSS_VALUE__UNDEF ? &decimal : &it->style;
+    size_t n, i;
+    int *v = counters_attachment_values(el, (const char *)it->str.data, it->str.length, !counters, &n);
+
+    for (i = 0; i < n; i++) {
+        if (i > 0) gc_append(pe, cap, it->separator.data, it->separator.length);
+        if (style->type != LXB_CSS_VALUE_NONE) {
+            char *rep = counter_style_representation(style, v[i]);
+
+            gc_append(pe, cap, (const lxb_char_t *)rep, strlen(rep));
+            free(rep);
+        }
+    }
+    free(v);
+}
+
+/* Whether the computed `content` of `pe` holds counter() or counters(), whose text the counters walk builds. */
+static bool gc_reads_counters(lxb_dom_element_t *pe)
+{
+    const lxb_css_rule_declaration_t *d;
+    char *v = css_computed_value(pe, "content");
+    CssValueParse vp;
+    bool yes = false;
+    size_t i;
+
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_CONTENT, v, strlen(v));
+    if (d != NULL && d->u.content->type == LXB_CSS_VALUE__LIST)
+        for (i = 0; i < d->u.content->length; i++)
+            if (d->u.content->items[i].type == LXB_CSS_VALUE_COUNTER ||
+                d->u.content->items[i].type == LXB_CSS_VALUE_COUNTERS)
+                yes = true;
+    css_value_parse_end(&vp);
+    free(v);
+    return yes;
+}
+
 /* The text of the computed `content` list's items, in order (css-content-3 §1: each item "contributes an
    inline-level box ... in the order specified"). Adjacent anonymous inline runs under one style are one text
    sequence to css-text-3, which collapses white space "even across multiple strings" (§2's Note). */
-static void gc_build_text(PseudoElement *pe)
+void generated_content_build_text(lxb_dom_element_t *el)
 {
-    lxb_dom_element_t *el = lxb_dom_interface_element(lxb_dom_interface_node(pe));
+    PseudoElement *pe = pseudo_element_from(el);
     const lxb_css_property_content_t *c;
     const lxb_css_rule_declaration_t *d;
-    char *v = css_computed_value(el, "content"), bbuf[200];
+    char *v, bbuf[200];
     CssValueParse vp;
     size_t i, cap = 0;
 
+    DCHECK(pe != NULL && gc_is_before_after(pe->id) && !pe->text_built,
+           "a generated box's text was built for something other than an unbuilt ::before or ::after record");
+    v = css_computed_value(el, "content");
     DCHECK(v != NULL, "a generated box has no computed `content`");
     css_value_parse_begin(&vp);
     d = css_value_parse(&vp, LXB_CSS_PROPERTY_CONTENT, v, strlen(v));
@@ -142,10 +194,7 @@ static void gc_build_text(PseudoElement *pe)
             break;
         case LXB_CSS_VALUE_COUNTER:
         case LXB_CSS_VALUE_COUNTERS:
-            DFAILF("%s has `content: %s`: css-lists-3 §4.7 \"Outputting Counters: the counter() and counters() "
-                   "functions\" makes each a string from the element's counters, which css-lists-3 §4.1-§4.4 "
-                   "instantiate in tree order. Build the counter scopes and this item's string",
-                   box_subject(el, bbuf, sizeof bbuf), v);
+            gc_append_counter(pe, &cap, it);
             break;
         case LXB_CSS_VALUE_OPEN_QUOTE:
         case LXB_CSS_VALUE_CLOSE_QUOTE:
@@ -172,13 +221,26 @@ static void gc_build_text(PseudoElement *pe)
     pe->text_built = true;
 }
 
+bool generated_content_text_ask(lxb_dom_element_t *box)
+{
+    PseudoElement *pe = pseudo_element_from(box);
+
+    DCHECK(pe != NULL && gc_is_before_after(pe->id),
+           "a generated content text was asked of something other than a ::before or ::after record");
+    if (pe->text_built || !gc_reads_counters(box)) return true;
+    return counters_attachment_walk_to(box, true);
+}
+
 const lxb_char_t *generated_content_text(lxb_dom_element_t *box, size_t *len)
 {
     PseudoElement *pe = pseudo_element_from(box);
 
     DCHECK(pe != NULL && gc_is_before_after(pe->id),
            "a generated content text was asked of something other than a ::before or ::after record");
-    if (!pe->text_built) gc_build_text(pe);
+    if (!pe->text_built) {
+        if (gc_reads_counters(box)) counters_attachment_walk_to(box, false);
+        else generated_content_build_text(box);
+    }
     *len = pe->text_len;
     return pe->text != NULL ? pe->text : (const lxb_char_t *)"";
 }

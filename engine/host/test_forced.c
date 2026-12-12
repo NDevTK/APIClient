@@ -3174,6 +3174,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/blobunk.h"
 #include "fixture/cssescunk.h"
 #include "fixture/gencontent.h"
+#include "fixture/counters.h"
 #include "fixture/globalcall.h"
 #include "fixture/dynfuncsink.h"
 #include "fixture/joincompose.h"
@@ -4275,6 +4276,7 @@ TF_DOCS[] = {
     { "blobunk", HTML_BLOBUNK },
     { "cssescunk", HTML_CSSESCUNK },
     { "gencontent", HTML_GENCONTENT },
+    { "counters", HTML_COUNTERS },
     { "globalcall", HTML_GLOBALCALL },
     { "dynfuncsink", HTML_DYNFUNCSINK },
     { "joincompose", HTML_JOINCOMPOSE },
@@ -36575,6 +36577,28 @@ TF_UNIT void probes_gencontent(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `counters` document (fixture/counters.h): css-lists-3 §4's counters and css-counter-styles-3's
+   representations in ::before text, measured against Chrome 155. */
+TF_UNIT void probes_counters(const char *js, Probe *tab, int *n) {
+    const char *style_why = NULL, *scope_why = NULL;
+    int style_tt = 1, scope_tt = 1;
+    fold_row(&style_tt, &style_why, !!strstr(js, "\"/api/ctrstyle"),
+             "NOT REACHED: there is no /api/ctrstyle record, so the page's script did not run to its readings");
+    fold_row(&style_tt, &style_why, param_value_is(js, "/api/ctrstyle", "v", "CTRSTYLEOK"),
+             "a counter() did not represent its value in its counter style as Chrome 155 does (the record carries "
+             "CTRSTYLEBAD: with the widths that answered)");
+    fold_row(&scope_tt, &scope_why, !!strstr(js, "\"/api/ctrscope"),
+             "NOT REACHED: there is no /api/ctrscope record, so the page's script did not run to its readings");
+    fold_row(&scope_tt, &scope_why, param_value_is(js, "/api/ctrscope", "v", "CTRSCOPEOK"),
+             "a counter was not instantiated, set, incremented or scoped as Chrome 155 does (the record carries "
+             "CTRSCOPEBAD: with the widths that answered)");
+    const Probe rows[] = {
+        { "counter-style-representation", style_tt, "/api/ctrstyle", SESS_EXPLORE, style_why },
+        { "counter-scope", scope_tt, "/api/ctrscope", SESS_EXPLORE, scope_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `inlineflex` document (fixture/inlineflex.h). */
 TF_UNIT void probes_inlineflex(const char *js, Probe *tab, int *n) {
     /* css-flexbox-1 §8.5 "Flex Container Baselines": an `inline-flex` on a line beside text. */
@@ -41930,6 +41954,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_blobunk);
     PROBES_DOC(probes_cssescunk);
     PROBES_DOC(probes_gencontent);
+    PROBES_DOC(probes_counters);
     PROBES_DOC(probes_globalcall);
     PROBES_DOC(probes_dynfuncsink);
     PROBES_DOC(probes_joincompose);

@@ -113,6 +113,13 @@ static bool bt_ask_gc(lxb_dom_element_t *e, lxb_css_selector_pseudo_element_id_t
     return false;
 }
 
+static bool bt_ask_text(lxb_dom_element_t *e, bool *ok)
+{
+    if (ok == NULL || pseudo_element_from(e) == NULL || generated_content_text_ask(e)) return true;
+    *ok = false;
+    return false;
+}
+
 static bool bt_ask_style(lxb_dom_node_t *n, bool *ok)
 {
     if (ok == NULL || n->type != LXB_DOM_NODE_TYPE_ELEMENT || cssom_style_ask(lxb_dom_interface_element(n)))
@@ -178,6 +185,7 @@ static BoxTreeChild bt_forward(lxb_dom_element_t *box, BtAt at, bool *ok)
             at.slot = BT_AT_CONTENT;
             break;
         case BT_AT_CONTENT:
+            if (!bt_ask_text(at.e, ok)) return bt_end();
             if (bt_has_text(at.e)) return bt_text_of(at.e);
             at.cand = flat_tree_first_child(lxb_dom_interface_node(at.e));
             at.slot = BT_AT_AFTER;
