@@ -124,11 +124,9 @@ JSValue data_block_wrap_text(JSContext *ctx, lxb_dom_element_t *el, JSValue text
     size_t n;
     JSValue r;
 
-    /* A HOST THAT IS NOT EXPLORING GETS THE BROWSER'S OWN ANSWER, which is the string §4.12.1's own reader
-       would see. This is the same seam concolic_source_wrap draws for an attacker source and it is drawn for
-       the same reason: the value SEMANTICS are installed unconditionally, and only whether one is MINTED
-       turns on the host. Asked before anything is composed so a conformance run pays one compare. */
-    if (!concolic_is_exploring() || !data_block_is(el))
+    /* A host that is not exploring gets the browser's own answer, the string §4.12.1's own reader would see,
+       from the source mint (concolic_new). */
+    if (!data_block_is(el))
         return text;
     /* THE BYTES ARE THE EXAMPLE AND THERE IS NEVER A SECOND ONE. A door that handed this an already-minted
        value would be a second entry wrapping the first's answer, and the composed shape would then name a

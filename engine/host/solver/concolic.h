@@ -381,10 +381,10 @@ int concolic_src_pinned(const char *src);
 /* …AND WHETHER THE ONE MINT WILL ANSWER A PLAIN VALUE FOR IT RATHER THAN AN UNKNOWN. That is the question a
  * CONSUMER of `concolic_new` asks, neither sibling above answers it, and a consumer that asserted its NEGATION
  * aborted every dev run that rebuilt a determined source.
- * `concolic_new` HAS EXACTLY TWO ARMS THAT ANSWER A NON-CONCOLIC AND BOTH ARE DETERMINATIONS RATHER THAN
- * LOSSES. This flow PINNED the source, so the value is what its own equality proved -- §Solver-half's
- * CONCRETIZE-ON-PIN, and test_forced.c's `pin_kind_selftest` CHECKs that read-back's TYPE for four kinds
- * (`undefined`, a number, a string, and a kind the store REFUSES, which stays concolic). Or an @S candidate is
+ * In an exploring host `concolic_new` has two arms that answer a non-concolic, both determinations (a host
+ * that does not explore answers every source plainly). This flow PINNED the source: the value is what its own
+ * equality proved (CONCRETIZE-ON-PIN; test_forced.c's `pin_kind_selftest` CHECKs the read-back's TYPE for
+ * `undefined`, a number, a string, and a kind the store REFUSES, which stays concolic). Or an @S candidate is
  * substituting at it, so the value is the attacker's bytes, which is the whole of a candidate re-fire. The
  * example is FREED on both arms, so a value that comes back plain stands for the determination and never for
  * an example some other flow wrote.

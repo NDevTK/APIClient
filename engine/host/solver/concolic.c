@@ -12368,9 +12368,33 @@ static JSValue concolic_derived_shaped(JSContext *ctx, const char *shape, const 
 
 /* A source read, the root of every identity. Its identity is its provenance, because nothing derived it. A
    source with no provenance has no identity either, which keeps both arms of every branch over it. */
+/* Whether this host explores. One statement, because every consequence is one decision: an unset global
+   becomes unknown server-injected input rather than a ReferenceError, and a browser value the attacker
+   controls becomes a source rather than the plain string the address computed. A host that does not explore
+   gets the browser's own answers, as a conformance run checks. The value semantics are installed regardless;
+   this decides only whether a source is minted.
+   "Not declared yet" is a third state, not a default: a value minted once for a realm's lifetime (the
+   Navigator members) keeps whichever answer stood when the realm's intrinsics ran, so a host must declare
+   before it builds a realm, and a seam reached earlier crashes by name instead of silently deciding gates
+   that should fork. */
+enum { SOURCE_OVERLAY_UNDECLARED = 0, SOURCE_OVERLAY_BROWSER_ONLY, SOURCE_OVERLAY_EXPLORING };
+static int g_source_overlay;
+
 static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, const char *root,
                           ConcolicRootWhose whose, unsigned types, JSValue example) {
     const char *f[1];
+
+    /* The one place a source decides whether it mints, so no source carries its own copy of the rule: a host
+       that does not explore (the person's observed world, a conformance run) reads the value the browser
+       computed, which is the example, and mints nothing. A source with no concrete value is one only a solving
+       instance composes (an orphan drive's argument, a forced reply, the tool's typing), so it is asserted. */
+    DCHECK(g_source_overlay != SOURCE_OVERLAY_UNDECLARED,
+           "a source was minted before this host said whether it explores — see concolic_source_wrap");
+    if (g_source_overlay != SOURCE_OVERLAY_EXPLORING) {
+        DCHECKF(!JS_IsUndefined(example), "the source `%s` was read in a host that does not explore with no value "
+                "the browser computed: only a solving instance composes a source no world supplies", src);
+        return example;
+    }
 
     DCHECKF(types != 0 && !(types & ~(unsigned)CONCOLIC_TYF_ALL),
             "the source `%s` was minted with the type set 0x%x, which is empty or holds a bit that is no "
@@ -14165,17 +14189,6 @@ void concolic_install_required(void)
     JS_SetConcolicHooks(&required);
 }
 
-/* Whether this host explores. One statement, because every consequence is one decision: an unset global
-   becomes unknown server-injected input rather than a ReferenceError, and a browser value the attacker
-   controls becomes a source rather than the plain string the address computed. A host that does not explore
-   gets the browser's own answers, as a conformance run checks. The value semantics are installed regardless;
-   this decides only whether a source is minted.
-   "Not declared yet" is a third state, not a default: a value minted once for a realm's lifetime (the
-   Navigator members) keeps whichever answer stood when the realm's intrinsics ran, so a host must declare
-   before it builds a realm, and a seam reached earlier crashes by name instead of silently deciding gates
-   that should fork. */
-enum { SOURCE_OVERLAY_UNDECLARED = 0, SOURCE_OVERLAY_BROWSER_ONLY, SOURCE_OVERLAY_EXPLORING };
-static int g_source_overlay;
 
 /* Whether an agent explores, and the exploration overlay that answers it (quickjs.h's absent,
    absent_unresolved, present, publish, unit_seq), are that agent's, but the engine's hook table is

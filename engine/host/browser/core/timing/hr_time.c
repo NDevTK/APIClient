@@ -375,10 +375,8 @@ JSValue hr_time_wall_now(JSContext *ctx)
         JS_FreeValue(ctx, elapsed);
         elapsed = fl;
     }
-    start = concolic_is_exploring()
-          ? concolic_new(ctx, "{Date.now()}", "Date.now()", CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER,
-                         JS_NewFloat64(ctx, wall_ms))
-          : JS_NewFloat64(ctx, wall_ms);
+    start = concolic_new(ctx, "{Date.now()}", "Date.now()", CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER,
+                         JS_NewFloat64(ctx, wall_ms));
     if (!concolic_is(start) && !concolic_is(elapsed)) {
         double e = 0;
 

@@ -98,11 +98,9 @@ static int instantiate_after(JSContext *ctx, InstantiateState *s, WasmExecStatus
                                                                                   : CONCOLIC_ENV_CALL_MEMORY_GROW));
         DCHECK(w > 0 && (size_t)w < sizeof s->src, "a WebAssembly grow's identity did not fit its buffer");
         (void)w;
-        s->over = concolic_is_exploring()
-                      ? concolic_new(ctx, c->kind == WASM_CHOICE_TABLE_GROW ? "{WebAssembly table.grow}"
-                                                                            : "{WebAssembly memory.grow}",
-                                     s->src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_BOOLEAN, JS_TRUE)
-                      : JS_TRUE;
+        s->over = concolic_new(ctx, c->kind == WASM_CHOICE_TABLE_GROW ? "{WebAssembly table.grow}"
+                                                                      : "{WebAssembly memory.grow}",
+                               s->src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_BOOLEAN, JS_TRUE);
         CHECK(!JS_IsException(s->over), "a WebAssembly grow's outcome could not be allocated");
         s->hdr.stage = INST_CHOOSE;
         return JS_STEP_YIELD;
