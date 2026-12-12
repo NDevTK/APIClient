@@ -1573,7 +1573,10 @@ static int dec_arrival_ahead(uint32_t asked, uint32_t lead, int arm) {
         return 1;
     }
     BOOK_END(&span);
-    return 0;
+    /* Past its last slot a rebuilt member's record still runs to its parked coordinate, which its recording reached
+       without taking the arrival, so below it the arrival is ahead. */
+    DCHECK(flow_running() != NULL, "an arrival's recorded slot was asked with no flow running");
+    return flow_in_prefix(flow_running());
 }
 
 /* See decide.h. */

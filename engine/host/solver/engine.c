@@ -7195,6 +7195,13 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
 static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone, void *parked, void *dec_blob,
                                      void *pin_blob, FlowPathMarks marks) {
     DCHECK(parent != NULL, "a sibling was assembled with no parent flow — every field below is copied from one");
+    /* Every fork a replay below its parked coordinate re-reaches was taken by its recording, whose arm is its own
+       member; an arm minted here would also inherit trail rows for parks the replay has not made again. */
+    DCHECKF(!flow_in_prefix(parent),
+            "an arm was assembled off a replay at path work %lld below its parked coordinate %lld — the replay "
+            "answers each fork of its prefix from its record, so a question with no recorded slot reached it "
+            "early (hold it to the coordinate, as dec_arrival_ahead does) or its path diverged",
+            (long long)parent->pc.path_work, (long long)parent->resume_pc.path_work);
     DCHECK(dec_blob != NULL, "a sibling was assembled with no decision state — every branch its parent took would be "
                              "re-asked");
     DCHECK(!parent->dispatch_due,
@@ -14131,8 +14138,14 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 DCHECK(flow_fork_homes_open(ctx, f, 0),
                        "a flow rests with an arrival held and a suspension that cannot be cloned — the resting "
                        "arm is reached with no frame, no parked continuation and no compile in flight");
-                if ((di >= 0 && flow_decline_held(ctx, f, di)) || (ready && flow_reply_held(f)))
+                if ((di >= 0 && flow_decline_held(ctx, f, di)) || (ready && flow_reply_held(f))) {
+                    DCHECKF(!flow_in_prefix(f),
+                            "a replay at path work %lld below its parked coordinate %lld rests with nothing to run "
+                            "but an arrival its record takes later — its recording ran on from here, so a step "
+                            "before this one ran or was answered otherwise", (long long)f->pc.path_work,
+                            (long long)f->resume_pc.path_work);
                     decide_leave_path();
+                }
                 if (ready) pending_restamp_answered(f->pending, flow_work_seq_next);
                 g_step_unit = STEP_UNIT_HELD_ARRIVAL;
                 return 0;
