@@ -529,12 +529,14 @@ static bool
 lxb_css_state_block_next(lxb_css_parser_t *parser,
                          const lxb_css_syntax_token_t *token, void *ctx)
 {
-    /* rule can be either a declaration list or an at rule.  */
+    /* A declaration list, an at-rule or a nested rule; NULL is a rule CSS Syntax 3 §5.5.3 returned nothing for. */
 
     lxb_css_rule_t *rule = lxb_css_syntax_returned(parser);
     lxb_css_rule_list_t *list = ctx;
 
-    lxb_css_rule_list_append(list, rule);
+    if (rule != NULL) {
+        lxb_css_rule_list_append(list, rule);
+    }
 
     return lxb_css_parser_success(parser);
 }

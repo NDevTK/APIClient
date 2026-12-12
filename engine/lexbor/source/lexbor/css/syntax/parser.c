@@ -86,6 +86,11 @@ lxb_css_syntax_parser_qualified_prelude_end(lxb_css_parser_t *parser,
                                             lxb_css_syntax_rule_t *rule);
 
 static const lxb_css_syntax_token_t *
+lxb_css_syntax_parser_qualified_nothing(lxb_css_parser_t *parser,
+                                        const lxb_css_syntax_token_t *token,
+                                        lxb_css_syntax_rule_t *rule);
+
+static const lxb_css_syntax_token_t *
 lxb_css_syntax_parser_qualified_back_to_prelude(lxb_css_parser_t *parser,
                                                 const lxb_css_syntax_token_t *token,
                                                 lxb_css_syntax_rule_t *rule);
@@ -1101,10 +1106,33 @@ lxb_css_syntax_parser_qualified_prelude_end(lxb_css_parser_t *parser,
         return NULL;
     }
 
-    rule->phase = lxb_css_syntax_parser_end;
+    rule->phase = lxb_css_syntax_parser_qualified_nothing;
     rule->state = lxb_css_state_success;
 
     return lxb_css_syntax_token_parser_do_phase_again(parser);
+}
+
+/*
+ * CSS Syntax 3 §5.5.3 "Consume a qualified rule": an <EOF-token>, the stop token, or a nested <}-token> met
+ * before the rule's {}-block is "a parse error. Return nothing." The prelude ended above, so its consumer's
+ * parse of it is closed; the rule's end callback is not called, and the caller is handed NULL, which every
+ * rule-list collector reads as nothing to append.
+ */
+static const lxb_css_syntax_token_t *
+lxb_css_syntax_parser_qualified_nothing(lxb_css_parser_t *parser,
+                                        const lxb_css_syntax_token_t *token,
+                                        lxb_css_syntax_rule_t *rule)
+{
+    if (rule->state != lxb_css_state_success) {
+        rule->skip_consume = true;
+
+        return lxb_css_parser_token_end(parser, token->offset);
+    }
+
+    lxb_css_syntax_set_return(parser, NULL);
+    rule->skip_consume = false;
+
+    return lxb_css_syntax_parser_call_back(parser, token);
 }
 
 /*
