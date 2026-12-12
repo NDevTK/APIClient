@@ -1934,21 +1934,13 @@ static JSValue url_origin_over_base_origin(JSContext *ctx, JSValueConst unknown)
 }
 
 /* The bytes the page itself wrote at the start of URL input `v`, owned, with their count in `*n`: all of a known
-   String, and of an unknown the shape's bytes ahead of its first hole (concolic_shape_hole_mask). */
+   String, and of an unknown its spelling's bytes ahead of its first hole (concolic_page_prefix). */
 static char *url_page_prefix(JSContext *ctx, JSValueConst v, size_t *n)
 {
     char *disp;
 
     *n = 0;
-    if (concolic_is(v)) {
-        unsigned char *hole = concolic_shape_hole_mask(v);
-
-        disp = reclaim_strdup(concolic_shape_c(v));
-        CHECK(disp && hole, "url: OOM reading an address's page bytes");
-        while (disp[*n] && !hole[*n]) (*n)++;
-        free(hole);
-        return disp;
-    }
+    if (concolic_is(v)) return concolic_page_prefix(v, n);
     {
         const char *c = JS_ToCString(ctx, v);
 

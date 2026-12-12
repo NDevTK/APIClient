@@ -152,18 +152,23 @@ void concolic_mark_json_value(JSValueConst v);
 /* Predicates + accessors — the ONLY concolic test is this domain-carrying one (never a binary know-nothing). */
 int         concolic_is(JSValueConst v);              /* 1 iff v is a concolic value */
 const char *concolic_shape_c(JSValueConst v);         /* display shape (NULL if not concolic) */
-/* WHICH BYTES OF THAT SHAPE THIS ENGINE SPELLED FOR AN UNKNOWN, as a malloc'd mask of `strlen(shape)` bytes the
-   caller frees: 1 inside a hole, 0 for a byte the page's own string contributed. A §13.15.3 concatenation is
-   the page's bytes around its operands' holes; every other value's whole shape spells one unknown, operators
-   and joint separators included. A consumer that parses a shape as page syntax (a URL's `?`, `&`, `=` and `/`)
-   reads the 0 bytes only. NULL for a value that is not concolic. */
-unsigned char *concolic_shape_hole_mask(JSValueConst v);
-/* The identity of the unknown whose hole is exactly the bytes `[start, end)` of `v`'s display shape: a
+/* `v`'s whole spelling, malloc'd: a §13.15.3 concatenation's is its operands' spellings in order, of which its
+   display shape is a bounded name; every other value's is its display shape. `*mask` receives a malloc'd mask of
+   as many bytes, 1 inside a hole and 0 for a byte the page's own string contributed; every non-concatenation's
+   whole spelling is one hole, operators and joint separators included. A consumer that parses page syntax (a
+   URL's `?`, `&`, `=` and `/`) reads the 0 bytes only. It costs the spelled length, which over operands shared
+   by reference expands each use; consumers that need only the bytes before the first hole read
+   concolic_page_prefix. NULL, and a NULL mask, for a value that is not concolic. */
+char *concolic_shape_spell(JSValueConst v, unsigned char **mask);
+/* The page's own bytes of `v`'s spelling before its first hole, malloc'd, their count in `*n`: none for a value
+   whose whole spelling is one hole. The cost is the kept operands' depth plus those bytes. */
+char *concolic_page_prefix(JSValueConst v, size_t *n);
+/* The identity of the unknown whose hole is exactly the bytes `[start, end)` of `v`'s spelling: a
    concatenation's hole by the reference it keeps to the unknown spelled there, any other value's whole shape by
    its own identity. NULL where those bytes are no one hole, or the unknown there has no identity. Borrowed. */
 const char *concolic_hole_ident(JSValueConst v, size_t start, size_t end);
 /* The delivery root (concolic_root_c's spelling, a set where several) of the unknowns whose holes meet the bytes
-   `[start, end)` of `v`'s display shape, malloc'd: a concatenation's by the references it keeps, any other
+   `[start, end)` of `v`'s spelling, malloc'd: a concatenation's by the references it keeps, any other
    value's whole shape by its own root. NULL where no unknown there entered through a minted source. */
 char *concolic_shape_root(JSValueConst v, size_t start, size_t end);
 const char *concolic_src_c(JSValueConst v);           /* INJECTION IDENTITY: which source (NULL if not concolic) */

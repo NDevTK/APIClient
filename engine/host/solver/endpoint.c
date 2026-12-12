@@ -869,10 +869,10 @@ void endpoint_init(void) {
 }
 void endpoint_suppress(int on) { g_suppress = on ? 1 : 0; }
 
-/* The address as the surface prints it: a concolic's shape, or a concrete URL's own bytes. A live concolic always
- * has a shape (concolic_alloc copies one for every value it mints and CHECKs the copy), so a missing one is
- * asserted: a fallback `{}` would be the unnameable hole path_scan mints nothing for, emitting a literal address
- * with no param under it.
+/* The address as the surface prints it, its hole mask into `*mask` (owned): a concolic's whole spelling, since
+ * URL §4.4 reads every code point and the record lists every page query pair (concolic_shape_spell states its
+ * cost), or a concrete URL's own bytes, all page. A missing spelling is asserted: a fallback `{}` would be the
+ * unnameable hole path_scan mints nothing for, emitting a literal address with no param under it.
  *
  * This `if` decides whether any param on the record can carry a domain. A path param exists only where the
  * returned string holds a nameable brace, and a query param carries a hole only where its value does, so
@@ -894,18 +894,21 @@ void endpoint_suppress(int on) { g_suppress = on ? 1 : 0; }
  * this returns the shape, the param is minted, and the pinned bytes arrive as its example (concolic.h's last
  * clause). testing/corpus/control/gated-hole.js puts its equality rung's fetch on the `else` for this reason.
  * Which of the two a bundle writes is the bundle's choice, not the gate's. */
-static char *url_display(JSContext *ctx, JSValueConst url) {
+static char *url_display(JSContext *ctx, JSValueConst url, unsigned char **mask) {
     if (concolic_is(url)) {
-        const char *s = concolic_shape_c(url);
-        DCHECK(s != NULL, "a concolic URL reached the @H surface with no display shape — every concolic is "
-                          "minted with one, so this value lost its domain somewhere between its source and "
-                          "this record, and the endpoint would be emitted as a literal address with no hole "
-                          "in it and nothing to say a param went missing");
-        return reclaim_strdup(s);
+        char *s = concolic_shape_spell(url, mask);
+        DCHECK(s != NULL && *mask != NULL,
+               "a concolic URL reached the @H surface with no spelling — every concolic is minted with a shape, "
+               "so this value lost its domain somewhere between its source and this record, and the endpoint "
+               "would be emitted as a literal address with no hole in it and nothing to say a param went missing");
+        return s;
     }
     const char *s = JS_ToCString(ctx, url);
     char *r = reclaim_strdup(s ? s : "?");
     if (s) JS_FreeCString(ctx, s);
+    CHECK(r, "endpoint: OOM reading an address");
+    *mask = reclaim_calloc(strlen(r) + 1, 1);
+    CHECK(*mask, "endpoint: OOM marking an address's page bytes");
     return r;
 }
 
@@ -1185,7 +1188,7 @@ static void kv_free(KvBuf *b) {
    next pair's position, or NULL at the end. Name and value are borrowed spans; a pair with no `=` has a zero-length
    value (what `?flag` sends), and an empty name is left for the caller to refuse (kv_add asserts it). In place,
    because the two spellings of one address are walked together and `strtok` keeps its state in the string it
-   destroys. `hm` is the list's hole mask aligned with `base` (solver/concolic.h's concolic_shape_hole_mask): a `&` or
+   destroys. `hm` is the list's hole mask aligned with `base` (solver/concolic.h's concolic_shape_spell): a `&` or
    an `=` this engine spelled inside an unknown is no syntax of the page's. NULL for a list of the page's bytes only,
    such as the example. */
 static int kv_is_page(const char *base, const unsigned char *hm, const char *p) {
@@ -2225,12 +2228,12 @@ static int endpoint_note_headers(const Endpoint *e, int from) {
    request's address for the record and for a verification's observation. Returns the path, owned, the display
    spelling into `*disp_out` (owned) when it is non-NULL, and the path's spans into `spans` when it is. */
 static char *address_scan(JSContext *ctx, JSValueConst url, KvBuf *kvb, char **disp_out, EpSpans *spans) {
-    char *disp = url_display(ctx, url);
+    /* The spelling's own `/`, `?` and `&` are the page's bytes only: a hole this engine spelled (an operator, a
+       joint's separator, a member path) is one unknown and no syntax, so the split reads the hole mask. Every byte
+       of a concrete address is the page's, so its mask is all page. */
+    unsigned char *dhm;
+    char *disp = url_display(ctx, url, &dhm);
     char *ex = url_example(ctx, url);
-    /* The shape's own `/`, `?` and `&` are the page's bytes only: a hole this engine spelled (an operator, a joint's
-       separator, a member path) is one unknown and no syntax, so the split reads the hole mask. Every byte of a
-       concrete address is the page's, so its mask is all page. */
-    unsigned char *dhm = concolic_is(url) ? concolic_shape_hole_mask(url) : reclaim_calloc(strlen(disp) + 1, 1);
     const char *dq = disp;
     while (*dq && !(*dq == '?' && kv_is_page(disp, dhm, dq))) dq++;
     char *shape_path = reclaim_strndup(disp, (size_t)(dq - disp));
@@ -2607,7 +2610,8 @@ static int address_destination(JSContext *ctx, JSValueConst url) {
                                                                                        : EPDST_CROSS_ORIGIN;
         free(o);
     } else {
-        char *disp = url_display(ctx, url);
+        unsigned char *mask;
+        char *disp = url_display(ctx, url, &mask);
         const char *b = document_base_url(ctx);
         UrlRecord base, target;
 
@@ -2619,6 +2623,7 @@ static int address_destination(JSContext *ctx, JSValueConst url) {
             dest = origin_same_as_url(self, &target) ? EPDST_SAME_ORIGIN : EPDST_CROSS_ORIGIN;
         url_record_free(&target); url_record_free(&base);
         free(disp);
+        free(mask);
     }
     return dest;
 }
