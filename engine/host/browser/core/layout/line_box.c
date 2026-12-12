@@ -394,7 +394,7 @@ static LbExtent lb_atomic_aligned_extent(lxb_dom_element_t *el)
         out.below = css_px_sub(margin_box, out.above);
         return out;
     }
-    if (layout_text_control_inner_baseline(el, &inner_baseline)) {
+    if (layout_text_control_baseline(el, &inner_baseline)) {
         out.above = css_px_add(lb_content_top_from_margin_edge(el), inner_baseline);
         out.below = css_px_sub(margin_box, out.above);
         return out;

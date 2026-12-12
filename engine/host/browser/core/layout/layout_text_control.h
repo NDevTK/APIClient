@@ -1,9 +1,10 @@
-/* A text field's default intrinsic content size: Blink's LayoutBox::DefaultIntrinsicContentInlineSize and
- * DefaultIntrinsicContentBlockSize over layout_text_control::GetAvgCharWidth, at Chromium 155.0.8059.84. HTML
- * §15.5.16 "The input element as a text entry widget" states the inline size as "converting a character width
- * to pixels" over the `size` attribute and leaves the rounding to the agent; a page observes Chrome's, so it is
- * followed (lane scratchpad paint10-chrome/types-chrome155.txt). Like css-contain-2 §3.1's size containment,
- * the default size replaces what the box's content would contribute, in both axes. */
+/* A form control's default intrinsic content size: Blink's LayoutBox::DefaultIntrinsicContentInlineSize and
+ * DefaultIntrinsicContentBlockSize at Chromium 155.0.8059.84, for a text field over layout_text_control's
+ * GetAvgCharWidth and for a checkbox or radio over its theme part. HTML §15.5.16 "The input element as a text
+ * entry widget" states a field's inline size as "converting a character width to pixels" over the `size`
+ * attribute and leaves the rounding to the agent; a page observes Chrome's, so it is followed (lane scratchpad
+ * paint10-chrome/types-chrome155.txt). Like css-contain-2 §3.1's size containment, the default size replaces
+ * what the box's content would contribute, in both axes. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_LAYOUT_TEXT_CONTROL_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_LAYOUT_TEXT_CONTROL_H
 
@@ -18,9 +19,9 @@
    build yet crashes here, naming it. `el`'s style has been asked. */
 bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size, CssPx *block_size);
 
-/* Where a default-sized text field's inner editor puts its line's baseline, as a distance from the field's top
-   content edge: the field's first and last baseline (Blink takes an inline-block's from that line). False for
-   any other element. The field's content height has been asked. */
-bool layout_text_control_inner_baseline(lxb_dom_element_t *el, CssPx *from_content_top);
+/* A default-sized control's first and last baseline, as a distance from its top content edge: a text field's
+   inner editor line's (Blink takes an inline-block's from that line), a checkbox's or radio's border-box
+   bottom. False for any other element. The control's content height has been asked. */
+bool layout_text_control_baseline(lxb_dom_element_t *el, CssPx *from_content_top);
 
 #endif

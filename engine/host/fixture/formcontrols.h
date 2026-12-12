@@ -2,8 +2,10 @@
    155's UA rows and Blink's text field size, beside the four 3-D border styles, which a frame paints. Chrome for
    Testing 155.0.8059.84 (FONTCONFIG_FILE=paint6-chrome/fonts.conf; paint10-chrome/forms-chrome155.png and
    types-chrome155.txt in the lane scratchpad) lays the field out 185x21 and the button 64.17x21, their tops
-   level on one line. The document fetches /api/formcontrols with `f`, the field's width and height, `b`, the
-   button's, and `dy`, the field's top less the button's, after a frame. One of test_forced.c's exploring
+   level on one line, and a checkbox and a radio 13x13, each 3px below the top of a 20px line (paint11-chrome/
+   tick-chrome155.txt). The document fetches /api/formcontrols with `f`, the field's width and height, `b`, the
+   button's, `dy`, the field's top less the button's, and `t`, the checkbox's and radio's sizes, their tops in
+   their paragraph and its height, after a frame. One of test_forced.c's exploring
    documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FORMCONTROLS_H
 #define ENGINE_HOST_FIXTURE_FORMCONTROLS_H
@@ -19,13 +21,18 @@ static const char HTML_FORMCONTROLS[] =
     "<p>H <button id=\"btn\">a button</button> <input id=\"inp\" value=\"an input\"></p>"
     "<p><span class=\"b\" style=\"border-style: groove\"></span><span class=\"b\" style=\"border-style: ridge\"></span>"
     "<span class=\"b\" style=\"border-style: inset\"></span><span class=\"b\" style=\"border-style: outset\"></span></p>"
+    "<p id=\"tp\">H<input id=\"cb\" type=\"checkbox\"><input id=\"rb\" type=\"radio\">x</p>"
     "<script>"
     "requestAnimationFrame(function () {"
     "  setTimeout(function () {"
     "    var f = document.getElementById('inp').getBoundingClientRect();"
     "    var b = document.getElementById('btn').getBoundingClientRect();"
+    "    var p = document.getElementById('tp').getBoundingClientRect();"
+    "    var c = document.getElementById('cb').getBoundingClientRect();"
+    "    var r = document.getElementById('rb').getBoundingClientRect();"
     "    fetch('/api/formcontrols?f=' + f.width + 'x' + f.height + '&b=' + b.width.toFixed(2) + 'x' + b.height +"
-    "          '&dy=' + (f.top - b.top));"
+    "          '&dy=' + (f.top - b.top) + '&t=' + c.width + 'x' + c.height + ',' + r.width + 'x' + r.height + ',' +"
+    "          (c.top - p.top) + ',' + (r.top - p.top) + ',' + p.height);"
     "  }, 0);"
     "});"
     "</script>"

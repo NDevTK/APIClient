@@ -32866,10 +32866,12 @@ TF_UNIT void probes_paintcv(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `formcontrols` document (fixture/formcontrols.h): Chrome 155's text field and button boxes. */
+/* The rows of the `formcontrols` document (fixture/formcontrols.h): Chrome 155's text field, button, checkbox
+   and radio boxes. */
 TF_UNIT void probes_formcontrols(const char *js, Probe *tab, int *n) {
     const char *fc_why = NULL; int fc_tt = 1;
     const char *bw_why = NULL; int bw_tt = 1;
+    const char *tk_why = NULL; int tk_tt = 1;
 
     fold_row(&fc_tt, &fc_why, !!strstr(js, "\"/api/formcontrols\""),
              "NOT REACHED: no /api/formcontrols record, so the document aborted before its fetch (a form "
@@ -32879,7 +32881,11 @@ TF_UNIT void probes_formcontrols(const char *js, Probe *tab, int *n) {
              "13.333333px Arial, the 1px 2px padding and the 2px inset border (core/layout/layout_text_control.c)");
     fold_row(&fc_tt, &fc_why, param_value_is(js, "/api/formcontrols", "dy", "0"),
              "the text field's top is not level with the button's on their line: the field's baseline is its "
-             "inner editor line's (layout_text_control_inner_baseline)");
+             "inner editor line's (layout_text_control_baseline)");
+    fold_row(&tk_tt, &tk_why, !!strstr(js, "\"/api/formcontrols\""), "NOT REACHED: no /api/formcontrols record");
+    fold_row(&tk_tt, &tk_why, param_value_is(js, "/api/formcontrols", "t", "13x13,13x13,3,3,20"),
+             "a checkbox and a radio are not Chrome 155's 13x13, 3px below the top of a 20px line: the theme part's "
+             "size (core/paint/native_theme.c) and the border-box baseline edge (layout_text_control_baseline)");
     fold_row(&bw_tt, &bw_why, !!strstr(js, "\"/api/formcontrols\""), "NOT REACHED: no /api/formcontrols record");
     fold_row(&bw_tt, &bw_why, param_value_is(js, "/api/formcontrols", "b", "64.17x21"),
              "a default button is not Chrome 155's 64.171875x21: its label's shrink-to-fit width in 13.333333px "
@@ -32887,6 +32893,7 @@ TF_UNIT void probes_formcontrols(const char *js, Probe *tab, int *n) {
     const Probe rows[] = {
         { "form-control-boxes", fc_tt, "/api/formcontrols", SESS_EXPLORE, fc_why },
         { "form-control-button-width", bw_tt, "/api/formcontrols", SESS_EXPLORE, bw_why },
+        { "form-control-tick-parts", tk_tt, "/api/formcontrols", SESS_EXPLORE, tk_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

@@ -1,4 +1,4 @@
-/* A text field's default intrinsic content size. See layout_text_control.h. */
+/* A form control's default intrinsic content size. See layout_text_control.h. */
 #include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -24,6 +24,7 @@
 #include "core/layout/layout_text_control.h"
 #include "core/layout/layout_unit.h"
 #include "core/layout/used_value.h"
+#include "core/paint/native_theme.h"
 
 /* layout_text_control.cc's kFontFamiliesWithInvalidCharWidth: families whose fonts lack a usable
    'OS/2'.xAvgCharWidth on some platform, which Chrome measures by the '0' glyph on every platform. */
@@ -180,12 +181,24 @@ bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size,
         *inline_size = ltc_text_field_inline_size(el, state);
         *block_size = ltc_text_field_block_size(el);
         return true;
+    case INPUT_STATE_CHECKBOX: case INPUT_STATE_RADIO:
+        /* ThemePartIntrinsicSize: the part's size at the effective zoom, made logical; the part is square, so
+           both writing modes read it alike. Blink takes this arm where the effective appearance is `checkbox`
+           or `radio`, which LayoutTheme::AdjustAppearanceWithElementType makes these states' auto appearance.
+           Named residual. Not covered: an author `appearance: none`, which takes the arm away, and
+           AdjustCheckboxStyle's reset of an author's padding and border; `appearance` is not a property here.
+           Next diff builds the property and LayoutTheme's effective appearance over it. Absence shows as a
+           checkbox styled `appearance: none` laid out 13x13 where Chrome gives it no default size. */
+        native_theme_part_size(state == INPUT_STATE_CHECKBOX ? NATIVE_THEME_PART_CHECKBOX : NATIVE_THEME_PART_RADIO,
+                               inline_size, block_size);
+        DCHECK(inline_size->px == block_size->px, "a checkbox or radio theme part is not square");
+        return true;
     case INPUT_STATE_HIDDEN: case INPUT_STATE_IMAGE: case INPUT_STATE_SUBMIT: case INPUT_STATE_RESET:
     case INPUT_STATE_BUTTON:
         return false;
     default:
-        DFAILF("%s: Chrome 155 sizes this input state by its own part (the checkbox and radio theme parts, the "
-               "slider, the file button and label, the date and time fields, the colour well). Build it",
+        DFAILF("%s: Chrome 155 sizes this input state by its own part (the slider, the file button and label, "
+               "the date and time fields, the colour well). Build it",
                box_subject(el, nbuf, sizeof nbuf));
         return false;
     }
@@ -193,13 +206,21 @@ bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size,
 
 /* Named residual: the inner editor's value is not laid out as text, so a field paints no value. Next diff builds
    its line from the field's value, `white-space: pre` and clipped, at the geometry
-   `layout_text_control_inner_baseline` states. Absence shows as every text field painted empty. */
-bool layout_text_control_inner_baseline(lxb_dom_element_t *el, CssPx *from_content_top)
+   `layout_text_control_baseline` states. Absence shows as every text field painted empty. */
+bool layout_text_control_baseline(lxb_dom_element_t *el, CssPx *from_content_top)
 {
     CssPx inline_size, line, content, offset, a, d, lead, half;
+    HtmlInputState state;
 
-    DCHECK(from_content_top != NULL, "a text field's baseline was asked with nowhere to put it");
+    DCHECK(from_content_top != NULL, "a form control's baseline was asked with nowhere to put it");
     if (!layout_text_control_default_size(el, &inline_size, &line)) return false;
+    state = html_form_input_state(lxb_dom_interface_node(el));
+    if (state == INPUT_STATE_CHECKBOX || state == INPUT_STATE_RADIO) {
+        /* LayoutTheme::AdjustCheckboxStyle and AdjustRadioStyle set the inline-block baseline edge to the
+           border box and ignore `overflow` for it. */
+        *from_content_top = css_px_sub(used_value_border_edge_px(el, true), used_value_leading_edge_px(el, true));
+        return true;
+    }
     /* `-internal-align-content-block: center` centres the inner editor in the content box, as a button's
        content is (core/layout/button_layout.h); the line's half-leading is floored as CalculateLeadingSpace
        floors it (core/layout/line_box.c). */
