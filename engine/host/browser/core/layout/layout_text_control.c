@@ -61,8 +61,9 @@ static bool ltc_has_valid_avg_char_width(lxb_dom_element_t *el)
         free(family);
         return false;
     }
-    DCHECK(css_font_family_list(family, &list) && list.n > 0,
-           "a computed `font-family` is not a css-fonts-4 §2.1 list of at least one family");
+    /* A CHECK, not a DCHECK: the parse fills `list`, which the release build reads below. */
+    CHECK(css_font_family_list(family, &list) && list.n > 0,
+          "a computed `font-family` is not a css-fonts-4 §2.1 list of at least one family");
     first = list.v[0].generic != NULL ? list.v[0].generic : list.v[0].name;
     for (i = 0; i < sizeof LTC_INVALID_CHAR_WIDTH_FAMILIES / sizeof LTC_INVALID_CHAR_WIDTH_FAMILIES[0]; i++)
         listed = listed || strcmp(first, LTC_INVALID_CHAR_WIDTH_FAMILIES[i]) == 0;
