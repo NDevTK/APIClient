@@ -3704,7 +3704,8 @@ void engine_unload_document(uint32_t doc)
            doc_realm's NULL partition aborting with this line as the asking site and no flow-time caller on the
            frame list, for a navigation of an engine-created navigable whose Document only another timeline read
            through. A host-installed document cannot show it: window_proxy_new_self adopts its realm at the
-           mint, uncaptured. */
+           mint, uncaptured. The route to this entry is main.c's qjs_unload, which no host calls yet
+           (host/src/session.rs navigate_person's residual), so no row reaches it until that caller exists. */
         dctx = doc_realm(doc);
         document_lifecycle_unload_replaced(dctx);
         g_enqueue_owner = NULL;
