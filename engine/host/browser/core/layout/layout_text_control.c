@@ -21,6 +21,7 @@
 #include "core/html/integer_microsyntax.h"
 #include "core/html/number_microsyntax.h"
 #include "core/layout/box_subject.h"
+#include "core/layout/intrinsic_size.h"
 #include "core/layout/layout_text_control.h"
 #include "core/layout/layout_theme.h"
 #include "core/layout/layout_unit.h"
@@ -206,6 +207,68 @@ static bool ltc_theme_part_size(lxb_dom_element_t *el, CssPx *inline_size, CssPx
     return true;
 }
 
+/* The primary font's FontMetrics::Height, its rounded ascent and descent. */
+static CssPx ltc_font_height(lxb_dom_element_t *el)
+{
+    return css_px_add(css_font_ascent_px(el), css_font_descent_px(el));
+}
+
+/* The menu list's inner element's line height: MenuListInnerElement::CustomStyleForLayoutObject gives an initial
+   (`normal`) line height the primary font's Height, and LayoutTheme::AdjustMenuListStyle resets the select's
+   line height to the initial value where its effective appearance is `menulist`. */
+static CssPx ltc_menu_list_line(lxb_dom_element_t *el, LayoutThemeAppearance appearance)
+{
+    char *lh = css_computed_value(el, "line-height");
+    bool initial = strcmp(lh, "normal") == 0;
+
+    free(lh);
+    return appearance == LAYOUT_THEME_APPEARANCE_MENULIST || initial ? ltc_font_height(el)
+                                                                     : css_used_line_height_px(el);
+}
+
+/* LayoutThemeDefault::PopupInternalPaddingStart and End (inline) and Top and Bottom (block) of a select whose
+   effective appearance is not `none`: 4, 1 plus the menu list arrow (MenuListArrowWidthInDIP, the
+   kScrollbarUpArrow part's width, at an effective zoom of 1), and 1 and 1; all 0 for `none`. */
+static void ltc_menu_list_padding(LayoutThemeAppearance appearance, CssPx *inline_pad, CssPx *block_start,
+                                  CssPx *block_pad)
+{
+    CssPx arrow, unused;
+
+    native_theme_part_size(NATIVE_THEME_PART_SCROLLBAR_UP_ARROW, &arrow, &unused);
+    *inline_pad = appearance != LAYOUT_THEME_APPEARANCE_NONE ? css_px(4.0 + 1.0 + arrow.px) : css_px(0.0);
+    *block_start = appearance != LAYOUT_THEME_APPEARANCE_NONE ? css_px(1.0) : css_px(0.0);
+    *block_pad = css_px(2.0 * block_start->px);
+}
+
+/* A select's default size where it is a drop-down box: MenuListIntrinsicInlineSize, the widest option label
+   rounded up plus the inline paddings, and MenuListIntrinsicBlockSize, the primary font's Height plus the
+   inner element's block padding. Under `appearance: none` Blink's block size is indefinite and the content is
+   the inner element, one line of ltc_menu_list_line with no padding, which is answered here. */
+static bool ltc_menu_list_size(lxb_dom_element_t *el, CssPx *inline_size, CssPx *block_size)
+{
+    LayoutThemeAppearance appearance = layout_theme_effective_appearance(el);
+    CssPx inline_pad, block_start, block_pad;
+    char nbuf[160];
+
+    if (!layout_theme_select_uses_menu_list(el)) {
+        DFAILF("%s: Blink sizes a list box select by its items (ListBoxItemBlockSize times ListBoxSize, the "
+               "widest item plus a scrollbar). Build it",
+               box_subject(el, nbuf, sizeof nbuf));
+        return false;
+    }
+    if (appearance == LAYOUT_THEME_APPEARANCE_BASE_SELECT) {
+        DFAILF("%s: a select in `appearance: base-select` lays out its button and ::picker(select) boxes, which "
+               "Blink sizes as ordinary boxes. Build the customizable select's boxes",
+               box_subject(el, nbuf, sizeof nbuf));
+        return false;
+    }
+    ltc_menu_list_padding(appearance, &inline_pad, &block_start, &block_pad);
+    *inline_size = css_px(ceil(intrinsic_menu_list_label_width(el).px) + inline_pad.px);
+    *block_size = appearance != LAYOUT_THEME_APPEARANCE_NONE ? css_px_add(ltc_font_height(el), block_pad)
+                                                             : ltc_menu_list_line(el, appearance);
+    return true;
+}
+
 bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size, CssPx *block_size)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
@@ -223,12 +286,7 @@ bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size,
         *block_size = ltc_text_area_block_size(el);
         return true;
     }
-    if (lxb_html_tree_node_is(n, LXB_TAG_SELECT)) {
-        DFAILF("%s: Blink sizes a select by its options and the menu list button (MenuListIntrinsicInlineSize and "
-               "BlockSize) or by its list box items. Build them",
-               box_subject(el, nbuf, sizeof nbuf));
-        return false;
-    }
+    if (lxb_html_tree_node_is(n, LXB_TAG_SELECT)) return ltc_menu_list_size(el, inline_size, block_size);
     if (!lxb_html_tree_node_is(n, LXB_TAG_INPUT)) return false;
     state = html_form_input_state(n);
     switch (state) {
@@ -262,6 +320,25 @@ bool layout_text_control_baseline(lxb_dom_element_t *el, CssPx *from_content_top
     /* A textarea's lines are its content's: its baseline is the inline-block's own (CSS 2.2 §10.8.1). */
     if (lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_TEXTAREA)) return false;
     if (!layout_text_control_default_size(el, &inline_size, &line)) return false;
+    if (lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_SELECT)) {
+        /* A drop-down box is a flex container whose one item is its inner element, centred in the content box
+           by auto margins (safe: an overflowing item stays at the start), and its baseline is that item's line:
+           the inner element's block-start padding, then its line's floored half-leading and ascent. */
+        LayoutThemeAppearance appearance = layout_theme_effective_appearance(el);
+        CssPx inline_pad, block_start, block_pad, inner;
+
+        ltc_menu_list_padding(appearance, &inline_pad, &block_start, &block_pad);
+        line = ltc_menu_list_line(el, appearance);
+        inner = css_px_add(line, block_pad);
+        content = used_value_content_px(el, true);
+        offset = layout_unit_truncate(css_px_scale(css_px_max(css_px_sub(content, inner), css_px(0.0)), 0.5));
+        a = css_font_ascent_px(el);
+        d = css_font_descent_px(el);
+        lead = css_px_sub(line, css_px_add(a, d));
+        half = css_px_atom("Blink CalculateLeadingSpace: floor(leading / 2)", &lead, 1, floor(lead.px / 2.0));
+        *from_content_top = css_px_add(css_px_add(offset, block_start), css_px_add(a, half));
+        return true;
+    }
     state = html_form_input_state(lxb_dom_interface_node(el));
     if (state == INPUT_STATE_CHECKBOX || state == INPUT_STATE_RADIO) {
         /* LayoutTheme::AdjustCheckboxStyle and AdjustRadioStyle, which run for the effective appearance that

@@ -35,9 +35,7 @@ static bool lt_is(lxb_dom_node_t *n, lxb_tag_id_t tag)
     return n->ns == LXB_NS_HTML && lxb_html_tree_node_is(n, tag);
 }
 
-/* HTMLSelectElement::UpdateUsesMenuList: a drop-down box unless `multiple` without a `size` of 1, or a `size`
-   (HTML §2.3.4.2's non-negative integer, 0 on failure) above 1. */
-static bool lt_select_uses_menu_list(lxb_dom_element_t *el)
+bool layout_theme_select_uses_menu_list(lxb_dom_element_t *el)
 {
     size_t len = 0;
     const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"size", 4, &len);
@@ -61,7 +59,8 @@ static LayoutThemeAppearance lt_auto_appearance(lxb_dom_element_t *el)
     if (lt_is(n, LXB_TAG_PROGRESS)) return LAYOUT_THEME_APPEARANCE_PROGRESS_BAR;
     if (lt_is(n, LXB_TAG_TEXTAREA)) return LAYOUT_THEME_APPEARANCE_TEXT_AREA;
     if (lt_is(n, LXB_TAG_SELECT))
-        return lt_select_uses_menu_list(el) ? LAYOUT_THEME_APPEARANCE_MENULIST : LAYOUT_THEME_APPEARANCE_LISTBOX;
+        return layout_theme_select_uses_menu_list(el) ? LAYOUT_THEME_APPEARANCE_MENULIST
+                                                      : LAYOUT_THEME_APPEARANCE_LISTBOX;
     if (!lt_is(n, LXB_TAG_INPUT)) return LAYOUT_THEME_APPEARANCE_NONE;
     switch (html_form_input_state(n)) {
     case INPUT_STATE_TEXT: case INPUT_STATE_TEL: case INPUT_STATE_URL: case INPUT_STATE_EMAIL:
@@ -99,7 +98,7 @@ static LayoutThemeAppearance lt_with_element_type(lxb_dom_element_t *el, LayoutT
         return specified;
     case LAYOUT_THEME_APPEARANCE_BASE_SELECT:
         return lt_is(n, LXB_TAG_SELECT) &&
-                       !(lt_select_uses_menu_list(el) &&
+                       !(layout_theme_select_uses_menu_list(el) &&
                          lxb_dom_element_has_attribute(el, (const lxb_char_t *)"multiple", 8))
                    ? specified : native;
     case LAYOUT_THEME_APPEARANCE_BUTTON:

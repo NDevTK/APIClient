@@ -5,10 +5,12 @@
 #include <string.h>
 
 #include <lexbor/dom/dom.h>
+#include <lexbor/html/html.h>
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/html/html_form.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
 #include "core/layout/block_flow.h"
@@ -21,6 +23,7 @@
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/layout_text_control.h"
 #include "core/layout/layout_job.h"   /* the intrinsic size record of the job holding the thread */
+#include "core/layout/layout_theme.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_box.h"
@@ -500,7 +503,22 @@ typedef struct {
 /* What an entry is about: one run's measurement, or the place of a walk over a container's members that
    asks each one's sizes ahead of the read (§9.4.1's stack, a flex container's items, a table's cells and
    captions). */
-typedef enum { IS_ENTRY_RUN = 0, IS_ENTRY_STACK, IS_ENTRY_FLEX, IS_ENTRY_TABLE, IS_ENTRY_LABEL } IsKind;
+typedef enum { IS_ENTRY_RUN = 0, IS_ENTRY_STACK, IS_ENTRY_FLEX, IS_ENTRY_TABLE, IS_ENTRY_LABEL, IS_ENTRY_MENU_LIST }
+    IsKind;
+
+/* A drop-down box's walk over its list of options, held while its labels are measured one at a time: the node
+   the walk stands at, the option whose text is being collected, the label being measured (owned, borrowed by
+   the measurement), the widest label so far and the options counted. */
+typedef struct {
+    lxb_dom_node_t *at;
+    bool collecting;
+    HtmlOptionText text;
+    char *label;
+    unsigned options;
+    bool counted;       /* the walk ended; `options` is the list's length */
+    bool summary;       /* the "N selected" label of a multiple-selection box was measured */
+    double widest;
+} IsMenuList;
 
 /* A table's grid and captions, held while its members are asked. */
 typedef struct {
@@ -523,6 +541,7 @@ typedef struct {
     lxb_dom_node_t *prev;        /* a stack's last break whose run and child are answered */
     IntrinsicSizeWalk walk;      /* a flex container's place */
     IsTable *table;              /* a table's, while built and not released; owned */
+    IsMenuList *menu;            /* a drop-down box's, while walked and not released; owned */
 } IsHeld;
 
 /* `held` NULL is a paid key: a run's or a label's answer the job had and a shed released, with the context reads
@@ -605,6 +624,14 @@ static IsMeasure *is_measure_new(void)
     return k;
 }
 
+static void is_menu_list_release(IsHeld *h)
+{
+    if (h->menu->collecting) html_option_text_release(&h->menu->text);
+    free(h->menu->label);
+    free(h->menu);
+    h->menu = NULL;
+}
+
 static void is_table_release(IsHeld *h)
 {
     table_grid_release(&h->table->grid);
@@ -626,8 +653,9 @@ void intrinsic_size_record_release(IntrinsicSizeRecord *r)
             "one new key", r->used, r->built);
     for (i = 0; i < r->cap; i++) {
         if (r->tab[i].el == NULL || r->tab[i].held == NULL) continue;
-        if (r->tab[i].held->meas != NULL) is_measure_end(r->tab[i].held, r->tab[i].kind != IS_ENTRY_LABEL);
+        if (r->tab[i].held->meas != NULL) is_measure_end(r->tab[i].held, r->tab[i].kind == IS_ENTRY_RUN);
         if (r->tab[i].held->table != NULL) is_table_release(r->tab[i].held);
+        if (r->tab[i].held->menu != NULL) is_menu_list_release(r->tab[i].held);
         free(r->tab[i].held);
     }
     free(r->tab);
@@ -870,6 +898,180 @@ CssPx intrinsic_label_width(lxb_dom_element_t *el, const lxb_char_t *text, size_
        Image Button carries a page-sized `alt`, with `_layoutJobRests` flat. */
     answered = is_label_width(el, text, len, false, &w);
     DCHECK(answered, "a label measure that counts no allowance answered \"not yet\"");
+    return w;
+}
+
+/* One drop-down box label in `select`'s style, measured from the menu's `label`, continued from where `h` holds
+   it; the label is released once measured. */
+static bool is_menu_label_steps(lxb_dom_element_t *select, IsHeld *h, bool rests)
+{
+    IsMenuList *k = h->menu;
+
+    if (h->meas == NULL) {
+        h->meas = is_measure_new();
+        text_run_measure_init(&h->meas->m);
+        text_run_measure_chars_begin(&h->meas->m, select, (const lxb_char_t *)k->label, strlen(k->label),
+                                     &h->meas->text);
+    }
+    while (!h->meas->collected) {
+        if (text_run_measure_text_done(&h->meas->text)) {
+            text_run_measure_finish_begin(&h->meas->m);
+            h->meas->collected = true;
+            break;
+        }
+        if (rests && !layout_job_line_items_left()) return false;
+        text_run_measure_text_step(&h->meas->m, &h->meas->text);
+        if (rests) layout_job_line_items_spend(1);
+    }
+    while (!text_run_measure_finish_done(&h->meas->m)) {
+        if (rests && !layout_job_line_items_left()) return false;
+        text_run_measure_finish_step(&h->meas->m);
+        if (rests) layout_job_line_items_spend(1);
+    }
+    if (text_run_measure_max_content(&h->meas->m).px > k->widest)
+        k->widest = text_run_measure_max_content(&h->meas->m).px;
+    is_measure_end(h, false);
+    free(k->label);
+    k->label = NULL;
+    return true;
+}
+
+/* `text` (`len` bytes), indented by four spaces where `indent`, as the label to measure next (owned). */
+static void is_menu_label_set(IsMenuList *k, const char *text, size_t len, bool indent)
+{
+    size_t pre = indent ? 4 : 0;
+
+    k->label = malloc(pre + len + 1);
+    CHECK(k->label != NULL, "out of memory holding a drop-down box's option label");
+    memcpy(k->label, "    ", pre);
+    memcpy(k->label + pre, text, len);
+    k->label[pre + len] = '\0';
+}
+
+/* Whether option `opt` of `select` has an `optgroup` ancestor below the select (Blink's nearest ancestor
+   optgroup, which TextIndentedToRespectGroupLabel indents behind). */
+static bool is_option_in_group(lxb_dom_node_t *opt, lxb_dom_node_t *select)
+{
+    for (lxb_dom_node_t *a = opt->parent; a != NULL && a != select; a = a->parent)
+        if (a->ns == LXB_NS_HTML && lxb_html_tree_node_is(a, LXB_TAG_OPTGROUP)) return true;
+    return false;
+}
+
+/* MenuListIntrinsicInlineSize's widest label: each option's TextIndentedToRespectGroupLabel (its DisplayLabel,
+   the `label` attribute where it is not empty and else §4.10.10's collected text, behind four spaces in an
+   optgroup) measured in the select's own style, and for a multiple-selection box the "N selected" text over
+   the list's length; size containment measures no option. Each node of the walk, each node of an option's
+   subtree and each label character is one of a resting drive's line items. */
+static bool is_menu_list_steps(lxb_dom_element_t *select, IsHeld *h, bool rests)
+{
+    lxb_dom_node_t *sel = lxb_dom_interface_node(select);
+    bool measures = !containment_size(select);
+    IsMenuList *k;
+
+    if (h->menu == NULL) {
+        h->menu = lexbor_calloc(1, sizeof *h->menu);
+        CHECK(h->menu != NULL, "out of memory walking a drop-down box's options");
+        h->menu->at = html_form_option_list_walk_next(sel, NULL);
+    }
+    k = h->menu;
+    for (;;) {
+        if (k->label != NULL) {
+            if (!is_menu_label_steps(select, h, rests)) return false;
+            continue;
+        }
+        if (rests && !layout_job_line_items_left()) return false;
+        if (k->collecting) {
+            const char *t;
+            size_t n;
+
+            if (!html_option_text_done(&k->text)) {
+                html_option_text_step(&k->text);
+                if (rests) layout_job_line_items_spend(1);
+                continue;
+            }
+            t = html_option_text_result(&k->text, &n);
+            is_menu_label_set(k, t, n, is_option_in_group(k->at, sel));
+            html_option_text_release(&k->text);
+            k->collecting = false;
+            k->at = html_form_option_list_walk_next(sel, k->at);
+            continue;
+        }
+        if (k->at == NULL) {
+            char count[32];
+
+            if (k->summary || !lxb_dom_element_has_attribute(select, (const lxb_char_t *)"multiple", 8)) break;
+            /* HTMLSelectElement::MultipleOptionsSelectedText(length()): IDS_FORM_SELECT_MENU_LIST_TEXT in the
+               en-US locale. */
+            snprintf(count, sizeof count, "%u selected", k->options);
+            is_menu_label_set(k, count, strlen(count), false);
+            k->summary = true;
+            continue;
+        }
+        if (rests) layout_job_line_items_spend(1);
+        if (k->at->type == LXB_DOM_NODE_TYPE_ELEMENT && k->at->ns == LXB_NS_HTML &&
+            lxb_html_tree_node_is(k->at, LXB_TAG_OPTION)) {
+            size_t len = 0;
+            const lxb_char_t *label =
+                lxb_dom_element_get_attribute(lxb_dom_interface_element(k->at), (const lxb_char_t *)"label", 5, &len);
+
+            k->options++;
+            if (measures && label != NULL && len != 0) {
+                is_menu_label_set(k, (const char *)label, len, is_option_in_group(k->at, sel));
+            } else if (measures) {
+                html_option_text_begin(&k->text, k->at);
+                k->collecting = true;
+                continue;
+            }
+        }
+        k->at = html_form_option_list_walk_next(sel, k->at);
+    }
+    h->sizes.max_content = css_px(k->widest);
+    h->sizes.min_content = h->sizes.max_content;
+    is_menu_list_release(h);
+    return true;
+}
+
+static bool is_menu_list_width(lxb_dom_element_t *select, bool rests, CssPx *out)
+{
+    BlockFlowRun none;
+    IsHeld *h;
+    char nbuf[160];
+
+    DCHECKF(lxb_html_tree_node_is(lxb_dom_interface_node(select), LXB_TAG_SELECT) &&
+                layout_theme_select_uses_menu_list(select),
+            "%s: a drop-down box's widest label was asked of an element that is none",
+            box_subject(select, nbuf, sizeof nbuf));
+    none.after = NULL;
+    none.end = NULL;
+    h = is_held_of(select, IS_ENTRY_MENU_LIST, none);
+    if (!h->answered) {
+        uint64_t at = layout_job_context_taints();
+
+        if (!is_activation_end(h, at, is_menu_list_steps(select, h, rests))) return false;
+    }
+    *out = h->sizes.max_content;
+    return true;
+}
+
+bool intrinsic_menu_list_label_width_ask(lxb_dom_element_t *select)
+{
+    CssPx w;
+
+    return is_menu_list_width(select, true, &w);
+}
+
+CssPx intrinsic_menu_list_label_width(lxb_dom_element_t *select)
+{
+    CssPx w;
+    bool answered;
+
+    /* Named residual, as intrinsic_label_width's: a drop-down box first measured by a reader that cannot answer
+       "not yet" (a block size read) walks its options whole on the current job. Next: the menu list's ask under
+       the resting drive of each step machine whose layout reaches the select, ahead of its read. How its absence
+       shows: a slice overrun in a layout member over a page whose select holds a page-sized option list, with
+       `_layoutJobRests` flat. */
+    answered = is_menu_list_width(select, false, &w);
+    DCHECK(answered, "a drop-down box's label measure that counts no allowance answered \"not yet\"");
     return w;
 }
 
@@ -1603,6 +1805,10 @@ bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
     /* The read's dispatch, in its order. A replaced element is sized by natural dimensions and measures no
        run; a box neither of §9.4's contexts nor a flex or table module lays out is refused by the read. */
     if (replaced_element_of(el).replaced) return true;
+    if (lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_SELECT) &&
+        lxb_dom_interface_node(el)->ns == LXB_NS_HTML && layout_theme_select_uses_menu_list(el) &&
+        !intrinsic_menu_list_label_width_ask(el))
+        return false;
     if (is_contained_as_empty(el, &empty)) return true;
     d = css_computed_display(el);
     if (flex_item_display_is_flex_container(d)) return flex_intrinsic_inline_sizes_ask(el);

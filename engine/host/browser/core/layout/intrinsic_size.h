@@ -133,6 +133,13 @@ bool intrinsic_inline_run_sizes_ask(lxb_dom_element_t *el, BlockFlowRun run);
 bool intrinsic_label_width_ask(lxb_dom_element_t *el, const lxb_char_t *text, size_t len, CssPx *out);
 CssPx intrinsic_label_width(lxb_dom_element_t *el, const lxb_char_t *text, size_t len);
 
+/* MenuListIntrinsicInlineSize's widest option label of drop-down box `select` (an HTML `select` that
+   layout_theme_select_uses_menu_list answers), unrounded: each option's label and, for a multiple-selection box,
+   its "N selected" text, measured on one line in the select's style. Held in the job's record keyed by the
+   select. `ask` answers false when a resting drive's line items are spent; the plain form is the read. */
+bool intrinsic_menu_list_label_width_ask(lxb_dom_element_t *select);
+CssPx intrinsic_menu_list_label_width(lxb_dom_element_t *select);
+
 /* The place of a flex container's walk over its items (core/layout/flex_intrinsic_size.h's ask), held by the
    job's record below between activations: whether it began, the next member to ask, and whether every member
    is answered; and the container's pair once its read computed it (`sized`), so the job computes it once.

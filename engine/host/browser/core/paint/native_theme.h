@@ -12,6 +12,7 @@ typedef enum {
     NATIVE_THEME_PART_CHECKBOX = 0,
     NATIVE_THEME_PART_RADIO,
     NATIVE_THEME_PART_SCROLLBAR_VERTICAL_TRACK,
+    NATIVE_THEME_PART_SCROLLBAR_UP_ARROW,
 } NativeThemePart;
 
 /* NativeThemeBase::GetPartSize: `part`'s default physical size in CSS pixels at an effective zoom of 1. */

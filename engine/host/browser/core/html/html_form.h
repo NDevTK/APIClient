@@ -291,6 +291,25 @@ JSValue html_form_checkbox_value(JSContext *ctx, JSValueConst wrap);
  * THE RECEIVER IS A NODE AND NOT A WRAPPER because the walk is over the tree, and because the caller has
  * already answered Web IDL §3.7.7 Operations' brand check by the time it has one. */
 JSValue html_form_select_option_list(JSContext *ctx, lxb_dom_node_t *select);
+/* The same walk one node at a time, for a reader that rests between nodes: the node after `node` in §4.10.7's
+   walk of `select`'s descendants (its first for NULL), or NULL at the end. The list of options is the `option`
+   elements among the nodes it answers. */
+lxb_dom_node_t *html_form_option_list_walk_next(lxb_dom_node_t *select, lxb_dom_node_t *node);
+
+/* §4.10.10's "collect option text given option and false" (an option's `text`), one node of the option's
+   subtree per step: `begin`, then `step` until `done`; `result` borrows the stripped and collapsed text until
+   `release`. The option's subtree sees no write while it is collected. */
+typedef struct {
+    lxb_dom_node_t *root;   /* the option; NULL once the collection is complete */
+    lxb_dom_node_t *at;     /* the node the next step visits */
+    char *s;                /* the text, owned */
+    size_t n, cap;
+} HtmlOptionText;
+void html_option_text_begin(HtmlOptionText *t, lxb_dom_node_t *option);
+bool html_option_text_done(const HtmlOptionText *t);
+void html_option_text_step(HtmlOptionText *t);
+const char *html_option_text_result(const HtmlOptionText *t, size_t *len);
+void html_option_text_release(HtmlOptionText *t);
 
 /* §4.10.7's LIST OF OPTIONS for a `select`, narrowed to §4.10.22.4 step 5.6's condition — selectedness true and not
    disabled — with §4.10.7's SELECTEDNESS SETTING ALGORITHM already applied. A JS Array of option wrappers in

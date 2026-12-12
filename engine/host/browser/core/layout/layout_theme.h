@@ -29,6 +29,10 @@ typedef enum {
     LAYOUT_THEME_APPEARANCE_TEXT_FIELD,
 } LayoutThemeAppearance;
 
+/* HTMLSelectElement::UpdateUsesMenuList: whether `select` is a drop-down box, which it is unless `multiple`
+   without a `size` of 1, or a `size` (HTML §2.3.4.2's non-negative integer, 0 on failure) above 1. */
+bool layout_theme_select_uses_menu_list(lxb_dom_element_t *select);
+
 /* `el`'s effective appearance, from its computed `appearance`. `el`'s style has been asked. */
 LayoutThemeAppearance layout_theme_effective_appearance(lxb_dom_element_t *el);
 

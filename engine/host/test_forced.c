@@ -3096,6 +3096,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintcv.h"
 #include "fixture/formcontrols.h"
 #include "fixture/framepaint.h"
+#include "fixture/menulist.h"
 #include "fixture/colorscheme.h"
 #include "fixture/perspective.h"
 #include "fixture/perspectivew.h"
@@ -4199,6 +4200,7 @@ TF_DOCS[] = {
     { "paintcv", HTML_PAINTCV },
     { "formcontrols", HTML_FORMCONTROLS },
     { "framepaint", HTML_FRAMEPAINT },
+    { "menulist", HTML_MENULIST },
     { "colorscheme", HTML_COLORSCHEME },
     { "perspective", HTML_PERSPECTIVE },
     { "perspectivew", HTML_PERSPECTIVEW },
@@ -33126,6 +33128,25 @@ TF_UNIT void probes_framepaint(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `menulist` document (fixture/menulist.h): Chrome 155's drop-down box sizes and baselines. */
+TF_UNIT void probes_menulist(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+
+    fold_row(&tt, &why, !!strstr(js, "\"/api/menulist\""),
+             "NOT REACHED: no /api/menulist record, so the document aborted before its fetch (a select's layout)");
+    fold_row(&tt, &why, param_value_is(js, "/api/menulist", "m",
+                                       "125x19@14,22x19@14,35x19@14,24x17@13,61x31@24,59x19@14,112x19@14,41x19@14,"
+                                       "44x19@14,24x32@20,83x19@14"),
+             "a drop-down box is not Chrome 155's width x height at its baseline: MenuListIntrinsicInlineSize (the "
+             "widest option label rounded up, plus 4, 1 and the 15px arrow unless `appearance: none`), "
+             "MenuListIntrinsicBlockSize (the font's Height plus 2) and the inner element's baseline "
+             "(core/layout/layout_text_control.c, intrinsic_size.c's menu list walk)");
+    const Probe rows[] = {
+        { "menu-list-size", tt, "/api/menulist", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `colorscheme` document (fixture/colorscheme.h): css-color-adjust-1 §2's used colour scheme,
    css-color-5 §7's light-dark() and CSS Color 4 §6.2's system colours, each value Chrome 155's on the page. */
 TF_UNIT void probes_colorscheme(const char *js, Probe *tab, int *n) {
@@ -41942,6 +41963,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_paintcv);
     PROBES_DOC(probes_formcontrols);
     PROBES_DOC(probes_framepaint);
+    PROBES_DOC(probes_menulist);
     PROBES_DOC(probes_colorscheme);
     PROBES_DOC(probes_perspective);
     PROBES_DOC(probes_perspectivew);

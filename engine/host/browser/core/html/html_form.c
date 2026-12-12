@@ -384,44 +384,95 @@ static uint32_t js_array_len(JSContext *ctx, JSValueConst arr)
     return n;
 }
 
-/* §4.10.10's "COLLECT OPTION TEXT given option and false" — the value of an `option` that carries no `value`
-   attribute. It is NOT the node's text content: the algorithm SKIPS `script` and SVG `script` subtrees, and it
-   ends by STRIPPING AND COLLAPSING ASCII whitespace, so `<option>\n  Two words\n</option>` submits as
-   "Two words" and not as the markup's indentation. */
-static JSValue option_collect_text(JSContext *ctx, lxb_dom_node_t *root)
+/* §4.10.10's "COLLECT OPTION TEXT given option and false": the option's descendant Text nodes in tree order,
+   skipping `script` and SVG `script` subtrees, then Infra's "strip and collapse ASCII whitespace" (leading and
+   trailing runs removed, every interior run replaced by a single U+0020). It is not the node's text content, so
+   `<option>\n  Two words\n</option>` submits as "Two words". One node per step, since an option's subtree is
+   page-grown. */
+void html_option_text_begin(HtmlOptionText *t, lxb_dom_node_t *option)
 {
-    FormBuf b = { 0 };
-    lxb_dom_node_t *n = root;
-    JSValue r;
+    DCHECK(t != NULL && option != NULL, "an option's text was collected from no option, or into nothing");
+    memset(t, 0, sizeof *t);
+    t->root = option;
+    t->at = option->first_child;
+    if (t->at == NULL) html_option_text_step(t);
+}
+
+bool html_option_text_done(const HtmlOptionText *t)
+{
+    return t->root == NULL;
+}
+
+void html_option_text_step(HtmlOptionText *t)
+{
+    lxb_dom_node_t *n = t->at;
     size_t i, w = 0;
     bool pending_space = false, any = false;
 
-    for (;;) {
-        bool skip_subtree = n != root && tag_is_script_or_svg_script(n);
-
-        if (!skip_subtree && n->first_child) { n = n->first_child; }
-        else {
-            while (n != root && !n->next) n = n->parent;
-            if (n == root) break;
-            n = n->next;
-        }
+    DCHECK(!html_option_text_done(t), "an option's text was stepped after its collection completed");
+    if (n != NULL) {
         if (n->type == LXB_DOM_NODE_TYPE_TEXT) {
             const lxb_dom_character_data_t *cd = (const lxb_dom_character_data_t *)n;
-            if (cd->data.data && cd->data.length)
-                fb_add(&b, (const char *)cd->data.data, cd->data.length);
+
+            if (cd->data.data && cd->data.length) {
+                if (t->n + cd->data.length > t->cap) {
+                    size_t c = t->cap ? t->cap * 2 : 64;
+
+                    while (c < t->n + cd->data.length) c *= 2;
+                    t->s = lexbor_realloc(t->s, c);
+                    CHECK(t->s != NULL, "form: OOM collecting an option's text");
+                    t->cap = c;
+                }
+                memcpy(t->s + t->n, cd->data.data, cd->data.length);
+                t->n += cd->data.length;
+            }
         }
+        if (!tag_is_script_or_svg_script(n) && n->first_child) {
+            t->at = n->first_child;
+            return;
+        }
+        while (n != t->root && !n->next) n = n->parent;
+        t->at = n == t->root ? NULL : n->next;
+        if (t->at != NULL) return;
     }
-    /* Infra's "strip and collapse ASCII whitespace": leading and trailing runs removed, every interior run
-       replaced by a single U+0020. */
-    for (i = 0; i < b.n; i++) {
-        char c = b.s[i];
+    for (i = 0; i < t->n; i++) {
+        char c = t->s[i];
+
         if (c == '\t' || c == '\n' || c == '\f' || c == '\r' || c == ' ') { pending_space = any; continue; }
-        if (pending_space) { b.s[w++] = ' '; pending_space = false; }
-        b.s[w++] = c;
+        if (pending_space) { t->s[w++] = ' '; pending_space = false; }
+        t->s[w++] = c;
         any = true;
     }
-    r = JS_NewStringLen(ctx, b.s ? b.s : "", w);
-    free(b.s);
+    t->n = w;
+    t->root = NULL;
+}
+
+const char *html_option_text_result(const HtmlOptionText *t, size_t *len)
+{
+    DCHECK(html_option_text_done(t) && len != NULL,
+           "an option's text was read before its collection completed, or with nowhere to put its length");
+    *len = t->n;
+    return t->n ? t->s : "";
+}
+
+void html_option_text_release(HtmlOptionText *t)
+{
+    lexbor_free(t->s);
+    memset(t, 0, sizeof *t);
+}
+
+static JSValue option_collect_text(JSContext *ctx, lxb_dom_node_t *root)
+{
+    HtmlOptionText t;
+    const char *s;
+    size_t n;
+    JSValue r;
+
+    html_option_text_begin(&t, root);
+    while (!html_option_text_done(&t)) html_option_text_step(&t);
+    s = html_option_text_result(&t, &n);
+    r = JS_NewStringLen(ctx, s, n);
+    html_option_text_release(&t);
     return r;
 }
 
@@ -3150,22 +3201,27 @@ static bool optgroup_is_nested(lxb_dom_node_t *node, lxb_dom_node_t *select)
 /* §4.10.7 "to get the list of options given a select element select", verbatim — see html_form.h for why it
    is EXPORTED rather than static: the list is what every member §4.10.7 declares over the options collection
    is defined in terms of, and those members do not all live in this file. */
+lxb_dom_node_t *html_form_option_list_walk_next(lxb_dom_node_t *select, lxb_dom_node_t *node)
+{
+    DCHECK(select != NULL, "a list of options was walked over no select");
+    if (node == NULL) return select->first_child;
+    if (!(tag_is(node, "select") || tag_is(node, "hr") || tag_is(node, "option") || tag_is(node, "datalist") ||
+          optgroup_is_nested(node, select)) &&
+        node->first_child)
+        return node->first_child;
+    while (node != select && !node->next) node = node->parent;
+    return node == select ? NULL : node->next;
+}
+
 JSValue html_form_select_option_list(JSContext *ctx, lxb_dom_node_t *select)
 {
     JSValue arr = JS_NewArray(ctx);
-    lxb_dom_node_t *node = select ? select->first_child : NULL;
+    lxb_dom_node_t *node = select ? html_form_option_list_walk_next(select, NULL) : NULL;
     uint32_t k = 0;
 
     CHECK(!JS_IsException(arr), "forms: OOM building a select's list of options");
-    while (node) {
-        bool skip = tag_is(node, "select") || tag_is(node, "hr") || tag_is(node, "option") ||
-                    tag_is(node, "datalist") || optgroup_is_nested(node, select);
-
+    for (; node; node = html_form_option_list_walk_next(select, node))
         if (tag_is(node, "option")) JS_SetPropertyUint32(ctx, arr, k++, node_wrap(ctx, node));
-        if (!skip && node->first_child) { node = node->first_child; continue; }
-        while (node != select && !node->next) node = node->parent;
-        node = (node == select) ? NULL : node->next;
-    }
     return arr;
 }
 
