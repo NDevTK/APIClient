@@ -49,7 +49,8 @@ void display_list_raster_region_size(const DisplayPx region[4], double device_px
 }
 
 /* ONE FILL — a path this file has already built, a colour, and the two counters. It is an entry rather than
-   inline code because a border mark lays UP TO FOUR of them where a fill mark lays one, and the flatten, the
+   inline code because a border mark lays up to eight of them (two per groove or ridge side) where a fill mark
+   lays one, and the flatten, the
    sink and the two-counter identity are the same three statements at every one. Two spellings of them would
    be two answers to one question, which is the argument core/graphics/rasterizer.h makes about its own fill
    rules and the same reason this component has no scanline loop.
@@ -494,8 +495,88 @@ static double dlr_band_surplus(const double band[3][4][2], const double whole[4]
  * alpha of zero does not settle whether a side paints, so this component composites it and lets the count
  * report the work. There is no alpha test here, which is what keeps `pixels` a function of the GEOMETRY and
  * not of the colour. */
-static void dlr_border_side(const DisplayBorderSide *side, const double q[4][2], RasterSurface *surface,
-                            DisplayListRasterCount *count)
+/* css-backgrounds-3 §3.2 "Line Patterns: the border-style properties"' 3-D styles — `inset` "Looks as if the
+   content on the inside of the border is sunken into the canvas", `groove` "Looks as if it were carved in the
+   canvas. (This is typically achieved by creating a "shadow" from two colors that are slightly lighter and
+   darker than the specified border-color.)" — as Blink's BoxBorderPainter draws them at 155.0.8059.84.
+   DarkenBoxSide: an inset's top and left, and an outset's bottom and right, take the darker tone. */
+static bool dlr_side_darkens(int side, DisplayBorderStyle style)
+{
+    DCHECK(style == DISPLAY_BORDER_STYLE_INSET || style == DISPLAY_BORDER_STYLE_OUTSET,
+           "a side's tone was asked for a style other than inset or outset");
+    return (side == 0 || side == 3) == (style == DISPLAY_BORDER_STYLE_INSET);
+}
+
+static float dlr_linearize(float c)
+{
+    return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+}
+
+/* CalculateInsetOutsetColor's arm under TableDefaultBorderColorCurrentColor (stable at 155): a colour at or
+   below rgb(32, 32, 32)'s relative luminance lightens once for the dark edge and twice for the light one;
+   otherwise the dark edge is Color::Dark and the light edge the colour itself above rgb(235, 235, 235)'s
+   luminance, else Color::Light. The luminance is ui/gfx's GetRelativeLuminance4f, in float as there. */
+static CssColor dlr_inset_outset_tone(bool darken, CssColor color)
+{
+    CssColor srgb = color;
+    float lum;
+
+    css_color_convert(&srgb, CSS_COLOR_SPACE_SRGB);
+    lum = 0.2126f * dlr_linearize((float)srgb.c[0]) + 0.7152f * dlr_linearize((float)srgb.c[1]) +
+          0.0722f * dlr_linearize((float)srgb.c[2]);
+    if (lum <= 0.014443844f) return darken ? css_color_light(color) : css_color_light(css_color_light(color));
+    if (darken) return css_color_dark(color);
+    return lum > 0.83077f ? color : css_color_light(color);
+}
+
+/* The bands one side lays and each band's colour, as fractions from the border edge (0) to the padding edge
+   (1): `solid` one band, `double` the outer and inner lines, `inset`/`outset` one band in its tone, and
+   DrawRidgeOrGrooveBoxSide's two: the outer half an inset (groove) or outset (ridge) and the inner half the
+   other. Blink splits the snapped width W at (W + 1) / 2 from the top or left edge's outside and from the
+   bottom or right edge's inside. Zero for a style this rasterizer refuses, which dlr_border_side names. */
+static int dlr_side_bands(const DisplayBorderSide *side, int i, double s, double bands[2][2], CssColor tone[2])
+{
+    double f = (double)DLR_DOUBLE_LINE_NUM / (double)DLR_DOUBLE_LINE_DEN;
+    long w = lround(side->width.px * s), outer;
+    DisplayBorderStyle s1, s2;
+
+    tone[0] = side->color;
+    tone[1] = side->color;
+    switch (side->style) {
+    case DISPLAY_BORDER_STYLE_SOLID:
+        bands[0][0] = 0.0; bands[0][1] = 1.0;
+        return 1;
+    case DISPLAY_BORDER_STYLE_DOUBLE:
+        bands[0][0] = 0.0;     bands[0][1] = f;
+        bands[1][0] = 1.0 - f; bands[1][1] = 1.0;
+        return 2;
+    case DISPLAY_BORDER_STYLE_INSET:
+    case DISPLAY_BORDER_STYLE_OUTSET:
+        bands[0][0] = 0.0; bands[0][1] = 1.0;
+        tone[0] = dlr_inset_outset_tone(dlr_side_darkens(i, side->style), side->color);
+        return 1;
+    case DISPLAY_BORDER_STYLE_GROOVE:
+    case DISPLAY_BORDER_STYLE_RIDGE:
+        s1 = side->style == DISPLAY_BORDER_STYLE_GROOVE ? DISPLAY_BORDER_STYLE_INSET : DISPLAY_BORDER_STYLE_OUTSET;
+        s2 = s1 == DISPLAY_BORDER_STYLE_INSET ? DISPLAY_BORDER_STYLE_OUTSET : DISPLAY_BORDER_STYLE_INSET;
+        outer = (i == 0 || i == 3) ? (w + 1) / 2 : w / 2;
+        f = w > 0 ? (double)outer / (double)w : 0.5;
+        bands[0][0] = 0.0; bands[0][1] = f;
+        bands[1][0] = f;   bands[1][1] = 1.0;
+        tone[0] = dlr_inset_outset_tone(dlr_side_darkens(i, s1), side->color);
+        tone[1] = dlr_inset_outset_tone(dlr_side_darkens(i, s2), side->color);
+        return 2;
+    case DISPLAY_BORDER_STYLE_NONE:
+    case DISPLAY_BORDER_STYLE_HIDDEN:
+    case DISPLAY_BORDER_STYLE_DOTTED:
+    case DISPLAY_BORDER_STYLE_DASHED:
+        return 0;
+    }
+    return 0;
+}
+
+static void dlr_border_side(const DisplayBorderSide *side, int i, double s, const double q[4][2],
+                            RasterSurface *surface, DisplayListRasterCount *count)
 {
     RasterPath p;
     /* THE THREE BANDS A `double` SIDE IS CUT INTO, outer line, space, inner line — declared here rather than
@@ -525,8 +606,7 @@ static void dlr_border_side(const DisplayBorderSide *side, const double q[4][2],
        `DLR_DOUBLE_LINE_NUM`/`DLR_DOUBLE_LINE_DEN` above carrying this user agent's pick of the third and the
        two citations that leave it to one.
        TWO BANDS IN ONE PATH AND ONE FILL, WHICH IS WHAT KEEPS `dlr_fill`'s OWN ACCOUNT TRUE: that entry says
-       a border mark lays "UP TO FOUR of them", one per side, and a second fill here would make it eight and
-       would composite any pixel the two bands shared TWICE — at an alpha below one that is a visibly darker
+       a border mark lays one fill per band colour, and a second fill here would composite any pixel the two bands shared TWICE — at an alpha below one that is a visibly darker
        run, and it is the same double-composite the mitre exists to remove one level up. The two bands are
        disjoint and wound the same way, so `RASTER_FILL_NONZERO` fills both from one path and a row crossing
        both is two runs of ONE fill rather than one run of each of two. */
@@ -573,7 +653,7 @@ static void dlr_border_side(const DisplayBorderSide *side, const double q[4][2],
         raster_path_free(&p);
         return;
     case DISPLAY_BORDER_STYLE_DOTTED:
-        DFAIL("a `dotted` border side reached the rasterizer, which draws only CSS 2.1 §8.5.3's `solid` and its `double` — see "
+        DFAIL("a `dotted` border side reached the rasterizer, which draws every other CSS 2.1 §8.5.3 style — see "
               "core/paint/display_list_raster.h's residual. IT IS THE ONE STYLE WHOSE GEOMETRY IS NOT THIS "
               "ROAD'S: css-backgrounds-3 §3.2 \"Line Patterns: the border-style properties\" gives it as \"A "
               "series of round dots\", and a ROUND dot is `raster_path_ellipse`, whose vertices come off "
@@ -585,7 +665,7 @@ static void dlr_border_side(const DisplayBorderSide *side, const double q[4][2],
               "Implementations are encouraged to choose a spacing that makes the corners symmetrical\"");
         return;
     case DISPLAY_BORDER_STYLE_DASHED:
-        DFAIL("a `dashed` border side reached the rasterizer, which draws only CSS 2.1 §8.5.3's `solid` and its `double` — see "
+        DFAIL("a `dashed` border side reached the rasterizer, which draws every other CSS 2.1 §8.5.3 style — see "
               "core/paint/display_list_raster.h's residual. THE SHAPE IS ALREADY THIS ROAD'S AND THE RHYTHM "
               "IS THE GAP: css-backgrounds-3 §3.2 \"Line Patterns: the border-style properties\" gives it as "
               "\"A series of square-ended dashes\", which is quadrilaterals and needs no curve, and then says "
@@ -597,31 +677,25 @@ static void dlr_border_side(const DisplayBorderSide *side, const double q[4][2],
               "crossed the mitre diagonal would paint into a neighbour's side, which is the overlap the "
               "wedges exist to remove");
         return;
-    /* CSS 2.1 §8.5.3's FOUR 3-D STYLES, which differ from each other in appearance and from everything above
-       in one way that matters here: their colour is DERIVED rather than declared. CSS 2.1 §8.5.3 says "The color of
-       borders drawn for values of 'groove', 'ridge', 'inset', and 'outset' depends on the element's border
-       color properties, but UAs may choose their own algorithm to calculate the actual colors used", and
-       css-backgrounds-3 §3.2 names the usual one — "(This is typically achieved by creating a "shadow" from
-       two colors that are slightly lighter and darker than the specified border-color.)". */
+    /* The four 3-D styles: each band of `dlr_side_bands` in its own tone, one fill per band as Blink draws one
+       line per band. */
     case DISPLAY_BORDER_STYLE_GROOVE:
     case DISPLAY_BORDER_STYLE_RIDGE:
     case DISPLAY_BORDER_STYLE_INSET:
-    case DISPLAY_BORDER_STYLE_OUTSET:
-        DFAIL("a `groove`, `ridge`, `inset` or `outset` border side reached the rasterizer, which draws only "
-              "CSS 2.1 §8.5.3's `solid` and its `double` — see core/paint/display_list_raster.h's "
-              "residual. THE MISSING THING "
-              "IS A COLOUR AND NOT A SHAPE: core/css/css_color.h has `css_color_parse`, `css_color_convert`, "
-              "`css_color_quantize_8bit` and `css_color_serialize_html` and no entry that LIGHTENS or DARKENS "
-              "a colour at all, so there is nothing here to compute the two tones css-backgrounds-3 §3.2 "
-              "describes — \"(This is typically achieved by creating a \\\"shadow\\\" from two colors that "
-              "are slightly lighter and darker than the specified border-color.)\" — and CSS 2.1 §8.5.3 "
-              "leaves the algorithm to the UA. WHAT THE NEXT DIFF BUILDS: that derivation in "
-              "core/css/css_color.h, over a colour space CSS Color 4 names rather than by scaling sRGB "
-              "components, which is the same rule this road already obeys about conversion; the SHAPE is ALREADY "
-              "HERE and is not a second geometry: `dlr_border_subwedge` above cuts a band of a wedge at "
-              "any depth pair, so `groove` and `ridge` are two half-width bands of it and `inset` and "
-              "`outset` are the whole wedge, and what those four are waiting on is the COLOUR alone");
+    case DISPLAY_BORDER_STYLE_OUTSET: {
+        double bands[2][2];
+        CssColor tone[2];
+        int nb = dlr_side_bands(side, i, s, bands, tone);
+
+        for (int k = 0; k < nb; k++) {
+            dlr_border_subwedge(q, bands[k][0], bands[k][1], band[0]);
+            raster_path_init(&p);
+            dlr_quad(&p, (const double (*)[2])band[0]);
+            dlr_fill(&p, &tone[k], surface, count);
+            raster_path_free(&p);
+        }
         return;
+    }
     }
     /* A STYLE OUTSIDE THE VOCABULARY, WHICH THE DOOR ALREADY REFUSED. core/paint/display_list.c asserts
        `dl_border_style_is_defined` over every side of every border mark it appends, so this is unreachable
@@ -632,33 +706,6 @@ static void dlr_border_side(const DisplayBorderSide *side, const double q[4][2],
 
 /* ONE BORDER MARK — CSS 2.1 §E.2 "Painting order"'s "border of element", all four sides, in the order
  * core/paint/display_list.h indexes them. */
-/* The bands of one side a style lays, as pairs of fractions of the way from the border edge to the padding edge:
-   `solid` one band, `double` CSS 2.1 §8.5.3's "two solid lines" with this file's split. Zero for a style this
-   rasterizer refuses, which dlr_border_side names. */
-static int dlr_side_bands(DisplayBorderStyle style, double bands[2][2])
-{
-    double f = (double)DLR_DOUBLE_LINE_NUM / (double)DLR_DOUBLE_LINE_DEN;
-
-    switch (style) {
-    case DISPLAY_BORDER_STYLE_SOLID:
-        bands[0][0] = 0.0; bands[0][1] = 1.0;
-        return 1;
-    case DISPLAY_BORDER_STYLE_DOUBLE:
-        bands[0][0] = 0.0;     bands[0][1] = f;
-        bands[1][0] = 1.0 - f; bands[1][1] = 1.0;
-        return 2;
-    case DISPLAY_BORDER_STYLE_NONE:
-    case DISPLAY_BORDER_STYLE_HIDDEN:
-    case DISPLAY_BORDER_STYLE_DOTTED:
-    case DISPLAY_BORDER_STYLE_DASHED:
-    case DISPLAY_BORDER_STYLE_GROOVE:
-    case DISPLAY_BORDER_STYLE_RIDGE:
-    case DISPLAY_BORDER_STYLE_INSET:
-    case DISPLAY_BORDER_STYLE_OUTSET:
-        return 0;
-    }
-    return 0;
-}
 
 /* The band between the edges `ta` and `tb` of the way in, clipped to the convex `clip` of `k` vertices, onto `p`. */
 static void dlr_band_clipped(RasterPath *p, const DlrRRect *outer, const double w[4], double ta, double tb,
@@ -726,6 +773,7 @@ static void dlr_border_rounded(const DisplayMark *m, double s, const DlrBorderEd
 {
     DlrRRect outer = dlr_mark_rrect(m, s);
     double w[4], centre[2], bands[2][2];
+    CssColor tone[2];
     RasterPath p;
     int i, j, nb;
 
@@ -738,9 +786,9 @@ static void dlr_border_rounded(const DisplayMark *m, double s, const DlrBorderEd
         int ntri = 0;
 
         if (side->width.px == 0.0) continue;
-        nb = dlr_side_bands(side->style, bands);
+        nb = dlr_side_bands(side, i, s, bands, tone);
         if (nb == 0) {
-            dlr_border_side(side, q[i], surface, count);
+            dlr_border_side(side, i, s, q[i], surface, count);
             continue;
         }
         /* Side i runs from corner i (its wedge's vertices 0 and 3) to corner i + 1 (vertices 1 and 2). */
@@ -760,14 +808,18 @@ static void dlr_border_rounded(const DisplayMark *m, double s, const DlrBorderEd
             tri[ntri][2][0] = centre[0];                 tri[ntri][2][1] = centre[1];
             ntri++;
         }
+        /* Bands of one colour share one fill (a `double` side's two lines); a groove's or ridge's two tones are
+           two fills, one per line as Blink draws them. */
         raster_path_init(&p);
         for (int k = 0; k < nb; k++) {
             dlr_band_clipped(&p, &outer, w, bands[k][0], bands[k][1], q[i], 4);
             for (int t = 0; t < ntri; t++)
                 dlr_band_clipped(&p, &outer, w, bands[k][0], bands[k][1], (const double (*)[2])tri[t], 3);
+            if (k + 1 < nb && css_color_same(&tone[k], &tone[k + 1])) continue;
+            dlr_fill(&p, &tone[k], surface, count);
+            raster_path_free(&p);
+            if (k + 1 < nb) raster_path_init(&p);
         }
-        dlr_fill(&p, &side->color, surface, count);
-        raster_path_free(&p);
     }
 }
 
@@ -853,7 +905,7 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
         dlr_border_rounded(m, s, &b, (const double (*)[4][2])q, surface, count);
         return;
     }
-    for (i = 0; i < 4; i++) dlr_border_side(&m->side[i], q[i], surface, count);
+    for (i = 0; i < 4; i++) dlr_border_side(&m->side[i], i, s, q[i], surface, count);
 }
 
 /* ONE PLACED CHARACTER — a code point to a glyph to an outline to the same `dlr_fill` every other kind goes
@@ -1638,8 +1690,8 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
                           &m->color, dst, count);
             count->marks++;
             break;
-        /* THE BORDER KIND, WHICH IS UP TO FOUR FILLS AND ONE MARK. `marks` counts marks this rasterizer had
-           an arm for and PROCESSED, which is what the two kinds above already mean by it; a border whose
+        /* The border kind, up to eight fills and one mark. `marks` counts marks this rasterizer had an arm
+           for and processed, which is what the two kinds above already mean by it; a border whose
            sides are all zero-width, or whose styles this component still refuses in a release build, is
            counted here and contributes nothing to `spans` and `pixels`, so the two numbers beside it are
            what say how much of it was drawn. */

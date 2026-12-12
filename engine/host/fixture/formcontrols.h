@@ -1,0 +1,35 @@
+/* The form controls document (`formcontrols`): a default text field and button laid out and painted with Chrome
+   155's UA rows and Blink's text field size, beside the four 3-D border styles, which a frame paints. Chrome for
+   Testing 155.0.8059.84 (FONTCONFIG_FILE=paint6-chrome/fonts.conf; paint10-chrome/forms-chrome155.png and
+   types-chrome155.txt in the lane scratchpad) lays the field out 185x21 and the button 64.17x21, their tops
+   level on one line. The document fetches /api/formcontrols with `f`, the field's width and height, `b`, the
+   button's, and `dy`, the field's top less the button's, after a frame. One of test_forced.c's exploring
+   documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
+#ifndef ENGINE_HOST_FIXTURE_FORMCONTROLS_H
+#define ENGINE_HOST_FIXTURE_FORMCONTROLS_H
+#ifndef TF_CANVAS_INK
+#error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
+#endif
+
+static const char HTML_FORMCONTROLS[] =
+    "<!doctype html><html><head><style>"
+    "body { margin: 0; padding: 10px; font-family: sans-serif; font-size: 16px }"
+    ".b { display: inline-block; width: 20px; height: 20px; border: 4px #767676 }"
+    "</style></head><body>"
+    "<p>H <button id=\"btn\">a button</button> <input id=\"inp\" value=\"an input\"></p>"
+    "<p><span class=\"b\" style=\"border-style: groove\"></span><span class=\"b\" style=\"border-style: ridge\"></span>"
+    "<span class=\"b\" style=\"border-style: inset\"></span><span class=\"b\" style=\"border-style: outset\"></span></p>"
+    "<script>"
+    "requestAnimationFrame(function () {"
+    "  setTimeout(function () {"
+    "    var f = document.getElementById('inp').getBoundingClientRect();"
+    "    var b = document.getElementById('btn').getBoundingClientRect();"
+    "    fetch('/api/formcontrols?f=' + f.width + 'x' + f.height + '&b=' + b.width.toFixed(2) + 'x' + b.height +"
+    "          '&dy=' + (f.top - b.top));"
+    "  }, 0);"
+    "});"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+#endif

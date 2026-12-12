@@ -703,6 +703,40 @@ bool css_color_parse_in(const char *text, size_t len, const CssColor *current, C
     return css_color_parse_lexbor(text, len, current, scheme, out);
 }
 
+/* Blink's QuantizeTo8Bit: truncation at 256 less one ulp, back over 255. */
+static float css_color_quantize_blink(float v)
+{
+    return (float)(int)(v * nextafterf(256.0f, 0.0f)) / 255.0f;
+}
+
+/* Color::Dark and Color::Light's shared body: the channels scaled by `dark`'s multiplier of the largest. */
+static CssColor css_color_shade(CssColor c, bool dark)
+{
+    CssColor out = c;
+    float r, g, b, v, m;
+
+    css_color_convert(&out, CSS_COLOR_SPACE_SRGB);
+    r = (float)out.c[0];
+    g = (float)out.c[1];
+    b = (float)out.c[2];
+    v = fmaxf(r, fmaxf(g, b));
+    if (!dark && v == 0.0f)
+        return css_color_make(CSS_COLOR_SPACE_SRGB, 84.0 / 255.0, 84.0 / 255.0, 84.0 / 255.0, out.a, 0u, true);
+    m = dark ? (v == 0.0f ? 0.0f : fmaxf(0.0f, (v - 0.33f) / v)) : fminf(1.0f, v + 0.33f) / v;
+    return css_color_make(CSS_COLOR_SPACE_SRGB, css_color_quantize_blink(r * m), css_color_quantize_blink(g * m),
+                          css_color_quantize_blink(b * m), out.a, 0u, true);
+}
+
+CssColor css_color_dark(CssColor c)
+{
+    return css_color_shade(c, true);
+}
+
+CssColor css_color_light(CssColor c)
+{
+    return css_color_shade(c, false);
+}
+
 void css_color_convert(CssColor *c, CssColorSpace dest)
 {
     double xyz[3];

@@ -3037,6 +3037,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/colormix.h"
 #include "fixture/gradient.h"
 #include "fixture/paintcv.h"
+#include "fixture/formcontrols.h"
 #include "fixture/colorscheme.h"
 #include "fixture/perspective.h"
 #include "fixture/perspectivew.h"
@@ -4129,6 +4130,7 @@ TF_DOCS[] = {
     { "colormix", HTML_COLORMIX },
     { "gradient", HTML_GRADIENT },
     { "paintcv", HTML_PAINTCV },
+    { "formcontrols", HTML_FORMCONTROLS },
     { "colorscheme", HTML_COLORSCHEME },
     { "perspective", HTML_PERSPECTIVE },
     { "perspectivew", HTML_PERSPECTIVEW },
@@ -32710,6 +32712,31 @@ TF_UNIT void probes_paintcv(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `formcontrols` document (fixture/formcontrols.h): Chrome 155's text field and button boxes. */
+TF_UNIT void probes_formcontrols(const char *js, Probe *tab, int *n) {
+    const char *fc_why = NULL; int fc_tt = 1;
+    const char *bw_why = NULL; int bw_tt = 1;
+
+    fold_row(&fc_tt, &fc_why, !!strstr(js, "\"/api/formcontrols\""),
+             "NOT REACHED: no /api/formcontrols record, so the document aborted before its fetch (a form "
+             "control's layout, or a 3-D border style's paint)");
+    fold_row(&fc_tt, &fc_why, param_value_is(js, "/api/formcontrols", "f", "185x21"),
+             "a default text field is not Chrome 155's 185x21: Blink's TextFieldIntrinsicInlineSize over "
+             "13.333333px Arial, the 1px 2px padding and the 2px inset border (core/layout/layout_text_control.c)");
+    fold_row(&fc_tt, &fc_why, param_value_is(js, "/api/formcontrols", "dy", "0"),
+             "the text field's top is not level with the button's on their line: the field's baseline is its "
+             "inner editor line's (layout_text_control_inner_baseline)");
+    fold_row(&bw_tt, &bw_why, !!strstr(js, "\"/api/formcontrols\""), "NOT REACHED: no /api/formcontrols record");
+    fold_row(&bw_tt, &bw_why, param_value_is(js, "/api/formcontrols", "b", "64.17x21"),
+             "a default button is not Chrome 155's 64.171875x21: its label's shrink-to-fit width in 13.333333px "
+             "Arial, which Chrome takes in LayoutUnits (1/64 px), plus 1px 6px padding and a 2px border");
+    const Probe rows[] = {
+        { "form-control-boxes", fc_tt, "/api/formcontrols", SESS_EXPLORE, fc_why },
+        { "form-control-button-width", bw_tt, "/api/formcontrols", SESS_EXPLORE, bw_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `colorscheme` document (fixture/colorscheme.h): css-color-adjust-1 §2's used colour scheme,
    css-color-5 §7's light-dark() and CSS Color 4 §6.2's system colours, each value Chrome 155's on the page. */
 TF_UNIT void probes_colorscheme(const char *js, Probe *tab, int *n) {
@@ -41418,6 +41445,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_colormix);
     PROBES_DOC(probes_gradient);
     PROBES_DOC(probes_paintcv);
+    PROBES_DOC(probes_formcontrols);
     PROBES_DOC(probes_colorscheme);
     PROBES_DOC(probes_perspective);
     PROBES_DOC(probes_perspectivew);
@@ -49332,6 +49360,69 @@ static void tf_surface_expect(const RasterSurface *s, int x, int y, int r, int g
     raster_surface_get(s, x, y, q);
     CHECKF(abs(q[0] - r) <= 1 && abs(q[1] - g) <= 1 && abs(q[2] - b) <= 1 && q[3] == 0xff,
            "@SURFACE (%d, %d) is %u,%u,%u,%u, want %d,%d,%d: %s", x, y, q[0], q[1], q[2], q[3], r, g, b, why);
+}
+
+/* css-backgrounds-3 §3.2's four 3-D border styles at the rasterizer: a 28x28 box, every side 4px of #767676, read
+   at each side's middle in its outer and inner band, against Chrome for Testing 155.0.8059.84
+   (FONTCONFIG_FILE=paint6-chrome/fonts.conf; paint7-pages/paint10-border3d.html, paint10-chrome/
+   border3d-chrome155.png in the lane scratchpad): Color::Dark is #212121, Color::Light #cacaca. Each style is
+   drawn square and with 6px radii, which take dlr_border_rounded's bands. */
+TF_UNIT void display_list_border3d_selftest(void)
+{
+    static const struct {
+        DisplayBorderStyle style;
+        const char *name;
+        unsigned rgb[8];   /* top outer, top inner, bottom inner, bottom outer, left outer, left inner,
+                              right inner, right outer */
+    } CASES[] = {
+        { DISPLAY_BORDER_STYLE_GROOVE, "groove",
+          { 0x212121, 0xcacaca, 0x212121, 0xcacaca, 0x212121, 0xcacaca, 0x212121, 0xcacaca } },
+        { DISPLAY_BORDER_STYLE_RIDGE, "ridge",
+          { 0xcacaca, 0x212121, 0xcacaca, 0x212121, 0xcacaca, 0x212121, 0xcacaca, 0x212121 } },
+        { DISPLAY_BORDER_STYLE_INSET, "inset",
+          { 0x212121, 0x212121, 0xcacaca, 0xcacaca, 0x212121, 0x212121, 0xcacaca, 0xcacaca } },
+        { DISPLAY_BORDER_STYLE_OUTSET, "outset",
+          { 0xcacaca, 0xcacaca, 0x212121, 0x212121, 0xcacaca, 0xcacaca, 0x212121, 0x212121 } },
+    };
+    static const int AT[8][2] = { { 14, 1 }, { 14, 2 }, { 14, 25 }, { 14, 26 },
+                                  { 1, 14 }, { 2, 14 }, { 25, 14 }, { 26, 14 } };
+    unsigned c, k, rounded;
+
+    for (c = 0; c < sizeof CASES / sizeof CASES[0]; c++) {
+        for (rounded = 0; rounded < 2; rounded++) {
+            DisplayList dl;
+            DisplayMark m;
+
+            display_list_init(&dl);
+            memset(&m, 0, sizeof m);
+            m.kind = DISPLAY_MARK_BORDER;
+            m.rect[2] = display_px(css_px(28.0));
+            m.rect[3] = display_px(css_px(28.0));
+            m.color = CSS_COLOR_OPAQUE_BLACK;
+            for (k = 0; k < 4; k++) {
+                m.side[k].width = display_px(css_px(4.0));
+                m.side[k].style = CASES[c].style;
+                m.side[k].color = tf_dlr_srgb(118.0 / 255.0, 118.0 / 255.0, 118.0 / 255.0, 1.0);
+            }
+            if (rounded)
+                for (k = 0; k < 8; k++) m.radii[k / 2][k % 2] = display_px(css_px(6.0));
+            display_list_append(&dl, &m);
+            display_list_seal(&dl);
+            for (k = 0; k < 8; k++) {
+                uint8_t px[4];
+                unsigned want = CASES[c].rgb[k];
+
+                tf_dlr_pixel(&dl, 1.0, 28, 28, AT[k][0], AT[k][1], px);
+                CHECKF(px[0] == (want >> 16) && px[1] == ((want >> 8) & 0xff) && px[2] == (want & 0xff) &&
+                           px[3] == 0xff,
+                       "a %s%s 4px #767676 border reads %02x%02x%02x/%02x at (%d, %d) where Chrome 155 paints "
+                       "%06x (Blink's CalculateInsetOutsetColor over Color::Dark and Color::Light)",
+                       rounded ? "rounded " : "", CASES[c].name, px[0], px[1], px[2], px[3], AT[k][0], AT[k][1],
+                       want);
+            }
+            display_list_free(&dl);
+        }
+    }
 }
 
 /* DISPLAY_MARK_SURFACE composited (core/paint/display_list_raster.h's embedding entry): the child's picture placed
@@ -57518,6 +57609,7 @@ int main(int argc, char **argv) {
        lets it separate the two FILL kinds by arithmetic rather than by a document. */
     display_list_raster_selftest();
     display_list_surface_selftest();
+    display_list_border3d_selftest();
     display_list_path_selftest();
     display_list_gradient_selftest();
     /* AND core/paint/display_list.h's GLYPH KIND all the way to pixels, immediately after the fill it goes
