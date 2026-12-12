@@ -88,8 +88,11 @@ enum KeyType {
     MlDsa87,
 }
 
+/// The EVP_MDs a peer's signature is verified with: SHA-1 for the certificate verifier's legacy algorithms,
+/// and SHA-2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Md {
+pub enum Md {
+    Sha1,
     Sha256,
     Sha384,
     Sha512,
@@ -98,6 +101,7 @@ enum Md {
 impl Md {
     fn size(self) -> usize {
         match self {
+            Md::Sha1 => 20,
             Md::Sha256 => 32,
             Md::Sha384 => 48,
             Md::Sha512 => 64,
@@ -106,12 +110,19 @@ impl Md {
 
     fn hash(self, data: &[u8]) -> Vec<u8> {
         match self {
+            Md::Sha1 => sha1::Sha1::digest(data).to_vec(),
             Md::Sha256 => sha2::Sha256::digest(data).to_vec(),
             Md::Sha384 => sha2::Sha384::digest(data).to_vec(),
             Md::Sha512 => sha2::Sha512::digest(data).to_vec(),
         }
     }
 }
+
+/// RFC 8017 §9.2 note 1's DigestInfo prefix for SHA-1, as BoringSSL's RSA_add_pkcs1_prefix writes it (with the
+/// NULL parameters); sha1 is built without its OID table, so the prefix is spelled here.
+const SHA1_DIGEST_INFO_PREFIX: [u8; 15] = [
+    0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14,
+];
 
 /// SSL_SIGNATURE_ALGORITHM.
 struct SignatureAlgorithm {
@@ -504,8 +515,7 @@ fn ml_dsa_verify<P: MlDsaParams>(
 }
 
 /// ssl_public_key_verify: whether `signature` is `key`'s signature of `input` under `sigalg`, which
-/// ssl_pkey_supports_algorithm admitted for the key. RSA-PSS uses MGF1 with the algorithm's hash and a salt of
-/// the hash's length (RSA_PSS_SALTLEN_DIGEST).
+/// ssl_pkey_supports_algorithm admitted for the key.
 pub fn ssl_public_key_verify(
     key: &PeerKey,
     sigalg: u16,
@@ -517,11 +527,28 @@ pub fn ssl_public_key_verify(
         return false;
     }
     let alg = get_signature_algorithm(sigalg).expect("supported algorithms have a row");
-    let digest = alg.digest.map(|md| md.hash(input));
-    match (key, alg.digest, digest.as_deref()) {
+    evp_digest_verify(key, alg.digest, alg.is_rsa_pss, signature, input)
+}
+
+/// EVP_DigestVerify: whether `signature` is `key`'s signature of `input`, hashed with `md`, which is None
+/// exactly for ML-DSA, which signs the message itself (FIPS 204 §5.3 with the empty context). RSA-PSS uses MGF1
+/// with `md` and a salt of its length (RSA_PSS_SALTLEN_DIGEST). Callers pair the key's type with `md` and
+/// `is_rsa_pss` before asking, and no caller verifies with an Ed25519 key.
+pub fn evp_digest_verify(
+    key: &PeerKey,
+    md: Option<Md>,
+    is_rsa_pss: bool,
+    signature: &[u8],
+    input: &[u8],
+) -> bool {
+    let digest = md.map(|md| md.hash(input));
+    match (key, md, digest.as_deref()) {
         (PeerKey::Rsa(rsa), Some(md), Some(hashed)) => {
-            let ok = if alg.is_rsa_pss {
+            let ok = if is_rsa_pss {
                 match md {
+                    Md::Sha1 => {
+                        rsa.verify(rsa::Pss::<sha1::Sha1>::new_with_salt(20), hashed, signature)
+                    }
                     Md::Sha256 => rsa.verify(
                         rsa::Pss::<sha2::Sha256>::new_with_salt(32),
                         hashed,
@@ -540,6 +567,10 @@ pub fn ssl_public_key_verify(
                 }
             } else {
                 let scheme = match md {
+                    Md::Sha1 => rsa::Pkcs1v15Sign {
+                        hash_len: Some(md.size()),
+                        prefix: SHA1_DIGEST_INFO_PREFIX.into(),
+                    },
                     Md::Sha256 => rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
                     Md::Sha384 => rsa::Pkcs1v15Sign::new::<sha2::Sha384>(),
                     Md::Sha512 => rsa::Pkcs1v15Sign::new::<sha2::Sha512>(),
@@ -552,7 +583,7 @@ pub fn ssl_public_key_verify(
             PeerKey::EcP256(..) | PeerKey::EcP384(..) | PeerKey::EcP521(..),
             Some(_),
             Some(hashed),
-        ) => {
+        ) if !is_rsa_pss => {
             let Some((r, s)) = ecdsa_sig_parse(signature) else {
                 return false;
             };
@@ -563,10 +594,10 @@ pub fn ssl_public_key_verify(
                 _ => unreachable!("matched as an EC key"),
             }
         }
-        (PeerKey::MlDsa44(k), None, None) => ml_dsa_verify(k, signature, input),
-        (PeerKey::MlDsa65(k), None, None) => ml_dsa_verify(k, signature, input),
-        (PeerKey::MlDsa87(k), None, None) => ml_dsa_verify(k, signature, input),
-        _ => unreachable!("ssl_pkey_supports_algorithm matched {sigalg:#06x} to the key's type"),
+        (PeerKey::MlDsa44(k), None, None) if !is_rsa_pss => ml_dsa_verify(k, signature, input),
+        (PeerKey::MlDsa65(k), None, None) if !is_rsa_pss => ml_dsa_verify(k, signature, input),
+        (PeerKey::MlDsa87(k), None, None) if !is_rsa_pss => ml_dsa_verify(k, signature, input),
+        _ => unreachable!("a caller paired {md:?} (PSS {is_rsa_pss}) with a key it does not fit"),
     }
 }
 

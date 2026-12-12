@@ -126,3 +126,10 @@ path = "fuzz_targets/parsed_certificate.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "verify_signed_data"
+path = "fuzz_targets/verify_signed_data.rs"
+test = false
+doc = false
+bench = false
