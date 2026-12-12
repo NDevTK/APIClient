@@ -1,4 +1,5 @@
-//! BoringSSL pki/path_builder_unittest.cc at b780f192, case for case: PathBuilderMultiRootTest. Each test
+//! BoringSSL pki/path_builder_unittest.cc at b780f192, case for case: PathBuilderMultiRootTest and
+//! PathBuilderKeyRolloverTest, PathBuilderDistrustTest and PathBuilderCheckPathAfterVerificationTest. Each test
 //! reads its certificates from pki/testdata/path_builder_unittest.
 //!
 //! BoringSSL's delegates derive from SimplePathBuilderDelegate and override single methods; here one
@@ -11,7 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::task::Poll;
 
-use super::cert_errors::CertErrors;
+use super::cert_error_id::CertErrorId;
+use super::cert_errors::{CertErrors, Severity};
 use super::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest, GetNextResult};
 use super::cert_issuer_source_static::CertIssuerSourceStatic;
 use super::certificate_policies::ANY_POLICY_OID;
@@ -25,8 +27,12 @@ use super::path_builder::{
 };
 use super::signature_algorithm::SignatureAlgorithm;
 use super::simple_path_builder_delegate::{DigestPolicy, SimplePathBuilderDelegate};
-use super::test_helpers::{read_cert_from_file, read_test_data_from_pem_file, required};
-use super::trust_store::MtcAnchor;
+use super::test_helpers::{
+    VerifyCertChainTest, read_cert_from_file, read_test_data_from_pem_file,
+    read_verify_cert_chain_test_from_file, required,
+};
+use super::trust_store::{MtcAnchor, TrustStore};
+use super::trust_store_collection::TrustStoreCollection;
 use super::trust_store_in_memory::TrustStoreInMemory;
 use super::verify_certificate_chain::{
     InitialAnyPolicyInhibit, InitialExplicitPolicy, InitialPolicyMappingInhibit, KeyPurpose,
@@ -283,8 +289,8 @@ impl MultiRoot {
 /// A builder with the fixtures' policy inputs: any policy, every initial flag false, any EKU.
 fn builder<'a>(
     target: &Arc<ParsedCertificate>,
-    trust_store: &'a mut TrustStoreInMemory,
-    delegate: &'a mut TestPathBuilderDelegate,
+    trust_store: &'a mut dyn TrustStore,
+    delegate: &'a mut dyn CertPathBuilderDelegate,
     time: GeneralizedTime,
 ) -> CertPathBuilder<'a> {
     CertPathBuilder::new(
@@ -887,4 +893,821 @@ fn test_pre_certificate() {
             .to_debug_string(&result2.paths[0].certs)
     );
     assert_code(&result2, StatusCode::PathVerified);
+}
+
+/// PathBuilderKeyRolloverTest's fixture, from the key-rollover .test files, at oldchain.test's time.
+struct KeyRollover {
+    target: Arc<ParsedCertificate>,
+    oldintermediate: Arc<ParsedCertificate>,
+    newintermediate: Arc<ParsedCertificate>,
+    oldroot: Arc<ParsedCertificate>,
+    newroot: Arc<ParsedCertificate>,
+    newrootrollover: Arc<ParsedCertificate>,
+    delegate: TestPathBuilderDelegate,
+    time: GeneralizedTime,
+}
+
+impl KeyRollover {
+    fn set_up() -> Self {
+        let old = read_verify_cert_chain_test_from_file(
+            "testdata/verify_certificate_chain_unittest/key-rollover/oldchain.test",
+        );
+        assert_eq!(3, old.chain.len());
+        let long = read_verify_cert_chain_test_from_file(
+            "testdata/verify_certificate_chain_unittest/key-rollover/longrolloverchain.test",
+        );
+        assert_eq!(5, long.chain.len());
+        Self {
+            target: old.chain[0].clone(),
+            oldintermediate: old.chain[1].clone(),
+            oldroot: old.chain[2].clone(),
+            newintermediate: long.chain[1].clone(),
+            newroot: long.chain[2].clone(),
+            newrootrollover: long.chain[3].clone(),
+            // SimplePathBuilderDelegate(1024, kWeakAllowSha1), which TestPathBuilderDelegate is unconfigured.
+            delegate: TestPathBuilderDelegate::base(),
+            time: old.time,
+        }
+    }
+}
+
+/// Only the old root is trusted; the new intermediate reaches it through the rollover certificate.
+#[test]
+fn test_rollover_only_old_root_trusted() {
+    let mut t = KeyRollover::set_up();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.oldroot.clone());
+    let mut sync_certs = CertIssuerSourceStatic::new();
+    sync_certs.add_cert(t.newintermediate.clone());
+    sync_certs.add_cert(t.newrootrollover.clone());
+    let mut path_builder = builder(&t.target, &mut trust_store, &mut t.delegate, t.time);
+    path_builder.add_cert_issuer_source(Box::new(&mut sync_certs));
+    let result = run(&mut path_builder);
+    assert!(result.has_valid_path());
+    assert_eq!(1, result.paths.len());
+    assert_eq!(0, result.best_result_index);
+    assert!(result.paths[0].is_valid());
+    certs_eq(
+        &result.paths[0].certs,
+        &[
+            &t.target,
+            &t.newintermediate,
+            &t.newrootrollover,
+            &t.oldroot,
+        ],
+    );
+    assert_code(&result, StatusCode::PathVerified);
+}
+
+/// Both roots trusted: the newer intermediate sorts first and reaches the new root directly.
+#[test]
+fn test_rollover_both_roots_trusted() {
+    let mut t = KeyRollover::set_up();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.oldroot.clone());
+    trust_store.add_trust_anchor(t.newroot.clone());
+    let mut sync_certs = CertIssuerSourceStatic::new();
+    sync_certs.add_cert(t.oldintermediate.clone());
+    sync_certs.add_cert(t.newintermediate.clone());
+    sync_certs.add_cert(t.newrootrollover.clone());
+    let mut path_builder = builder(&t.target, &mut trust_store, &mut t.delegate, t.time);
+    path_builder.add_cert_issuer_source(Box::new(&mut sync_certs));
+    let result = run(&mut path_builder);
+    assert!(result.has_valid_path());
+    assert_eq!(1, result.paths.len());
+    assert!(result.paths[0].is_valid());
+    certs_eq(
+        &result.paths[0].certs,
+        &[&t.target, &t.newintermediate, &t.newroot],
+    );
+    assert_code(&result, StatusCode::PathVerified);
+}
+
+/// No anchor matches and there are no sources: a partial path of the target alone.
+#[test]
+fn test_anchors_no_match_and_no_issuer_sources() {
+    let mut t = KeyRollover::set_up();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.newroot.clone());
+    let result = run(&mut builder(
+        &t.target,
+        &mut trust_store,
+        &mut t.delegate,
+        t.time,
+    ));
+    assert!(!result.has_valid_path());
+    assert_eq!(1, result.paths.len());
+    assert!(!result.paths[0].is_valid());
+    certs_eq(&result.paths[0].certs, &[&t.target]);
+    assert_code(&result, StatusCode::PathNotFound);
+}
+
+/// The loop checker ends each path: newroot and newrootrollover share subject and key, so neither issues the
+/// other on a path holding it.
+#[test]
+fn test_returns_partial_path_ended_by_loop_checker() {
+    let mut t = KeyRollover::set_up();
+    let mut trust_store = TrustStoreInMemory::new();
+    let mut sync_certs = CertIssuerSourceStatic::new();
+    sync_certs.add_cert(t.newintermediate.clone());
+    sync_certs.add_cert(t.newroot.clone());
+    let mut rollover_certs = CertIssuerSourceStatic::new();
+    rollover_certs.add_cert(t.newrootrollover.clone());
+    let mut path_builder = builder(&t.target, &mut trust_store, &mut t.delegate, t.time);
+    path_builder.add_cert_issuer_source(Box::new(&mut sync_certs));
+    path_builder.add_cert_issuer_source(Box::new(&mut rollover_certs));
+    let result = run(&mut path_builder);
+    assert!(!result.has_valid_path());
+    assert_eq!(2, result.paths.len());
+    for (path, root) in result.paths.iter().zip([&t.newroot, &t.newrootrollover]) {
+        assert!(!path.is_valid());
+        certs_eq(&path.certs, &[&t.target, &t.newintermediate, root]);
+        assert!(path.errors.contains_error(&cert_errors::NO_ISSUERS_FOUND));
+    }
+    assert_code(&result, StatusCode::PathNotFound);
+}
+
+/// Two anchors with the old intermediate's issuer name, in two stores of a collection: only one verifies.
+#[test]
+fn test_multiple_root_matches_only_one_works() {
+    let mut t = KeyRollover::set_up();
+    let mut trust_store1 = TrustStoreInMemory::new();
+    let mut trust_store2 = TrustStoreInMemory::new();
+    trust_store1.add_trust_anchor(t.newroot.clone());
+    trust_store2.add_trust_anchor(t.oldroot.clone());
+    let mut trust_store_collection = TrustStoreCollection::new();
+    trust_store_collection.add_trust_store(&mut trust_store1);
+    trust_store_collection.add_trust_store(&mut trust_store2);
+    let mut sync_certs = CertIssuerSourceStatic::new();
+    sync_certs.add_cert(t.oldintermediate.clone());
+    let mut path_builder = builder(
+        &t.target,
+        &mut trust_store_collection,
+        &mut t.delegate,
+        t.time,
+    );
+    path_builder.add_cert_issuer_source(Box::new(&mut sync_certs));
+    let result = run(&mut path_builder);
+    assert!(result.has_valid_path());
+    assert_eq!(1, result.paths.len());
+    let path = &result.paths[result.best_result_index];
+    assert!(path.is_valid());
+    certs_eq(&path.certs, &[&t.target, &t.oldintermediate, &t.oldroot]);
+    assert_code(&result, StatusCode::PathVerified);
+}
+
+/// Two failing paths through the newer certificates come first, then the rollover one verifies.
+#[test]
+fn test_rollover_long_chain() {
+    let mut t = KeyRollover::set_up();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.oldroot.clone());
+    let mut sync_certs = CertIssuerSourceStatic::new();
+    sync_certs.add_cert(t.newintermediate.clone());
+    sync_certs.add_cert(t.newroot.clone());
+    let mut async_certs = AsyncCertIssuerSourceStatic::default();
+    async_certs.add_cert(t.newrootrollover.clone());
+    let mut path_builder = builder(&t.target, &mut trust_store, &mut t.delegate, t.time);
+    path_builder.add_cert_issuer_source(Box::new(&mut sync_certs));
+    path_builder.add_cert_issuer_source(Box::new(&mut async_certs));
+    let result = run(&mut path_builder);
+    assert!(result.has_valid_path());
+    assert_eq!(3, result.paths.len());
+    assert!(!result.paths[0].is_valid());
+    certs_eq(
+        &result.paths[0].certs,
+        &[&t.target, &t.newintermediate, &t.newroot, &t.oldroot],
+    );
+    assert!(!result.paths[1].is_valid());
+    certs_eq(
+        &result.paths[1].certs,
+        &[&t.target, &t.newintermediate, &t.oldroot],
+    );
+    assert_eq!(2, result.best_result_index);
+    assert!(result.paths[2].is_valid());
+    certs_eq(
+        &result.paths[2].certs,
+        &[
+            &t.target,
+            &t.newintermediate,
+            &t.newrootrollover,
+            &t.oldroot,
+        ],
+    );
+    assert_code(&result, StatusCode::PathVerified);
+}
+
+/// Checks the explored paths of ExploreAllPathsWithIterationLimit and ExplorePathsWithPathLimit: valid through
+/// newroot, invalid to oldroot, valid through oldintermediate, invalid to newroot.
+fn check_explored_paths(t: &KeyRollover, result: &CertPathBuilderResult, num_paths: usize) {
+    let expected: [(bool, [&Arc<ParsedCertificate>; 3]); 4] = [
+        (true, [&t.target, &t.newintermediate, &t.newroot]),
+        (false, [&t.target, &t.newintermediate, &t.oldroot]),
+        (true, [&t.target, &t.oldintermediate, &t.oldroot]),
+        (false, [&t.target, &t.oldintermediate, &t.newroot]),
+    ];
+    for (path, (valid, certs)) in result.paths.iter().zip(&expected).take(num_paths) {
+        assert_eq!(*valid, path.is_valid());
+        certs_eq(&path.certs, certs);
+        assert_eq!(3, result.max_depth_seen);
+    }
+}
+
+#[test]
+fn explore_all_paths_with_iteration_limit() {
+    let mut t = KeyRollover::set_up();
+    let expectations: [(u32, usize, Vec<&Arc<ParsedCertificate>>); 8] = [
+        (0, 4, vec![]),
+        (1, 0, vec![&t.target, &t.newintermediate]),
+        (2, 1, vec![&t.target, &t.newintermediate]),
+        (3, 2, vec![&t.target, &t.newintermediate]),
+        (4, 2, vec![&t.target]),
+        (5, 2, vec![&t.target, &t.oldintermediate]),
+        (6, 3, vec![&t.target, &t.oldintermediate]),
+        (7, 4, vec![&t.target, &t.oldintermediate]),
+    ];
+    let expectations: Vec<(u32, usize, ParsedCertificateList)> = expectations
+        .into_iter()
+        .map(|(l, n, p)| (l, n, p.into_iter().cloned().collect()))
+        .collect();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.oldroot.clone());
+    trust_store.add_trust_anchor(t.newroot.clone());
+    let mut sync_certs = CertIssuerSourceStatic::new();
+    sync_certs.add_cert(t.oldintermediate.clone());
+    sync_certs.add_cert(t.newintermediate.clone());
+    for (iteration_limit, expected_num_paths, partial_path) in &expectations {
+        let mut path_builder = builder(&t.target, &mut trust_store, &mut t.delegate, t.time);
+        path_builder.add_cert_issuer_source(Box::new(&mut sync_certs));
+        path_builder.set_explore_all_paths(true);
+        path_builder.set_iteration_limit(*iteration_limit);
+        let result = run(&mut path_builder);
+        drop(path_builder);
+        assert_eq!(
+            *expected_num_paths > 0,
+            result.has_valid_path(),
+            "{iteration_limit}"
+        );
+        if *expected_num_paths > 0 {
+            assert_code(&result, StatusCode::PathVerified);
+        } else {
+            assert_code(&result, StatusCode::PathIterationCountExceeded);
+        }
+        if partial_path.is_empty() {
+            assert_eq!(*expected_num_paths, result.paths.len());
+        } else {
+            assert_eq!(1 + expected_num_paths, result.paths.len());
+            let path = result.paths.last().expect("a partial path");
+            assert!(!path.is_valid());
+            let expected: Vec<&Arc<ParsedCertificate>> = partial_path.iter().collect();
+            certs_eq(&path.certs, &expected);
+            assert!(
+                path.errors
+                    .contains_error(&cert_errors::ITERATION_LIMIT_EXCEEDED)
+            );
+        }
+        check_explored_paths(&t, &result, *expected_num_paths);
+    }
+}
+
+#[test]
+fn explore_paths_with_path_limit() {
+    let mut t = KeyRollover::set_up();
+    // (valid_path_limit, expected_num_paths): no limit builds three valid paths and one partial.
+    let expectations = [(0, 4), (1, 1), (2, 3), (3, 4), (4, 4), (5, 4)];
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.oldroot.clone());
+    trust_store.add_trust_anchor(t.newroot.clone());
+    let mut sync_certs = CertIssuerSourceStatic::new();
+    sync_certs.add_cert(t.oldintermediate.clone());
+    sync_certs.add_cert(t.newintermediate.clone());
+    for (valid_path_limit, expected_num_paths) in expectations {
+        let mut path_builder = builder(&t.target, &mut trust_store, &mut t.delegate, t.time);
+        path_builder.add_cert_issuer_source(Box::new(&mut sync_certs));
+        path_builder.set_valid_path_limit(valid_path_limit);
+        let result = run(&mut path_builder);
+        drop(path_builder);
+        assert!(result.has_valid_path());
+        assert_eq!(expected_num_paths, result.paths.len(), "{valid_path_limit}");
+        check_explored_paths(&t, &result, result.paths.len());
+        assert_code(&result, StatusCode::PathVerified);
+    }
+}
+
+/// A target that is itself an anchor is taken as unspecified, and finds no issuer.
+#[test]
+fn test_end_entity_is_trust_root() {
+    let mut t = KeyRollover::set_up();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.newintermediate.clone());
+    let result = run(&mut builder(
+        &t.newintermediate,
+        &mut trust_store,
+        &mut t.delegate,
+        t.time,
+    ));
+    assert!(!result.has_valid_path());
+    assert_code(&result, StatusCode::PathNotFound);
+}
+
+/// newroot as the target, whose name and key the intermediate newrootrollover shares: the loop checker does not
+/// stop it, and its signature fails.
+#[test]
+fn test_end_entity_has_same_name_and_spki_as_intermediate() {
+    let mut t = KeyRollover::set_up();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.oldroot.clone());
+    let mut sync_certs = CertIssuerSourceStatic::new();
+    sync_certs.add_cert(t.newrootrollover.clone());
+    let mut path_builder = builder(&t.newroot, &mut trust_store, &mut t.delegate, t.time);
+    path_builder.add_cert_issuer_source(Box::new(&mut sync_certs));
+    let result = run(&mut path_builder);
+    assert!(!result.has_valid_path());
+    assert_code(&result, StatusCode::CertificateInvalidSignature);
+}
+
+/// newroot as the target with newrootrollover, sharing its name and key, as the anchor.
+#[test]
+fn test_end_entity_has_same_name_and_spki_as_trust_anchor() {
+    let mut t = KeyRollover::set_up();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.newrootrollover.clone());
+    let result = run(&mut builder(
+        &t.newroot,
+        &mut trust_store,
+        &mut t.delegate,
+        t.time,
+    ));
+    assert!(result.has_valid_path());
+    let best_result = result.get_best_valid_path().expect("a valid path");
+    assert!(best_result.is_valid());
+    certs_eq(&best_result.certs, &[&t.newroot, &t.newrootrollover]);
+    assert_code(&result, StatusCode::PathVerified);
+}
+
+/// The same intermediate from two sources, as two objects, is tried once.
+#[test]
+fn test_duplicate_intermediates() {
+    let mut t = KeyRollover::set_up();
+    let oldintermediate_dupe = ParsedCertificate::create(
+        Arc::from(t.oldintermediate.der_cert()),
+        &ParseCertificateOptions::default(),
+        &mut CertErrors::new(),
+    )
+    .expect("parses");
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.newroot.clone());
+    let mut sync_certs1 = CertIssuerSourceStatic::new();
+    sync_certs1.add_cert(t.oldintermediate.clone());
+    let mut sync_certs2 = CertIssuerSourceStatic::new();
+    sync_certs2.add_cert(oldintermediate_dupe);
+    let mut async_certs = AsyncCertIssuerSourceStatic::default();
+    async_certs.add_cert(t.newintermediate.clone());
+    let mut path_builder = builder(&t.target, &mut trust_store, &mut t.delegate, t.time);
+    path_builder.add_cert_issuer_source(Box::new(&mut sync_certs1));
+    path_builder.add_cert_issuer_source(Box::new(&mut sync_certs2));
+    path_builder.add_cert_issuer_source(Box::new(&mut async_certs));
+    let result = run(&mut path_builder);
+    assert!(result.has_valid_path());
+    assert_eq!(2, result.paths.len());
+    let path0 = &result.paths[0];
+    assert!(!path0.is_valid());
+    assert_eq!(3, path0.certs.len());
+    assert!(Arc::ptr_eq(&t.target, &path0.certs[0]));
+    assert_eq!(t.oldintermediate.der_cert(), path0.certs[1].der_cert());
+    assert!(Arc::ptr_eq(&t.newroot, &path0.certs[2]));
+    assert_eq!(1, result.best_result_index);
+    assert!(result.paths[1].is_valid());
+    certs_eq(
+        &result.paths[1].certs,
+        &[&t.target, &t.newintermediate, &t.newroot],
+    );
+    assert_code(&result, StatusCode::PathVerified);
+}
+
+/// The anchor, also supplied as an intermediate as another object, is not tried again as an intermediate.
+#[test]
+fn test_duplicate_intermediate_and_root() {
+    let mut t = KeyRollover::set_up();
+    let newroot_dupe = ParsedCertificate::create(
+        Arc::from(t.newroot.der_cert()),
+        &ParseCertificateOptions::default(),
+        &mut CertErrors::new(),
+    )
+    .expect("parses");
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.newroot.clone());
+    let mut sync_certs = CertIssuerSourceStatic::new();
+    sync_certs.add_cert(t.oldintermediate.clone());
+    sync_certs.add_cert(newroot_dupe);
+    let mut path_builder = builder(&t.target, &mut trust_store, &mut t.delegate, t.time);
+    path_builder.add_cert_issuer_source(Box::new(&mut sync_certs));
+    let result = run(&mut path_builder);
+    assert!(!result.has_valid_path());
+    assert_eq!(1, result.paths.len());
+    let path = &result.paths[0];
+    assert!(!path.is_valid());
+    assert_eq!(3, path.certs.len());
+    assert!(Arc::ptr_eq(&t.target, &path.certs[0]));
+    assert!(Arc::ptr_eq(&t.oldintermediate, &path.certs[1]));
+    assert_eq!(t.newroot.der_cert(), path.certs[2].der_cert());
+    assert_code(&result, StatusCode::CertificateInvalidSignature);
+}
+
+/// MockCertIssuerSourceRequest under StrictMock: each get_next answers the next scripted batch; a call past the
+/// script is unexpected.
+struct MockCertIssuerSourceRequest {
+    batches: std::vec::IntoIter<Arc<ParsedCertificate>>,
+}
+
+impl CertIssuerSourceRequest for MockCertIssuerSourceRequest {
+    fn get_next(&mut self, issuers: &mut ParsedCertificateList) -> GetNextResult {
+        issuers.push(
+            self.batches
+                .next()
+                .expect("GetNext called past its expectations"),
+        );
+        GetNextResult::Ready
+    }
+}
+
+/// MockCertIssuerSource under StrictMock: records each call with its certificate, finds nothing synchronously,
+/// and hands its one request to the asynchronous lookup of `request_for`, answering None to any other.
+struct MockCertIssuerSource {
+    /// Each call with the DER of the certificate it was asked about.
+    calls: Vec<(&'static str, Vec<u8>)>,
+    request_for: Arc<ParsedCertificate>,
+    request: Option<Box<dyn CertIssuerSourceRequest>>,
+}
+
+impl CertIssuerSource for MockCertIssuerSource {
+    fn sync_get_issuers_of(
+        &mut self,
+        cert: &ParsedCertificate,
+        _issuers: &mut ParsedCertificateList,
+    ) {
+        self.calls
+            .push(("SyncGetIssuersOf", cert.der_cert().to_vec()));
+    }
+
+    fn async_get_issuers_of(
+        &mut self,
+        cert: &ParsedCertificate,
+    ) -> Option<Box<dyn CertIssuerSourceRequest>> {
+        self.calls
+            .push(("AsyncGetIssuersOf", cert.der_cert().to_vec()));
+        if std::ptr::eq(cert, &*self.request_for) {
+            return Some(
+                self.request
+                    .take()
+                    .expect("one asynchronous lookup of the target"),
+            );
+        }
+        None
+    }
+}
+
+/// TestMultipleAsyncIssuersFromSingleSource and TestDuplicateAsyncIntermediates: the target's request answers
+/// `batches`; the calls the source sees, in order, are those the StrictMock expectations allow, which also
+/// shows the builder asks nothing it should not (no asynchronous lookup of newintermediate, whose issuer the
+/// trust store answers).
+fn multiple_async_batches(t: &mut KeyRollover, batches: Vec<Arc<ParsedCertificate>>) {
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(t.newroot.clone());
+    let mut cert_issuer_source = MockCertIssuerSource {
+        calls: Vec::new(),
+        request_for: t.target.clone(),
+        request: Some(Box::new(MockCertIssuerSourceRequest {
+            batches: batches.into_iter(),
+        })),
+    };
+    let mut path_builder = builder(&t.target, &mut trust_store, &mut t.delegate, t.time);
+    path_builder.add_cert_issuer_source(Box::new(&mut cert_issuer_source));
+    let result = run(&mut path_builder);
+    drop(path_builder);
+    let calls: Vec<(&str, &[u8])> = cert_issuer_source
+        .calls
+        .iter()
+        .map(|(call, der)| (*call, der.as_slice()))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("SyncGetIssuersOf", t.target.der_cert()),
+            ("AsyncGetIssuersOf", t.target.der_cert()),
+            ("SyncGetIssuersOf", t.oldintermediate.der_cert()),
+            ("AsyncGetIssuersOf", t.oldintermediate.der_cert()),
+            ("SyncGetIssuersOf", t.newintermediate.der_cert()),
+        ]
+    );
+    assert!(result.has_valid_path());
+    assert_eq!(2, result.paths.len());
+    // target <- oldintermediate <- newroot fails: oldroot signed oldintermediate.
+    assert!(!result.paths[0].is_valid());
+    certs_eq(
+        &result.paths[0].certs,
+        &[&t.target, &t.oldintermediate, &t.newroot],
+    );
+    // The last batch gives target <- newintermediate <- newroot.
+    assert!(result.paths[1].is_valid());
+    certs_eq(
+        &result.paths[1].certs,
+        &[&t.target, &t.newintermediate, &t.newroot],
+    );
+    assert_code(&result, StatusCode::PathVerified);
+}
+
+/// One source answering in two asynchronous batches.
+#[test]
+fn test_multiple_async_issuers_from_single_source() {
+    let mut t = KeyRollover::set_up();
+    let batches = vec![t.oldintermediate.clone(), t.newintermediate.clone()];
+    multiple_async_batches(&mut t, batches);
+}
+
+/// The same intermediate twice, as another object, from a request: it is tried once.
+#[test]
+fn test_duplicate_async_intermediates() {
+    let mut t = KeyRollover::set_up();
+    let oldintermediate_dupe = ParsedCertificate::create(
+        Arc::from(t.oldintermediate.der_cert()),
+        &ParseCertificateOptions::default(),
+        &mut CertErrors::new(),
+    )
+    .expect("parses");
+    let batches = vec![
+        t.oldintermediate.clone(),
+        oldintermediate_dupe,
+        t.newintermediate.clone(),
+    ];
+    multiple_async_batches(&mut t, batches);
+}
+
+/// PathBuilderSimpleChainTest's fixture: target-and-intermediate/main.test.
+fn simple_chain() -> VerifyCertChainTest {
+    let test = read_verify_cert_chain_test_from_file(
+        "testdata/verify_certificate_chain_unittest/target-and-intermediate/main.test",
+    );
+    assert_eq!(3, test.chain.len());
+    test
+}
+
+/// RunPathBuilder: the chain's target with its intermediate from a static source, the root trusted unless it is
+/// `distrusted_cert`, which is distrusted; `delegate`, or SimplePathBuilderDelegate(1024, kWeakAllowSha1).
+fn run_simple_chain(
+    test: &VerifyCertChainTest,
+    distrusted_cert: Option<&Arc<ParsedCertificate>>,
+    delegate: Option<&mut TestPathBuilderDelegate>,
+) -> CertPathBuilderResult {
+    let root = test.chain.last().expect("three certificates");
+    let mut trust_store = TrustStoreInMemory::new();
+    if !distrusted_cert.is_some_and(|d| Arc::ptr_eq(d, root)) {
+        trust_store.add_trust_anchor(root.clone());
+    }
+    if let Some(distrusted_cert) = distrusted_cert {
+        trust_store.add_distrusted_certificate_for_test(distrusted_cert.clone());
+    }
+    let mut intermediates = CertIssuerSourceStatic::new();
+    intermediates.add_cert(test.chain[1].clone());
+    let mut default_delegate = TestPathBuilderDelegate::base();
+    let delegate = delegate.unwrap_or(&mut default_delegate);
+    let mut path_builder = builder(&test.chain[0], &mut trust_store, delegate, test.time);
+    path_builder.add_cert_issuer_source(Box::new(&mut intermediates));
+    run(&mut path_builder)
+}
+
+/// PathBuilderDistrustTest.TargetIntermediateRoot: building fails when the target, intermediate or root is
+/// distrusted, stopping at it. (BoringSSL calls ContainsError(kDistrustedByTrustStore) there without checking
+/// the answer; so does this port, which checks only the high-severity error.)
+#[test]
+fn distrust_target_intermediate_root() {
+    let test = simple_chain();
+    // Control: nothing distrusted builds the chain read from the file.
+    let result = run_simple_chain(&test, None, None);
+    assert!(result.has_valid_path());
+    let expected: Vec<&Arc<ParsedCertificate>> = test.chain.iter().collect();
+    certs_eq(&result.get_best_valid_path().unwrap().certs, &expected);
+    for blocked in 0..3 {
+        let result = run_simple_chain(&test, Some(&test.chain[blocked]), None);
+        assert!(!result.has_valid_path());
+        assert!(result.best_result_index < result.paths.len());
+        let best_path = &result.paths[result.best_result_index];
+        // The chain stops at the blocked certificate.
+        certs_eq(&best_path.certs, &expected[..=blocked]);
+        assert!(best_path.errors.contains_high_severity_errors());
+    }
+}
+
+/// PathBuilderCheckPathAfterVerificationTest.NoOpToValidPath: the hook is called once.
+#[test]
+fn check_path_no_op_to_valid_path() {
+    let test = simple_chain();
+    let mut delegate = TestPathBuilderDelegate::base();
+    let result = run_simple_chain(&test, None, Some(&mut delegate));
+    assert_eq!(1, delegate.check_path_calls);
+    assert!(result.has_valid_path());
+}
+
+static WARNING_FROM_DELEGATE: CertErrorId = CertErrorId::new("Warning from delegate");
+static ERROR_FROM_DELEGATE: CertErrorId = CertErrorId::new("Error from delegate");
+
+/// AddWarningPathBuilderDelegate: a warning on certificate 1.
+fn add_warning_delegate() -> TestPathBuilderDelegate {
+    let mut delegate = TestPathBuilderDelegate::base();
+    delegate.check_path = Some(Box::new(|path: &mut CertPathBuilderResultPath| {
+        path.errors
+            .get_errors_for_cert(1)
+            .add_warning(&WARNING_FROM_DELEGATE);
+    }));
+    delegate
+}
+
+#[test]
+fn check_path_adds_warning_to_valid_path() {
+    let test = simple_chain();
+    let mut delegate = add_warning_delegate();
+    let result = run_simple_chain(&test, None, Some(&mut delegate));
+    assert!(result.has_valid_path());
+    let cert1_errors = result
+        .get_best_valid_path()
+        .unwrap()
+        .errors
+        .errors_for_cert(1)
+        .expect("certificate 1 has errors");
+    assert!(cert1_errors.contains_error_with_severity(&WARNING_FROM_DELEGATE, Severity::Warning));
+    // A warning does not change the VerifyError.
+    assert_code(&result, StatusCode::PathVerified);
+}
+
+/// TestVerifyErrorMapping: each error id, added to the valid path's certificate 1, maps to its status.
+#[test]
+fn check_path_test_verify_error_mapping() {
+    use StatusCode as S;
+    use cert_errors::*;
+    let all_errors: [(&'static CertErrorId, StatusCode); 39] = [
+        (&INTERNAL_ERROR, S::VerificationFailure),
+        (&VALIDITY_FAILED_NOT_AFTER, S::CertificateExpired),
+        (&VALIDITY_FAILED_NOT_BEFORE, S::CertificateNotYetValid),
+        (&DISTRUSTED_BY_TRUST_STORE, S::PathNotFound),
+        (&SIGNATURE_ALGORITHM_MISMATCH, S::CertificateInvalid),
+        (&CHAIN_IS_EMPTY, S::VerificationFailure),
+        (&UNCONSUMED_CRITICAL_EXTENSION, S::CertificateInvalid),
+        (&KEY_CERT_SIGN_BIT_NOT_SET, S::CertificateInvalid),
+        (&MAX_PATH_LENGTH_VIOLATED, S::PathNotFound),
+        (&BASIC_CONSTRAINTS_INDICATES_NOT_CA, S::CertificateInvalid),
+        (&TARGET_CERT_SHOULD_NOT_BE_CA, S::CertificateInvalid),
+        (&MISSING_BASIC_CONSTRAINTS, S::CertificateInvalid),
+        (&NOT_PERMITTED_BY_NAME_CONSTRAINTS, S::CertificateInvalid),
+        (&TOO_MANY_NAME_CONSTRAINT_CHECKS, S::CertificateInvalid),
+        (&SUBJECT_DOES_NOT_MATCH_ISSUER, S::PathNotFound),
+        (&VERIFY_SIGNED_DATA_FAILED, S::CertificateInvalidSignature),
+        (
+            &SIGNATURE_ALGORITHMS_DIFFERENT_ENCODING,
+            S::CertificateInvalid,
+        ),
+        (&EKU_LACKS_SERVER_AUTH, S::CertificateNoMatchingEku),
+        (
+            &EKU_LACKS_SERVER_AUTH_BUT_HAS_ANY_EKU,
+            S::CertificateNoMatchingEku,
+        ),
+        (&EKU_LACKS_CLIENT_AUTH, S::CertificateNoMatchingEku),
+        (
+            &EKU_LACKS_CLIENT_AUTH_BUT_HAS_ANY_EKU,
+            S::CertificateNoMatchingEku,
+        ),
+        (
+            &EKU_LACKS_CLIENT_AUTH_OR_SERVER_AUTH,
+            S::CertificateNoMatchingEku,
+        ),
+        (&EKU_HAS_PROHIBITED_OCSP_SIGNING, S::CertificateInvalid),
+        (&EKU_HAS_PROHIBITED_TIME_STAMPING, S::CertificateInvalid),
+        (&EKU_HAS_PROHIBITED_CODE_SIGNING, S::CertificateInvalid),
+        (&EKU_NOT_PRESENT, S::CertificateInvalid),
+        (&CERT_IS_NOT_TRUST_ANCHOR, S::PathNotFound),
+        (&NO_VALID_POLICY, S::CertificateInvalid),
+        (&POLICY_MAPPING_ANY_POLICY, S::CertificateInvalid),
+        (&FAILED_PARSING_SPKI, S::CertificateInvalid),
+        (
+            &UNACCEPTABLE_SIGNATURE_ALGORITHM,
+            S::CertificateUnsupportedSignatureAlgorithm,
+        ),
+        (&UNACCEPTABLE_PUBLIC_KEY, S::CertificateUnsupportedKey),
+        (&CERTIFICATE_REVOKED, S::CertificateRevoked),
+        (
+            &NO_REVOCATION_MECHANISM,
+            S::CertificateNoRevocationMechanism,
+        ),
+        (
+            &UNABLE_TO_CHECK_REVOCATION,
+            S::CertificateUnableToCheckRevocation,
+        ),
+        (&NO_ISSUERS_FOUND, S::PathNotFound),
+        (&DEADLINE_EXCEEDED, S::PathDeadlineExceeded),
+        (&ITERATION_LIMIT_EXCEEDED, S::PathIterationCountExceeded),
+        (&DEPTH_LIMIT_EXCEEDED, S::PathDepthLimitReached),
+    ];
+    let test = simple_chain();
+    for (internal_error, code) in all_errors {
+        let mut delegate = add_warning_delegate();
+        let mut result = run_simple_chain(&test, None, Some(&mut delegate));
+        assert!(result.has_valid_path());
+        let best = result.best_result_index;
+        result.paths[best]
+            .errors
+            .get_errors_for_cert(1)
+            .add_error(internal_error);
+        assert_code(&result, code);
+    }
+}
+
+#[test]
+fn check_path_test_verify_error_multiple_mapping() {
+    let test = simple_chain();
+    let mut delegate = add_warning_delegate();
+    let mut result = run_simple_chain(&test, None, Some(&mut delegate));
+    assert!(result.has_valid_path());
+    let best = result.best_result_index;
+    let errors = result.paths[best].errors.get_errors_for_cert(1);
+    errors.add_error(&cert_errors::EKU_NOT_PRESENT);
+    errors.add_error(&cert_errors::NO_VALID_POLICY);
+    assert_code(&result, StatusCode::PathMultipleErrors);
+}
+
+/// AddErrorPathBuilderDelegate: an error on certificate 2 fails the path, as CERTIFICATE_INVALID.
+#[test]
+fn check_path_adds_error_to_valid_path() {
+    let test = simple_chain();
+    let mut delegate = TestPathBuilderDelegate::base();
+    delegate.check_path = Some(Box::new(|path: &mut CertPathBuilderResultPath| {
+        path.errors
+            .get_errors_for_cert(2)
+            .add_error(&ERROR_FROM_DELEGATE);
+    }));
+    let result = run_simple_chain(&test, None, Some(&mut delegate));
+    assert!(!result.has_valid_path());
+    assert!(result.best_result_index < result.paths.len());
+    let failed_path = &result.paths[result.best_result_index];
+    let cert2_errors = failed_path
+        .errors
+        .errors_for_cert(2)
+        .expect("certificate 2 has errors");
+    assert!(cert2_errors.contains_error(&ERROR_FROM_DELEGATE));
+    assert_code(&result, StatusCode::CertificateInvalid);
+}
+
+/// AddOtherErrorPathBuilderDelegate: an error not tied to a certificate maps to VERIFICATION_FAILURE.
+#[test]
+fn check_path_adds_error_to_other_errors() {
+    let test = simple_chain();
+    let mut delegate = TestPathBuilderDelegate::base();
+    delegate.check_path = Some(Box::new(|path: &mut CertPathBuilderResultPath| {
+        path.errors
+            .get_other_errors()
+            .add_error(&ERROR_FROM_DELEGATE);
+    }));
+    let result = run_simple_chain(&test, None, Some(&mut delegate));
+    assert!(!result.has_valid_path());
+    assert!(result.best_result_index < result.paths.len());
+    let failed_path = &result.paths[result.best_result_index];
+    assert!(
+        failed_path
+            .errors
+            .other_errors()
+            .contains_error(&ERROR_FROM_DELEGATE)
+    );
+    assert_code(&result, StatusCode::VerificationFailure);
+}
+
+/// The hook is called once on a path already invalid: the intermediate is distrusted.
+#[test]
+fn check_path_noop_to_already_invalid_path() {
+    let test = simple_chain();
+    let mut delegate = TestPathBuilderDelegate::base();
+    let result = run_simple_chain(&test, Some(&test.chain[1]), Some(&mut delegate));
+    assert_eq!(1, delegate.check_path_calls);
+    assert!(!result.has_valid_path());
+    assert_code(&result, StatusCode::PathNotFound);
+}
+
+/// SetsDelegateDataPathBuilderDelegate: the delegate's data rides on the path.
+#[test]
+fn check_path_sets_delegate_data() {
+    struct DelegateData {
+        value: i32,
+    }
+    let test = simple_chain();
+    let mut delegate = TestPathBuilderDelegate::base();
+    delegate.check_path = Some(Box::new(|path: &mut CertPathBuilderResultPath| {
+        path.delegate_data = Some(Box::new(DelegateData { value: 0xB33F }));
+    }));
+    let result = run_simple_chain(&test, None, Some(&mut delegate));
+    assert!(result.has_valid_path());
+    let data = result
+        .get_best_valid_path()
+        .unwrap()
+        .delegate_data
+        .as_ref()
+        .and_then(|d| d.downcast_ref::<DelegateData>())
+        .expect("the delegate set its data");
+    assert_eq!(0xB33F, data.value);
 }
