@@ -197,29 +197,33 @@ static void is_require_no_ratio_floor(lxb_dom_element_t *el)
     DFAILF("%s: css-sizing-3 §5.2.1 floors a replaced box's min-content contribution under a cyclic `width` "
            "by its `min-height` transferred through its preferred aspect ratio, and this box has both. BUILD "
            "the transfer (css-sizing-3 §3.3's box-sizing on each side of the ratio) beside "
-           "used_value_content_width_as_px",
+           "used_value_replaced_contribution_px",
            box_subject(el, nbuf, sizeof nbuf));
 }
 
-/* css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes"' cyclic percentage on a property of a
-   replaced child other than `width`, refused: CSS 2.1 §10.4 and §8.4 resolve it against the containing block's
-   width, which is this walk's output. The property name is passed in so the message, written once and reached
-   from a loop, names it. */
-static void is_require_acyclic(lxb_dom_element_t *el, const char *name)
+/* Whether `name` on `el` is a percentage or a calculation carrying one: in the inline axis of an intrinsic pass,
+   css-sizing-3 §5.2.1's cyclic percentage. */
+static bool is_cyclic(lxb_dom_element_t *el, const char *name)
 {
     CssLength len = css_computed_length(el, name);
 
-    if (len.kind != CSS_LENGTH_PERCENTAGE && len.kind != CSS_LENGTH_CALCULATED) return;
+    return len.kind == CSS_LENGTH_PERCENTAGE || len.kind == CSS_LENGTH_CALCULATED;
+}
+
+/* css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes"' cyclic percentage on a property of a
+   replaced child that no pass below substitutes, refused: CSS 2.1 §8.4 and §10.4 resolve it against the
+   containing block's width, which is this walk's output. The name is passed in so the message names it. */
+static void is_require_acyclic(lxb_dom_element_t *el, const char *name)
+{
+    if (!is_cyclic(el, name)) return;
     DFAILF("css-sizing-3 §5.2.1 \"Intrinsic Contributions of Percentage-Sized Boxes\": this REPLACED child's "
            "`%s` is a percentage or a calculation carrying one, and it resolves against the containing block's "
-           "width, which is the number this walk is computing. §5.2.1 specifies it: a min size, margin or "
-           "padding resolves against zero for both contributions; a `max-width` is treated as its initial "
-           "value for the max-content contribution and resolves against zero for the min-content one. BUILD "
-           "it as a cyclic `width` is built in is_atomic_replaced, through a substituted §10.4 pass: "
-           "used_value_content_width_as_px substitutes only `width`, so give it the limits' substitution, and "
-           "the vertical paddings the ratio arm reads. Not `used_value_content_px`: core/layout/line_box.c, "
-           "core/html/html_image.c and core/frame/viewport.c read it outside any intrinsic pass, where the "
-           "same percentage is not cyclic",
+           "width, which is the number this walk is computing; §5.2.1 resolves a cyclic min size or padding "
+           "against zero for both contributions. BUILD that substitution: a vertical padding in "
+           "used_value_replaced_contribution_px's pass, where the ratio arm reads the vertical surround, and a "
+           "`min-width` as the floor of §5.1's ratio-only sizes. Not `used_value_content_px`: "
+           "core/layout/line_box.c, core/html/html_image.c and core/frame/viewport.c read it outside any "
+           "intrinsic pass, where the same percentage is not cyclic",
            name);
 }
 
@@ -250,36 +254,35 @@ static bool is_replaced_ratio_only_auto(lxb_dom_element_t *el)
    checked they are absolute. */
 static void is_atomic_replaced(TextRunMeasure *m, lxb_dom_element_t *el)
 {
-    /* The four other properties §10.3.2's derivation reads that resolve against the containing block's width.
+    /* The other two properties §10.3.2's derivation reads that resolve against the containing block's width.
        The horizontal edges are the edge entry's; `margin-top`/`margin-bottom` are width-relative too but read
-       by no arm of §10.3.2 or §10.4. `padding-top`/`padding-bottom` are here because the intrinsic-ratio arm
-       reads the used height and its vertical surround. */
-    static const char *const CYCLIC[] = { "min-width", "max-width", "padding-top", "padding-bottom" };
-    CssLength width = css_computed_length(el, "width");
+       by no arm of §10.3.2 or §10.4. `width`, `min-width` and `max-width` are §5.2.1's substitution below. */
+    static const char *const CYCLIC[] = { "padding-top", "padding-bottom" };
+    bool compressed = is_cyclic(el, "width") || is_cyclic(el, "max-width");
     CssPx lead, trail, min, max;
     size_t i;
 
     for (i = 0; i < sizeof CYCLIC / sizeof CYCLIC[0]; i++) is_require_acyclic(el, CYCLIC[i]);
     lead = is_intrinsic_edge_px(el, INTRINSIC_AXIS_HORIZONTAL, false);
     trail = is_intrinsic_edge_px(el, INTRINSIC_AXIS_HORIZONTAL, true);
-    if (width.kind == CSS_LENGTH_PERCENTAGE || width.kind == CSS_LENGTH_CALCULATED) {
-        /* css-sizing-3 §5.2.1 for a replaced box's cyclic `width`: the max-content contribution treats the
-           whole value "as that property's initial value", and the min-content contribution resolves the
-           percentage "against zero". Each is CSS 2.1 §10.3.2 and §10.4 run with that substitution. */
-        const CssLength as_auto = { CSS_LENGTH_KEYWORD, css_px(0.0), 0.0, CSS_KEYWORD_AUTO, NULL };
-        CssLength at_zero = { CSS_LENGTH_ABSOLUTE, css_px(0.0), 0.0, CSS_KEYWORD_INVALID, NULL };
-
-        is_require_no_ratio_floor(el);
-        at_zero.px = css_px_max(css_length_resolve_pct(width, css_px(0.0)), css_px(0.0));
-        min = used_value_content_width_as_px(el, at_zero);
-        max = used_value_content_width_as_px(el, as_auto);
-    } else if (is_replaced_ratio_only_auto(el)) {
+    if (is_replaced_ratio_only_auto(el)) {
         /* css-sizing-3 §5.1's first replaced arm is the one whose two sizes differ, and §5.2's contribution of
-           a box with an `auto` preferred size is its pair under the box's own limits. */
-        IntrinsicInlineSizes in = is_declared_inline_sizes(el, intrinsic_inline_sizes(el));
+           a box with an `auto` preferred size is its pair under the box's own limits. is_declared_pair takes a
+           cyclic `max-width` as its initial value, which is §5.2.1's max-content answer, and §5.1's min-content
+           size is already zero; a cyclic `min-width` is refused. */
+        IntrinsicInlineSizes in;
+
+        is_require_acyclic(el, "min-width");
+        in = is_declared_inline_sizes(el, intrinsic_inline_sizes(el));
 
         min = in.min_content;
         max = in.max_content;
+    } else if (compressed || is_cyclic(el, "min-width")) {
+        /* css-sizing-3 §5.2.1 for a replaced box's cyclic inline sizes, each contribution CSS 2.1 §10.3.2 and
+           §10.4 run with the substitution used_value_replaced_contribution_px states. */
+        if (compressed) is_require_no_ratio_floor(el);
+        min = used_value_replaced_contribution_px(el, true);
+        max = used_value_replaced_contribution_px(el, false);
     } else {
         /* One number as both of css-sizing-3 §2.1's contributions: §5.1 separates them only by a zero or
            infinite containing block in that axis, and no arm of CSS 2.2 §10.3.2 "Inline, replaced elements"

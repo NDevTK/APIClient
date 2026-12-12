@@ -2470,13 +2470,18 @@ typedef struct {
     CssPx max;
 } UvLimits;
 
+/* Which pass the limits are read for: a used size, which resolves a percentage against the containing block,
+   or one of a replaced box's css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes"
+   contributions in the inline axis, where a `min-width` or `max-width` percentage is cyclic. */
+typedef enum { UV_CYCLIC_NONE = 0, UV_CYCLIC_MIN_CONTENT, UV_CYCLIC_MAX_CONTENT } UvCyclic;
+
 /* FORWARD, for the same reason `uv_pass_size`'s below is: css-sizing-3 §3.2's "unless otherwise defined by
    the RELEVANT LAYOUT MODULE" is answered for a flex item by which AXIS the limit is on, and the predicate
    that decides that is defined beside the two routes that ask the same question of it — one question in one
    place beats a declaration-ordering convenience. */
 static bool uv_flex_item_cross_axis(lxb_dom_element_t *el, UvBox box, bool vertical);
 
-static bool uv_limit(lxb_dom_element_t *el, UvBox box, bool vertical, bool is_max, CssPx *out);
+static bool uv_limit(lxb_dom_element_t *el, UvBox box, bool vertical, bool is_max, UvCyclic cyc, CssPx *out);
 static CssPx uv_stretch_fit_content_width(lxb_dom_element_t *el, UvBox box);
 
 /* css-grid-1 §6.6 "Automatic Minimum Size of Grid Items" for `el` on one axis, in the terms of a `min-width`
@@ -2525,13 +2530,14 @@ static CssPx uv_grid_item_automatic_min(lxb_dom_element_t *el, lxb_dom_element_t
         if (uv_is_border_box(el)) m = css_px_add(m, uv_surround_total(uv_surround(el, vertical)));
         return m;
     }
-    if (uv_limit(el, box, vertical, true, &mx)) m = css_px_min(m, mx);
+    if (uv_limit(el, box, vertical, true, UV_CYCLIC_NONE, &mx)) m = css_px_min(m, mx);
     return m;
 }
 
 /* ONE limit. `is_max` picks the property; `box` is read only where the answer depends on the box's type, which
-   is exactly css-sizing-3 §3.2's "unless otherwise defined by the relevant layout module". */
-static bool uv_limit(lxb_dom_element_t *el, UvBox box, bool vertical, bool is_max, CssPx *out)
+   is exactly css-sizing-3 §3.2's "unless otherwise defined by the relevant layout module". `cyc` substitutes an
+   inline-axis percentage as §5.2.1 does. */
+static bool uv_limit(lxb_dom_element_t *el, UvBox box, bool vertical, bool is_max, UvCyclic cyc, CssPx *out)
 {
     static const char *const NAMES[2][2] = {
         { "min-width",  "max-width"  },
@@ -2570,7 +2576,13 @@ static bool uv_limit(lxb_dom_element_t *el, UvBox box, bool vertical, bool is_ma
                "length arm above quotes — and a math function's negative percentage term is "
                "CSS_LENGTH_CALCULATED, which this assert deliberately does not cover because §9.1 clamps that "
                "one after the basis resolves it rather than refusing it here");
-        if (!vertical) {
+        if (!vertical && cyc != UV_CYCLIC_NONE) {
+            /* css-sizing-3 §5.2.1: a cyclic max size is "treated ... for the purpose of calculating the box's
+               max-content contributions only as that property's initial value", and is otherwise "resolved
+               against zero", as a cyclic min size is for both contributions. */
+            if (is_max && cyc == UV_CYCLIC_MAX_CONTENT) return false;
+            basis = css_px(0.0);
+        } else if (!vertical) {
             /* §10.4: "the percentage is calculated with respect to the width of the generated box's
                containing block." */
             basis = used_value_containing_block_width(el);
@@ -2705,7 +2717,7 @@ static bool uv_limit(lxb_dom_element_t *el, UvBox box, bool vertical, bool is_ma
     }
 }
 
-static UvLimits uv_limits(lxb_dom_element_t *el, UvBox box, bool vertical)
+static UvLimits uv_limits(lxb_dom_element_t *el, UvBox box, bool vertical, UvCyclic cyc)
 {
     UvLimits lim;
 
@@ -2722,8 +2734,8 @@ static UvLimits uv_limits(lxb_dom_element_t *el, UvBox box, bool vertical)
            "uv_box_kind's list have come apart");
     lim.min = css_px(0.0);
     lim.max = css_px(0.0);
-    lim.has_min = uv_limit(el, box, vertical, false, &lim.min);
-    lim.has_max = uv_limit(el, box, vertical, true, &lim.max);
+    lim.has_min = uv_limit(el, box, vertical, false, cyc, &lim.min);
+    lim.has_max = uv_limit(el, box, vertical, true, cyc, &lim.max);
     DCHECK(lim.has_min,
            "§10.4 step 3's FLOOR came back absent, and there is no arm that can answer that: `none` is only on "
            "`max-width`/`max-height` (css-sizing-3 §3.1.3), and §3.2 resolves the `min-` pair's `auto` to a "
@@ -2739,7 +2751,7 @@ static UvLimits uv_limits(lxb_dom_element_t *el, UvBox box, bool vertical)
    case in which the table and the per-axis steps can disagree. A flex or grid item's tentative sizes are its
    container's algorithm's, which the table's `w` and `h` are not, so it is refused. */
 static bool uv_ratio_table_applies(lxb_dom_element_t *el, UvBox box, bool vertical, CssLength len,
-                                   const UvLimits *lim, ReplacedElement *rep)
+                                   const UvLimits *lim, UvCyclic cyc, ReplacedElement *rep)
 {
     UvLimits other;
 
@@ -2747,7 +2759,7 @@ static bool uv_ratio_table_applies(lxb_dom_element_t *el, UvBox box, bool vertic
         return false;
     *rep = replaced_element_of(el);
     if (!rep->replaced || !rep->has_ratio) return false;
-    other = uv_limits(el, box, !vertical);
+    other = uv_limits(el, box, !vertical, cyc);
     if (!lim->has_max && lim->min.px <= 0.0 && !other.has_max && other.min.px <= 0.0) return false;
     if (box == UV_BOX_ITEM)
         DFAIL("CSS 2.1 §10.4's constraint-violation table over a flex or grid item: its `w` and `h` are \"the "
@@ -2780,9 +2792,10 @@ static CssPx uv_min_of_max(CssPx v, const UvLimits *lim)
    whose other axis would ask this table back. Every `h/w` and `w/h` is the ratio: each tentative pair is a
    natural pair or one natural size and the ratio. The two-violation rows are tested first, so the eleven rows
    partition; their `max-width/w ≤ max-height/h` is compared cross-multiplied, which a zero `w` cannot divide. */
-static CssPx uv_ratio_table(lxb_dom_element_t *el, const ReplacedElement *rep, UvBox box, bool vertical)
+static CssPx uv_ratio_table(lxb_dom_element_t *el, const ReplacedElement *rep, UvBox box, bool vertical,
+                            UvCyclic cyc)
 {
-    UvLimits lw = uv_limits(el, box, false), lh = uv_limits(el, box, true);
+    UvLimits lw = uv_limits(el, box, false, cyc), lh = uv_limits(el, box, true, cyc);
     double r = rep->ratio;
     CssPx w, h, rw, rh, out;
     bool w_over, w_under, h_over, h_under;
@@ -4828,8 +4841,8 @@ typedef struct {
 } UvSized;
 
 /* `len` is the computed size step 1 runs with: the property's own, or css-sizing-3 §5.2.1's substitution for a
-   cyclic percentage (used_value_content_width_as_px). */
-static UvSized uv_sized_as(lxb_dom_element_t *el, UvBox box, bool vertical, CssLength len)
+   cyclic percentage, which `cyc` applies to the limits (used_value_replaced_contribution_px). */
+static UvSized uv_sized_as(lxb_dom_element_t *el, UvBox box, bool vertical, CssLength len, UvCyclic cyc)
 {
 #if APICLIENT_DEV
     size_t open;   /* this question's entry on the job's stack; release stacks none */
@@ -4888,12 +4901,12 @@ static UvSized uv_sized_as(lxb_dom_element_t *el, UvBox box, bool vertical, CssL
        true — which is what it is for. The comment above used to say the crashes were what kept a table out of
        that assert; §17.5.2 now ANSWERS for a table's width, so the return is what keeps it out. */
     if (box == UV_BOX_TABLE) goto done;
-    lim = uv_limits(el, box, vertical);
+    lim = uv_limits(el, box, vertical, cyc);
     {
         ReplacedElement rep;
 
-        if (uv_ratio_table_applies(el, box, vertical, r.len, &lim, &rep)) {
-            r.len = uv_len_px(uv_ratio_table(el, &rep, box, vertical));
+        if (uv_ratio_table_applies(el, box, vertical, r.len, &lim, cyc, &rep)) {
+            r.len = uv_len_px(uv_ratio_table(el, &rep, box, vertical, cyc));
             r.used = uv_pass_size(el, r.len, box, vertical);
             goto done;
         }
@@ -4968,18 +4981,38 @@ static CssLength uv_preferred_len(lxb_dom_element_t *el, UvBox box, bool vertica
 
 static UvSized uv_sized(lxb_dom_element_t *el, UvBox box, bool vertical)
 {
-    return uv_sized_as(el, box, vertical, uv_preferred_len(el, box, vertical));
+    return uv_sized_as(el, box, vertical, uv_preferred_len(el, box, vertical), UV_CYCLIC_NONE);
 }
 
-CssPx used_value_content_width_as_px(lxb_dom_element_t *el, CssLength width)
+static bool uv_len_has_pct(CssLength len)
 {
+    return len.kind == CSS_LENGTH_PERCENTAGE || len.kind == CSS_LENGTH_CALCULATED;
+}
+
+CssPx used_value_replaced_contribution_px(lxb_dom_element_t *el, bool min_content)
+{
+    UvBox box;
+    CssLength width;
     UvSized r;
 
-    DCHECK(el != NULL, "a substituted content width was asked for with no element");
-    DCHECK(uv_len_is_auto(width) || width.kind == CSS_LENGTH_ABSOLUTE,
-           "css-sizing-3 §5.2.1 substitutes a cyclic percentage by `auto` or by a length resolved against "
-           "zero, so a substituted width that is still a percentage resolves against the size it is computing");
-    r = uv_sized_as(el, uv_box_kind(el), false, width);
+    DCHECK(el != NULL && replaced_element_of(el).replaced,
+           "css-sizing-3 §5.2.1's replaced contribution was asked of no element or of a non-replaced one");
+    box = uv_box_kind(el);
+    width = uv_preferred_len(el, box, false);
+    if (min_content && (uv_len_has_pct(width) || uv_len_has_pct(css_computed_length(el, "max-width")))) {
+        /* §5.2.1 resolves a cyclic preferred or max size against zero for the min-content contribution; Chrome
+           155.0.8059.84 compresses the whole content width to zero instead (measured: an img of width 200 with
+           `max-width: calc(50% + 30px)`, or with `width: calc(50% + 30px)`, in a `width: min-content` box
+           contributes 0, not 30). The engine follows Chrome; §10.4's floor still applies. */
+        width = uv_len_px(css_px(0.0));
+    } else if (uv_len_has_pct(width)) {
+        /* "treated ... for the purpose of calculating the box's max-content contributions only as that
+           property's initial value". */
+        const CssLength as_auto = { CSS_LENGTH_KEYWORD, css_px(0.0), 0.0, CSS_KEYWORD_AUTO, NULL };
+
+        width = as_auto;
+    }
+    r = uv_sized_as(el, box, false, width, min_content ? UV_CYCLIC_MIN_CONTENT : UV_CYCLIC_MAX_CONTENT);
     if (!uv_is_border_box(el)) return r.used;
     return css_px_sub(r.used, uv_surround_total(uv_surround(el, false)));
 }
@@ -5508,7 +5541,7 @@ bool used_value_content_max_px(lxb_dom_element_t *el, bool vertical, CssPx *out)
     UvLimits lim;
 
     DCHECK(el != NULL && out != NULL, "a used maximum size was asked with no element or no out");
-    lim = uv_limits(el, uv_box_kind(el), vertical);
+    lim = uv_limits(el, uv_box_kind(el), vertical, UV_CYCLIC_NONE);
     uv_limits_to_content(el, &lim, vertical);
     if (lim.has_max) *out = lim.max;
     return lim.has_max;
@@ -5526,7 +5559,7 @@ bool used_value_content_max_px(lxb_dom_element_t *el, bool vertical, CssPx *out)
 static CssPx uv_flex_replaced_hypothetical_cross(lxb_dom_element_t *el, const ReplacedElement *rep)
 {
     CssPx w = uv_content_size(el, false, uv_surround(el, false)), h;
-    UvLimits lim = uv_limits(el, UV_BOX_BLOCK_FLOW, true);
+    UvLimits lim = uv_limits(el, UV_BOX_BLOCK_FLOW, true, UV_CYCLIC_NONE);
 
     if (rep->has_ratio) h = css_px_scale(w, 1.0 / rep->ratio);
     else if (rep->has_height) h = rep->height;
@@ -5818,7 +5851,7 @@ CssPx used_value_border_edge_from_content_px(lxb_dom_element_t *el, CssPx conten
               "either. WHO CAN REACH THIS: core/layout/block_flow.c's stack holds no cell, because a cell is "
               "a block container and not a block-level box (§9.2.1) — so a box here is that walk having "
               "descended somewhere §9.4.1 does not go");
-    lim = uv_limits(el, box, vertical);
+    lim = uv_limits(el, box, vertical, UV_CYCLIC_NONE);
     /* The tentative value in the box css-sizing-3 §3.3 exposes, which is the box the two limits are measured
        in — "it affects the interpretation of all sizing properties". */
     used = uv_is_border_box(el) ? css_px_add(content, uv_surround_total(s)) : content;
