@@ -250,7 +250,8 @@ pub enum Effect {
     Open(Box<Open>),
     /// `document.seed`: an address the page declared one of its pages, judged by its issuer's record.
     Seed(Box<RouteSeed>),
-    /// `windowproxy.post` or `messageport.post`: the routed record (the notice up to its clock), the target
+    /// `windowproxy.post`, `messageport.post` or `messageport.close`: the routed record (the notice up to its
+    /// clock), the target
     /// document, the sending timeline's world vector and marks, the sending document named by that world, and the
     /// posting flow's clock.
     Post {
@@ -831,9 +832,10 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             clock,
         });
     }
-    if verb == "messageport.post" {
+    if verb == "messageport.post" || verb == "messageport.close" {
         // `messageport.post <document> <world> <marks> <pair> <base64> <clock>`: HTML §9.4.4 step 7's task for
-        // the other end of a pair a routed windowproxy.post shipped (core/events/message_port.c).
+        // the other end of a pair a routed windowproxy.post shipped (core/events/message_port.c); and
+        // `messageport.close <document> <world> <marks> <pair> <clock>`: §9.4.4's disentangle steps for it.
         let (record, clock) = line.rsplit_once('\t').expect("a split line holds a TAB");
         let pair = f
             .get(4)
@@ -843,24 +845,26 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
                     && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
                     && k.parse::<u32>().is_ok_and(|n| n.to_string() == k)
             });
-        let b64 = f.get(5).is_some_and(|m| {
-            m.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
-        });
+        let close = verb == "messageport.close";
+        let b64 = close
+            || f.get(5).is_some_and(|m| {
+                m.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+            });
         let (Some(clock), true, Some(marks), true, true) = (
             clock_of(clock),
-            f.len() == 7,
+            f.len() == if close { 6 } else { 7 },
             Marks::of_word(f.get(3).unwrap_or(&"")),
             pair,
             b64,
         ) else {
             return Err(EngineFailure(format!(
-                "a messageport.post notice is not its seven fields ending in a clock: {line:?}"
+                "a {verb} notice is not its fields ending in a clock: {line:?}"
             )));
         };
         let Some(sender) = world_document(f[2]) else {
             return Err(EngineFailure(format!(
-                "a messageport.post notice's world names no document: {line:?}"
+                "a {verb} notice's world names no document: {line:?}"
             )));
         };
         let sent = reg.asker(at, sender).map(|s| s.record.record);
@@ -1273,6 +1277,31 @@ mod tests {
         }
         let seen = ["observed", "undriven", "unpinned"];
         assert!(judge(&r, InstanceId(2), &open("d1", seen)).is_err());
+    }
+
+    /// A port pair's disentangle record (HTML §9.4.4) is routed as a post is, with no message field.
+    #[test]
+    fn port_disentangle_is_a_routed_record() {
+        let r = two_worlds();
+        let marks = "derived,undriven,unpinned";
+        let close = |extra: &[&str]| {
+            let mut f = vec![
+                "messageport.close",
+                "x1",
+                "d1:1:1",
+                marks,
+                "0123456789abcdef.1",
+            ];
+            f.extend_from_slice(extra);
+            f.push("0");
+            line(&f)
+        };
+        let Ok(Effect::Post { record, target, .. }) = judge(&r, InstanceId(2), &close(&[])) else {
+            panic!("a messageport.close notice was not a routed record");
+        };
+        assert_eq!(target, "x1");
+        assert_eq!(record.split('\t').nth(4), Some("0123456789abcdef.1"));
+        assert!(judge(&r, InstanceId(2), &close(&["eA=="])).is_err());
     }
 
     /// A route seed is judged by the zone's record of its issuer: an address of another origin is a bad message,

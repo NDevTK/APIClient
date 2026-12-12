@@ -4203,6 +4203,10 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
             /* The delivery is counted where it happened, one per task queued, which is one per handler
                invocation (engine.h). */
             g_routed_delivered++;
+        } else if (!strcmp(dup, "messageport.close")) {
+            message_port_route_close(rctx, tail);
+            DCHECK(flow_jobs_held(f) == jobs0,
+                   "a routed disentangle queued work — HTML §9.4.4's disentangle steps fire no event and queue no task");
         } else if (!strcmp(dup, USER_ACTIVATION_ROUTED_OP)) {
             /* HTML §6.4.2's step 5 is performed here, at the record's arrival, as a renderer applies the activation
                state its browser process propagates when the message arrives: the notification queues no task. */

@@ -3082,10 +3082,11 @@ impl Session {
         }
         // A port message reaches only the instance the zone's registry holds the pair's other end in. A post's
         // shipped pairs are registered as it is routed: a pair already held between two other instances is a
-        // second claim on it, and the post is declined. Only a `windowproxy.post` transfers ports; an activation
-        // notice ships none.
+        // second claim on it, and the post is declined. A disentangle (HTML §9.4.4) ends the pair in the registry
+        // as it is routed, so neither end's later message crosses. Only a `windowproxy.post` transfers ports; an
+        // activation notice ships none.
         let shipped = match verb {
-            "messageport.post" => {
+            "messageport.post" | "messageport.close" => {
                 let pair = record
                     .split('\t')
                     .nth(4)
@@ -3094,6 +3095,9 @@ impl Session {
                 if !held.is_some_and(|(a, b)| (a, b) == (from, to) || (b, a) == (from, to)) {
                     declined(&what, "blocked-asker:port-pair-unheld");
                     return;
+                }
+                if verb == "messageport.close" {
+                    self.port_pairs.remove(pair);
                 }
                 Vec::new()
             }

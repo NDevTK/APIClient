@@ -61,5 +61,9 @@ JSValue message_port_holder_landed(JSContext *ctx, const char *wire, const char 
    `pair`, or waits for the port that timeline's transfer-receiving steps will make. Answers how many tasks it
    queued: 1 where that port's queue is enabled, else 0. */
 int message_port_route(JSContext *ctx, const char *tail);
+/* §9.4.4's disentangle steps arriving from another instance: `tail` is a routed `messageport.close` record's own
+   field, `<pair>`. The running timeline's end of `pair` is no longer entangled, and a message routed on the pair
+   from here on reaches no port. Queues no task. */
+void message_port_route_close(JSContext *ctx, const char *tail);
 
 #endif

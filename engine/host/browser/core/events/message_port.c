@@ -120,7 +120,8 @@ static JSValue   g_deliver_fn = JS_UNDEFINED;   /* the queued delivery task's ca
    before the receiving timeline's transfer-receiving steps made its port: two null-prototype objects built at
    init, so each flow's writes to them are its own (the COW delta captures them as any heap write) and a pair
    names a port only in the timelines that hold it. The table's reference is the strong one §9.4.6 Ports and
-   garbage collection asks for an entangled port. */
+   garbage collection asks for an entangled port. A pair §9.4.4's disentangle steps ended in this timeline names
+   JS_NULL: a message routed on it before the other end heard the disentangle has no port to reach. */
 static JSValue   g_remote_ports = JS_UNDEFINED, g_remote_pending = JS_UNDEFINED;
 
 /* THE RECORD TIME-TRAVELS. `enabled` and the queue head are state a flow writes where no property hook can see
@@ -772,6 +773,39 @@ static void port_disentangle(JSContext *ctx, JSValueConst port)
     JS_FreeValue(ctx, other);
 }
 
+/* §9.4.4's disentangle steps for a port entangled with a port another instance holds: otherPort is the pair's other
+ * end, so its half crosses as the routed one-way record `messageport.close\t<document>\t<world>\t<marks>\t<pair>`,
+ * its notice ending in the disentangling flow's clock as port_send_remote's does, and this timeline's end of the
+ * pair names no port from here on. The trusted zone routes it to the instance holding the other end and drops the
+ * pair from its registry, so neither end's later message crosses. */
+static void port_disentangle_remote(JSContext *ctx, JSValueConst port)
+{
+    const PortData *d = port_of(port);
+    JSValue pv = JS_GetPropertyUint32(ctx, d->remote, 0), dv = JS_GetPropertyUint32(ctx, d->remote, 1);
+    const char *pair = JS_ToCString(ctx, pv), *doc = JS_ToCString(ctx, dv);
+    char *head, *notice, clock[ENGINE_CLOCK_TOKEN_CAP];
+    size_t cap;
+    Flow *f = flow_running();
+
+    CHECK(pair != NULL && doc != NULL, "message port: OOM reading a port's remote end");
+    CHECK(f != NULL, "a port was disentangled across an instance outside a flow, so it has no world to carry");
+    head = engine_record_head("messageport.close", doc, f);
+    engine_notice_clock(clock);
+    cap = strlen(head) + strlen(pair) + sizeof clock + 3;
+    notice = lexbor_malloc(cap);
+    CHECK(notice != NULL, "message port: OOM building a cross-instance disentangle record");
+    snprintf(notice, cap, "%s\t%s\t%s", head, pair, clock);
+    engine_host_notify(ctx, notice);
+    free(notice);
+    free(head);
+    JS_SetPropertyStr(ctx, g_remote_ports, pair, JS_NULL);
+    port_set_remote(ctx, port, JS_UNDEFINED);
+    JS_FreeCString(ctx, pair);
+    JS_FreeCString(ctx, doc);
+    JS_FreeValue(ctx, pv);
+    JS_FreeValue(ctx, dv);
+}
+
 /* The disentangle that close() and the destruction of the port's Document both run. A transferred port's
    entanglement belongs to the data holder in flight, which the transfer-receiving steps hand to the new port:
    disentangling it would leave the kept end's later messages nowhere, and Chrome 155.0.8059.84 delivers them to
@@ -783,10 +817,8 @@ static void port_drop_entanglement(JSContext *ctx, JSValueConst port)
 
     if (d->transferred) return;
     if (!JS_IsUndefined(d->remote)) {
-        DFAIL("HTML §9.4.4 disentangle steps: this port is entangled with a port another instance holds, and "
-              "close() or the destruction of its Document disentangles it. Build the routed disentangle record "
-              "for the pair's other end");
-        port_set_remote(ctx, port, JS_UNDEFINED);
+        port_disentangle_remote(ctx, port);
+        return;
     }
     port_disentangle(ctx, port);
 }
@@ -903,8 +935,16 @@ static JSValue port_transfer_in(JSContext *ctx, JSValueConst holder, StructuredR
         uint32_t qn = 0, en = 0, i;
 
         CHECK(pair != JS_ATOM_NULL, "message port: OOM naming a landed port's pair");
-        port_set_remote(ctx, obj, JS_DupValue(ctx, remote));
-        JS_SetProperty(ctx, g_remote_ports, pair, JS_DupValue(ctx, obj));
+        {
+            JSValue was = JS_GetProperty(ctx, g_remote_ports, pair);
+
+            /* The other end ran the disentangle steps before this timeline made the port: it lands free. */
+            if (!JS_IsNull(was)) {
+                port_set_remote(ctx, obj, JS_DupValue(ctx, remote));
+                JS_SetProperty(ctx, g_remote_ports, pair, JS_DupValue(ctx, obj));
+            }
+            JS_FreeValue(ctx, was);
+        }
         /* Messages the pair's other end posted before this timeline made the port follow the shipped queue. */
         if (JS_IsArray(early)) {
             JSValue lv = JS_GetPropertyStr(ctx, early, "length");
@@ -1081,7 +1121,10 @@ int message_port_route(JSContext *ctx, const char *tail)
     pair = JS_NewAtomLen(ctx, tail, (size_t)(tab - tail));
     CHECK(pair != JS_ATOM_NULL, "message port: OOM naming a routed port message's pair");
     port = JS_GetProperty(ctx, g_remote_ports, pair);
-    if (message_port_is(port)) {
+    if (JS_IsNull(port)) {
+        /* The pair was disentangled in this timeline: the message has no port message queue to join. */
+        JS_FreeValue(ctx, e);
+    } else if (message_port_is(port)) {
         const PortData *d = port_of(port);
         uint32_t qn = 0;
 
@@ -1115,6 +1158,27 @@ int message_port_route(JSContext *ctx, const char *tail)
     JS_FreeValue(ctx, port);
     JS_FreeAtom(ctx, pair);
     return queued;
+}
+
+void message_port_route_close(JSContext *ctx, const char *tail)
+{
+    JSAtom pair;
+    JSValue port;
+
+    DCHECK(*tail && strchr(tail, '\t') == NULL,
+           "a routed disentangle record is not `<pair>` — port_disentangle_remote wrote it and the trusted zone "
+           "judged it");
+    pair = JS_NewAtom(ctx, tail);
+    CHECK(pair != JS_ATOM_NULL, "message port: OOM naming a routed disentangle record's pair");
+    port = JS_GetProperty(ctx, g_remote_ports, pair);
+    DCHECK(JS_IsUndefined(port) || JS_IsNull(port) || message_port_is(port),
+           "a pair names something that is not a port");
+    /* §9.4.4's disentangle steps step 3, at otherPort: no longer entangled with the port that ran them. A pair
+       this timeline has not landed yet lands disentangled, holding the messages that arrived before this. */
+    if (message_port_is(port)) port_set_remote(ctx, port, JS_UNDEFINED);
+    JS_SetProperty(ctx, g_remote_ports, pair, JS_NULL);
+    JS_FreeValue(ctx, port);
+    JS_FreeAtom(ctx, pair);
 }
 
 JSValue message_port_holder_landed(JSContext *ctx, const char *wire, const char *sender_doc)
