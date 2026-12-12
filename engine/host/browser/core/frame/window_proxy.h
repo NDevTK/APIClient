@@ -245,6 +245,12 @@ JSValue window_proxy_of_document(JSContext *ctx, uint32_t doc);
  * with no realm at all. */
 JSContext *window_proxy_realm_of_document(uint32_t doc);
 
+/* HTML §7.3.1.2's top-level traversables of this agent whose active document this agent holds in the running
+   timeline (not remote, not destroyed; an initial about:blank no read materialized counts): at most `cap` are
+   written to `out`, BORROWED until the next navigable is minted or released, and the count is answered. Ctx-free
+   for window_proxy_realm_of_document's reason. */
+int window_proxy_hosted_top_levels(JSValueConst *out, int cap);
+
 /* THAT NULL, PARTITIONED — one question with one answer, where the realm read above is one answer to four
  * questions. It is the same scan with the same guarantees: no ctx, no materialization, no capture, so it may
  * stand wherever that one stands.

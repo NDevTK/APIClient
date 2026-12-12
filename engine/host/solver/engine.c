@@ -9956,12 +9956,15 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         if (g_presented_acts_n == 0) return false;
         c = g_presented_acts[0];
         DCHECK(!g_sess_forking && flow_running() == f && flow_frame(f) == NULL &&
-               (c.kind == PRESENTED_CLICK || g_presented),
+               (c.kind == PRESENTED_CLICK || (c.kind == PRESENTED_LEAVE && c.closed) || g_presented),
                "the person's act was taken in a session that forks, by a flow that is not running, or with a frame "
-               "live, or an act other than a click in an instance no window presents — an act is queued only in "
-               "the person's world and taken at a task boundary");
+               "live, or an act other than a click or a close in an instance no window presents — an act is queued "
+               "only in the person's world and taken at a task boundary");
         memmove(g_presented_acts, g_presented_acts + 1, (size_t)--g_presented_acts_n * sizeof *g_presented_acts);
-        doc = c.kind == PRESENTED_CLICK ? engine_click_realm(ctx, c.doc) : engine_act_realm(ctx);
+        /* A close names no document: it reaches every top-level traversable of the agent, through its first realm. */
+        doc = c.kind == PRESENTED_CLICK                ? engine_click_realm(ctx, c.doc)
+              : c.kind == PRESENTED_LEAVE && c.closed ? ctx
+                                                      : engine_act_realm(ctx);
         DCHECK(doc != NULL || (c.kind == PRESENTED_CLICK && c.doc != document_doc(ctx)),
                "the person acted on a window whose top-level traversable shows no document of this agent — route "
                "the person's input to the instance holding the active document");
@@ -9995,12 +9998,12 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         break;
     case PRESENTED_LEAVE:
         /* The person's navigation away is HTML §7.4.6.1 Updating the traversable's unload of the displayed
-           document; the person's close is §7.3.1.6's close a top-level traversable (beforeunload, unload, destroy).
-           Either runs as queued tasks, and nothing presents this instance any more, so its last timeline finishes
-           once they have run. */
-        DCHECK(g_presented_acts_n == 0, "the zone handed a presented instance an act after its person left it");
+           document; the person's close is §7.3.1.6's close a top-level traversable (beforeunload, unload, destroy)
+           of each top-level traversable this agent holds. Either runs as queued tasks, and nothing presents this
+           instance any more. */
+        DCHECK(g_presented_acts_n == 0, "the zone handed an instance an act after its person left it");
         if (c.closed)
-            document_lifecycle_close_top_level(doc);
+            document_lifecycle_close_top_levels(doc);
         else
             document_lifecycle_unload_replaced(doc);
         g_presented = 0;
@@ -10078,9 +10081,9 @@ void engine_person_key(const EngineKey *k) {
 }
 
 void engine_person_leave(bool closed) {
-    DCHECK(g_presented && g_sess_live && !g_sess_forking,
-           "the person left an instance no window presents, or one whose session ended or forks — the zone hands "
-           "the person's acts to the presented instance only");
+    DCHECK((g_presented || closed) && g_sess_live && !g_sess_forking,
+           "the person navigated away from an instance no window presents, or left one whose session ended or "
+           "forks — the zone hands a navigation to the presented instance only");
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_LEAVE, .closed = closed });
 }
 

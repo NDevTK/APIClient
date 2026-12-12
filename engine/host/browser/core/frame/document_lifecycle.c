@@ -1275,15 +1275,27 @@ void document_lifecycle_close_traversable(JSContext *ctx)
     descend_enqueue(ctx, proxy, LC_BEFOREUNLOAD, LC_AFTER_UNLOAD);   /* step 2: definitely close, steps 1-3 */
 }
 
-void document_lifecycle_close_top_level(JSContext *ctx)
+void document_lifecycle_close_top_levels(JSContext *ctx)
 {
-    JSValueConst proxy = document_window_proxy(ctx);
+    int n = window_proxy_hosted_top_levels(NULL, 0), i;
+    JSValue *held;
 
-    DCHECK(window_proxy_is(proxy) && window_proxy_is_top_level(proxy) && !window_proxy_destroyed(proxy),
-           "the person closed a navigable that is not a live top-level traversable — the zone closes only the "
-           "presented one, whose active document this realm is");
-    if (window_proxy_closing(proxy)) return;      /* close a top-level traversable, step 1 */
-    descend_enqueue(ctx, proxy, LC_BEFOREUNLOAD, LC_AFTER_UNLOAD);   /* step 2: definitely close, steps 1-3 */
+    if (n == 0) return;
+    held = malloc(sizeof *held * (size_t)n);
+    CHECK(held != NULL, "OOM listing the top-level traversables the person's close closes");
+    CHECK(window_proxy_hosted_top_levels(held, n) == n, "the hosted top-level traversables changed between two "
+                                                        "reads with nothing run between them");
+    /* Owned for the walk, since queueing allocates. A traversable whose document is not materialized has no realm
+       to queue in and is queued in `ctx`, its agent's. */
+    for (i = 0; i < n; i++) held[i] = JS_DupValue(ctx, held[i]);
+    for (i = 0; i < n; i++) {
+        JSContext *realm = active_realm(ctx, held[i]);
+
+        if (!window_proxy_closing(held[i]))   /* close a top-level traversable, step 1 */
+            descend_enqueue(realm ? realm : ctx, held[i], LC_BEFOREUNLOAD, LC_AFTER_UNLOAD);   /* step 2 */
+        JS_FreeValue(ctx, held[i]);
+    }
+    free(held);
 }
 
 void document_lifecycle_destroy_child(JSContext *ctx, JSValueConst proxy)

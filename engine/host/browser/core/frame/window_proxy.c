@@ -872,6 +872,28 @@ static JSValueConst live_nav_of_global(JSValueConst global)
     return JS_UNDEFINED;
 }
 
+int window_proxy_hosted_top_levels(JSValueConst *out, int cap)
+{
+    int i, n = 0;
+
+    DCHECK(out != NULL || cap == 0, "the hosted top-level traversables were asked for with nowhere to write them");
+    for (i = 0; i < g_live_navs_n; i++) {
+        JSValueConst proxy = g_live_navs[i];
+        const ProxyData *p;
+
+        if (nav_row_gone(proxy)) continue;
+        p = JS_GetOpaque(proxy, g_proxy_class);
+        DCHECK(p != NULL, "a row of the live-navigable table names an object with no §7.2.3 record — both mints "
+                          "attach one before the object is recorded");
+        if (p == NULL || !proxy_of_this_timeline(p) || !window_proxy_is_top_level(proxy) ||
+            window_proxy_is_remote(proxy) || window_proxy_destroyed(proxy))
+            continue;
+        if (n < cap) out[n] = proxy;
+        n++;
+    }
+    return n;
+}
+
 /* The live-navigable table is this class's index over its owners (JSRecordLayout.index_owner): a proxy the runtime
    is about to release leaves it first, since a row names its object by pointer and the next scan would read a freed
    record, and a proxy a flow graph's read rebuilt enters it, so the restored timeline answers its document with the

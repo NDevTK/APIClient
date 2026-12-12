@@ -94,12 +94,13 @@ extern const IdlStepDecl DOCUMENT_LIFECYCLE_CLOSE_DECL;
    after a close() from an instance with no opener or ancestor link to it. */
 void document_lifecycle_close_traversable(JSContext *ctx);
 
-/* HTML §7.3.1.6 "Navigable destruction"'s close a top-level traversable, performed by the user agent for the
-   person closing the window that presents it ("User agents may destroy a top-level traversable at any time
-   (typically, in response to user requests)"). `ctx` is the traversable's active document's realm. Unlike
+/* HTML §7.3.1.6 "Navigable destruction"'s close a top-level traversable, performed by the user agent for each
+   top-level traversable whose active document this agent holds, when the person closes the host's window, which
+   quits the user agent ("User agents may destroy a top-level traversable at any time (typically, in response to
+   user requests)"): the presented one and the person's popups alike. `ctx` is any realm of this agent. Unlike
    close(), the person's close does not set is closing, so §7.5.9 fires pagehide before the visibility update,
-   as Chrome 155 does on a ctrl+w (commit message). */
-void document_lifecycle_close_top_level(JSContext *ctx);
+   as Chrome 155 does on a ctrl+w, a popup's included (commit message). */
+void document_lifecycle_close_top_levels(JSContext *ctx);
 
 /* The three subtree operations: §7.4.2.4's check if unloading is canceled, §7.5.9's unload a document and its
    descendants and §7.5.10's destroy a document and its descendants. Their order indexes the WindowProxy's

@@ -430,12 +430,13 @@ typedef struct {
 /* The person's key `k`, copied and queued for the document's next task boundary, where its timeline runs
    core/input/keyboard_event_manager.h's key. Host time, between steps; only for a presented instance (asserted). */
 void engine_person_key(const EngineKey *k);
-/* The person left the presented top-level traversable: navigated it to a document another instance holds, or
-   closed the window (`closed`). Queued for the document's next task boundary, where its timeline unloads the
-   document it leaves (HTML §7.4.6.1's deactivate a document for a cross-document navigation) or closes the
-   traversable (§7.3.1.6's close a top-level traversable), and the window presents this instance no more, so its
-   last timeline may finish. The last act the zone hands a presented instance. Host time, between steps
-   (asserted). */
+/* The person left the presented top-level traversable by navigating it to a document another instance holds, or
+   closed the window (`closed`), which quits the user agent. Queued for the next task boundary, where the timeline
+   unloads the document left (HTML §7.4.6.1's deactivate a document for a cross-document navigation) or closes
+   every top-level traversable this instance holds the active document of (§7.3.1.6's close a top-level
+   traversable), and the window presents this instance no more. A navigation is handed to the presented instance
+   only; a close to any instance of the person's world. The last act the zone hands an instance. Host time,
+   between steps (asserted). */
 void engine_person_leave(bool closed);
 /* Whether a peer's reference or a window's presentation keeps this instance's last timeline from finishing. */
 int  engine_held_open(void);

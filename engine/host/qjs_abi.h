@@ -57,7 +57,7 @@ QJS_EXPORT void qjs_person_traverse(int delta);
 /* The person pressed or released a key in the presenting window (main.c). */
 QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, const char *text, int location,
                                int key_code, int modifiers, int repeat);
-/* The person navigated the presenting window to another instance's document (main.c). */
+/* The person navigated the presenting window to another instance's document, or closed the window (main.c). */
 QJS_EXPORT void qjs_person_leave(int closed);
 /* The person resized the presenting window: the display reading's lines; answers "" or why they are refused. */
 QJS_EXPORT const char *qjs_person_resize(const char *lines);

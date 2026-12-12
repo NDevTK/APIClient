@@ -1350,9 +1350,10 @@ QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, c
 }
 
 /* The person left the window's top-level traversable: navigated it to a document another instance holds
-   (`closed` 0), or closed the window (`closed` 1). The document this instance presents is unloaded, or the
-   traversable closed, at its next task boundary, and the window presents this instance no more
-   (engine_person_leave). Host time, between steps, after qjs_begin; the last act the zone hands it. */
+   (`closed` 0), handed to the presented instance, or closed the window (`closed` 1), handed to every instance of the
+   person's world. The presented document is unloaded, or every top-level traversable this instance holds the active
+   document of closed, at its next task boundary (engine_person_leave). Host time, between steps, after qjs_begin;
+   the last act the zone hands it. */
 QJS_EXPORT void qjs_person_leave(int closed)
 {
     DCHECK(g_begun && g_observed_world, "the person left an instance that does not run the person's world, or "

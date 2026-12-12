@@ -139,6 +139,16 @@ impl State {
     }
 }
 
+/// The person's close of the window as one instance of the person's world takes it (person_closed).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Close {
+    NotHanded,
+    /// Handed, and the instance has not rested since its last delivery.
+    Running,
+    /// Handed, and the instance rested with nothing delivered since: its share of the close has run.
+    Rested,
+}
+
 /// A record another instance's notice caused here, written before this instance's next step.
 enum Delivery {
     Route {
@@ -437,8 +447,11 @@ struct Instance {
     reporter: Reporter,
     /// Its origin's site (HTML §7.1.1.1 Sites), the Level 1 tree's node above it.
     site: String,
-    /// The person navigated away from its document (person_left): it is handed no act after that.
+    /// The person navigated away from its document (person_left), or closed the window (person_closed): it is
+    /// handed no act after that.
     left: bool,
+    /// Where the person's close stands in it (person_closed).
+    close: Close,
     /// Its worlds a peer may hold a segment of: each field of a world vector its posts, operations and answers
     /// carried that names one of its own documents, less those it announced gone (`world.gone`).
     crossed: BTreeSet<String>,
@@ -454,8 +467,6 @@ struct PageView {
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
     /// applied leaves it in place.
     leaving: Option<InstanceId>,
-    /// The instance whose top-level traversable the person's close closed (person_closed), until it ends.
-    closed: Option<InstanceId>,
     /// The person's acts in the page's area, as the window's thread hands them, and those taken from it that no
     /// instance has been handed yet, each with the document it goes to: a click's, as the zone's hit test routed
     /// it, or None for the root's document when it is handed. An act waits while its instance's step is out.
@@ -1283,7 +1294,6 @@ impl Session {
             show,
             root: None,
             leaving: None,
-            closed: None,
             acts,
             owed: VecDeque::new(),
             display_call: 0,
@@ -1484,6 +1494,7 @@ impl Session {
             inbox: Vec::new(),
             site,
             left: false,
+            close: Close::NotHanded,
             crossed: BTreeSet::new(),
         });
         self.reg.seat(id, seated);
@@ -1514,48 +1525,49 @@ impl Session {
         }
     }
 
-    /// The person closed the window: the user agent closes the top-level traversable it presents (HTML §7.3.1.6
-    /// close a top-level traversable), whose instance, presented no more, ends once the traversable is destroyed.
-    /// The displayed document is the root's, or while a navigation is in flight the one it leaves. Handed once its
-    /// instance's step is back; a web-test verdict's stop is no close of the person's.
+    /// The person closed the window, which quits the user agent: it closes every top-level traversable of the
+    /// person's world (HTML §7.3.1.6 close a top-level traversable), the presented one and the person's popups
+    /// alike, as Chrome 155 closes a popup the person closes (beforeunload, pagehide, visibilitychange). Each
+    /// instance of the person's world is handed the close once its step is back and closes the traversables it
+    /// holds the active document of; one holding none closes nothing. A web-test verdict's stop closes nothing.
     fn person_closed(&mut self, out: &BTreeMap<u64, usize>) {
-        if !apiclient_sandbox::platform::stop_requested() {
+        if !apiclient_sandbox::platform::stop_requested() || self.view.is_none() {
             return;
         }
-        let Some(v) = &self.view else {
-            return;
-        };
-        let Some(shown) = v.root.or(v.leaving) else {
-            return;
-        };
-        let i = self.index_of(shown);
-        if out.values().any(|&k| k == i) {
-            return;
-        }
-        let v = self.view.as_mut().expect("tested above");
-        v.root = None;
-        v.leaving = None;
-        v.owed.clear();
-        if self.instances[i].state.ended() || self.instances[i].left {
-            return;
-        }
-        v.closed = Some(shown);
-        self.instances[i].left = true;
-        if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave(true)) {
-            self.fail_instance(i, f);
+        for i in 0..self.instances.len() {
+            let x = &self.instances[i];
+            if !x.observed || x.state.ended() || x.left || out.values().any(|&k| k == i) {
+                continue;
+            }
+            let at = x.id;
+            let v = self.view.as_mut().expect("tested above");
+            if v.root == Some(at) || v.leaving == Some(at) {
+                v.root = None;
+                v.leaving = None;
+                v.owed.clear();
+            }
+            self.instances[i].left = true;
+            self.instances[i].close = Close::Running;
+            if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave(true)) {
+                self.fail_instance(i, f);
+            }
         }
     }
 
-    /// While the person's close is owed or runs, the person's world is not written down: the closed traversable's
+    /// While the person's close is owed or runs, the person's world is not written down: a traversable's
     /// destruction reaches the person's other instances (its child navigables' documents), which a park would
-    /// stop taking it, so they park once the closed instance has ended.
+    /// stop taking it, so they park once each has rested with nothing delivered since its close.
     fn person_closing(&self) -> bool {
         apiclient_sandbox::platform::stop_requested()
-            && self.view.as_ref().is_some_and(|v| {
-                v.root
-                    .or(v.leaving)
-                    .or(v.closed)
-                    .is_some_and(|r| !self.instances[self.index_of(r)].state.ended())
+            && self.view.is_some()
+            && self.instances.iter().any(|x| {
+                x.observed
+                    && !x.state.ended()
+                    && match x.close {
+                        Close::NotHanded => !x.left,
+                        Close::Running => true,
+                        Close::Rested => false,
+                    }
             })
     }
 
@@ -2669,6 +2681,9 @@ impl Session {
         let me = &mut self.instances[i];
         if step == ENGINE_STEP_STALLED && !answered && me.inbox.is_empty() {
             me.state = State::Stalled;
+            if me.close == Close::Running {
+                me.close = Close::Rested;
+            }
         }
         Ok(())
     }
@@ -3005,6 +3020,9 @@ impl Session {
         x.inbox.push(d);
         if x.state == State::Stalled {
             x.state = State::Running;
+        }
+        if x.close == Close::Rested {
+            x.close = Close::Running;
         }
     }
 
@@ -4035,6 +4053,7 @@ impl Session {
             inbox: Vec::new(),
             site,
             left: false,
+            close: Close::NotHanded,
             crossed: BTreeSet::new(),
         });
         Ok(())
