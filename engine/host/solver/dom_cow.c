@@ -2497,6 +2497,26 @@ void dom_cow_discard_baseline(lxb_dom_node_t *node) {
 static int g_dom_restoring;
 bool dom_cow_restoring(void) { return g_dom_restoring > 0; }
 
+/* A restore links an entry's node where the delta's order leaves it in no tree, beside a reference child of the
+   parent it aims at, and unlinks one its parent lists. A node another parent still lists is a later link of it
+   that went uncaptured, which replaying this entry would give two parents. */
+#define DOM_RESTORE_LINKABLE(u) \
+    DCHECKF(!dom_is_attached((u)->node) && (u)->node->prev == NULL && (u)->node->next == NULL && \
+                ((u)->next == NULL || (u)->next->parent == (u)->parent), \
+            "the delta's restore of a kind-%d entry links node %p under %p (reference child %p, whose parent is " \
+            "%p) while the node is still in a tree (parent %p, prev %p, next %p): a later link of it was not " \
+            "captured", (u)->kind, (void *)(u)->node, (void *)(u)->parent, (void *)(u)->next, \
+            (void *)((u)->next ? (u)->next->parent : NULL), (void *)(u)->node->parent, (void *)(u)->node->prev, \
+            (void *)(u)->node->next)
+#define DOM_RESTORE_LINKED(u) \
+    DCHECKF(dom_is_attached((u)->node) && (u)->node->parent == (u)->parent, \
+            "the delta's restore of a kind-%d entry left node %p with parent %p, where it aimed at %p", \
+            (u)->kind, (void *)(u)->node, (void *)(u)->node->parent, (void *)(u)->parent)
+#define DOM_RESTORE_UNLINKABLE(u) \
+    DCHECKF(dom_is_attached((u)->node), \
+            "the delta's restore of a kind-%d entry unlinks node %p, which no parent's child list holds (parent " \
+            "pointer %p)", (u)->kind, (void *)(u)->node, (void *)(u)->node->parent)
+
 static void dom_unapply_entry_body(DomUndo *u);
 static void dom_unapply_entry(DomUndo *u) { g_dom_restoring++; dom_unapply_entry_body(u); g_dom_restoring--; }
 static void dom_unapply_entry_body(DomUndo *u) {
@@ -2550,15 +2570,18 @@ static void dom_unapply_entry_body(DomUndo *u) {
     } else if (u->kind == 1 && !u->detached) {
         u->parent = lxb_dom_interface_node(u->node)->parent;              /* remember re-insert position */
         u->next = lxb_dom_interface_node(u->node)->next;
+        DOM_RESTORE_UNLINKABLE(u);
         g_dom_index_apart += u->index_apart;
         lxb_dom_node_remove(u->node); u->detached = 1;
         g_dom_index_apart -= u->index_apart;
     } else if (u->kind == 2 && !u->reinserted) {
         /* the baseline HAD this node and this flow removed it: parking restores the baseline. */
+        DOM_RESTORE_LINKABLE(u);
         g_dom_index_apart += u->index_apart;
         if (u->next) lxb_dom_node_insert_before(u->next, u->node);
         else if (u->parent) lxb_dom_node_insert_child(u->parent, u->node);
         g_dom_index_apart -= u->index_apart;
+        DOM_RESTORE_LINKED(u);
         u->reinserted = 1;
     } else if (u->kind == 9) {
         document_name_index_element(u->index_doc, u->el, -u->sign);
@@ -2585,16 +2608,19 @@ static void dom_apply_entry_body(DomUndo *u) {
                "the delta's apply moved a node into a document whose arenas are not the ones its bytes are in");
     } else if (u->kind == 2 && u->reinserted) {
         /* resuming the flow: it had removed this node, so take it back out. */
+        DOM_RESTORE_UNLINKABLE(u);
         g_dom_index_apart += u->index_apart;
         lxb_dom_node_remove(u->node); u->reinserted = 0;
         g_dom_index_apart -= u->index_apart;
     } else if (u->kind == 9) {
         document_name_index_element(u->index_doc, u->el, u->sign);
     } else if (u->kind == 1 && u->detached) {
+        DOM_RESTORE_LINKABLE(u);
         g_dom_index_apart += u->index_apart;
         if (u->next) lxb_dom_node_insert_before(u->next, u->node);
         else if (u->parent) lxb_dom_node_insert_child(u->parent, u->node);
         g_dom_index_apart -= u->index_apart;
+        DOM_RESTORE_LINKED(u);
         u->detached = 0;
     }
 }

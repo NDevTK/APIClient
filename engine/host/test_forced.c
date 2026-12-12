@@ -2798,6 +2798,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/dwspin.h"
 #include "fixture/callbackcheckpoint.h"
 #include "fixture/fragrest.h"
+#include "fixture/cowrelink.h"
 #include "fixture/mixinrest.h"
 #include "fixture/adoptrest.h"
 #include "fixture/htmlrest.h"
@@ -3831,6 +3832,7 @@ TF_DOCS[] = {
     { "dwspin", HTML_DWSPIN },
     { "callbackcheckpoint", HTML_CALLBACKCHECKPOINT },
     { "fragrest", HTML_FRAGREST },
+    { "cowrelink", HTML_COWRELINK },
     { "mixinrest", HTML_MIXINREST },
     { "adoptrest", HTML_ADOPTREST },
     { "htmlrest", HTML_HTMLREST },
@@ -21074,6 +21076,27 @@ TF_UNIT void probes_insertrecord(const char *js, Probe *tab, int *n) {
         const Probe row[] = { { R[i].row, tt, "/api/insertrecord", SESS_EXPLORE, why } };
         probes_append(tab, n, row, 1);
     }
+}
+
+/* The rows of the `cowrelink` document (fixture/cowrelink.h): each arm of the hash fork reads the node in the
+   fragment the flow appended it to, after the fork's switch unapplied and reapplied the delta. */
+TF_UNIT void probes_cowrelink(const char *js, Probe *tab, int *n) {
+    const char *why = NULL;
+    int tt = 1;
+
+    fold_row(&tt, &why, !!strstr(js, "\"/api/crl-keep-ok\""),
+             "NOT REACHED: there is no /api/crl-keep-ok record, so the `#keep` arm did not read the node as the "
+             "fragment's only child and out of the body");
+    fold_row(&tt, &why, !!strstr(js, "\"/api/crl-other-ok\""),
+             "NOT REACHED: there is no /api/crl-other-ok record, so the other arm did not read the node as the "
+             "fragment's only child and out of the body");
+    fold_row(&tt, &why, !strstr(js, "\"/api/crl-keep-torn\"") && !strstr(js, "\"/api/crl-other-torn\""),
+             "a world read the relinked node torn: its parent pointer and the fragment's child list disagree "
+             "after the fork's context switch, so a later link of a node with captured links went uncaptured");
+    const Probe rows[] = {
+        { "cow-relink", tt, "/api/crl-keep-ok", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
 /* The rows of the `fragrest` document (fixture/fragrest.h). fragment-append-rests: the appending arm's
@@ -41494,6 +41517,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_dwspin);
     PROBES_DOC(probes_callbackcheckpoint);
     PROBES_DOC(probes_fragrest);
+    PROBES_DOC(probes_cowrelink);
     PROBES_DOC(probes_mixinrest);
     PROBES_DOC(probes_adoptrest);
     PROBES_DOC(probes_htmlrest);
