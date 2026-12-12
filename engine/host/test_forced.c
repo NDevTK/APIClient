@@ -33071,6 +33071,7 @@ TF_UNIT void probes_formcontrols(const char *js, Probe *tab, int *n) {
     const char *bw_why = NULL; int bw_tt = 1;
     const char *tk_why = NULL; int tk_tt = 1;
     const char *ta_why = NULL; int ta_tt = 1;
+    const char *ph_why = NULL; int ph_tt = 1;
 
     fold_row(&fc_tt, &fc_why, !!strstr(js, "\"/api/formcontrols\""),
              "NOT REACHED: no /api/formcontrols record, so the document aborted before its fetch (a form "
@@ -33094,6 +33095,12 @@ TF_UNIT void probes_formcontrols(const char *js, Probe *tab, int *n) {
              "a textarea is not Chrome 155's: 182x36 by default and 87x51 at cols=10 rows=3 with `overflow: "
              "hidden` (Blink's TextAreaIntrinsicInlineSize/BlockSize with a 15px scrollbar), `overflow-y` "
              "computing `auto`, its top 15px into its paragraph (its bottom margin edge on the baseline)");
+    fold_row(&ph_tt, &ph_why, !!strstr(js, "\"/api/formcontrols\""), "NOT REACHED: no /api/formcontrols record");
+    fold_row(&ph_tt, &ph_why, param_value_is(js, "/api/formcontrols", "p",
+                                             "185x21@15,185x21@15,185x36@22,185x36@22"),
+             "a text field's inner line is not Chrome 155's under a percentage `height`: TextControlInnerEditorElement "
+             "drops a 30px line height to `normal` where `height` holds a percentage, and keeps it for `auto` and "
+             "an intrinsic keyword (core/layout/layout_text_control.c)");
     fold_row(&bw_tt, &bw_why, !!strstr(js, "\"/api/formcontrols\""), "NOT REACHED: no /api/formcontrols record");
     fold_row(&bw_tt, &bw_why, param_value_is(js, "/api/formcontrols", "b", "64.17x21"),
              "a default button is not Chrome 155's 64.171875x21: its label's shrink-to-fit width in 13.333333px "
@@ -33103,6 +33110,7 @@ TF_UNIT void probes_formcontrols(const char *js, Probe *tab, int *n) {
         { "form-control-button-width", bw_tt, "/api/formcontrols", SESS_EXPLORE, bw_why },
         { "form-control-tick-parts", tk_tt, "/api/formcontrols", SESS_EXPLORE, tk_why },
         { "form-control-textarea", ta_tt, "/api/formcontrols", SESS_EXPLORE, ta_why },
+        { "form-control-field-height-percent", ph_tt, "/api/formcontrols", SESS_EXPLORE, ph_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

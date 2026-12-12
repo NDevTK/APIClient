@@ -8,7 +8,9 @@
    paragraph and its height, and `a`, the computed `appearance` of a checkbox and of a radio styled
    `-webkit-appearance: none`, and the sizes of the two styled `appearance: none` (Chrome: auto, none, 0x0, 0x0),
    and `x`, a default textarea's size, a 10x3 one's with `overflow: hidden`, the first's computed `overflow-y`
-   and its top in its paragraph, after a frame. One of test_forced.c's exploring
+   and its top in its paragraph, and `p`, four text fields with `line-height: 30px` as width x height @ baseline
+   (a `height` of 50%, of calc(50% + 4px), auto and min-content; Chrome: 185x21@15 twice, then 185x36@22 twice,
+   paint12-chrome/pcth-chrome155.txt), after a frame. One of test_forced.c's exploring
    documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FORMCONTROLS_H
 #define ENGINE_HOST_FIXTURE_FORMCONTROLS_H
@@ -20,6 +22,7 @@ static const char HTML_FORMCONTROLS[] =
     "<!doctype html><html><head><style>"
     "body { margin: 0; padding: 10px; font-family: sans-serif; font-size: 16px }"
     ".b { display: inline-block; width: 20px; height: 20px; border: 4px #767676 }"
+    ".bl { display: inline-block; width: 1px; height: 0 }"
     "</style></head><body>"
     "<p>H <button id=\"btn\">a button</button> <input id=\"inp\" value=\"an input\"></p>"
     "<p><span class=\"b\" style=\"border-style: groove\"></span><span class=\"b\" style=\"border-style: ridge\"></span>"
@@ -29,8 +32,20 @@ static const char HTML_FORMCONTROLS[] =
     "<input id=\"rn\" type=\"radio\" style=\"-webkit-appearance: none\">x</p>"
     "<p id=\"xp\">H<textarea id=\"xa\"></textarea><textarea id=\"xb\" cols=\"10\" rows=\"3\" "
     "style=\"overflow: hidden\"></textarea>x</p>"
+    "<p>H<input class=\"ph\" style=\"height: 50%; line-height: 30px\"><span class=\"bl\"></span>x</p>"
+    "<p>H<input class=\"ph\" style=\"height: calc(50% + 4px); line-height: 30px\"><span class=\"bl\"></span>x</p>"
+    "<p>H<input class=\"ph\" style=\"line-height: 30px\"><span class=\"bl\"></span>x</p>"
+    "<p>H<input class=\"ph\" style=\"height: min-content; line-height: 30px\"><span class=\"bl\"></span>x</p>"
     "<script>"
     "function ap(id) { return getComputedStyle(document.getElementById(id)).appearance; }"
+    "function ph() {"
+    "  var e = document.getElementsByClassName('ph'), b = document.getElementsByClassName('bl'), m = [];"
+    "  for (var i = 0; i < e.length; i++) {"
+    "    var r = e[i].getBoundingClientRect();"
+    "    m.push(r.width + 'x' + r.height + '@' + (b[i].getBoundingClientRect().top - r.top));"
+    "  }"
+    "  return m.join(',');"
+    "}"
     "function sz(id) { var q = document.getElementById(id).getBoundingClientRect(); return q.width + 'x' + q.height; }"
     "requestAnimationFrame(function () {"
     "  setTimeout(function () {"
@@ -45,7 +60,7 @@ static const char HTML_FORMCONTROLS[] =
     "          sz('cn') + ',' + sz('rn') + '&x=' + sz('xa') + ',' + sz('xb') + ',' +"
     "          getComputedStyle(document.getElementById('xa')).overflowY + ',' +"
     "          (document.getElementById('xa').getBoundingClientRect().top -"
-    "           document.getElementById('xp').getBoundingClientRect().top));"
+    "           document.getElementById('xp').getBoundingClientRect().top) + '&p=' + ph());"
     "  }, 0);"
     "});"
     "</script>"

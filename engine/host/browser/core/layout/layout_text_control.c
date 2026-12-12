@@ -142,19 +142,18 @@ static CssPx ltc_text_field_inline_size(lxb_dom_element_t *el, HtmlInputState st
 }
 
 /* TextFieldIntrinsicBlockSize: the inner editor's line height. TextControlInnerEditorElement gives it the
-   field's computed line height, or `normal` where the font size reaches that height or the field's `height`
-   is a percentage or a length above it. */
+   field's computed line height, or `normal` where the font size reaches that height, or where the field's
+   `height` holds a percentage (a percentage or a calculation with one) or is a length above it; a keyword
+   (`auto`, an intrinsic size) changes nothing. */
 static CssPx ltc_text_field_block_size(lxb_dom_element_t *el)
 {
     CssPx lh = css_px(floor(css_used_line_height_px(el).px));
     CssLength h = css_computed_length(el, "height");
-    char nbuf[160];
+    bool percent = h.kind == CSS_LENGTH_PERCENTAGE || h.kind == CSS_LENGTH_CALCULATED;
 
-    if (!css_length_is_keyword(h, CSS_KEYWORD_AUTO) && h.kind != CSS_LENGTH_ABSOLUTE)
-        DFAILF("%s: a text field's `height` is neither `auto` nor a length; TextControlInnerEditorElement "
-               "drops the inner line height for a percentage. Build that arm with its computed shape",
-               box_subject(el, nbuf, sizeof nbuf));
-    if (css_font_size_px(el).px >= lh.px || (h.kind == CSS_LENGTH_ABSOLUTE && h.px.px > lh.px))
+    DCHECKF(percent || h.kind == CSS_LENGTH_ABSOLUTE || h.kind == CSS_LENGTH_KEYWORD,
+            "a computed `height` is of length kind %d", (int)h.kind);
+    if (css_font_size_px(el).px >= lh.px || percent || (h.kind == CSS_LENGTH_ABSOLUTE && h.px.px > lh.px))
         return font_metrics_normal_line_height_px(
             document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document)),
             css_first_available_font(el), css_font_size_px(el));
