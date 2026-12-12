@@ -84,3 +84,10 @@ path = "fuzz_targets/parse_name.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "verify_name_match"
+path = "fuzz_targets/verify_name_match.rs"
+test = false
+doc = false
+bench = false

@@ -93,8 +93,10 @@ impl X509NameAttribute<'_> {
     }
 
     /// ValueAsStringUnsafe: the single-byte string types' bytes as sent, and UniversalString and BMPString
-    /// converted to UTF-8. BoringSSL asserts that no other tag arrives, but as_rfc2253_string passes a server's
-    /// attribute of any tag here, so another tag is input and is refused.
+    /// converted to UTF-8. Another tag is refused: as_rfc2253_string passes a server's attribute of any tag, so
+    /// BoringSSL's NOTREACHED assert does not hold, and its release build returns false there as this does.
+    /// In Chrome 155 that arm reaches only CertPathErrors' debug string (NetLog and VLOG), no net error,
+    /// cert_status or certificate viewer text.
     pub fn value_as_string_unsafe(&self) -> Option<Vec<u8>> {
         match self.value_tag {
             CBS_ASN1_IA5STRING

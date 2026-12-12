@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use super::cert_errors::CertErrors;
 use super::parser::Parser;
 use super::pem::PemTokenizer;
-use crate::ssl::bytestring::{CBS_ASN1_CONSTRUCTED, CBS_ASN1_SEQUENCE, Cbs};
+use crate::ssl::bytestring::{CBS_ASN1_CONSTRUCTED, CBS_ASN1_SEQUENCE, Cbb, Cbs};
 
 /// PemBlockMapping: a block's name and whether the file may omit it.
 pub struct PemBlockMapping {
@@ -89,49 +89,10 @@ pub fn verify_cert_errors(
     );
 }
 
-/// The identifier octets of `tag` (X.690 §8.1.2), its class and constructed bits in CBS_ASN1_TAG's top byte.
-fn add_identifier(out: &mut Vec<u8>, tag: u32) {
-    let leading = u8::try_from(tag >> 24).expect("CBS_ASN1_TAG's top byte");
-    let number = tag & ((1 << 29) - 1);
-    if number < 31 {
-        out.push(leading | u8::try_from(number).expect("below 31"));
-        return;
-    }
-    out.push(leading | 0x1f);
-    let mut digits = vec![u8::try_from(number & 0x7f).expect("seven bits")];
-    let mut rest = number >> 7;
-    while rest != 0 {
-        digits.push(0x80 | u8::try_from(rest & 0x7f).expect("seven bits"));
-        rest >>= 7;
-    }
-    out.extend(digits.iter().rev());
-}
-
-/// A definite length in DER's minimal form (X.690 §8.1.3, §10.1).
-fn add_length(out: &mut Vec<u8>, len: usize) {
-    if len < 0x80 {
-        out.push(u8::try_from(len).expect("below 0x80"));
-        return;
-    }
-    let bytes = len.to_be_bytes();
-    let first = bytes
-        .iter()
-        .position(|&b| b != 0)
-        .expect("a non-zero length");
-    out.push(0x80 | u8::try_from(bytes.len() - first).expect("at most eight octets"));
-    out.extend(&bytes[first..]);
-}
-
-fn add_element(out: &mut Vec<u8>, tag: u32, contents: &[u8]) {
-    add_identifier(out, tag);
-    add_length(out, contents.len());
-    out.extend(contents);
-}
-
 /// RewriteWithTrailingData: copies one element from `cbs`, appending a BER end-of-contents to the constructed
 /// element `rewrite_counter` counts down to in pre-order, and clearing the counter once it is written.
 fn rewrite_with_trailing_data(
-    out: &mut Vec<u8>,
+    out: &mut Cbb,
     cbs: &mut Cbs<'_>,
     rewrite_counter: &mut Option<usize>,
 ) -> bool {
@@ -143,29 +104,28 @@ fn rewrite_with_trailing_data(
         .expect("the header is in the element");
     let contents = element.data();
     let Some(counter) = *rewrite_counter else {
-        add_element(out, tag, contents);
+        out.add_asn1(tag, |c| c.add_bytes(contents));
         return true;
     };
     if tag & CBS_ASN1_CONSTRUCTED == 0 {
-        add_element(out, tag, contents);
+        out.add_asn1(tag, |c| c.add_bytes(contents));
         return true;
     }
-    let mut child = Vec::new();
-    if counter == 0 {
-        *rewrite_counter = None;
-        child.extend(contents);
-        child.extend([0, 0]);
-    } else {
-        *rewrite_counter = Some(counter - 1);
-        let mut inner = Cbs::new(contents);
-        while !inner.is_empty() {
-            if !rewrite_with_trailing_data(&mut child, &mut inner, rewrite_counter) {
-                return false;
+    let mut ok = true;
+    out.add_asn1(tag, |child| {
+        if counter == 0 {
+            *rewrite_counter = None;
+            child.add_bytes(contents);
+            child.add_bytes(&[0, 0]);
+        } else {
+            *rewrite_counter = Some(counter - 1);
+            let mut inner = Cbs::new(contents);
+            while ok && !inner.is_empty() {
+                ok = rewrite_with_trailing_data(child, &mut inner, rewrite_counter);
             }
         }
-    }
-    add_element(out, tag, &child);
-    true
+    });
+    ok
 }
 
 /// TestDERTrailingData: calls `func` once per constructed element of `input`, in pre-order, with a copy of
@@ -174,7 +134,7 @@ pub fn test_der_trailing_data(input: &[u8], mut func: impl FnMut(&[u8], usize)) 
     for elem_to_rewrite in 0.. {
         let mut rewrite_counter = Some(elem_to_rewrite);
         let mut cbs = Cbs::new(input);
-        let mut out = Vec::new();
+        let mut out = Cbb::new();
         assert!(
             rewrite_with_trailing_data(&mut out, &mut cbs, &mut rewrite_counter) && cbs.is_empty(),
             "TestDERTrailingData's input is one DER element"
@@ -182,6 +142,6 @@ pub fn test_der_trailing_data(input: &[u8], mut func: impl FnMut(&[u8], usize)) 
         if rewrite_counter.is_some() {
             return;
         }
-        func(&out, elem_to_rewrite);
+        func(&out.into_bytes(), elem_to_rewrite);
     }
 }

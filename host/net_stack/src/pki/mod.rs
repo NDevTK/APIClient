@@ -18,6 +18,7 @@ pub mod parse_name;
 pub mod parse_values;
 pub mod parser;
 pub mod string_util;
+pub mod verify_name_match;
 
 #[cfg(test)]
 mod pem;
