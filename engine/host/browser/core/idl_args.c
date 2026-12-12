@@ -3480,8 +3480,14 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
            and an ask standing in front of it would free the answer the parked conversion is waiting for — the
            same hazard the §3.2.25 arm guards with `started`, one level in. */
         if (w->mphase == 3) {
-            if (concolic_is(w->mv) && (concolic_operand_types(w->mv) & CONCOLIC_TYF_UNDEFINED) &&
-                (concolic_operand_types(w->mv) & ~CONCOLIC_TYF_UNDEFINED)) {
+            if (concolic_is(w->mv) && concolic_operand_types(w->mv) == CONCOLIC_TYF_UNDEFINED) {
+                /* Step 4.1.4 answered by the value's own type facet: it is `undefined` in every world this
+                   flow stands in (an earlier answer about the same value filed it), so the member is absent,
+                   written as the state the absent arm below writes. */
+                JS_FreeValue(ctx, w->mv);
+                w->mv = JS_UNDEFINED;
+            } else if (concolic_is(w->mv) && (concolic_operand_types(w->mv) & CONCOLIC_TYF_UNDEFINED) &&
+                       (concolic_operand_types(w->mv) & ~CONCOLIC_TYF_UNDEFINED)) {
                 int arm = 0, real = JS_OUTCOME_REAL_UNSTATED;
 
                 if (concolic_example_present(w->mv)) {
