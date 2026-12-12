@@ -730,6 +730,30 @@ static char *ns_value_spell(JSContext *ctx, JSValueConst v)
     return out;
 }
 
+/* Names a served member by the value its record holds: `*src` becomes `<path> as served <value>` and `*shape` that
+   in braces, both replaced. A path names a binding, and a binding can hold several published records over a run
+   (a loop's `var o = {...}`), so the path alone would name two sources with two examples. The value is the
+   source's example, so one name holds one example, and it is the same on a resume and under another build. */
+static void ns_member_served(JSContext *ctx, JSValueConst value, char **shape, char **src)
+{
+    char *what = ns_value_spell(ctx, value), *label;
+    size_t n;
+
+    CHECK(what != NULL, "absent: OOM naming a served member by its value");
+    n = strlen(*src) + strlen(what) + 16;
+    label = (char *)malloc(n);
+    CHECK(label != NULL, "absent: OOM naming a served member by its value");
+    snprintf(label, n, "%s as served %s", *src, what);
+    free(what);
+    free(*src);
+    *src = label;
+    free(*shape);
+    n = strlen(label) + 3;
+    *shape = (char *)malloc(n);
+    CHECK(*shape != NULL, "absent: OOM spelling a served member's provenance");
+    snprintf(*shape, n, "{%s}", label);
+}
+
 /* A member of a published record the page's own program wrote (JS_RecordMemberWriteSeq: a [[Set]], or a
    [[Delete]] that left it absent) answers 1 with `*src` and `*shape` replaced. A write in this flow's current unit
    is proof by run-to-completion: nothing can run between it and this read, so the member reads as the program
@@ -770,7 +794,8 @@ static int ns_member_written(JSContext *ctx, JSValueConst holder, JSAtom name, c
 
 /* A member the published record holds. It is the same unknown as a member the record lacks, with the held
    value as its example, so the gate over it still forks and the report keeps the bytes the server sent. The
-   mint goes through concolic_new like every source read, so an @S candidate substitutes at `__FLAGS.admin`.
+   mint goes through concolic_new like every source read, so an @S candidate substitutes at
+   `__FLAGS.admin as served false` (ns_member_served).
    JSConcolicHooks.present's contract says which base the engine asks about.
    Membership is js_publish_document_member's: any container an inline script built and left reachable from
    the global, which includes a record an inline script keeps as its own working state, so a comparison over a
@@ -801,11 +826,13 @@ JSValue absent_present_hook(JSContext *ctx, JSValueConst holder, JSAtom name, JS
         goto done;
     ns_member_spell(base, name, s, &shape, &src);
     /* A member the page's own program wrote (a [[Set]], not the literal) is ns_member_written's; with no program
-       write the member is the served value, minted below. */
+       write the member is the served value, named by it and minted below. */
     {
         int same;
 
-        if (ns_member_written(ctx, holder, name, "wrote", value, &shape, &src, &same) && same)
+        if (!ns_member_written(ctx, holder, name, "wrote", value, &shape, &src, &same))
+            ns_member_served(ctx, value, &shape, &src);
+        else if (same)
             goto done;
     }
     /* Served: the record holds the member and `value` is its bytes, written by an inline script of the
