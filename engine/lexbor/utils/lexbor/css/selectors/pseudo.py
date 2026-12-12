@@ -12,88 +12,154 @@ import LXB
 
 lxb_css_selectors_state_function_end = "lxb_css_selectors_state_function_end"
 
-pseudo_classes = [
+# Which pseudo-elements a pseudo-class may follow, as the pseudo-element families of `pseudo_elements`
+# below (`follow`). Selectors 4 §3.6.3 "Pseudo-classing Pseudo-elements" lets "any pseudo-element be followed
+# by any combination of the logical combination pseudo-classes and the user action pseudo-classes"; Chrome
+# 155.0.8059.84 admits fewer, per family, and the engine follows it: `::before:hover` and `::marker:hover` are
+# invalid there, `::file-selector-button:hover` and `::-webkit-scrollbar:hover` are valid (measured with
+# CSSStyleSheet.insertRule and querySelector, $S/css13-pe-matrix-chrome155.txt and css13-pe-classes-chrome155.txt).
+USER_ACTION = ["USER_ACTION", "ELEMENT_BACKED", "SCROLL_MARKER", "SCROLL_BUTTON"]
+ELEMENT_BACKED = ["ELEMENT_BACKED"]
+
+pseudo_classes = {
     # https://drafts.csswg.org/selectors-4/#overview
-    "warning", "any-link", "link", "visited", "local-link", "target",
-    "target-within", "scope", "current", "past", "future", "active",
-    "hover", "focus", "focus-within", "focus-visible", "enabled",
-    "disabled", "read-write", "read-only", "placeholder-shown",
-    "default", "checked", "indeterminate", "valid", "invalid",
-    "in-range", "out-of-range", "required", "optional", "blank",
-    "user-invalid", "root", "empty", "first-child", "last-child",
-    "only-child", "first-of-type", "last-of-type", "only-of-type",
+    "warning": [], "any-link": ELEMENT_BACKED, "link": ELEMENT_BACKED,
+    "visited": ELEMENT_BACKED, "local-link": ELEMENT_BACKED, "target": ELEMENT_BACKED,
+    "target-within": [], "scope": [], "current": ["SEARCH_TEXT"],
+    "past": ELEMENT_BACKED, "future": ELEMENT_BACKED,
+    "active": USER_ACTION + ["SCROLLBAR"], "hover": USER_ACTION + ["SCROLLBAR", "SCROLL_MARKER_GROUP"],
+    "focus": USER_ACTION, "focus-within": USER_ACTION + ["SCROLL_MARKER_GROUP"],
+    "focus-visible": USER_ACTION,
+    "enabled": ["ELEMENT_BACKED", "SCROLLBAR", "SCROLL_BUTTON"],
+    "disabled": ["ELEMENT_BACKED", "SCROLLBAR", "SCROLL_BUTTON"],
+    "read-write": ELEMENT_BACKED, "read-only": ELEMENT_BACKED,
+    "placeholder-shown": ELEMENT_BACKED, "default": ELEMENT_BACKED,
+    "checked": ELEMENT_BACKED, "indeterminate": ELEMENT_BACKED, "valid": ELEMENT_BACKED,
+    "invalid": ELEMENT_BACKED, "in-range": ELEMENT_BACKED, "out-of-range": ELEMENT_BACKED,
+    "required": ELEMENT_BACKED, "optional": ELEMENT_BACKED, "blank": [],
+    "user-invalid": ELEMENT_BACKED, "root": [], "empty": [], "first-child": [],
+    "last-child": [], "only-child": ["VIEW_TRANSITION"], "first-of-type": [],
+    "last-of-type": [], "only-of-type": [],
 
     # https://fullscreen.spec.whatwg.org/#index
-    "fullscreen",
+    "fullscreen": ELEMENT_BACKED,
 
     # https://html.spec.whatwg.org/multipage/semantics-other.html#pseudo-classes
-    "defined", "popover-open", "modal", "open"
-]
-
-pseudo_class_functions_dict = {
-    # [callback end function, can empty, combinator, forgiving, comma]
-    #
-    # https://drafts.csswg.org/selectors-4/#overview
-    "not": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True],
-    "is": ["lxb_css_selectors_state_function_forgiving", False, "CLOSE", True, True],
-    "where": ["lxb_css_selectors_state_function_forgiving", False, "CLOSE", True, True],
-    "has": ["lxb_css_selectors_state_function_forgiving_relative", False, "DESCENDANT", True, True],
-    "dir": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False],
-    "lang": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False],
-    "current": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True],
-    "nth-child": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True],
-    "nth-last-child": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True],
-    "nth-of-type": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False],
-    "nth-last-of-type": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False],
-    "nth-col": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False],
-    "nth-last-col": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False],
-    "lexbor-contains": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False]
+    "defined": ELEMENT_BACKED, "popover-open": ELEMENT_BACKED, "modal": ELEMENT_BACKED,
+    "open": ELEMENT_BACKED
 }
 
-pseudo_class_functions = list(pseudo_class_functions_dict.keys())
+pseudo_class_functions_dict = {
+    # [callback end function, can empty, combinator, forgiving, comma, the families it may follow]
+    # The logical combinations (:is, :where, :not) follow any pseudo-element and pass the restriction to
+    # their arguments; :has follows none. :is() and :where() may be empty: Selectors 4 §16.1's forgiving
+    # list "might be empty" once its invalid items are removed.
+    #
+    # https://drafts.csswg.org/selectors-4/#overview
+    "not": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True, ["LOGICAL"]],
+    "is": ["lxb_css_selectors_state_function_forgiving", True, "CLOSE", True, True, ["LOGICAL"]],
+    "where": ["lxb_css_selectors_state_function_forgiving", True, "CLOSE", True, True, ["LOGICAL"]],
+    "has": ["lxb_css_selectors_state_function_forgiving_relative", False, "DESCENDANT", True, True, []],
+    "dir": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, ELEMENT_BACKED],
+    "lang": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, ELEMENT_BACKED],
+    "current": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True, []],
+    "nth-child": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True, []],
+    "nth-last-child": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True, []],
+    "nth-of-type": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []],
+    "nth-last-of-type": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []],
+    "nth-col": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []],
+    "nth-last-col": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []],
+    "lexbor-contains": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []]
+}
 
-pseudo_elements = [
+
+# Each pseudo-element: whether CSS 2's one-colon spelling names it (Selectors 4 §3.6.1 "Syntax": "::before,
+# ::after, ::first-line, and ::first-letter"), the family of pseudo-classes that may follow it (above), the
+# sub-pseudo-elements it may be followed by (Selectors 4 §3.6.4 "Sub-pseudo-elements"), and which of those
+# sets it belongs to. The population and the three sets are Chrome 155.0.8059.84's, measured as the
+# pseudo-classes are; css-pseudo-4's ::inactive-selection, ::prefix and ::suffix are invalid there.
+#   [legacy, follow family, sub-pseudo-elements it is followed by, sets it is a sub-pseudo-element of]
+TREE_ABIDING = ["SLOTTED", "PART"]
+
+pseudo_elements = {
     # https://drafts.csswg.org/css-pseudo-4/#index
-    "after", "before", "first-letter", "first-line", "grammar-error",
-    "inactive-selection", "marker", "placeholder", "selection",
-    "spelling-error", "target-text",
+    "after": [True, None, "GENERATED", TREE_ABIDING],
+    "before": [True, None, "GENERATED", TREE_ABIDING],
+    "first-letter": [True, None, None, ["PART"]],
+    "first-line": [True, None, None, ["PART"]],
+    "grammar-error": [False, None, None, ["PART"]],
+    "marker": [False, None, None, ["GENERATED"] + TREE_ABIDING],
+    "placeholder": [False, None, None, TREE_ABIDING],
+    "selection": [False, "SELECTION", None, ["PART"]],
+    "search-text": [False, "SEARCH_TEXT", None, ["PART"]],
+    "spelling-error": [False, None, None, ["PART"]],
+    "target-text": [False, None, None, ["PART"]],
+    "file-selector-button": [False, "USER_ACTION", None, TREE_ABIDING],
+    "details-content": [False, "ELEMENT_BACKED", "PART", TREE_ABIDING],
+    "interest-button": [False, None, None, TREE_ABIDING],
 
     # https://fullscreen.spec.whatwg.org/#index
-    "backdrop"
-]
+    "backdrop": [False, None, None, TREE_ABIDING],
+
+    # https://drafts.csswg.org/css-forms-1/
+    "checkmark": [False, None, None, TREE_ABIDING],
+    "picker-icon": [False, None, None, TREE_ABIDING],
+
+    # https://drafts.csswg.org/css-overflow-5/
+    "column": [False, None, "COLUMN", ["PART"]],
+    "scroll-marker": [False, "SCROLL_MARKER", None, ["PART", "COLUMN"]],
+    "scroll-marker-group": [False, "SCROLL_MARKER_GROUP", None, ["PART"]],
+
+    # https://drafts.csswg.org/css-view-transitions-1/
+    "view-transition": [False, None, None, TREE_ABIDING],
+
+    # https://w3c.github.io/webvtt/#the-cue-pseudo-element
+    "cue": [False, "USER_ACTION", None, ["PART"]],
+
+    # Chrome's prefixed names: the scrollbar parts, and the two that alias ::placeholder and
+    # ::file-selector-button. Every other `-webkit-` name is `_unknown_webkit`.
+    "-webkit-scrollbar": [False, "SCROLLBAR", None, ["PART"]],
+    "-webkit-scrollbar-button": [False, "SCROLLBAR", None, ["PART"]],
+    "-webkit-scrollbar-corner": [False, "SCROLLBAR", None, ["PART"]],
+    "-webkit-scrollbar-thumb": [False, "SCROLLBAR", None, ["PART"]],
+    "-webkit-scrollbar-track": [False, "SCROLLBAR", None, ["PART"]],
+    "-webkit-scrollbar-track-piece": [False, "SCROLLBAR", None, ["PART"]],
+    "-webkit-resizer": [False, "SCROLLBAR", None, ["PART"]],
+    "-webkit-input-placeholder": [False, "USER_ACTION", None, ["PART"]],
+    "-webkit-file-upload-button": [False, "USER_ACTION", None, ["PART"]]
+}
+
+# Chrome parses any other `::-webkit-` name as a pseudo-element of the user-action family that matches
+# nothing; it has the row `_unknown_webkit`, which no name in the hash table reaches.
+unknown_webkit = [False, "USER_ACTION", None, ["PART"]]
 
 pseudo_element_functions_dict = {
 }
 
-pseudo_element_functions = list(pseudo_element_functions_dict.keys())
+FAMILIES = ["LOGICAL", "USER_ACTION", "ELEMENT_BACKED", "SCROLLBAR", "SELECTION", "SEARCH_TEXT",
+            "SCROLL_MARKER", "SCROLL_MARKER_GROUP", "SCROLL_BUTTON", "VIEW_TRANSITION"]
+SUB_SETS = ["GENERATED", "SLOTTED", "PART", "COLUMN"]
 
-pseudo_classes.sort()
-pseudo_classes.insert(0, "_undef")
+def mask(prefix, names, known):
+    for n in names:
+        assert n in known, n
+    if not names:
+        return "0"
+    return " | ".join("LXB_CSS_SELECTOR_{}_{}".format(prefix, n) for n in names)
 
-pseudo_class_functions.sort()
-pseudo_class_functions.insert(0, "_undef")
-
-pseudo_elements.sort()
-pseudo_elements.insert(0, "_undef")
-
-pseudo_element_functions.sort()
-pseudo_element_functions.insert(0, "_undef")
+def sorted_names(names, specials):
+    return specials + sorted(names)
 
 class Pseudo:
     prefix = "LXB_CSS_SELECTOR_"
 
-    def make(self, pseude_name, arr, names = None):
+    def make(self, pseude_name, arr, kind, data):
         idx = 0
-        state = ""
         entries = []
         data_name = "lxb_css_selectors_pseudo_data_{}".format(pseude_name)
-
-        make_func = names != None
-
-        if make_func == True:
-            type_data_name = "lxb_css_selectors_pseudo_data_func_t"
-        else:
-            type_data_name = "lxb_css_selectors_pseudo_data_t"
+        type_data_name = {"class": "lxb_css_selectors_pseudo_data_t",
+                          "func": "lxb_css_selectors_pseudo_data_func_t",
+                          "element": "lxb_css_selectors_pseudo_element_data_t"}[kind]
 
         res = LXB.Res(type_data_name, data_name, False,
                       self.make_enum_name(pseude_name, "_LAST_ENTRY"))
@@ -107,38 +173,34 @@ class Pseudo:
             frmt_enum.append(enum_name, "0x{0:04x}".format(idx))
             idx += 1
 
-            if make_func == True:
+            text = {"_undef": "#undef", "_unknown_webkit": "-webkit-"}.get(name, name)
+            head = "{{(lxb_char_t *) \"{}\", {}, {}".format(text, len(text), enum_name)
+
+            if kind == "func":
                 state = "lxb_css_selectors_state_{}_{}".format(self.make_name(pseude_name),
                                                                self.make_name(name))
-                success = lxb_css_selectors_state_function_end
-                can_empty = False
-                combinator = "CLOSE"
+                success, can_empty, combinator = lxb_css_selectors_state_function_end, False, "CLOSE"
+                forgiving, comma, after = False, False, []
 
-                if name in names:
-                    success = names[name][0]
-                    can_empty = names[name][1]
-                    combinator = names[name][2]
-                    forgiving = str(names[name][3]).lower()
-                    comma = str(names[name][4]).lower()
+                if name in data:
+                    success, can_empty, combinator, forgiving, comma, after = data[name]
 
-                if name == "_undef":
-                    res.append("{{(lxb_char_t *) \"#undef\", 6, {},\n     {}, {},\n     "
-                               "{{.value = {},\n      .cb.failed = {}, .cb.end = {}}}, {}, {}}}".format(enum_name, str(can_empty).lower(),
-                                        self.make_combinator_name(combinator),
-                                        state, "lxb_css_state_failed", success, "false", "false"))
-                    continue
-                else:
-                    res.append("{{(lxb_char_t *) \"{}\", {}, {},\n     {}, {},\n     "
-                               "{{.value = {},\n      .cb.failed = {}, .cb.end = {}}}, {}, {}}}".format(name, len(name),
-                                        enum_name, str(can_empty).lower(), self.make_combinator_name(combinator),
-                                        state, "lxb_css_state_failed", success, forgiving, comma))
+                res.append("{},\n     {}, {},\n     "
+                           "{{.value = {},\n      .cb.failed = {}, .cb.end = {}}}, {}, {},\n     {}}}".format(
+                               head, str(can_empty).lower(), self.make_combinator_name(combinator),
+                               state, "lxb_css_state_failed", success, str(forgiving).lower(),
+                               str(comma).lower(), mask("FOLLOW", after, FAMILIES)))
+            elif kind == "class":
+                res.append("{}, {}}}".format(head, mask("FOLLOW", data.get(name, []), FAMILIES)))
             else:
-                if name == "_undef":
-                    res.append("{{(lxb_char_t *) \"#undef\", 6, {}}}".format(enum_name))
-                    continue
-                else:
-                    res.append("{{(lxb_char_t *) \"{}\", {}, {}}}".format(name, len(name),
-                                                                          enum_name))
+                legacy, family, subs, member = data.get(name, [False, None, None, []])
+                follow = ["LOGICAL"] + ([family] if family else []) if name != "_undef" else []
+                res.append("{}, {},\n     {}, {}, {}}}".format(
+                    head, str(legacy).lower(), mask("FOLLOW", follow, FAMILIES),
+                    mask("SUB", [subs] if subs else [], SUB_SETS), mask("SUB", member, SUB_SETS)))
+
+            if name.startswith("_"):
+                continue
 
             entries.append({"key": name,
                             "value": "(void *) &{}[{}]".format(data_name,  enum_name)})
@@ -174,10 +236,17 @@ class Pseudo:
        return "Max deep {}; Used {} of {}".format(shs.max, shs.used, shs.table_size)
 
     def save(self, const_temp_file, const_save_to, res_temp_file, res_save_to):
-        res_class = self.make("pseudo_class", pseudo_classes)
-        res_class_function = self.make("pseudo_class_function", pseudo_class_functions, pseudo_class_functions_dict)
-        res_element = self.make("pseudo_element", pseudo_elements)
-        res_element_function = self.make("pseudo_element_function", pseudo_element_functions, pseudo_element_functions_dict)
+        res_class = self.make("pseudo_class", sorted_names(pseudo_classes, ["_undef"]),
+                              "class", pseudo_classes)
+        res_class_function = self.make("pseudo_class_function",
+                                       sorted_names(pseudo_class_functions_dict, ["_undef"]),
+                                       "func", pseudo_class_functions_dict)
+        res_element = self.make("pseudo_element",
+                                sorted_names(pseudo_elements, ["_undef", "_unknown_webkit"]),
+                                "element", dict(pseudo_elements, _unknown_webkit = unknown_webkit))
+        res_element_function = self.make("pseudo_element_function",
+                                         sorted_names(pseudo_element_functions_dict, ["_undef"]),
+                                         "func", pseudo_element_functions_dict)
 
         lxb_temp = LXB.Temp(const_temp_file, const_save_to)
 

@@ -38215,6 +38215,8 @@ TF_UNIT void probes_css(const char *js, Probe *tab, int *n) {
     int cssnestsel_tt = strstr(js, "NESTSELOK") != NULL;
     int cssnest_tt = strstr(js, "NESTOK") != NULL;
     int cssnestmedia_tt = strstr(js, "NESTMEDIAOK") != NULL;
+    /* Selectors 4 §3.6's pseudo-elements, parsed and serialized as Chrome 155 does and matching no element. */
+    int csspseudoel_tt = strstr(js, "PSEUDOELOK") != NULL;
     const Probe rows[] = {
         { "cssprop", cssprop_tt, "/api/cssprop?", SESS_EXPLORE, cssprop_why },
         { "cssprop-text", csspropText_tt, "/api/csspropText", SESS_EXPLORE, csspropText_why },
@@ -38225,6 +38227,7 @@ TF_UNIT void probes_css(const char *js, Probe *tab, int *n) {
         { "css-nesting-selectortext", cssnestsel_tt, "/api/cssnestsel", SESS_EXPLORE },
         { "css-nesting-cascade", cssnest_tt, "/api/cssnest?", SESS_EXPLORE },
         { "css-nesting-group-rule", cssnestmedia_tt, "/api/cssnestmedia", SESS_EXPLORE },
+        { "css-pseudo-element-selector", csspseudoel_tt, "/api/csspseudoel", SESS_EXPLORE },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

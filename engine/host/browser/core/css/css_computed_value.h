@@ -93,12 +93,10 @@
  * `white-space` would be §4's inherited answer where every browser's is `pre`. §4 and that rule are two inputs
  * and only one of them is this file's.
  *
- * WHAT MAKES §4's TWO ARMS THE COMPLETE ANSWER TODAY RATHER THAN AN APPROXIMATION IS THAT NO DECLARATION CAN
- * REACH A PSEUDO-ELEMENT SUBJECT AT ALL: engine/lexbor's `lxb_css_selectors_state_pseudo_element` refuses each
- * of the twelve names its lookup table can return, so `li::marker { ... }` answers Selectors 4 §17.1's
- * `failure`, and core/css/css_style_declaration.c's cssd_emit_rules asserts that no style rule it reports
- * names a pseudo-element. The day lexbor parses one, that assert fires before these entries can answer a
- * `::marker` declaration as the ORIGINATING ELEMENT'S OWN value, which is a wrong value with no symptom.
+ * §4's two arms are the answer for a pseudo-element no declaration reaches. Author rules naming one parse,
+ * but core/css/css_style_declaration.c's rule matching gives them no subject (its named residual), so an
+ * `li::marker { ... }` declaration is not yet an input here; the cascade that gives it the pair above as its
+ * subject is the next diff.
  */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_COMPUTED_VALUE_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_COMPUTED_VALUE_H

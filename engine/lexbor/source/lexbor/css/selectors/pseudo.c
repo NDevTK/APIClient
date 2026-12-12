@@ -46,18 +46,31 @@ lxb_css_selector_pseudo_class_function_by_id(unsigned id)
     return &lxb_css_selectors_pseudo_data_pseudo_class_function[id];
 }
 
-const lxb_css_selectors_pseudo_data_t *
+const lxb_css_selectors_pseudo_element_data_t *
 lxb_css_selector_pseudo_element_by_name(const lxb_char_t *name, size_t length)
 {
     const lexbor_shs_entry_t *entry;
+    static const lxb_char_t webkit[] = "-webkit-";
 
     entry = lexbor_shs_entry_get_lower_static(lxb_css_selectors_pseudo_element_shs,
                                               name, length);
-    if (entry == NULL) {
-        return NULL;
+    if (entry != NULL) {
+        return entry->value;
     }
 
-    return entry->value;
+    if (length >= sizeof(webkit) - 1
+        && lexbor_str_data_ncasecmp(name, webkit, sizeof(webkit) - 1))
+    {
+        return &lxb_css_selectors_pseudo_data_pseudo_element[LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNKNOWN_WEBKIT];
+    }
+
+    return NULL;
+}
+
+const lxb_css_selectors_pseudo_element_data_t *
+lxb_css_selector_pseudo_element_by_id(unsigned id)
+{
+    return &lxb_css_selectors_pseudo_data_pseudo_element[id];
 }
 
 const lxb_css_selectors_pseudo_data_func_t *

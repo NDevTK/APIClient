@@ -9,6 +9,7 @@
 #include "lexbor/css/selectors/selectors.h"
 #include "lexbor/css/selectors/pseudo.h"
 #include "lexbor/css/selectors/pseudo_const.h"
+#include "check.h"
 
 
 static const char lxb_css_selectors_module_name[] = "Selectors";
@@ -39,6 +40,19 @@ static const char lxb_css_selectors_module_name[] = "Selectors";
     }                                                                          \
     while (false)
 
+/* A type, id, class, attribute or nesting selector: Selectors 4 §3.6.1 makes a pseudo-element featureless,
+   so none may describe one, and §3.6.5 makes a combinator after a pseudo-element invalid unless it has
+   internal structure, which none here has. */
+#define lxb_css_selectors_state_append_plain(parser, selectors, selector)      \
+    do {                                                                       \
+        lxb_css_selectors_state_append(parser, selectors, selector);           \
+                                                                               \
+        if (lxb_css_selectors_state_pseudo_scope(selector) != NULL) {          \
+            return lxb_css_parser_unexpected_status(parser);                   \
+        }                                                                      \
+    }                                                                          \
+    while (false)
+
 #define lxb_css_selectors_state_list_append(parser, selectors, list)           \
     do {                                                                       \
         (list) = lxb_css_selector_list_create((parser)->memory);               \
@@ -52,6 +66,12 @@ static const char lxb_css_selectors_module_name[] = "Selectors";
     }                                                                          \
     while (false)
 
+
+static const lxb_css_selector_t *
+lxb_css_selectors_state_pseudo_scope(const lxb_css_selector_t *selector);
+
+static bool
+lxb_css_selectors_state_legacy_pseudo_element(const lxb_css_syntax_token_t *token);
 
 static bool
 lxb_css_selectors_state_complex_list_end(lxb_css_parser_t *parser,
@@ -700,6 +720,13 @@ again:
             lxb_css_parser_token_m(parser, token);
 
             if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+                if (lxb_css_selectors_state_legacy_pseudo_element(token)) {
+                    lxb_css_parser_state_set(parser,
+                                             lxb_css_selectors_state_compound_pseudo);
+                    status = lxb_css_selectors_state_pseudo_element(parser, token);
+                    break;
+                }
+
                 status = lxb_css_selectors_state_pseudo_class(parser, token);
                 break;
             }
@@ -806,6 +833,13 @@ lxb_css_selectors_state_compound_sub(lxb_css_parser_t *parser,
             lxb_css_parser_token_m(parser, token);
 
             if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+                if (lxb_css_selectors_state_legacy_pseudo_element(token)) {
+                    lxb_css_parser_state_set(parser,
+                                             lxb_css_selectors_state_compound_pseudo);
+                    status = lxb_css_selectors_state_pseudo_element(parser, token);
+                    break;
+                }
+
                 status = lxb_css_selectors_state_pseudo_class(parser, token);
                 break;
             }
@@ -866,7 +900,12 @@ lxb_css_selectors_state_compound_pseudo(lxb_css_parser_t *parser,
     lxb_css_parser_token_m(parser, token);
 
     if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        status = lxb_css_selectors_state_pseudo_class(parser, token);
+        if (lxb_css_selectors_state_legacy_pseudo_element(token)) {
+            status = lxb_css_selectors_state_pseudo_element(parser, token);
+        }
+        else {
+            status = lxb_css_selectors_state_pseudo_class(parser, token);
+        }
     }
     else if (token->type == LXB_CSS_SYNTAX_TOKEN_COLON) {
         lxb_css_syntax_parser_consume(parser);
@@ -1087,7 +1126,7 @@ lxb_css_selectors_state_hash(lxb_css_parser_t *parser,
         lxb_css_selector_sp_set_a(last->specificity, 1);
     }
 
-    lxb_css_selectors_state_append(parser, selectors, selector);
+    lxb_css_selectors_state_append_plain(parser, selectors, selector);
 
     selector->type = LXB_CSS_SELECTOR_TYPE_ID;
 
@@ -1108,7 +1147,7 @@ lxb_css_selectors_state_nesting(lxb_css_parser_t *parser)
     lxb_css_selector_t *selector;
     lxb_css_selectors_t *selectors = parser->selectors;
 
-    lxb_css_selectors_state_append(parser, selectors, selector);
+    lxb_css_selectors_state_append_plain(parser, selectors, selector);
 
     selector->type = LXB_CSS_SELECTOR_TYPE_NESTING;
     lxb_css_syntax_parser_consume(parser);
@@ -1130,7 +1169,7 @@ lxb_css_selectors_state_class(lxb_css_parser_t *parser,
         selectors = parser->selectors;
 
         lxb_css_selectors_state_specificity_set_b(selectors);
-        lxb_css_selectors_state_append(parser, selectors, selector);
+        lxb_css_selectors_state_append_plain(parser, selectors, selector);
 
         selector->type = LXB_CSS_SELECTOR_TYPE_CLASS;
 
@@ -1153,7 +1192,7 @@ lxb_css_selectors_state_element_ns(lxb_css_parser_t *parser,
 
     selectors = parser->selectors;
 
-    lxb_css_selectors_state_append(parser, selectors, selector);
+    lxb_css_selectors_state_append_plain(parser, selectors, selector);
 
     selector->type = LXB_CSS_SELECTOR_TYPE_ANY;
 
@@ -1188,7 +1227,7 @@ lxb_css_selectors_state_element(lxb_css_parser_t *parser,
 
     lxb_css_selectors_state_specificity_set_c(selectors);
 
-    lxb_css_selectors_state_append(parser, selectors, selector);
+    lxb_css_selectors_state_append_plain(parser, selectors, selector);
 
     selector->type = LXB_CSS_SELECTOR_TYPE_ELEMENT;
 
@@ -1212,7 +1251,7 @@ lxb_css_selectors_state_attribute(lxb_css_parser_t *parser)
 
     selectors = parser->selectors;
 
-    lxb_css_selectors_state_append(parser, selectors, selector);
+    lxb_css_selectors_state_append_plain(parser, selectors, selector);
     lxb_css_parser_token_status_wo_ws_m(parser, token);
 
     switch (token->type) {
@@ -1471,6 +1510,82 @@ lxb_css_selectors_state_ns_ident(lxb_css_parser_t *parser,
     return lxb_css_parser_unexpected_status(parser);
 }
 
+/* What lxb_css_selectors_state_pseudo_scope answers for a selector a combinator separates from the
+   pseudo-element before it: Selectors 4 §3.6.5 "Internal Structure" makes that invalid, as no pseudo-element
+   here has internal structure. */
+static const lxb_css_selector_t lxb_css_selectors_state_pseudo_invalid;
+
+/* Selectors 4 §3.6.3 "Pseudo-classing Pseudo-elements": the pseudo-element whose state `selector` describes,
+   which is the last one before it in its compound, or, for a selector in an argument of a pseudo-class that
+   follows one, that one (§3.6.3's note: the logical combinations pass the restriction to their arguments).
+   NULL when it describes an element. */
+static const lxb_css_selector_t *
+lxb_css_selectors_state_pseudo_scope(const lxb_css_selector_t *selector)
+{
+    bool crossed = false;
+    const lxb_css_selector_t *p = selector;
+
+    for (;;) {
+        while (p->prev != NULL) {
+            crossed = crossed || p->combinator != LXB_CSS_SELECTOR_COMBINATOR_CLOSE;
+            p = p->prev;
+
+            if (p->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT
+                || p->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION)
+            {
+                return crossed ? &lxb_css_selectors_state_pseudo_invalid : p;
+            }
+        }
+
+        if (p->list->parent == NULL) {
+            return NULL;
+        }
+
+        p = p->list->parent;
+    }
+}
+
+/* The table row of the pseudo-element `scope`, which pseudo_scope answered. */
+static const lxb_css_selectors_pseudo_element_data_t *
+lxb_css_selectors_state_pseudo_data(const lxb_css_selector_t *scope)
+{
+    DCHECK(scope->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT,
+           "a functional pseudo-element originated a selector, and none parses yet: give "
+           "lxb_css_selectors_pseudo_data_pseudo_element_function its follow and sub columns first");
+
+    return lxb_css_selector_pseudo_element_by_id(scope->u.pseudo.type);
+}
+
+/* Whether a pseudo-class whose families are `follow` may stand at `selector`. */
+static bool
+lxb_css_selectors_state_pseudo_class_admitted(const lxb_css_selector_t *selector,
+                                              unsigned follow)
+{
+    const lxb_css_selector_t *scope;
+
+    scope = lxb_css_selectors_state_pseudo_scope(selector);
+
+    if (scope == NULL) {
+        return true;
+    }
+
+    return scope != &lxb_css_selectors_state_pseudo_invalid
+           && (lxb_css_selectors_state_pseudo_data(scope)->follow & follow) != 0;
+}
+
+/* Selectors 4 §16 "Grammar": the <legacy-pseudo-element-selector>, `:before`, `:after`, `:first-line` and
+   `:first-letter`, which <pseudo-class-selector> excludes. */
+static bool
+lxb_css_selectors_state_legacy_pseudo_element(const lxb_css_syntax_token_t *token)
+{
+    const lxb_css_syntax_token_string_t *name = lxb_css_syntax_token_string(token);
+    const lxb_css_selectors_pseudo_element_data_t *pseudo;
+
+    pseudo = lxb_css_selector_pseudo_element_by_name(name->data, name->length);
+
+    return pseudo != NULL && pseudo->legacy;
+}
+
 static lxb_status_t
 lxb_css_selectors_state_pseudo_class(lxb_css_parser_t *parser,
                                      const lxb_css_syntax_token_t *token)
@@ -1521,6 +1636,10 @@ lxb_css_selectors_state_pseudo_class(lxb_css_parser_t *parser,
 
         default:
             break;
+    }
+
+    if (!lxb_css_selectors_state_pseudo_class_admitted(selector, pseudo->follow)) {
+        return lxb_css_parser_unexpected_status(parser);
     }
 
     selector->u.pseudo.type = pseudo->id;
@@ -1579,6 +1698,10 @@ lxb_css_selectors_state_pseudo_class_function(lxb_css_parser_t *parser,
             break;
     }
 
+    if (!lxb_css_selectors_state_pseudo_class_admitted(selector, func->follow)) {
+        return lxb_css_parser_unexpected_status(parser);
+    }
+
     selector->u.pseudo.type = func->id;
     selector->u.pseudo.data = NULL;
 
@@ -1603,18 +1726,22 @@ failed:
     return parser->status;
 }
 
+/* Selectors 4 §3.6.1 "Syntax" and §3.6.4 "Sub-pseudo-elements": a pseudo-element, named by `token`, at the
+   end of a compound or after another pseudo-element whose sub-pseudo-elements include it. None is valid in a
+   function's argument, which §16.1 states for :is() and :where() and Chrome 155 for every function. */
 static lxb_status_t
 lxb_css_selectors_state_pseudo_element(lxb_css_parser_t *parser,
                                        const lxb_css_syntax_token_t *token)
 {
     lxb_status_t status;
-    lxb_css_log_message_t *msg;
     lxb_css_selector_t *selector;
     lxb_css_selectors_t *selectors;
-    const lxb_css_selectors_pseudo_data_t *pseudo;
+    const lxb_css_selector_t *scope;
+    const lxb_css_selectors_pseudo_element_data_t *pseudo;
 
     selectors = parser->selectors;
 
+    lxb_css_selectors_state_specificity_set_c(selectors);
     lxb_css_selectors_state_append(parser, selectors, selector);
     selector->type = LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT;
 
@@ -1622,35 +1749,23 @@ lxb_css_selectors_state_pseudo_element(lxb_css_parser_t *parser,
 
     pseudo = lxb_css_selector_pseudo_element_by_name(selector->name.data,
                                                      selector->name.length);
-    if (pseudo == NULL) {
+    if (pseudo == NULL || selector->list->parent != NULL) {
         return lxb_css_parser_unexpected_status(parser);
     }
 
-    switch (pseudo->id) {
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BACKDROP:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FIRST_LETTER:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FIRST_LINE:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_GRAMMAR_ERROR:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_INACTIVE_SELECTION:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_PLACEHOLDER:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_SELECTION:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_SPELLING_ERROR:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_TARGET_TEXT:
-            msg = lxb_css_log_not_supported(parser->log,
-                                            lxb_css_selectors_module_name,
-                                            (const char *) selector->name.data);
-            if (msg == NULL) {
-                (void) lxb_css_parser_memory_fail(parser);
-                return parser->status;
-            }
+    scope = lxb_css_selectors_state_pseudo_scope(selector);
+    if (scope == &lxb_css_selectors_state_pseudo_invalid
+        || (scope != NULL
+            && (lxb_css_selectors_state_pseudo_data(scope)->sub & pseudo->sub_of) == 0))
+    {
+        return lxb_css_parser_unexpected_status(parser);
+    }
 
-            return lxb_css_parser_unexpected_status(parser);
-
-        default:
-            break;
+    /* The row names every other `-webkit-` pseudo-element, so the selector keeps its own name, in the ASCII
+       lowercase Chrome 155 serializes (`::-WEBKIT-FOO` reads back as `::-webkit-foo`). */
+    if (pseudo->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNKNOWN_WEBKIT) {
+        lexbor_str_data_to_lowercase(selector->name.data, selector->name.data,
+                                     selector->name.length);
     }
 
     selector->u.pseudo.type = pseudo->id;

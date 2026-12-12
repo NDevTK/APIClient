@@ -76,8 +76,7 @@ lxb_css_selector_serialize_nesting(lxb_css_selector_t *selector,
 
 static lxb_status_t
 lxb_css_selector_serialize_pseudo_single(lxb_css_selector_t *selector,
-                                         lexbor_serialize_cb_f cb, void *ctx,
-                                         bool is_class);
+                                         lexbor_serialize_cb_f cb, void *ctx);
 
 
 static const lxb_css_selector_destroy_f
@@ -352,6 +351,20 @@ lxb_css_selector_serialize(lxb_css_selector_t *selector,
     return lxb_selector_serialize_map[selector->type](selector, cb, ctx);
 }
 
+/* CSSOM §5.2 "Serializing Selectors": a universal selector is serialized only when it is its compound's one
+   simple selector. Chrome 155.0.8059.84 omits it before any other member, a pseudo-element included, unless
+   it names a namespace (measured: `*.a`, `*::before` and `*|*::before` read back as `.a`, `::before`,
+   `::before`). */
+static bool
+lxb_css_selector_serialize_omits(const lxb_css_selector_t *selector)
+{
+    return selector->type == LXB_CSS_SELECTOR_TYPE_ANY
+           && (selector->ns.data == NULL
+               || (selector->ns.length == 1 && selector->ns.data[0] == '*'))
+           && selector->next != NULL
+           && selector->next->combinator == LXB_CSS_SELECTOR_COMBINATOR_CLOSE;
+}
+
 lxb_status_t
 lxb_css_selector_serialize_chain(lxb_css_selector_t *selector,
                                  lexbor_serialize_cb_f cb, void *ctx)
@@ -374,9 +387,11 @@ lxb_css_selector_serialize_chain(lxb_css_selector_t *selector,
         lxb_css_selector_serialize_write(" ", 1);
     }
 
-    status = lxb_css_selector_serialize(selector, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
+    if (!lxb_css_selector_serialize_omits(selector)) {
+        status = lxb_css_selector_serialize(selector, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
     }
 
     selector = selector->next;
@@ -396,9 +411,11 @@ lxb_css_selector_serialize_chain(lxb_css_selector_t *selector,
             }
         }
 
-        status = lxb_css_selector_serialize(selector, cb, ctx);
-        if (status != LXB_STATUS_OK) {
-            return status;
+        if (!lxb_css_selector_serialize_omits(selector)) {
+            status = lxb_css_selector_serialize(selector, cb, ctx);
+            if (status != LXB_STATUS_OK) {
+                return status;
+            }
         }
 
         selector = selector->next;
@@ -939,7 +956,7 @@ static lxb_status_t
 lxb_css_selector_serialize_pseudo_class(lxb_css_selector_t *selector,
                                         lexbor_serialize_cb_f cb, void *ctx)
 {
-    return lxb_css_selector_serialize_pseudo_single(selector, cb, ctx, true);
+    return lxb_css_selector_serialize_pseudo_single(selector, cb, ctx);
 }
 
 static lxb_status_t
@@ -1028,11 +1045,26 @@ lxb_css_selector_serialize_pseudo_class_function(lxb_css_selector_t *selector,
     return LXB_STATUS_OK;
 }
 
+/* CSSOM §5.2 "Serializing Selectors": "::" followed by the pseudo-element's name, which is the table's
+   lowercase name, or the selector's own for a `-webkit-` name the table lacks. */
 static lxb_status_t
 lxb_css_selector_serialize_pseudo_element(lxb_css_selector_t *selector,
                                           lexbor_serialize_cb_f cb, void *ctx)
 {
-    return lxb_css_selector_serialize_pseudo_single(selector, cb, ctx, false);
+    lxb_status_t status;
+    const lxb_css_selectors_pseudo_element_data_t *pseudo;
+
+    lxb_css_selector_serialize_write("::", 2);
+
+    if (selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNKNOWN_WEBKIT) {
+        return lxb_css_selector_serialize_ident(selector->name.data,
+                                                selector->name.length, cb, ctx);
+    }
+
+    pseudo = lxb_css_selector_pseudo_element_by_id(selector->u.pseudo.type);
+    lxb_css_selector_serialize_write(pseudo->name, pseudo->length);
+
+    return LXB_STATUS_OK;
 }
 
 static lxb_status_t
@@ -1044,8 +1076,7 @@ lxb_css_selector_serialize_pseudo_element_function(lxb_css_selector_t *selector,
 
 static lxb_status_t
 lxb_css_selector_serialize_pseudo_single(lxb_css_selector_t *selector,
-                                         lexbor_serialize_cb_f cb, void *ctx,
-                                         bool is_class)
+                                         lexbor_serialize_cb_f cb, void *ctx)
 {
     lxb_status_t status;
     lxb_css_selector_pseudo_t *pseudo;
@@ -1053,14 +1084,8 @@ lxb_css_selector_serialize_pseudo_single(lxb_css_selector_t *selector,
 
     pseudo = &selector->u.pseudo;
 
-    if (is_class) {
-        pclass = &lxb_css_selectors_pseudo_data_pseudo_class[pseudo->type];
-        lxb_css_selector_serialize_write(":", 1);
-    }
-    else {
-        pclass = &lxb_css_selectors_pseudo_data_pseudo_element[pseudo->type];
-        lxb_css_selector_serialize_write("::", 2);
-    }
+    pclass = &lxb_css_selectors_pseudo_data_pseudo_class[pseudo->type];
+    lxb_css_selector_serialize_write(":", 1);
 
     lxb_css_selector_serialize_write(pclass->name, pclass->length);
 

@@ -226,6 +226,28 @@ char *css_nesting_relative_list_serialize(const char *sel, size_t len)
     return out;
 }
 
+bool css_nesting_relative_list_names_pseudo_element(const char *sel, size_t len)
+{
+    lxb_css_parser_t *parser;
+    lxb_css_selector_list_t *list, *l;
+    const lxb_css_selector_t *s;
+    bool named = false;
+
+    DCHECK(sel != NULL, "a selector list was asked for a pseudo-element with no text");
+    parser = lxb_css_parser_create();
+    CHECK(parser != NULL && lxb_css_parser_init(parser, NULL) == LXB_STATUS_OK,
+          "the CSS selector parser could not be initialised");
+    list = lxb_css_selectors_parse_relative_list(parser, (const lxb_char_t *)sel, len);
+    lxb_css_parser_destroy(parser, true);
+    if (!list) return false;   /* Selectors 4 §17.1's `failure` names nothing */
+    for (l = list; l != NULL && !named; l = l->next)
+        for (s = l->first; s != NULL && !named; s = s->next)
+            named = s->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT
+                    || s->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION;
+    lxb_css_selector_list_destroy_memory(list);
+    return named;
+}
+
 /* ---- §4's desugaring ------------------------------------------------------------------------------------ */
 
 char *css_nesting_resolve(const char *sel, size_t len, const char *parent, size_t parent_len)

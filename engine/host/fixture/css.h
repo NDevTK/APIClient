@@ -88,6 +88,45 @@ static const char HTML_CSS[] =
     "fetch('/api/cssnest?v=' + (nsv === 'block|inline-block|flex|table' ? 'NESTOK' : 'NESTBAD:' + nsv));"
     "fetch('/api/cssnestmedia?v=' + (nsd('nstmedia') === 'grid' ? 'NESTMEDIAOK' : 'NESTMEDIABAD:'"
     " + nsd('nstmedia')));</script>"
+    /* ---- Selectors 4 §3.6 "Pseudo-elements" and §16 "Grammar"'s <pseudo-element-selector>: each selector is
+       inserted as a rule and its `selectorText` read back, `!` where insertRule threw. The expected string is
+       Chrome 155.0.8059.84's for this page (measured), which departs from §3.6.3's "any pseudo-element [may be]
+       followed by ... the user action pseudo-classes" (`::before:hover` is invalid there) and from CSSOM
+       §5.2's universal selector (`*::before` reads back as `::before`). Then a compound naming a
+       pseudo-element matches no element (§3.6.2): querySelector answers null, and the #pehost rules keep
+       their sheet's three rules and change neither the element's position nor its z-index. */
+    "<style id=pesheet></style><style id=pesheet2>#pehost::before { z-index: 4; position: relative }"
+    " #pehost:before, #pehost::marker { z-index: 5; position: absolute } .peno, #pehost::after { z-index: 6;"
+    " position: fixed }</style><div id=pehost>x</div><script>"
+    "var pes = document.getElementById('pesheet').sheet, pel = [\"::before\",\"*::before\","
+    "\"foo.bar[baz]::before\",\"::before *\",\":before\",\":BEFORE\",\"div:after\",\"div::before:hover\","
+    "\"div::before:is(:hover)\",\"div::before:not(:hover)\",\"div::before.a\",\"div::before span\","
+    "\"div::before::marker\",\"::marker::marker\",\"::before::after\",\"::placeholder\",\"::selection:hover\","
+    "\"::file-selector-button:hover\",\"::file-selector-button:is(:hover, .a)\","
+    "\"::file-selector-button:not(:hover)\",\"::file-selector-button::before\","
+    "\"::-webkit-scrollbar-thumb:hover\",\"::-webkit-input-placeholder\",\"::-WEBKIT-FOO\","
+    "\"::-moz-placeholder\",\"::inactive-selection\",\":is(::before)\",\":is(.a, ::before)\",\":not(::before)\","
+    "\":has(::before)\",\"div ::before\",\"div>::before\",\"::before,div\",\":hover::before\","
+    "\"::details-content::before\",\"::details-content:open\",\":marker\",\":: before\",\"::view-transition\","
+    "\"::-internal-foo\",\".a::before, .b::after\",\"*.a\",\"*|*::before\",\":is(:foo)\",\":is()\"], peo = [];"
+    "for (var pei = 0; pei < pel.length; pei++) { var pet; try { while (pes.cssRules.length)"
+    " pes.deleteRule(0); pes.insertRule(pel[pei] + '{}'); pet = pes.cssRules[0].selectorText; } catch"
+    " (e) { pet = '!'; } peo.push(pet); }"
+    "var peq; try { peq = document.querySelector('div::before') === null &&"
+    " !document.getElementById('pehost').matches('#pehost::before') ? 'null' : 'hit'; } catch (e) { peq"
+    " = e.name; }"
+    "var pev = peo.join('|') + '|' + peq + '|' +"
+    " document.getElementById('pesheet2').sheet.cssRules.length + '|' +"
+    " getComputedStyle(document.getElementById('pehost')).position + '|' +"
+    " getComputedStyle(document.getElementById('pehost')).zIndex;"
+    "fetch('/api/csspseudoel?v=' + (pev === '"
+    "::before|::before|foo.bar[baz]::before|!|::before|::before|div::after|!|div::before:is()|!|!|!|"
+    "div::before::marker|!|!|::placeholder|!|::file-selector-button:hover|"
+    "::file-selector-button:is(:hover)|::file-selector-button:not(:hover)|!|"
+    "::-webkit-scrollbar-thumb:hover|::-webkit-input-placeholder|::-webkit-foo|!|!|:is()|:is(.a)|!|!|"
+    "div ::before|div > ::before|::before, div|:hover::before|::details-content::before|"
+    "::details-content:open|!|!|::view-transition|!|.a::before, .b::after|.a|::before|:is()|:is()|null|3|"
+    "static|auto' ? 'PSEUDOELOK' : 'PSEUDOELBAD:' + pev));</script>"
     /* ---- CSS Compatibility Standard §3.1 "CSS At-rules": the `-webkit-` prefixed at-rules "must be supported as
        aliases of the corresponding unprefixed at-rules" — a NAME RESOLUTION: the same interface, `type`,
        `<keyframes-name>` grammar and body, and the one thing that differs.

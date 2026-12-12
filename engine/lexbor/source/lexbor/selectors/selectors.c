@@ -2149,6 +2149,12 @@ lxb_selectors_pseudo_class_function(lxb_selectors_t *selectors,
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_WHERE:
             list = (lxb_css_selector_list_t *) pseudo->data;
 
+            /* Selectors 4 §16.1: a forgiving list whose every item was removed is empty and matches
+               nothing. */
+            if (list == NULL) {
+                return false;
+            }
+
             current = lxb_selectors_nested_make(selectors, node, list->last,
                                                 false);
             if (current == NULL) {
@@ -2300,27 +2306,14 @@ failed:
     return true;
 }
 
+/* Selectors 4 §3.6.2 "Binding to the Document Tree": a compound holding a pseudo-element represents the
+   pseudo-element, which is no element, so no element matches it. */
 static bool
 lxb_selectors_pseudo_element(const lxb_css_selector_t *selector,
                              const lxb_dom_node_t *node)
 {
-    const lxb_css_selector_pseudo_t *pseudo = &selector->u.pseudo;
-
-    switch (pseudo->type) {
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BACKDROP:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FIRST_LETTER:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FIRST_LINE:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_GRAMMAR_ERROR:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_INACTIVE_SELECTION:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_PLACEHOLDER:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_SELECTION:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_SPELLING_ERROR:
-        case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_TARGET_TEXT:
-            break;
-    }
+    (void) selector;
+    (void) node;
 
     return false;
 }

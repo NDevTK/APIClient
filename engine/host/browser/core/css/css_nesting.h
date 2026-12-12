@@ -79,6 +79,10 @@ bool css_nesting_contains(const char *sel, size_t len);
    Selectors 4 §17.1's `failure`, which §3.1 makes an ignored rule. OWNED: the caller frees. */
 char *css_nesting_relative_list_serialize(const char *sel, size_t len);
 
+/* Whether `sel` parses as a `<relative-selector-list>` one of whose compounds names a pseudo-element
+   (Selectors 4 §3.6). */
+bool css_nesting_relative_list_names_pseudo_element(const char *sel, size_t len);
+
 /* §6's ABSOLUTIZE: the `<relative-selector-list>` a nested style rule's prelude is, rewritten so that every
    complex selector in it contains the nesting selector explicitly. OWNED: the caller frees. Never NULL.
    The result is what §6.4.3's `selectorText` answers for a nested rule, and it is what `css_nesting_resolve`

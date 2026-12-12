@@ -1803,6 +1803,9 @@ static char *scope_selector_text(const char *raw, bool end, JSValueConst anchor)
     size_t n = strlen(raw);
     char *canonical, *absolutized;
 
+    /* §3.5.2: "Pseudo-elements cannot be scoping roots or scoping limits; they are invalid both within
+       <scope-start> and <scope-end>." */
+    if (css_nesting_relative_list_names_pseudo_element(raw, n)) return NULL;
     if (!end && JS_IsNull(anchor)) return selector_list_reserialize(raw, n);
     canonical = css_nesting_relative_list_serialize(raw, n);
     if (!canonical || end || rule_of(anchor)->type != RULE_TYPE_STYLE) return canonical;

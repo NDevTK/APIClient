@@ -1702,6 +1702,11 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                 if (r->type != LXB_CSS_RULE_STYLE || !st->selector || !st->declarations) continue;
                 if (rests && !layout_job_rule_take()) goto out;
                 tested++;
+                /* An item of the list naming a pseudo-element matches no element (Selectors 4 §3.6.2), so its
+                   declarations reach no subject here, which is a named residual: CSS Cascade 5 §6's cascade
+                   for a pseudo-element subject, an originating element and the pseudo-element, is not built.
+                   The next diff gives css_match_result that subject for ::before and ::after. Its absence
+                   shows as a page's ::before, ::marker or ::placeholder rules changing nothing it lays out. */
                 /* A resting build keeps Kleene's third answer: the job's step machine forks on the predicate
                    (layout_job_decline) and the build parks at this rule, which the next run tests again with
                    the arm settled in the flow's constraint. A build that cannot rest passes no record, and
@@ -2089,19 +2094,6 @@ static char *cssd_prelude_span(const char *text, size_t len, size_t begin, size_
     return out;
 }
 
-/* Whether a compound of a list in `list` names a pseudo-element (Selectors 4 §3.6 "Pseudo-elements"). */
-static bool cssd_selectors_target_pseudo_element(const lxb_css_selector_list_t *list)
-{
-    const lxb_css_selector_t *sel;
-
-    for (; list != NULL; list = list->next)
-        for (sel = list->first; sel != NULL; sel = sel->next)
-            if (sel->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT ||
-                sel->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION)
-                return true;
-    return false;
-}
-
 /* A rule list being walked: the next rule to report, and the handle its rules are reported under. */
 typedef struct {
     lxb_css_rule_t *r;
@@ -2325,11 +2317,6 @@ CssomEmit cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud
         case LXB_CSS_RULE_STYLE: {
             lxb_css_rule_style_t *st = lxb_css_rule_style(r);
 
-            DCHECK(!cssd_selectors_target_pseudo_element(st->selector),
-                   "a style rule's selector names a pseudo-element — core/css/css_computed_value.h answers every "
-                   "style question of a pseudo-element subject as its originating element's, which is the whole "
-                   "answer only while engine/lexbor's pseudo-element state refuses every name; give the cascade "
-                   "a pseudo-element subject before that state answers one");
             if (cb) {   /* a rule passed over is not serialized */
                 lxb_css_selector_serialize_list_chain(st->selector, css_buf_cb, &sel);
                 cssd_pending_begin(run, r, parent, top, st->child, sel.s, st->declarations);
@@ -6752,61 +6739,16 @@ static JSValue js_get_computed_style(JSContext *ctx, JSValueConst this_val, int 
         JS_FreeValue(ctx, example);
         if (!pseudo) return JS_EXCEPTION;
     }
-    /* CSSOM §7.2's getComputedStyle, STEP 3, ENTERED. Its two halves are both absent from this engine and
-       neither may be faked: step 3.1's parse and step 3.3's pseudo-element. Claiming step 3.2's `failure`
-       for a pseudo that PARSES would report an empty block as this UA's answer for `::before`, which is the
-       invented-value defect one layer up from the throw this replaces. RELEASE FALLS THROUGH to the
-       element's own style, which is what every other unbuilt arm in this component does
-       (core/css/css_computed_value.c's inset arm is the same shape) — a dev build cannot reach it, and
-       release adds no capability.
-       3.1'S REMEDY CLAUSE USED TO READ `this engine has no parser for` IT AND `BUILD 3.1 FIRST, AS ITS OWN
-       COMPONENT BESIDE THE SELECTOR MATCHER`, AND THE RETIRED WORDING IS KEPT BECAUSE A READER WHO GREPS
-       core/css AND core/dom FOR A PSEUDO-ELEMENT PARSE RE-DERIVES IT. It named a MECHANISM as absent that
-       this tree contains and REACHES, which is the one thing a crash's next-diff clause is least checked
-       about — a `DFAIL`'s spec half is a claim about a document anyone can fetch, and its remedy half is a
-       claim about this codebase, read once by somebody who has already decided to do the work. The claim it
-       is wrong about is `no parser`; the claim it is right about is that NOTHING HANDS A CALLER A TYPE, and
-       those are one RETURN apart rather than one component apart. The derivation, all of it in-tree:
-         - THE SYNTAX STAGE IS PRESENT AND REACHED. core/dom/selector_match.c's `selector_list_compile` calls
-           `lxb_css_selectors_parse`, whose `::` route reaches `lxb_css_selectors_state_pseudo_element` in
-           engine/lexbor/source/lexbor/css/selectors/state.c from THREE call sites; that function resolves
-           the name through `lxb_css_selector_pseudo_element_by_name` to an
-           `lxb_css_selector_pseudo_element_id_t` — which IS §7.2's `type` — and then refuses it.
-           engine/lexbor is ORDINARY TRACKED CONTENT of this repository, not a gitlink, so no `git grep`
-           flag and no submodule checkout stands between a reader and any of it (`git ls-files -s` names one
-           gitlink in this tree and it is engine/qjs/test262).
-         - THE REFUSAL COVERS THE WHOLE POPULATION, which is why no pseudo-element spelling escapes it and
-           why the assignment below it is dead code rather than a narrow gap. That function's switch carries
-           TWELVE `case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_` labels, each logging `not supported` and returning
-           `lxb_css_parser_unexpected_status`; the static hash table `by_name` draws from,
-           `lxb_css_selectors_pseudo_element_shs` in selectors/pseudo_res.h, has exactly TWELVE non-NULL
-           rows and does NOT carry the `#undef` sentinel. Twelve against twelve is the proof: the `default:`
-           arm that assigns `selector->u.pseudo.type = pseudo->id` is UNREACHABLE for every name a selector
-           can spell. `lxb_css_selectors_components_end` then removes and destroys the list, so `::before`
-           parses to Selectors 4 §17.1's `failure` and `lxb_css_selectors_parse` answers NULL.
-       So the next-diff clause below states what must EXIST AFTERWARD: engine/lexbor's pseudo-element state,
-       which is this engine's own code, answering that id rather than refusing it. cssd_emit_rules asserts the
-       refusal where the cascade depends on it, so that diff meets the assert it has to retire. */
+    /* CSSOM §7.2's getComputedStyle, step 3, entered. Release falls through to the element's own style, as
+       every other unbuilt arm in this component does (core/css/css_computed_value.c's inset arm). */
     if (pseudo && *pseudo == ':')
-        DFAIL("CSSOM §7.2 Extensions to the Window Interface's getComputedStyle entered step 3 — its "
-              "`pseudoElt` is provided, is not the empty string, and starts with a colon — and BOTH of that "
-              "step's substeps are unbuilt here. 3.1 is \"Parse pseudoElt as a <pseudo-element-selector>, and "
-              "let type be the result\", and NOTHING IN THIS TREE HANDS A CALLER THAT TYPE — but what is "
-              "missing is a RETURN and not a parser, which the comment above this crash derives: the syntax "
-              "stage is reached through core/dom/selector_match.c's selector_list_compile and computes the "
-              "id, and engine/lexbor/source/lexbor/css/selectors/state.c then REFUSES every one of the twelve "
-              "names its own lookup table can return, so the parse answers Selectors 4 §17.1's `failure` "
-              "instead. 3.3 is \"Otherwise let obj be the given pseudo-element of "
-              "elt\", and core/layout/box_tree.h's `BoxTreeChild` names such a box while "
-              "core/css/css_computed_value.h computes style for an ELEMENT only — and 3.3 is the only "
-              "substep that needs it. WHAT THE NEXT DIFF MAKES EXIST is a <pseudo-element-selector> parse "
-              "that ANSWERS that id rather than discarding it, because that is what makes 3.2's \"If type is "
-              "failure, or is a ::slotted() or "
-              "::part() pseudo-element, let obj be null\" answerable — and that arm needs no boxes at all: it "
-              "is a computed block whose declarations are EMPTY, which step 5's \"If obj is not null\" is what "
-              "produces. Only then does 3.3 need the box tree. WHAT MUST NOT HAPPEN IS THE THROW THAT STOOD "
-              "HERE: §7.2 contains no throw, so `NotSupportedError` was a behaviour this member invented and a "
-              "page cannot tell from a real one");
+        DFAIL("CSSOM §7.2 Extensions to the Window Interface's getComputedStyle entered step 3 (`pseudoElt` "
+              "starts with a colon), and its obj is unbuilt: 3.1 parses it as a <pseudo-element-selector>, "
+              "which engine/lexbor's selector parser answers, but 3.3's \"the given pseudo-element of elt\" "
+              "needs the cascade for a pseudo-element subject, which core/css/css_style_declaration.c's rule "
+              "matching names as a residual, and 3.2's null obj needs an empty computed block. Build both "
+              "beside that cascade, following Chrome 155.0.8059.84 where it departs from the steps (measured: "
+              "`before` without a colon answers ::before, and ::part() and ::slotted() the element's style)");
     /* ONE FREE, AFTER THE TEST AND NOT INSIDE IT. A `JS_FreeCString` in the arm above would run TWICE in a
        release build — the DFAIL is compiled out there, so the arm falls through to this line — which is the
        shape §Offensive-programming warns of from the other side: a dev-only abort is what was holding an
