@@ -51,10 +51,11 @@ typedef struct {
     LayoutAnswer            *a;
 } LjSlot;
 
-/* One grid row context: `container`'s rows are being sized, inside context `parent` (0 for none). A grid
-   area's block size is what its rows' sizing computes and is definite once they are sized (css-grid-1 §11
-   "Grid Layout Algorithm"), so an answer that read one differs between the two: the memo keys on the context,
-   and each context owns its placement, line box and intrinsic size records. The cascade is the same in every
+/* One sizing context: `container`'s grid rows or flex lines are being sized, inside context `parent` (0 for
+   none). A grid area's block size is what its rows' sizing computes and is definite once they are sized
+   (css-grid-1 §11 "Grid Layout Algorithm"), and a multi-line flex item's stretched cross size is its line's
+   only once the lines are built (css-flexbox-1 §9.8), so an answer that read one differs between the two: the
+   memo keys on the context, and each context owns its placement, line box and intrinsic size records. The cascade is the same in every
    context and stays the job's. Held by pointer, so a record handed out survives the table's growth. */
 typedef struct {
     unsigned                 parent;
@@ -578,9 +579,9 @@ uint64_t layout_job_context_taints(void)
     return lj_current()->taints;
 }
 
-/* ---- grid row contexts ---------------------------------------------------------------------------------- */
+/* ---- sizing contexts: grid rows and flex lines ------------------------------------------------------------ */
 
-unsigned layout_job_grid_rows_enter(const lxb_dom_element_t *container)
+static unsigned lj_context_enter(const lxb_dom_element_t *container)
 {
     LayoutJob *job = lj_current();
     unsigned outer = job->ctx;
@@ -608,18 +609,18 @@ unsigned layout_job_grid_rows_enter(const lxb_dom_element_t *container)
     return outer;
 }
 
-void layout_job_grid_rows_leave(const lxb_dom_element_t *container, unsigned outer)
+static void lj_context_leave(const lxb_dom_element_t *container, unsigned outer)
 {
     LayoutJob *job = lj_current();
     const LjContext *c = lj_context(job);
 
     DCHECKF(c != NULL && c->container == container && c->parent == outer,
-            "a grid row context was left that is not the current one (current %u, leaving the one entered from "
-            "%u); row sizings nest, so they end in reverse order", job->ctx, outer);
+            "a sizing context was left that is not the current one (current %u, leaving the one entered from "
+            "%u); row and line sizings nest, so they end in reverse order", job->ctx, outer);
     job->ctx = outer;
 }
 
-bool layout_job_grid_rows_sizing(const lxb_dom_element_t *container)
+static bool lj_context_open(const lxb_dom_element_t *container)
 {
     const LayoutJob *job = lj_current();
     unsigned c;
@@ -627,6 +628,36 @@ bool layout_job_grid_rows_sizing(const lxb_dom_element_t *container)
     for (c = job->ctx; c != 0; c = job->ctxs[c - 1]->parent)
         if (job->ctxs[c - 1]->container == container) return true;
     return false;
+}
+
+unsigned layout_job_grid_rows_enter(const lxb_dom_element_t *container)
+{
+    return lj_context_enter(container);
+}
+
+void layout_job_grid_rows_leave(const lxb_dom_element_t *container, unsigned outer)
+{
+    lj_context_leave(container, outer);
+}
+
+bool layout_job_grid_rows_sizing(const lxb_dom_element_t *container)
+{
+    return lj_context_open(container);
+}
+
+unsigned layout_job_flex_lines_enter(const lxb_dom_element_t *container)
+{
+    return lj_context_enter(container);
+}
+
+void layout_job_flex_lines_leave(const lxb_dom_element_t *container, unsigned outer)
+{
+    lj_context_leave(container, outer);
+}
+
+bool layout_job_flex_lines_sizing(const lxb_dom_element_t *container)
+{
+    return lj_context_open(container);
 }
 
 /* ---- the drive ------------------------------------------------------------------------------------------ */

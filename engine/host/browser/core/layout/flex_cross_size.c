@@ -114,6 +114,18 @@ static bool fx_is_stretched(lxb_dom_element_t *container, lxb_dom_element_t *ite
            !css_computed_length_is(item, prop.margin_end, CSS_KEYWORD_AUTO);
 }
 
+/* Whether step 11's stretched arm answers `item` now: not while its multi-line container's lines are being built,
+   where css-flexbox-1 §9.8 "Definite and Indefinite Sizes" leaves the stretched size indefinite and §9.2 "Line
+   Length Determination" step 3 item E measures the item at "fit-content as the flex item's cross size", which
+   is step 7's hypothetical cross size (the second arm). */
+static bool fx_stretched_now(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical)
+{
+    if (!fx_is_stretched(container, item, vertical)) return false;
+    if (!flex_container_is_multi_line(container)) return true;
+    layout_job_context_taint();
+    return !layout_job_flex_lines_sizing(container);
+}
+
 /* css-flexbox-1 §9.4 "Cross Size Determination"' step 8 for a single-line container's line (multi-line:
  * `fx_line_cross_sizes`). Its two arms coincide here, so there is one call and no dispatch on definiteness:
  *   - Definite: "If the flex container is single-line and has a definite cross size, the cross size of the flex
@@ -611,7 +623,7 @@ bool flex_cross_size_used_item_cross_ask(lxb_dom_element_t *container, lxb_dom_e
 
     /* Step 11's first arm reads the line: the container's inner cross size, and a multi-line container's step 8
        measurement of every line with step 9 over it. */
-    if (fx_is_stretched(container, item, vertical))
+    if (fx_stretched_now(container, item, vertical))
         return used_value_content_ask(container, vertical, &inner) && item_edges_wrapper_extent_ask(item) &&
                (!flex_container_is_multi_line(container) || flex_cross_size_lines_ask(container));
     /* Step 7 lays the item out in §9.2's available space, never in the container's cross size, which a
@@ -666,7 +678,7 @@ CssPx flex_cross_size_used_item_cross(lxb_dom_element_t *container, lxb_dom_elem
        always floored at zero" (not §3.3's `border-box` step: nothing is converted). §8.3's min/max clamp is the
        caller's §10.7. The operands are read inside this arm: `fx_cross_margins` refuses `auto`, one of the
        things §8.3 tests. */
-    if (fx_is_stretched(container, item, vertical)) {
+    if (fx_stretched_now(container, item, vertical)) {
         if (!flex_container_is_multi_line(container)) {
             line = fx_line_cross_size(container, vertical);
         } else {

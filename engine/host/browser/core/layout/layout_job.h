@@ -211,6 +211,15 @@ uint64_t layout_job_context_taints(void);
 unsigned layout_job_grid_rows_enter(const lxb_dom_element_t *container);
 void layout_job_grid_rows_leave(const lxb_dom_element_t *container, unsigned outer);
 bool layout_job_grid_rows_sizing(const lxb_dom_element_t *container);
+/* Flex lines contexts, the same contexts keyed by a multi-line flex container while its lines are built
+   (core/layout/flex_line.h): css-flexbox-1 §9.8 "Definite and Indefinite Sizes" makes a stretched item's cross
+   size definite only in a single-line container, so §9.2 "Line Length Determination" step 3 item E sizes an
+   item whose main size needs its cross size at "fit-content as the flex item's cross size", and step 11 lays
+   it out again at its line's. `sizing` answers whether `container`'s lines are being built in the current
+   context. */
+unsigned layout_job_flex_lines_enter(const lxb_dom_element_t *container);
+void layout_job_flex_lines_leave(const lxb_dom_element_t *container, unsigned outer);
+bool layout_job_flex_lines_sizing(const lxb_dom_element_t *container);
 /* NAMED RESIDUAL, the context key. Not covered: an answer is keyed by the whole chain of row contexts it was
    asked in, though it reads only the contexts whose grid areas its percentages consult. A context is one per
    (container, enclosing context), so nested grids, each sized inside every ancestor's row sizing and outside

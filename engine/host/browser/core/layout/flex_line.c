@@ -899,20 +899,29 @@ void flex_line_question_run(LayoutQuestion q, size_t at)
     LayoutAnswer a;
     ThreadWorkSpan tw;
     CssPx inner;
-    bool vertical;
+    unsigned outer = 0;
+    bool vertical, multi, ready;
 
     DCHECKF(q.kind == LAYOUT_Q_FLEX_LINES && q.element != NULL && q.code == 1,
             "a flex lines body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     vertical = flex_container_axis_is_vertical(q.element, FLEX_AXIS_MAIN);
+    multi = flex_container_is_multi_line(q.element);
     thread_work_begin(&tw);
     /* §9.2's step 2 reads the container's main-axis content box, whose containing-block chain can cross an
-       enclosing container's lines or a grid's columns, and step 3 each item's measurement. */
-    if (!used_value_content_ask(q.element, vertical, &inner) || !fl_measures_ask(q.element, vertical)) {
+       enclosing container's lines or a grid's columns, and step 3 each item's measurement. A multi-line
+       container's items are measured in its lines context, where a stretched item's cross size is fit-content
+       (core/layout/layout_job.h); the lines are built from those measurements there too. */
+    ready = used_value_content_ask(q.element, vertical, &inner);
+    if (multi) outer = layout_job_flex_lines_enter(q.element);
+    ready = ready && fl_measures_ask(q.element, vertical);
+    if (!ready) {
+        if (multi) layout_job_flex_lines_leave(q.element, outer);
         thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
         layout_job_suspend(at);
         return;
     }
     a.flex_lines = fl_answer_of(q.element);
+    if (multi) layout_job_flex_lines_leave(q.element, outer);
     thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
     layout_job_answer(at, &a);
 }

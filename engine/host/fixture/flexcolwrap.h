@@ -4,12 +4,12 @@
  * item out for its flex base size with "fit-content as the flex item's cross size" where "a cross size is needed
  * to determine the main size ... and the flex item's cross size is auto and not definite", which a stretched
  * item's is on more than one line (§9.8 "Definite and Indefinite Sizes" makes it definite only in a single-line
- * container); step 11 relays it out at its line's cross size afterwards. This engine has no flex-lines sizing
- * context in which an item's cross size answers fit-content while the lines are built, so the measurement reads
- * step 11's line size and core/layout/flex_line.c refuses the lines' re-entry: this document aborts there until
- * that context is built. Each row is the child's clientWidth, its border box width and left and the item's,
- * joined by `_`. Chrome for Testing 155.0.8059.84 (FONTCONFIG_FILE=paint6-chrome/fonts.conf) gives every value
- * expected; no row reads a font metric. One of test_forced.c's exploring documents (its TF_DOCS table); it ends
+ * container); step 11 relays it out at its line's cross size afterwards. The lines are built in the
+ * container's flex lines context (core/layout/layout_job.h), where the item's cross size answers fit-content;
+ * an item measured at its line's size instead re-enters the lines, which core/layout/flex_line.c refuses. Each
+ * row is the child's clientWidth, its border box width and left and the item's, joined by `_`. Chrome for
+ * Testing 155.0.8059.84 (FONTCONFIG_FILE=paint6-chrome/fonts.conf) gives every value expected; no row reads a
+ * font metric. One of test_forced.c's exploring documents (its TF_DOCS table); it ends
  * with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FLEXCOLWRAP_H
 #define ENGINE_HOST_FIXTURE_FLEXCOLWRAP_H

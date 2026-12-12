@@ -26988,9 +26988,9 @@ TF_UNIT void probes_flexcolwrap(const char *js, Probe *tab, int *n) {
     unsigned i;
 
     fold_row(&cw_tt, &cw_why, cw_tt,
-             "NOT REACHED: there is no /api/flexcolwrap record, so the document aborted before its fetch; BUILD the "
-             "flex-lines sizing context in which a multi-line stretched item's cross size is fit-content while its "
-             "lines are built (css-flexbox-1 §9.2 step 3, item E)");
+             "NOT REACHED: there is no /api/flexcolwrap record, so the document aborted before its fetch; a "
+             "multi-line stretched item measured outside its container's flex lines context re-entered the lines "
+             "(css-flexbox-1 §9.2 step 3, item E)");
     for (i = 0; i < COUNTOF(ROWS); i++)
         fold_row(&cw_tt, &cw_why, param_value_is(js, "/api/flexcolwrap", ROWS[i].key, ROWS[i].want), ROWS[i].why);
     const Probe rows[] = {
