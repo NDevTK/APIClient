@@ -1298,6 +1298,13 @@ static bool dom_is_attached(const lxb_dom_node_t *n) {
    object's fork generation, over the stamp lexbor gives every node at creation. */
 static bool dom_node_is_flows(const lxb_dom_node_t *n) { return cow_gen_is_running_flows(n->generation); }
 
+/* A node whose link a delta entry captured stops being the running flow's own. An unapply restores that entry
+   against the links it recorded, which holds only while every later link of the node is captured as well: a
+   node removed from the document and then appended to a fragment of the flow's own would otherwise be
+   reinserted into the document while the fragment still lists it. Generation 0 is older than every fork, so
+   the stamp is right in every world and only ever widens what is captured. */
+static void dom_node_leave_flows(lxb_dom_node_t *n) { n->generation = 0; }
+
 
 /* The tree `n` belongs to, following only REAL attachment for the reason above. */
 static lxb_dom_node_t *dom_root_of(lxb_dom_node_t *n) {
@@ -2144,6 +2151,7 @@ void lxb_dom_capture_insert(lxb_dom_node_t *parent, lxb_dom_node_t *node) {
     dom_capture_begin();
     dom_undo_push(u);
     dom_capture_end();
+    dom_node_leave_flows(node);
 }
 
 /* A kind-2 entry holds the node and the position it sat at, read off the tree before the unlink NULLs it. A node
@@ -2167,6 +2175,7 @@ void lxb_dom_capture_remove(lxb_dom_node_t *node) {
     u.parent = node->parent; u.next = node->next;
     dom_undo_push(u);
     dom_capture_end();
+    dom_node_leave_flows(node);
 }
 
 /* ---- HTML §13.2.6 "Tree construction"'s DOM writes, as this file's own — see dom_cow.h ---------------------
