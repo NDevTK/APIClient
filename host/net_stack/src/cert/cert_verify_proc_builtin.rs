@@ -54,6 +54,7 @@ use crate::pki::certificate_policies::ANY_POLICY_OID;
 use crate::pki::common_cert_errors as cert_errors;
 use crate::pki::general_names::{GENERAL_NAME_DNS_NAME, GENERAL_NAME_IP_ADDRESS, GeneralNames};
 use crate::pki::name_constraints::NameConstraints;
+use crate::pki::ocsp::OcspVerifyResult;
 use crate::pki::parse_values::parse_uint64;
 use crate::pki::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
 use crate::pki::path_builder::{
@@ -256,6 +257,7 @@ enum VerificationType {
 /// PathBuilderDelegateDataImpl: what the delegate learns about a path, kept on it for AssignVerifyResult.
 #[derive(Clone, Debug)]
 struct PathBuilderDelegateDataImpl {
+    stapled_ocsp_verify_result: OcspVerifyResult,
     scts: SignedCertificateTimestampAndStatusList,
     ct_policy_compliance: CtPolicyCompliance,
     ct_requirement_status: CtRequirementsStatus,
@@ -273,6 +275,7 @@ impl PathBuilderDelegateDataImpl {
         path.delegate_data
             .get_or_insert_with(|| {
                 Box::new(Self {
+                    stapled_ocsp_verify_result: OcspVerifyResult::default(),
                     scts: Vec::new(),
                     ct_policy_compliance: CtPolicyCompliance::ComplianceDetailsNotAvailable,
                     ct_requirement_status: CtRequirementsStatus::NotRequired,
@@ -374,12 +377,17 @@ impl PathBuilderDelegateImpl<'_> {
         if policy.check_revocation {
             self.checked_revocation_for_some_path.set(true);
         }
+        let mut stapled_ocsp_verify_result = OcspVerifyResult::default();
         check_validated_chain_revocation(
             &path.certs,
             &policy,
             self.stapled_leaf_ocsp_response,
+            self.current_time,
             &mut path.errors,
+            &mut stapled_ocsp_verify_result,
         );
+        PathBuilderDelegateDataImpl::get_or_create(path).stapled_ocsp_verify_result =
+            stapled_ocsp_verify_result;
 
         let cert_for_ct_verify =
             cert_for_ct_verify.expect("a certificate anchor's path made cert_for_ct_verify above");
@@ -1249,6 +1257,7 @@ fn assign_verify_result(
     );
 
     if let Some(delegate_data) = PathBuilderDelegateDataImpl::get(partial_path) {
+        verify_result.ocsp_result = delegate_data.stapled_ocsp_verify_result;
         verify_result.scts = delegate_data.scts.clone();
         verify_result.policy_compliance = delegate_data.ct_policy_compliance;
         verify_result.ct_requirement_status = delegate_data.ct_requirement_status;

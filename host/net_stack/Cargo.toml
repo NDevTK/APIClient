@@ -52,12 +52,12 @@ elliptic-curve = { version = "=0.14.3", default-features = false }
 # pki/'s ParsedCertificate owns its DER, as a CRYPTO_BUFFER does, while its parsed views borrow from it: a
 # yoke is the borrow-checked form of that self-reference, the version the workspace already locks.
 yoke = { version = "=0.8.4", default-features = false, features = ["alloc", "derive"] }
+# The base-64 of an OCSP GET request's path (RFC 6960 appendix A.1); pki/testdata's PEM files in tests.
+base64.workspace = true
 
 [dev-dependencies]
 # Gate G3's Wycheproof and ACVP files are JSON (src/vectors.rs).
 serde_json.workspace = true
-# pki/testdata's PEM files (src/pki/pem.rs); a server sends certificates as DER, so only the tests decode base64.
-base64.workspace = true
 
 # testing/wire_hello.mjs's driver: writes the stack's ClientHellos to a capture endpoint.
 [[example]]

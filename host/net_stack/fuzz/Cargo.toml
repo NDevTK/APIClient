@@ -170,6 +170,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ocsp"
+path = "fuzz_targets/ocsp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "cert_verify_proc_builtin"
 path = "fuzz_targets/cert_verify_proc_builtin.rs"
 test = false

@@ -345,6 +345,7 @@ pub const CBS_ASN1_BITSTRING: Asn1Tag = 0x3;
 pub const CBS_ASN1_OCTETSTRING: Asn1Tag = 0x4;
 pub const CBS_ASN1_NULL: Asn1Tag = 0x5;
 pub const CBS_ASN1_OBJECT: Asn1Tag = 0x6;
+pub const CBS_ASN1_ENUMERATED: Asn1Tag = 0xa;
 pub const CBS_ASN1_UTF8STRING: Asn1Tag = 0xc;
 pub const CBS_ASN1_SEQUENCE: Asn1Tag = 0x10 | CBS_ASN1_CONSTRUCTED;
 pub const CBS_ASN1_SET: Asn1Tag = 0x11 | CBS_ASN1_CONSTRUCTED;

@@ -23,6 +23,7 @@ pub mod general_names;
 pub mod ip_util;
 pub mod merkle_tree;
 pub mod name_constraints;
+pub mod ocsp;
 pub mod parse_certificate;
 pub mod parse_name;
 pub mod parse_values;
@@ -49,6 +50,8 @@ mod mock_signature_verify_cache;
 #[cfg(test)]
 mod nist_pkits_unittest;
 #[cfg(test)]
+mod ocsp_unittest;
+#[cfg(test)]
 mod path_builder_pkits_unittest;
 #[cfg(test)]
 mod path_builder_unittest;
@@ -57,7 +60,7 @@ mod path_builder_verify_certificate_chain_unittest;
 #[cfg(test)]
 mod pem;
 #[cfg(test)]
-mod test_helpers;
+pub(crate) mod test_helpers;
 #[cfg(test)]
 mod verify_certificate_chain_pkits_unittest;
 #[cfg(test)]

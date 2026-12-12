@@ -1,8 +1,4 @@
 //! Chromium net/cert/cert_verify_result.h at 155.0.8059.84: what a verification answers.
-//!
-//! Named residual. Not covered: ocsp_result, the stapled OCSP response's verification, whose type is
-//! pki/ocsp.cc's. Next diff: ocsp.rs (design step 7). Absence shows as no stapled OCSP status beside a
-//! verification's result.
 
 use std::sync::Arc;
 
@@ -10,6 +6,7 @@ use super::cert_status_flags::CertStatus;
 use super::ct_policy_status::{CtPolicyCompliance, CtRequirementsStatus};
 use super::signed_certificate_timestamp_and_status::SignedCertificateTimestampAndStatusList;
 use super::x509_certificate::X509Certificate;
+use crate::pki::ocsp::OcspVerifyResult;
 
 /// CrsRootIdSpecialValues::kCrsRootIdPrivatelyTrustedRoot.
 pub const CRS_ROOT_ID_PRIVATELY_TRUSTED_ROOT: i32 = 1;
@@ -31,6 +28,8 @@ pub struct CertVerifyResult {
     pub scts: SignedCertificateTimestampAndStatusList,
     pub policy_compliance: CtPolicyCompliance,
     pub ct_requirement_status: CtRequirementsStatus,
+    /// The stapled OCSP response's verification.
+    pub ocsp_result: OcspVerifyResult,
     /// The root's stable id in the Chrome Root Store, or a special value; None where the store was not used.
     pub crs_root_id: Option<i32>,
 }
@@ -46,6 +45,7 @@ impl Default for CertVerifyResult {
             scts: Vec::new(),
             policy_compliance: CtPolicyCompliance::ComplianceDetailsNotAvailable,
             ct_requirement_status: CtRequirementsStatus::NotRequired,
+            ocsp_result: OcspVerifyResult::default(),
             crs_root_id: None,
         }
     }

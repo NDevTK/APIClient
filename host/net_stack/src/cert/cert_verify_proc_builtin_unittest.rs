@@ -49,6 +49,7 @@ use crate::base::version::Version;
 use crate::base::version_info;
 use crate::pki::cert_errors::CertErrors;
 use crate::pki::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest};
+use crate::pki::ocsp::{OcspRevocationStatus, OcspVerifyResponseStatus};
 use crate::pki::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
 use crate::pki::path_builder::CertPathBuilderResultPath;
 use crate::pki::trust_store::{CertificateTrust, MtcAnchor, TrustStore};
@@ -510,7 +511,6 @@ fn crs_anchor_usage_histogram() {
 /// The three verifications of CallsCtVerifierAndReturnsSctStatus: no delegate, a REQUIRED one, and a
 /// NOT_REQUIRED one.
 #[test]
-#[ignore = "a stapled OCSP response needs pki/ocsp.cc (design step 7); revocation_checker.rs's residual refuses it"]
 fn calls_ct_verifier_and_returns_sct_status() {
     let (leaf, _intermediate, root) = CertBuilder::create_simple_chain3(NOW);
     let mut instance_params = create_params(&[root.get_x509_certificate()], &[], &[]);
@@ -569,7 +569,6 @@ fn calls_ct_verifier_and_returns_sct_status() {
 }
 
 #[test]
-#[ignore = "a stapled OCSP response needs pki/ocsp.cc (design step 7); revocation_checker.rs's residual refuses it"]
 fn ct_is_required_and_ct_verification_complies() {
     let (leaf, _intermediate, root) = CertBuilder::create_simple_chain3(NOW);
     let mut instance_params = create_params(&[root.get_x509_certificate()], &[], &[]);
@@ -633,7 +632,6 @@ fn default_ct_compliance_is_not_available() {
 }
 
 #[test]
-#[ignore = "a stapled OCSP response needs pki/ocsp.cc (design step 7); revocation_checker.rs's residual refuses it"]
 fn default_ct_compliance_is_not_available_when_ct_disabled() {
     let (leaf, _intermediate, root) = CertBuilder::create_simple_chain3(NOW);
     let mut t = CertVerifyProcBuiltinTest::new();
@@ -663,6 +661,34 @@ fn default_ct_compliance_is_not_available_when_ct_disabled() {
         CtRequirementsStatus::NotRequired
     );
     assert_eq!(t.ct_verifier.calls.borrow().len(), 1);
+}
+
+/// This port's own: AssignVerifyResult returns the valid path's stapled OCSP verification, here of a response
+/// that does not parse.
+#[test]
+fn stapled_ocsp_verify_result_is_returned() {
+    let (leaf, _intermediate, root) = CertBuilder::create_simple_chain3(NOW);
+    let mut t = CertVerifyProcBuiltinTest::new();
+    t.initialize_verify_proc(
+        &create_params(&[root.get_x509_certificate()], &[], &[]),
+        None,
+    );
+    let (error, verify_result) = t.verify_with(
+        &leaf.get_x509_certificate_chain(),
+        K_HOSTNAME,
+        K_OCSP_RESPONSE,
+        K_SCT_LIST,
+        0,
+    );
+    assert_eq!(error, OK);
+    assert_eq!(
+        verify_result.ocsp_result.response_status,
+        OcspVerifyResponseStatus::ParseResponseError
+    );
+    assert_eq!(
+        verify_result.ocsp_result.revocation_status,
+        OcspRevocationStatus::Unknown
+    );
 }
 
 #[test]
