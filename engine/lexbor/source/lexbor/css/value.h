@@ -306,6 +306,11 @@ struct lxb_css_value_color {
 };
 
 
+/* A CSS number's serialization (CSSOM §6.7.2 as Chrome writes it; see value.c) into `buf` of `len` >= 16 bytes,
+   NUL-terminated; answers its length. */
+LXB_API size_t
+lxb_css_value_number_to_data(double num, lxb_char_t *buf, size_t len);
+
 LXB_API const lxb_css_data_t *
 lxb_css_value_by_id(uintptr_t id);
 

@@ -19,6 +19,7 @@
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include <lexbor/css/unit.h>
 #include <lexbor/css/unit/const.h>
+#include <lexbor/css/value.h>
 #include "solver/reclaim.h"
 
 /* ---- the per-realm form table ------------------------------------------------------------------------------
@@ -1633,32 +1634,25 @@ CssPx css_length_snap_line_width(JSContext *realm, CssPx len)
     return res;
 }
 
-/* CSSOM §6.7.2 "Serializing CSS Values"' <number>: "a base-ten number ... in the shortest form possible, using
-   "." to separate decimals (if any), rounding the value if necessary to not produce more than 6 decimals,
-   preceded by "-" if it is negative", with the note "scientific notation is not used". Chrome 155.0.8059.84
-   differs where a page can observe it and is followed: every CSS number it serializes (a specified and a
-   resolved length, a percentage, an angle in a transform, a time, a Typed OM CSSUnitValue, a media feature
-   value) is printf's `%.6g`, six significant digits with ties to even on the double's exact value, an exponent
-   below 1e-4 and from 1e6 on, and no sign on zero (measured: 21.34375 is `21.3438`, 1234567 is `1.23457e+06`,
-   0.0000123 is `1.23e-05`, 123456.5 is `123456`, -0 is `0`; css16-chrome/num1.html, num2.html and num3.html
-   in the lane scratchpad). `suffix` is the unit, written verbatim; a media feature's may be any identifier. */
+/* CSSOM §6.7.2 "Serializing CSS Values"' <number>, then `suffix` (the unit, verbatim; a media feature's may be any
+   identifier). The number is lexbor's lxb_css_value_number_to_data, the one formatter of a CSS number, which
+   follows Chrome where it departs from §6.7.2's text (see its definition). */
 char *css_length_serialize_number(double v, const char *suffix)
 {
-    char num[16];   /* `%.6g` is at most 13 bytes: "-1.23457e+308" */
+    lxb_char_t num[16];
     char *out;
-    size_t len;
-    int n;
+    size_t n, len;
 
     DCHECK(v == v && v * 0.0 == 0.0,
            "a value that is not a finite number reached the CSS number serializer; every number a CSS value "
            "holds is a declaration's or arithmetic over one, so a NaN or an infinity lost an operand");
     DCHECK(suffix != NULL, "a CSS number was serialized with a NULL unit; the empty unit is spelled \"\"");
-    n = snprintf(num, sizeof num, "%.6g", v == 0.0 ? 0.0 : v);
-    CHECK(n > 0 && (size_t)n < sizeof num, "a finite double's `%.6g` form is wider than 13 bytes");
-    len = (size_t)n + strlen(suffix) + 1;
+    n = lxb_css_value_number_to_data(v, num, sizeof num);
+    len = n + strlen(suffix) + 1;
     out = reclaim_malloc(len);
     CHECK(out != NULL, "cssom: OOM serializing a CSS number");
-    snprintf(out, len, "%s%s", num, suffix);
+    memcpy(out, num, n);
+    memcpy(out + n, suffix, len - n);
     return out;
 }
 

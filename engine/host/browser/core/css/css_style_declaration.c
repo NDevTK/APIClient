@@ -84,6 +84,8 @@
 
 #include <lexbor/css/css.h>
 #include <lexbor/css/math/parse.h>
+#include <lexbor/css/math/serialize.h>
+#include <lexbor/css/serialize.h>
 
 #include "check.h"
 #include "quickjs.h"
@@ -126,6 +128,7 @@
 #include "core/layout/layout_job.h"   /* the resting drive a build takes its rules from */
 #include "core/css/css_pending_substitution.h"
 #include "core/css/css_math.h"
+#include "core/css/css_value_parse.h"
 #include "core/css/css_page.h"
 #include "core/css/css_property_numeric.h"
 #include "core/css/css_presentational_hints.h"
@@ -546,6 +549,81 @@ static char *cssd_strdup(const char *s)
     return out;
 }
 
+static bool cssd_has_math_function(const char *value);
+
+typedef struct {
+    char *s;
+    size_t len, cap;
+} CssdBuf;
+
+static lxb_status_t cssd_buf_put(const lxb_char_t *data, size_t len, void *ctx)
+{
+    CssdBuf *b = ctx;
+
+    if (b->len + len + 1 > b->cap) {
+        size_t cap = (b->len + len + 1) * 2;
+        char *grown = lexbor_realloc(b->s, cap);
+
+        CHECK(grown != NULL, "cssom: OOM serializing a counter declaration");
+        b->s = grown;
+        b->cap = cap;
+    }
+    memcpy(b->s + b->len, data, len);
+    b->len += len;
+    b->s[b->len] = '\0';
+    return LXB_STATUS_OK;
+}
+
+/* css-lists-3 §4.1 and §4.2's counter properties with a math function as an item's <integer>: each such
+   function written as css-values-4 §10.13 "Serialization" writes its specified value (`c calc(1 + 2)` is
+   `c calc(3)`, `calc(1/0)` is `calc(infinity)`, unrounded: `calc(1.5)` stays, as Chrome 155 serializes them,
+   css16-chrome/ctr2-chrome155.txt in the lane scratchpad), the rest as lexbor's row writes it. Takes and
+   returns ownership of `value`. */
+static char *cssd_counter_specified(const char *name, char *value)
+{
+    CssPropertyId id = css_property_id_of(name);
+    const lxb_css_rule_declaration_t *d;
+    const lxb_css_property_counter_list_t *list;
+    CssdBuf b = { NULL, 0, 0 };
+    CssValueParse vp;
+    size_t i;
+
+    if ((id != CSS_PROPERTY_COUNTER_RESET && id != CSS_PROPERTY_COUNTER_INCREMENT && id != CSS_PROPERTY_COUNTER_SET) ||
+        !cssd_has_math_function(value))
+        return value;
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, css_property_lexbor_id(id), value, strlen(value));
+    list = d != NULL ? d->u.user : NULL;
+    if (list == NULL || list->type != LXB_CSS_VALUE__LIST) {
+        css_value_parse_end(&vp);
+        return value;
+    }
+    cssd_buf_put((const lxb_char_t *)"", 0, &b);
+    for (i = 0; i < list->length; i++) {
+        char *calc;
+        CssdBuf m = { NULL, 0, 0 };
+
+        if (i > 0) cssd_buf_put((const lxb_char_t *)" ", 1, &b);
+        lxb_css_serialize_identifier(list->items[i].name.data, list->items[i].name.length, cssd_buf_put, &b);
+        cssd_buf_put((const lxb_char_t *)" ", 1, &b);
+        if (list->items[i].value.type != LXB_CSS_VALUE__MATH) {
+            lxb_css_value_integer_type_sr(&list->items[i].value, cssd_buf_put, &b);
+            continue;
+        }
+        cssd_buf_put((const lxb_char_t *)"", 0, &m);
+        lxb_css_math_serialize(list->items[i].value.math, cssd_buf_put, &m);
+        calc = css_math_specified_serialize(m.s, m.len, LXB_CSS_MATH_PRODUCTION_NUMBER);
+        DCHECKF(calc != NULL, "`%s: %s`: an <integer> math function lexbor typed does not serialize as one", name,
+                value);
+        cssd_buf_put((const lxb_char_t *)(calc != NULL ? calc : m.s), strlen(calc != NULL ? calc : m.s), &b);
+        free(calc);
+        lexbor_free(m.s);
+    }
+    css_value_parse_end(&vp);
+    free(value);
+    return b.s;
+}
+
 /* A lone math function's value under a property this engine types, as css-values-4 §10.13 "Serialization"
    writes its specified value (`calc(50% * 2 - 10px)` is `calc(100% - 10px)`), in place of the text as
    written; any other value unchanged. Takes and returns ownership of `value`. */
@@ -555,8 +633,10 @@ static char *cssd_math_specified(const char *name, char *value)
     size_t len;
 
     if (value == NULL || (name[0] == '-' && name[1] == '-') || css_pending_is(value) ||
-        css_var_references(value) || !css_property_numeric_audited(name))
+        css_var_references(value))
         return value;
+    value = cssd_counter_specified(name, value);
+    if (!css_property_numeric_audited(name)) return value;
     len = strlen(value);
     if (!css_math_is_lone_function(value, len)) return value;
     (void)css_property_numeric(name, &prods);

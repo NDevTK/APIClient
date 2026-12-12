@@ -5,6 +5,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "lexbor/css/value.h"
+
 #include "lexbor/css/math/serialize.h"
 #include "lexbor/core/conv.h"
 
@@ -93,7 +95,7 @@ lxb_css_math_ser_leaf(lxb_css_math_ser_t *s, const lxb_css_math_node_t *node, bo
     num = negate ? -node->number : node->number;
 
     if (isfinite(num)) {
-        length = lexbor_conv_float_to_data(num, buf, sizeof(buf));
+        length = lxb_css_value_number_to_data(num, buf, sizeof(buf));
 
         status = lxb_css_math_ser_write(s, (const char *) buf, length);
         if (status != LXB_STATUS_OK) {

@@ -5,6 +5,7 @@
  */
 
 #include <math.h>
+#include <stdio.h>
 
 #include "lexbor/css/css.h"
 #include "lexbor/css/value/res.h"
@@ -61,6 +62,23 @@ lxb_css_value_serialize(lxb_css_value_type_t type,
     return cb(data->name, data->length, ctx);
 }
 
+/* CSSOM §6.7.2 "Serializing CSS Values"' <number>, as Chrome 155.0.8059.84 writes every CSS number: printf's
+   `%.6g` (six significant digits, an exponent below 1e-4 and from 1e6 on) with no sign on zero, where §6.7.2
+   rounds to six decimals and uses no exponent (css16-chrome/num1.html, num2.html and num3.html in the lane
+   scratchpad: 21.34375 is `21.3438`, 1234567 is `1.23457e+06`). The one formatter of a CSS number: the host's
+   css_length_serialize_number writes through it. */
+size_t
+lxb_css_value_number_to_data(double num, lxb_char_t *buf, size_t len)
+{
+    int n;
+
+    DCHECK(len >= 16, "a CSS number was serialized into a buffer narrower than `%.6g`'s widest form");
+    n = snprintf((char *) buf, len, "%.6g", num == 0.0 ? 0.0 : num);
+    CHECK(n > 0 && (size_t) n < len, "a finite double's `%.6g` form did not fit 16 bytes");
+
+    return (size_t) n;
+}
+
 lxb_status_t
 lxb_css_value_percentage_sr(const lxb_css_value_percentage_t *percent,
                                lexbor_serialize_cb_f cb, void *ctx)
@@ -71,8 +89,7 @@ lxb_css_value_percentage_sr(const lxb_css_value_percentage_t *percent,
 
     static const lexbor_str_t str_per = lexbor_str("%");
 
-    /* FIXME: If length != sizeof(buf)? */
-    length = lexbor_conv_float_to_data(percent->num, buf, sizeof(buf));
+    length = lxb_css_value_number_to_data(percent->num, buf, sizeof(buf));
 
     lexbor_serialize_write(cb, buf, length, ctx, status);
     lexbor_serialize_write(cb, str_per.data, str_per.length, ctx, status);
@@ -89,8 +106,7 @@ lxb_css_value_length_sr(const lxb_css_value_length_t *len,
     lxb_status_t status;
     const lxb_css_data_t *unit;
 
-    /* FIXME: If length != sizeof(buf)? */
-    length = lexbor_conv_float_to_data(len->num, buf, sizeof(buf));
+    length = lxb_css_value_number_to_data(len->num, buf, sizeof(buf));
 
     lexbor_serialize_write(cb, buf, length, ctx, status);
 
@@ -116,8 +132,7 @@ lxb_css_value_number_sr(const lxb_css_value_number_t *number,
     lxb_char_t buf[128];
     lxb_status_t status;
 
-    /* FIXME: If length != sizeof(buf)? */
-    length = lexbor_conv_float_to_data(number->num, buf, sizeof(buf));
+    length = lxb_css_value_number_to_data(number->num, buf, sizeof(buf));
 
     lexbor_serialize_write(cb, buf, length, ctx, status);
 
@@ -327,8 +342,7 @@ lxb_css_value_angle_sr(const lxb_css_value_angle_t *angle,
     lxb_status_t status;
     const lxb_css_data_t *data;
 
-    /* FIXME: If length != sizeof(buf)? */
-    length = lexbor_conv_float_to_data(angle->num, buf, sizeof(buf));
+    length = lxb_css_value_number_to_data(angle->num, buf, sizeof(buf));
 
     lexbor_serialize_write(cb, buf, length, ctx, status);
 
