@@ -55041,7 +55041,7 @@ TF_UNIT void pins_each_selftest(void)
     w1 = concolic_witness_set(&v1);
     w2 = concolic_witness_set(&v2);
     e = wit_set_sorted(w1, &n);
-    CHECK(n == 3 && e[0]->what == WIT_PIN && !strcmp(e[0]->subject, "{pinseach.a}") &&
+    CHECK(n == 3 && e && e[0]->what == WIT_PIN && !strcmp(e[0]->subject, "{pinseach.a}") &&
           !strcmp(e[1]->subject, "{pinseach.b}") && !strcmp(e[2]->subject, "{pinseach.c}"),
           "the witness did not state each pinned source exactly once across a frozen segment");
     CHECK(!strcmp(e[0]->value, "uno"), "the witness stated a source with the value a nearer copy shadows");

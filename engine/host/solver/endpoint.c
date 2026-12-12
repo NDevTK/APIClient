@@ -388,6 +388,12 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
         json_buf_raw(b, "[");
         n = 0;
         ents = wit_set_sorted(w->set, &n);
+        if (n && !ents) {
+            /* Between steps the refusal cannot sell a flow: the composition is absent and composed again. */
+            CHECK(b->at_rest, "endpoint: OOM listing a witness");
+            json_buf_lose(b);
+            return;
+        }
         for (int j = 0; j < n; j++) {
             const WitEntry *x = ents[j];
             if (j) json_buf_raw(b, ",");
@@ -430,7 +436,7 @@ static char *witness_canon(const Witness *w) {
     const char **ents = reclaim_malloc((size_t)(n + 1) * sizeof *ents);
     char *out;
 
-    CHECK(ents, "endpoint: OOM spelling a witness");
+    CHECK((e || !n) && ents, "endpoint: OOM spelling a witness");
     for (int i = 0; i < n; i++) {
         static const char *const tag[] = { "p", "b", "o" };
         char taken[16];
@@ -471,6 +477,7 @@ static char *witness_payload(const Witness *w, const char **src) {
     /* A pin is one element per source, so one source's pins to one value are one element. */
     if (!w->asked || wit_set_count(w->set) != 1) return NULL;
     e = wit_set_sorted(w->set, &n);
+    CHECK(e, "endpoint: OOM listing a witness's payload pin");
     if (e[0]->what == WIT_PIN && e[0]->kind == CONCOLIC_LIT_STRING &&
         concolic_source_delivery(e[0]->subject, &kind, &prefix) && !strcmp(kind, "address") && prefix &&
         e[0]->value[0] == prefix && e[0]->value[1]) {
@@ -2384,6 +2391,7 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
         int n;
         const WitEntry **x = wit_set_sorted(own.set, &n);
 
+        CHECK(x || !n, "endpoint: OOM listing a verification's witness");
         for (int i = 0; i < n; i++) clean &= x[i]->what == WIT_PIN && !x[i]->assumed;
         free(x);
     }

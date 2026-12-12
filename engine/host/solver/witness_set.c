@@ -293,7 +293,7 @@ const WitEntry **wit_set_sorted(const WitSet *s, int *n) {
     *n = wit_set_count(s);
     if (*n == 0) return NULL;
     out = reclaim_malloc((size_t)*n * sizeof *out);
-    CHECK(out, "witness_set: OOM listing a witness");
+    if (!out) return NULL;
     ws_collect(s->root, 0, out, &k);
     DCHECKF(k == *n, "a witness set counts %d elements and its nodes hold %d", *n, k);
     qsort(out, (size_t)k, sizeof *out, ws_sort_cmp);

@@ -37,7 +37,8 @@ int     wit_set_pins(const WitSet *s);   /* how many of the elements are pins */
    two built apart are compared by node, which the trie's shape makes canonical. */
 int     wit_set_equal(const WitSet *a, const WitSet *b);
 /* The elements in wit_entry_cmp's order, borrowed from `s` (which must outlive the array); the array is the
-   caller's to free. `*n` is the count; NULL for the empty set. */
+   caller's to free. `*n` is the count; NULL for the empty set, and with `*n` nonzero where the array's allocation
+   was refused at the floor, which the caller answers (a composition between steps is then absent). */
 const WitEntry **wit_set_sorted(const WitSet *s, int *n);
 int     wit_entry_cmp(const WitEntry *a, const WitEntry *b);
 
