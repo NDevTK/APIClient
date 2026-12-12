@@ -29,8 +29,11 @@
    core/layout/list_marker.h's `list_marker_box_generated` answers TRUE. `BOX_TREE_TEXT` is a text sequence whose
    characters are no DOM Text node's and whose style is `node`, its element's whole content: HTML §15.5.12 "The
    input element as a button"'s label (core/layout/button_label.h), and a generated box's `content` text.
-   `node == NULL` is the end of a sequence. */
-typedef enum { BOX_TREE_NODE = 0, BOX_TREE_MARKER, BOX_TREE_TEXT } BoxTreeMember;
+   `BOX_TREE_TABLE` is CSS 2.1 §17.2.1 "Anonymous table objects"' third stage, "Generate missing parents": the
+   anonymous 'table' or 'inline-table' box around a maximal run of misparented 'table-cell' boxes and proper table
+   children in the sequence of a box that is not a tabular container, `node` being the run's first; its own
+   members are `box_tree_table_first_child`'s. `node == NULL` is the end of a sequence. */
+typedef enum { BOX_TREE_NODE = 0, BOX_TREE_MARKER, BOX_TREE_TEXT, BOX_TREE_TABLE } BoxTreeMember;
 
 typedef struct {
     lxb_dom_node_t *node;
@@ -47,12 +50,14 @@ static inline BoxTreeChild box_tree_child_of_node(lxb_dom_node_t *n)
 
 static inline bool box_tree_child_exists(BoxTreeChild c) { return c.node != NULL; }
 
-/* A member that is no node of its own: a marker or a text sequence. */
+/* A member that is no node of its own: a marker, a text sequence or an anonymous table. */
 static inline bool box_tree_child_is_generated(BoxTreeChild c) { return c.kind != BOX_TREE_NODE; }
 
 static inline bool box_tree_child_is_marker(BoxTreeChild c) { return c.kind == BOX_TREE_MARKER; }
 
 static inline bool box_tree_child_is_text(BoxTreeChild c) { return c.kind == BOX_TREE_TEXT; }
+
+static inline bool box_tree_child_is_table(BoxTreeChild c) { return c.kind == BOX_TREE_TABLE; }
 
 /* Is `c` the source-document member `n`? FALSE for a generated member whose originating node is `n`. */
 static inline bool box_tree_child_is_node(BoxTreeChild c, const lxb_dom_node_t *n)
@@ -87,6 +92,14 @@ BoxTreeChild box_tree_next_sibling(lxb_dom_element_t *box, BoxTreeChild child);
    predecessor, and `box_tree_first_child(box) == child` where there is none. css-flexbox-1 §4 "Flex Items"'
    maximal text sequence and core/layout/block_flow.h's `BlockFlowRun` bounds are the callers. */
 BoxTreeChild box_tree_prev_sibling(lxb_dom_element_t *box, BoxTreeChild child);
+
+/* THE MEMBERS OF AN ANONYMOUS TABLE `table` (a `BOX_TREE_TABLE` member of `box`'s sequence): source-document
+   members of `box`'s sequence from `table.node` to the run's last proper table child or cell, including the
+   nodes between them that generate no box and the white space §17.2.1's first stage's fourth rule removes, which
+   the table's own walk skips. The first entry answers the first; the second the one after `child`, or the end.
+   Stepping `box`'s own sequence from `table` answers the member after the run. */
+BoxTreeChild box_tree_table_first_child(BoxTreeChild table);
+BoxTreeChild box_tree_table_next_sibling(lxb_dom_element_t *box, BoxTreeChild table, BoxTreeChild child);
 
 /* The characters of `e`'s text sequence (`box_tree_child_is_text`), borrowed for the life of the current layout
    job, which sees no DOM write: an input button's label or a generated box's `content` text. */

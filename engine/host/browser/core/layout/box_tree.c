@@ -1,6 +1,7 @@
 /* css-display-3 §1 "Introduction"'s box tree on its child axis: §2.5's `contents` splice, css-lists-3 §3.1's
-   marker member, css-pseudo-4 §4.1's ::before and ::after members and the text sequences of an input button and
-   of a generated box. See box_tree.h for the contract and for why the member is a pair rather than a node. */
+   marker member, css-pseudo-4 §4.1's ::before and ::after members, the text sequences of an input button and
+   of a generated box, and CSS 2.1 §17.2.1's anonymous table. See box_tree.h for the contract and for why the
+   member is a pair rather than a node. */
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,7 @@
 #include "core/css/css_style_declaration.h"   /* the style ask a child walk makes before its reads */
 #include "core/dom/flat_tree.h"
 #include "core/dom/pseudo_element.h"
+#include "core/layout/block_flow.h"     /* the white-space character set a run passes over */
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/button_label.h"
@@ -20,6 +22,7 @@
 #include "core/layout/generated_content.h"
 #include "core/layout/layout_job.h"       /* the resting drive and its scan allowance */
 #include "core/layout/list_marker.h"
+#include "core/layout/table_box.h"        /* §17.2's box types the third stage is stated over */
 
 /* A zero-initialised member is a source-document node. */
 _Static_assert(BOX_TREE_NODE == 0, "a zero-initialised box-tree child must be a source-document node");
@@ -39,7 +42,7 @@ static const char *bt_subject(BoxTreeChild c, char *buf, size_t cap)
 
     if (!box_tree_child_is_generated(c)) return box_subject_node(c.node, buf, cap);
     snprintf(buf, cap, "%s%s", box_subject_node(c.node, inner, sizeof inner),
-             box_tree_child_is_marker(c) ? "::marker" : " text");
+             box_tree_child_is_marker(c) ? "::marker" : box_tree_child_is_table(c) ? "'s anonymous table" : " text");
     return buf;
 }
 
@@ -237,12 +240,133 @@ static BoxTreeChild bt_backward(lxb_dom_element_t *box, BtAt at)
 }
 
 /* The place after member `child` of `box`'s sequence: a marker heads the content, a text sequence is its
-   element's whole content, and a node is followed as `bt_after_node` says. */
+   element's whole content, and a node is followed as `bt_after_node` says. An anonymous table spans a run, which
+   `bt_past_table` steps. */
 static BtAt bt_after_member(lxb_dom_element_t *box, BoxTreeChild child)
 {
+    DCHECK(!box_tree_child_is_table(child), "the place after an anonymous table was asked of its first member alone");
     if (box_tree_child_is_marker(child)) return (BtAt){ box, BT_AT_BEFORE, NULL };
     if (box_tree_child_is_text(child)) return (BtAt){ lxb_dom_interface_element(child.node), BT_AT_AFTER, NULL };
     return bt_after_node(child.node);
+}
+
+/* ---- CSS 2.1 §17.2.1's third stage, "Generate missing parents" ---------------------------------------------
+   Its first rule wraps consecutive 'table-cell' boxes whose parent is not a 'table-row' in an anonymous row, and
+   its second wraps consecutive misparented proper table children in an anonymous 'table' or 'inline-table' box;
+   in a box that is not a tabular container every such child is misparented, and the anonymous rows of the first
+   rule are proper table children, so the two rules generate one anonymous table around each maximal run of cells
+   and proper table children. core/layout/table_box.h's second stage generates the row inside it. A tabular
+   container's own misparented children are that stage's, and a column or column group's children its first
+   stage removes, so those sequences generate no member here. */
+
+/* Whether `box`'s sequence is one the third stage generates anonymous tables in. */
+static bool bt_generates_tables_in(lxb_dom_element_t *box)
+{
+    TableBoxKind k = table_box_kind(css_computed_display(box));
+
+    return k == TABLE_BOX_NOT_A_TABLE_BOX || k == TABLE_BOX_CELL || k == TABLE_BOX_CAPTION;
+}
+
+/* A member the third stage wraps: a 'table-cell' or a proper table child. */
+static bool bt_is_table_part(BoxTreeChild c)
+{
+    TableBoxKind k;
+
+    if (box_tree_child_is_generated(c) || c.node->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
+    k = table_box_kind(css_computed_display(lxb_dom_interface_element(c.node)));
+    return k == TABLE_BOX_CELL || table_box_kind_is_proper_table_child(k);
+}
+
+/* A member between two parts that leaves them consecutive: a node CSS 2 §9.2 generates no box for (a comment, a
+   processing instruction, a doctype, a `display: none` element), or a text node of white space alone, which is
+   either no box (§9.2.2.1) or the anonymous inline box §17.2.1's first stage's fourth rule removes "between two
+   immediate siblings each of which is either an internal table box or a 'table-caption' box". */
+static bool bt_is_table_gap(BoxTreeChild c)
+{
+    if (box_tree_child_is_generated(c)) return false;
+    switch (c.node->type) {
+    case LXB_DOM_NODE_TYPE_TEXT:
+        return block_flow_text_is_all_document_white_space(c.node);
+    case LXB_DOM_NODE_TYPE_ELEMENT:
+        return css_display_spells(css_computed_display(lxb_dom_interface_element(c.node)), CSS_KEYWORD_NONE);
+    case LXB_DOM_NODE_TYPE_COMMENT:
+    case LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION:
+    case LXB_DOM_NODE_TYPE_DOCUMENT_TYPE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Whether a run goes on at `c`, the member after one of its parts: `c` is a part, or gaps lead to one. `ok` as
+   `bt_forward`'s, cleared (answering false) where a style read ahead parked. */
+static bool bt_run_continues(lxb_dom_element_t *box, BoxTreeChild c, bool *ok)
+{
+    while (box_tree_child_exists(c) && bt_is_table_gap(c)) c = bt_forward(box, bt_after_member(box, c), ok);
+    return box_tree_child_exists(c) && bt_is_table_part(c);
+}
+
+/* A raw member as `box`'s sequence answers it: a part there opens a run, since the walk reaches a run's later
+   parts only through the run's own member. */
+static BoxTreeChild bt_wrap(lxb_dom_element_t *box, BoxTreeChild c)
+{
+    BoxTreeChild t = { c.node, BOX_TREE_TABLE };
+
+    if (!box_tree_child_exists(c) || !bt_is_table_part(c) || !bt_generates_tables_in(box)) return c;
+    return t;
+}
+
+/* The member after anonymous table `table`'s run in `box`'s sequence. */
+static BoxTreeChild bt_past_table(lxb_dom_element_t *box, BoxTreeChild table, bool *ok)
+{
+    BoxTreeChild m = box_tree_child_of_node(table.node), raw;
+
+    for (;;) {
+        raw = bt_forward(box, bt_after_member(box, m), ok);
+        if (ok != NULL && !*ok) return bt_end();
+        if (bt_is_table_part(m) && !bt_run_continues(box, raw, ok)) return bt_wrap(box, raw);
+        if (ok != NULL && !*ok) return bt_end();
+        m = raw;
+    }
+}
+
+/* The anonymous table whose run ends at part `last` of `box`'s sequence: back through parts and gaps to its
+   first part. */
+static BoxTreeChild bt_table_ending_at(lxb_dom_element_t *box, BoxTreeChild last)
+{
+    BoxTreeChild first = last, q = last;
+
+    for (;;) {
+        q = bt_backward(box, bt_before_node(q.node));
+        while (box_tree_child_exists(q) && bt_is_table_gap(q)) q = bt_backward(box, bt_before_node(q.node));
+        if (!box_tree_child_exists(q) || !bt_is_table_part(q)) break;
+        first = q;
+    }
+    return (BoxTreeChild){ first.node, BOX_TREE_TABLE };
+}
+
+BoxTreeChild box_tree_table_first_child(BoxTreeChild table)
+{
+    DCHECK(box_tree_child_is_table(table), "an anonymous table's members were asked of a member that is not one");
+    return box_tree_child_of_node(table.node);
+}
+
+BoxTreeChild box_tree_table_next_sibling(lxb_dom_element_t *box, BoxTreeChild table, BoxTreeChild child)
+{
+    BoxTreeChild raw;
+
+    DCHECK(box != NULL && box_tree_child_is_table(table) && !box_tree_child_is_generated(child),
+           "an anonymous table's sequence was stepped with no box, from a member that is not an anonymous table, "
+           "or from a generated member, which no run holds");
+    raw = bt_forward(box, bt_after_member(box, child), NULL);
+    /* A gap in the run has a part after it, so whatever follows it is in the run too. */
+    if (!bt_is_table_part(child)) {
+        DCHECK(box_tree_child_exists(raw) && (bt_is_table_gap(raw) || bt_is_table_part(raw)),
+               "a gap inside an anonymous table's run is followed by neither a gap nor a part, so the run "
+               "ended at a gap; it ends at its last part");
+        return raw;
+    }
+    return bt_run_continues(box, raw, NULL) ? raw : bt_end();
 }
 
 bool box_tree_children_style_ask(lxb_dom_element_t *box)
@@ -278,6 +402,7 @@ bool box_tree_first_child_ask(lxb_dom_element_t *box)
 
     DCHECK(box != NULL, "a box's first member was asked of no box");
     if (!list_marker_box_generated_ask(box)) return false;
+    if (!bt_ask_style(lxb_dom_interface_node(box), &ok)) return false;
     bt_forward(box, (BtAt){ box, BT_AT_BEFORE, NULL }, &ok);
     return ok;
 }
@@ -287,7 +412,9 @@ bool box_tree_next_sibling_ask(lxb_dom_element_t *box, BoxTreeChild child)
     bool ok = true;
 
     DCHECK(box != NULL && child.node != NULL, "a box's next member was asked with no box, or from no node");
-    bt_forward(box, bt_after_member(box, child), &ok);
+    if (!bt_ask_style(lxb_dom_interface_node(box), &ok)) return false;
+    if (box_tree_child_is_table(child)) bt_past_table(box, child, &ok);
+    else bt_forward(box, bt_after_member(box, child), &ok);
     return ok;
 }
 
@@ -318,6 +445,11 @@ static void bt_require_in_sequence(lxb_dom_element_t *box, BoxTreeChild child)
         return;
     }
     APICLIENT_UNPRICED_BLOCK { member = bt_in_sequence(box, child); }
+    if (box_tree_child_is_table(child))
+        DCHECKF(bt_generates_tables_in(box) && bt_is_table_part(child),
+                "%s, stepped as a child of %s: an anonymous table this sequence does not yield. CSS 2.1 §17.2.1's "
+                "third stage generates one around a run of cells and proper table children of a box that is not "
+                "a tabular container", bt_subject(child, nbuf, sizeof nbuf), box_subject(box, bbuf, sizeof bbuf));
     if (box_tree_child_is_text(child))
         DCHECKF(bt_has_text(lxb_dom_interface_element(child.node)),
                 "%s, stepped as a child of %s: a text sequence its element does not have; an input button's "
@@ -363,9 +495,10 @@ lxb_dom_node_t *box_tree_child_node_at(BoxTreeChild c, const char *file, int lin
     char nbuf[200];
 
     DCHECKF(!box_tree_child_is_generated(c),
-            "%s:%d met %s: a generated member of core/layout/box_tree.h's sequence (css-lists-3 §3.1's ::marker "
-            "or a text sequence) reached a walk that reads it as a source-document node. BUILD that walk's "
-            "arm for it (core/layout/block_flow.h's `block_flow_child_kind` classifies both)",
+            "%s:%d met %s: a generated member of core/layout/box_tree.h's sequence (css-lists-3 §3.1's ::marker, "
+            "a text sequence or CSS 2.1 §17.2.1's anonymous table) reached a walk that reads it as a "
+            "source-document node. BUILD that walk's arm for it (core/layout/block_flow.h's "
+            "`block_flow_child_kind` classifies all three)",
             file, line, bt_subject(c, nbuf, sizeof nbuf));
     (void) file;
     (void) line;
@@ -381,7 +514,7 @@ lxb_dom_element_t *box_tree_parent(BoxTreeChild c)
     /* A marker's box is a child of its originating element's box: css-lists-3 §3.1 generates it "as the list
        item’s first child". A text sequence is its element's content, so its box parent is that element's box,
        or, for a generated box §2.5 splices, the box that element's contents are spliced into. */
-    if (box_tree_child_is_generated(c)) {
+    if (box_tree_child_is_marker(c) || box_tree_child_is_text(c)) {
         DCHECK(c.node->type == LXB_DOM_NODE_TYPE_ELEMENT,
                "a generated member's originating node is not an element — css-pseudo-4 §1 "
                "\"Introduction\" associates each pseudo-element with an originating ELEMENT");
@@ -412,7 +545,7 @@ BoxTreeChild box_tree_first_child(lxb_dom_element_t *box)
        §3.1 names ::before::marker. Next diff: a marker record whose originating element is a pseudo-element.
        Its absence shows as `display: list-item` on a ::before drawing no marker. */
     if (pseudo_element_from(box) == NULL && list_marker_box_generated(box)) return bt_marker_of(box);
-    first = bt_forward(box, (BtAt){ box, BT_AT_BEFORE, NULL }, NULL);
+    first = bt_wrap(box, bt_forward(box, (BtAt){ box, BT_AT_BEFORE, NULL }, NULL));
     bt_require_answer_is_in_sequence(box, first);
     return first;
 }
@@ -426,7 +559,8 @@ BoxTreeChild box_tree_next_sibling(lxb_dom_element_t *box, BoxTreeChild child)
            "css-display-3 §2.5's spliced child sequence was stepped FROM an element whose own computed "
            "`display` is `contents`. This sequence never yields one — §2.5 replaces it by its contents — so a "
            "caller holding one did not get it here, and is stepping a DOM child list with this entry");
-    return bt_forward(box, bt_after_member(box, child), NULL);
+    if (box_tree_child_is_table(child)) return bt_past_table(box, child, NULL);
+    return bt_wrap(box, bt_forward(box, bt_after_member(box, child), NULL));
 }
 
 BoxTreeChild box_tree_prev_sibling(lxb_dom_element_t *box, BoxTreeChild child)
@@ -445,6 +579,9 @@ BoxTreeChild box_tree_prev_sibling(lxb_dom_element_t *box, BoxTreeChild child)
     prev = box_tree_child_is_text(child)
                ? bt_backward(box, (BtAt){ lxb_dom_interface_element(child.node), BT_AT_BEFORE, NULL })
                : bt_backward(box, bt_before_node(child.node));
+    /* A part before this member is the last of a run, whose anonymous table is the member. */
+    if (box_tree_child_exists(prev) && bt_is_table_part(prev) && bt_generates_tables_in(box))
+        prev = bt_table_ending_at(box, prev);
     /* Before the first content member stands the marker, where the list item has one. */
     if (!box_tree_child_exists(prev) && pseudo_element_from(box) == NULL && list_marker_box_generated(box))
         prev = bt_marker_of(box);

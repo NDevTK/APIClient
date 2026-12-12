@@ -689,10 +689,8 @@ static BlockFlowChildKind bf_element_child(lxb_dom_element_t *el)
     block = bf_display_is_block_level(d);
     inline_level = bf_display_is_inline_level(d);
     /* CSS 2.1 §17.2 The CSS table model's box types, classified ONCE through the component that owns the
-       vocabulary §17.2.1 Anonymous table objects' rules are written in (core/layout/table_box.h). A prefix
-       test on "table-" answered this question for a long time and it answered it as ONE question; the two arms
-       below are two DIFFERENT missing things, and a single predicate over both is what let one crash report
-       them as one. */
+       vocabulary §17.2.1 Anonymous table objects' rules are written in (core/layout/table_box.h): a table box
+       is the wrapper arm below, and a table-internal box is the invariant after it. */
     table = table_box_kind(d);
     if (block) return BLOCK_FLOW_CHILD_BLOCK;
     /* CSS 2.2 §9.2.2 "Inline-level elements and inline boxes": this child is inline-level, so it is not on
@@ -715,31 +713,14 @@ static BlockFlowChildKind bf_element_child(lxb_dom_element_t *el)
        a later chapter, and replaced elements, a block-level box is also a block container box", so a table is
        block-LEVEL without being a block CONTAINER, and a walk that asked only the second stopped here. */
     if (table_box_kind_generates_table_box(table)) return BLOCK_FLOW_CHILD_BLOCK;
-    if (table != TABLE_BOX_NOT_A_TABLE_BOX)
-        DFAILF("%s: "
-              "this child is a TABLE-INTERNAL box — a row, a cell, a row group, a column, a column group or a "
-              "caption — sitting directly in a BLOCK CONTAINER's child list, which is not where CSS 2.1 §17.2 "
-              "The CSS table model puts any of them. That is not a box type to classify here, it is §17.2.1 "
-              "Anonymous table objects' THIRD stage not having run, and that stage changes THIS LIST rather "
-              "than anything inside a table: \"For each proper table child C in a sequence of consecutive "
-              "proper table children, if C is misparented then generate an anonymous 'table' or 'inline-table' "
-              "box T around C and all consecutive siblings of C that are proper table children. (If C's parent "
-              "is an 'inline' box, then T must be an 'inline-table' box; otherwise it must be a 'table' box.)\" "
-              "— with \"A 'table-row' is misparented if its parent is neither a row group box nor a 'table' or "
-              "'inline-table' box\", and the same sentence for a column, a row group, a column group and a "
-              "caption. A CELL reaches its row through that stage's FIRST rule: \"For each 'table-cell' box C "
-              "in a sequence of consecutive internal table and 'table-caption' siblings, if C's parent is not "
-              "a 'table-row' then generate an anonymous 'table-row' box around C and all consecutive siblings "
-              "of C that are 'table-cell' boxes.\" "
-              "SO THE THING TO BUILD IS THE CHILD LIST, NOT A CASE IN THIS SWITCH. Once the third stage runs, "
-              "the anonymous table box it generates is what this walk sees here — one block-level box — and "
-              "the misparented children are inside it where core/layout/table_box.h's first two stages already "
-              "classify them. It is the same list css-display-3 §2.5 Box Generation: the none and contents "
-              "keywords' `contents` splice is spliced into, and the arm above says so for that value too, so "
-              "both belong at the top of this walk and neither belongs at a call site. `table_box.h` "
-              "deliberately does not hold this stage: its subject is a list that is NOT a table's, and a table "
-              "component generating the table it is asked about would be that rule answering itself",
-              box_subject(el, nbuf, sizeof nbuf));
+    /* A cell or a proper table child of a box that is not a tabular container is inside core/layout/box_tree.h's
+       anonymous table member (CSS 2.1 §17.2.1's third stage), never this box's own child; a tabular container's
+       children are §17.2's, which no §9.2 walk classifies. */
+    DCHECKF(table == TABLE_BOX_NOT_A_TABLE_BOX,
+            "%s: a table-internal box or caption was classified as a child of a block container's sequence, "
+            "where the box tree wraps it in CSS 2.1 §17.2.1's anonymous table, or as a child of a tabular "
+            "container, whose children CSS 2.1 §17.2's table model places", box_subject(el, nbuf, sizeof nbuf));
+    if (table != TABLE_BOX_NOT_A_TABLE_BOX) return BLOCK_FLOW_CHILD_NO_BOX;
     DFAILF("%s: this child's computed `display` is a ruby box or a `run-in` one, which CSS 2 §9.2's box types do "
            "not cover. Build css-ruby-1 §2.2 \"Anonymous Ruby Box Generation\" and css-display-3 §5 \"Run-In "
            "Layout\" (core/layout/used_value.c's `uv_box_kind` names both) as box-tree steps",
@@ -765,6 +746,8 @@ static BlockFlowChildKind bf_marker_child(lxb_dom_element_t *parent, BoxTreeChil
     (void) pbuf;
     return BLOCK_FLOW_CHILD_OUTSIDE_MARKER;
 }
+
+static bool bf_generates_inline_box(lxb_dom_element_t *el);
 
 BlockFlowChildKind block_flow_child_kind(lxb_dom_element_t *parent, BoxTreeChild c)
 {
@@ -793,6 +776,10 @@ BlockFlowChildKind block_flow_child_kind(lxb_dom_element_t *parent, BoxTreeChild
            "and cannot be the `parent` any classification is stated against. §9.2.2.1's collapsing used to be "
            "named here as a third answer stated over `parent`'s child list and is no longer one of them");
     if (box_tree_child_is_marker(c)) return bf_marker_child(parent, c);
+    /* CSS 2.1 §17.2.1's anonymous table: "If C's parent is an inline box, then T must be an inline-table box;
+       otherwise it must be a table box", and §17.4 makes the wrapper of each inline-level or block-level. An
+       anonymous box's `position` and `float` are their initial values (CSS 2 §9.2.1.1), so it is in flow. */
+    if (box_tree_child_is_table(c)) return bf_generates_inline_box(parent) ? BLOCK_FLOW_CHILD_INLINE : BLOCK_FLOW_CHILD_BLOCK;
     /* A text sequence is §9.2.2.1's anonymous inline box under the same white-space rule as a text node's,
        read off its own element (a generated box §2.5 splices is not `parent`). */
     if (box_tree_child_is_text(c))

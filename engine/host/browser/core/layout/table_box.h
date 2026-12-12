@@ -27,7 +27,7 @@
    multiple elements with 'display: table-header-group', only the first is rendered as a header; the others are
    treated as if they had 'display: table-row-group'". A row's index is its grid row under §17.5's rule 1.
    Not here: §17.2.1's third stage, "Generate missing parents" (its subject is a non-table child list, so it is
-   core/layout/block_flow.c's); §17.5's grid (core/layout/table_grid.h, which reads HTML's spans, per rule 5's
+   core/layout/box_tree.c's, which yields the anonymous table as one member); §17.5's grid (core/layout/table_grid.h, which reads HTML's spans, per rule 5's
    "a user agent may have special knowledge about the source document"); the table wrapper's geometry
    (core/layout/used_value.h, core/layout/block_flow.h; `table_box_captions` lists its captions); and sizes. */
 
@@ -37,6 +37,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_display.h"
+#include "core/layout/box_tree.h"
 
 /* §17.2's box types, keyed by the `display` value that assigns each one's table formatting rules, plus
    `TABLE_BOX_NOT_A_TABLE_BOX` for every other value (including the anonymous inline box of a text run, which
@@ -83,20 +84,22 @@ bool table_box_kind_is_tabular_container(TableBoxKind kind);
    box". */
 bool table_box_kind_generates_table_box(TableBoxKind kind);
 
-/* One table box: the one a 'table' or 'inline-table' element generates (`element`, with the other three NULL),
+/* One table box: the one a 'table' or 'inline-table' element generates (`element`, with the other two NULL),
    or the anonymous one §17.2.1's third stage, "Generate missing parents", generates around a run of misparented
-   proper table children (`element == NULL`), which is `[first, end)` of `container`'s child sequence in the range
-   convention above. Every entry below takes a table box as one of these, so a table no element names is asked
-   the same questions as one an element does. */
+   proper table children (`element == NULL`), which is the `BOX_TREE_TABLE` member of `container`'s
+   core/layout/box_tree.h sequence whose run opens at `first`. Every entry below takes a table box as one of
+   these, so a table no element names is asked the same questions as one an element does. */
 typedef struct {
     lxb_dom_element_t *element;
     lxb_dom_element_t *container;
     lxb_dom_node_t *first;
-    lxb_dom_node_t *end;
 } TableRef;
 
 /* The table box `table` generates; `table` must be one `table_box_kind` classifies as generating it. */
 TableRef table_ref_of_element(lxb_dom_element_t *table);
+
+/* The anonymous table box that `table`, a `BOX_TREE_TABLE` member of `container`'s sequence, is. */
+TableRef table_ref_of_member(lxb_dom_element_t *container, BoxTreeChild table);
 
 /* Whether `a` and `b` name one table box. */
 bool table_ref_same(TableRef a, TableRef b);

@@ -150,19 +150,19 @@ static bool tb_text_is_all_whitespace(const lxb_dom_node_t *n)
    its Note names anonymous box generation), so a `display: contents` row's cells are children of the table
    box and "consecutive siblings" means consecutive in that sequence. The array exists because every §17.2.1
    rule reads a child's neighbours; callers index it and never step siblings. `none` elements are still yielded
-   by box_tree.h (it pierces only `contents`) and skipped below. `first`, when not NULL, starts the walk at that
-   member of `parent`'s sequence and `end` stops it (NULL: the sequence's end), which is an anonymous table's
-   range (`TableRef`). */
-static size_t tb_children(lxb_dom_element_t *parent, lxb_dom_node_t *first, lxb_dom_node_t *end, TbChild **out)
+   by box_tree.h (it pierces only `contents`) and skipped below. Where `table` exists it is an anonymous table
+   member of `parent`'s sequence (box_tree.h's `BOX_TREE_TABLE`) and the walk is over that table's own members. */
+static size_t tb_children(lxb_dom_element_t *parent, BoxTreeChild table, TbChild **out)
 {
+    bool anon = box_tree_child_exists(table);
     BoxTreeChild m;
     TbChild *v = NULL;
     size_t cnt = 0, cap = 0;
     char nbuf[160], pbuf[160];
 
     *out = NULL;
-    m = first != NULL ? box_tree_child_of_node(first) : box_tree_first_child(parent);
-    for (; box_tree_child_exists(m) && !box_tree_child_is_node(m, end); m = box_tree_next_sibling(parent, m)) {
+    for (m = anon ? box_tree_table_first_child(table) : box_tree_first_child(parent); box_tree_child_exists(m);
+         m = anon ? box_tree_table_next_sibling(parent, table, m) : box_tree_next_sibling(parent, m)) {
         /* Every member is a node: a table, row group or row is not a list item (css-display-3 §2.3
            "Generating Marker Boxes: the list-item keyword" pairs `list-item` with `flow` or `flow-root`). */
         lxb_dom_node_t *n = box_tree_child_node(m);
@@ -332,7 +332,7 @@ static size_t tb_cells(const TbChild *v, size_t n, size_t from, size_t to, Table
 static size_t tb_cells_of_row_element(lxb_dom_element_t *row, TableBoxCell **out)
 {
     TbChild *v = NULL;
-    size_t n = tb_children(row, NULL, NULL, &v);
+    size_t n = tb_children(row, box_tree_child_of_node(NULL), &v);
     size_t cnt;
 
     n = tb_remove_irrelevant(TABLE_BOX_ROW, v, n);
@@ -347,7 +347,7 @@ static size_t tb_cells_of_row_element(lxb_dom_element_t *row, TableBoxCell **out
 static void tb_rows_of_group(lxb_dom_element_t *group, TableBoxKind gk, TbRowSink *sink)
 {
     TbChild *v = NULL;
-    size_t n = tb_children(group, NULL, NULL, &v);
+    size_t n = tb_children(group, box_tree_child_of_node(NULL), &v);
     size_t i = 0;
 
     n = tb_remove_irrelevant(gk, v, n);
@@ -386,9 +386,19 @@ static void tb_visit_group(lxb_dom_element_t *group, TableBoxKind gk, TbRowSink 
 
 TableRef table_ref_of_element(lxb_dom_element_t *table)
 {
-    TableRef r = { table, NULL, NULL, NULL };
+    TableRef r = { table, NULL, NULL };
 
     DCHECK(table != NULL, "CSS 2.1 §17.2's table box was asked for of no element");
+    return r;
+}
+
+TableRef table_ref_of_member(lxb_dom_element_t *container, BoxTreeChild table)
+{
+    TableRef r = { NULL, container, table.node };
+
+    DCHECK(container != NULL && box_tree_child_is_table(table) && box_tree_parent(table) == container,
+           "CSS 2.1 §17.2.1's anonymous table box was asked for of a member that is not one, or with a container "
+           "whose sequence does not hold it");
     return r;
 }
 
@@ -398,15 +408,13 @@ bool table_ref_same(TableRef a, TableRef b)
     return a.container == b.container && a.first == b.first;
 }
 
-/* `table`'s shape: an element alone, or a container and a non-empty run with no element. */
+/* `table`'s shape: an element alone, or a container and a run's first node with no element. */
 static void tb_ref_check(TableRef table, const char *asked)
 {
-    DCHECKF(table.element != NULL
-                ? table.container == NULL && table.first == NULL && table.end == NULL
-                : table.container != NULL && table.first != NULL && table.first != table.end,
+    DCHECKF(table.element != NULL ? table.container == NULL && table.first == NULL
+                                  : table.container != NULL && table.first != NULL,
             "CSS 2.1 §17.2's %s were asked of a table box that is neither an element's (element set, the rest "
-            "NULL) nor §17.2.1's anonymous one (no element, a container and a non-empty run of its children)",
-            asked);
+            "NULL) nor §17.2.1's anonymous one (no element, a container and its run's first node)", asked);
 }
 
 /* The table box's own kind, with the caller's classification asserted rather than re-decided. An anonymous
@@ -437,8 +445,10 @@ static TableBoxKind tb_table_kind(TableRef ref, const char *asked)
 /* The child boxes of table box `table`: an element's own sequence, or an anonymous table's run. */
 static size_t tb_ref_children(TableRef table, TbChild **out)
 {
-    if (table.element != NULL) return tb_children(table.element, NULL, NULL, out);
-    return tb_children(table.container, table.first, table.end, out);
+    BoxTreeChild member = { table.first, BOX_TREE_TABLE };
+
+    if (table.element != NULL) return tb_children(table.element, box_tree_child_of_node(NULL), out);
+    return tb_children(table.container, member, out);
 }
 
 /* §17.2.1's second stage over a whole table box, run once for both answers: `sink` gets the rows and `gsink`,
