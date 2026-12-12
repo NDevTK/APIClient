@@ -98,6 +98,7 @@
 #include "core/dom/document.h"
 #include "core/dom/element.h"
 #include "core/dom/element_view.h"   /* the box tests a resolved used value asks first */
+#include "core/dom/pseudo_element.h"   /* a cascade subject that is a pseudo-element of an element */
 #include "core/dom/selector_match.h"
 #include "core/html/popover.h"   /* HTML §15.3.3's `:popover-open` display rules */
 #include "core/html/directionality.h"
@@ -273,6 +274,23 @@ static lxb_dom_element_t *cssd_owner_element(JSContext *ctx, JSValueConst block)
     return lxb_dom_interface_element(n);
 }
 
+/* CSSOM §7.2 Extensions to the Window Interface's getComputedStyle step 3's `obj`, as a computed block records it
+   beside its element `elt`: 0 for `elt` itself, a pseudo-element id for the given pseudo-element of `elt`, and
+   CSSD_OBJ_NULL for null. */
+#define CSSD_OBJ_NULL (-1)
+static int32_t cssd_computed_pseudo(JSContext *ctx, JSValueConst block)
+{
+    JSValue v = JS_GetPropertyStr(ctx, block, "pseudoElement");
+    int32_t id = 0;
+
+    DCHECK(JS_IsNumber(v), "a declaration block has no pseudoElement slot; cssd_new writes one on every block");
+    JS_ToInt32(ctx, &id, v);
+    JS_FreeValue(ctx, v);
+    DCHECKF(id >= CSSD_OBJ_NULL && id < LXB_CSS_SELECTOR_PSEUDO_ELEMENT__LAST_ENTRY,
+            "a computed block's pseudoElement slot holds %d, which is no pseudo-element id", (int)id);
+    return id;
+}
+
 /* CSSOM §7.2 Extensions to the Window Interface's getComputedStyle step 5: decls is every supported longhand's
    resolved value only "if obj is not null, and elt is connected, part of the flat tree, and its
    shadow-including root has a browsing context which either doesn't have a browsing context container, or
@@ -289,6 +307,7 @@ static bool cssd_computed_has_declarations(JSContext *ctx, JSValueConst block)
     lxb_dom_node_t *n;
 
     DCHECK(el != NULL, "a computed declaration block has no owner element — getComputedStyle's step 6 sets it");
+    if (cssd_computed_pseudo(ctx, block) == CSSD_OBJ_NULL) return false;
     n = lxb_dom_interface_node(el);
     if (!node_is_connected(n) || n->owner_document == NULL) return false;
     return document_active_realm_of(lxb_dom_interface_node(n->owner_document)) != NULL;
@@ -1656,7 +1675,12 @@ STATIC_ACTIVATION static bool g_collecting_sheets = false;
    have replaced the slot in between. True when closed. */
 static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 {
-    lxb_dom_node_t *self = lxb_dom_interface_node(css_match_result_element(m));
+    lxb_dom_element_t *subject = css_match_result_element(m);
+    const PseudoElement *pe = pseudo_element_from(subject);
+    /* A pseudo-element's rules are matched on its originating element, asking for the pseudo-element. */
+    lxb_dom_element_t *origin = pe != NULL ? pe->originating : subject;
+    lxb_css_selector_pseudo_element_id_t pseudo = pe != NULL ? pe->id : LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
+    lxb_dom_node_t *self = lxb_dom_interface_node(origin);
     const CssAuthorSheets *sheets = css_match_result_sheets(m);
     CssMatchPosition *at = css_match_result_position(m);
     uint64_t tested = 0, own = at->begun ? 0 : THREAD_WORK_SELECTOR_TESTS_PER_ELEMENT;
@@ -1702,11 +1726,6 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                 if (r->type != LXB_CSS_RULE_STYLE || !st->selector || !st->declarations) continue;
                 if (rests && !layout_job_rule_take()) goto out;
                 tested++;
-                /* An item of the list naming a pseudo-element matches no element (Selectors 4 §3.6.2), so its
-                   declarations reach no subject here, which is a named residual: CSS Cascade 5 §6's cascade
-                   for a pseudo-element subject, an originating element and the pseudo-element, is not built.
-                   The next diff gives css_match_result that subject for ::before and ::after. Its absence
-                   shows as a page's ::before, ::marker or ::placeholder rules changing nothing it lays out. */
                 /* A resting build keeps Kleene's third answer: the job's step machine forks on the predicate
                    (layout_job_decline) and the build parks at this rule, which the next run tests again with
                    the arm settled in the flow's constraint. A build that cannot rest passes no record, and
@@ -1715,7 +1734,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     /* CSS Cascade 6 §3.5.3: a scoped style rule matches an element in scope, with its root as
                        `:scope`, and carries §3.1's Scope Proximity. */
                     SelectorUndet u;
-                    CssScopeMatch hit = css_scope_match(view->scope[at->rule], css_match_result_element(m),
+                    CssScopeMatch hit = css_scope_match(view->scope[at->rule], origin, pseudo,
                                                         sheet->implicit_scope_root, st->selector, &spec,
                                                         &proximity, rests ? &u : NULL);
 
@@ -1726,21 +1745,20 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     if (hit == CSS_SCOPE_MISS) continue;
                 } else if (rests) {
                     SelectorUndet u;
-                    bool hit = selector_match_node(self, NULL, st->selector, &spec, &u);
+                    bool hit = selector_match_pseudo_element(self, NULL, st->selector, pseudo, &spec, &u);
 
                     if (u.undetermined && u.forkable) {
                         layout_job_decline(&u);
                         goto out;
                     }
                     if (!hit) continue;
-                } else if (!selector_match_node(self, NULL, st->selector, &spec, NULL)) {
+                } else if (!selector_match_pseudo_element(self, NULL, st->selector, pseudo, &spec, NULL)) {
                     continue;
                 }
                 /* CSS Conditional 5 §5.4: "Style declarations within the @container rule are filtered by its
                    condition to only match when the container query is true for their element's query
                    container." */
-                if (view->cq[at->rule] != NULL &&
-                    !container_query_matches(view->cq[at->rule], css_match_result_element(m)))
+                if (view->cq[at->rule] != NULL && !container_query_matches(view->cq[at->rule], subject))
                     continue;
                 /* The rule's own §6.6 declarations, expanded to longhands and collapsed to one per property,
                    so every declaration of one rule shares `seq + rule` (css-cascade-5 §6.1's Order of
@@ -3983,6 +4001,15 @@ static CssAuthorSheets *cssd_author_sheets(lxb_dom_node_t *root, bool rests)
     return sheets;
 }
 
+/* The root whose sheet set styles `el`: its own, or its originating element's for a pseudo-element, which is in
+   no tree (core/dom/pseudo_element.h). */
+static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
+{
+    const PseudoElement *pe = pseudo_element_from(el);
+
+    return node_root(lxb_dom_interface_node(pe != NULL ? pe->originating : el));
+}
+
 /* `el`'s match result a shed released, re-derived whole in a residency span and held. The caller asks again, so
    the asker pays the hit's price. */
 static void cssd_match_rederive(lxb_dom_element_t *el, CssAuthorSheets *sheets)
@@ -4022,7 +4049,7 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
            "css-logical-1 §4's pairing is the one nested resolution an element's cascade makes, and it runs "
            "after collection; a nested read added inside the collection is what this crash names");
     g_collecting_sheets = true;
-    sheets = cssd_author_sheets(node_root(lxb_dom_interface_node(el)), false);
+    sheets = cssd_author_sheets(cssd_subject_root(el), false);
     /* CSS Conditional 5 §5.4's conditions read the query containers' styles and layout, which are other
        elements' collections, so they are resolved before this one begins. */
     if (css_author_sheets_container_queries(sheets)) {
@@ -4052,12 +4079,25 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     g_collecting_sheets = false;
     s = css_cascaded_style_create(el, order);
     seq = cssd_author_collect(match, s);
-    cssd_inline_collect(el, s, order, ++seq);
-    hints.s = s;
-    hints.seq = ++seq;
-    hints.k = 0;
-    css_presentational_hints_collect(el, cssd_hint_add, &hints);
-    cssd_ua_collect(el, s, ++seq);
+    /* A pseudo-element has no style attribute and no presentational hints, which are an element's.
+       Named residual. Not covered: the properties ::first-line (css-pseudo-4 §2.1.2), ::first-letter (§2.2.4),
+       the highlights (§3.2), ::placeholder (§4.3) and ::marker (css-lists-3 §3.1.1) accept, which Chrome
+       155.0.8059.84 enforces by dropping every other declaration (measured: `::marker { z-index: 7 }` reads
+       back `auto`). Next diff: that per-pseudo-element filter on the author declarations above. Its absence
+       shows as such a declaration changing a computed value Chrome leaves inherited or initial.
+       Named residual. Not covered: the UA origin's pseudo-element rules (HTML §15.3.3's `q::before` and
+       `q::after`, css-lists-3 §3.1.1's ::marker declarations, ::backdrop and ::placeholder), which the UA table
+       below cannot key. Next diff: a pseudo-element column in that table, beside the `content` property its
+       first rules declare. Its absence shows as a pseudo-element's UA-declared property answering its
+       inherited or initial value. */
+    if (pseudo_element_from(el) == NULL) {
+        cssd_inline_collect(el, s, order, ++seq);
+        hints.s = s;
+        hints.seq = ++seq;
+        hints.k = 0;
+        css_presentational_hints_collect(el, cssd_hint_add, &hints);
+        cssd_ua_collect(el, s, ++seq);
+    }
     css_cascade_pass_cascaded_hold(s);
     css_cascaded_style_resolve(s);
     return s;
@@ -4107,7 +4147,7 @@ static CssAuthorSheets *cssd_sheets_ask(lxb_dom_element_t *el)
 
     DCHECK(!g_collecting_sheets, "a resting author match was asked inside another element's collection");
     g_collecting_sheets = true;
-    sheets = cssd_author_sheets(node_root(lxb_dom_interface_node(el)), true);
+    sheets = cssd_author_sheets(cssd_subject_root(el), true);
     if (sheets == NULL) g_collecting_sheets = false;
     return sheets;
 }
@@ -5289,6 +5329,7 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
 {
     JSValue block = cssd_block(ctx, hdr->this_val);
     lxb_dom_element_t *el;
+    int32_t pseudo;
     LayoutJobDrive d;
     bool matched, done = false;
     int rc;
@@ -5305,6 +5346,7 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
         return JS_STEP_DONE;
     }
     el = cssd_owner_element(ctx, block);
+    pseudo = cssd_computed_pseudo(ctx, block);
     JS_FreeValue(ctx, block);
     if (s->job == NULL) s->job = layout_job_new();
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
@@ -5314,6 +5356,11 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
     layout_job_enter(s->job);
     layout_job_drive_begin_resting(&d);
     matched = element_view_box_tests_ask(lxb_dom_interface_node(el));
+    /* §7.2's obj: a pseudo-element's record is the job's, so it is named again on every activation. */
+    if (pseudo != 0) {
+        el = css_cascade_pass_pseudo_element(el, (lxb_css_selector_pseudo_element_id_t)pseudo);
+        matched = matched && cssom_match_ask(el);
+    }
     DCHECK(matched || layout_job_drive_spent(&d),
            "CSSOM §9's resolved value parked an author match with the drive's allowance unspent, so its next "
            "activation would ask the same thing over the same state for ever");
@@ -6542,7 +6589,7 @@ static JSValue cssd_proto(JSContext *ctx)
    rather than discovered by a read that finds neither. `owner_node` is an element WRAPPER, so the element
    cannot go away underneath the block and the identity table stays the one place a node is named. */
 static JSValue cssd_new(JSContext *ctx, JSValueConst proto, JSValueConst owner_node, JSValueConst parent_rule,
-                        bool computed, bool readonly)
+                        bool computed, bool readonly, int32_t pseudo)
 {
     JSValue obj, slots;
     JSAtom k;
@@ -6556,6 +6603,9 @@ static JSValue cssd_new(JSContext *ctx, JSValueConst proto, JSValueConst owner_n
            "§6.6's owner node and parent CSS rule are not two independent fields for this engine: one of them "
            "is where the declarations LIVE, so a block with both or with neither is a block whose declarations "
            "are kept in two places or in none");
+    DCHECK(pseudo == 0 || (computed && !JS_IsNull(owner_node)),
+           "a pseudo-element was named for a declaration block that is not CSSOM §7.2's computed block of an "
+           "element; only getComputedStyle's step 3 resolves one");
     DCHECK(!computed || readonly,
            "a COMPUTED declaration block was minted WRITABLE. CSSOM §7.2 is the only creator that sets the "
            "computed "
@@ -6576,6 +6626,7 @@ static JSValue cssd_new(JSContext *ctx, JSValueConst proto, JSValueConst owner_n
     JS_SetPropertyStr(ctx, slots, "parentRule", JS_DupValue(ctx, parent_rule));
     JS_SetPropertyStr(ctx, slots, "computed", JS_NewBool(ctx, computed));
     JS_SetPropertyStr(ctx, slots, "readOnly", JS_NewBool(ctx, readonly));
+    JS_SetPropertyStr(ctx, slots, "pseudoElement", JS_NewInt32(ctx, pseudo));
     JS_SetProperty(ctx, obj, k, slots);
     JS_FreeAtom(ctx, k);
     return obj;
@@ -6590,7 +6641,7 @@ JSValue cssom_style_properties_for_rule(JSContext *ctx, JSValueConst rule)
     DCHECK(css_rule_is(rule),
            "CSSOM §6.4.3's `style` was asked to back a declaration block with something that is not a CSS "
            "rule");
-    out = cssd_new(ctx, proto, JS_NULL, rule, false, false);
+    out = cssd_new(ctx, proto, JS_NULL, rule, false, false, 0);
     JS_FreeValue(ctx, proto);
     return out;
 }
@@ -6605,7 +6656,7 @@ JSValue cssom_font_face_descriptors_for_rule(JSContext *ctx, JSValueConst rule)
     DCHECK(css_rule_is(rule),
            "CSS Fonts 5 §9.1's `style` was asked to back a descriptor block with something that is not a CSS "
            "rule");
-    out = cssd_new(ctx, proto, JS_NULL, rule, false, false);
+    out = cssd_new(ctx, proto, JS_NULL, rule, false, false, 0);
     JS_FreeValue(ctx, proto);
     return out;
 }
@@ -6620,7 +6671,7 @@ JSValue cssom_page_descriptors_for_rule(JSContext *ctx, JSValueConst rule)
     DCHECK(css_rule_is(rule),
            "CSSOM §6.4.7's `style` was asked to back a descriptor block with something that is not a CSS "
            "rule");
-    out = cssd_new(ctx, proto, JS_NULL, rule, false, false);
+    out = cssd_new(ctx, proto, JS_NULL, rule, false, false, 0);
     JS_FreeValue(ctx, proto);
     return out;
 }
@@ -6655,12 +6706,87 @@ static JSValue js_el_get_style(JSContext *ctx, JSValueConst this_val, int magic)
         JSValue proto = cssd_proto(ctx);
 
         JS_FreeValue(ctx, cur);
-        cur = cssd_new(ctx, proto, this_val, JS_NULL, false, false);
+        cur = cssd_new(ctx, proto, this_val, JS_NULL, false, false, 0);
         JS_FreeValue(ctx, proto);
         JS_SetProperty(ctx, (JSValue)this_val, k, JS_DupValue(ctx, cur));
     }
     JS_FreeAtom(ctx, k);
     return cur;
+}
+
+/* Is `c` CSS Syntax §4.2's whitespace. */
+static bool cssd_is_css_whitespace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
+
+/* CSSOM §7.2 Extensions to the Window Interface's getComputedStyle step 3, over `pseudo`'s bytes: `obj` as a
+   computed block records it (cssd_computed_pseudo). Chrome 155.0.8059.84 departs from the steps where a page
+   can observe it, measured in getComputedStyle(el, X) for every pseudo-element name with zero, one and two
+   colons (css14-chrome/gcs3.html and gcs4.html in the lane scratchpad):
+   - the legacy names `before`, `after`, `first-line` and `first-letter` with no colon, in any case, answer the
+     pseudo-element, where step 3 is not entered;
+   - whitespace after the selector makes it a failure (`::before ` and `after ` are null), where a comment
+     does not;
+   - ::-webkit-file-upload-button, ::-webkit-input-placeholder, ::cue and every other ::-webkit- name answer
+     `elt`, where 3.3 makes them the pseudo-element; Chrome exposes no style for those.
+   Named residual. Not covered: the functional pseudo-elements, which do not parse yet, so ::part() and
+   ::slotted() are null where Chrome answers `elt`, and ::highlight(), ::picker() and the view-transition ones
+   are null where Chrome answers the pseudo-element. Next diff: their rows in pseudo.py's function table. Its
+   absence shows as getComputedStyle(el, '::part(x)').length answering 0. */
+static int32_t cssd_gcs_obj(const char *pseudo)
+{
+    static const char *const LEGACY[] = { "before", "after", "first-line", "first-letter" };
+    char buf[64];
+    const char *text = pseudo, *end;
+    SelectorList *sl;
+    const lxb_css_selector_list_t *l;
+    lxb_css_selector_pseudo_element_id_t id;
+    size_t len = strlen(pseudo), i;
+
+    if (*pseudo != ':') {
+        for (i = 0; i < sizeof LEGACY / sizeof LEGACY[0]; i++)
+            if (strlen(LEGACY[i]) == len && lexbor_str_data_ncasecmp((const lxb_char_t *)pseudo,
+                                                                    (const lxb_char_t *)LEGACY[i], len))
+                break;
+        if (i == sizeof LEGACY / sizeof LEGACY[0]) return 0;   /* step 3 not entered: obj is elt */
+        snprintf(buf, sizeof buf, "::%s", LEGACY[i]);
+        text = buf;
+        len = strlen(buf);
+    }
+    /* Trailing comments are skipped before the whitespace test, as Chrome skips them. */
+    for (end = text + len; end - text >= 4 && end[-1] == '/' && end[-2] == '*';) {
+        const char *open = NULL, *p;
+
+        for (p = text; p + 1 < end - 2; p++)
+            if (p[0] == '/' && p[1] == '*') open = p;
+        if (open == NULL) break;
+        end = open;
+    }
+    if (end > text && cssd_is_css_whitespace(end[-1])) return CSSD_OBJ_NULL;
+    /* 3.1: parse as a <pseudo-element-selector>, one simple selector that is a pseudo-element. */
+    sl = selector_list_compile(text);
+    if (sl == NULL) return CSSD_OBJ_NULL;
+    l = sl->list;
+    if (l->next != NULL || l->first != l->last || l->first->type != LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT) {
+        sl->refs--;
+        selector_list_destroy(NULL, sl);
+        return CSSD_OBJ_NULL;
+    }
+    id = (lxb_css_selector_pseudo_element_id_t)l->first->u.pseudo.type;
+    sl->refs--;
+    selector_list_destroy(NULL, sl);
+    switch (id) {
+    case LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNKNOWN_WEBKIT:
+    case LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_FILE_UPLOAD_BUTTON:
+    case LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_INPUT_PLACEHOLDER:
+    case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_CUE:
+        return 0;
+    case LXB_CSS_SELECTOR_PSEUDO_ELEMENT_SCROLL_MARKER:
+        DFAIL("getComputedStyle(el, '::scroll-marker') answers every longhand with an empty string at Chrome "
+              "155.0.8059.84's full length on an element that is no scroll container (measured); BUILD "
+              "css-overflow-5's scroll-marker generation and answer the empty values where it generates none");
+        return (int32_t)id;
+    default:
+        return (int32_t)id;
+    }
 }
 
 /* CSSOM §7.2 Extensions to the Window Interface's getComputedStyle(elt, pseudoElt), whose step 6 returns "a
@@ -6681,6 +6807,7 @@ static JSValue js_get_computed_style(JSContext *ctx, JSValueConst this_val, int 
 {
     lxb_dom_node_t *n;
     const char *pseudo = NULL;   /* §7.2 step 3's bytes; NULL when the argument is absent or the IDL null */
+    int32_t obj;
 
     (void)magic; (void)this_val;
     /* `elt` is required and its type is `Element`, and BOTH are the declaration's: §3.6 step 5 throws for a
@@ -6739,23 +6866,10 @@ static JSValue js_get_computed_style(JSContext *ctx, JSValueConst this_val, int 
         JS_FreeValue(ctx, example);
         if (!pseudo) return JS_EXCEPTION;
     }
-    /* CSSOM §7.2's getComputedStyle, step 3, entered. Release falls through to the element's own style, as
-       every other unbuilt arm in this component does (core/css/css_computed_value.c's inset arm). */
-    if (pseudo && *pseudo == ':')
-        DFAIL("CSSOM §7.2 Extensions to the Window Interface's getComputedStyle entered step 3 (`pseudoElt` "
-              "starts with a colon), and its obj is unbuilt: 3.1 parses it as a <pseudo-element-selector>, "
-              "which engine/lexbor's selector parser answers, but 3.3's \"the given pseudo-element of elt\" "
-              "needs the cascade for a pseudo-element subject, which core/css/css_style_declaration.c's rule "
-              "matching names as a residual, and 3.2's null obj needs an empty computed block. Build both "
-              "beside that cascade, following Chrome 155.0.8059.84 where it departs from the steps (measured: "
-              "`before` without a colon answers ::before, and ::part() and ::slotted() the element's style)");
-    /* ONE FREE, AFTER THE TEST AND NOT INSIDE IT. A `JS_FreeCString` in the arm above would run TWICE in a
-       release build — the DFAIL is compiled out there, so the arm falls through to this line — which is the
-       shape §Offensive-programming warns of from the other side: a dev-only abort is what was holding an
-       ownership invariant together, and the release build is where that shows. */
+    obj = pseudo != NULL ? cssd_gcs_obj(pseudo) : 0;
     if (pseudo) JS_FreeCString(ctx, pseudo);
     {
-        JSValue proto = cssd_proto(ctx), out = cssd_new(ctx, proto, argv[0], JS_NULL, true, true);
+        JSValue proto = cssd_proto(ctx), out = cssd_new(ctx, proto, argv[0], JS_NULL, true, true, obj);
 
         JS_FreeValue(ctx, proto);
         return out;

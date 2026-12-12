@@ -59,10 +59,10 @@ static lxb_dom_element_t *scope_parent(const lxb_dom_node_t *n)
 
 /* One selector test with `root` as `:scope`; UNDETERMINED leaves `u` holding the predicate. */
 static CssScopeMatch scope_test(const lxb_dom_element_t *el, const lxb_dom_node_t *root,
-                                const lxb_css_selector_list_t *list, lxb_css_selector_specificity_t *spec,
-                                SelectorUndet *u)
+                                const lxb_css_selector_list_t *list, lxb_css_selector_pseudo_element_id_t pseudo,
+                                lxb_css_selector_specificity_t *spec, SelectorUndet *u)
 {
-    bool hit = selector_match_node(lxb_dom_interface_node(el), root, list, spec, u);
+    bool hit = selector_match_pseudo_element(lxb_dom_interface_node(el), root, list, pseudo, spec, u);
 
     if (u && u->undetermined && u->forkable) return CSS_SCOPE_UNDETERMINED;
     return hit ? CSS_SCOPE_HIT : CSS_SCOPE_MISS;
@@ -84,7 +84,8 @@ static CssScopeMatch scope_in_scope(const CssScope *s, lxb_dom_element_t *root, 
     if (!s->end) return CSS_SCOPE_HIT;
     for (n = el; n != NULL; n = scope_parent(lxb_dom_interface_node(n))) {
         lxb_css_selector_specificity_t ignored = 0;
-        CssScopeMatch m = scope_test(n, lxb_dom_interface_node(root), s->end->list, &ignored, u);
+        CssScopeMatch m = scope_test(n, lxb_dom_interface_node(root), s->end->list,
+                                     LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF, &ignored, u);
 
         if (m != CSS_SCOPE_MISS) return m == CSS_SCOPE_HIT ? CSS_SCOPE_MISS : m;
         if (n == root) return CSS_SCOPE_HIT;
@@ -104,7 +105,9 @@ static CssScopeMatch scope_holds(const CssScope *s, lxb_dom_element_t *a, const 
         CssScopeMatch m = scope_is_root(s, o, implicit, u);
 
         if (m == CSS_SCOPE_HIT) m = scope_in_scope(s, o, a, u);
-        if (m == CSS_SCOPE_HIT && start) m = scope_test(a, lxb_dom_interface_node(o), start->list, &ignored, u);
+        if (m == CSS_SCOPE_HIT && start)
+            m = scope_test(a, lxb_dom_interface_node(o), start->list, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF,
+                           &ignored, u);
         if (m != CSS_SCOPE_MISS) return m;
     }
     return CSS_SCOPE_MISS;
@@ -123,14 +126,14 @@ static CssScopeMatch scope_is_root(const CssScope *s, lxb_dom_element_t *a, cons
     if (!s->up) {
         lxb_css_selector_specificity_t ignored = 0;
 
-        return scope_test(a, NULL, s->start->list, &ignored, u);
+        return scope_test(a, NULL, s->start->list, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF, &ignored, u);
     }
     return scope_holds(s->up, a, implicit, s->start, u);
 }
 
-CssScopeMatch css_scope_match(const CssScope *s, lxb_dom_element_t *el, const lxb_dom_node_t *implicit,
-                              const lxb_css_selector_list_t *list, lxb_css_selector_specificity_t *spec,
-                              uint32_t *proximity, SelectorUndet *u)
+CssScopeMatch css_scope_match(const CssScope *s, lxb_dom_element_t *el, lxb_css_selector_pseudo_element_id_t pseudo,
+                              const lxb_dom_node_t *implicit, const lxb_css_selector_list_t *list,
+                              lxb_css_selector_specificity_t *spec, uint32_t *proximity, SelectorUndet *u)
 {
     lxb_dom_element_t *a;
     uint32_t hops = 0;
@@ -146,7 +149,7 @@ CssScopeMatch css_scope_match(const CssScope *s, lxb_dom_element_t *el, const lx
         if (m == CSS_SCOPE_MISS) continue;
         if (m == CSS_SCOPE_HIT) m = scope_in_scope(s, a, el, u);
         if (m == CSS_SCOPE_MISS) continue;
-        if (m == CSS_SCOPE_HIT) m = scope_test(el, lxb_dom_interface_node(a), list, spec, u);
+        if (m == CSS_SCOPE_HIT) m = scope_test(el, lxb_dom_interface_node(a), list, pseudo, spec, u);
         if (m == CSS_SCOPE_HIT) *proximity = hops;
         if (m != CSS_SCOPE_MISS) return m;
     }

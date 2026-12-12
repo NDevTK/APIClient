@@ -56,47 +56,13 @@
  * `CssLength` for a length-valued one, whose absolute arm carries the environment fact it derives from and
  * would lose it if it were handed down the tree as text.
  *
- * A COMPUTED VALUE'S SUBJECT IS AN ELEMENT *OR A PSEUDO-ELEMENT*, AND EVERY ENTRY HERE TAKES AN ELEMENT. The
- * key css-pseudo-4 §4 "Tree-Abiding Pseudo-elements" needs is a pair of the ORIGINATING ELEMENT and an
- * `lxb_css_selector_pseudo_element_id_t` — the pair core/layout/box_tree.h's `BoxTreeChild` already is for a
- * box-tree member.
- *
- * §4 NEEDS NO NEW DERIVATION IN THIS FILE, AND THAT IS WHAT DECIDES THE LANDING ORDER RATHER THAN WHICH HALF
- * READS AS MORE INTERESTING. §4 is CSS Cascade 5 §7's defaulting with the inherited value's SOURCE
- * retargeted, and all three of its operands already exist. `css_defaulting_of(name, NULL)` answers
- * INHERITED-or-INITIAL and nothing else — not by a table but BY CONSTRUCTION, at the one `cascaded == NULL`
- * arm in core/css/css_defaulting.c — which is why §4's rule has exactly two arms and no third for this
- * engine to invent a value for. The INHERITED arm's source is the originating element ITSELF, which is ZERO
- * ascents where `css_parent_element` is one; and the INITIAL arm is `cssom_initial_value`, which is
- * NAME-keyed. So the style half is a KEY and not a derivation.
- *
- * THE KEY HAS NO CONSUMER, WHICH IS WHY THE PSEUDO ID IS NOT A PARAMETER OF THESE ENTRIES. core/layout/
- * box_tree.h's member holds one, and no walk asks a style question of a pseudo member — the one it yields, an
- * outside ::marker, is laid out as contributing nothing (core/layout/block_flow.h) — so the arm behind such a
- * parameter would be selected against by nothing and every caller would pass the `__UNDEF` value: a dead arm
- * bought with a conversion of every call site. core/css/css_property_applies.h states the same decision for
- * CSSOM §9's identical element-or-pseudo-element line, and states it as the reason rather than as a narrowing
- * of its own — a second subject would be a parameter no caller could fill. Derive both populations rather than
- * taking a figure from here, since each moves on any commit that touches core/layout or core/paint, and READ
- * each hit rather than counting it: a HOLDER is a declaration or an assignment, and a CONSUMER is a read that
- * selects a style answer by the id.
- *   `git grep -nE 'lxb_css_selector_pseudo_element_id_t|LXB_CSS_SELECTOR_PSEUDO_ELEMENT_[A-Z_]+' -- 'engine/host'`
- *   `git grep -nE 'css_computed_value[[:space:]]*\(' -- 'engine/host'`
- *
- * AND §4 IS NOT THE WHOLE STYLE HALF, which is the input a reader deriving from §4 alone will miss and the one
- * that makes §4's answer WRONG on a page carrying no author CSS at all. css-lists-3 §3.1.1 "Properties
- * Applying to ::marker" says "All properties can be set on a ::marker pseudo-element and will have a computed
- * value which will then inherit to its text content", and then MANDATES a user-agent declaration on the pseudo
- * itself — `unicode-bidi: isolate`, `font-variant-numeric: tabular-nums`, `white-space: pre` and
- * `text-transform: none`. This engine's UA origin is a table of {tag, property, value} triples in core/css/
- * css_style_declaration.c with no pseudo column, so that rule cannot be expressed there at all: a marker's
- * `white-space` would be §4's inherited answer where every browser's is `pre`. §4 and that rule are two inputs
- * and only one of them is this file's.
- *
- * §4's two arms are the answer for a pseudo-element no declaration reaches. Author rules naming one parse,
- * but core/css/css_style_declaration.c's rule matching gives them no subject (its named residual), so an
- * `li::marker { ... }` declaration is not yet an input here; the cascade that gives it the pair above as its
- * subject is the next diff.
+ * A computed value's subject is an element or a pseudo-element, and every entry here takes either as an
+ * `lxb_dom_element_t *`: a pseudo-element is core/dom/pseudo_element.h's record, which the layout job's cascade
+ * record makes per (originating element, pseudo-element id). css-pseudo-4 §4 "Tree-Abiding Pseudo-elements"
+ * ("They inherit any inheritable properties from their originating element; non-inheritable properties take
+ * their initial values as usual") is CSS Cascade 5 §7's defaulting with the parent retargeted, so the only
+ * arm it needs is `css_parent_element`'s, which answers the originating element; the cascade matches the
+ * pseudo-element's rules on its originating element (core/css/css_style_declaration.c).
  */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_COMPUTED_VALUE_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_COMPUTED_VALUE_H

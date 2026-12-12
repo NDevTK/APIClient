@@ -28,14 +28,15 @@ void css_scope_free(CssScope *s);
 
 typedef enum { CSS_SCOPE_MISS, CSS_SCOPE_HIT, CSS_SCOPE_UNDETERMINED } CssScopeMatch;
 
-/* Does `el` match the scoped style rule `list` under `s`: is there a scoping root `el` is in scope of under
-   which `list` matches it with that root as `:scope`? On a hit, `*spec` is the matched specificity and
+/* Does `el` (its pseudo-element `pseudo`, or itself for _UNDEF) match the scoped style rule `list` under `s`: is
+   there a scoping root `el` is in scope of under which `list` matches it with that root as `:scope`? Roots and
+   limits are elements, so a pseudo-element is in the scopes its originating element is in. On a hit, `*spec` is the matched specificity and
    `*proximity` the generations from the nearest such root to `el` (§3.1's Scope Proximity). `implicit` is the
    root §3.5.4 names for a rule with no `<scope-start>` in this sheet, or NULL where it names none.
    `u` is selector_match_node's: NULL for a caller that cannot fork, and on UNDETERMINED it holds the predicate
    to fork on, none of the out values being set. */
-CssScopeMatch css_scope_match(const CssScope *s, lxb_dom_element_t *el, const lxb_dom_node_t *implicit,
-                              const lxb_css_selector_list_t *list, lxb_css_selector_specificity_t *spec,
-                              uint32_t *proximity, SelectorUndet *u);
+CssScopeMatch css_scope_match(const CssScope *s, lxb_dom_element_t *el, lxb_css_selector_pseudo_element_id_t pseudo,
+                              const lxb_dom_node_t *implicit, const lxb_css_selector_list_t *list,
+                              lxb_css_selector_specificity_t *spec, uint32_t *proximity, SelectorUndet *u);
 
 #endif

@@ -127,6 +127,24 @@ static const char HTML_CSS[] =
     "div ::before|div > ::before|::before, div|:hover::before|::details-content::before|"
     "::details-content:open|!|!|::view-transition|!|.a::before, .b::after|.a|::before|:is()|:is()|null|3|"
     "static|auto' ? 'PSEUDOELOK' : 'PSEUDOELBAD:' + pev));</script>"
+    /* CSSOM §7.2's getComputedStyle step 3 over css-pseudo-4 §4's style of a pseudo-element: matched on its
+       originating element, inheriting from it, and blockified by its flex container. The expected string is
+       Chrome 155.0.8059.84's for this page (css14-chrome/fx1.html in the lane scratchpad), whose departures
+       from §7.2 (`before`, ::-webkit-foo, `::before `) css_style_declaration.c's cssd_gcs_obj states. */
+    "<style id=gcsheet>#gcsh { color: rgb(0, 0, 255); z-index: 3; position: relative; font-size: 20px; di"
+    "splay: flex; width: 50px } #gcsh::before { z-index: 4; color: rgb(255, 0, 0) } p#gcsh:before { posit"
+    "ion: absolute; width: 1em } .gcsx::after, #gcsh::after { z-index: 6 } @scope (#gcsh) { :scope::after"
+    " { width: 9px } } #gcsh span::before, #gcsh::after::marker { z-index: 99 } @media all { #gcsh::after"
+    " { position: fixed } }</style><p id=gcsh><span>y</span></p><script>var gch = document.getElementById"
+    "('gcsh'), gco = []; [\"::before\",\":before\",\"before\",\"::after\",\"::-webkit-foo\",\"::foo\",\"::before \",\":h"
+    "over\",\"*::before\",\"\"].forEach(function (p) { var s = getComputedStyle(gch, p); gco.push(s.length > 0"
+    " ? [s.zIndex, s.position, s.color, s.display, s.fontSize, s.width].join(',') : 'none'); }); gco.push"
+    "(getComputedStyle(gch.firstChild, '::before').zIndex, getComputedStyle(gch, null).zIndex); var gcv ="
+    " gco.join('|'); fetch('/api/cssgcspseudo?v=' + (gcv === '4,absolute,rgb(255, 0, 0),block,20px,20px|4"
+    ",absolute,rgb(255, 0, 0),block,20px,20px|4,absolute,rgb(255, 0, 0),block,20px,20px|6,fixed,rgb(0, 0,"
+    " 255),block,20px,9px|3,relative,rgb(0, 0, 255),flex,20px,50px|none|none|none|3,relative,rgb(0, 0, 25"
+    "5),flex,20px,50px|3,relative,rgb(0, 0, 255),flex,20px,50px|99|3' ? 'GCSPSEUDOOK' : 'GCSPSEUDOBAD:' +"
+    " gcv));</script>"
     /* ---- CSS Compatibility Standard §3.1 "CSS At-rules": the `-webkit-` prefixed at-rules "must be supported as
        aliases of the corresponding unprefixed at-rules" — a NAME RESOLUTION: the same interface, `type`,
        `<keyframes-name>` grammar and body, and the one thing that differs.

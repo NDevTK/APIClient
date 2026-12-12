@@ -27,6 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <lexbor/css/selectors/pseudo_const.h>
 #include <lexbor/dom/dom.h>
 
 /* The record's storage, owned by a layout job. `elem` is a power-of-two table keyed by element, NULL with
@@ -106,6 +107,12 @@ void css_cascade_pass_cascaded_hold(struct CssCascadedStyle *s);
    scheme, 1 the preferred color scheme. `ask` answers the held value or false; `hold` stores one not yet held. */
 bool css_cascade_pass_color_scheme_ask(const lxb_dom_node_t *doc, unsigned which, unsigned *out);
 void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned which, unsigned value);
+
+/* `originating`'s pseudo-element `id` as a style subject (core/dom/pseudo_element.h): one record per pair, made
+   at its first ask and borrowed until the record is released, which a shed does not do. Every answer above
+   keyed by it is the pseudo-element's. */
+lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating,
+                                                  lxb_css_selector_pseudo_element_id_t id);
 
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. */

@@ -144,4 +144,11 @@ void selector_pred_settle(JSContext *ctx, const SelectorPred *p, bool holds);
 bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, const lxb_css_selector_list_t *list,
                          lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet);
 
+/* The same question for `node`'s pseudo-element `pseudo` (Selectors 4 §3.6.1): only the selectors whose subject
+   compound names `pseudo` match, with `node` as their originating element. `pseudo` _UNDEF is
+   selector_match_node. */
+bool selector_match_pseudo_element(lxb_dom_node_t *node, const lxb_dom_node_t *scope,
+                                   const lxb_css_selector_list_t *list, lxb_css_selector_pseudo_element_id_t pseudo,
+                                   lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet);
+
 #endif

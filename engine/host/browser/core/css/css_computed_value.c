@@ -58,6 +58,7 @@
 #include "core/json_buf.h"
 #include "core/dom/shadow_root.h"
 #include "core/dom/flat_tree.h"
+#include "core/dom/pseudo_element.h"
 #include "core/frame/viewport.h"
 #include "core/idl_lang_types.h"
 #include "core/layout/flow_position.h"
@@ -102,11 +103,27 @@ static bool css_is_root_element(const lxb_dom_node_t *n)
 
 /* ---- CSS Cascade §7's DEFAULTING, over the two shapes a computed value comes in ---------------------------- */
 
+/* The element tree's parent of `n`: a pseudo-element's is its originating element, css-pseudo-4 §4 "Tree-Abiding
+   Pseudo-elements" ("They inherit any inheritable properties from their originating element"), and css-pseudo-4
+   §4.1 places ::before and ::after boxes inside it; any other node's is its flat-tree parent. */
+static lxb_dom_node_t *cv_tree_parent(const lxb_dom_node_t *n)
+{
+    const PseudoElement *pe = n->type == LXB_DOM_NODE_TYPE_ELEMENT
+                              ? pseudo_element_from(lxb_dom_interface_element((lxb_dom_node_t *)n)) : NULL;
+
+    return pe != NULL ? lxb_dom_interface_node(pe->originating) : flat_tree_parent(n);
+}
+
 /* §7.2's PARENT ELEMENT, "on the flattened element tree" — see css_computed_value.h for the contract and for
-   why it is exported rather than being re-walked by each caller that needs the chain. */
+   why it is exported rather than being re-walked by each caller that needs the chain.
+   Named residual. Not covered: css-pseudo-4 §3.5 "Cascading and Per-Element Highlight Styles", under which a
+   highlight pseudo-element inherits from the same highlight of its originating element's parent, and §2.1.3
+   "Inheritance and the ::first-line Pseudo-element"'s inheritance into the line's contents. Next diff: those subjects' own parent arms here. Its
+   absence shows as a ::selection or ::first-line value inherited from the originating element where a browser
+   reads the parent's highlight. */
 lxb_dom_element_t *css_parent_element(lxb_dom_element_t *el)
 {
-    lxb_dom_node_t *p = flat_tree_parent(lxb_dom_interface_node(el));
+    lxb_dom_node_t *p = cv_tree_parent(lxb_dom_interface_node(el));
 
     if (p == NULL || p->type != LXB_DOM_NODE_TYPE_ELEMENT) return NULL;
     return lxb_dom_interface_element(p);
@@ -411,7 +428,7 @@ bool css_box_parent_display(const lxb_dom_node_t *n, CssDisplay *out)
     const lxb_dom_node_t *p;
 
     DCHECK(n != NULL && out != NULL, "a box parent's `display` was asked of no node or into nowhere");
-    for (p = flat_tree_parent(n); p != NULL && p->type == LXB_DOM_NODE_TYPE_ELEMENT; p = flat_tree_parent(p)) {
+    for (p = cv_tree_parent(n); p != NULL && p->type == LXB_DOM_NODE_TYPE_ELEMENT; p = flat_tree_parent(p)) {
         CssDisplay v = css_computed_display(lxb_dom_interface_element((lxb_dom_node_t *)p));
 
         if (!css_display_is_box(v, CSS_KEYWORD_CONTENTS)) { *out = v; return true; }
@@ -425,7 +442,7 @@ static bool cv_box_parent_display_held(const lxb_dom_node_t *n, CssDisplay *out)
 {
     const lxb_dom_node_t *p;
 
-    for (p = flat_tree_parent(n); p != NULL && p->type == LXB_DOM_NODE_TYPE_ELEMENT; p = flat_tree_parent(p)) {
+    for (p = cv_tree_parent(n); p != NULL && p->type == LXB_DOM_NODE_TYPE_ELEMENT; p = flat_tree_parent(p)) {
         CssDisplay v = css_computed_style_held(lxb_dom_interface_element((lxb_dom_node_t *)p),
                                                CSS_PROPERTY_DISPLAY).display;
 
@@ -4159,9 +4176,16 @@ bool css_used_color(lxb_dom_element_t *el, const char *name, CssColor *out)
 }
 
 /* §9's two escapes read "the resolved value of the display property", which is the computed one — `display` is
-   in "any other property". */
+   in "any other property". A pseudo-element answers its computed values where it generates no box, as Chrome
+   155.0.8059.84 does (measured: getComputedStyle(el, '::after').width is the declared `7px` under `content:
+   none`, css14-chrome/gcs2.html in the lane scratchpad).
+   Named residual. Not covered: the used values of a pseudo-element that generates a box (a list item's
+   ::marker; ::before and ::after once `content` parses). Next diff: ::before and ::after boxes in
+   core/layout/box_tree.h, which this arm then asks. Its absence shows as a generated box's `width` or
+   `height` read back as its computed `auto`. */
 static bool resolved_display_generates_a_box(lxb_dom_element_t *el)
 {
+    if (pseudo_element_from(el) != NULL) return false;
     return css_computed_display(el).kind != CSS_DISPLAY_BOX;
 }
 

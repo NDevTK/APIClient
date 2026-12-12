@@ -288,6 +288,12 @@ struct lxb_selectors {
        entry of lxb_selectors_find and lxb_selectors_match_node and read by `:scope` and by the combinator
        walks, which reach a scoping root that is not an element (a virtual scoping root) only through it. */
     const lxb_dom_node_t     *scope;
+
+    /* The pseudo-element whose style the match asks for, or _UNDEF for the element's own: Blink's
+       SelectorCheckingContext::pseudo_id. A complex selector matches a request for P exactly when its subject
+       compound names P and the rest of it matches the originating element (Selectors 4 §3.6.1). Set at the
+       entry of lxb_selectors_find (to _UNDEF) and of lxb_selectors_match_pseudo_element. */
+    lxb_css_selector_pseudo_element_id_t pseudo_element;
 };
 
 
@@ -396,6 +402,19 @@ lxb_selectors_match_node(lxb_selectors_t *selectors, lxb_dom_node_t *node,
                          const lxb_dom_node_t *scope,   /* Selectors 4 §8.4's scoping root, or NULL */
                          const lxb_css_selector_list_t *list,
                          lxb_selectors_cb_f cb, void *ctx);
+
+/*
+ * lxb_selectors_match_node for the pseudo-element `pseudo` of `node` (Selectors 4 §3.6.1 "Syntax": a
+ * pseudo-element's originating element is the element the compound before it represents). Only the complex
+ * selectors whose subject compound names `pseudo` match, and `node` stands for its originating element;
+ * LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF is lxb_selectors_match_node itself.
+ */
+LXB_API lxb_status_t
+lxb_selectors_match_pseudo_element(lxb_selectors_t *selectors, lxb_dom_node_t *node,
+                                   const lxb_dom_node_t *scope,
+                                   const lxb_css_selector_list_t *list,
+                                   lxb_css_selector_pseudo_element_id_t pseudo,
+                                   lxb_selectors_cb_f cb, void *ctx);
 
 /*
  * Deprecated!

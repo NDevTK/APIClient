@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "core/dom/element_language.h"
+#include "core/dom/pseudo_element.h"
 
 /* The value of `el`'s attribute `lang` in namespace `ns`, or NULL. `lang` is the document's attribute data for
    the local name, NULL when no attribute of the document has that name. */
@@ -28,6 +29,9 @@ const char *element_language(lxb_dom_element_t *el, size_t *len)
 
     DCHECK(el != NULL && len != NULL, "the language of a node was asked for no element or with nowhere to put it");
     *len = 0;
+    /* A pseudo-element's generated text is its originating element's content (css-pseudo-4 §4 "Tree-Abiding
+       Pseudo-elements"), so it is in that element's language. */
+    if (pseudo_element_from(el) != NULL) el = pseudo_element_from(el)->originating;
     lang = lxb_dom_attr_data_by_local_name(el->node.owner_document->attrs, (const lxb_char_t *)"lang", 4);
     for (node = &el->node; node != NULL;) {
         const lxb_dom_element_t *e = lxb_dom_interface_element(node);

@@ -12,6 +12,7 @@
 #include "core/css/css_cascaded_style.h"
 #include "core/css/css_computed_style.h"
 #include "core/css/css_match_result.h"
+#include "core/dom/pseudo_element.h"
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
 #include "core/rendering/visual_update.h"   /* an element state's write is a visible effect */
 #include "core/timing/thread_work.h"   /* a served ask is host work, charged in the engine's unit */
@@ -25,6 +26,7 @@ typedef struct CpElement {
     struct CssMatchResult    *match;      /* closed, or open where a resting build parked */
     struct CssCascadedStyle  *cascaded;
     struct CssComputedStyle  *style;
+    PseudoElement            *pseudo;     /* this element's pseudo-elements asked about, a list */
     bool                      match_paid, cascaded_paid;   /* held closed or held once, whatever a shed released */
 } CpElement;
 
@@ -129,6 +131,15 @@ void css_cascade_record_release(CssCascadeRecord *r)
         if (r->elem[i].cascaded != NULL) css_cascaded_style_free(r->elem[i].cascaded);
         if (r->elem[i].match != NULL) css_match_result_free(r->elem[i].match);
         if (r->elem[i].style != NULL) css_computed_style_free(r->elem[i].style);
+    }
+    /* A pseudo-element keys its own slot's answers, freed above, so the records go after every answer. */
+    for (i = 0; i < r->elem_cap; i++) {
+        PseudoElement *pe = r->elem[i].el != NULL ? r->elem[i].pseudo : NULL, *next;
+
+        for (; pe != NULL; pe = next) {
+            next = pe->next;
+            pseudo_element_destroy(pe);
+        }
     }
     free(r->elem);
     r->elem = NULL;
@@ -434,6 +445,21 @@ void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned whic
     DCHECK(!(d->held & (1u << which)), "a document's colour-scheme fact was derived twice in one job");
     d->value[which] = value;
     d->held |= 1u << which;
+}
+
+lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating,
+                                                  lxb_css_selector_pseudo_element_id_t id)
+{
+    CssCascadeRecord *r = cp_held();
+    CpElement *slot = cp_slot(r, originating);
+    PseudoElement *pe;
+
+    for (pe = slot->pseudo; pe != NULL; pe = pe->next)
+        if (pe->id == id) return lxb_dom_interface_element(&pe->element);
+    pe = pseudo_element_create(originating, id);
+    pe->next = slot->pseudo;
+    slot->pseudo = pe;
+    return lxb_dom_interface_element(&pe->element);
 }
 
 struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)

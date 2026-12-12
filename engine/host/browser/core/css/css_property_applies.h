@@ -11,11 +11,9 @@
  * elements from a layout that is not written yet: it is a REAL ANSWER for a large share of the elements on a
  * page, and getting it right is what makes the layout's remaining scope small and honest.
  *
- * §9's SUBJECT IS AN ELEMENT *OR A PSEUDO-ELEMENT* AND THIS ENTRY TAKES AN ELEMENT, which is not a narrowing
- * decided here: CSSOM §7.2 Extensions to the Window Interface's `getComputedStyle` reaches a pseudo-element
- * only through its step 3, and core/css/css_style_declaration.c aborts at that step by name — so no route to
- * this predicate carries one, and giving it a second subject would be a parameter no caller could fill.
- * The obligation moves with that crash; it is not a second thing to record here.
+ * §9's subject is an element or a pseudo-element; a pseudo-element arrives as core/dom/pseudo_element.h's
+ * record, whose local name no element-keyed line names, and is answered from its computed `display` as an
+ * element is.
  *
  * IT IS DECIDED FROM THE COMPUTED `display`, which is the only thing an "Applies to:" line ever names. The
  * lines are quoted at their sites and are the properties' own, from the specs that define them:

@@ -175,8 +175,11 @@ lxb_selectors_pseudo_class_function(lxb_selectors_t *selectors,
                                     lxb_dom_node_t *node);
 
 static bool
-lxb_selectors_pseudo_element(const lxb_css_selector_t *selector,
-                             const lxb_dom_node_t *node);
+lxb_selectors_pseudo_element(const lxb_selectors_t *selectors,
+                             const lxb_css_selector_t *selector);
+
+static bool
+lxb_selectors_subject_names_pseudo_element(const lxb_css_selector_list_t *list);
 
 static bool
 lxb_selectors_pseudo_class_disabled(const lxb_dom_node_t *node);
@@ -675,8 +678,9 @@ lxb_selectors_find(lxb_selectors_t *selectors, lxb_dom_node_t *root,
     /* CLEARED AT ENTRY AND NOT BY lxb_selectors_clean, which runs BEFORE this call returns -- a field the
        caller is about to read may not be cleared under it. */
     selectors->unknown = false;
-    /* A find over a tree states no scoping root. */
+    /* A find over a tree states no scoping root, and finds elements. */
     selectors->scope = NULL;
+    selectors->pseudo_element = LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
 
     return lxb_selectors_tree(selectors, root);
 }
@@ -686,6 +690,18 @@ lxb_selectors_match_node(lxb_selectors_t *selectors, lxb_dom_node_t *node,
                          const lxb_dom_node_t *scope,
                          const lxb_css_selector_list_t *list,
                          lxb_selectors_cb_f cb, void *ctx)
+{
+    return lxb_selectors_match_pseudo_element(selectors, node, scope, list,
+                                              LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF,
+                                              cb, ctx);
+}
+
+lxb_status_t
+lxb_selectors_match_pseudo_element(lxb_selectors_t *selectors, lxb_dom_node_t *node,
+                                   const lxb_dom_node_t *scope,
+                                   const lxb_css_selector_list_t *list,
+                                   lxb_css_selector_pseudo_element_id_t pseudo,
+                                   lxb_selectors_cb_f cb, void *ctx)
 {
     lxb_status_t status;
     lxb_selectors_entry_t *entry;
@@ -714,11 +730,13 @@ lxb_selectors_match_node(lxb_selectors_t *selectors, lxb_dom_node_t *node,
     /* CLEARED AT ENTRY AND NOT BY lxb_selectors_clean, which runs below, BEFORE this call returns. */
     selectors->unknown = false;
     selectors->scope = scope;
+    selectors->pseudo_element = pseudo;
 
     status = lxb_selectors_run(selectors, node);
 
     lxb_selectors_clean(selectors);
     selectors->scope = NULL;
+    selectors->pseudo_element = LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
 
     return status;
 }
@@ -1056,6 +1074,16 @@ lxb_selectors_state_found(lxb_selectors_t *selectors,
     selector = current->entry->selector;
 
     selectors->state = lxb_selectors_state_find;
+
+    /* A request for a pseudo-element's style matches only the complex selectors that name it; the element's
+       own selectors matched its originating element, which is not the subject asked about. The arm in
+       lxb_selectors_pseudo_element already refused every other pseudo-element. */
+    if (current->parent == NULL
+        && selectors->pseudo_element != LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF
+        && !lxb_selectors_subject_names_pseudo_element(selector->list))
+    {
+        return lxb_selectors_next_list(selectors, current->first);
+    }
 
     selectors->status = current->cb(current->root,
                                     selector->list->specificity,
@@ -1555,7 +1583,7 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
             return lxb_selectors_pseudo_class_function(selectors,
                                                        entry->selector, node);
         case LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT:
-            return lxb_selectors_pseudo_element(entry->selector, node);
+            return lxb_selectors_pseudo_element(selectors, entry->selector);
 
         case LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION:
             return false;
@@ -2308,12 +2336,33 @@ failed:
 
 /* Selectors 4 §3.6.2 "Binding to the Document Tree": a compound holding a pseudo-element represents the
    pseudo-element, which is no element, so no element matches it. */
+/* Selectors 4 §3.6.1: a pseudo-element names no element, so it matches only the request for it, which the
+   match makes on its originating element. A pseudo-element appears only in a subject compound (the parser
+   refuses one in any function's argument and after a combinator), so this is that compound's test. */
 static bool
-lxb_selectors_pseudo_element(const lxb_css_selector_t *selector,
-                             const lxb_dom_node_t *node)
+lxb_selectors_pseudo_element(const lxb_selectors_t *selectors,
+                             const lxb_css_selector_t *selector)
 {
-    (void) selector;
-    (void) node;
+    return selectors->pseudo_element != LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF
+           && selector->u.pseudo.type == selectors->pseudo_element;
+}
+
+/* Does the complex selector `list` name a pseudo-element in its subject compound: the simple selectors from its
+   last back across the compound's own (CLOSE) joins. */
+static bool
+lxb_selectors_subject_names_pseudo_element(const lxb_css_selector_list_t *list)
+{
+    const lxb_css_selector_t *s;
+
+    for (s = list->last; s != NULL; s = s->prev) {
+        if (s->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT) {
+            return true;
+        }
+
+        if (s->combinator != LXB_CSS_SELECTOR_COMBINATOR_CLOSE) {
+            break;
+        }
+    }
 
     return false;
 }
