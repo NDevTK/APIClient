@@ -1061,6 +1061,9 @@ const char *engine_pinned_token(int pinned);
  * the request. */
 #define PENDING_DRIVEN_YES "driven"
 #define PENDING_DRIVEN_NO  "undriven"
+/* The keepalive word of a pending line (engine_pending_fetches). */
+#define PENDING_KEEPALIVE_YES "keepalive"
+#define PENDING_KEEPALIVE_NO  "-"
 
 /* The drive mark for an act that is not a park, read off the running flow. With no running flow the answer is
  * 0, which is the fact: a drive is always a flow (engine.c's orphan seed), so no flow is no drive. */
@@ -1101,27 +1104,31 @@ char *engine_record_head(const char *op, const char *doc, const struct Flow *f);
 
 /* What the host still owes the frontier's network parks: one `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>
  * PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>
- * OCCURRENCE<TAB>ADDRESS<TAB>ASKERS<TAB>URL` line per outstanding request, newline-terminated, "" for none, deduped
- * by the request's identity (solver/pending_index.h's PendRequestKey, whose digest words HEADERS and BODY are,
- * whose occurrence word OCCURRENCE is, and whose content engine_pending_request reads); engine_pending_split is the authority on the shape, and the
- * buffer is valid until the next call. The destination (Fetch
- * §2.2.5) lets the chokepoint apply CORB to every park; the credentials mode (`fetch_credentials_token`) says
- * whose session pays, and `same-origin` is resolved by the trusted zone. The referrer policy is the request's
- * after Fetch §4.1 "Main fetch" gave an empty one the policy container's, and the referrer is "no-referrer" or
- * a URL (fetch_referrer_for_wire), from which the zone composes `Referer` with Referrer Policy §8.3's later
- * steps. ADDRESS is the address class (fetch_address_token: `concrete` or `example`; an address with no bytes
- * is never listed), folded with the (provenance, witness, drive) vector. ASKERS is the comma-joined set of the
- * documents whose parks the line folds, by world name, which the zone judges the request against; a name is
- * never empty and holds no TAB or comma. No other field can hold a TAB (URL Standard §4.4 URL parsing strips
- * tabs, a method is an RFC 9110 §5.6.2 token, the vocabularies are lowercase ASCII); the join asserts them. */
+ * OCCURRENCE<TAB>ADDRESS<TAB>KEEPALIVE<TAB>ASKERS<TAB>URL` line per outstanding request, newline-terminated, "" for
+ * none, deduped by the request's identity (solver/pending_index.h's PendRequestKey: HEADERS and BODY are its digest
+ * words, OCCURRENCE its occurrence word); engine_pending_split owns the shape, and the buffer lives until the next
+ * call. The destination (Fetch §2.2.5) lets the chokepoint apply CORB; the credentials mode says whose session
+ * pays. The referrer policy is the request's after Fetch §4.1 "Main fetch" gave an empty one the policy
+ * container's, and the referrer is "no-referrer" or a URL (fetch_referrer_for_wire). ADDRESS is the address class
+ * (`concrete` or `example`), folded with the (provenance, witness, drive) vector. KEEPALIVE is
+ * PENDING_KEEPALIVE_YES when any member's request has Fetch §2.2.5's keepalive, which the zone keeps owed after the
+ * asking instance ends (Fetch §2.4 Fetch groups). ASKERS is the comma-joined set of the asking documents' world
+ * names, which the zone judges the request against. No field can hold a TAB (URL Standard §4.4 URL parsing
+ * strips tabs, a method is an RFC 9110 §5.6.2 token, the vocabularies are lowercase ASCII); the join asserts it. */
 const char *engine_pending_fetches(void);
+/* Fetch §4.6 "HTTP-network-or-cache fetch"'s inflightKeepaliveBytes for `client`'s fetch group (Fetch §2.4
+   Fetch groups): the body lengths of the running flow's parks from `client`'s document whose request has
+   keepalive, `except` aside (JS_UNDEFINED for none). Every park its flow still holds is in flight: the flow
+   drops it in the task that delivers its reply, which is where §4.1's fetch response handover sets the done
+   flag. Requires a running flow. */
+size_t engine_keepalive_inflight_bytes(JSContext *client, JSValueConst except);
 /* The requests the frontier awaits from a send the zone took in an earlier session (a restored member's record in
    flight at the park, cold.c's 'e' standing 3), in the same grammar and never on engine_pending_fetches: the zone
    answers each from that send (engine_provide) or refuses it (engine_decline), and never sends it again. The
    buffer is valid until the next call. */
 const char *engine_pending_awaits(void);
 /* Split one engine_pending_fetches line where it was joined, so hosts do not each re-derive the grammar. `line`
-   is the host's own mutable copy of one line without its newline; each TAB becomes a NUL and the sixteen fields
+   is the host's own mutable copy of one line without its newline; each TAB becomes a NUL and the seventeen fields
    are returned pointing into it. Every out-parameter is required (asserted): a host that skipped the
    destination would fetch a script as data, one that skipped the provenance would carry a forced reply as an
    observation, one that skipped the credentials mode would decide by silence whose session pays, and one that
@@ -1131,7 +1138,7 @@ void engine_pending_split(char *line, const char **method, const char **destinat
                           const char **driven, const char **credentials, const char **mode,
                           const char **referrer_policy, const char **referrer, const char **headers,
                           const char **body, const char **occurrence, const char **address,
-                          const char **askers, const char **url);
+                          const char **keepalive, const char **askers, const char **url);
 /* The header list and body of the outstanding request `key` names, as the JSON text
    `{"headers":[[name,value,class],…],"body":<RFC 4648 §4 base64>|null,"bodyClass":<word>}`, for the host to
    send what the page composed (Fetch §2.2.5 "Requests"' header list and body). A header's `class` is

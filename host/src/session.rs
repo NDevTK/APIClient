@@ -2175,19 +2175,22 @@ impl Session {
             })
     }
 
-    /// Whether a fetch that is out answers the seed, a load, or an instance that has not finished.
-    /// Named residual. Not covered: Fetch §2.4 Fetch groups terminates a fetch record at its group's termination
-    /// only when "keepalive is false", so a keepalive request (sendBeacon, `fetch` with keepalive) outlives its
-    /// document; here a send whose instance has ended is owed nothing, and a session ending then drops it from the
-    /// network process. Next diff builds: the engine's request line carries the request's keepalive, and a
-    /// keepalive send stays owed until the network process answers it. Absence shows as: a beacon a page sends
-    /// from pagehide when the person closes the window printed as `@SEND` and never reaching its server.
+    /// Whether a fetch that is out answers the seed, a load, an instance that has not finished, or a keepalive
+    /// request: Fetch §2.4 Fetch groups terminates a record at its group's termination only when "keepalive is
+    /// false", so a send with keepalive (sendBeacon, `fetch` with keepalive) stays owed after its instance ends,
+    /// until the network process answers it.
+    /// Named residual. Not covered: after the person's stop Chrome 155 exits once a keepalive request is sent,
+    /// not once it is answered (a pagehide beacon to a server answering 30 s later reached it, and Chrome had
+    /// exited 6 s after the close). Next diff builds: the network process reports a request's bytes written,
+    /// and after the stop a keepalive send is owed until then. Absence shows as: a stopped host staying up
+    /// while a close beacon waits on a slow server's answer.
     fn owes(&self) -> bool {
         self.waiting.values().any(|t| match t {
             Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) | Then::Route { .. } => true,
-            Then::Pay { at, .. } | Then::Rendezvous { at, .. } => {
-                !self.instances[self.index_of(*at)].state.ended()
+            Then::Pay { at, payment, .. } => {
+                payment.keepalive() || !self.instances[self.index_of(*at)].state.ended()
             }
+            Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
         })
     }
 

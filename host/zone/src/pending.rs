@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 
 use crate::egress_policy::{Body, Bytes, Driven, Pinned, Reach};
 
-/// The sixteen fields of one line, in the engine's order. `line` is the line verbatim, which `qjs_decline`
+/// The seventeen fields of one line, in the engine's order. `line` is the line verbatim, which `qjs_decline`
 /// answers and whose identity fields `qjs_provide` hands back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingLine {
@@ -31,6 +31,9 @@ pub struct PendingLine {
     /// requests, told apart by it (solver/pending_index.h's PendRequestKey).
     pub occurrence: String,
     pub address: Bytes,
+    /// Fetch §2.2.5 Requests' keepalive, true when any request the line folds has it: the send may outlive its
+    /// asking documents (Fetch §2.4 Fetch groups).
+    pub keepalive: bool,
     /// The asking documents, by world name.
     pub askers: Vec<String>,
     pub url: String,
@@ -110,10 +113,10 @@ fn digest_word(w: &str) -> bool {
 impl PendingLine {
     /// One line without its newline, or the clause that refuses it.
     pub fn parse(line: &str) -> Result<PendingLine, String> {
-        let f: Vec<&str> = line.splitn(16, '\t').collect();
-        if f.len() != 16 {
+        let f: Vec<&str> = line.splitn(17, '\t').collect();
+        if f.len() != 17 {
             return Err(format!(
-                "a pending line carries {} fields where the grammar has 16",
+                "a pending line carries {} fields where the grammar has 17",
                 f.len()
             ));
         }
@@ -175,9 +178,14 @@ impl PendingLine {
             "example" => Bytes::Example,
             v => return bad("address class", v),
         };
-        let askers: Vec<String> = f[14].split(',').map(str::to_owned).collect();
+        let keepalive = match f[14] {
+            "keepalive" => true,
+            "-" => false,
+            v => return bad("keepalive", v),
+        };
+        let askers: Vec<String> = f[15].split(',').map(str::to_owned).collect();
         if askers.iter().any(String::is_empty) {
-            return bad("asking documents", f[14]);
+            return bad("asking documents", f[15]);
         }
         Ok(PendingLine {
             line: line.to_owned(),
@@ -195,8 +203,9 @@ impl PendingLine {
             body_key: f[11].to_owned(),
             occurrence: f[12].to_owned(),
             address,
+            keepalive,
             askers,
-            url: f[15].to_owned(),
+            url: f[16].to_owned(),
         })
     }
 
@@ -348,13 +357,20 @@ mod tests {
     use super::*;
 
     const LINE: &str = "GET\tscript\tparser\tobserved\tunpinned\tundriven\tsame-origin\tno-cors\t\
-                        strict-origin-when-cross-origin\thttps://a.test/\t-\t-\t0\tconcrete\td1\thttps://a.test/x.js";
+                        strict-origin-when-cross-origin\thttps://a.test/\t-\t-\t0\tconcrete\t-\td1\thttps://a.test/x.js";
 
     #[test]
     fn a_line_and_its_refusals() {
         let p = PendingLine::parse(LINE).unwrap();
         assert_eq!(p.url, "https://a.test/x.js");
         assert_eq!(p.askers, ["d1"]);
+        assert!(!p.keepalive);
+        assert!(
+            PendingLine::parse(&LINE.replace("\t-\td1", "\tkeepalive\td1"))
+                .unwrap()
+                .keepalive
+        );
+        assert!(PendingLine::parse(&LINE.replace("\t-\td1", "\tyes\td1")).is_err());
         assert!(!p.has_content());
         assert!(PendingLine::parse(&LINE.replace("parser", "script")).is_err());
         assert!(PendingLine::parse(&LINE.replace("no-cors", "nope")).is_err());

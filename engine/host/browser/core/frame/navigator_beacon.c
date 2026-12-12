@@ -11,17 +11,16 @@
  * engine holds no method predicate: §3 writes `POST` as a constant, and egress is one rule over the request's
  * signals in that zone, never a per-door choice here.
  *
- * THE BOOLEAN IS COMPUTED, NEVER A CONSTANT, and it splits exactly where the knowledge does. §3 step 6.2
- * refuses a payload that exceeds the keepalive quota, which Fetch §4.6 "HTTP-network-or-cache fetch" states as
- * `contentLength + inflightKeepaliveBytes > 64 kibibytes`. `inflightKeepaliveBytes` is a sum over the fetch
- * group's in-flight keepalive requests — network timing this engine does not model — so:
+ * The boolean is computed, never a constant. §3 step 6.2 refuses a payload that exceeds the keepalive quota,
+ * which Fetch §4.6 "HTTP-network-or-cache fetch" states as `contentLength + inflightKeepaliveBytes > 64 kibibytes`,
+ * the sum taken over the keepalive requests of this client's fetch group that are still in flight on the running
+ * flow (engine_keepalive_inflight_bytes):
  *
- *   - a body LARGER than the quota answers a CONCRETE `false`. The sum is never smaller than contentLength, so
- *     every world agrees and there is no other arm for a branch to reach;
- *   - anything else answers a CONCOLIC boolean whose example is `true` (what an idle fetch group returns), and
- *     BOTH arms are then reachable. That is not pedantry: `if (!navigator.sendBeacon(u, d)) fetchFallback(u, d)`
- *     is the standard shape in the wild, and the fallback usually names a SECOND endpoint. Collapsing the
- *     return to a bare `true` deletes that arm and the endpoint behind it.
+ *   - a body that takes the sum over the quota answers a concrete `false`, the run's own answer;
+ *   - anything else answers a concolic boolean whose example is `true`. Which earlier requests are still in flight
+ *     depends on the network's timing, which no attacker sets, so the `false` arm is reachable in another timing:
+ *     `if (!navigator.sendBeacon(u, d)) fetchFallback(u, d)` is the standard shape in the wild, and the fallback
+ *     usually names a second endpoint.
  *
  * WHAT §3 STEP 6.2 ALSO MEANS IS THAT AN OVER-QUOTA BEACON RECORDS NOTHING. The step terminates the algorithm
  * before step 7 builds a request at all, so there is no request to record — recording one would put a request
@@ -49,11 +48,6 @@
 #include "solver/endpoint.h"
 #include "solver/engine.h"     /* the ONE composition of what a request this running code builds is evidence of */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
-
-/* Fetch §4.6 "HTTP-network-or-cache fetch": "If the sum of contentLength and inflightKeepaliveBytes is greater
-   than 64 kibibytes, then return a network error." Beacon §3 step 6.2 is that same limit reported as a `false`
-   rather than as a network error, which is why the number lives here once and is compared with `>`. */
-#define BEACON_KEEPALIVE_QUOTA_BYTES (64 * 1024)
 
 static int g_id_send_beacon = -1;
 
@@ -192,6 +186,7 @@ static void beacon_fetch(JSContext *ctx, JSContext *env, JSValueConst url_arg, c
     req.address_value = address == FETCH_ADDRESS_UNKNOWN ? url_arg : JS_UNDEFINED;
     req.address_url = JS_UNDEFINED;
     req.method_class = FETCH_METHOD_CONCRETE;
+    req.keepalive = true;
     deliver = JS_NewCFunction(env, beacon_response, "beacon", 1);
     CHECK(!JS_IsException(deliver), "beacon: OOM allocating step 7's processResponse");
     fetch_main_report_csp(env, req.url, req.destination, req.metadata);
@@ -338,15 +333,12 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
                "§3 step 6.1 extracted a STREAM-BACKED body with the keepalive flag SET — §5.2's ReadableStream "
                "arm's first step throws a TypeError for exactly that, so this arm is unreachable and reaching "
                "it means the flag did not travel");
-        /* §3 step 6.2, which Fetch §4.6 states as the sum against 64 KiB. A body over the quota on its own
-           exceeds it in EVERY world (the sum is never smaller than contentLength), so that arm is concrete
-           and the algorithm terminates there: step 7 never builds a request, so there is nothing to record.
-           IT IS ASKED OF BODY_BYTES AND OF NOTHING ELSE, and that is a POSITIVE STATEMENT rather than a guard:
-           an UNKNOWN body's length is unknown, so step 6.2's comparison is UNDECIDED and CLAUDE.md's rule for
-           an undecided predicate is that uncertainty KEEPS the arm — the request is derived and recorded. A
-           `blen` read off a display shape would be the length of a spelling of a hole, and comparing it here
-           would terminate or continue on an accident of how the hole is printed. */
-        if (bkind == BODY_BYTES && blen > BEACON_KEEPALIVE_QUOTA_BYTES) {
+        /* §3 step 6.2, which Fetch §4.6 states as the sum against 64 KiB, over the keepalive bytes `env`'s fetch
+           group has in flight on this flow; step 7 then never builds a request, so nothing is recorded. It is
+           asked of BODY_BYTES only: an unknown body's length is unknown, so the comparison is undecided and the
+           arm is kept, and a `blen` read off a display shape would be the length of a spelling of a hole. */
+        if (bkind == BODY_BYTES &&
+            blen + engine_keepalive_inflight_bytes(env, JS_UNDEFINED) > FETCH_KEEPALIVE_QUOTA_BYTES) {
             free(mime);
             body_state_free(JS_GetRuntime(ctx), &b);
             free(url_owned);

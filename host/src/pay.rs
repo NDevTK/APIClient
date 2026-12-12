@@ -195,6 +195,13 @@ pub struct Payment {
     reach: &'static [u8],
 }
 
+impl Payment {
+    /// Whether the send may outlive the documents that asked for it (Fetch §2.4 Fetch groups).
+    pub fn keepalive(&self) -> bool {
+        self.line.keepalive
+    }
+}
+
 fn say(p: &PendingLine, verdict: &str, detail: &str) {
     eprintln!(
         "[host] @PAID {}",

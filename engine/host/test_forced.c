@@ -1515,13 +1515,13 @@ static int tf_replytwice_hold(const char *abs, const char *const pair[8]) {
 /* The provider's statement of what it holds (engine_set_provider): a bill line naming the owed pair. */
 static int tf_replytwice_holds(const char *line) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *askers;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
     char *one = strdup(line);
     int held;
 
     CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &askers, &url);
+                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
     held = g_tf_r2.owed_at >= 0 && !strcmp(method, g_tf_r2.pair[0]) && !strcmp(mode, g_tf_r2.pair[1]) &&
            !strcmp(referrer_policy, g_tf_r2.pair[2]) && !strcmp(referrer, g_tf_r2.pair[3]) &&
            !strcmp(headers_key, g_tf_r2.pair[4]) && !strcmp(body_key, g_tf_r2.pair[5]) &&
@@ -1603,7 +1603,7 @@ static struct {
 
 /* Whether two bill lines name one request: the eight identity fields PendRequestKey holds. */
 static int tf_line_same_request(const char *a, const char *b) {
-    const char *f[2][16];
+    const char *f[2][17];
     char *c[2] = { strdup(a), strdup(b) };
     int same = 1;
 
@@ -1611,10 +1611,10 @@ static int tf_line_same_request(const char *a, const char *b) {
     for (int k = 0; k < 2; k++)
         engine_pending_split(c[k], &f[k][0], &f[k][1], &f[k][2], &f[k][3], &f[k][4], &f[k][5], &f[k][6],
                              &f[k][7], &f[k][8], &f[k][9], &f[k][10], &f[k][11], &f[k][12], &f[k][13], &f[k][14],
-                             &f[k][15]);
+                             &f[k][15], &f[k][16]);
     /* METHOD, MODE, REFERRER_POLICY, REFERRER, HEADERS, BODY, OCCURRENCE, URL. */
     for (int i = 0; i < 8 && same; i++) {
-        static const int at[8] = { 0, 7, 8, 9, 10, 11, 12, 15 };
+        static const int at[8] = { 0, 7, 8, 9, 10, 11, 12, 16 };
         same = !strcmp(f[0][at[i]], f[1][at[i]]);
     }
     free(c[0]);
@@ -1718,13 +1718,13 @@ static int tf_rp_hold(const char *abs, const char *const pair[8]) {
 
 static int tf_rp_holds(const char *line) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *askers;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
     char *one = strdup(line);
     int held;
 
     CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &askers, &url);
+                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
     held = g_tf_rp.pair[0] != NULL && !strcmp(method, g_tf_rp.pair[0]) && !strcmp(occurrence, g_tf_rp.pair[6]) &&
            !strcmp(url, g_tf_rp.pair[7]);
     free(one);
@@ -1782,13 +1782,13 @@ static int tf_rt_hold(const char *abs, const char *const pair[8]) {
 
 static int tf_rt_holds(const char *line) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *askers;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
     char *one = strdup(line);
     int held;
 
     CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &askers, &url);
+                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
     held = g_tf_rt.pair[0] != NULL && !strcmp(method, g_tf_rt.pair[0]) && !strcmp(occurrence, g_tf_rt.pair[6]) &&
            !strcmp(url, g_tf_rt.pair[7]);
     free(one);
@@ -1839,13 +1839,13 @@ static int tf_rw_hold(const char *abs, const char *const pair[8]) {
 
 static int tf_rw_holds(const char *line) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *askers;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
     char *one = strdup(line);
     int held;
 
     CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &askers, &url);
+                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
     held = g_tf_rw.pair[0] != NULL && !strcmp(method, g_tf_rw.pair[0]) && !strcmp(occurrence, g_tf_rw.pair[6]) &&
            !strcmp(url, g_tf_rw.pair[7]);
     free(one);
@@ -1895,18 +1895,18 @@ static int tf_dk_pay(JSContext *ctx) {
     if (g_tf_dk.replied && g_tf_dk.rev_pre_at >= 0 && tf_dkrev_joined()) {
         static const char rbody[] = "{\"region\":\"us-west-2\"}";
         const char *const list[1] = { TF_DKREV_URL };
-        const char *f[16];
+        const char *f[17];
         char *one = g_tf_dk.replied;
         HeaderList eh = { 0 };
         JSValue reply;
 
         engine_pending_split(one, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8], &f[9], &f[10],
-                             &f[11], &f[12], &f[13], &f[14], &f[15]);
+                             &f[11], &f[12], &f[13], &f[14], &f[15], &f[16]);
         header_list_append(&eh, "x-echo-method", f[0]);
         reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), list, 1, "application/json", "basic");
         header_list_free(&eh);
         {
-            PendRequestKey key = { f[0], f[7], f[8], f[9], f[10], f[11], f[12], f[15] };
+            PendRequestKey key = { f[0], f[7], f[8], f[9], f[10], f[11], f[12], f[16] };
 
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
         }
@@ -2426,7 +2426,7 @@ static int fixture_provide(JSContext *ctx) {
         size_t len = nl ? (size_t)(nl - urls) : strlen(urls);
         char *one = malloc(len + 1), *whole;
         const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-        const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *askers;
+        const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
         PendRequestKey key;
         UrlRecord rec;
         char *abs;
@@ -2438,7 +2438,7 @@ static int fixture_provide(JSContext *ctx) {
         whole = strndup(urls, len);
         CHECK(whole, "the fixture could not keep the line it is answering");
         /* The line is `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>
-           MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>ASKERS<TAB>URL` and it
+           MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>KEEPALIVE<TAB>ASKERS<TAB>URL` and it
            is split by the
            engine's own splitter — the reply seam is keyed on the pair, so a fixture that answered the whole
            line as an address would match nothing. THIS FIXTURE ANSWERS EVERY PARK WHATEVER IT SAYS ABOUT
@@ -2447,7 +2447,7 @@ static int fixture_provide(JSContext *ctx) {
            what a fixture is for; the DESTINATION's is asserted inside the splitter against Fetch §2.2.5's own
            enumeration, which is too long to restate at each host and is one table for that reason. */
         engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                             &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &askers, &url);
+                             &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
         key = (PendRequestKey){ method, mode, referrer_policy, referrer, headers_key, body_key, occurrence, url };
         DCHECK(!strcmp(driven, PENDING_DRIVEN_YES) || !strcmp(driven, PENDING_DRIVEN_NO),
                "the pending join stated a drive mark that is neither token engine.h declares");
@@ -14480,14 +14480,14 @@ static int tf_cold_late_holds(const char *line) {
 static int tf_cold_late_answer(JSContext *ctx, char *line, const char *abs) {
     static const char rbody[] = "{\"region\":\"us-west-2\"}";
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *askers;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
     HeaderList eh = { 0 };
     PendRequestKey key;
     JSValue reply;
     int filled;
 
     engine_pending_split(line, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials, &mode,
-                         &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &askers, &url);
+                         &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
     key = (PendRequestKey){ method, mode, referrer_policy, referrer, headers_key, body_key, occurrence, url };
     header_list_append(&eh, "x-echo-method", method);
     reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), &abs, 1, "application/json", "basic");
@@ -55300,13 +55300,13 @@ static void abi_say_fetches(const char *s, const char *stop)
 
         if (l) {
             const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-            const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *askers;
+            const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
             char *one = strndup(s, l), *b64 = NULL;
 
             CHECK(one != NULL, "OOM reading a pending line for its request's content");
             engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven,
                                  &credentials, &mode, &referrer_policy, &referrer, &headers_key, &body_key,
-                                 &occurrence, &address, &askers, &url);
+                                 &occurrence, &address, &keepalive, &askers, &url);
             if (strcmp(headers_key, "-") || strcmp(body_key, "-")) {
                 const char *text = qjs_request(method, mode, referrer_policy, referrer, headers_key, body_key,
                                                occurrence, url);

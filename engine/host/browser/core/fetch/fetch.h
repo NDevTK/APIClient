@@ -321,7 +321,15 @@ typedef struct {
        unknown init["referrer"]), which is no referrer a host could send; the engine declines the request
        (solver/engine.c's pending_park_request, PENDING_DECLINED_UNREFERRED). */
     bool referrer_unknown;
+    /* Fetch §2.2.5 "Requests"' keepalive: the request may outlive its client (§2.4 Fetch groups terminates only
+       a record whose keepalive is false), and its body counts against §4.6's in-flight quota below. False unless
+       the creating algorithm states it: §5.4's constructor from init["keepalive"], Beacon §3 step 7 true. */
+    bool keepalive;
 } FetchRequest;
+
+/* Fetch §4.6 "HTTP-network-or-cache fetch": "If the sum of contentLength and inflightKeepaliveBytes is greater
+   than 64 kibibytes, then return a network error." Beacon §3 step 6.2 reports the same limit as a `false`. */
+#define FETCH_KEEPALIVE_QUOTA_BYTES (64 * 1024)
 
 /* FETCH §4.1 "Main fetch" STEP 7, AS THE ONE COMPONENT IT IS A STEP OF — "If should request be blocked due to
  * a bad port, should fetching request be blocked as mixed content, should request be blocked by Content

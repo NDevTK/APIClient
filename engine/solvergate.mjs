@@ -190,7 +190,7 @@ const SCRIPT_LIKE = scriptLikeDestinations();
    quietly re-point the address. */
 const PENDING_LINE_FIELDS = ["method", "destination", "initiator", "provenance",
                              "pinned", "driven", "credentials", "mode", "referrerPolicy", "referrer", "headersKey", "bodyKey",
-                             "occurrence", "address", "askers", "url"];
+                             "occurrence", "address", "keepalive", "askers", "url"];
 
 /* THE SCHEDULES, AND EACH ONE IS A PAIR RATHER THAN A NAME. Every knob is one the production host already has
    and uses, so none of them is a test hook grown into the engine for this gate's benefit. A schedule declares
@@ -384,7 +384,7 @@ async function child(docPath, schedName) {
        written as source text here, so this is an ENCODE. */
     /* THE REQUEST THIS ANSWERS IS THE PAIR the engine listed — `qjs_pending` answers
        `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>
-       REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>ASKERS<TAB>URL` and the reply is delivered against its
+       REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>KEEPALIVE<TAB>ASKERS<TAB>URL` and the reply is delivered against its
        identity (`id`: method, mode, referrer policy, referrer, headers, body, occurrence, url), so a GET and a POST
        to one address are two questions here. */
     const provide = (id, reply, body) => {

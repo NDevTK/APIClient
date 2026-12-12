@@ -2199,6 +2199,7 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
             req.referrer = !*m_ref ? "no-referrer" : !strcmp(m_ref, "about:client") ? "client" : m_ref;
             req.referrer_unknown = referrer_class == FETCH_METHOD_UNKNOWN;
             req.referrer_policy = m_refpol;
+            req.keepalive = rec->keepalive != 0;   /* §5.4 step 24 */
             req.address = address;
             req.address_value = url;
             if (request_is(input)) {
