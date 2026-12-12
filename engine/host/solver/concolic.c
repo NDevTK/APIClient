@@ -18,6 +18,7 @@
 #include "core/timing/hr_time.h"       /* the current time the engine asks for (`.clock`) */
 #include "core/crypto/secure_hash.h"   /* a long identity is the digest of its spelling */
 #include "core/url/url.h"              /* a host name is the domain the URL parser reads it as */
+#include "core/platform_object_name.h"  /* a DOM node or a realm's singleton as an operand */
 #include "solver/c_alloc.h"   /* a parked constraint's own blocks, for the RAM floor's census */
 #include "solver/mint_examples.h"   /* a dev build checks each identity names one example per path */
 #include "check.h"
@@ -826,7 +827,9 @@ static char *creation_name(JSContext *ctx, JSValueConst v)
     int n = JS_CreationName(ctx, v, buf, sizeof buf);
     char *r;
 
-    if (n < 0) return NULL;
+    /* A platform object is the host's to name (an element by its creation, a realm's singleton by its slot); its
+       spellings (`el@`, `parse#`, `%document%`) share no prefix with the engine's. */
+    if (n < 0) return platform_object_name(ctx, v);
     DCHECK(n < (int)sizeof buf,
            "a creation name did not fit the buffer quickjs.h's own bound sizes for it — the two are tied by "
            "an assert at the composition there, so this fires only if that bound was widened past this "

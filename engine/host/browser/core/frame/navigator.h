@@ -65,6 +65,8 @@ JSContext *navigator_environment(JSValueConst nav);
    test of its own (a shape test, or an equality against `navigator_object`, which cannot tell "not a
    Navigator" from "another realm's"). */
 bool navigator_is(JSValueConst v);
+/* Whether `v` is this realm's associated Navigator; false where the host or the realm has none. */
+bool navigator_is_realms(JSContext *ctx, JSValueConst v);
 
 void navigator_free(void);
 

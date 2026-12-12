@@ -351,6 +351,20 @@ bool navigator_is(JSValueConst v)
     return JS_GetClassID(v) == g_nav_class;
 }
 
+/* Whether `v` is this realm's associated Navigator (HTML §8.10.1). False in a host that declared no Navigator
+   class or a realm that installed none, since neither holds one. */
+bool navigator_is_realms(JSContext *ctx, JSValueConst v)
+{
+    JSValue nav;
+    bool same;
+
+    if (g_nav_class == 0 || g_obj_slot == JS_INVALID_CLASS_ID || JS_GetClassID(v) != g_nav_class) return false;
+    nav = JS_GetClassProto(ctx, g_obj_slot);
+    same = JS_IsObject(nav) && JS_VALUE_GET_PTR(nav) == JS_VALUE_GET_PTR(v);
+    JS_FreeValue(ctx, nav);
+    return same;
+}
+
 /* The accessor every member reaches the record through. The record is written once, by
    navigator_install_realm's mint before JS_SetOpaque, and never again, so it answers const, has no write
    accessor and is never captured: what a flow changes is in `vals`, a JS object the heap's delta isolates. */
