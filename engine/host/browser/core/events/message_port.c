@@ -638,8 +638,8 @@ static JSValue js_port_post(JSContext *ctx, JSValueConst this_val, int argc, JSV
        Object, and step 12.20's "Otherwise: throw a TypeError" is where an unknown standing for a string or a
        number lands — `port.postMessage(m, "x")` throws where the same call on a Window names a target origin.
        IDL_SEQUENCE_OBJECT_OR_DICT answers idl_concolic_rule IDL_CONCOLIC_FORKS and forks over exactly those
-       three at its own resolution site (core/idl_args.c), with the dictionary as outcome 0 — so a run with no
-       forking policy reaches this body holding what it always did, the TypeError world is the page's own
+       three at its own resolution site (core/idl_args.c), with the dictionary as outcome 0 — so the ordinary
+       completion reaches this body holding what it always did, the TypeError world is the page's own
        throw, and the sequence world is §3.2.21's list built over the unknown (idl_args.c's idl_seq_unknown).
        None of the three delivers a concolic here, and neither does the member road: a `transfer` member
        holding one is converted by the same sequence conversion. */

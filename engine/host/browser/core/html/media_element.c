@@ -29,8 +29,7 @@
  * WHAT IS UNKNOWABLE IS THE ONE THING THAT FORKS: WHETHER THE RESOURCE IS USABLE. Whether the bytes at
  * `currentSrc` decode is a fact about a server this engine has not read, so §4.8.11.5's media data processing
  * steps are an OUTCOME FORK (solver/decide.h's seam, the same one JSON.parse over unknown text uses). Outcome
- * 0 — the arm a run with no forking policy takes, which is step_fork_run's rule — is the resource being
- * USABLE, because that is the ordinary completion and the one an @S candidate re-fire must follow to a sink.
+ * 0 is the resource being USABLE, because that is the ordinary completion (step_fork_run's rule).
  * Outcome 1 is the load having failed, and WHICH of §4.8.11.5's three failure labels that reaches belongs to
  * the MODE: object and attribute mode run the dedicated media source failure steps (a
  * MEDIA_ERR_SRC_NOT_SUPPORTED MediaError, `error` at the media element, the play promises rejected), while
@@ -1537,8 +1536,7 @@ static int media_select_step(JSContext *ctx, void *stp, JSValue cb_result, JSVal
 
     STEP_ARM(MS_FETCH);
         /* THE ONE UNKNOWABLE: whether the bytes at this address are a resource this user agent can render.
-           Outcome 0 is the ordinary completion — the resource IS usable — because that is the arm a run with
-           no forking policy takes and the one an @S candidate re-fire must not be diverted from. */
+           Outcome 0 is the ordinary completion — the resource IS usable — by step_fork_run's rule. */
         if (concolic_is(s->over)) {
             rc = step_fork_run(ctx, &s->hdr, s->over, MEDIA_FETCH_OP, 2, JS_OUTCOME_REAL_UNSTATED, &arm);
             if (rc) { JS_FreeValue(ctx, st); return rc; }

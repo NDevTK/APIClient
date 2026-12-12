@@ -58,9 +58,9 @@
  *
  * OUTCOME 0 IS "NO" AT EVERY LINK, which is step_fork_run's one numbering rule read against this predicate,
  * and the rule holds for BOTH kinds of caller here for two different reasons that agree. For a member that
- * MUTATES — CSSOM §6.4's remove a CSS rule — a numbering that put the removal on the arm a run with no forking
- * policy takes would let an @S candidate re-fire tear out the very rule whose sink it is running to reach. For
- * a member that only READS — every `item(index)` — the same numbering is what keeps the no-policy walk from
+ * MUTATES — CSSOM §6.4's remove a CSS rule — a numbering that put the removal on the parent's arm would tear
+ * out the very rule whose sink a flow is running to reach. For
+ * a member that only READS — every `item(index)` — the same numbering is what keeps the ordinary walk from
  * ASSERTING a position: answering YES anywhere would hand the page an element on the strength of an index
  * nobody knows, which is §Solver's invented value, while walking to exhaustion states only what the type
  * already permits. The two callers do not need two numberings, which is part of why one chain serves both.

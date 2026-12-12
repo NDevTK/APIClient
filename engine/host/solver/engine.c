@@ -9109,8 +9109,8 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
     /* A session that explores nothing drives nothing, as engine_prepare_fork asserts. The seed states the
      * minting half where it adds a member; here, a resumed drive is a residue record standing on a recorded path,
      * which only a session seeded from recipes holds, and a non-forking session can neither drive it nor fork its
-     * arms, so holding one is asserted. §@S's candidate re-fire is one concrete path, and a conformance run measures
-     * a browser, which never calls a function nobody called. The call also mints example-free unknowns, the only
+     * arms, so holding one is asserted. The person's observed world is a browser's one timeline, which never calls
+     * a function nobody called. The call also mints example-free unknowns, the only
      * kind a host without the source overlay holds, which would reach §8.7's `setTimeout` as an uncomputed timeout
      * and leave core/timing/event_loop.c's order with two feasible arms and no fact to choose between. */
     if (!g_sess_forking) {
@@ -9631,7 +9631,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     bool mine;
     void *dblob;
 
-    if (!g_sess_forking) return STEP_UNIT_NONE;   /* an @S re-fire and a conformance run perform no act */
+    if (!g_sess_forking) return STEP_UNIT_NONE;   /* the observed world performs no act the tool composes */
     DCHECK(flow_running() == f && flow_frame(f) == NULL,
            "a listener act was offered to a flow that is not running, or with a frame live — it is offered only at "
            "a task boundary of the running flow");
@@ -9726,7 +9726,7 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
     int arm, at;
     JSValue *base;
 
-    if (!g_sess_forking) return 0;   /* an @S re-fire and a conformance run send no scroll */
+    if (!g_sess_forking) return 0;   /* the observed world sends no scroll the tool composes */
     DCHECK(flow_running() == f && flow_frame(f) == NULL,
            "a user scroll was modelled for a flow that is not running, or with a frame live — it is modelled only "
            "at a task boundary of the running flow");
@@ -9778,8 +9778,8 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
     int arm, at;
 
     /* The orphan seed's gate, here about the fork: step 7 asks §6.4.1 Data model's history-action activation,
-       answered by a fork, so a non-forking session cannot run these steps to their end (an @S re-fire and a
-       conformance run send no gesture). */
+       answered by a fork, so a non-forking session cannot run these steps to their end (the observed world sends
+       no gesture the tool composes). */
     if (!g_sess_forking) return 0;
     if (f->close_req_asked) return 0;
     DCHECK(flow_running() == f,
@@ -9851,7 +9851,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     void *dblob;
     int arm, at;
 
-    if (!g_sess_forking) return 0;   /* an @S re-fire and a conformance run open nothing */
+    if (!g_sess_forking) return 0;   /* the observed world opens nothing the tool composes */
     /* The act's precondition, not a dedup: without a write of user-agent-wide state since the question was
        last asked, a second load is the first load again. */
     if (!f->persist_wrote) return 0;

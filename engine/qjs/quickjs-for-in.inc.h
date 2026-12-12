@@ -34,9 +34,8 @@ static bool for_in_is_ordinary(JSContext *ctx, JSObject *p)
    (JSConcolicHooks.chain_holds). Declaring three completions where two are feasible is the same defect as
    declaring two where three are — a machine stating a world its algorithm cannot reach — so each site counts
    from what the PAGE can observe at ITS ask and never from the arms of a neighbouring algorithm's prose.
-   Zero ends the walk, forced rather than chosen: the driver takes outcome 0 where no forking policy answers, so
-   a numbering whose 0 were MORE would walk an unknown chain for ever in exactly the run that has no scheduler
-   to park it.
+   Zero ends the walk, forced rather than chosen: outcome 0 is the release arm of an ask no seam answered, so a
+   numbering whose 0 were MORE would walk an unknown chain for ever there.
    SHARING A NUMBERING IS NOT SHARING A QUESTION. The constraint key is (operand, operation, completion), so
    every site still spells an operation string of its own. */
 #define PROTO_CHAIN_ENDS 0   /* the chain ends at this link: this walk is over */

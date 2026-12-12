@@ -50,7 +50,7 @@
  * a new NotSupportedError". Deciding that with a strcmp against a concolic's SHAPE would prune every arm but
  * one, silently, and the arm it kept would be the failing one — so the machine declares the fork instead and
  * every registered name is explored. Outcome 0 is SHA-256, because step_fork_run's rule is that outcome 0 is
- * the one a run with no forking policy takes and a candidate re-fire must not be diverted onto an error arm.
+ * the ordinary completion, never an error arm.
  *
  * AND A MESSAGE THAT IS UNKNOWN EXTERNAL INPUT PRODUCES AN UNKNOWN DIGEST, never a fabricated one. A concolic
  * crosses a BufferSource position as itself (core/idl_args.c's pass-through), and the digest of bytes nobody
@@ -824,7 +824,7 @@ static int sv_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
         /* §18.4.4 step 5 OVER A NAME NOBODY KNOWS — declared as a fork for §14.3.5's reason: deciding it with
            a comparison against a shape would delete every arm but one, and the arm it kept would be the
            failing one. Outcome 0 is the registered row, because step_fork_run's rule is that outcome 0 is the
-           one a run with no forking policy takes and a candidate re-fire must not be diverted onto an error. */
+           ordinary completion, never an error. */
         r = step_fork_run(ctx, hdr, s->name_v, verifying ? SV_FORK_OP_VERIFY : SV_FORK_OP_SIGN,
                           SV_FORK_OUTCOMES, JS_OUTCOME_REAL_UNSTATED, &arm);
         if (r > 0) return r;
@@ -1067,10 +1067,9 @@ static const char EN_FORK_OP_TAG_DEC[] = "SubtleCrypto.decrypt/AesGcmParams.tagL
 /* §29.4.1 Encrypt step 3 / §29.4.2 Decrypt step 1's SEVEN, IN BITS: "If the tagLength member of
    normalizedAlgorithm is one of 32, 64, 96, 104, 112, 120 or 128".
    128 IS FIRST AND THE STANDARD'S LIST IS NOT. step_fork_run's one rule on the numbering is that outcome 0 is
-   the arm a run with no forking policy takes, and for an unknown `tagLength` that must be the arm an absent
-   member takes — step 3's "If the tagLength member of normalizedAlgorithm is not present: Let tagLength be
-   128" — so a recorded recipe and a candidate re-fire both land on the value every page that omits the member
-   already gets. The two arms past the seven are the two REFUSALS this member has, and they are separate
+   the ordinary completion, and for an unknown `tagLength` that is the arm an absent member takes — step 3's
+   "If the tagLength member of normalizedAlgorithm is not present: Let tagLength be 128" — the value every page
+   that omits the member already gets. The two arms past the seven are the two REFUSALS this member has, and they are separate
    because they are different exceptions from different documents: outcome 7 is §29.4.1 step 3's "Otherwise:
    throw an OperationError" (a value the octet accepted and this list does not), and outcome 8 is Web IDL
    §3.3.6 [EnforceRange]'s TypeError, which fires at §18.4.4 step 6's CONVERSION and therefore before any step
@@ -1786,10 +1785,10 @@ static const char IK_FORK_OP_HASH[] = "SubtleCrypto.importKey/normalizeAlgorithm
    says the same of "AES-GCM". See the sign/verify machine's note on §18.5.1 for why an empty registry
    elsewhere is conformant.
    THE ORDER IS THE FORK'S NUMBERING AND NOT THE STANDARD'S CHAPTER ORDER, exactly as SD_REGISTERED's is:
-   step_fork_run's rule is that outcome 0 is the one a run with no forking policy takes, and HMAC is outcome 0
-   because it was the only row before AES-GCM joined it — so a recipe recorded against this operation still
-   names the arm it named when it was written, and the arm that MOVED is the NotSupportedError one, which a
-   candidate re-fire must not be diverted onto in either numbering.
+   step_fork_run's rule is that outcome 0 is the ordinary completion, and HMAC is outcome 0 because it was the
+   only row before AES-GCM joined it — so a recipe recorded against this operation still names the arm it
+   named when it was written, and the arm that MOVED is the NotSupportedError one, which is ordinary in neither
+   numbering.
    THE NAMES ARE HERE, WHICH IS THE OPPOSITE OF SD_REGISTERED's ARRANGEMENT AND IS THE SAME RULE READ AGAINST A
    DIFFERENT TREE. secure_hash_name exists because the four members of that enum are named in three places and
    one statement of the four is what stops them drifting. These two are named nowhere a host can reach, and the

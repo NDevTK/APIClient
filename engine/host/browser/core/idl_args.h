@@ -442,7 +442,7 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
     case IDL_BOOL_OR_DICT:
     /* `(DOMString or D)`: step 11 sends every Object, and so every concolic, down the dictionary arm. A
        preset name and a configuration are different algorithms (HTML Sanitizer), as are a string and an
-       options bag for `createElement`. Outcome 0 is the dictionary arm (what a no-policy run takes, since a
+       options bag for `createElement`. Outcome 0 is the dictionary arm (the ordinary completion, since a
        concolic is an Object); the string world is what the fork adds. Real null and undefined are not part of
        the fork; they take step 4's dictionary arm. */
     case IDL_STRING_OR_DICT:

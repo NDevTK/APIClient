@@ -311,16 +311,15 @@ uint64_t event_loop_work_banked_life(void) { return g_work_banked; }
 /* THE ORDER THIS CLOCK TAKES IN A SESSION THAT EXPLORES NOTHING — HTML §8.1.7.3 Processing model step 2.1's
  * own freedom, exercised on the only facts the moments carry.
  *
- * A session may declare that it does not fork (a conformance run measuring the browser half against a spec
- * oracle; §@S's candidate re-fire, which is ONE concrete path). The two arms of this order are then not two
- * worlds to explore but one world to be in, and the seam will not choose between them — see solver/decide.h.
+ * A session may declare that it does not fork (the person's observed world, one timeline). The two arms of this
+ * order are then not two worlds to explore but one world to be in, and the seam will not choose between them —
+ * see solver/decide.h.
  * What this file has to choose from is what a moment IS: a number, or unknown external input carrying the
  * concrete EXAMPLE the code computed for it (§8.7's `startTime plus milliseconds`, run by
  * event_loop_moment_plus as the real `+` over the operands' own examples). Where both moments have one, the
  * order is the REAL comparison on those two numbers — nothing is invented and nothing is picked, it is the
- * order the page's own values produce, which is exactly the order a real browser puts these tasks in. That is
- * the same rule as the interpreter's ordinary ToBool and a step machine's outcome 0: with one world available,
- * take the one the concrete says you are in.
+ * order the page's own values produce, which is exactly the order a real browser puts these tasks in: with one
+ * world available, take the one the concrete says you are in.
  *
  * WHERE A MOMENT HAS NO EXAMPLE THERE IS NO ORDER, AND THIS SAYS SO RATHER THAN INVENTING ONE. An unknown with
  * no example is a moment NOTHING COMPUTED — its domain is the whole of Web IDL §3.2.4.5 long and both orders are

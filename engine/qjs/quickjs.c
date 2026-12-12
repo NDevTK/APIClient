@@ -35107,9 +35107,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    object model needs no unknown [[Length]] and every downstream read is a real one.
                    Position n and position n+1 are DIFFERENT predicates — the operation string carries n, which
                    is what solver_outcome's key space is for — so neither is decided by the other's answer.
-                   OUTCOME 0 IS "no, it is exactly n", the completion a run with no forking policy takes: at
-                   n = 0 that is `a.length = 0`, a concrete terminating path, which is what an @S candidate
-                   re-fire on its way to a sink needs. There is NO BOUND on n and there must not be one; what
+                   OUTCOME 0 IS "no, it is exactly n", the ordinary completion by step_fork_run's numbering
+                   rule: at n = 0 that is `a.length = 0`, a concrete terminating path. There is NO BOUND on n and there must not be one; what
                    makes this behave like a finite walk is the WFQ, exactly as it does on the read side. */
                 if (al->phase == AL_UINT32 && unlikely(js_value_is_concolic(al->val))) {
                     /* THIS CHAIN IS §10.4.2.4's ALONE. AL_UINT32 is the `length` algorithm's entry phase and

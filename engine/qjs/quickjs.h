@@ -2356,8 +2356,8 @@ JS_EXTERN void JS_ReclaimFunded(JSRuntime *rt);
    deciding from the name would be a recognizer. Only the MACHINE can say, at its own definition, and this is
    what it says when it cannot: `JSON.parse` over an operand carrying no example has no completion to report,
    and an ask whose operand is example-free has none by construction.
-   IT IS NOT "OUTCOME 0". Outcome 0 is what a run with NO FORKING POLICY takes, which is a statement about this
-   engine's numbering; `real` is a statement about a session carrying real values, and answering the second
+   It is not "outcome 0". Outcome 0 is the ordinary completion, which is a statement about this engine's
+   numbering; `real` is a statement about a session carrying real values, and answering the second
    with the first would invent which completion such a session reaches — the same invention as picking an arm
    for an example-free branch. A machine that cannot say passes this and behaves exactly as one that could not
    be asked: the fork happens, both arms run, neither is marked forced. */

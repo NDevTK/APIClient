@@ -397,8 +397,7 @@ static bool idl_numeric_refuses(IdlArgType t)
            t == IDL_UNSIGNED_LONG_LONG_ENFORCE;
 }
 
-/* The completions of a numeric conversion over unknown input, in outcome order: outcome 0 is the ordinary one,
-   which a run with no forking policy takes. */
+/* The completions of a numeric conversion over unknown input, in outcome order: outcome 0 is the ordinary one. */
 enum { IDL_NUM_PLACE, IDL_NUM_NULL, IDL_NUM_THROW };
 
 /* See IDL_CONCOLIC_DERIVES. Web IDL §3.2.20 step 1 for a nullable row, then §3.2.4.9 ConvertToInt's step
@@ -2436,9 +2435,9 @@ static int idl_conv_seq_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
            `name` fetched off the unknown, the arm decided by a fact about this engine's value class rather
            than by the page's value. Step 11.4 runs §3.2.17's member WALK and step 15 runs none, so the two
            arms differ in what the conversion PERFORMS and no single placed value is on both.
-           OUTCOME 0 IS THE DICTIONARY ARM, per step_fork_run's rule that outcome 0 is what a run with no
-           forking policy takes: it is the arm §3.2.25 gives the Object an unknown is represented BY, and the
-           arm every consumer of the crossed value already reached. */
+           Outcome 0 is the dictionary arm, per step_fork_run's rule that outcome 0 is the ordinary
+           completion: it is the arm §3.2.25 gives the Object an unknown is represented BY, and the arm every
+           consumer of the crossed value already reached. */
         if (f->elem == IDL_SEQUENCE_DICT) {
             /* `sequence<D>` — §3.2.17 IS the whole element conversion, so there is no clause chain to walk and
                nothing about the element to test. THAT IS WHY A CONCOLIC ELEMENT IS NOT FORKED HERE and the arm
@@ -3461,9 +3460,8 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
            asking is which of §3.2.17's OWN completions it reaches, keyed by (operand, operation, completion),
            which is what step_fork_run is; the cost is that a page writing the test itself forks a second time
            over the same fact, which is sound and merely unshared.
-           OUTCOME 0 IS PRESENT, per step_fork_run's one rule on the numbering: it is the completion a run with
-           no forking policy takes and the one an @S candidate re-fire must not be diverted off, and it is what
-           this loop did before the fork existed — so the ABSENT world is the one this ask ADDS.
+           OUTCOME 0 IS PRESENT, per step_fork_run's one rule on the numbering: it is the ordinary completion,
+           and it is what this loop did before the fork existed — so the ABSENT world is the one this ask ADDS.
            `real` IS STATED WHERE IT IS COMPUTABLE, which no other outcome ask in this tree does yet. A minted
            member's example is `example_member` of the SOURCE's example read through the key, so where the
            source HAS an object example the member's undefined example means the key is absent in it — §3.2.17
@@ -5249,7 +5247,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
            a removal by ARGUMENT COUNT, which is a fact about the call and not about a position, so it is
            settled here and every position below reads the answer. Where it leaves ONE entry, step 8 never sets
            a distinguishing index and step 12 never runs: the seed IS the answer. Where it leaves both, the
-           split row at `distinguishing` refines it from the page's value and this is the arm a no-policy run
+           split row at `distinguishing` refines it from the page's value and this is the arm the parent
            keeps.
            A MEMBER WITH NO SPLIT HAS ONE ENTRY AND READS IDL_OVL_SHORTER, which is its own declaration —
            `idl_split_longer_survived` is false for a `split_at` of -1, so the seed says "the entry this member
@@ -5680,9 +5678,9 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
            place the value ITSELF on either arm, so one placement serves both and the body's own algorithm
            still decides. Step 11.4 runs §3.2.17's member WALK and step 15 runs none, so here the two arms
            differ in what the conversion PERFORMS and no single placed value is on both.
-           OUTCOME 0 IS THE DICTIONARY ARM, per step_fork_run's rule that outcome 0 is what a run with no
-           forking policy takes — which is the arm §3.2.25 gave the Object an unknown is represented BY, so a
-           no-policy run answers exactly as it did and the string world is the one the fork ADDS.
+           Outcome 0 is the dictionary arm, per step_fork_run's rule that outcome 0 is the ordinary
+           completion — which is the arm §3.2.25 gave the Object an unknown is represented BY, so the string
+           world is the one the fork ADDS.
            `real` IS THE MACHINE'S SECOND DECLARATION and this machine can compute it: it is which arm this
            operation reaches when run on the operand's own EXAMPLE, and an example is a value this engine
            COMPUTED by running the real operators on real operands, so §3.2.25 over it is decided here rather
@@ -5756,10 +5754,9 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                survived, `step4_only_longer` above already rewrote this position to its USVString, whose rule is
                CROSSES, so the unknown passed straight through and this fork is not asked about a question the
                argument count has already answered.
-               OUTCOME 0 IS THE DICTIONARY ENTRY, per step_fork_run's rule that outcome 0 is what a run with no
-               forking policy takes — which is the entry step 12.11 gives the Object an unknown is represented
-               BY, so a no-policy run answers exactly as it did and the USVString world is the one the fork
-               ADDS. `real` is §3.6 step 12 run on the operand's own EXAMPLE, which this machine can compute
+               Outcome 0 is the dictionary entry, per step_fork_run's rule that outcome 0 is the ordinary
+               completion — which is the entry step 12.11 gives the Object an unknown is represented BY, so the
+               USVString world is the one the fork ADDS. `real` is §3.6 step 12 run on the operand's own EXAMPLE, which this machine can compute
                because an example is a value this engine COMPUTED by running the real operators on real
                operands: an example that is null takes step 12.3's dictionary clause exactly as a real null
                does, and every other example is a primitive no clause between 12.4 and 12.14 names, so it
@@ -5961,9 +5958,9 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                over that Object — so nothing here could ever reach the throw for a concolic, and the drop would
                look exactly like a conversion that succeeded.
                THE OUTCOMES ARE (0) THE DICTIONARY ENTRY, (1) THE `sequence<object>` ENTRY, (2) STEP 12.20'S
-               TypeError. Outcome 0 is the dictionary per step_fork_run's rule that outcome 0 is what a run
-               with no forking policy takes: `JS_IsArray` of a crossed concolic is false, so every body of this
-               shape already read one as an options bag, and a no-policy run answers exactly as it did.
+               TypeError. Outcome 0 is the dictionary per step_fork_run's rule that outcome 0 is the ordinary
+               completion: `JS_IsArray` of a crossed concolic is false, so every body of this shape already read
+               one as an options bag.
                `real` is §3.6 step 12 run on the operand's own example, stated at the ask.
                IT IS ASKED ONLY WHILE NO WALK IS IN FLIGHT, for the reason the two forks above give: the ask
                RELEASES this machine's outstanding request answer, so re-asking it on a RESUME would destroy
@@ -6276,9 +6273,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                READS all three off the value on the dictionary arm, and a null `passive` is the whole of what
                makes a wheel listener on a Window passive by default. So BOTH arms run.
                OUTCOME 0 IS THE DICTIONARY ARM, per step_fork_run's one rule on the numbering — outcome 0 is
-               what a run with no forking policy takes, and an @S candidate re-fire must not be diverted on its
-               way to a sink. It is also the arm §3.2.25 gives the object an unknown is represented BY, so a
-               no-policy run answers exactly as it did and the boolean world is the one the fork ADDS.
+               the ordinary completion. It is also the arm §3.2.25 gives the object an unknown is represented
+               BY, so the boolean world is the one the fork ADDS.
                IT IS ASKED ONLY ON THE ENTRY THAT STARTS THE WALK, and the reason is NOT that a second ask
                would fork twice — step_fork_run is idempotent, and its own contract says a park and a
                cross-session resume both `land back on the ask, which re-derives the same arm from the flow's

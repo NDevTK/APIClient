@@ -47,7 +47,7 @@ typedef enum { IDB_KEY_OK = 0, IDB_KEY_INVALID_VALUE, IDB_KEY_INVALID_TYPE, IDB_
  * a length only a bound could supply. See idb_key_array.c's `walk_unknown` for the residual that names them.
  *
  * ARM 0 IS THE REFUSAL AND THAT IS THE NUMBERING RULE RATHER THAN A PREFERENCE: quickjs-step.h's
- * `step_fork_run` requires that outcome 0 be the completion a run with NO forking policy takes, and a
+ * `step_fork_run` requires that outcome 0 be the ordinary completion, and a
  * concolic rides an Object, so every type test in idb_key_concrete_arm answers no for one and the value falls
  * out of §7.4's own "Otherwise: return 'invalid type'". §7.4's TWO refusals are ONE arm because nothing in
  * this standard tells them apart (see above), so the worlds in which the unknown is a NaN number, a NaN-dated
@@ -155,11 +155,11 @@ JSValue idb_key_subkeys(JSContext *ctx, JSValueConst key);
  * this fork is two keys of the SAME type whose values are the thing nothing has observed.
  *
  * ARM 0 IS EQUAL AND THAT IS quickjs-step.h's NUMBERING RULE RATHER THAN A PREFERENCE: `step_fork_run` requires
- * outcome 0 to be the completion a run with NO forking policy takes, and the answer such a run reaches today is
+ * outcome 0 to be the ordinary completion, and the answer the algorithm reaches over no bytes is
  * 0 — `JS_ToFloat64` of a value with no bytes is NaN, so both of the number arm's tests are false and the
- * algorithm falls through to "Return 0". Numbering EQUAL first therefore leaves a policy-free run and a release
- * build byte-identical to what they already do, which is the defined-wrong-answer idb_key.c's own residual
- * already accepts for release, and it keeps the @S candidate re-fire on the path it was recorded on.
+ * algorithm falls through to "Return 0". Numbering EQUAL first therefore leaves a release build
+ * byte-identical to what it already does, which is the defined-wrong-answer idb_key.c's own residual
+ * already accepts for release.
  *
  * A NEW COMPLETION GOES LAST, for IdbKeyUnknownArm's reason: the frontier is never reset, so a parked flow
  * holds arms keyed by the numbers declared on the day it parked. */

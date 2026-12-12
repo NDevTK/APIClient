@@ -444,7 +444,7 @@ static IdlPairIter *idl_pair_iter_of_for_write(JSValueConst v)
 /* THE QUESTION next AND forEach BOTH ASK OF A TARGET WHOSE PAIRS ARE UNKNOWN: §3.7.9.2's nextSteps step 10 and
    §3.7.9 forEach's loop compare an index with the length of the value pairs to iterate over, and that length is
    a fact about the unknown. One predicate for both, so an answer recorded in one replays in the other. Outcome
-   0 is "no pair there", so a walk with no forking policy ends the iteration rather than asserting a pair. */
+   0 is "no pair there", so the ordinary completion ends the iteration rather than asserting a pair. */
 #define IDL_PAIR_ITER_PREDICATE "Web IDL §2.5.9 Iterable declarations (value pairs to iterate over longer than"
 IDL_NAME_CHAIN_SPELLS(IDL_PAIR_ITER_PREDICATE, IDL_NAME_CHAIN_U32_BYTES);
 

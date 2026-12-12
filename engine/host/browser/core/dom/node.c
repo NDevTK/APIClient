@@ -4251,8 +4251,8 @@ static int js_node_lookup_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
 
                     JS_FreeValue(ctx, example);
                     /* OUTCOME 0 IS THE ORDINARY COMPLETION — the argument is NOT the default namespace, which
-                       is what a concrete run of step 3 over an arbitrary string reaches and therefore what the
-                       @S candidate re-fire must take. Outcome 1 is the world in which the unknown IS that
+                       is what a concrete run of step 3 over an arbitrary string reaches. Outcome 1 is the world
+                       in which the unknown IS that
                        namespace, and the PIN is the solver's: this seam states the question keyed by the
                        operand and the operation and holds no policy about either arm.
                        REAL IS UNSTATED BECAUSE THERE IS NO EXAMPLE, which is this branch's own precondition —
@@ -4634,8 +4634,8 @@ enum { IDL_STEP_STAGE_BASE(NODE_BYID_STAGES) NODE_BYID_STAGES(JS_STEP_STAGE_ENUM
 static const char *const NODE_BYID_STEPS[] = { NODE_BYID_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 /* WHICH COMPLETION OF §4.2.4'S ID COMPARISON OVER AN UNDETERMINED `id` THIS WORLD IS IN. TWO, and OUTCOME 0
-   IS "IS NOT THE ID" — step_fork_run's one numbering rule, read against this comparison: a run with no forking
-   policy (the @S candidate re-fire) takes 0, and 0 is the arm that does NOT divert, since it advances the
+   is "is not the id" — step_fork_run's one numbering rule, read against this comparison: 0 is the ordinary
+   completion, the arm that does NOT divert, since it advances the
    cursor and the walk goes on exactly as it did before this seam existed. It is also the answer every build
    gave for an undetermined `id` before the seam, and that is a fact rather than a coincidence: a concolic
    attribute write stores concolic_shape_c's DISPLAY SHAPE in the tree (element.c's attribute write says so by

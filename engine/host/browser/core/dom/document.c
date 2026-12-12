@@ -575,8 +575,8 @@ enum { IDL_STEP_STAGE_BASE(QS_STAGES) QS_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const QS_STEPS[] = { QS_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 /* Which completion of a §6 predicate over an undetermined value this world is in. Two, and outcome 0 is "does not
-   hold", by step_fork_run's numbering rule: a run with no forking policy (the @S candidate re-fire) takes 0, which
-   is the arm the matcher's control flow already realises (an undetermined read behaves as no-match). */
+   hold", by step_fork_run's numbering rule: 0 is the ordinary completion, which is the arm the matcher's control
+   flow already realises (an undetermined read behaves as no-match). */
 enum { QS_PRED_FALSE = 0, QS_PRED_TRUE, QS_PRED_OUTCOMES };
 
 typedef struct {

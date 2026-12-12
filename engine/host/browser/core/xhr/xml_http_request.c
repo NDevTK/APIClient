@@ -901,9 +901,7 @@ static JSValueConst xhr_idl_arg(int argc, JSValueConst *argv, int i)
  * overlapping, and the same section's "A method is a byte sequence that matches the method token production"
  * is the whole of what step 2 asks.
  *
- * OUTCOME 0 IS THE ORDINARY COMPLETION, which is quickjs-step.h's one numbering rule: a run with no forking
- * policy takes it, and an @S candidate re-fire replaying one concrete path must not be diverted down an
- * exceptional arm on its way to a sink. */
+ * Outcome 0 is the ordinary completion, which is quickjs-step.h's one numbering rule. */
 enum { OPEN_M_OK = 0, OPEN_M_NOT_A_METHOD, OPEN_M_FORBIDDEN, OPEN_M_OUTCOMES };
 #define OPEN_METHOD_OP "XHR §3.5.1 open() steps 2-4 over the method"
 /* "this's timeout is not 0", asked by §3.5.1 open() step 9 and by §3.5.6 send()'s wait: two questions over one
@@ -935,8 +933,8 @@ static int xhr_timeout_nonzero(JSContext *ctx, JSStepHdr *hdr, JSValueConst t, c
 #define OPEN_CREDENTIALS_OP "XHR §3.5.1 open() step 8 (set the username and password)"
 
 /* WHICH OF THOSE THREE THE STEPS REACH WHEN RUN ON THE UNKNOWN'S OWN EXAMPLE — step_fork_run's `real`, and a
-   DIFFERENT declaration from the numbering above: not "which completion does a run with no forking policy
-   take" but "which one does this operation reach on the concrete value the run already carries". Stating it is
+   DIFFERENT declaration from the numbering above: not "which completion is the ordinary one" but "which one
+   does this operation reach on the concrete value the run already carries". Stating it is
    what marks the ordinary completion PRIMARY and the other two FORCED, so a request built on this arm reaches
    solver/engine.h's provenance as what it is. JS_OUTCOME_REAL_UNSTATED is the POSITIVE answer for an unknown
    carrying no example — the fork still happens, both arms still run, and neither is marked forced.
@@ -3594,10 +3592,9 @@ static bool xhr_body_is_interface_arm(JSValueConst v)
  * declares them rather than reading bytes that do not exist.
  *
  * OUTCOME 0 IS THE ONE THAT KEEPS THE BODY, which is quickjs-step.h's numbering rule applied to a predicate
- * whose arms are not success and failure. What a run with no forking policy takes must be the arm an @S
- * candidate re-fire can reach a sink through, and the other arm DELETES the request body — the @H payload and
- * the bytes a sink is reached with. The two arms are otherwise symmetric, so the rule is decided by which one
- * loses something. */
+ * whose arms are not success and failure. The other arm DELETES the request body — the @H payload and the
+ * bytes a sink is reached with. The two arms are otherwise symmetric, so the ordinary completion is decided by
+ * which one loses something. */
 enum { SEND_M_BODY_RIDES = 0, SEND_M_BODYLESS, SEND_M_OUTCOMES };
 #define SEND_METHOD_OP "XHR §3.5.6 send() step 3 over the request method"
 

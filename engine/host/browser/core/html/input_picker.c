@@ -74,7 +74,7 @@
    that re-enables a button or reports "no file chosen" — so it is a source with an example rather than a
    decision this file takes. The EXAMPLE is "not dismissed", because that is what the modelled device does: it
    holds files and the prompt hands the accepted ones back (core/file/file_device.c), which is also why outcome
-   0 is that arm — a run with no forking policy takes the ordinary completion. */
+   0 is that arm — outcome 0 is the ordinary completion. */
 #define PICKER_DIALOG_SHAPE "{file dialog dismissed}"
 #define PICKER_DIALOG_SRC   "input.showPicker().dismissed"
 #define PICKER_DIALOG_OP    "HTML §4.10.5.4 show the picker step 5.2 (WebDriver BiDi file dialog opened)"

@@ -2274,9 +2274,8 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             if (s->min_phase == BR_MIN_STEP4) {
                 /* §4.5 step 4: "If options["min"] is 0, return a promise rejected with a TypeError exception."
                    OUTCOME 0 IS THE NOT-ZERO ARM, which is step_fork_run's one numbering rule read against this
-                   predicate: a run with no forking policy — the @S candidate re-fire — takes outcome 0, and
-                   the ordinary completion of "is this minimum zero" is that it is not. Numbering the rejection
-                   first would divert every candidate re-fire onto an arm that settles and reads nothing. */
+                   predicate: outcome 0 is the ordinary completion, and the ordinary completion of "is this
+                   minimum zero" is that it is not. */
                 real = have ? (mnum == 0 ? 1 : 0) : JS_OUTCOME_REAL_UNSTATED;
                 rc = step_fork_run(ctx, &s->hdr, s->min_v, BR_STEP4_OP, 2, real, &arm);
                 if (rc) return rc;

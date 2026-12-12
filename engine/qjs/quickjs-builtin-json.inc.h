@@ -2145,8 +2145,8 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
 
         case SJ_TOJSON_ASK: {
             /* step 2.b "If IsCallable(toJSON) is true" over the unknown in `pv`: decided by its types where
-               they decide it, and otherwise forked, outcome 0 the not-callable completion (a run with no
-               forking policy serializes `value` itself) and the example's answer the observed arm. The fork is
+               they decide it, and otherwise forked, outcome 0 the not-callable completion (the ordinary one
+               serializes `value` itself) and the example's answer the observed arm. The fork is
                asked of the machine's own state, so its two entries read nothing off `in`. */
             unsigned ty = g_concolic.lang_types(s->pv);
             int arm;

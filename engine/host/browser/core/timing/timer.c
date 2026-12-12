@@ -1940,10 +1940,9 @@ static int js_set_timer(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
         if (concolic_is(argv[1])) {
             /* §8.7 step 4 over an unknown: both outcomes are feasible, so BOTH arms run — this flow takes one
                and the driver snapshots the machine for the other.
-               OUTCOME 0 IS THE FALSE ARM, which is step_fork_run's own rule read against this predicate: a
-               run with no forking policy (the @S candidate re-fire) takes outcome 0, and the ordinary
-               completion of "is this timeout negative" is that it is not. Numbering the spec's ASSIGNMENT
-               first would divert every candidate re-fire onto an arm the page's own value does not take.
+               Outcome 0 is the false arm, which is step_fork_run's own rule read against this predicate:
+               outcome 0 is the ordinary completion, and the ordinary completion of "is this timeout negative"
+               is that it is not.
                `real` IS THIS MACHINE'S DECLARATION AND IT IS STEP 4'S OWN COMPARISON, RUN. HTML §8.7 Timers'
                timer initialization steps step 4 is "If timeout is less than 0, then set timeout to 0", and
                `delay` is that timeout: §3.2.4.5's ConvertToInt(V, 32, "signed") run by idl_number_of on this
@@ -2019,8 +2018,7 @@ static int js_set_timer(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
             /* Step 5's second conjunct over an unknown: both completions are feasible over §3.2.4.5's whole
                `long`, so BOTH arms run — this flow takes one and the driver snapshots the machine for the
                other. Outcome 0 is the FALSE arm for the reason step 4's is: the ordinary completion of "is
-               this timeout under 4" is that it is not, and a candidate re-fire (which has no forking policy
-               and takes outcome 0) must not be diverted onto the spec's assignment. */
+               this timeout under 4" is that it is not. */
             double delay = 0;
             int have = idl_number_of(ctx, IDL_LONG, s->timeout, &delay);
             int real = have ? (delay < 4) : JS_OUTCOME_REAL_UNSTATED;
@@ -2279,14 +2277,13 @@ static uint32_t timer_id_from(JSContext *ctx, uint32_t from)
  * `id` is that identifier.
  * WITH NO EXAMPLE THE PARENT WALKS THE WHOLE CHAIN AND REMOVES NOTHING, which is not a weaker answer but the
  * same rule with nothing observed to state: the seam asks about completion 0 first when a machine says nothing,
- * so the parent answers NO at every identifier and ends where a run with no forking policy ends, while one
- * sibling per identifier carries the removal. Neither arm is marked forced, because nothing was contradicted.
+ * so the parent answers NO at every identifier and ends on the ordinary completion, while one sibling per
+ * identifier carries the removal. Neither arm is marked forced, because nothing was contradicted.
  *
- * OUTCOME 0 IS "NO" AT EVERY LINK, which is step_fork_run's one numbering rule read against this predicate: a
- * run with no forking policy — the @S candidate re-fire — answers NO all the way down and removes nothing. It
- * must. Clearing is the one operation in this file that DELETES scheduled work, so a numbering that put a
- * removal on the arm a re-fire takes would let the candidate cancel the very timer whose callback carries the
- * sink it is running to reach. */
+ * Outcome 0 is "no" at every link, which is step_fork_run's one numbering rule read against this predicate: the
+ * ordinary completion answers NO all the way down and removes nothing. Clearing is the one operation in this
+ * file that DELETES scheduled work, so a numbering that put a removal on the parent's arm would cancel the very
+ * timer whose callback carries the sink a flow is running to reach. */
 #define CT_STAGES(X)                                                                                          \
     X(CT_REMOVE,                                                                                              \
       "HTML §8.7 Timers the clearTimeout(id) and clearInterval(id) method steps (remove this's map of "        \
@@ -2424,7 +2421,7 @@ static int js_clear_timer(JSContext *ctx, JSStepHdr *hdr, void *state, int argc,
 
         /* EVERY IDENTIFIER ELIMINATED. §8.7's removal of a key the map does not have is a no-op, so this world
            is the one in which `id` names no entry of this global's map of setTimeout and setInterval IDs and
-           nothing is removed — the completion a run with no forking policy walks straight to. It is also the
+           nothing is removed — the ordinary completion. It is also the
            whole of the answer for a global whose map is EMPTY, which is why an empty map asks no question: one
            feasible completion is not a fork, it is the answer, and a seam asked to decide it would be handed a
            decision this body had already made. */

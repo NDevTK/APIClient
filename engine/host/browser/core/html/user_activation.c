@@ -173,8 +173,7 @@ static JSValue ua_never_activated(JSContext *ctx, uint32_t doc)
    length of the request and the REALM'S RECORD is what owns it — the driver reads h->fork_over on the line
    after this machine returns, with nothing running in between, and the record the value came from holds its own
    reference for the life of the realm. So the local reference is released here on both paths.
-   OUTCOME 0 IS THE EXAMPLE'S ANSWER (no activation), which is what a run with no forking policy — the @S
-   candidate re-fire — must take. */
+   Outcome 0 is the example's answer (no activation), the ordinary completion. */
 /* The act a person performs for the activated arm of `ctx`'s Window's sticky question: an activation triggering
    input event in its document (§6.4.2), stated with the Window's frame path, each step its container's locator in
    its parent's document, outermost first. A modelled act is the tool's, so pushing it onto the running flow makes

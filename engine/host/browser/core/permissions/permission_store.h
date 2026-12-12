@@ -178,8 +178,8 @@ JSValue permission_state(JSContext *ctx, const PermissionDescriptor *d);
  * machine declaring three completions aborts rather than losing an arm silently. The chain asks first "is the
  * user's decision the feature's DEFAULT permission state" and only inside that question's false arm "which of
  * the other two is it", which produces exactly three worlds and no fourth that contradicts itself. Outcome 0
- * of the first is the default, which is step_fork_run's one numbering rule: outcome 0 is the arm a run with no
- * forking policy takes, and for a permission that is "the user has not decided", never "granted".
+ * of the first is the default, which is step_fork_run's one numbering rule: outcome 0 is the ordinary
+ * completion, and for a permission that is "the user has not decided", never "granted".
  *   `phase` IS THE CALLER'S BYTE, exactly as core/html/user_activation.h's is and for the identical reason: a
  * chain of two asks cannot remember which of them is outstanding in a C local, because the machine returns
  * between them. It starts at zero, and an answered chain leaves it at zero, so one byte serves any number of
@@ -205,8 +205,8 @@ int permission_state_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, const Per
  * run: a bundle's granted path (the read, the upload, the endpoints behind it) and its denied path (the
  * fallback, the message, the re-prompt) are two worlds and a C `if` here would delete one. Outcome 0 is
  * "granted", and that numbering is this algorithm's own rather than §5.1's: step_fork_run's rule is that
- * outcome 0 is what a run with no forking policy takes, and for a REQUEST the ordinary completion is the one
- * the calling algorithm was written to continue into.
+ * outcome 0 is the ordinary completion, and for a REQUEST that is the one the calling algorithm was written to
+ * continue into.
  *   AND THEN IT IS KNOWN. Step 7 writes the store entry, so every later read in this flow — §5.1 step 7,
  * another status's, a second requestPermission() — answers the decision rather than forking over it again.
  * Step 7 says "queue a task", and the store is written directly instead: the entry's only observable is a

@@ -1323,9 +1323,7 @@ static int ael_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueC
                they are asked as ONE question rather than as a brand fork followed by an aborted fork over a
                value the first arm would have had to invent anyway.
                THE NUMBERING IS step_fork_run's ONE RULE. Outcome 0 is the ORDINARY completion — a live signal,
-               the listener registers — because a candidate re-fire runs one concrete path and must not be
-               diverted on its way to a sink; the two arms that register nothing follow, with the throwing one
-               last. */
+               the listener registers; the two arms that register nothing follow, with the throwing one last. */
             int arm = 0;
 
             rc = step_fork_run(ctx, hdr, v, AEL_OP_SIGNAL, 3, JS_OUTCOME_REAL_UNSTATED, &arm);

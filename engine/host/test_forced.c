@@ -37851,7 +37851,7 @@ TF_UNIT void probes_dom(const char *js, Probe *tab, int *n) {
        decided one arm" alike, and those take opposite work: the first is a schedule reading and the second is
        a defect in core/dom/node.c's byid_id_is.
        WHY `isnot` IS THE REACHABLE ONE rather than an arbitrary choice of control: it is outcome 0, so it is
-       the arm a run with no forking policy takes, AND it is the answer every build gave before the seam
+       the ordinary completion the parent keeps, AND it is the answer every build gave before the seam
        existed — the tree holds concolic_shape_c's display shape for a concolic attribute write, so the
        comparison was against `{location.hash}.slice(1)` and answered false. A build with the seam compiled out
        therefore reads `reach 1 / seam 0`, which is a scored pre-seam reading and not a lost statement.

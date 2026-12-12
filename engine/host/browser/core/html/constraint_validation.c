@@ -824,7 +824,7 @@ static int cv_field_step(JSContext *ctx, JSStepHdr *h, ConstraintValidationRun *
         rc = step_fork_run(ctx, h, r->value, r->fork_op, 2, JS_OUTCOME_REAL_UNSTATED, &arm);
         if (rc) return rc;
         /* OUTCOME 0 is the ordinary completion — the control satisfies its constraints and the submission goes
-           on to record its request, which is the path an @S candidate re-fire must not be diverted from. */
+           on to record its request. */
         if (arm) r->flags |= 1u << r->unknown_bit;
         return 0;
     }

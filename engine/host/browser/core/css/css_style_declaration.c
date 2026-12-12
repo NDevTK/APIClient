@@ -5413,8 +5413,7 @@ static const IdlStepDecl CSSD_PROP_GET_DECL = {
  *
  * so the block gains the declaration (5 produced a list), loses it (3), or is left as it was (6); the last two
  * differ on every block that already declares the property. Outcome 0 is the declaration landing, because
- * outcome 0 is what a run with no forking policy takes (an @S candidate re-fire) and the page asked for the
- * write. */
+ * outcome 0 is the ordinary completion (step_fork_run's numbering rule) and the page asked for the write. */
 enum { CSSD_PROP_WROTE = 0, CSSD_PROP_LEFT_ALONE, CSSD_PROP_REMOVED, CSSD_PROP_OUTCOMES };
 
 /* The predicate half of the fork's constraint key; the property is the other half, because step 5 parses "for

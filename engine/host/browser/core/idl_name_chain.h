@@ -156,9 +156,9 @@ void idl_name_chain_supplied_visit(JSContext *ctx, IdlNameChainSuppliedKey *key,
  * the member's own spec identity rather than a file and a line, for the reason core/idl_index_arg.h gives:
  * that name is stable across an edition of this tree in a way a coordinate is not.
  *
- * OUTCOME 0 IS "NO". step_fork_run's one numbering rule is that outcome 0 is the completion a run with no
- * forking policy takes, and both callers need the same thing of it for different reasons they state at their
- * own sites — a mutating member must not have its removal on the arm an @S candidate re-fire walks, and a
+ * OUTCOME 0 IS "NO". step_fork_run's one numbering rule is that outcome 0 is the ordinary completion, and
+ * both callers need the same thing of it for different reasons they state at their own sites — a mutating
+ * member must not have its removal on the parent's arm, and a
  * reading member must not ASSERT a position nobody knows. `*pyes` is therefore false for arm 0 and true for
  * arm 1.
  *

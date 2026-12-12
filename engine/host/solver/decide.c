@@ -2593,8 +2593,8 @@ int solver_decide_restartable_at(JSContext *ctx, JSValueConst cond, int nonforki
  * The order asks about `real` first, because the parent must answer yes at its first new question and
  * §Learning-from-replies makes the real arm primary; the rest follow ascending. `real` is dropped after the first
  * question, since a flow past it has contradicted the example, and an unobserved real makes dec_fork_here take arm
- * 1, so a new question always ends the walk. With `real` unstated, completion 0 is asked first, matching the
- * non-forking driver's `harm = 0`, so an @S re-fire walks the primary's completion.
+ * 1, so a new question always ends the walk. With `real` unstated, completion 0 is asked first, so the parent
+ * keeps the ordinary completion, which is also the release arm of an ask no seam answered.
  * The walk answers N questions while asking N-1, so it settles at its exit (outcome_settle): which completions get
  * slots depends on `real`, so one fact could otherwise sit under two keys (at n == 2, "is it 1" and "is it 0"), and
  * the sibling this seam mints, whose example it contradicts, would compose the other spelling and re-fork it. */
