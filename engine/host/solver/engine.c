@@ -7990,6 +7990,9 @@ static void flow_reply_success_fork(JSContext *ctx, Flow *f, int i) {
     JS_FreeValue(ctx, pe);
 }
 
+/* The same-origin ask's site, passed by the ask and by the hold that recognises its slot (flow_decline_held). */
+static const char DECLINE_SAME_ORIGIN_ASK[] = SOLVER_SITE_HERE;
+
 /* Fetch §4.1 Main fetch step 12's same-origin test for the declined request `e` to an unknown address, asked by
  * `f` with its continuation cloned onto the sibling (`in_program`/`in_job` as flow_decline_fork read them). The
  * test is the predicate pending_park_request stored, the one a page's own `new URL(addr, base).origin` comparison
@@ -8012,7 +8015,7 @@ static int flow_unaddressed_same_origin(JSContext *ctx, Flow *f, JSValueConst e,
                               "answer on every such record");
     DCHECK(!g_fork_snapshot_owed, "the same-origin ask was made while another snapshot-owning ask was open");
     g_fork_snapshot_owed = 1;
-    r = solver_decide(ctx, cond, /*nonforking*/ 1);
+    r = solver_decide_at(ctx, cond, /*nonforking*/ 1, DECLINE_SAME_ORIGIN_ASK);
     g_fork_snapshot_owed = 0;
     JS_FreeValue(ctx, cond);
     DCHECK(r >= 0, "the same-origin ask over an unknown found no running flow's decision state");
@@ -8064,7 +8067,7 @@ static int flow_decline_owed_at(JSContext *ctx, const Flow *f) {
    the arrival's own. A read. */
 static int flow_decline_held(JSContext *ctx, const Flow *f, int i) {
     JSValue e = pending_entry(f->pending, i), lead = pending_get(e, PEND_SAME_ORIGIN);
-    int held = decide_completion_ahead(DECLINE_WAITS, lead);
+    int held = decide_completion_ahead(ctx, DECLINE_WAITS, lead, DECLINE_SAME_ORIGIN_ASK);
 
     JS_FreeValue(ctx, lead);
     JS_FreeValue(ctx, e);

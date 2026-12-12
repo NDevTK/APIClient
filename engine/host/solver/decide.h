@@ -530,9 +530,11 @@ void  decide_history_name(uint64_t *identity, int *ordinal);
    arrival belongs past the record). One owed behind the cursor (passed over for a later question) is due, not
    ahead, and so is one with only slots over a source the running candidate delivers between the cursor and that
    point, which no question reaches.
-   `lead` is the predicate the arrival's own step asks before its completion (JS_UNDEFINED for none): its slot,
-   recorded first at the cursor, belongs to the arrival and does not stand before it. */
-int   decide_completion_ahead(const char *why, JSValueConst lead);
+   `lead` is the predicate the arrival's own step asks before its completion (JS_UNDEFINED for none), and
+   `lead_site` the site that step's ask passes to solver_decide_at: the slot that ask records first at the cursor
+   belongs to the arrival and does not stand before it. The step's state must be the ask's, since a question with
+   no spellable predicate is keyed by the page code standing and that site (decide.c's dec_site_hash). */
+int   decide_completion_ahead(JSContext *ctx, const char *why, JSValueConst lead, const char *lead_site);
 /* The same question of an arrival this flow can name (`why` and `what`, decide_arrival_landed's key). */
 int   decide_arrival_ahead(const char *why, uint64_t what);
 /* The same question of that arrival's sibling arm alone (arm 1), the slot decide_arrival_taken consumes: a slot of

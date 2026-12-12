@@ -855,6 +855,14 @@ static uint32_t dec_site_hash(JSContext *ctx, JSValueConst subject, const char *
     return h | DEC_KEY_SITE;
 }
 
+/* The question a decision's slot is recorded under: the predicate's key where `key` spells one, else the code
+   site (dec_site_hash). One derivation for decide_arm and for an arrival hold that must recognise the slot its
+   own step's ask records, so the two cannot key one question two ways. */
+static uint32_t dec_question_hash(JSContext *ctx, const char *key, JSValueConst subject, const char *op,
+                                  int completion, const char *site) {
+    return key ? dec_key_hash(key) : dec_site_hash(ctx, subject, op, completion, site);
+}
+
 /* The census serializes itself, as solver/result.c's rule says for every surface (endpoint.c its endpoints,
    solve.c its sinks): a constraint key carries control-character separators, so the escaping belongs with the
    table. It rides the result document as `_forkAt`. A predicate row publishes its floor `n - err`; the inherited
@@ -1580,16 +1588,17 @@ static int dec_arrival_ahead(uint32_t asked, uint32_t lead, int arm) {
 }
 
 /* See decide.h. */
-int decide_completion_ahead(const char *why, JSValueConst lead) {
+int decide_completion_ahead(JSContext *ctx, const char *why, JSValueConst lead, const char *lead_site) {
     uint32_t lk = 0;
 
+    DCHECK(!concolic_is(lead) || lead_site != NULL,
+           "an arrival's leading question was named with no ask site — a question with no spellable predicate "
+           "is keyed by the site that asks it, so the hold needs the one its step's ask passes");
     if (concolic_is(lead) && decide_value_arm(lead) < 0) {
         char *key = decide_key(lead);
 
-        DCHECK(key != NULL, "an arrival's leading question has no identity — decide_arm would key its slot by the "
-                            "asking code site, which this read cannot spell, so the hold would count the arrival's "
-                            "own question as one standing before it");
-        if (key) { lk = dec_key_hash(key); free(key); }
+        lk = dec_question_hash(ctx, key, lead, NULL, -1, lead_site);
+        free(key);
     }
     return dec_arrival_ahead(dec_arrival_hash(why, NULL, 0), lk, -1);
 }
@@ -2159,7 +2168,7 @@ static int dec_answer_here(const char *key, JSValueConst subject, uint32_t asked
    `subject` is a concolic (decide_branch's guard, solver_outcome's DCHECK). `op` is NULL for a branch. */
 static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, const char *op, int completion,
                       int restartable, int nonforking, int real_arm, int refined, int *forked, const char *site) {
-    uint32_t asked = key ? dec_key_hash(key) : dec_site_hash(ctx, subject, op, completion, site);
+    uint32_t asked = dec_question_hash(ctx, key, subject, op, completion, site);
     const int c0 = g_c;
     int arm = -1;
     *forked = 0;
