@@ -1,7 +1,7 @@
 /* solver/witness_set.h — what one sighting's flow assumed, as a persistent set.
  *
  * A sighting's witness (solver/endpoint.h's `witness`) is every pin and assumed decision its flow's path
- * constraint holds. A path that files a witness at each sighting would copy what every earlier sighting already
+ * constraint holds, and every example a source's string domain proposed on it, stated as that source's pin. A path that files a witness at each sighting would copy what every earlier sighting already
  * copied, so storage would grow with the square of the path's depth. The set is a hash array mapped trie whose
  * versions are immutable and share every node a later version did not change, the way a flow's COW delta shares
  * its baseline: a version built on another costs the entries it adds. solver/concolic.c keeps one version per

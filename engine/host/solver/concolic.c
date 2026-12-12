@@ -1166,8 +1166,15 @@ typedef struct { char *key; char *val; signed char valkind; signed char val_assu
                  signed char truth; signed char truth_seen; signed char ex_contra;
                  char *adec; int adec_arm; signed char adec_what; signed char adec_neg; char *tostr;
                  char *prop;   /* the example the source at this key's string domain proposed (concolic_propose_step) */
+                 /* …and the last one this path filed here, which a later question's prop_drop leaves: values the
+                    path computed from it may reach a later sighting, so its witness names it. */
+                 char *prop_chose;
                  unsigned short types_out, lang_in, lang_out;
                  SearchRange *srange; SubFacet *sub; int nsub; RxFacet *rx; int nrx; } Cons;
+
+/* Whether a sighting's witness lists this entry: it holds a pin, an assumed decision or a chosen proposal, the
+   three facts that raise or accompany flow_mark_pinned_value and the assumed notes (concolic_witness_set). */
+static int cons_witnessed(const Cons *e) { return e->val || e->adec || e->prop_chose; }
 
 static void bound_side_free(BoundSide *s) { free(s->txt); s->txt = NULL; s->present = 0; }
 /* The one copy of one side, used by the fork's copy-up; a field added to BoundSide must be copied here or a
@@ -1204,6 +1211,7 @@ static void cons_entry_free(Cons *e) {
     free(e->adec);
     free(e->tostr);
     free(e->prop);
+    free(e->prop_chose);
     if (e->srange) { free(e->srange->ex); free(e->srange); }
     for (i = 0; i < e->nsub; i++) { free(e->sub[i].tok); free(e->sub[i].vid); }
     free(e->sub);
@@ -1238,6 +1246,7 @@ static long cons_entry_bytes(const Cons *e) {
     if (e->adec) n += (long)strlen(e->adec) + 1;
     if (e->tostr) n += (long)strlen(e->tostr) + 1;
     if (e->prop) n += (long)strlen(e->prop) + 1;
+    if (e->prop_chose) n += (long)strlen(e->prop_chose) + 1;
     if (e->srange) n += (long)sizeof(SearchRange) + (long)e->srange->nex * (long)sizeof(double);
     n += (long)e->nsub * (long)sizeof(SubFacet);
     for (i = 0; i < e->nsub; i++)
@@ -1405,8 +1414,8 @@ static void cons_head_wit_reserve(void) {
 static void cons_head_wit_insert(int i) {
     int k = g_pins_wit_n;
 
-    DCHECKF(i >= 0 && i < g_pins_n && (g_pins[i].val || g_pins[i].adec) && g_pins_wit_n < g_pins_wit_cap,
-            "head entry %d was listed as witnessed while it carries no pin or assumed decision, is outside the "
+    DCHECKF(i >= 0 && i < g_pins_n && cons_witnessed(&g_pins[i]) && g_pins_wit_n < g_pins_wit_cap,
+            "head entry %d was listed as witnessed while it carries no pin, assumed decision or proposal, is outside the "
             "head (%d entries), or with no room reserved", i, g_pins_n);
     while (k > 0 && g_pins_wit[k - 1] > i) { g_pins_wit[k] = g_pins_wit[k - 1]; k--; }
     DCHECKF(k == 0 || g_pins_wit[k - 1] != i, "head entry %d was listed as witnessed twice — the caller lists an "
@@ -1418,12 +1427,12 @@ static void cons_head_wit_insert(int i) {
 static void cons_head_wit_build(const Cons *e, int n, int **wit, int *wit_n, int *wit_cap) {
     int m = 0;
 
-    for (int i = 0; i < n; i++) m += e[i].val || e[i].adec;
+    for (int i = 0; i < n; i++) m += cons_witnessed(&e[i]);
     *wit = m ? reclaim_malloc((size_t)m * sizeof **wit) : NULL;
     CHECK(!m || *wit, "concolic: OOM listing a restored path-constraint head's witnessed entries");
     *wit_n = 0; *wit_cap = m;
     for (int i = 0; i < n; i++)
-        if (e[i].val || e[i].adec) (*wit)[(*wit_n)++] = i;
+        if (cons_witnessed(&e[i])) (*wit)[(*wit_n)++] = i;
 }
 static int cons_seg_span_len(const ConsSeg *s) { return s->depth & -s->depth; }
 /* The witness list of `s` and its `wit_at` (see the struct), over entries that are here, with `base` linked. */
@@ -1431,12 +1440,12 @@ static void cons_seg_wit(ConsSeg *s) {
     int n = 0;
 
     DCHECK(s->out == 0 && s->e != NULL, "a segment's witness list was built over entries that are not here");
-    for (int i = 0; i < s->n; i++) n += s->e[i].val || s->e[i].adec;
+    for (int i = 0; i < s->n; i++) n += cons_witnessed(&s->e[i]);
     s->wit = n ? reclaim_malloc((size_t)n * sizeof *s->wit) : NULL;
     CHECK(!n || s->wit, "concolic: OOM listing a path-constraint segment's witnessed entries");
     s->wit_n = 0;
     for (int i = 0; i < s->n; i++)
-        if (s->e[i].val || s->e[i].adec) s->wit[s->wit_n++] = i;
+        if (cons_witnessed(&s->e[i])) s->wit[s->wit_n++] = i;
     s->wit_at = n ? s : s->base ? s->base->wit_at : NULL;
     s->wit_set = NULL;
     g_cons_seg_bytes_live += (long)n * (long)sizeof *s->wit;
@@ -1535,7 +1544,7 @@ static Cons *cons_entry(const char *key) {
     i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh);
     if (i >= 0) return &g_pins[i];
     below = cons_chain_find(key, kh);   /* the head misses, so this is the chain's entry or nothing */
-    if (below && (below->val || below->adec)) cons_head_wit_reserve();
+    if (below && cons_witnessed(below)) cons_head_wit_reserve();
     if (g_pins_n >= g_pins_cap) {
         int nc = g_pins_cap ? g_pins_cap * 2 : 8;
         Cons *np = reclaim_realloc(g_pins, (size_t)nc * sizeof(Cons));
@@ -1625,6 +1634,9 @@ static Cons *cons_entry(const char *key) {
           "concolic: OOM copying an inherited ToString determination");
     g_pins[g_pins_n].prop = (below && below->prop) ? reclaim_strdup(below->prop) : NULL;
     CHECK(!(below && below->prop) || g_pins[g_pins_n].prop, "concolic: OOM copying an inherited proposal");
+    g_pins[g_pins_n].prop_chose = (below && below->prop_chose) ? reclaim_strdup(below->prop_chose) : NULL;
+    CHECK(!(below && below->prop_chose) || g_pins[g_pins_n].prop_chose,
+          "concolic: OOM copying an inherited chosen proposal");
     g_pins[g_pins_n].types_out = below ? below->types_out : 0;
     g_pins[g_pins_n].lang_in = below ? below->lang_in : 0;
     g_pins[g_pins_n].lang_out = below ? below->lang_out : 0;
@@ -1672,7 +1684,7 @@ static Cons *cons_entry(const char *key) {
         g_pins[g_pins_n].nrx = below->nrx;
     }
     g_pins_n++;
-    if (g_pins[g_pins_n - 1].val || g_pins[g_pins_n - 1].adec) cons_head_wit_insert(g_pins_n - 1);
+    if (cons_witnessed(&g_pins[g_pins_n - 1])) cons_head_wit_insert(g_pins_n - 1);
     if (!g_pins_hash || g_pins_hash_cap < g_pins_n * 2) cons_hash_rebuild();
     else cons_hash_put(g_pins_n - 1);
     DCHECK(cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh) == g_pins_n - 1,
@@ -1781,7 +1793,7 @@ int concolic_pin_store(const char *src, const char *root, ConcolicLit kind, cons
         int listed;
 
         c = cons_entry(src);
-        listed = c->val || c->adec;
+        listed = cons_witnessed(c);
         if (!listed) cons_head_wit_reserve();
         free(c->val); c->val = reclaim_strdup(val); CHECK(c->val, "concolic: OOM pin value");
         if (!listed) cons_head_wit_insert((int)(c - g_pins));
@@ -2492,6 +2504,7 @@ static void pin_cons(PinBytes *o, const Cons *e) {
     pin_str(o, e->adec); PIN_PUT(o, e->adec_arm); PIN_PUT(o, e->adec_what); PIN_PUT(o, e->adec_neg);
     pin_str(o, e->tostr);
     pin_str(o, e->prop);
+    pin_str(o, e->prop_chose);
     PIN_PUT(o, e->types_out); PIN_PUT(o, e->lang_in); PIN_PUT(o, e->lang_out);
     has = e->srange != NULL; PIN_PUT(o, has);
     if (has) {
@@ -2593,6 +2606,7 @@ static void pin_gcons(PinIn *in, Cons *e) {
     e->adec = pin_gstr(in); PIN_GET(in, e->adec_arm); PIN_GET(in, e->adec_what); PIN_GET(in, e->adec_neg);
     e->tostr = pin_gstr(in);
     e->prop = pin_gstr(in);
+    e->prop_chose = pin_gstr(in);
     PIN_GET(in, e->types_out); PIN_GET(in, e->lang_in); PIN_GET(in, e->lang_out);
     PIN_GET(in, has);
     if (has && !in->bad) {
@@ -3549,10 +3563,13 @@ static WitSet *cons_wit_set_add(WitSet *set, const Cons *e, const int *wit, int 
         const Cons *c = &e[wit[j]];
         WitSet *nx;
 
-        DCHECKF(c->val || c->adec, "the constraint entry `%s` is listed as witnessed and carries no pin or "
-                "assumed decision", c->key);
-        if (c->val) {
-            nx = wit_set_with(set, WIT_PIN, c->key, c->val, (ConcolicLit)c->valkind, 0, c->val_assumed);
+        DCHECKF(cons_witnessed(c), "the constraint entry `%s` is listed as witnessed and carries no pin, "
+                "assumed decision or proposal", c->key);
+        /* A proposal is the example this path chose for the source, so it is stated as that source's pin on an
+           arm no example confirmed; a pin the path took over the same source supersedes it. */
+        if (c->val || c->prop_chose) {
+            nx = c->val ? wit_set_with(set, WIT_PIN, c->key, c->val, (ConcolicLit)c->valkind, 0, c->val_assumed)
+                        : wit_set_with(set, WIT_PIN, c->key, c->prop_chose, CONCOLIC_LIT_STRING, 0, 1);
             wit_set_unref(set);
             set = nx;
         }
@@ -3623,6 +3640,7 @@ void concolic_truths_each(ConcolicTruthVisit visit, void *ud) {
 
 void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg) {
     Cons *c;
+    int listed;
 
     DCHECK(key != NULL && shape != NULL, "an assumed branch was noted with no key or no spelling");
     DCHECK((arm == 0 || arm == 1) && (neg == 0 || neg == 1), "an assumed branch was noted with no arm");
@@ -3635,10 +3653,11 @@ void concolic_note_assumed_branch(const char *key, const char *shape, int arm, i
                 "a branch noted assumed under `%s` was noted again for a different decision", key);
         return;   /* `if (p)` and `if (!p)` are one decision; the first spelling states it */
     }
-    if (!c->val) cons_head_wit_reserve();
+    listed = cons_witnessed(c);
+    if (!listed) cons_head_wit_reserve();
     c->adec = reclaim_strdup(shape);
     CHECK(c->adec, "concolic: OOM recording an assumed decision");
-    if (!c->val) cons_head_wit_insert((int)(c - g_pins));
+    if (!listed) cons_head_wit_insert((int)(c - g_pins));
     c->adec_what = (signed char)CONCOLIC_DECISION_BRANCH;
     c->adec_arm = arm;
     c->adec_neg = (signed char)neg;
@@ -3647,6 +3666,7 @@ void concolic_note_assumed_branch(const char *key, const char *shape, int arm, i
 void concolic_note_assumed_outcome(const char *key, const char *op, const char *operand_shape, int completion) {
     Cons *c;
     char *spelled;
+    int listed;
 
     DCHECK(key != NULL && op != NULL, "an assumed outcome was noted with no key or no operation");
     DCHECK(completion >= 0, "an assumed outcome was noted with no completion");
@@ -3663,9 +3683,10 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
         free(spelled);
         return;
     }
-    if (!c->val) cons_head_wit_reserve();
+    listed = cons_witnessed(c);
+    if (!listed) cons_head_wit_reserve();
     c->adec = spelled;
-    if (!c->val) cons_head_wit_insert((int)(c - g_pins));
+    if (!listed) cons_head_wit_insert((int)(c - g_pins));
     c->adec_what = (signed char)CONCOLIC_DECISION_OUTCOME;
     c->adec_arm = completion;
     c->adec_neg = 0;
@@ -5367,13 +5388,22 @@ static void prop_drop(const char *src)
     w->prop = NULL;
 }
 
-/* `val` (consumed) filed as `src`'s proposal. */
+/* `val` (consumed) filed as `src`'s proposal, and as the proposal its path chose, which a sighting's witness lists
+   from here (the caller marks the path pinned). */
 static void prop_file(const char *src, char *val)
 {
     Cons *e = cons_entry(src);
+    int listed = cons_witnessed(e);
+    char *chose;
 
+    if (!listed) cons_head_wit_reserve();
+    chose = reclaim_strdup(val);
+    CHECK(chose, "concolic: OOM recording a chosen proposal");
     free(e->prop);
     e->prop = val;
+    free(e->prop_chose);
+    e->prop_chose = chose;
+    if (!listed) cons_head_wit_insert((int)(e - g_pins));
 }
 
 /* The composition is captured here, from every facet this path filed on the read, and searched later as the flow's

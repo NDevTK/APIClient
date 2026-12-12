@@ -2940,8 +2940,9 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
        pin carried with the record's marks and filed into the witness. Absence shows as: a `may-rest-on`
        sighting whose witness lists no pinned source. */
     DCHECK(wcls != EPW_MAY_REST_ON || witness_has_pin(&wit) || flow_path_peer_pinned(flow_running()),
-           "a sighting's path pinned a value on an arm no example confirmed (`may-rest-on`) and its pin store "
-           "holds no pin — the pin and the path bit are written on one line of decide.c and both ride the fork");
+           "a sighting's path chose a value no example confirmed (`may-rest-on`) and its witness names none — "
+           "each writer of the path bit (decide.c's pin, concolic.c's proposal) files what it chose in the "
+           "constraint store, and both ride the fork");
     /* And which sources the address's bytes entered through, copied here: `concolic_root_c` points into the value's
        own record, borrowed for this call, and the record below outlives it. NULL for a non-concolic value and for
        one whose bytes entered through nothing minted as a source; `addr_class` tells them apart (see the struct). */

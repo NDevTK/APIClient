@@ -776,8 +776,9 @@ typedef struct Flow {
      * afterwards may rest on bytes this engine chose, which decides whether fetching it may be spent. Set where
      * decide.c pins a source (concretize-on-pin) on the holding arm of an equality whose example contradicts
      * that arm or does not exist (REAL_ARM_UNOBSERVED: `location.hash`, server state read as a bare
-     * identifier), and where a witness verification delivers a pinned value (solver/concolic.c's
-     * concolic_deliver).
+     * identifier), where a witness verification delivers a pinned value (solver/concolic.c's
+     * concolic_deliver), and where a source's string domain files the example it proposed
+     * (concolic_propose_step).
      * It is not nested inside `path_forced`. A pin on an unobserved arm leaves the grade `derived`, since every
      * value is computed from inputs and the pinned one is a literal the page's own equality spelled, so the
      * pair (derived, pinned) is an offerable example whose request the person must widen to fire.
@@ -2501,8 +2502,10 @@ int   flow_priced_route_env(const FlowPricedRoute *r);
 void  flow_priced_take_route(Flow *f, const FlowPricedRoute *r);
 /* The running flow just determined a source's value on an arm no example confirmed: `path_pinned`'s one writer,
    idempotent and monotone. Called where decide.c's pin determined a value on an arm decide_note_forced_arm
-   marked or decide_real_arm answered REAL_ARM_UNOBSERVED for, and where a witness verification delivers a
-   pinned value (concolic_deliver). */
+   marked or decide_real_arm answered REAL_ARM_UNOBSERVED for, where a witness verification delivers a pinned
+   value (concolic_deliver), and where a string domain's proposal is filed (concolic_propose_step). Outside a
+   candidate's run, whose requests no record files, each caller files what it chose in the constraint store,
+   which a sighting's witness reads (endpoint.c asserts it). */
 void  flow_mark_pinned_value(void);
 /* Has this flow determined a value on such an arm? Read at the park, beside flow_path_forced and for its reason. */
 int   flow_path_pinned(const Flow *f);
