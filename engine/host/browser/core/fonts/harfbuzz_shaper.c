@@ -14,12 +14,48 @@
 /* One HarfBuzz font per installed face, made immutable at init. A module static for installed_font.c's reason:
    the bytes are the binary's and no flow writes them; a shape takes a sub-font scaled to its run. */
 static hb_font_t *g_fonts[INSTALLED_FONT_COUNT];
+/* The shape's font funcs, made immutable at init: a sub-font answers every query through its parent except the
+   horizontal advance (hbs_h_advance). */
+static hb_font_funcs_t *g_funcs;
+
+/* Blink's SkiaScalarToHarfBuzzPosition: 16.16 fixed point, clamped to int (base::ClampTo truncates). */
+static int hbs_position(double px)
+{
+    double v = px * 65536.0;
+
+    if (v >= (double)INT_MAX) return INT_MAX;
+    return (int)v;
+}
+
+/* What hbs_h_advance scales a design-unit advance by: the size FreeType was set to, in 26.6 pixels. */
+typedef struct {
+    int32_t size_fdot6;
+} HbsAdvanceScale;
+
+/* Blink's glyph advance on Linux: Skia's FreeType scaler sets the face to SkScalarToFDot6 of the text size
+   (`(SkFDot6)(x * 64)`, truncated; SkFontHost_FreeType.cpp and SkFDot6.h at Chromium 155.0.8059.84's Skia
+   29ed1e87a), so an unhinted advance is the design advance at that 26.6 size, and HarfBuzzFontData hands it to
+   HarfBuzz through SkiaScalarToHarfBuzzPosition. */
+static hb_position_t hbs_h_advance(hb_font_t *font, void *data, hb_codepoint_t glyph, void *user)
+{
+    const HbsAdvanceScale *k = data;
+    hb_font_t *parent = hb_font_get_parent(font);
+    double units = (double)hb_font_get_glyph_h_advance(parent, glyph);
+    double upem = (double)hb_face_get_upem(hb_font_get_face(parent));
+
+    (void)user;
+    return hbs_position(units * (double)k->size_fdot6 / (64.0 * upem));
+}
 
 void harfbuzz_shaper_init(void)
 {
     int f;
 
     if (g_fonts[0] != NULL) return;   /* a later runtime's declare column: the faces are the binary's */
+    g_funcs = hb_font_funcs_create();
+    hb_font_funcs_set_glyph_h_advance_func(g_funcs, hbs_h_advance, NULL, NULL);
+    hb_font_funcs_make_immutable(g_funcs);
+    CHECK(g_funcs != hb_font_funcs_get_empty(), "out of memory making HarfBuzz's shape font funcs");
     for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
         const OpenTypeMetrics *m = installed_font_metrics((InstalledFont)f);
         hb_blob_t *blob = hb_blob_create((const char *)m->sfnt, (unsigned)m->len, HB_MEMORY_MODE_READONLY, NULL,
@@ -45,15 +81,6 @@ hb_font_t *harfbuzz_shaper_font(InstalledFont face)
     return g_fonts[face];
 }
 
-/* Blink's SkiaScalarToHarfBuzzPosition: 16.16 fixed point, clamped to int (base::ClampTo truncates). */
-static int hbs_position(double px)
-{
-    double v = px * 65536.0;
-
-    if (v >= (double)INT_MAX) return INT_MAX;
-    return (int)v;
-}
-
 size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text, size_t text_len, size_t start,
                              size_t len, HarfBuzzGlyph **out)
 {
@@ -65,6 +92,7 @@ size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text
     unsigned n, i;
     HarfBuzzGlyph *g;
     int scale;
+    HbsAdvanceScale advance_scale;
 
     DCHECK(r != NULL && text != NULL && out != NULL, "a shape was asked with no request, text or answer");
     DCHECKF(len > 0 && start + len <= text_len && text_len <= UINT_MAX,
@@ -77,8 +105,10 @@ size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text
         DCHECKF(text[i] <= 0x10FFFF && !(text[i] >= 0xD800 && text[i] <= 0xDFFF),
                 "code point %u of a shaped text is U+%04X, not a Unicode scalar value", i, (unsigned)text[i]);
     scale = hbs_position(r->font_size_px);
+    advance_scale.size_fdot6 = (int32_t)((float)r->font_size_px * 64.0f);
     font = hb_font_create_sub_font(g_fonts[r->face]);
     hb_font_set_scale(font, scale, scale);
+    hb_font_set_funcs(font, g_funcs, &advance_scale, NULL);
     buf = hb_buffer_create();
     hb_buffer_add_utf32(buf, text, (int)text_len, (unsigned)start, (int)len);
     hb_buffer_set_script(buf, hb_icu_script_to_script(r->script));
