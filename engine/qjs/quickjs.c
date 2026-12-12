@@ -2526,6 +2526,15 @@ struct JSObject {
     /* byte sizes: 40/48/72 */
 };
 
+/* A decision over unknown input that no seam answered, at the ask named by `what`: the session installs no hook
+   for it (the observed world's table, whose realm mints no unknown), or no flow's decision state is loaded (code
+   run outside every flow). Either way no arm is this run's, so each asker crashes here and its release arm is
+   the answer the ask had before it was a decision. A macro, so a release row names its asker by the literal. */
+#define JS_FLOW_UNANSWERED(what)                                                                               \
+    DFAIL("unknown input reached " what " that no decision seam answered: the session installs no hook for " \
+          "it, or no flow's decision state is loaded. Run the code on a flow, or find where an unknown was "  \
+          "minted in a realm or activation that reads no world's input")
+
 /* Whether a value with tag `tag` is held in a JSObject cell: an object, or an unknown, whose cell is one. An
    operation with no arm of its own for JS_TAG_CONCOLIC asks this and treats the unknown's cell as an object.
    `tag` is wider than any tag so that one zero-extended from an unsigned holder lands outside the enum's range
@@ -28380,6 +28389,12 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
     /* The clone re-dispatches the opcode at `if_pc` and asks the branch hook again. */
     int harm = (g_flow_control.branch && js_tag_is_object_cell(JS_VALUE_GET_TAG(op1))) ? g_flow_control.branch(ctx, op1) : -1;
 
+    /* -1 is for a value the `if`'s own §7.1.2 ToBoolean decides. Over an unknown the cell, an object, would
+       answer true whatever the example, so the release arm is that answer, recorded as reached. */
+    if (harm < 0 && js_value_is_concolic(op1)) {
+        JS_FLOW_UNANSWERED("a branch");
+        return 1;
+    }
     if (harm >= 0 && (harm & 0x100)) {
         harm &= 0xff;
         if (gen_state == g_flow_base_gen && tf_top == NULL) {
@@ -33417,16 +33432,20 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            OP_if_false: the seam reads the value's own branch identity and polarity, so `if (p)`
                            and a predicate returning `p` into `filter` are ONE constraint entry. */
                         harm = g_flow_control.branch ? g_flow_control.branch(ctx, fover) : -1;
-                        if (harm < 0)
-                            harm = JS_ToBool(ctx, fover);   /* no forking policy (the @S candidate re-fire): the
-                                                               ordinary §7.1.2, which is what OP_if_false falls
-                                                               through to when the same hook declines */
+                        /* `fover` is unknown (step_tobool_run asks only then); the release arm is its cell's
+                           §7.1.2 answer, as at branch_arm_fork. */
+                        if (harm < 0) {
+                            JS_FLOW_UNANSWERED("a step machine's ToBoolean");
+                            harm = 1;
+                        }
                     } else {
                         harm = g_flow_control.outcome
                                  ? g_flow_control.outcome(ctx, fover, fop, fn, freal, JS_FLOW_SITE_HERE) : -1;
-                        if (harm < 0)
-                            harm = 0;   /* no forking policy (the @S candidate re-fire): ONE concrete path down
-                                           the machine's outcome 0, which is what that numbering means */
+                        /* The release arm is the machine's ordinary completion, outcome 0. */
+                        if (harm < 0) {
+                            JS_FLOW_UNANSWERED("a step machine's outcome fork");
+                            harm = 0;
+                        }
                     }
                     if (harm & 0x100) {
                         TrampFrame *ftf;
@@ -34919,9 +34938,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* HOW LONG IS AN UNKNOWN ARRAY-LIKE, asked on the tramp — the SAME question
                    step_length_unknown asks on the read side, under the SAME key, because it is the same
                    abstract operation over the same value. At n: "is this array-like longer than n?".
-                   OUTCOME 0 IS "no, the length is exactly n", the completion a run with no forking policy
-                   takes: at n = 0 that is the empty argument list, a concrete terminating path, which is what
-                   an @S candidate re-fire on its way to a sink needs. OUTCOME 1 is "longer", and it asks again
+                   OUTCOME 0 IS "no, the length is exactly n", the ordinary completion by step_fork_run's
+                   numbering rule: at n = 0 that is the empty argument list, a concrete terminating path.
+                   OUTCOME 1 is "longer", and it asks again
                    at n + 1. Position n and position n + 1 are DIFFERENT predicates — the operation string
                    carries n, which is what solver_outcome's key space is for — so neither is decided by the
                    other's answer.
@@ -34957,10 +34976,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         harm = g_flow_control.outcome
                              ? g_flow_control.outcome(ctx, al->coerce, askop, 2,
                                                       JS_OUTCOME_REAL_UNSTATED, JS_FLOW_SITE_HERE) : -1;
-                        if (harm < 0)
-                            harm = 0;   /* no forking policy (the @S candidate re-fire): ONE concrete path down
-                                           outcome 0, which is what that numbering means — exactly as a declined
-                                           `branch` leaves the interpreter taking the ordinary arm */
+                        if (harm < 0) {   /* the release arm is outcome 0, the length the example holds */
+                            JS_FLOW_UNANSWERED("an argument list's §7.3.18 LengthOfArrayLike fork");
+                            harm = 0;
+                        }
                         if (harm & 0x100) {
                             harm &= 0xff;
                             DCHECK(al->fork_phase == ARGL_FORK_ASK,
@@ -35362,10 +35381,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         harm = g_flow_control.outcome
                              ? g_flow_control.outcome(ctx, al->val, askop, 2,
                                                       JS_OUTCOME_REAL_UNSTATED, JS_FLOW_SITE_HERE) : -1;
-                        if (harm < 0)
-                            harm = 0;   /* no forking policy (the @S candidate re-fire): ONE concrete path down
-                                           outcome 0, which is what that numbering means — exactly as a declined
-                                           `branch` leaves the interpreter taking the ordinary arm */
+                        if (harm < 0) {   /* the release arm is outcome 0, the machine's ordinary completion */
+                            JS_FLOW_UNANSWERED("§10.4.2.4 ArraySetLength's fork");
+                            harm = 0;
+                        }
                         if (harm & 0x100) {
                             harm &= 0xff;
                             /* THE CONCRETE PATH REACHES THIS CHAIN BEFORE ANY OF ITS OWN THROWS, and a
@@ -85384,8 +85403,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
             if (r < 0) return -1;
             if (r) s->hdr.stage = CCALL_PREFIX;
         }
-        /* A candidate re-fire answers the attacker's payload, which is not unknown: that run takes the normal
-           completion, the one a run with no forking policy takes. */
+        /* A call that threw nothing, or whose result is not unknown, completes with no ask. */
         if (s->hdr.stage == CCALL_RUN) {
             if (JS_IsUndefined(s->thrown) || !js_value_is_concolic(s->result))
                 return 0;
@@ -94021,18 +94039,16 @@ enum { PRF_THENABLE_FULFIL = 0, PRF_THENABLE_ADOPT, PRF_THENABLE_THROWS };
    merely called resolve. Which capability was called FIRST is the whole of what is observable, and that is a
    three-way partition however many times the callee calls them.
    Outcome 0 is "resolve was called", and it is forced by the same numbering rule as PROTO_CHAIN_ENDS and as the
-   ask above it, read against these three completions. The driver takes outcome 0 where no forking policy
-   answers — the @S candidate re-fire — so 0 must be an arm that lets that run FINISH ITS BUSINESS: outcome 2
-   settles nothing, so every reaction registered on this promise and every `await` of it would be left standing
-   in exactly the run that has no scheduler to come back for them, which is §scheduler's razor (a flow that is
-   forgotten rather than run is a cap, however it is spelled). Of the two that do settle, the reject arm takes
+   ask above it, read against these three completions. 0 is the ordinary completion, so it must be an arm that
+   lets a run FINISH ITS BUSINESS: outcome 2 settles nothing, so every reaction registered on this promise and
+   every `await` of it would be left standing. Of the two that do settle, the reject arm takes
    the `.catch` path and SKIPS every `.then` handler behind it — the burial §Attacker-sources exists to
    prevent, and the very surface the read at PRF_HEAD was performed on the example to reach. So the arm that
-   both settles and carries the page on is the one a run with no policy takes, which is also what makes the two
+   both settles and carries the page on is the ordinary one, which is also what makes the two
    asks in this stage agree: at both of them, outcome 0 is "the promise fulfils and the program goes on".
    AND OUTCOME 0 TERMINATES RATHER THAN REGRESSING. The value it settles with is another unknown, so the fresh
-   resolving function re-enters this machine at PRF_HEAD and reaches this stage again — where a no-policy run
-   takes the ask above's outcome 0, "not a thenable", and fulfils. Two passes, not a walk.
+   resolving function re-enters this machine at PRF_HEAD and reaches this stage again — where the ordinary arm
+   is the ask above's outcome 0, "not a thenable", and fulfils. Two passes, not a walk.
    UNDER A FORKING POLICY THAT CHAIN IS UNBOUNDED, AND THAT IS THE DESIGNED ANSWER RATHER THAN AN OVERSIGHT:
    each arm-0 sibling mints a DISTINCT derivation and asks the thenable question of it, exactly as iterating an
    unknown collection forks per iteration. §NO BOUNDS forbids the seen-set that would end it; what ends it in
@@ -94172,8 +94188,7 @@ static int js_promise_resolvefn_step(JSContext *ctx, void *st, JSValue cb_result
            reaches, which is what the outcome seam is: 2.i's "Perform FulfillPromise(promise, resolution)", 2.k's
            NewPromiseResolveThenableJob, or 2.g's RejectPromise over an abrupt `then` read.
            OUTCOME 0 IS "NOT A THENABLE", which is step_fork_run's one numbering rule read against this
-           predicate: a session with NO forking policy (the @S candidate re-fire) never reaches the seam at
-           all and the driver takes outcome 0 for it, so outcome 0 must be the completion that terminates.
+           predicate: outcome 0 is the ordinary completion, so it must be the one that terminates.
            It is also the arm the PARENT keeps, and that falls out rather than being chosen — the seam's
            elimination walk asks position 0 first when `real` is unstated, and the arm that ends the walk at
            an engine-spelled predicate is the runner's.

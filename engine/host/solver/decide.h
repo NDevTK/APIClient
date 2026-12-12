@@ -16,19 +16,10 @@
 
 /* JSFlowControlHooks.branch (installed by the scheduler, engine_run). For a concolic cond it returns the arm
    THIS flow takes, ORed with SOLVER_FORKED_BIT when a sibling was prepared for the other arm; -1 when the value
-   is not concolic (the interpreter falls through to the normal ToBool).
-   THE FORKED BIT IS PART OF THE RETURN VALUE AND THIS SAID IT WAS NOT. It documented "the arm (0/1)", and the
-   ONLY caller outside this component believed it: core/dom/abort.c asked `arm == 1`, which is false of every
-   value a forking branch returns — so the flow took the FALSE arm while its decision vector recorded TRUE, and
-   the two disagreed for the rest of the run. A protocol whose one caller got it wrong is a protocol nobody
-   should be asked to remember, so the two halves are named here and read through the accessors below. Never
-   compare a raw return value against an arm.
-   AND THE ARM A FORK KEEPS IS NO LONGER ALWAYS TRUE, which is why that defect can no longer be described by
-   ONE number. It used to be: a first-time fork returned 257 and nothing else, so `arm == 1` was wrong in a way
-   a reader could memorise. A fork now keeps the arm the run OBSERVED — §Learning-from-replies' "at a branch
-   the example marks the real arm PRIMARY" — so it returns 256 or 257 depending on what the value's concrete
-   example was, and a caller comparing the raw value against an arm is wrong on a schedule nothing can predict
-   from the source. The accessors are the whole of the contract. */
+   is not concolic (the interpreter's own ToBool decides it) or no flow's decision state is loaded (an
+   interpreter asker crashes on that for an unknown). The arm a fork keeps is the one the value's example
+   answers, so a raw result is 256 or 257 on a schedule the source cannot predict: read it only through the
+   accessors below, never compared against an arm. */
 #define SOLVER_FORKED_BIT 0x100
 /* The arm this flow takes, from a solver_decide/solver_outcome result known to be >= 0. */
 #define SOLVER_ARM(r)     ((r) & (SOLVER_FORKED_BIT - 1))
@@ -38,11 +29,11 @@
 /* `nonforking` — THE ARM THIS SITE'S ALGORITHM TAKES IN A SESSION THAT EXPLORES NOTHING, and it is a PARAMETER
  * because the answer belongs to the CALLER and to no two callers alike.
  *
- * A session declares whether it forks (solver/engine.h's engine_session_forks). The two callers that reach the
- * seam through the hook TABLE already answer this for themselves, by the table being empty: the interpreter's
- * `branch` is absent, so the arm is -1 and the ordinary ToBool decides the `if`; the step driver's `outcome` is
- * absent, so the machine takes outcome 0, which is why every step machine numbers its ordinary completion
- * there. A browser component asking BY SYMBOL has neither, and there is no answer the SEAM could pick for it:
+ * A session declares whether it forks (solver/engine.h's engine_session_forks). The two callers that reach
+ * the seam through the hook TABLE never ask it in a session that does not fork: that table installs neither
+ * `branch` nor `outcome`, its realm mints no unknown, and an unknown reaching either asker there crashes at the
+ * ask (quickjs.c's JS_FLOW_UNANSWERED). A browser component asking BY SYMBOL has no table, and there is no answer
+ * the SEAM could pick for it:
  * "is this AbortSignal aborted" and "is this moment before that one" are two different algorithms and a single
  * choice made here would be right for at most one of them — and picking a timer order at random deletes a
  * program the page really runs. So the site says, at the ask, what its own algorithm does with one world.

@@ -10,7 +10,7 @@ typedef enum JSSlotKind {
     JS_SLOT_DATE_VALUE,
 } JSSlotKind;
 
-/* The check's completions as a fork numbers them: 0 is the one a run with no forking policy takes. */
+/* The check's completions as a fork numbers them. */
 enum { JS_SLOT_ARM_HELD = 0, JS_SLOT_ARM_ABSENT = 1 };
 /* The partition's answers over a carrier. */
 enum { JS_SLOT_ABSENT, JS_SLOT_HELD, JS_SLOT_UNDECIDED };
@@ -70,8 +70,8 @@ static int js_slot_real(JSContext *ctx, JSValueConst v, JSSlotKind k)
 }
 
 /* The check over the unknown carrier `v` on the running flow, from its types and, where an Object is among them,
-   from the completion an earlier ask of the same check settled. With no forking policy installed the check takes
-   its completion 0, as the step driver does. */
+   from the completion an earlier ask of the same check settled. A session with no outcome hook has no decision
+   seam for it, and its release arm is completion 0. */
 static int js_slot_partition(JSValueConst v, JSSlotKind k)
 {
     unsigned ty = g_concolic.lang_types(v), prim = js_slot_rows[k].prim;
@@ -82,8 +82,11 @@ static int js_slot_partition(JSValueConst v, JSSlotKind k)
         return JS_SLOT_ABSENT;
     if (!(ty & ~prim))
         return JS_SLOT_HELD;
-    c = g_flow_control.outcome_settled ? g_flow_control.outcome_settled(v, js_slot_rows[k].op, 2)
-        : g_flow_control.outcome ? -1 : JS_SLOT_ARM_HELD;
+    if (!g_flow_control.outcome) {
+        JS_FLOW_UNANSWERED("an internal slot check");
+        return JS_SLOT_HELD;
+    }
+    c = g_flow_control.outcome_settled ? g_flow_control.outcome_settled(v, js_slot_rows[k].op, 2) : -1;
     return c == JS_SLOT_ARM_HELD ? JS_SLOT_HELD : c == JS_SLOT_ARM_ABSENT ? JS_SLOT_ABSENT : JS_SLOT_UNDECIDED;
 }
 

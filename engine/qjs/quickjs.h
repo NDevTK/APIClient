@@ -2391,9 +2391,9 @@ typedef struct JSFlowControlHooks {
        arm a flow ends on is FORCED, so a machine that states it makes an outcome fork report its provenance
        exactly as a branch does.
        Returns the outcome THIS flow takes (0..n-1), ORed with 0x100 when a sibling was prepared for another —
-       the same protocol `branch` uses, so the fork is one mechanism and not two. -1 means there is no decision
-       to make (no forking policy installed: the @S candidate re-fire runs ONE concrete path), which the caller
-       reads as outcome 0, the same way a declined `branch` falls through to the ordinary ToBool.
+       the same protocol `branch` uses, so the fork is one mechanism and not two. -1 means no flow's decision
+       state is loaded, which an asker over an unknown treats as `branch`'s -1 over one: a crash naming the ask
+       (quickjs.c's JS_FLOW_UNANSWERED), never an arm.
        `site` IS THE ASKING OPCODE'S OWN `__FILE__`/`__LINE__`, CAPTURED AT THE CALL AND THREADED, and it is a
        parameter for the reason a shared seam always needs one: the policy's abort stamps the line it is
        WRITTEN at, so one assert inside the solver reported ONE line for every operation in this interpreter —

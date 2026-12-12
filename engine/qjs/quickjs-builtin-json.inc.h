@@ -783,9 +783,8 @@ static int js_json_throw_unknown(JSContext *ctx)
 
 /* THE TWO COMPLETIONS THIS MACHINE DECLARES FEASIBLE OVER AN UNKNOWN TEXT. 0 is the VALUE — ECMAScript
    §25.5.2 JSON.parse ( text [ , reviver ] ) step 2's normal completion — and 1 is the THROW, §25.5.2.1
-   ParseJSON ( text ) step 1's SyntaxError. The value comes first because outcome 0 is what a run with no
-   forking policy takes, and a candidate re-fire on its way to a sink must not be diverted into a throw it did
-   not choose.
+   ParseJSON ( text ) step 1's SyntaxError. The value comes first because outcome 0 is the ordinary
+   completion (step_fork_run's numbering rule).
    THE NUMBER MOVED AND THE TITLE IS WHY THIS IS STILL FINDABLE. Comments elsewhere in this machine give
    JSON.parse the number an earlier edition had, and that number now belongs to §25.5.1 JSON.isRawJSON ( obj );
    the parse's SyntaxError also moved out of JSON.parse's own step list into the ParseJSON abstract operation.

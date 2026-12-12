@@ -1531,12 +1531,12 @@ JS_EXTERN int step_getownprop_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj
  * `over` is the unknown operand the outcome depends on and `op` names the operation; together they are the
  * constraint key, which the SOLVER builds — the engine states the question, never the policy. `n` is how many
  * completions the machine declares feasible; which one means "threw" is a fact about the algorithm and stays
- * the machine's own, with ONE rule on the numbering: OUTCOME 0 IS THE ONE A RUN WITH NO FORKING POLICY TAKES.
- * A machine therefore numbers its ordinary completion first, because the @S candidate re-fire runs ONE
- * concrete path and must not be diverted down an exceptional arm on its way to the sink.
+ * the machine's own, with one rule on the numbering: outcome 0 is the ordinary completion. It is the arm the
+ * parent keeps when `real` is unstated (the seam asks position 0 first), and the release arm of an ask no
+ * decision seam answered (quickjs.c's JS_FLOW_UNANSWERED), so neither is diverted down an exceptional arm.
  *
  * `real` IS THE MACHINE'S SECOND DECLARATION AND IT IS A DIFFERENT QUESTION FROM THE NUMBERING ABOVE: not
- * "which completion does a run with no forking policy take" but "which completion does THIS operation reach
+ * "which completion is the ordinary one" but "which completion does THIS operation reach
  * when run on the operand's EXAMPLE" — the concrete value the run already carries. A branch gets that answer
  * from the condition's own example; an outcome's arms are not booleans, so the seam that holds the operand and
  * the operation's NAME cannot compute it and must not guess it from the name. The machine can, because it owns

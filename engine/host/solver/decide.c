@@ -2769,9 +2769,8 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
            How its absence would show: a large FORK_ROW_SITE row in `_forkAt` with no predicate row beside it. */
         /* Not restartable: an outcome ask comes from a C body mid-algorithm, so the sibling's resume point can only
            be the step driver's snapshot of the machine. No non-forking arm: a session that does not fork installs
-           no outcome hook, and the driver takes outcome 0 itself (core/timing/timer.c states the convention at
-           §8.7's step 4), so SOLVER_NO_NONFORKING_ARM makes reaching here in such a session crash naming the
-           question. */
+           no outcome hook, and an unknown reaching the driver there crashes at the ask, so
+           SOLVER_NO_NONFORKING_ARM makes reaching here in such a session crash naming the question. */
         slot = g_c;
         arm = decide_arm(ctx, key, over, op, c, 0, SOLVER_NO_NONFORKING_ARM, real_arm, -1, &forked, site);
         free(key);

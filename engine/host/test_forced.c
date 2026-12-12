@@ -10243,9 +10243,11 @@ TF_UNIT void concat_keyed_selftest(JSContext *ctx)
 static const char *TF_NAMED_ABSENT_SRC =
     "(function(){ return document.zqNoNamedElement === undefined ? 1 : -1; })()";
 /* The same for HTML §7.2.2.3's named access on the Window object, whose supported names are the same values plus
-   the child navigables' target names: a miss reaches WindowProperties through Window.prototype. */
+   the child navigables' target names: a miss reaches WindowProperties through Window.prototype. Read with that
+   prototype as the receiver, because a miss on the global is absent application state, an unknown, and this
+   program runs outside every flow, where no decision seam answers the `if` over it. */
 static const char *TF_WINDOW_NAMED_ABSENT_SRC =
-    "(function(){ return self.zqNoNamedWindowName === undefined ? 1 : -1; })()";
+    "(function(){ return Window.prototype.zqNoNamedWindowName === undefined ? 1 : -1; })()";
 /* The document is built by one program and read by the next, so the read's charge holds no tree write's upkeep. */
 static const char *TF_NAMED_WALKON_SETUP_SRC =
     "(function(){ var x = document.implementation.createHTMLDocument(''), d = x.createElement('div'), i;"

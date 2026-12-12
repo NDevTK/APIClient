@@ -6829,7 +6829,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
 
     DCHECK(f != NULL, "a sibling was prepared with no flow running — the blobs would describe no timeline");
     DCHECK(g_sess_forking,
-           "a fork was prepared inside a non-forking session — an @S candidate re-fire is one concrete path, and "
+           "a fork was prepared inside a non-forking session — the observed world is one timeline, and "
            "decide_arm's non-forking branch answers with the arm the site declared");
     if (!g_fork_snapshot_owed) {
         /* Nobody will clone a frame, so the sibling's resume point must be the flow's own state, which holds for
@@ -15512,11 +15512,9 @@ static void flow_finish(JSContext *ctx, Flow *f) {   /* f completed: tear down i
     flow_release(ctx, f);
 }
 
-/* One BFS scheduler: explore and @S candidate verify are the same loop, differing only in whether a concolic
-   branch forks. A separate verify executor (a `while(JS_FlowResume){}` driving one candidate to completion with
-   preemption off) would be a second scheduler and a drive to completion, and an unbounded candidate loop would hang
-   unparked. So verify is this loop with forking off (FC_VERIFY): one concrete path, every candidate flow preemptible
-   and parkable. */
+/* One BFS scheduler: an @S candidate re-fire is a flow on the exploring frontier (solve_seed_candidates), and the
+   person's observed world is this loop with forking off (FC_OBSERVED): one timeline, preemptible and parkable, in a
+   realm that mints no unknown, so its table needs no decision hook. */
 /* The two asks that come with a resume point. An interpreter at an OP_if and a step driver holding a machine that
    yielded JS_STEP_FORK both clone their activation just after they ask; a C builtin calling the same symbol by name
    does not, and nothing at the seam could tell them apart. These two function pointers are the interpreter's way
@@ -15529,9 +15527,9 @@ static int engine_branch_hook(JSContext *ctx, JSValueConst cond) {
            "runs no page code, so something re-entered it");
     g_fork_snapshot_owed = 1;
     /* No non-forking arm: this wrapper is FC_EXPLORE's `branch` and nothing else installs it, so a session that
-       does not fork never reaches this line; the interpreter finds no hook, reads -1, and the ordinary ToBool
-       decides the `if`. SOLVER_NO_NONFORKING_ARM states that, so a session here with forking off crashes at the
-       seam naming the predicate. */
+       does not fork never reaches this line, and an unknown at a branch there crashes at the interpreter's ask.
+       SOLVER_NO_NONFORKING_ARM states that, so a session here with forking off crashes at the seam naming the
+       predicate. */
     r = solver_decide(ctx, cond, SOLVER_NO_NONFORKING_ARM);
     g_fork_snapshot_owed = 0;
     return r;
@@ -15599,14 +15597,13 @@ static const JSFlowControlHooks FC_EXPLORE = { .branch = engine_branch_hook, .ou
                                                .stand = engine_stand_rest,
                                                .birth_units_per_ki = THREAD_WORK_UNITS_PER_KI_BIRTHS,
                                                .checkpoint_due = engine_checkpoint_due_hook };
-static const JSFlowControlHooks FC_VERIFY  = { .preempt = preempt_hook,      /* candidate re-fire: no fork, still preemptible */
-                                               .budget = engine_budget_hook, /* and the same slice: a candidate
-                                                                                holds the thread as any flow does */
+static const JSFlowControlHooks FC_OBSERVED = { .preempt = preempt_hook,      /* the observed world: no fork, still
+                                                                                preemptible */
+                                               .budget = engine_budget_hook, /* and the same slice: it holds the
+                                                                                thread as any flow does */
                                                .budget_period = ENGINE_QUANTUM_ASK_EVERY,
-                                               .work = engine_work_hook,     /* and a verify's clock still runs: a
-                                                                                candidate re-fires as a flow, and a
-                                                                                sink reading a duration must see the
-                                                                                one the explore run saw */
+                                               .work = engine_work_hook,     /* and its clock runs as an exploring
+                                                                                flow's does */
                                                .parse_units_per_byte = THREAD_WORK_UNITS_PER_BYTE_SCRIPT,
                                                .stand = engine_stand_rest,
                                                .birth_units_per_ki = THREAD_WORK_UNITS_PER_KI_BIRTHS,
@@ -18198,13 +18195,10 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
            "alternative seedings");
     /* Whether the session forks, written before any seeding, since a re-fire's seat asks it
        (engine_orphan_wait_seat), and where callers that bypass the hook table set below can be held to it. That
-       table carries the
-       explore/verify policy into the interpreter; a C builtin asking the decision seam by symbol
-       (core/dom/abort.c, core/timing/timer.c) never consults it, so a candidate re-fire, one concrete path, could
-       mint frontier members during its own verification. Asserted rather than answered, because a non-forking
-       answer means something different per site (the interpreter falls through to ToBool, the step driver takes
-       outcome 0, the timer order has no third answer), and one answer for all would choose a page's timer order
-       at random. */
+       table carries the explore/observed policy into the interpreter; a C builtin asking the decision seam by
+       symbol (core/dom/abort.c, core/timing/timer.c) never consults it, so the observed world could mint frontier
+       members. Asserted rather than answered, because a non-forking answer is the asking site's own (the timer
+       order has no third answer), and one answer for all would choose a page's timer order at random. */
     g_sess_forking = forking;
     /* The baseline is whole before either seeding: a park names its build by it and a resume compares it. */
     cold_set_baseline_digest(engine_baseline_seal(ctx));
@@ -18243,7 +18237,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
     g_slice_delta = NULL;
     dom_cow_set_ctx(ctx);                   /* the context the attribute writes and change hooks run in */
     cow_set_ctx(ctx);                       /* …and the heap delta needs one for the component records it captures */
-    JS_SetFlowControlHooks(forking ? &FC_EXPLORE : &FC_VERIFY);   /* preempt always on; fork only when exploring */
+    JS_SetFlowControlHooks(forking ? &FC_EXPLORE : &FC_OBSERVED);   /* preempt always on; fork only when exploring */
     JS_SetJobEnqueueHook(engine_enqueue_job);   /* async as flow: reactions route to the enqueuing flow's queue */
     {
         int late = JS_AdoptBaselineCalls(JS_GetRuntime(ctx));

@@ -22,8 +22,8 @@ enum { LEN_PH_START = 0, LEN_PH_GOT, LEN_PH_PRIM, LEN_PH_UNKNOWN };
  * key space is for — so neither is decided by the other's answer and the flow that keeps saying "longer" keeps
  * forking rather than replaying one answer forever.
  *
- * OUTCOME 0 IS "no, the length is n", the completion a run with no forking policy takes: at n = 0 that is the
- * empty walk, a concrete terminating path, which is what an @S candidate re-fire on its way to a sink needs.
+ * OUTCOME 0 IS "no, the length is n", the ordinary completion by step_fork_run's numbering rule: at n = 0 that
+ * is the empty walk, a concrete terminating path.
  * OUTCOME 1 is "longer", and it asks again at n + 1. There is NO BOUND on n and there must not be one — a cap, a
  * seen-set or a same-length fixpoint would delete every world past it. What makes this behave like a finite walk
  * is the WFQ: the flow that keeps answering "longer" emits nothing new, so work aging sinks it below every flow
