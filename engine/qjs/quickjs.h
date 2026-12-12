@@ -4302,6 +4302,8 @@ JS_EXTERN void JS_FlowMarkRealm(JSFlowMark *m, JSContext *realm);
 JS_EXTERN bool JS_FlowMarkStep(JSFlowMark *m, uint64_t budget, uint64_t *read);
 JS_EXTERN bool JS_FlowMarkReached(const JSFlowMark *m, JSValueConst v);
 JS_EXTERN void JS_FlowMarkFree(JSFlowMark *m);
+/* The world reaches not yet freed and the bytes their visited sets and work stacks hold, both gauges. */
+JS_EXTERN void JS_FlowMarkCensus(JSRuntime *rt, uint64_t *live, uint64_t *bytes);
 /* The live JS objects by birth: gen 0 (baseline, named across a session boundary by what made it) and born
    since (a serialized frontier writes each once), with the census's own byte estimate. A walk of the GC list. */
 JS_EXTERN void JS_FlowGenCensus(JSRuntime *rt, long *gen0_objs, long *gen0_bytes, long *born_objs, long *born_bytes);

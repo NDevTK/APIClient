@@ -2148,6 +2148,10 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
        no reading exists. */
     CAllocCensus ca;
     char residue[24];
+    /* The world reaches standing (quickjs.h's JS_FlowMarkCensus) and their bytes, beside the orphan takes open,
+       which are the flows resting inside a take: gauges of one instant. */
+    uint64_t marks, mark_bytes;
+    JSOrphanWalkCost walk;
 
     DCHECK(ctx != NULL, "the heap census was asked for against no realm — every row of it is a walk of ONE "
                         "runtime, so a census with no runtime to walk is a reading of nothing");
@@ -2166,6 +2170,8 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
        is the engine work those births retired as their share of the collector's (quickjs.h's JSFlowWorkLedger). */
     JS_GCCycleStats(rt, &gc);
     JS_FlowWorkLedgerRead(&ledger);
+    JS_FlowMarkCensus(rt, &marks, &mark_bytes);
+    walk = JS_OrphanWalkCost(rt);
     navigable_realm_refs(NULL, &rmin, &rmax, &rtotal);   /* `live` is navigable_realm_count() one line down */
     if (!realm_holders_census(&hold)) {
         json_buf_lose(b);   /* refused at the RAM floor: an absent census, which the caller's loop answers */
@@ -2212,7 +2218,8 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
                  "\"gcDecrefStepMax\":%llu,\"gcScanStepMax\":%llu,\"gcFreeStepMax\":%llu,"
                  "\"gcSliceWorkMax\":%lld,\"gcSaleBatches\":%lld,"
                  "\"gcScoped\":%llu,\"gcScopedWork\":%llu,\"gcScopedJoined\":%llu,\"gcScopedLive\":%llu,"
-                 "\"gcBirths\":%llu,\"gcInput\":%llu,\"gcBirthWork\":%llu}",
+                 "\"gcBirths\":%llu,\"gcInput\":%llu,\"gcBirthWork\":%llu,"
+                 "\"worldReaches\":%llu,\"worldReachKiB\":%llu,\"orphanTakesOpen\":%llu}",
                  (long long)live.malloc_count, (long long)live.malloc_size, (long long)live.atoms,
                  (long long)live.objects, (long long)live.hashed_shapes,
                  navigable_realm_count(), navigable_realm_made(), navigable_realm_peak(),
@@ -2232,7 +2239,9 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
                  (unsigned long long)gc.scoped, (unsigned long long)gc.scoped_work,
                  (unsigned long long)gc.scoped_joined, (unsigned long long)gc.scoped_live,
                  (unsigned long long)gc.births_life, (unsigned long long)gc.input,
-                 (unsigned long long)ledger.births);
+                 (unsigned long long)ledger.births,
+                 (unsigned long long)marks, (unsigned long long)mark_bytes / 1024,
+                 (unsigned long long)walk.open);
     free(rsites_json);
     return !b->lost;
 }

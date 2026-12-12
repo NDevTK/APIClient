@@ -552,6 +552,9 @@ struct JSRuntime {
     uint64_t orphan_walk_nest_read; /* constant-pool entries read under an enclosing closure (`nest_read`) */
     uint64_t orphan_nest_takes;     /* takes handed over through an enclosing closure (`nest_takes`) */
     uint64_t orphan_walks_open;     /* …begun and neither ended nor freed, a gauge */
+    /* World reaches (JSFlowMark) not yet freed, and the bytes their sets and stacks hold: gauges. */
+    uint64_t flow_marks_live;
+    uint64_t flow_mark_bytes;
     uint64_t orphan_walks_full;
     uint64_t orphan_walk_full_candidates;
     /* The takes each script has had in each timeline (a creation handle, js_timeline_handle; 0 outside every
@@ -49766,6 +49769,7 @@ static void flow_mark_push(JSFlowMark *m, JSGCObjectHeader *gp)
         const void **ns = calloc(ncap, sizeof *ns);
 
         CHECK(ns != NULL, "quickjs: OOM growing a world reach's marked set");
+        m->rt->flow_mark_bytes += (ncap - m->set_cap) * sizeof *ns;
         for (size_t i = 0; i < m->set_cap; i++) {
             if (!m->set[i]) continue;
             for (h = flow_mark_slot(m->set[i], ncap); ns[h]; h = (h + 1) & (ncap - 1)) {}
@@ -49783,6 +49787,7 @@ static void flow_mark_push(JSFlowMark *m, JSGCObjectHeader *gp)
         JSGCObjectHeader **ns = (realloc)(m->stk, ncap * sizeof *ns);
 
         CHECK(ns != NULL, "quickjs: OOM growing a world reach's work stack");
+        m->rt->flow_mark_bytes += (ncap - m->stk_cap) * sizeof *ns;
         m->stk = ns; m->stk_cap = ncap;
     }
     m->stk[m->stk_n++] = gp;
@@ -49812,7 +49817,14 @@ JSFlowMark *JS_FlowMarkNew(JSRuntime *rt)
 
     CHECK(m != NULL, "quickjs: OOM beginning a world reach");
     m->rt = rt;
+    rt->flow_marks_live++;
     return m;
+}
+
+void JS_FlowMarkCensus(JSRuntime *rt, uint64_t *live, uint64_t *bytes)
+{
+    *live = rt->flow_marks_live;
+    *bytes = rt->flow_mark_bytes;
 }
 
 static void flow_mark_feed_check(const JSFlowMark *m)
@@ -49893,7 +49905,16 @@ bool JS_FlowMarkReached(const JSFlowMark *m, JSValueConst v)
 
 void JS_FlowMarkFree(JSFlowMark *m)
 {
+    size_t held;
+
     if (!m) return;
+    held = m->set_cap * sizeof *m->set + m->stk_cap * sizeof *m->stk;
+    DCHECKF(m->rt->flow_marks_live > 0 && m->rt->flow_mark_bytes >= held,
+            "a world reach holding %zu bytes was freed against a gauge of %llu reach(es) and %llu bytes — every "
+            "growth and every New adds to the gauge, so a reach was made or grown past them",
+            held, (unsigned long long)m->rt->flow_marks_live, (unsigned long long)m->rt->flow_mark_bytes);
+    m->rt->flow_marks_live--;
+    m->rt->flow_mark_bytes -= held;
     (free)(m->set);
     (free)(m->stk);
     (free)(m);
