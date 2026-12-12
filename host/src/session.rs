@@ -64,7 +64,7 @@ use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, ZoneFetch, header_block,
-    origin_of_url, site_of_url,
+    origin_of_url, site_of_origin, site_of_url,
 };
 use crate::level1::{self, Level1};
 use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
@@ -1083,17 +1083,6 @@ fn stamp_of(o: &Origin) -> String {
     match o {
         Origin::Opaque(_) => "null".to_owned(),
         t => serialized_origin(t),
-    }
-}
-
-/// HTML §7.1.1.1 Sites' site of an origin, as site_of_url states it; an opaque origin is its own.
-fn site_of_origin(o: &Origin) -> String {
-    match o {
-        Origin::Tuple { scheme, host, .. } => site_of_url(
-            &Url::parse(&format!("{scheme}://{host}/"))
-                .unwrap_or_else(|e| panic!("the tuple origin {o:?} is not a URL's: {e}")),
-        ),
-        Origin::Opaque(_) => stamp_of(o),
     }
 }
 

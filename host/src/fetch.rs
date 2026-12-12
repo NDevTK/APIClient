@@ -201,12 +201,30 @@ fn script_like(destination: &str) -> bool {
     )
 }
 
-/// The site a cookie's same-site question compares (HTML §7.1.1 Sites, schemeful): the scheme and the host's
-/// registrable domain, or the host where it has none.
+/// The site a cookie's same-site question compares (HTML §7.1.1.1 Sites' obtain a site, schemeful) of a URL a
+/// request is sent to: the scheme and the host's registrable domain, or the host where it has none. URL §3.2
+/// gives only a domain a public suffix, so an IP address is its own registrable-domain-less host.
 pub fn site_of_url(u: &Url) -> String {
-    let host = u.host_str().unwrap_or("");
-    let domain = public_suffix::registrable_domain(host).unwrap_or(host);
-    format!("{}://{domain}", u.scheme())
+    let host = match u.host() {
+        Some(url::Host::Domain(d)) => public_suffix::registrable_domain(d).unwrap_or(d),
+        Some(_) => u.host_str().expect("a URL with a host spells it"),
+        None => {
+            panic!("the site of {u}, which has no host, was asked; a client's site is its origin's")
+        }
+    };
+    format!("{}://{host}", u.scheme())
+}
+
+/// HTML §7.1.1.1 Sites' site of an origin, as site_of_url states a tuple origin's; an opaque origin is spelled
+/// as a page reads it (`null`).
+pub fn site_of_origin(o: &Origin) -> String {
+    match o {
+        Origin::Tuple { scheme, host, .. } => site_of_url(
+            &Url::parse(&format!("{scheme}://{host}/"))
+                .unwrap_or_else(|e| panic!("the tuple origin {o:?} is not a URL's: {e}")),
+        ),
+        Origin::Opaque(_) => "null".to_owned(),
+    }
 }
 
 pub fn origin_of_url(u: &Url) -> Origin {
@@ -326,10 +344,8 @@ fn cache_key(
     let _ = u.set_username("");
     let _ = u.set_password(None);
     let subframe = matches!(r.destination.as_str(), "iframe" | "frame");
-    let client_site = r
-        .client
-        .as_ref()
-        .map(|c| site_of_url(&Url::parse(&c.url).expect("the zone's record holds a parsed URL")));
+    // The client's site is its origin's: an initial about:blank document has the creator's origin and no host.
+    let client_site = r.client.as_ref().map(|c| site_of_origin(&c.origin));
     let frame_site = match &client_site {
         Some(s) if !subframe => s.clone(),
         _ => site_of_url(wire),
@@ -1616,9 +1632,7 @@ impl ZoneFetch {
             (Some(c), t) => {
                 let reference = match t {
                     Some(t) if !top_level_navigation => t.clone(),
-                    _ => site_of_url(
-                        &Url::parse(&c.url).expect("the zone's record holds a parsed URL"),
-                    ),
+                    _ => site_of_origin(&c.origin),
                 };
                 f.url_list.iter().all(|u| site_of_url(u) == reference)
             }
