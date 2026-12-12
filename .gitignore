@@ -339,7 +339,8 @@ engine/.work/wpt-gaps.json
 # thing, and CLAUDE.md's ban on `git clean` in a shared checkout means nobody may tidy it away either. Ignored
 # rather than removed: a worktree here is registered in .git/worktrees and an agent may be working in it.
 # Put new ones in the scratchpad; this entry exists so the ones already here cannot be committed by accident.
-base/
+# Anchored at the root, so a source directory named base (host/net_stack/src/base, Chromium's //net/base) is not.
+/base/
 
 # THE FIXTURE SERVER'S PER-RUN ACCESS LOG, WHICH IS A RUN ARTIFACT AND NEVER AN INPUT.
 # `testing/fixtures_server.cjs` truncates and stamps one of these at every startup, port-scoped, so the file

@@ -5,7 +5,7 @@
 //! Named residual. Not covered: Chrome's net/cert layer above the path builder (the design's steps 4 to 8),
 //! including CertVerifyProcBuiltin's 60 s kMaxVerificationTime, which its delegate's IsDeadlineExpired reads
 //! from the wall clock and which is reproduced only as the iteration limit's count. Next diff:
-//! CertVerifyProcBuiltin's PathBuilderDelegateImpl and its result mapping, in cert/.
+//! CertVerifyProcBuiltin's PathBuilderDelegateImpl, in cert/, whose residual names what follows it.
 //! Its absence shows as the network process having no verifier to ask, so a handshake's certificate wait is
 //! answered only by test code; and a chain Chrome abandons at the deadline (kDeadlineExceeded) is searched on.
 
