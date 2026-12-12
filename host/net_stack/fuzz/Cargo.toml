@@ -98,3 +98,24 @@ path = "fuzz_targets/name_constraints.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "extended_key_usage"
+path = "fuzz_targets/extended_key_usage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "certificate_policies"
+path = "fuzz_targets/certificate_policies.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "signature_algorithm"
+path = "fuzz_targets/signature_algorithm.rs"
+test = false
+doc = false
+bench = false
