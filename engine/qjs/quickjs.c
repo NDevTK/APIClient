@@ -1829,6 +1829,11 @@ typedef struct JSObjectCreation {
        meaningful population and a reserved value real sites can also fold to would seat it on top of them. */
     uint64_t site;
     uint32_t creation_ord;
+    /* The definition name of an object a realm's function list defines (JS_DEF_OBJECT: `%globalThis.Math%`),
+       an owned atom freed by free_object, JS_ATOM_NULL on every other object. It is read only to compose the
+       names of the builtins defined on this object (js_def_name), never answered for the object itself: a
+       plain object records no realm, and a name must not denote two realms' objects. */
+    JSAtom def_name;
 } JSObjectCreation;
 
 typedef struct JSProxyData {
@@ -2476,6 +2481,17 @@ struct JSObject {
                way, exactly as native_machine above. */
             uint8_t no_user_code;
             int16_t magic;
+            /* The function's name, two exclusive answers (JS_IntrinsicName, JS_CreationName). A builtin a
+               realm's function list defines is named by its definition: `def_name` is an owned atom spelling it
+               (`%Array.prototype.push%`), with `creation_ord` 0. One made while page code stands is named by
+               creation: `creation_ord` nonzero and `site` the running site folded to the 32 bits this union has
+               room for, which costs locality only, since the ordinal is unique along a flow's path. Both 0 is
+               no name. */
+            uint32_t creation_ord;
+            union {
+                uint32_t site;
+                JSAtom def_name;
+            } named;
         } cfunc;
         /* array part for fast arrays and typed arrays */
         struct { /* JS_CLASS_ARRAY, JS_CLASS_ARGUMENTS, JS_CLASS_MAPPED_ARGUMENTS, JS_CLASS_UINT8C_ARRAY..JS_CLASS_FLOAT64_ARRAY */
@@ -2581,6 +2597,9 @@ _Static_assert(sizeof(JSObjectCreation) <= sizeof(JSRegExp),
                "a plain object's creation name is wider than the union member that already sets this union's "
                "width, so adding it grew every JSObject in the heap — it was added on the claim that "
                "JS_CLASS_OBJECT owns no union member and therefore costs nothing, and that claim is now false");
+_Static_assert(sizeof(((JSObject *)0)->u.cfunc) <= sizeof(JSRegExp),
+               "a C function's name widened the union member it sits in past the member that sets this union's "
+               "width, so adding it grew every JSObject in the heap");
 _Static_assert(sizeof(((JSObject *)0)->u.array) <= sizeof(JSRegExp),
                "an array's creation name widened the union member it sits in past the member that sets this "
                "union's width, so adding it grew every JSObject in the heap");
@@ -3244,6 +3263,12 @@ static JSValue JS_InstantiateFunctionListItem2(JSContext *ctx, JSObject *p,
                                                JSAtom atom, void *opaque);
 static JSValue JS_NewObjectProtoList(JSContext *ctx, JSValueConst proto,
                                      const JSCFunctionListEntry *fields, int n_fields);
+static JSValue js_new_object_def_list(JSContext *ctx, JSValueConst proto, const JSCFunctionListEntry *fields,
+                                      int n_fields, JSAtom def_name);
+static JSAtom js_def_name(JSContext *ctx, JSObject *home, const char *name, const char *prefix);
+static JSValue js_new_cfunction(JSContext *ctx, JSCFunction *func, const char *name, int length,
+                                JSCFunctionEnum cproto, int magic, JSValueConst proto_val, int n_fields,
+                                JSAtom def_name);
 
 static void js_set_uncatchable_error(JSContext *ctx, JSValueConst val,
                                      bool flag);
@@ -4538,24 +4563,14 @@ static uint32_t js_concolic_none_mint_ordinal(JSContext *ctx) { return 0; }
 #define JS_CONCOLIC_NONE_ENTRY(m) .m = js_concolic_none_##m,
 static _Thread_local JSConcolicHooks g_concolic = { JS_CONCOLIC_ASKED_OF_ANY_VALUE(JS_CONCOLIC_NONE_ENTRY) };
 
-/* THE ORDINAL HALF OF A PAGE-CREATED VALUE'S NAME, ASKED IN ONE PLACE — the canonical spelling of a question
-   that has FOUR carriers (`func.creation_ord` for a closure, `regexp.creation_ord` for a RegExp,
-   `object.creation_ord` for a plain object, `array.creation_ord` for an Array) and one contract. The count is
-   what a reader greps to find every carrier before changing the contract, so it is kept current. Two right answers to one
-   question is the shape that drifts, and the thing that would drift here is
-   the ASSERT rather than the hook call: a second site that minted without it would silently unname every value
-   it made from the moment a host's counter reached 0.
-   THE ABORT NAMES NO CALL SITE AND IS RIGHT NOT TO, which is the one place this differs from
-   §AN-ASSERT-THAT-NAMES-A-REMEDY-BUT-NOT-A-SITE's rule. The failure it reports is the HOST'S HOOK answering 0,
-   which is one fact about one hook and is identical at every caller — the remedy has no per-site object, so a
-   stamped call site would be decoration on it rather than the address a reader needs.
-   IT IS MINTED AT CREATION AND NOT AT THE FIRST ASK, for the reason js_closure2 states: the value is
-   FLOW-PRIVATE at this instant, so the ordinal it takes is the running flow's and no sibling can be holding it
-   yet. Minting at the ask would let two arms of one fork stamp a SHARED value out of two counters.
-   AN ORDINAL SPENT ON A VALUE THAT NEVER FINISHES BEING BUILT IS NOT A LEAK OF ONE. A RegExp mints at its
-   ALLOCATION and its constructor can still throw on a bad pattern, so the counter advances for an object no
-   page ever sees — and that is reproducible by the replay a resumed flow performs, because the replay throws at
-   the same point of the same prefix. What an identity needs is reproducibility and not density. */
+/* The ordinal half of a page-created value's name, asked in one place for every carrier (`func`, `regexp`,
+   `object`, `array` and `cfunc`'s `creation_ord`), so no second site can mint without the assert below; a host
+   hook answering 0 would silently unname every value made after it. The abort names no call site: the failure
+   is the hook's, identical at every caller.
+   It is minted at creation, not at the first ask: the value is flow-private now, so the ordinal is the running
+   flow's, where an ask-time mint would let two arms of one fork stamp a shared value from two counters. An
+   ordinal spent on a value whose construction then throws (a RegExp with a bad pattern) is reproducible by the
+   replay a resumed flow performs; an identity needs reproducibility, not density. */
 static uint32_t js_mint_creation_ord(JSContext *ctx)
 {
     uint32_t ord;
@@ -9478,6 +9493,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
            This asks only WHICH SITE MADE THIS, and no later fact can contradict the answer. */
         p->u.object.site = 0;
         p->u.object.creation_ord = 0;
+        p->u.object.def_name = JS_ATOM_NULL;
         if (JS_RunningSiteHash(ctx, &p->u.object.site))
             p->u.object.creation_ord = js_mint_creation_ord(ctx);
         break;
@@ -9531,10 +9547,16 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
         p->fast_array = 1;
         p->u.array.u.ptr = NULL;
         p->u.array.count = 0;
-        break;
+        goto array_creation;
     case JS_CLASS_DATAVIEW:
         p->u.array.u.ptr = NULL;
         p->u.array.count = 0;
+    array_creation:
+        /* The creation name of an arguments object, a typed array or a DataView, minted as an Array's is. */
+        p->u.array.site = 0;
+        p->u.array.creation_ord = 0;
+        if (JS_RunningSiteHash(ctx, &p->u.array.site))
+            p->u.array.creation_ord = js_mint_creation_ord(ctx);
         break;
     case JS_CLASS_ERROR:
     case JS_CLASS_NUMBER:
@@ -9883,16 +9905,48 @@ static inline bool js_cproto_bodiless(JSCFunctionEnum cproto)
            cproto == JS_CFUNC_iterdrive;
 }
 
-/* Note: at least 'length' arguments will be readable in 'argv' */
-/* `name` may be NULL, pure ASCII or UTF-8 encoded */
-JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
-                         const char *name,
-                         int length, JSCFunctionEnum cproto, int magic,
-                         JSValueConst proto_val, int n_fields)
+static const char *intrinsic_atom_str(JSRuntime *rt, char *buf, size_t buf_size, JSAtom atom);
+
+/* The definition name of what a function list's entry spelled `name` defines on `home`, owned: `%<home>.<name>%`,
+   or `%<home>[Symbol.x]%` for a symbol-keyed entry, after `prefix` (`get `, `set ` for an accessor's half, else
+   empty). The home's name is its own definition name where the list defined it (a namespace object), else
+   JS_IntrinsicName's in `ctx`, the realm installing the list. JS_ATOM_NULL where the home has neither; such a
+   builtin is named by its creation, as a host-made function is. */
+static JSAtom js_def_name(JSContext *ctx, JSObject *home, const char *name, const char *prefix)
+{
+    char hb[JS_INTRINSIC_NAME_MAX], nb[JS_INTRINSIC_NAME_MAX];
+    const char *h = hb;
+    int hn, n;
+
+    if (home->class_id == JS_CLASS_OBJECT && home->u.object.def_name != JS_ATOM_NULL) {
+        h = intrinsic_atom_str(ctx->rt, hb, sizeof hb, home->u.object.def_name);
+        DCHECK(h != NULL, "a namespace object's definition name is not one js_def_name composed");
+        hn = (int)strlen(h);
+    } else {
+        hn = JS_IntrinsicName(ctx, js_object_value(home), hb, sizeof hb);
+        if (hn < 0)
+            return JS_ATOM_NULL;
+    }
+    DCHECKF(hn >= 2 && h[0] == '%' && h[hn - 1] == '%',
+            "a function list's home is named `%s`, which is no object's %%-name, so a builtin on it would "
+            "compose a name outside JS_IntrinsicName's spellings", h);
+    n = snprintf(nb, sizeof nb, "%s%.*s%s%s%%", prefix, hn - 1, h, name[0] == '[' ? "" : ".", name);
+    DCHECKF(n > 0 && n < (int)sizeof nb,
+            "the definition name of `%s` on `%s` is longer than JS_INTRINSIC_NAME_MAX; widen the bound, since "
+            "a truncated name is two builtins under one key", name, h);
+    return JS_NewAtom(ctx, nb);
+}
+
+/* JS_NewCFunction3 naming the function by `def_name` (owned, a js_def_name answer) where it is not JS_ATOM_NULL,
+   else by its creation where page code stands, as js_closure2 names a closure. */
+static JSValue js_new_cfunction(JSContext *ctx, JSCFunction *func, const char *name, int length,
+                                JSCFunctionEnum cproto, int magic, JSValueConst proto_val, int n_fields,
+                                JSAtom def_name)
 {
     JSValue func_obj;
     JSObject *p;
     JSAtom name_atom;
+    uint64_t site;
 
     DCHECKF((func != NULL) != js_cproto_bodiless(cproto),
             "a C function of prototype kind %d is minted %s a body: a machine's kind has none, every other "
@@ -9902,9 +9956,18 @@ JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
     } else {
         func_obj = JS_NewObjectProtoClass(ctx, proto_val, JS_CLASS_C_FUNCTION);
     }
-    if (JS_IsException(func_obj))
+    if (JS_IsException(func_obj)) {
+        JS_FreeAtom(ctx, def_name);
         return func_obj;
+    }
     p = JS_VALUE_GET_OBJ(func_obj);
+    p->u.cfunc.creation_ord = 0;
+    p->u.cfunc.named.def_name = def_name;
+    if (def_name == JS_ATOM_NULL && JS_RunningSiteHash(ctx, &site)) {
+        p->u.cfunc.creation_ord = js_mint_creation_ord(ctx);
+        if (p->u.cfunc.creation_ord != 0)   /* a compile stint mints none, and the union stays a null name */
+            p->u.cfunc.named.site = (uint32_t)(site ^ (site >> 32));
+    }
     p->u.cfunc.realm = JS_DupContext(ctx);
     p->u.cfunc.c_function.generic = func;
     p->u.cfunc.length = length;
@@ -9928,6 +9991,16 @@ JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
     js_function_set_properties(ctx, func_obj, name_atom, length);
     JS_FreeAtom(ctx, name_atom);
     return func_obj;
+}
+
+/* Note: at least 'length' arguments will be readable in 'argv' */
+/* `name` may be NULL, pure ASCII or UTF-8 encoded */
+JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
+                         const char *name,
+                         int length, JSCFunctionEnum cproto, int magic,
+                         JSValueConst proto_val, int n_fields)
+{
+    return js_new_cfunction(ctx, func, name, length, cproto, magic, proto_val, n_fields, JS_ATOM_NULL);
 }
 
 /* Note: at least 'length' arguments will be readable in 'argv' */
@@ -10516,6 +10589,8 @@ static void js_c_function_finalizer(JSRuntime *rt, JSValueConst val)
 {
     JSObject *p = JS_VALUE_GET_OBJ(val);
 
+    if (p->u.cfunc.creation_ord == 0 && p->u.cfunc.named.def_name != JS_ATOM_NULL)
+        JS_FreeAtomRT(rt, p->u.cfunc.named.def_name);
     if (p->u.cfunc.realm)
         JS_FreeContext(p->u.cfunc.realm);
 }
@@ -10659,6 +10734,9 @@ static void free_object(JSRuntime *rt, JSObject *p)
     finalizer = rt->class_array[p->class_id].finalizer;
     if (finalizer)
         (*finalizer)(rt, js_object_value(p));
+    /* The ordinary class has no finalizer, so a namespace object's definition name is released here. */
+    if (p->class_id == JS_CLASS_OBJECT && p->u.object.def_name != JS_ATOM_NULL)
+        JS_FreeAtomRT(rt, p->u.object.def_name);
     if (rt->class_array[p->class_id].record && p->u.opaque) {
         const JSRecordLayout *l = js_record_concrete(rt->class_array[p->class_id].record, p->u.opaque);
         if (rt->class_array[p->class_id].record->index_owner)
@@ -74769,8 +74847,8 @@ static JSValue JS_InstantiateFunctionListItem2(JSContext *ctx, JSObject *p,
 
     switch(e->def_type) {
     case JS_DEF_CFUNC:
-        val = JS_NewCFunction2(ctx, e->u.func.cfunc.generic,
-                               e->name, e->u.func.length, e->u.func.cproto, e->magic);
+        val = js_new_cfunction(ctx, e->u.func.cfunc.generic, e->name, e->u.func.length, e->u.func.cproto,
+                               e->magic, ctx->function_proto, 0, js_def_name(ctx, p, e->name, ""));
         break;
     case JS_DEF_PROP_STRING:
         val = JS_NewAtomString(ctx, e->u.str);
@@ -74781,8 +74859,8 @@ static JSValue JS_InstantiateFunctionListItem2(JSContext *ctx, JSObject *p,
             proto = JS_NULL;
         else
             proto = ctx->class_proto[JS_CLASS_OBJECT];
-        val = JS_NewObjectProtoList(ctx, proto,
-                                    e->u.prop_list.tab, e->u.prop_list.len);
+        val = js_new_object_def_list(ctx, proto, e->u.prop_list.tab, e->u.prop_list.len,
+                                     js_def_name(ctx, p, e->name, ""));
         break;
     default:
         abort();
@@ -74844,10 +74922,13 @@ static int JS_InstantiateFunctionListItem(JSContext *ctx, JSValueConst obj,
             char buf[64];
             JSValue getter, setter = JS_UNDEFINED;
             snprintf(buf, sizeof(buf), "get %s", e->name);
-            getter = JS_NewCFunctionMagic(ctx, NULL, buf, 0, JS_CFUNC_step, e->u.getset_step.get_id);
+            getter = js_new_cfunction(ctx, NULL, buf, 0, JS_CFUNC_step, e->u.getset_step.get_id,
+                                      ctx->function_proto, 0, js_def_name(ctx, JS_VALUE_GET_OBJ(obj), e->name, "get "));
             if (e->u.getset_step.set_id >= 0) {
                 snprintf(buf, sizeof(buf), "set %s", e->name);
-                setter = JS_NewCFunctionMagic(ctx, NULL, buf, 1, JS_CFUNC_step, e->u.getset_step.set_id);
+                setter = js_new_cfunction(ctx, NULL, buf, 1, JS_CFUNC_step, e->u.getset_step.set_id,
+                                          ctx->function_proto, 0,
+                                          js_def_name(ctx, JS_VALUE_GET_OBJ(obj), e->name, "set "));
             }
             JS_DefinePropertyGetSet(ctx, obj, atom, getter, setter, prop_flags);
             return 0;
@@ -74862,21 +74943,24 @@ static int JS_InstantiateFunctionListItem(JSContext *ctx, JSValueConst obj,
             getter = JS_UNDEFINED;
             if (e->u.getset.get.generic) {
                 snprintf(buf, sizeof(buf), "get %s", e->name);
-                getter = JS_NewCFunction2(ctx, e->u.getset.get.generic,
-                                          buf, 0, e->def_type == JS_DEF_CGETSET_MAGIC ? JS_CFUNC_getter_magic : JS_CFUNC_getter,
-                                          e->magic);
+                getter = js_new_cfunction(ctx, e->u.getset.get.generic, buf, 0,
+                                          e->def_type == JS_DEF_CGETSET_MAGIC ? JS_CFUNC_getter_magic : JS_CFUNC_getter,
+                                          e->magic, ctx->function_proto, 0,
+                                          js_def_name(ctx, JS_VALUE_GET_OBJ(obj), e->name, "get "));
             }
             setter = JS_UNDEFINED;
             if (e->def_type == JS_DEF_CGETSET_STEP) {
                 /* the setter IS a step machine, named by the entry's magic — the same declaration
                    JS_CFUNC_STEP_DEF carries, on the half of an accessor the page hands a value to. */
                 snprintf(buf, sizeof(buf), "set %s", e->name);
-                setter = JS_NewCFunctionMagic(ctx, NULL, buf, 1, JS_CFUNC_step, e->magic);
+                setter = js_new_cfunction(ctx, NULL, buf, 1, JS_CFUNC_step, e->magic, ctx->function_proto, 0,
+                                          js_def_name(ctx, JS_VALUE_GET_OBJ(obj), e->name, "set "));
             } else if (e->u.getset.set.generic) {
                 snprintf(buf, sizeof(buf), "set %s", e->name);
-                setter = JS_NewCFunction2(ctx, e->u.getset.set.generic,
-                                          buf, 1, e->def_type == JS_DEF_CGETSET_MAGIC ? JS_CFUNC_setter_magic : JS_CFUNC_setter,
-                                          e->magic);
+                setter = js_new_cfunction(ctx, e->u.getset.set.generic, buf, 1,
+                                          e->def_type == JS_DEF_CGETSET_MAGIC ? JS_CFUNC_setter_magic : JS_CFUNC_setter,
+                                          e->magic, ctx->function_proto, 0,
+                                          js_def_name(ctx, JS_VALUE_GET_OBJ(obj), e->name, "set "));
             }
             JS_DefinePropertyGetSet(ctx, obj, atom, getter, setter, prop_flags);
             return 0;
@@ -75079,10 +75163,21 @@ static JSValue JS_NewGlobalCConstructorMagic(JSContext *ctx, const char *name,
 static JSValue JS_NewObjectProtoList(JSContext *ctx, JSValueConst proto,
                                      const JSCFunctionListEntry *fields, int n_fields)
 {
+    return js_new_object_def_list(ctx, proto, fields, n_fields, JS_ATOM_NULL);
+}
+
+/* JS_NewObjectProtoList for a namespace object a function list defines, named `def_name` (owned) before its own
+   list is installed, so the builtins on it compose their names from it. */
+static JSValue js_new_object_def_list(JSContext *ctx, JSValueConst proto, const JSCFunctionListEntry *fields,
+                                      int n_fields, JSAtom def_name)
+{
     JSValue obj;
     obj = JS_NewObjectProtoClassAlloc(ctx, proto, JS_CLASS_OBJECT, n_fields);
-    if (JS_IsException(obj))
+    if (JS_IsException(obj)) {
+        JS_FreeAtom(ctx, def_name);
         return obj;
+    }
+    JS_VALUE_GET_OBJ(obj)->u.object.def_name = def_name;
     if (JS_SetPropertyFunctionList(ctx, obj, fields, n_fields)) {
         JS_FreeValue(ctx, obj);
         return JS_EXCEPTION;
@@ -93130,6 +93225,17 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
        own name, not the global object's, because the two are two objects. */
     if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ctx->global_this)) && JS_VALUE_GET_OBJ(ctx->global_this) == p)
         return snprintf(buf, buf_size, "%%GlobalThisValue%%");
+    /* A builtin a realm's function list defined, named by its definition (js_def_name): one per (home, entry),
+       since an entry is instantiated once on its home. Only this realm's, as a class slot names only this
+       realm's object: the name carries no realm. */
+    if (p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.creation_ord == 0 &&
+        p->u.cfunc.named.def_name != JS_ATOM_NULL) {
+        char db[JS_INTRINSIC_NAME_MAX];
+        if (p->u.cfunc.realm != ctx) return -1;
+        name = intrinsic_atom_str(rt, db, sizeof db, p->u.cfunc.named.def_name);
+        DCHECK(name != NULL, "a C function's definition name is not one js_def_name composed");
+        return snprintf(buf, buf_size, "%s", name);
+    }
     /* A REALM BUILT WITHOUT INTRINSICS (JS_NewContextRaw) HAS NEITHER ARRAY, and it holds no intrinsic to
        name, so the walk is skipped rather than guarded per element. */
     if (!ctx->class_proto || !ctx->class_ctor) return -1;
@@ -93412,10 +93518,23 @@ int JS_CreationName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
                      (unsigned)p->u.object.creation_ord);
         goto sized;
     }
-    /* An Array, whose site is where the page was standing, as a plain object's is. */
-    if (p->class_id == JS_CLASS_ARRAY) {
+    /* A C function host code made while page code stood (JS_NewCFunction3); a builtin a function list defined is
+       JS_IntrinsicName's. Its site is folded to 32 bits, see u.cfunc. */
+    if (p->class_id == JS_CLASS_C_FUNCTION) {
+        if (p->u.cfunc.creation_ord == 0) return -1;
+        n = snprintf(buf, buf_size, "cf@%08x#%u", (unsigned)p->u.cfunc.named.site,
+                     (unsigned)p->u.cfunc.creation_ord);
+        goto sized;
+    }
+    /* An Array, whose site is where the page was standing, as a plain object's is; and the other classes that
+       carry the array member's two halves, each under its own tag. */
+    if (p->class_id == JS_CLASS_ARRAY || p->class_id == JS_CLASS_ARGUMENTS ||
+        p->class_id == JS_CLASS_MAPPED_ARGUMENTS || p->class_id == JS_CLASS_DATAVIEW ||
+        is_typed_array(p->class_id)) {
+        const char *tag = p->class_id == JS_CLASS_ARRAY ? "ar" : p->class_id == JS_CLASS_DATAVIEW ? "dv" :
+                          p->class_id == JS_CLASS_ARGUMENTS || p->class_id == JS_CLASS_MAPPED_ARGUMENTS ? "ag" : "ta";
         if (p->u.array.creation_ord == 0) return -1;
-        n = snprintf(buf, buf_size, "ar@%016llx#%u",
+        n = snprintf(buf, buf_size, "%s@%016llx#%u", tag,
                      (unsigned long long)p->u.array.site,
                      (unsigned)p->u.array.creation_ord);
         goto sized;

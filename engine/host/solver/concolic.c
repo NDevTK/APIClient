@@ -816,10 +816,10 @@ static char *registry_key(JSContext *ctx, JSValueConst v)
    creation (JSConcolicHooks.mint_ordinal, installed below) and carried by the object.
    One question over several classes, asked once: the per-class site composer lives in the engine (a closure's
    body locator, a RegExp's source and flags, an object's creating code position) and the class namespace rides
-   the returned name (`fn@`, `re@`, `ob@`, `ar@`), so this file keeps no list of classes.
+   the returned name (`fn@`, `re@`, `ob@`, `ar@`, `ta@`, `cf@`), so this file keeps no list of classes.
    NULL where the engine has no creation name: a class with no site composer, a session that mints no
-   ordinals, and a C function, bound function or Proxy, which JS_CreationName refuses (`arr.some(f.bind(this))`
-   is ordinary input, so this must not assert on it). */
+   ordinals, a value made at host time, and a bound function or Proxy, which JS_CreationName refuses
+   (`arr.some(f.bind(this))` is ordinary input, so this must not assert on it). */
 static char *creation_name(JSContext *ctx, JSValueConst v)
 {
     char buf[JS_CREATION_NAME_MAX];

@@ -4019,29 +4019,22 @@ typedef struct {
     uint32_t top_bytes;
 } JSNetSiteAhead;
 JS_EXTERN void     JS_FlowNetSiteAhead(const JSValue *flow, JSNetSiteAhead *out);
-/* THE NAME OF AN INTRINSIC OF THIS REALM — the OTHER name source a value can have, for the creator kind
-   JS_OrphanHash's composition cannot reach. A locator built from a script's content and a position names
-   nothing for `Array.prototype`: no page created it. An intrinsic is a SINGLETON of its realm, so the SLOT it
-   occupies is its whole name, and a slot may name it because the class registry is fixed at each class's own
-   definition rather than being an ordinal over a set the page mutates. Answered by walking the per-realm
-   class_proto/class_ctor arrays — the ONE registry every realm goes through — plus the global object and the
-   well-known symbols, which live below JS_ATOM_END and are therefore the same kind of compile-time registry.
-   TEXT AND NOT A HASH, because its consumer spends the name twice: once as an operand's IDENTITY and once as
-   its DISPLAY SHAPE, under the rule that a shape must separate every pair of operands its identity separates.
-   A hash separates the first and collapses the second. The spelling is ECMAScript's own §6.1.7.4 Well-Known
-   Intrinsic Objects notation — `%Array.prototype%`, `%Array%`, `%Symbol.iterator%`, `%globalThis%`.
-   ALLOCATION-FREE and side-effect-free: no property is read, so no accessor and no Proxy trap runs, which is
-   what lets a caller with no flow base under it ask at all. `v` is BORROWED and may be any value.
-   RETURNS snprintf's length — the length that WOULD have been written, so a caller checks it against its own
-   buffer rather than trusting a silent truncation — or -1 where this value is not an intrinsic of this realm,
-   which is the "no name" answer every value gave before and is never an error. */
+/* The name of an intrinsic of this realm, for what JS_OrphanHash cannot name: no page created `Array.prototype`.
+   An intrinsic is a singleton of its realm, so the slot it occupies (the per-realm class_proto/class_ctor arrays,
+   the global object, a well-known symbol below JS_ATOM_END) is its whole name, fixed at the class's definition.
+   A builtin a function list defines is named by its definition, its home's name and the entry
+   (`%Array.prototype.push%`, `%globalThis.Math.max%`, `get %Node.prototype.firstChild%`), fixed when the entry
+   is instantiated. Text, not a hash: the name is spent as an operand's identity and as its display shape, and a
+   shape must separate what the identity separates. The spelling is ECMAScript §6.1.7.4 Well-Known Intrinsic
+   Objects notation. Allocation-free and side-effect-free (no accessor or Proxy trap runs), so a caller with no
+   flow base under it may ask. `v` is borrowed. Returns snprintf's length, which the caller checks against its
+   buffer, or -1 where `v` is not an intrinsic of this realm (no name, never an error). */
 JS_EXTERN int      JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size);
-/* THE LONGEST NAME THE ABOVE CAN COMPOSE, so a caller's buffer makes truncation IMPOSSIBLE rather than
-   asserted: every name is `%` + one registry name + at most `.prototype` + `%`, and the registry name is
-   bounded by the atom-spelling buffer quickjs.c sizes for it. A _Static_assert there ties the two, so widening
-   one without the other stops the build instead of silently shortening a name — and a shortened intrinsic name
-   is two intrinsics under one key. */
-#define JS_INTRINSIC_NAME_MAX 96
+/* The longest name the above can compose, so a caller's buffer cannot truncate one: a slot's name is `%` + one
+   registry name + at most `.prototype` + `%` (a _Static_assert in quickjs.c ties it to the atom-spelling
+   buffer), and a builtin's definition name is asserted to fit where js_def_name composes it. A shortened name is
+   two intrinsics under one key. */
+#define JS_INTRINSIC_NAME_MAX 160
 /* THE NAME OF A SYMBOL THE PAGE REGISTERED — the THIRD name source, for the one value JS_IntrinsicName above
    refuses by name: a `Symbol.for` symbol belongs to a registry that is not this realm's, and its name is the
    key the PAGE registered it under.
