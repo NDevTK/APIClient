@@ -70,3 +70,10 @@ path = "fuzz_targets/der_parser.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "parse_certificate"
+path = "fuzz_targets/parse_certificate.rs"
+test = false
+doc = false
+bench = false

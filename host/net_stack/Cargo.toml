@@ -50,6 +50,8 @@ elliptic-curve = { version = "=0.14.3", default-features = false }
 [dev-dependencies]
 # Gate G3's Wycheproof and ACVP files are JSON (src/vectors.rs).
 serde_json.workspace = true
+# pki/testdata's PEM files (src/pki/pem.rs); a server sends certificates as DER, so only the tests decode base64.
+base64.workspace = true
 
 # testing/wire_hello.mjs's driver: writes the stack's ClientHellos to a capture endpoint.
 [[example]]
