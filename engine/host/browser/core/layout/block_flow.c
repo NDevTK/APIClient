@@ -3516,7 +3516,7 @@ bool block_flow_child_top_ask(lxb_dom_element_t *el, CssPx *out)
            "here. Deciding it HERE and not below is why the message can name which of the two it is: the "
            "walk below would report only that it never reached the box",
            box_subject(el, nbuf, sizeof nbuf), box_subject(cb, cbuf, sizeof cbuf),
-           box_subject_node(lxb_dom_interface_node(el)->parent, pbuf, sizeof pbuf));
+           box_subject_node(flat_tree_parent(lxb_dom_interface_node(el)), pbuf, sizeof pbuf));
     /* §9.4.1's stack answers about every child and this entry is asked about one: the container's stack
        (`bf_walk`) records every position it passes in core/layout/flow_placement.h's record, so the first ask
        about any child of a container pays for every later ask about its siblings, and a position recorded
@@ -3643,8 +3643,8 @@ lxb_dom_element_t *block_flow_static_position_containing_block(lxb_dom_element_t
     lxb_dom_node_t *n;
     char nbuf[160];
 
-    DCHECK(el != NULL && lxb_dom_interface_node(el)->parent != NULL &&
-               lxb_dom_interface_node(el)->parent->type != LXB_DOM_NODE_TYPE_DOCUMENT,
+    DCHECK(el != NULL && flat_tree_parent(lxb_dom_interface_node(el)) != NULL &&
+               flat_tree_parent(lxb_dom_interface_node(el))->type != LXB_DOM_NODE_TYPE_DOCUMENT,
            "the root element's static-position containing block was asked for; it is the initial containing "
            "block, no element's box, and its callers answer the root before asking");
 
