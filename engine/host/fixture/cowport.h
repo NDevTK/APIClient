@@ -1,8 +1,11 @@
-/* THE PORT-REGISTRY DOCUMENT: a srcless <iframe> whose realm is materialized before a fork on an attacker-chosen
-   fragment. Arm `a` constructs a MessageChannel from the frame's realm and holds it; arm `b` waits two tasks and
-   removes the frame, whose Document's destruction counts the live ports of the frame's realm. Arm `a` makes its
-   port in its first task, so in either order of the two arms a destruction that counts a sibling's port runs
-   after one exists, and a port count that is not the asking timeline's answers arm `a`'s port in arm `b`.
+/* THE PORT-DESTRUCTION DOCUMENT: a srcless <iframe> receives one end of its parent's MessageChannel by transfer,
+   and the parent keeps the port that arrived. After a fork on an attacker-chosen fragment, arm `a` removes the
+   frame and arm `b` keeps it; each then posts through the frame's port twice, before and after the removal
+   point, and the parent's port reports each message it receives as `v=<arm>-<data>`, and each post after the
+   removal point as `v=<arm>-posted`. Chrome for Testing 155.0.8059.84, headless, at https://x.test/: a-before,
+   a-posted, b-before, b-posted, b-after, and no a-after, because the destruction of the frame's Document
+   disentangles its ports. The channel and the transfer precede the fork, so arm `a`'s disentangle is a write to
+   records both arms share, and arm `b` still receiving `after` is the row that it stayed arm `a`'s.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_COWPORT_H
@@ -15,19 +18,27 @@ static const char HTML_COWPORT[] =
     "<!doctype html><html><body>"
     "<iframe id='cpf'></iframe>"
     "<script>"
-    "var cpFrame = document.getElementById('cpf'), cpWin = cpFrame.contentWindow, cpHeld = null;"
+    "var cpFrame = document.getElementById('cpf'), cpWin = cpFrame.contentWindow, cpRecv = null, cpArm = '';"
+    "var cpChan = new MessageChannel();"
     "cpFrame.contentDocument.body;"
-    "if (location.hash === '#a') {"
-    "  cpHeld = new cpWin.MessageChannel();"
-    "  fetch('/api/cowport?v=a-' + (cpHeld.port1 instanceof cpWin.MessagePort));"
-    "} else {"
+    "cpChan.port1.onmessage = function (m) { fetch('/api/cowport?v=' + cpArm + '-' + m.data); };"
+    "cpWin.addEventListener('message', function (e) { cpRecv = e.ports[0]; });"
+    "cpWin.postMessage('t', '*', [cpChan.port2]);"
+    "setTimeout(function () {"
+    "  cpArm = location.hash === '#a' ? 'a' : 'b';"
+    "  cpRecv.postMessage('before');"
     "  setTimeout(function () {"
+    "    if (cpArm === 'a') cpFrame.remove();"
     "    setTimeout(function () {"
-    "      cpFrame.remove();"
-    "      setTimeout(function () { fetch('/api/cowport?v=b-' + (cpFrame.contentWindow === null)); }, 0);"
+    "      setTimeout(function () {"
+    "        setTimeout(function () {"
+    "          cpRecv.postMessage('after');"
+    "          fetch('/api/cowport?v=' + cpArm + '-posted');"
+    "        }, 0);"
+    "      }, 0);"
     "    }, 0);"
     "  }, 0);"
-    "}"
+    "}, 0);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

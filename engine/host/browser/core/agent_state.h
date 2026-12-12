@@ -107,10 +107,10 @@
  *   - core/events/message_port.c stacked three, each masking the next, and aborted on any React page.
  * SO: reach the record with JS_GetAnyOpaque — the collector dispatched to that function THROUGH the class, so
  * the id is a fact it already has and must not look up — and give anything else the finalizer touches a
- * lifetime that outlives the column (message_port.c's live-port table is released by the LAST port; the
- * remote-navigable rows in core/frame/window_proxy.c are emptied so the later scan finds nothing). A slot whose
- * value is legitimately non-pre-init at the release is NOT agent state in this header's sense and must not be
- * declared: assert its pre-init value at the next `_init`, which is the moment it is true. */
+ * lifetime that outlives the column (the remote-navigable rows in core/frame/window_proxy.c are emptied so the
+ * later scan finds nothing). A slot whose value is legitimately non-pre-init at the release is NOT agent state
+ * in this header's sense and must not be declared: assert its pre-init value at the next `_init`, which is the
+ * moment it is true. */
 #ifndef ENGINE_HOST_BROWSER_CORE_AGENT_STATE_H
 #define ENGINE_HOST_BROWSER_CORE_AGENT_STATE_H
 

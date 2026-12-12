@@ -110,13 +110,9 @@ static JSContext *active_realm(JSContext *ctx, JSValueConst proxy)
 
 /* §7.5.10's DESTROY A DOCUMENT — the nine steps, over the state this engine has for them.
  *
- * IT SAID ELEVEN AND EVERY STEP NUMBER BELOW WAS THE ELEVEN-STEP EDITION'S. The committed corpus was stamped
- * 3 September 2026 and the standard moved on 3 October 2026, DELETING the two MessagePort steps that stood at
- * 4 and 5 (the block below) and shifting everything after them down by two. The retired mapping is kept
- * because a reader holding an older draft re-derives it: old 1-3 unchanged, old 4-5 GONE, old 6/7/8/9/10/11
- * now 4/5/6/7/8/9. §7.5.10's SECOND algorithm — destroy a document and its descendants — did NOT move, so
- * its step numbers elsewhere in this file are right as written, and a uniform shift over everything spelled
- * "§7.5.10 step N" would have broken every one of them.
+ * The step numbers are the nine of the edition fetched 12 December 2026, which has no MessagePort step; the
+ * port disentangle below follows Chrome (core/events/message_port.h). §7.5.10's second algorithm, destroy a
+ * document and its descendants, keeps its own step numbers.
  *
  * STEP 2 IS core/frame/document_abort.h's abort a Document: the document's fetches on the running flow's
  * register and its unstarted program rows go, and step 5 then drops the jobs its realm queued.
@@ -155,43 +151,15 @@ static int destroy_a_document_run(JSContext *ctx, JSValueConst proxy, DocumentAb
         /* A `readystatechange` listener abort a parser dispatched can destroy this navigable itself (removing
            its own `<iframe>`), and that destruction performed steps 3-9 already. */
         if (window_proxy_destroyed(proxy)) return 0;
-        /* THE TWO STEPS THIS GUARDED ARE GONE FROM THE STANDARD, AND WHETHER THE GUARD GOES WITH THEM IS NOT
-           THIS DIFF'S TO DECIDE. It read "STEPS 4 AND 5 — the ports whose relevant global object's associated
-           Document is this one, each disentangled", and that was the 3 September 2026 edition. The 3 October
-           2026 edition deletes both, and `disentangle` now occurs nowhere in §7.5.10. §9.4 was restructured in
-           the same change — a non-normative "Broadcasting to many ports" arrived at §9.4.5 and pushed "Ports
-           and garbage collection" to §9.4.6 — and the old §9.4.5's normative "when a MessagePort object o is
-           garbage collected, if o is entangled then the user agent must disentangle o" went with it. §9.4.6
-           states liveness as a strong reference from the entangled port OR from the port's relevant global
-           object, and mentions disentangling only as author advice. So the obligation was RETIRED upstream
-           rather than relocated, which is why no number here is a renumber.
-           THE RETIRED ARGUMENT IS KEPT BECAUSE A READER RE-DERIVES IT: the SET was enumerable (message_port.c
-           keeps the live ports and each records its realm) and the DISENTANGLE was not, the difference being
-           whose write it is — a disentangle writes the port record, so it belonged to the flow performing the
-           destruction, and a list of borrowed pointers is agent-global and cannot tell this flow's port from a
-           sibling arm's. Stopping loudly beat reaching into the wrong timeline.
-           NAMED RESIDUAL — THIS ASSERT NOW STANDS ON NO STEP OF ANY SECTION.
-           NOT COVERED: which of two readings holds. Either the guard is a retired spec step and goes with the
-             steps, or it is incidentally protecting THIS ENGINE's own ownership — the write below releases the
-             child realm at step 7, and a tracked port names its realm by BORROWED pointer (message_port.c's
-             table is keyed on a record the collector owns, and port_untrack runs in a finalizer that may be
-             LATER than the agent's release), so a port outliving the realm it names would be this engine's
-             defect and not the standard's. The two take opposite actions and nothing here decides between them.
-           WHAT THE NEXT DIFF BUILDS: that decision, over the whole live-port mechanism rather than over this
-             line — core/events/message_port.{c,h}'s realm-keyed count exists for this guard and says so in its
-             own header, so retiring the guard leaves a producer with no consumer, while keeping it needs a
-             reason that is this engine's ownership rather than a citation. What settles it is reading what
-             holds the child realm across window_proxy_set_destroyed.
-           HOW ITS ABSENCE WOULD SHOW: a dev build aborting here on a page doing nothing the standard forbids —
-             an `<iframe>` that constructs a MessagePort and is then removed — where a release build and a real
-             browser both destroy the Document and leave the port to collection. */
-        DCHECK(message_port_count_in_realm(cctx) == 0,
-               "a Document with live MessagePorts was destroyed. THIS NO LONGER STANDS ON A STEP OF §7.5.10 "
-               "— the two steps that asked for the disentangle were deleted upstream, so read the residual "
-               "above before building anything: it names the two readings and the observation that decides "
-               "them. If it is this engine's own ownership that wants this, the port list has to become PER "
-               "FLOW before a disentangle can run, which is the same sentence as the port's own message queue "
-               "being a JS Array — a list held as a JS value forks and parks with the flow that made the port");
+        /* The Document's MessagePorts are disentangled here, which no step of this section asks for: §9.4.6
+           "Ports and garbage collection" keeps an entangled port alive, and Chrome 155.0.8059.84 disentangles
+           them (core/events/message_port.h states the measurement).
+           NAMED RESIDUAL. Not covered: Chrome disentangles synchronously inside the removal of an `<iframe>`,
+           while this runs in the destroy task §7.5.10's destroy a document and its descendants queues. The next
+           diff performs the destruction's script-observable writes at Chromium's point, measured for each.
+           Its absence shows as a message posted through a removed frame's port in the task that removed the
+           frame reaching the other end, which Chrome 155 drops (measured headless). */
+        message_port_document_destroyed(cctx);
         /* STEP 4 — the UNLOADING DOCUMENT CLEANUP STEPS, the same body §7.5.9's unload runs at ITS step 18.
            IT WAS RUN ON ONE OF ITS TWO PATHS, and the one it was missing is the one a page reaches by removing
            an `<iframe>`: destroy-a-child-navigable goes straight to destroy-a-document-and-its-descendants and

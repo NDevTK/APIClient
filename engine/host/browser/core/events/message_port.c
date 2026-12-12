@@ -31,6 +31,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/structured_clone.h"
+#include "core/dom/document.h"   /* document_global_not_fully_active: HTML §8.1.7.1's runnable task */
 #include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/events/message_event.h"
@@ -39,8 +40,7 @@
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include "solver/engine.h"   /* engine_record_head, engine_notice_clock, engine_host_notify: the routed record */
-#include "solver/flow.h"   /* flow_running_creation, flow_running_continues: whose timeline a port is */
-#include "solver/static_guard.h"   /* STATIC_REGISTRY */
+#include "solver/flow.h"   /* flow_running: the world a cross-instance message carries */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 typedef struct {
@@ -70,12 +70,13 @@ typedef struct {
        is reachable here. The delivery task's callee is ONE function object for the agent, so the ctx it runs
        under is whichever realm minted that callee and never the port's. A port handed to a child document
        delivered every message as an event belonging to the parent.
-       BORROWED: the agent owns its realms and releases them with itself, exactly as a WindowProxy's is. */
+       Not a counted reference: `global` below holds it up. */
     JSContext *realm;
-    /* The timeline that created this port (flow_running_creation), WORLD_NONE outside every flow. The live ports
-       are one agent-wide table, so a count of them answers only the rows the asking timeline continues
-       (message_port_count_in_realm). A creation fact, never written again. */
-    FlowCreation creator;
+    /* The port's relevant global object (owned), which is what makes `realm` safe: a port outlives its Document
+       whenever another document holds it, and the global's C function members each hold a counted reference to
+       the realm, so a live global is a live realm. A JSValue edge rather than a JS_DupContext, so the collector
+       can still break the cycle through the realm's own list of entangled ports. A creation fact. */
+    JSValue global;
     /* §9.4.4's message event target: where the delivery fires `message`, JS_UNDEFINED for the port itself. A
        Worker's outside port fires at the Worker and its inside port at the worker global scope (HTML §10.2.4
        Processing model, run a worker). Owned. */
@@ -87,6 +88,7 @@ typedef struct {
     uint8_t enabled;     /* §9.4.4: the queue starts DISABLED */
     uint8_t detached;    /* §9.4.4's [[Detached]], set by close() and by the transfer steps */
     uint8_t transferred; /* the transfer steps ran on this port: its queue and entanglement move with the holder */
+    uint8_t listed;      /* the port is on its realm's list of entangled ports (port_list_sync) */
 } PortData;
 
 static JSClassID g_port_class;
@@ -126,8 +128,9 @@ static JSValue   g_remote_ports = JS_UNDEFINED, g_remote_pending = JS_UNDEFINED;
    message would have consumed it for every other. A write takes the record through port_of_for_write, which
    captures it first; a read captures nothing. The offset list is the same list the finalizer frees. */
 #define MP_OFF(f) (uint16_t)offsetof(PortData, f)
-static const uint16_t PORT_VALS[] = { MP_OFF(entangled), MP_OFF(queue), MP_OFF(target), MP_OFF(remote) };
-static const CowRecord PORT_REC = { sizeof(PortData), PORT_VALS, 4 };
+static const uint16_t PORT_VALS[] = { MP_OFF(entangled), MP_OFF(queue), MP_OFF(target), MP_OFF(remote),
+                                      MP_OFF(global) };
+static const CowRecord PORT_REC = { sizeof(PortData), PORT_VALS, 5 };
 
 /* WRITE ONE OF THE TWO, and never `JS_FreeValue(ctx, d->f); d->f = <build one>;` — see cow.h for the order and
    the defect. Both slots make the release side of it real: giving back `queue` releases every message still on
@@ -199,82 +202,76 @@ bool message_port_is(JSValueConst v)
     return g_port_class != 0 && JS_GetOpaque(v, g_port_class) != NULL;
 }
 
-/* The live ports of this agent, by borrowed pointer: the key is a record the collector owns, so the entry is
- * removed where the record is destroyed and the list is therefore bounded by LIVE ports rather than by every
- * port the run ever had.
- *
- * IT EXISTS BECAUSE HTML §7.5.10 Destroying documents ASKED A QUESTION NOTHING COULD ANSWER, AND THAT SECTION
- * NO LONGER ASKS IT. The RETIRED EDITION'S steps 4 and 5 read "Let ports be the list of MessagePorts whose
- * relevant global object's associated Document is document" and then disentangled each of them; the 3 October
- * 2026 edition DELETED both, so `disentangle` occurs nowhere in §7.5.10 and no number here is a renumber —
- * core/frame/document_lifecycle.c's destroy_a_document carries the named residual that decides whether the
- * guard goes with them. A port's realm is on the port — but there was no way to reach the ports
- * at all, so the step could not even be attempted. This is the
- * enumeration half of it; the disentangle half is not built here, because a disentangle is a WRITE and a write
- * belongs to the flow that made it. The list is agent-global and each port records the timeline that created
- * it, so a reader counts only the asking timeline's ports, and destroying a document while one of its realm's
- * ports is live in that timeline STOPS at the DCHECK in document_lifecycle.c rather than writing a port.
- *
- * ITS LIFETIME IS THE PORTS', NOT THE AGENT'S, AND THAT IS WHY IT IS NOT ON core/platform.h's RELEASE COLUMN.
- * message_port_free used to free this table and assert it was empty, and both were wrong at that instant for
- * the same reason: the release column runs BEFORE the collection that finalizes the page's object graph, so a
- * page holding a live port — React's scheduler holds one on every page it runs on — reached the assert with a
- * table that is legitimately full, and then port_untrack reached its DFAIL with the storage already freed.
- * Each of the three faults masked the next. So the table is allocated by the first port and released by the
- * LAST one, which is the only statement of its lifetime that is true at every instant; the emptiness the
- * release used to claim is asserted in message_port_init instead — see there for why that is the moment it
- * holds, and for what asserts it in a host that only ever declares one agent.
- * IT IS DELIBERATELY NOT A LINK INSIDE PortData. That would make untrack O(1) and read no static at all, and
- * it would put agent-global list pointers inside a record the COW delta captures BY BYTES (cow.c's
- * COW_STATE_HOST_REC memcpys the whole struct): a context switch would restore this port's prev/next to what
- * they were when the flow first reached it, splicing freed ports back into the live list. A row OUTSIDE the
- * record is what keeps the two lifetimes apart.
- * A registry whose one reader filters by the asking timeline (PortData's `creator`); the `cowport` document fails
- * on a count that answers a sibling arm's port. */
-STATIC_REGISTRY static const PortData **g_ports;
-STATIC_REGISTRY static int              g_ports_n, g_ports_cap;
+/* Each realm's entangled ports, held as a JS Array in a per-realm slot. HTML §9.4.6 "Ports and garbage
+ * collection": "When a MessagePort object o is entangled, user agents must either act as if o's entangled
+ * MessagePort object has a strong reference to o, or as if o's relevant global object has a strong reference
+ * to o." This list is the second arm, kept beside the first so the destruction of a Document can find its
+ * ports (message_port_document_destroyed). A port is on it exactly while it is entangled, locally or through a
+ * pair another instance holds; port_list_sync is the one writer, run after every entanglement write.
+ * An Array rather than a C table because membership is per flow: the COW delta captures its element writes,
+ * so a sibling arm's port is never on this timeline's list. */
+static JSClassID g_entangled_slot = JS_INVALID_CLASS_ID;
 
-static void port_track(const PortData *d)
+static JSValue port_realm_list(JSContext *realm)
 {
-    if (g_ports_n == g_ports_cap) {
-        int cap = g_ports_cap ? g_ports_cap * 2 : 8;
-        const PortData **g = lexbor_realloc(g_ports, (size_t)cap * sizeof *g);
+    JSValue l = realm_value_get(realm, g_entangled_slot);
 
-        CHECK(g != NULL, "message port: OOM recording a live MessagePort — an unrecorded port is one §7.5.10 "
-                         "cannot see, and a destroyed document would keep an entangled channel with nothing "
-                         "to say so");
-        g_ports = g;
-        g_ports_cap = cap;
-    }
-    g_ports[g_ports_n++] = d;
+    DCHECK(JS_IsArray(l), "a realm has no list of entangled MessagePorts — message_port_install_realm builds one");
+    return l;
 }
 
-/* Called from port_finalizer, which runs in a collection that may be LATER THAN THE AGENT'S RELEASE — so this
-   reads no slot that release resets, and the table it walks is one nothing else frees. */
-static void port_untrack(const PortData *d)
+static uint32_t port_list_len(JSContext *ctx, JSValueConst l)
 {
-    int i;
+    JSValue lv = JS_GetPropertyStr(ctx, l, "length");
+    uint32_t n = 0;
 
-    for (i = 0; i < g_ports_n; i++)
-        if (g_ports[i] == d) {
-            g_ports[i] = g_ports[--g_ports_n];
-            /* THE LAST PORT TAKES THE TABLE WITH IT. Not a cache eviction and not a shrink policy: the table's
-               whole content is the live ports, so an empty one is a table with no reason to exist, and freeing
-               it here is what leaves the next agent's message_port_init the pre-init state it asserts. */
-            if (g_ports_n == 0) { free(g_ports); g_ports = NULL; g_ports_cap = 0; }
-            return;
-        }
-    DFAIL("a MessagePort was destroyed that was never recorded as live — the two sites are port_new and this "
-          "finalizer, so a port that reaches here unrecorded was built somewhere else");
-}
-
-int message_port_count_in_realm(JSContext *realm)
-{
-    int i, n = 0;
-
-    for (i = 0; i < g_ports_n; i++)
-        if (g_ports[i]->realm == realm && flow_running_continues(g_ports[i]->creator)) n++;
+    CHECK(JS_ToUint32(ctx, &n, lv) == 0, "message port: a realm's port list has no length");
+    JS_FreeValue(ctx, lv);
     return n;
+}
+
+/* Puts `port` on its realm's list or takes it off, to match whether it is entangled now. Removal moves the
+   last element into the hole, so the list stays dense and its order means nothing. */
+static void port_list_sync(JSContext *ctx, JSValueConst port)
+{
+    const PortData *d = port_of(port);
+    bool entangled = !JS_IsUndefined(d->entangled) || !JS_IsUndefined(d->remote);
+    JSValue l;
+    uint32_t n, i;
+
+    if (entangled == (d->listed != 0)) return;
+    port_of_for_write(port)->listed = entangled;
+    l = port_realm_list(d->realm);
+    n = port_list_len(ctx, l);
+    if (entangled) {
+        JS_SetPropertyUint32(ctx, l, n, JS_DupValue(ctx, port));
+    } else {
+        for (i = 0; i < n; i++) {
+            JSValue e = JS_GetPropertyUint32(ctx, l, i);
+            bool hit = JS_VALUE_GET_PTR(e) == JS_VALUE_GET_PTR(port);
+
+            JS_FreeValue(ctx, e);
+            if (hit) break;
+        }
+        DCHECK(i < n, "a MessagePort marked as listed is not on its realm's list of entangled ports");
+        if (i + 1 < n) JS_SetPropertyUint32(ctx, l, i, JS_GetPropertyUint32(ctx, l, n - 1));
+        CHECK(JS_SetPropertyStr(ctx, l, "length", JS_NewUint32(ctx, n - 1)) >= 0,
+              "message port: a realm's port list could not be shortened");
+    }
+    JS_FreeValue(ctx, l);
+}
+
+/* The two entanglement writes, each followed by the list's. */
+static void port_set_entangled(JSContext *ctx, JSValueConst port, JSValue other)
+{
+    mp_set(ctx, port, entangled, other);
+    port_list_sync(ctx, port);
+}
+
+static void port_set_remote(JSContext *ctx, JSValueConst port, JSValue desc)
+{
+    mp_set(ctx, port, remote, desc);
+    port_list_sync(ctx, port);
 }
 
 /* THE FOUR COLLECTOR ENTRIES BELOW REACH THEIR RECORD FROM THE OBJECT AND READ NO STATIC OF THIS FILE — see
@@ -298,11 +295,11 @@ static void port_finalizer(JSRuntime *rt, JSValue val)
        existed and a NULL here is an object of this class built somewhere that is not this file. */
     DCHECK(d != NULL, "a MessagePort was finalized with no record — port_new attaches one before the object "
                       "can reach a collection or an entanglement");
-    port_untrack(d);
     JS_FreeValueRT(rt, d->entangled);
     JS_FreeValueRT(rt, d->queue);
     JS_FreeValueRT(rt, d->target);
     JS_FreeValueRT(rt, d->remote);
+    JS_FreeValueRT(rt, d->global);
     c_free_record(d);
 }
 
@@ -351,6 +348,17 @@ static void port_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func
     JS_MarkValue(rt, d->queue, mark_func);
     JS_MarkValue(rt, d->target, mark_func);
     JS_MarkValue(rt, d->remote, mark_func);
+    JS_MarkValue(rt, d->global, mark_func);
+}
+
+/* HTML §8.1.7.1 Definitions: "A task is runnable if its document is either null or fully active", and §9.4.4
+   associates a port message queue's tasks with the port's relevant global object's associated Document when
+   that global is a Window. This engine keeps no Document that stops being fully active and later becomes so
+   again (no back/forward cache), so a delivery to such a port never runs: it is not queued, and one queued
+   earlier ends without taking its message. A worker realm has no Document and answers runnable. */
+static bool port_task_runnable(const PortData *d)
+{
+    return !document_global_not_fully_active(d->realm);
 }
 
 /* ---- delivery ----------------------------------------------------------------------------------------------
@@ -409,7 +417,7 @@ static int js_port_deliver_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         s->fphase = 0;
         /* The port may have been closed, or its queue disabled again, between the enqueue and now — the task
            is in the queue and the state is the port's, so the state is what decides. */
-        if (!d || !d->enabled || !port_queue_len(ctx, port, &n) || d->head >= n)
+        if (!d || !d->enabled || !port_task_runnable(d) || !port_queue_len(ctx, port, &n) || d->head >= n)
             return JS_STEP_DONE;
         entry = JS_GetPropertyUint32(ctx, d->queue, d->head);
         port_of_for_write(port)->head++;
@@ -514,6 +522,7 @@ static void port_enqueue_delivery(JSContext *ctx, JSValueConst port)
     args[0] = port;
     DCHECK(JS_IsFunction(ctx, g_deliver_fn), "a port delivery was queued before message_port_init built it");
     DCHECK(d != NULL && d->realm != NULL, "a delivery was queued for a port with no relevant realm");
+    if (!port_task_runnable(d)) return;
     /* On the port's own relevant realm, so the task joins the queue of that realm's agent: a Worker's inside
        port is delivered on the worker's event loop, not on the poster's. */
     JS_EnqueueCallTask(d->realm, g_deliver_fn, 1, args, TASK_SOURCE_PORT_MESSAGE_QUEUE);
@@ -758,8 +767,28 @@ static void port_disentangle(JSContext *ctx, JSValueConst port)
                                    "was entangled with something that is not a MessagePort");
     /* The slot's reference moves to `other` and is released after the other side is cleared. */
     d->entangled = JS_UNDEFINED;
-    mp_set(ctx, other, entangled, JS_UNDEFINED);
+    port_list_sync(ctx, port);
+    port_set_entangled(ctx, other, JS_UNDEFINED);
     JS_FreeValue(ctx, other);
+}
+
+/* The disentangle that close() and the destruction of the port's Document both run. A transferred port's
+   entanglement belongs to the data holder in flight, which the transfer-receiving steps hand to the new port:
+   disentangling it would leave the kept end's later messages nowhere, and Chrome 155.0.8059.84 delivers them to
+   the port that arrives (measured headless: close() on the transferred object between the post and the
+   receive, then two posts from the kept end; both arrive). */
+static void port_drop_entanglement(JSContext *ctx, JSValueConst port)
+{
+    const PortData *d = port_of(port);
+
+    if (d->transferred) return;
+    if (!JS_IsUndefined(d->remote)) {
+        DFAIL("HTML §9.4.4 disentangle steps: this port is entangled with a port another instance holds, and "
+              "close() or the destruction of its Document disentangles it. Build the routed disentangle record "
+              "for the pair's other end");
+        port_set_remote(ctx, port, JS_UNDEFINED);
+    }
+    port_disentangle(ctx, port);
 }
 
 /* §9.4.4's `close()` and the disentangle steps it runs: "Set this's [[Detached]] internal slot value to true. If
@@ -775,17 +804,7 @@ static JSValue js_port_close(JSContext *ctx, JSValueConst this_val, int argc, JS
     (void)argc; (void)argv; (void)magic;
     if (!d) return JS_ThrowTypeError(ctx, "close called on something that is not a MessagePort");
     d->detached = 1;
-    /* A transferred port's entanglement belongs to the data holder in flight, which the transfer-receiving steps
-       hand to the new port. The steps' disentangle would leave the kept end's later messages nowhere; Chrome
-       155.0.8059.84 delivers them to the port that arrives (measured headless: close() on the transferred object
-       between the post and the receive, then two posts from the kept end; both arrive). */
-    if (d->transferred) return JS_UNDEFINED;
-    if (!JS_IsUndefined(d->remote)) {
-        DFAIL("HTML §9.4.4 close(): this port is entangled with a port another instance holds. Build the "
-              "routed disentangle record for the pair's other end");
-        mp_set(ctx, this_val, remote, JS_UNDEFINED);
-    }
-    port_disentangle(ctx, this_val);
+    port_drop_entanglement(ctx, this_val);
     return JS_UNDEFINED;
 }
 
@@ -837,7 +856,7 @@ static JSValue port_transfer_out(JSContext *ctx, JSValueConst v, StructuredRecor
         DFAIL("HTML §9.4.4 transfer steps: this port is entangled with a port another instance holds, so its "
               "dataHolder.[[RemotePort]] is that port. Build the re-transfer, which moves the pair's end in the "
               "trusted zone's registry");
-        mp_set(ctx, v, remote, JS_UNDEFINED);
+        port_set_remote(ctx, v, JS_UNDEFINED);
     }
     /* The queue the holder carries is the old port's own, built now if no message made it yet, so a message
        posted to the old port before the receive is on it. */
@@ -884,7 +903,7 @@ static JSValue port_transfer_in(JSContext *ctx, JSValueConst holder, StructuredR
         uint32_t qn = 0, en = 0, i;
 
         CHECK(pair != JS_ATOM_NULL, "message port: OOM naming a landed port's pair");
-        mp_set(ctx, obj, remote, JS_DupValue(ctx, remote));
+        port_set_remote(ctx, obj, JS_DupValue(ctx, remote));
         JS_SetProperty(ctx, g_remote_ports, pair, JS_DupValue(ctx, obj));
         /* Messages the pair's other end posted before this timeline made the port follow the shipped queue. */
         if (JS_IsArray(early)) {
@@ -973,7 +992,7 @@ char *message_port_holder_ship(JSContext *ctx, JSValueConst holder, const char *
                "the kept end of a shipped port is still entangled after its disentangle from the transferred port");
         JS_SetPropertyUint32(ctx, desc, 0, JS_NewString(ctx, pair));
         JS_SetPropertyUint32(ctx, desc, 1, JS_NewString(ctx, peer_doc));
-        mp_set(ctx, kept, remote, desc);
+        port_set_remote(ctx, kept, desc);
         JS_SetPropertyStr(ctx, g_remote_ports, pair, JS_DupValue(ctx, kept));
     }
     if (!JS_IsUndefined(queue)) {
@@ -1163,8 +1182,7 @@ static JSValue port_new(JSContext *ctx)
     d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     d->entangled = d->queue = d->target = d->remote = JS_UNDEFINED;
     d->realm = ctx;   /* §9.4.4's relevant realm, taken where the port is created */
-    d->creator = flow_running_creation();
-    port_track(d);
+    d->global = JS_GetGlobalObject(ctx);
     JS_SetOpaque(obj, d);
     return obj;
 }
@@ -1176,8 +1194,8 @@ JSValue message_port_pair(JSContext *ctx, JSValue *port2)
     p2 = port_new(ctx);
     if (JS_IsException(p2)) { JS_FreeValue(ctx, p1); return p2; }
     /* ENTANGLE. Each holds the other, which is the cycle port_gc_mark exists for. */
-    mp_set(ctx, p1, entangled, JS_DupValue(ctx, p2));
-    mp_set(ctx, p2, entangled, JS_DupValue(ctx, p1));
+    port_set_entangled(ctx, p1, JS_DupValue(ctx, p2));
+    port_set_entangled(ctx, p2, JS_DupValue(ctx, p1));
     *port2 = p2;
     return p1;
 }
@@ -1193,8 +1211,27 @@ void message_port_entangle(JSContext *ctx, JSValueConst a, JSValueConst b)
 
     DCHECK(da != NULL && db != NULL && JS_IsUndefined(da->entangled) && JS_IsUndefined(db->entangled),
            "§9.4.4's entangle was asked of something that is not a pair of free MessagePorts");
-    mp_set(ctx, a, entangled, JS_DupValue(ctx, b));
-    mp_set(ctx, b, entangled, JS_DupValue(ctx, a));
+    port_set_entangled(ctx, a, JS_DupValue(ctx, b));
+    port_set_entangled(ctx, b, JS_DupValue(ctx, a));
+}
+
+void message_port_document_destroyed(JSContext *realm)
+{
+    JSValue l = port_realm_list(realm), *ports;
+    uint32_t n = port_list_len(realm, l), i;
+
+    /* A copy, since each disentangle edits the list it would be walking. */
+    ports = js_malloc(realm, (n ? n : 1) * sizeof *ports);
+    CHECK(ports != NULL, "message port: OOM listing a destroyed Document's entangled ports");
+    for (i = 0; i < n; i++) ports[i] = JS_GetPropertyUint32(realm, l, i);
+    for (i = 0; i < n; i++) {
+        DCHECK(port_of(ports[i]) != NULL && port_of(ports[i])->realm == realm,
+               "a realm's list of entangled ports holds a port of another realm");
+        port_drop_entanglement(realm, ports[i]);
+        JS_FreeValue(realm, ports[i]);
+    }
+    js_free(realm, ports);
+    JS_FreeValue(realm, l);
 }
 
 void message_port_set_message_event_target(JSContext *ctx, JSValueConst port, JSValueConst target)
@@ -1304,19 +1341,6 @@ void message_port_init(JSContext *ctx)
        row — so the test could never be true, and what it could do was hand a second agent the class ids, the
        pool entries and the delivery callee a dead runtime issued. See core/agent_state.h. */
     DCHECK(g_mp_rt == NULL, "message_port_init ran twice — §9.4.4's classes are declared once per AGENT");
-    /* AND EVERY PORT OF THE PREVIOUS AGENT HAS BEEN COLLECTED, WHICH IS ASSERTED HERE BECAUSE HERE IS WHERE IT
-       IS TRUE. message_port_free used to claim it, and could not: a page legitimately holds live ports when the
-       release column runs, and the collection that finalizes them is the previous runtime's JS_FreeRuntime —
-       which is over by the time a second agent reaches this line. So an entry surviving to here is a PortData
-       whose finalizer never ran, which is the fact the old assert was reaching for.
-       IN A HOST THAT DECLARES ONE AGENT PER PROCESS this line never runs, and the invariant is not therefore
-       unchecked: a MessagePort that is never finalized is a GC object still live, which is exactly what
-       JS_FreeRuntime's own `list_empty(&rt->gc_obj_list)` DCHECK fires on, with the [gcleak] census naming the
-       class. That check is at the right instant in EVERY host, which is more than the released one managed. */
-    DCHECK(g_ports == NULL && g_ports_n == 0 && g_ports_cap == 0,
-           "MessagePorts of a previous agent are still recorded as live — the last port frees this table, so a "
-           "surviving entry is a PortData whose finalizer never ran and whose queue, entanglement and realm "
-           "leaked with it");
     g_mp_rt = rt;
     JS_NewClassID(rt, &g_port_class);
     JS_NewClass(rt, g_port_class, &pd);
@@ -1348,6 +1372,8 @@ void message_port_init(JSContext *ctx)
         g_id_close = idl_method_id(ctx, NULL, 0, js_port_close, 0);
     }
     g_chan_ctor_stepid = idl_method_id_step(ctx, NULL, 0, NULL, 0, &js_chan_ctor_decl, 0);
+    g_entangled_slot = realm_value_declare(ctx, "HTML §9.4.6 Ports and garbage collection this realm's entangled "
+                                                "MessagePorts");
     realm_declare_intrinsic(message_port_install_realm);
 
     g_deliver_stepid = JS_RegisterStepDef(rt, &js_port_deliver_def);
@@ -1374,12 +1400,7 @@ void message_port_init(JSContext *ctx)
     agent_state_id("message_port", &g_id_post, "§9.4.4's postMessage declaration");
     agent_state_id("message_port", &g_id_start, "§9.4.4's start declaration");
     agent_state_id("message_port", &g_id_close, "§9.4.4's close declaration");
-    /* THE LIVE-PORT TABLE IS NOT DECLARED HERE, and that is the point rather than an omission. Every slot on
-       this registry is asserted back at its pre-init value at the END of the release column, and this one is
-       legitimately non-empty at that instant — a page holding a MessagePort has not done anything wrong, and
-       the finalizer that empties the table has not run yet. Declaring it made platform_agent_free abort on a
-       correct program. Its pre-init state is asserted at the top of this function instead, which is the moment
-       it is true; see there. */
+    agent_state_realm_slot("message_port", &g_entangled_slot, "the per-realm slot a realm's entangled ports are in");
 }
 
 /* §9.4.4's AND §9.4.2's INTERFACE PROTOTYPE OBJECTS AND THEIR §3.8 PROPERTY REFERENCES, FOR ONE REALM.
@@ -1442,6 +1463,12 @@ void message_port_install_realm(JSContext *ctx)
     }
     JS_SetClassProto(ctx, g_port_class, port_p);    /* the realm owns them from here */
     JS_SetClassProto(ctx, g_chan_class, chan_p);
+    {
+        JSValue l = JS_NewArray(ctx);
+
+        CHECK(!JS_IsException(l), "a realm's list of entangled MessagePorts could not be allocated");
+        realm_value_set(ctx, g_entangled_slot, l);
+    }
 }
 
 void message_port_free(JSRuntime *rt)
@@ -1469,12 +1496,7 @@ void message_port_free(JSRuntime *rt)
        collection that finalizes a port runs AFTER this call, so a class id is the one thing that cannot
        identify one by then. */
     g_port_class = g_chan_class = 0;
+    g_entangled_slot = JS_INVALID_CLASS_ID;   /* the lists themselves are the realms', freed with them */
     g_id_post = g_id_start = g_id_close = -1;
     g_chan_ctor_stepid = g_deliver_stepid = -1;
-    /* THE LIVE-PORT TABLE IS NOT TOUCHED HERE. It was freed here, under an assert that it was already empty,
-       and both were false at this instant: the ports of a page that still holds one — React's scheduler holds
-       one on every page it runs on — are finalized by the collection this call runs BEFORE, so the assert
-       fired first and, with it removed, port_untrack then reached its DFAIL with the storage freed underneath
-       it. Neither is deleted: the emptiness is asserted in message_port_init, where it holds, and the storage
-       is released by the last port to be finalized. See the table's own comment. */
 }

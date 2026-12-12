@@ -330,9 +330,8 @@ typedef struct {
 static IdlPairIface g_pair[IDL_PAIR_ITER_MAX];
 static int g_pair_n;
 /* HOW MANY OF THE g_pair_n DECLARED INTERFACES HAVE GIVEN THEIR DECLARATION BACK. The table is reset by the
-   LAST of them and not by each — core/events/message_port.c's live-port table is released by the last port
-   for the same reason — because a release that reset the count would leave every handle a LATER release
-   still holds pointing past the end, and idl_pair_iter_release's own bounds check would then fire on a
+   LAST of them and not by each, because a release that reset the count would leave every handle a LATER
+   release still holds pointing past the end, and idl_pair_iter_release's own bounds check would then fire on a
    correct teardown. It needs no declaration of its own: it returns to 0 in the same line that resets the
    count, and a teardown that drops one row's release leaves that row's CLASS ID set for
    agent_state_check_released to find, which is the forcing function this must not stand in front of. */
