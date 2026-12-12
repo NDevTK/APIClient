@@ -42768,9 +42768,19 @@ static int fixture_have_answers(void) {
            runs at a step boundary with no flow switched in, and result_cold_json reaches the same accessor on
            every sample, so the asserts it carries already run here. */
         engine_step_unit_runs(&lad);
-        printf("@OCENSUS {\"_orphansDriven\":%ld,\"_orphansAsked\":%ld,\"_sessionForks\":%d,"
-               "\"unframedStepsLifetime\":%ld}\n",
-               driven, asked, engine_session_forks(), lad.unframed_steps);
+        /* And the world reaches standing beside the takes open, gauges spelled as the @HEAP line spells them:
+           this line is the fixture stream's per-answer sample, where @HEAP is emitted at the census cadence. */
+        {
+            uint64_t marks, mark_bytes;
+            const JSOrphanWalkCost walk = JS_OrphanWalkCost(JS_GetRuntime(g_probe_ctx));
+
+            JS_FlowMarkCensus(JS_GetRuntime(g_probe_ctx), &marks, &mark_bytes);
+            printf("@OCENSUS {\"_orphansDriven\":%ld,\"_orphansAsked\":%ld,\"_sessionForks\":%d,"
+                   "\"unframedStepsLifetime\":%ld,\"worldReaches\":%llu,\"worldReachKiB\":%llu,"
+                   "\"orphanTakesOpen\":%llu}\n",
+                   driven, asked, engine_session_forks(), lad.unframed_steps, (unsigned long long)marks,
+                   (unsigned long long)mark_bytes / 1024, (unsigned long long)walk.open);
+        }
     }
     free(js);
     return ok;
