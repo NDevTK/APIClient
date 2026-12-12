@@ -596,6 +596,7 @@ typedef struct {
     int     i;       /* the tuple the walk stands on */
     uint8_t half;    /* the half of it being compared: 0 its name, 1 its value (has(name, value)) */
     uint8_t asking;
+    uint8_t named;   /* an unknown name was found equal to tuple `i`'s name (usp_lookup_unknown_name) */
 } UspLookupState;
 
 static void usp_lookup_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -690,6 +691,95 @@ static int usp_lookup_answer(JSContext *ctx, JSStepHdr *hdr, UspLookupState *s, 
     return JS_STEP_DONE;
 }
 
+/* get(name) and has(name) over a list parsed from an unknown string, `name` unknown too. Each tuple the list's
+   example holds is asked first through §7.2.14 IsStrictlyEqual's predicate (concolic_strict_equal), which the
+   name's string domain answers and whose holding arm pins `name` to that tuple's name; that arm then asks
+   usp_lookup_answer's question of the name's bytes. Past every such tuple the name is none the example holds, and
+   the question is has(name) itself, the unknown derived from the list and the name with the operation run on
+   their examples as its example, decided by its own identity; get's found arm answers the derived get(name).
+   has(name, value) derives as usp_lookup_answer's does. */
+static int usp_lookup_unknown_name(JSContext *ctx, JSStepHdr *hdr, UspLookupState *s, const UspObj *u, int magic,
+                                   int argc, JSValueConst *argv, bool with_value, JSValue *presult)
+{
+    JSValueConst ops[2] = { u->unknown, argv[0] };
+    JSValue nex, t, ex;
+    const char *nb = NULL, *vb = NULL;
+    size_t nn = 0, vn = 0;
+    int n, arm, r, found = -1;
+
+    if (s->named) {
+        t = usp_half(ctx, u->vals, s->i, 0);
+        nb = JS_ToCStringLen(ctx, &nn, t);
+        JS_FreeValue(ctx, t);
+        CHECK(nb != NULL, "URLSearchParams: OOM reading a tuple's name");
+        r = usp_lookup_answer(ctx, hdr, s, u, magic, argc, argv, nb, nn, NULL, 0, presult);
+        JS_FreeCString(ctx, nb);
+        return r;
+    }
+    n = with_value ? 0 : usp_vals_n(ctx, u->vals);
+    for (; s->i < n; s->i++) {
+        if (!s->asking) {
+            t = usp_half(ctx, u->vals, s->i, 0);
+            /* A name the page appended as unknown input has no bytes to pin to; the question past the walk is
+               about every name no example tuple spells. */
+            if (concolic_is(t)) { JS_FreeValue(ctx, t); continue; }
+            s->pred = concolic_strict_equal(ctx, argv[0], t);
+            s->asking = 1;
+            JS_FreeValue(ctx, t);
+        }
+        r = step_tobool_run(ctx, hdr, s->pred, USP_EQUALS_OP, &arm);
+        if (r) return r;
+        JS_FreeValue(ctx, s->pred);
+        s->pred = JS_UNDEFINED;
+        s->asking = 0;
+        if (arm) {
+            s->named = 1;
+            return usp_lookup_unknown_name(ctx, hdr, s, u, magic, argc, argv, with_value, presult);
+        }
+    }
+    /* The operation on the examples: the first tuple of the example's list named by the name's example. */
+    nex = u->unknown_example ? concolic_example_string(ctx, argv[0]) : JS_UNDEFINED;
+    if (JS_IsString(nex)) {
+        nb = JS_ToCStringLen(ctx, &nn, nex);
+        CHECK(nb != NULL, "URLSearchParams: OOM reading an unknown name's example");
+        if (with_value) {
+            vb = JS_ToCStringLen(ctx, &vn, argv[1]);
+            if (!vb) { JS_FreeCString(ctx, nb); JS_FreeValue(ctx, nex); return JS_STEP_ABRUPT; }
+        }
+        found = usp_find(u->list, nb, nn, vb, vn);
+        JS_FreeCString(ctx, nb);
+        if (vb) JS_FreeCString(ctx, vb);
+    }
+    ex = JS_IsString(nex) ? JS_NewBool(ctx, found >= 0) : JS_UNDEFINED;
+    JS_FreeValue(ctx, nex);
+    if (with_value) {
+        *presult = usp_derive(ctx, u, "URLSearchParams.has", ex, argc, argv);
+        return JS_STEP_DONE;
+    }
+    if (!s->asking) {
+        s->pred = concolic_new_derived(ctx, "URLSearchParams.has", ops, 2, ex);
+        DCHECK(concolic_is(s->pred), "has(name) over an unknown list and an unknown name derived no unknown");
+        s->asking = 1;
+    } else {
+        JS_FreeValue(ctx, ex);
+    }
+    r = step_tobool_run(ctx, hdr, s->pred, USP_LOOKUP_ALGORITHM, &arm);
+    if (r) return r;
+    JS_FreeValue(ctx, s->pred);
+    s->pred = JS_UNDEFINED;
+    s->asking = 0;
+    if (magic == USP_HAS || !arm) {
+        *presult = magic == USP_HAS ? JS_NewBool(ctx, arm) : JS_NULL;
+        return JS_STEP_DONE;
+    }
+    ex = found >= 0 && !u->list->e[found].vhole
+       ? JS_NewStringLen(ctx, u->list->e[found].value, u->list->e[found].vlen) : JS_UNDEFINED;
+    CHECK(!JS_IsException(ex), "URLSearchParams: OOM taking a tuple's example value");
+    *presult = concolic_new_derived(ctx, "URLSearchParams.get", ops, 2, ex);
+    concolic_state_string(*presult);   /* §6.2: the found arm's value is a USVString */
+    return JS_STEP_DONE;
+}
+
 static int usp_lookup_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                            JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
@@ -710,14 +800,11 @@ static int usp_lookup_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     if (JS_IsUndefined(u->unknown))
         return usp_lookup_walk(ctx, hdr, st, u, magic, argv[0], with_value ? argv[1] : JS_UNDEFINED, with_value,
                                presult);
-    /* The name chain keys its question by the name's bytes, so over a list parsed from an unknown string an
-       unknown argument has no key to ask under. */
-    DCHECK(!concolic_is(argv[0]), "URLSearchParams get()/has() asked an unknown string's list about an unknown "
-                                  "NAME, which the name chain cannot key — build a chain keyed by the "
-                                  "argument's identity");
     DCHECK(!with_value || !concolic_is(argv[1]),
            "URLSearchParams has(name, value) compared an unknown VALUE with an unknown string's list, which its "
            "derivation names by bytes — build the derivation over the argument's identity");
+    if (concolic_is(argv[0]))
+        return usp_lookup_unknown_name(ctx, hdr, st, u, magic, argc, argv, with_value, presult);
     name = JS_ToCStringLen(ctx, &nn, argv[0]);
     if (!name) return JS_STEP_ABRUPT;
     if (with_value) {
