@@ -757,6 +757,40 @@ static JSValue js_child_realm_count(JSContext *ctx, JSValueConst this_val, int a
     return JS_NewInt32(ctx, navigable_realm_count());
 }
 
+/* `paintedFramePixel(x, y)`: the pixel at CSS (x, y) of the calling document's last published frame
+   (core/paint/painted_frame.h), rasterized as the composite does (document_paint_raster, so an iframe shows its
+   child navigable's active document now) at the viewport's device ratio, as "rrggbb" hex; null where no rendering
+   opportunity has painted the document, it has no rendered region, or the point lies outside it. A fixture's
+   own surface. */
+static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    const DocumentPaintFrame *frame = painted_frame_last(ctx);
+    RasterSurface out;
+    DocumentPaintCount count;
+    double x, y, dpr = viewport_device_pixel_ratio(ctx);
+    uint8_t px[4];
+    char hex[7];
+    int dx, dy;
+
+    (void)this_val;
+    if (argc < 2 || JS_ToFloat64(ctx, &x, argv[0]) < 0 || JS_ToFloat64(ctx, &y, argv[1]) < 0)
+        return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
+    if (frame == NULL) return JS_NULL;
+    if (!document_paint_raster(frame, &out, &count)) {
+        raster_surface_free(&out);
+        return JS_NULL;
+    }
+    dx = (int)floor(x * dpr);
+    dy = (int)floor(y * dpr);
+    if (dx < 0 || dy < 0 || dx >= out.width || dy >= out.height) {
+        raster_surface_free(&out);
+        return JS_NULL;
+    }
+    raster_surface_get(&out, dx, dy, px);
+    raster_surface_free(&out);
+    snprintf(hex, sizeof hex, "%02x%02x%02x", px[0], px[1], px[2]);
+    return JS_NewString(ctx, hex);
+}
+
 /* The running flow's delta head's entry count (solver/cow.h's cow_entry_count): what a statement adds to it is what
    that statement captured, so a write to an object the flow created after its fork adds nothing. */
 static JSValue js_cow_head_entries(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -3061,6 +3095,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gradient.h"
 #include "fixture/paintcv.h"
 #include "fixture/formcontrols.h"
+#include "fixture/framepaint.h"
 #include "fixture/colorscheme.h"
 #include "fixture/perspective.h"
 #include "fixture/perspectivew.h"
@@ -4163,6 +4198,7 @@ TF_DOCS[] = {
     { "gradient", HTML_GRADIENT },
     { "paintcv", HTML_PAINTCV },
     { "formcontrols", HTML_FORMCONTROLS },
+    { "framepaint", HTML_FRAMEPAINT },
     { "colorscheme", HTML_COLORSCHEME },
     { "perspective", HTML_PERSPECTIVE },
     { "perspectivew", HTML_PERSPECTIVEW },
@@ -11491,6 +11527,7 @@ static int hostreq_answer_all(JSContext *ctx)
                     !memcmp(asked, FIXTURE_CROSS_SITE, sizeof FIXTURE_CROSS_SITE - 1))
                     g_docfetch_cross_site++;
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
+                bool fpaint_a = false, fpaint_b = false;
                 size_t ask_len = (size_t)(end - asked), ak;
                 bool own_doc = tf_own_document_at(asked, ask_len);
                 for (ak = 0; ak + 11 <= ask_len && !cookie_doc; ak++)
@@ -11501,15 +11538,22 @@ static int hostreq_answer_all(JSContext *ctx)
                     xml_doc = !memcmp(asked + ak, "/xmlcheckpoint", 14);
                 for (ak = 0; ak + 14 <= ask_len && !xml_block_doc; ak++)
                     xml_block_doc = !memcmp(asked + ak, "/xmlparseblock", 14);
+                /* The `framepaint` document's two children (fixture/framepaint.h). */
+                for (ak = 0; ak + 13 <= ask_len && !fpaint_a && !fpaint_b; ak++) {
+                    fpaint_a = !memcmp(asked + ak, "/framepaint-a", 13);
+                    fpaint_b = !memcmp(asked + ak, "/framepaint-b", 13);
+                }
                 /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
                    status 200, no headers (the bytes come out of a string literal), the document's bytes, and a URL
                    list of the address asked, since this fixture follows no redirect. */
                 {
                     const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT
-                                     : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML : DOC;
+                                     : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML
+                                     : fpaint_a ? FRAMEPAINT_A : fpaint_b ? FRAMEPAINT_B : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
-                                : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : sizeof DOC - 1;
+                                : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : fpaint_a ? sizeof FRAMEPAINT_A - 1
+                                : fpaint_b ? sizeof FRAMEPAINT_B - 1 : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
                     HeaderList none = { 0 };
 
@@ -11969,6 +12013,8 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
     tf_global_define(ctx, g, "gcNow", JS_NewCFunction(ctx, js_gc_now, "gcNow", 0));   /* a collection at a known point */
     tf_global_define(ctx, g, "sellInStep", JS_NewCFunction(ctx, js_sell_in_step, "sellInStep", 0));   /* an in-step sale */
     tf_global_define(ctx, g, "childRealmCount", JS_NewCFunction(ctx, js_child_realm_count, "childRealmCount", 0));
+    tf_global_define(ctx, g, "paintedFramePixel",
+                     JS_NewCFunction(ctx, js_painted_frame_pixel, "paintedFramePixel", 2));
     tf_global_define(ctx, g, "gapSite", JS_NewCFunction(ctx, js_gap_site, "gapSite", 1));   /* a DFAIL crossing */
     tf_global_define(ctx, g, "wasmMemoryNew", JS_NewCFunction(ctx, js_wasm_memory_new, "wasmMemoryNew", 1));
     tf_global_define(ctx, g, "wasmStoreNew", JS_NewCFunction(ctx, js_wasm_store_new, "wasmStoreNew", 0));
@@ -33059,6 +33105,27 @@ TF_UNIT void probes_formcontrols(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `framepaint` document (fixture/framepaint.h): a same-origin child that navigated after its
+   embedder's last paint shows its new document in the embedder's frame. */
+TF_UNIT void probes_framepaint(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+
+    fold_row(&tt, &why, !!strstr(js, "\"/api/framepaint\""),
+             "NOT REACHED: no /api/framepaint record, so the child never reached its second document's sample "
+             "(the child's navigation or its paint)");
+    fold_row(&tt, &why, param_value_is(js, "/api/framepaint", "o", "00ff00"),
+             "the embedder's own ink outside its iframe is not TF_CANVAS_INK's #00ff00: its last frame did not "
+             "raster as painted");
+    fold_row(&tt, &why, param_value_is(js, "/api/framepaint", "c", "0000ff"),
+             "the embedder's frame does not show the child's active document (#0000ff) inside the iframe: the "
+             "surface mark resolved a document the child's navigation replaced (box_paint.c's iframe mark names "
+             "the navigable; display_list_raster.c resolves its active document at the composite)");
+    const Probe rows[] = {
+        { "frame-child-navigated-paint", tt, "/api/framepaint", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `colorscheme` document (fixture/colorscheme.h): css-color-adjust-1 §2's used colour scheme,
    css-color-5 §7's light-dark() and CSS Color 4 §6.2's system colours, each value Chrome 155's on the page. */
 TF_UNIT void probes_colorscheme(const char *js, Probe *tab, int *n) {
@@ -41874,6 +41941,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_gradient);
     PROBES_DOC(probes_paintcv);
     PROBES_DOC(probes_formcontrols);
+    PROBES_DOC(probes_framepaint);
     PROBES_DOC(probes_colorscheme);
     PROBES_DOC(probes_perspective);
     PROBES_DOC(probes_perspectivew);
