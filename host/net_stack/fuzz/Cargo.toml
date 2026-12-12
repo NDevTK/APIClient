@@ -161,3 +161,10 @@ path = "fuzz_targets/path_builder.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "crl"
+path = "fuzz_targets/crl.rs"
+test = false
+doc = false
+bench = false

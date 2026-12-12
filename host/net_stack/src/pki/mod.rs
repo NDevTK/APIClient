@@ -4,8 +4,8 @@
 //!
 //! Named residual. Not covered: Chrome's net/cert layer above the path builder (the design's steps 4 to 8),
 //! including CertVerifyProcBuiltin's 60 s kMaxVerificationTime, which its delegate's IsDeadlineExpired reads
-//! from the wall clock and which is reproduced only as the iteration limit's count. Next diff: crl.cc, with
-//! path_builder_pkits_unittest as its oracle, then CertVerifyProcBuiltin.
+//! from the wall clock and which is reproduced only as the iteration limit's count. Next diff:
+//! CertVerifyProcBuiltin's PathBuilderDelegateImpl and its result mapping, in cert/.
 //! Its absence shows as the network process having no verifier to ask, so a handshake's certificate wait is
 //! answered only by test code; and a chain Chrome abandons at the deadline (kDeadlineExceeded) is searched on.
 
@@ -16,6 +16,8 @@ pub mod cert_issuer_source;
 pub mod cert_issuer_source_static;
 pub mod certificate_policies;
 pub mod common_cert_errors;
+pub mod crl;
+pub mod encode_values;
 pub mod extended_key_usage;
 pub mod general_names;
 pub mod ip_util;
@@ -27,6 +29,8 @@ pub mod parse_values;
 pub mod parsed_certificate;
 pub mod parser;
 pub mod path_builder;
+pub mod posix_time;
+pub mod revocation_util;
 pub mod signature_algorithm;
 pub mod simple_path_builder_delegate;
 pub mod string_util;
@@ -39,9 +43,13 @@ pub mod verify_name_match;
 pub mod verify_signed_data;
 
 #[cfg(test)]
+mod crl_unittest;
+#[cfg(test)]
 mod mock_signature_verify_cache;
 #[cfg(test)]
 mod nist_pkits_unittest;
+#[cfg(test)]
+mod path_builder_pkits_unittest;
 #[cfg(test)]
 mod path_builder_unittest;
 #[cfg(test)]
