@@ -2205,17 +2205,17 @@ impl Session {
     /// Whether a fetch that is out answers the seed, a load, an instance that has not finished, or a keepalive
     /// request: Fetch §2.4 Fetch groups terminates a record at its group's termination only when "keepalive is
     /// false", so a send with keepalive (sendBeacon, `fetch` with keepalive) stays owed after its instance ends,
-    /// until the network process answers it.
-    /// Named residual. Not covered: after the person's stop Chrome 155 exits once a keepalive request is sent,
-    /// not once it is answered (a pagehide beacon to a server answering 30 s later reached it, and Chrome had
-    /// exited 6 s after the close). Next diff builds: the network process reports a request's bytes written,
-    /// and after the stop a keepalive send is owed until then. Absence shows as: a stopped host staying up
-    /// while a close beacon waits on a slow server's answer.
+    /// until the network process answers it. The person's stop is the browser's exit, which waits on no send:
+    /// Chrome 155.0.8059.84 exits as promptly with a pagehide beacon's TLS handshake held open by its server as
+    /// with no beacon, and the beacon never reaches it. So after the stop a keepalive send is owed nothing, and
+    /// the network process ends with it out, as the followed Chrome's network service does.
     fn owes(&self) -> bool {
+        let exiting = self.stopping();
         self.waiting.values().any(|t| match t {
             Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) | Then::Route { .. } => true,
             Then::Pay { at, payment, .. } => {
-                payment.keepalive() || !self.instances[self.index_of(*at)].state.ended()
+                (payment.keepalive() && !exiting)
+                    || !self.instances[self.index_of(*at)].state.ended()
             }
             Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
         })
