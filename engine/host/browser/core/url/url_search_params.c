@@ -708,12 +708,16 @@ static int usp_lookup_unknown_name(JSContext *ctx, JSStepHdr *hdr, UspLookupStat
     int n, arm, r, found = -1;
 
     if (s->named) {
+        /* On this arm the name is the tuple's, so the tuple's String stands in its place (concretize-on-pin). */
+        JSValueConst named[2];
+
         t = usp_half(ctx, u->vals, s->i, 0);
         nb = JS_ToCStringLen(ctx, &nn, t);
-        JS_FreeValue(ctx, t);
         CHECK(nb != NULL, "URLSearchParams: OOM reading a tuple's name");
-        r = usp_lookup_answer(ctx, hdr, s, u, magic, argc, argv, nb, nn, NULL, 0, presult);
+        named[0] = t;
+        r = usp_lookup_answer(ctx, hdr, s, u, magic, 1, named, nb, nn, NULL, 0, presult);
         JS_FreeCString(ctx, nb);
+        JS_FreeValue(ctx, t);
         return r;
     }
     n = with_value ? 0 : usp_vals_n(ctx, u->vals);
