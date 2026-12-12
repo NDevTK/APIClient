@@ -217,20 +217,12 @@ typedef struct {
     char *str_of_shape;
     /* The affine facet, or NULL. Written once, at the mint, by aff_attach; owned. */
     ConcolicAffine *aff;
-    /* Which bytes of the spelling this engine spelled for an unknown (concolic_shape_spell): `hole_n` sorted,
-       disjoint `[start, end)` pairs in `hole_span`. Written only on a §13.15.3 string concatenation, whose
-       other bytes are the page's own; NULL on every other value, whose whole shape spells one unknown. Owned. */
-    int *hole_span;
-    int  hole_n;
-    /* The unknown each hole spells, one owned reference per `hole_span` pair, written with it: the value whose
-       identity a domain row about that hole's bytes is read under (concolic_hole_ident). Owned. */
-    JSValue *hole_ref;
-    /* The code units each hole may hold: one class per hole, `hole_n` where `hole_span` is written and one, the
-       whole value's, where it is not. Stated by concolic_string_unit_map and carried by hole_classes_concat; a
-       NULL entry, or a NULL array, states nothing. `tail_class`, written with it at a concatenation, is the
-       class every unit after the bytes before the first hole lies in: the union of the holes' classes and the
-       page's own bytes after that prefix, NULL where a hole states none. Owned. */
-    UnitClass **hole_class;
+    /* The code units every unit of this String may be: stated by an algorithm that fixes them (a replace's unit
+       map, a slice, a URL component's getter) on a value that is no concatenation, and composed at a
+       concatenation as the union of its holes' and its page bytes' (cat_install). `tail_class`, a
+       concatenation's only, is the class of every unit after the page bytes before its first hole. NULL states
+       nothing. Owned. */
+    UnitClass *unit_class;
     UnitClass *tail_class;
     /* A §13.15.3 string concatenation's spelling, kept as its operands rather than as their bytes, so a value
        derived from itself shares its operands as the program's own rope does. Side `i` is the owned concolic
@@ -246,6 +238,12 @@ typedef struct {
     uint8_t *cat_dig;
     size_t shape_len;
     uint8_t cat_val;
+    /* A concatenation's holes are its non-concatenation concolic leaves, found by walking the kept operands, never
+       listed. What is asked of them in aggregate is composed at the mint: `cat_plen` page bytes before the first
+       hole, `cat_slen` after the last, `cat_pbytes` in all, and `cat_hole_class` the union of the holes' classes
+       (NULL where one states none). */
+    size_t cat_plen, cat_slen, cat_pbytes;
+    UnitClass *cat_hole_class;
     /* Which unknown owns which units of `example`: `piece_n` runs in order (JSUnknownPiece, the shape a buffer's
        runs take, here in UTF-16 code units), each owned by the operand whose example spells it. Written at a
        string concatenation whose operands' examples are both held, and on no other value; units in no piece
@@ -322,7 +320,9 @@ typedef struct {
     uint8_t lead_bare;
 } Concolic;
 
-/* The page's bytes of a concatenation's spelling before its first hole, owned (defined with the spelling). */
+/* Whether `c` is a concatenation kept by its operands, and the page's bytes of its spelling before its first
+   hole, owned (both defined with the spelling). */
+static int cat_is(const Concolic *c);
 static char *cat_prefix(const Concolic *c);
 
 /* The value's injection identity, wherever the record keeps it. */
@@ -346,18 +346,6 @@ static const JSRecordField PIECE_FIELDS[] = { { offsetof(JSUnknownPiece, codec),
 static const JSRecordLayout PIECE_LAYOUT = { sizeof(JSUnknownPiece), PIECE_VALS, 1, PIECE_FIELDS, 1, NULL };
 static uint32_t c_sp_nargs(const void *r) { return (uint32_t)((const Concolic *)r)->sp_nargs; }
 static uint32_t c_conj_n(const void *r) { return (uint32_t)((const Concolic *)r)->conj_n; }
-static uint32_t c_hole_spans(const void *r) { return 2 * (uint32_t)((const Concolic *)r)->hole_n; }
-/* One class per hole where `hole_span` is written, and the one whole-value class otherwise. */
-static uint32_t c_hole_classes(const void *r)
-{
-    const Concolic *c = r;
-    return c->hole_span ? (uint32_t)c->hole_n : 1;
-}
-static uint32_t c_hole_refs(const void *r)
-{
-    const Concolic *c = r;
-    return c->hole_span ? (uint32_t)c->hole_n : 0;
-}
 static uint32_t c_cat_op0(const void *r) { return ((const Concolic *)r)->cat_val & 1u; }
 static uint32_t c_cat_op1(const void *r) { return ((const Concolic *)r)->cat_val >> 1 & 1u; }
 static uint32_t c_cat_dig(const void *r) { return ((const Concolic *)r)->cat_dig ? CAT_DIG_BYTES : 0; }
@@ -382,10 +370,9 @@ static const JSRecordField CONCOLIC_FIELDS[] = {
     { offsetof(Concolic, sp_args), JS_REC_CSTR_ARRAY, 0, c_sp_nargs, NULL },
     { offsetof(Concolic, conj), JS_REC_CSTR_ARRAY, 0, c_conj_n, NULL },
     { offsetof(Concolic, aff), JS_REC_RECORD, 0, NULL, &AFF_LAYOUT },
-    { offsetof(Concolic, hole_span), JS_REC_POD_ARRAY, sizeof(int), c_hole_spans, NULL },
-    { offsetof(Concolic, hole_ref), JS_REC_VALUE_ARRAY, 0, c_hole_refs, NULL },
-    { offsetof(Concolic, hole_class), JS_REC_PTR_ARRAY, 0, c_hole_classes, &UNIT_CLASS_LAYOUT },
+    { offsetof(Concolic, unit_class), JS_REC_RECORD, 0, NULL, &UNIT_CLASS_LAYOUT },
     { offsetof(Concolic, tail_class), JS_REC_RECORD, 0, NULL, &UNIT_CLASS_LAYOUT },
+    { offsetof(Concolic, cat_hole_class), JS_REC_RECORD, 0, NULL, &UNIT_CLASS_LAYOUT },
     { offsetof(Concolic, piece), JS_REC_INLINE_ARRAY, 0, c_piece_n, &PIECE_LAYOUT },
     { offsetof(Concolic, split_of), JS_REC_VALUE_IF, 0, c_split_rec, NULL },
     { offsetof(Concolic, split_pos), JS_REC_POD_ARRAY, sizeof(uint32_t), c_split_bounds, NULL },
@@ -10166,7 +10153,7 @@ static void keyname_record(const char *atom, const char *shape, const char *src,
     CHECK(!ident || e->ident, "concolic: OOM copying an unknown key's identity");
     e->lead = facet ? facet->lead : 0;
     e->lead_bare = facet ? facet->lead_bare : 0;
-    e->cls = e->lead ? uc_dup(facet->hole_class[0]) : NULL;
+    e->cls = e->lead ? uc_dup(facet->unit_class) : NULL;
     g_keynames_n++;
     if (g_keynames_hash_cap < g_keynames_n * 2) keyname_hash_rebuild();
     else keyname_hash_put(g_keynames_n - 1);
@@ -10295,11 +10282,9 @@ JSValue concolic_key_value_hook(JSContext *ctx, JSValueConst name)
                          g_keynames[i].root_whose, ident, JS_UNDEFINED);
     rc = g_keynames[i].lead ? JS_GetConcolicRecord(r) : NULL;
     if (rc) {
-        DCHECK(!rc->hole_span && !rc->hole_class && !rc->lead, "a re-minted key already states a domain");
+        DCHECK(!cat_is(rc) && !rc->unit_class && !rc->lead, "a re-minted key already states a domain");
         if (!rc->ty) concolic_type_state(r, CTY_STRING);
-        rc->hole_class = reclaim_calloc(1, sizeof *rc->hole_class);
-        CHECK(rc->hole_class, "concolic: OOM restating a URL component's code-unit class");
-        rc->hole_class[0] = uc_dup(g_keynames[i].cls);
+        rc->unit_class = uc_dup(g_keynames[i].cls);
         rc->lead = g_keynames[i].lead;
         rc->lead_bare = g_keynames[i].lead_bare;
     }
@@ -10459,18 +10444,6 @@ static int wtf8_units(const char *s, size_t n, size_t *i, uint32_t u[2])
     return 2;
 }
 
-/* How many holes a value's shape has: its spans, or one where its whole shape spells one unknown. */
-static int hole_count(const Concolic *c)
-{
-    return c->hole_span ? c->hole_n : 1;
-}
-
-/* Hole `i`'s code-unit class, or NULL where `c` is no concolic or states none for it. */
-static const UnitClass *hole_class_at(const Concolic *c, int i)
-{
-    return c && c->hole_class ? c->hole_class[i] : NULL;
-}
-
 /* Whether every code unit of the WTF-8 bytes `s` (`n` of them) lies in `k`. */
 static int uc_holds_all(const UnitClass *k, const char *s, size_t n)
 {
@@ -10485,14 +10458,14 @@ static int uc_holds_all(const UnitClass *k, const char *s, size_t n)
     return 1;
 }
 
-/* The domain a String key's facets state: every value begins with the `hole_span[0]` bytes of its shape the page
+/* The domain a String key's facets state: every value begins with the `cat_plen` bytes of its spelling the page
    wrote before its first hole, is at least `len_lo` code units long, and every unit after those bytes lies in
    `tail_class` where it is stated. Stated where those bytes are not empty; NULL otherwise. */
 static const Concolic *key_domain_of(JSValueConst key)
 {
     const Concolic *kc = JS_GetConcolicRecord(key);
 
-    return kc && kc->ty == CTY_STRING && kc->hole_span && kc->hole_span[0] > 0 ? kc : NULL;
+    return kc && kc->ty == CTY_STRING && cat_is(kc) && kc->cat_plen > 0 ? kc : NULL;
 }
 
 bool concolic_key_domain_stated(JSContext *ctx, JSValueConst key)
@@ -10513,7 +10486,7 @@ bool concolic_key_domain_holds(JSContext *ctx, JSValueConst key, const char *s, 
 
     (void)ctx;
     DCHECK(kc != NULL && s != NULL, "a name was tested against the domain of a key whose facets state none");
-    plen = (size_t)kc->hole_span[0];
+    plen = kc->cat_plen;
     if (n >= plen && concolic_utf8_units(s, n) >= kc->len_lo &&
         (!kc->tail_class || uc_holds_all(kc->tail_class, s + plen, n - plen))) {
         char *pre = cat_prefix(kc);
@@ -10544,7 +10517,7 @@ void concolic_key_domain_missed(JSContext *ctx, JSValueConst key)
     APICLIENT_UNPRICED_BLOCK
     if (concolic_example_state(key) == CONCOLIC_EX_HELD) {
         JSValue ex = concolic_example(ctx, key);
-        size_t n = 0, plen = (size_t)kc->hole_span[0];
+        size_t n = 0, plen = kc->cat_plen;
         const char *t = JS_IsString(ex) ? JS_ToCStringLen(ctx, &n, ex) : NULL;
         char *pre = cat_prefix(kc);
 
@@ -10572,9 +10545,9 @@ JSValue concolic_key_read_hook(JSContext *ctx, JSValueConst obj, JSValueConst ke
     {
         const Concolic *kc = JS_GetConcolicRecord(key);
 
-        if (!JS_IsObject(obj) && kc->ty == CTY_STRING && kc->hole_span && kc->hole_span[0] > 0) {
+        if (!JS_IsObject(obj) && kc->ty == CTY_STRING && cat_is(kc) && kc->cat_plen > 0) {
             char *pre = cat_prefix(kc);
-            bool missed = primitive_chain_misses_prefix(ctx, obj, pre, (size_t)kc->hole_span[0]);
+            bool missed = primitive_chain_misses_prefix(ctx, obj, pre, kc->cat_plen);
 
             free(pre);
             if (missed) return JS_UNDEFINED;
@@ -11892,16 +11865,15 @@ static char *cat_compose(CatSide a, CatSide b, size_t *len, char **lead, uint8_t
 typedef struct { JSValueConst v; const char *lit; } CatItem;
 typedef struct { CatItem *it; size_t n, cap; } CatStack;
 
-/* Pushes `c`'s two sides so that side 0 pops first, or side 1 where `rev`. */
-static void cat_push_sides(CatStack *st, const Concolic *c, int rev)
+/* Pushes `c`'s two sides so that side 0 pops first. */
+static void cat_push_sides(CatStack *st, const Concolic *c)
 {
     if (st->n + 2 > st->cap) {
         st->cap = st->cap ? 2 * st->cap : 32;
         st->it = reclaim_realloc(st->it, st->cap * sizeof *st->it);
         CHECK(st->it, "concolic: OOM walking a concatenation's operands");
     }
-    for (int k = 0; k < 2; k++) {
-        int i = rev ? k : 1 - k;
+    for (int i = 1; i >= 0; i--) {
         CatItem *t = &st->it[st->n++];
 
         t->v = c->cat_val >> i & 1 ? c->cat_op[i] : JS_UNDEFINED;
@@ -11909,36 +11881,10 @@ static void cat_push_sides(CatStack *st, const Concolic *c, int rev)
     }
 }
 
-/* Each run of `root`'s spelling in order (reversed where `rev`) to `fn`: the page's bytes with `hole`
-   JS_UNDEFINED, or one hole's bytes with the unknown that spells them, until `fn` answers nonzero, which is
-   returned. Empty page runs are skipped. A heap stack, so the depth of a concatenation chain costs no C stack. */
-typedef int (*CatRunFn)(void *ud, const char *p, size_t n, JSValueConst hole);
-static int cat_walk(const Concolic *root, int rev, CatRunFn fn, void *ud)
-{
-    CatStack st = { NULL, 0, 0 };
-    int stop = 0;
-
-    DCHECK(cat_is(root), "a concatenation walk was asked of a value that is no concatenation");
-    cat_push_sides(&st, root, rev);
-    while (st.n && !stop) {
-        CatItem t = st.it[--st.n];
-        const Concolic *c;
-
-        if (t.lit) {
-            if (*t.lit) stop = fn(ud, t.lit, strlen(t.lit), JS_UNDEFINED);
-            continue;
-        }
-        c = JS_GetConcolicRecord(t.v);
-        if (cat_is(c)) cat_push_sides(&st, c, rev);
-        else stop = fn(ud, c->shape, strlen(c->shape), t.v);
-    }
-    free(st.it);
-    return stop;
-}
-
 /* Bytes `[start, end)` of `c`'s spelling, owned and NUL-terminated, found by descending kept lengths: subtrees
-   wholly outside the window are stepped over, so the cost is the depth plus the window. */
-static char *spell_range(const Concolic *c, size_t start, size_t end)
+   wholly outside the window are stepped over, so the cost is the depth plus the window. Where `mask` is not NULL
+   it receives a byte per spelled byte, 1 inside a hole and 0 for the page's. */
+static char *spell_range(const Concolic *c, size_t start, size_t end, unsigned char *mask)
 {
     CatStack st = { NULL, 0, 0 };
     size_t at = 0, w = 0;
@@ -11951,9 +11897,10 @@ static char *spell_range(const Concolic *c, size_t start, size_t end)
     if (!cat_is(c)) {
         memcpy(out, c->shape + start, end - start);
         out[end - start] = '\0';
+        if (mask) memset(mask, 1, end - start);
         return out;
     }
-    cat_push_sides(&st, c, 0);
+    cat_push_sides(&st, c);
     while (st.n && at < end) {
         CatItem t = st.it[--st.n];
         const Concolic *k = t.lit ? NULL : JS_GetConcolicRecord(t.v);
@@ -11961,10 +11908,11 @@ static char *spell_range(const Concolic *c, size_t start, size_t end)
         size_t l = t.lit ? strlen(t.lit) : spell_len(k), lo, hi;
 
         if (at + l <= start) { at += l; continue; }
-        if (cat_is(k)) { cat_push_sides(&st, k, 0); continue; }
+        if (cat_is(k)) { cat_push_sides(&st, k); continue; }
         lo = start > at ? start - at : 0;
         hi = end - at < l ? end - at : l;
         memcpy(out + w, p + lo, hi - lo);
+        if (mask) memset(mask + w, !t.lit, hi - lo);
         w += hi - lo;
         at += l;
     }
@@ -11974,10 +11922,129 @@ static char *spell_range(const Concolic *c, size_t start, size_t end)
     return out;
 }
 
+/* A walk's table of the distinct nodes it met, keyed by address, each with its index in the walk. */
+typedef struct { const void **key; size_t *val; size_t cap, n; } PtrMap;
+
+static size_t ptrmap_slot(const PtrMap *m, const void *k)
+{
+    size_t i = (size_t)(((uintptr_t)k >> 4) * 0x9E3779B97F4A7C15ull) & (m->cap - 1);
+
+    while (m->key[i] && m->key[i] != k) i = (i + 1) & (m->cap - 1);
+    return i;
+}
+
+static int ptrmap_get(const PtrMap *m, const void *k, size_t *v)
+{
+    size_t i;
+
+    if (!m->cap) return 0;
+    i = ptrmap_slot(m, k);
+    if (!m->key[i]) return 0;
+    *v = m->val[i];
+    return 1;
+}
+
+static void ptrmap_put(PtrMap *m, const void *k, size_t v)
+{
+    size_t i;
+
+    if (2 * (m->n + 1) > m->cap) {
+        PtrMap g = { NULL, NULL, m->cap ? 2 * m->cap : 64, 0 };
+
+        g.key = reclaim_calloc(g.cap, sizeof *g.key);
+        g.val = reclaim_malloc(g.cap * sizeof *g.val);
+        CHECK(g.key && g.val, "concolic: OOM indexing a concatenation's distinct operands");
+        for (size_t j = 0; j < m->cap; j++)
+            if (m->key[j]) { i = ptrmap_slot(&g, m->key[j]); g.key[i] = m->key[j]; g.val[i] = m->val[j]; g.n++; }
+        free(m->key);
+        free(m->val);
+        *m = g;
+    }
+    i = ptrmap_slot(m, k);
+    DCHECK(!m->key[i], "a walk indexed one node twice");
+    m->key[i] = k;
+    m->val[i] = v;
+    m->n++;
+}
+
+/* The distinct concatenations `root` keeps, `root` first and each once, ordered so that a node comes before every
+   node it keeps, with how many times each is spelled in `root`'s spelling (`mult`, saturating at UINT64_MAX).
+   The cost is the number of distinct nodes, however often the spelling repeats them. Owned arrays. */
+typedef struct { const Concolic **node; uint64_t *mult; size_t n; } CatDag;
+static void cat_dag(const Concolic *root, CatDag *d)
+{
+    typedef struct { const Concolic *c; int next; } Frame;
+    Frame *st = NULL;
+    size_t sn = 0, scap = 0, post = 0, i, j;
+    PtrMap seen = { NULL, NULL, 0, 0 };
+
+    DCHECK(cat_is(root), "a concatenation's operand graph was asked of a value that is no concatenation");
+    d->node = NULL;
+    d->n = 0;
+#define CAT_DAG_ENTER(k)                                                                              \
+    do {                                                                                              \
+        if (sn == scap) {                                                                             \
+            scap = scap ? 2 * scap : 32;                                                              \
+            st = reclaim_realloc(st, scap * sizeof *st);                                              \
+            CHECK(st, "concolic: OOM walking a concatenation's operand graph");                       \
+        }                                                                                             \
+        ptrmap_put(&seen, (k), 0);                                                                    \
+        st[sn].c = (k);                                                                               \
+        st[sn++].next = 0;                                                                            \
+    } while (0)
+    CAT_DAG_ENTER(root);
+    while (sn) {
+        Frame *f = &st[sn - 1];
+        size_t dummy;
+
+        if (f->next < 2) {
+            int side = f->next++;
+            const Concolic *k = f->c->cat_val >> side & 1 ? JS_GetConcolicRecord(f->c->cat_op[side]) : NULL;
+
+            if (cat_is(k) && !ptrmap_get(&seen, k, &dummy)) CAT_DAG_ENTER(k);
+            continue;
+        }
+        d->node = reclaim_realloc(d->node, (post + 1) * sizeof *d->node);
+        CHECK(d->node, "concolic: OOM ordering a concatenation's operand graph");
+        d->node[post++] = f->c;
+        sn--;
+    }
+#undef CAT_DAG_ENTER
+    free(st);
+    d->n = post;
+    for (i = 0; i < post / 2; i++) {   /* post-order reversed: every node before the nodes it keeps */
+        const Concolic *t = d->node[i];
+
+        d->node[i] = d->node[post - 1 - i];
+        d->node[post - 1 - i] = t;
+    }
+    for (i = 0; i < post; i++) seen.val[ptrmap_slot(&seen, d->node[i])] = i;
+    d->mult = reclaim_calloc(post ? post : 1, sizeof *d->mult);
+    CHECK(d->mult, "concolic: OOM counting a concatenation's repeated operands");
+    d->mult[0] = 1;
+    for (i = 0; i < post; i++)
+        for (j = 0; j < 2; j++) {
+            const Concolic *k = d->node[i]->cat_val >> j & 1 ? JS_GetConcolicRecord(d->node[i]->cat_op[j]) : NULL;
+            size_t at;
+
+            if (!cat_is(k)) continue;
+            CHECK(ptrmap_get(&seen, k, &at) && at > i, "concolic: a concatenation's operand graph is not ordered");
+            d->mult[at] = d->mult[at] > UINT64_MAX - d->mult[i] ? UINT64_MAX : d->mult[at] + d->mult[i];
+        }
+    free(seen.key);
+    free(seen.val);
+}
+
+static void cat_dag_free(CatDag *d)
+{
+    free(d->node);
+    free(d->mult);
+}
+
 static char *cat_prefix(const Concolic *c)
 {
-    DCHECK(cat_is(c) && c->hole_span, "a page prefix was asked of a value that is no concatenation with holes");
-    return spell_range(c, 0, (size_t)c->hole_span[0]);
+    DCHECK(cat_is(c), "a page prefix was asked of a value that is no concatenation");
+    return spell_range(c, 0, c->cat_plen, NULL);
 }
 
 static void *shape_mid_rebuild(const void *r)
@@ -12856,54 +12923,10 @@ static void pieces_clip(JSContext *ctx, JSValueConst r, JSValueConst s, uint32_t
     rc->piece_known = 1;
 }
 
-/* The page's units of a concatenation's spelling into `bits`: every run, or (`after`) only those after its first
-   hole (cat_walk). */
-typedef struct { UnitBits *bits; int after, seen; } PageUnits;
-static int page_units_run(void *ud, const char *p, size_t n, JSValueConst hole)
-{
-    PageUnits *pu = ud;
-    size_t at = 0;
-    uint32_t u[2];
-    int m;
-
-    if (!JS_IsUndefined(hole)) { pu->seen = 1; return 0; }
-    if (pu->after && !pu->seen) return 0;
-    while (at < n) {
-        m = wtf8_units(p, n, &at, u);
-        ub_add(pu->bits, u[0], u[0]);
-        if (m == 2) ub_add(pu->bits, u[1], u[1]);
-    }
-    return 0;
-}
-
-/* The class of a concatenation's String: the union of every hole's class and the page's own units, all of them
-   or (`after_first_hole`) those after its first hole. NULL where a hole states none, or where the union is every
-   unit. */
-static UnitClass *shape_units_class(const Concolic *c, int after_first_hole)
-{
-    PageUnits pu = { NULL, after_first_hole, 0 };
-    UnitClass *k;
-    int i;
-
-    DCHECK(cat_is(c) && c->hole_span != NULL && c->hole_class != NULL,
-           "a shape's unit class was asked of a value with no holes or no hole classes");
-    for (i = 0; i < c->hole_n; i++)
-        if (!c->hole_class[i]) return NULL;
-    pu.bits = ub_new();
-    for (i = 0; i < c->hole_n; i++) ub_add_class(pu.bits, c->hole_class[i]);
-    cat_walk(c, 0, page_units_run, &pu);
-    k = uc_of_bits(pu.bits);
-    free(pu.bits);
-    return k;
-}
-
-/* The class every code unit of `c`'s String lies in: its one class where its shape spells one unknown, else its
-   units (shape_units_class). NULL where a hole states none. Owned. */
+/* The class every code unit of `c`'s String lies in (Concolic.unit_class), owned. NULL where it states none. */
 static UnitClass *value_unit_class(const Concolic *c)
 {
-    if (!c->hole_class) return NULL;
-    if (!c->hole_span) return c->hole_class[0] ? uc_dup(c->hole_class[0]) : NULL;
-    return shape_units_class(c, 0);
+    return c->unit_class ? uc_dup(c->unit_class) : NULL;
 }
 
 /* Whether two classes share no code unit. */
@@ -12959,15 +12982,15 @@ static int concat_affixes(const Concolic *c, char **pre, size_t *plen, char **su
 {
     size_t n, end, i;
 
-    if (!c || c->ty != CTY_STRING || !c->hole_span) return 0;
+    if (!c || c->ty != CTY_STRING || !cat_is(c)) return 0;
     n = spell_len(c);
-    end = (size_t)c->hole_span[2 * c->hole_n - 1];
-    *plen = (size_t)c->hole_span[0];
-    DCHECKF(*plen <= end && end <= n, "a concatenation's holes [%zu, %zu) lie outside its %zu-byte spelling",
-            *plen, end, n);
-    *slen = n - end;
-    *pre = spell_range(c, 0, *plen);
-    *suf = spell_range(c, end, n);
+    *plen = c->cat_plen;
+    *slen = c->cat_slen;
+    end = n - *slen;
+    DCHECKF(*plen <= end, "a concatenation's page bytes before its first hole (%zu) and after its last (%zu) "
+            "overlap in its %zu-byte spelling", *plen, *slen, n);
+    *pre = spell_range(c, 0, *plen, NULL);
+    *suf = spell_range(c, end, n, NULL);
     for (i = 0; i < *plen; i++)
         if ((unsigned char)(*pre)[i] == 0xED) goto surrogate;
     for (i = 0; i < *slen; i++)
@@ -13030,18 +13053,21 @@ static int strings_differ_by_length(JSValueConst a, JSValueConst b)
     if (!ca || !cb || cty_of_operand(a) != CTY_STRING || cty_of_operand(b) != CTY_STRING) return 0;
     for (int side = 0; side < 2; side++) {
         const Concolic *c = side ? cb : ca, *u = side ? ca : cb;
-        size_t held = 0;
         int spelled = 0;
+        CatDag d;
 
-        if (!c->hole_span || !string_form_ident(u)) continue;
-        for (int i = 0; i < c->hole_n; i++) {
-            const Concolic *h = JS_GetConcolicRecord(c->hole_ref[i]);
+        /* Page bytes beside the holes, and a hole (a leaf of the distinct operands) spelling `u`. */
+        if (!cat_is(c) || !string_form_ident(u) || c->cat_pbytes == 0) continue;
+        cat_dag(c, &d);
+        for (size_t i = 0; i < d.n && !spelled; i++)
+            for (int j = 0; j < 2 && !spelled; j++) {
+                const Concolic *h = d.node[i]->cat_val >> j & 1 ? JS_GetConcolicRecord(d.node[i]->cat_op[j]) : NULL;
 
-            DCHECK(h != NULL, "a concatenation's hole holds no reference to the unknown it spells");
-            held += (size_t)(c->hole_span[2 * i + 1] - c->hole_span[2 * i]);
-            spelled |= string_form_ident(h) && strcmp(string_form_ident(h), string_form_ident(u)) == 0;
-        }
-        if (spelled && held < spell_len(c)) return 1;
+                spelled = h && !cat_is(h) && string_form_ident(h) &&
+                          strcmp(string_form_ident(h), string_form_ident(u)) == 0;
+            }
+        cat_dag_free(&d);
+        if (spelled) return 1;
     }
     return 0;
 }
@@ -13098,10 +13124,8 @@ static void slice_class_state(JSContext *ctx, JSValueConst r, JSValueConst u)
     UnitClass *k = uc ? value_unit_class(uc) : NULL;
 
     if (!c || !k) { free(k); return; }
-    DCHECK(c->hole_span == NULL && c->hole_class == NULL, "a slice's class was stated twice, or over holes");
-    c->hole_class = reclaim_calloc(1, sizeof *c->hole_class);
-    CHECK(c->hole_class, "concolic: OOM recording a slice's code-unit class");
-    c->hole_class[0] = k;
+    DCHECK(!cat_is(c) && c->unit_class == NULL, "a slice's class was stated twice, or over holes");
+    c->unit_class = k;
 #if APICLIENT_DEV
     APICLIENT_UNPRICED_BLOCK
     if (concolic_example_present(r)) {
@@ -13162,31 +13186,85 @@ JSValue concolic_piece_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint
     return JS_UNINITIALIZED;
 }
 
-/* `v`'s hole spans shifted by `off`, written to `out` when it is not NULL; answers how many. A non-concolic
-   contributes none, and a value with no recorded spans is one unknown spelled by its whole shape. */
-static int hole_spans_of(JSValueConst v, size_t off, int *out)
+/* The union of two classes, owned; NULL where either states nothing. */
+static UnitClass *uc_union(const UnitClass *x, const UnitClass *y)
 {
-    const Concolic *c = JS_GetConcolicRecord(v);
-    int i;
+    UnitBits *b;
+    UnitClass *k;
 
-    if (!c) return 0;
-    if (!c->hole_span) {
-        if (out) { out[0] = (int)off; out[1] = (int)(off + strlen(c->shape)); }
-        return 1;
-    }
-    if (out) for (i = 0; i < 2 * c->hole_n; i++) out[i] = c->hole_span[i] + (int)off;
-    return c->hole_n;
+    if (!x || !y) return NULL;
+    b = ub_new();
+    ub_add_class(b, x);
+    ub_add_class(b, y);
+    k = uc_of_bits(b);
+    free(b);
+    return k;
 }
 
-/* `v`'s hole references, duplicated into `out`, in the order hole_spans_of writes its spans. */
-static void hole_refs_of(JSContext *ctx, JSValueConst v, JSValue *out)
+/* The class of the units the WTF-8 bytes `p` spell, owned; NULL where that is every unit. */
+static UnitClass *uc_of_wtf8(const char *p)
 {
-    const Concolic *c = JS_GetConcolicRecord(v);
-    int i;
+    UnitBits *b = ub_new();
+    size_t n = strlen(p), at = 0;
+    uint32_t u[2];
+    UnitClass *k;
 
-    if (!c) return;
-    if (!c->hole_span) { out[0] = JS_DupValue(ctx, v); return; }
-    for (i = 0; i < c->hole_n; i++) out[i] = JS_DupValue(ctx, c->hole_ref[i]);
+    while (at < n) {
+        int m = wtf8_units(p, n, &at, u);
+
+        ub_add(b, u[0], u[0]);
+        if (m == 2) ub_add(b, u[1], u[1]);
+    }
+    k = uc_of_bits(b);
+    free(b);
+    return k;
+}
+
+/* One side's aggregate facts, as cat_facts composes them: a page literal (owned `all`), a hole (a value that is no
+   concatenation: one hole of its whole shape), or a concatenation's own. */
+typedef struct { size_t len, plen, slen, pbytes; int holes; const UnitClass *all, *tail, *hcls; UnitClass *own; } CatFacts;
+static CatFacts cat_side_facts(const Concolic *c, int i)
+{
+    CatFacts f = { 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL };
+    const Concolic *k = c->cat_val >> i & 1 ? JS_GetConcolicRecord(c->cat_op[i]) : NULL;
+
+    if (!k) {
+        f.len = f.plen = f.slen = f.pbytes = strlen(c->cat_lit);
+        f.all = f.own = uc_of_wtf8(c->cat_lit);
+        return f;
+    }
+    f.holes = 1;
+    f.len = spell_len(k);
+    f.all = k->unit_class;
+    if (!cat_is(k)) {
+        f.tail = f.hcls = k->unit_class;
+        return f;
+    }
+    f.plen = k->cat_plen;
+    f.slen = k->cat_slen;
+    f.pbytes = k->cat_pbytes;
+    f.tail = k->tail_class;
+    f.hcls = k->cat_hole_class;
+    return f;
+}
+
+/* A concatenation's aggregate facts over its holes and page bytes, from its sides' (Concolic.cat_plen and the
+   classes beside it): a constant per mint, never a walk. A class is NULL where it states nothing, which a union
+   keeps. */
+static void cat_facts(Concolic *c)
+{
+    CatFacts a = cat_side_facts(c, 0), b = cat_side_facts(c, 1);
+
+    DCHECK(a.holes || b.holes, "a concatenation has no hole: one operand is concolic");
+    c->cat_plen = a.holes ? a.plen : a.len + b.plen;
+    c->cat_slen = b.holes ? b.slen : a.slen + b.len;
+    c->cat_pbytes = a.pbytes + b.pbytes;
+    c->unit_class = uc_union(a.all, b.all);
+    c->tail_class = a.holes ? uc_union(a.tail, b.all) : b.tail ? uc_dup(b.tail) : NULL;
+    c->cat_hole_class = !a.holes ? (b.hcls ? uc_dup(b.hcls) : NULL)
+                        : !b.holes ? (a.hcls ? uc_dup(a.hcls) : NULL) : uc_union(a.hcls, b.hcls);
+    free(a.own);
+    free(b.own);
 }
 
 /* `r` is the string concatenation of `a` and `b` whose display cat_compose composed as `shape`, `len` spelled bytes
@@ -13202,7 +13280,7 @@ static void cat_install(JSContext *ctx, JSValueConst r, JSValueConst a, JSValueC
         free(dig);
         return;
     }
-    DCHECK(!c->cat_val && !c->cat_lit && !c->cat_lead && !c->cat_dig && !c->hole_span,
+    DCHECK(!c->cat_val && !c->cat_lit && !c->cat_lead && !c->cat_dig && !c->unit_class && !c->tail_class,
            "a concatenation's operands were installed twice, or onto a value its own mint did not make");
     DCHECKF(!strcmp(c->shape, shape), "a concatenation was minted with the display `%s`, not the composed `%s`",
             c->shape, shape);
@@ -13221,82 +13299,34 @@ static void cat_install(JSContext *ctx, JSValueConst r, JSValueConst a, JSValueC
     DCHECKF(len <= CONCOLIC_SHAPE_SPELL_MAX ? !lead && !dig && strlen(c->shape) == len : lead && dig,
             "a concatenation of %zu spelled bytes keeps its lead and digest exactly when it is longer than its "
             "display may spell", len);
+    cat_facts(c);
 }
 
-/* `r` is the string concatenation of `a`'s shape (`alen` bytes) and `b`'s: its holes are theirs, in order, each
-   with the unknown it spells. */
-static void hole_spans_concat(JSContext *ctx, JSValueConst r, JSValueConst a, size_t alen, JSValueConst b)
+/* One page literal of a replace's receiver: each unit kept or replaced into `out`, its units counted into `*own`
+   and the units they become into `*bound`. */
+static void unit_map_page(const char *p, UnitBits *del, UnitBits *out, uint32_t rlen, int unicode, uint64_t *own,
+                          uint64_t *bound)
 {
-    Concolic *c = JS_GetConcolicRecord(r);
-    int na, nb;
-
-    if (!c) return;   /* a candidate re-fire delivered the attacker's bytes, a plain String */
-    na = hole_spans_of(a, 0, NULL);
-    nb = hole_spans_of(b, alen, NULL);
-    /* Named residual: the spans are flat ints over the whole spelling. Not covered: a spelling past INT_MAX
-       bytes, and a hole count that grows with the spelling rather than with the operands. Next diff: the holes
-       as the concolic leaves of the kept operands, found by walking with kept lengths and counts. How its
-       absence shows: memory and work per concatenation that double with a value derived from itself. */
-    CHECK(spell_len(c) <= INT_MAX, "concolic: a concatenation's spelling is longer than its flat hole spans index");
-    DCHECK(na + nb >= 1 && c->hole_span == NULL,
-           "a concatenation over an unknown composed no hole, or composed its holes twice — one operand is a "
-           "concolic, so its shape is at least one hole of the result's");
-    c->hole_span = reclaim_malloc((size_t)(2 * (na + nb)) * sizeof *c->hole_span);
-    CHECK(c->hole_span, "concolic: OOM recording which bytes of a shape spell an unknown");
-    hole_spans_of(a, 0, c->hole_span);
-    hole_spans_of(b, alen, c->hole_span + 2 * na);
-    c->hole_ref = reclaim_malloc((size_t)(na + nb) * sizeof *c->hole_ref);
-    CHECK(c->hole_ref, "concolic: OOM recording which unknown each hole of a shape spells");
-    hole_refs_of(ctx, a, c->hole_ref);
-    hole_refs_of(ctx, b, c->hole_ref + na);
-    c->hole_n = na + nb;
-    DCHECK((size_t)c->hole_span[2 * c->hole_n - 1] <= spell_len(c),
-           "a concatenation's last hole ends past its own spelling — the operands' spellings are the result's bytes");
-}
-
-/* `r` is the string concatenation of `a` and `b`, its holes theirs in order (hole_spans_concat): each hole keeps
-   its class, and the tail class is composed over the result's own bytes after its first hole. */
-static void hole_classes_concat(JSValueConst r, JSValueConst a, JSValueConst b)
-{
-    Concolic *c = JS_GetConcolicRecord(r);
-    const Concolic *ca = JS_GetConcolicRecord(a);
-    const Concolic *cb = JS_GetConcolicRecord(b);
-    int na, nb, i;
-
-    if (!c || !((ca && ca->hole_class) || (cb && cb->hole_class))) return;
-    na = hole_spans_of(a, 0, NULL);
-    nb = hole_spans_of(b, 0, NULL);
-    DCHECK(c->hole_span != NULL && c->hole_n == na + nb && c->hole_class == NULL,
-           "a concatenation's hole classes were composed before its holes, or twice");
-    c->hole_class = reclaim_calloc((size_t)c->hole_n, sizeof *c->hole_class);
-    CHECK(c->hole_class, "concolic: OOM recording a concatenation's hole classes");
-    for (i = 0; i < c->hole_n; i++) {
-        const UnitClass *k = i < na ? hole_class_at(ca, i) : hole_class_at(cb, i - na);
-
-        if (k) c->hole_class[i] = uc_dup(k);
-    }
-    c->tail_class = shape_units_class(c, 1);
-}
-
-/* The page's runs of a replace's receiver (cat_walk): each unit kept or replaced, counted into `own` and `bound`. */
-typedef struct { UnitBits *del, *out; uint32_t rlen; int unicode; uint32_t own, bound; } UnitMapPage;
-static int unit_map_page_run(void *ud, const char *p, size_t n, JSValueConst hole)
-{
-    UnitMapPage *pg = ud;
-    size_t i = 0;
+    size_t i = 0, n = strlen(p);
     uint32_t u[2];
     int k, j;
 
-    if (!JS_IsUndefined(hole)) return 0;
+    *own = *bound = 0;
     while (i < n) {
         k = wtf8_units(p, n, &i, u);
-        for (j = 0; j < k; j++, pg->own++) {
-            if (pg->unicode && u[j] >= 0xD800 && u[j] <= 0xDFFF) ub_add(pg->out, u[j], u[j]);
-            else if (ub_has(pg->del, u[j])) pg->bound += pg->rlen;
-            else { ub_add(pg->out, u[j], u[j]); pg->bound++; }
+        for (j = 0; j < k; j++, (*own)++) {
+            if (unicode && u[j] >= 0xD800 && u[j] <= 0xDFFF) ub_add(out, u[j], u[j]);
+            else if (ub_has(del, u[j])) *bound += rlen;
+            else { ub_add(out, u[j], u[j]); (*bound)++; }
         }
     }
-    return 0;
+}
+
+/* `x + y * m` over counts, saturating at UINT64_MAX. */
+static uint64_t count_madd(uint64_t x, uint64_t y, uint64_t m)
+{
+    if (y && m > (UINT64_MAX - x) / y) return UINT64_MAX;
+    return x + y * m;
 }
 
 /* JSConcolicHooks.string_unit_map. Each character of `recv` in the set becomes `rep`, every other is kept, so a
@@ -13312,13 +13342,15 @@ void concolic_string_unit_map(JSContext *ctx, JSValueConst r, JSValueConst recv,
     Concolic *c = JS_GetConcolicRecord(r);
     const Concolic *rc = JS_GetConcolicRecord(recv);
     UnitBits *del, *out, *hk;
-    uint32_t u[2], rlen, own = 0, bound = 0, holes_lo;
+    uint32_t u[2], rlen;
+    uint64_t own = 0, bound = 0, holes_lo;
+    const UnitClass *hc;
     const char *t;
     size_t tn = 0, i;
     int k, j, keep = 1;
 
     if (!c || !rc || cty_of_operand(recv) != CTY_STRING) return;
-    DCHECK(c->hole_span == NULL && c->hole_class == NULL && c->len_lo == 0,
+    DCHECK(!cat_is(c) && c->unit_class == NULL && c->len_lo == 0,
            "a replace's result was minted with holes, a class or a length bound before its unit map stated them");
     del = ub_new();
     out = ub_new();
@@ -13340,33 +13372,37 @@ void concolic_string_unit_map(JSContext *ctx, JSValueConst r, JSValueConst recv,
         for (j = 0; j < k; j++) ub_add(out, u[j], u[j]);
     }
     JS_FreeCString(ctx, t);
+    /* The page's units: each distinct literal of the receiver's operands once, counted as often as it is spelled. */
     if (cat_is(rc)) {
-        UnitMapPage pg = { del, out, rlen, unicode, 0, 0 };
+        CatDag d;
 
-        cat_walk(rc, 0, unit_map_page_run, &pg);
-        own = pg.own;
-        bound = pg.bound;
-    }
-    hk = ub_new();
-    for (k = 0; k < hole_count(rc); k++) {
-        const UnitClass *hc = hole_class_at(rc, k);
+        cat_dag(rc, &d);
+        for (size_t q = 0; q < d.n; q++) {
+            uint64_t lo, lb;
 
-        memset(hk, 0, sizeof *hk);
-        if (hc) ub_add_class(hk, hc);
-        else ub_add(hk, 0, 0xFFFF);
-        for (j = 0; j < 1024; j++) {
-            keep &= !(hk->w[j] & del->w[j]);
-            out->w[j] |= hk->w[j] & ~del->w[j];
+            if (!d.node[q]->cat_lit) continue;
+            unit_map_page(d.node[q]->cat_lit, del, out, rlen, unicode, &lo, &lb);
+            own = count_madd(own, lo, d.mult[q]);
+            bound = count_madd(bound, lb, d.mult[q]);
         }
-        if (unicode && ub_next(hk, 0xD800, 1) <= 0xDFFF) keep = 0;
+        cat_dag_free(&d);
     }
+    /* The holes' units: one class for them all, the union a concatenation keeps or the value's own. */
+    hc = cat_is(rc) ? rc->cat_hole_class : rc->unit_class;
+    hk = ub_new();
+    if (hc) ub_add_class(hk, hc);
+    else ub_add(hk, 0, 0xFFFF);
+    for (j = 0; j < 1024; j++) {
+        keep &= !(hk->w[j] & del->w[j]);
+        out->w[j] |= hk->w[j] & ~del->w[j];
+    }
+    if (unicode && ub_next(hk, 0xD800, 1) <= 0xDFFF) keep = 0;
     free(hk);
     holes_lo = rc->len_lo > own ? rc->len_lo - own : 0;
-    if (keep || (!unicode && rlen >= 1)) bound += holes_lo;
-    c->len_lo = bound;
-    c->hole_class = reclaim_calloc(1, sizeof *c->hole_class);
-    CHECK(c->hole_class, "concolic: OOM recording a replace's code-unit class");
-    c->hole_class[0] = uc_of_bits(out);
+    if (keep || (!unicode && rlen >= 1)) bound = count_madd(bound, holes_lo, 1);
+    /* A lower bound past a count's width is cut to it, which still bounds below. */
+    c->len_lo = bound > UINT32_MAX ? UINT32_MAX : (uint32_t)bound;
+    c->unit_class = uc_of_bits(out);
     free(del);
     free(out);
     if (!c->ty) concolic_type_state(r, CTY_STRING);
@@ -13378,9 +13414,9 @@ void concolic_string_unit_map(JSContext *ctx, JSValueConst r, JSValueConst recv,
         const char *e = JS_IsString(ex) ? JS_ToCStringLen(ctx, &tn, ex) : NULL;
 
         DCHECKF(e != NULL && example_units(ctx, ex) >= c->len_lo &&
-                (!c->hole_class[0] || uc_holds_all(c->hole_class[0], e, tn)),
+                (!c->unit_class || uc_holds_all(c->unit_class, e, tn)),
                 "a replace's unit map does not hold its own example: length bound %u, class %s, example %s",
-                c->len_lo, c->hole_class[0] ? "stated" : "none", e ? e : "(not a String)");
+                c->len_lo, c->unit_class ? "stated" : "none", e ? e : "(not a String)");
         if (e) JS_FreeCString(ctx, e);
         JS_FreeValue(ctx, ex);
     }
@@ -13400,12 +13436,12 @@ int concolic_string_domain(JSContext *ctx, JSValueConst v, JSValue *prefix, uint
 
     *prefix = JS_UNDEFINED;
     if (c) {
-        n = (size_t)c->hole_span[0];
+        n = c->cat_plen;
         tail = c->tail_class;
     } else {
         c = JS_GetConcolicRecord(v);
-        if (!c || c->ty != CTY_STRING || c->hole_span || !hole_class_at(c, 0)) return 0;
-        tail = hole_class_at(c, 0);
+        if (!c || c->ty != CTY_STRING || cat_is(c) || !c->unit_class) return 0;
+        tail = c->unit_class;
     }
     if (n) pre = cat_prefix(c);
     for (i = 0; i < n; i++)
@@ -13437,24 +13473,22 @@ void concolic_string_class(JSContext *ctx, JSValueConst r, const uint32_t *pairs
     UnitBits *b;
 
     (void)ctx;
-    DCHECK(c != NULL && c->hole_span == NULL && c->hole_class == NULL,
+    DCHECK(c != NULL && !cat_is(c) && c->unit_class == NULL,
            "a String class was stated of a value that is not a fresh derivation, or stated twice");
     b = ub_new();
     for (int k = 0; k < n; k++) ub_add(b, pairs[2 * k], pairs[2 * k + 1]);
-    c->hole_class = reclaim_calloc(1, sizeof *c->hole_class);
-    CHECK(c->hole_class, "concolic: OOM recording a String's code-unit class");
-    c->hole_class[0] = uc_of_bits(b);
+    c->unit_class = uc_of_bits(b);
     free(b);
     if (!c->ty) concolic_type_state(r, CTY_STRING);
     DCHECKF(c->ty == CTY_STRING, "a String class was stated of a value typed %u", (unsigned)c->ty);
 #if APICLIENT_DEV
     APICLIENT_UNPRICED_BLOCK
-    if (concolic_example_present(r) && c->hole_class[0]) {
+    if (concolic_example_present(r) && c->unit_class) {
         JSValue ex = concolic_example(ctx, r);
         size_t tn = 0;
         const char *e = JS_IsString(ex) ? JS_ToCStringLen(ctx, &tn, ex) : NULL;
 
-        DCHECKF(!JS_IsString(ex) || (e && uc_holds_all(c->hole_class[0], e, tn)),
+        DCHECKF(!JS_IsString(ex) || (e && uc_holds_all(c->unit_class, e, tn)),
                 "an algorithm's result lies outside the code-unit class it states: example %s", e ? e : "?");
         if (e) JS_FreeCString(ctx, e);
         JS_FreeValue(ctx, ex);
@@ -13468,16 +13502,14 @@ void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, boo
     Concolic *c = JS_GetConcolicRecord(v);
     UnitBits *b;
 
-    DCHECK(c != NULL && c->hole_span == NULL && c->hole_class == NULL && !c->lead,
+    DCHECK(c != NULL && !cat_is(c) && c->unit_class == NULL && !c->lead,
            "a URL component's domain was stated of a value that is not a fresh unknown, or stated twice");
     if (!c->ty) concolic_type_state(v, CTY_STRING);
     DCHECKF(c->ty == CTY_STRING, "a URL component's domain was stated of a value typed %u", (unsigned)c->ty);
     b = ub_new();
     for (int k = 0; k < n; k++) ub_add(b, pairs[2 * k], pairs[2 * k + 1]);
     DCHECK(ub_has(b, (unsigned char)lead), "a URL component's lead is a unit its own percent-encode set takes");
-    c->hole_class = reclaim_calloc(1, sizeof *c->hole_class);
-    CHECK(c->hole_class, "concolic: OOM recording a URL component's code-unit class");
-    c->hole_class[0] = uc_of_bits(b);
+    c->unit_class = uc_of_bits(b);
     free(b);
     c->lead = (uint8_t)lead;
     c->lead_bare = bare;
@@ -13488,7 +13520,7 @@ void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, boo
         size_t tn = 0;
         const char *e = JS_IsString(ex) ? JS_ToCStringLen(ctx, &tn, ex) : NULL;
 
-        DCHECKF(e && (tn == 0 || (tn >= (bare ? 1u : 2u) && e[0] == lead && uc_holds_all(c->hole_class[0], e, tn))),
+        DCHECKF(e && (tn == 0 || (tn >= (bare ? 1u : 2u) && e[0] == lead && uc_holds_all(c->unit_class, e, tn))),
                 "a URL component's example `%s` is neither empty nor `%c` and %s units its percent-encode set "
                 "leaves", e ? e : "(not a String)", lead, bare ? "zero or more" : "one or more");
         if (e) JS_FreeCString(ctx, e);
@@ -13523,7 +13555,7 @@ JSValue concolic_string_keep_prefix(JSContext *ctx, JSValue r, JSValueConst recv
 
     DCHECK(c != NULL && concolic_is(r), "a replace's kept prefix was asked of a receiver that states no domain");
     pre = cat_prefix(c);
-    pb = wtf8_units_prefix(pre, (size_t)c->hole_span[0], k);
+    pb = wtf8_units_prefix(pre, c->cat_plen, k);
     if (pb == (size_t)-1) { free(pre); return r; }
     if (concolic_example_present(r)) {
         JSValue rx = concolic_example(ctx, r);
@@ -13558,36 +13590,88 @@ JSValue concolic_string_keep_prefix(JSContext *ctx, JSValue r, JSValueConst recv
 const char *concolic_hole_ident(JSValueConst v, size_t start, size_t end)
 {
     const Concolic *c = JS_GetConcolicRecord(v);
-    int i;
+    size_t at = 0;
 
     if (!c) return NULL;
     DCHECK(start <= end && end <= spell_len(c), "a hole's identity was asked of bytes outside the value's spelling");
-    if (!c->hole_span) return start == 0 && end == spell_len(c) ? concolic_ident_c(v) : NULL;
-    for (i = 0; i < c->hole_n; i++)
-        if ((size_t)c->hole_span[2 * i] == start && (size_t)c->hole_span[2 * i + 1] == end)
-            return concolic_ident_c(c->hole_ref[i]);
-    return NULL;
+    if (!cat_is(c)) return start == 0 && end == spell_len(c) ? concolic_ident_c(v) : NULL;
+    /* Descend into the side whose bytes hold the window, by kept lengths, to the leaf whose bytes it is. */
+    for (;;) {
+        const Concolic *next = NULL;
+
+        for (int i = 0; i < 2; i++) {
+            const Concolic *k = c->cat_val >> i & 1 ? JS_GetConcolicRecord(c->cat_op[i]) : NULL;
+            size_t l = k ? spell_len(k) : strlen(c->cat_lit);
+
+            if (at <= start && end <= at + l) {
+                if (k && !cat_is(k)) return at == start && at + l == end ? concolic_ident_c(c->cat_op[i]) : NULL;
+                next = k;
+                break;
+            }
+            at += l;
+        }
+        if (!next) return NULL;
+        c = next;
+    }
 }
 
 char *concolic_shape_root(JSValueConst v, size_t start, size_t end)
 {
     const Concolic *c = JS_GetConcolicRecord(v);
-    JSValueConst *met;
+    JSValueConst *met = NULL;
+    size_t n = 0, cap = 0, at = 0;
     char *out;
-    int i, n = 0;
 
     DCHECK(c != NULL && start < end && end <= spell_len(c),
            "a shape's root was asked of a value that is not concolic, or of bytes outside its spelling");
-    if (!c->hole_span) {
+    if (!cat_is(c)) {
         out = c->root ? reclaim_strdup(c->root) : NULL;
         CHECK(!c->root || out, "concolic: OOM copying a shape's root");
         return out;
     }
-    met = reclaim_malloc((size_t)(c->hole_n ? c->hole_n : 1) * sizeof *met);
-    CHECK(met, "concolic: OOM collecting the holes a shape's bytes meet");
-    for (i = 0; i < c->hole_n; i++)
-        if ((size_t)c->hole_span[2 * i] < end && start < (size_t)c->hole_span[2 * i + 1]) met[n++] = c->hole_ref[i];
-    out = derived_root_join(met, n);
+    /* The window meets whole operands, whose kept root is the join of their holes', and at most two partly at each
+       depth, which are descended: the cost is the depth, never the holes. */
+    {
+        typedef struct { const Concolic *c; size_t at; } Part;
+        Part *part = NULL;
+        size_t pn = 0, pcap = 0;
+
+#define SHAPE_ROOT_ROOM(arr, len, capv)                                                               \
+        do {                                                                                          \
+            if ((len) == (capv)) {                                                                    \
+                (capv) = (capv) ? 2 * (capv) : 16;                                                    \
+                (arr) = reclaim_realloc((arr), (capv) * sizeof *(arr));                               \
+                CHECK((arr), "concolic: OOM collecting the holes a spelling's bytes meet");           \
+            }                                                                                         \
+        } while (0)
+        SHAPE_ROOT_ROOM(part, pn, pcap);
+        part[pn].c = c;
+        part[pn++].at = 0;
+        while (pn) {
+            Part p = part[--pn];
+
+            at = p.at;
+            for (int i = 0; i < 2; i++) {
+                const Concolic *k = p.c->cat_val >> i & 1 ? JS_GetConcolicRecord(p.c->cat_op[i]) : NULL;
+                size_t l = k ? spell_len(k) : strlen(p.c->cat_lit);
+
+                if (k && at < end && start < at + l) {
+                    if (!cat_is(k) || (start <= at && at + l <= end)) {
+                        SHAPE_ROOT_ROOM(met, n, cap);
+                        met[n++] = p.c->cat_op[i];
+                    } else {
+                        SHAPE_ROOT_ROOM(part, pn, pcap);
+                        part[pn].c = k;
+                        part[pn++].at = at;
+                    }
+                }
+                at += l;
+            }
+        }
+#undef SHAPE_ROOT_ROOM
+        free(part);
+    }
+    out = derived_root_join(met, (int)n);
     free(met);
     return out;
 }
@@ -13596,24 +13680,12 @@ char *concolic_shape_spell(JSValueConst v, unsigned char **mask)
 {
     const Concolic *c = JS_GetConcolicRecord(v);
     size_t n;
-    char *out;
-    int i;
 
     if (!c) { *mask = NULL; return NULL; }
     n = spell_len(c);
-    out = spell_range(c, 0, n);
     *mask = reclaim_calloc(n + 1, 1);
     CHECK(*mask, "concolic: OOM marking which bytes of a spelling an unknown spells");
-    if (!c->hole_span) { memset(*mask, 1, n); return out; }
-    for (i = 0; i < c->hole_n; i++) {
-        int s = c->hole_span[2 * i], e = c->hole_span[2 * i + 1];
-
-        DCHECK(0 <= s && s <= e && (size_t)e <= n && (i == 0 || c->hole_span[2 * i - 1] <= s),
-               "a spelling's hole spans are out of order or outside it — they are composed in operand order by "
-               "hole_spans_concat and nothing else writes them");
-        memset(*mask + s, 1, (size_t)(e - s));
-    }
-    return out;
+    return spell_range(c, 0, n, *mask);
 }
 
 char *concolic_page_prefix(JSValueConst v, size_t *n)
@@ -13622,8 +13694,8 @@ char *concolic_page_prefix(JSValueConst v, size_t *n)
     char *out;
 
     DCHECK(c != NULL, "a page prefix was asked of a value that is not concolic");
-    if (cat_is(c) && c->hole_span) {
-        *n = (size_t)c->hole_span[0];
+    if (cat_is(c)) {
+        *n = c->cat_plen;
         return cat_prefix(c);
     }
     *n = 0;
@@ -13760,8 +13832,6 @@ void concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     if (af) aff_attach(result, af);
     if (string_arm) {
         cat_install(ctx, result, a, b, lit, shape, slen, lead, dig);   /* consumes lead and dig */
-        hole_spans_concat(ctx, result, a, ca ? spell_len(JS_GetConcolicRecord(a)) : strlen(lit), b);
-        hole_classes_concat(result, a, b);
     }
     if (string_arm && hava && havb) pieces_concat(ctx, result, a, ua, b, ub);
     if (string_fixed) len_lo_concat(ctx, result, a, b);
