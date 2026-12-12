@@ -214,6 +214,38 @@ impl<'a> Cbs<'a> {
             && self.data[byte_num] & (1 << bit_num) != 0
     }
 
+    /// CBS_is_valid_asn1_integer: an INTEGER's contents that are minimal (X.690 §8.3.2), and whether the value is
+    /// negative; None for an empty or non-minimal encoding.
+    pub fn is_valid_asn1_integer(&self) -> Option<bool> {
+        match self.data {
+            [] => None,
+            [0x00, second, ..] if second & 0x80 == 0 => None,
+            [0xff, second, ..] if second & 0x80 != 0 => None,
+            [first, ..] => Some(first & 0x80 != 0),
+        }
+    }
+
+    /// CBS_get_ucs2_be: one UCS-2 code unit, which may not be a surrogate (BMPString has none) or otherwise an
+    /// invalid code point.
+    pub fn get_ucs2_be(&mut self) -> Option<char> {
+        let saved = *self;
+        let c = self.get_u16().and_then(|c| valid_code_point(u32::from(c)));
+        if c.is_none() {
+            *self = saved;
+        }
+        c
+    }
+
+    /// CBS_get_utf32_be: one UTF-32 code point, which must be valid.
+    pub fn get_utf32_be(&mut self) -> Option<char> {
+        let saved = *self;
+        let c = self.get_u32().and_then(valid_code_point);
+        if c.is_none() {
+            *self = saved;
+        }
+        c
+    }
+
     /// CBS_is_unsigned_asn1_integer: an INTEGER's contents that are minimal (X.690 §8.3.2) and not negative.
     pub fn is_unsigned_asn1_integer(&self) -> bool {
         match self.data {
@@ -225,13 +257,25 @@ impl<'a> Cbs<'a> {
     }
 }
 
+/// unicode.cc's is_valid_code_point: a Unicode scalar value (Unicode 15.0.0 §3.4 D9, §3.2 C1) that is not a
+/// noncharacter (§3.4 D14): U+FDD0..U+FDEF and the last two of every plane are refused, as BoringSSL's APIs are
+/// meant for open interchange such as ASN.1. CBB_add_utf8 encodes what this accepts as `char` does.
+fn valid_code_point(v: u32) -> Option<char> {
+    if v & 0xfffe == 0xfffe || (0xfdd0..=0xfdef).contains(&v) {
+        return None;
+    }
+    char::from_u32(v)
+}
+
 /// A DER tag as BoringSSL's CBS_ASN1_TAG represents it: the class and constructed bits of the identifier
 /// octet shifted to the top byte, over the tag number.
 pub type Asn1Tag = u32;
 const CBS_ASN1_TAG_SHIFT: u32 = 24;
 const CBS_ASN1_TAG_NUMBER_MASK: u32 = (1 << (5 + CBS_ASN1_TAG_SHIFT)) - 1;
 pub const CBS_ASN1_CONSTRUCTED: Asn1Tag = 0x20 << CBS_ASN1_TAG_SHIFT;
+pub const CBS_ASN1_APPLICATION: Asn1Tag = 0x40 << CBS_ASN1_TAG_SHIFT;
 pub const CBS_ASN1_CONTEXT_SPECIFIC: Asn1Tag = 0x80 << CBS_ASN1_TAG_SHIFT;
+pub const CBS_ASN1_PRIVATE: Asn1Tag = 0xc0 << CBS_ASN1_TAG_SHIFT;
 pub const CBS_ASN1_BOOLEAN: Asn1Tag = 0x1;
 pub const CBS_ASN1_INTEGER: Asn1Tag = 0x2;
 pub const CBS_ASN1_BITSTRING: Asn1Tag = 0x3;
@@ -239,6 +283,8 @@ pub const CBS_ASN1_OCTETSTRING: Asn1Tag = 0x4;
 pub const CBS_ASN1_NULL: Asn1Tag = 0x5;
 pub const CBS_ASN1_OBJECT: Asn1Tag = 0x6;
 pub const CBS_ASN1_SEQUENCE: Asn1Tag = 0x10 | CBS_ASN1_CONSTRUCTED;
+pub const CBS_ASN1_UTCTIME: Asn1Tag = 0x17;
+pub const CBS_ASN1_GENERALIZEDTIME: Asn1Tag = 0x18;
 
 /// A byte string under construction. A length-prefixed child is written through a closure, so its prefix is
 /// filled when the closure returns and no child outlives its parent.

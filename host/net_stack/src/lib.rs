@@ -4,6 +4,7 @@
 //! the socket the zone hands it; every piece of state that outlives a connection is the zone's and arrives with
 //! the send that may use it.
 
+pub mod pki;
 pub mod ssl;
 
 #[cfg(test)]

@@ -63,3 +63,10 @@ path = "fuzz_targets/tls12_renegotiation.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "der_parser"
+path = "fuzz_targets/der_parser.rs"
+test = false
+doc = false
+bench = false
