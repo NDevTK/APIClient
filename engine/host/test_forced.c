@@ -2904,6 +2904,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/colwrap.h"
 #include "fixture/flexcolcb.h"
 #include "fixture/flexcolwrap.h"
+#include "fixture/cqdrive.h"
 #include "fixture/textcontents.h"
 #include "fixture/flexpctratio.h"
 #include "fixture/ioclip.h"
@@ -3996,6 +3997,7 @@ TF_DOCS[] = {
     { "colwrap", HTML_COLWRAP },
     { "flexcolcb", HTML_FLEXCOLCB },
     { "flexcolwrap", HTML_FLEXCOLWRAP },
+    { "cqdrive", HTML_CQDRIVE },
     { "textcontents", HTML_TEXTCONTENTS },
     { "flexpctratio", HTML_FLEXPCTRATIO },
     { "ioclip", HTML_IOCLIP },
@@ -26995,6 +26997,30 @@ TF_UNIT void probes_flexcolwrap(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `cqdrive` document (fixture/cqdrive.h): the img's and span's widths an `@container` rule over a
+   flex item query container gives, the container's width and the animation count; Chrome for Testing
+   155.0.8059.84 gives every value they expect. */
+TF_UNIT void probes_cqdrive(const char *js, Probe *tab, int *n) {
+    static const struct { const char *key, *want, *why; } ROWS[] = {
+        { "w", "50", "the img's style did not take the @container rule its flex item container matches" },
+        { "s", "7", "the span's style did not take the @container rule its flex item container matches" },
+        { "c", "300", "the query container is not its flex line's used main size" },
+        { "n", "0", "getAnimations({ subtree: true }) answered animations the document does not run" },
+    };
+    const char *cd_why = NULL; int cd_tt = !!strstr(js, "\"/api/cqdrive\"");
+    unsigned i;
+
+    fold_row(&cd_tt, &cd_why, cd_tt,
+             "NOT REACHED: there is no /api/cqdrive record, so the document aborted before its fetch; a resting "
+             "step's style ask deferred its query container's width and the step did not drive the question");
+    for (i = 0; i < COUNTOF(ROWS); i++)
+        fold_row(&cd_tt, &cd_why, param_value_is(js, "/api/cqdrive", ROWS[i].key, ROWS[i].want), ROWS[i].why);
+    const Probe rows[] = {
+        { "container-query-drive", cd_tt, "/api/cqdrive", SESS_EXPLORE, cd_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `flexcolcb` document (fixture/flexcolcb.h): a column flex item's block child's clientWidth, its
    border box width and left, and the item's; Chrome for Testing 155.0.8059.84 gives every value they expect. */
 TF_UNIT void probes_flexcolcb(const char *js, Probe *tab, int *n) {
@@ -41989,6 +42015,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_colwrap);
     PROBES_DOC(probes_flexcolcb);
     PROBES_DOC(probes_flexcolwrap);
+    PROBES_DOC(probes_cqdrive);
     PROBES_DOC(probes_textcontents);
     PROBES_DOC(probes_flexpctratio);
     PROBES_DOC(probes_ioclip);
