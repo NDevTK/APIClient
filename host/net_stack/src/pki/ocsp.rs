@@ -823,3 +823,137 @@ pub fn create_ocsp_get_url(
         .replace('=', "%3D");
     Some(format!("{ocsp_responder_url}/{b64_encoded}"))
 }
+
+/// This port's own: two rules ocsp_unittest's files do not reach, over SingleResponses built from
+/// good_response.pem's own CertID and thisUpdate.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pki::test_helpers::{read_test_data_from_pem_file, required};
+
+    /// Mar 5 00:00:00 2017 GMT, ocsp_unittest's verification time.
+    const VERIFY_TIME: i64 = 1488672000;
+
+    /// good_response.pem's certificate and issuer, and its one SingleResponse's CertID and thisUpdate TLVs.
+    struct Fixture {
+        cert: Arc<ParsedCertificate>,
+        issuer: Arc<ParsedCertificate>,
+        cert_id_tlv: Vec<u8>,
+        this_update_tlv: Vec<u8>,
+    }
+
+    fn fixture() -> Fixture {
+        let blocks = read_test_data_from_pem_file(
+            "testdata/ocsp_unittest/good_response.pem",
+            &[
+                required("OCSP RESPONSE"),
+                required("CA CERTIFICATE"),
+                required("CERTIFICATE"),
+            ],
+        );
+        let response = parse_ocsp_response(&blocks["OCSP RESPONSE"]).expect("the response parses");
+        let basic = response.basic.expect("a successful response");
+        let data = parse_ocsp_response_data(basic.data).expect("its ResponseData parses");
+        assert_eq!(data.responses.len(), 1);
+        let mut outer = Parser::new(data.responses[0]);
+        let mut single = outer.read_sequence().expect("a SingleResponse");
+        let cert_id_tlv = single.read_raw_tlv().expect("certID").to_vec();
+        single.read_raw_tlv().expect("certStatus");
+        let this_update_tlv = single.read_raw_tlv().expect("thisUpdate").to_vec();
+        Fixture {
+            cert: ocsp_parse_certificate(&blocks["CERTIFICATE"]).expect("the certificate parses"),
+            issuer: ocsp_parse_certificate(&blocks["CA CERTIFICATE"]).expect("the issuer parses"),
+            cert_id_tlv,
+            this_update_tlv,
+        }
+    }
+
+    /// A SingleResponse with the fixture's CertID and thisUpdate and the CertStatus TLV `status`.
+    fn single_response(f: &Fixture, status: &[u8]) -> Vec<u8> {
+        let mut cbb = Cbb::new();
+        cbb.add_asn1(CBS_ASN1_SEQUENCE, |single| {
+            single.add_bytes(&f.cert_id_tlv);
+            single.add_bytes(status);
+            single.add_bytes(&f.this_update_tlv);
+        })
+        .expect("a small SingleResponse");
+        cbb.into_bytes()
+    }
+
+    /// revoked [1] IMPLICIT RevokedInfo, revoked at thisUpdate, with `reason` as its CRLReason when present.
+    fn revoked(f: &Fixture, reason: Option<u8>) -> Vec<u8> {
+        let mut cbb = Cbb::new();
+        cbb.add_asn1(
+            CBS_ASN1_CONTEXT_SPECIFIC | CBS_ASN1_CONSTRUCTED | 1,
+            |info| {
+                info.add_bytes(&f.this_update_tlv);
+                if let Some(reason) = reason {
+                    info.add_asn1(
+                        CBS_ASN1_CONTEXT_SPECIFIC | CBS_ASN1_CONSTRUCTED,
+                        |explicit| {
+                            explicit.add_asn1(CBS_ASN1_ENUMERATED, |value| value.add_u8(reason))
+                        },
+                    )?;
+                }
+                Ok(())
+            },
+        )
+        .expect("a small RevokedInfo");
+        cbb.into_bytes()
+    }
+
+    /// unknown [2] IMPLICIT NULL.
+    const UNKNOWN: &[u8] = &[0x82, 0x00];
+
+    /// CRLReason 7 is unused (RFC 5280 §5.3.1 Reason Code), so a RevokedInfo naming it does not parse; its
+    /// neighbours do.
+    #[test]
+    fn crl_reason_seven_is_refused() {
+        let f = fixture();
+        let reason = |value| {
+            parse_ocsp_single_response(&single_response(&f, &revoked(&f, Some(value))))
+                .map(|single| single.cert_status.revocation_reason)
+        };
+        assert_eq!(reason(6), Some(Some(RevocationReason::CertificateHold)));
+        assert_eq!(reason(7), None);
+        assert_eq!(reason(8), Some(Some(RevocationReason::RemoveFromCrl)));
+        assert_eq!(reason(11), None);
+    }
+
+    /// Of several up-to-date matching SingleResponses the strictest status wins, Revoked over Unknown, in
+    /// either order.
+    #[test]
+    fn revoked_outranks_an_earlier_unknown() {
+        let f = fixture();
+        let unknown = single_response(&f, UNKNOWN);
+        let revoked = single_response(&f, &revoked(&f, None));
+        for responses in [[&unknown, &revoked], [&revoked, &unknown]] {
+            let data = OcspResponseData {
+                version: 0,
+                responder_id: ResponderId::KeyHash(&[0; SHA_DIGEST_LENGTH]),
+                // Not read when choosing among the SingleResponses.
+                produced_at: GeneralizedTime {
+                    year: 2017,
+                    month: 3,
+                    day: 1,
+                    hours: 0,
+                    minutes: 0,
+                    seconds: 0,
+                },
+                responses: responses.iter().map(|r| r.as_slice()).collect(),
+                extensions: None,
+            };
+            let mut details = OcspVerifyResponseStatus::NotChecked;
+            let status = get_revocation_status_for_cert(
+                &data,
+                &f.cert,
+                &f.issuer,
+                VERIFY_TIME,
+                Some(7 * 24 * 60 * 60),
+                &mut details,
+            );
+            assert_eq!(status, OcspRevocationStatus::Revoked);
+            assert_eq!(details, OcspVerifyResponseStatus::Provided);
+        }
+    }
+}
