@@ -241,6 +241,12 @@ static const CounterStyle *cs_by_name(const char *name)
     return NULL;
 }
 
+bool counter_style_predefined(const char *name)
+{
+    DCHECK(name != NULL, "a predefined counter style was asked about no name");
+    return cs_by_name(name) != NULL;
+}
+
 /* §3.5 "Limiting the counter scope: the range descriptor", `auto` read per system as Blink's RangeContains does
    for the `-internal-` ones. */
 static bool cs_range_contains(const CounterStyle *s, int value)

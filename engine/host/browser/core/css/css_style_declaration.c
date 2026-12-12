@@ -139,6 +139,7 @@
 #include "core/css/css_background_shorthand.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_var.h"   /* css-variables-1 §3's var(), for the parse-time rule below */
+#include "core/css/css_counter_style_descriptors.h"
 #include "core/css/css_view_transition_descriptors.h"
 #include "core/timing/thread_work.h"
 #include "core/css/css_color.h"
@@ -947,6 +948,10 @@ static bool cssd_block_admits(CssomBlockContext context, const char *name, bool 
            flag meaning only for property declarations, and css/css-view-transitions/navigation/
            at-rule-cssom.html pins `navigation: none !important` as a declaration that fails to parse. */
         return !important && css_view_transition_descriptor(name);
+    case CSSOM_BLOCK_COUNTER_STYLE:
+        /* §3's descriptors only, and never with `!important`, which Chrome 155 drops as the view transition
+           rule's arm above does (css17-chrome/cs1). */
+        return !important && css_counter_style_descriptor_of(name) >= 0;
     default:
         DCHECK(context == CSSOM_BLOCK_UNRESTRICTED,
                "a declaration block was collected in a context css_style_declaration.h does not declare — the "
@@ -969,7 +974,8 @@ static bool cssd_block_is_descriptor_body(CssomBlockContext context)
    the question above, which is which value definition the font names take. A macro, because its one reader
    is a DCHECK, which release compiles to an unevaluated operand. */
 #define CSSD_BLOCK_DECLARES_DESCRIPTORS(context_) \
-    (cssd_block_is_descriptor_body(context_) || (context_) == CSSOM_BLOCK_VIEW_TRANSITION)
+    (cssd_block_is_descriptor_body(context_) || (context_) == CSSOM_BLOCK_VIEW_TRANSITION ||                  \
+     (context_) == CSSOM_BLOCK_COUNTER_STYLE)
 
 /* Whether shorthand `name` = `value` leaves its longhands a pending value, resolved at computed-value time:
    a value with an arbitrary substitution function (css-values-5 "Substitution in Shorthand Properties"), or a
@@ -1003,7 +1009,8 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
        the value the page wrote would be gone, and `all: 1` would expand over every property in the registry.
        The name and the value arrive as the page's own spellings (see cssd_decl_take's first arm) and are
        collected verbatim, which is the whole of what this context means. */
-    if (d->context == CSSOM_BLOCK_FEATURE_VALUES || d->context == CSSOM_BLOCK_VIEW_TRANSITION) {
+    if (d->context == CSSOM_BLOCK_FEATURE_VALUES || d->context == CSSOM_BLOCK_VIEW_TRANSITION ||
+        d->context == CSSOM_BLOCK_COUNTER_STYLE) {
         cssd_decls_collect(d, name, value ? cssd_strdup(value) : NULL, important);
         return;
     }
@@ -1139,17 +1146,21 @@ static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text
     }
     name = cssd_decl_name(d);
     if (!name) return false;                       /* lexbor has no id for the property either */
-    /* CSS View Transitions 2 §8.3.1's descriptors, ahead of every property arm: the name is folded as a
-       descriptor name is (ASCII case-insensitively), and the value is the page's own span through the
-       descriptor's grammar, NULL being a declaration that is ignored. */
-    if (context == CSSOM_BLOCK_VIEW_TRANSITION) {
+    /* CSS View Transitions 2 §8.3.1's and css-counter-styles-3 §3's descriptors, ahead of every property arm:
+       the name is folded as a descriptor name is (ASCII case-insensitively), and the value is the page's own
+       span through the descriptor's grammar, NULL being a declaration that is ignored. */
+    if (context == CSSOM_BLOCK_VIEW_TRANSITION || context == CSSOM_BLOCK_COUNTER_STYLE) {
+        bool vt = context == CSSOM_BLOCK_VIEW_TRANSITION;
         char *raw;
         size_t i;
 
         for (i = 0; name[i]; i++)
             if (name[i] >= 'A' && name[i] <= 'Z') name[i] = (char)(name[i] - 'A' + 'a');
-        raw = css_view_transition_descriptor(name) ? cssd_decl_source_value(d, text, len) : NULL;
-        value = raw ? css_view_transition_descriptor_value(name, raw, strlen(raw)) : NULL;
+        raw = (vt ? css_view_transition_descriptor(name) : css_counter_style_descriptor_of(name) >= 0)
+                  ? cssd_decl_source_value(d, text, len) : NULL;
+        value = raw == NULL ? NULL
+              : vt ? css_view_transition_descriptor_value(name, raw, strlen(raw))
+                   : css_counter_style_descriptor_value(name, raw, strlen(raw));
         free(raw);
         if (!value) { free(name); return false; }
         *pname = name;
@@ -2539,6 +2550,8 @@ CssomEmit cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud
                                                         ? CSSOM_BLOCK_FONT_FACE
                                                     : strcmp(out.at_name, "view-transition") == 0
                                                         ? CSSOM_BLOCK_VIEW_TRANSITION
+                                                    : strcmp(out.at_name, "counter-style") == 0
+                                                        ? CSSOM_BLOCK_COUNTER_STYLE
                                                         : CSSOM_BLOCK_UNRESTRICTED);
                 out.block = block ? block : "";
             }

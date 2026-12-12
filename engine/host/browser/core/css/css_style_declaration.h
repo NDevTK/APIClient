@@ -158,6 +158,9 @@ typedef enum {
        value through its own grammar (core/css/css_view_transition_descriptors.h), so an invalid declaration
        is dropped and an earlier valid one of the same name stands. */
     CSSOM_BLOCK_VIEW_TRANSITION,
+    /* css-counter-styles-3 §3's `@counter-style` body: its ten descriptors and nothing else, each value through
+       its own grammar (core/css/css_counter_style_descriptors.h), as CSSOM_BLOCK_VIEW_TRANSITION's are. */
+    CSSOM_BLOCK_COUNTER_STYLE,
 } CssomBlockContext;
 
 /* CSSOM §6.6's SERIALIZE A CSS DECLARATION BLOCK over the text a backing keeps — the declarations that parsing

@@ -28,6 +28,7 @@
 #include "core/layout/layout_job.h"   /* the resting drive a sheet's walk takes its rules from */
 #include "core/css/css_at_rule_prelude.h"
 #include "core/css/container_query.h"
+#include "core/css/css_counter_style_descriptors.h"
 #include "core/css/css_font_family.h"   /* CSS Fonts 4 §6.9.1's `<font-family-name>#` prelude */
 #include "core/css/css_font_feature_values.h"   /* CSS Fonts 4 §12.2's CSSFontFeatureValuesMap */
 #include "core/css/css_nesting.h"
@@ -79,20 +80,16 @@ static int rule_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue 
 enum { RULE_TYPE_STYLE = 1, RULE_TYPE_IMPORT = 3, RULE_TYPE_MEDIA = 4, RULE_TYPE_FONT_FACE = 5,
        RULE_TYPE_PAGE = 6, RULE_TYPE_KEYFRAMES = 7, RULE_TYPE_KEYFRAME = 8, RULE_TYPE_MARGIN = 9,
        RULE_TYPE_NAMESPACE = 10,
+       /* css-counter-styles-3 §9.1 "Extensions to the CSSRule interface": `const unsigned short
+          COUNTER_STYLE_RULE = 11`. */
+       RULE_TYPE_COUNTER_STYLE = 11,
        /* CSS Conditional 3 §7.1 "Extensions to the CSSRule interface" — `const unsigned short SUPPORTS_RULE =
           12`, the number that standard adds to the list CSSOM calls frozen. */
        RULE_TYPE_SUPPORTS = 12,
        /* CSS Fonts 4 §12.2 "The CSSFontFeatureValuesRule interface" — `const unsigned short
           FONT_FEATURE_VALUES_RULE = 14`, its own `partial interface CSSRule`. 13 IS SKIPPED BY THE PLATFORM AND
           NOT BY THIS ENUM: it was CSS Device Adaptation's VIEWPORT_RULE, whose specification was abandoned, so
-          no standard declares that number and inventing it would be a member no browser has.
-          THIS LINE'S NEIGHBOUR USED TO SAY THAT 11 AND 14 WERE "DECLARED as constants below and have no
-          interface behind them, which is why they are not here", and that was TRUE of 14 until this interface
-          landed. It is rewritten rather than deleted because the reading a reader re-derives from CR_CONSTS is
-          exactly that one: 11 (CSS Counter Styles 3 §9.1's COUNTER_STYLE_RULE) is STILL a constant with no
-          interface, so the table below and this enum still disagree about it and must — a number is a
-          HISTORICAL enumeration a page reads off `CSSRule` whether or not the rule is built, which is CSSOM
-          §6.4.2's own arrangement. What changed is which of the two rows is which. */
+          no standard declares that number and inventing it would be a member no browser has. */
        RULE_TYPE_FONT_FEATURE_VALUES = 14,
        /* At and above this, CSSOM §6.4.2's `type` answers 0 — the interfaces its frozen table does not name. */
        RULE_TYPE_UNNUMBERED = 0x100,
@@ -326,6 +323,10 @@ typedef struct CssRuleData {
        where the `@scope` rule has none, and on every rule that is not an `@scope`. (OWNED) */
     JSValue scope_start;
     JSValue scope_end;
+    /* css-counter-styles-3 §9.2's `name`: the rule's <counter-style-name>, case-preserved and settable, JS_NULL
+       on every rule that is not an `@counter-style`. Its descriptors are `block_text`, serialized in the order
+       Blink's cssText writes them. (OWNED) */
+    JSValue counter_style_name;
     uint16_t type;
 } CssRuleData;
 
@@ -338,9 +339,10 @@ enum { PROTO_RULE = 0, PROTO_GROUPING, PROTO_STYLE, PROTO_CONDITION, PROTO_MEDIA
        PROTO_CONTAINER, PROTO_IMPORT, PROTO_NAMESPACE, PROTO_FONT_FACE, PROTO_PAGE, PROTO_MARGIN,
        PROTO_KEYFRAMES, PROTO_KEYFRAME, PROTO_LAYER_BLOCK, PROTO_LAYER_STATEMENT, PROTO_PROPERTY,
        PROTO_STARTING_STYLE, PROTO_FONT_FEATURE_VALUES, PROTO_VIEW_TRANSITION, PROTO_SCOPE,
-       PROTO_NESTED_DECLARATIONS, PROTO_N };
+       PROTO_NESTED_DECLARATIONS, PROTO_COUNTER_STYLE, PROTO_N };
 static JSClassID g_proto_slot[PROTO_N];
-static int g_id_set_font_family = -1;
+static int g_id_set_font_family = -1, g_id_set_counter_style_name = -1;
+static int g_id_set_counter_style[CSS_CS_DESCRIPTOR_N];
 static int g_id_set_selector = -1, g_id_set_page_selector = -1, g_id_set_key_text = -1,
            g_id_set_keyframes_name = -1, g_id_set_css_text = -1, g_id_insert_rule = -1, g_id_delete_rule = -1,
            g_id_append_rule = -1, g_id_kf_delete_rule = -1, g_id_find_rule = -1;
@@ -374,13 +376,14 @@ static const uint16_t RULE_VALS[] = {
     (uint16_t)offsetof(CssRuleData, view_transition_types_text),
     (uint16_t)offsetof(CssRuleData, scope_start),
     (uint16_t)offsetof(CssRuleData, scope_end),
+    (uint16_t)offsetof(CssRuleData, counter_style_name),
 };
 /* The type is the record's only plain field, so a rebuilt record is valid when it is one of the enum's rows. */
 static bool rule_record_valid(const void *rec)
 {
     uint16_t t = ((const CssRuleData *)rec)->type;
 
-    return (t >= RULE_TYPE_STYLE && t <= RULE_TYPE_FONT_FEATURE_VALUES && t != 2 && t != 11 && t != 13) ||
+    return (t >= RULE_TYPE_STYLE && t <= RULE_TYPE_FONT_FEATURE_VALUES && t != 2 && t != 13) ||
            (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_NESTED_DECLARATIONS);
 }
 /* The record crosses a session as its owned values and its type, since it holds no pointer; it is its owner's one
@@ -799,6 +802,7 @@ static JSValue rule_new(JSContext *ctx, int proto_slot, uint16_t type, JSValueCo
     r->view_transition_types_text = JS_NULL;
     r->scope_start = JS_NULL;
     r->scope_end = JS_NULL;
+    r->counter_style_name = JS_NULL;
     JS_SetOpaque(obj, r);
     return obj;
 }
@@ -1442,6 +1446,9 @@ static JSValue view_transition_rule_new(JSContext *ctx, JSValueConst parent_styl
     return obj;
 }
 
+static JSValue counter_style_rule_new(JSContext *ctx, JSValueConst parent_style_sheet, JSValueConst parent_rule,
+                                      const char *prelude, const char *block_text);
+
 /* THE `<custom-property-name>`s AN `@property` AT-RULE DECLARES, as the Array the record holds. It is an Array
    for the reason every other collection on this record is one — it has to park to the IDB cold tier and fork per
    flow, which a malloc'd list of pointers cannot (css_rule.h). It is NOT frozen the way CSS Cascade 5 §8.2's
@@ -2034,6 +2041,16 @@ static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst p
         if (!pr->has_block || pr->prelude[0] || !JS_IsNull(rule_nesting_parent(parent_rule))) return JS_UNDEFINED;
         return view_transition_rule_new(b->ctx, b->sheet, parent_rule, pr->block);
     }
+    /* css-counter-styles-3 §3: `@counter-style <counter-style-name> { <declaration-list> }`, so a rule with no
+       block fails its grammar and CSS Syntax 3 §8 drops it. Inside a style rule it is no nested group rule
+       (CSS Nesting 1 §3.3) and is dropped, as Chrome 155 drops it (css17-chrome/cs3, `nest`). */
+    if (strcmp(at, "counter-style") == 0) {
+        DCHECK(pr->prelude != NULL && (!pr->has_block || pr->block != NULL),
+               "an `@counter-style` rule reached the builder without the prelude or the descriptor block the "
+               "parse reports for every at-rule with a body");
+        if (!pr->has_block || !JS_IsNull(rule_nesting_parent(parent_rule))) return JS_UNDEFINED;
+        return counter_style_rule_new(b->ctx, b->sheet, parent_rule, pr->prelude, pr->block);
+    }
     /* CSS Cascade 5 §2 makes `@import` a STATEMENT at-rule terminated by a semicolon, so `@import url(x) {}` is
        an at-rule whose grammar failed and CSS Syntax DROPS it. It is dropped HERE and not asserted against,
        because the shape reaches this file from the PAGE: lexbor parses an at-rule it does not know as
@@ -2214,9 +2231,6 @@ static const struct {
     const char *where;       /* that declaration's spec, section NUMBER and section TITLE */
 } RULE_UNBUILT[] = {
     /* SORTED BY at-keyword (ASCII), which the DCHECK below re-establishes on every crash. */
-    { "counter-style",      "CSSCounterStyleRule",
-      "CSS Counter Styles 3 §9.2 \"The CSSCounterStyleRule interface\" — whose CSSOM §6.4.2 type number is "
-      "already declared (COUNTER_STYLE_RULE = 11) with no interface behind it" },
     { "font-palette-values","CSSFontPaletteValuesRule",
       "CSS Fonts 4 §12.3 \"The CSSFontPaletteValuesRule interface\"" },
     { "function",           "CSSFunctionRule",
@@ -2245,8 +2259,8 @@ static void rule_unbuilt_fail(const char *name)
     "CSS Cascade 5 §8.1's CSSLayerBlockRule and CSS Cascade 5 §8.2's CSSLayerStatementRule, " \
     "CSS Properties and Values API 1 §6.1's "    \
     "CSSPropertyRule, CSS Fonts 4 §12.2's CSSFontFeatureValuesRule, CSS Transitions 2 §3.3.1's "                  \
-    "CSSStartingStyleRule, CSS View Transitions 2 §8.3.3's CSSViewTransitionRule and CSS Cascade 6 §4.1's "      \
-    "CSSScopeRule are built. The interface to "                                                                  \
+    "CSSStartingStyleRule, CSS View Transitions 2 §8.3.3's CSSViewTransitionRule, CSS Cascade 6 §4.1's "         \
+    "CSSScopeRule and CSS Counter Styles 3 §9.2's CSSCounterStyleRule are built. The interface to "             \
     "build is %s — %s. %s"
 
     static const char ACT_BUILD[] =
@@ -3296,6 +3310,109 @@ static bool font_feature_values_rule_serialize(JSContext *ctx, const CssRuleData
     return true;
 }
 
+/* ---- css-counter-styles-3 §9.2's CSSCounterStyleRule ---------------------------------------------------- */
+
+/* Descriptor `d`'s serialized value in `block` (the rule's `block_text`, or a block a setter is building), or
+   NULL where it declares none. Owned. */
+static char *counter_style_block_value(const char *block, CssCounterStyleDescriptor d)
+{
+    return cssom_declared_descriptor_value(block, strlen(block), css_counter_style_descriptor_name(d),
+                                           CSSOM_BLOCK_COUNTER_STYLE);
+}
+
+static char *counter_style_descriptor_text(JSContext *ctx, const CssRuleData *r, CssCounterStyleDescriptor d)
+{
+    size_t bl = 0;
+    char *block = rule_text_copy(ctx, r->block_text, &bl), *v;
+
+    DCHECK(RULE_TEXT_FIELD_WAS_STRING(ctx, block),
+           "an `@counter-style` rule's descriptor block is not a string; its constructor always writes one");
+    if (!block) return NULL;
+    v = counter_style_block_value(block, d);
+    free(block);
+    return v;
+}
+
+/* The block holding `v[d]` for each descriptor that has one, each `name: value;` in the descriptors' enum
+   order (Blink's cssText order), joined by single spaces. Owned; "" for none. */
+static char *counter_style_block_text(char *const v[CSS_CS_DESCRIPTOR_N])
+{
+    RBuf b = { NULL, 0, 0 };
+    int d;
+
+    rbuf_add(&b, "");
+    for (d = 0; d < CSS_CS_DESCRIPTOR_N; d++) {
+        if (!v[d]) continue;
+        if (b.len) rbuf_add(&b, " ");
+        rbuf_add(&b, css_counter_style_descriptor_name((CssCounterStyleDescriptor)d));
+        rbuf_add(&b, ": ");
+        rbuf_add(&b, v[d]);
+        rbuf_add(&b, ";");
+    }
+    return b.s;
+}
+
+static void counter_style_values_free(char *v[CSS_CS_DESCRIPTOR_N])
+{
+    int d;
+
+    for (d = 0; d < CSS_CS_DESCRIPTOR_N; d++) free(v[d]);
+}
+
+/* css-counter-styles-3 §9.2's CSSCounterStyleRule over the prelude and the descriptor body the parse
+   serialized under CSSOM_BLOCK_COUNTER_STYLE. A prelude outside §3's <counter-style-name> (or naming §3's
+   non-overridable styles) makes the rule invalid and it is dropped; an invalid descriptor was already dropped
+   from the body, which §3 says leaves the rule valid. */
+static JSValue counter_style_rule_new(JSContext *ctx, JSValueConst parent_style_sheet, JSValueConst parent_rule,
+                                      const char *prelude, const char *block_text)
+{
+    char *v[CSS_CS_DESCRIPTOR_N];
+    char *name = css_counter_style_prelude_name(prelude, strlen(prelude), true), *block;
+    JSValue obj;
+    int d;
+
+    if (!name) return JS_UNDEFINED;
+    for (d = 0; d < CSS_CS_DESCRIPTOR_N; d++) v[d] = counter_style_block_value(block_text, (CssCounterStyleDescriptor)d);
+    block = counter_style_block_text(v);
+    counter_style_values_free(v);
+    obj = rule_new(ctx, PROTO_COUNTER_STYLE, RULE_TYPE_COUNTER_STYLE, parent_style_sheet, parent_rule);
+    if (!JS_IsException(obj)) {
+        rule_set(ctx, obj, counter_style_name, JS_NewString(ctx, name));
+        rule_set(ctx, obj, block_text, JS_NewString(ctx, block));
+    }
+    free(name);
+    free(block);
+    return obj;
+}
+
+/* Blink's CSSCounterStyleRule::cssText (css-counter-styles-3 leaves it unspecified): `@counter-style `, the
+   name as an identifier, ` {`, ` name: value;` per declared descriptor in Blink's order, ` }`. */
+static bool counter_style_rule_serialize(JSContext *ctx, const CssRuleData *r, RBuf *out)
+{
+    size_t nl = 0, bl = 0;
+    char *name = rule_text_copy(ctx, r->counter_style_name, &nl);
+    char *block, *piece;
+
+    DCHECK(RULE_TEXT_FIELD_WAS_STRING(ctx, name), "an `@counter-style` rule's name is not a string");
+    if (!name) return false;
+    block = rule_text_copy(ctx, r->block_text, &bl);
+    DCHECK(RULE_TEXT_FIELD_WAS_STRING(ctx, block), "an `@counter-style` rule's descriptor block is not a string");
+    if (!block) { free(name); return false; }
+    rbuf_add(out, "@counter-style ");
+    piece = css_serialize_identifier(name, nl);
+    rbuf_add(out, piece);
+    free(piece);
+    rbuf_add(out, " {");
+    if (bl) {
+        rbuf_add(out, " ");
+        rbuf_add(out, block);
+    }
+    rbuf_add(out, " }");
+    free(name);
+    free(block);
+    return true;
+}
+
 /* CSS Properties and Values API 1 §6.1's `name` — "the custom property name associated with the @property rule" — read
  * out of the LIST CSS Properties and Values API 1 §3 "The @property Rule"'s prelude declares. It is ONE reader because
  * CSS Properties and Values API 1 §6.1's `name` attribute and CSS Properties and Values API 1 §6.1's serialization arm
@@ -3603,6 +3720,7 @@ static bool rule_serialize(JSContext *ctx, JSValueConst rule, RBuf *out)
     case RULE_TYPE_STARTING_STYLE:  return starting_style_rule_serialize(ctx, rule, out);
     case RULE_TYPE_FONT_FEATURE_VALUES: return font_feature_values_rule_serialize(ctx, r, out);
     case RULE_TYPE_VIEW_TRANSITION: return view_transition_rule_serialize(ctx, r, out);
+    case RULE_TYPE_COUNTER_STYLE:   return counter_style_rule_serialize(ctx, r, out);
     case RULE_TYPE_SCOPE:           return scope_rule_serialize(ctx, r, rule, out);
     /* CSS Nesting 1 §6.1: it "serializes as if its declaration block had been serialized directly". */
     case RULE_TYPE_NESTED_DECLARATIONS: {
@@ -3635,7 +3753,9 @@ enum { CR_PARENT_RULE = 0, CR_PARENT_STYLE_SHEET, CR_TYPE, CR_CSS_TEXT, CR_SELEC
           in `FEATURE_MAPS`, so a magic apiece would be six identical bodies whose one difference a table
           already states. The index is carried as `magic - CR_FEATURE_MAP_0`. */
        CR_VIEW_TRANSITION_NAVIGATION, CR_VIEW_TRANSITION_TYPES, CR_SCOPE_START, CR_SCOPE_END,
-       CR_FONT_FAMILY, CR_FEATURE_MAP_0 };
+       /* css-counter-styles-3 §9.2's `name`, and its ten descriptor attributes as `CR_COUNTER_STYLE_0 + d`. */
+       CR_COUNTER_STYLE_NAME, CR_COUNTER_STYLE_0,
+       CR_FONT_FAMILY = CR_COUNTER_STYLE_0 + CSS_CS_DESCRIPTOR_N, CR_FEATURE_MAP_0 };
 
 /* CSSOM §6.4.5's `[SameObject] cssRules` and CSS Animations §6.3.2's, which are one read of one Array. The
    collection is remembered on the record because both are [SameObject], and it SHARES the very Array the
@@ -3989,7 +4109,24 @@ static JSValue js_rule_get(JSContext *ctx, JSValueConst this_val, int magic)
        rule and it was minted with the rule, which is what `css/css-fonts/font-feature-values-sameobject.
        tentative.html` asserts and what makes `css/css-fonts/font-feature-values-map-live.html`'s two handles
        reflect one `set`. */
+    /* css-counter-styles-3 §9.2: `name` "must return ... the serialization of the <counter-style-name>", and
+       each other attribute "the serialization of the associated descriptor ... If the descriptor was not
+       specified in the associated rule, the attribute must return an empty string." */
+    case CR_COUNTER_STYLE_NAME:
+        r = rule_here_typed(ctx, this_val, RULE_TYPE_COUNTER_STYLE, "CSSCounterStyleRule");
+        return r ? JS_DupValue(ctx, r->counter_style_name) : JS_EXCEPTION;
     default:
+        if (magic >= CR_COUNTER_STYLE_0 && magic < CR_COUNTER_STYLE_0 + CSS_CS_DESCRIPTOR_N) {
+            char *v;
+            JSValue out;
+
+            r = rule_here_typed(ctx, this_val, RULE_TYPE_COUNTER_STYLE, "CSSCounterStyleRule");
+            if (!r) return JS_EXCEPTION;
+            v = counter_style_descriptor_text(ctx, r, (CssCounterStyleDescriptor)(magic - CR_COUNTER_STYLE_0));
+            out = JS_NewString(ctx, v ? v : "");
+            free(v);
+            return out;
+        }
         if (magic >= CR_FEATURE_MAP_0) {
             unsigned at = (unsigned)(magic - CR_FEATURE_MAP_0);
 
@@ -4201,6 +4338,140 @@ static JSValue js_rule_set_keyframes_name(JSContext *ctx, JSValueConst this_val,
            "the CSSOMString conversion (and parks on the page's `toString` if there is one) before the body "
            "is entered, so what arrives here is always the converted value");
     rule_set(ctx, this_val, keyframes_name, JS_DupValue(ctx, val));
+    return JS_UNDEFINED;
+}
+
+/* css-counter-styles-3 §9.2's `name` setter: "If the value is an ASCII case-insensitive match for "none" or
+   one of the non-overridable counter styles, do nothing and return. If the value is an ASCII case-insensitive
+   match for any of the predefined counter styles, lowercase it. Replace the associated rule's name with an
+   identifier equal to the value." The value is read as Blink reads it, one <counter-style-name> token with
+   nothing around it, so `a b` and ` x ` do nothing (css17-chrome/cs2). */
+static JSValue js_rule_set_counter_style_name(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
+{
+    const CssRuleData *r = rule_here_typed(ctx, this_val, RULE_TYPE_COUNTER_STYLE, "CSSCounterStyleRule");
+    const char *v;
+    char *name;
+    JSValue text;
+
+    (void)magic;
+    if (!r) return JS_EXCEPTION;
+    v = JS_ToCString(ctx, val);
+    if (!v) return JS_EXCEPTION;
+    name = css_counter_style_prelude_name(v, strlen(v), false);
+    JS_FreeCString(ctx, v);
+    if (!name) return JS_UNDEFINED;
+    text = JS_NewString(ctx, name);
+    free(name);
+    if (JS_IsException(text)) return text;
+    rule_set(ctx, this_val, counter_style_name, text);
+    return JS_UNDEFINED;
+}
+
+/* Blink's CounterStyleSystem for a `system` value: an absent one is §3.1's initial `symbolic`, and every
+   `extends` is one system before its extended style is resolved. */
+static CssCounterStyleSystemKind counter_style_system_of(const char *system)
+{
+    CssCounterStyleValue v;
+    CssCounterStyleSystemKind kind;
+    bool parsed;
+
+    if (!system) return CSS_CS_SYSTEM_SYMBOLIC;
+    parsed = css_counter_style_value_parse(CSS_CS_SYSTEM, system, strlen(system), &v);
+    DCHECKF(parsed, "an `@counter-style` rule's stored `system: %s` is outside its own grammar", system);
+    if (!parsed) return CSS_CS_SYSTEM_SYMBOLIC;
+    kind = v.system;
+    css_counter_style_value_free(&v);
+    return kind;
+}
+
+/* The count of symbols in a stored `symbols` or `additive-symbols` value, -1 where none is declared. */
+static long counter_style_count_of(CssCounterStyleDescriptor d, const char *text)
+{
+    CssCounterStyleValue v;
+    long n;
+    bool parsed;
+
+    if (!text) return -1;
+    parsed = css_counter_style_value_parse(d, text, strlen(text), &v);
+    DCHECKF(parsed, "an `@counter-style` rule's stored `%s: %s` is outside its own grammar",
+            css_counter_style_descriptor_name(d), text);
+    if (!parsed) return -1;
+    n = (long)v.n_symbols;
+    css_counter_style_value_free(&v);
+    return n;
+}
+
+/* Blink's StyleRuleCounterStyle::HasValidSymbols: whether a rule of `system` with these symbol counts defines a
+   counter style (§3.1's per-system minimums, and §3.1.7's "must not contain a symbols or additive-symbols
+   descriptor"). */
+static bool counter_style_symbols_valid(CssCounterStyleSystemKind system, long symbols, long additive)
+{
+    switch (system) {
+    case CSS_CS_SYSTEM_CYCLIC:
+    case CSS_CS_SYSTEM_FIXED:
+    case CSS_CS_SYSTEM_SYMBOLIC:   return symbols >= 1;
+    case CSS_CS_SYSTEM_ALPHABETIC:
+    case CSS_CS_SYSTEM_NUMERIC:    return symbols >= 2;
+    case CSS_CS_SYSTEM_ADDITIVE:   return additive >= 1;
+    case CSS_CS_SYSTEM_EXTENDS:    return symbols < 0 && additive < 0;
+    }
+    DFAILF("counter style system %d is outside the enum", (int)system);
+    return false;
+}
+
+/* css-counter-styles-3 §9.2's descriptor setters: "parse the given value as the descriptor associated with
+   the attribute. If the result is invalid according to the given descriptor's grammar, or would cause the
+   @counter-style rule to not define a counter style, do nothing and abort these steps. ... If the attribute
+   being set is system, and the new value would change the algorithm used, do nothing and abort these steps.
+   ... Set the descriptor to the value." The two checks are Blink's NewValueInvalidOrEqual, which asks the
+   symbol counts of only the `symbols` and `additive-symbols` setters. `magic` is the descriptor. */
+static JSValue js_rule_set_counter_style(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
+{
+    const CssRuleData *r = rule_here_typed(ctx, this_val, RULE_TYPE_COUNTER_STYLE, "CSSCounterStyleRule");
+    CssCounterStyleDescriptor d = (CssCounterStyleDescriptor)magic;
+    char *v[CSS_CS_DESCRIPTOR_N], *block = NULL, *block_now;
+    CssCounterStyleValue nv;
+    const char *s;
+    size_t bl = 0;
+    bool ok = true;
+    int i;
+
+    DCHECKF(magic >= 0 && magic < CSS_CS_DESCRIPTOR_N, "a CSSCounterStyleRule setter ran with descriptor %d",
+            magic);
+    if (!r) return JS_EXCEPTION;
+    s = JS_ToCString(ctx, val);
+    if (!s) return JS_EXCEPTION;
+    ok = css_counter_style_value_parse(d, s, strlen(s), &nv);
+    JS_FreeCString(ctx, s);
+    if (!ok) return JS_UNDEFINED;
+    block_now = rule_text_copy(ctx, r->block_text, &bl);
+    DCHECK(RULE_TEXT_FIELD_WAS_STRING(ctx, block_now), "an `@counter-style` rule's descriptor block is not a string");
+    if (!block_now) { css_counter_style_value_free(&nv); return JS_EXCEPTION; }
+    for (i = 0; i < CSS_CS_DESCRIPTOR_N; i++) v[i] = counter_style_block_value(block_now, (CssCounterStyleDescriptor)i);
+    free(block_now);
+    if (d == CSS_CS_SYSTEM)
+        ok = counter_style_system_of(v[CSS_CS_SYSTEM]) == nv.system;
+    else if (d == CSS_CS_SYMBOLS)
+        ok = counter_style_symbols_valid(counter_style_system_of(v[CSS_CS_SYSTEM]), (long)nv.n_symbols,
+                                         counter_style_count_of(CSS_CS_ADDITIVE_SYMBOLS, v[CSS_CS_ADDITIVE_SYMBOLS]));
+    else if (d == CSS_CS_ADDITIVE_SYMBOLS)
+        ok = counter_style_symbols_valid(counter_style_system_of(v[CSS_CS_SYSTEM]),
+                                         counter_style_count_of(CSS_CS_SYMBOLS, v[CSS_CS_SYMBOLS]), (long)nv.n_symbols);
+    if (ok && !(v[d] && strcmp(v[d], nv.text) == 0)) {
+        free(v[d]);
+        v[d] = nv.text;
+        nv.text = NULL;
+        block = counter_style_block_text(v);
+    }
+    css_counter_style_value_free(&nv);
+    counter_style_values_free(v);
+    if (block) {
+        JSValue text = JS_NewString(ctx, block);
+
+        free(block);
+        if (JS_IsException(text)) return text;
+        rule_set(ctx, this_val, block_text, text);
+    }
     return JS_UNDEFINED;
 }
 
@@ -5109,6 +5380,14 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
        as a same-origin navigation from a document whose last rule says `navigation: auto` revealing the new
        document with a null `PageRevealEvent.viewTransition`. */
     if (r->type == RULE_TYPE_VIEW_TRANSITION) return true;
+    /* An `@counter-style` has no selector: css-counter-styles-3 §3 makes it a counter style available to the
+       document, which reaches an element through counter() and list-style-type below the cascade.
+       Named residual: not covered is §3's author counter style itself — no rule this walk meets reaches
+       core/css/counter_style.c, so a name it defines is unknown there and §2.2 makes it `decimal`. The next
+       diff collects the applying rules here, with their cascade layers, into the author sheet set and resolves
+       a <counter-style-name> through them. Its absence shows as a counter() in a custom style rendering
+       decimal digits. */
+    if (r->type == RULE_TYPE_COUNTER_STYLE) return true;
     /* A CSS Cascade 5 §6.4.4.2 `@layer` STATEMENT CONTRIBUTES ONLY TO THE ORDER, which is the whole of what the
        at-rule is for: CSS Cascade 5 §6.4.1 "Declaring Cascade Layers" lists it as "declaring a named layer
        without assigning any rules", so there is nothing inside it for a selector to match and nothing to emit.
@@ -5587,13 +5866,7 @@ static const struct { const char *name; uint32_t v; } CR_CONSTS[] = {
        and CSSOM §6.4.2's own `type` table lists both numbers, so the two standards agree about them outright. */
     { "KEYFRAMES_RULE", 7 }, { "KEYFRAME_RULE", 8 },
     { "MARGIN_RULE", 9 }, { "NAMESPACE_RULE", 10 },
-    /* CSS Counter Styles 3 §9.1 "Extensions to the CSSRule interface" — its `partial interface CSSRule`, the
-       same shape the two above have. THE NUMBER IS DECLARED WHETHER OR NOT THE RULE IS BUILT, and that is
-       CSSOM §6.4.2's own arrangement rather than a shortcut: the constants are a HISTORICAL enumeration a page reads
-       off `CSSRule`, so `CSSRule.COUNTER_STYLE_RULE` is 11 in a document containing no `@counter-style` at all,
-       exactly as `CHARSET_RULE` is 2 with no CSSCharsetRule interface anywhere in the platform and
-       `SUPPORTS_RULE` is 12 here. What is NOT declared is a rule OBJECT for it — meeting `@counter-style` still
-       reaches rule_unbuilt_fail, which names CSSCounterStyleRule as the thing to build. */
+    /* CSS Counter Styles 3 §9.1 "Extensions to the CSSRule interface" — its `partial interface CSSRule`. */
     { "COUNTER_STYLE_RULE", 11 },
     /* CSS Conditional 3 §7.1's `partial interface CSSRule` — another addition to that same list, and it is here
        because that standard puts it there rather than because a number was needed. */
@@ -5601,11 +5874,7 @@ static const struct { const char *name; uint32_t v; } CR_CONSTS[] = {
     /* CSS Fonts 4 §12.2 "The CSSFontFeatureValuesRule interface" — its `partial interface CSSRule`. 13 is
        skipped by the platform and not by this table: it was CSS Device Adaptation's VIEWPORT_RULE, whose
        specification was abandoned, so no standard declares that number and inventing it would be a member no
-       browser has.
-       THIS ROW NOW HAS AN INTERFACE BEHIND IT, which is what the neighbouring note about COUNTER_STYLE_RULE
-       says is NOT required of a row here: 11 remains a constant a page reads with no CSSCounterStyleRule
-       anywhere, and 14 is the discriminator `rule_legacy_type` maps back. The two are the same table entry with
-       two different states of the tree behind them, which is the arrangement rather than a drift. */
+       browser has. */
     { "FONT_FEATURE_VALUES_RULE", 14 },
 };
 
@@ -5667,12 +5936,20 @@ void css_rule_init(JSContext *ctx)
     RULE_PROTO_SLOT(ctx, PROTO_VIEW_TRANSITION, "CSS View Transitions 2 §8.3.3 CSSViewTransitionRule.prototype");
     RULE_PROTO_SLOT(ctx, PROTO_SCOPE, "CSS Cascade 6 §4.1 CSSScopeRule.prototype");
     RULE_PROTO_SLOT(ctx, PROTO_NESTED_DECLARATIONS, "CSS Nesting 1 §6.1 CSSNestedDeclarations.prototype");
+    RULE_PROTO_SLOT(ctx, PROTO_COUNTER_STYLE, "CSS Counter Styles 3 §9.2 CSSCounterStyleRule.prototype");
     g_id_set_selector = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_selector, 0);
     g_id_set_page_selector = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_page_selector, 0);
     g_id_set_key_text = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_key_text, 0);
     g_id_set_keyframes_name = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_keyframes_name, 0);
     g_id_set_css_text = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_css_text, 0);
     g_id_set_font_family = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_font_family, 0);
+    g_id_set_counter_style_name = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_counter_style_name, 0);
+    {
+        int d;
+
+        for (d = 0; d < CSS_CS_DESCRIPTOR_N; d++)
+            g_id_set_counter_style[d] = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_counter_style, d);
+    }
     {
         /* CSSOM §6.4.5: `unsigned long insertRule(CSSOMString rule, optional unsigned long index = 0)` and
            `undefined deleteRule(unsigned long index)` — the same two shapes CSSOM §6.1.2 declares, because they are
@@ -5705,7 +5982,7 @@ void css_rule_install_proto(JSContext *ctx)
     JSValue base, grouping, style, condition, media, supports, container, import_rule, ns, font_face, page,
             margin;
     JSValue keyframes, keyframe, layer_block, layer_statement, property_rule, starting_style;
-    JSValue font_feature_values, view_transition, scope, nested_declarations;
+    JSValue font_feature_values, view_transition, scope, nested_declarations, counter_style;
 
     DCHECK(g_rule_class != 0, "a realm asked for the rule prototypes before the interfaces existed");
 
@@ -5959,7 +6236,28 @@ void css_rule_install_proto(JSContext *ctx)
     idl_install_accessor(ctx, view_transition, "navigation", js_rule_get, CR_VIEW_TRANSITION_NAVIGATION, -1);
     idl_install_accessor(ctx, view_transition, "types", js_rule_get, CR_VIEW_TRANSITION_TYPES, -1);
 
+    /* css-counter-styles-3 §9.2's CSSCounterStyleRule.prototype — `interface CSSCounterStyleRule : CSSRule`
+       with eleven read-write attributes, installed in the IDL's order. */
+    counter_style = JS_NewObjectProto(ctx, base);
+    CHECK(!JS_IsException(counter_style), "CSSCounterStyleRule.prototype could not be allocated");
+    idl_interface_tag(ctx, counter_style, "CSSCounterStyleRule");
+    idl_install_accessor(ctx, counter_style, "name", js_rule_get, CR_COUNTER_STYLE_NAME, g_id_set_counter_style_name);
+    {
+        static const struct { const char *attr; CssCounterStyleDescriptor d; } ATTRS[] = {
+            { "system", CSS_CS_SYSTEM }, { "symbols", CSS_CS_SYMBOLS },
+            { "additiveSymbols", CSS_CS_ADDITIVE_SYMBOLS }, { "negative", CSS_CS_NEGATIVE },
+            { "prefix", CSS_CS_PREFIX }, { "suffix", CSS_CS_SUFFIX }, { "range", CSS_CS_RANGE },
+            { "pad", CSS_CS_PAD }, { "speakAs", CSS_CS_SPEAK_AS }, { "fallback", CSS_CS_FALLBACK },
+        };
+        unsigned i;
+
+        for (i = 0; i < sizeof ATTRS / sizeof ATTRS[0]; i++)
+            idl_install_accessor(ctx, counter_style, ATTRS[i].attr, js_rule_get, CR_COUNTER_STYLE_0 + (int)ATTRS[i].d,
+                                 g_id_set_counter_style[ATTRS[i].d]);
+    }
+
     /* Each into the realm's own slot, which asserts on its own that this install ran once in this realm. */
+    realm_value_set(ctx, g_proto_slot[PROTO_COUNTER_STYLE], counter_style);
     realm_value_set(ctx, g_proto_slot[PROTO_VIEW_TRANSITION], view_transition);
     realm_value_set(ctx, g_proto_slot[PROTO_SCOPE], scope);
     realm_value_set(ctx, g_proto_slot[PROTO_NESTED_DECLARATIONS], nested_declarations);
@@ -6042,6 +6340,8 @@ void css_rule_install(JSContext *ctx, JSValueConst global)
         { "CSSScopeRule",             PROTO_SCOPE,               1 },
         /* CSS Nesting 1 §6.1 declares `interface CSSNestedDeclarations : CSSRule` — index 0. */
         { "CSSNestedDeclarations",    PROTO_NESTED_DECLARATIONS, 0 },
+        /* css-counter-styles-3 §9.2 declares `interface CSSCounterStyleRule : CSSRule` — index 0. */
+        { "CSSCounterStyleRule",      PROTO_COUNTER_STYLE,       0 },
     };
     JSValue iface[sizeof(IFACES) / sizeof(IFACES[0])];
     unsigned i, n = sizeof(IFACES) / sizeof(IFACES[0]);
