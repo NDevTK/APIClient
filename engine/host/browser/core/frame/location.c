@@ -617,9 +617,11 @@ static JSValue loc_href(JSContext *ctx, UrlRecord *rec)
         if (attacker) {
             parts[i] = loc_component_read(ctx, rec, want_query);
             /* A candidate run answers a mint with the delivered bytes, the attacker's address rather than this
-               one (a verification's unknown carries them as its example), and a world whose path the observed
-               component contradicts holds no example of it. */
+               one (a verification's unknown carries them as its example), a world whose path the observed
+               component contradicts holds no example of it, and one whose string domain proposed the
+               component holds the proposal. */
             observed &= concolic_is(parts[i]) && concolic_example_present(parts[i]) &&
+                        !concolic_example_proposed(parts[i]) &&
                         !concolic_src_delivering(want_query ? LOCATION_QUERY_SRC : LOCATION_FRAGMENT_SRC);
             parts[i] = loc_serialized_component(ctx, parts[i], want_query ? '?' : '#');
         } else {

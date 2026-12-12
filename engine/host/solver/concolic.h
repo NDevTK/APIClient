@@ -319,6 +319,9 @@ typedef enum {
     CONCOLIC_EX_CONTRADICTED    /* an example THIS path's own arm proved wrong */
 } ConcolicExState;
 ConcolicExState concolic_example_state(JSValueConst v);
+/* 1 when `v` is a source's own read whose HELD example is the proposal this path's string domain filed for it
+   (concolic_propose_step): bytes this engine chose, not ones the session observed. */
+int concolic_example_proposed(JSValueConst v);
 /* Gives a freshly minted source the example `undefined`, held: what this session's own read of it answers
    (absent.c's miss, §10.1.8.1 OrdinaryGet step 2.b). Every derivation then computes from it as from any held
    example. Asserts `v` is a concolic holding no example yet. */

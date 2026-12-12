@@ -12827,6 +12827,14 @@ ConcolicExState concolic_example_state(JSValueConst v) {
     return example_state_of(c, &pin);
 }
 
+/* See concolic.h. example_state_of hands back an entry with HELD only from its proposal arm. */
+int concolic_example_proposed(JSValueConst v) {
+    const Concolic *c = JS_GetConcolicRecord(v);
+    const Cons *pin;
+
+    return example_state_of(c, &pin) == CONCOLIC_EX_HELD && pin != NULL;
+}
+
 /* This flow took an arm the value's own example says a real session does not take (see the accessor above for
    the cost, and decide.c for who says so). It shares the map with the pins but is keyed by a
    concolic_ident_compose output rather than a plain source path. The two are disjoint in every spelling this
