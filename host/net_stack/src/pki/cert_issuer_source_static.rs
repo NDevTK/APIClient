@@ -1,8 +1,9 @@
 //! CertIssuerSourceStatic (BoringSSL pki/cert_issuer_source_static.cc): a fixed set of certificates, such as the
 //! intermediates a server sent, answered synchronously by normalized subject.
 //!
-//! Each subject's certificates are a list in insertion order, which is what Chrome's libc++ unordered_multimap
-//! returns for equal keys; the path builder's stable sort keeps that order among equally ranked issuers.
+//! Each subject's certificates are a list in insertion order, which is what Chrome 155's libc++ (97b436da, its
+//! DEPS libcxx_revision) unordered_multimap returns for equal keys; the path builder's stable sort keeps that
+//! order among equally ranked issuers.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

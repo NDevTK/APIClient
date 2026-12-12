@@ -1,9 +1,11 @@
 //! TrustStoreInMemory (BoringSSL pki/trust_store_in_memory.cc): a set of certificates with their trust, the MTC
 //! anchors, and distrusted SPKIs.
 //!
-//! BoringSSL keys its certificates on an unordered_multimap from normalized subject. Chrome builds it with
-//! libc++, whose multimap returns equal keys in insertion order, and the path builder's stable sort keeps that
-//! order among equally ranked issuers; so each subject's entries are a list in insertion order here.
+//! BoringSSL keys its certificates on an unordered_multimap from normalized subject. Chrome 155 builds it with
+//! libc++ at 97b436da (its DEPS libcxx_revision), whose __node_insert_multi_prepare inserts after the last equal
+//! key and whose rehash moves equal runs whole, so equal keys come back in insertion order; the path builder's
+//! stable sort keeps that order among equally ranked issuers. Each subject's entries are a list in insertion
+//! order here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
