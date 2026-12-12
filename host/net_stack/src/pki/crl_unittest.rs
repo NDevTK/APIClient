@@ -12,7 +12,7 @@ use super::parse_certificate::{
 };
 use super::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
 use super::test_helpers::{
-    optional, read_cert_chain_from_file, read_test_data_from_pem_file, required,
+    optional, read_cert_chain_from_file, read_test_data_from_pem_file, read_test_file, required,
 };
 
 const AGE_ONE_WEEK: i64 = 7 * 24 * 60 * 60;
@@ -167,4 +167,29 @@ fn from_file(file_name: &str) -> Vec<String> {
 fn check_crl_from_file() {
     let failures: Vec<String> = TEST_PARAMS.iter().flat_map(|f| from_file(f)).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// This port's own: CheckCRL looks for the CRL's signer only above the target, so a self-issued certificate's
+/// CRL does not cover that certificate. PKITS's trust anchor signs TrustAnchorRootCRL: it covers GoodCACert, the
+/// certificate below the anchor, and is Unknown for the anchor itself as the target.
+#[test]
+fn check_crl_signer_is_above_the_target() {
+    let read = |name: &str| {
+        parse_certificate(&read_test_file(&format!(
+            "testdata/nist-pkits/certs/{name}.crt"
+        )))
+    };
+    let crl = read_test_file("testdata/nist-pkits/crls/TrustAnchorRootCRL.crl");
+    let certs: ParsedCertificateList = vec![read("GoodCACert"), read("TrustAnchorRootCertificate")];
+    let cert_dp = ParsedDistributionPoint::default();
+    // 2011-04-15 00:00:00 UTC, within the CRL's thisUpdate and nextUpdate.
+    const VERIFY_TIME: i64 = 1302825600;
+    assert_eq!(
+        CrlRevocationStatus::Good,
+        check_crl(&crl, &certs, 0, &cert_dp, VERIFY_TIME, None)
+    );
+    assert_eq!(
+        CrlRevocationStatus::Unknown,
+        check_crl(&crl, &certs, 1, &cert_dp, VERIFY_TIME, None)
+    );
 }
