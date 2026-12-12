@@ -440,9 +440,9 @@ impl TrustAnchor {
     }
 }
 
-/// trust_store.cc has no unittest at b780f192; CertificateTrust's debug strings are read by test_helpers'
-/// trust lines, and MTCAnchor is exercised by path_builder_unittest's PathBuilderMTCPlants04Test. These tests
-/// are this port's own.
+/// trust_store.cc has no unittest at b780f192: trust_store_in_memory's and trust_store_collection's unittests
+/// compare ToDebugString results, nothing in pki/ calls FromDebugString, and MTCAnchor is exercised by
+/// path_builder_unittest's PathBuilderMTCPlants04Test. These tests are this port's own.
 #[cfg(test)]
 mod tests {
     use super::*;
