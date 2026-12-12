@@ -11,6 +11,7 @@
 #include <lexbor/html/html.h>   /* lxb_html_tree_node_is — the ELEMENT TYPE test CSS 2.1 §14.2 is stated over */
 
 #include "check.h"
+#include "core/dom/flat_tree.h"
 #include "core/css/css_computed_style.h"
 #include "core/css/css_color.h"
 #include "core/css/css_computed_value.h"
@@ -1429,15 +1430,19 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             continue;
         }
         child = member.node;
-        /* A text node and HTML §15.5.12's label are both runs of text whose box is `parent`. */
+        /* A text node and HTML §15.5.12's label are both runs of text whose box is `parent`. A text's glyphs
+           carry its flat-tree parent (core/layout/text_run.h), which is `parent` unless that parent is spliced
+           out of the box tree, where it is the text's anonymous inline wrapper. */
         if (box_tree_child_is_label(member) || child->type == LXB_DOM_NODE_TYPE_TEXT) {
+            lxb_dom_element_t *own = box_tree_child_is_label(member)
+                                         ? parent : lxb_dom_interface_element(flat_tree_parent(child));
             size_t to = r->cursor;
 
-            while (to < r->n && r->g[to].style == parent) to++;
+            while (to < r->n && r->g[to].style == own) to++;
             size_t from = r->cursor;
 
             if (!bp_decorations(st, r, parent, from, to, false)) return false;
-            while (r->cursor < r->n && r->g[r->cursor].style == parent) {
+            while (r->cursor < r->n && r->g[r->cursor].style == own) {
                 if (!bp_glyph(st, &r->g[r->cursor], r->origin_x, r->origin_y)) return false;
                 r->cursor++;
             }
