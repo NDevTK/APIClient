@@ -136,35 +136,42 @@ void thread_work_analysis_end(ThreadWorkAnalysis *a)
             (unsigned long long)(thread_work_retired_life() - a->retired), (unsigned long long)a->retired);
 }
 
-void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
-{
-    static const uint64_t PER_KIB[THREAD_WORK_N] = {
-        [THREAD_WORK_DECODE] = THREAD_WORK_UNITS_PER_KIB_DECODE,
-        [THREAD_WORK_HTML_PARSE] = THREAD_WORK_UNITS_PER_KIB_HTML,
-        [THREAD_WORK_CSS_PARSE] = THREAD_WORK_UNITS_PER_KIB_CSS,
-        [THREAD_WORK_XML_PARSE] = THREAD_WORK_UNITS_PER_KIB_XML,
-        [THREAD_WORK_CONSTRAINT] = THREAD_WORK_UNITS_PER_KIB_CONSTRAINT,
-        [THREAD_WORK_ORPHAN_WALK] = THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES,
-        [THREAD_WORK_INTL] = THREAD_WORK_UNITS_PER_KIB_INTL,
-        [THREAD_WORK_LAYOUT_BOX] = THREAD_WORK_UNITS_PER_KI_LAYOUT_BOXES,
-        [THREAD_WORK_LAYOUT_LINE] = THREAD_WORK_UNITS_PER_KI_LINE_ITEMS,
-        [THREAD_WORK_SELECTOR_MATCH] = THREAD_WORK_UNITS_PER_KI_SELECTOR_TESTS,
-        [THREAD_WORK_DOM_WALK] = THREAD_WORK_UNITS_PER_KI_DOM_ELEMENTS,
-        [THREAD_WORK_CSSOM_BUILD] = THREAD_WORK_UNITS_PER_KIB_CSSOM,
-        [THREAD_WORK_STYLE_ASK] = THREAD_WORK_UNITS_PER_KI_STYLE_ASKS,
-        [THREAD_WORK_IMAGE_DECODE] = THREAD_WORK_UNITS_PER_KIB_IMAGE_DECODE,
-        [THREAD_WORK_TEXT_SHAPE] = THREAD_WORK_UNITS_PER_KI_TEXT_SHAPE,
-        [THREAD_WORK_STRING_DOMAIN] = THREAD_WORK_UNITS_PER_KI_DOMAIN_WORDS,
-    };
-    uint64_t units;
+/* Each kind's rate in the opcode unit per 1024 of its input. */
+static const uint64_t PER_KIB[THREAD_WORK_N] = {
+    [THREAD_WORK_DECODE] = THREAD_WORK_UNITS_PER_KIB_DECODE,
+    [THREAD_WORK_HTML_PARSE] = THREAD_WORK_UNITS_PER_KIB_HTML,
+    [THREAD_WORK_CSS_PARSE] = THREAD_WORK_UNITS_PER_KIB_CSS,
+    [THREAD_WORK_XML_PARSE] = THREAD_WORK_UNITS_PER_KIB_XML,
+    [THREAD_WORK_CONSTRAINT] = THREAD_WORK_UNITS_PER_KIB_CONSTRAINT,
+    [THREAD_WORK_ORPHAN_WALK] = THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES,
+    [THREAD_WORK_INTL] = THREAD_WORK_UNITS_PER_KIB_INTL,
+    [THREAD_WORK_LAYOUT_BOX] = THREAD_WORK_UNITS_PER_KI_LAYOUT_BOXES,
+    [THREAD_WORK_LAYOUT_LINE] = THREAD_WORK_UNITS_PER_KI_LINE_ITEMS,
+    [THREAD_WORK_SELECTOR_MATCH] = THREAD_WORK_UNITS_PER_KI_SELECTOR_TESTS,
+    [THREAD_WORK_DOM_WALK] = THREAD_WORK_UNITS_PER_KI_DOM_ELEMENTS,
+    [THREAD_WORK_CSSOM_BUILD] = THREAD_WORK_UNITS_PER_KIB_CSSOM,
+    [THREAD_WORK_STYLE_ASK] = THREAD_WORK_UNITS_PER_KI_STYLE_ASKS,
+    [THREAD_WORK_IMAGE_DECODE] = THREAD_WORK_UNITS_PER_KIB_IMAGE_DECODE,
+    [THREAD_WORK_TEXT_SHAPE] = THREAD_WORK_UNITS_PER_KI_TEXT_SHAPE,
+    [THREAD_WORK_STRING_DOMAIN] = THREAD_WORK_UNITS_PER_KI_DOMAIN_WORDS,
+};
 
+uint64_t thread_work_price(ThreadWorkKind kind, uint64_t bytes)
+{
     DCHECK(kind != THREAD_WORK_SCRIPT_PARSE && kind < THREAD_WORK_N,
-           "a charge named script parse or no kind — quickjs's tokenizer charges script parse itself");
+           "a price was asked for script parse or no kind — quickjs's tokenizer prices script parse itself");
     /* Rounded up per call: a step over a non-empty input costs at least the one unit an opcode does, and a
        remainder carried between calls would make one flow's charge depend on the flow that ran before it. Rounding
        down would make every constraint probe under 171 bytes free, and a lookup is one probe per frozen segment. */
+    return (bytes * PER_KIB[kind] + 1023) / 1024;
+}
+
+void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
+{
+    uint64_t units;
+
+    units = thread_work_price(kind, bytes);
     if (APICLIENT_UNPRICED_OPEN()) return;
-    units = (bytes * PER_KIB[kind] + 1023) / 1024;
     /* Each charge offers the host its turn after the work it charges (solver/quantum.h): a residency span retires
        nothing on the flow's clock, so the slice's budget never ends it and only the turn hands the thread back. */
     if (JS_FlowResidencyOpen()) {

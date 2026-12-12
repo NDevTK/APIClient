@@ -9294,10 +9294,12 @@ static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != 
    The walk is the scheduler's search for code to drive, not the page's path, so each stint runs in an analysis
    span and retires nothing on the flow's clock, as a memo answer retires nothing: a member the cold tier rebuilt is
    handed its body by a route and never walks, and the two must reach its moves at the same path work. Its charge
-   still offers the host its turn.
+   offers the host its turn and spends the open slice (`g_slice_walk`), so the take rests at the quantum keeping
+   the reach it has marked so far.
    A body is a candidate only through a closure the flow's own world reaches (engine_world_reach), not one another
    flow's reference keeps alive, so the candidate set is a function of the path. A flow that ran between two stints
    moved its coordinate and may have changed what it reaches, so the take begins again over a new reach. */
+static int64_t g_slice_walk;   /* the open slice's walk work, defined beside `g_slice_work0` */
 static int engine_orphan_take(JSContext *ctx, Flow *f) {
     OrphanTake t = { JS_UNDEFINED, -1, 0, 0 };
     const uint64_t unit = rest_unit_items(REST_UNIT_ORPHAN_ENTRIES);
@@ -9319,6 +9321,7 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
         took = JS_OrphanWalkStep(ctx, f->orphan_walk, unit, &read, engine_orphan_record, &t);
         thread_work_end(&span, THREAD_WORK_ORPHAN_WALK, read);
         thread_work_charge(THREAD_WORK_ORPHAN_WALK, read);
+        g_slice_walk += (int64_t)thread_work_price(THREAD_WORK_ORPHAN_WALK, read);
         thread_work_analysis_end(&search);
         DCHECKF(engine_clock_coord() == f->orphan_walk_coord,
                 "an orphan take's stint moved its flow's path coordinate from %lld to %lld — the stint runs in an "
@@ -11651,6 +11654,15 @@ static int64_t engine_now_ms(void);   /* the wall clock, for the gap census belo
 static int64_t g_service_work = 0;
 /* Where the open slice started on that counter, set at engine_sched_step's quantum_begin(). */
 static int64_t g_slice_work0 = 0;
+/* The orphan walk's priced work in the open slice (engine_orphan_take), reset with `g_slice_work0`. The walk is a
+   pass over the page-grown heap, so it spends the slice and rests at its quantum like any pass; its stints run in
+   an analysis span and retire nothing on the flow's clock, so this is the slice's only record of them.
+   Named residual. Not covered: the walk's units are not on the flow's clock, so they move no path coordinate,
+   service or aging; a routed drive takes its body without walking, and its coordinate must equal its
+   recording's. Next diff builds: the take's charge as a function of the path (its selection read off the reach),
+   carried to the route. Absence shows as: a flow resting inside a long take outranking, slice after slice,
+   flows that ran page code for the same units. */
+static int64_t g_slice_walk = 0;
 
 /* Bank `units` the running flow retired: the instance's counter moves, and the event-loop clock (HTML §8.1.7.3's
    second mover, which asserts a running flow at its origin) moves to the path coordinate they bring it to. */
@@ -11796,7 +11808,7 @@ static void engine_trail_land(JSContext *ctx, Flow *f, int waiting) {
 
 /* The work this slice has banked. The scheduler loop asks it between steps, where the running flow's standing
    count has been banked by the step's close. */
-static int64_t engine_slice_work(void) { return g_service_work - g_slice_work0; }
+static int64_t engine_slice_work(void) { return g_service_work - g_slice_work0 + g_slice_walk; }
 
 /* Is the open slice's budget spent, asked while a flow executes: the banked work plus the running flow's standing
    count (JS_FlowPeekRetiredWork), so the answer is exact at any dispatch. Monotone within a slice. */
@@ -19774,6 +19786,7 @@ int engine_sched_step(void) {
        that decides where the budget is asked, both of which a session resumed from the cold tier also starts
        from. */
     g_slice_work0 = g_service_work;
+    g_slice_walk = 0;
     /* What the host's own time retired between slices (a provide's address parse, a routed record's) is the
        host's and no flow's path: a step's opening finds only what its own switch-in retired. */
     thread_work_note_discarded(JS_FlowTakeRetiredWork());

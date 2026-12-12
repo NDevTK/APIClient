@@ -151,7 +151,7 @@ void thread_work_begin(ThreadWorkSpan *s);
 void thread_work_end(ThreadWorkSpan *s, ThreadWorkKind kind, uint64_t bytes);
 
 /* Charge `bytes` of `kind` (entries and lists for THREAD_WORK_ORPHAN_WALK) to the running flow's clock at the kind's
-   rate per 1024 (rounded down), through the
+   rate per 1024 (rounded up), through the
    interpreter's retired-work count (quickjs.h's JS_FlowRetireWork). Script parse is charged by quickjs's
    tokenizer itself and is not a kind this takes. With no flow running the charge is discarded at the next
    switch-in, as the baseline's work is. Inside an unpriced span (quickjs-unpriced.h: an assert's condition, a
@@ -159,6 +159,8 @@ void thread_work_end(ThreadWorkSpan *s, ThreadWorkKind kind, uint64_t bytes);
    (core/layout/layout_job.c's line items) neither counts nor spends, so a dev build retires the work a release
    build does. */
 void thread_work_charge(ThreadWorkKind kind, uint64_t bytes);
+/* What thread_work_charge would retire for `bytes` of `kind`, charging nothing. */
+uint64_t thread_work_price(ThreadWorkKind kind, uint64_t bytes);
 
 /* A residency span: work that re-derives what the running flow's path already paid for, after RAM pressure shed
    the record that held it (core/layout/layout_job.h's paid keys). While one is open a charge retires nothing on
