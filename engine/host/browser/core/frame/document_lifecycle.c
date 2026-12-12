@@ -183,7 +183,7 @@ static int destroy_a_document_run(JSContext *ctx, JSValueConst proxy, DocumentAb
         /* Step 5's other task queue is the running flow's program sequence (solver/flow.h's `dyn`/`dyn_doc`):
            a row is a task, which §8.1.4.4 "Calling scripts" runs and §4.12.1.1 "Processing model" queues. Step
            2's abort removed this document's unstarted rows in this timeline only, since the destruction is per
-           timeline (engine_unload_document runs it in each member); a started row is a program this flow may be
+           timeline; a started row is a program this flow may be
            suspended inside, which is the flow's own state. Step 4's cleanup steps queue none. */
         DCHECK(flow_programs_unstarted_for_document(flow_running(), document_doc(cctx)) == 0,
                "§7.5.10 step 5 found an unstarted program row of a Document whose step 2 abort removed them all — "
@@ -1275,6 +1275,17 @@ void document_lifecycle_close_traversable(JSContext *ctx)
     descend_enqueue(ctx, proxy, LC_BEFOREUNLOAD, LC_AFTER_UNLOAD);   /* step 2: definitely close, steps 1-3 */
 }
 
+void document_lifecycle_close_top_level(JSContext *ctx)
+{
+    JSValueConst proxy = document_window_proxy(ctx);
+
+    DCHECK(window_proxy_is(proxy) && window_proxy_is_top_level(proxy) && !window_proxy_destroyed(proxy),
+           "the person closed a navigable that is not a live top-level traversable — the zone closes only the "
+           "presented one, whose active document this realm is");
+    if (window_proxy_closing(proxy)) return;      /* close a top-level traversable, step 1 */
+    descend_enqueue(ctx, proxy, LC_BEFOREUNLOAD, LC_AFTER_UNLOAD);   /* step 2: definitely close, steps 1-3 */
+}
+
 void document_lifecycle_destroy_child(JSContext *ctx, JSValueConst proxy)
 {
     DCHECK(window_proxy_is(proxy),
@@ -1303,17 +1314,12 @@ void document_lifecycle_unload_replaced(JSContext *ctx)
            "navigable — §7.5.9 step 6 queues this operation on the OUTGOING document's own relevant global "
            "object, so a realm whose global is not a navigable's WindowProxy is not a document any navigation "
            "can have replaced");
-    /* THE OUTGOING DOCUMENT IS NAMED BY THE ZONE THAT WATCHED THE BROWSER NAVIGATE, so a second replacement of
-       one Document is that zone having lost track of which Document is active in this navigable — and
-       descend_enqueue's own early return for a destroyed navigable would swallow it, leaving a navigation
-       reported and nothing done. It is asserted HERE rather than there because there it is a CORRECT skip (a
-       frame removed inside an ancestor's teardown) and here it cannot be one: a navigable whose active
-       document is already destroyed had no document for this navigation to replace. */
+    /* Asserted here and skipped in descend_enqueue: there a destroyed navigable is a frame removed inside an
+       ancestor's teardown, and here no navigation can have replaced a Document already destroyed. */
     DCHECK(!window_proxy_destroyed(proxy),
-           "a navigation replaced a Document this navigable had ALREADY destroyed — the outgoing document is "
-           "stated by the trusted zone from what the browser did, so this is that zone naming one Document as "
-           "replaced twice, or naming the wrong one; unloading again would enqueue a walk over a subtree that "
-           "is gone and report a destruction that already happened");
+           "a navigation replaced a Document this navigable had already destroyed — the person leaves a presented "
+           "document once, so this is a second leave or a leave of the wrong document; unloading again would "
+           "enqueue a walk over a subtree that is gone");
     descend_enqueue(ctx, proxy, LC_UNLOAD, LC_AFTER_NONE);
 }
 

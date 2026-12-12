@@ -779,10 +779,12 @@ impl EngineProcess {
         self.unit_call(Call::PersonKey(key.clone()))
     }
 
-    /// The person navigated the window's traversable to a document another instance holds: the instance unloads
-    /// the document it presented and is presented no more; between steps, after `qjs_begin`.
-    pub fn qjs_person_leave(&mut self) -> Result<(), EngineFailure> {
-        self.unit_call(Call::PersonLeave)
+    /// The person left the window's traversable: navigated it to a document another instance holds, and the
+    /// instance unloads the document it presented, or closed the window (`closed`), and the instance closes the
+    /// traversable (HTML §7.3.1.6 close a top-level traversable). Either way it is presented no more; between
+    /// steps, after `qjs_begin`.
+    pub fn qjs_person_leave(&mut self, closed: bool) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PersonLeave { closed })
     }
 
     /// The person clicked the instance's document named `doc` at a client point of its viewport, in CSS pixels,

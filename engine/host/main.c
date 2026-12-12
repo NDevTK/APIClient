@@ -1106,40 +1106,6 @@ QJS_EXPORT int qjs_load(void)
     return 0;
 }
 
-/* The document a navigation replaced: the other half of `qjs_join`, one navigation. Only the trusted zone can state
- * it: a navigation the real browser performed leaves no trace in this heap (the outgoing document's scripts are
- * queued, its flows parked, its Window answering), and the browser's document id and `sender.tab.url` are the
- * provenance (SECURITY.md). It is HTML §7.4.6.1 "Updating the traversable"'s deactivate a document for a
- * cross-document navigation, not §7.3.1.6 "Navigable destruction": the navigable survives and only its active
- * Document changes. Both reach §7.5.10 "Destroying documents" through §7.5.9 "Unloading documents"' "if
- * oldDocument's salvageable state is false, then destroy oldDocument", so one machine serves both
- * (core/frame/document_lifecycle.h). The order is `qjs_join` then this, as §7.4.6.1 unloads `displayedDocument`
- * given `targetEntry's document`; the zone checks the order over the table it holds.
- * Nothing is freed here: the replaced realm is released by the collector through quickjs's realm-teardown hook
- * once nothing holds it (a parked flow holds it by counted reference, core/frame/navigable.c), and its tree is
- * this host's until `qjs_teardown`. The incoming document's name does not cross: §7.5.9 step 6 queues on the
- * outgoing document's global, and `newDocument` feeds only unload timing info, which this user agent does not
- * carry (step 3 answers its absence). */
-QJS_EXPORT void qjs_unload(const char *doc_id)
-{
-    uint32_t doc;
-
-    DCHECK(g_begun,
-           "a Document was reported REPLACED to an engine whose frontier was never seeded — §7.5.9's unload is "
-           "a task of every timeline of that document and this instance has none, so the destruction would be "
-           "queued onto nothing");
-    DCHECK(doc_id != NULL && *doc_id,
-           "a Document was reported replaced with no NAME — an instance is an ORIGIN-KEYED AGENT CLUSTER and "
-           "holds one realm per same-origin document, so the name is the whole of what says WHICH of them the "
-           "browser navigated away from");
-    doc = world_doc_intern(doc_id);
-    DCHECK(world_doc_hosted(doc),
-           "a Document this agent does not hold was reported replaced — the trusted zone routes on which "
-           "instance holds which document, so this arrival is at the wrong instance, and unloading anything "
-           "here would destroy a document the browser never navigated away from");
-    engine_unload_document(doc);
-}
-
 /* CSP §4.1.2 "Should request be blocked by Content Security Policy?" for a request to `url` with Fetch §2.2.5
  * destination `destination`, made by document `doc_id`, asked for its answer alone: the Send panel shows the
  * frame's verdict on a request the person composed, and the trusted zone holds no CSP matcher. Nothing is
@@ -1383,14 +1349,16 @@ QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, c
     engine_person_key(&k);
 }
 
-/* The person navigated the window's top-level traversable to a document another instance holds: the document
-   this instance presents is unloaded at its next task boundary and the window presents this instance no more
+/* The person left the window's top-level traversable: navigated it to a document another instance holds
+   (`closed` 0), or closed the window (`closed` 1). The document this instance presents is unloaded, or the
+   traversable closed, at its next task boundary, and the window presents this instance no more
    (engine_person_leave). Host time, between steps, after qjs_begin; the last act the zone hands it. */
-QJS_EXPORT void qjs_person_leave(void)
+QJS_EXPORT void qjs_person_leave(int closed)
 {
     DCHECK(g_begun && g_observed_world, "the person left an instance that does not run the person's world, or "
                                         "before its frontier was seeded");
-    engine_person_leave();
+    CHECKF(closed == 0 || closed == 1, "the zone handed a leave whose closed flag is %d", closed);
+    engine_person_leave(closed != 0);
 }
 
 /* The person resized the window presenting this instance: `lines` are the display's next reading, one

@@ -454,6 +454,8 @@ struct PageView {
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
     /// applied leaves it in place.
     leaving: Option<InstanceId>,
+    /// The instance whose top-level traversable the person's close closed (person_closed), until it ends.
+    closed: Option<InstanceId>,
     /// The person's acts in the page's area, as the window's thread hands them, and those taken from it that no
     /// instance has been handed yet, each with the document it goes to: a click's, as the zone's hit test routed
     /// it, or None for the root's document when it is handed. An act waits while its instance's step is out.
@@ -1281,6 +1283,7 @@ impl Session {
             show,
             root: None,
             leaving: None,
+            closed: None,
             acts,
             owed: VecDeque::new(),
             display_call: 0,
@@ -1501,7 +1504,7 @@ impl Session {
             return;
         }
         self.instances[i].left = true;
-        if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave()) {
+        if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave(false)) {
             self.fail_instance(i, f);
             return;
         }
@@ -1509,6 +1512,51 @@ impl Session {
         if x.state == State::Stalled {
             x.state = State::Running;
         }
+    }
+
+    /// The person closed the window: the user agent closes the top-level traversable it presents (HTML §7.3.1.6
+    /// close a top-level traversable), whose instance, presented no more, ends once the traversable is destroyed.
+    /// The displayed document is the root's, or while a navigation is in flight the one it leaves. Handed once its
+    /// instance's step is back; a web-test verdict's stop is no close of the person's.
+    fn person_closed(&mut self, out: &BTreeMap<u64, usize>) {
+        if !apiclient_sandbox::platform::stop_requested() {
+            return;
+        }
+        let Some(v) = &self.view else {
+            return;
+        };
+        let Some(shown) = v.root.or(v.leaving) else {
+            return;
+        };
+        let i = self.index_of(shown);
+        if out.values().any(|&k| k == i) {
+            return;
+        }
+        let v = self.view.as_mut().expect("tested above");
+        v.root = None;
+        v.leaving = None;
+        v.owed.clear();
+        if self.instances[i].state.ended() || self.instances[i].left {
+            return;
+        }
+        v.closed = Some(shown);
+        self.instances[i].left = true;
+        if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave(true)) {
+            self.fail_instance(i, f);
+        }
+    }
+
+    /// While the person's close is owed or runs, the person's world is not written down: the closed traversable's
+    /// destruction reaches the person's other instances (its child navigables' documents), which a park would
+    /// stop taking it, so they park once the closed instance has ended.
+    fn person_closing(&self) -> bool {
+        apiclient_sandbox::platform::stop_requested()
+            && self.view.as_ref().is_some_and(|v| {
+                v.root
+                    .or(v.leaving)
+                    .or(v.closed)
+                    .is_some_and(|r| !self.instances[self.index_of(r)].state.ended())
+            })
     }
 
     /// Steps every running instance and serves the zone's fetches until no instance runs and no fetch is owed
@@ -1527,7 +1575,9 @@ impl Session {
         let mut held: BTreeMap<u64, (usize, Option<i32>)> = BTreeMap::new();
         loop {
             if self.stopping() {
-                // The person's stop: a resting instance is stepped so it writes its frontier down.
+                // The person's stop: the presented traversable is closed, and a resting instance is stepped so it
+                // writes its frontier down.
+                self.person_closed(&out);
                 self.wake_stalled();
             }
             self.hand_person_acts(&out);
@@ -2022,12 +2072,8 @@ impl Session {
 
     /// The person's navigation of their top-level traversable to `address`, which they typed, reloaded (under a
     /// reload's `cache_mode`) or traversed to, as its session history began it (`id`): its document is seated in
-    /// a new instance once the load ends, as the seed's is. Named residual.
-    /// Not covered:
-    /// the document the person leaves unloaded and destroyed (HTML §7.5.9 Unloading documents, §7.5.10 Destroying
-    /// documents); it rests in its instance, no longer presented, until the session ends. Next diff builds the
-    /// person's instance unloading its document and ending. How its absence would show: one resting engine
-    /// process per navigation the person made, alive until the window closes.
+    /// a new instance once the load ends, as the seed's is. The document the person leaves stays presented as
+    /// `leaving` until then, and is unloaded when the new one is seated (person_left).
     fn navigate_person(&mut self, address: &str, cache_mode: CacheMode, id: NavigationId) {
         let v = self
             .view
@@ -2420,13 +2466,14 @@ impl Session {
             }
         }
         let stopping = self.stopping();
+        let closing = self.person_closing();
         let me = &mut self.instances[i];
         learn(&mut me.process, &self.store.owed(&mut me.reporter))?;
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
         // written down at the next step boundary, whose step answers DONE (main.c's qjs_request_park), and the
         // result is printed as at any end, then the park document (qjs_park_next), which finish keeps in the
         // profile's park store for the next run's qjs_begin.
-        if !me.parking && stopping {
+        if !me.parking && stopping && !(me.observed && closing) {
             me.process.qjs_request_park()?;
             me.parking = true;
         }

@@ -1238,6 +1238,7 @@ typedef struct {
     int32_t delta;                                   /* a traversal */
     uint32_t display_call;                           /* a resize: the display reading it moves to */
     EngineKey key;                                   /* a key, its strings owned */
+    bool closed;                                     /* a leave: the person closed the window */
 } PresentedAct;
 static PresentedAct *g_presented_acts;
 static int g_presented_acts_n, g_presented_acts_cap;
@@ -3616,8 +3617,7 @@ static JSContext *doc_realm_at(uint32_t doc, const char *file, int line)
             break;
         case WP_DOC_NO_NAVIGABLE:
             DFAILF("a document name resolved to no navigable of this timeline, asked at %s:%d — no timeline here "
-                   "opened it, or the caller is at host time with no owner named (engine_unload_document's "
-                   "residual)", file, line);
+                   "opened it, or the caller is at host time", file, line);
             break;
         case WP_DOC_ACTIVE:
             DFAILF("the realm lookup answered NULL for a navigable whose record says its active document is "
@@ -3632,89 +3632,6 @@ static JSContext *doc_realm_at(uint32_t doc, const char *file, int line)
    own pair; the parenthesised parameter keeps the calls inside DCHECK conditions expanding as one expression.
    Nothing takes this entry's address. */
 #define doc_realm(doc_) doc_realm_at((doc_), __FILE__, __LINE__)
-
-/* The flow a queued callback belongs to when the queuer is the user agent: set only inside
-   engine_unload_document's per-flow bracket, the same shape as flow_job_external_begin/_end. Everywhere a
-   program queues the callback the owner is `flow_running()`; the exception is an operation the trusted zone
-   reports between two scheduler steps. There `flow_running()` still names the last switched-in flow
-   (engine_sched_step returns the quantum yield without switching it out, so it can resume byte-identically),
-   and that flow did not cause the callback. The named owner wins because of causation: the host's operation
-   is a task of the flow the bracket names and no other. */
-static Flow *g_enqueue_owner;
-
-/* HTML §7.4.6.1 Updating the traversable's deactivate a document for a cross-document navigation, made a work
- * item of every live timeline of this instance (engine_route's and engine_perform's shape).
- *
- * A destruction is per flow because every piece of it is state a page observes: §7.5.9 fires `pagehide` and
- * `unload` at listeners a script registered (in that flow's delta); "clear window's map of active timers" clears
- * that timeline's timers; §7.5.10 step 6's browsing-context-null writes the WindowProxy record, whose COW
- * capture makes it per flow (document_lifecycle.h). Run in one timeline, every other flow would go on running a
- * document the browser replaced. Nothing runs inside this call: each flow unloads when next scheduled, under its
- * own delta, so two arms' listeners are two suspensions, not one drive to completion.
- *
- * The owner is named rather than current. §7.5.9 and §7.5.10 queue global tasks through JS_EnqueueCallTask, which
- * asks the scheduler for the owning flow, and between steps `flow_running()` is a flow that did not cause this.
- * Declining the hook would put the task on quickjs's global list, which nothing drains; seeding a fresh flow from
- * the baseline would lose the page's listeners. No flow is dropped or paged: a suspended flow keeps its snapshot,
- * §7.5.10 step 5 removes only queued tasks, and the realm is kept alive by references a suspended continuation
- * holds (core/frame/navigable.c's teardown).
- *
- * The incoming document is not an argument: §7.5.9 Unloading documents' unload-a-document-and-its-descendants
- * step 6 queues on the unloaded document's relevant global object (the body asserts it at its step 1), and
- * `newDocument` only feeds the document unload timing info this user agent does not carry (step 3 handles its
- * absence). A cross-origin incoming Document loads into a peer, so it has no realm here; the outgoing one is
- * local by construction. §7.5.10 step 5 does not eat the operation: the unload reaches it from inside its own
- * body (§7.5.9 step 20), after the task left the queue, and the removal is scoped to the destroying timeline
- * (engine_drop_jobs). */
-void engine_unload_document(uint32_t doc)
-{
-    JSContext *dctx;
-    int n, i;
-
-    DCHECK(g_sess_live,
-           "a Document was reported replaced to an instance with no live session — its unload is a task of every "
-           "timeline of that document, and there is no scheduler to run one");
-    DCHECK(world_doc_hosted(doc),
-           "a Document this agent does not hold was reported replaced — the trusted zone named the wrong instance");
-    n = flow_count();
-    DCHECK(n > 0,
-           "a Document was replaced while every timeline of this instance had finished — its unload would run in no "
-           "timeline; keep a replaceable document's flows live, as engine_set_referenced does for a referenced one");
-    for (i = 0; i < n; i++) {
-        Flow *f = flow_at(i);
-
-        if (f->restore) cold_restore_install(g_sess_ctx, f);   /* resident without running anything */
-        if (flow_cold(f)) {
-            DFAIL("a Document was replaced while a member of its agent is cold-resident — the unload is a task the "
-                  "host causes, so no replay of the stub's recipe queues it. Build: the act recorded on the stub at "
-                  "its rest coordinate and queued onto its body where the body takes the stub's standing");
-            continue;
-        }
-        /* The bracket closes on every path because the body has one: anything aborting between these lines
-           aborts the process, so no stale owner can outlive a freed flow. */
-        g_enqueue_owner = f;
-        /* The realm is asked inside the bracket because the answer is the asking timeline's
-           (core/frame/window_proxy.h), not a per-document fact.
-           Named residual. Not covered: the realm answered is the applied delta's, and at host time that is
-           whichever flow the last slice left switched in, so for a navigable whose Document was materialized per
-           flow every iteration asks one timeline's question; `g_enqueue_owner` names the enqueue's owner but
-           cannot read another flow's delta (solver/cow.h offers no read of an unapplied delta). Next diff builds:
-           the enqueue takes the document name and resolves its realm when the task runs
-           (core/frame/document_lifecycle.h's unload entry over a `uint32_t doc`, the subtree walk per flow under
-           its own delta); switching each flow in around the body would be a second scheduler. Absence shows as:
-           doc_realm's NULL partition aborting with this line as the asking site and no flow-time caller on the
-           frame list, for a navigation of an engine-created navigable whose Document only another timeline read
-           through. A host-installed document cannot show it: window_proxy_new_self adopts its realm at the
-           mint, uncaptured. The route to this entry is main.c's qjs_unload, which no host calls yet
-           (host/src/session.rs navigate_person's residual), so no row reaches it until that caller exists. */
-        dctx = doc_realm(doc);
-        document_lifecycle_unload_replaced(dctx);
-        g_enqueue_owner = NULL;
-        /* Askable again, for engine_route's reason: a flow holding its own document's unload and never picked
-           is a destruction that never runs. */
-        flow_clear_host_owed(f);
-    }
-}
 
 const PolicyContainer *engine_document_policy(uint32_t doc)
 {
@@ -6899,15 +6816,14 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
 }
 
 uint64_t engine_flow_timeline(void) {
-    /* A named enqueue owner is the timeline the queued work belongs to (engine_enqueue_job reads it first). */
-    Flow *f = g_enqueue_owner ? g_enqueue_owner : flow_running();
+    Flow *f = flow_running();
 
     if (!f) return 0;
     return ((uint64_t)f->world.session << 48) ^ ((uint64_t)f->world.doc << 32) ^ (uint64_t)f->world.serial;
 }
 
 uint32_t engine_flow_timeline_handle(void) {
-    Flow *f = g_enqueue_owner ? g_enqueue_owner : flow_running();
+    Flow *f = flow_running();
 
     if (!f) return 0;
     DCHECK(f->world.doc == world_local_doc() && f->world.session == world_session() && f->world.serial != 0,
@@ -6917,13 +6833,13 @@ uint32_t engine_flow_timeline_handle(void) {
 }
 
 int engine_flow_timeline_continues(uint32_t handle) {
-    Flow *f = g_enqueue_owner ? g_enqueue_owner : flow_running();
+    Flow *f = flow_running();
 
     return f != NULL && handle != JS_TIMELINE_UNPLACED && flow_continues(f, flow_creation_at(handle));
 }
 
 uint32_t engine_flow_timeline_chain(const uint32_t **chain) {
-    Flow *f = g_enqueue_owner ? g_enqueue_owner : flow_running();
+    Flow *f = flow_running();
 
     return f ? flow_continued_handles(f, chain) : 0;
 }
@@ -9952,10 +9868,15 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         presented_key_free(&c.key);
         break;
     case PRESENTED_LEAVE:
-        /* HTML §7.4.6.1 Updating the traversable's unload of the displayed document: §7.5.9 runs as its queued
-           task; nothing presents this instance any more, so its last timeline finishes once that task has run. */
+        /* The person's navigation away is HTML §7.4.6.1 Updating the traversable's unload of the displayed
+           document; the person's close is §7.3.1.6's close a top-level traversable (beforeunload, unload, destroy).
+           Either runs as queued tasks, and nothing presents this instance any more, so its last timeline finishes
+           once they have run. */
         DCHECK(g_presented_acts_n == 0, "the zone handed a presented instance an act after its person left it");
-        document_lifecycle_unload_replaced(doc);
+        if (c.closed)
+            document_lifecycle_close_top_level(doc);
+        else
+            document_lifecycle_unload_replaced(doc);
         g_presented = 0;
         break;
     case PRESENTED_RESIZE:
@@ -10030,11 +9951,11 @@ void engine_person_key(const EngineKey *k) {
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_KEY, .key = own });
 }
 
-void engine_person_leave(void) {
+void engine_person_leave(bool closed) {
     DCHECK(g_presented && g_sess_live && !g_sess_forking,
            "the person left an instance no window presents, or one whose session ended or forks — the zone hands "
            "the person's acts to the presented instance only");
-    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_LEAVE });
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_LEAVE, .closed = closed });
 }
 
 void engine_person_traverse(int32_t delta) {
@@ -11925,22 +11846,9 @@ static int engine_enqueue_job(JSContext *ctx, JSJobFunc *fn, int argc, JSValueCo
        engine's enum names the values, and declaring the hook with the enum would be a different function pointer
        type (an enum's underlying type is the compiler's choice), so the conversion is here. */
     TaskSource src = (TaskSource)raw_src;
-    /* The owner is named when the user agent is the queuer (g_enqueue_owner, beside the one bracket that sets
-       it); otherwise the callback belongs to the flow whose program queued it. */
-    Flow *f = g_enqueue_owner;
+    /* The callback belongs to the flow whose program queued it. */
+    Flow *f = flow_running();
     g_jobs_q++;
-    if (!f)
-        f = flow_running();
-    else
-        /* Host time is "no slice open", not "no flow running": engine_sched_step returns the quantum yield without
-           switching the running flow out, so it can resume byte-identically, and the stamp stays up across the
-           host's time by design (a yielded flow's COW delta is still applied). The named owner wins by precedence,
-           so the queue reached is the named flow's whatever `flow_running()` says. What would break this is a flow
-           executing while a host-time bracket names an owner, two queuers for one callback, which is the slice
-           being open: the predicate preempt_hook asks and qjs_step asserts on every exit. */
-        DCHECK(!quantum_slice_open(),
-               "a host-time bracket named a queued callback's owner while a slice was open — owners are named only "
-               "between steps, so two queuers claim one callback");
     /* There is no global drain: declining would hand the job to quickjs's global list, which nothing runs, so it
        would be dropped. Every task source comes through here (a window message, a port delivery, a broadcast, a
        timer callback, a custom element reaction), and a dropped one is a handler the page registered and this
@@ -12034,8 +11942,7 @@ static int engine_remove_job(JSTaskHandle handle) {
    whose browsing context is null. The running flow's queue only, for JSJobRemoveHook's reason (quickjs.h): a
    destruction is a fact in the timeline that performed it (an `<iframe>` removed in one arm is still there in the
    other), and §7.5.9 step 6 puts every timeline's unload task on the outgoing document's global, so a sweep would
-   let the first flow reaching step 20 take the others' tasks too. A destruction every timeline performs is fanned
-   out by engine_unload_document, one per flow. */
+   let the first flow reaching step 20 take the others' tasks too. */
 static int engine_drop_jobs(JSContext *ctx) {
     Flow *f = flow_running();
     int dropped;

@@ -1349,8 +1349,8 @@ long    flow_world_commit_rows_written(void);
  *   - its arrival stamp on the clock `dyn_run` shares (g_work_seq), as a checked JS number;
  *   - the routed delivery entry a task from outside the replayed program was made from, else undefined. */
 /* Mutations run inside cow_engine_write_begin/end for pending.h's reason: this is the scheduler's record about a
- * flow, and a routed delivery or engine_unload_document's fan-out pushes onto a queue that is not the running
- * flow's, so a captured delta would restore a dropped job or remove a pushed one at a switch. */
+ * flow, and a routed delivery pushes onto a queue that is not the running flow's, so a captured delta would
+ * restore a dropped job or remove a pushed one at a switch. */
 int  flow_job_pending(const Flow *f);
 /* Every agent's queued jobs together: what the flow still owes, which a park writes and a removal must find zero.
    flow_job_pending and the readers below it answer for the selected agent's queue, the one a step drains. */

@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 23;
+pub const VERSION: u16 = 24;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -192,9 +192,11 @@ pub enum Call {
     PersonTraverse(i32),
     /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
     PersonKey(PersonKey),
-    /// qjs_person_leave: the person navigated the presented traversable to another instance's document; the
-    /// last act an instance is handed; after Begin.
-    PersonLeave,
+    /// qjs_person_leave: the person navigated the presented traversable to another instance's document, or
+    /// closed the window presenting it (`closed`); the last act an instance is handed; after Begin.
+    PersonLeave {
+        closed: bool,
+    },
     /// qjs_apply_view_state: the zone's view state for the presented document, core/frame/view_state.h's
     /// records; after Begin.
     ApplyViewState(Vec<u8>),
@@ -290,7 +292,7 @@ impl Call {
             | Call::PersonClick { .. }
             | Call::PersonTraverse(_)
             | Call::PersonKey(_)
-            | Call::PersonLeave
+            | Call::PersonLeave { .. }
             | Call::ApplyViewState(_)
             | Call::ParkBlobPut(_)
             | Call::RequestPark => AnswerType::Unit,
@@ -775,7 +777,11 @@ impl Call {
                 w.u64(i64::from(*delta) as u64);
                 w.frame()
             }
-            Call::PersonLeave => bare(PERSON_LEAVE),
+            Call::PersonLeave { closed } => {
+                let mut w = Writer::new(PERSON_LEAVE);
+                w.u64(u64::from(*closed));
+                w.frame()
+            }
             Call::PersonKey(k) => {
                 let mut w = Writer::new(PERSON_KEY);
                 w.u8(u8::from(k.pressed));
@@ -1024,7 +1030,13 @@ impl Call {
                 screen_x: f64::from_bits(r.u64()?),
                 screen_y: f64::from_bits(r.u64()?),
             },
-            PERSON_LEAVE => Call::PersonLeave,
+            PERSON_LEAVE => match r.u64()? {
+                0 => Call::PersonLeave { closed: false },
+                1 => Call::PersonLeave { closed: true },
+                v => {
+                    return Err(Malformed(format!("a leave whose closed flag is {v}")));
+                }
+            },
             PERSON_KEY => {
                 let flag = |r: &mut Reader<'_>, what: &str| match r.u8()? {
                     0 => Ok(false),
@@ -1492,7 +1504,8 @@ mod tests {
             Call::SetPopupsAllowed,
             Call::AdoptEnvironment(b"viewport-size 0 1280,720".to_vec()),
             Call::PersonResize(b"viewport-size 1 800,600\nwindow-rect 1 0,0,800,674\n".to_vec()),
-            Call::PersonLeave,
+            Call::PersonLeave { closed: false },
+            Call::PersonLeave { closed: true },
             Call::PersonKey(PersonKey {
                 pressed: true,
                 key: b"q".to_vec(),

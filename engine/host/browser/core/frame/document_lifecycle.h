@@ -94,6 +94,13 @@ extern const IdlStepDecl DOCUMENT_LIFECYCLE_CLOSE_DECL;
    after a close() from an instance with no opener or ancestor link to it. */
 void document_lifecycle_close_traversable(JSContext *ctx);
 
+/* HTML §7.3.1.6 "Navigable destruction"'s close a top-level traversable, performed by the user agent for the
+   person closing the window that presents it ("User agents may destroy a top-level traversable at any time
+   (typically, in response to user requests)"). `ctx` is the traversable's active document's realm. Unlike
+   close(), the person's close does not set is closing, so §7.5.9 fires pagehide before the visibility update,
+   as Chrome 155 does on a ctrl+w (commit message). */
+void document_lifecycle_close_top_level(JSContext *ctx);
+
 /* The three subtree operations: §7.4.2.4's check if unloading is canceled, §7.5.9's unload a document and its
    descendants and §7.5.10's destroy a document and its descendants. Their order indexes the WindowProxy's
    per-operation waits and core/frame/remote_op.c's verbs. */
@@ -113,66 +120,26 @@ void document_lifecycle_peer_subtree(JSContext *ctx, int op);
    the record is another instance's text. */
 void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_world);
 
-/* HTML §7.4.6.1 "Updating the traversable"'s DEACTIVATE A DOCUMENT FOR A CROSS-DOCUMENT NAVIGATION, for the
- * Document a navigation has REPLACED — the entry a NAVIGATION reaches this file through, and it is NOT
- * §7.3.1.6's.
+/* HTML §7.4.6.1 "Updating the traversable"'s deactivate a document for a cross-document navigation, for the
+ * Document the person's navigation away replaced: its one caller is the person's leave, taken as the person's act
+ * at a task boundary of the presented instance's timeline (solver/engine.c's engine_person_act). The person's
+ * world forks nothing, so that one timeline is the document's.
  *
- * §7.3.1.6 "Navigable destruction" destroys a NAVIGABLE: its three algorithms are destroy-a-child-navigable
- * (a container removed), destroy-a-top-level-traversable and close/definitely-close (a tab going away). A
- * navigation destroys no navigable — the navigable is precisely what survives; what changes is which Document
- * is ACTIVE in it. The two meet one step down: §7.4.6.1 calls "unload a document and its descendants", whose
- * per-document body (§7.5.9 "Unloading documents") ends "if oldDocument's salvageable state is false, then
- * destroy oldDocument", which is §7.5.10 "Destroying documents" — the same body §7.3.1.6 reaches by its own
- * route. So ONE machine serves both, and only the ENTRY differs. Naming §7.3.1.6 for a navigation is the
- * failure §Browser-half warns about twice over: it reads as authoritative and sends the reader to a section
- * that defines a different operation over a different object.
+ * It is not §7.3.1.6 "Navigable destruction": a navigation destroys no navigable, only its active Document
+ * changes. The two meet one step down, since §7.5.9 "Unloading documents" ends "if oldDocument's salvageable
+ * state is false, then destroy oldDocument" (§7.5.10 "Destroying documents"), so one machine serves both and
+ * only the entry differs.
  *
- * IT CARRIES NO CONTINUATION, AND THAT IS A FACT ABOUT THIS USER AGENT AND NOT A STEP LEFT OUT. §7.4.6.1 hands
- * the unload `afterPotentialUnloads`, which resumes APPLYING THE HISTORY STEP — populating and activating the
- * incoming Document. Here the REAL BROWSER performed the navigation and the incoming Document was handed to
- * this agent as a realm of its own BEFORE this is called, which is also the standard's own order (§7.4.6.1
- * unloads `displayedDocument` given `targetEntry's document`, so the target's Document exists first). There is
- * no continuation this engine owes, and LC_AFTER_NONE is the whole of it.
+ * No continuation, `pageswap` or `beforeunload`. The incoming Document is seated in another instance by the
+ * zone before this runs, which is §7.4.6.1's own order (it unloads `displayedDocument` given `targetEntry`'s
+ * document), so no afterPotentialUnloads is owed here; §7.4.2.4's check if unloading is canceled runs before
+ * the navigation starts, which is the zone's (host/src/session.rs person_left).
  *
- * NOR `firePageSwapBeforeUnload`, and that one WOULD be a stub if it were faked: §7.4.6.1's `pageswap` is
- * fired at the outgoing document carrying the activation the user agent is ABOUT to perform, and this agent is
- * told about a navigation that has already happened, by a zone that performed none of it.
- *
- * AND NO `beforeunload`. §7.4.2.4's check-if-unloading-is-canceled runs BEFORE a navigation is committed and
- * can CANCEL it; by the time the trusted zone can state that a document was replaced, the browser has
- * committed. Firing it here would offer a page the chance to cancel something that already happened, and would
- * do it with the accumulator js_beforeunload_step names as unbuilt.
- *
- * `ctx` IS THE OUTGOING DOCUMENT'S OWN REALM AND IT IS THE WHOLE INPUT — the navigable is ASKED of it rather
- * than passed beside it, so there is no pair for a caller to get wrong. §7.5.9 "Unloading documents"' "unload
- * a document and its descendants" step 6 queues its global task on `document`'s RELEVANT GLOBAL OBJECT, and
- * `document` there is the Document being unloaded; the per-document body opens by asserting the same fact from
- * the other end — step 1, "Assert: this is running as part of a task queued on oldDocument's relevant agent's
- * event loop". The queue home is therefore a fact about the document being unloaded and about nothing else,
- * which is what makes it statable for EVERY navigation rather than for the ones whose other half is local.
- *
- * §7.5.9's OPTIONAL `newDocument` DOES NOT DECIDE IT, and this entry used to take it for exactly that. Every
- * use the standard makes of `newDocument` is the DOCUMENT UNLOAD TIMING INFO — step 2 creates it, steps 3 and
- * 4 null it out, steps 11 and 13 stamp it, step 22 hands it to the incoming Document — and this user agent
- * carries none of that structure. Step 3 ("If newDocument is not given, then set unloadTimingInfo to null") is
- * the answer for a `newDocument` that is absent, which is what §7.5.9's own descendant walk passes for every
- * child navigable, and step 4 is the answer for one in another EVENT LOOP. An entry that needed the incoming
- * Document's realm could not serve a navigation whose incoming Document belongs to another INSTANCE — an
- * instance is an origin-keyed agent cluster, so a cross-origin incoming Document is a peer's — while the
- * outgoing Document is local by construction, because it is the one this agent has been running.
- *
- * §7.5.10 STEP 5 DOES NOT EAT THIS OPERATION, AND THE REASON IS THE STANDARD'S ORDER RATHER THAN A CHOICE OF
- * REALM. The step removes queued tasks "without running those tasks", and the unload task reaches it from
- * INSIDE its own body (§7.5.9 step 20 destroys the document), by which time it has left the queue. What has to
- * hold beside that is the SCOPE of the removal: it is over the timeline performing the destruction and not
- * over every timeline of the instance, because a sibling flow's copy of this operation belongs to that flow
- * and taking it would leave that timeline running a document the browser replaced. That scope is stated where
- * the removal is (solver/engine.c's job-drop hook).
- *
- * Called once PER TIMELINE — the destruction is state a page observes (`pagehide` and `unload` fire at
- * listeners a script registered, so they live in the COW delta of the flow that ran that script), so
- * solver/engine.h's engine_unload_document is what walks the frontier and this stays the one-navigable
- * operation. */
+ * `ctx` is the outgoing document's realm and the whole input: §7.5.9's unload a document and its descendants
+ * step 6 queues on that document's relevant global object, and the optional newDocument only feeds document
+ * unload timing info, which this user agent does not carry (unload a Document step 3 answers its absence).
+ * §7.5.10 step 5 does not remove this operation: the unload reaches it from inside its own task, which has left
+ * the queue, and the removal is the destroying timeline's only (solver/engine.c's job-drop hook). */
 void document_lifecycle_unload_replaced(JSContext *ctx);
 
 /* The agent's half: registers the lifecycle's step machines with the runtime, and gives the ids back. */

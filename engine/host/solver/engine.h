@@ -430,11 +430,13 @@ typedef struct {
 /* The person's key `k`, copied and queued for the document's next task boundary, where its timeline runs
    core/input/keyboard_event_manager.h's key. Host time, between steps; only for a presented instance (asserted). */
 void engine_person_key(const EngineKey *k);
-/* The person navigated the presented top-level traversable to a document another instance holds: queued for the
-   document's next task boundary, where its timeline unloads the document it leaves (HTML §7.4.6.1's deactivate a
-   document for a cross-document navigation) and the window presents this instance no more, so its last timeline
-   may finish. The last act the zone hands a presented instance. Host time, between steps (asserted). */
-void engine_person_leave(void);
+/* The person left the presented top-level traversable: navigated it to a document another instance holds, or
+   closed the window (`closed`). Queued for the document's next task boundary, where its timeline unloads the
+   document it leaves (HTML §7.4.6.1's deactivate a document for a cross-document navigation) or closes the
+   traversable (§7.3.1.6's close a top-level traversable), and the window presents this instance no more, so its
+   last timeline may finish. The last act the zone hands a presented instance. Host time, between steps
+   (asserted). */
+void engine_person_leave(bool closed);
 /* Whether a peer's reference or a window's presentation keeps this instance's last timeline from finishing. */
 int  engine_held_open(void);
 /* Whether a window presents this instance's top-level traversable (engine_set_presented). */
@@ -942,16 +944,6 @@ char *engine_flow_addressee(JSContext *ctx, struct Flow *f, const char *doc_name
 /* The spelled absence of an addressee: "this flow addresses nobody". It cannot be read as a vector, because
    world.c writes every head as `<name>:<generation>:<serial>` and this has no colon. */
 #define ENGINE_ADDRESSEE_NONE "-"
-
-/* Inbound from the browser: document `doc` is no longer its navigable's active document, because the real
-   browser navigated that navigable. This is HTML §7.4.6.1 "Updating the traversable"'s deactivate a document
-   for a cross-document navigation, not §7.3.1.6 "Navigable destruction"; the two meet at §7.5.9/§7.5.10, so
-   one machine serves both (core/frame/document_lifecycle.h). It is attached to every live timeline, because the
-   `pagehide`/`unload` listeners, active timers and browsing context belong to the timeline that made them.
-   Nothing runs here and no flow is dropped. The incoming document is not taken: §7.5.9 "Unloading documents"
-   step 6 queues on the outgoing document's global, and `newDocument` only feeds unload timing info this user
-   agent does not carry; a cross-origin incoming document is a peer instance's anyway. */
-void engine_unload_document(uint32_t doc);
 
 /* The HTML §7.1.7 policy container of document `doc`, which this instance must host, read at host time for a
    question the trusted zone asks about it (main.c's qjs_check_request_policy). A document's container is the

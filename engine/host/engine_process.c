@@ -25,7 +25,7 @@
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 23
+#define ACEP_VERSION 24
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -710,7 +710,14 @@ int engine_process_main(void)
             answer_unit();
             break;
         }
-        case K_PERSON_LEAVE: qjs_person_leave(); answer_unit(); break;
+        case K_PERSON_LEAVE: {
+            uint64_t closed = take_u64(&c, "whether the person closed the window");
+
+            CHECKF(closed <= 1, "the zone handed a leave whose closed flag is %llu", (unsigned long long)closed);
+            qjs_person_leave((int)closed);
+            answer_unit();
+            break;
+        }
         case K_APPLY_VIEW_STATE: qjs_apply_view_state(take_str(&c, "view-state records")); answer_unit(); break;
         case K_PERSON_HIT_INTENT: answer_string(qjs_person_hit_intent(), "qjs_person_hit_intent"); break;
         case K_PERSON_RESIZE:

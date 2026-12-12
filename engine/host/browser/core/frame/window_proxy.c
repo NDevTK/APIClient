@@ -1016,8 +1016,7 @@ void window_proxy_navigate(JSContext *ctx, JSValueConst proxy, JSContext *realm,
        inside a slice or its performer is the defect. A `flow_running() == NULL ||` exemption would be wrong: the
        scheduler leaves that stamp up across the host boundary, so a NULL test is not this question, though
        `flow_programs_unstarted_for_document` needing a `Flow *` invites it. If this assert fires, a navigation
-       reached here at host time, a larger finding than the rows; `engine_unload_document`'s residual names that
-       population for a different lookup. */
+       reached here at host time, a larger finding than the rows. */
     DCHECK(quantum_slice_open(),
            "a navigable was NAVIGATED at host time — §7.4.2.2 replaces a navigable's active document, which is "
            "state a page observes, so it runs inside a flow's slice and under that flow's own delta. A caller "

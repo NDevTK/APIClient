@@ -58,7 +58,7 @@ QJS_EXPORT void qjs_person_traverse(int delta);
 QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, const char *text, int location,
                                int key_code, int modifiers, int repeat);
 /* The person navigated the presenting window to another instance's document (main.c). */
-QJS_EXPORT void qjs_person_leave(void);
+QJS_EXPORT void qjs_person_leave(int closed);
 /* The person resized the presenting window: the display reading's lines; answers "" or why they are refused. */
 QJS_EXPORT const char *qjs_person_resize(const char *lines);
 /* The zone's view state for the presented document, core/frame/view_state.h's records; between steps (main.c). */
@@ -95,7 +95,6 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
 /* qjs_init returns with the root document's load begun; this fills it a work quantum per call, answering 1
    while bytes remain and 0 once the document is installed. Nothing else of the instance is called between. */
 QJS_EXPORT int qjs_load(void);
-QJS_EXPORT void qjs_unload(const char *doc_id);
 QJS_EXPORT const char *qjs_check_request_policy(const char *doc_id, const char *url, const char *destination);
 QJS_EXPORT const char *qjs_referrer_policy(const char *doc_id);
 QJS_EXPORT unsigned qjs_bundle_id(void);
