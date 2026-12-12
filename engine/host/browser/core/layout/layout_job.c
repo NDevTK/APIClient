@@ -751,6 +751,11 @@ static bool lj_quota_spent(const LayoutJob *job)
     return job->resting && job->drives == 1 && lj_allowance_spent(job);
 }
 
+bool layout_job_allowance_spent(void)
+{
+    return lj_quota_spent(lj_current());
+}
+
 /* An allowance is about to be taken from the innermost resting drive. A take is engine work: no assert's
    condition and no dev-only region makes one, since its count would move a dev build's rests alone. A dev
    region that lays out (a second derivation) opens a nested drive, under which nothing is taken. */
@@ -982,6 +987,12 @@ void layout_job_drive_end(LayoutJobDrive *d)
     LayoutJob *job = d->job;
 
     DCHECK(job == lj_current(), "a drive was ended under a job other than the one it began on");
+    /* A resting drive computes what its activation deferred before its step rests, up to the allowance, so no
+       step rests over a question nothing drives; the step's next activation asks again over the answers. */
+    if (d->rests) (void)block_flow_drive_deferred(d);
+    DCHECKF(!d->rests || job->n == job->base || lj_allowance_spent(job),
+            "a resting drive ended with %zu questions suspended and every allowance unspent, so its step would "
+            "rest over a deferral nothing computes", job->n - job->base);
     DCHECKF((d->rests ? lj_all_suspended(job) : job->n == job->base) && job->nest == 0,
             "a drive ended with %zu entries above its mark and %u bodies computing — a drive returns only "
             "after its own walk answered, which leaves nothing it deferred, and a resting drive leaves only "

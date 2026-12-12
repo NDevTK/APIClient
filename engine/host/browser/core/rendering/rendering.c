@@ -32,7 +32,6 @@
 #include "core/dom/render_blocking.h"
 #include "core/dom/scroll_events.h"
 #include "core/intersection_observer/intersection_observer.h"
-#include "core/layout/block_flow.h"   /* the drive that computes what the root's style ask defers */
 #include "core/layout/layout_job.h"   /* the job step 22's paint asks its layout on */
 #include "core/paint/document_paint.h"
 #include "core/paint/painted_frame.h"
@@ -327,13 +326,7 @@ static int ur_paint_root_style_ask(JSContext *ctx, JSUpdateRendering *s, JSConte
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(u->job);
     layout_job_drive_begin_resting(&d);
-    done = false;
-    while (!done && block_flow_drive_deferred(&d)) {
-        done = cssom_style_ask(lxb_dom_interface_element(root));
-        DCHECK(done || layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
-               "the root's style ask answered \"not yet\" with no question suspended and no allowance spent, so "
-               "the next activation would ask the same thing over the same state for ever");
-    }
+    done = cssom_style_ask(lxb_dom_interface_element(root));
     layout_job_drive_end(&d);
     layout_job_leave(u->job);
     rest_unit_end();

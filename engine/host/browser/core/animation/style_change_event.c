@@ -7,7 +7,6 @@
 #include "core/animation/style_change_event.h"
 #include "core/css/css_style_declaration.h"
 #include "core/dom/named_walk.h"
-#include "core/layout/block_flow.h"   /* the drive that computes what a style ask defers */
 #include "core/layout/layout_job.h"
 #include "core/timing/thread_work.h"
 #include "solver/rest_unit.h"
@@ -70,19 +69,15 @@ int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(w->job);
     layout_job_drive_begin_resting(&d);
-    /* A style ask parks an author match when an allowance is spent, or leaves a query container's extent
-       (CSS Conditional 5 §5.4) suspended, which the drive computes before the element is asked again. */
-    while (w->cursor != NULL && block_flow_drive_deferred(&d)) {
+    while (w->cursor != NULL) {
         if (!walk_style_ask(w->cursor)) {
-            DCHECK(layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
-                   "a style change event's style ask answered \"not yet\" with no question suspended and no "
-                   "allowance spent, so its next activation would ask the same thing over the same state for ever");
-            continue;
+            break;
         }
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
         css_animations_update(lxb_dom_interface_element(w->cursor));
         g_elements++;
         w->cursor = w->subtree ? named_walk_successor(w->cursor, w->root) : NULL;
+        if (layout_job_drive_spent(&d)) break;
     }
     layout_job_drive_end(&d);
     layout_job_leave(w->job);

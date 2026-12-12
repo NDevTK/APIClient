@@ -4197,13 +4197,12 @@ static CssAuthorSheets *cssd_sheets_ask(lxb_dom_element_t *el)
     return sheets;
 }
 
-bool cssom_style_ask(lxb_dom_element_t *el)
+/* `el`'s style under the resting drive: false when a build parked on a spent allowance, or when a query
+   container's extent (CSS Conditional 5 §5.4) left a layout question suspended for the drive's end. */
+static bool cssd_style_ask(lxb_dom_element_t *el)
 {
-    CssAuthorSheets *sheets;
+    CssAuthorSheets *sheets = cssd_sheets_ask(el);
 
-    DCHECK(el != NULL, "an element's style was asked for no element");
-    if (!layout_job_rests_innermost()) return true;
-    sheets = cssd_sheets_ask(el);
     if (sheets == NULL) return false;
     /* The query containers a CSS Conditional 5 §5.4 condition reads, asked before this collection begins. */
     if (css_author_sheets_container_queries(sheets)) {
@@ -4212,6 +4211,19 @@ bool cssom_style_ask(lxb_dom_element_t *el)
         g_collecting_sheets = true;
     }
     return cssd_match_ask(el, sheets);
+}
+
+bool cssom_style_ask(lxb_dom_element_t *el)
+{
+    bool ready;
+
+    DCHECK(el != NULL, "an element's style was asked for no element");
+    if (!layout_job_rests_innermost()) return true;
+    ready = cssd_style_ask(el);
+    DCHECK(ready || layout_job_allowance_spent() || layout_job_deferred(),
+           "an element's style answered \"not yet\" with no question suspended and no allowance spent, so its "
+           "step's next activation would ask the same thing over the same state for ever");
+    return ready;
 }
 
 bool cssom_match_ask(lxb_dom_element_t *el)
@@ -5400,15 +5412,12 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
     layout_job_drive_begin_resting(&d);
-    matched = element_view_box_tests_drive(lxb_dom_interface_node(el), &d);
+    matched = element_view_box_tests_ask(lxb_dom_interface_node(el));
     /* §7.2's obj: a pseudo-element's record is the job's, so it is named again on every activation. */
     if (pseudo != 0) {
         el = css_cascade_pass_pseudo_element(el, (lxb_css_selector_pseudo_element_id_t)pseudo);
         matched = matched && cssom_match_ask(el);
     }
-    DCHECK(matched || layout_job_drive_spent(&d),
-           "CSSOM §9's resolved value parked an author match with the drive's allowance unspent, so its next "
-           "activation would ask the same thing over the same state for ever");
     while (matched && block_flow_drive_deferred(&d)) {
         if (css_resolved_ask(el, name)) {
             done = true;

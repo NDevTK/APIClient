@@ -266,10 +266,15 @@ void layout_job_drive_end(LayoutJobDrive *d);
    rest_unit_items(REST_UNIT_LAYOUT_ELEMENT_SCAN) elements, taken its rest_unit_items(REST_UNIT_LAYOUT_LINE_ITEMS)
    line box items, derived its rest_unit_items(REST_UNIT_LAYOUT_LINE_METRICS) box metrics, tested its
    rest_unit_items(REST_UNIT_CASCADE_RULES) style rules or emitted its rest_unit_items(REST_UNIT_CASCADE_EMITS)
-   rules; `end` on a resting drive
-   leaves suspended entries in place for the next activation and asserts none is computing. */
+   rules; `end` on a resting drive first computes the questions left suspended (block_flow_drive_deferred) until
+   none is left or an allowance is spent, leaves the rest in place for the next activation, and asserts none is
+   computing. So an ask under a resting drive answers "not yet" by suspending a question or by spending an
+   allowance, and its step rests either way. */
 void layout_job_drive_begin_resting(LayoutJobDrive *d);
 bool layout_job_drive_spent(const LayoutJobDrive *d);
+/* Whether the innermost drive is a resting one whose allowance is spent: the one condition, besides a suspended
+   question (layout_job_deferred), under which an ask under it answers "not yet". */
+bool layout_job_allowance_spent(void);
 /* Whether a question is left suspended above the drive's mark: what an ask that answered "not yet" leaves
    when the drive's allowances are not what stopped it. */
 bool layout_job_drive_pending(const LayoutJobDrive *d);

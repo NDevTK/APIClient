@@ -1549,7 +1549,7 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
             rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
             layout_job_enter(s->job);
             layout_job_drive_begin_resting(&d);
-            matched = element_view_box_tests_drive(n, &d);
+            matched = element_view_box_tests_ask(n);
             layout_job_drive_end(&d);
             rest_unit_end();
             if (matched) has_box = element_view_has_box(n);
