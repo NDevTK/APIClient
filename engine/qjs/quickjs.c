@@ -27023,6 +27023,7 @@ typedef struct JSStrRecv {
     JSValue result;       /* DONE (owned) */
     int64_t idx, idx2;
     double dpos;
+    double count;         /* repeat's coerced count, a Number so +∞ stays apart from a finite count */
 } JSStrRecv;
 
 /* 22.1.2.4 String.raw: a tagged template's `raw` object is an ORDINARY object the page hands over, so its

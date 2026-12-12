@@ -1351,7 +1351,7 @@ static int js_str_recv_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         case STRRECV_REPEAT:
             /* The Number, not a saturated int64: repeat's step 5 tells +∞ from a finite count, which an int64
                cannot hold apart. */
-            r = step_todouble_run(ctx, &s->hdr, step_arg(&s->hdr, 0), cb_result, &s->dpos, out_cb, out_argc);
+            r = step_todouble_run(ctx, &s->hdr, step_arg(&s->hdr, 0), cb_result, &s->count, out_cb, out_argc);
             cb_result = JS_UNDEFINED;
             if (r) return r < 0 ? -1 : r;
             break;
@@ -1546,7 +1546,7 @@ static int js_str_recv_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            Number, step 5 refuses n < 0 and n = +∞, and steps 6-7 build n copies, so the empty String repeats a
            finite count of any size to itself. Only the coercion is the page's code. */
         StringBuffer rb_s, *rb = &rb_s;
-        double n = isnan(s->dpos) ? 0 : trunc(s->dpos);
+        double n = isnan(s->count) ? 0 : trunc(s->count);
         int64_t cnt;
         if (n < 0 || isinf(n))
             return JS_ThrowRangeError(ctx, "invalid repeat count"), -1;
