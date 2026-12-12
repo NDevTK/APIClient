@@ -117,6 +117,8 @@ pub enum Reason {
     SECOND_SERVERHELLO_VERSION_MISMATCH,
     SERVER_CERT_CHANGED,
     SERVER_ECHOED_INVALID_SESSION_ID,
+    /// SSL_set_tlsext_host_name's refusal of an empty server name or one over 255 bytes.
+    SSL3_EXT_INVALID_SERVERNAME,
     TLS13_DOWNGRADE,
     TOO_MANY_EMPTY_FRAGMENTS,
     TOO_MANY_KEY_UPDATES,

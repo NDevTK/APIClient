@@ -111,11 +111,28 @@ pub struct Ssl {
     new_sessions: Vec<SslSession>,
 }
 
+/// TLSEXT_MAXLEN_host_name (include/openssl/tls1.h at b780f192).
+const TLSEXT_MAXLEN_HOST_NAME: usize = 255;
+
+/// SSL_set_tlsext_host_name (ssl/ssl_lib.cc at b780f192): an empty name or one longer than
+/// TLSEXT_MAXLEN_host_name is refused with SSL_R_SSL3_EXT_INVALID_SERVERNAME.
+fn ssl_set_tlsext_host_name(name: &str) -> Result<(), SslError> {
+    if name.is_empty() || name.len() > TLSEXT_MAXLEN_HOST_NAME {
+        return Err(SslError::no_alert(Reason::SSL3_EXT_INVALID_SERVERNAME));
+    }
+    Ok(())
+}
+
 impl Ssl {
-    /// SSL_new and SSL_set_connect_state for a connection to `host`, with its ClientHello built at once
-    /// (do_start_connect) from `rng` and `current_time`, which the connection keeps for every later random
-    /// draw and clock read. A host too long for server_name fails as ssl_write_client_hello does, with no
-    /// alert, and no connection is made.
+    /// SSL_new, SSL_set_tlsext_host_name for a `host` that is not an IP literal, and SSL_set_connect_state,
+    /// with the ClientHello built at once (do_start_connect) from `rng` and `current_time`, which the
+    /// connection keeps for every later random draw and clock read. A server name refused, or a hello too
+    /// long for its prefixes, fails with no alert, and no connection is made.
+    ///
+    /// Named residual. Not covered: SSLClientSocketImpl::Init's mapping of the server name's refusal to
+    /// ERR_UNEXPECTED (net/socket/ssl_client_socket_impl.cc:700 at 155.0.8059.84). Next diff: the network
+    /// process's TLS socket, which maps this stack's errors to net errors. Its absence shows as that refusal
+    /// reaching the caller as an SslError reason, where Chrome reports a net error.
     pub fn connect(
         host: &str,
         context: SslContextConfig,
@@ -124,6 +141,9 @@ impl Ssl {
         mut rng: Box<dyn CryptoRng + Send>,
         mut current_time: CurrentTimeCb,
     ) -> Result<Self, SslError> {
+        if host.parse::<std::net::IpAddr>().is_err() {
+            ssl_set_tlsext_host_name(host)?;
+        }
         let hello = client_hello(
             host,
             &context,
@@ -983,19 +1003,31 @@ mod tests {
     /// Chrome's own hello through a HelloRetryRequest for P-256 with a cookie: the second ClientHello keeps the
     /// random, session ID and extension order, shares only P-256 with no GREASE share, and echoes the cookie;
     /// then ALPN h2 and ALPS are negotiated, so the client's second flight carries its EncryptedExtensions.
-    /// A host too long for server_name fails SSL_connect's first write with no alert and the overflow reason
-    /// (CBB_flush's ERR_R_OVERFLOW), before anything is sent.
-    #[test]
-    fn connect_refuses_a_hello_too_long() {
-        let refused = Ssl::connect(
-            &"a".repeat(1 << 16),
+    fn connect_to(host: &str) -> Result<Ssl, SslError> {
+        Ssl::connect(
+            host,
             SslContextConfig::chrome(),
             SslConfig::https(),
             Platform { aes_hardware: true },
             rng(),
             crate::ssl::test_clock(),
-        );
-        assert_eq!(refused.err(), Some(SslError::no_alert(Reason::OVERFLOW)));
+        )
+    }
+
+    /// SSL_set_tlsext_host_name's bound: a server name of 255 bytes is sent, one of 256 or an empty one is
+    /// refused with no alert before any hello is built, and an IP literal sets no server name.
+    #[test]
+    fn connect_refuses_a_server_name_over_255_bytes() {
+        let refused = Some(SslError::no_alert(Reason::SSL3_EXT_INVALID_SERVERNAME));
+        let mut ssl = connect_to(&"a".repeat(255)).expect("255 bytes is the limit");
+        assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::WantRead));
+        let hello = ssl.take_output();
+        assert!(hello.windows(255).any(|w| w == "a".repeat(255).as_bytes()));
+        assert_eq!(connect_to(&"a".repeat(256)).err(), refused);
+        assert_eq!(connect_to(&"a".repeat(1 << 16)).err(), refused);
+        assert_eq!(connect_to("").err(), refused);
+        assert!(connect_to("127.0.0.1").is_ok());
+        assert!(connect_to("::1").is_ok());
     }
 
     #[test]
