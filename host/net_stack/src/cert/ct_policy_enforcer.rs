@@ -1,0 +1,27 @@
+//! Chromium net/cert/ct_policy_enforcer.h at 155.0.8059.84: the interface that applies a CT policy.
+
+use super::ct_policy_status::CtPolicyCompliance;
+use super::signed_certificate_timestamp::SctList;
+use super::x509_certificate::X509Certificate;
+use crate::base::time::Time;
+
+/// CTPolicyEnforcer.
+pub trait CtPolicyEnforcer {
+    /// CheckCompliance: whether `cert`, with `verified_scts` (well formed, from known logs, and applying to
+    /// it), complies.
+    fn check_compliance(
+        &self,
+        cert: &X509Certificate,
+        verified_scts: &SctList,
+        current_time: Time,
+    ) -> CtPolicyCompliance;
+
+    /// GetLogDisqualificationTime: when the log whose SPKI hashes to `log_id` was disqualified, if it was.
+    fn get_log_disqualification_time(&self, log_id: &[u8]) -> Option<Time>;
+
+    /// IsCtEnabled.
+    fn is_ct_enabled(&self) -> bool;
+
+    /// IsLogDataTimely: whether the log list is fresh enough at `current_time`.
+    fn is_log_data_timely(&self, current_time: Time) -> bool;
+}

@@ -280,6 +280,33 @@ impl<'a> Cbs<'a> {
 }
 
 impl Cbs<'_> {
+    /// CBS_get_u64_decimal: the decimal digits at the front, consumed; None without a digit, with a leading
+    /// zero before another digit, or on overflow.
+    pub fn get_u64_decimal(&mut self) -> Option<u64> {
+        let digits = self.data.iter().take_while(|c| c.is_ascii_digit()).count();
+        let (text, rest) = self.data.split_at(digits);
+        if text.is_empty() || (text.len() > 1 && text[0] == b'0') {
+            return None;
+        }
+        let mut v: u64 = 0;
+        for &c in text {
+            v = v.checked_mul(10)?.checked_add(u64::from(c - b'0'))?;
+        }
+        self.data = rest;
+        Some(v)
+    }
+
+    /// parse_dotted_decimal: one component of an OID in dotted decimal and the dot after it, which must not
+    /// end the text.
+    fn parse_dotted_decimal(&mut self) -> Option<u64> {
+        let v = self.get_u64_decimal()?;
+        match self.get_u8() {
+            None => Some(v),
+            Some(b'.') if !self.is_empty() => Some(v),
+            Some(_) => None,
+        }
+    }
+
     /// CBS_asn1_relative_oid_to_text (through CBB_add_asn1_relative_oid_from_der_to_text): a RELATIVE-OID's
     /// contents (X.690 §8.20) in dotted decimal, every component as it is, with no first-arc split; None if it
     /// is empty, or a component is not minimal, overflows or is cut short.
@@ -492,6 +519,29 @@ impl Cbb {
         }
     }
 
+    /// CBB_add_asn1_oid_from_text: the contents of the OBJECT IDENTIFIER `text` names in dotted decimal, at
+    /// least two components with the first two folded as 40 * a + b (X.690 §8.19.4). False, writing nothing,
+    /// for a text that is not one.
+    pub fn add_asn1_oid_from_text(&mut self, text: &[u8]) -> bool {
+        let mut cbs = Cbs::new(text);
+        let (Some(a), Some(b)) = (cbs.parse_dotted_decimal(), cbs.parse_dotted_decimal()) else {
+            return false;
+        };
+        if a > 2 || (a < 2 && b > 39) || b > u64::MAX - 80 {
+            return false;
+        }
+        let mut contents = Cbb::new();
+        contents.add_base128_integer(40 * a + b);
+        while !cbs.is_empty() {
+            let Some(v) = cbs.parse_dotted_decimal() else {
+                return false;
+            };
+            contents.add_base128_integer(v);
+        }
+        self.bytes.extend_from_slice(&contents.bytes);
+        true
+    }
+
     /// CBB_flush_asn1_set_of: sorts the elements written so far into DER's SET OF order (X.690 §11.6),
     /// ascending by encoding, a prefix first. The contents are elements this codebase wrote, so one that does
     /// not parse is a broken invariant.
@@ -532,6 +582,98 @@ impl Cbb {
 #[cfg(test)]
 mod tests {
     use super::{CBS_ASN1_SEQUENCE, Cbb, CbbError, Cbs};
+
+    /// CBBTest.AddOIDFromText's text rows: each valid text's contents and their round trip, and each invalid
+    /// text refused.
+    #[test]
+    fn add_oid_from_text() {
+        let valid: &[(&str, &[u8])] = &[
+            ("0.0", &[0x00]),
+            ("0.2.3.4", &[0x2, 0x3, 0x4]),
+            ("1.2.3.4", &[0x2a, 0x3, 0x4]),
+            ("2.2.3.4", &[0x52, 0x3, 0x4]),
+            (
+                "1.2.840.113554.4.1.72585",
+                &[
+                    0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x04, 0x01, 0x84, 0xb7, 0x09,
+                ],
+            ),
+            ("0.39", &[0x27]),
+            ("1.0", &[0x28]),
+            ("1.39", &[0x4f]),
+            ("2.0", &[0x50]),
+            ("2.1", &[0x51]),
+            ("2.40", &[0x78]),
+            (
+                "1.2.18446744073709551615",
+                &[
+                    0x2a, 0x81, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,
+                ],
+            ),
+            (
+                "2.18446744073709551535",
+                &[0x81, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f],
+            ),
+        ];
+        for &(text, der) in valid {
+            let mut cbb = Cbb::new();
+            assert!(cbb.add_asn1_oid_from_text(text.as_bytes()), "{text}");
+            assert_eq!(cbb.into_bytes(), der, "{text}");
+            assert_eq!(Cbs::new(der).asn1_oid_to_text().as_deref(), Some(text));
+        }
+        let invalid = [
+            "0.40",
+            "1.40",
+            "3.1",
+            "",
+            ".1.2.3.4.5",
+            "1..2.3.4.5",
+            "1.2.3.4.5.",
+            "1",
+            "00.1.2.3.4",
+            "01.1.2.3.4",
+            "1.2.18446744073709551616",
+            "2.18446744073709551536",
+        ];
+        for text in invalid {
+            let mut cbb = Cbb::new();
+            assert!(!cbb.add_asn1_oid_from_text(text.as_bytes()), "{text}");
+            assert!(cbb.is_empty(), "{text}");
+        }
+    }
+
+    /// CBSTest.GetU64Decimal.
+    #[test]
+    fn get_u64_decimal() {
+        let valid: &[(u64, &str)] = &[
+            (0, "0"),
+            (1, "1"),
+            (123456, "123456"),
+            (18446744073709551615, "18446744073709551615"),
+        ];
+        for &(val, text) in valid {
+            let mut cbs = Cbs::new(text.as_bytes());
+            assert_eq!(cbs.get_u64_decimal(), Some(val), "{text}");
+            assert!(cbs.is_empty());
+            let with_z = format!("{text}Z");
+            let mut cbs = Cbs::new(with_z.as_bytes());
+            assert_eq!(cbs.get_u64_decimal(), Some(val), "{text}Z");
+            assert_eq!(cbs.data(), b"Z");
+        }
+        for invalid in [
+            "",
+            "nope",
+            "-1",
+            "18446744073709551616",
+            "18446744073709551620",
+        ] {
+            assert_eq!(
+                Cbs::new(invalid.as_bytes()).get_u64_decimal(),
+                None,
+                "{invalid}"
+            );
+        }
+    }
 
     /// CBBTest.StickyError's length-prefix half: a child too long for its prefix fails, here leaving the parent
     /// as it was, and a failing grandchild fails each enclosing add.

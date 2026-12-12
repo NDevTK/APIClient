@@ -10,4 +10,6 @@ pub mod pki;
 pub mod ssl;
 
 #[cfg(test)]
+mod test;
+#[cfg(test)]
 mod vectors;
