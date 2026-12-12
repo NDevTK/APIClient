@@ -77,3 +77,10 @@ path = "fuzz_targets/parse_certificate.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "parse_name"
+path = "fuzz_targets/parse_name.rs"
+test = false
+doc = false
+bench = false

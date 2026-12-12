@@ -14,6 +14,7 @@ pub mod cert_errors;
 pub mod general_names;
 pub mod ip_util;
 pub mod parse_certificate;
+pub mod parse_name;
 pub mod parse_values;
 pub mod parser;
 pub mod string_util;

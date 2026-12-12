@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 
 use super::cert_errors::CertErrors;
+use super::parser::Parser;
 use super::pem::PemTokenizer;
-use crate::ssl::bytestring::{CBS_ASN1_CONSTRUCTED, Cbs};
+use crate::ssl::bytestring::{CBS_ASN1_CONSTRUCTED, CBS_ASN1_SEQUENCE, Cbs};
 
 /// PemBlockMapping: a block's name and whether the file may omit it.
 pub struct PemBlockMapping {
@@ -64,6 +65,14 @@ pub fn read_test_data_from_pem_file(
         );
     }
     found
+}
+
+/// SequenceValueFromString: the contents of `s`, which is one SEQUENCE.
+pub fn sequence_value_from_string(s: &[u8]) -> &[u8] {
+    let mut parser = Parser::new(s);
+    let value = parser.read_tag(CBS_ASN1_SEQUENCE).expect("a SEQUENCE");
+    assert!(!parser.has_more(), "one SEQUENCE");
+    value
 }
 
 /// VerifyCertErrors: the errors' debug string equals the ERRORS block byte for byte.

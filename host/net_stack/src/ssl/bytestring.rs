@@ -255,6 +255,22 @@ impl<'a> Cbs<'a> {
             _ => true,
         }
     }
+
+    /// CBS_asn1_oid_to_text: an OBJECT IDENTIFIER's contents in dotted decimal, the first two arcs split from
+    /// the first component (X.690 §8.19.4); None if a component is not minimal, overflows or is cut short.
+    pub fn asn1_oid_to_text(&self) -> Option<String> {
+        let mut copy = *self;
+        let v = copy.get_asn1_oid_component()?;
+        let mut text = if v >= 80 {
+            format!("2.{}", v - 80)
+        } else {
+            format!("{}.{}", v / 40, v % 40)
+        };
+        while !copy.is_empty() {
+            text += &format!(".{}", copy.get_asn1_oid_component()?);
+        }
+        Some(text)
+    }
 }
 
 /// unicode.cc's is_valid_code_point: a Unicode scalar value (Unicode 15.0.0 §3.4 D9, §3.2 C1) that is not a
@@ -282,9 +298,16 @@ pub const CBS_ASN1_BITSTRING: Asn1Tag = 0x3;
 pub const CBS_ASN1_OCTETSTRING: Asn1Tag = 0x4;
 pub const CBS_ASN1_NULL: Asn1Tag = 0x5;
 pub const CBS_ASN1_OBJECT: Asn1Tag = 0x6;
+pub const CBS_ASN1_UTF8STRING: Asn1Tag = 0xc;
 pub const CBS_ASN1_SEQUENCE: Asn1Tag = 0x10 | CBS_ASN1_CONSTRUCTED;
+pub const CBS_ASN1_SET: Asn1Tag = 0x11 | CBS_ASN1_CONSTRUCTED;
+pub const CBS_ASN1_PRINTABLESTRING: Asn1Tag = 0x13;
+pub const CBS_ASN1_T61STRING: Asn1Tag = 0x14;
+pub const CBS_ASN1_IA5STRING: Asn1Tag = 0x16;
 pub const CBS_ASN1_UTCTIME: Asn1Tag = 0x17;
 pub const CBS_ASN1_GENERALIZEDTIME: Asn1Tag = 0x18;
+pub const CBS_ASN1_UNIVERSALSTRING: Asn1Tag = 0x1c;
+pub const CBS_ASN1_BMPSTRING: Asn1Tag = 0x1e;
 
 /// A byte string under construction. A length-prefixed child is written through a closure, so its prefix is
 /// filled when the closure returns and no child outlives its parent.
@@ -441,5 +464,51 @@ mod tests {
     #[should_panic(expected = "does not fit")]
     fn overlong_child() {
         Cbb::new().add_u8_length_prefixed(|c| c.add_zeros(256));
+    }
+
+    /// crypto/bytestring/bytestring_test.cc at b780f192, CBBTest.AddOIDFromText's CBS_asn1_oid_to_text half.
+    #[test]
+    fn asn1_oid_to_text() {
+        for (text, der) in [
+            ("0.0", &[0x00][..]),
+            ("0.2.3.4", &[0x2, 0x3, 0x4]),
+            ("1.2.3.4", &[0x2a, 0x3, 0x4]),
+            ("2.2.3.4", &[0x52, 0x3, 0x4]),
+            (
+                "1.2.840.113554.4.1.72585",
+                &[
+                    0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x04, 0x01, 0x84, 0xb7, 0x09,
+                ],
+            ),
+            ("0.39", &[0x27]),
+            ("1.0", &[0x28]),
+            ("1.39", &[0x4f]),
+            ("2.0", &[0x50]),
+            ("2.1", &[0x51]),
+            ("2.40", &[0x78]),
+            (
+                "1.2.18446744073709551615",
+                &[
+                    0x2a, 0x81, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,
+                ],
+            ),
+            (
+                "2.18446744073709551535",
+                &[0x81, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f],
+            ),
+        ] {
+            assert_eq!(Cbs::new(der).asn1_oid_to_text().as_deref(), Some(text));
+        }
+        for der in [
+            &[][..],
+            &[0x80, 0x01],
+            &[0x01, 0x02, 0x83],
+            &[
+                0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x04, 0x01, 0x84, 0xb7, 0x09, 0x82, 0x80, 0x80,
+                0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00,
+            ],
+        ] {
+            assert_eq!(Cbs::new(der).asn1_oid_to_text(), None, "{der:02x?}");
+        }
     }
 }
