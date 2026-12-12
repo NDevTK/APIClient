@@ -27,6 +27,9 @@ static const MetricRow ROWS[METRIC_ROW_N] = {
 #define METRICS_DEF_FAMILY METRIC_FAMILY_LAYOUT
 #include "solver/metrics/layout.def"
 #undef METRICS_DEF_FAMILY
+#define METRICS_DEF_FAMILY METRIC_FAMILY_CONCOLIC
+#include "solver/metrics/concolic.def"
+#undef METRICS_DEF_FAMILY
 #define METRICS_DEF_FAMILY METRIC_FAMILY_RUNG_ENTRY
 #include "solver/metrics/rung_entry.def"
 #undef METRICS_DEF_FAMILY
@@ -55,6 +58,7 @@ typedef struct { MetricId sub, sup; } MetricIdentity;   /* value(sub) <= value(s
 static const MetricIdentity IDENTITIES[] = {
 #include "solver/metrics/scensus.def"
 #include "solver/metrics/layout.def"
+#include "solver/metrics/concolic.def"
 #include "solver/metrics/rung_entry.def"
 #include "solver/metrics/fetch_edge.def"
 #include "solver/metrics/xhr_edge.def"
@@ -126,6 +130,11 @@ static void layout_members(JsonBuf *b)
     const char *sep = "";
 #include "solver/metrics/layout.def"
 }
+static void concolic_members(JsonBuf *b)
+{
+    const char *sep = "";
+#include "solver/metrics/concolic.def"
+}
 static void rung_entry_members(JsonBuf *b)
 {
     const char *sep = "";
@@ -168,6 +177,7 @@ static const struct {
 } FAMILIES[METRIC_FAMILY_N] = {
     [METRIC_FAMILY_SCENSUS]      = { "scensus",      scensus_members,      NULL },
     [METRIC_FAMILY_LAYOUT]       = { "layout",       layout_members,       NULL },
+    [METRIC_FAMILY_CONCOLIC]     = { "concolic",     concolic_members,     NULL },
     [METRIC_FAMILY_RUNG_ENTRY]   = { "rung_entry",   rung_entry_members,   "_cold" },
     [METRIC_FAMILY_FETCH_EDGE]   = { "fetch_edge",   fetch_edge_members,   "_cold" },
     [METRIC_FAMILY_XHR_EDGE]     = { "xhr_edge",     xhr_edge_members,     "_cold" },

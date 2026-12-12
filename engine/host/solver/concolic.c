@@ -12,7 +12,7 @@
 #include "solver/engine.h"    /* the disk tier a frozen segment's entries move to (engine_spill_*) */
 #include "solver/endpoint.h"  /* the @H surface is told which globals a program names (`.global_named`) */
 #include "solver/rung_entry.h" /* the scheduler is told the arms a program asks for by name */
-#include "solver/metrics.h"   /* the attacker-source mint raises `_sourceReads` */
+#include "solver/metrics.h"   /* the attacker-source mint raises `_sourceReads`, each hook its `_concolic*` row */
 #include "solver/source_cut.h" /* the attacker-source mint records the read on the flow's history */
 #include "core/timing/thread_work.h"   /* a constraint probe is priced by the bytes it hashes */
 #include "core/timing/hr_time.h"       /* the current time the engine asks for (`.clock`) */
@@ -8263,6 +8263,7 @@ static int strings_differ_by_affix(JSContext *ctx, JSValueConst a, JSValueConst 
 static int strings_differ_by_length(JSValueConst a, JSValueConst b);
 static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b);
 void concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op) {
+    METRIC_ADD(concolic_eq, 1);
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
     JSValueConst opq, other;
@@ -8609,6 +8610,7 @@ static int search_start_of(JSContext *ctx, int argc, JSValueConst *argv, int las
 static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValueConst this_val,
                                   int argc, JSValueConst *argv, JSValue example)
 {
+    METRIC_ADD(concolic_call, 1);
     Concolic *c = JS_GetConcolicRecord(func_obj);
     char *shape, *ident, **owned;
     const char **f;
@@ -8835,6 +8837,7 @@ static JSValue concolic_call_c_entry(JSContext *ctx, JSValueConst func_obj, JSVa
    is recorded is the relation, the literal the page wrote and the arm taken; the emission stays a
    domain-annotated shape. */
 void concolic_rel_hook(JSContext *ctx, JSValue *sp, int op) {
+    METRIC_ADD(concolic_rel, 1);
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
     char opid[24];
@@ -9025,6 +9028,7 @@ static unsigned carith_result_types(int op, int nops, JSValueConst a, JSValueCon
 }
 
 void concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
+    METRIC_ADD(concolic_arith, 1);
     JSValue a = sp[-nops], b = nops == 2 ? sp[-1] : JS_UNDEFINED;
     int ca = concolic_is(a), cb = nops == 2 && concolic_is(b);
     const char *name;
@@ -9164,6 +9168,7 @@ static void str_of_record(JSValueConst r, JSValueConst u)
    coercion; a builtin that merely consumes the string derives its own result named by its own operation
    (concolic_builtin_hook, reached from the engine's shared ToString sub-sequence, JS_STEP_UNKNOWN). */
 JSValue concolic_tostr_hook(JSContext *ctx, JSValueConst v) {
+    METRIC_ADD(concolic_to_str, 1);
     const char *src, *root, *sh, *f[1];
     char *shape, *ident;
     JSValue ex, example = JS_UNDEFINED, r;
@@ -9206,6 +9211,7 @@ JSValue concolic_tostr_hook(JSContext *ctx, JSValueConst v) {
  * nothing. No example in, none out, which decide_real_arm reads as "nothing observed says which arm is real".
  * Minted through concolic_alloc, not concolic_derived, for pred_new's reason: this is a computed boolean. */
 JSValue concolic_tobool_hook(JSContext *ctx, JSValueConst v, int negate) {
+    METRIC_ADD(concolic_to_bool, 1);
     const char *src, *root, *sh, *bkey, *f[2];
     char *shape, *ident;
     Concolic *rc;
@@ -10016,6 +10022,7 @@ JSValue concolic_buffer_operands(JSContext *ctx, JSValueConst src, const uint8_t
 }
 
 JSValue concolic_builtin_hook(JSContext *ctx, JSValueConst v, const char *op, JSValue example) {
+    METRIC_ADD(concolic_builtin, 1);
     if (!concolic_is(v)) { JS_FreeValue(ctx, example); return JS_UNINITIALIZED; }
     /* One operand, through the one speller: a component calling concolic_new_derived with one operand and one
        calling this compose the same key. */
@@ -10282,6 +10289,7 @@ static JSValue key_of_example(JSContext *ctx, JSValueConst key)
 }
 
 JSValue concolic_key_name_hook(JSContext *ctx, JSValueConst key) {
+    METRIC_ADD(concolic_key_name, 1);
     const char *sh, *atom, *ident;
     Concolic *kc;
 
@@ -10594,6 +10602,7 @@ void concolic_key_domain_missed(JSContext *ctx, JSValueConst key)
 static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst key);
 
 JSValue concolic_key_read_hook(JSContext *ctx, JSValueConst obj, JSValueConst key) {
+    METRIC_ADD(concolic_key_read, 1);
     CHECK(concolic_is(key), "the key-read hook was asked of a key that is not unknown; the engine asks it only "
                             "where the key carries JS_TAG_CONCOLIC");
     /* A String key whose leading bytes are the page's own (a concatenation's prefix before its first hole)
@@ -10665,6 +10674,7 @@ static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst k
    forks. Its example is the operator run on the operand's example, where the operand holds one this flow has
    not contradicted: a session sending that value gets that type, and an address composed from it is sent. */
 JSValue concolic_typeof_hook(JSContext *ctx, JSValueConst v) {
+    METRIC_ADD(concolic_type_of, 1);
     const char *sh, *f[1];
     char *shape, *ident;
     JSValue r, example = JS_UNDEFINED;
@@ -10854,6 +10864,7 @@ static int example_has(JSContext *ctx, JSValueConst ex, JSAtom atom, int *has)
 }
 
 JSValue concolic_has_property_hook(JSContext *ctx, JSValueConst obj, JSValueConst key) {
+    METRIC_ADD(concolic_has, 1);
     JSValueConst ops[2] = { obj, key };
     JSValue example = JS_UNDEFINED;
     ConcolicExState st;
@@ -13920,6 +13931,7 @@ char *concolic_page_prefix(JSValueConst v, size_t *n)
 }
 
 int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
+    METRIC_ADD(concolic_add, 1);
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
     DCHECK(op == JS_CONCOLIC_ADD_PLUS || op == JS_CONCOLIC_ADD_CONCAT,

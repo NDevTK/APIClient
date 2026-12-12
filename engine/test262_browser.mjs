@@ -147,6 +147,22 @@ function ownErrors(res) {
   return res.pageErrors.filter((e) => !explored.has(e));
 }
 
+/* The run's asks of unknown input by question: solver/metrics/concolic.def's rows, whose keys this reader takes from
+   the document's own `_metricsSchema` so a row the engine adds or renames is read without a list here. */
+function concolicAsks(res) {
+  if (!res._metricsSchema || !Array.isArray(res._metricsSchema.families))
+    throw new Error("the engine's @RESULT carries no `_metricsSchema.families`, which this runner reads");
+  const fam = res._metricsSchema.families.find((f) => f.family === "concolic");
+  if (!fam) throw new Error("the engine's @RESULT schema declares no `concolic` family (solver/metrics/concolic.def)");
+  const asks = {};
+  for (const row of fam.rows) {
+    if (!Number.isInteger(res[row.key]))
+      throw new Error(`the engine's @RESULT carries no integer \`${row.key}\`, which its schema declares`);
+    asks[row.key] = res[row.key];
+  }
+  return asks;
+}
+
 function verdict(r, m) {
   const lines = [...r.lines, ...r.err.split("\n")];
   const resLine = r.result || lines.filter((l) => l.startsWith("@RESULT ")).pop();
@@ -164,7 +180,7 @@ function verdict(r, m) {
   for (const k of ["pageErrors", "pageErrorsExplored", "_switches", "_flows"])
     if (!(k in res)) throw new Error(`the engine's @RESULT carries no \`${k}\`, which this runner reads`);
   const errs = ownErrors(res), explored = res.pageErrorsExplored;
-  const engaged = { switches: res._switches, flows: res._flows, explored: explored.length };
+  const engaged = { switches: res._switches, flows: res._flows, explored: explored.length, asks: concolicAsks(res) };
   if (m.negative) {
     const hit = errs.some((e) => e.startsWith(m.negative.type + ":") || e.startsWith(m.negative.type + " "));
     return hit ? { ok: true, engaged } : { ok: false, why: `expected ${m.negative.type}, page errors ${JSON.stringify(errs)}`, engaged };
@@ -178,7 +194,10 @@ function verdict(r, m) {
 
 const files = sub.endsWith(".js") ? [join(CORPUS, sub)] : walk(join(CORPUS, sub), []);
 const work = [];
-const tally = { files: files.length, runs: 0, pass: 0, fail: 0, unscored: 0, skipped: 0, notRun: 0, engagedRuns: 0 };
+const tally = { files: files.length, runs: 0, pass: 0, fail: 0, unscored: 0, skipped: 0, notRun: 0, engagedRuns: 0,
+                censused: 0, askedRuns: 0 };
+/* Runs whose verdict census holds at least one ask of the row's question, by row key. */
+const askedBy = {};
 const skippedBy = {}, notRunBy = {}, failures = [];
 for (const f of files) {
   const src = readFileSync(f, "utf8"), m = meta(src);
@@ -205,6 +224,12 @@ async function lane() {
       else if (v.ok) tally.pass++;
       else { tally.fail++; failures.push(name + ": " + v.why); }
       if (v.engaged && v.engaged.switches > 1) tally.engagedRuns++;
+      if (v.engaged) {
+        tally.censused++;
+        const keys = Object.keys(v.engaged.asks);
+        for (const k of keys) askedBy[k] = (askedBy[k] || 0) + (v.engaged.asks[k] > 0 ? 1 : 0);
+        if (keys.some((k) => v.engaged.asks[k] > 0)) tally.askedRuns++;
+      }
     }
     if (logPath) appendFileSync(logPath, JSON.stringify({ name, ...v }) + "\n");
   }
@@ -216,6 +241,9 @@ console.log(`  ran ${tally.runs}: ${tally.pass} pass, ${tally.fail} fail, ${tall
             `backstop; ${tally.notRun} not run; ` +
             `${tally.skipped} files skipped by [features]`);
 console.log(`  engaged: ${tally.engagedRuns}/${tally.runs} runs whose result census counts more than one flow switch`);
+console.log(`  concolic: ${tally.askedRuns}/${tally.censused} runs with a verdict census asked at least one question of ` +
+            `unknown input (${tally.runs - tally.censused} of ${tally.runs} runs ended with no verdict census)`);
+for (const [k, n] of Object.entries(askedBy).sort()) console.log(`    ${k}: ${n}/${tally.censused} runs`);
 for (const [k, n] of Object.entries(skippedBy).sort()) console.log(`  skipped ${n} for feature ${k}`);
 for (const [k, n] of Object.entries(notRunBy).sort()) console.log(`  not run ${n}: ${k}`);
 /* The failures by reason, an engine abort keyed by its message's head, so one gap reached by many files is one row. */

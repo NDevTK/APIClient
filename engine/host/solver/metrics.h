@@ -24,7 +24,7 @@ typedef enum { METRIC_SCOPE_AGENT, METRIC_SCOPE_PROCESS } MetricScope;
 typedef enum { METRIC_REPR_INT, METRIC_REPR_FIXED1, METRIC_REPR_FIXED3, METRIC_REPR_OBJECT } MetricRepr;
 /* One member per declaration file, whose name is the member's suffix in lower case. Raised families first. */
 typedef enum {
-    METRIC_FAMILY_SCENSUS, METRIC_FAMILY_LAYOUT,
+    METRIC_FAMILY_SCENSUS, METRIC_FAMILY_LAYOUT, METRIC_FAMILY_CONCOLIC,
     METRIC_FAMILY_RUNG_ENTRY, METRIC_FAMILY_FETCH_EDGE, METRIC_FAMILY_XHR_EDGE,
     METRIC_FAMILY_WFQ, METRIC_FAMILY_WFQ_FRONTIER, METRIC_FAMILY_COLD,
     METRIC_FAMILY_N
@@ -36,6 +36,7 @@ typedef enum {
 typedef enum {
 #include "solver/metrics/scensus.def"
 #include "solver/metrics/layout.def"
+#include "solver/metrics/concolic.def"
 #include "solver/metrics/rung_entry.def"
 #include "solver/metrics/fetch_edge.def"
 #include "solver/metrics/xhr_edge.def"
@@ -56,6 +57,9 @@ enum {
 #undef METRICS_DEF_FAMILY
 #define METRICS_DEF_FAMILY METRIC_FAMILY_LAYOUT
 #include "solver/metrics/layout.def"
+#undef METRICS_DEF_FAMILY
+#define METRICS_DEF_FAMILY METRIC_FAMILY_CONCOLIC
+#include "solver/metrics/concolic.def"
 #undef METRICS_DEF_FAMILY
 #define METRICS_DEF_FAMILY METRIC_FAMILY_RUNG_ENTRY
 #include "solver/metrics/rung_entry.def"

@@ -2419,6 +2419,8 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         JsonBuf scensus = JSON_BUF_AT_REST;
         /* …and core/layout/layout_job.h's census, solver/metrics/layout.def's rows, spliced the same way. */
         JsonBuf layoutm = JSON_BUF_AT_REST;
+        /* …and solver/metrics/concolic.def's asks of unknown input, spliced the same way. */
+        JsonBuf concolicm = JSON_BUF_AT_REST;
         JsonBuf schema = JSON_BUF_AT_REST;
         /* …and what this instance did with the records a peer sent it — see engine.h for why the pair travels
            together and why a host's routed count is not comparable to a page's handler invocations. */
@@ -2480,10 +2482,11 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         /* A text the allocator refused makes the document absent, which the caller's composition at rest funds. */
         metrics_family_members_json(METRIC_FAMILY_SCENSUS, &scensus);
         metrics_family_members_json(METRIC_FAMILY_LAYOUT, &layoutm);
+        metrics_family_members_json(METRIC_FAMILY_CONCOLIC, &concolicm);
         metrics_schema_json(&schema);
         {
             const JsonBuf *const pieces[] = { &eps, &sinks, &refires, &errs, &errsRetracted, &errsExplored, &posts, &env, &gaps,
-                                              &scensus, &layoutm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
+                                              &scensus, &layoutm, &concolicm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
                                               &absent, &novelty, &quantum };
         json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"fetchCallSites\":%s,\"securitySinks\":%s,"
                              /* …and the re-fires of recipes this instance was handed (solve_refires_json). */
@@ -2521,7 +2524,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"_routedTasksFired\":%ld,\"_routedTasksTargetOrigin\":%ld,"
                              "\"_routedTasksTargetGone\":%ld,\"_routedTasksThrew\":%ld,"
                              "\"_routedTasksRetracted\":%ld,"
-                             "%s,%s,\"_metricsSchema\":%s,"
+                             "%s,%s,%s,\"_metricsSchema\":%s,"
                              /* …and the frontier's order at composition — result.h says why it rides here and what
                                 its two shapes mean. One nested object, because its rows are mostly readings of an
                                 instant. The nesting separates subsystems, never kinds. Every `_`-prefixed sibling
@@ -2635,7 +2638,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      routedEnds[ROUTED_TASK_FIRED], routedEnds[ROUTED_TASK_TARGET_ORIGIN],
                      routedEnds[ROUTED_TASK_TARGET_GONE], routedEnds[ROUTED_TASK_THREW],
                      routedEnds[ROUTED_TASK_RETRACTED],
-                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      orphansDriven, orphansAsked,
                      orphanExits.memo, orphanExits.empty, orphanExits.took,
                      gate.asks, gate.none, gate.program, gate.reaction, gate.uninspected,
@@ -2663,6 +2666,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         }
         json_buf_free(&scensus);
         json_buf_free(&layoutm);
+        json_buf_free(&concolicm);
         json_buf_free(&schema);
     }
     json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);

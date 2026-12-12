@@ -1,0 +1,19 @@
+/* The concolic census: how often this agent asked a question of unknown input, by the question. Each row counts
+   the asks of one JSConcolicHooks member or flow-control seam, raised at its entry in the solver, which the
+   engine reaches only where an operand is unknown, so a document whose rows are all zero computed nothing over
+   unknown input. `_concolicBranch` counts the interpreter's branch asks (an OP_if over an unknown) and
+   `_concolicOutcome` a step machine's outcome asks; the rest name their hook. */
+METRIC(concolic_add,      "_concolicAdd",      LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_eq,       "_concolicEq",       LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_rel,      "_concolicRel",      LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_arith,    "_concolicArith",    LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_type_of,  "_concolicTypeOf",   LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_has,      "_concolicHas",      LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_to_bool,  "_concolicToBool",   LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_to_str,   "_concolicToString", LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_key_read, "_concolicKeyRead",  LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_key_name, "_concolicKeyName",  LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_builtin,  "_concolicBuiltin",  LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_call,     "_concolicCall",     LIFETIME, "ask", AGENT, "solver/concolic.c", INT)
+METRIC(concolic_branch,   "_concolicBranch",   LIFETIME, "ask", AGENT, "solver/engine.c",   INT)
+METRIC(concolic_outcome,  "_concolicOutcome",  LIFETIME, "ask", AGENT, "solver/engine.c",   INT)
