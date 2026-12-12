@@ -4261,10 +4261,11 @@ bool css_used_color(lxb_dom_element_t *el, const char *name, CssColor *out)
    in "any other property". A pseudo-element answers its computed values where it generates no box, as Chrome
    155.0.8059.84 does (measured: getComputedStyle(el, '::after').width is the declared `7px` under `content:
    none`, css14-chrome/gcs2.html in the lane scratchpad).
-   Named residual. Not covered: the used values of a pseudo-element that generates a box (a list item's
-   ::marker; ::before and ::after once `content` parses). Next diff: ::before and ::after boxes in
-   core/layout/box_tree.h, which this arm then asks. Its absence shows as a generated box's `width` or
-   `height` read back as its computed `auto`. */
+   Named residual. Not covered: the used values of a pseudo-element that generates a box: a list item's
+   ::marker, and a ::before or ::after whose computed `content` is not `none`, which css-pseudo-4 §4.1
+   generates and Chrome lays out (its `width` reads a used px value). Next diff: ::before and ::after boxes
+   in core/layout/box_tree.h, which this arm then asks. Its absence shows as getComputedStyle(el,
+   '::before').width reading the computed `auto` under a `content` that is not `none`. */
 static bool resolved_display_generates_a_box(lxb_dom_element_t *el)
 {
     if (pseudo_element_from(el) != NULL) return false;
