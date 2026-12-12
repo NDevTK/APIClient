@@ -53,7 +53,8 @@ const K_MAX_EMPTY_RECORDS: u8 = 32;
 const K_MAX_WARNING_ALERTS: u8 = 4;
 
 /// BoringSSL's error reason for each refusal (its OPENSSL_PUT_ERROR reason, by its SSL_R_ or ERR_R_ name), so
-/// a refusal is read as BoringSSL reports it.
+/// a refusal is read as BoringSSL reports it. A name with a CIPHER_ or EVP_ prefix is that library's reason,
+/// which Chrome's MapOpenSSLErrorWithDetails passes over looking for an SSL one.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
@@ -62,11 +63,14 @@ pub enum Reason {
     BAD_ECC_CERT,
     BAD_ECPOINT,
     BAD_HELLO_REQUEST,
+    BAD_PACKET_LENGTH,
     BAD_SIGNATURE,
     CANNOT_PARSE_LEAF_CERT,
     CA_DN_TOO_LONG,
     CERT_DECOMPRESSION_FAILED,
     CERT_LENGTH_MISMATCH,
+    /// CIPHER_R_BAD_DECRYPT: a record's AEAD (or TLS 1.2 CBC MAC and padding) did not verify.
+    CIPHER_BAD_DECRYPT,
     DATA_LENGTH_TOO_LONG,
     DECODE_ERROR,
     DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
@@ -75,8 +79,15 @@ pub enum Reason {
     EMPTY_HELLO_RETRY_REQUEST,
     ENCRYPTED_LENGTH_TOO_LONG,
     ERROR_PARSING_EXTENSION,
+    /// EVP_R_DECODE_ERROR: a SubjectPublicKeyInfo of a known algorithm that does not decode.
+    EVP_DECODE_ERROR,
+    /// EVP_R_UNSUPPORTED_ALGORITHM: a SubjectPublicKeyInfo of an algorithm or curve this client does not take.
+    EVP_UNSUPPORTED_ALGORITHM,
     EXCESSIVE_MESSAGE_SIZE,
     EXCESS_HANDSHAKE_DATA,
+    /// The peer's handshake_failure alert while the client waits for ServerHello, queued after that alert's
+    /// reason (handshake.cc, crbug.com/446505); Chrome maps the pair to ERR_SSL_VERSION_OR_CIPHER_MISMATCH.
+    HANDSHAKE_FAILURE_ON_CLIENT_HELLO,
     INTERNAL_ERROR,
     INVALID_ALPN_PROTOCOL,
     INVALID_OUTER_RECORD_TYPE,
@@ -127,11 +138,13 @@ pub enum Reason {
 }
 
 /// A refused record or write: why, and the fatal alert to send the peer, if any (none after the peer's own
-/// fatal alert or a failed write).
+/// fatal alert or a failed write). `cause` is the reason BoringSSL's error queue holds before `reason`, where
+/// a callee pushed one first, so the queue reads [cause, reason] as Chrome's error mapping walks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SslError {
     pub reason: Reason,
     pub alert: Option<u8>,
+    pub cause: Option<Reason>,
 }
 
 impl SslError {
@@ -139,7 +152,40 @@ impl SslError {
         Self {
             reason,
             alert: Some(alert),
+            cause: None,
         }
+    }
+
+    /// A refusal that sends no alert: the peer's own alert, or a write that cannot be made.
+    pub fn no_alert(reason: Reason) -> Self {
+        Self {
+            reason,
+            alert: None,
+            cause: None,
+        }
+    }
+
+    /// This refusal with `cause` queued before its reason.
+    pub fn after(self, cause: Reason) -> Self {
+        debug_assert!(self.cause.is_none(), "{self:?} already has a cause");
+        Self {
+            cause: Some(cause),
+            ..self
+        }
+    }
+}
+
+/// tls_open_record's refusal for a record SSLAEADContext::Open did not open: bad_record_mac after the reason
+/// Open queued, or internal_error where the sequence number would wrap.
+fn open_error(e: OpenError) -> SslError {
+    let bad_record_mac = SslError::alert(
+        Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+        SSL_AD_BAD_RECORD_MAC,
+    );
+    match e {
+        OpenError::BadPacketLength => bad_record_mac.after(Reason::BAD_PACKET_LENGTH),
+        OpenError::BadDecrypt => bad_record_mac.after(Reason::CIPHER_BAD_DECRYPT),
+        OpenError::SequenceExhausted(_) => SslError::alert(Reason::OVERFLOW, SSL_AD_INTERNAL_ERROR),
     }
 }
 
@@ -420,27 +466,11 @@ impl Ssl3State {
             RecordCipher::Null => body.to_vec(),
             RecordCipher::Tls13(aead) => match aead.open(&header, body) {
                 Ok(plaintext) => plaintext,
-                Err(OpenError::BadRecordMac(_)) => {
-                    return Open::Error(SslError::alert(
-                        Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
-                        SSL_AD_BAD_RECORD_MAC,
-                    ));
-                }
-                Err(OpenError::SequenceExhausted(_)) => {
-                    return Open::Error(SslError::alert(Reason::OVERFLOW, SSL_AD_INTERNAL_ERROR));
-                }
+                Err(e) => return Open::Error(open_error(e)),
             },
             RecordCipher::Tls12(aead) => match aead.open_tls12(content_type, version, body) {
                 Ok(plaintext) => plaintext,
-                Err(OpenError::BadRecordMac(_)) => {
-                    return Open::Error(SslError::alert(
-                        Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
-                        SSL_AD_BAD_RECORD_MAC,
-                    ));
-                }
-                Err(OpenError::SequenceExhausted(_)) => {
-                    return Open::Error(SslError::alert(Reason::OVERFLOW, SSL_AD_INTERNAL_ERROR));
-                }
+                Err(e) => return Open::Error(open_error(e)),
             },
         };
 
@@ -542,10 +572,7 @@ impl Ssl3State {
                 }
                 Ok(ReadAlert::Skipped)
             }
-            SSL3_AL_FATAL => Err(SslError {
-                reason: Reason::PeerAlert(description),
-                alert: None,
-            }),
+            SSL3_AL_FATAL => Err(SslError::no_alert(Reason::PeerAlert(description))),
             _ => Err(SslError::alert(
                 Reason::UNKNOWN_ALERT_TYPE,
                 SSL_AD_ILLEGAL_PARAMETER,
@@ -580,20 +607,16 @@ impl Ssl3State {
                 let mut inner = Vec::with_capacity(input.len() + 1);
                 inner.extend_from_slice(input);
                 inner.push(content_type);
-                let sealed = aead.seal(&header, &inner).map_err(|_| SslError {
-                    reason: Reason::OVERFLOW,
-                    alert: None,
-                })?;
+                let sealed = aead
+                    .seal(&header, &inner)
+                    .map_err(|_| SslError::no_alert(Reason::OVERFLOW))?;
                 self.write_buffer.extend_from_slice(&header);
                 self.write_buffer.extend_from_slice(&sealed);
             }
             RecordCipher::Tls12(aead) => {
                 let body = aead
                     .seal_tls12(content_type, u16::from_be_bytes(record_version), input)
-                    .map_err(|_| SslError {
-                        reason: Reason::OVERFLOW,
-                        alert: None,
-                    })?;
+                    .map_err(|_| SslError::no_alert(Reason::OVERFLOW))?;
                 let len =
                     u16::try_from(body.len()).expect("a sealed fragment's length fits the header");
                 self.write_buffer.push(content_type);
@@ -704,10 +727,7 @@ mod tests {
         );
         assert_eq!(
             s.open_record(&[21, 3, 3, 0, 2, 2, 40]),
-            Open::Error(SslError {
-                reason: Reason::PeerAlert(40),
-                alert: None
-            })
+            Open::Error(SslError::no_alert(Reason::PeerAlert(40)))
         );
         assert_eq!(s.open_record(&[21, 3, 3, 0, 2, 1, 0]), Open::CloseNotify(7));
         assert_eq!(
@@ -750,9 +770,12 @@ mod tests {
         *rec.last_mut().unwrap() ^= 1;
         assert_eq!(
             r.open_record(&rec),
-            err(
-                Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
-                SSL_AD_BAD_RECORD_MAC
+            Open::Error(
+                SslError::alert(
+                    Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+                    SSL_AD_BAD_RECORD_MAC
+                )
+                .after(Reason::CIPHER_BAD_DECRYPT)
             )
         );
         // The plaintext limit is 2^14 plus the inner type; padding counts against it.
@@ -799,9 +822,12 @@ mod tests {
         r.in_init = false;
         assert_eq!(
             r.open_record(&[20, 3, 3, 0, 1, 1]),
-            err(
-                Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
-                SSL_AD_BAD_RECORD_MAC
+            Open::Error(
+                SslError::alert(
+                    Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+                    SSL_AD_BAD_RECORD_MAC
+                )
+                .after(Reason::BAD_PACKET_LENGTH)
             ),
             "after the handshake a ChangeCipherSpec is an unauthenticated record"
         );
@@ -871,9 +897,12 @@ mod tests {
             relabelled[0] = SSL3_RT_APPLICATION_DATA;
             assert_eq!(
                 r.open_record(&relabelled),
-                err(
-                    Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
-                    SSL_AD_BAD_RECORD_MAC
+                Open::Error(
+                    SslError::alert(
+                        Reason::DECRYPTION_FAILED_OR_BAD_RECORD_MAC,
+                        SSL_AD_BAD_RECORD_MAC
+                    )
+                    .after(Reason::CIPHER_BAD_DECRYPT)
                 )
             );
         }

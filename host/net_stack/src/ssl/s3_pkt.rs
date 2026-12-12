@@ -69,10 +69,7 @@ impl Ssl3State {
             "application data is written under keys"
         );
         if self.write_shutdown != Shutdown::None {
-            return Err(SslError {
-                reason: Reason::PROTOCOL_IS_SHUTDOWN,
-                alert: None,
-            });
+            return Err(SslError::no_alert(Reason::PROTOCOL_IS_SHUTDOWN));
         }
         self.flush_pending_hs_data()?;
         for chunk in data.chunks(SSL3_RT_MAX_PLAIN_LENGTH) {
@@ -177,10 +174,7 @@ mod tests {
         a.send_alert(SSL3_AL_FATAL, SSL_AD_DECODE_ERROR);
         assert_eq!(
             a.write_app_data(b"late"),
-            Err(SslError {
-                reason: Reason::PROTOCOL_IS_SHUTDOWN,
-                alert: None
-            })
+            Err(SslError::no_alert(Reason::PROTOCOL_IS_SHUTDOWN))
         );
         let wire = a.take_output();
         assert_eq!(

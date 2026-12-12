@@ -12,6 +12,7 @@ use super::bytestring::{
 };
 use super::cipher_suites::Auth;
 use super::ssl_config::{SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, TLS1_3_VERSION};
+use super::tls_record::Reason;
 
 /// secp521r1's TLS group codepoint (RFC 8422 §5.1.1), which no Chrome configuration lists.
 const SSL_GROUP_SECP521R1: u16 = 25;
@@ -307,53 +308,78 @@ fn ml_dsa_key<P: MlDsaParams>(key: &[u8]) -> Option<Box<ml_dsa::VerifyingKey<P>>
 }
 
 /// ssl_parse_peer_subject_public_key_info (EVP_PKEY_from_subject_public_key_info over RSA, P-256, P-384,
-/// P-521, Ed25519 and ML-DSA-44/65/87): a DER SubjectPublicKeyInfo (RFC 5280 §4.1.2.7) and nothing after it. A
-/// key this client does not parse and a malformed one are both None, which the caller refuses alike.
-pub fn ssl_parse_peer_subject_public_key_info(spki: &[u8]) -> Option<PeerKey> {
+/// P-521, Ed25519 and ML-DSA-44/65/87): a DER SubjectPublicKeyInfo (RFC 5280 §4.1.2.7) and nothing after it.
+/// The refusal is the EVP reason BoringSSL queues: an algorithm or curve not in that list is
+/// EVP_UNSUPPORTED_ALGORITHM, and anything else that does not decode (the key's BIT STRING padding byte is
+/// read once the algorithm is known) is EVP_DECODE_ERROR, which also stands for the EC library's reason when
+/// the point itself is refused.
+pub fn ssl_parse_peer_subject_public_key_info(spki: &[u8]) -> Result<PeerKey, Reason> {
+    use Reason::{EVP_DECODE_ERROR, EVP_UNSUPPORTED_ALGORITHM};
     let mut cbs = Cbs::new(spki);
-    let mut seq = cbs.get_asn1(CBS_ASN1_SEQUENCE)?;
-    let mut algorithm = seq.get_asn1(CBS_ASN1_SEQUENCE)?;
-    let oid = algorithm.get_asn1(CBS_ASN1_OBJECT)?;
-    let key = seq.get_asn1(CBS_ASN1_BITSTRING)?;
+    let mut seq = cbs.get_asn1(CBS_ASN1_SEQUENCE).ok_or(EVP_DECODE_ERROR)?;
+    let mut algorithm = seq.get_asn1(CBS_ASN1_SEQUENCE).ok_or(EVP_DECODE_ERROR)?;
+    let oid = algorithm
+        .get_asn1(CBS_ASN1_OBJECT)
+        .ok_or(EVP_DECODE_ERROR)?;
+    let key = seq.get_asn1(CBS_ASN1_BITSTRING).ok_or(EVP_DECODE_ERROR)?;
     if !seq.is_empty() || !cbs.is_empty() {
-        return None;
+        return Err(EVP_DECODE_ERROR);
+    }
+    if ![
+        OID_RSA_ENCRYPTION,
+        OID_EC_PUBLIC_KEY,
+        OID_ED25519,
+        OID_ML_DSA_44,
+        OID_ML_DSA_65,
+        OID_ML_DSA_87,
+    ]
+    .contains(&oid.data())
+    {
+        return Err(EVP_UNSUPPORTED_ALGORITHM);
     }
     // Every supported key is a byte string, the BIT STRING with no unused bits.
     let mut key_bytes = key;
-    if key_bytes.get_u8()? != 0 {
-        return None;
+    if key_bytes.get_u8() != Some(0) {
+        return Err(EVP_DECODE_ERROR);
     }
     let key = key_bytes.data();
     let mut params = algorithm;
-    match oid.data() {
+    let decoded = match oid.data() {
         // RFC 3279 §2.3.1: the parameters are NULL.
         OID_RSA_ENCRYPTION => {
-            let null = params.get_asn1(CBS_ASN1_NULL)?;
+            let null = params.get_asn1(CBS_ASN1_NULL).ok_or(EVP_DECODE_ERROR)?;
             if !null.is_empty() || !params.is_empty() {
-                return None;
+                return Err(EVP_DECODE_ERROR);
             }
-            Some(PeerKey::Rsa(Box::new(rsa_public_key_from_bytes(key)?)))
+            rsa_public_key_from_bytes(key).map(|k| PeerKey::Rsa(Box::new(k)))
         }
-        // RFC 5480 §2.1.1: the namedCurve form only.
+        // RFC 5480 §2.1.1: the namedCurve form only; a curve outside the list is EC_R_UNKNOWN_GROUP, which
+        // eckey_pub_decode turns into an unsupported algorithm.
         OID_EC_PUBLIC_KEY => {
-            let curve = match params.get_asn1(CBS_ASN1_OBJECT)?.data() {
+            let curve = match params
+                .get_asn1(CBS_ASN1_OBJECT)
+                .ok_or(EVP_DECODE_ERROR)?
+                .data()
+            {
                 OID_PRIME256V1 => Curve::P256,
                 OID_SECP384R1 => Curve::P384,
                 OID_SECP521R1 => Curve::P521,
-                _ => return None,
+                _ => return Err(EVP_UNSUPPORTED_ALGORITHM),
             };
             if !params.is_empty() {
-                return None;
+                return Err(EVP_DECODE_ERROR);
             }
             ec_key_from_bytes(curve, key)
         }
         // RFC 8410 §3 and FIPS 204 keys (draft-ietf-lamps-dilithium-certificates): the parameters are absent.
-        OID_ED25519 if params.is_empty() => Some(PeerKey::Ed25519(key.try_into().ok()?)),
-        OID_ML_DSA_44 if params.is_empty() => Some(PeerKey::MlDsa44(ml_dsa_key(key)?)),
-        OID_ML_DSA_65 if params.is_empty() => Some(PeerKey::MlDsa65(ml_dsa_key(key)?)),
-        OID_ML_DSA_87 if params.is_empty() => Some(PeerKey::MlDsa87(ml_dsa_key(key)?)),
-        _ => None,
-    }
+        _ if !params.is_empty() => return Err(EVP_DECODE_ERROR),
+        OID_ED25519 => key.try_into().ok().map(PeerKey::Ed25519),
+        OID_ML_DSA_44 => ml_dsa_key(key).map(PeerKey::MlDsa44),
+        OID_ML_DSA_65 => ml_dsa_key(key).map(PeerKey::MlDsa65),
+        OID_ML_DSA_87 => ml_dsa_key(key).map(PeerKey::MlDsa87),
+        _ => unreachable!("the algorithm was checked above"),
+    };
+    decoded.ok_or(EVP_DECODE_ERROR)
 }
 
 impl PeerKey {
@@ -703,9 +729,9 @@ mod tests {
     fn rsa_keys() {
         let n = test_vector(RFC8448, "server_rsa_modulus");
         let n_der = [&[0][..], &n].concat();
-        assert!(ssl_parse_peer_subject_public_key_info(&rsa_spki(&n_der, &[1, 0, 1])).is_some());
+        assert!(ssl_parse_peer_subject_public_key_info(&rsa_spki(&n_der, &[1, 0, 1])).is_ok());
         let refused =
-            |n: &[u8], e: &[u8]| ssl_parse_peer_subject_public_key_info(&rsa_spki(n, e)).is_none();
+            |n: &[u8], e: &[u8]| ssl_parse_peer_subject_public_key_info(&rsa_spki(n, e)).is_err();
         assert!(
             refused(&n, &[1, 0, 1]),
             "a modulus with its high bit set is negative without a leading zero"
@@ -735,7 +761,7 @@ mod tests {
         });
         assert!(
             ssl_parse_peer_subject_public_key_info(&spki(&alg.into_bytes(), &key.into_bytes()))
-                .is_none()
+                .is_err()
         );
     }
 
@@ -777,7 +803,7 @@ mod tests {
         let compressed = sk.verifying_key().to_sec1_point(true);
         assert!(
             ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, compressed.as_bytes()))
-                .is_some()
+                .is_ok()
         );
         let input = b"signed bytes";
         let sign = |md: Md| {
@@ -860,14 +886,14 @@ mod tests {
         for tag in [5, 6] {
             let mut p = point.as_bytes().to_vec();
             p[0] = tag;
-            assert!(ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, &p)).is_none());
+            assert!(ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, &p)).is_err());
         }
         let mut off = point.as_bytes().to_vec();
         off[64] ^= 1;
-        assert!(ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, &off)).is_none());
+        assert!(ssl_parse_peer_subject_public_key_info(&ec_spki(OID_PRIME256V1, &off)).is_err());
         assert!(
             ssl_parse_peer_subject_public_key_info(&ec_spki(OID_SECP384R1, point.as_bytes()))
-                .is_none()
+                .is_err()
         );
 
         let sk = p384::ecdsa::SigningKey::from_slice(&[9u8; 48]).unwrap();
@@ -943,9 +969,9 @@ mod tests {
             &sig[1..],
             input
         ));
-        assert!(ssl_parse_peer_subject_public_key_info(&spki(&alg, &vk[1..])).is_none());
+        assert!(ssl_parse_peer_subject_public_key_info(&spki(&alg, &vk[1..])).is_err());
         let mut with_params = alg.clone();
         with_params.extend([5, 0]);
-        assert!(ssl_parse_peer_subject_public_key_info(&spki(&with_params, &vk)).is_none());
+        assert!(ssl_parse_peer_subject_public_key_info(&spki(&with_params, &vk)).is_err());
     }
 }

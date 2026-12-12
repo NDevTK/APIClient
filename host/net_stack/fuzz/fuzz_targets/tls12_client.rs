@@ -71,6 +71,7 @@ fn check_failure(ssl: &mut Ssl, e: SslError) {
                 e.reason,
                 Reason::PeerAlert(_)
                     | Reason::ZeroReturn
+                    | Reason::HANDSHAKE_FAILURE_ON_CLIENT_HELLO
                     | Reason::KEY_USAGE_BIT_INCORRECT
                     | Reason::CANNOT_PARSE_LEAF_CERT
                     | Reason::NotBuilt(_)

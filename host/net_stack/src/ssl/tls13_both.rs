@@ -145,7 +145,10 @@ pub fn tls13_process_certificate(hs: &mut SslHandshake, msg: &SslMessage) -> Res
         }
         let is_first_entry = pkey.is_none();
         if is_first_entry {
-            pkey = Some(ssl_cert_parse_pubkey(certificate.data()).ok_or_else(decode_error)?);
+            // ssl_cert_parse_pubkey's reason, then DECODE_ERROR.
+            pkey = Some(
+                ssl_cert_parse_pubkey(certificate.data()).map_err(|r| decode_error().after(r))?,
+            );
             // TLS 1.3 signs with every certificate key, so its KeyUsage must allow digitalSignature.
             ssl_cert_check_key_usage(certificate.data(), KeyUsage::DigitalSignature).map_err(
                 |e| {

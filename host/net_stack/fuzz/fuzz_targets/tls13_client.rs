@@ -101,7 +101,13 @@ fuzz_target!(|data: &[u8]| {
     }
     if let Err(e) = ssl.do_handshake() {
         assert!(
-            e.alert.is_some() || matches!(e.reason, Reason::PeerAlert(_) | Reason::ZeroReturn),
+            e.alert.is_some()
+                || matches!(
+                    e.reason,
+                    Reason::PeerAlert(_)
+                        | Reason::ZeroReturn
+                        | Reason::HANDSHAKE_FAILURE_ON_CLIENT_HELLO
+                ),
             "{e:?}"
         );
         assert_eq!(

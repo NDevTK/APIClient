@@ -353,7 +353,7 @@ fn signatures(file: &str, version: u16, sigalg: impl Fn(&Value) -> Result<u16, &
                 continue;
             }
         };
-        let Some(key) = ssl_parse_peer_subject_public_key_info(&field(&g, "publicKeyDer")) else {
+        let Ok(key) = ssl_parse_peer_subject_public_key_info(&field(&g, "publicKeyDer")) else {
             c.failed.push(format!(
                 "tcId {}: the group's key does not parse",
                 t["tcId"]
@@ -391,6 +391,7 @@ fn wycheproof_ecdsa_p521_keys() {
     for (g, _) in wycheproof_tests("ecdsa_secp521r1_sha512_test.json") {
         assert!(
             ssl_parse_peer_subject_public_key_info(&field(&g, "publicKeyDer"))
+                .ok()
                 .and_then(|k| k.ec_group())
                 .is_some(),
             "a P-521 key parses as EC"
@@ -466,8 +467,7 @@ fn wycheproof_mldsa() {
         let mut c = Census::new(file);
         for (g, t) in wycheproof_tests(file) {
             let ctx = t.get("ctx").map(|_| field(&t, "ctx")).unwrap_or_default();
-            let Some(key) = ssl_parse_peer_subject_public_key_info(&field(&g, "publicKeyDer"))
-            else {
+            let Ok(key) = ssl_parse_peer_subject_public_key_info(&field(&g, "publicKeyDer")) else {
                 // A key that does not parse is refused before any signature is read.
                 c.record(&t, false);
                 continue;

@@ -15,8 +15,8 @@ use super::ssl_config::TLS1_3_VERSION;
 use super::ssl_config::{SslConfig, SslContextConfig};
 use super::ssl_session::SslSession;
 use super::tls_record::{
-    Open, Reason, SSL_AD_CLOSE_NOTIFY, SSL_AD_DECODE_ERROR, SSL_AD_NO_RENEGOTIATION, SSL3_AL_FATAL,
-    SSL3_AL_WARNING, Shutdown, Ssl3State, SslError,
+    Open, Reason, SSL_AD_CLOSE_NOTIFY, SSL_AD_DECODE_ERROR, SSL_AD_HANDSHAKE_FAILURE,
+    SSL_AD_NO_RENEGOTIATION, SSL3_AL_FATAL, SSL3_AL_WARNING, Shutdown, Ssl3State, SslError,
 };
 use super::tls13_both::tls13_post_handshake;
 
@@ -255,10 +255,7 @@ impl Ssl {
             ));
         }
         if self.s3.write_shutdown != Shutdown::None {
-            return Err(SslError {
-                reason: Reason::NO_RENEGOTIATION,
-                alert: None,
-            });
+            return Err(SslError::no_alert(Reason::NO_RENEGOTIATION));
         }
         debug_assert!(
             self.s3.write_buffer.is_empty() && self.s3.pending_hs_data.is_empty(),
@@ -367,7 +364,7 @@ impl Ssl {
                     }
                     self.output.extend(self.s3.take_output());
                 }
-                Wait::ReadMessage => {
+                wait @ (Wait::ReadMessage | Wait::ReadServerHello) => {
                     // ssl_open_handshake and ssl_handle_open_record: a record that only advances the read
                     // state (a skipped ChangeCipherSpec or warning alert) is retried at once.
                     match self.s3.open_handshake(&self.read_buffer) {
@@ -381,12 +378,18 @@ impl Ssl {
                         }
                         Open::CloseNotify(n) => {
                             self.read_buffer.drain(..n);
-                            return Err(self.fail(SslError {
-                                reason: Reason::ZeroReturn,
-                                alert: None,
+                            return Err(self.fail(SslError::no_alert(Reason::ZeroReturn)));
+                        }
+                        Open::Error(e) => {
+                            let on_client_hello = wait == Wait::ReadServerHello
+                                && e.reason == Reason::PeerAlert(SSL_AD_HANDSHAKE_FAILURE);
+                            return Err(self.fail(if on_client_hello {
+                                SslError::no_alert(Reason::HANDSHAKE_FAILURE_ON_CLIENT_HELLO)
+                                    .after(e.reason)
+                            } else {
+                                e
                             }));
                         }
-                        Open::Error(e) => return Err(self.fail(e)),
                     }
                 }
                 Wait::ReadChangeCipherSpec => {
@@ -401,10 +404,7 @@ impl Ssl {
                         }
                         Open::CloseNotify(n) => {
                             self.read_buffer.drain(..n);
-                            return Err(self.fail(SslError {
-                                reason: Reason::ZeroReturn,
-                                alert: None,
-                            }));
+                            return Err(self.fail(SslError::no_alert(Reason::ZeroReturn)));
                         }
                         Open::Error(e) => return Err(self.fail(e)),
                     }

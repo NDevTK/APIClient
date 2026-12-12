@@ -1,18 +1,18 @@
 //! The BoGo shim (BoringSSL ssl/test/runner's PORTING.md contract, runner at b780f192) over apiclient-net-stack's
 //! TLS client, for gate G1: one connection to the runner on loopback `-port`, the 64-bit little-endian
 //! `-shim-id` first, then the handshake and bssl_shim.cc's exchange, in which every byte read is written back
-//! XORed with 0xff until the peer closes. A failure prints BoringSSL's error name between colons on stderr, as
-//! the runner's expected errors are written, and exits 1. A flag outside the set below exits 89, which the
-//! runner counts as unimplemented: the server role, DTLS and QUIC, resumption, client certificates, and every
-//! configuration this Chrome client cannot take.
+//! XORed with 0xff until the peer closes. A failure prints BoringSSL's error queue on stderr and exits 1; a
+//! flag outside the set below exits 89, which the runner counts as unimplemented (the server role, DTLS, QUIC,
+//! resumption, client certificates, and every configuration this Chrome client cannot take).
 //!
-//! The configuration is BoringSSL's default client's where Chrome's allows it: no ALPN and no ECH GREASE
-//! unless asked, the version range from -min-version and -max-version within TLS 1.2 and 1.3, and "no
-//! certificate" as the answer to a CertificateRequest.
+//! The configuration is BoringSSL's default client's where Chrome's allows it: no ALPN, no ECH GREASE and no
+//! renegotiation unless asked, the version range from -min-version and -max-version within TLS 1.2 and 1.3,
+//! key shares chosen from -curves as ssl_setup_key_shares does by default, and "no certificate" as the answer
+//! to a CertificateRequest.
 //!
 //!   bogo_shim -port <n> -shim-id <n> [-ipv6] [-host-name <name>] [-min-version <n>] [-max-version <n>]
 //!             [-advertise-alpn <wire list>] [-expect-alpn <name>] [-expect-version <n>] [-enable-ech-grease]
-//!             [-trust-cert <file>] [-curves <ids>] [-expect-curve-id <id>]
+//!             [-trust-cert <file>] [-curves <id>]... [-expect-curve-id <id>] [-renegotiate-freely]
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -20,15 +20,27 @@ use std::process::exit;
 
 use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::Platform;
-use apiclient_net_stack::ssl::ssl_config::{NamedGroup, NextProto, SslConfig, SslContextConfig};
+use apiclient_net_stack::ssl::ssl_config::{
+    NamedGroup, NextProto, SSL_GROUP_X25519_MLKEM768, SslConfig, SslContextConfig,
+};
 use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl, WriteStatus};
 use apiclient_net_stack::ssl::tls_record::{Reason, SslError};
 
 /// PORTING.md's exit code for a test the shim cannot run.
 const UNIMPLEMENTED: i32 = 89;
 
+/// Exits 89 for `why`, also appended as a line to the file BOGO_UNIMPLEMENTED_LOG names, if set, so a run can
+/// count which flags its unimplemented tests need.
 fn unimplemented(why: &str) -> ! {
     eprintln!("unimplemented: {why}");
+    if let Some(path) = std::env::var_os("BOGO_UNIMPLEMENTED_LOG") {
+        let mut log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("the unimplemented log opens");
+        writeln!(log, "{why}").expect("the unimplemented log is written");
+    }
     exit(UNIMPLEMENTED)
 }
 
@@ -65,8 +77,24 @@ fn error_name(reason: Reason) -> String {
         .to_owned(),
         Reason::ZeroReturn => "ZERO_RETURN".to_owned(),
         Reason::NotBuilt(what) => format!("NOT_BUILT {what}"),
-        r => format!("{r:?}"),
+        // A CIPHER_ or EVP_ reason is printed without its library, as ERR_print_errors names it.
+        r => {
+            let name = format!("{r:?}");
+            match name.split_once('_') {
+                Some(("CIPHER" | "EVP", reason)) => reason.to_owned(),
+                _ => name,
+            }
+        }
     }
+}
+
+/// The error queue as bssl_shim.cc's ERR_print_errors_fp prints it, one `:REASON:` per line, oldest first.
+fn error_queue(e: SslError) -> String {
+    e.cause
+        .into_iter()
+        .chain([e.reason])
+        .map(|r| format!(":{}:\n", error_name(r)))
+        .collect()
 }
 
 /// The parsed command line, or exit 89 for a flag this shim does not take.
@@ -103,6 +131,9 @@ fn parse() -> Flags {
     config.application_settings.clear();
     config.ech_enabled = false;
     config.send_client_cert = true;
+    // BoringSSL's default, ssl_renegotiate_never, until -renegotiate-freely.
+    config.renego_allowed_default = false;
+    config.renego_allowed_for_protos.clear();
     let mut f = Flags {
         port: 0,
         shim_id: 0,
@@ -115,6 +146,7 @@ fn parse() -> Flags {
         expect_curve: None,
     };
     let supported = f.context.supported_groups(false);
+    let mut curves: Vec<u16> = Vec::new();
     // BoringSSL's default client advertises no trust anchor IDs.
     f.context.trust_anchor_ids.clear();
     let mut args = std::env::args().skip(1);
@@ -152,27 +184,21 @@ fn parse() -> Flags {
             "-trust-cert" => {
                 value();
             }
+            // Repeated, one group each, in preference order.
             "-curves" => {
-                let groups: Vec<u16> = value()
-                    .split(',')
-                    .map(|g| g.parse().expect("a group"))
-                    .collect();
-                if groups.iter().any(|g| !supported.contains(g)) {
+                let group: u16 = value().parse().expect("a group");
+                if !supported.contains(&group) {
                     unimplemented("a group this client does not implement");
                 }
-                // BoringSSL's default client shares the first group only.
-                f.context.supported_named_groups = groups
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &group_id)| NamedGroup {
-                        group_id,
-                        send_key_share: i == 0,
-                    })
-                    .collect();
+                curves.push(group);
             }
+            "-renegotiate-freely" => f.config.renego_allowed_default = true,
             "-expect-curve-id" => f.expect_curve = Some(value().parse().expect("a group")),
             other => unimplemented(other),
         }
+    }
+    if !curves.is_empty() {
+        f.context.supported_named_groups = default_key_shares(&curves);
     }
     if f.context.version_min > f.context.version_max {
         unimplemented("an empty version range");
@@ -183,6 +209,23 @@ fn parse() -> Flags {
         f.host = "127.0.0.1".to_owned();
     }
     f
+}
+
+/// ssl_setup_key_shares' default selection, for a client that configured no key shares: the first group,
+/// and the first later group on the other side of the post-quantum line.
+fn default_key_shares(groups: &[u16]) -> Vec<NamedGroup> {
+    let post_quantum = |g: u16| g == SSL_GROUP_X25519_MLKEM768;
+    let other = groups
+        .iter()
+        .position(|&g| post_quantum(g) != post_quantum(groups[0]));
+    groups
+        .iter()
+        .enumerate()
+        .map(|(i, &group_id)| NamedGroup {
+            group_id,
+            send_key_share: i == 0 || Some(i) == other,
+        })
+        .collect()
 }
 
 /// The connection to the runner, and the client over it.
@@ -283,13 +326,21 @@ impl Shim {
         Ok(())
     }
 
+    /// bssl_shim.cc's OwnedSocket drain: half-close, then read until the runner closes, so the runner reads
+    /// a failure's alert before any write of its own meets a closed socket.
+    fn drain_on_close(&mut self) {
+        let _ = self.sock.shutdown(std::net::Shutdown::Write);
+        let mut buf = [0u8; 1024];
+        while matches!(self.sock.read(&mut buf), Ok(n) if n > 0) {}
+    }
+
     fn ssl_version(&self) -> Option<u16> {
         self.ssl.session().map(|s| s.ssl_version)
     }
 }
 
 fn fail(e: SslError) -> String {
-    format!(":{}:", error_name(e.reason))
+    error_queue(e)
 }
 
 fn main() {
@@ -313,9 +364,13 @@ fn main() {
         Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
     );
     let mut shim = Shim { sock, ssl };
-    if let Err(e) = shim.run(&flags) {
+    let result = shim.run(&flags);
+    if result.is_err() {
         // The failure's alert, if any, was the last record the client flushed.
         shim.pump(false);
+    }
+    shim.drain_on_close();
+    if let Err(e) = result {
         eprintln!("{e}");
         exit(1);
     }

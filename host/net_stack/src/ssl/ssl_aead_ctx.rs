@@ -38,10 +38,6 @@ enum Nonce {
     RandomIv,
 }
 
-/// A record whose tag did not verify, or whose length cannot hold one: bad_record_mac.
-#[derive(Debug, PartialEq, Eq)]
-pub struct BadRecordMac;
-
 /// The sequence number would wrap (RFC 8446 §5.3): the connection must end instead, with internal_error.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SequenceExhausted;
@@ -249,10 +245,9 @@ impl SslAeadContext {
     ) -> Result<Vec<u8>, OpenError> {
         self.check_sequence()
             .map_err(OpenError::SequenceExhausted)?;
-        let bad = OpenError::BadRecordMac(BadRecordMac);
         let opened = if let Aead::CbcSha1(cbc) = &self.aead {
             if body.len() < 16 {
-                return Err(bad);
+                return Err(OpenError::BadPacketLength);
             }
             let (iv, ciphertext) = body.split_at(16);
             let ad: [u8; 11] = self
@@ -260,7 +255,7 @@ impl SslAeadContext {
                 .try_into()
                 .expect("11 bytes");
             cbc.open(iv.try_into().expect("16 bytes"), &ad, ciphertext)
-                .map_err(|_| bad)?
+                .map_err(|_| OpenError::BadDecrypt)?
         } else {
             let explicit_len = if self.nonce == Nonce::ExplicitGcm {
                 8
@@ -268,7 +263,7 @@ impl SslAeadContext {
                 0
             };
             if body.len() < explicit_len + TAG_LEN {
-                return Err(bad);
+                return Err(OpenError::BadPacketLength);
             }
             let (explicit, ciphertext) = body.split_at(explicit_len);
             let nonce = self.aead_nonce(explicit);
@@ -280,7 +275,7 @@ impl SslAeadContext {
                 Aead::ChaCha20Poly1305(a) => a.decrypt_in_place(&nonce.into(), &ad, &mut buf),
                 Aead::CbcSha1(_) => unreachable!("handled above"),
             };
-            opened.map_err(|_| bad)?;
+            opened.map_err(|_| OpenError::BadDecrypt)?;
             buf
         };
         self.sequence += 1;
@@ -334,7 +329,7 @@ impl SslAeadContext {
         self.check_sequence()
             .map_err(OpenError::SequenceExhausted)?;
         if body.len() < TAG_LEN {
-            return Err(OpenError::BadRecordMac(BadRecordMac));
+            return Err(OpenError::BadPacketLength);
         }
         let nonce = self.nonce();
         let mut buf = body.to_vec();
@@ -344,15 +339,19 @@ impl SslAeadContext {
             Aead::ChaCha20Poly1305(a) => a.decrypt_in_place(&nonce.into(), header, &mut buf),
             Aead::CbcSha1(_) => unreachable!("TLS 1.3 has no CBC suite"),
         };
-        opened.map_err(|_| OpenError::BadRecordMac(BadRecordMac))?;
+        opened.map_err(|_| OpenError::BadDecrypt)?;
         self.sequence += 1;
         Ok(buf)
     }
 }
 
+/// Why SSLAEADContext::Open refused a record. The first two are bad_record_mac, told apart by the reason
+/// BoringSSL queues: a body shorter than the explicit nonce and tag (SSL_R_BAD_PACKET_LENGTH) or one that does
+/// not verify (CIPHER_R_BAD_DECRYPT).
 #[derive(Debug, PartialEq, Eq)]
 pub enum OpenError {
-    BadRecordMac(BadRecordMac),
+    BadPacketLength,
+    BadDecrypt,
     SequenceExhausted(SequenceExhausted),
 }
 
@@ -437,13 +436,10 @@ mod tests {
         let mut ctx = SslAeadContext::tls13(TLS1_3_AES_128_GCM_SHA256, &k, &iv);
         let mut body = record[5..].to_vec();
         body[3] ^= 1;
-        assert_eq!(
-            ctx.open(&header, &body),
-            Err(OpenError::BadRecordMac(BadRecordMac))
-        );
+        assert_eq!(ctx.open(&header, &body), Err(OpenError::BadDecrypt));
         assert_eq!(
             ctx.open(&header, &body[..15]),
-            Err(OpenError::BadRecordMac(BadRecordMac))
+            Err(OpenError::BadPacketLength)
         );
         assert_eq!(ctx.sequence(), 0);
         assert!(ctx.open(&header, &record[5..]).is_ok());
@@ -492,7 +488,7 @@ mod tests {
         assert_eq!(opener.open_tls12(23, 0x0303, &body).unwrap(), b"hello");
         assert_eq!(
             opener.open_tls12(23, 0x0303, &body),
-            Err(OpenError::BadRecordMac(BadRecordMac)),
+            Err(OpenError::BadDecrypt),
             "the sequence number is authenticated"
         );
 

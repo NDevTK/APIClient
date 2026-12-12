@@ -25,6 +25,9 @@ pub enum Wait {
     Flush,
     /// Read a handshake record into the message buffer.
     ReadMessage,
+    /// ssl_hs_read_server_hello: ReadMessage for the first ServerHello, where a handshake_failure alert answers
+    /// the ClientHello.
+    ReadServerHello,
     /// ssl_hs_x509_lookup: the server asked for a client certificate and the configuration has made no choice.
     X509Lookup,
     /// ssl_hs_read_change_cipher_spec: read TLS 1.2's ChangeCipherSpec record.

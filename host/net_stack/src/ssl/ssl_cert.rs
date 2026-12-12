@@ -38,11 +38,12 @@ fn ssl_cert_skip_to_spki(cert: &[u8]) -> Option<Cbs<'_>> {
     Some(tbs_cert)
 }
 
-/// ssl_cert_parse_pubkey: the leaf's public key, or None (SSL_R_CANNOT_PARSE_LEAF_CERT, or a key type
-/// ssl_parse_peer_subject_public_key_info does not take).
-pub fn ssl_cert_parse_pubkey(cert: &[u8]) -> Option<PeerKey> {
-    let mut tbs_cert = ssl_cert_skip_to_spki(cert)?;
-    let spki = tbs_cert.get_asn1_element(CBS_ASN1_SEQUENCE)?;
+/// ssl_cert_parse_pubkey: the leaf's public key, or the reason BoringSSL queues: CANNOT_PARSE_LEAF_CERT when
+/// the certificate does not reach its subjectPublicKeyInfo, else ssl_parse_peer_subject_public_key_info's.
+pub fn ssl_cert_parse_pubkey(cert: &[u8]) -> Result<PeerKey, Reason> {
+    let spki = ssl_cert_skip_to_spki(cert)
+        .and_then(|mut tbs_cert| tbs_cert.get_asn1_element(CBS_ASN1_SEQUENCE))
+        .ok_or(Reason::CANNOT_PARSE_LEAF_CERT)?;
     ssl_parse_peer_subject_public_key_info(spki.data())
 }
 
@@ -109,7 +110,7 @@ pub fn ssl_cert_check_key_usage(cert: &[u8], bit: KeyUsage) -> Result<(), KeyUsa
 
 /// ssl_parse_cert_chain (TLS 1.2's Certificate, RFC 5246 §7.4.2): a u24-prefixed list of u24-prefixed,
 /// non-empty certificates, leaf first, and the leaf's key. An empty list is a chain with no key, which the
-/// caller refuses.
+/// caller refuses. A leaf whose key does not parse is refused with ssl_cert_parse_pubkey's reason alone.
 pub fn ssl_parse_cert_chain(cbs: &mut Cbs) -> Result<(Vec<Vec<u8>>, Option<PeerKey>), SslError> {
     let decode_error = |reason| SslError::alert(reason, SSL_AD_DECODE_ERROR);
     let mut list = cbs
@@ -122,10 +123,7 @@ pub fn ssl_parse_cert_chain(cbs: &mut Cbs) -> Result<(Vec<Vec<u8>>, Option<PeerK
             .filter(|c| !c.is_empty())
             .ok_or(decode_error(Reason::CERT_LENGTH_MISMATCH))?;
         if chain.is_empty() {
-            pubkey = Some(
-                ssl_cert_parse_pubkey(certificate.data())
-                    .ok_or(decode_error(Reason::DECODE_ERROR))?,
-            );
+            pubkey = Some(ssl_cert_parse_pubkey(certificate.data()).map_err(decode_error)?);
         }
         chain.push(certificate.data().to_vec());
     }
@@ -223,7 +221,7 @@ mod tests {
             ssl_cert_check_key_usage(&with_extensions(None), KeyUsage::DigitalSignature),
             Ok(())
         );
-        assert!(ssl_cert_parse_pubkey(&with_extensions(None)).is_some());
+        assert!(ssl_cert_parse_pubkey(&with_extensions(None)).is_ok());
         // Extensions { basicConstraints (critical), keyUsage keyEncipherment }.
         let ext = |ku: &[u8]| {
             let mut e = vec![0x30, 0];
@@ -265,6 +263,9 @@ mod tests {
             ssl_cert_check_key_usage(&trailing, KeyUsage::DigitalSignature),
             Err(KeyUsageError::CannotParseLeafCert)
         );
-        assert!(ssl_cert_parse_pubkey(&trailing).is_none());
+        assert_eq!(
+            ssl_cert_parse_pubkey(&trailing).err(),
+            Some(Reason::CANNOT_PARSE_LEAF_CERT)
+        );
     }
 }

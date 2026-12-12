@@ -1,9 +1,17 @@
 {
   "DisabledTests": {
     "*-TLS1-*": "TLS 1.0: below Chrome's minimum version, TLS 1.2 (SSLClientSocketImpl::Init refuses it)",
+    "*-TLS1": "TLS 1.0: below Chrome's minimum version, TLS 1.2 (SSLClientSocketImpl::Init refuses it)",
     "*-TLS11-*": "TLS 1.1: below Chrome's minimum version, TLS 1.2",
+    "*-TLS11": "TLS 1.1: below Chrome's minimum version, TLS 1.2",
     "*CBC_SHA256*": "a CBC-SHA256 suite, which Chrome's \"ALL\" cipher rule leaves out (cipher_suites.rs)",
-    "*ECDHE_ECDSA_WITH_AES_*_CBC_SHA-*": "ECDHE-ECDSA with CBC-SHA1, which Chrome's \"!ECDSA+SHA1\" rule leaves out"
+    "*ECDHE_ECDSA_WITH_AES_*_CBC_SHA-*": "ECDHE-ECDSA with CBC-SHA1, which Chrome's \"!ECDSA+SHA1\" rule leaves out",
+    "RSAKeyUsage-Client-*TLS1": "TLS 1.0: below Chrome's minimum version, TLS 1.2",
+    "RSAKeyUsage-Client-*TLS11": "TLS 1.1: below Chrome's minimum version, TLS 1.2",
+    "SendUnsolicited*OnCertificate-TLS13": "the client always offers status_request and signed_certificate_timestamp, as Chrome enables both (SSLClientSocketImpl::Init), so a server's OCSP response or SCTs are solicited",
+    "NotJustMLKEMKeyShare-*": "ExpectedKeyShares counts the GREASE key share, which this client always sends: Chrome enables GREASE (SSL_CTX_set_grease_enabled in SSLContext)",
+    "MLKEMKeyShareIncluded*": "ExpectedKeyShares counts the GREASE key share, which this client always sends: Chrome enables GREASE (SSL_CTX_set_grease_enabled in SSLContext)",
+    "JustConfiguringMLKEMWorks-*": "ExpectedKeyShares counts the GREASE key share, which this client always sends: Chrome enables GREASE (SSL_CTX_set_grease_enabled in SSLContext)"
   },
   "ErrorMap": {}
 }

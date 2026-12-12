@@ -215,7 +215,7 @@ fn do_start_connect(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, S
 /// extensions.
 fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
     let Some(msg) = s3.get_message() else {
-        return Ok(Wait::ReadMessage);
+        return Ok(Wait::ReadServerHello);
     };
     let server_hello = ssl_parse_server_hello(&msg)?;
     let version = parse_server_version(&server_hello, &hs.context)?;
@@ -569,12 +569,11 @@ fn do_send_client_key_exchange(
         KeyExchange::Ecdhe => KeyUsage::DigitalSignature,
     };
     // BoringSSL fails here without an alert.
-    ssl_cert_check_key_usage(leaf, intended_use).map_err(|e| SslError {
-        reason: match e {
+    ssl_cert_check_key_usage(leaf, intended_use).map_err(|e| {
+        SslError::no_alert(match e {
             KeyUsageError::CannotParseLeafCert => Reason::CANNOT_PARSE_LEAF_CERT,
             KeyUsageError::KeyUsageBitIncorrect => Reason::KEY_USAGE_BIT_INCORRECT,
-        },
-        alert: None,
+        })
     })?;
 
     let mut body = Cbb::new();
@@ -1685,6 +1684,60 @@ mod tls12_tests {
         Err(SslError::alert(reason, alert))
     }
 
+    /// A handshake_failure alert answering the ClientHello queues HANDSHAKE_FAILURE_ON_CLIENT_HELLO after the
+    /// alert's reason (handshake.cc); the same alert after ServerHello does not.
+    #[test]
+    fn handshake_failure_on_client_hello() {
+        let alert = [21, 3, 3, 0, 2, 2, 40];
+        assert_eq!(
+            Peer::new(true).handshake(&alert),
+            Err(
+                SslError::no_alert(Reason::HANDSHAKE_FAILURE_ON_CLIENT_HELLO)
+                    .after(Reason::PeerAlert(40))
+            )
+        );
+        let mut p = Peer::new(true);
+        let hello = p.server_hello(0xc02f, &[(0xff01, &[0])]);
+        assert_eq!(
+            p.handshake(&[hello, alert.to_vec()].concat()),
+            Err(SslError::no_alert(Reason::PeerAlert(40)))
+        );
+    }
+
+    /// A TLS 1.2 leaf that does not reach its key is refused with CANNOT_PARSE_LEAF_CERT alone, and one whose
+    /// key is RSASSA-PSS (RFC 4055 §1.2's id-RSASSA-PSS) with EVP's unsupported algorithm alone.
+    #[test]
+    fn unparsed_leaf() {
+        let mut p = Peer::new(true);
+        let flight = [
+            p.server_hello(0xc02f, &[(0xff01, &[0])]),
+            p.certificate(&[b"garbage"]),
+        ]
+        .concat();
+        assert_eq!(
+            p.handshake(&flight),
+            refused(Reason::CANNOT_PARSE_LEAF_CERT, SSL_AD_DECODE_ERROR)
+        );
+        // rsaEncryption (1.2.840.113549.1.1.1) becomes id-RSASSA-PSS (1.2.840.113549.1.1.10).
+        let rsa_encryption = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+        let mut leaf = certificate_der(&rsa_spki(), None);
+        let at = leaf
+            .windows(rsa_encryption.len())
+            .position(|w| w == rsa_encryption)
+            .expect("the leaf's key is rsaEncryption");
+        leaf[at + rsa_encryption.len() - 1] = 10;
+        let mut p = Peer::new(true);
+        let flight = [
+            p.server_hello(0xc02f, &[(0xff01, &[0])]),
+            p.certificate(&[&leaf]),
+        ]
+        .concat();
+        assert_eq!(
+            p.handshake(&flight),
+            refused(Reason::EVP_UNSUPPORTED_ALGORITHM, SSL_AD_DECODE_ERROR)
+        );
+    }
+
     /// A full ECDHE_RSA handshake with EMS: the client's Finished checks, False Start returns early once ALPN
     /// is negotiated, a write goes out under the new keys, and a read finishes the handshake and hands the
     /// session with its ticket to the zone.
@@ -2041,10 +2094,7 @@ mod tls12_tests {
         .concat();
         assert_eq!(
             p.handshake(&flight),
-            Err(SslError {
-                reason: Reason::KEY_USAGE_BIT_INCORRECT,
-                alert: None
-            })
+            Err(SslError::no_alert(Reason::KEY_USAGE_BIT_INCORRECT))
         );
     }
 

@@ -313,9 +313,12 @@ fn do_read_certificate_request(
         ],
         true,
     )
-    .map_err(|e| SslError {
-        reason: Reason::DECODE_ERROR,
-        ..e
+    .map_err(|e| {
+        SslError {
+            reason: Reason::DECODE_ERROR,
+            ..e
+        }
+        .after(e.reason)
     })?;
     let Some(mut sigalgs) = sigalgs else {
         return Err(decode_error());
