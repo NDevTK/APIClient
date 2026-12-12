@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <lexbor/css/selectors/pseudo_const.h>
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_author_sheets.h"
@@ -56,6 +57,13 @@ typedef struct {
     bool     begun;
 } CssMatchPosition;
 CssMatchPosition *css_match_result_position(CssMatchResult *m);
+
+/* The pseudo-elements of an element's match whose rules may apply: bit `id` (a pseudo-element id below 32) is set
+   when a rule whose subject names that pseudo-element matched the element as its originating element, or its
+   match is undetermined. Blink's MatchResult records the same as the style's HasPseudoElementStyle bits, so a
+   pseudo-element nobody styled is never cascaded. Set only before `finish`. */
+void css_match_result_pseudo_styled_add(CssMatchResult *m, lxb_css_selector_pseudo_element_id_t id);
+uint32_t css_match_result_pseudo_styled(const CssMatchResult *m);
 
 lxb_dom_element_t *css_match_result_element(const CssMatchResult *m);
 const CssAuthorSheets *css_match_result_sheets(const CssMatchResult *m);

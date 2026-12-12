@@ -417,6 +417,15 @@ lxb_selectors_match_pseudo_element(lxb_selectors_t *selectors, lxb_dom_node_t *n
                                    lxb_selectors_cb_f cb, void *ctx);
 
 /*
+ * Whether some complex selector of `list` names `pseudo` as the last pseudo-element of its subject compound, the
+ * one lxb_selectors_match_pseudo_element compares with its request; a selector list that does not can match no
+ * request for `pseudo`, which lets a caller skip asking.
+ */
+LXB_API bool
+lxb_selectors_list_names_pseudo_element(const lxb_css_selector_list_t *list,
+                                        lxb_css_selector_pseudo_element_id_t pseudo);
+
+/*
  * Deprecated!
  * This function does exactly the same thing as lxb_selectors_match_node().
  */

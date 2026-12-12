@@ -100,6 +100,7 @@ bool list_marker_box_generated_ask(lxb_dom_element_t *el)
     if (!cssom_style_ask(el)) return false;
     d = css_computed_display(el);
     return !(d.kind == CSS_DISPLAY_PAIR && d.list_item) || pseudo_element_from(el) != NULL ||
+           !css_cascade_pass_pseudo_styled(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER) ||
            cssom_style_ask(list_marker_pseudo_element(el));
 }
 
@@ -126,13 +127,15 @@ bool list_marker_box_generated(lxb_dom_element_t *el)
        ones above it are false. Its first arm is "content on the ::marker itself is not normal", whose contents
        are `content`'s "exactly as for ::before"; css-content-3 §1's `none` "inhibits the creation of the
        pseudo-element", so on that arm the box exists exactly when the value is not `none`. */
-    v = lm_computed(list_marker_pseudo_element(el), "content");
-    if (strcmp(v, "normal") != 0) {
-        yes = strcmp(v, "none") != 0;
+    if (css_cascade_pass_pseudo_styled(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER)) {
+        v = lm_computed(list_marker_pseudo_element(el), "content");
+        if (strcmp(v, "normal") != 0) {
+            yes = strcmp(v, "none") != 0;
+            free(v);
+            return yes;
+        }
         free(v);
-        return yes;
     }
-    free(v);
 
     v = lm_computed(el, "list-style-image");
     if (strcmp(v, "none") != 0) lm_require_marker_image_is_decidable(el, v);

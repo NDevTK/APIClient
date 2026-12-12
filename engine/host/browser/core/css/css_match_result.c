@@ -19,6 +19,7 @@ struct CssMatchResult {
     CssMatchedDeclaration *v;        /* owned, `n` long, in the set's emission order */
     uint32_t               n, cap;
     uint32_t               span;
+    uint32_t               pseudo_styled;   /* css_match_result_pseudo_styled's bits */
     bool                   finished;
     CssMatchPosition       at;         /* the build's position while open */
 };
@@ -91,6 +92,19 @@ void css_match_result_finish(CssMatchResult *m, uint32_t span)
             span, m->n ? m->v[m->n - 1].seq : 0);
     m->span = span;
     m->finished = true;
+}
+
+void css_match_result_pseudo_styled_add(CssMatchResult *m, lxb_css_selector_pseudo_element_id_t id)
+{
+    DCHECK(m != NULL && !m->finished && (unsigned)id < 32u,
+           "a pseudo-element bit was added to no match result, a closed one, or for an id the mask cannot hold");
+    m->pseudo_styled |= 1u << id;
+}
+
+uint32_t css_match_result_pseudo_styled(const CssMatchResult *m)
+{
+    DCHECK(m != NULL && m->finished, "a match result's pseudo-element bits were read before it closed");
+    return m->pseudo_styled;
 }
 
 bool css_match_result_closed(const CssMatchResult *m)

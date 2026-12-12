@@ -75,6 +75,9 @@ lxb_dom_element_t *generated_content_box(lxb_dom_element_t *el, lxb_css_selector
     /* css-pseudo-4 §1 nests a pseudo-element only as a sub-pseudo-element, and ::before::before is none. */
     if (pseudo_element_from(el) != NULL) return NULL;
     if (gc_originating_suppresses(el)) return NULL;
+    /* No author rule names the pseudo-element on `el`, so its `content` is the initial `normal`, which computes
+       to none; the user-agent origin declares no ::before or ::after (cssd_cascaded_style_build's residual). */
+    if (!css_cascade_pass_pseudo_styled(el, id)) return NULL;
     pe = css_cascade_pass_pseudo_element(el, id);
     content = css_computed_value(pe, "content");
     DCHECK(content != NULL, "a ::before or ::after has no computed `content`; its `Initial:` line is `normal`");
@@ -90,7 +93,8 @@ bool generated_content_box_ask(lxb_dom_element_t *el, lxb_css_selector_pseudo_el
 {
     DCHECK(el != NULL && gc_is_before_after(id), "a generated content box's styles were asked of no element");
     if (!cssom_style_ask(el)) return false;
-    if (pseudo_element_from(el) != NULL || gc_originating_suppresses(el)) return true;
+    if (pseudo_element_from(el) != NULL || gc_originating_suppresses(el) || !css_cascade_pass_pseudo_styled(el, id))
+        return true;
     return cssom_style_ask(css_cascade_pass_pseudo_element(el, id));
 }
 

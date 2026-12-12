@@ -2367,6 +2367,31 @@ lxb_selectors_subject_names_pseudo_element(const lxb_css_selector_list_t *list)
     return false;
 }
 
+bool
+lxb_selectors_list_names_pseudo_element(const lxb_css_selector_list_t *list,
+                                        lxb_css_selector_pseudo_element_id_t pseudo)
+{
+    const lxb_css_selector_t *s;
+
+    for (; list != NULL; list = list->next) {
+        for (s = list->last; s != NULL; s = s->prev) {
+            if (s->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT) {
+                if (s->u.pseudo.type == pseudo) {
+                    return true;
+                }
+
+                break;
+            }
+
+            if (s->combinator != LXB_CSS_SELECTOR_COMBINATOR_CLOSE) {
+                break;
+            }
+        }
+    }
+
+    return false;
+}
+
 static bool
 lxb_selectors_pseudo_class_disabled(const lxb_dom_node_t *node)
 {

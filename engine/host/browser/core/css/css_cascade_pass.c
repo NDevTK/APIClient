@@ -27,6 +27,7 @@ typedef struct CpElement {
     struct CssCascadedStyle  *cascaded;
     struct CssComputedStyle  *style;
     PseudoElement            *pseudo;     /* this element's pseudo-elements asked about, a list */
+    uint32_t                  pseudo_styled;   /* the closed match's css_match_result_pseudo_styled, kept by a shed */
     bool                      match_paid, cascaded_paid;   /* held closed or held once, whatever a shed released */
 } CpElement;
 
@@ -356,7 +357,18 @@ void css_cascade_pass_match_hold(struct CssMatchResult *m)
            "residency span, or for an unpaid element inside one; a span re-derives only what the path paid for");
     slot->match = m;
     slot->match_paid = true;
+    slot->pseudo_styled = css_match_result_pseudo_styled(m);
     g_match_built++;
+}
+
+bool css_cascade_pass_pseudo_styled(const lxb_dom_element_t *el, lxb_css_selector_pseudo_element_id_t id)
+{
+    CpElement *slot = cp_slot(cp_held(), (lxb_dom_element_t *)el);
+
+    DCHECK(slot->match_paid && (unsigned)id < 32u,
+           "an element's pseudo-element bits were read before its author match closed in this job; read its style "
+           "first, which builds the match");
+    return (slot->pseudo_styled >> id) & 1u;
 }
 
 void css_cascade_pass_match_park(struct CssMatchResult *m)

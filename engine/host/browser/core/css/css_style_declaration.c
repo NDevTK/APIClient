@@ -1666,6 +1666,44 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t si, const char *text, si
    ordering that keeps them apart is written. */
 STATIC_ACTIVATION static bool g_collecting_sheets = false;
 
+/* The pseudo-elements that generate boxes from their own style, whose rules css_match_result_pseudo_styled
+   records on the originating element's match (css-pseudo-4 §4.1's ::before and ::after, css-lists-3 §3.1's
+   ::marker). */
+static const lxb_css_selector_pseudo_element_id_t CSSD_BOXED_PSEUDO[] = {
+    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER,
+    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER,
+};
+
+/* Records on `m` each of CSSD_BOXED_PSEUDO a style rule's selector may style on `origin`: asked only where the
+   selector names it, and an undetermined match counts as one that may, so the bit is a superset of the rules
+   the pseudo-element's own match will apply and decides no arm. Answers how many tests it ran. */
+static uint64_t cssd_pseudo_styled_test(CssMatchResult *m, const CssRuleCascadeSheet *view, uint32_t rule,
+                                        const CssAuthorSheet *sheet, lxb_dom_element_t *origin,
+                                        const lxb_css_selector_list_t *sel)
+{
+    uint64_t tests = 0;
+    size_t i;
+
+    for (i = 0; i < sizeof CSSD_BOXED_PSEUDO / sizeof CSSD_BOXED_PSEUDO[0]; i++) {
+        lxb_css_selector_pseudo_element_id_t id = CSSD_BOXED_PSEUDO[i];
+        lxb_css_selector_specificity_t spec = 0;
+        uint32_t proximity = CSS_SCOPE_PROXIMITY_NONE;
+        SelectorUndet u;
+        bool may;
+
+        if (!lxb_selectors_list_names_pseudo_element(sel, id)) continue;
+        tests++;
+        if (view->scope[rule] != NULL)
+            may = css_scope_match(view->scope[rule], origin, id, sheet->implicit_scope_root, sel, &spec, &proximity,
+                                  &u) != CSS_SCOPE_MISS;
+        else
+            may = selector_match_pseudo_element(lxb_dom_interface_node(origin), NULL, sel, id, &spec, &u) ||
+                  u.undetermined;
+        if (may) css_match_result_pseudo_styled_add(m, id);
+    }
+    return tests;
+}
+
 /* Builds `m`, an open author match result (core/css/css_match_result.h), from its position on: every longhand
    declaration of every style rule whose selector matches its element, with the rule's position in the set's
    emission counted across sheets and the declaration's index in its rule's collapsed block, closed at the set's
@@ -1726,6 +1764,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                 if (r->type != LXB_CSS_RULE_STYLE || !st->selector || !st->declarations) continue;
                 if (rests && !layout_job_rule_take()) goto out;
                 tested++;
+                if (pe == NULL) tested += cssd_pseudo_styled_test(m, view, at->rule, sheet, origin, st->selector);
                 /* A resting build keeps Kleene's third answer: the job's step machine forks on the predicate
                    (layout_job_decline) and the build parks at this rule, which the next run tests again with
                    the arm settled in the flow's constraint. A build that cannot rest passes no record, and
