@@ -13919,7 +13919,7 @@ char *concolic_page_prefix(JSValueConst v, size_t *n)
     return out;
 }
 
-void concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
+int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
     DCHECK(op == JS_CONCOLIC_ADD_PLUS || op == JS_CONCOLIC_ADD_CONCAT,
@@ -13943,8 +13943,21 @@ void concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
 
             JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
             sp[-2] = same;
-            return;
+            return 0;
         }
+    }
+    /* The string arm taken in every world builds a String of at least the operands' bounds summed, and one past
+       JS_STRING_LEN_MAX is a RangeError, so where the bounds already pass it every world throws. Named residual:
+       a world whose operands outrun their bounds can cross the limit where the bounds do not; the next diff
+       states an upper length bound at the sources (a URL component's, window.name's) and forks the throw where
+       it can be reached; until then a concatenation whose held examples pass the limit continues with no
+       example (example_add's exception arm) where Chromium throws. */
+    if ((op == JS_CONCOLIC_ADD_CONCAT || cty_of_operand(a) == CTY_STRING || cty_of_operand(b) == CTY_STRING) &&
+        (uint64_t)len_lo_operand(ctx, a) + len_lo_operand(ctx, b) > JS_STRING_LEN_MAX) {
+        JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
+        sp[-2] = sp[-1] = JS_UNDEFINED;
+        JS_ThrowStringLengthError(ctx);
+        return -1;
     }
 
     char *shape, *lit = NULL, *lead = NULL;
@@ -14035,7 +14048,7 @@ void concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
         free(ident); free(lit); free(lead); free(dig); free(shape); free(root);
         JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
         sp[-2] = k;
-        return;
+        return 0;
     }
     if (got == 1) { free(ident); ident = aff_ident(af); }
 
@@ -14077,6 +14090,7 @@ void concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     free(lit); free(shape); free(root);
     JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
     sp[-2] = result;
+    return 0;
 }
 
 JSValue concolic_string_concat(JSContext *ctx, JSValue a, JSValue b)
@@ -14086,7 +14100,8 @@ JSValue concolic_string_concat(JSContext *ctx, JSValue a, JSValue b)
     DCHECK(JS_IsString(a) || concolic_is(a), "a component concatenated something that is not a string");
     DCHECK(JS_IsString(b) || concolic_is(b), "a component concatenated something that is not a string");
     if (concolic_is(a) || concolic_is(b)) {
-        concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT);
+        CHECK(!concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT),
+              "concolic: a component's concatenation passed the String length limit in every world");
         return sp[0];
     }
     /* Two Strings: §13.15.3 step 1.c's string-concatenation, run by the interpreter's own `+`. */

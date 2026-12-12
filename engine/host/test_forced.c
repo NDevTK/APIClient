@@ -55221,6 +55221,37 @@ static void pin_subject_example_is(JSContext *ctx, JSValueConst v, const char *w
     JS_FreeValue(ctx, ex);
 }
 
+/* JS_STRING_LEN_MAX over the concolic `+`: where the operands' length bounds sum past it, every world throws the
+ * RangeError. `t` holds no example, so the doublings allocate nothing: `t + "a"` bounds 1 unit, the 28th doubling
+ * 2^28, which mints (the negative control), and the 29th 2^29, the first past 2^29 - 24, which throws. */
+TF_UNIT void string_limit_concat_selftest(JSContext *ctx)
+{
+    JSValue s, sp[2], e;
+    const char *m;
+    int i;
+
+    s = concolic_new(ctx, "{strlim.t}", "strlim.t", CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_STRING, JS_UNDEFINED);
+    sp[0] = s;
+    sp[1] = JS_NewString(ctx, "a");
+    CHECK(!concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS), "`t + 'a'` threw over a one-unit bound");
+    s = sp[0];
+    for (i = 1; i <= 29; i++) {
+        sp[0] = JS_DupValue(ctx, s);
+        sp[1] = s;
+        if (concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS)) break;
+        s = sp[0];
+    }
+    CHECKF(i == 29, "the concolic `+` threw at doubling %d (30: never), where the length bound first passes "
+                    "2^29 - 24 at the 29th", i);
+    CHECK(JS_IsUndefined(sp[0]) && JS_IsUndefined(sp[1]), "a concatenation that threw left an operand slot set");
+    e = JS_GetException(ctx);
+    m = JS_ToCString(ctx, e);
+    CHECKF(JS_IsError(e) && m && !strcmp(m, "RangeError: Invalid string length"),
+           "the concatenation past the limit threw `%s`, not Chromium's RangeError", m ? m : "(unreadable)");
+    JS_FreeCString(ctx, m);
+    JS_FreeValue(ctx, e);
+}
+
 TF_UNIT void pin_subject_selftest(JSContext *ctx)
 {
     JSValue t, d, cmp, v, sp[2];
@@ -55245,7 +55276,7 @@ TF_UNIT void pin_subject_selftest(JSContext *ctx)
     t = concolic_new(ctx, "{pinsubj.t}", "pinsubj.t", CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_STRING, JS_NewString(ctx, "light"));
     sp[0] = JS_NewString(ctx, "x-");
     sp[1] = t;
-    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS);
+    CHECK(!concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS), "`'x-' + t` threw over a two-unit bound");
     d = sp[0];
     cmp = pin_subject_eq(ctx, JS_DupValue(ctx, d), JS_NewString(ctx, "x-dark"));
     CHECK(concolic_pin(cmp) == 0, "`'x-' + t === 'x-dark'` wrote a pin, and the only key it has is `t`'s");
@@ -58497,6 +58528,7 @@ int main(int argc, char **argv) {
     pins_each_selftest();        /* …and a witness states each pinned source once, at its nearest copy */
     pin_algo_selftest(ctx);     /* …and only §7.2.14's arm determines one; §7.2.13's leaves a SET */
     pin_subject_selftest(ctx);  /* …and it names the value compared, never a source it was derived from */
+    string_limit_concat_selftest(ctx);   /* the concolic `+` throws where its length bound passes the limit */
     looseeq_selftest();          /* …and that SET is a real narrowing, filed as the predicate that held */
     tree_construction_write_selftest();   /* §13.2.6's DOM writes, and the character merge's bytes */
     /* HTML §7.5.2 "Loading HTML documents"' parser over the Document that now has its realm and navigable: the

@@ -757,7 +757,8 @@ static void tl_taint_join(JSContext *ctx, JSValue *acc, JSValue piece)
     if (JS_IsUndefined(*acc)) { *acc = piece; return; }
     sp[0] = *acc;                      /* the accumulator's reference moves onto the stack */
     sp[1] = piece;
-    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT);
+    CHECK(!concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT),
+          "a token list's taint passed the String length limit, which its own value's bytes already fit");
     *acc = sp[0];
 }
 

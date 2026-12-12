@@ -71,7 +71,8 @@ JSValue animation_time_add(JSContext *ctx, JSValueConst a, JSValueConst b)
     }
     sp[0] = JS_DupValue(ctx, a);
     sp[1] = JS_DupValue(ctx, b);
-    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS);
+    CHECK(!concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS),
+          "a sum of two times threw: both are Numbers, and only the String arm can throw");
     return sp[0];
 }
 

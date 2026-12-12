@@ -265,7 +265,8 @@ static int console_find_specifier(JSContext *ctx, JSValueConst target, const cha
 
 /* §2.2 step 5's last clause where `converted` is an unknown (the %String%, %parseInt% or %parseFloat% call over
    unknown input derived one): the new target is the prefix, the unknown and the rest joined by the engine's own
-   string concatenation, so the target keeps the value's provenance. Returns the new target (owned). */
+   string concatenation, so the target keeps the value's provenance. Returns the new target (owned), or
+   JS_EXCEPTION with the concatenation's RangeError pending. */
 static JSValue console_substitute_unknown(JSContext *ctx, const char *bytes, size_t len, int at,
                                          JSValueConst converted)
 {
@@ -274,16 +275,17 @@ static JSValue console_substitute_unknown(JSContext *ctx, const char *bytes, siz
     sp[0] = JS_NewStringLen(ctx, bytes, (size_t)at);
     CHECK(!JS_IsException(sp[0]), "console: §2.2's prefix could not be interned");
     sp[1] = JS_DupValue(ctx, converted);
-    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT);
+    if (concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT)) return JS_EXCEPTION;
     sp[1] = JS_NewStringLen(ctx, bytes + at + 2, len - (size_t)at - 2);
     CHECK(!JS_IsException(sp[1]), "console: §2.2's suffix could not be interned");
-    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT);
+    if (concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT)) return JS_EXCEPTION;
     return sp[0];
 }
 
 /* §2.2 step 5's last clause: "replace specifier in target with converted". `converted` is a String (%s) or a
    Number (%d/%i/%f); both render without running the page's code, which is why this can build the new target
-   from bytes. An unknown takes console_substitute_unknown. Returns the new string (owned). */
+   from bytes. An unknown takes console_substitute_unknown. Returns the new string (owned), or JS_EXCEPTION with
+   a RangeError pending where it would pass the String length limit. */
 static JSValue console_substitute(JSContext *ctx, const char *bytes, size_t len, int at, JSValueConst converted)
 {
     const char *ins;
@@ -943,6 +945,11 @@ static int console_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
 
             JS_FreeValue(ctx, converted);
             JS_FreeValue(ctx, target);
+            if (JS_IsException(next)) {
+                JS_FreeCString(ctx, bytes);
+                JS_FreeValue(ctx, current);
+                return -1;
+            }
             target = next;
         }
         JS_FreeCString(ctx, bytes);

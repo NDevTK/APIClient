@@ -1598,6 +1598,12 @@ JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_ThrowRangeError(JSContext *ctx,
 JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_ThrowReferenceError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
 JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_ThrowSyntaxError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
 JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_ThrowTypeError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
+/* ECMA-262 §6.1.4 The String Type admits up to 2^53 - 1 elements. Chromium follows V8's 64-bit
+   String::kMaxLength, 2^29 - 24, and a longer String is a RangeError "Invalid string length" (measured in Chrome
+   for Testing 155.0.8059.84: 'a'.repeat(536870888) succeeds, 'a'.repeat(536870889) and 'a'.repeat(536870888) +
+   'b' throw), so a page sees that limit here. quickjs.c's JSString holds more. */
+#define JS_STRING_LEN_MAX ((1 << 29) - 24)
+#define JS_ThrowStringLengthError(ctx) JS_ThrowRangeError(ctx, "Invalid string length")
 /* WebAssembly JS API §5.10 Error Objects, the realm's CompileError, LinkError and RuntimeError (NativeError-
    structured): thrown and made like the ones above, and their constructors (0 CompileError, 1 LinkError,
    2 RuntimeError), which the WebAssembly namespace defines. */
@@ -3212,7 +3218,9 @@ typedef enum JSConcolicAbsentAnswer {
 } JSConcolicAbsentAnswer;
 
 typedef struct JSConcolicHooks {
-    void (*add)(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
+    /* The concatenation or sum of sp[-2] and sp[-1], one of them unknown, both consumed: 0 with the result in
+       sp[-2], or -1 with the exception every world throws pending and both slots JS_UNDEFINED. */
+    int (*add)(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
     void (*cmp)(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op);
     JSValue (*absent)(JSContext *ctx, JSValueConst obj, JSAtom name, JSConcolicAbsentAnswer answer);
     /* THE SAME MISS ON THE GLOBAL, REACHED BY AN OPERATION THAT PERFORMS NO [[Get]] AT ALL. RECORDING ONLY,

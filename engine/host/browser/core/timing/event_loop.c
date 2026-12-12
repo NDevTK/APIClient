@@ -444,7 +444,8 @@ JSValue event_loop_moment_plus(JSContext *ctx, JSValueConst moment, JSValueConst
     sp[0] = JS_DupValue(ctx, moment);
     sp[1] = JS_DupValue(ctx, delta);
     /* The hook's stack effect is js_add_slow's: both operands freed, the result placed in sp[-2]. */
-    concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS);
+    CHECK(!concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_PLUS),
+          "a sum of two times threw: both are Numbers, and only the String arm can throw");
     return sp[0];
 }
 

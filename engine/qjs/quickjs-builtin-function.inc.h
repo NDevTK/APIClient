@@ -25,6 +25,7 @@ enum { DYNSRC_ALL, DYNSRC_PARAMS, DYNSRC_BODY };
 static int js_string_cat_piece(JSContext *ctx, JSValue *acc, JSValue piece)
 {
     JSValue pair[2];
+    int r;
 
     if (!js_value_is_concolic(*acc) && !js_value_is_concolic(piece)) {
         *acc = JS_ConcatString(ctx, *acc, piece);
@@ -32,9 +33,9 @@ static int js_string_cat_piece(JSContext *ctx, JSValue *acc, JSValue piece)
     }
     pair[0] = *acc;
     pair[1] = piece;
-    g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT);
+    r = g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT);
     *acc = pair[0];
-    return 0;
+    return r;
 }
 
 /* §20.2.1.1.1 steps 12-16 over pieces of which one or more are unknown: sourceString is still the

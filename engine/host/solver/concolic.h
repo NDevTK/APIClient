@@ -580,7 +580,7 @@ uint32_t    concolic_utf8_units(const char *s, size_t n);
 /* Propagation through a CONCATENATION — installed as JSConcolicHooks.add (JS_SetConcolicHooks). `op` names
    which spec algorithm the caller is performing, because 13.15.3's `+` has a numeric arm and 22.1.3.5's
    String.prototype.concat does not; see JSConcolicAddOp in quickjs.h. */
-void        concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
+int         concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
 
 /* @S candidate injection for the running flow: the search identified by `src`, over the delivery root `root`,
    tries `payload`. Every read of the root's declared source returns the payload through that source's real

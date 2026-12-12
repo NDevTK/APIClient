@@ -1809,13 +1809,14 @@ static int js_str_concat_prologue(JSContext *ctx, JSStrConcat *s)
 static int js_str_concat_join(JSContext *ctx, JSStrConcat *s, JSValue val, bool first)
 {
     JSValue pair[2], str;
+    int r;
 
     if (js_value_is_concolic(val)) {
         if (first) { s->acc = val; return 0; }
         pair[0] = s->acc; pair[1] = val;
-        g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT);
+        r = g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT);
         s->acc = pair[0];
-        return 0;
+        return r;
     }
     /* a coercion settled: it is a PRIMITIVE, so ToString finishes it without user code. */
     str = JS_ToString(ctx, val);
@@ -1825,9 +1826,9 @@ static int js_str_concat_join(JSContext *ctx, JSStrConcat *s, JSValue val, bool 
     if (js_value_is_concolic(s->acc)) {
         /* the accumulator went concolic earlier: every later piece joins it the same way. */
         pair[0] = s->acc; pair[1] = str;
-        g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT);
+        r = g_concolic.add(ctx, pair + 2, JS_CONCOLIC_ADD_CONCAT);
         s->acc = pair[0];
-        return 0;
+        return r;
     }
     s->acc = JS_ConcatString(ctx, s->acc, str);
     if (JS_IsException(s->acc)) { s->acc = JS_UNDEFINED; return -1; }

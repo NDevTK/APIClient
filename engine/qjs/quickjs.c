@@ -169,12 +169,6 @@ typedef enum JSErrorEnum {
    routing never overflows the frame's stack buffer (e.g. a getter invoked at max stack depth during parameter
    destructuring). The compile-time stack_size check is reduced by the same amount so the sum stays <= uint16. */
 #define TRAMP_STACK_SLACK 4
-/* ECMA-262 §6.1.4 The String Type admits up to 2^53 - 1 elements. Chromium follows V8's 64-bit
-   String::kMaxLength, 2^29 - 24, and a longer String is a RangeError "Invalid string length" (measured in Chrome
-   for Testing 155.0.8059.84: 'a'.repeat(536870888) succeeds, 'a'.repeat(536870889) and 'a'.repeat(536870888) +
-   'b' throw), so a page sees that limit here. JSString's 31-bit `len` holds more. */
-#define JS_STRING_LEN_MAX ((1 << 29) - 24)
-#define JS_ThrowStringLengthError(ctx) JS_ThrowRangeError(ctx, "Invalid string length")
 // 1,024 bytes is about the cutoff point where it starts getting
 // more profitable to ref slice than to copy
 #define JS_STRING_SLICE_LEN_MAX 1024 // in bytes
@@ -18007,10 +18001,8 @@ static no_inline __exception int js_add_slow(JSContext *ctx, JSValue *sp)
 
     /* forced-exec: a concolic operand -> concolic result in sp[-2]. This IS 13.15.3, so step 1.c is the hook's
        to decide — over the operands' EXAMPLES, which is where this operator's concrete half lives. */
-    if (js_operands_hold_concolic(sp)) {
-        g_concolic.add(ctx, sp, JS_CONCOLIC_ADD_PLUS);
-        return 0;
-    }
+    if (js_operands_hold_concolic(sp))
+        return g_concolic.add(ctx, sp, JS_CONCOLIC_ADD_PLUS);
 
     op1 = sp[-2];
     op2 = sp[-1];

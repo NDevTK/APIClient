@@ -87,7 +87,8 @@ static bool dw_is_xml_document(const lxb_dom_document_t *dom)
    the engine runs the op, never because a hook derived a note — so a concolic operand goes through the
    engine's own concatenation (solver/concolic.h's add hook, named as 22.1.3.5's string-concatenation, which
    is what an append to a string is and has no numeric arm to choose), and two concrete operands are
-   concatenated for real. `acc` is CONSUMED; the result is owned.
+   concatenated for real. `acc` is CONSUMED; the result is owned, or JS_EXCEPTION with a RangeError pending
+   where the String would pass its length limit.
    THE COMMON CALL NEVER REACHES THE CONCATENATION AT ALL. `document.write(x)` is one argument, so `string` IS
    that value and the sink downstream sees the source itself rather than a derivation of it. */
 static JSValue dw_append(JSContext *ctx, JSValue acc, JSValueConst v)
@@ -102,8 +103,7 @@ static JSValue dw_append(JSContext *ctx, JSValue acc, JSValueConst v)
         sp[0] = acc;                       /* the accumulator's reference moves onto the stack */
         sp[1] = JS_DupValue(ctx, v);
         /* The hook's stack effect is js_add_slow's: both operands freed, the result placed in sp[-2]. */
-        concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT);
-        return sp[0];
+        return concolic_add_hook(ctx, sp + 2, JS_CONCOLIC_ADD_CONCAT) ? JS_EXCEPTION : sp[0];
     }
     DCHECK(JS_IsString(acc) && JS_IsString(v),
            "§8.4.3 step 3 reached its append with an operand that is neither a String nor unknown external "
@@ -220,6 +220,7 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
             } else {
                 s->string = dw_append(ctx, s->string, argv[i]);
             }
+            if (JS_IsException(s->string)) { s->string = JS_UNDEFINED; return JS_STEP_ABRUPT; }
         }
         if (!is_trusted) {                                                        /* STEP 4 */
             JSValue compliant = trusted_types_compliant_string(ctx, TRUSTED_TYPE_HTML, s->string,
@@ -233,6 +234,7 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
             if (JS_IsException(lf)) return JS_STEP_ABRUPT;
             s->string = dw_append(ctx, s->string, lf);
             JS_FreeValue(ctx, lf);
+            if (JS_IsException(s->string)) { s->string = JS_UNDEFINED; return JS_STEP_ABRUPT; }
         }
         hdr->stage = DW_ST_WRITE;
     }
