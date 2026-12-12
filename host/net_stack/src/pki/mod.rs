@@ -3,8 +3,7 @@
 //! its comparisons and string views the slice's own.
 //!
 //! Named residual. Not covered: path building (the design's step 3) and Chrome's net/cert layer above it.
-//! Next diff: nist-pkits through verify_certificate_chain, then path_builder with trust_store_in_memory and
-//! cert_issuer_source_static. Its absence shows as the network process having no verifier to ask, so a
+//! Next diff: path_builder with trust_store_in_memory and cert_issuer_source_static. Its absence shows as the network process having no verifier to ask, so a
 //! handshake's certificate wait is answered only by test code.
 
 pub mod cert_error_id;
@@ -33,6 +32,10 @@ pub mod verify_signed_data;
 #[cfg(test)]
 mod mock_signature_verify_cache;
 #[cfg(test)]
+mod nist_pkits_unittest;
+#[cfg(test)]
 mod pem;
 #[cfg(test)]
 mod test_helpers;
+#[cfg(test)]
+mod verify_certificate_chain_pkits_unittest;

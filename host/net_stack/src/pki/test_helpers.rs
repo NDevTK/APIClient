@@ -40,10 +40,15 @@ pub const fn optional(block_name: &'static str) -> PemBlockMapping {
     }
 }
 
-/// ReadTestFileToString for a path relative to pki/, as BoringSSL's tests name them.
-pub fn read_test_file_to_string(file_path: &str) -> String {
+/// ReadTestFileToString's bytes, for a path relative to pki/, as BoringSSL's tests name them.
+pub fn read_test_file(file_path: &str) -> Vec<u8> {
     let path = format!("{}/src/pki/{file_path}", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// ReadTestFileToString for a text file.
+pub fn read_test_file_to_string(file_path: &str) -> String {
+    String::from_utf8(read_test_file(file_path)).unwrap_or_else(|e| panic!("{file_path}: {e}"))
 }
 
 /// ReadTestDataFromPemFile: each mapped block's decoded contents by name. A block defined twice, or a required
