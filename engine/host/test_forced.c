@@ -26094,7 +26094,7 @@ TF_UNIT void probes_calctree(const char *js, Probe *tab, int *n) {
              "CSSOM §9: the resolved `width` of a rendered box is not its used 150px");
     fold_row(&ct_tt, &ct_why, param_value_is(js, "/api/calctree", "ct", "ok"),
              "CSSOM §6.6: `cssText` does not carry the simplified specified `width`");
-    fold_row(&ct_tt, &ct_why, param_value_is(js, "/api/calctree", "sp", "27"),
+    fold_row(&ct_tt, &ct_why, param_value_is(js, "/api/calctree", "sp", "28"),
              "css-values-4 §10.13: a specified `width` in the SPEC table does not serialize as both browsers do "
              "(the `bad` parameter names the first)");
     fold_row(&ct_tt, &ct_why, param_value_is(js, "/api/calctree", "ca", "ok"),

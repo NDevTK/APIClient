@@ -16,6 +16,7 @@
 #include "core/css/css_code_point.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_dimension.h"
+#include "core/css/css_length.h"
 #include "core/css/font_metrics.h"
 #include "core/css/font_size_functions.h"
 #include "core/css/media_query.h"
@@ -1046,28 +1047,22 @@ static void out_put(MqOut *o, const char *s)
     o->len += n;
 }
 
-/* CSS numbers serialize with no trailing zeros and no exponent for the range a media query can hold. */
-static void out_num(MqOut *o, double d)
+/* CSSOM §4.2.1 "Serializing Media Feature Values": a <number> or a <length> serializes as CSSOM §6.7.2's. */
+static void out_num(MqOut *o, double d, const char *unit)
 {
-    char b[40];
+    char *s = css_length_serialize_number(d, unit);
 
-    if (d == floor(d) && fabs(d) < 1e15) snprintf(b, sizeof b, "%.0f", d);
-    else {
-        int i;
-        snprintf(b, sizeof b, "%.6f", d);
-        for (i = (int)strlen(b) - 1; i > 0 && b[i] == '0'; i--) b[i] = 0;
-        if (b[strlen(b) - 1] == '.') b[strlen(b) - 1] = 0;
-    }
-    out_put(o, b);
+    out_put(o, s);
+    free(s);
 }
 
 static void out_value(MqOut *o, const MqValue *v)
 {
     switch (v->kind) {
     case MV_IDENT: out_put(o, v->ident); return;
-    case MV_NUMBER: out_num(o, v->a); return;
-    case MV_DIMENSION: out_num(o, v->a); out_put(o, v->unit); return;
-    case MV_RATIO: out_num(o, v->a); out_put(o, " / "); out_num(o, v->b); return;
+    case MV_NUMBER: out_num(o, v->a, ""); return;
+    case MV_DIMENSION: out_num(o, v->a, v->unit); return;
+    case MV_RATIO: out_num(o, v->a, ""); out_put(o, " / "); out_num(o, v->b, ""); return;
     default: DFAIL("a media feature value with no kind reached the serializer"); return;
     }
 }

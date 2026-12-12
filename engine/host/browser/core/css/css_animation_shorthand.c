@@ -10,6 +10,7 @@
 #include "check.h"
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/css_defaulting.h"
+#include "core/css/css_length.h"
 #include "core/css/css_shorthand.h"
 
 enum { AN_DURATION, AN_TIMING, AN_DELAY, AN_COUNT, AN_DIRECTION, AN_FILL, AN_PLAY, AN_NAME };
@@ -490,15 +491,16 @@ char *css_animation_shorthand_computed(const char *longhand, char *specified)
     buf_add(&b, "");
     for (i = 0; i < n; i++) {
         double ms = 0;
-        char num[48];
+        char *num;
 
         bool parsed = css_animation_time_ms(items[i], &ms);
 
         DCHECK(parsed, "a specified `<time>` item did not parse as one — this component validated it when the "
                        "declaration was taken");
-        snprintf(num, sizeof num, "%.15gs", ms / 1000.0);
+        num = css_length_serialize_number(ms / 1000.0, "s");
         if (i) buf_add(&b, ", ");
         buf_add(&b, num);
+        free(num);
         free(items[i]);
     }
     free(items);

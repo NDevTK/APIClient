@@ -10,9 +10,9 @@
    a Sum, and a non-finite term is written as a keyword times one unit. Cross-engine notes, left out of SPEC
    and answered here as the editors' drafts read: Chrome keeps a function of one relative unit
    (`min(1em, 2em)`) where Firefox and §10.10.1's text compute `calc(1em)`; Chrome writes `calc(-0px + 1em)`
-   as `calc(1em + 0px)` and Firefox as `calc(1em - 0px)`; both browsers round a number to six significant
-   digits (`calc(1Q + 1MM)` is `calc(4.72441px)`) where CSSOM §6.7.2 rounds "to not produce more than 6
-   decimals". It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
+   as `calc(1em + 0px)` and Firefox as `calc(1em - 0px)`. Both browsers round a number to six significant
+   digits (`calc(1Q + 1MM)` is `calc(4.72441px)`), which SPEC holds, where CSSOM §6.7.2 rounds "to not produce
+   more than 6 decimals". It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_CALCTREE_H
 #define ENGINE_HOST_FIXTURE_CALCTREE_H
 #ifndef TF_CANVAS_INK
@@ -43,7 +43,7 @@ static const char HTML_CALCTREE[] =
     "['calc(2 * (1em + 50%))','calc(100% + 2em)'],['calc(-1 * (1em + 1px))','calc(-1em - 1px)'],"
     "['calc(1em - (50% - 1px))','calc(-50% + 1em + 1px)'],['round(10.5px, 1em)','round(10.5px, 1em)'],"
     "['calc(1PC + 3PT)','calc(20px)'],['calc(5vw - (2em * 2))','calc(-4em + 5vw)'],"
-    "['min(1em, 1px)','min(1em, 1px)']];"
+    "['min(1em, 1px)','min(1em, 1px)'],['calc(1Q + 1MM)','calc(4.72441px)']];"
     "function E(i){return document.getElementById(i);}"
     "function C(i,p){return getComputedStyle(E(i))[p];}"
     "function Q(v,want){return v===want?'ok':'wrong';}"

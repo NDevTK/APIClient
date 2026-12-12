@@ -401,7 +401,7 @@ static JSValue io_serialize_margin(JSContext *ctx, JSValueConst margin)
         n = strlen(one);
         CHECK(at + n + 2 <= sizeof buf,
               "an Intersection Observer margin serialized past the buffer four CSS lengths and three spaces "
-              "fit in — every component is a number CSSOM §6.7.2 writes in its shortest round-tripping form "
+              "fit in — every component is a number css_length.h writes in at most 13 bytes "
               "plus at most two characters of unit, so a longer one means a component that is not a length");
         if (at) buf[at++] = ' ';
         memcpy(buf + at, one, n);

@@ -21,13 +21,6 @@
 #include <lexbor/css/unit/const.h>
 #include "solver/reclaim.h"
 
-static char *css_len_strdup(const char *s)
-{
-    char *out = reclaim_strdup(s);
-    CHECK(out != NULL, "cssom: OOM serializing a used length — a dropped one would read as undeclared");
-    return out;
-}
-
 /* ---- the per-realm form table ------------------------------------------------------------------------------
    A form names facts of exactly one realm (css_px_combine asserts it), so the realm owns it: each realm's table
    holds every form a length of that realm was given, and the realm's teardown frees the table with it. Forms
@@ -1640,121 +1633,33 @@ CssPx css_length_snap_line_width(JSContext *realm, CssPx len)
     return res;
 }
 
-/* THE SHORTEST DECIMAL THAT NAMES THIS DOUBLE, as its digits and its decimal exponent: the value is
-   `D[0].D[1..ndig-1] x 10^e10`, signed separately. Printed at RISING PRECISION until strtod gives the value
-   back, which is CSSOM §6.7.2's "in the shortest form possible" stated directly rather than a fixed `%g` that
-   would report `4.0000000000000004px` for one length and truncate the next.
-   THE `%e` FORM IS READ RATHER THAN PRINTED: it is the one printf conversion whose output separates the
-   significand from the exponent, so the layout below is a positional rendering of the digits and never has to
-   ask printf for one. */
-static void css_num_shortest(double v, char *digits, int *ndig, int *e10)
-{
-    char sci[40];
-    const char *p;
-    int prec, n = 0;
-
-    for (prec = 1; prec <= 17; prec++) {
-        snprintf(sci, sizeof sci, "%.*e", prec - 1, v);
-        if (strtod(sci, NULL) == v) break;
-    }
-    DCHECK(prec <= 17, "a double did not round-trip through 17 significant digits, which is more than IEEE 754 "
-                       "binary64 needs — the printer and the parser disagree");
-    for (p = sci + (*sci == '-' ? 1 : 0); *p != 'e'; p++)
-        if (*p != '.') digits[n++] = *p;
-    digits[n] = '\0';
-    DCHECK(n == prec, "the significand printf wrote does not carry the number of digits it was asked for — the "
-                      "layout below indexes them against that count");
-    DCHECK(n == 1 || digits[n - 1] != '0',
-           "the shortest round-tripping significand ends in a ZERO, so dropping that digit would name the same "
-           "double in one character less and the search above stopped a digit late — CSSOM §6.7.2 asks for the "
-           "shortest form and this one is not it");
-    *ndig = n;
-    *e10 = (int)strtol(p + 1, NULL, 10);
-}
-
-/* CSSOM §6.7.2's SERIALIZE A `<number>`, entire: "A base-ten number using digits 0-9 in the SHORTEST FORM
-   POSSIBLE, using '.' to separate decimals (if any), ROUNDING THE VALUE IF NECESSARY TO NOT PRODUCE MORE THAN
-   6 DECIMALS, preceded by '-' if it is negative", with its own note that "scientific notation is not used".
- * BOTH CLAUSES ARE THE RULE AND NEITHER IS OPTIONAL, and this used to implement the first alone. CSS's
- * `<number-token>` grammar admits an exponent on INPUT — CSS Syntax §4.3.3 consumes one — so `width: 1e-7px`
- * is a declaration a page can write, and there is no notation to write the answer back in: `%g` produces one
- * for every value whose exponent is below -4 or at or above its precision, which is where the assert that
- * REJECTED an exponent was firing. Rejecting it was the wrong half of the rule; the digits are laid out
- * POSITIONALLY instead, and the six-decimal clause is what bounds that layout from below.
- * PRINTING `%.6f` FOR EVERY VALUE WOULD ANSWER THE SECOND CLAUSE AND BREAK THE FIRST: the double nearest 1e23
- * is 99999999999999991611392, and `%.6f` writes exactly that while the shortest form that names it is a 1 with
- * twenty-three zeros after it. So the shortest form is found first, and only a form needing more than six
- * decimals is re-rounded — which puts the value below 1e11, since more than six decimals means the exponent is
- * below `ndig - 7`, so the fixed-point print that rounds it is bounded and the shortest form of the ROUNDED
- * value is what gets laid out.
- * `suffix` is the unit CSSOM §6.7.2 writes after the number — the only thing that differs between a `<length>`
- * and a `<percentage>`, and, since css_length.h made this entry public, between either of those and any other
- * CSS value whose serialization is stated over the same §6.7.2 sentence (CSS Typed OM 1 §6.4's `<angle>`,
- * `<time>`, `<frequency>` and `<resolution>` unit values reach it here). The buffer holds the widest positional
- * form a finite double can take: a sign, the 309 integer digits of DBL_MAX, a point, six decimals and the
- * unit — and the unit is bounded by the DCHECK below rather than by that arithmetic, because a caller outside
- * this file chooses it. */
-#define CSS_NUM_MAX 336
-
+/* CSSOM §6.7.2 "Serializing CSS Values"' <number>: "a base-ten number ... in the shortest form possible, using
+   "." to separate decimals (if any), rounding the value if necessary to not produce more than 6 decimals,
+   preceded by "-" if it is negative", with the note "scientific notation is not used". Chrome 155.0.8059.84
+   differs where a page can observe it and is followed: every CSS number it serializes (a specified and a
+   resolved length, a percentage, an angle in a transform, a time, a Typed OM CSSUnitValue, a media feature
+   value) is printf's `%.6g`, six significant digits with ties to even on the double's exact value, an exponent
+   below 1e-4 and from 1e6 on, and no sign on zero (measured: 21.34375 is `21.3438`, 1234567 is `1.23457e+06`,
+   0.0000123 is `1.23e-05`, 123456.5 is `123456`, -0 is `0`; css16-chrome/num1.html, num2.html and num3.html
+   in the lane scratchpad). `suffix` is the unit, written verbatim; a media feature's may be any identifier. */
 char *css_length_serialize_number(double v, const char *suffix)
 {
-    char digits[24], rounded[32], out[CSS_NUM_MAX];
-    int ndig, e10, decimals, i, n = 0;
+    char num[16];   /* `%.6g` is at most 13 bytes: "-1.23457e+308" */
+    char *out;
+    size_t len;
+    int n;
 
     DCHECK(v == v && v * 0.0 == 0.0,
-           "a value that is not a FINITE number reached CSSOM §6.7.2's serializer. Every length and every "
-           "percentage this engine reports is off a real declaration or arithmetic over such values, so a NaN "
-           "or an infinity is a derivation that lost an operand rather than a value to print");
-    /* THE UNIT IS THE ONE PART OF THE LAYOUT A CALLER OUTSIDE THIS FILE CHOOSES, so its width is asserted here
-       rather than reasoned about at each call site. `CSS_NUM_MAX` is the sign, DBL_MAX's 309 integer digits,
-       the point, the six decimals the clause below bounds the fraction to, and the NUL — everything left over
-       is the unit's, and the longest one any CSS specification defines is five bytes (`dvmin`, `cqmax`). */
-    DCHECK(suffix != NULL, "CSSOM §6.7.2's serializer was asked to write a number followed by a NULL unit — "
-                           "the empty unit is a real answer (§6.4's \"number\" arm writes nothing after the "
-                           "digits) and is spelled \"\", so a NULL is a caller that lost the string");
-    DCHECK(strlen(suffix) < (size_t)(CSS_NUM_MAX - 318),
-           "a unit longer than CSSOM §6.7.2's positional layout leaves room for. The buffer is sized from "
-           "DBL_MAX's decimal width plus the six-decimal clause, so a unit this wide would be written past its "
-           "end — and no unit any CSS specification defines is anywhere near it, which makes this a caller "
-           "passing something that is not a unit identifier");
-    css_num_shortest(v, digits, &ndig, &e10);
-    if (ndig - 1 - e10 > 6) {
-        snprintf(rounded, sizeof rounded, "%.6f", v);
-        v = strtod(rounded, NULL);
-        css_num_shortest(v, digits, &ndig, &e10);
-        DCHECK(ndig - 1 - e10 <= 6,
-               "a value rounded to six decimal places came back from the shortest-form search needing more "
-               "than six — the fixed-point print and the round-trip search disagree about what the rounded "
-               "value is");
-    }
-    decimals = ndig - 1 - e10;
-    DCHECK(e10 <= 308 && decimals <= 6,
-           "the two facts that bound §6.7.2's positional layout to the buffer sized from DBL_MAX's decimal "
-           "width — a FINITE double's decimal exponent, and the six-decimal clause applied above — do not both "
-           "hold, so the layout below would write past it");
-    /* "preceded by `-` if it is NEGATIVE" is a statement about the NUMBER, and negative zero is zero: CSS has
-       no signed zero to distinguish, and a value the six-decimal clause rounded down to nothing keeps the sign
-       bit of the length it came from. `v < 0.0` is the question the sentence asks; the printed sign is not. */
-    if (v < 0.0) out[n++] = '-';
-    if (e10 < 0) {
-        /* Wholly fractional: §6.7.2's leading zero, then the exponent's own zeros, then every digit. */
-        out[n++] = '0';
-        out[n++] = '.';
-        for (i = 0; i < -e10 - 1; i++) out[n++] = '0';
-        for (i = 0; i < ndig; i++) out[n++] = digits[i];
-    }
-    else {
-        /* The integer part is the first e10 + 1 digit positions, padded with the zeros a positional rendering
-           of a large exponent needs and the shortest significand does not carry. */
-        for (i = 0; i <= e10; i++) out[n++] = i < ndig ? digits[i] : '0';
-        if (decimals > 0) {
-            out[n++] = '.';
-            for (i = e10 + 1; i < ndig; i++) out[n++] = digits[i];
-        }
-    }
-    for (i = 0; suffix[i] != '\0'; i++) out[n++] = suffix[i];
-    out[n] = '\0';
-    return css_len_strdup(out);
+           "a value that is not a finite number reached the CSS number serializer; every number a CSS value "
+           "holds is a declaration's or arithmetic over one, so a NaN or an infinity lost an operand");
+    DCHECK(suffix != NULL, "a CSS number was serialized with a NULL unit; the empty unit is spelled \"\"");
+    n = snprintf(num, sizeof num, "%.6g", v == 0.0 ? 0.0 : v);
+    CHECK(n > 0 && (size_t)n < sizeof num, "a finite double's `%.6g` form is wider than 13 bytes");
+    len = (size_t)n + strlen(suffix) + 1;
+    out = reclaim_malloc(len);
+    CHECK(out != NULL, "cssom: OOM serializing a CSS number");
+    snprintf(out, len, "%s%s", num, suffix);
+    return out;
 }
 
 char *css_length_serialize_px(double px)   { return css_length_serialize_number(px, "px"); }

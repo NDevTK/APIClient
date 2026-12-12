@@ -150,7 +150,7 @@ static int gt_tokens_into(const char *v, size_t n, GtTok **out)
 
 /* ---- §7.2's track sizes -----------------------------------------------------------------------------------
    Each production is checked and written in its canonical specified form: keywords lower-cased, a flex or a
-   length number in css_length.h's shortest round-trip form with its unit lower-cased (a unitless zero is
+   length number in css_length.h's CSS number form with its unit lower-cased (a unitless zero is
    `0px`), a math function as written, and `, ` between a function's arguments. `*fixed` reports a
    `<fixed-breadth>` or a `<fixed-size>`, which §7.2's `<auto-track-list>` requires beside an `<auto-repeat>`. */
 
