@@ -9,10 +9,10 @@
  * lives here, distinct from the principal-box `list-item` tests in block_flow.c and used_value.c.
  *
  * Existence needs no counter-style symbol: css-counter-styles-3 §5 "Extending list-style-type, counter(), and
- * counters()" says an unknown <counter-style-name> "must act identically to the decimal counter style", so
- * every `list-style-type` but `none` defines a marker string. A `list-style-image` the engine has not fetched
- * is neither valid nor invalid (css-images-3 §2 "Image Values: the <image> type"; an invalid one "is treated as
- * none"), so that arm crashes until image fetching is built. §3.2's contents arms are not answered here. */
+ * counters()" makes an unknown <counter-style-name> act as `decimal`, so every `list-style-type` but `none`
+ * defines a marker string. A `list-style-image` the engine has not fetched is neither valid nor invalid
+ * (css-images-3 §2 "Image Values: the <image> type"), so that arm crashes until image fetching is built. §3.2's
+ * first arm reads `content` off the ::marker itself. §3.2's contents arms are not answered here. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_LIST_MARKER_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_LIST_MARKER_H
 
@@ -20,9 +20,17 @@
 
 #include <lexbor/dom/dom.h>
 
-/* Whether `el`'s ::marker generates a box: false for a non-list-item and for a list item on §3.2's last arm
-   ("The marker box has no contents and ::marker does not generate a box"), true on one of its first three. */
+/* Whether `el`'s ::marker generates a box: false for a non-list-item, for a list item whose ::marker computes
+   `content: none`, and for one on §3.2's last arm ("The marker box has no contents and ::marker does not
+   generate a box"); true on one of its first three. */
 bool list_marker_box_generated(lxb_dom_element_t *el);
+
+/* The styles the entry above reads, asked under the caller's resting drive: `el`'s, and its ::marker's where
+   `el` is a list item. False ("not yet") at the first that parked. */
+bool list_marker_box_generated_ask(lxb_dom_element_t *el);
+
+/* `el`'s ::marker as a style subject (core/dom/pseudo_element.h), borrowed from the held cascade record. */
+lxb_dom_element_t *list_marker_pseudo_element(lxb_dom_element_t *el);
 
 /* css-lists-3 §3.5's two values. `inside`: "The ::marker is an inline element at the start of the list item’s
    contents." `outside`, for a list item that is a block container: "the marker box is a block container and

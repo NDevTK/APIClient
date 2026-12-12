@@ -4,11 +4,11 @@
 #include <string.h>
 
 #include <lexbor/dom/dom.h>
-/* Lexbor's property registry: `lxb_css_property_by_name` for the premise check of §3.2's first arm. */
-#include <lexbor/css/property.h>
 
 #include "check.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_style_declaration.h"   /* the style ask of the ::marker the generation test reads */
 #include "core/css/css_value_parse.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/list_marker.h"
@@ -24,35 +24,6 @@ static char *lm_computed(lxb_dom_element_t *el, const char *name)
                        "this entry asks for has an `Initial:` line css-cascade-5 §7.1 \"Initial Values\" can "
                        "fall to", name);
     return v;
-}
-
-/* Checks the premise that §3.2's first arm ("content on the ::marker itself is not normal") is unreachable,
-   since a change to engine/lexbor's property registry or its pseudo-element state would falsify a half:
-     - Lexbor's registry has no `content` property, so css-content-3 §1 "Inserting and Replacing Content: the
-       content property"' initial value holds ("For ::marker, ::placeholder, and ::file-selector-button, this
-       computes to itself (normal).").
-     - No pseudo-element selector parses (`lxb_css_selectors_state_pseudo_element` refuses every name; see
-       core/css/css_style_declaration.c), so `li::marker { … }` is Selectors 4 §17.1's `failure`.
-   Two-sided, with `color` as a control, so a lookup answering NULL for everything is not read as a confirmed
-   premise. The guard is inside the body because a release `DCHECK` type-checks its condition, and a
-   dev-only predicate would be an implicit declaration under `-Werror=implicit-function-declaration`. */
-static void lm_require_marker_content_cannot_be_set(void)
-{
-#if APICLIENT_DEV
-    bool content_absent = lxb_css_property_by_name((const lxb_char_t *) "content", 7) == NULL;
-    bool control_present = lxb_css_property_by_name((const lxb_char_t *) "color", 5) != NULL;
-
-    if (content_absent && control_present) return;
-    DFAILF("css-lists-3 §3.2 \"Generating Marker Contents\"' first arm, \"content on the ::marker itself is "
-           "not normal\", is read here as unreachable, and the premise that makes it so no longer holds: "
-           "lexbor answers %s for the `content` property and %s for the `color` control. A PRESENT `content` "
-           "means the premise is FALSIFIED and §3.2's first arm is now a real condition this entry must ask — "
-           "BUILD it, over a ::marker whose declarations reach the cascade (core/css/css_style_declaration.c's "
-           "getComputedStyle crash states what the pseudo-element side of that needs). AN ABSENT `color` means "
-           "the LOOKUP is broken rather than the premise: the probe answers NULL for every name, so it "
-           "establishes nothing about `content` and no conclusion may be drawn from it",
-           content_absent ? "no entry" : "AN ENTRY", control_present ? "an entry" : "NO ENTRY");
-#endif
 }
 
 /* Refuses §3.2's second arm ("list-style-image on the originating element defines a marker image") for any
@@ -116,6 +87,20 @@ static void lm_require_type_is_in_the_grammar(lxb_dom_element_t *el, const char 
 #endif
 }
 
+lxb_dom_element_t *list_marker_pseudo_element(lxb_dom_element_t *el)
+{
+    return css_cascade_pass_pseudo_element(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER);
+}
+
+bool list_marker_box_generated_ask(lxb_dom_element_t *el)
+{
+    CssDisplay d;
+
+    if (!cssom_style_ask(el)) return false;
+    d = css_computed_display(el);
+    return !(d.kind == CSS_DISPLAY_PAIR && d.list_item) || cssom_style_ask(list_marker_pseudo_element(el));
+}
+
 bool list_marker_box_generated(lxb_dom_element_t *el)
 {
     char *v;
@@ -136,8 +121,16 @@ bool list_marker_box_generated(lxb_dom_element_t *el)
     }
 
     /* §3.2 is ordered ("the first of these conditions that is true"), so each arm is reached only after the
-       ones above it are false. */
-    lm_require_marker_content_cannot_be_set();
+       ones above it are false. Its first arm is "content on the ::marker itself is not normal", whose contents
+       are `content`'s "exactly as for ::before"; css-content-3 §1's `none` "inhibits the creation of the
+       pseudo-element", so on that arm the box exists exactly when the value is not `none`. */
+    v = lm_computed(list_marker_pseudo_element(el), "content");
+    if (strcmp(v, "normal") != 0) {
+        yes = strcmp(v, "none") != 0;
+        free(v);
+        return yes;
+    }
+    free(v);
 
     v = lm_computed(el, "list-style-image");
     if (strcmp(v, "none") != 0) lm_require_marker_image_is_decidable(el, v);

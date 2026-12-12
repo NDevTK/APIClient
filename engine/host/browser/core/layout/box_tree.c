@@ -116,7 +116,7 @@ static bool bt_resolve_ask(lxb_dom_element_t *box, lxb_dom_node_t *n)
 bool box_tree_first_child_ask(lxb_dom_element_t *box)
 {
     DCHECK(box != NULL, "a box's first member was asked of no box");
-    if (!cssom_style_ask(box)) return false;
+    if (!list_marker_box_generated_ask(box)) return false;
     if (button_label_generated(box)) return true;
     return bt_resolve_ask(box, flat_tree_first_child(lxb_dom_interface_node(box)));
 }
