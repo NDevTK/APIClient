@@ -1627,6 +1627,12 @@ typedef struct JSFunctionBytecode {
        no state to decode and nothing downstream can tell the two apart, which is the property a sentinel is
        usually missing. */
     uint64_t locator;
+    /* This body's pc2line table decoded once (js_site_position), so a site's source position is a binary search
+       and not a walk of the table per allocation: the line and column in force from each `pc` on, sorted by
+       `pc`, owned. `site_pos_built` is set by the first ask; NULL with a zero count for a body with no table. */
+    struct JSSitePos { uint32_t pc; int line, col; } *site_pos;
+    int site_pos_n;
+    bool site_pos_built;
     /* This body's request sites (js_net_sites_scan), sorted by `pc` and owned; NULL with a zero count when it
        has none. A site is an OP_get_var whose spelling the host claimed as a network door's entry, and `hit`
        is set the first time any flow executes it. It is shared across flows on purpose: it answers "has some
@@ -1760,8 +1766,8 @@ typedef struct JSRegExp {
  * NEITHER HALF IS AN ADDRESS AND NEITHER IS AN INDEX INTO A SET ANYBODY MUTATES, which is the requirement
  * §Time-travel-resume states — reproducibility by the replay a resumed flow performs, rather than
  * uniqueness-in-a-heap, which `js_malloc`/`js_free_rt` cannot give because they REUSE addresses and which no
- * park carries. The site is folded out of the running body's locator and the byte offset of the opcode it
- * stands at, both of which a replay of the same prefix reproduces; the ordinal is the creating flow's own count
+ * park carries. The site is folded out of the running body's locator and the source line and column the opcode
+ * it stands at maps to, facts of the page's bytes that any build reproduces; the ordinal is the creating flow's own count
  * of prior mints, which is a fact about the EXECUTED PREFIX and is why a fork carries it as it carries every
  * other prefix quantity.
  *
@@ -1783,26 +1789,9 @@ typedef struct JSRegExp {
  * until last. The walk is short — outward to the first frame with a bytecode body, one hop from an object
  * literal — and the expensive-looking half of it is NOT paid per allocation: orphan_hash_body MEMOIZES into
  * `b->locator` and returns that field on every call after the first for a given body, so the locator's fold
- * happens once per body and never once per object. What is paid per plain object is the walk,
- * one memoized field read, four FNV rounds over the byte offset, and a counter increment.
- *
- * NAMED RESIDUAL — THE SITE REPRODUCES WITHIN A BUILD AND NOT ACROSS ONE, AND THIS FIELD IS THE FIRST
- * CONSUMER THAT CARRIES ONE PAST THE COLD TIER. JS_RunningSiteHash folds the BYTE OFFSET of the opcode rather
- * than the line and column find_line_num would resolve, because the offset is O(1) where a pc2line walk is
- * O(body) and this is the hottest allocation there is; its own residual says every consumer was session-scoped
- * and nothing carried a site name across the cold tier. This name flows through concolic.c's literal_ident into
- * a constraint identity and from there into decide.c's decision vector, which the park document carries — so a
- * flow parked by one build and resumed by another asks a question no recorded arm matches.
- * WHAT IS NOT COVERED: that pair, and no other. Within one build the name is exact, and across builds the
- * mismatch DEGRADES TO THE STATE THIS FIELD REPLACED rather than answering wrongly — a question that does not
- * match discards the recorded arm and the flow re-asks, which is what an unnamed operand already did, so a
- * refinement is lost and never an arm. A hash collision between two sites is 2^-64 and is not this residual.
- * WHAT THE NEXT DIFF BUILDS: find_line_num's line and column folded in place of the byte offset, inside
- * JS_RunningSiteHash, paid for by memoizing the resolved position per (body, offset) so the pc2line walk is not
- * per allocation — which is the same trade orphan_hash_body already makes one level up.
- * HOW ITS ABSENCE WOULD SHOW: a resumed session on a bundle that did not change, whose `fn@` and `%…%` operand
- * names match a residue's and whose `ob@` names share none of them, with the `~` site rows that had collapsed
- * before the park standing again after it.
+ * happens once per body and never once per object, and so does the decode of its pc2line table
+ * (js_site_position). What is paid per plain object is the walk, one memoized field read, a binary search of
+ * the decoded positions, eight FNV rounds over the line and column, and a counter increment.
  *
  * AND THE ORDINAL'S WIDTH IS NOW SPENT BY A FAR LARGER POPULATION THAN IT WAS SIZED FOR, WHICH IS A SECOND
  * RESIDUAL AND NOT A CAP. `creation_ord` is 32 bits and js_mint_creation_ord DCHECKs on reaching UINT32_MAX,
@@ -1832,9 +1821,9 @@ typedef struct JSRegExp {
  * entry anyway, freeing a pointer folded out of a body locator — so a crash inside `free` on a plain object,
  * naming no class, at a site that has nothing to do with the object that reached it. */
 typedef struct JSObjectCreation {
-    /* WHERE THE PAGE WAS STANDING — JS_RunningSiteHash's fold of the running body's locator with the byte
-       offset of the opcode it is at. 0 is not a reserved "no site": the ORDINAL says whether there is a name,
-       for the reason JS_RunningSiteHash returns a code rather than a sentinel hash — host time is a large and
+    /* Where the page was standing: JS_RunningSiteHash's fold of the running body's locator with the source
+       line and column of the opcode it is at. 0 is not a reserved "no site": the ORDINAL says whether there is
+       a name, for the reason JS_RunningSiteHash returns a code rather than a sentinel hash — host time is a large and
        meaningful population and a reserved value real sites can also fold to would seat it on top of them. */
     uint64_t site;
     uint32_t creation_ord;
@@ -73665,6 +73654,7 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
     JS_FreeAtomRT(rt, b->filename);
     JS_FreeAtomRT(rt, b->eval_origin);
     js_free_rt(rt, b->pc2line_buf);
+    js_free_rt(rt, b->site_pos);
     js_free_rt(rt, b->source);
     if (b->net_site_count) {
         list_del(&b->net_site_link);
@@ -92786,17 +92776,77 @@ uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn)
  * separate them. The two questions are answered separately: the return says WHETHER a page frame is standing,
  * `*out` says WHICH SITE, and a caller that ignores the first cannot silently read the second.
  *
- * WHAT THE POSITION IS FOLDED AS, AND THE NARROWING THAT FOLLOWS. The BYTE OFFSET of the opcode the frame is
- * standing at, not the line and column find_line_num would resolve. That is O(1) where a pc2line walk is
- * O(body), and this is asked once per DOM write on a page that makes thousands of them.
- * NAMED RESIDUAL. WHAT IS NOT COVERED: the offset is a fact about the BYTECODE this build emitted, so two
- * builds of one engine over one bundle may number the same source line differently — a site name therefore
- * reproduces WITHIN a build and is not the cross-BUILD name JS_OrphanHash deliberately is (see its byte-order
- * note). Every consumer today is session-scoped and nothing carries one across the cold tier, so the code is
- * correct for what it does and narrower than a durable locator. WHAT THE NEXT DIFF BUILDS: find_line_num's
- * line and column folded in place of the offset, at whichever caller first writes a site name into a residue
- * a later session reads back. HOW ITS ABSENCE WOULD SHOW: a resumed session whose body-level names match a
- * residue's and whose site-level names share none of them, on a bundle that did not change. */
+ * The position is folded as the source line (relative to the compile's first, as the body's own locator
+ * folds it) and column in force at the opcode the frame stands at, find_line_num's answer read from the body's
+ * decoded table (js_site_position). Those are facts of the page's bytes, so a site names one place in one
+ * script under any build of this engine; a bytecode offset would be a fact of this build's compiler. */
+/* The source line and column in force at `pc` in `b`: find_line_num's answer, read by binary search from the
+   body's pc2line table, which the first ask decodes into `site_pos` (one walk per body, not per site). */
+static void js_site_position(JSRuntime *rt, JSFunctionBytecode *b, uint32_t pc, int *line, int *col)
+{
+    int lo = 0, hi;
+
+    if (!b->site_pos_built) {
+        const uint8_t *p = b->pc2line_buf, *p_end = p ? p + b->pc2line_len : NULL;
+        int n = 0, cap = 0, l = b->line_num, c = b->col_num, ret;
+        int32_t v;
+        uint32_t at = 0;
+
+        while (p && p < p_end) {
+            unsigned int op = *p++;
+
+            if (op == 0) {
+                uint32_t val;
+
+                ret = get_leb128(&val, p, p_end);
+                DCHECK(ret >= 0, "a body's pc2line table holds a truncated pc delta — the compiler wrote it");
+                if (ret < 0) break;
+                at += val;
+                p += ret;
+                ret = get_sleb128(&v, p, p_end);
+                DCHECK(ret >= 0, "a body's pc2line table holds a truncated line delta — the compiler wrote it");
+                if (ret < 0) break;
+                p += ret;
+                l += v;
+            } else {
+                op -= PC2LINE_OP_FIRST;
+                at += op / PC2LINE_RANGE;
+                l += (int)(op % PC2LINE_RANGE) + PC2LINE_BASE;
+            }
+            ret = get_sleb128(&v, p, p_end);
+            DCHECK(ret >= 0, "a body's pc2line table holds a truncated column delta — the compiler wrote it");
+            if (ret < 0) break;
+            p += ret;
+            c += v;
+            if (n == cap) {
+                int ncap = cap ? cap * 2 : 16;
+                struct JSSitePos *g = js_realloc_rt(rt, b->site_pos, sizeof(*g) * (size_t)ncap);
+
+                CHECK(g != NULL, "quickjs: OOM decoding a body's source positions");
+                b->site_pos = g;
+                cap = ncap;
+            }
+            b->site_pos[n++] = (struct JSSitePos){ at, l, c };
+        }
+        b->site_pos_n = n;
+        b->site_pos_built = true;
+    }
+    /* The last entry whose `pc` is at or before `pc`, as find_line_num stops at the first entry past it. */
+    *line = b->line_num;
+    *col = b->col_num;
+    hi = b->site_pos_n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+
+        if (b->site_pos[mid].pc <= pc) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo > 0) {
+        *line = b->site_pos[lo - 1].line;
+        *col = b->site_pos[lo - 1].col;
+    }
+}
+
 int JS_RunningSiteHash(JSContext *ctx, uint64_t *out)
 {
     JSRuntime *rt = ctx->rt;
@@ -92805,11 +92855,15 @@ int JS_RunningSiteHash(JSContext *ctx, uint64_t *out)
 
     DCHECK(out != NULL, "a call-site name was asked for with nowhere to put it — the answer is the whole of "
                         "what this walk produces, so a caller with no out-parameter is asking nothing");
+    int line, col;
+
     sf = js_page_frame(rt);
     if (sf == NULL)
         return 0;
     b = JS_GetFunctionBytecode(sf->cur_func);
-    *out = orphan_hash_u32(orphan_hash_body(rt, b), js_frame_pc_pos(sf, b));
+    js_site_position(rt, b, js_frame_pc_pos(sf, b), &line, &col);
+    *out = orphan_hash_u32(orphan_hash_u32(orphan_hash_body(rt, b), (uint32_t)(line - b->script_line0)),
+                           (uint32_t)col);
     return 1;
 }
 
@@ -92824,15 +92878,19 @@ int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out)
     for (sf = rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
         JSFunctionBytecode *b;
         uint64_t body;
+        int line, col;
+
         if (sf->is_call_root)
             continue;
         b = JS_GetFunctionBytecode(sf->cur_func);
         if (b == NULL)
             continue;
         body = orphan_hash_body(rt, b);
+        js_site_position(rt, b, js_frame_pc_pos(sf, b), &line, &col);
         h = orphan_hash_u32(h, (uint32_t)(body >> 32));
         h = orphan_hash_u32(h, (uint32_t)body);
-        h = orphan_hash_u32(h, js_frame_pc_pos(sf, b));
+        h = orphan_hash_u32(h, (uint32_t)(line - b->script_line0));
+        h = orphan_hash_u32(h, (uint32_t)col);
         n++;
     }
     if (n)

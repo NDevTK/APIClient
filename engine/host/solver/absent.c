@@ -654,8 +654,8 @@ static char *ns_join(const char *base, JSAtom name, const char *key)
    and one binding can hold several records over a run (a loop's `var o = {...}`), each published at the path by
    the walk the next read starts. The creation name (JS_CreationName) is the record's own: its site and the
    creating flow's ordinal, which a resume reproduces by replaying the prefix, so two records are two sources
-   whatever they hold and one record is one source. Across builds the site is JSObjectCreation's residual: a
-   mismatched name re-asks its question rather than answering another record's. A document-written container is
+   whatever they hold and one record is one source, and the site is the page's source line and column, so the name
+   is the same under any build. A document-written container is
    made by page code, so it carries one; a release build that meets one without keeps the bare path. */
 static char *ns_record_named(JSContext *ctx, char *path, JSValueConst record)
 {

@@ -818,11 +818,11 @@ static const char *fork_site_name(JSValueConst subject) {
 
 /* The question a branch with no spellable predicate records, in DEC_KEY_SITE's namespace: its code site and its
    subject's shape. The code site is where the page's code stands (JS_RunningSiteHash: the body's cross-session
-   locator, which folds the bundle's content digest, plus the byte offset of the opcode), the asking C site by
-   basename and line, and, for an outcome walk, the operation and the completion asked about. No page frame
-   standing (host time, a restartable fork's re-run) folds its own tag, never a reserved hash, so the C site
-   alone names it. The offset reproduces within one build (JS_RunningSiteHash says why), so a park resumed by
-   another build meets a different key here and diverges through dec_leave_path. */
+   locator, which folds the bundle's content digest, plus the source line and column of the opcode), the asking
+   C site by basename and line, and, for an outcome walk, the operation and the completion asked about. No page
+   frame standing (host time, a restartable fork's re-run) folds its own tag, never a reserved hash, so the C
+   site alone names it. The asking C site is a fact of this build, so a park resumed by another build can meet a
+   different key here and diverge through dec_leave_path. */
 static uint32_t dec_site_hash(JSContext *ctx, JSValueConst subject, const char *op, int completion,
                               const char *site) {
     uint32_t h = 2166136261u;

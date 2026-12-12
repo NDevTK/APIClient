@@ -3941,7 +3941,7 @@ JS_EXTERN uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn);
    digest and the body's position in it; 1 (never written down): the script's address, position and body text. */
 #define JS_ORPHAN_LOCATOR_SPELLING 2
 /* WHERE THE PAGE'S OWN CODE IS STANDING, as a CALL SITE rather than as a body — the locator above folded over
-   the nearest bytecode frame's body PLUS the byte offset of the opcode that frame is standing at, so two calls
+   the nearest bytecode frame's body PLUS the source line and column of the opcode that frame is standing at, so two calls
    in one minified function are two names where JS_OrphanHash gives them one. Answers about the nearest frame
    with a bytecode body, walking outward past call roots, because a C function this engine runs on the page's
    behalf is doing it FOR the page code beneath it — a DOM mutator, a coercion, a codec.
@@ -3949,15 +3949,14 @@ JS_EXTERN uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn);
    "No page frame at all" is the whole of HOST TIME and of the initial parse — a large population and a
    meaningful one — so a reserved hash for it would seat that population on a value a real site can also fold
    to, and nothing downstream could separate them. A caller that ignores the return cannot read `*out`.
-   ALLOCATION-FREE and O(1) in the body, like the locator it is built on: the position is the frame's own byte
-   offset, never a pc2line resolution, which makes it reproducible within a BUILD and not across two of them.
-   See the definition's named residual for what that costs and what replaces it. */
+   It allocates no JS value. The position is read from the body's pc2line table, decoded on the first ask of a
+   body and binary-searched after, so it is a fact of the page's bytes and the same under every build. */
 JS_EXTERN int JS_RunningSiteHash(JSContext *ctx, uint64_t *out);
-/* The call path the page's code is standing on: JS_RunningSiteHash's (body, offset) pair for every bytecode frame
+/* The call path the page's code is standing on: JS_RunningSiteHash's (body, position) pair for every bytecode frame
    on the stack, innermost first, folded into one name, so one write reached through two callers is two names
    where JS_RunningSiteHash gives it one. Answers how many frames it folded, 0 at host time, and writes `*out`
    only when that is nonzero. While an import()'s load job runs it answers that call's path, since the load is
-   the call's request. Allocation-free, and reproducible within a build for JS_RunningSiteHash's reason. */
+   the call's request. It allocates no JS value, and is the same under every build for JS_RunningSiteHash's reason. */
 JS_EXTERN int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out);
 /* The source text of the function the nearest page frame runs, when it was compiled under `script_name`, with its
    length in `*len`; NULL at host time or for a body of another script. Borrowed while that frame stands. */
