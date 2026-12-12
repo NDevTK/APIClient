@@ -2,6 +2,7 @@
 #include "check.h"
 #include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/installed_font.h"
+#include "core/fonts/glyph_outline.h"
 #include "core/fonts/installed_font_data.h"
 
 /* The faces, read once per process, before any flow. A module static is right here because each fact is a property
@@ -74,6 +75,7 @@ void installed_font_init(void)
         installed_face_read_metrics(&g_faces[f]);
     }
     harfbuzz_shaper_init();
+    glyph_outline_init();
 }
 
 unsigned installed_font_face_index(InstalledFont f)

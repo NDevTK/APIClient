@@ -22,6 +22,9 @@
 
 #include "core/graphics/raster_path.h"
 
+/* Makes the draw callback table once per process; installed_font_init calls it, ahead of every flow. */
+void glyph_outline_init(void);
+
 /* Appends glyph `glyph` of `font` to `out` (not cleared, so a run may share one path), placed with its pen
    position at (`origin_x`, `origin_y`), the y being the baseline, at `scale` device pixels per design unit.
    `font` is at its default scale (asserted). The placement is finite and the scale positive (asserted): both are

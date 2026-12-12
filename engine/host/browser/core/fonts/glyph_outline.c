@@ -67,24 +67,28 @@ static int64_t *go_budget_remaining(hb_draw_funcs_t *f, void *data, void *u)
 }
 
 /* The callbacks hold no state of their own, so one immutable table serves every draw; HarfBuzz's static
-   lazy initialization is not used because the wasm64 instance is built with HB_NO_MT. Made once per process,
-   never freed, as the installed faces' HarfBuzz fonts are. */
+   lazy initialization is not used because the wasm64 instance is built with HB_NO_MT. Made once per process at
+   init, before any flow runs, and never freed, as the installed faces' HarfBuzz fonts are. */
+static hb_draw_funcs_t *g_funcs;
+
+void glyph_outline_init(void)
+{
+    if (g_funcs != NULL) return;   /* a later runtime's declare column: the table is the process's */
+    g_funcs = hb_draw_funcs_create();
+    hb_draw_funcs_set_move_to_func(g_funcs, go_move_to, NULL, NULL);
+    hb_draw_funcs_set_line_to_func(g_funcs, go_line_to, NULL, NULL);
+    hb_draw_funcs_set_quadratic_to_func(g_funcs, go_quadratic_to, NULL, NULL);
+    hb_draw_funcs_set_cubic_to_func(g_funcs, go_cubic_to, NULL, NULL);
+    hb_draw_funcs_set_close_path_func(g_funcs, go_close_path, NULL, NULL);
+    hb_draw_funcs_set_get_budget_remaining_func(g_funcs, go_budget_remaining, NULL, NULL);
+    hb_draw_funcs_make_immutable(g_funcs);
+    CHECK(g_funcs != hb_draw_funcs_get_empty(), "out of memory making HarfBuzz's draw callback table");
+}
+
 static hb_draw_funcs_t *glyph_outline_funcs(void)
 {
-    static hb_draw_funcs_t *funcs;
-
-    if (funcs == NULL) {
-        funcs = hb_draw_funcs_create();
-        hb_draw_funcs_set_move_to_func(funcs, go_move_to, NULL, NULL);
-        hb_draw_funcs_set_line_to_func(funcs, go_line_to, NULL, NULL);
-        hb_draw_funcs_set_quadratic_to_func(funcs, go_quadratic_to, NULL, NULL);
-        hb_draw_funcs_set_cubic_to_func(funcs, go_cubic_to, NULL, NULL);
-        hb_draw_funcs_set_close_path_func(funcs, go_close_path, NULL, NULL);
-        hb_draw_funcs_set_get_budget_remaining_func(funcs, go_budget_remaining, NULL, NULL);
-        hb_draw_funcs_make_immutable(funcs);
-        CHECK(funcs != hb_draw_funcs_get_empty(), "out of memory making HarfBuzz's draw callback table");
-    }
-    return funcs;
+    DCHECK(g_funcs != NULL, "a glyph outline was drawn before glyph_outline_init made the draw callback table");
+    return g_funcs;
 }
 
 bool glyph_outline_append(hb_font_t *font, uint16_t glyph, double origin_x, double origin_y, double scale,
