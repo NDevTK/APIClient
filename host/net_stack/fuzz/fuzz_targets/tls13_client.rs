@@ -10,6 +10,9 @@
 
 #[path = "../common/trusting.rs"]
 mod trusting;
+
+#[path = "../common/fixed_clock.rs"]
+mod fixed_clock;
 use apiclient_net_stack::ssl::client_hello::{ClientHello, Platform};
 use apiclient_net_stack::ssl::extensions::tls_extension_find;
 use apiclient_net_stack::ssl::key_share::SslKeyShare;
@@ -67,6 +70,8 @@ fn rfc_hello() -> ClientHello {
         ech_outer: None,
         extensions_sent,
         previous_client_finished: vec![],
+        session: None,
+        pre_shared_keys: vec![],
     }
 }
 
@@ -81,6 +86,7 @@ fuzz_target!(|data: &[u8]| {
         Platform { aes_hardware: true },
         rfc_hello(),
         Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+        fixed_clock::fixed_clock(),
     );
     ssl.do_handshake().expect("the ClientHello is written");
     if mode & 1 == 0 {

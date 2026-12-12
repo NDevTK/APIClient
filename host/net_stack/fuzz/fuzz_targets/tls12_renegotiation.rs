@@ -23,6 +23,9 @@ mod trusting;
 use trusting::do_handshake_trusting;
 #[path = "../common/fixed_rng.rs"]
 mod fixed_rng;
+
+#[path = "../common/fixed_clock.rs"]
+mod fixed_clock;
 use fixed_rng::FixedRng;
 
 const FLIGHT: &[u8] = include_bytes!("../data/tls12_established_flight.bin");
@@ -32,10 +35,18 @@ fn established() -> (Ssl, SslAeadContext) {
     let (context, config) = (SslContextConfig::chrome(), SslConfig::https());
     let platform = Platform { aes_hardware: true };
     let mut rng = FixedRng(fixed_rng::SEED);
-    let hello = client_hello("server", &context, &config, platform, &mut rng);
+    let mut clock = fixed_clock::fixed_clock();
+    let hello = client_hello("server", &context, &config, platform, &mut rng, &mut *clock);
     let client_random = hello.client_random;
-    let mut ssl =
-        Ssl::connect_with_hello("server", context, config, platform, hello, Box::new(rng));
+    let mut ssl = Ssl::connect_with_hello(
+        "server",
+        context,
+        config,
+        platform,
+        hello,
+        Box::new(rng),
+        clock,
+    );
     ssl.do_handshake().expect("the ClientHello is written");
     let (server_random, records) = FLIGHT.split_at(32);
     ssl.provide_input(records);

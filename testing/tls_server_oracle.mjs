@@ -6,7 +6,9 @@
 // response, False Start where can_false_start allows it, and the HTTP reply read through the connection. Refusal
 // rows name the reason and alert BoringSSL gives for the same server. Certificates are made with the openssl CLI.
 // Refusals a conforming OpenSSL server never provokes (a downgrade sentinel, a P-521 leaf, which OpenSSL does not
-// select for a client without secp521r1) are handshake_client.rs's unit tests.
+// select for a client without secp521r1) are handshake_client.rs's unit tests. TLS 1.3 rows resume a session by
+// its PSK, whose binders OpenSSL checks before it resumes; their key log lines are not compared, since the client
+// prints its resumption secret.
 //
 //   node testing/tls_server_oracle.mjs [--client <tls_client binary>]
 "use strict";
@@ -104,6 +106,12 @@ for (const [name, ciphers, secureOptions] of [['ticket', 'ECDHE-RSA-AES128-GCM-S
                                               ['ticket, no extended_master_secret', 'AES128-GCM-SHA256', 1],
                                               ['session ID', 'AES256-GCM-SHA384', 0x4000]])
   rows.push({ name: 'resume by ' + name, resume: true, server: { ciphers, ...RSA, secureOptions }, expect: {} });
+// OpenSSL sends two NewSessionTickets after a TLS 1.3 handshake (SSL_CTX_set_num_tickets' default); the client
+// offers the last. A SHA-384 suite checks the binder's hash follows the session's suite.
+for (const suite of ['TLS_AES_128_GCM_SHA256', 'TLS_AES_256_GCM_SHA384'])
+  rows.push({ name: 'TLS 1.3 resume by PSK, ' + suite, resume: true, maxVersion: 'TLSv1.3',
+              server: { ciphers: suite, ...RSA },
+              expect: { version: '0x0304', cipher: suite.endsWith('384') ? '0x1302' : '0x1301', new_sessions: 2 } });
 // Renegotiation: the server sends a HelloRequest once the request arrives, and answers after the new handshake.
 // Chrome renegotiates on HTTP/1.1 or with no ALPN protocol and refuses on h2 with no_renegotiation; a
 // renegotiation that asks for a client certificate stops for the person's choice.
@@ -160,7 +168,8 @@ for (const row of rows) {
   if (row.resume) {
     if (!again || again.result !== 'ok' || !again.reused || JSON.stringify(seen.reused) !== '[false,true]')
       problems.push('the second connection did not resume on both sides');
-    else if (!seen.keylog.includes(again.keylog) || again.cipher !== got.cipher || again.false_start ||
+    else if ((again.version === '0x0303' && !seen.keylog.includes(again.keylog)) || again.cipher !== got.cipher ||
+             again.false_start ||
              again.reply !== 'HTTP/1.1 200 OK')
       problems.push('the resumed connection differs from the server\'s or the first');
   }
@@ -172,12 +181,14 @@ for (const row of rows) {
       problems.push('expected ' + e.error + ' with alert ' + e.alert);
   } else {
     if (got.result !== 'ok') problems.push('the client failed');
-    if (got.version !== '0x0303' || seen.protocol !== 'TLSv1.2') problems.push('not TLS 1.2 on both sides');
+    const version = e.version || '0x0303', protocol = version === '0x0304' ? 'TLSv1.3' : 'TLSv1.2';
+    if (got.version !== version || seen.protocol !== protocol) problems.push('not ' + protocol + ' on both sides');
     if (e.cipher && got.cipher !== e.cipher) problems.push('suite ' + got.cipher + ', expected ' + e.cipher);
     // After a renegotiation the established session is the new handshake's, whose master secret is the
     // server's latest; the client's line keeps the first client random.
     const master = (line) => line.split(' ')[2];
-    if (row.renegotiate ? master(got.keylog) !== master(seen.keylog.at(-1)) : !seen.keylog.includes(got.keylog))
+    if (version === '0x0303' &&
+        (row.renegotiate ? master(got.keylog) !== master(seen.keylog.at(-1)) : !seen.keylog.includes(got.keylog)))
       problems.push('the master secret differs from the server\'s');
     if (got.reply !== 'HTTP/1.1 200 OK') problems.push('reply ' + JSON.stringify(got.reply));
     if ('false_start' in e && got.false_start !== e.false_start) problems.push('false_start ' + got.false_start);
@@ -185,7 +196,7 @@ for (const row of rows) {
     if (e.ticket === true && !(got.ticket_len > 0)) problems.push('no ticket');
     if (e.ticket === false && got.ticket_len !== 0) problems.push('a ticket');
     if ('session_id_len' in e && got.session_id_len !== e.session_id_len) problems.push('session ID ' + got.session_id_len);
-    if (got.new_sessions !== 1) problems.push(got.new_sessions + ' sessions for the cache');
+    if (got.new_sessions !== (e.new_sessions || 1)) problems.push(got.new_sessions + ' sessions for the cache');
     if ('alpn' in e && got.alpn !== e.alpn) problems.push('alpn ' + got.alpn);
     if (row.alpn !== null && !('alpn' in e) && got.alpn !== (row.alpnProtocols || ['http/1.1'])[0])
       problems.push('alpn ' + got.alpn);

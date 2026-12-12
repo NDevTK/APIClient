@@ -31,7 +31,9 @@ fn main() {
     };
     let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
     for _ in 0..count {
-        let hello = client_hello(&args[1], &context, &config, platform, &mut rng);
+        let hello = client_hello(&args[1], &context, &config, platform, &mut rng, &mut || {
+            unreachable!("no session is offered, so no clock is read")
+        });
         let mut s = TcpStream::connect(("127.0.0.1", port)).expect("the capture endpoint accepts");
         let mut records = Ssl3State::new();
         records

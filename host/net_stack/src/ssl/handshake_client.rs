@@ -29,7 +29,7 @@ use super::ssl_cert::{
 };
 use super::ssl_config::{SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION};
 use super::ssl_privkey::{PeerKey, ssl_public_key_verify};
-use super::ssl_session::{CHROME_SESSION_TIMEOUT, SslSession};
+use super::ssl_session::{CHROME_SESSION_TIMEOUT, SslSession, ssl_session_rebase_time};
 use super::t1_enc::{tls1_change_cipher_state, tls1_generate_master_secret, tls12_finished_mac};
 use super::tls_record::{
     Reason, SSL_AD_DECODE_ERROR, SSL_AD_DECRYPT_ERROR, SSL_AD_HANDSHAKE_FAILURE,
@@ -229,14 +229,13 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
         s3.set_version(version);
     }
     if version >= TLS1_3_VERSION {
-        // Only TLS 1.2 sessions are offered, and TLS 1.3 never resumes one.
-        hs.session = None;
         hs.state = ClientState::Tls13;
         return Ok(Wait::Ok);
     }
 
-    // The TLS 1.3 shares are no longer needed.
+    // The TLS 1.3 shares and PSKs are no longer needed.
     hs.hello.key_shares.clear();
+    hs.hello.pre_shared_keys.clear();
     s3.server_random.copy_from_slice(server_hello.random);
     if !s3.initial_handshake_complete && hs.context.version_max >= TLS1_3_VERSION {
         let suffix = &s3.server_random[24..];
@@ -270,10 +269,12 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
                 SSL_AD_ILLEGAL_PARAMETER,
             ));
         };
-        debug_assert_eq!(
-            session.ssl_version, version,
-            "only TLS 1.2 sessions are offered, and this is TLS 1.2"
-        );
+        if session.ssl_version != version {
+            return Err(SslError::alert(
+                Reason::OLD_SESSION_VERSION_NOT_RETURNED,
+                SSL_AD_ILLEGAL_PARAMETER,
+            ));
+        }
         if session.cipher != cipher.id {
             return Err(SslError::alert(
                 Reason::OLD_SESSION_CIPHER_NOT_RETURNED,
@@ -288,6 +289,7 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
         hs.new_session = Some(SslSession {
             ssl_version: TLS1_2_VERSION,
             cipher: cipher.id,
+            time: (hs.current_time)(),
             session_id: server_hello.session_id.to_vec(),
             timeout: CHROME_SESSION_TIMEOUT,
             auth_timeout: CHROME_SESSION_TIMEOUT,
@@ -668,7 +670,10 @@ fn do_read_session_ticket(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<W
             debug_assert!(hs.new_session.is_none(), "a resumption makes no session");
             hs.new_session = Some(resumed.clone());
         }
+        // The lifetime hint is measured from when the ticket was issued.
+        let now = (hs.current_time)();
         let session = hs.new_session();
+        ssl_session_rebase_time(session, now);
         session.ticket = ticket.data().to_vec();
         session.ticket_lifetime_hint = lifetime_hint;
         session.session_id = sha2::Sha256::digest(ticket.data()).to_vec();
@@ -1077,11 +1082,13 @@ mod tls12_tests {
             }
             let platform = Platform { aes_hardware: true };
             let mut r = rng();
-            let hello = client_hello("server", &context, &config, platform, &mut *r);
+            let mut clock = crate::ssl::test_clock();
+            let hello = client_hello("server", &context, &config, platform, &mut *r, &mut *clock);
             let (client_random, client_session_id) =
                 (hello.client_random, hello.session_id.clone());
             let transcript = hello.message.clone();
-            let mut ssl = Ssl::connect_with_hello("server", context, config, platform, hello, r);
+            let mut ssl =
+                Ssl::connect_with_hello("server", context, config, platform, hello, r, clock);
             assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
             ssl.take_output();
             let mut server_random = [0x42u8; 32];
@@ -1375,12 +1382,15 @@ mod tls12_tests {
             ticket: ticket.to_vec(),
             extended_master_secret: ems,
             certs: vec![certificate_der(&rsa_spki(), None)],
+            time: crate::ssl::TEST_NOW,
+            timeout: CHROME_SESSION_TIMEOUT,
+            auth_timeout: CHROME_SESSION_TIMEOUT,
             ..SslSession::default()
         }
     }
 
     /// The ClientHello offers a ticket in session_ticket under a fresh placeholder ID, and an ID-only session
-    /// by its ID; a TLS 1.3 session is not offered (client_hello.rs's named residual).
+    /// by its ID; a TLS 1.3 session is a PSK (client_hello.rs's psk_offer), never in session_ticket.
     #[test]
     fn session_offer() {
         let offered = |session: SslSession| {
@@ -1393,6 +1403,7 @@ mod tls12_tests {
                 &config,
                 Platform { aes_hardware: true },
                 &mut *r,
+                &mut || crate::ssl::TEST_NOW,
             )
         };
         let ticket_of = |message: &[u8]| {
@@ -1413,8 +1424,10 @@ mod tls12_tests {
         );
         let mut tls13 = cached_session(0x1301, false, &[], b"psk identity");
         tls13.ssl_version = TLS1_3_VERSION;
+        tls13.secret = vec![0x61; 32];
         let h = offered(tls13);
         assert_eq!((h.session_id.len(), ticket_of(&h.message)), (32, vec![]));
+        assert_eq!(h.pre_shared_keys.len(), 1);
     }
 
     /// A ticket resumed: the server echoes the placeholder ID, renews the ticket and finishes first; the client
@@ -2167,10 +2180,12 @@ mod tls12_tests {
             config.send_client_cert = true;
             let platform = Platform { aes_hardware: true };
             let mut r = rng();
-            let hello = client_hello("server", &context, &config, platform, &mut *r);
+            let mut clock = crate::ssl::test_clock();
+            let hello = client_hello("server", &context, &config, platform, &mut *r, &mut *clock);
             p.client_random = hello.client_random;
             p.transcript = hello.message.clone();
-            let mut ssl = Ssl::connect_with_hello("server", context, config, platform, hello, r);
+            let mut ssl =
+                Ssl::connect_with_hello("server", context, config, platform, hello, r, clock);
             ssl.do_handshake_trusting().unwrap();
             ssl.take_output();
             ssl

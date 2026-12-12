@@ -361,12 +361,13 @@ pub fn tls13_post_handshake(
     s3: &mut Ssl3State,
     msg: &SslMessage,
     new_sessions: &mut Vec<SslSession>,
+    current_time: &mut dyn FnMut() -> u64,
 ) -> Result<(), SslError> {
     if msg.msg_type == SSL3_MT_NEW_SESSION_TICKET {
         if s3.write_shutdown != Shutdown::None {
             return Ok(());
         }
-        new_sessions.push(tls13_create_session_with_ticket(s3, msg)?);
+        new_sessions.push(tls13_create_session_with_ticket(s3, msg, current_time())?);
         return Ok(());
     }
     if msg.msg_type == SSL3_MT_KEY_UPDATE {

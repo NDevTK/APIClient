@@ -118,6 +118,26 @@ impl SslTranscript {
         self.update(&old_hash);
     }
 
+    /// SSLTranscript::CopyToHashContext, then `parts` hashed after it: the running hash when it is `digest`'s,
+    /// else the buffer hashed under `digest`.
+    pub fn hash_with(&self, digest: Digest, parts: &[&[u8]]) -> Vec<u8> {
+        let mut hash = match &self.hash {
+            Some(h) if h.digest() == digest => h.clone(),
+            _ => {
+                let buffer = self.buffer.as_ref().unwrap_or_else(|| {
+                    panic!("the transcript is neither buffered nor hashed under {digest:?}")
+                });
+                let mut h = Hasher::new(digest);
+                h.update(buffer);
+                h
+            }
+        };
+        for p in parts {
+            hash.update(p);
+        }
+        hash.finish_copy()
+    }
+
     /// SSLTranscript::GetHash: the hash of the messages so far.
     pub fn get_hash(&self) -> Vec<u8> {
         self.hash

@@ -6,9 +6,7 @@
 
 use rand_core::CryptoRng;
 
-use super::client_hello::{
-    ClientHello, Platform, client_hello, client_hello_for_renegotiation, ssl_offered_session,
-};
+use super::client_hello::{ClientHello, Platform, client_hello, client_hello_for_renegotiation};
 use super::handshake::{CertVerifyResult, SslHandshake, Wait};
 use super::handshake_client::{SSL3_MT_HELLO_REQUEST, ssl_client_handshake};
 use super::ssl_config::TLS1_3_VERSION;
@@ -61,6 +59,11 @@ pub enum WriteStatus {
     WantClientCertificate,
 }
 
+/// SSL_CTX_set_current_time_cb's callback, which ssl_ctx_get_current_time reads: seconds since the Unix epoch.
+/// The stack reads no clock of its own; each call is a clock read its caller answers, which in the network
+/// process is a value the zone stamps and records, so a replay answers it from the flow's recipe.
+pub type CurrentTimeCb = Box<dyn FnMut() -> u64 + Send>;
+
 /// Why SSL_read and SSL_write never wait on the verifier: the chain is verified before False Start returns,
 /// and a renegotiation's is compared with the established one instead (ssl_verify_peer_cert).
 const RENEGOTIATION_VERIFIES_BY_COMPARISON: &str =
@@ -74,6 +77,21 @@ struct HandshakeConfig {
     config: SslConfig,
     platform: Platform,
     rng: Box<dyn CryptoRng + Send>,
+    current_time: CurrentTimeCb,
+}
+
+impl HandshakeConfig {
+    /// What a completed handshake hands back to the connection.
+    fn of(hs: SslHandshake) -> Self {
+        Self {
+            host: hs.host,
+            context: hs.context,
+            config: hs.config,
+            platform: hs.platform,
+            rng: hs.rng,
+            current_time: hs.current_time,
+        }
+    }
 }
 
 /// SSL for a client.
@@ -95,16 +113,25 @@ pub struct Ssl {
 
 impl Ssl {
     /// SSL_new and SSL_set_connect_state for a connection to `host`, with its ClientHello built at once
-    /// (do_start_connect) from `rng`, which the handshake keeps for a second ClientHello.
+    /// (do_start_connect) from `rng` and `current_time`, which the connection keeps for every later random
+    /// draw and clock read.
     pub fn connect(
         host: &str,
         context: SslContextConfig,
         config: SslConfig,
         platform: Platform,
         mut rng: Box<dyn CryptoRng + Send>,
+        mut current_time: CurrentTimeCb,
     ) -> Self {
-        let hello = client_hello(host, &context, &config, platform, &mut *rng);
-        Self::connect_with_hello(host, context, config, platform, hello, rng)
+        let hello = client_hello(
+            host,
+            &context,
+            &config,
+            platform,
+            &mut *rng,
+            &mut *current_time,
+        );
+        Self::connect_with_hello(host, context, config, platform, hello, rng, current_time)
     }
 
     /// A connection whose first ClientHello is `hello`, built for this host and configuration.
@@ -115,11 +142,18 @@ impl Ssl {
         platform: Platform,
         hello: ClientHello,
         rng: Box<dyn CryptoRng + Send>,
+        current_time: CurrentTimeCb,
     ) -> Self {
         let mut hs = Box::new(SslHandshake::new(
-            host, context, config, platform, hello, rng,
+            host,
+            context,
+            config,
+            platform,
+            hello,
+            rng,
+            current_time,
         ));
-        hs.session = ssl_offered_session(&hs.context, &hs.config).cloned();
+        hs.session = hs.hello.session.clone();
         Self {
             s3: Ssl3State::new(),
             hs: Some(hs),
@@ -226,7 +260,16 @@ impl Ssl {
             }
             if let Some(msg) = self.s3.get_message() {
                 let result = if self.s3.version() >= Some(TLS1_3_VERSION) {
-                    tls13_post_handshake(&mut self.s3, &msg, &mut self.new_sessions)
+                    let config = self
+                        .config
+                        .as_mut()
+                        .expect("a TLS 1.3 handshake ended, returning the configuration");
+                    tls13_post_handshake(
+                        &mut self.s3,
+                        &msg,
+                        &mut self.new_sessions,
+                        &mut *config.current_time,
+                    )
                 } else {
                     ssl_check_hello_request(&msg)
                 };
@@ -299,6 +342,7 @@ impl Ssl {
             mut config,
             platform,
             mut rng,
+            current_time,
         } = self.config.take().expect("checked above");
         config.session = None;
         let hello = client_hello_for_renegotiation(
@@ -311,7 +355,13 @@ impl Ssl {
         );
         self.s3.begin_renegotiation();
         self.hs = Some(Box::new(SslHandshake::new(
-            &host, context, config, platform, hello, rng,
+            &host,
+            context,
+            config,
+            platform,
+            hello,
+            rng,
+            current_time,
         )));
         Ok(())
     }
@@ -460,13 +510,7 @@ impl Ssl {
                 Ok(Wait::Ok) => {
                     let hs = *self.hs.take().expect("checked above");
                     let has_new_session = hs.has_new_session;
-                    self.config = Some(HandshakeConfig {
-                        host: hs.host,
-                        context: hs.context,
-                        config: hs.config,
-                        platform: hs.platform,
-                        rng: hs.rng,
-                    });
+                    self.config = Some(HandshakeConfig::of(hs));
                     if has_new_session {
                         self.ssl_update_cache();
                     }
@@ -607,6 +651,8 @@ mod tests {
             ech_outer: None,
             extensions_sent,
             previous_client_finished: vec![],
+            session: None,
+            pre_shared_keys: vec![],
         }
     }
 
@@ -618,6 +664,7 @@ mod tests {
             Platform { aes_hardware: true },
             hello,
             rng(),
+            crate::ssl::test_clock(),
         )
     }
 
@@ -933,6 +980,7 @@ mod tests {
             SslConfig::https(),
             Platform { aes_hardware: true },
             rng(),
+            crate::ssl::test_clock(),
         );
         assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::WantRead));
         let ch1 = ssl.take_output()[5..].to_vec();
@@ -1056,6 +1104,7 @@ mod tests {
                 SslConfig::https(),
                 Platform { aes_hardware: true },
                 rng(),
+                crate::ssl::test_clock(),
             );
             ssl.do_handshake_trusting().unwrap();
             let ch1 = ssl.take_output()[5..].to_vec();
@@ -1132,7 +1181,7 @@ mod tests {
         )
         .unwrap();
         ssl.s3.on_handshake_complete();
-        ssl.hs = None;
+        ssl.config = Some(HandshakeConfig::of(*ssl.hs.take().unwrap()));
         ssl
     }
 

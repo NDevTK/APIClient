@@ -2,12 +2,9 @@
 //! do_start_connect and ssl_add_client_hello (ssl/handshake_client.cc) and ssl_add_clienthello_tlsext
 //! (ssl/extensions.cc) over the configuration SSLClientSocketImpl::Init sets (ssl_config.rs).
 //!
-//! Named residual. Not covered: a ClientHello offering a session (a TLS 1.2 ticket in session_ticket, a TLS 1.3
-//! pre_shared_key with its binders, placed last), the second ClientHello after a HelloRetryRequest (cookie, the
-//! requested group's share, no GREASE share), and real ECH from a server's ECHConfigList. Next diff: the TLS 1.3
-//! and 1.2 handshake builds the HelloRetryRequest hello; resumption with tickets as zone state builds the session
-//! offer; the zone's HTTPS-record lookup supplies the ECHConfigList. Their absence shows as a connection whose
-//! Chrome hello resumes (wire_capture's `resumes`) or encrypts its inner hello while this one is fresh and greased.
+//! Named residual. Not covered: real ECH from a server's ECHConfigList. Next diff: the zone's HTTPS-record lookup
+//! supplies the ECHConfigList. Its absence shows as a connection whose Chrome hello encrypts its inner hello while
+//! this one is greased.
 
 use rand_core::CryptoRng;
 use x25519_dalek::{EphemeralSecret, PublicKey};
@@ -20,10 +17,12 @@ use crate::ssl::ssl_config::{
     SslConfig, SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION, is_post_quantum_group,
 };
 use crate::ssl::ssl_privkey::VERIFY_PREFS;
-use crate::ssl::ssl_session::{SslSession, SslSessionType};
+use crate::ssl::ssl_session::{SslSession, SslSessionType, ssl_session_is_time_valid};
+use crate::ssl::ssl_transcript::SslTranscript;
+use crate::ssl::tls13_enc::{tls13_digest, tls13_psk_binder};
 
 /// RFC 8446 §4 HandshakeType client_hello.
-const SSL3_MT_CLIENT_HELLO: u8 = 1;
+pub(crate) const SSL3_MT_CLIENT_HELLO: u8 = 1;
 
 /// Extension codepoints (BoringSSL include/openssl/tls1.h).
 pub mod ext {
@@ -112,6 +111,11 @@ pub struct ClientHello {
     /// A renegotiation's previous client verify_data (s3->previous_client_finished), which renegotiation_info
     /// carries; empty in an initial handshake.
     pub previous_client_finished: Vec<u8>,
+    /// The zone's session do_start_connect kept for this connection's hellos (ssl->session as it offers it).
+    pub session: Option<SslSession>,
+    /// hs->pre_shared_keys: that session when it is offered as a TLS 1.3 PSK (ssl_setup_pre_shared_keys), until
+    /// a HelloRetryRequest names a suite of another hash. Chrome configures no external PSK.
+    pub pre_shared_keys: Vec<SslSession>,
 }
 
 /// ssl_get_grease_value: 0x?A?A from the seed's high nibble, the two extension values kept distinct.
@@ -178,6 +182,7 @@ struct Hello<'a> {
     /// The HelloRetryRequest's cookie, echoed in the second ClientHello; empty otherwise.
     cookie: &'a [u8],
     previous_client_finished: &'a [u8],
+    session: Option<&'a SslSession>,
 }
 
 impl Hello<'_> {
@@ -236,7 +241,8 @@ impl Hello<'_> {
                 c.add_u8_length_prefixed(|c| c.add_u8(0))
             }),
             SessionTicket if pre_tls13 => extension(out, ext::SESSION_TICKET, |c| {
-                if let Some(s) = ssl_offered_session(self.context, self.config)
+                if let Some(s) = self
+                    .session
                     .filter(|s| s.session_type() == SslSessionType::Ticket)
                 {
                     c.add_bytes(&s.ticket);
@@ -378,15 +384,25 @@ fn extension(out: &mut Cbb, ty: u16, body: impl FnOnce(&mut Cbb)) {
 }
 
 /// The first ClientHello for a connection to `host` (the URL's host, an IP literal without brackets or a DNS
-/// name), drawing every random value from `rng`.
+/// name), drawing every random value from `rng` and reading the clock (ssl_ctx_get_current_time) through
+/// `current_time` where BoringSSL does: to judge the offered session, and for its ticket's age.
 pub fn client_hello<R: CryptoRng + ?Sized>(
     host: &str,
     context: &SslContextConfig,
     config: &SslConfig,
     platform: Platform,
     rng: &mut R,
+    current_time: &mut dyn FnMut() -> u64,
 ) -> ClientHello {
-    build_client_hello(host, context, config, platform, Vec::new(), rng)
+    build_client_hello(
+        host,
+        context,
+        config,
+        platform,
+        Vec::new(),
+        rng,
+        current_time,
+    )
 }
 
 /// A TLS 1.2 renegotiation's ClientHello, sealed under the connection's keys: the full version range still,
@@ -411,6 +427,7 @@ pub fn client_hello_for_renegotiation<R: CryptoRng + ?Sized>(
         platform,
         previous_client_finished.to_vec(),
         rng,
+        &mut || unreachable!("a renegotiation offers no session, so reads no clock"),
     )
 }
 
@@ -421,6 +438,7 @@ fn build_client_hello<R: CryptoRng + ?Sized>(
     platform: Platform,
     previous_client_finished: Vec<u8>,
     rng: &mut R,
+    current_time: &mut dyn FnMut() -> u64,
 ) -> ClientHello {
     assert!(
         context.version_min >= TLS1_2_VERSION && context.version_min <= context.version_max,
@@ -434,19 +452,26 @@ fn build_client_hello<R: CryptoRng + ?Sized>(
     let mut client_random = [0u8; 32];
     rng.fill_bytes(&mut client_random);
     let tls13 = context.version_max >= TLS1_3_VERSION;
+    let session = ssl_offered_session(context, config, current_time);
     // A session offered by ID sends its ID; a ticket needs a placeholder ID to signal resumption, and TLS 1.3's
     // compatibility mode sends a random one.
-    let offered = ssl_offered_session(context, config).map(SslSession::session_type);
+    let offered = session.as_ref().map(SslSession::session_type);
     let mut session_id = Vec::new();
     if !previous_client_finished.is_empty() {
         // ssl_write_client_hello_without_extensions sends no session ID on renegotiation.
     } else if offered == Some(SslSessionType::Id) {
-        session_id = config.session.as_ref().expect("offered").session_id.clone();
+        session_id = session.as_ref().expect("offered").session_id.clone();
     } else if offered == Some(SslSessionType::Ticket) || tls13 {
         session_id.resize(32, 0);
         rng.fill_bytes(&mut session_id);
     }
 
+    // ssl_setup_pre_shared_keys.
+    let pre_shared_keys = session
+        .iter()
+        .filter(|s| tls13 && s.session_type() == SslSessionType::PreSharedKey)
+        .cloned()
+        .collect();
     let (key_shares, key_share_bytes) = ssl_setup_key_shares(context, &grease_seed, None, rng);
     let extension_permutation = extension_permutation(rng);
     let ech_outer =
@@ -463,6 +488,8 @@ fn build_client_hello<R: CryptoRng + ?Sized>(
         ech_outer,
         extensions_sent: 0,
         previous_client_finished,
+        session,
+        pre_shared_keys,
     };
     let inputs = HelloInputs {
         host,
@@ -470,7 +497,7 @@ fn build_client_hello<R: CryptoRng + ?Sized>(
         config,
         platform,
     };
-    hello.write(&inputs, &[]);
+    hello.write(&inputs, &[], &SslTranscript::new(), current_time);
     hello
 }
 
@@ -513,35 +540,35 @@ fn ssl_setup_key_shares<R: CryptoRng + ?Sized>(
     (key_shares, key_share_bytes.into_bytes())
 }
 
-/// do_start_connect's choice of the zone's session to offer: one of a version this connection supports that
-/// can be resumed. A server's session or one from another QUIC mode never reaches a client's TLS connection.
-///
-/// Named residual. Not covered: offering a TLS 1.3 session (ssl_setup_pre_shared_keys' pre_shared_key with its
-/// binder, and the PSK key schedule). Next diff: TLS 1.3 resumption from the zone's NewSessionTicket sessions.
-/// Absence shows as every TLS 1.3 connection running a full handshake where Chrome resumes.
-pub fn ssl_offered_session<'a>(
+/// do_start_connect's choice of the zone's session to offer: one of a version this connection supports that can
+/// be resumed and has not expired at the clock's reading, which is taken only for such a session. A server's
+/// session or one from another QUIC mode never reaches a client's TLS connection, Chrome sets no PAKE and no
+/// SSL_OP_NO_TICKET, and a renegotiation is handed no session.
+fn ssl_offered_session(
     context: &SslContextConfig,
-    config: &'a SslConfig,
-) -> Option<&'a SslSession> {
-    config.session.as_ref().filter(|s| {
-        (context.version_min..=context.version_max).contains(&s.ssl_version)
-            && matches!(
-                s.session_type(),
-                SslSessionType::Id | SslSessionType::Ticket
-            )
-    })
+    config: &SslConfig,
+    current_time: &mut dyn FnMut() -> u64,
+) -> Option<SslSession> {
+    let s = config.session.as_ref()?;
+    let usable = (context.version_min..=context.version_max).contains(&s.ssl_version)
+        && s.session_type() != SslSessionType::NotResumable
+        && ssl_session_is_time_valid(s, current_time());
+    usable.then(|| s.clone())
 }
 
 impl ClientHello {
     /// The second ClientHello after a HelloRetryRequest (RFC 8446 §4.1.2): the same random, session ID, GREASE
     /// values, extension order and ECH GREASE, one fresh share in the requested `group` (which replaces the
-    /// old shares) or, for a retry that asked only for its cookie, the same shares, and the cookie if any.
+    /// old shares) or, for a retry that asked only for its cookie, the same shares, and the cookie if any. A PSK
+    /// still offered gets a new ticket age and its binder over `transcript`, which ends at the retry request.
     pub fn retry<R: CryptoRng + ?Sized>(
         &mut self,
         inputs: &HelloInputs,
         group: Option<u16>,
         cookie: &[u8],
+        transcript: &SslTranscript,
         rng: &mut R,
+        current_time: &mut dyn FnMut() -> u64,
     ) {
         if let Some(group) = group {
             let (key_shares, key_share_bytes) =
@@ -549,12 +576,19 @@ impl ClientHello {
             self.key_shares = key_shares;
             self.key_share_bytes = key_share_bytes;
         }
-        self.write(inputs, cookie);
+        self.write(inputs, cookie, transcript, current_time);
     }
 
     /// ssl_add_client_hello's message (ssl_write_client_hello_without_extensions and
-    /// ssl_add_clienthello_tlsext) from this handshake's randomness, recording which entries it carries.
-    fn write(&mut self, inputs: &HelloInputs, cookie: &[u8]) {
+    /// ssl_add_clienthello_tlsext) from this handshake's randomness, recording which entries it carries; the
+    /// binders of an offered PSK are computed over `transcript` and the hello up to them.
+    fn write(
+        &mut self,
+        inputs: &HelloInputs,
+        cookie: &[u8],
+        transcript: &SslTranscript,
+        current_time: &mut dyn FnMut() -> u64,
+    ) {
         let HelloInputs {
             host,
             context,
@@ -571,11 +605,15 @@ impl ClientHello {
             ech_outer: self.ech_outer.as_deref(),
             cookie,
             previous_client_finished: &self.previous_client_finished,
+            session: self.session.as_ref(),
         };
+        // should_offer_psk: ECH GREASE's hello is not an outer one, so it offers the PSK in the clear.
+        let offering_psk = tls13 && !self.pre_shared_keys.is_empty();
         let mut sent = 0u32;
-        let mut message = Cbb::new();
-        message.add_u8(SSL3_MT_CLIENT_HELLO);
-        message.add_u24_length_prefixed(|body| {
+        let mut binders_len = 0;
+        let mut body = Cbb::new();
+        {
+            let body = &mut body;
             // ssl_write_client_hello_without_extensions: legacy_version is TLS 1.2 whenever TLS 1.2 is offered.
             body.add_u16(TLS1_2_VERSION);
             body.add_bytes(&self.client_random);
@@ -615,8 +653,49 @@ impl ClientHello {
                     grease_value(&self.grease_seed, GreaseIndex::Extension2),
                     |c| c.add_u8(0),
                 );
+                // ext_pre_shared_key_add_clienthello, last of all (RFC 8446 §4.2.11): each identity with its
+                // obfuscated_ticket_age (§4.2.11.1, the age in milliseconds plus the ticket's addend, modulo
+                // 2^32), then zero binders of each PSK's hash length, filled in below.
+                if offering_psk {
+                    extension(exts, ext::PRE_SHARED_KEY, |c| {
+                        c.add_u16_length_prefixed(|c| {
+                            for s in &self.pre_shared_keys {
+                                let ticket_age = 1000u64
+                                    .wrapping_mul(current_time().wrapping_sub(s.time))
+                                    as u32;
+                                c.add_u16_length_prefixed(|c| c.add_bytes(&s.ticket));
+                                c.add_u32(ticket_age.wrapping_add(s.ticket_age_add));
+                            }
+                        });
+                        c.add_u16_length_prefixed(|c| {
+                            for s in &self.pre_shared_keys {
+                                let len = tls13_digest(s.cipher).output_len();
+                                c.add_u8_length_prefixed(|c| c.add_zeros(len));
+                                binders_len += 1 + len;
+                            }
+                        });
+                    });
+                }
             });
-        });
+        }
+        let mut body = body.into_bytes();
+        // Each binder is over the transcript and the hello truncated before the binders list (RFC 8446
+        // §4.2.11.2), whose 2-byte length the truncation also removes.
+        let mut at = body.len() - binders_len;
+        for s in &self.pre_shared_keys {
+            let binder = tls13_psk_binder(s, transcript, &body, 2 + binders_len);
+            debug_assert_eq!(
+                usize::from(body[at]),
+                binder.len(),
+                "a placeholder of the hash's length"
+            );
+            body[at + 1..at + 1 + binder.len()].copy_from_slice(&binder);
+            at += 1 + binder.len();
+        }
+        debug_assert_eq!(at, body.len(), "every placeholder binder was filled");
+        let mut message = Cbb::new();
+        message.add_u8(SSL3_MT_CLIENT_HELLO);
+        message.add_u24_length_prefixed(|c| c.add_bytes(&body));
         self.message = message.into_bytes();
         self.extensions_sent = sent;
     }
@@ -673,6 +752,7 @@ mod tests {
             &SslConfig::https(),
             Platform { aes_hardware: true },
             &mut rng(),
+            &mut || crate::ssl::TEST_NOW,
         );
         let (suites, exts) = extensions(&h.message);
         assert!(is_grease(suites[0]));
@@ -752,6 +832,80 @@ mod tests {
         }
     }
 
+    /// A TLS 1.3 session from the zone: pre_shared_key is the last extension, its one identity the ticket with
+    /// the age since the session's time in milliseconds plus the ticket's addend, modulo 2^32, and its binder
+    /// the session's over the hello before the binders list. psk_key_exchange_modes stays psk_dhe_ke. An
+    /// expired session, or one whose version this connection does not offer, is not offered at all.
+    #[test]
+    fn psk_offer() {
+        let session = SslSession {
+            ssl_version: TLS1_3_VERSION,
+            cipher: 0x1302,
+            secret: vec![7; 48],
+            time: 1000,
+            timeout: 600,
+            ticket: b"a ticket".to_vec(),
+            ticket_age_add: 0xffff_fff0,
+            ..SslSession::default()
+        };
+        let hello_at = |session: &SslSession, context: &SslContextConfig, now: u64| {
+            let mut config = SslConfig::https();
+            config.session = Some(session.clone());
+            let mut reads = 0;
+            let h = client_hello(
+                "psk.test",
+                context,
+                &config,
+                Platform { aes_hardware: true },
+                &mut rng(),
+                &mut || {
+                    reads += 1;
+                    now
+                },
+            );
+            (h, reads)
+        };
+        let (h, reads) = hello_at(&session, &SslContextConfig::chrome(), 1010);
+        assert_eq!(reads, 2, "the session's validity, then its ticket's age");
+        assert_eq!(h.pre_shared_keys, std::slice::from_ref(&session));
+        let (_, exts) = extensions(&h.message);
+        let (ty, body) = exts.last().unwrap();
+        assert_eq!(*ty, ext::PRE_SHARED_KEY);
+        let mut c = Cbb::new();
+        c.add_u16_length_prefixed(|c| {
+            c.add_u16_length_prefixed(|c| c.add_bytes(b"a ticket"));
+            c.add_u32(10_000u32.wrapping_add(0xffff_fff0));
+        });
+        let identities = c.into_bytes();
+        assert_eq!(body[..identities.len()], identities);
+        assert_eq!(body[identities.len()..identities.len() + 3], [0, 49, 48]);
+        let body_start = 4;
+        let binders_len = 2 + 1 + 48;
+        let binder = tls13_psk_binder(
+            &session,
+            &SslTranscript::new(),
+            &h.message[body_start..],
+            binders_len,
+        );
+        assert_eq!(h.message[h.message.len() - 48..], binder);
+        assert!(exts.contains(&(ext::PSK_KEY_EXCHANGE_MODES, vec![1, 1])));
+
+        let (h, reads) = hello_at(&session, &SslContextConfig::chrome(), 1600);
+        assert_eq!(
+            (h.session.is_none(), reads),
+            (true, 1),
+            "expired at its timeout"
+        );
+        let mut tls12_only = SslContextConfig::chrome();
+        tls12_only.version_max = TLS1_2_VERSION;
+        let (h, reads) = hello_at(&session, &tls12_only, 1010);
+        assert_eq!(
+            (h.session.is_none(), reads),
+            (true, 0),
+            "a version not offered"
+        );
+    }
+
     /// An IP literal gets no SNI; ECH off sends no ECH GREASE; no AES hardware greases ECH with ChaCha20Poly1305.
     #[test]
     fn configuration_arms() {
@@ -765,6 +919,7 @@ mod tests {
                 aes_hardware: false,
             },
             &mut rng(),
+            &mut || crate::ssl::TEST_NOW,
         );
         let (suites, exts) = extensions(&h.message);
         assert!(
@@ -783,6 +938,7 @@ mod tests {
                 aes_hardware: false,
             },
             &mut rng(),
+            &mut || crate::ssl::TEST_NOW,
         );
         let (_, exts) = extensions(&h.message);
         assert!(!exts.iter().any(|e| e.0 == ext::APPLICATION_SETTINGS));

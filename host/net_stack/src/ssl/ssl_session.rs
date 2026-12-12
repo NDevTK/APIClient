@@ -25,8 +25,11 @@ pub struct SslSession {
     /// TLS 1.3's resumption_master_secret (RFC 8446 §7.1); in a session made from a ticket, the ticket's PSK
     /// derived from it (§4.6.1).
     pub secret: Vec<u8>,
-    /// How long, in seconds from when the zone stored it, the session may be offered, and may authenticate
-    /// the server (timeout, auth_timeout). The time a session was made is a clock read, so the zone stamps it.
+    /// The clock read (ssl_ctx_get_current_time, in seconds) the timeouts count from: when the session was made,
+    /// or last rebased.
+    pub time: u64,
+    /// How long, in seconds from `time`, the session may be offered, and may authenticate the server (timeout,
+    /// auth_timeout).
     pub timeout: u32,
     pub auth_timeout: u32,
     /// The NewSessionTicket's ticket, obfuscated_ticket_age addend, max_early_data_size and tls_flags'
@@ -77,6 +80,37 @@ impl SslSession {
     pub fn is_resumable(&self) -> bool {
         !self.session_id.is_empty() || !self.ticket.is_empty()
     }
+}
+
+/// ssl_session_rebase_time: `time` moves to `now` and the timeouts shrink by the time elapsed, clamped at zero;
+/// a session from the future (the clock went back) is marked expired.
+pub fn ssl_session_rebase_time(session: &mut SslSession, now: u64) {
+    if session.time > now {
+        session.time = now;
+        session.timeout = 0;
+        session.auth_timeout = 0;
+        return;
+    }
+    let delta = now - session.time;
+    session.time = now;
+    let shrink = |t: u32| u32::try_from(u64::from(t).saturating_sub(delta)).expect("at most t");
+    session.timeout = shrink(session.timeout);
+    session.auth_timeout = shrink(session.auth_timeout);
+}
+
+/// ssl_session_renew_timeout: rebased to `now`, the session may be offered for `timeout` more seconds, never
+/// past its authentication timeout, and never for less than it already could.
+pub fn ssl_session_renew_timeout(session: &mut SslSession, now: u64, timeout: u32) {
+    ssl_session_rebase_time(session, now);
+    if session.timeout > timeout {
+        return;
+    }
+    session.timeout = timeout.min(session.auth_timeout);
+}
+
+/// ssl_session_is_time_valid: the session's timeout has not elapsed at `now`, and it is not from the future.
+pub fn ssl_session_is_time_valid(session: &SslSession, now: u64) -> bool {
+    now >= session.time && u64::from(session.timeout) > now - session.time
 }
 
 /// SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT and SSL_DEFAULT_SESSION_AUTH_TIMEOUT, which Chrome leaves at their

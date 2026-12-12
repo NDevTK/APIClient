@@ -11,7 +11,7 @@
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::{Platform, client_hello};
@@ -67,9 +67,17 @@ fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession
         aes_hardware: has_aes_hardware(),
     };
     let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-    let hello = client_hello(host, &context, &config, platform, &mut rng);
+    // This driver answers the stack's clock reads from the system clock, as the zone answers them in the host.
+    let mut clock = Box::new(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("the clock is after 1970")
+            .as_secs()
+    });
+    let hello = client_hello(host, &context, &config, platform, &mut rng, &mut *clock);
     let client_random = hello.client_random;
-    let mut ssl = Ssl::connect_with_hello(host, context, config, platform, hello, Box::new(rng));
+    let mut ssl =
+        Ssl::connect_with_hello(host, context, config, platform, hello, Box::new(rng), clock);
     let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("the server accepts");
     sock.set_read_timeout(Some(Duration::from_secs(10)))
         .expect("a timeout is set");

@@ -2,9 +2,9 @@
 //! from the server's first reply to the client's Finished. Each state reads at most one message; every refusal
 //! names the alert BoringSSL sends for it.
 //!
-//! Named residual. Not covered: a client certificate with its CertificateVerify; resumption and early data.
-//! Next diff: offering a TLS 1.3 session (client_hello.rs's residual). Its absence shows as a TLS 1.3
-//! connection that never resumes.
+//! Named residual. Not covered: a client certificate with its CertificateVerify. Next diff: client certificates
+//! as zone state (ssl_config.rs's send_client_cert residual). Its absence shows as a site that requires a client
+//! certificate refusing the handshake. Early data is not offered: kEnableTLS13EarlyData is disabled by default.
 
 use sha2::Digest as _;
 
@@ -16,17 +16,18 @@ use super::extensions::{
 };
 use super::handshake::{
     SslExtension, SslHandshake, Tls13State, Verify, Wait, ssl_check_message_type,
-    ssl_parse_extensions, ssl_verify_peer_cert,
+    ssl_parse_extensions, ssl_reverify_peer_cert, ssl_verify_peer_cert,
 };
 use super::handshake_client::{ParsedServerHello, parse_server_hello_tls13};
 use super::s3_both::SslMessage;
 use super::ssl_config::TLS1_3_VERSION;
 use super::ssl_session::{
     SSL_DEFAULT_SESSION_AUTH_TIMEOUT, SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT, SslSession,
+    ssl_session_rebase_time, ssl_session_renew_timeout,
 };
 use super::tls_record::{
     Reason, SSL_AD_DECODE_ERROR, SSL_AD_ILLEGAL_PARAMETER, SSL_AD_MISSING_EXTENSION,
-    SSL_AD_UNEXPECTED_MESSAGE, Ssl3State, SslError,
+    SSL_AD_UNEXPECTED_MESSAGE, SSL_AD_UNKNOWN_PSK_IDENTITY, Ssl3State, SslError,
 };
 use super::tls13_both::{
     SSL3_MT_CERTIFICATE, SSL3_MT_CERTIFICATE_REQUEST, SSL3_MT_CERTIFICATE_VERIFY,
@@ -142,6 +143,11 @@ fn do_read_hello_retry_request(
     }
 
     hs.transcript.update(&msg.raw);
+    // RFC 8446 §4.1.4: a PSK whose hash is not the suite's is no longer offered.
+    let digest = tls13_digest(server_hello.cipher_suite);
+    hs.hello
+        .pre_shared_keys
+        .retain(|psk| tls13_digest(psk.cipher) == digest);
     // HelloRetryRequest ends the server's flight.
     if s3.has_unprocessed_handshake_data() {
         return Err(SslError::alert(
@@ -168,15 +174,59 @@ fn do_send_second_client_hello(
         config: &hs.config,
         platform: hs.platform,
     };
-    hs.hello.retry(&inputs, group, &hs.cookie, &mut *hs.rng);
+    hs.hello.retry(
+        &inputs,
+        group,
+        &hs.cookie,
+        &hs.transcript,
+        &mut *hs.rng,
+        &mut *hs.current_time,
+    );
     hs.transcript.update(&hs.hello.message);
     s3.add_message(&hs.hello.message)?;
     hs.tls13_state = Tls13State::ReadServerHello;
     Ok(Wait::Flush)
 }
 
-/// do_read_server_hello: the ServerHello after any retry. It must repeat the retry's suite and TLS 1.3, carry
-/// the server's key share (this client offers no PSK and no PAKE), and starts the key schedule: the shared
+/// check_session: a resumed session must be of the negotiated version and its suite's hash (RFC 8446 §4.2.11).
+/// Chrome sets no session ID context, so every session's is valid.
+fn check_session(s3: &Ssl3State, cipher: u16, session: &SslSession) -> Result<(), SslError> {
+    if Some(session.ssl_version) != s3.version() {
+        return Err(SslError::alert(
+            Reason::OLD_SESSION_VERSION_NOT_RETURNED,
+            SSL_AD_ILLEGAL_PARAMETER,
+        ));
+    }
+    if tls13_digest(session.cipher) != tls13_digest(cipher) {
+        return Err(SslError::alert(
+            Reason::OLD_SESSION_PRF_HASH_MISMATCH,
+            SSL_AD_ILLEGAL_PARAMETER,
+        ));
+    }
+    Ok(())
+}
+
+/// SSL_SESSION_dup with SSL_SESSION_DUP_AUTH_ONLY: the key material and what authenticated the server, with
+/// its timestamps; nothing negotiated for the connection, and no ticket.
+fn ssl_session_dup_auth_only(session: &SslSession) -> SslSession {
+    SslSession {
+        ssl_version: session.ssl_version,
+        secret: session.secret.clone(),
+        cipher: session.cipher,
+        certs: session.certs.clone(),
+        ocsp_response: session.ocsp_response.clone(),
+        signed_cert_timestamp_list: session.signed_cert_timestamp_list.clone(),
+        peer_signature_algorithm: session.peer_signature_algorithm,
+        timeout: session.timeout,
+        auth_timeout: session.auth_timeout,
+        time: session.time,
+        ..SslSession::default()
+    }
+}
+
+/// do_read_server_hello: the ServerHello after any retry. It must repeat the retry's suite and TLS 1.3 and
+/// carry the server's key share (this client offers no PAKE), and its pre_shared_key may choose the offered
+/// PSK (§4.2.11), which resumes the session. It starts the key schedule from that PSK, or zeros: the shared
 /// secret becomes the Handshake Secret, and both directions move to handshake traffic keys.
 fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
     let Some(msg) = s3.get_message() else {
@@ -198,7 +248,7 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
     }
     s3.server_random.copy_from_slice(server_hello.random);
 
-    let [key_share, _pre_shared_key, supported_versions, _pake] = ssl_parse_extensions(
+    let [key_share, pre_shared_key, supported_versions, _pake] = ssl_parse_extensions(
         server_hello.extensions,
         [
             SslExtension {
@@ -207,7 +257,7 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
             },
             SslExtension {
                 ext_type: ext::PRE_SHARED_KEY,
-                allowed: false,
+                allowed: !hs.hello.pre_shared_keys.is_empty(),
             },
             SslExtension::new(ext::SUPPORTED_VERSIONS),
             SslExtension {
@@ -234,16 +284,46 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
         ));
     };
 
-    // ssl_get_new_session: TLS 1.3 tickets authenticate, so they live longer than TLS 1.2's.
-    hs.new_session = Some(SslSession {
-        ssl_version: TLS1_3_VERSION,
-        cipher,
-        timeout: SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT,
-        auth_timeout: SSL_DEFAULT_SESSION_AUTH_TIMEOUT,
-        ..SslSession::default()
-    });
     let digest = tls13_digest(cipher);
-    let mut key_schedule = KeySchedule::new(digest, None);
+    let mut psk_secret = None;
+    if let Some(mut data) = pre_shared_key {
+        // ssl_ext_pre_shared_key_parse_serverhello.
+        let selected_identity = data.get_u16().ok_or_else(decode_error)?;
+        if !data.is_empty() {
+            return Err(decode_error());
+        }
+        let Some(session) = hs.hello.pre_shared_keys.get(usize::from(selected_identity)) else {
+            return Err(SslError::alert(
+                Reason::PSK_IDENTITY_NOT_FOUND,
+                SSL_AD_UNKNOWN_PSK_IDENTITY,
+            ));
+        };
+        check_session(s3, cipher, session)?;
+        psk_secret = Some(session.secret.clone());
+        s3.session_reused = true;
+        // Only authentication carries over in TLS 1.3, and resumption mixes in fresh key material, so the
+        // session may be offered for longer again.
+        let mut new_session = ssl_session_dup_auth_only(session);
+        ssl_session_renew_timeout(
+            &mut new_session,
+            (hs.current_time)(),
+            SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT,
+        );
+        hs.new_session = Some(new_session);
+    } else {
+        // ssl_get_new_session: TLS 1.3 tickets authenticate, so they live longer than TLS 1.2's.
+        hs.new_session = Some(SslSession {
+            ssl_version: TLS1_3_VERSION,
+            time: (hs.current_time)(),
+            timeout: SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT,
+            auth_timeout: SSL_DEFAULT_SESSION_AUTH_TIMEOUT,
+            ..SslSession::default()
+        });
+    }
+    // ssl_set_session(ssl, nullptr) on resumption; without it the offered session is no longer needed.
+    hs.session = None;
+    hs.new_session().cipher = cipher;
+    let mut key_schedule = KeySchedule::new(digest, psk_secret.as_deref());
     let shared_secret = ssl_ext_key_share_parse_serverhello(hs, key_share)?;
     key_schedule.advance(&shared_secret);
     hs.transcript.update(&msg.raw);
@@ -282,11 +362,17 @@ fn do_read_encrypted_extensions(
 }
 
 /// do_read_certificate_request (RFC 8446 §4.3.2): optional; an empty context during the handshake, the
-/// signature algorithms required, certificate authorities a non-empty list of names when present.
+/// signature algorithms required, certificate authorities a non-empty list of names when present. A
+/// resumption is not certificate-based, so no CertificateRequest, Certificate or CertificateVerify follows;
+/// Chrome sets reverify_on_resume, so the session's chain is verified again.
 fn do_read_certificate_request(
     s3: &mut Ssl3State,
     hs: &mut SslHandshake,
 ) -> Result<Wait, SslError> {
+    if s3.session_reused {
+        hs.tls13_state = Tls13State::ServerCertificateReverify;
+        return Ok(Wait::Ok);
+    }
     let Some(msg) = s3.get_message() else {
         return Ok(Wait::ReadMessage);
     };
@@ -382,6 +468,15 @@ fn do_read_server_certificate_verify(
     tls13_process_certificate_verify(hs, &msg)?;
     hs.transcript.update(&msg.raw);
     s3.next_message();
+    hs.tls13_state = Tls13State::ReadServerFinished;
+    Ok(Wait::Ok)
+}
+
+/// do_server_certificate_reverify: the verifier's answer for the resumed session's chain.
+fn do_server_certificate_reverify(hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    if ssl_reverify_peer_cert(hs)? == Verify::Retry {
+        return Ok(Wait::CertificateVerify);
+    }
     hs.tls13_state = Tls13State::ReadServerFinished;
     Ok(Wait::Ok)
 }
@@ -483,6 +578,7 @@ pub fn tls13_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Resu
             Tls13State::ReadCertificateRequest => do_read_certificate_request(s3, hs)?,
             Tls13State::ReadServerCertificate => do_read_server_certificate(s3, hs)?,
             Tls13State::ReadServerCertificateVerify => do_read_server_certificate_verify(s3, hs)?,
+            Tls13State::ServerCertificateReverify => do_server_certificate_reverify(hs)?,
             Tls13State::ReadServerFinished => do_read_server_finished(s3, hs)?,
             Tls13State::SendClientEncryptedExtensions => {
                 do_send_client_encrypted_extensions(s3, hs)?
@@ -497,18 +593,20 @@ pub fn tls13_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Resu
     }
 }
 
-/// tls13_create_session_with_ticket (RFC 8446 §4.6.1 New Session Ticket Message): the established session with
-/// the ticket's fields, its lifetime capped by the server's, and its PSK derived from the resumption master
-/// secret and the ticket's nonce. early_data's max size and tls_flags' resumption across names are read; other
-/// extensions are ignored, as a NewSessionTicket's may be.
+/// tls13_create_session_with_ticket (RFC 8446 §4.6.1 New Session Ticket Message): the established session
+/// rebased to the clock's reading `now`, with the ticket's fields, its lifetime capped by the server's, and its
+/// PSK derived from the resumption master secret and the ticket's nonce. early_data's max size and tls_flags'
+/// resumption across names are read; other extensions are ignored, as a NewSessionTicket's may be.
 pub fn tls13_create_session_with_ticket(
     s3: &Ssl3State,
     msg: &SslMessage,
+    now: u64,
 ) -> Result<SslSession, SslError> {
     let mut session = s3
         .established_session
         .clone()
         .expect("a ticket follows the handshake");
+    ssl_session_rebase_time(&mut session, now);
     let mut body = Cbs::new(msg.body());
     let (Some(server_timeout), Some(ticket_age_add), Some(nonce), Some(ticket), Some(extensions)) = (
         body.get_u32(),

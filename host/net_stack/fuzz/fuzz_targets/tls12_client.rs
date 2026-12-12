@@ -23,6 +23,9 @@ mod trusting;
 use trusting::do_handshake_trusting;
 #[path = "../common/fixed_rng.rs"]
 mod fixed_rng;
+
+#[path = "../common/fixed_clock.rs"]
+mod fixed_clock;
 use fixed_rng::FixedRng;
 
 fuzz_target!(|data: &[u8]| {
@@ -42,9 +45,17 @@ fuzz_target!(|data: &[u8]| {
     }
     let platform = Platform { aes_hardware: true };
     let mut rng = FixedRng(fixed_rng::SEED);
-    let hello = client_hello("server", &context, &config, platform, &mut rng);
-    let mut ssl =
-        Ssl::connect_with_hello("server", context, config, platform, hello, Box::new(rng));
+    let mut clock = fixed_clock::fixed_clock();
+    let hello = client_hello("server", &context, &config, platform, &mut rng, &mut *clock);
+    let mut ssl = Ssl::connect_with_hello(
+        "server",
+        context,
+        config,
+        platform,
+        hello,
+        Box::new(rng),
+        clock,
+    );
     ssl.do_handshake().expect("the ClientHello is written");
     if mode & 1 == 0 {
         ssl.provide_input(rest);

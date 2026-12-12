@@ -199,6 +199,36 @@ pub fn session_psk(digest: Digest, resumption_master_secret: &[u8], nonce: &[u8]
     )
 }
 
+/// tls13_psk_binder for a resumption PSK (RFC 8446 §4.2.11.2 PSK Binder): the Finished-style MAC under the
+/// session's binder key ("res binder" from the Early Secret of its PSK) over the hash, in the session's digest,
+/// of `transcript` and the ClientHello `client_hello` (its body) truncated by `binders_len` bytes, the binders
+/// list with its length prefix.
+pub fn tls13_psk_binder(
+    session: &super::ssl_session::SslSession,
+    transcript: &super::ssl_transcript::SslTranscript,
+    client_hello: &[u8],
+    binders_len: usize,
+) -> Vec<u8> {
+    let digest = tls13_digest(session.cipher);
+    let binder_key = KeySchedule::new(digest, Some(&session.secret))
+        .derive_secret("res binder", &digest.hash(&[]));
+    assert!(
+        client_hello.len() >= binders_len && client_hello.len() <= 0xff_ffff,
+        "a ClientHello of {} bytes holds its {binders_len}-byte binders",
+        client_hello.len()
+    );
+    let len = client_hello.len().to_be_bytes();
+    let header = [
+        super::client_hello::SSL3_MT_CLIENT_HELLO,
+        len[len.len() - 3],
+        len[len.len() - 2],
+        len[len.len() - 1],
+    ];
+    let truncated = &client_hello[..client_hello.len() - binders_len];
+    let context = transcript.hash_with(digest, &[&header, truncated]);
+    verify_data(digest, &binder_key, &context)
+}
+
 /// evp_aead_direction_t.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -265,6 +295,32 @@ pub fn tls13_rotate_traffic_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RFC 8448 §4 Resumed 0-RTT Handshake: the binder of the ClientHello that offers §3's ticket, over an
+    /// empty transcript and the hello truncated before its binders list (one 32-byte binder).
+    #[test]
+    fn rfc8448_psk_binder() {
+        let file = include_str!("testdata/rfc8448_resumed_0rtt.txt");
+        let hello = crate::ssl::test_vector(file, "client_hello");
+        let session = super::super::ssl_session::SslSession {
+            cipher: super::super::ssl_aead_ctx::TLS1_3_AES_128_GCM_SHA256,
+            secret: crate::ssl::test_vector(
+                include_str!("testdata/rfc8448_simple_1rtt_messages.txt"),
+                "ticket_psk",
+            ),
+            ..Default::default()
+        };
+        let binders_len = 2 + 1 + 32;
+        let truncated = &hello[..hello.len() - binders_len];
+        let transcript = super::super::ssl_transcript::SslTranscript::new();
+        assert_eq!(
+            transcript.hash_with(Digest::Sha256, &[truncated]),
+            crate::ssl::test_vector(file, "binder_hash")
+        );
+        let binder = tls13_psk_binder(&session, &transcript, &hello[4..], binders_len);
+        assert_eq!(binder, crate::ssl::test_vector(file, "binder"));
+        assert_eq!(binder, hello[hello.len() - 32..]);
+    }
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len())

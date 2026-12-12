@@ -64,7 +64,7 @@ pub enum ClientState {
 }
 
 /// tls13_client.cc's client_hs_state_t. A client that offers no early data and holds no certificate never
-/// reaches send_end_of_early_data, server_certificate_reverify or send_client_certificate_verify.
+/// reaches send_end_of_early_data or send_client_certificate_verify.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tls13State {
     ReadHelloRetryRequest,
@@ -74,6 +74,7 @@ pub enum Tls13State {
     ReadCertificateRequest,
     ReadServerCertificate,
     ReadServerCertificateVerify,
+    ServerCertificateReverify,
     ReadServerFinished,
     SendClientEncryptedExtensions,
     SendClientCertificate,
@@ -87,8 +88,10 @@ pub struct SslHandshake {
     pub(super) context: SslContextConfig,
     pub(super) config: SslConfig,
     pub(super) platform: Platform,
-    /// The CSPRNG a second ClientHello's key share draws from.
+    /// The CSPRNG a second ClientHello's key share draws from, and the clock every session timestamp and
+    /// ticket age reads.
     pub(super) rng: Box<dyn CryptoRng + Send>,
+    pub(super) current_time: super::ssl_lib::CurrentTimeCb,
     pub(super) state: ClientState,
     pub(super) tls13_state: Tls13State,
     pub(super) wait: Wait,
@@ -130,7 +133,8 @@ pub struct SslHandshake {
     /// before it ends (can_early_write).
     pub(super) in_false_start: bool,
     pub(super) can_early_write: bool,
-    /// The zone's session this handshake offered (ssl->session), kept only while a TLS 1.2 server resumes it.
+    /// The zone's session this handshake offered (ssl->session), kept until the server's ServerHello shows it
+    /// resumed in TLS 1.2; a TLS 1.3 resumption moves it into new_session.
     pub(super) session: Option<SslSession>,
     /// The handshake made a session for the zone's cache (do_finish_client_handshake's has_new_session): a full
     /// handshake's, or a resumption's with a renewed ticket.
@@ -148,6 +152,7 @@ impl SslHandshake {
         platform: Platform,
         hello: ClientHello,
         rng: Box<dyn CryptoRng + Send>,
+        current_time: super::ssl_lib::CurrentTimeCb,
     ) -> Self {
         Self {
             host: host.to_owned(),
@@ -155,6 +160,7 @@ impl SslHandshake {
             config,
             platform,
             rng,
+            current_time,
             state: ClientState::StartConnect,
             tls13_state: Tls13State::ReadHelloRetryRequest,
             wait: Wait::Ok,

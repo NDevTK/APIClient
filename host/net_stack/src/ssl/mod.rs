@@ -23,6 +23,15 @@ pub mod tls13_enc;
 pub mod tls_cbc;
 pub mod tls_record;
 
+/// The clock tests read: BoGo's shim starts its clock at 1234 seconds, since some code treats zero specially.
+#[cfg(test)]
+pub(crate) const TEST_NOW: u64 = 1234;
+
+#[cfg(test)]
+pub(crate) fn test_clock() -> ssl_lib::CurrentTimeCb {
+    Box::new(|| TEST_NOW)
+}
+
 /// Named vectors in a testdata file: one `name hex` pair per line, `#` lines commenting.
 #[cfg(test)]
 pub(crate) fn test_vector(file: &str, name: &str) -> Vec<u8> {

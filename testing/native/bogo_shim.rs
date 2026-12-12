@@ -15,16 +15,21 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::exit;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::Platform;
 use apiclient_net_stack::ssl::handshake::CertVerifyResult;
 use apiclient_net_stack::ssl::ssl_config::{
-    NamedGroup, NextProto, SslConfig, SslContextConfig, TLS1_3_VERSION, is_post_quantum_group,
+    NamedGroup, NextProto, SslConfig, SslContextConfig, is_post_quantum_group,
 };
 use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl, WriteStatus};
 use apiclient_net_stack::ssl::ssl_session::SslSession;
 use apiclient_net_stack::ssl::tls_record::{Reason, SslError};
+
+/// test_state.cc's clock, which the client reads through its current-time callback: it starts at 1234 seconds,
+/// since some code treats zero specially, and -resumption-delay advances it after a connection.
+static CLOCK: AtomicU64 = AtomicU64::new(1234);
 
 /// PORTING.md's exit code for a test the shim cannot run.
 const UNIMPLEMENTED: i32 = 89;
@@ -121,6 +126,8 @@ struct Config {
     reverify_on_resume: bool,
     /// AsyncBio: the client is handed the runner's bytes one at a time.
     async_io: bool,
+    /// Seconds the clock advances after this connection.
+    resumption_delay: u64,
 }
 
 /// The command line: what every connection shares, and the initial and resumption configurations.
@@ -192,6 +199,7 @@ const FLAGS: &[(&str, bool)] = &[
     ("-expect-peer-signature-algorithm", true),
     ("-expect-session-miss", false),
     ("-async", false),
+    ("-resumption-delay", true),
 ];
 
 /// Applies one flag to a connection's configuration.
@@ -243,6 +251,7 @@ fn apply(c: &mut Config, flag: &str, value: &str) {
         }
         "-expect-session-miss" => c.expect_session_miss = true,
         "-async" => c.async_io = true,
+        "-resumption-delay" => c.resumption_delay = value.parse().expect("a number of seconds"),
         _ => unreachable!("{flag} is in FLAGS"),
     }
 }
@@ -282,6 +291,7 @@ fn parse() -> Flags {
         expect_verify_result: false,
         reverify_on_resume: false,
         async_io: false,
+        resumption_delay: 0,
     };
     let mut f = Flags {
         port: 0,
@@ -588,6 +598,7 @@ fn connect(
             aes_hardware: has_aes_hardware(),
         },
         Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+        Box::new(|| CLOCK.load(Ordering::Relaxed)),
     );
     let mut shim = Shim {
         sock,
@@ -615,17 +626,9 @@ fn main() {
         } else {
             &flags.resume
         };
-        if i > 0 {
-            match &session {
-                None => {
-                    eprintln!("No session to offer.");
-                    exit(1);
-                }
-                Some(s) if s.ssl_version == TLS1_3_VERSION => unimplemented(
-                    "offering a TLS 1.3 session, client_hello.rs ssl_offered_session's residual",
-                ),
-                Some(_) => {}
-            }
+        if i > 0 && session.is_none() {
+            eprintln!("No session to offer.");
+            exit(1);
         }
         let (result, v) = connect(&flags, config, session.take(), verify_result);
         verify_result = v;
@@ -637,5 +640,6 @@ fn main() {
                 exit(1);
             }
         }
+        CLOCK.fetch_add(config.resumption_delay, Ordering::Relaxed);
     }
 }
