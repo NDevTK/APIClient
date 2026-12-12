@@ -109,7 +109,8 @@ fn next_proof_hash<'a>(proof: &mut &'a [u8]) -> Option<&'a TreeHash> {
 
 /// §4.4.3 Verifying a Subtree Consistency Proof, steps 1 to 8, except that it returns the computed root hash
 /// (sr) for the caller to compare with root_hash. Never for an empty subtree, whose root hash is not computable
-/// and whose proof can only be verified; a reversed one (start > end) is input, refused by step 1.
+/// and whose proof can only be verified. A reversed one (start > end) is input: step 1 refuses it, which is
+/// where BoringSSL's release build, its `start < end` assert compiled out, refuses it too.
 fn evaluate_merkle_subtree_consistency_proof(
     n: u64,
     subtree: &Subtree,
@@ -605,6 +606,40 @@ mod tests {
         let entry_hash = tree.subtree_hash(&st(0, 1));
         let short = &proof[..proof.len() - SHA256_DIGEST_LENGTH];
         assert!(evaluate_merkle_subtree_inclusion_proof(short, 0, &entry_hash, &subtree).is_none());
+    }
+
+    /// Not in merkle_tree_unittest: a reversed subtree is refused as BoringSSL's release build refuses it, by
+    /// step 1's validity check, whatever the proof and hashes.
+    #[test]
+    fn reversed_subtree_is_refused() {
+        let tree = MerkleTreeInMemory::from_entries(&make_test_entries("label", 16));
+        let proof = tree.subtree_inclusion_proof(0, &st(0, 8));
+        let node_hash = tree.subtree_hash(&st(0, 1));
+        let root_hash = tree.subtree_hash(&st(0, 8));
+        assert!(verify_merkle_subtree_consistency_proof(
+            8,
+            &st(0, 1),
+            &proof,
+            &node_hash,
+            &root_hash
+        ));
+        assert!(!verify_merkle_subtree_consistency_proof(
+            8,
+            &st(1, 0),
+            &proof,
+            &node_hash,
+            &root_hash
+        ));
+        assert!(!verify_merkle_subtree_consistency_proof(
+            8,
+            &st(1, 0),
+            &[],
+            &EMPTY_SUBTREE_HASH,
+            &EMPTY_SUBTREE_HASH
+        ));
+        assert!(
+            evaluate_merkle_subtree_inclusion_proof(&proof, 0, &node_hash, &st(8, 0)).is_none()
+        );
     }
 
     #[test]
