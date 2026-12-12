@@ -342,6 +342,17 @@ bool element_view_box_tests_ask(const lxb_dom_node_t *n)
     return true;
 }
 
+bool element_view_box_tests_drive_at(const lxb_dom_node_t *n, LayoutJobDrive *d, const char *file, int line)
+{
+    while (block_flow_drive_deferred(d)) {
+        if (element_view_box_tests_ask(n)) return true;
+        DCHECKF(layout_job_drive_spent(d) || layout_job_drive_pending(d),
+                "%s:%d: an element's box tests answered \"not yet\" with no question suspended and no allowance "
+                "spent, so the next activation would ask the same thing over the same state for ever", file, line);
+    }
+    return false;
+}
+
 bool element_view_has_box(const lxb_dom_node_t *n)
 {
     CssDisplay d;
@@ -754,10 +765,7 @@ static int js_ev_scroll_to_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
         layout_job_enter(s->job);
         layout_job_drive_begin_resting(&d);
-        matched = element_view_box_tests_ask(lxb_dom_interface_node(el));
-        DCHECK(matched || layout_job_drive_spent(&d),
-               "a CSSOM VIEW §6 scroll member's box tests parked an author match with the drive's allowance "
-               "unspent, so its next activation would ask the same thing over the same state for ever");
+        matched = element_view_box_tests_drive(lxb_dom_interface_node(el), &d);
         /* Steps 1 to 10 run inside the same drive, so the computed values they read are the job's held
            record's; a scrolling box whose layout defers parks the open, and the next activation repeats these
            steps, which read and write nothing but this state. */
@@ -1022,10 +1030,7 @@ static int js_ev_scroll_into_view_step(JSContext *ctx, JSStepHdr *hdr, void *st,
         rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
         layout_job_enter(s->job);
         layout_job_drive_begin_resting(&d);
-        matched = element_view_box_tests_ask(lxb_dom_interface_node(element_of_value(hdr->this_val)));
-        DCHECK(matched || layout_job_drive_spent(&d),
-               "CSSOM VIEW §6's `scrollIntoView` box tests parked an author match with the drive's allowance "
-               "unspent, so the next activation would ask the same thing over the same state for ever");
+        matched = element_view_box_tests_drive(lxb_dom_interface_node(element_of_value(hdr->this_val)), &d);
         /* Read inside the job, so the box tests' cascade is held by the job's records for step 8's walk, and
            the walk is begun there too: its entry asserts the target's box over the same records. */
         if (matched) ev_target(hdr->this_val, &t);
@@ -1205,11 +1210,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
     layout_job_drive_begin_resting(&d);
-    if (!element_view_box_tests_ask(lxb_dom_interface_node(el))) {
-        DCHECK(layout_job_drive_spent(&d),
-               "CSSOM VIEW §6's client extent's box tests parked an author match with the drive's allowance "
-               "unspent, so its next activation would ask the same thing over the same state for ever");
-    } else {
+    if (element_view_box_tests_drive(lxb_dom_interface_node(el), &d)) {
         /* Read inside the job, so the box tests' cascade is held by the job's records across activations. */
         ev_target(hdr->this_val, &t);
         direct = ev_client_extent_direct(ctx, &t, vertical, presult);
@@ -1667,12 +1668,7 @@ bool element_view_client_rects_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
     EvTarget t;
 
     DCHECK(el != NULL, "§6's getClientRects() was asked as an internal algorithm with no element");
-    if (!element_view_box_tests_ask(lxb_dom_interface_node(el))) {
-        DCHECK(layout_job_drive_spent(d),
-               "CSSOM VIEW §6's client rectangles' box tests parked an author match with the drive's allowance "
-               "unspent, so the next activation would ask the same thing over the same state for ever");
-        return false;
-    }
+    if (!element_view_box_tests_drive(lxb_dom_interface_node(el), d)) return false;
     /* Read inside the job, so the box tests' cascade is held by the job's records across activations. */
     ev_target_of_element(el, &t);
     while (block_flow_drive_deferred(d)) {
@@ -1699,12 +1695,7 @@ bool element_view_text_rects_ask(const lxb_dom_node_t *text, uint32_t start, uin
 {
     lxb_dom_node_t *p = ev_text_parent(text);
 
-    if (!element_view_box_tests_ask(p)) {
-        DCHECK(layout_job_drive_spent(d),
-               "CSSOM VIEW §9's text rectangles' box tests parked an author match with the drive's allowance "
-               "unspent, so the next activation would ask the same thing over the same state for ever");
-        return false;
-    }
+    if (!element_view_box_tests_drive(p, d)) return false;
     if (!element_view_subtree_has_boxes(p)) return true;
     while (block_flow_drive_deferred(d)) {
         FlowRect *r = NULL;
@@ -2077,10 +2068,7 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
     layout_job_drive_begin_resting(&d);
-    matched = element_view_box_tests_ask(lxb_dom_interface_node(el));
-    DCHECK(matched || layout_job_drive_spent(&d),
-           "a CSSOM VIEW §6 member's box tests parked an author match with the drive's allowance unspent, so its "
-           "next activation would ask the same thing over the same state for ever");
+    matched = element_view_box_tests_drive(lxb_dom_interface_node(el), &d);
     layout_job_drive_end(&d);
     rest_unit_end();
     if (matched) {

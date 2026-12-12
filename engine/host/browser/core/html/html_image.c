@@ -1271,10 +1271,7 @@ static int img_update_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
     layout_job_drive_begin_resting(&d);
-    matched = element_view_box_tests_ask(node);
-    DCHECK(matched || layout_job_drive_spent(&d),
-           "§4.8.4.3.5's selection's box tests parked an author match with the drive's allowance unspent, so "
-           "its next activation would ask the same thing over the same state for ever");
+    matched = element_view_box_tests_drive(node, &d);
     done = matched;
     /* §4.8.4.3.11 step 3.3's conditions on img: being rendered and allowing auto-sizes. */
     if (matched && image_source_set_allows_auto_sizes(el) && element_view_has_box(node)) {
@@ -1622,10 +1619,7 @@ static int js_img_dimension_step(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
     layout_job_drive_begin_resting(&d);
-    matched = element_view_box_tests_ask(lxb_dom_interface_node(el));
-    DCHECK(matched || layout_job_drive_spent(&d),
-           "§4.8.3's determine the dimensions' box tests parked an author match with the drive's allowance "
-           "unspent, so its next activation would ask the same thing over the same state for ever");
+    matched = element_view_box_tests_drive(lxb_dom_interface_node(el), &d);
     /* Step 1's condition, read inside the job so the box tests' cascade is held by the job's records. */
     if (matched && !s->rendered && element_view_has_box(lxb_dom_interface_node(el))) {
         /* BEING RENDERED IS NOT THE SAME AS BEING REPLACED, and this is the one member where the difference

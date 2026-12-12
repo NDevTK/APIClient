@@ -210,9 +210,16 @@ void element_view_free(void);
 bool element_view_has_box(const lxb_dom_node_t *n);
 
 /* The author matches element_view_has_box reads for `n` (an element), asked under the caller's resting drive
-   on its entered layout job: false when a build parked, and the caller's step rests and asks again; true once
-   element_view_has_box answers on that job without matching anything. */
+   on its entered layout job: true once element_view_has_box answers on that job without matching anything;
+   false when a build parked or when a query container's content extent (CSS Conditional 5 §5.4) left a layout
+   question suspended above the drive's mark. */
 bool element_view_box_tests_ask(const lxb_dom_node_t *n);
+
+/* The same ask under resting drive `d`, computing the layout questions it defers before asking again: false
+   only when the drive spent an allowance, and the caller's step rests. `file` and `line` are the caller's. */
+struct LayoutJobDrive;
+bool element_view_box_tests_drive_at(const lxb_dom_node_t *n, struct LayoutJobDrive *d, const char *file, int line);
+#define element_view_box_tests_drive(n, d) element_view_box_tests_drive_at((n), (d), __FILE__, __LINE__)
 
 /* css-display-3 §2.5 "Box Generation: the none and contents keywords"' OTHER HALF — whether ANY box is
    generated anywhere in `n`'s subtree, `n`'s own included. §2.5 states its two keywords apart and the

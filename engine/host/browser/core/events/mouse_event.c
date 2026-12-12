@@ -458,7 +458,7 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
 {
     MdOffsetState *s = st;
     int magic = idl_step_magic(hdr), rc;
-    bool boxed = false, done = false;
+    bool matched, boxed = false, done = false;
     lxb_dom_node_t *n;
     LayoutJobDrive d;
     FlowPoint origin;
@@ -501,13 +501,10 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
     layout_job_drive_begin_resting(&d);
-    if (!element_view_box_tests_ask(n)) {
-        DCHECK(layout_job_drive_spent(&d),
-               "CSSOM VIEW §10's offset coordinate's box tests parked an author match with the drive's allowance "
-               "unspent, so its next activation would ask the same thing over the same state for ever");
-    } else if (!element_view_has_box(n)) {
+    matched = element_view_box_tests_drive(n, &d);
+    if (matched && !element_view_has_box(n)) {
         done = true;
-    } else {
+    } else if (matched) {
         boxed = true;
         while (block_flow_drive_deferred(&d)) {
             if (flow_padding_box_origin_ask(lxb_dom_interface_element(n), &origin)) {

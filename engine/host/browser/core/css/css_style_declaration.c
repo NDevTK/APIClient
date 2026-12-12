@@ -5400,7 +5400,7 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
     layout_job_drive_begin_resting(&d);
-    matched = element_view_box_tests_ask(lxb_dom_interface_node(el));
+    matched = element_view_box_tests_drive(lxb_dom_interface_node(el), &d);
     /* §7.2's obj: a pseudo-element's record is the job's, so it is named again on every activation. */
     if (pseudo != 0) {
         el = css_cascade_pass_pseudo_element(el, (lxb_css_selector_pseudo_element_id_t)pseudo);

@@ -509,10 +509,7 @@ static int js_hev_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
     layout_job_drive_begin_resting(&d);
-    matched = element_view_box_tests_ask(lxb_dom_interface_node(el));
-    DCHECK(matched || layout_job_drive_spent(&d),
-           "a CSSOM VIEW §7 member's box tests parked an author match with the drive's allowance unspent, so its "
-           "next activation would ask the same thing over the same state for ever");
+    matched = element_view_box_tests_drive(lxb_dom_interface_node(el), &d);
     if (matched) {
         hev_target(hdr->this_val, &t);
         /* The chain check runs for every member: `offsetWidth` reads no ancestor, yet CSS Viewport §4 makes its

@@ -7,6 +7,7 @@
 #include "core/css/css_length.h"
 #include "core/dom/element_view.h"
 #include "core/dom/pseudo_element.h"
+#include "core/layout/block_flow.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/hit_test.h"
@@ -46,7 +47,7 @@ static bool ht_generated_asks(const lxb_dom_node_t *n)
 
 bool hit_test_ask(HitTest *h, struct LayoutJobDrive *d)
 {
-    while (h->at) {
+    while (h->at != NULL && block_flow_drive_deferred(d)) {
         const lxb_dom_node_t *n = h->at;
         lxb_dom_element_t *el;
 
@@ -54,7 +55,13 @@ bool hit_test_ask(HitTest *h, struct LayoutJobDrive *d)
             h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
             continue;
         }
-        if (!element_view_box_tests_ask(n) || !ht_generated_asks(n)) return false;
+        /* A query container's extent the styles read leaves its question suspended; the loop computes it. */
+        if (!element_view_box_tests_ask(n) || !ht_generated_asks(n)) {
+            DCHECK(layout_job_drive_spent(d) || layout_job_drive_pending(d),
+                   "a hit test's styles answered \"not yet\" with no question suspended and no allowance spent, so "
+                   "the next activation would ask the same thing over the same state for ever");
+            continue;
+        }
         if (!element_view_subtree_has_boxes(n)) {   /* css-display-3 §2.5's `none`: no box below either */
             h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, false);
             continue;
@@ -69,7 +76,7 @@ bool hit_test_ask(HitTest *h, struct LayoutJobDrive *d)
         }
         h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
     }
-    return true;
+    return h->at == NULL;
 }
 
 lxb_dom_element_t *hit_test_target(const HitTest *h)
