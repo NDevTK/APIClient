@@ -41163,22 +41163,21 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     /* The table, in one function per document; each document's entries keep their order. A sample runs only the
        functions whose rows this session and document select, learned by one pass over the whole table (which is
        also where the declaration asserts below run): the rows of the others are composed and discarded, and
-       composing them is a search of this whole string per row. No probe function keeps state across samples. */
-    enum { PROBE_DOCS_MAX = 512 };
-    static struct { bool learned; int sess; const char *doc; unsigned char keep[PROBE_DOCS_MAX]; } sel;
+       composing them is a search of this whole string per row. No probe function keeps state across samples.
+       The selection holds one bit per function, sized by the full pass's own count of them. */
+    static struct { bool learned; int sess; const char *doc; int n; unsigned char *keep; } sel;
     const bool full = !sel.learned || sel.sess != g_sess || sel.doc != g_doc;
     Probe probes[PROBE_MAX];
     unsigned short owner[PROBE_MAX];
     int np = 0, k = 0;
 #define PROBES_DOC(fn) do {                                                                  \
         int from_ = np;                                                                      \
-        DCHECK(k < PROBE_DOCS_MAX, "the probe table outgrew its selection's PROBE_DOCS_MAX");   \
+        DCHECK(full || k < sel.n, "a sample reached a probe function the full pass did not count"); \
+        DCHECK(k < USHRT_MAX, "the probe table has more functions than a row's owner can name");   \
         if (full || sel.keep[k]) fn(js, probes, &np);                                        \
         for (int r_ = from_; r_ < np; r_++) owner[r_] = (unsigned short)k;                   \
         k++;                                                                                 \
     } while (0)
-
-    if (full) memset(sel.keep, 0, sizeof sel.keep);
 
     PROBES_DOC(probes_navigator);
     PROBES_DOC(probes_fetchreply);
@@ -41698,6 +41697,13 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_tabytes);
     PROBES_DOC(probes_mediasrc);
 #undef PROBES_DOC
+    if (full) {
+        free(sel.keep);
+        sel.keep = calloc((size_t)k, 1);
+        CHECK(sel.keep != NULL, "test_forced: OOM sizing the probe selection");
+        sel.n = k;
+    }
+    DCHECK(k == sel.n, "a sample ran a different number of probe functions than the full pass counted");
     /* EVERY ROW NAMES THE STATEMENT IT IS ABOUT, and the two cold sessions are two answers and not one: they run
        the same document and one is about what a park WROTE while the other is about what a resume REBUILT. */
 
