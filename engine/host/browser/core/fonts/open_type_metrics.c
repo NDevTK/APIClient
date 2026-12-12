@@ -469,6 +469,7 @@ bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_
        cannot load. */
     m->has_os2 = os2.found && os2.len >= 78;
     if (m->has_os2) {
+        m->os2_avg_char_width = (int16_t)ot_u16(m, os2.off + 2);
         m->os2_weight_class = ot_u16(m, os2.off + 4);
         m->os2_fs_selection = ot_u16(m, os2.off + 62);
         m->os2_typo_ascender = (int16_t)ot_u16(m, os2.off + 68);
@@ -501,6 +502,8 @@ bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_
                      "confirms the table is a 'head' at all rather than whatever a hostile directory offset "
                      "pointed at");
     m->units_per_em = ot_u16(m, head.off + 18);
+    m->head_x_min = (int16_t)ot_u16(m, head.off + 36);
+    m->head_x_max = (int16_t)ot_u16(m, head.off + 40);
     if (m->units_per_em < 16 || m->units_per_em > 16384)
         OT_REJECT(m, "the 'head' table's unitsPerEm is outside the range OpenType fixes for it — \"Set to a "
                      "value from 16 to 16384. Any value in this range is valid\". It is the DIVISOR that turns "

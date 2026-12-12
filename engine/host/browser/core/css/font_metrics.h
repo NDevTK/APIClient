@@ -192,6 +192,14 @@ double font_metrics_advance_measure_em(InstalledFont font, uint32_t codepoint,
 double font_metrics_typical_advance_measure_em(InstalledFont font, uint32_t codepoint,
                                                FontMetricsAdvanceDirection direction);
 
+/* `font`'s average character width as a multiple of the em, as Blink's SimpleFontData::AvgCharWidth takes it
+   from Skia: 'OS/2'.xAvgCharWidth where the face states one, else the advance of 'x'. A text control's
+   character width (core/layout/layout_text_control.h) is its one reader. */
+double font_metrics_avg_char_width_em(InstalledFont font);
+/* `font`'s 'head' xMax − xMin as a multiple of the em: Skia's fXMax − fXMin, which Blink's SimpleFontData
+   rounds at the used size into MaxCharWidth on Linux and Android. */
+double font_metrics_x_extent_em(InstalledFont font);
+
 /* CSS 2.1 §10.8.1's `A` — `font`'s "characteristic height above the baseline" — for that face
    rendered at `font_size`, in CSS pixels. It is the used value css-values-4 §6.1.1's `cap` unit falls back to.
    IT TAKES THE SIZE RATHER THAN ANSWERING A RATIO because the ascent is a METRIC and not a multiplier: a

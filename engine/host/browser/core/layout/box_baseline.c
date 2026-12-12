@@ -9,6 +9,7 @@
 #include "core/layout/flex_item.h"
 #include "core/layout/grid_baseline.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/layout_text_control.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_box.h"
 #include "core/layout/used_value.h"
@@ -31,6 +32,8 @@ bool box_first_baseline_ask(lxb_dom_element_t *el, bool *has, CssPx *out)
         DFAILF("%s is a table whose first baseline set css-align-3 §9.1 takes from \"its first/last row\". BUILD "
                "that row's baseline, which core/layout/table_height.h computes and does not export",
                box_subject(el, buf, sizeof buf));
+    } else if (layout_text_control_inner_baseline(el, &inner)) {
+        *has = true;
     } else if (block_flow_display_is_block_container(d)) {
         if (!block_flow_first_line_box_baseline_ask(el, &inner, has)) return false;
     } else {

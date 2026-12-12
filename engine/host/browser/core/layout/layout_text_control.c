@@ -1,0 +1,213 @@
+/* A text field's default intrinsic content size. See layout_text_control.h. */
+#include <math.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <lexbor/core/str.h>
+#include <lexbor/dom/dom.h>
+#include <lexbor/html/html.h>
+
+#include "check.h"
+#include "core/css/css_computed_value.h"
+#include "core/css/css_font_family.h"
+#include "core/css/css_length.h"
+#include "core/css/font_metrics.h"
+#include "core/dom/document.h"
+#include "core/fonts/font_matching.h"
+#include "core/fonts/installed_font.h"
+#include "core/fonts/open_type_metrics.h"
+#include "core/html/html_form.h"
+#include "core/html/integer_microsyntax.h"
+#include "core/html/number_microsyntax.h"
+#include "core/layout/box_subject.h"
+#include "core/layout/layout_text_control.h"
+#include "core/layout/layout_unit.h"
+#include "core/layout/used_value.h"
+
+/* layout_text_control.cc's kFontFamiliesWithInvalidCharWidth: families whose fonts lack a usable
+   'OS/2'.xAvgCharWidth on some platform, which Chrome measures by the '0' glyph on every platform. */
+static const char *const LTC_INVALID_CHAR_WIDTH_FAMILIES[] = {
+    "American Typewriter", "Arial Hebrew", "Chalkboard", "Cochin", "Corsiva Hebrew", "Courier",
+    "Euphemia UCAS", "Geneva", "Gill Sans", "Hei", "Helvetica", "Hoefler Text", "InaiMathi", "Kai",
+    "Lucida Grande", "Marker Felt", "Monaco", "Mshtakan", "New Peninim MT", "Osaka", "Raanana", "STHeiti",
+    "Symbol", "Times", "Apple Braille", "Apple LiGothic", "Apple LiSung", "Apple Symbols", "AppleGothic",
+    "AppleMyungjo", "#GungSeo", "#HeadLineA", "#PCMyungjo", "#PilGi",
+};
+
+/* The '0' glyph's advance in `el`'s font, in CSS pixels: ComputeTextWidth over "0". */
+static double ltc_zero_width(lxb_dom_element_t *el)
+{
+    FontFallbackList faces;
+
+    css_font_fallback_list(el, &faces);
+    return css_font_advance_measure_px(el, font_matching_font_for_character(&faces, '0', NULL), '0').px;
+}
+
+/* HasValidAvgCharWidth: the primary font's average is usable unless it exceeds 1.7 zeros (a face matching it
+   to full-width ideographs), or the first family is empty or one of the listed names. Blink's family set is
+   an AtomicString set, so the name match is case-sensitive. */
+static bool ltc_has_valid_avg_char_width(lxb_dom_element_t *el)
+{
+    InstalledFont primary = css_first_available_font(el);
+    CssFontFamilyList list = { 0 };
+    char *family = css_computed_value(el, "font-family");
+    const char *first;
+    bool listed = false;
+    unsigned i;
+
+    if (open_type_metrics_covers(installed_font_metrics(primary), '0') &&
+        font_metrics_avg_char_width_em(primary) * css_font_size_px(el).px > ltc_zero_width(el) * 1.7) {
+        free(family);
+        return false;
+    }
+    DCHECK(css_font_family_list(family, &list) && list.n > 0,
+           "a computed `font-family` is not a css-fonts-4 §2.1 list of at least one family");
+    first = list.v[0].generic != NULL ? list.v[0].generic : list.v[0].name;
+    for (i = 0; i < sizeof LTC_INVALID_CHAR_WIDTH_FAMILIES / sizeof LTC_INVALID_CHAR_WIDTH_FAMILIES[0]; i++)
+        listed = listed || strcmp(first, LTC_INVALID_CHAR_WIDTH_FAMILIES[i]) == 0;
+    listed = listed || first[0] == '\0';
+    css_font_family_list_free(&list);
+    free(family);
+    return !listed;
+}
+
+/* GetAvgCharWidth: the primary font's average, rounded up only where its fraction is at least a half, else
+   the '0' glyph's advance. */
+static double ltc_avg_char_width(lxb_dom_element_t *el)
+{
+    double w;
+
+    if (!ltc_has_valid_avg_char_width(el)) return ltc_zero_width(el);
+    w = font_metrics_avg_char_width_em(css_first_available_font(el)) * css_font_size_px(el).px;
+    return fmax(w, round(w));
+}
+
+/* HTMLInputElement's `size`: §2.3.4.2's non-negative integer when it is 1..0x7fffffff, else 20. */
+static unsigned ltc_size_attribute(lxb_dom_element_t *el)
+{
+    size_t len = 0;
+    const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"size", 4, &len);
+    HtmlInteger n;
+
+    if (v == NULL || len == 0 || !html_parse_non_negative_integer((const char *)v, len, &n) || n.overflow ||
+        n.value == 0 || n.value > 0x7fffffffLL)
+        return 20;
+    return (unsigned)n.value;
+}
+
+/* Whether attribute `name` parses as a finite floating-point number (§2.3.4.3). */
+static bool ltc_attr_is_number(lxb_dom_element_t *el, const char *name)
+{
+    size_t len = 0;
+    const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)name, strlen(name), &len);
+    double d;
+
+    return v != NULL && html_parse_floating_point((const char *)v, len, &d, NULL);
+}
+
+/* TextFieldIntrinsicInlineSize: factor × average plus, where the primary font's average is usable, the excess
+   of its widest glyph box over that average; MaxCharWidth is Skia's fXMax − fXMin rounded at the used size
+   (SimpleFontData::PlatformInit, Linux). Only the text-field states reach it. */
+static CssPx ltc_text_field_inline_size(lxb_dom_element_t *el, HtmlInputState state)
+{
+    double avg = ltc_avg_char_width(el), result, max_char = 0.0;
+    unsigned factor = 20;
+    char nbuf[160];
+
+    /* InputTypeView::GetSizeWithDecoration answers `size` for the five states it applies to (HTML §4.10.5.3.2
+       "The size attribute"); NumberInputType's answers the default, or a size from min, max and step. */
+    if (state == INPUT_STATE_NUMBER) {
+        size_t len = 0;
+        const lxb_char_t *step = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"step", 4, &len);
+        bool any = step != NULL && len == 3 && lexbor_str_data_ncasecmp(step, (const lxb_char_t *)"any", 3);
+
+        if (!any && ltc_attr_is_number(el, "min") && ltc_attr_is_number(el, "max"))
+            DFAILF("%s: a number field with a finite `min` and `max` is sized by NumberInputType's render size "
+                   "of the two and `step`, plus its inner spin button. Build both",
+                   box_subject(el, nbuf, sizeof nbuf));
+    } else {
+        factor = ltc_size_attribute(el);
+    }
+    result = avg * factor;
+    if (ltc_has_valid_avg_char_width(el))
+        max_char = round(font_metrics_x_extent_em(css_first_available_font(el)) * css_font_size_px(el).px);
+    if (max_char > avg) result += max_char - avg;
+    return css_px(ceil(result));
+}
+
+/* TextFieldIntrinsicBlockSize: the inner editor's line height. TextControlInnerEditorElement gives it the
+   field's computed line height, or `normal` where the font size reaches that height or the field's `height`
+   is a percentage or a length above it. */
+static CssPx ltc_text_field_block_size(lxb_dom_element_t *el)
+{
+    CssPx lh = css_px(floor(css_used_line_height_px(el).px));
+    CssLength h = css_computed_length(el, "height");
+    char nbuf[160];
+
+    if (!css_length_is_keyword(h, CSS_KEYWORD_AUTO) && h.kind != CSS_LENGTH_ABSOLUTE)
+        DFAILF("%s: a text field's `height` is neither `auto` nor a length; TextControlInnerEditorElement "
+               "drops the inner line height for a percentage. Build that arm with its computed shape",
+               box_subject(el, nbuf, sizeof nbuf));
+    if (css_font_size_px(el).px >= lh.px || (h.kind == CSS_LENGTH_ABSOLUTE && h.px.px > lh.px))
+        return font_metrics_normal_line_height_px(
+            document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document)),
+            css_first_available_font(el), css_font_size_px(el));
+    return css_used_line_height_px(el);
+}
+
+bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size, CssPx *block_size)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    HtmlInputState state;
+    char nbuf[160];
+
+    DCHECK(el != NULL && inline_size != NULL && block_size != NULL,
+           "a default intrinsic size was asked with no element or nowhere to put it");
+    if (n->ns != LXB_NS_HTML) return false;
+    if (lxb_html_tree_node_is(n, LXB_TAG_TEXTAREA) || lxb_html_tree_node_is(n, LXB_TAG_SELECT)) {
+        DFAILF("%s: Blink sizes a textarea by `cols` and `rows` and a select by its options and the menu list "
+               "button (TextAreaIntrinsicInlineSize, MenuListIntrinsicInlineSize). Build them",
+               box_subject(el, nbuf, sizeof nbuf));
+        return false;
+    }
+    if (!lxb_html_tree_node_is(n, LXB_TAG_INPUT)) return false;
+    state = html_form_input_state(n);
+    switch (state) {
+    case INPUT_STATE_TEXT: case INPUT_STATE_SEARCH: case INPUT_STATE_TEL: case INPUT_STATE_URL:
+    case INPUT_STATE_EMAIL: case INPUT_STATE_PASSWORD: case INPUT_STATE_NUMBER:
+        *inline_size = ltc_text_field_inline_size(el, state);
+        *block_size = ltc_text_field_block_size(el);
+        return true;
+    case INPUT_STATE_HIDDEN: case INPUT_STATE_IMAGE: case INPUT_STATE_SUBMIT: case INPUT_STATE_RESET:
+    case INPUT_STATE_BUTTON:
+        return false;
+    default:
+        DFAILF("%s: Chrome 155 sizes this input state by its own part (the checkbox and radio theme parts, the "
+               "slider, the file button and label, the date and time fields, the colour well). Build it",
+               box_subject(el, nbuf, sizeof nbuf));
+        return false;
+    }
+}
+
+/* Named residual: the inner editor's value is not laid out as text, so a field paints no value. Next diff builds
+   its line from the field's value, `white-space: pre` and clipped, at the geometry
+   `layout_text_control_inner_baseline` states. Absence shows as every text field painted empty. */
+bool layout_text_control_inner_baseline(lxb_dom_element_t *el, CssPx *from_content_top)
+{
+    CssPx inline_size, line, content, offset, a, d, lead, half;
+
+    DCHECK(from_content_top != NULL, "a text field's baseline was asked with nowhere to put it");
+    if (!layout_text_control_default_size(el, &inline_size, &line)) return false;
+    /* `-internal-align-content-block: center` centres the inner editor in the content box, as a button's
+       content is (core/layout/button_layout.h); the line's half-leading is floored as CalculateLeadingSpace
+       floors it (core/layout/line_box.c). */
+    content = used_value_content_px(el, true);
+    offset = layout_unit_truncate(css_px_scale(css_px_max(css_px_sub(content, line), css_px(0.0)), 0.5));
+    a = css_font_ascent_px(el);
+    d = css_font_descent_px(el);
+    lead = css_px_sub(line, css_px_add(a, d));
+    half = css_px_atom("Blink CalculateLeadingSpace: floor(leading / 2)", &lead, 1, floor(lead.px / 2.0));
+    *from_content_top = css_px_add(offset, css_px_add(a, half));
+    return true;
+}

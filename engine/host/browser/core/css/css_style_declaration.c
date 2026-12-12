@@ -2869,8 +2869,8 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     /* HTML §15.3.10 Form controls' type-selector declarations of the properties this engine computes:
        `input, button { line-height: initial }`, `input, select, textarea { text-align: initial }`, and the
        `select` and `button` members of its `box-sizing:
-       border-box` and `text-align: center` rules. Its `input` rules with attribute selectors are
-       `cssd_ua_form_control`'s. The rules over `letter-spacing`, `word-spacing`, `text-transform`,
+       border-box` and `text-align: center` rules. Its `input` rules with attribute selectors, and Chrome's
+       rules over the four controls, are `cssd_ua_form_control`'s. The rules over `letter-spacing`, `word-spacing`, `text-transform`,
        `text-indent`, `text-shadow`, `appearance`, `overflow-clip-margin` and `field-sizing` are not here:
        core/css/css_property_id.h computes none of the eight. */
     { "input", "line-height", "initial" },     { "button", "line-height", "initial" },
@@ -3160,38 +3160,203 @@ static const char *cssd_ua_display_conditional(lxb_dom_element_t *el, const lxb_
      input:is([type=reset i], [type=button i], [type=submit i]) { text-align: center; }
      input:is([type=radio i], [type=checkbox i], [type=reset i], [type=button i], [type=submit i],
        [type=color i], [type=search i]) { box-sizing: border-box; }
-   and, in quirks mode, `input:not([type=image i]), textarea { box-sizing: border-box; }`. Answers how many of
-   the at most five declarations it wrote to `out`. */
+   and, in quirks mode, `input:not([type=image i]), textarea { box-sizing: border-box; }`.
+   Then Chrome 155's html.css rules over the four controls, which HTML §15.5 leaves to the agent and a page
+   observes through getComputedStyle (lane scratchpad paint10-chrome/fontlh-chrome155.txt, types-chrome155.txt):
+   applied in Specificity then sheet order, a later declaration replacing an earlier one of its property. */
 typedef struct { const char *prop; const char *value; bool important; } CssdUaDecl;
+#define CSSD_UA_FORM_MAX 48
+typedef struct { CssdUaDecl d[CSSD_UA_FORM_MAX]; unsigned n; } CssdUaForm;
 
-static unsigned cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen,
-                                     CssdUaDecl out[5])
+/* A padding side's flow-relative and physical longhands share one slot: every padding these rules declare sets
+   all four sides together, so whichever spelling comes later wins in either writing mode. */
+static const char *cssd_form_slot(const char *prop)
 {
-    static const char *const SIZED[] = { "radio", "checkbox", "reset", "button", "submit", "color", "search" };
-    size_t vlen = 0;
-    const lxb_char_t *v;
-    unsigned n = 0, i;
-    bool sized = false, quirks;
+    static const char *const PAIR[][2] = {
+        { "padding-block-start", "padding-top" }, { "padding-block-end", "padding-bottom" },
+        { "padding-inline-start", "padding-left" }, { "padding-inline-end", "padding-right" },
+    };
+    unsigned i;
 
-    quirks = lxb_dom_interface_node(el)->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS;
-    if (taglen == 8 && memcmp(tag, "textarea", 8) == 0 && quirks)
-        out[n++] = (CssdUaDecl){ "box-sizing", "border-box", false };
-    if (taglen != 5 || memcmp(tag, "input", 5) != 0) return n;
-    v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"type", 4, &vlen);
-    if (!cssd_attr_is_ascii_ci(v, vlen, "range") && !cssd_attr_is_ascii_ci(v, vlen, "checkbox") &&
+    for (i = 0; i < sizeof PAIR / sizeof PAIR[0]; i++)
+        if (strcmp(prop, PAIR[i][0]) == 0 || strcmp(prop, PAIR[i][1]) == 0) return PAIR[i][0];
+    return prop;
+}
+
+static void cssd_form_set(CssdUaForm *f, const char *prop, const char *value, bool important)
+{
+    const char *slot = cssd_form_slot(prop);
+    unsigned i;
+
+    for (i = 0; i < f->n && strcmp(cssd_form_slot(f->d[i].prop), slot) != 0; i++) {}
+    DCHECK(i < CSSD_UA_FORM_MAX, "the form-control UA rules declared more properties than their table holds");
+    if (i == f->n) f->n++;
+    f->d[i] = (CssdUaDecl){ prop, value, important };
+}
+
+static void cssd_form_padding(CssdUaForm *f, const char *block, const char *inline_)
+{
+    cssd_form_set(f, "padding-block-start", block, false);
+    cssd_form_set(f, "padding-block-end", block, false);
+    cssd_form_set(f, "padding-inline-start", inline_, false);
+    cssd_form_set(f, "padding-inline-end", inline_, false);
+}
+
+static void cssd_form_border(CssdUaForm *f, const char *width, const char *style, const char *color)
+{
+    static const char *const PROP[4][3] = {
+        { "border-top-width", "border-top-style", "border-top-color" },
+        { "border-right-width", "border-right-style", "border-right-color" },
+        { "border-bottom-width", "border-bottom-style", "border-bottom-color" },
+        { "border-left-width", "border-left-style", "border-left-color" },
+    };
+    unsigned i;
+
+    for (i = 0; i < 4; i++) {
+        if (width) cssd_form_set(f, PROP[i][0], width, false);
+        if (style) cssd_form_set(f, PROP[i][1], style, false);
+        if (color) cssd_form_set(f, PROP[i][2], color, false);
+    }
+}
+
+static void cssd_form_margin(CssdUaForm *f, const char *t, const char *r, const char *b, const char *l)
+{
+    cssd_form_set(f, "margin-top", t, false);
+    cssd_form_set(f, "margin-right", r, false);
+    cssd_form_set(f, "margin-bottom", b, false);
+    cssd_form_set(f, "margin-left", l, false);
+}
+
+/* `type` is one of the NULL-terminated keywords, ASCII case-insensitively. */
+static bool cssd_type_in(const lxb_char_t *v, size_t vlen, const char *const *types)
+{
+    for (; *types != NULL; types++)
+        if (cssd_attr_is_ascii_ci(v, vlen, *types)) return true;
+    return false;
+}
+
+static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen, CssdUaForm *f)
+{
+    static const char *const SIZED[] = { "radio", "checkbox", "reset", "button", "submit", "color", "search", NULL };
+    static const char *const BUTTONS[] = { "button", "submit", "reset", NULL };
+    static const char *const BARE[] = { "hidden", "image", "file", NULL };
+    static const char *const TICK[] = { "checkbox", "radio", NULL };
+    static const char *const PLAIN_DISABLED[] = { "checkbox", "file", "hidden", "image", "radio", "range", NULL };
+    static const char *const FIELD_BORDER = "light-dark(#767676, #858585)";
+    lxb_dom_node_t *node = lxb_dom_interface_node(el);
+    bool input = taglen == 5 && memcmp(tag, "input", 5) == 0;
+    bool button = taglen == 6 && memcmp(tag, "button", 6) == 0;
+    bool select = taglen == 6 && memcmp(tag, "select", 6) == 0;
+    bool textarea = taglen == 8 && memcmp(tag, "textarea", 8) == 0;
+    bool quirks = node->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS;
+    bool disabled = false, kind = false;
+    size_t vlen = 0;
+    const lxb_char_t *v = NULL;
+
+    f->n = 0;
+    if (node->ns != LXB_NS_HTML || !(input || button || select || textarea)) return;
+    if (input) v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"type", 4, &vlen);
+    disabled = html_element_actually_disabled(
+        document_active_realm_of(lxb_dom_interface_node(node->owner_document)), node, &kind);
+    if (textarea && quirks) cssd_form_set(f, "box-sizing", "border-box", false);
+    if (input && !cssd_attr_is_ascii_ci(v, vlen, "range") && !cssd_attr_is_ascii_ci(v, vlen, "checkbox") &&
         !cssd_attr_is_ascii_ci(v, vlen, "radio")) {
-        out[n++] = (CssdUaDecl){ "overflow-x", "clip", true };
-        out[n++] = (CssdUaDecl){ "overflow-y", "clip", true };
+        cssd_form_set(f, "overflow-x", "clip", true);
+        cssd_form_set(f, "overflow-y", "clip", true);
     }
-    if (cssd_attr_is_ascii_ci(v, vlen, "reset") || cssd_attr_is_ascii_ci(v, vlen, "button") ||
-        cssd_attr_is_ascii_ci(v, vlen, "submit")) {
-        out[n++] = (CssdUaDecl){ "text-align", "center", false };
+    if (input && cssd_type_in(v, vlen, BUTTONS)) cssd_form_set(f, "text-align", "center", false);
+    if (input && (cssd_type_in(v, vlen, SIZED) || (quirks && !cssd_attr_is_ascii_ci(v, vlen, "image"))))
+        cssd_form_set(f, "box-sizing", "border-box", false);
+
+    /* (0,0,1): `input, textarea, select, button`'s `font: -webkit-small-control` is LayoutThemeFontProvider's
+       Arial at the default size less 2pt, 13.333333px, with every other `font` longhand reset. */
+    cssd_form_set(f, "font-style", "normal", false);
+    cssd_form_set(f, "font-weight", "normal", false);
+    cssd_form_set(f, "font-stretch", "normal", false);
+    cssd_form_set(f, "font-size", "13.333333px", false);
+    cssd_form_set(f, "font-family", "Arial", false);
+    cssd_form_set(f, "font-kerning", "auto", false);
+    cssd_form_set(f, "line-height", "normal", false);
+    cssd_form_set(f, "color", "FieldText", false);
+    cssd_form_set(f, "text-align", "start", false);
+    if (textarea) {
+        cssd_form_set(f, "white-space", "pre-wrap", false);
+        cssd_form_set(f, "font-family", "monospace", false);
+        cssd_form_border(f, "1px", "solid", FIELD_BORDER);
+        cssd_form_set(f, "background-color", "Field", false);
+        cssd_form_padding(f, "2px", "2px");
     }
-    for (i = 0; i < sizeof SIZED / sizeof SIZED[0]; i++) sized = sized || cssd_attr_is_ascii_ci(v, vlen, SIZED[i]);
-    if (quirks) sized = sized || !cssd_attr_is_ascii_ci(v, vlen, "image");
-    if (sized) out[n++] = (CssdUaDecl){ "box-sizing", "border-box", false };
-    DCHECK(n <= 5, "HTML §15.3.10's attribute rules wrote more declarations than they state");
-    return n;
+    if (input) {
+        cssd_form_border(f, "2px", "inset", FIELD_BORDER);
+        cssd_form_set(f, "background-color", "Field", false);
+        cssd_form_padding(f, "1px", "2px");
+    }
+    if (button || (input && cssd_type_in(v, vlen, BUTTONS))) {
+        if (input) cssd_form_set(f, "white-space", "pre", false);
+        cssd_form_set(f, "box-sizing", "border-box", false);
+        cssd_form_set(f, "text-align", "center", false);
+        cssd_form_padding(f, "1px", "6px");
+        cssd_form_border(f, "2px", "outset", "ButtonBorder");
+        cssd_form_set(f, "background-color", "ButtonFace", false);
+        cssd_form_set(f, "color", "ButtonText", false);
+    }
+    if (select) {
+        cssd_form_set(f, "box-sizing", "border-box", false);
+        cssd_form_set(f, "white-space", "pre", false);
+        cssd_form_set(f, "background-color", "Field", false);
+        cssd_form_border(f, "1px", "solid", FIELD_BORDER);
+    }
+
+    /* (0,1,1), in sheet order. */
+    if (input && cssd_type_in(v, vlen, BARE)) {
+        cssd_form_padding(f, "initial", "initial");
+        cssd_form_set(f, "background-color", "initial", false);
+        cssd_form_border(f, "initial", "initial", "initial");
+    }
+    if (input && cssd_attr_is_ascii_ci(v, vlen, "file")) {
+        cssd_form_set(f, "color", "inherit", false);
+        cssd_form_set(f, "text-align", "start", true);
+    }
+    if (input && cssd_type_in(v, vlen, TICK)) {
+        cssd_form_padding(f, "initial", "initial");
+        cssd_form_set(f, "background-color", "initial", false);
+        cssd_form_border(f, "initial", "initial", "initial");
+    }
+    if (input && cssd_attr_is_ascii_ci(v, vlen, "checkbox")) cssd_form_margin(f, "3px", "3px", "3px", "4px");
+    if (input && cssd_attr_is_ascii_ci(v, vlen, "radio")) cssd_form_margin(f, "3px", "3px", "0px", "5px");
+    if (input && cssd_attr_is_ascii_ci(v, vlen, "range")) {
+        cssd_form_padding(f, "initial", "initial");
+        cssd_form_border(f, "initial", "initial", "initial");
+        cssd_form_margin(f, "2px", "2px", "2px", "2px");
+        cssd_form_set(f, "color", "light-dark(#101010, #ffffff)", false);
+    }
+    if (button && disabled) {
+        cssd_form_set(f, "background-color", "light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3))", false);
+        cssd_form_border(f, NULL, NULL, "light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3))");
+        cssd_form_set(f, "color", "light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3))", false);
+    }
+    if ((input || textarea) && disabled) {
+        cssd_form_set(f, "background-color", "light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3))", false);
+        cssd_form_set(f, "color", "light-dark(#545454, #aaaaaa)", false);
+    }
+    if (input && cssd_attr_is_ascii_ci(v, vlen, "color")) {
+        cssd_form_set(f, "box-sizing", "border-box", false);
+        cssd_form_border(f, "1px", "solid", "ButtonBorder");
+        cssd_form_padding(f, "1px", "2px");
+        cssd_form_set(f, "background-color", "ButtonFace", false);
+        cssd_form_set(f, "color", "ButtonText", false);
+    }
+    if ((input || textarea) && disabled) cssd_form_border(f, NULL, NULL, "rgba(118, 118, 118, 0.3)");
+
+    /* (0,2,1), in sheet order. */
+    if (input && disabled && cssd_type_in(v, vlen, PLAIN_DISABLED))
+        cssd_form_set(f, "background-color", "initial", false);
+    if (input && disabled && cssd_attr_is_ascii_ci(v, vlen, "range")) cssd_form_set(f, "color", "#c5c5c5", false);
+    if (input && disabled && (cssd_type_in(v, vlen, BUTTONS) || cssd_attr_is_ascii_ci(v, vlen, "color"))) {
+        cssd_form_set(f, "background-color", "light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3))", false);
+        cssd_form_border(f, NULL, NULL, "light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3))");
+        cssd_form_set(f, "color", "light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3))", false);
+    }
 }
 
 /* HTML §4.3.11.1 Heading levels & offsets' COMPUTED HEADING LEVEL, or 0 for an element that has none.
@@ -3398,12 +3563,13 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
     const lxb_char_t *tag = lxb_dom_element_local_name(el, &n);
     const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi;
     bool display_important = false, table_display = false;
-    CssdUaDecl form[5];
+    CssdUaForm form;
     uint32_t k = 0;
     unsigned i, j, nform;
 
     if (!tag) return;
-    nform = cssd_ua_form_control(el, tag, n, form);
+    cssd_ua_form_control(el, tag, n, &form);
+    nform = form.n;
     display = cssd_ua_display_conditional(el, tag, n, &display_important);
     DCHECK(display != NULL || !display_important,
            "an attribute-conditional UA rule reported IMPORTANCE and no value — the flag is written only beside "
@@ -3420,7 +3586,7 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
         if (font_size != NULL && strcmp(prop, "font-size") == 0) continue;
         if (margin_block != NULL && (strcmp(prop, "margin-block-start") == 0 || strcmp(prop, "margin-block-end") == 0))
             continue;
-        for (j = 0; j < nform && strcmp(prop, form[j].prop) != 0; j++) {}
+        for (j = 0; j < nform && strcmp(cssd_form_slot(prop), cssd_form_slot(form.d[j].prop)) != 0; j++) {}
         if (j < nform) continue;
         table_display = table_display || is_display;
         css_cascaded_style_add_held(s, prop, CSS_ORIGIN_UA,
@@ -3445,8 +3611,8 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
                                     margin_block);
     }
     for (j = 0; j < nform; j++)
-        css_cascaded_style_add(s, form[j].prop, CSS_ORIGIN_UA, form[j].important, false, NULL, 0, seq, k++,
-                               form[j].value);
+        css_cascaded_style_add_held(s, form.d[j].prop, CSS_ORIGIN_UA, form.d[j].important, false, NULL, 0, seq,
+                                    k++, form.d[j].value);
     direction = cssd_ua_direction(el, tag, n);
     if (direction != NULL)
         css_cascaded_style_add_held(s, "direction", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, direction);

@@ -56,6 +56,8 @@ typedef struct {
     const char *reject;
 
     uint16_t units_per_em;         /* 'head'.unitsPerEm, 16..16384 */
+    int16_t  head_x_min;           /* 'head'.xMin and xMax: "for all glyph bounding boxes", in design units */
+    int16_t  head_x_max;
     uint16_t num_glyphs;           /* 'maxp'.numGlyphs, >= 1 */
 
     uint16_t number_of_h_metrics;  /* 'hhea'.numberOfHMetrics, 1..num_glyphs */
@@ -79,6 +81,7 @@ typedef struct {
        carries the table with at least its version 0 fields (78 bytes). core/css/font_metrics.c chooses among the
        vertical metrics and the 'hhea' three as the followed Chrome's scaler does. */
     bool     has_os2;
+    int16_t  os2_avg_char_width;   /* xAvgCharWidth, in design units; 0 where the face states none */
     uint16_t os2_weight_class;     /* usWeightClass as the bytes state it (OpenType allows 1..1000) */
     uint16_t os2_fs_selection;     /* bit 7 is USE_TYPO_METRICS */
     int16_t  os2_typo_ascender;

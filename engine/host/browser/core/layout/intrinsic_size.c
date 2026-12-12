@@ -20,6 +20,7 @@
 #include "core/layout/inline_run_walk.h"
 #include "core/layout/item_edges.h"
 #include "core/layout/intrinsic_size.h"
+#include "core/layout/layout_text_control.h"
 #include "core/layout/layout_job.h"   /* the intrinsic size record of the job holding the thread */
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
@@ -1570,7 +1571,14 @@ static bool is_table_ask(lxb_dom_element_t *el)
 static bool is_contained_as_empty(lxb_dom_element_t *el, IntrinsicInlineSizes *out)
 {
     CssDisplay d;
+    CssPx inline_size, block_size;
 
+    /* CalculateMinMaxSizesIgnoringChildren asks a form control's default size before size containment. */
+    if (layout_text_control_default_size(el, &inline_size, &block_size)) {
+        out->min_content = inline_size;
+        out->max_content = inline_size;
+        return true;
+    }
     if (!containment_inline_size(el) || replaced_element_of(el).replaced) return false;
     d = css_computed_display(el);
     if (!block_flow_display_is_block_container(d) && !flex_item_display_is_flex_container(d)) return false;

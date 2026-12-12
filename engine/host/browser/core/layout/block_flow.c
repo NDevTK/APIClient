@@ -23,6 +23,7 @@
 #include "core/layout/flex_cross_size.h"
 #include "core/layout/flex_intrinsic_size.h"
 #include "core/layout/intrinsic_size.h"
+#include "core/layout/layout_text_control.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
@@ -2946,7 +2947,9 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
         /* css-contain-2 §3.1: a size containment box's content height is that of an empty box, while the walk
            above still lays its content out and decides collapse-through over it (Chrome 155 collapses an
            empty size containment box's margins through and does not collapse one holding content). */
-        CssPx content = containment_size(el) ? css_px(0.0) : b.content_h;
+        CssPx content = containment_size(el) ? css_px(0.0) : b.content_h, inline_size, block_size;
+
+        if (layout_text_control_default_size(el, &inline_size, &block_size)) content = block_size;
 
         b.border_h = used_value_border_edge_from_content_px(el, content, true);
     } else {
@@ -3276,6 +3279,12 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
        if the element had no content, following the same logic as when sizing as if empty". A block container
        or a flex container with no content has a content height of zero; a grid container's explicit rows and
        gutters still size an empty grid, which its arm below answers. */
+    {
+        CssPx inline_size;
+
+        /* CalculateIntrinsicBlockSizeIgnoringChildren: a form control's default size, then containment. */
+        if (layout_text_control_default_size(el, &inline_size, out)) return true;
+    }
     if (containment_size(el) && (container || flex)) {
         *out = css_px(0.0);
         return true;

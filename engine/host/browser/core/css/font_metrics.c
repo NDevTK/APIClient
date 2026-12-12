@@ -173,6 +173,34 @@ double font_metrics_typical_advance_measure_em(InstalledFont font, uint32_t code
     return 0.0;
 }
 
+double font_metrics_avg_char_width_em(InstalledFont font)
+{
+    const OpenTypeMetrics *face = installed_font_metrics(font);
+
+    /* SimpleFontData::PlatformInit: Skia's fAvgCharWidth, 'OS/2'.xAvgCharWidth over the em, where it is not
+       zero; otherwise the advance of 'x'. */
+    if (face->has_os2 && face->os2_avg_char_width != 0) {
+        DCHECKF(face->os2_avg_char_width > 0, "installed face %s states a negative xAvgCharWidth (%d)",
+                installed_font_family(font), face->os2_avg_char_width);
+        return (double)face->os2_avg_char_width / face->units_per_em;
+    }
+    if (open_type_metrics_covers(face, 'x'))
+        return font_metrics_advance_measure_em(font, 'x', FONT_METRICS_ADVANCE_HORIZONTAL);
+    DFAILF("installed face %s has no 'OS/2'.xAvgCharWidth and no 'x', where Blink's SimpleFontData answers the "
+           "face's x-height. Build the face's own x-height ('OS/2'.sxHeight, else the 'x' bounds)",
+           installed_font_family(font));
+    return font_metrics_x_height_em();
+}
+
+double font_metrics_x_extent_em(InstalledFont font)
+{
+    const OpenTypeMetrics *face = installed_font_metrics(font);
+
+    DCHECKF(face->head_x_max >= face->head_x_min, "installed face %s's 'head' box has xMax %d below xMin %d",
+            installed_font_family(font), face->head_x_max, face->head_x_min);
+    return (double)(face->head_x_max - face->head_x_min) / face->units_per_em;
+}
+
 /* The face's underline position and thickness ('post'), in ems; false when the face has no 'post'. */
 bool font_metrics_underline_em(InstalledFont font, double *offset, double *thickness)
 {
