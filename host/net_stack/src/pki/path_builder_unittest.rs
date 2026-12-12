@@ -1,6 +1,6 @@
-//! BoringSSL pki/path_builder_unittest.cc at b780f192, case for case: PathBuilderMultiRootTest and
-//! PathBuilderKeyRolloverTest, PathBuilderDistrustTest and PathBuilderCheckPathAfterVerificationTest. Each test
-//! reads its certificates from pki/testdata/path_builder_unittest.
+//! BoringSSL pki/path_builder_unittest.cc at b780f192, case for case: PathBuilderMultiRootTest,
+//! PathBuilderKeyRolloverTest, PathBuilderDistrustTest, PathBuilderCheckPathAfterVerificationTest and
+//! PathBuilderPrioritizationTest. Each test reads its certificates from pki/testdata/path_builder_unittest.
 //!
 //! BoringSSL's delegates derive from SimplePathBuilderDelegate and override single methods; here one
 //! TestPathBuilderDelegate wraps it with the overrides as fields. Its deadline flag is shared, since
@@ -1710,4 +1710,266 @@ fn check_path_sets_delegate_data() {
         .and_then(|d| d.downcast_ref::<DelegateData>())
         .expect("the delegate set its data");
     assert_eq!(0xB33F, data.value);
+}
+
+/// Each path's validity and certificates, in order, and no others.
+fn expect_paths(result: &CertPathBuilderResult, expected: &[(bool, &[&Arc<ParsedCertificate>])]) {
+    assert_eq!(expected.len(), result.paths.len());
+    for (path, (valid, certs)) in result.paths.iter().zip(expected) {
+        assert_eq!(*valid, path.is_valid());
+        certs_eq(&path.certs, certs);
+    }
+}
+
+/// PathBuilderPrioritizationTest's certificates under path_builder_unittest/`dir`.
+fn read_dir_cert(dir: &str, name: &str) -> Arc<ParsedCertificate> {
+    read_cert_from_file(&format!("testdata/path_builder_unittest/{dir}/{name}.pem"))
+        .expect("one certificate")
+}
+
+const PRIORITIZATION_TIME: GeneralizedTime = GeneralizedTime {
+    year: 2017,
+    month: 3,
+    day: 1,
+    hours: 0,
+    minutes: 0,
+    seconds: 0,
+};
+
+/// With the root distrusted every path is tried: the later notBefore first, then the later notAfter, whatever
+/// the input order.
+#[test]
+fn date_prioritization() {
+    let cert = |name| read_dir_cert("validity_date_prioritization", name);
+    let (root, int_ac, int_ad, int_bc, int_bd, target) = (
+        cert("root"),
+        cert("int_ac"),
+        cert("int_ad"),
+        cert("int_bc"),
+        cert("int_bd"),
+        cert("target"),
+    );
+    let mut delegate = TestPathBuilderDelegate::base();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_distrusted_certificate_for_test(root.clone());
+    for reverse_input_order in [false, true] {
+        let mut order = [&int_ac, &int_ad, &int_bc, &int_bd];
+        if reverse_input_order {
+            order.reverse();
+        }
+        let mut intermediates = CertIssuerSourceStatic::new();
+        for cert in order {
+            intermediates.add_cert(cert.clone());
+        }
+        let mut path_builder = builder(
+            &target,
+            &mut trust_store,
+            &mut delegate,
+            PRIORITIZATION_TIME,
+        );
+        path_builder.add_cert_issuer_source(Box::new(&mut intermediates));
+        let result = run(&mut path_builder);
+        assert!(!result.has_valid_path());
+        assert_code(&result, StatusCode::PathNotFound);
+        expect_paths(
+            &result,
+            &[
+                (false, &[&target, &int_bd, &root]),
+                (false, &[&target, &int_bc, &root]),
+                (false, &[&target, &int_ad, &root]),
+                (false, &[&target, &int_ac, &root]),
+            ],
+        );
+    }
+}
+
+/// A matching subjectKeyIdentifier first, then none, then a different one; dates order each pair.
+#[test]
+fn key_id_prioritization() {
+    let cert = |name| read_dir_cert("key_id_prioritization", name);
+    let root = cert("root");
+    let (matching_a, matching_b) = (cert("int_matching_ski_a"), cert("int_matching_ski_b"));
+    let (no_ski_a, no_ski_b) = (cert("int_no_ski_a"), cert("int_no_ski_b"));
+    let (different_a, different_b) = (cert("int_different_ski_a"), cert("int_different_ski_b"));
+    let target = cert("target");
+    let mut delegate = TestPathBuilderDelegate::base();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_distrusted_certificate_for_test(root.clone());
+    for reverse_input_order in [false, true] {
+        let mut order = [
+            &matching_a,
+            &matching_b,
+            &no_ski_a,
+            &no_ski_b,
+            &different_a,
+            &different_b,
+        ];
+        if reverse_input_order {
+            order.reverse();
+        }
+        let mut intermediates = CertIssuerSourceStatic::new();
+        for cert in order {
+            intermediates.add_cert(cert.clone());
+        }
+        let mut path_builder = builder(
+            &target,
+            &mut trust_store,
+            &mut delegate,
+            PRIORITIZATION_TIME,
+        );
+        path_builder.add_cert_issuer_source(Box::new(&mut intermediates));
+        let result = run(&mut path_builder);
+        assert!(!result.has_valid_path());
+        expect_paths(
+            &result,
+            &[
+                (false, &[&target, &matching_b, &root]),
+                (false, &[&target, &matching_a, &root]),
+                (false, &[&target, &no_ski_b, &root]),
+                (false, &[&target, &no_ski_a, &root]),
+                (false, &[&target, &different_b, &root]),
+                (false, &[&target, &different_a, &root]),
+            ],
+        );
+    }
+}
+
+/// Trust and key ID together: trusted matching or without data, then unspecified matching or without data,
+/// then a trusted mismatch, an unspecified mismatch, and the distrusted last.
+#[test]
+fn trust_and_key_id_prioritization() {
+    let cert = |name| read_dir_cert("key_id_prioritization", name);
+    let root = cert("root");
+    let trusted_and_matching = cert("int_matching_ski_a");
+    let matching = cert("int_matching_ski_b");
+    let distrusted_and_matching = cert("int_matching_ski_c");
+    let trusted_and_no_match_data = cert("int_no_ski_a");
+    let no_match_data = cert("int_no_ski_b");
+    let distrusted_and_no_match_data = cert("int_no_ski_c");
+    let trusted_and_mismatch = cert("int_different_ski_a");
+    let mismatch = cert("int_different_ski_b");
+    let distrusted_and_mismatch = cert("int_different_ski_c");
+    let target = cert("target");
+    let mut delegate = TestPathBuilderDelegate::base();
+    for reverse_input_order in [false, true] {
+        let mut trust_store = TrustStoreInMemory::new();
+        if reverse_input_order {
+            trust_store.add_trust_anchor(trusted_and_matching.clone());
+            trust_store.add_certificate_with_unspecified_trust(matching.clone());
+            trust_store.add_distrusted_certificate_for_test(distrusted_and_matching.clone());
+            trust_store.add_trust_anchor(trusted_and_no_match_data.clone());
+            trust_store.add_certificate_with_unspecified_trust(no_match_data.clone());
+            trust_store.add_distrusted_certificate_for_test(distrusted_and_no_match_data.clone());
+            trust_store.add_trust_anchor(trusted_and_mismatch.clone());
+            trust_store.add_certificate_with_unspecified_trust(mismatch.clone());
+            trust_store.add_distrusted_certificate_for_test(distrusted_and_mismatch.clone());
+        } else {
+            trust_store.add_distrusted_certificate_for_test(distrusted_and_matching.clone());
+            trust_store.add_certificate_with_unspecified_trust(no_match_data.clone());
+            trust_store.add_trust_anchor(trusted_and_no_match_data.clone());
+            trust_store.add_trust_anchor(trusted_and_matching.clone());
+            trust_store.add_certificate_with_unspecified_trust(matching.clone());
+            trust_store.add_certificate_with_unspecified_trust(mismatch.clone());
+            trust_store.add_distrusted_certificate_for_test(distrusted_and_no_match_data.clone());
+            trust_store.add_trust_anchor(trusted_and_mismatch.clone());
+            trust_store.add_distrusted_certificate_for_test(distrusted_and_mismatch.clone());
+        }
+        // The root distrusted too, so paths through an unspecified intermediate are reported.
+        trust_store.add_distrusted_certificate_for_test(root.clone());
+        let mut path_builder = builder(
+            &target,
+            &mut trust_store,
+            &mut delegate,
+            PRIORITIZATION_TIME,
+        );
+        path_builder.set_valid_path_limit(0);
+        let result = run(&mut path_builder);
+        assert!(result.has_valid_path());
+        expect_paths(
+            &result,
+            &[
+                (true, &[&target, &trusted_and_matching]),
+                (true, &[&target, &trusted_and_no_match_data]),
+                (false, &[&target, &matching, &root]),
+                (false, &[&target, &no_match_data, &root]),
+                // Trusted, but with the wrong key.
+                (false, &[&target, &trusted_and_mismatch]),
+                (false, &[&target, &mismatch, &root]),
+                (false, &[&target, &distrusted_and_matching]),
+                (false, &[&target, &distrusted_and_no_match_data]),
+                (false, &[&target, &distrusted_and_mismatch]),
+            ],
+        );
+    }
+}
+
+/// authorityKeyIdentifier's issuer name and serial are not used in prioritization: dates decide, in the
+/// reverse of what that would give.
+#[test]
+fn key_id_name_and_serial_prioritization() {
+    let cert = |name| read_dir_cert("key_id_name_and_serial_prioritization", name);
+    let (root, root2) = (cert("root"), cert("root2"));
+    let (int_matching, int_match_name_only, int_mismatch) = (
+        cert("int_matching"),
+        cert("int_match_name_only"),
+        cert("int_mismatch"),
+    );
+    let target = cert("target");
+    let mut delegate = TestPathBuilderDelegate::base();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_distrusted_certificate_for_test(root.clone());
+    trust_store.add_distrusted_certificate_for_test(root2.clone());
+    for reverse_input_order in [false, true] {
+        let mut order = [&int_matching, &int_match_name_only, &int_mismatch];
+        if reverse_input_order {
+            order.reverse();
+        }
+        let mut intermediates = CertIssuerSourceStatic::new();
+        for cert in order {
+            intermediates.add_cert(cert.clone());
+        }
+        let mut path_builder = builder(
+            &target,
+            &mut trust_store,
+            &mut delegate,
+            PRIORITIZATION_TIME,
+        );
+        path_builder.add_cert_issuer_source(Box::new(&mut intermediates));
+        let result = run(&mut path_builder);
+        assert!(!result.has_valid_path());
+        assert_code(&result, StatusCode::PathNotFound);
+        expect_paths(
+            &result,
+            &[
+                (false, &[&target, &int_mismatch, &root2]),
+                (false, &[&target, &int_match_name_only, &root]),
+                (false, &[&target, &int_matching, &root]),
+            ],
+        );
+    }
+}
+
+/// A self-issued root is preferred over a cross-signed one with a later notBefore.
+#[test]
+fn self_issued_prioritization() {
+    let cert = |name| read_dir_cert("self_issued_prioritization", name);
+    let (root1, root1_cross, target) = (cert("root1"), cert("root1_cross"), cert("target"));
+    let mut delegate = TestPathBuilderDelegate::base();
+    let mut trust_store = TrustStoreInMemory::new();
+    trust_store.add_trust_anchor(root1.clone());
+    trust_store.add_trust_anchor(root1_cross.clone());
+    let mut path_builder = builder(
+        &target,
+        &mut trust_store,
+        &mut delegate,
+        PRIORITIZATION_TIME,
+    );
+    path_builder.set_valid_path_limit(0);
+    let result = run(&mut path_builder);
+    assert!(result.has_valid_path());
+    assert_code(&result, StatusCode::PathVerified);
+    expect_paths(
+        &result,
+        &[(true, &[&target, &root1]), (true, &[&target, &root1_cross])],
+    );
 }
