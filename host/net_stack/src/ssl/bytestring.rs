@@ -55,6 +55,12 @@ impl<'a> Cbs<'a> {
         self.get_be(4)
     }
 
+    /// CBS_get_u48: six big-endian bytes.
+    pub fn get_u48(&mut self) -> Option<u64> {
+        let b = self.get_bytes(6)?;
+        Some(b.iter().fold(0, |v, &x| (v << 8) | u64::from(x)))
+    }
+
     fn get_length_prefixed(&mut self, prefix: usize) -> Option<Cbs<'a>> {
         let saved = *self;
         let child = self
@@ -384,6 +390,11 @@ impl Cbb {
         self.bytes.extend_from_slice(&v.to_be_bytes());
     }
 
+    /// CBB_add_u64: eight big-endian bytes.
+    pub fn add_u64(&mut self, v: u64) {
+        self.bytes.extend_from_slice(&v.to_be_bytes());
+    }
+
     pub fn add_bytes(&mut self, b: &[u8]) {
         self.bytes.extend_from_slice(b);
     }
@@ -628,6 +639,25 @@ mod tests {
                 "{der:02x?}"
             );
         }
+    }
+
+    /// CBSTest.GetUint's CBS_get_u48 and CBBTest.Basic's CBB_add_u64, at the offsets those tests read and write
+    /// them.
+    #[test]
+    fn u48_and_u64() {
+        let data: Vec<u8> = (1..=26).collect();
+        let mut c = Cbs::new(&data);
+        c.get_bytes(10).unwrap();
+        assert_eq!(c.get_u48(), Some(0xb0c0d0e0f10));
+        let mut short = Cbs::new(&data[..5]);
+        assert_eq!(short.get_u48(), None);
+        assert_eq!(short.len(), 5);
+        let mut cbb = Cbb::new();
+        cbb.add_u64(0xb0c0d0e0f101112);
+        assert_eq!(
+            cbb.into_bytes(),
+            [0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12]
+        );
     }
 
     #[test]

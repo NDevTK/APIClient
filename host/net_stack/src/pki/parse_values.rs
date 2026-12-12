@@ -60,7 +60,7 @@ pub struct BitString<'a> {
 
 impl<'a> BitString<'a> {
     /// BitString's constructor, whose callers have checked its invariants.
-    fn new(bytes: &'a [u8], unused_bits: u8) -> Self {
+    pub(crate) fn new(bytes: &'a [u8], unused_bits: u8) -> Self {
         assert!(unused_bits < 8, "{unused_bits} unused bits");
         assert!(
             unused_bits == 0 || !bytes.is_empty(),

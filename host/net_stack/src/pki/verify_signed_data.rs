@@ -263,47 +263,11 @@ pub fn verify_signed_data(
 /// pki/verify_signed_data_unittest.cc at b780f192, case for case, reading pki/testdata/verify_signed_data_unittest.
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
+    use crate::pki::mock_signature_verify_cache::MockSignatureVerifyCache;
     use crate::pki::parser::Parser;
     use crate::pki::signature_algorithm::parse_signature_algorithm;
     use crate::pki::test_helpers::{read_test_data_from_pem_file, required};
-
-    /// MockSignatureVerifyCache (pki/mock_signature_verify_cache.cc): a map, counting hits, misses and stores.
-    #[derive(Default)]
-    struct MockSignatureVerifyCache {
-        cache: HashMap<Vec<u8>, SignatureVerifyCacheValue>,
-        hits: usize,
-        misses: usize,
-        stores: usize,
-    }
-
-    impl SignatureVerifyCache for MockSignatureVerifyCache {
-        fn store(&mut self, key: &[u8], value: SignatureVerifyCacheValue) {
-            self.cache.insert(key.to_vec(), value);
-            self.stores += 1;
-        }
-
-        fn check(&mut self, key: &[u8]) -> SignatureVerifyCacheValue {
-            match self.cache.get(key) {
-                Some(&value) => {
-                    self.hits += 1;
-                    value
-                }
-                None => {
-                    self.misses += 1;
-                    SignatureVerifyCacheValue::Unknown
-                }
-            }
-        }
-    }
-
-    impl MockSignatureVerifyCache {
-        fn counts(&self) -> (usize, usize, usize) {
-            (self.hits, self.misses, self.stores)
-        }
-    }
 
     const SUCCESS: bool = true;
     const FAILURE: bool = false;

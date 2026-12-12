@@ -2,11 +2,22 @@
 //! checked in under src/pki/testdata, as fetched from BoringSSL at b780f192, and read at run time, so every
 //! expectation comes from the file and none is retyped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use super::cert_errors::CertErrors;
+use super::cert_errors::{CertErrors, CertPathErrors};
+use super::certificate_policies::ANY_POLICY_OID;
+use super::parse_certificate::ParseCertificateOptions;
+use super::parse_values::{GeneralizedTime, parse_utc_time};
+use super::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
 use super::parser::Parser;
 use super::pem::PemTokenizer;
+use super::simple_path_builder_delegate::DigestPolicy;
+use super::string_util::{hex_encode, split_string};
+use super::trust_store::CertificateTrust;
+use super::verify_certificate_chain::{
+    InitialAnyPolicyInhibit, InitialExplicitPolicy, InitialPolicyMappingInhibit, KeyPurpose,
+};
 use crate::ssl::bytestring::{CBS_ASN1_CONSTRUCTED, CBS_ASN1_SEQUENCE, Cbb, Cbs};
 
 /// PemBlockMapping: a block's name and whether the file may omit it.
@@ -152,6 +163,219 @@ impl FileTest {
         self.unused_attributes.borrow_mut().remove(key);
         self.attributes.contains_key(key)
     }
+}
+
+/// ReadCertChainFromFile: every CERTIFICATE block of the file, in order; one that does not parse fails the
+/// test.
+pub fn read_cert_chain_from_file(file_path: &str) -> ParsedCertificateList {
+    let file_data = read_test_file_to_string(file_path);
+    let mut chain = ParsedCertificateList::new();
+    let mut tokenizer = PemTokenizer::new(&file_data, &["CERTIFICATE"]);
+    while tokenizer.get_next() {
+        let mut errors = CertErrors::new();
+        assert!(
+            ParsedCertificate::create_and_add_to_vector(
+                Arc::from(tokenizer.data()),
+                &ParseCertificateOptions::default(),
+                &mut chain,
+                &mut errors,
+            ),
+            "{file_path}: {}",
+            errors.to_debug_string()
+        );
+    }
+    chain
+}
+
+/// ReadCertFromFile: the file's one certificate.
+pub fn read_cert_from_file(file_path: &str) -> Option<Arc<ParsedCertificate>> {
+    let mut chain = read_cert_chain_from_file(file_path);
+    (chain.len() == 1).then(|| chain.remove(0))
+}
+
+/// VerifyCertChainTest: one .test file of verify_certificate_chain_unittest.
+pub struct VerifyCertChainTest {
+    /// The target first.
+    pub chain: ParsedCertificateList,
+    pub last_cert_trust: CertificateTrust,
+    pub time: GeneralizedTime,
+    pub key_purpose: KeyPurpose,
+    pub initial_explicit_policy: InitialExplicitPolicy,
+    pub user_initial_policy_set: BTreeSet<&'static [u8]>,
+    pub initial_policy_mapping_inhibit: InitialPolicyMappingInhibit,
+    pub initial_any_policy_inhibit: InitialAnyPolicyInhibit,
+    /// CertPathErrors::to_debug_string's expected text.
+    pub expected_errors: String,
+    /// The expected user_constrained_policy_set, as dotted OIDs.
+    pub expected_user_constrained_policy_set: BTreeSet<String>,
+    pub digest_policy: DigestPolicy,
+}
+
+/// GetValue: the rest of `line` after `prefix`, which a file states once.
+fn get_value<'l>(prefix: &str, line: &'l str, has_value: &mut bool) -> Option<&'l str> {
+    let value = line.strip_prefix(prefix)?;
+    assert!(!*has_value, "Duplicated {prefix}");
+    *has_value = true;
+    Some(value)
+}
+
+/// ReadVerifyCertChainTestFromFile, for the format pki/testdata/verify_certificate_chain_unittest/README
+/// describes: `chain`, `last_cert_trust`, `utc_time` and `key_purpose` are required, and the errors run from
+/// the `expected_errors:` line to the end of the file. A malformed file fails the test.
+pub fn read_verify_cert_chain_test_from_file(file_path: &str) -> VerifyCertChainTest {
+    let file_data = read_test_file_to_string(file_path);
+    let mut time = None;
+    let mut test = VerifyCertChainTest {
+        chain: ParsedCertificateList::new(),
+        last_cert_trust: CertificateTrust::default(),
+        time: GeneralizedTime {
+            year: 0,
+            month: 0,
+            day: 0,
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+        },
+        key_purpose: KeyPurpose::AnyEku,
+        initial_explicit_policy: InitialExplicitPolicy::False,
+        user_initial_policy_set: BTreeSet::from([ANY_POLICY_OID]),
+        initial_policy_mapping_inhibit: InitialPolicyMappingInhibit::False,
+        initial_any_policy_inhibit: InitialAnyPolicyInhibit::False,
+        expected_errors: String::new(),
+        expected_user_constrained_policy_set: BTreeSet::new(),
+        digest_policy: DigestPolicy::WeakAllowSha1,
+    };
+    let (mut has_chain, mut has_trust, mut has_time, mut has_errors) = (false, false, false, false);
+    let (mut has_key_purpose, mut has_digest_policy, mut has_user_constrained_policy_set) =
+        (false, false, false);
+    const WHITESPACE: &[char] = &[' ', '\n', '\t', '\r', '\x0c', '\x0b'];
+    for raw in file_data.split('\n') {
+        let Some(start) = raw.find(|c| !WHITESPACE.contains(&c)) else {
+            continue;
+        };
+        let end = raw
+            .rfind(|c| !WHITESPACE.contains(&c))
+            .expect("a non-space character exists");
+        // line.substr(start, end + 1), whose count can reach past the end.
+        let line = &raw[start..raw.len().min(start + end + 1)];
+        if let Some(value) = get_value("chain: ", line, &mut has_chain) {
+            let slash = file_path.rfind('/').expect("Bad path - expecting slashes");
+            test.chain = read_cert_chain_from_file(&format!("{}/{value}", &file_path[..slash]));
+        } else if let Some(value) = get_value("utc_time: ", line, &mut has_time) {
+            let value = if value == "DEFAULT" {
+                "211005120000Z"
+            } else {
+                value
+            };
+            time = Some(parse_utc_time(value.as_bytes()).expect("Failed parsing UTC time"));
+        } else if let Some(value) = get_value("key_purpose: ", line, &mut has_key_purpose) {
+            test.key_purpose = match value {
+                "ANY_EKU" => KeyPurpose::AnyEku,
+                "SERVER_AUTH" => KeyPurpose::ServerAuth,
+                "CLIENT_AUTH" => KeyPurpose::ClientAuth,
+                "SERVER_AUTH_STRICT" => KeyPurpose::ServerAuthStrict,
+                "CLIENT_AUTH_STRICT" => KeyPurpose::ClientAuthStrict,
+                "SERVER_AUTH_STRICT_LEAF" => KeyPurpose::ServerAuthStrictLeaf,
+                "CLIENT_AUTH_STRICT_LEAF" => KeyPurpose::ClientAuthStrictLeaf,
+                "MLS_CLIENT_AUTH" => KeyPurpose::RcsMlsClientAuth,
+                "C2PA_TIMESTAMPING" => KeyPurpose::C2paTimestamping,
+                "C2PA_MANIFEST" => KeyPurpose::C2paManifest,
+                _ => panic!("Unrecognized key_purpose: {value}"),
+            };
+        } else if let Some(value) = get_value("last_cert_trust: ", line, &mut has_trust) {
+            let anchor = CertificateTrust::for_trust_anchor();
+            test.last_cert_trust = match value {
+                "TRUSTED_ANCHOR" => anchor,
+                "TRUSTED_ANCHOR_WITH_EXPIRATION" => anchor.with_enforce_anchor_expiry(true),
+                "TRUSTED_ANCHOR_WITH_CONSTRAINTS" => anchor.with_enforce_anchor_constraints(true),
+                "TRUSTED_ANCHOR_WITH_REQUIRE_BASIC_CONSTRAINTS" => {
+                    anchor.with_require_anchor_basic_constraints(true)
+                }
+                "TRUSTED_ANCHOR_WITH_CONSTRAINTS_REQUIRE_BASIC_CONSTRAINTS" => anchor
+                    .with_enforce_anchor_constraints(true)
+                    .with_require_anchor_basic_constraints(true),
+                "TRUSTED_ANCHOR_WITH_EXPIRATION_AND_CONSTRAINTS" => anchor
+                    .with_enforce_anchor_expiry(true)
+                    .with_enforce_anchor_constraints(true),
+                "TRUSTED_ANCHOR_OR_LEAF" => CertificateTrust::for_trust_anchor_or_leaf(),
+                "TRUSTED_LEAF" => CertificateTrust::for_trusted_leaf(),
+                "TRUSTED_LEAF_REQUIRE_SELF_SIGNED" => {
+                    CertificateTrust::for_trusted_leaf().with_require_leaf_self_signed(true)
+                }
+                "DISTRUSTED" => CertificateTrust::for_distrusted(),
+                "UNSPECIFIED" => CertificateTrust::for_unspecified(),
+                _ => panic!("Unrecognized last_cert_trust: {value}"),
+            };
+        } else if let Some(value) = get_value("digest_policy: ", line, &mut has_digest_policy) {
+            test.digest_policy = match value {
+                "STRONG" => DigestPolicy::Strong,
+                "ALLOW_SHA_1" => DigestPolicy::WeakAllowSha1,
+                _ => panic!("Unrecognized digest_policy: {value}"),
+            };
+        } else if let Some(value) = get_value(
+            "expected_user_constrained_policy_set: ",
+            line,
+            &mut has_user_constrained_policy_set,
+        ) {
+            // The test file's SplitString: comma-separated, each piece stripped of spaces.
+            test.expected_user_constrained_policy_set = split_string(value, ',')
+                .into_iter()
+                .map(|s| s.trim_matches(' ').to_string())
+                .collect();
+        } else if line.starts_with('#') {
+            continue;
+        } else if line == "expected_errors:" {
+            has_errors = true;
+            let prefix = "\nexpected_errors:\n";
+            let errors_start = file_data.find(prefix).expect("expected_errors not found");
+            test.expected_errors = file_data[errors_start + prefix.len()..].to_string();
+            break;
+        } else {
+            panic!("Unknown line: {line}");
+        }
+    }
+    assert!(has_chain, "{file_path}: Missing chain: ");
+    assert!(has_trust, "{file_path}: Missing last_cert_trust: ");
+    assert!(has_time, "{file_path}: Missing time: ");
+    test.time = time.expect("has_time");
+    assert!(has_key_purpose, "{file_path}: Missing key_purpose: ");
+    assert!(has_errors, "{file_path}: Missing errors:");
+    test
+}
+
+/// VerifyCertPathErrors: the errors' debug string over `chain` equals the expected text.
+pub fn verify_cert_path_errors(
+    expected_errors: &str,
+    actual_errors: &CertPathErrors,
+    chain: &ParsedCertificateList,
+    errors_file_path: &str,
+) {
+    let actual = actual_errors.to_debug_string(chain);
+    assert_eq!(
+        expected_errors, actual,
+        "Cert path errors don't match expectations ({errors_file_path})"
+    );
+}
+
+/// VerifyUserConstrainedPolicySet: the actual set, as dotted OIDs (or "invalid:" and hex), equals the
+/// expected.
+pub fn verify_user_constrained_policy_set(
+    expected: &BTreeSet<String>,
+    actual: &BTreeSet<&[u8]>,
+    errors_file_path: &str,
+) {
+    let actual: BTreeSet<String> = actual
+        .iter()
+        .map(|oid| {
+            Cbs::new(oid)
+                .asn1_oid_to_text()
+                .unwrap_or_else(|| format!("invalid:{}", hex_encode(oid)))
+        })
+        .collect();
+    assert_eq!(
+        *expected, actual,
+        "user_constrained_policy_set doesn't match expectations ({errors_file_path})"
+    );
 }
 
 /// SequenceValueFromString: the contents of `s`, which is one SEQUENCE.

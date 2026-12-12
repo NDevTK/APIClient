@@ -147,3 +147,10 @@ path = "fuzz_targets/mtc_anchor.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "verify_certificate_chain"
+path = "fuzz_targets/verify_certificate_chain.rs"
+test = false
+doc = false
+bench = false
