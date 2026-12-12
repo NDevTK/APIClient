@@ -27,6 +27,7 @@ typedef enum {
     LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS_FUNCTION,   /* :function(...) */
     LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT,          /* ::pseudo */
     LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION, /* ::function(...) */
+    LXB_CSS_SELECTOR_TYPE_NESTING,                 /* & */
     LXB_CSS_SELECTOR_TYPE__LAST_ENTRY
 }
 lxb_css_selector_type_t;

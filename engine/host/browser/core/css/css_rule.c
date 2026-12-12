@@ -1794,10 +1794,11 @@ static char *selector_list_reserialize(const char *sel, size_t len);
    which a `<scope-end>` always is and a `<scope-start>` is inside a style rule or another `@scope` (§3.5.5
    "Scope Nesting"; Chrome 155.0.8059.84 drops a top-level `@scope (> .a)`, measured). Validity is asked of the
    absolutized text with every `&` as `:scope`, the one simple selector both stand for there. OWNED.
-   Named residual: not covered is CSSOM §2.1's serialization of a list holding `&` or a leading combinator,
-   which is kept as the page wrote it. The next diff gives lexbor's selector parser the nesting selector and the
-   relative list, so one serializer writes every selector. Its absence shows as `start`, `end` or a scoped rule's
-   `selectorText` keeping the page's own spacing around a combinator where Chrome writes one space. */
+   Named residual: not covered is CSSOM §2.1's serialization of a list holding a leading combinator, which is
+   kept as the page wrote it. The next diff parses a `<relative-selector-list>` with lexbor
+   (lxb_css_selectors_parse_relative_list), so one serializer writes every selector. Its absence shows as `start`,
+   `end` or a scoped rule's `selectorText` keeping the page's own spacing after a leading combinator where Chrome
+   writes one space. */
 static char *scope_selector_text(const char *raw, bool relative)
 {
     size_t n = strlen(raw);
@@ -1813,7 +1814,7 @@ static char *scope_selector_text(const char *raw, bool relative)
     free(probe);
     if (!valid) return NULL;
     free(valid);
-    if (!css_nesting_contains(raw, n) && !css_nesting_leading_combinator(raw, n)) {
+    if (!css_nesting_leading_combinator(raw, n)) {
         char *canonical = selector_list_reserialize(raw, n);
 
         if (canonical) return canonical;
@@ -4106,12 +4107,11 @@ static JSValue js_rule_set_selector(JSContext *ctx, JSValueConst this_val, JSVal
            is entitled to assume: CSS Nesting §6 "CSSOM" absolutizes what a nested rule serializes, and
            core/css/css_nesting.h's resolve asserts the same premise from the other side, so storing a bare
            `.bar` here would leave a nested rule whose text names no parent at all.
-           WHAT IS NOT BUILT IS THE RELATIVE HALF OF THIS SETTER, and it is named rather than approximated:
-           CSSOM §6.4.3's algorithm is "parse a group of selectors", which for a nested rule is a
-           `<relative-selector-list>`, and the parser above implements neither the nesting selector nor a
-           leading combinator — so `nested.selectorText = '&:hover'` takes CSSOM §6.4.3's OWN null branch ("do
-           nothing") where a browser accepts it. The capability to build is a relative-selector-list parse;
-           until it exists this write is refused rather than stored unparsed. */
+           Named residual: not covered is a leading combinator. CSSOM §6.4.3's "parse a group of selectors" is
+           a `<relative-selector-list>` for a nested rule, and the parser above takes the nesting selector but
+           no leading combinator, so `nested.selectorText = '> .a'` takes the null branch ("do nothing"). The
+           next diff parses the relative list (lxb_css_selectors_parse_relative_list). Its absence shows as such
+           a write leaving the rule's selectorText unchanged where Chrome stores `& > .a`. */
         if (!JS_IsNull(rule_relative_anchor(r->parent_rule)) &&
             rule_of(rule_relative_anchor(r->parent_rule))->type == RULE_TYPE_STYLE) {
             char *absolutized = css_nesting_absolutize(reserialized, strlen(reserialized));

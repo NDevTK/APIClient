@@ -158,6 +158,9 @@ static lxb_status_t
 lxb_css_selectors_state_attribute(lxb_css_parser_t *parser);
 
 static lxb_status_t
+lxb_css_selectors_state_nesting(lxb_css_parser_t *parser);
+
+static lxb_status_t
 lxb_css_selectors_state_ns(lxb_css_parser_t *parser,
                            lxb_css_selector_t *selector);
 
@@ -668,6 +671,10 @@ again:
                     status = lxb_css_selectors_state_class(parser, token);
                     break;
 
+                case '&':
+                    status = lxb_css_selectors_state_nesting(parser);
+                    break;
+
                 case '|':
                 case '*':
                     status = lxb_css_selectors_state_element_ns(parser, token);
@@ -777,6 +784,10 @@ lxb_css_selectors_state_compound_sub(lxb_css_parser_t *parser,
                 case '.':
                     lxb_css_syntax_parser_consume(parser);
                     status = lxb_css_selectors_state_class(parser, token);
+                    break;
+
+                case '&':
+                    status = lxb_css_selectors_state_nesting(parser);
                     break;
 
                 default:
@@ -977,6 +988,10 @@ again:
                     status = lxb_css_selectors_state_class(parser, token);
                     break;
 
+                case '&':
+                    status = lxb_css_selectors_state_nesting(parser);
+                    break;
+
                 case '|':
                 case '*':
                     status = lxb_css_selectors_state_element_ns(parser, token);
@@ -1081,6 +1096,24 @@ lxb_css_selectors_state_hash(lxb_css_parser_t *parser,
     lxb_css_syntax_parser_consume(parser);
 
     return status;
+}
+
+/* CSS Nesting 1 §4 "Nesting Selector: the & selector", a simple selector a compound holds anywhere (`&.a`, `.a&`,
+   `&&`). It adds no specificity here: inside a nested rule the cascade resolves it to `:is(<parent>)`, which
+   carries §4's specificity, and elsewhere it is `:scope`, which Chrome 155.0.8059.84 weighs at zero (measured:
+   a top-level `& { z-index: 1 }` loses to a later `html { z-index: 2 }`). */
+static lxb_status_t
+lxb_css_selectors_state_nesting(lxb_css_parser_t *parser)
+{
+    lxb_css_selector_t *selector;
+    lxb_css_selectors_t *selectors = parser->selectors;
+
+    lxb_css_selectors_state_append(parser, selectors, selector);
+
+    selector->type = LXB_CSS_SELECTOR_TYPE_NESTING;
+    lxb_css_syntax_parser_consume(parser);
+
+    return LXB_STATUS_OK;
 }
 
 static lxb_status_t

@@ -71,6 +71,10 @@ lxb_css_selector_serialize_pseudo_element_function(lxb_css_selector_t *selector,
                                                    lexbor_serialize_cb_f cb, void *ctx);
 
 static lxb_status_t
+lxb_css_selector_serialize_nesting(lxb_css_selector_t *selector,
+                                   lexbor_serialize_cb_f cb, void *ctx);
+
+static lxb_status_t
 lxb_css_selector_serialize_pseudo_single(lxb_css_selector_t *selector,
                                          lexbor_serialize_cb_f cb, void *ctx,
                                          bool is_class);
@@ -88,7 +92,8 @@ static const lxb_css_selector_destroy_f
     lxb_css_selector_destroy_undef,
     lxb_css_selector_destroy_pseudo_class_function,
     lxb_css_selector_destroy_undef,
-    lxb_css_selector_destroy_pseudo_element_function
+    lxb_css_selector_destroy_pseudo_element_function,
+    lxb_css_selector_destroy_undef
 };
 
 static const lxb_css_selector_serialize_f
@@ -103,7 +108,8 @@ static const lxb_css_selector_serialize_f
     lxb_css_selector_serialize_pseudo_class,
     lxb_css_selector_serialize_pseudo_class_function,
     lxb_css_selector_serialize_pseudo_element,
-    lxb_css_selector_serialize_pseudo_element_function
+    lxb_css_selector_serialize_pseudo_element_function,
+    lxb_css_selector_serialize_nesting
 };
 
 
@@ -587,6 +593,14 @@ lxb_css_selector_serialize_undef(lxb_css_selector_t *selector,
                                  lexbor_serialize_cb_f cb, void *ctx)
 {
     return LXB_STATUS_ERROR_UNEXPECTED_DATA;
+}
+
+/* CSS Nesting 1 §4 "Nesting Selector: the & selector" is the one delim, serialized as itself. */
+static lxb_status_t
+lxb_css_selector_serialize_nesting(lxb_css_selector_t *selector,
+                                   lexbor_serialize_cb_f cb, void *ctx)
+{
+    return cb((const lxb_char_t *) "&", 1, ctx);
 }
 
 /* CSSOM §2.1 "Common Serializing Idioms"' SERIALIZE AN IDENTIFIER. It was not performed anywhere in this

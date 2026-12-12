@@ -6,7 +6,8 @@
    an implicit root; and one sheet of CSS Nesting 1 §5 nested declarations rules in a style rule, a nested `@media`
    and an `@scope`, with insertRule's declaration fallback; and `matches()` of a nested pseudo-class at a combinator
    that walks candidates (descendant, subsequent-sibling, `:has()`'s), past a candidate it refuses, which every
-   `@scope` and nested rule's `:is()` anchor relies on. The expected answers are Chrome 155.0.8059.84's on the
+   `@scope` and nested rule's `:is()` anchor relies on; and CSS Nesting 1 §4's `&` serialized in a `<scope-start>`,
+   nested and top-level selectorText, and matched outside a nested rule as `:scope`. The expected answers are Chrome 155.0.8059.84's on the
    same page (css10 lane, profile paint6-chrome/fonts.conf).
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
@@ -51,6 +52,12 @@ static const char HTML_SCOPE[] =
     "@scope (.nde) { width: 3px; .ndf { } left: 2px; }\n"
     "@scope (.ndg) { }\n"
     "@media print { }\n"
+    "</style><style id=amS>\n"
+    "@scope (.a  >  &) { }\n"
+    ".p { .c  &  { } &&.d { } & + & { } }\n"
+    "&  .x { }\n"
+    "& { z-index: 1 }\n"
+    "html { z-index: 2 }\n"
     "</style></head><body>\n"
     "<div class=s1><p id=c1></p></div><p id=c1o></p>\n"
     "<div class=s2><p id=c2></p><div class=lim><p id=c2l></p></div></div>\n"
@@ -96,8 +103,11 @@ static const char HTML_SCOPE[] =
     "var w = [], q2 = document.getElementById('q2'), M = function (e, s) { w.push(e.matches(s) ? 'T' : 'F'); };\n"
     "M(q2, ':is(.pm) p'); M(q2, ':not(.pa) p'); M(document.getElementById('impo'), ':is(.rel) ~ p');\n"
     "M(document.querySelector('.k'), ':has(:is(.t4))'); M(document.getElementById('scMain'), ':has(> :is(.sb2))');\n"
+    "var A = document.getElementById('amS').sheet.cssRules, de = document.documentElement;\n"
+    "var a = [A[0].start, A[1].cssRules[0].selectorText, A[1].cssRules[1].selectorText, A[1].cssRules[2].selectorText,\n"
+    "  A[2].selectorText, A[3].selectorText, getComputedStyle(de).zIndex, de.matches('&'), document.querySelector('&').tagName];\n"
     "fetch('/api/atscope?r=' + encodeURIComponent(o.join('_')) + '&d=' + encodeURIComponent(d.join('_')) +\n"
-    "      '&w=' + w.join(''));\n"
+    "      '&w=' + w.join('') + '&a=' + encodeURIComponent(a.join('|')));\n"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

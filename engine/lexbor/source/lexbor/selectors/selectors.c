@@ -1465,6 +1465,20 @@ lxb_selectors_state_nth_child_found(lxb_selectors_t *selectors,
     return current->entry;
 }
 
+/* Selectors 4 §8.4 "The Reference Element Pseudo-class: :scope"'s element, which CSS Nesting 1 §4's `&` also
+   represents outside a nested style rule. */
+static bool
+lxb_selectors_is_scope(const lxb_selectors_t *selectors,
+                       const lxb_dom_node_t *node)
+{
+    if (selectors->scope != NULL) {
+        return node == selectors->scope;
+    }
+
+    return node->parent != NULL
+           && node->parent->type == LXB_DOM_NODE_TYPE_DOCUMENT;
+}
+
 static bool
 lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                     lxb_dom_node_t *node)
@@ -1479,8 +1493,9 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
        satisfies is the `:scope` that represents it. */
     if (node->type != LXB_DOM_NODE_TYPE_ELEMENT) {
         return node == selectors->scope
-               && entry->selector->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS
-               && entry->selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_SCOPE;
+               && (entry->selector->type == LXB_CSS_SELECTOR_TYPE_NESTING
+                   || (entry->selector->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS
+                       && entry->selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_SCOPE));
     }
 
     switch (entry->selector->type) {
@@ -1537,6 +1552,11 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
 
         case LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION:
             return false;
+
+        /* CSS Nesting 1 §4: "When used in any other context, it represents the same elements as :scope in that
+           context"; inside a nested style rule the cascade has replaced it by `:is(<parent>)` before matching. */
+        case LXB_CSS_SELECTOR_TYPE_NESTING:
+            return lxb_selectors_is_scope(selectors, node);
 
         default:
             break;
@@ -2003,12 +2023,7 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
             /* Selectors 4 §8.4: ":scope represents this scoping root"; "If there is no scoping root then :scope
                represents the root of the tree the element is in (equivalent to :host in a shadow tree, or
                :root otherwise)". A shadow tree's host is outside the tree, so no element of it is that root. */
-            if (selectors->scope != NULL) {
-                return node == selectors->scope;
-            }
-
-            return node->parent != NULL
-                   && node->parent->type == LXB_DOM_NODE_TYPE_DOCUMENT;
+            return lxb_selectors_is_scope(selectors, node);
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_TARGET:
             break;

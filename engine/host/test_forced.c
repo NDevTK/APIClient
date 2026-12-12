@@ -31783,6 +31783,12 @@ TF_UNIT void probes_scope(const char *js, Probe *tab, int *n) {
              "a nested pseudo-class at a descendant, subsequent-sibling or `:has()` combinator refused one candidate "
              "and the walk did not go on to the next (Chrome 155 answers `w` TTTTT): see "
              "lxb_selectors_switch_to_not_found");
+    fold_row(&sc_tt, &sc_why,
+             param_value_is(js, "/api/atscope", "a",
+                            ".a%20%3E%20%26%7C.c%20%26%7C%26%26.d%7C%26%20%2B%20%26%7C%26%20.x%7C%26%7C2%7Ctrue%7CHTML"),
+             "CSS Nesting 1 §4's `&` serialized or matched differently from Chrome 155 (start, three nested and two "
+             "top-level selectorText, the root's z-index, matches('&'), querySelector('&')): compare the reported "
+             "`a` field by field with fixture/scope.h's order");
     const Probe rows[] = {
         { "css-scope", sc_tt, "/api/atscope", SESS_EXPLORE, sc_why },
     };
