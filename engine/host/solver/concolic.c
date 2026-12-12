@@ -817,19 +817,20 @@ static char *registry_key(JSContext *ctx, JSValueConst v)
    creation (JSConcolicHooks.mint_ordinal, installed below) and carried by the object.
    One question over several classes, asked once: the per-class site composer lives in the engine (a closure's
    body locator, a RegExp's source and flags, an object's creating code position) and the class namespace rides
-   the returned name (`fn@`, `re@`, `ob@`, `ar@`, `ta@`, `cf@`), so this file keeps no list of classes.
-   NULL where the engine has no creation name: a class with no site composer, a session that mints no
-   ordinals, a value made at host time, and a bound function or Proxy, which JS_CreationName refuses
-   (`arr.some(f.bind(this))` is ordinary input, so this must not assert on it). */
+   the returned name (`fn@`, `re@`, `ob@`, `ar@`, `ta@`, `cf@`, `xo@`, `pl@`), so this file keeps no list of
+   classes. NULL where the engine has no creation name: a class with no site composer, a session that mints no
+   ordinals, and a value made at host time. */
 static char *creation_name(JSContext *ctx, JSValueConst v)
 {
     char buf[JS_CREATION_NAME_MAX];
-    int n = JS_CreationName(ctx, v, buf, sizeof buf);
-    char *r;
+    char *r = platform_object_name(ctx, v);
+    int n;
 
-    /* A platform object is the host's to name (an element by its creation, a realm's singleton by its slot); its
-       spellings (`el@`, `parse#`, `%document%`) share no prefix with the engine's. */
-    if (n < 0) return platform_object_name(ctx, v);
+    /* A platform object the host names (an element by its creation, a realm's singleton by its slot) takes that
+       name over its wrapper's creation, which a collected and remade wrapper does not keep; the spellings (`el@`,
+       `parse#`, `%document%`) share no prefix with the engine's. */
+    if (r) return r;
+    n = JS_CreationName(ctx, v, buf, sizeof buf);
     DCHECK(n < (int)sizeof buf,
            "a creation name did not fit the buffer quickjs.h's own bound sizes for it — the two are tied by "
            "an assert at the composition there, so this fires only if that bound was widened past this "
@@ -858,10 +859,9 @@ static char *literal_ident(JSContext *ctx, JSValueConst v)
            answers NULL, and §7.2.14 IsStrictlyEqual ( x, y ) step 1 is false for every string the solver could
            substitute. A name lets concolic_branch_decided collapse a repeated question; N distinct named
            operands still owe N questions. */
-        /* Named residual. Not covered: a page-minted `Symbol("x")` and the exotic-state classes (Map, Set,
-           Promise), which have no site composer; a branch over one records no constraint and re-forks every
-           time. (`{}`, `Object.create(null)` and `[]` are named.) Next diff: a site composer for `Symbol("x")`,
-           an atom above JS_ATOM_END that costs no object a byte. How its absence shows:
+        /* Named residual. Not covered: a page-minted `Symbol("x")`, which has no site composer, and an object
+           made at host time; a branch over one records no constraint and re-forks every time. Next diff: a site
+           composer for `Symbol("x")`, an atom above JS_ATOM_END that costs no object a byte. How its absence shows:
            a rendered shape with `?` at an operand position and a `~` site row climbing while `replayHits` stays
            flat; at the sharpest, concolic_exotic_own_names' `!c->ident` arm aborting on a record whose shape is
            spelled except for one `?` argument, since an absent argument makes the whole call identity absent.

@@ -2529,6 +2529,13 @@ struct JSObject {
            excludes it, JS_SetOpaque refuses every class below JS_CLASS_INIT_COUNT and
            JS_SetOpaqueInternal is only ever handed an object of its own internal class. See JSObjectCreation. */
         JSObjectCreation object;
+        /* The creation name of a class whose own member is a pointer, an opaque or a JSValue, in the bytes past
+           it: js_class_named_tail lists the classes, and the asserts after JSObject hold the widths. */
+        struct {
+            uint8_t held[16];
+            uint64_t site;
+            uint32_t creation_ord;
+        } tail;
     } u;
     /* byte sizes: 40/48/72 */
 };
@@ -2597,6 +2604,37 @@ _Static_assert(sizeof(JSObjectCreation) <= sizeof(JSRegExp),
                "a plain object's creation name is wider than the union member that already sets this union's "
                "width, so adding it grew every JSObject in the heap — it was added on the claim that "
                "JS_CLASS_OBJECT owns no union member and therefore costs nothing, and that claim is now false");
+_Static_assert(sizeof(((JSObject *)0)->u.tail) <= sizeof(JSRegExp),
+               "a tail creation name widened the union past the member that sets its width");
+_Static_assert(sizeof(JSValue) <= sizeof(((JSObject *)0)->u.tail.held) &&
+               sizeof(void *) <= sizeof(((JSObject *)0)->u.tail.held),
+               "a class js_class_named_tail lists holds a member that reaches the tail's name");
+
+/* Whether a class's own union member fits u.tail.held, so the tail holds its creation name: the host's classes
+   (an opaque) and the engine classes whose member is one pointer or a JSValue. */
+static inline bool js_class_named_tail(JSClassID class_id)
+{
+    if (class_id >= JS_CLASS_INIT_COUNT)
+        return true;
+    switch (class_id) {
+    case JS_CLASS_ERROR: case JS_CLASS_NUMBER: case JS_CLASS_STRING: case JS_CLASS_BOOLEAN:
+    case JS_CLASS_SYMBOL: case JS_CLASS_DATE: case JS_CLASS_BIG_INT:
+    case JS_CLASS_BOUND_FUNCTION: case JS_CLASS_C_FUNCTION_DATA: case JS_CLASS_C_CLOSURE:
+    case JS_CLASS_ARRAY_BUFFER: case JS_CLASS_SHARED_ARRAY_BUFFER:
+    case JS_CLASS_MAP: case JS_CLASS_SET: case JS_CLASS_WEAKMAP: case JS_CLASS_WEAKSET:
+    case JS_CLASS_MAP_ITERATOR: case JS_CLASS_SET_ITERATOR: case JS_CLASS_ARRAY_ITERATOR:
+    case JS_CLASS_STRING_ITERATOR: case JS_CLASS_REGEXP_STRING_ITERATOR: case JS_CLASS_GENERATOR:
+    case JS_CLASS_ITERATOR_CONCAT: case JS_CLASS_ITERATOR_ZIP: case JS_CLASS_ITERATOR_HELPER:
+    case JS_CLASS_ITERATOR_WRAP: case JS_CLASS_PROXY: case JS_CLASS_SHADOW_REALM:
+    case JS_CLASS_WRAPPED_FUNCTION: case JS_CLASS_PROMISE: case JS_CLASS_PROMISE_RESOLVE_FUNCTION:
+    case JS_CLASS_PROMISE_REJECT_FUNCTION: case JS_CLASS_ASYNC_FUNCTION_RESOLVE:
+    case JS_CLASS_ASYNC_FUNCTION_REJECT: case JS_CLASS_ASYNC_FROM_SYNC_ITERATOR: case JS_CLASS_ASYNC_GENERATOR:
+        return true;
+    default:
+        return false;
+    }
+}
+
 _Static_assert(sizeof(((JSObject *)0)->u.cfunc) <= sizeof(JSRegExp),
                "a C function's name widened the union member it sits in past the member that sets this union's "
                "width, so adding it grew every JSObject in the heap");
@@ -4564,7 +4602,7 @@ static uint32_t js_concolic_none_mint_ordinal(JSContext *ctx) { return 0; }
 static _Thread_local JSConcolicHooks g_concolic = { JS_CONCOLIC_ASKED_OF_ANY_VALUE(JS_CONCOLIC_NONE_ENTRY) };
 
 /* The ordinal half of a page-created value's name, asked in one place for every carrier (`func`, `regexp`,
-   `object`, `array` and `cfunc`'s `creation_ord`), so no second site can mint without the assert below; a host
+   `object`, `array`, `cfunc` and `tail`'s `creation_ord`), so no second site can mint without the assert below; a host
    hook answering 0 would silently unname every value made after it. The abort names no call site: the failure
    is the hook's, identical at every caller.
    It is minted at creation, not at the first ask: the value is flow-private now, so the ordinal is the running
@@ -9603,6 +9641,13 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
         }
         break;
     }
+    /* The creation name of a class whose member leaves the tail free, minted as a plain object's is. */
+    if (js_class_named_tail(class_id)) {
+        p->u.tail.site = 0;
+        p->u.tail.creation_ord = 0;
+        if (JS_RunningSiteHash(ctx, &p->u.tail.site))
+            p->u.tail.creation_ord = js_mint_creation_ord(ctx);
+    }
     JS_REF_COUNT(p) = 1;
     add_gc_object(ctx->rt, &p->header, JS_GC_OBJ_TYPE_JS_OBJECT);
     if (props) {
@@ -12882,6 +12927,7 @@ int JS_SetGlobalClass(JSContext *ctx, JSClassID class_id)
     if (rt->class_array[class_id].finalizer || rt->class_array[class_id].gc_mark || rt->class_array[class_id].record)
         return -1;
     p->u.opaque = NULL;
+    p->u.tail.creation_ord = 0;   /* made at host time; the bytes held the ordinary object's name */
     p->class_id = class_id;
     p->is_exotic = rt->class_array[class_id].exotic != NULL;
     return 0;
@@ -93518,6 +93564,14 @@ int JS_CreationName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
                      (unsigned)p->u.object.creation_ord);
         goto sized;
     }
+    /* A class whose name is in the tail (js_class_named_tail): a platform object the host's class wears, or an
+       engine object of a class whose own member is narrow. */
+    if (js_class_named_tail(p->class_id)) {
+        if (p->u.tail.creation_ord == 0) return -1;
+        n = snprintf(buf, buf_size, "%s@%016llx#%u", p->class_id >= JS_CLASS_INIT_COUNT ? "pl" : "xo",
+                     (unsigned long long)p->u.tail.site, (unsigned)p->u.tail.creation_ord);
+        goto sized;
+    }
     /* A C function host code made while page code stood (JS_NewCFunction3); a builtin a function list defined is
        JS_IntrinsicName's. Its site is folded to 32 bits, see u.cfunc. */
     if (p->class_id == JS_CLASS_C_FUNCTION) {
@@ -93559,9 +93613,8 @@ int JS_CreationName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
                      (unsigned)p->u.regexp.creation_ord);
         goto sized;
     }
-    /* THE BYTECODE-BODY QUESTION, ANSWERED AND NOT ASSERTED — see the banner. The three refusals it makes are
-       the three a namer written outside this file could not make: a C function has no `u.func` at all, a bound
-       function's target is a value of its own, and a Proxy's body is whatever its handler decides. */
+    /* The bytecode-body question, answered and not asserted: a class with no `u.func` (a C function, a bound
+       function, a Proxy, each named by its creation above) has no body to name. */
     if (!js_class_has_bytecode(p->class_id) || !p->u.func.function_bytecode) return -1;
     /* AND NO ORDINAL IS NO NAME. It is 0 for a function this engine built rather than the page (a module's own
        function object), and for every function in a build whose host installed no mint hook. Composing a name
