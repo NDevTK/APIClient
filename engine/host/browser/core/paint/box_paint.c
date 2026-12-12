@@ -1430,12 +1430,13 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             continue;
         }
         child = member.node;
-        /* A text node and HTML §15.5.12's label are both runs of text whose box is `parent`. A text's glyphs
-           carry its flat-tree parent (core/layout/text_run.h), which is `parent` unless that parent is spliced
-           out of the box tree, where it is the text's anonymous inline wrapper. */
-        if (box_tree_child_is_label(member) || child->type == LXB_DOM_NODE_TYPE_TEXT) {
-            lxb_dom_element_t *own = box_tree_child_is_label(member)
-                                         ? parent : lxb_dom_interface_element(flat_tree_parent(child));
+        /* A text node and a text sequence are both runs of text whose box is `parent`. A text's glyphs carry its
+           flat-tree parent (core/layout/text_run.h) and a sequence's its element, which is `parent` unless that
+           element is spliced out of the box tree, where it is the run's anonymous inline wrapper. */
+        if (box_tree_child_is_text(member) || child->type == LXB_DOM_NODE_TYPE_TEXT) {
+            lxb_dom_element_t *own = box_tree_child_is_text(member)
+                                         ? lxb_dom_interface_element(child)
+                                         : lxb_dom_interface_element(flat_tree_parent(child));
             size_t to = r->cursor;
 
             while (to < r->n && r->g[to].style == own) to++;
@@ -2070,7 +2071,7 @@ static bool bp_atomic_inlines_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
     for (m = box_tree_first_child(el); box_tree_child_exists(m); m = box_tree_next_sibling(el, m)) {
         lxb_dom_element_t *box;
 
-        if (box_tree_child_is_label(m) || box_tree_child_is_marker(m) ||
+        if (box_tree_child_is_text(m) || box_tree_child_is_marker(m) ||
             m.node->type != LXB_DOM_NODE_TYPE_ELEMENT ||
             block_flow_child_kind(el, m) != BLOCK_FLOW_CHILD_INLINE)
             continue;

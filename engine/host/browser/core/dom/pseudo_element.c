@@ -29,5 +29,6 @@ PseudoElement *pseudo_element_create(lxb_dom_element_t *originating, lxb_css_sel
 void pseudo_element_destroy(PseudoElement *pe)
 {
     if (pe == NULL) return;
+    lexbor_free(pe->text);
     lexbor_free(pe);
 }

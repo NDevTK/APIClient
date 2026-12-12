@@ -21,7 +21,6 @@
 #include "core/layout/grid_baseline.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
-#include "core/layout/button_label.h"
 #include "core/layout/inline_run_walk.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/layout_job.h"   /* the line box record of the job whose activation holds the thread */
@@ -521,7 +520,7 @@ static bool lb_phrasing_break(TextRunMeasure *m, lxb_dom_element_t *el)
 /* What `lb_child` left for its caller: nothing, a text node whose characters are the next items, an inline
    box whose opening edge it emitted and whose box-tree children are next, with its closing edge after them, or
    "not yet" for an atomic inline whose intrinsic sizes are not ready, with nothing added. */
-typedef enum { LB_CHILD_PLACED = 0, LB_CHILD_TEXT, LB_CHILD_LABEL, LB_CHILD_INLINE_BOX, LB_CHILD_NOT_YET } LbChildNext;
+typedef enum { LB_CHILD_PLACED = 0, LB_CHILD_TEXT, LB_CHILD_SEQUENCE, LB_CHILD_INLINE_BOX, LB_CHILD_NOT_YET } LbChildNext;
 
 /* One member of the inline formatting context; `*node` receives the text node or inline box the answer names.
    Every text node is collected, white space only included: CSS 2.2 §9.2.2.1 "Anonymous inline boxes" drops
@@ -551,9 +550,13 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
                "answers for it");
         return LB_CHILD_PLACED;
     }
-    /* HTML §15.5.12's label: the input button's characters, in its own box, under a text node's rule. */
-    if (box_tree_child_is_label(c))
-        return block_flow_label_generates_box(parent) ? LB_CHILD_LABEL : LB_CHILD_PLACED;
+    /* A text sequence (an input button's label, a generated box's text) under a text node's rule, styled by its
+       own element. */
+    if (box_tree_child_is_text(c)) {
+        *node = c.node;
+        return block_flow_text_sequence_generates_box(lxb_dom_interface_element(c.node)) ? LB_CHILD_SEQUENCE
+                                                                                         : LB_CHILD_PLACED;
+    }
     n = c.node;
     switch (n->type) {
     case LXB_DOM_NODE_TYPE_TEXT:
@@ -1183,12 +1186,13 @@ static size_t lb_collect_step(LbCollect *k)
         text_run_measure_text_begin(m, node, &k->text);
         k->in_text = !text_run_measure_text_done(&k->text);
         break;
-    case LB_CHILD_LABEL: {
+    case LB_CHILD_SEQUENCE: {
         size_t len = 0;
-        const lxb_char_t *d = button_label_text(parent, &len);
+        lxb_dom_element_t *own = lxb_dom_interface_element(node);
+        const lxb_char_t *d = box_tree_text(own, &len);
 
         inline_run_walk_take(&k->walk, NULL);
-        text_run_measure_chars_begin(m, parent, d, len, &k->text);
+        text_run_measure_chars_begin(m, own, d, len, &k->text);
         k->in_text = !text_run_measure_text_done(&k->text);
         break;
     }
@@ -1607,12 +1611,7 @@ static bool lb_fill_bands_ask(LbFill *f)
         return true;
     }
     if (!block_flow_context_floats_ask(f->style, &v, &n)) return false;
-    if (f->run.after != NULL) {
-        lxb_dom_node_t *x = f->run.after;
-
-        while (x != sn && flat_tree_next_sibling(x) == NULL) x = flat_tree_parent(x);
-        first = x == sn ? NULL : flat_tree_next_sibling(x);
-    }
+    if (f->run.after != NULL) first = box_tree_next_in(f->run.after, sn, false);
     for (i = 0; i < n; i++)
         if (first != NULL && block_flow_node_precedes(lxb_dom_interface_node(v[i]), first)) v[k++] = v[i];
     if (k == 0 && anchors == 0) {

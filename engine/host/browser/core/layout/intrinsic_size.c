@@ -13,7 +13,6 @@
 #include "core/layout/containment.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_tree.h"
-#include "core/layout/button_label.h"
 #include "core/layout/flex_intrinsic_size.h"
 #include "core/layout/grid_track.h"
 #include "core/layout/flex_item.h"
@@ -299,7 +298,7 @@ static void is_atomic_replaced(TextRunMeasure *m, lxb_dom_element_t *el)
    children are next, or "not yet" for an atomic inline whose own sizes are not ready, with nothing added. Both
    classify the same inline formatting context and must agree on which children are in it; a block-level child
    is unreachable from either, because core/layout/block_flow.h's run ends before one at any depth. */
-typedef enum { IS_CHILD_PLACED = 0, IS_CHILD_TEXT, IS_CHILD_LABEL, IS_CHILD_INLINE_BOX, IS_CHILD_NOT_YET } IsChildNext;
+typedef enum { IS_CHILD_PLACED = 0, IS_CHILD_TEXT, IS_CHILD_SEQUENCE, IS_CHILD_INLINE_BOX, IS_CHILD_NOT_YET } IsChildNext;
 
 /* CSS 2.2 §9.5's floats of one run as its intrinsic sizes see them. Between two forced breaks, the floats at the
    top of the line sit beside its content and add to its max-content size, left and right; a float that clears a
@@ -329,9 +328,12 @@ static IsChildNext is_child(TextRunMeasure *m, IsFloats *fl, lxb_dom_element_t *
                "answers for it");
         return IS_CHILD_PLACED;
     }
-    /* HTML §15.5.12's label, as core/layout/line_box.c's fill collects it. */
-    if (box_tree_child_is_label(c))
-        return block_flow_label_generates_box(parent) ? IS_CHILD_LABEL : IS_CHILD_PLACED;
+    /* A text sequence, as core/layout/line_box.c's fill collects it; its element is its style. */
+    if (box_tree_child_is_text(c)) {
+        *node = c.node;
+        return block_flow_text_sequence_generates_box(lxb_dom_interface_element(c.node)) ? IS_CHILD_SEQUENCE
+                                                                                         : IS_CHILD_PLACED;
+    }
     n = c.node;
     switch (n->type) {
     case LXB_DOM_NODE_TYPE_TEXT:
@@ -915,12 +917,13 @@ static size_t is_collect_step(IsMeasure *k)
         text_run_measure_text_begin(m, node, &k->text);
         k->in_text = !text_run_measure_text_done(&k->text);
         break;
-    case IS_CHILD_LABEL: {
+    case IS_CHILD_SEQUENCE: {
         size_t len = 0;
-        const lxb_char_t *d = button_label_text(parent, &len);
+        lxb_dom_element_t *own = lxb_dom_interface_element(node);
+        const lxb_char_t *d = box_tree_text(own, &len);
 
         inline_run_walk_take(&k->walk, NULL);
-        text_run_measure_chars_begin(m, parent, d, len, &k->text);
+        text_run_measure_chars_begin(m, own, d, len, &k->text);
         k->in_text = !text_run_measure_text_done(&k->text);
         break;
     }

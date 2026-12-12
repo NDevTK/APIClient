@@ -62,6 +62,7 @@
 #include "core/frame/viewport.h"
 #include "core/idl_lang_types.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/generated_content.h"
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
@@ -4258,18 +4259,31 @@ bool css_used_color(lxb_dom_element_t *el, const char *name, CssColor *out)
 }
 
 /* §9's two escapes read "the resolved value of the display property", which is the computed one — `display` is
-   in "any other property". A pseudo-element answers its computed values where it generates no box, as Chrome
-   155.0.8059.84 does (measured: getComputedStyle(el, '::after').width is the declared `7px` under `content:
-   none`, css14-chrome/gcs2.html in the lane scratchpad).
-   Named residual. Not covered: the used values of a pseudo-element that generates a box: a list item's
-   ::marker, and a ::before or ::after whose computed `content` is not `none`, which css-pseudo-4 §4.1
-   generates and Chrome lays out (its `width` reads a used px value). Next diff: ::before and ::after boxes
-   in core/layout/box_tree.h, which this arm then asks. Its absence shows as getComputedStyle(el,
-   '::before').width reading the computed `auto` under a `content` that is not `none`. */
+   in "any other property". A pseudo-element answers through the box it generates: a ::before or ::after has one
+   exactly when core/layout/generated_content.h generates it (css-pseudo-4 §4.1), as Chrome 155.0.8059.84 lays
+   it out (getComputedStyle(el, '::before').width is a used px value under a `content` that is not `none`, and
+   the declared `7px` under `content: none`; css14-chrome/gcs2.html and css15-chrome/gen1.html in the lane
+   scratchpad). Other pseudo-elements answer their computed values: css-lists-3 §3.1 applies no box-model
+   property to ::marker. */
 static bool resolved_display_generates_a_box(lxb_dom_element_t *el)
 {
-    if (pseudo_element_from(el) != NULL) return false;
+    const PseudoElement *pe = pseudo_element_from(el);
+
+    if (pe != NULL)
+        return (pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER) &&
+               generated_content_box(pe->originating, pe->id) == el;
     return css_computed_display(el).kind != CSS_DISPLAY_BOX;
+}
+
+/* The asks `resolved_display_generates_a_box` reads under a resting drive. */
+static bool resolved_display_generates_a_box_ask(lxb_dom_element_t *el)
+{
+    const PseudoElement *pe = pseudo_element_from(el);
+
+    if (pe == NULL ||
+        !(pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER))
+        return true;
+    return generated_content_box_ask(pe->originating, pe->id);
 }
 
 /* §6.6.1's getPropertyValue SHORTHAND STEP, over RESOLVED values — "for each longhand property longhand that
@@ -4746,11 +4760,13 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
 
     switch (css_resolved_kind(name)) {
     case CSS_RESOLVED_USED_IF_RENDERED:
+        if (!resolved_display_generates_a_box_ask(el)) return false;
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) return true;
         if (strcmp(name, "transform-origin") == 0) return css_transform_origin_used_ask(el);
         if (strcmp(name, "perspective-origin") == 0) return css_perspective_origin_used_ask(el);
         return used_value_px_ask(el, name, &px);
     case CSS_RESOLVED_USED_IF_POSITIONED:
+        if (!resolved_display_generates_a_box_ask(el)) return false;
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) return true;
         if (!used_value_offset_operands_ask(el, false) || !used_value_offset_operands_ask(el, true)) return false;
         if (css_computed_keyword_is(el, "position", CSS_KEYWORD_ABSOLUTE) ||

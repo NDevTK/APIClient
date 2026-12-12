@@ -13,6 +13,7 @@
 #include "core/dom/document.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
+#include "core/dom/pseudo_element.h"
 #include "core/dom/shadow_root.h"
 #include "core/dom/slot.h"
 
@@ -59,6 +60,11 @@ lxb_dom_node_t *flat_tree_parent(const lxb_dom_node_t *n)
 
     DCHECK(n != NULL && !shadow_root_is(n), "the flat-tree parent was asked of no node or of a shadow root, "
                                             "which css-shadow-1 §4.1 never inserts into the flat tree");
+    /* css-pseudo-4 §4.1: ::before and ::after generate boxes "as if they were immediate children of their
+       originating element", so a pseudo-element's parent is that element on this axis alone; its place among
+       the children is core/layout/box_tree.h's. */
+    if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && pseudo_element_from((const lxb_dom_element_t *)n) != NULL)
+        return lxb_dom_interface_node(pseudo_element_from((const lxb_dom_element_t *)n)->originating);
     p = n->parent;
     if (p == NULL) return NULL;
     if (shadow_root_is(p)) return lxb_dom_interface_node(shadow_root_host(p));
@@ -108,6 +114,9 @@ static lxb_dom_node_t *ft_sibling(const lxb_dom_node_t *n, int step)
     size_t i, count;
 
     DCHECK(p != NULL, "a flat-tree sibling was asked of the root or of a node in no flat tree");
+    DCHECK(n->parent != NULL,
+           "a flat-tree sibling was asked of a pseudo-element, which is no child in its originating element's "
+           "child list; its place in the box tree's sequence is core/layout/box_tree.h's");
     if (n->parent == p || shadow_root_is(n->parent)) return step > 0 ? n->next : n->prev;
     ctx = ft_realm(n);
     DCHECK(slot_is(p), "a node whose flat-tree parent is neither its DOM parent nor its shadow root's host is "

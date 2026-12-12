@@ -10,6 +10,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_style_declaration.h"   /* the style ask of the ::marker the generation test reads */
 #include "core/css/css_value_parse.h"
+#include "core/dom/pseudo_element.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/list_marker.h"
 
@@ -98,7 +99,8 @@ bool list_marker_box_generated_ask(lxb_dom_element_t *el)
 
     if (!cssom_style_ask(el)) return false;
     d = css_computed_display(el);
-    return !(d.kind == CSS_DISPLAY_PAIR && d.list_item) || cssom_style_ask(list_marker_pseudo_element(el));
+    return !(d.kind == CSS_DISPLAY_PAIR && d.list_item) || pseudo_element_from(el) != NULL ||
+           cssom_style_ask(list_marker_pseudo_element(el));
 }
 
 bool list_marker_box_generated(lxb_dom_element_t *el)

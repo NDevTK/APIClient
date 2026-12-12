@@ -9,6 +9,7 @@
 
 #include "check.h"
 #include "core/dom/flat_tree.h"
+#include "core/dom/pseudo_element.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/css/css_style_declaration.h"   /* the style ask §9.4.2's scan makes before each read */
@@ -18,7 +19,6 @@
 #include "core/layout/containment.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/button_layout.h"
-#include "core/layout/button_label.h"
 #include "core/layout/flex_container_baseline.h"
 #include "core/layout/flex_cross_size.h"
 #include "core/layout/flex_intrinsic_size.h"
@@ -324,16 +324,11 @@ static lxb_dom_element_t *bf_context_root(lxb_dom_element_t *el)
     }
 }
 
-/* The node after `n` in a pre-order walk of `root`'s subtree, entering `n`'s children when `descend`. */
+/* The node after `n` in a pre-order walk of `root`'s box subtree, entering `n`'s children (its generated boxes
+   included) when `descend`. */
 static lxb_dom_node_t *bf_scan_next(lxb_dom_node_t *n, bool descend, lxb_dom_node_t *root)
 {
-    if (descend && flat_tree_first_child(n) != NULL) return flat_tree_first_child(n);
-    for (; n != root; n = flat_tree_parent(n)) {
-        CHECK(n != NULL, "a pre-order walk over a flat subtree climbed out of the flat tree without reaching "
-                         "its root, so it began at a node outside that subtree");
-        if (flat_tree_next_sibling(n) != NULL) return flat_tree_next_sibling(n);
-    }
-    return NULL;
+    return box_tree_next_in(n, root, descend);
 }
 
 lxb_dom_element_t *block_flow_context_root(lxb_dom_element_t *el)
@@ -387,7 +382,7 @@ bool block_flow_context_floats_ask(lxb_dom_element_t *el, lxb_dom_element_t ***v
     root = bf_context_root(el);
     rn = lxb_dom_interface_node(root);
     if (!flow_placement_floats_peek(root, &held, &held_n)) {
-        if (!recorded || !flow_placement_float_scan_peek(root, &nd)) nd = flat_tree_first_child(rn);
+        if (!recorded || !flow_placement_float_scan_peek(root, &nd)) nd = box_tree_next_in(rn, rn, true);
         while (nd != NULL) {
             bool descend = true;
 
@@ -512,7 +507,7 @@ static bool bf_min_height_is_zero(lxb_dom_element_t *el)
        which css-text-3 §5.5 "Line Breaking Details" makes a FORCED LINE BREAK. Counting it as collapsible
        removed the box silently: the run was classified as generating none, so neither the line box walk nor the
        intrinsic size walk was ever handed the character that would have crashed for it. */
-/* The character scan over `len` bytes at `d`, shared by a text node and HTML §15.5.12's label. */
+/* The character scan over `len` bytes at `d`, shared by a text node and a supplied text sequence. */
 static bool bf_chars_all_document_white_space(const lxb_char_t *d, size_t len)
 {
     size_t i;
@@ -564,7 +559,7 @@ bool block_flow_text_is_all_document_white_space(const lxb_dom_node_t *n)
    sequence and moves no inheritance with it, so the container a walk is enumerating and the element this run
    inherits from are two different elements the moment a `display: contents` ancestor stands between them. */
 /* §9.2.2.1 over characters whose inline box is `style`'s: the text node's DOM parent, or the input button a
-   label is the contents of. */
+   text sequence is the contents of. */
 static bool bf_chars_generate_box(lxb_dom_element_t *style, const lxb_char_t *d, size_t len)
 {
     char *ws;
@@ -590,12 +585,12 @@ static bool bf_chars_generate_box(lxb_dom_element_t *style, const lxb_char_t *d,
     return !collapses;
 }
 
-bool block_flow_label_generates_box(lxb_dom_element_t *el)
+bool block_flow_text_sequence_generates_box(lxb_dom_element_t *el)
 {
     const lxb_char_t *d;
     size_t len = 0;
 
-    d = button_label_text(el, &len);
+    d = box_tree_text(el, &len);
     return bf_chars_generate_box(el, d, len);
 }
 
@@ -757,10 +752,7 @@ static BlockFlowChildKind bf_marker_child(lxb_dom_element_t *parent, BoxTreeChil
 {
     char pbuf[160];
 
-    DCHECK(box_tree_child_is_marker(c),
-           "CSS 2 §9.2's box generation was asked about a pseudo-element member other than ::marker, which is "
-           "the one core/layout/box_tree.h yields — css-pseudo-4 §4.1's ::before and ::after need a computed "
-           "`content`, and that property does not parse here");
+    DCHECK(box_tree_child_is_marker(c), "CSS 2 §9.2's marker arm was asked about a member that is not ::marker");
     if (list_marker_position(parent) == LIST_MARKER_POSITION_OUTSIDE) return BLOCK_FLOW_CHILD_OUTSIDE_MARKER;
     DFAILF("%s has `list-style-position: inside`: css-lists-3 §3.5 makes its marker \"an inline element at the "
            "start of the list item’s contents\", which is an in-flow inline box on this item's first line, and "
@@ -801,10 +793,11 @@ BlockFlowChildKind block_flow_child_kind(lxb_dom_element_t *parent, BoxTreeChild
            "and cannot be the `parent` any classification is stated against. §9.2.2.1's collapsing used to be "
            "named here as a third answer stated over `parent`'s child list and is no longer one of them");
     if (box_tree_child_is_marker(c)) return bf_marker_child(parent, c);
-    /* HTML §15.5.12's label is a text sequence, so it is §9.2.2.1's anonymous inline box under the same
-       white-space rule as a text node's. */
-    if (box_tree_child_is_label(c))
-        return block_flow_label_generates_box(parent) ? BLOCK_FLOW_CHILD_INLINE : BLOCK_FLOW_CHILD_NO_BOX;
+    /* A text sequence is §9.2.2.1's anonymous inline box under the same white-space rule as a text node's,
+       read off its own element (a generated box §2.5 splices is not `parent`). */
+    if (box_tree_child_is_text(c))
+        return block_flow_text_sequence_generates_box(lxb_dom_interface_element(c.node)) ? BLOCK_FLOW_CHILD_INLINE
+                                                                                        : BLOCK_FLOW_CHILD_NO_BOX;
     switch (n->type) {
     case LXB_DOM_NODE_TYPE_ELEMENT:
         return bf_element_child(lxb_dom_interface_element(n));
@@ -912,8 +905,8 @@ bool block_flow_child_breaks_inline_box(lxb_dom_element_t *parent, BoxTreeChild 
            "section's sentence is about an INLINE BOX being broken around a block-level box inside it, so a "
            "child with no such box is not a subject of it at all — and a caller that asked here without "
            "classifying first would be reading a `display` off a node §9.2 generates nothing for");
-    /* A label is a text sequence, which has no children to break around; the marker is never INLINE. */
-    if (box_tree_child_is_label(c)) return false;
+    /* A text sequence has no children to break around; the marker is never INLINE. */
+    if (box_tree_child_is_text(c)) return false;
     n = box_tree_child_node(c);
     if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
     el = lxb_dom_interface_element(n);
@@ -1107,7 +1100,7 @@ bool block_flow_establishes_inline_context_ask(lxb_dom_element_t *el, bool *out)
             return true;
         case BLOCK_FLOW_CHILD_INLINE:
             if (s.parent == el) s.inline_level = true;
-            /* A label is a text sequence and a text node has no children: only an inline box is entered. */
+            /* A text sequence and a text node have no children: only an inline box is entered. */
             enter = !box_tree_child_is_generated(s.at) && s.at.node->type == LXB_DOM_NODE_TYPE_ELEMENT &&
                     bf_generates_inline_box(lxb_dom_interface_element(s.at.node));
             break;
@@ -1422,6 +1415,16 @@ lxb_dom_node_t *block_flow_next_block_box(lxb_dom_element_t *el, lxb_dom_node_t 
     return bf_next_block_box(el, after, NULL);
 }
 
+/* A node's place among its flat-tree parent's content: 0 for a ::before, 2 for an ::after, 1 for a child. */
+static int bf_generated_place(const lxb_dom_node_t *n)
+{
+    const PseudoElement *pe = n->type == LXB_DOM_NODE_TYPE_ELEMENT ? pseudo_element_from((const lxb_dom_element_t *)n)
+                                                                   : NULL;
+
+    if (pe == NULL) return 1;
+    return pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE ? 0 : 2;
+}
+
 /* Whether node `a` precedes node `b` in tree order (DOM §4.2 "Node tree": "preceding ... if A and B are in the
    same tree and A comes before B in tree order"), over css-shadow-1 §4.1's flat tree, the tree layout orders boxes
    in. An ancestor precedes its descendants. */
@@ -1441,6 +1444,9 @@ bool block_flow_node_precedes(const lxb_dom_node_t *a, const lxb_dom_node_t *b)
         a = flat_tree_parent(a);
         b = flat_tree_parent(b);
     }
+    /* css-pseudo-4 §4.1: a ::before stands before its originating element's children and an ::after after them,
+       in no child list, so two siblings either of which is one are ordered by that place. */
+    if (bf_generated_place(a) != 1 || bf_generated_place(b) != 1) return bf_generated_place(a) < bf_generated_place(b);
     for (x = flat_tree_next_sibling(a); x != NULL; x = flat_tree_next_sibling(x))
         if (x == b) return true;
     return false;

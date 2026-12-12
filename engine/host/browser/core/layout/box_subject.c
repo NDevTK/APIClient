@@ -44,6 +44,12 @@ const char *box_subject(lxb_dom_element_t *el, char *buf, size_t cap)
 
     if (buf == NULL || cap == 0) return "(nowhere to compose a box name)";
     if (el == NULL) return "(no element)";
+    /* core/dom/pseudo_element.h's record, whose header this file cannot include (it asserts). */
+    if (el->node.local_name == LXB_TAG__UNDEF) {
+        n = snprintf(buf, cap, "(a ::before, ::after or other pseudo-element) (display `%s`)",
+                     box_subject_computed(el, "display", dbuf, sizeof dbuf));
+        return n < 0 ? "(box name unavailable)" : buf;
+    }
     tag = lxb_dom_element_local_name(el, &len);
     if (len > 128) len = 128;
     n = tag == NULL
