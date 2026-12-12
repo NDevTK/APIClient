@@ -246,6 +246,7 @@ typedef struct JSUpdateRendering {
        already in the list, so an index below the extent names one pair for the whole walk. */
     uint32_t  nsev, sv;
     uint32_t  nobs, ob;     /* §3.2.10 step 1's observer list for the current doc, and step 2's cursor */
+    IoUpdateWalk iow;       /* where step 2 stands inside observer `ob` while it is parked at an ask */
     /* STEP 16's PER-DOCUMENT STATE. §3.4.5 step 2's observer snapshot for the current TURN of step 16.2's
        loop and its cursor; the triple step 2.4's invoke is built from, held across that invoke (owned); step
        16.1's `resizeObserverDepth`, which is step 16.2.5's argument and step 16.2.6.1's assignment; and the
@@ -358,6 +359,7 @@ static void js_update_rendering_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->exc);
     v->val(ctx, &s->frame_ts);
     v->val(ctx, &s->layout_start);
+    v->val(ctx, &s->iow.pred);
     report_exception_work_visit(ctx, &s->rep, v);
     STEP_CB_FOREACH(s->cb, k)
         v->val(ctx, &s->cb[k]);
@@ -743,6 +745,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
            down through fini, which frees exactly what the state holds. */
         s->docs = s->ev = s->target = s->fn = s->exc = s->robc = JS_UNDEFINED;
         s->frame_ts = s->layout_start = JS_UNDEFINED;
+        intersection_observer_walk_start(&s->iow);
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         /* The report's own record, zeroed before anything can throw — a step state arrives with the INTEGER 0
            in every JSValue slot, and the report's teardown frees exactly what it holds. */
@@ -1355,15 +1358,20 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                 continue;
             }
             /* §3.2.10's geometry for one observer, on a layout job entered for the read (NAMED RESIDUAL as at
-               step 16's gather: no resting drive yet, so one observer's targets are measured whole). */
+               step 16's gather: no resting drive yet, so one observer's targets are measured whole). A park at
+               one of its asks returns here and re-enters at the same observer, where `iow` resumes the walk. */
             {
                 LayoutJob *job = layout_job_new();
+                int r;
 
                 layout_job_enter(job);
-                intersection_observer_update(docctx, s->ob++, s->frame_ts);
+                r = intersection_observer_update(docctx, &s->hdr, &s->iow, s->ob, s->frame_ts);
                 layout_job_leave(job);
                 layout_job_free(job);
+                if (r) return r;
             }
+            s->ob++;
+            intersection_observer_walk_start(&s->iow);
             return JS_STEP_YIELD;
         }
     }

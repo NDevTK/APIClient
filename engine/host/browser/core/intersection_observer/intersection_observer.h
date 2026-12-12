@@ -39,6 +39,7 @@
 #include <stdint.h>
 
 #include "quickjs.h"
+#include "quickjs-step.h"
 
 /* The AGENT's half: the class, the member ids, the notify machine's step definition. It registers the
    per-realm installs, so no host has a line to remember. */
@@ -95,10 +96,22 @@ lxb_dom_element_t *intersection_observer_target_out_of_view(JSContext *ctx,
  * HTML §8.1.7.3 step 1 bound as frameTimestamp; the entry's `time` is that moment made relative to the
  * observer's own global (§2.3), which is a question about a realm and so is asked here. */
 uint32_t intersection_observer_count(JSContext *ctx);
-/* `frame_ts` IS A MOMENT AND NOT A `double` — HTML §8.1.7.3 step 1's last render opportunity time, read off
-   the event loop's one virtual clock, which is unknown external input once a timer set with an unknown
-   `timeout` has fired (core/timing/event_loop.h). §3.2.10 step 3.2's throttle over one is a fork this walk
-   has no seam to ask at, and it says so at the line where it would ask. */
-void     intersection_observer_update(JSContext *ctx, uint32_t i, JSValueConst frame_ts);
+/* Where step 2's walk over one observer stands while it is parked at an ask: the target (`t`), the ask the
+   target is at (`phase`), the threshold step 2.2.13 is at (`k`), and the predicate being asked (owned, held
+   across the park so the re-entered ask answers the same value). The update-the-rendering machine owns it,
+   visits `pred` and resets it with intersection_observer_walk_start before each observer. */
+typedef struct IoUpdateWalk {
+    uint32_t t, k;
+    uint8_t  phase;
+    JSValue  pred;
+} IoUpdateWalk;
+void     intersection_observer_walk_start(IoUpdateWalk *w);
+/* Step 2 for observer `i`, a stage of the update-the-rendering machine `hdr`. `frame_ts` is a moment, which is
+   unknown external input once a timer set with an unknown `timeout` has fired (core/timing/event_loop.h), and
+   step 2.2.2's throttle and step 2.2.13's threshold comparisons over an unknown are asked through `hdr`
+   (step_tobool_run). Returns 0 when the observer is done, or a step code the caller returns unchanged, after
+   which it re-enters with the same `w`. */
+int      intersection_observer_update(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, uint32_t i,
+                                      JSValueConst frame_ts);
 
 #endif

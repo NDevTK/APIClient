@@ -757,17 +757,9 @@ static void io_queue_entry(JSContext *ctx, JSValueConst observer, JSValueConst s
 
     (void)observer;
     /* §2.3's `time` — the relative high resolution time of the frame's moment, in the OBSERVER's environment.
-       IT IS A VALUE AND NOT A FLATTENED DOUBLE. It used to be flattened here because the entry's component
-       took a C `double`, under a note saying the day that seam was built this would read a value and so would
-       the entry; that day is this one — §2.3's own constructor cannot flatten a member carrying unknown
-       external input, so the record takes JSValues and this caller hands over what the clock produced.
-       The assert stays because it is about THIS WALK and is stronger than what the record can say:
-       io_update_target's step 2.2.2 crashes on an unknown frame timestamp before this is reached, so the only
-       moments that get here are ones the clock computed. */
+       A value and not a flattened double: the frame's moment can be unknown external input, and §2.3's record
+       takes JSValues. */
     entry_time = hr_time_relative(rctx, frame_ts);
-    DCHECK(JS_IsNumber(entry_time),
-           "§2.3's IntersectionObserverEntry time is not a number — §3.2.10 step 2.2.2 refuses an unknown "
-           "frame timestamp above, so nothing unknown can have reached this derivation");
     entry = intersection_observer_entry_new(rctx, entry_time,
                                             io_rect_value(rctx, root), io_rect_value(rctx, target_rect),
                                             io_rect_value(rctx, inter),
@@ -798,26 +790,64 @@ static bool io_in_containing_chain(lxb_dom_node_t *target, lxb_dom_node_t *root)
     return false;
 }
 
-/* A [[delay]] or [[thresholds]] member §3.2.10 step 2.2 compares, as a number. §3.2.1 places the Number §2.4's
-   conversion derived where options carried unknown input, and both outcomes of a comparison over it are
-   programs the page observes, so it is a fork this walk has no seam to ask (see io_update_target's frame
-   timestamp paragraph). Its release arm reads the unknown's example, NaN where it holds none. */
-static double io_slot_num(JSContext *ctx, JSValueConst v)
-{
-    double d = NAN;
+/* The questions §3.2.10 step 2.2 asks over unknown input, the fork keys of the branch seam: the frame's moment
+   is unknown once a timer set with an unknown `timeout` has fired (core/timing/event_loop.h), and [[delay]] and
+   [[thresholds]] are unknown where §3.2.1 placed a Number derived from unknown options. */
+static const char *const IO_UPDATE_ASK[] = {
+    "INTERSECTION OBSERVER §3.2.10 step 2.2.2: the time since the last update is less than delay",
+    "INTERSECTION OBSERVER §3.2.10 step 2.2.13: a threshold is greater than intersectionRatio",
+};
+enum { IO_ASK_THROTTLE, IO_ASK_THRESHOLD };
+/* The ask a target stands at (IoUpdateWalk.phase): step 2.2.2's, then step 2.2.13's walk over thresholds. */
+enum { IOW_THROTTLE = 0, IOW_THRESHOLD };
 
-    if (concolic_is(v)) {
-        DFAIL("§3.2.10 step 2.2 compares an IntersectionObserver's [[delay]] or one of its [[thresholds]], and it "
-              "is a Number derived from unknown external input — both outcomes are programs, so it is a FORK: "
-              "thread HTML §8.1.7.3's update-the-rendering JSStepHdr through intersection_observer_update and "
-              "io_update_target and ask the comparison with step_tobool_run over concolic_less_than");
-        if (!idl_number_of(ctx, IDL_UNRESTRICTED_DOUBLE, v, &d)) d = NAN;
-        return d;
+void intersection_observer_walk_start(IoUpdateWalk *w)
+{
+    w->t = w->k = 0;
+    w->phase = IOW_THROTTLE;
+    w->pred = JS_UNDEFINED;
+}
+
+/* ECMAScript §13.8.2 The Subtraction Operator ( - ) over two moments, run as the interpreter runs it where
+   either is unknown (the operator's own derivation, example included). Operands borrowed; owned result. */
+static JSValue io_moment_minus(JSContext *ctx, JSValueConst a, JSValueConst b)
+{
+    JSValue sp[2];
+
+    if (!concolic_is(a) && !concolic_is(b)) {
+        double x = 0, y = 0;
+
+        DCHECK(JS_IsNumber(a) && JS_IsNumber(b),
+               "§3.2.10 step 2.2.2 subtracted something that is neither a moment nor unknown input — the frame "
+               "timestamp and a registration's lastUpdateTime are both moments on the event loop's clock");
+        JS_ToFloat64(ctx, &x, a);
+        JS_ToFloat64(ctx, &y, b);
+        return JS_NewFloat64(ctx, x - y);
     }
-    DCHECK(JS_IsNumber(v), "an IntersectionObserver's [[delay]] or [[thresholds]] holds neither a Number nor "
-                           "unknown input — §3.2.1 places one of the two");
-    JS_ToFloat64(ctx, &d, v);
-    return d;
+    sp[0] = JS_DupValue(ctx, a);
+    sp[1] = JS_DupValue(ctx, b);
+    concolic_arith_hook(ctx, sp + 2, JS_CARITH_SUB, 2);   /* both freed, the result in sp[0] */
+    return sp[0];
+}
+
+/* Answers `w->pred` as IO_UPDATE_ASK[ask] into *holds: a Boolean concolic_less_than decided is read, and a
+   predicate over an unknown is asked at the branch seam, held across the park. Returns the fork's code for the
+   caller to return, or 0 with the predicate released. */
+static int io_update_ask(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, int ask, int *holds)
+{
+    int r;
+
+    DCHECK(ask >= 0 && ask < (int)(sizeof IO_UPDATE_ASK / sizeof IO_UPDATE_ASK[0]) && !JS_IsUndefined(w->pred),
+           "§3.2.10 step 2.2 asked an ordering question it has no predicate or no name for");
+    if (JS_IsBool(w->pred)) {
+        *holds = JS_ToBool(ctx, w->pred);
+    } else {
+        r = step_tobool_run(ctx, hdr, w->pred, IO_UPDATE_ASK[ask], holds);
+        if (r) return r;
+    }
+    JS_FreeValue(ctx, w->pred);
+    w->pred = JS_UNDEFINED;
+    return 0;
 }
 
 /* §3.2.10 step 2.2, for ONE target of ONE observer.
@@ -837,56 +867,41 @@ static double io_slot_num(JSContext *ctx, JSValueConst v)
    this file was the one that disagreed with its siblings and with the section. §3.2.7's and §3.2.5's own
    `3.N` sub-numbers elsewhere in this file are CORRECT and untouched: each of those sections really does have
    a step 3 that holds exactly one list. */
-static void io_update_target(JSContext *ctx, JSValueConst observer, JSValueConst state, JSValueConst target,
-                             IoRoot root, JSValueConst frame_ts)
+static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSValueConst observer,
+                            JSValueConst state, JSValueConst target, IoRoot root, JSValueConst frame_ts)
 {
     JSValue reg = io_registration(ctx, target, observer);                 /* step 2.2.1 */
     JSValue thresholds;
     lxb_dom_node_t *tn = node_of(target), *rootn;
     IoRect target_rect, inter, root_bounds = root.bounds;
     CssPx target_area, inter_area, ratio;
-    double delay, last, prev_index, ts;
-    uint32_t nth, k, threshold_index = 0;
+    double prev_index;
+    uint32_t nth, threshold_index = 0;
     bool is_intersecting = false, is_visible = false, prev_intersecting, prev_visible, skipped = false;
+    int holds = 0, r;
     JSValue v;
 
     DCHECK(JS_IsObject(reg),
            "§3.2.10 step 2.2.1 found no registration record for a target in an observer's "
            "[[ObservationTargets]] — §3.2.2 appends the two together and §3.2.3 removes them together");
-    v = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_DELAY);
-    delay = io_slot_num(ctx, v);
-    JS_FreeValue(ctx, v);
-    last = io_num_at(ctx, reg, IOR_LAST_UPDATE);
-    /* STEP 2.2.2's THROTTLE IS A COMPARISON, AND OVER AN UNKNOWN MOMENT IT IS A FORK THIS COMPONENT CANNOT ASK.
-       `frameTimestamp` is HTML §8.1.7.3 step 1's last render opportunity time, a moment on the event loop's
-       one virtual clock — and that clock becomes unknown external input the moment a timer set with an
-       unknown `timeout` fires (core/timing/event_loop.h). `time - time of last update < delay` then has two
-       real answers — the target is SKIPPED this frame, or it is NOT — and both are programs the page can
-       observe: an observer whose callback never runs and one whose does. (Those two outcomes are stated in
-       this engine's words, not the standard's, so they carry no quotation marks: a quoted phrase beside a
-       spec citation is read as that standard's text by every reader and by engine/citegen.mjs.)
-       IT CANNOT BE ASKED HERE, and that is a missing SEAM rather than a missing decision. §3.2.10 runs inside
-       HTML §8.1.7.3's update-the-rendering step machine, and a fork needs a resume point the forking site
-       owns — the machine's own `step_fork_run`, reached through its JSStepHdr. This walk is a plain C
-       activation several calls below that machine and is handed no header, so there is nothing for the
-       sibling to be rebuilt from. WHAT TO BUILD is the header down this path: `intersection_observer_update`
-       and `io_update_target` take the update-the-rendering machine's JSStepHdr, this test becomes a
-       `step_fork_run` over the difference (which is ECMAScript §13.8.2 The Subtraction Operator ( - ), run —
-       event_loop_moment_plus's
-       twin), and the walk's cursors (`s->ob`, and a per-target index this component does not yet park on)
-       become stages the sibling re-enters at. Until then the honest state is a crash naming it, never a
-       number picked for `frameTimestamp` — which would decide the throttle for every observer in the
-       document from inside an accessor. */
-    if (concolic_is(frame_ts))
-        DFAIL("§3.2.10 step 2.2.2's throttle compares the frame timestamp against this registration's last "
-              "update, and the frame timestamp is an UNKNOWN moment — the event loop's clock has been moved "
-              "there by a timer whose `timeout` was unknown external input. Both outcomes of the comparison "
-              "are real programs, so it is a FORK, and this walk has no seam to fork at: thread HTML "
-              "§8.1.7.3's update-the-rendering JSStepHdr through intersection_observer_update and "
-              "io_update_target and ask it with step_fork_run (see the paragraph at this line)");
-    JS_ToFloat64(ctx, &ts, frame_ts);
-    if (ts - last < delay) { JS_FreeValue(ctx, reg); return; }            /* step 2.2.2 */
-    JS_SetPropertyUint32(ctx, reg, IOR_LAST_UPDATE, JS_NewFloat64(ctx, ts));         /* step 2.2.3 */
+    if (w->phase == IOW_THROTTLE) {
+        /* Step 2.2.2, "time - lastUpdateTime < delay", run as the page's own operators run it, and asked. */
+        if (JS_IsUndefined(w->pred)) {
+            JSValue last = JS_GetPropertyUint32(ctx, reg, IOR_LAST_UPDATE);
+            JSValue since = io_moment_minus(ctx, frame_ts, last);
+
+            v = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_DELAY);
+            w->pred = concolic_less_than(ctx, since, v);
+            JS_FreeValue(ctx, v);
+            JS_FreeValue(ctx, since);
+            JS_FreeValue(ctx, last);
+        }
+        r = io_update_ask(ctx, hdr, w, IO_ASK_THROTTLE, &holds);
+        if (r || holds) { JS_FreeValue(ctx, reg); return r; }               /* step 2.2.2 */
+        JS_SetPropertyUint32(ctx, reg, IOR_LAST_UPDATE, JS_DupValue(ctx, frame_ts));     /* step 2.2.3 */
+        w->phase = IOW_THRESHOLD;
+        w->k = 0;
+    }
 
     /* step 2.2.4 */
     target_rect.x = target_rect.y = target_rect.w = target_rect.h = css_px(0.0);
@@ -927,12 +942,17 @@ static void io_update_target(JSContext *ctx, JSValueConst observer, JSValueConst
     DCHECK(nth > 0, "an IntersectionObserver's thresholds list is empty — §3.2.1 step 8 appends 0 to an empty "
                     "one, so the list always has at least one entry by the time the constructor returns");
     threshold_index = nth;
-    for (k = 0; k < nth; k++) {
-        JSValue t = JS_GetPropertyUint32(ctx, thresholds, k);
-        double d = io_slot_num(ctx, t);
+    for (; w->k < nth; w->k++) {
+        if (JS_IsUndefined(w->pred)) {
+            JSValue t = JS_GetPropertyUint32(ctx, thresholds, w->k);
+            JSValue rv = JS_NewFloat64(ctx, ratio.px);
 
-        JS_FreeValue(ctx, t);
-        if (d > ratio.px) { threshold_index = k; break; }
+            w->pred = concolic_less_than(ctx, rv, t);
+            JS_FreeValue(ctx, t);
+        }
+        r = io_update_ask(ctx, hdr, w, IO_ASK_THRESHOLD, &holds);
+        if (r) { JS_FreeValue(ctx, thresholds); JS_FreeValue(ctx, reg); return r; }
+        if (holds) { threshold_index = w->k; break; }
     }
     JS_FreeValue(ctx, thresholds);
 
@@ -952,6 +972,7 @@ static void io_update_target(JSContext *ctx, JSValueConst observer, JSValueConst
     JS_SetPropertyUint32(ctx, reg, IOR_PREV_INTERSECTING, JS_NewBool(ctx, is_intersecting));         /* 2.2.20 */
     JS_SetPropertyUint32(ctx, reg, IOR_PREV_VISIBLE, JS_NewBool(ctx, is_visible));                   /* 2.2.21 */
     JS_FreeValue(ctx, reg);
+    return 0;
 }
 
 uint32_t intersection_observer_count(JSContext *ctx)
@@ -963,11 +984,13 @@ uint32_t intersection_observer_count(JSContext *ctx)
     return n;
 }
 
-void intersection_observer_update(JSContext *ctx, uint32_t i, JSValueConst frame_ts)
+int intersection_observer_update(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, uint32_t i,
+                                 JSValueConst frame_ts)
 {
     JSValue list = io_doc_list(ctx), observer, state, targets;
     IoRoot root;
-    uint32_t n, k;
+    uint32_t n;
+    int r = 0;
 
     DCHECK(i < io_len(ctx, list), "§3.2.10 step 2 was asked for an observer past the end of the document's "
                                   "list — the count and the walk are one snapshot");
@@ -979,22 +1002,27 @@ void intersection_observer_update(JSContext *ctx, uint32_t i, JSValueConst frame
     if (!io_root_in_tree(ctx, state)) {                                   /* step 1's own predicate */
         JS_FreeValue(ctx, state);
         JS_FreeValue(ctx, observer);
-        return;
+        return 0;
     }
     root = io_root_bounds(ctx, state);                                    /* step 2.1 */
     targets = JS_GetPropertyUint32(ctx, state, IO_S_TARGETS);
     n = io_len(ctx, targets);
     /* STEP 2.2 — "for each target … PROCESSED IN THE SAME ORDER THAT observe() WAS CALLED on each target",
        which is the order §3.2.2 step 4 appended them in and therefore index order. */
-    for (k = 0; k < n; k++) {
-        JSValue target = JS_GetPropertyUint32(ctx, targets, k);
+    for (; w->t < n; w->t++) {
+        JSValue target = JS_GetPropertyUint32(ctx, targets, w->t);
 
-        io_update_target(ctx, observer, state, target, root, frame_ts);
+        r = io_update_target(ctx, hdr, w, observer, state, target, root, frame_ts);
         JS_FreeValue(ctx, target);
+        if (r) break;
+        DCHECK(JS_IsUndefined(w->pred), "a target's step 2.2 finished holding an unasked predicate");
+        w->phase = IOW_THROTTLE;
+        w->k = 0;
     }
     JS_FreeValue(ctx, targets);
     JS_FreeValue(ctx, state);
     JS_FreeValue(ctx, observer);
+    return r;
 }
 
 bool intersection_observer_pending(JSContext *ctx)
