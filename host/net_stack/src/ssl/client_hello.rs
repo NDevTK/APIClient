@@ -9,7 +9,7 @@
 use rand_core::CryptoRng;
 use x25519_dalek::{EphemeralSecret, PublicKey};
 
-use crate::ssl::bytestring::Cbb;
+use crate::ssl::bytestring::{Cbb, CbbBody, CbbError, CbbResult};
 use crate::ssl::cipher_suites::{tls12_cipher_suites, tls13_cipher_suites};
 use crate::ssl::extensions::{Extension, K_EXTENSIONS, K_NUM_EXTENSIONS};
 use crate::ssl::key_share::SslKeyShare;
@@ -166,8 +166,10 @@ fn ech_grease_body<R: CryptoRng + ?Sized>(
     c.add_u16(EVP_HPKE_HKDF_SHA256);
     c.add_u16(aead);
     c.add_u8(seed[GreaseIndex::EchConfigId as usize]);
-    c.add_u16_length_prefixed(|c| c.add_bytes(enc.as_bytes()));
-    c.add_u16_length_prefixed(|c| c.add_bytes(&payload));
+    c.add_u16_length_prefixed(|c| c.add_bytes(enc.as_bytes()))
+        .expect("an X25519 share fits a u16 prefix");
+    c.add_u16_length_prefixed(|c| c.add_bytes(&payload))
+        .expect("a payload of at most 240 bytes fits a u16 prefix");
     c.into_bytes()
 }
 
@@ -195,8 +197,9 @@ impl Hello<'_> {
     }
 
     /// One extension's ClientHello writer (the `add_clienthello` of its kExtensions entry), writing nothing
-    /// where the extension does not apply.
-    fn add(&self, e: Extension, out: &mut Cbb) {
+    /// where the extension does not apply. It fails where an input it carries (the host, a server's cookie)
+    /// is too long for its length prefix.
+    fn add(&self, e: Extension, out: &mut Cbb) -> CbbResult {
         use Extension::*;
         let pre_tls13 = self.min_version() < TLS1_3_VERSION;
         let tls13 = self.max_version() >= TLS1_3_VERSION;
@@ -206,18 +209,17 @@ impl Hello<'_> {
                 extension(out, ext::SERVER_NAME, |c| {
                     c.add_u16_length_prefixed(|c| {
                         c.add_u8(0); // host_name
-                        c.add_u16_length_prefixed(|c| c.add_bytes(self.host.as_bytes()));
+                        c.add_u16_length_prefixed(|c| c.add_bytes(self.host.as_bytes()))
                     })
-                });
+                })
             }
-            EncryptedClientHello => {
-                if let Some(body) = self.ech_outer {
-                    extension(out, ext::ENCRYPTED_CLIENT_HELLO, |c| {
-                        c.add_u8(ECH_CLIENT_OUTER);
-                        c.add_bytes(body);
-                    });
-                }
-            }
+            EncryptedClientHello => match self.ech_outer {
+                Some(body) => extension(out, ext::ENCRYPTED_CLIENT_HELLO, |c| {
+                    c.add_u8(ECH_CLIENT_OUTER);
+                    c.add_bytes(body);
+                }),
+                None => Ok(()),
+            },
             ExtendedMasterSecret if pre_tls13 => {
                 extension(out, ext::EXTENDED_MASTER_SECRET, |_| {})
             }
@@ -255,8 +257,9 @@ impl Hello<'_> {
                 extension(out, ext::ALPN, |c| {
                     c.add_u16_length_prefixed(|c| {
                         for p in &self.config.alpn_protos {
-                            c.add_u8_length_prefixed(|c| c.add_bytes(p.wire()));
+                            c.add_u8_length_prefixed(|c| c.add_bytes(p.wire()))?;
                         }
+                        Ok(())
                     })
                 })
             }
@@ -322,15 +325,17 @@ impl Hello<'_> {
                             .any(|(q, _)| q == *p)
                     })
                     .collect();
-                if !alps.is_empty() {
-                    extension(out, ext::APPLICATION_SETTINGS, |c| {
-                        c.add_u16_length_prefixed(|c| {
-                            for p in alps {
-                                c.add_u8_length_prefixed(|c| c.add_bytes(p.wire()));
-                            }
-                        })
-                    });
+                if alps.is_empty() {
+                    return Ok(());
                 }
+                extension(out, ext::APPLICATION_SETTINGS, |c| {
+                    c.add_u16_length_prefixed(|c| {
+                        for p in alps {
+                            c.add_u8_length_prefixed(|c| c.add_bytes(p.wire()))?;
+                        }
+                        Ok(())
+                    })
+                })
             }
             // RFC 8446 §4.2.2: the HelloRetryRequest's cookie, unchanged.
             Cookie if !self.cookie.is_empty() => extension(out, ext::COOKIE, |c| {
@@ -372,15 +377,18 @@ impl Hello<'_> {
             | Pake
             | ClientCertType
             | ServerCertType
-            | ServerPadding => {}
+            | ServerPadding => Ok(()),
         }
     }
 }
 
-/// An extension: its type and its u16-length-prefixed body.
-fn extension(out: &mut Cbb, ty: u16, body: impl FnOnce(&mut Cbb)) {
-    out.add_u16(ty);
-    out.add_u16_length_prefixed(body);
+/// An extension: its type and its u16-length-prefixed body. A body too long writes nothing and fails.
+fn extension<B: CbbBody>(out: &mut Cbb, ty: u16, body: impl FnOnce(&mut Cbb) -> B) -> CbbResult {
+    let mut child = Cbb::new();
+    child.add_u16(ty);
+    child.add_u16_length_prefixed(body)?;
+    out.add_bytes(&child.into_bytes());
+    Ok(())
 }
 
 /// The first ClientHello for a connection to `host` (the URL's host, an IP literal without brackets or a DNS
@@ -393,7 +401,7 @@ pub fn client_hello<R: CryptoRng + ?Sized>(
     platform: Platform,
     rng: &mut R,
     current_time: &mut dyn FnMut() -> u64,
-) -> ClientHello {
+) -> Result<ClientHello, CbbError> {
     build_client_hello(
         host,
         context,
@@ -415,7 +423,7 @@ pub fn client_hello_for_renegotiation<R: CryptoRng + ?Sized>(
     platform: Platform,
     previous_client_finished: &[u8],
     rng: &mut R,
-) -> ClientHello {
+) -> Result<ClientHello, CbbError> {
     assert!(
         !previous_client_finished.is_empty() && config.session.is_none(),
         "a renegotiation follows a handshake and offers no session"
@@ -439,7 +447,7 @@ fn build_client_hello<R: CryptoRng + ?Sized>(
     previous_client_finished: Vec<u8>,
     rng: &mut R,
     current_time: &mut dyn FnMut() -> u64,
-) -> ClientHello {
+) -> Result<ClientHello, CbbError> {
     assert!(
         context.version_min >= TLS1_2_VERSION && context.version_min <= context.version_max,
         "SSLClientSocketImpl::Init refuses a version range below TLS 1.2 or inverted: {:#06x}..{:#06x}",
@@ -497,8 +505,8 @@ fn build_client_hello<R: CryptoRng + ?Sized>(
         config,
         platform,
     };
-    hello.write(&inputs, &[], &SslTranscript::new(), current_time);
-    hello
+    hello.write(&inputs, &[], &SslTranscript::new(), current_time)?;
+    Ok(hello)
 }
 
 /// ssl_setup_key_shares: the shares a ClientHello carries and their key_share list. The first hello shares
@@ -523,7 +531,9 @@ fn ssl_setup_key_shares<R: CryptoRng + ?Sized>(
         }
         None => {
             key_share_bytes.add_u16(grease_value(grease_seed, GreaseIndex::Group));
-            key_share_bytes.add_u16_length_prefixed(|c| c.add_u8(0));
+            key_share_bytes
+                .add_u16_length_prefixed(|c| c.add_u8(0))
+                .expect("one byte fits a u16 prefix");
             context.supported_groups(true)
         }
     };
@@ -534,7 +544,9 @@ fn ssl_setup_key_shares<R: CryptoRng + ?Sized>(
     for group in shares {
         let (share, public) = SslKeyShare::generate(group, rng);
         key_share_bytes.add_u16(group);
-        key_share_bytes.add_u16_length_prefixed(|c| c.add_bytes(&public));
+        key_share_bytes
+            .add_u16_length_prefixed(|c| c.add_bytes(&public))
+            .expect("a supported group's share fits a u16 prefix");
         key_shares.push(share);
     }
     (key_shares, key_share_bytes.into_bytes())
@@ -569,26 +581,27 @@ impl ClientHello {
         transcript: &SslTranscript,
         rng: &mut R,
         current_time: &mut dyn FnMut() -> u64,
-    ) {
+    ) -> CbbResult {
         if let Some(group) = group {
             let (key_shares, key_share_bytes) =
                 ssl_setup_key_shares(inputs.context, &self.grease_seed, Some(group), rng);
             self.key_shares = key_shares;
             self.key_share_bytes = key_share_bytes;
         }
-        self.write(inputs, cookie, transcript, current_time);
+        self.write(inputs, cookie, transcript, current_time)
     }
 
     /// ssl_add_client_hello's message (ssl_write_client_hello_without_extensions and
     /// ssl_add_clienthello_tlsext) from this handshake's randomness, recording which entries it carries; the
-    /// binders of an offered PSK are computed over `transcript` and the hello up to them.
+    /// binders of an offered PSK are computed over `transcript` and the hello up to them. It fails, leaving
+    /// this hello as it was, where the host, a server's cookie or a server's ticket is too long to carry.
     fn write(
         &mut self,
         inputs: &HelloInputs,
         cookie: &[u8],
         transcript: &SslTranscript,
         current_time: &mut dyn FnMut() -> u64,
-    ) {
+    ) -> CbbResult {
         let HelloInputs {
             host,
             context,
@@ -617,7 +630,7 @@ impl ClientHello {
             // ssl_write_client_hello_without_extensions: legacy_version is TLS 1.2 whenever TLS 1.2 is offered.
             body.add_u16(TLS1_2_VERSION);
             body.add_bytes(&self.client_random);
-            body.add_u8_length_prefixed(|c| c.add_bytes(&self.session_id));
+            body.add_u8_length_prefixed(|c| c.add_bytes(&self.session_id))?;
             body.add_u16_length_prefixed(|c| {
                 c.add_u16(grease_value(&self.grease_seed, GreaseIndex::Cipher));
                 if tls13 {
@@ -630,8 +643,8 @@ impl ClientHello {
                         c.add_u16(s);
                     }
                 }
-            });
-            body.add_u8_length_prefixed(|c| c.add_u8(0)); // null compression
+            })?;
+            body.add_u8_length_prefixed(|c| c.add_u8(0))?; // null compression
             // ssl_add_clienthello_tlsext: an empty GREASE extension, the table in permuted order, a one-byte
             // GREASE extension. BoringSSL's padding extension (crbug.com/363583) is added only after an empty
             // last extension, so it never follows the non-empty GREASE one.
@@ -640,10 +653,10 @@ impl ClientHello {
                     exts,
                     grease_value(&self.grease_seed, GreaseIndex::Extension1),
                     |_| {},
-                );
+                )?;
                 for &i in &self.extension_permutation {
                     let before = exts.len();
-                    hello.add(K_EXTENSIONS[usize::from(i)], exts);
+                    hello.add(K_EXTENSIONS[usize::from(i)], exts)?;
                     if exts.len() > before {
                         sent |= 1 << i;
                     }
@@ -652,7 +665,7 @@ impl ClientHello {
                     exts,
                     grease_value(&self.grease_seed, GreaseIndex::Extension2),
                     |c| c.add_u8(0),
-                );
+                )?;
                 // ext_pre_shared_key_add_clienthello, last of all (RFC 8446 §4.2.11): each identity with its
                 // obfuscated_ticket_age (§4.2.11.1, the age in milliseconds plus the ticket's addend, modulo
                 // 2^32), then zero binders of each PSK's hash length, filled in below.
@@ -663,20 +676,23 @@ impl ClientHello {
                                 let ticket_age = 1000u64
                                     .wrapping_mul(current_time().wrapping_sub(s.time))
                                     as u32;
-                                c.add_u16_length_prefixed(|c| c.add_bytes(&s.ticket));
+                                c.add_u16_length_prefixed(|c| c.add_bytes(&s.ticket))?;
                                 c.add_u32(ticket_age.wrapping_add(s.ticket_age_add));
                             }
-                        });
+                            Ok(())
+                        })?;
                         c.add_u16_length_prefixed(|c| {
                             for s in &self.pre_shared_keys {
                                 let len = tls13_digest(s.cipher).output_len();
-                                c.add_u8_length_prefixed(|c| c.add_zeros(len));
+                                c.add_u8_length_prefixed(|c| c.add_zeros(len))?;
                                 binders_len += 1 + len;
                             }
-                        });
-                    });
+                            Ok(())
+                        })
+                    })?;
                 }
-            });
+                Ok(())
+            })?;
         }
         let mut body = body.into_bytes();
         // Each binder is over the transcript and the hello truncated before the binders list (RFC 8446
@@ -695,9 +711,10 @@ impl ClientHello {
         debug_assert_eq!(at, body.len(), "every placeholder binder was filled");
         let mut message = Cbb::new();
         message.add_u8(SSL3_MT_CLIENT_HELLO);
-        message.add_u24_length_prefixed(|c| c.add_bytes(&body));
+        message.add_u24_length_prefixed(|c| c.add_bytes(&body))?;
         self.message = message.into_bytes();
         self.extensions_sent = sent;
+        Ok(())
     }
 }
 
@@ -753,7 +770,8 @@ mod tests {
             Platform { aes_hardware: true },
             &mut rng(),
             &mut || crate::ssl::TEST_NOW,
-        );
+        )
+        .expect("the test's hello fits");
         let (suites, exts) = extensions(&h.message);
         assert!(is_grease(suites[0]));
         assert_eq!(suites.len(), 16);
@@ -862,7 +880,8 @@ mod tests {
                     reads += 1;
                     now
                 },
-            );
+            )
+            .expect("the test's hello fits");
             (h, reads)
         };
         let (h, reads) = hello_at(&session, &SslContextConfig::chrome(), 1010);
@@ -873,9 +892,11 @@ mod tests {
         assert_eq!(*ty, ext::PRE_SHARED_KEY);
         let mut c = Cbb::new();
         c.add_u16_length_prefixed(|c| {
-            c.add_u16_length_prefixed(|c| c.add_bytes(b"a ticket"));
+            c.add_u16_length_prefixed(|c| c.add_bytes(b"a ticket"))
+                .unwrap();
             c.add_u32(10_000u32.wrapping_add(0xffff_fff0));
-        });
+        })
+        .unwrap();
         let identities = c.into_bytes();
         assert_eq!(body[..identities.len()], identities);
         assert_eq!(body[identities.len()..identities.len() + 3], [0, 49, 48]);
@@ -907,6 +928,46 @@ mod tests {
     }
 
     /// An IP literal gets no SNI; ECH off sends no ECH GREASE; no AES hardware greases ECH with ChaCha20Poly1305.
+    /// Inputs too long for their length prefixes fail the write, as CBB_flush's ERR_R_OVERFLOW fails
+    /// ssl_write_client_hello: a host that fills server_name's u16 list, and a retry's cookie that fills the
+    /// extensions block, beside the same hello at the largest lengths that fit.
+    #[test]
+    fn inputs_too_long_fail_the_write() {
+        let mut config = SslConfig::https();
+        config.ech_enabled = false;
+        let context = SslContextConfig::chrome();
+        let platform = Platform {
+            aes_hardware: false,
+        };
+        let hello =
+            |host: &str| client_hello(host, &context, &config, platform, &mut rng(), &mut || 0);
+        // server_name's list holds a one-byte type and a u16-prefixed name, so a name of 65532 bytes fills
+        // it; the extensions block's own u16 prefix then overflows long before.
+        assert_eq!(hello(&"a".repeat(65536)).err(), Some(CbbError));
+        assert_eq!(hello(&"a".repeat(65533)).err(), Some(CbbError));
+        let mut h = hello("a.test").expect("a short host fits");
+        let before = h.message.clone();
+        let inputs = HelloInputs {
+            host: "a.test",
+            context: &context,
+            config: &config,
+            platform,
+        };
+        let transcript = SslTranscript::new();
+        let cookie = vec![0; 65535];
+        assert_eq!(
+            h.retry(&inputs, None, &cookie, &transcript, &mut rng(), &mut || 0),
+            Err(CbbError)
+        );
+        assert_eq!(
+            h.message, before,
+            "a failed write leaves the hello as it was"
+        );
+        h.retry(&inputs, None, &[1; 100], &transcript, &mut rng(), &mut || 0)
+            .expect("a short cookie fits");
+        assert_ne!(h.message, before);
+    }
+
     #[test]
     fn configuration_arms() {
         let mut config = SslConfig::https();
@@ -920,7 +981,8 @@ mod tests {
             },
             &mut rng(),
             &mut || crate::ssl::TEST_NOW,
-        );
+        )
+        .expect("the test's hello fits");
         let (suites, exts) = extensions(&h.message);
         assert!(
             !exts
@@ -939,7 +1001,8 @@ mod tests {
             },
             &mut rng(),
             &mut || crate::ssl::TEST_NOW,
-        );
+        )
+        .expect("the test's hello fits");
         let (_, exts) = extensions(&h.message);
         assert!(!exts.iter().any(|e| e.0 == ext::APPLICATION_SETTINGS));
         let ech = &exts

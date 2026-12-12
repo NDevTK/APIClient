@@ -323,6 +323,31 @@ pub const CBS_ASN1_GENERALIZEDTIME: Asn1Tag = 0x18;
 pub const CBS_ASN1_UNIVERSALSTRING: Asn1Tag = 0x1c;
 pub const CBS_ASN1_BMPSTRING: Asn1Tag = 0x1e;
 
+/// CBB_flush's failure (ERR_R_OVERFLOW): a child longer than its length prefix or ASN.1 length can state.
+/// Every caller handles it, as BoringSSL's check CBB_flush; a Cbb whose add failed is not written to again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CbbError;
+
+pub type CbbResult = Result<(), CbbError>;
+
+/// What a child's closure returns: nothing, when it writes only fixed-size values, or the result of its own
+/// length-prefixed or ASN.1 children.
+pub trait CbbBody {
+    fn into_result(self) -> CbbResult;
+}
+
+impl CbbBody for () {
+    fn into_result(self) -> CbbResult {
+        Ok(())
+    }
+}
+
+impl CbbBody for CbbResult {
+    fn into_result(self) -> CbbResult {
+        self
+    }
+}
+
 /// A byte string under construction. A length-prefixed child is written through a closure, so its prefix is
 /// filled when the closure returns and no child outlives its parent.
 #[derive(Default)]
@@ -367,23 +392,42 @@ impl Cbb {
         self.bytes.resize(self.bytes.len() + n, 0);
     }
 
-    pub fn add_u8_length_prefixed(&mut self, f: impl FnOnce(&mut Cbb)) {
-        self.add_length_prefixed(1, f);
+    pub fn add_u8_length_prefixed<B: CbbBody>(
+        &mut self,
+        f: impl FnOnce(&mut Cbb) -> B,
+    ) -> CbbResult {
+        self.add_length_prefixed(1, f)
     }
 
-    pub fn add_u16_length_prefixed(&mut self, f: impl FnOnce(&mut Cbb)) {
-        self.add_length_prefixed(2, f);
+    pub fn add_u16_length_prefixed<B: CbbBody>(
+        &mut self,
+        f: impl FnOnce(&mut Cbb) -> B,
+    ) -> CbbResult {
+        self.add_length_prefixed(2, f)
     }
 
-    pub fn add_u24_length_prefixed(&mut self, f: impl FnOnce(&mut Cbb)) {
-        self.add_length_prefixed(3, f);
+    pub fn add_u24_length_prefixed<B: CbbBody>(
+        &mut self,
+        f: impl FnOnce(&mut Cbb) -> B,
+    ) -> CbbResult {
+        self.add_length_prefixed(3, f)
     }
 
     /// CBB_add_asn1: an element with tag `tag` whose contents `f` writes: the identifier octets, in the
     /// high-tag-number form from 31 on (X.690 §8.1.2), then the length in DER's minimal definite form
-    /// (§8.1.3, §10.1). Lengths of four octets at most, as BoringSSL's; every element written is bounded by
-    /// the TLS message it came in, so a longer one is the caller's broken invariant.
-    pub fn add_asn1(&mut self, tag: Asn1Tag, f: impl FnOnce(&mut Cbb)) {
+    /// (§8.1.3, §10.1), at most four octets and below 0xffffffff as CBB_flush allows. A longer element, or a
+    /// failing child, writes nothing and fails.
+    pub fn add_asn1<B: CbbBody>(
+        &mut self,
+        tag: Asn1Tag,
+        f: impl FnOnce(&mut Cbb) -> B,
+    ) -> CbbResult {
+        let mut child = Cbb::new();
+        f(&mut child).into_result()?;
+        let len = u32::try_from(child.bytes.len())
+            .ok()
+            .filter(|&len| len <= 0xffff_fffe)
+            .ok_or(CbbError)?;
         let tag_bits = u8::try_from((tag >> CBS_ASN1_TAG_SHIFT) & 0xe0)
             .expect("the class and constructed bits");
         let tag_number = tag & CBS_ASN1_TAG_NUMBER_MASK;
@@ -393,10 +437,6 @@ impl Cbb {
         } else {
             self.add_u8(tag_bits | u8::try_from(tag_number).expect("below 0x1f"));
         }
-        let mut child = Cbb::new();
-        f(&mut child);
-        let len =
-            u32::try_from(child.bytes.len()).expect("an ASN.1 element's length fits four octets");
         if len < 0x80 {
             self.add_u8(u8::try_from(len).expect("below 0x80"));
         } else {
@@ -409,10 +449,11 @@ impl Cbb {
             self.add_bytes(&octets[first..]);
         }
         self.bytes.extend_from_slice(&child.bytes);
+        Ok(())
     }
 
     /// CBB_add_asn1_uint64: `value` as a DER INTEGER, minimal, with a leading zero octet where its high bit
-    /// would otherwise read as a sign.
+    /// would otherwise read as a sign. At most nine octets, so it cannot fail.
     pub fn add_asn1_uint64(&mut self, value: u64) {
         self.add_asn1(CBS_ASN1_INTEGER, |child| {
             let bytes = value.to_be_bytes();
@@ -424,7 +465,8 @@ impl Cbb {
                 child.add_u8(0);
             }
             child.add_bytes(&bytes[first..]);
-        });
+        })
+        .expect("nine octets fit a one-octet ASN.1 length");
     }
 
     /// add_base128_integer: `v` big-endian in base 128, the high bit set on every byte but the last; zero is
@@ -456,25 +498,68 @@ impl Cbb {
         self.bytes = children.concat();
     }
 
-    /// Every child this codebase writes is sized by its own configuration, so a child too long for its prefix
-    /// is a broken invariant of the caller's, not input.
-    fn add_length_prefixed(&mut self, prefix: usize, f: impl FnOnce(&mut Cbb)) {
+    /// CBB_flush's length check: a child too long for its prefix, which input can make, or a failing child,
+    /// writes nothing and fails.
+    fn add_length_prefixed<B: CbbBody>(
+        &mut self,
+        prefix: usize,
+        f: impl FnOnce(&mut Cbb) -> B,
+    ) -> CbbResult {
         let mut child = Cbb::new();
-        f(&mut child);
+        f(&mut child).into_result()?;
         let len = child.bytes.len();
-        assert!(
-            len < 1usize << (8 * prefix),
-            "a {len}-byte child does not fit a {prefix}-byte length prefix"
-        );
+        if len >= 1usize << (8 * prefix) {
+            return Err(CbbError);
+        }
         self.bytes
             .extend_from_slice(&(len as u32).to_be_bytes()[4 - prefix..]);
         self.bytes.extend_from_slice(&child.bytes);
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Cbb, Cbs};
+    use super::{CBS_ASN1_SEQUENCE, Cbb, CbbError, Cbs};
+
+    /// CBBTest.StickyError's length-prefix half: a child too long for its prefix fails, here leaving the parent
+    /// as it was, and a failing grandchild fails each enclosing add.
+    #[test]
+    fn length_prefix_overflow_fails() {
+        let mut cbb = Cbb::new();
+        cbb.add_u8(7);
+        assert_eq!(
+            cbb.add_u8_length_prefixed(|c| c.add_bytes(&[0; 256])),
+            Err(CbbError)
+        );
+        assert_eq!(
+            cbb.add_u16_length_prefixed(|c| c.add_zeros(1 << 16)),
+            Err(CbbError)
+        );
+        assert_eq!(
+            cbb.add_u24_length_prefixed(|c| c.add_zeros(1 << 24)),
+            Err(CbbError)
+        );
+        assert_eq!(
+            cbb.add_u16_length_prefixed(|c| {
+                c.add_u8(1);
+                c.add_u8_length_prefixed(|c| c.add_bytes(&[0; 256]))
+            }),
+            Err(CbbError)
+        );
+        assert_eq!(
+            cbb.add_asn1(CBS_ASN1_SEQUENCE, |c| c
+                .add_u8_length_prefixed(|c| c.add_zeros(256))),
+            Err(CbbError)
+        );
+        assert_eq!(cbb.into_bytes(), [7]);
+        let mut cbb = Cbb::new();
+        cbb.add_u8_length_prefixed(|c| c.add_bytes(&[0; 255]))
+            .unwrap();
+        cbb.add_u16_length_prefixed(|c| c.add_zeros(0xffff))
+            .unwrap();
+        assert_eq!(cbb.len(), 1 + 255 + 2 + 0xffff);
+    }
 
     /// crypto/bytestring/bytestring_test.cc's CBSTest.ASN1Uint64, its CBB_add_asn1_uint64 half: kASN1Uint64Tests.
     #[test]
@@ -564,9 +649,11 @@ mod tests {
     fn prefixes() {
         let mut c = Cbb::new();
         c.add_u16_length_prefixed(|c| {
-            c.add_u8_length_prefixed(|c| c.add_bytes(b"h2"));
-            c.add_u24_length_prefixed(|c| c.add_u32(0x0102_0304));
-        });
+            c.add_u8_length_prefixed(|c| c.add_bytes(b"h2")).unwrap();
+            c.add_u24_length_prefixed(|c| c.add_u32(0x0102_0304))
+                .unwrap();
+        })
+        .unwrap();
         assert_eq!(c.into_bytes(), [0, 10, 2, b'h', b'2', 0, 0, 4, 1, 2, 3, 4]);
     }
 
@@ -620,12 +707,6 @@ mod tests {
         assert!(!Cbs::new(&[0x08]).is_valid_asn1_bitstring());
     }
 
-    #[test]
-    #[should_panic(expected = "does not fit")]
-    fn overlong_child() {
-        Cbb::new().add_u8_length_prefixed(|c| c.add_zeros(256));
-    }
-
     /// crypto/bytestring/bytestring_test.cc at b780f192, CBBTest.ASN1.
     #[test]
     fn add_asn1() {
@@ -634,15 +715,20 @@ mod tests {
             CBS_ASN1_PRIVATE, CBS_ASN1_SEQUENCE,
         };
         let mut cbb = Cbb::new();
-        cbb.add_asn1(CBS_ASN1_SEQUENCE, |c| c.add_bytes(&[1, 2, 3]));
+        cbb.add_asn1(CBS_ASN1_SEQUENCE, |c| c.add_bytes(&[1, 2, 3]))
+            .unwrap();
         cbb.add_asn1(CBS_ASN1_CONTEXT_SPECIFIC | CBS_ASN1_CONSTRUCTED | 4, |c| {
             c.add_bytes(&[4, 5, 6])
-        });
-        cbb.add_asn1(CBS_ASN1_APPLICATION | 30, |c| c.add_bytes(&[7, 8, 9]));
-        cbb.add_asn1(CBS_ASN1_APPLICATION | 31, |c| c.add_bytes(&[10, 11, 12]));
+        })
+        .unwrap();
+        cbb.add_asn1(CBS_ASN1_APPLICATION | 30, |c| c.add_bytes(&[7, 8, 9]))
+            .unwrap();
+        cbb.add_asn1(CBS_ASN1_APPLICATION | 31, |c| c.add_bytes(&[10, 11, 12]))
+            .unwrap();
         cbb.add_asn1(CBS_ASN1_PRIVATE | CBS_ASN1_CONSTRUCTED | 0x1fff_ffff, |c| {
             c.add_bytes(&[13, 14, 15])
-        });
+        })
+        .unwrap();
         assert_eq!(
             cbb.into_bytes(),
             [
@@ -657,7 +743,8 @@ mod tests {
             (1000, &[0x30, 0x82, 0x03, 0xe8]),
         ] {
             let mut cbb = Cbb::new();
-            cbb.add_asn1(CBS_ASN1_SEQUENCE, |c| c.add_bytes(&test_data[..len]));
+            cbb.add_asn1(CBS_ASN1_SEQUENCE, |c| c.add_bytes(&test_data[..len]))
+                .unwrap();
             let out = cbb.into_bytes();
             assert_eq!(&out[..header.len()], header);
             assert_eq!(&out[header.len()..], &test_data[..len]);
@@ -665,7 +752,8 @@ mod tests {
         let mut cbb = Cbb::new();
         cbb.add_asn1(CBS_ASN1_SEQUENCE, |c| {
             c.add_asn1(CBS_ASN1_SEQUENCE, |c| c.add_bytes(&test_data))
-        });
+        })
+        .unwrap();
         let out = cbb.into_bytes();
         assert_eq!(
             &out[..10],
@@ -702,7 +790,8 @@ mod tests {
                 assert_eq!(child.bytes, output);
                 child.flush_asn1_set_of();
                 assert_eq!(child.bytes, output, "idempotent");
-            });
+            })
+            .unwrap();
             assert_eq!(cbb.into_bytes()[0], 0x31);
         }
         for input in [

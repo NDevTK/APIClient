@@ -576,13 +576,15 @@ fn do_send_client_key_exchange(
             let encrypted = rsa
                 .encrypt(&mut *hs.rng, rsa::Pkcs1v15Encrypt, &pms)
                 .expect("a key of 512 bits or more holds a 48-byte PKCS#1 v1.5 message");
-            body.add_u16_length_prefixed(|c| c.add_bytes(&encrypted));
+            body.add_u16_length_prefixed(|c| c.add_bytes(&encrypted))
+                .expect("a ciphertext under a modulus of at most 16384 bits, the key parser's bound, fits a u16 prefix");
             pms
         }
         KeyExchange::Ecdhe => {
             let group_id = hs.new_session().group_id;
             let (public, secret) = SslKeyShare::encap(group_id, &hs.peer_key, &mut *hs.rng)?;
-            body.add_u8_length_prefixed(|c| c.add_bytes(&public));
+            body.add_u8_length_prefixed(|c| c.add_bytes(&public))
+                .expect("an ECDHE share of a TLS 1.2 group fits a u8 prefix");
             hs.peer_key = Vec::new();
             secret
         }
@@ -1083,7 +1085,8 @@ mod tls12_tests {
             let platform = Platform { aes_hardware: true };
             let mut r = rng();
             let mut clock = crate::ssl::test_clock();
-            let hello = client_hello("server", &context, &config, platform, &mut *r, &mut *clock);
+            let hello = client_hello("server", &context, &config, platform, &mut *r, &mut *clock)
+                .expect("the test's hello fits");
             let (client_random, client_session_id) =
                 (hello.client_random, hello.session_id.clone());
             let transcript = hello.message.clone();
@@ -1125,15 +1128,17 @@ mod tls12_tests {
             self.send(handshake_message(SSL3_MT_SERVER_HELLO, |c| {
                 c.add_u16(TLS1_2_VERSION);
                 c.add_bytes(&random);
-                c.add_u8_length_prefixed(|c| c.add_bytes(session_id));
+                c.add_u8_length_prefixed(|c| c.add_bytes(session_id))
+                    .unwrap();
                 c.add_u16(suite);
                 c.add_u8(0);
                 c.add_u16_length_prefixed(|c| {
                     for (t, body) in extensions {
                         c.add_u16(*t);
-                        c.add_u16_length_prefixed(|c| c.add_bytes(body));
+                        c.add_u16_length_prefixed(|c| c.add_bytes(body)).unwrap();
                     }
-                });
+                })
+                .unwrap();
             }))
         }
 
@@ -1141,7 +1146,7 @@ mod tls12_tests {
             self.send(handshake_message(SSL3_MT_CERTIFICATE, |c| {
                 c.add_u24_length_prefixed(|c| {
                     for cert in chain {
-                        c.add_u24_length_prefixed(|c| c.add_bytes(cert));
+                        c.add_u24_length_prefixed(|c| c.add_bytes(cert)).unwrap();
                     }
                 })
             }))
@@ -1180,7 +1185,8 @@ mod tls12_tests {
             self.send(handshake_message(SSL3_MT_SERVER_KEY_EXCHANGE, |c| {
                 c.add_bytes(&params);
                 c.add_u16(sigalg);
-                c.add_u16_length_prefixed(|c| c.add_bytes(&signature));
+                c.add_u16_length_prefixed(|c| c.add_bytes(&signature))
+                    .unwrap();
             }))
         }
 
@@ -1276,7 +1282,7 @@ mod tls12_tests {
             if let Some(ticket) = ticket {
                 flight = self.send(handshake_message(SSL3_MT_NEW_SESSION_TICKET, |c| {
                     c.add_u32(300);
-                    c.add_u16_length_prefixed(|c| c.add_bytes(ticket));
+                    c.add_u16_length_prefixed(|c| c.add_bytes(ticket)).unwrap();
                 }));
             }
             let mut server_verify = tls1_prf(
@@ -1341,7 +1347,7 @@ mod tls12_tests {
             if let Some(ticket) = ticket {
                 flight = self.send(handshake_message(SSL3_MT_NEW_SESSION_TICKET, |c| {
                     c.add_u32(600);
-                    c.add_u16_length_prefixed(|c| c.add_bytes(ticket));
+                    c.add_u16_length_prefixed(|c| c.add_bytes(ticket)).unwrap();
                 }));
             }
             let (_, mut server) = self.keys(master, suite);
@@ -1405,6 +1411,7 @@ mod tls12_tests {
                 &mut *r,
                 &mut || crate::ssl::TEST_NOW,
             )
+            .expect("the test's hello fits")
         };
         let ticket_of = |message: &[u8]| {
             let i = message
@@ -1948,7 +1955,7 @@ mod tls12_tests {
         let echo = handshake_message(SSL3_MT_SERVER_HELLO, |c| {
             c.add_u16(TLS1_2_VERSION);
             c.add_bytes(&random);
-            c.add_u8_length_prefixed(|c| c.add_bytes(&id));
+            c.add_u8_length_prefixed(|c| c.add_bytes(&id)).unwrap();
             c.add_u16(0xc02f);
             c.add_u8(0);
         });
@@ -2152,9 +2159,10 @@ mod tls12_tests {
     #[test]
     fn certificate_request() {
         let request = handshake_message(SSL3_MT_CERTIFICATE_REQUEST, |c| {
-            c.add_u8_length_prefixed(|c| c.add_u8(1));
-            c.add_u16_length_prefixed(|c| c.add_u16(0x0401));
-            c.add_u16_length_prefixed(|c| c.add_u16_length_prefixed(|c| c.add_bytes(b"CA")));
+            c.add_u8_length_prefixed(|c| c.add_u8(1)).unwrap();
+            c.add_u16_length_prefixed(|c| c.add_u16(0x0401)).unwrap();
+            c.add_u16_length_prefixed(|c| c.add_u16_length_prefixed(|c| c.add_bytes(b"CA")))
+                .unwrap();
         });
         let mut p = Peer::new(false);
         let cert = certificate_der(&rsa_spki(), None);
@@ -2181,7 +2189,8 @@ mod tls12_tests {
             let platform = Platform { aes_hardware: true };
             let mut r = rng();
             let mut clock = crate::ssl::test_clock();
-            let hello = client_hello("server", &context, &config, platform, &mut *r, &mut *clock);
+            let hello = client_hello("server", &context, &config, platform, &mut *r, &mut *clock)
+                .expect("the test's hello fits");
             p.client_random = hello.client_random;
             p.transcript = hello.message.clone();
             let mut ssl =

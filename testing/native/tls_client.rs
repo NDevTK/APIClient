@@ -74,7 +74,8 @@ fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession
             .expect("the clock is after 1970")
             .as_secs()
     });
-    let hello = client_hello(host, &context, &config, platform, &mut rng, &mut *clock);
+    let hello = client_hello(host, &context, &config, platform, &mut rng, &mut *clock)
+        .expect("the host's hello fits its prefixes");
     let client_random = hello.client_random;
     let mut ssl =
         Ssl::connect_with_hello(host, context, config, platform, hello, Box::new(rng), clock);

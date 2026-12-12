@@ -4,7 +4,7 @@
 
 use subtle::ConstantTimeEq;
 
-use super::bytestring::{Cbb, Cbs};
+use super::bytestring::{Cbb, CbbBody, Cbs};
 use super::client_hello::ext;
 use super::extensions::ssl_is_sct_list_valid;
 use super::handshake::{SslExtension, SslHandshake, ssl_parse_extensions};
@@ -38,11 +38,14 @@ fn decode_error() -> SslError {
     SslError::alert(Reason::DECODE_ERROR, SSL_AD_DECODE_ERROR)
 }
 
-/// A handshake message of `msg_type` with `body` (type, 24-bit length, body).
-pub fn handshake_message(msg_type: u8, body: impl FnOnce(&mut Cbb)) -> Vec<u8> {
+/// A handshake message of `msg_type` with `body` (type, 24-bit length, body). Every message the client sends
+/// carries values this codebase sized (its own shares, keys, MACs and configuration), so one too long for its
+/// prefix is a broken invariant.
+pub fn handshake_message<B: CbbBody>(msg_type: u8, body: impl FnOnce(&mut Cbb) -> B) -> Vec<u8> {
     let mut c = Cbb::new();
     c.add_u8(msg_type);
-    c.add_u24_length_prefixed(body);
+    c.add_u24_length_prefixed(body)
+        .expect("a client's own handshake message fits its u24 prefix");
     c.into_bytes()
 }
 
@@ -316,7 +319,7 @@ pub fn tls13_finished_message(hs: &SslHandshake) -> Vec<u8> {
 pub fn tls13_empty_certificate_message() -> Vec<u8> {
     handshake_message(SSL3_MT_CERTIFICATE, |c| {
         c.add_u8(0);
-        c.add_u24_length_prefixed(|_| {});
+        c.add_u24_length_prefixed(|_| {})
     })
 }
 

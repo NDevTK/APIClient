@@ -201,17 +201,20 @@ pub fn normalize_name(name_rdn_sequence: &[u8], errors: &mut CertErrors) -> Opti
                 normalized.push((type_and_value.value_tag, type_and_value.value.to_vec()));
             }
         }
+        // A name too long for ASN.1's lengths fails, as NormalizeName's CBB calls do.
         cbb.add_asn1(CBS_ASN1_SET, |rdn| {
             for (type_and_value, (value_tag, value)) in type_and_values.iter().zip(&normalized) {
                 rdn.add_asn1(CBS_ASN1_SEQUENCE, |atv| {
                     atv.add_asn1(CBS_ASN1_OBJECT, |t| {
                         t.add_bytes(type_and_value.attribute_type)
-                    });
-                    atv.add_asn1(*value_tag, |v| v.add_bytes(value));
-                });
+                    })?;
+                    atv.add_asn1(*value_tag, |v| v.add_bytes(value))
+                })?;
             }
             rdn.flush_asn1_set_of();
-        });
+            Ok(())
+        })
+        .ok()?;
     }
     Some(cbb.into_bytes())
 }

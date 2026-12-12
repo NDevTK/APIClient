@@ -16,9 +16,10 @@ fuzz_target!(|input: &[u8]| {
     if let Some((oid, parameters)) = parse_algorithm_identifier(input) {
         let mut cbb = Cbb::new();
         cbb.add_asn1(CBS_ASN1_SEQUENCE, |seq| {
-            seq.add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(oid));
+            seq.add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(oid)).unwrap();
             seq.add_bytes(parameters);
-        });
+        })
+        .unwrap();
         assert_eq!(cbb.into_bytes(), input);
     }
     if let Some(alg) = parse_signature_algorithm(input) {

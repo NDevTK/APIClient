@@ -5,6 +5,7 @@
 //! Every byte a server sends is input: a record this layer refuses yields an SslError naming the alert BoringSSL
 //! sends for it, and nothing here asserts on those bytes.
 
+use super::bytestring::CbbError;
 use super::ssl_aead_ctx::{OpenError, SslAeadContext, TAG_LEN};
 use super::ssl_config::{TLS1_2_VERSION, TLS1_3_VERSION};
 
@@ -153,6 +154,14 @@ pub struct SslError {
     pub reason: Reason,
     pub alert: Option<u8>,
     pub cause: Option<Reason>,
+}
+
+/// A message too long for a length prefix (CBB_flush's ERR_R_OVERFLOW): the write fails with no alert, as
+/// ssl_write_client_hello's failure does.
+impl From<CbbError> for SslError {
+    fn from(_: CbbError) -> Self {
+        Self::no_alert(Reason::OVERFLOW)
+    }
 }
 
 impl SslError {

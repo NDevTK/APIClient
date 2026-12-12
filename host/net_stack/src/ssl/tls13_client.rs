@@ -174,6 +174,8 @@ fn do_send_second_client_hello(
         config: &hs.config,
         platform: hs.platform,
     };
+    // A server's cookie or ticket too long to carry fails the write, without an alert, as
+    // ssl_write_client_hello's failure does.
     hs.hello.retry(
         &inputs,
         group,
@@ -181,7 +183,7 @@ fn do_send_second_client_hello(
         &hs.transcript,
         &mut *hs.rng,
         &mut *hs.current_time,
-    );
+    )?;
     hs.transcript.update(&hs.hello.message);
     s3.add_message(&hs.hello.message)?;
     hs.tls13_state = Tls13State::ReadServerHello;
@@ -519,7 +521,7 @@ fn do_send_client_encrypted_extensions(
         let msg = handshake_message(SSL3_MT_ENCRYPTED_EXTENSIONS, |c| {
             c.add_u16_length_prefixed(|c| {
                 c.add_u16(ext::APPLICATION_SETTINGS);
-                c.add_u16_length_prefixed(|c| c.add_bytes(&settings));
+                c.add_u16_length_prefixed(|c| c.add_bytes(&settings))
             })
         });
         hs.transcript.update(&msg);

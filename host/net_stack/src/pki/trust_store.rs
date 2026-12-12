@@ -358,6 +358,7 @@ fn create_synthetic_cert(ca_id: &[u8]) -> Option<Arc<ParsedCertificate>> {
     const TAI_ATTR_OID: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0xda, 0x4b, 0x2f, 0x01];
     let ca_id_text = Cbs::new(ca_id).asn1_relative_oid_to_text()?;
     let mut cbb = Cbb::new();
+    // BoringSSL BSSL_CHECKs each of these writes: the one variable part is the CA's ID, configuration.
     cbb.add_asn1(CBS_ASN1_SEQUENCE, |cert| {
         cert.add_asn1(CBS_ASN1_SEQUENCE, |tbs_cert| {
             // version v3, whose enum value is 2.
@@ -366,35 +367,36 @@ fn create_synthetic_cert(ca_id: &[u8]) -> Option<Arc<ParsedCertificate>> {
                 |version| {
                     version.add_asn1_uint64(2);
                 },
-            );
+            )?;
             // serialNumber, signature and issuer.
             tbs_cert.add_asn1_uint64(0);
-            tbs_cert.add_asn1(CBS_ASN1_SEQUENCE, |_| {});
-            tbs_cert.add_asn1(CBS_ASN1_SEQUENCE, |_| {});
+            tbs_cert.add_asn1(CBS_ASN1_SEQUENCE, |_| {})?;
+            tbs_cert.add_asn1(CBS_ASN1_SEQUENCE, |_| {})?;
             tbs_cert.add_asn1(CBS_ASN1_SEQUENCE, |validity| {
                 validity.add_asn1(CBS_ASN1_GENERALIZEDTIME, |t| {
                     t.add_bytes(b"00000101000000Z")
-                });
+                })?;
                 validity.add_asn1(CBS_ASN1_GENERALIZEDTIME, |t| {
                     t.add_bytes(b"99991231235960Z")
-                });
-            });
+                })
+            })?;
             tbs_cert.add_asn1(CBS_ASN1_SEQUENCE, |subject_seq| {
                 subject_seq.add_asn1(CBS_ASN1_SET, |subject_set| {
                     subject_set.add_asn1(CBS_ASN1_SEQUENCE, |subject_log| {
-                        subject_log.add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(TAI_ATTR_OID));
+                        subject_log.add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(TAI_ATTR_OID))?;
                         subject_log
-                            .add_asn1(CBS_ASN1_UTF8STRING, |v| v.add_bytes(ca_id_text.as_bytes()));
-                    });
-                });
-            });
+                            .add_asn1(CBS_ASN1_UTF8STRING, |v| v.add_bytes(ca_id_text.as_bytes()))
+                    })
+                })
+            })?;
             // subjectPublicKeyInfo.
-            tbs_cert.add_asn1(CBS_ASN1_SEQUENCE, |_| {});
-        });
+            tbs_cert.add_asn1(CBS_ASN1_SEQUENCE, |_| {})
+        })?;
         // signatureAlgorithm, and a signature of no bits.
-        cert.add_asn1(CBS_ASN1_SEQUENCE, |_| {});
-        cert.add_asn1(CBS_ASN1_BITSTRING, |signature| signature.add_u8(0));
-    });
+        cert.add_asn1(CBS_ASN1_SEQUENCE, |_| {})?;
+        cert.add_asn1(CBS_ASN1_BITSTRING, |signature| signature.add_u8(0))
+    })
+    .expect("a CA ID's certificate fits ASN.1's four-octet lengths");
     ParsedCertificate::create(
         Arc::from(cbb.into_bytes()),
         &ParseCertificateOptions::default(),

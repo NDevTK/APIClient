@@ -590,7 +590,7 @@ fn connect(
     let is_resume = session.is_some();
     let mut ssl_config = config.config.clone();
     ssl_config.session = session;
-    let ssl = Ssl::connect(
+    let ssl = match Ssl::connect(
         &config.host,
         config.context.clone(),
         ssl_config,
@@ -599,7 +599,11 @@ fn connect(
         },
         Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
         Box::new(|| CLOCK.load(Ordering::Relaxed)),
-    );
+    ) {
+        Ok(ssl) => ssl,
+        // SSL_do_handshake's failure to write the first ClientHello: nothing was sent.
+        Err(e) => return (Err(fail(e)), verify_result),
+    };
     let mut shim = Shim {
         sock,
         ssl,

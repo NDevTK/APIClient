@@ -191,12 +191,10 @@ fn rewrite_with_trailing_data(
         .expect("the header is in the element");
     let contents = element.data();
     let Some(counter) = *rewrite_counter else {
-        out.add_asn1(tag, |c| c.add_bytes(contents));
-        return true;
+        return out.add_asn1(tag, |c| c.add_bytes(contents)).is_ok();
     };
     if tag & CBS_ASN1_CONSTRUCTED == 0 {
-        out.add_asn1(tag, |c| c.add_bytes(contents));
-        return true;
+        return out.add_asn1(tag, |c| c.add_bytes(contents)).is_ok();
     }
     let mut ok = true;
     out.add_asn1(tag, |child| {
@@ -211,8 +209,9 @@ fn rewrite_with_trailing_data(
                 ok = rewrite_with_trailing_data(child, &mut inner, rewrite_counter);
             }
         }
-    });
-    ok
+    })
+    .is_ok()
+        && ok
 }
 
 /// TestDERTrailingData: calls `func` once per constructed element of `input`, in pre-order, with a copy of

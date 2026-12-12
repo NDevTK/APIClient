@@ -114,7 +114,8 @@ pub struct Ssl {
 impl Ssl {
     /// SSL_new and SSL_set_connect_state for a connection to `host`, with its ClientHello built at once
     /// (do_start_connect) from `rng` and `current_time`, which the connection keeps for every later random
-    /// draw and clock read.
+    /// draw and clock read. A host too long for server_name fails as ssl_write_client_hello does, with no
+    /// alert, and no connection is made.
     pub fn connect(
         host: &str,
         context: SslContextConfig,
@@ -122,7 +123,7 @@ impl Ssl {
         platform: Platform,
         mut rng: Box<dyn CryptoRng + Send>,
         mut current_time: CurrentTimeCb,
-    ) -> Self {
+    ) -> Result<Self, SslError> {
         let hello = client_hello(
             host,
             &context,
@@ -130,8 +131,16 @@ impl Ssl {
             platform,
             &mut *rng,
             &mut *current_time,
-        );
-        Self::connect_with_hello(host, context, config, platform, hello, rng, current_time)
+        )?;
+        Ok(Self::connect_with_hello(
+            host,
+            context,
+            config,
+            platform,
+            hello,
+            rng,
+            current_time,
+        ))
     }
 
     /// A connection whose first ClientHello is `hello`, built for this host and configuration.
@@ -352,7 +361,7 @@ impl Ssl {
             platform,
             &self.s3.previous_client_finished,
             &mut *rng,
-        );
+        )?;
         self.s3.begin_renegotiation();
         self.hs = Some(Box::new(SslHandshake::new(
             &host,
@@ -748,7 +757,8 @@ mod tests {
                 c.add_u16(alg);
                 let len = (body.len() as i32 + delta) as u32;
                 c.add_bytes(&len.to_be_bytes()[1..]);
-                c.add_u24_length_prefixed(|c| c.add_bytes(&brotli_stored(&body)));
+                c.add_u24_length_prefixed(|c| c.add_bytes(&brotli_stored(&body)))
+                    .unwrap();
             });
         }
         t.update(ee);
@@ -763,7 +773,8 @@ mod tests {
         }
         let cv = handshake_message(15, |c| {
             c.add_u16(0x0804);
-            c.add_u16_length_prefixed(|c| c.add_bytes(&signature));
+            c.add_u16_length_prefixed(|c| c.add_bytes(&signature))
+                .unwrap();
         });
         t.update(&cv);
         let mut verify = verify_data(Digest::Sha256, &server_hs, &t.get_hash());
@@ -972,6 +983,21 @@ mod tests {
     /// Chrome's own hello through a HelloRetryRequest for P-256 with a cookie: the second ClientHello keeps the
     /// random, session ID and extension order, shares only P-256 with no GREASE share, and echoes the cookie;
     /// then ALPN h2 and ALPS are negotiated, so the client's second flight carries its EncryptedExtensions.
+    /// A host too long for server_name fails SSL_connect's first write with no alert and the overflow reason
+    /// (CBB_flush's ERR_R_OVERFLOW), before anything is sent.
+    #[test]
+    fn connect_refuses_a_hello_too_long() {
+        let refused = Ssl::connect(
+            &"a".repeat(1 << 16),
+            SslContextConfig::chrome(),
+            SslConfig::https(),
+            Platform { aes_hardware: true },
+            rng(),
+            crate::ssl::test_clock(),
+        );
+        assert_eq!(refused.err(), Some(SslError::no_alert(Reason::OVERFLOW)));
+    }
+
     #[test]
     fn hello_retry_request_and_alps() {
         let mut ssl = Ssl::connect(
@@ -981,24 +1007,28 @@ mod tests {
             Platform { aes_hardware: true },
             rng(),
             crate::ssl::test_clock(),
-        );
+        )
+        .expect("the test's hello fits");
         assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::WantRead));
         let ch1 = ssl.take_output()[5..].to_vec();
         let session_id = ch1[4 + 2 + 32 + 1..4 + 2 + 32 + 1 + 32].to_vec();
         let hrr = handshake_message(2, |c| {
             c.add_u16(0x0303);
             c.add_bytes(&crate::ssl::handshake_client::K_HELLO_RETRY_REQUEST);
-            c.add_u8_length_prefixed(|c| c.add_bytes(&session_id));
+            c.add_u8_length_prefixed(|c| c.add_bytes(&session_id))
+                .unwrap();
             c.add_u16(0x1301);
             c.add_u8(0);
             c.add_u16_length_prefixed(|c| {
                 c.add_u16(ext::SUPPORTED_VERSIONS);
-                c.add_u16_length_prefixed(|c| c.add_u16(0x0304));
+                c.add_u16_length_prefixed(|c| c.add_u16(0x0304)).unwrap();
                 c.add_u16(ext::KEY_SHARE);
-                c.add_u16_length_prefixed(|c| c.add_u16(23));
+                c.add_u16_length_prefixed(|c| c.add_u16(23)).unwrap();
                 c.add_u16(ext::COOKIE);
-                c.add_u16_length_prefixed(|c| c.add_u16_length_prefixed(|c| c.add_bytes(b"abc")));
-            });
+                c.add_u16_length_prefixed(|c| c.add_u16_length_prefixed(|c| c.add_bytes(b"abc")))
+                    .unwrap();
+            })
+            .unwrap();
         });
         ssl.provide_input(&record(22, 0x0303, &hrr));
         assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::WantRead));
@@ -1042,18 +1072,22 @@ mod tests {
         let sh = handshake_message(2, |c| {
             c.add_u16(0x0303);
             c.add_bytes(&[7; 32]);
-            c.add_u8_length_prefixed(|c| c.add_bytes(&session_id));
+            c.add_u8_length_prefixed(|c| c.add_bytes(&session_id))
+                .unwrap();
             c.add_u16(0x1301);
             c.add_u8(0);
             c.add_u16_length_prefixed(|c| {
                 c.add_u16(ext::KEY_SHARE);
                 c.add_u16_length_prefixed(|c| {
                     c.add_u16(23);
-                    c.add_u16_length_prefixed(|c| c.add_bytes(server_point.as_bytes()));
-                });
+                    c.add_u16_length_prefixed(|c| c.add_bytes(server_point.as_bytes()))
+                        .unwrap();
+                })
+                .unwrap();
                 c.add_u16(ext::SUPPORTED_VERSIONS);
-                c.add_u16_length_prefixed(|c| c.add_u16(0x0304));
-            });
+                c.add_u16_length_prefixed(|c| c.add_u16(0x0304)).unwrap();
+            })
+            .unwrap();
         });
         let mut t = SslTranscript::new();
         t.update(&ch1);
@@ -1067,15 +1101,17 @@ mod tests {
                 c.add_u16(ext::ALPN);
                 c.add_u16_length_prefixed(|c| {
                     c.add_u16_length_prefixed(|c| c.add_u8_length_prefixed(|c| c.add_bytes(b"h2")))
-                });
+                })
+                .unwrap();
                 c.add_u16(ext::APPLICATION_SETTINGS);
-                c.add_u16_length_prefixed(|c| c.add_bytes(b"server settings"));
+                c.add_u16_length_prefixed(|c| c.add_bytes(b"server settings"))
+                    .unwrap();
             })
         });
         let client_ee = handshake_message(8, |c| {
             c.add_u16_length_prefixed(|c| {
                 c.add_u16(ext::APPLICATION_SETTINGS);
-                c.add_u16_length_prefixed(|_| {});
+                c.add_u16_length_prefixed(|_| {}).unwrap();
             })
         });
         let flight = server_flight(t, &shared.raw_secret_bytes()[..], &ee, &client_ee);
@@ -1105,22 +1141,25 @@ mod tests {
                 Platform { aes_hardware: true },
                 rng(),
                 crate::ssl::test_clock(),
-            );
+            )
+            .expect("the test's hello fits");
             ssl.do_handshake_trusting().unwrap();
             let ch1 = ssl.take_output()[5..].to_vec();
             let session_id = ch1[4 + 2 + 32 + 1..4 + 2 + 32 + 1 + 32].to_vec();
             let hrr = handshake_message(2, |c| {
                 c.add_u16(0x0303);
                 c.add_bytes(&crate::ssl::handshake_client::K_HELLO_RETRY_REQUEST);
-                c.add_u8_length_prefixed(|c| c.add_bytes(&session_id));
+                c.add_u8_length_prefixed(|c| c.add_bytes(&session_id))
+                    .unwrap();
                 c.add_u16(0x1301);
                 c.add_u8(0);
                 c.add_u16_length_prefixed(|c| {
                     c.add_u16(ext::SUPPORTED_VERSIONS);
-                    c.add_u16_length_prefixed(|c| c.add_u16(0x0304));
+                    c.add_u16_length_prefixed(|c| c.add_u16(0x0304)).unwrap();
                     c.add_u16(ext::KEY_SHARE);
-                    c.add_u16_length_prefixed(|c| c.add_u16(group));
-                });
+                    c.add_u16_length_prefixed(|c| c.add_u16(group)).unwrap();
+                })
+                .unwrap();
             });
             ssl.provide_input(&record(22, 0x0303, &hrr));
             if second {

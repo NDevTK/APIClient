@@ -33,7 +33,8 @@ fn main() {
     for _ in 0..count {
         let hello = client_hello(&args[1], &context, &config, platform, &mut rng, &mut || {
             unreachable!("no session is offered, so no clock is read")
-        });
+        })
+        .expect("the host's hello fits its prefixes");
         let mut s = TcpStream::connect(("127.0.0.1", port)).expect("the capture endpoint accepts");
         let mut records = Ssl3State::new();
         records

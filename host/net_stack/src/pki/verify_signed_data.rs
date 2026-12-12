@@ -8,6 +8,7 @@ use super::parse_values::BitString;
 use super::signature_algorithm::SignatureAlgorithm;
 use crate::ssl::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_INTEGER, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb,
+    CbbResult,
 };
 use crate::ssl::ssl_privkey::{
     Md, PeerKey, PointConversion, evp_digest_verify, ssl_parse_peer_subject_public_key_info,
@@ -52,14 +53,14 @@ pub fn parse_public_key(public_key_spki: &[u8]) -> Option<PublicKey> {
 }
 
 /// A DER INTEGER of the big-endian magnitude `v`, trimmed and with a leading zero when its high bit is set.
-fn add_unsigned_integer(cbb: &mut Cbb, v: &[u8]) {
+fn add_unsigned_integer(cbb: &mut Cbb, v: &[u8]) -> CbbResult {
     let v = &v[v.iter().position(|&b| b != 0).unwrap_or(v.len())..];
     cbb.add_asn1(CBS_ASN1_INTEGER, |i| {
         if v.first().is_none_or(|&b| b & 0x80 != 0) {
             i.add_u8(0);
         }
         i.add_bytes(v);
-    });
+    })
 }
 
 /// EVP_marshal_public_key: the key as a DER SubjectPublicKeyInfo, an EC point in the form it was parsed in.
@@ -78,10 +79,12 @@ pub fn marshal_public_key(key: &PublicKey) -> Vec<u8> {
     let (oid, curve, key_bytes): (&[u8], Option<&[u8]>, Vec<u8>) = match &key.0 {
         PeerKey::Rsa(rsa) => {
             let mut rsa_public_key = Cbb::new();
-            rsa_public_key.add_asn1(CBS_ASN1_SEQUENCE, |seq| {
-                add_unsigned_integer(seq, &rsa.n_bytes());
-                add_unsigned_integer(seq, &rsa.e_bytes());
-            });
+            rsa_public_key
+                .add_asn1(CBS_ASN1_SEQUENCE, |seq| {
+                    add_unsigned_integer(seq, &rsa.n_bytes())?;
+                    add_unsigned_integer(seq, &rsa.e_bytes())
+                })
+                .expect("a parsed RSA key re-marshals within ASN.1's four-octet lengths");
             (OID_RSA_ENCRYPTION, None, rsa_public_key.into_bytes())
         }
         PeerKey::EcP256(k, form) => (
@@ -107,18 +110,19 @@ pub fn marshal_public_key(key: &PublicKey) -> Vec<u8> {
     let mut cbb = Cbb::new();
     cbb.add_asn1(CBS_ASN1_SEQUENCE, |spki| {
         spki.add_asn1(CBS_ASN1_SEQUENCE, |algorithm| {
-            algorithm.add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(oid));
+            algorithm.add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(oid))?;
             match (oid, curve) {
                 (OID_RSA_ENCRYPTION, _) => algorithm.add_asn1(CBS_ASN1_NULL, |_| {}),
                 (_, Some(curve)) => algorithm.add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(curve)),
-                _ => {}
+                _ => Ok(()),
             }
-        });
+        })?;
         spki.add_asn1(CBS_ASN1_BITSTRING, |bits| {
             bits.add_u8(0);
             bits.add_bytes(&key_bytes);
-        });
-    });
+        })
+    })
+    .expect("a parsed key re-marshals within ASN.1's four-octet lengths");
     cbb.into_bytes()
 }
 

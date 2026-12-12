@@ -17,8 +17,9 @@ fuzz_target!(|input: &[u8]| {
     let mut cbb = Cbb::new();
     cbb.add_asn1(CBS_ASN1_SEQUENCE, |seq| {
         for oid in &eku_oids {
-            seq.add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(oid));
+            seq.add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(oid)).unwrap();
         }
-    });
+    })
+    .unwrap();
     assert_eq!(cbb.into_bytes(), input);
 });

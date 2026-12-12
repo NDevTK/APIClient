@@ -36,7 +36,8 @@ fn established() -> (Ssl, SslAeadContext) {
     let platform = Platform { aes_hardware: true };
     let mut rng = FixedRng(fixed_rng::SEED);
     let mut clock = fixed_clock::fixed_clock();
-    let hello = client_hello("server", &context, &config, platform, &mut rng, &mut *clock);
+    let hello = client_hello("server", &context, &config, platform, &mut rng, &mut *clock)
+        .expect("the target's hello fits");
     let client_random = hello.client_random;
     let mut ssl = Ssl::connect_with_hello(
         "server",
