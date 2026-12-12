@@ -2835,6 +2835,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
 #include "fixture/sbxnavigate.h"
+#include "fixture/sbxhash.h"
 #include "fixture/deepnest.h"
 #include "fixture/contain.h"
 #include "fixture/cqunits.h"
@@ -3908,6 +3909,7 @@ TF_DOCS[] = {
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
     { "sbxnavigate", HTML_SBXNAVIGATE },
+    { "sbxhash", HTML_SBXHASH },
     { "deepnest", HTML_DEEPNEST },
     { "contain", HTML_CONTAIN },
     { "cqunits", HTML_CQUNITS },
@@ -24389,7 +24391,7 @@ TF_UNIT void probes_imgorient(const char *js, Probe *tab, int *n) {
 TF_UNIT void probes_sbxnavigate(const char *js, Probe *tab, int *n) {
     static const char *const want[][2] = {
         { "sib2", "sib2" }, { "top", "null" }, { "sib", "null" }, { "link", "clicked" }, { "tlact", "clicked" },
-        { "sibdoc", "kept" }, { "loc", "SecurityError" }, { "hash", "SecurityError" },
+        { "sibdoc", "kept" }, { "loc", "SecurityError" },
     };
     const char *why = NULL;
     int tt = 1;
@@ -24409,6 +24411,23 @@ TF_UNIT void probes_sbxnavigate(const char *js, Probe *tab, int *n) {
     fold_row(&tt, &why, param_value_count_of(js, "/api/sbxnav", "sibp", "sib") == 0,
              "an open(u, 'sib') from the allow-popups frame answered the sibling frame §7.4.2.4 refuses it");
     const Probe rows[] = { { "sandboxed-navigation", tt, "/api/sbxnav", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, 1);
+}
+
+/* The rows of the `sbxhash` document (fixture/sbxhash.h): Chrome 155.0.8059.84 throws SecurityError for the
+   sandboxed frame's `top.location.hash = x` and leaves the top-level document's URL without a fragment. */
+TF_UNIT void probes_sbxhash(const char *js, Probe *tab, int *n) {
+    const char *why = NULL;
+    int tt = 1;
+
+    fold_row(&tt, &why, !!strstr(js, "\"/api/sbxhash"),
+             "NOT REACHED: there is no /api/sbxhash record, so the frame's script never reported");
+    fold_row(&tt, &why, param_value_only_observed(js, "/api/sbxhash", "hash", "SecurityError"),
+             "the sandboxed frame's top.location.hash did not throw SecurityError on the observed run, as Chrome 155 "
+             "does (§7.4.2.2 step 6 before step 15)");
+    fold_row(&tt, &why, param_value_only_observed(js, "/api/sbxhash", "top", "none"),
+             "the top-level document's URL gained a fragment the sandboxed frame was refused");
+    const Probe rows[] = { { "sandboxed-fragment-navigation", tt, "/api/sbxhash", SESS_EXPLORE, why } };
     probes_append(tab, n, rows, 1);
 }
 
@@ -41544,6 +41563,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_imgorient);
     PROBES_DOC(probes_sbxscripts);
     PROBES_DOC(probes_sbxnavigate);
+    PROBES_DOC(probes_sbxhash);
     PROBES_DOC(probes_deepnest);
     PROBES_DOC(probes_contain);
     PROBES_DOC(probes_cqunits);
