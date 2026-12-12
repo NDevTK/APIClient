@@ -51696,7 +51696,8 @@ static size_t tf_bitmap_red(const DisplayList *dl)
     return red;
 }
 /* A paint of the fixture's active document with absolutely positioned, border-box `div`s appended to its body,
-   each `<div style=STYLE>` nested in the box before it when its style starts with `>`, and holding the text
+   each `<div style=STYLE>` nested, when its style starts with k `>`s, in the latest box nested k - 1 deep, and
+   styled verbatim (not positioned) when the `>`s are followed by `=`, and holding the text
    after a `|` in it, inside an `<a href>` when that text starts with `a:`; the first box is a white
    backdrop over 400x300 CSS pixels, so a sample reads the boxes over white as Chrome's screenshot of the same
    boxes does. Rasterized at one device pixel per CSS pixel into `out`, 400x300; the boxes are removed again. */
@@ -51706,7 +51707,8 @@ static void tf_paint_boxes(JSContext *ctx, lxb_html_document_t *dom, const char 
     lxb_dom_document_t *d = lxb_dom_interface_document(dom);
     lxb_dom_element_t *root = lxb_dom_document_element(d);
     lxb_dom_element_t *body = lxb_dom_interface_element(lxb_html_document_body_element(dom));
-    lxb_dom_element_t *box[16], *backdrop;
+    lxb_dom_element_t *box[24], *backdrop;
+    size_t depth[24];
     DisplayList dl;
     DisplayListRasterCount count;
     BoxPaintCensus census;
@@ -51722,16 +51724,25 @@ static void tf_paint_boxes(JSContext *ctx, lxb_html_document_t *dom, const char 
                                   strlen(BACKDROP));
     dom_cow_append_baseline(lxb_dom_interface_node(body), lxb_dom_interface_node(backdrop));
     for (i = 0; i < n; i++) {
-        bool nested = style[i][0] == '>';
+        size_t nested = strspn(style[i], ">"), k;
+        bool verbatim = style[i][nested] == '=';
+        lxb_dom_element_t *parent = body;
+        const char *from = style[i] + nested + verbatim;
 
-        CHECK(!nested || i > 0, "a paint selftest nested its first box in nothing");
-        const char *bar = strchr(style[i], '|');
-        int len = bar != NULL ? (int)(bar - style[i]) - nested : (int)strlen(style[i] + nested);
+        for (k = i; nested > 0 && k-- > 0;)
+            if (depth[k] == nested - 1) {
+                parent = box[k];
+                break;
+            }
+        CHECK(nested == 0 || parent != body, "a paint selftest nested a box in no box one level up");
+        depth[i] = nested;
+        const char *bar = strchr(from, '|');
+        int len = bar != NULL ? (int)(bar - from) : (int)strlen(from);
 
-        snprintf(css, sizeof css, "position:absolute;box-sizing:border-box;%.*s", len, style[i] + nested);
+        snprintf(css, sizeof css, "%s%.*s", verbatim ? "" : "position:absolute;box-sizing:border-box;", len, from);
         box[i] = document_create_element_html(d, "div", 3);
         lxb_dom_element_set_attribute(box[i], (const lxb_char_t *)"style", 5, (const lxb_char_t *)css, strlen(css));
-        dom_cow_append_baseline(lxb_dom_interface_node(nested ? box[i - 1] : body), lxb_dom_interface_node(box[i]));
+        dom_cow_append_baseline(lxb_dom_interface_node(parent), lxb_dom_interface_node(box[i]));
         if (bar != NULL) {
             bool link = strncmp(bar + 1, "a:", 2) == 0;
             const char *text = bar + 1 + (link ? 2 : 0);
@@ -51753,7 +51764,7 @@ static void tf_paint_boxes(JSContext *ctx, lxb_html_document_t *dom, const char 
     display_list_init(&dl);
     ok = tf_box_paint(ctx, root, &dl, &census);
     for (i = n; i-- > 0;)
-        if (style[i][0] != '>') dom_cow_discard_baseline(lxb_dom_interface_node(box[i]));
+        if (depth[i] == 0) dom_cow_discard_baseline(lxb_dom_interface_node(box[i]));
     dom_cow_discard_baseline(lxb_dom_interface_node(backdrop));
     CHECK(ok, "a paint of the fixture document with boxes appended stopped short");
     raster_surface_init(out, 400, 300);
@@ -52119,6 +52130,53 @@ TF_UNIT void box_paint_bgsize_selftest(JSContext *ctx, lxb_html_document_t *dom)
 
     tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
     tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "BGSIZE");
+    raster_surface_free(&s);
+}
+
+/* A positioned or stacking-context table cell painted at its own layer (core/paint/paint_order.c's
+   po_takes_step_2): a `position: relative` cell over its sibling cell's overflow, a `z-index: 1; opacity: .5` one
+   blended over it, a `z-index: -1` one under its table's background, an `opacity: .5` one, and a relative cell's
+   border. Chrome for Testing 155.0.8059.84 gives every sample (paint12-chrome/cellsc2-chrome155.png and .txt in
+   the lane scratchpad, over paint7-pages/paint12-cellsc2.html, the same boxes). */
+TF_UNIT void box_paint_cell_context_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;display:table;border-spacing:0",
+        ">=display:table-cell;width:50px;height:40px",
+        ">>=width:100px;height:20px;background:#ff0000;margin-right:-50px",
+        ">=display:table-cell;width:50px;height:40px;position:relative;background:#0000ff",
+        "left:130px;top:10px;display:table;border-spacing:0",
+        ">=display:table-cell;width:50px;height:40px",
+        ">>=width:100px;height:20px;background:#ff0000;margin-right:-50px",
+        ">=display:table-cell;width:50px;height:40px;position:relative;z-index:1;opacity:.5;background:#0000ff",
+        "left:250px;top:10px;display:table;border-spacing:0;background:#00ff00",
+        ">=display:table-cell;width:50px;height:40px",
+        ">=display:table-cell;width:50px;height:40px;position:relative;z-index:-1;background:#0000ff",
+        "left:10px;top:110px;display:table;border-spacing:0",
+        ">=display:table-cell;width:50px;height:40px",
+        ">>=width:100px;height:20px;background:#ff0000;margin-right:-50px",
+        ">=display:table-cell;width:50px;height:40px;opacity:.5;background:#0000ff",
+        "left:130px;top:110px;display:table;border-spacing:0",
+        ">=display:table-cell;width:50px;height:40px;position:relative;background:#0000ff;border:5px solid #000000",
+        ">=display:table-cell;width:50px;height:40px",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 75, 20, 0x0000ff, "CSS 2.1 §9.9.1: a relative cell's background is not laid over a sibling's overflow" },
+        { 75, 40, 0x0000ff, "a relative cell's background is not painted" },
+        { 195, 20, 0x7f0080, "css-color-4 §3.3: a z-index cell at opacity .5 is not blended over the overflow" },
+        { 195, 40, 0x7f7fff, "css-color-4 §3.3: a z-index cell at opacity .5 is not blended over white" },
+        { 315, 30, 0x00ff00, "CSS 2.1 §E.2: a z-index -1 cell is painted over its table's background" },
+        { 275, 30, 0x00ff00, "the table's background is not painted" },
+        { 75, 120, 0x7f0080, "css-color-4 §3.3: an opacity cell is not blended over a sibling's overflow" },
+        { 75, 140, 0x7f7fff, "css-color-4 §3.3: an opacity cell is painted twice, or not blended" },
+        { 132, 112, 0x000000, "a relative cell's border is not painted at its own layer" },
+        { 150, 135, 0x0000ff, "a relative cell's background is not painted inside its border" },
+        { 200, 130, 0xffffff, "a cell beside a relative cell paints a background it does not have" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "CELLCONTEXT");
     raster_surface_free(&s);
 }
 
@@ -58247,6 +58305,7 @@ int main(int argc, char **argv) {
     box_paint_svg_selftest(ctx, dom);
     box_paint_bgclip_selftest(ctx, dom);
     box_paint_bgsize_selftest(ctx, dom);
+    box_paint_cell_context_selftest(ctx, dom);
     box_paint_overline_selftest(ctx, dom);
     box_paint_line_through_selftest(ctx, dom);
     font_matching_language_selftest();

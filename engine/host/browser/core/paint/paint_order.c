@@ -289,45 +289,23 @@ static void po_sort_by_level(PoList *l)
    step 7.2.1, as one of the boxes in a line box, and step 6 is what CSS 2.1 §E.2 gives it for its own descendants. So
    the answer here is exactly "is it block-level", and the two arms differ only in the SUB-LIST that follows,
    which is the visitor's.
-   A TABLE-INTERNAL BOX MATCHES NEITHER ARM EITHER AND IS NOT THE SAME CASE, so it crashes. CSS 2.1 places a
-   cell's, a row's and a row group's background in CSS 2.1 §17.5.1 "Table layers and transparency"'s six levels —
-   which CSS 2.1 §E.2's own table arm restates — and those levels are a sub-list of the TABLE's step 2 or step 4 offer,
-   not a step of their own. A positioned table-internal box forms a stacking context all the same, and CSS 2.1
-   states no painting order for the case at any section: it is a box whose background CSS 2.1 §17.5.1 puts inside its
-   table's sequence while CSS 2.1 §9.9.1 puts the box itself outside it. Guessing either way would double-paint the
-   background or drop it. */
+   A positioned or stacking-context table CELL takes the block arm: its background and border are laid at its own
+   layer's step 2, and CSS 2.1 §E.2's table arm skips it (`po_table_level`), so it is offered once. CSS 2.1 states
+   no order for the case (§17.5.1 puts a cell's background inside its table's sequence while §9.9.1 takes the box
+   out of it); Chrome for Testing 155.0.8059.84 paints it so (lane scratchpad paint12-chrome/cellsc2-chrome155,
+   box_paint_cell_context_selftest's samples): a `position: relative` cell over a sibling's overflow, a `z-index:
+   -1` cell under its table's background, and an `opacity` cell blended as a group. A row, a row group, a column
+   or a column group in a positioned layer still crashes: its background is CSS 2.1 §17.5.1's geometry over the
+   cells it spans, which this engine does not paint (box_paint.h's residual). */
 static bool po_takes_step_2(lxb_dom_element_t *ce)
 {
     char nbuf[160];
     TableBoxKind kind = table_box_kind(css_computed_display(ce));
 
-    DCHECKF(!table_box_kind_is_internal(kind),
-            "%s: a TABLE-INTERNAL box forms a stacking context, and CSS 2.1 states no painting order for one. "
-            "CSS 2.1 §E.2's step 2 has two arms — a block equivalent, or a block level table — and a row, a row group, "
-            "a column, a column group or a cell is neither; what places such a box's background is CSS 2.1 §17.5.1 "
-            "\"Table layers and transparency\", whose six levels are a SUB-LIST of the table's own step 2 or "
-            "step 4 offer rather than a step, so the box's background sits inside a sequence its box has just "
-            "been taken out of. A guess here either paints the background twice or never offers it at all. "
-            "WHERE THE RESOLUTION IS, AND WHAT THIS CRASH USED TO SAY IT WAS: it used to send its reader to "
-            "css-tables-3 as the place the interaction between a positioned table-internal box and "
-            "CSS 2.1 §17.5.1's layers is stated, and that is not in the document. MEASURED on the fetched "
-            "Editor's Draft: the word stacking occurs ZERO times in it and the phrase painting order ZERO "
-            "times, and css-tables-3 §5.1 \"Paint order of cells\" is one sentence about DOM order that says "
-            "nothing about positioning. What css-tables-3 does state DISSOLVES the interaction instead of "
-            "ordering it. css-tables-3 §5.3.2 \"Drawing cell backgrounds\" moves four of the six levels OFF "
-            "those boxes and onto the CELL — \"In addition to its own background, table-cell boxes also "
-            "render the backgrounds of the table-track and table-track-group boxes in which they belong\" — "
-            "so no row, row group, column or column group has an offer of its own for CSS 2.1 §9.9.1 to take "
-            "away; and css-tables-3 §3.6.1 \"Overrides applying in all modes\" independently ignores `z-index` "
-            "on a table-track and table-track-group box outright. A positioned table-CELL is the one member "
-            "that survives, and it survives WHOLE, because under that reading the cell carries all five "
-            "non-table levels itself. SO THE RESOLUTION IS REAL AND TAKING IT IS A DECISION AND NOT A LOOKUP: "
-            "css-tables-3 is a Working Draft whose own status section says it is inappropriate to cite as "
-            "other than a work in progress, and the CSS Snapshot — the document CSS 2.1's own boilerplate "
-            "points at for a list of the specifications that replace its sections — names no Tables module at "
-            "all. So css-tables-3 §5.3.2 would be a work in progress replacing the Official Definition of CSS "
-            "for every table on every page. BUILD it deliberately, with that trade stated, or leave this "
-            "crash standing",
+    DCHECKF(!table_box_kind_is_internal(kind) || kind == TABLE_BOX_CELL,
+            "%s: a table row, row group, column or column group in a positioned layer paints its background over "
+            "the cells it spans (CSS 2.1 §17.5.1), which is not built. Build the four intermediate layers' "
+            "geometry (box_paint.h's residual), then this box's offer of it at its own layer",
             box_subject(ce, nbuf, sizeof nbuf));
     return !po_is_inline_level(ce);
 }
