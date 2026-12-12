@@ -6,11 +6,14 @@ name = "apiclient-net-stack"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+build = "../build_revision.rs"
 
 [lib]
 path = "src/lib.rs"
 
 [dependencies]
+# check.h's regimes: dfail! records a release run's crossing of an unbuilt capability.
+apiclient-check.workspace = true
 # The CSPRNG every handshake draws from (client random, GREASE, extension permutation, key shares).
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"

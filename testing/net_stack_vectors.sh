@@ -20,4 +20,6 @@ while read -r digest path; do
   echo "$digest  $dir/$path" | sha256sum -c --quiet -
 done < "$here/net_stack_vectors.sha256"
 cd "$here/../host"
+APICLIENT_REVISION="$(node ../engine/native_host.mjs --revision)"
+export APICLIENT_REVISION
 NET_STACK_VECTORS="$dir" cargo test --locked --release -p apiclient-net-stack -- --ignored --nocapture vectors::

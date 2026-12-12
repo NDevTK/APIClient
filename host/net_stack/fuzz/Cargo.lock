@@ -53,11 +53,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "apiclient-check"
+version = "0.0.0"
+
+[[package]]
 name = "apiclient-net-stack"
 version = "0.0.0"
 dependencies = [
  "aes",
  "aes-gcm",
+ "apiclient-check",
  "brotli-decompressor",
  "chacha20poly1305",
  "ecdsa",

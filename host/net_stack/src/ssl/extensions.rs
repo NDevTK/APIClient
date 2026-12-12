@@ -480,7 +480,7 @@ fn parse_serverhello(
         | ClientCertType
         | ServerCertType
         | ServerPadding => {
-            debug_assert!(false, "{e:?} is never sent, so never answered");
+            apiclient_check::dfail!(&format!("{e:?} is never sent, so never answered"));
             Err(unexpected())
         }
     }

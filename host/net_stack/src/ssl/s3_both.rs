@@ -59,8 +59,7 @@ impl Ssl3State {
     pub(super) fn can_accept_handshake_data(&self) -> Result<(), SslError> {
         match parse_message(&self.hs_buf) {
             Ok(_) => {
-                debug_assert!(
-                    false,
+                apiclient_check::dfail!(
                     "a whole handshake message is consumed before the next record is read"
                 );
                 Err(SslError::alert(

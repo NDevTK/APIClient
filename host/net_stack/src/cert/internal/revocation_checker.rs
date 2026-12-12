@@ -3,8 +3,9 @@
 //!
 //! Named residual. Not covered: the stapled OCSP response, which needs pki/ocsp.cc, and online OCSP and CRL
 //! checking, which needs CertNetFetcher's requests through the zone. Next diff: ocsp.rs and the zone fetcher
-//! (design step 7). Absence shows as a dev build failing its debug assertion, and a release build refusing
-//! the path with the error below, wherever a server staples OCSP or the flags ask for revocation checking.
+//! (design step 7). Absence shows as this file's dfail! sites: a dev build fails, and a release build records
+//! a gap and refuses the path with the error below, wherever a server staples OCSP or the flags ask for revocation
+//! checking.
 
 use sha2::{Digest, Sha256};
 
@@ -43,18 +44,16 @@ fn check_cert_revocation(
     has_issuer: bool,
     cert_errors: &mut crate::pki::cert_errors::CertErrors,
 ) -> bool {
-    // DFAIL, a capability not built: the crate has no release gap record, so release refuses the path.
+    // A capability not built: release records the crossing and refuses the path.
     if !stapled_ocsp_response.is_empty() && has_issuer {
-        debug_assert!(
-            false,
+        apiclient_check::dfail!(
             "stapled OCSP is not built: port pki/ocsp.cc's CheckOCSP and read the server's stapled response with it"
         );
         cert_errors.add_error(&REVOCATION_CHECK_NOT_BUILT);
         return false;
     }
     if policy.check_revocation {
-        debug_assert!(
-            false,
+        apiclient_check::dfail!(
             "online revocation checking is not built: build CertNetFetcher's OCSP and CRL fetches through the zone"
         );
         cert_errors.add_error(&REVOCATION_CHECK_NOT_BUILT);
