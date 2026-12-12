@@ -35,6 +35,8 @@ pub enum Owed {
     HostReply {
         req: u32,
         how: &'static str,
+        /// The grants the reply's sends relied on (solver/recipe.h's grants text).
+        grants: String,
         reach: &'static [u8],
         meta: String,
         body: Option<Vec<u8>>,
@@ -50,6 +52,8 @@ pub enum Owed {
     Provide {
         line: Box<PendingLine>,
         how: &'static str,
+        /// The grants the reply's sends relied on (solver/recipe.h's grants text).
+        grants: String,
         reach: &'static [u8],
         record: String,
         body: Option<Vec<u8>>,
@@ -68,10 +72,18 @@ impl Owed {
             Owed::HostReply {
                 req,
                 how,
+                grants,
                 reach,
                 meta,
                 body,
-            } => inst.qjs_host_reply(req, how.as_bytes(), reach, meta.as_bytes(), body.as_deref()),
+            } => inst.qjs_host_reply(
+                req,
+                how.as_bytes(),
+                grants.as_bytes(),
+                reach,
+                meta.as_bytes(),
+                body.as_deref(),
+            ),
             Owed::HostAnswer { req, answer } => {
                 inst.qjs_host_answer(req, answer.as_bytes(), 0, None)
             }
@@ -81,12 +93,14 @@ impl Owed {
             Owed::Provide {
                 line,
                 how,
+                grants,
                 reach,
                 record,
                 body,
             } => inst.qjs_provide(
                 &crate::pay::identity(&line),
                 how.as_bytes(),
+                grants.as_bytes(),
                 reach,
                 record.as_bytes(),
                 body.as_deref(),
@@ -438,13 +452,14 @@ pub fn answered(
         }
         // A record with no body is the network error, which the engine delivers as §7.4.5's `null` (or XHR
         // §3.5.6's handle errors) and which leaves no response to hold.
-        Outcome::NetworkError { how, why } => {
+        Outcome::NetworkError { how, why, grants } => {
             say(req, verb, url, "network-error", &why);
             let meta =
                 serde_json::json!({"status": 0, "statusText": "", "headers": [], "urlList": [url]});
             return Owed::HostReply {
                 req,
                 how,
+                grants,
                 reach,
                 meta: meta.to_string(),
                 body: None,
@@ -471,9 +486,11 @@ pub fn answered(
             how: response.how,
             reach,
             meta: response.record_json(),
+            grants: response.grants,
             body: Some(response.body),
         };
     };
+    let grants = response.grants.clone();
     let response = HeldResponse {
         instance: at,
         address: url.to_owned(),
@@ -526,6 +543,7 @@ pub fn answered(
     Owed::HostReply {
         req,
         how,
+        grants,
         reach,
         meta: meta.to_string(),
         body: Some(body),

@@ -7,6 +7,7 @@
 #include "check.h"
 #include "solver/recipe.h"
 #include "solver/reclaim.h"
+#include "solver/reply_record.h"   /* reply_grants_well_formed, the grammar of an `R` entry's grants */
 #include "solver/solve.h"
 
 /* The kinds in recipe order, the one table the writer's order and the reader's refusal both read. */
@@ -72,7 +73,7 @@ void recipe_free(Recipe *r) {
     for (int i = 0; i < r->nreply; i++) {
         RecipeReply *p = &r->reply[i];
         free(p->method); free(p->mode); free(p->policy); free(p->referrer); free(p->url); free(p->credentials);
-        free(p->text); free(p->type); free(p->sniffed); free(p->urls); free(p->headers);
+        free(p->text); free(p->type); free(p->sniffed); free(p->urls); free(p->headers); free(p->grants);
     }
     free(r->reply);
     for (int i = 0; i < r->nenv; i++) { free(r->env[i].api); free(r->env[i].value); }
@@ -192,6 +193,8 @@ void recipe_add_reply(Recipe *r, const RecipeReply *rep) {
     p->text = recipe_strdup(rep->text); p->type = recipe_strdup(rep->type);
     p->sniffed = recipe_strdup(rep->sniffed); p->urls = recipe_strdup(rep->urls);
     p->headers = recipe_strdup(rep->headers);
+    p->grants = recipe_strdup(rep->grants);
+    DCHECK(reply_grants_well_formed(rep->grants), "a recorded reply's grants text is not the zone's grammar");
     DCHECK((rep->status < 0) == !*rep->digest && (rep->status < 0) == !*rep->type && (rep->status < 0) == !*rep->urls &&
            (rep->status >= 0 || (!*rep->headers && !*rep->text && !*rep->sniffed)),
            "a recorded reply states a body digest, a type or a URL list without a status, or a network error with a "
@@ -391,6 +394,7 @@ char *recipe_write(const Recipe *r, size_t *len) {
             put_str(&w, p[i].text); put_str(&w, p[i].type); put_str(&w, p[i].sniffed); put_str(&w, p[i].urls);
             put_str(&w, p[i].headers);
             put_str(&w, p[i].digest);
+            put_str(&w, p[i].grants);
             put_end(&w);
         }
         free(p);
@@ -651,6 +655,9 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
             if (*digest && !is_hex(digest, 64)) { free(digest); REFUSE("a reply's body digest is not SHA-256 hex"); }
             memcpy(p->digest, digest, strlen(digest) + 1);
             free(digest);
+            LIT(p->grants);
+            if (!reply_grants_well_formed(p->grants))
+                REFUSE("a reply's grants are not origin and signal=value lines in canonical order");
             if ((p->status < 0) != !*p->digest || (p->status < 0) != !*p->urls ||
                 (p->status < 0 && (*p->headers || *p->text || *p->type || *p->sniffed)))
                 REFUSE("a reply states a body without a status, or a network error with a part of a response");

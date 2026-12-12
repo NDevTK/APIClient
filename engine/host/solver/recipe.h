@@ -7,7 +7,7 @@
  * that order, so two writes of one recipe are byte-equal and no two byte strings read as one recipe.
  *
  *     recipe  = magic entry*
- *     magic   = "apiclient-recipe/2" "\n"
+ *     magic   = "apiclient-recipe/3" "\n"
  *     entry   = kind field* "\n"         kinds appear in the order of RecipeKind below
  *     field   = length ":" octets        a literal: `length` in decimal without a leading zero, then that many
  *                                        octets, none of them NUL
@@ -19,7 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define RECIPE_MAGIC "apiclient-recipe/2\n"
+#define RECIPE_MAGIC "apiclient-recipe/3\n"
 /* The slot class of the witness marker: a recipe states the witness by its class, never by a marker, so its
    digest is the same for every session that fills it. */
 #define RECIPE_SLOT_WITNESS 'w'
@@ -67,13 +67,16 @@ typedef enum {
        delivered source) is no entry, so a PoC is a recipe with no `Q` entry. */
     RECIPE_ANSWER = 'Q',
     /* R method mode policy referrer url credentials body occurrence status text type sniffed urls headers
-       digest: a reply the fired path consumed, by its request's identity (solver/reply_record.h's
+       digest grants: a reply the fired path consumed, by its request's identity (solver/reply_record.h's
        ReplyRecordKey, the request body by its SHA-256 in hex or an empty field for a null body) and the
        occurrence of that identity on the path (0 for its first answer); then the response as the host handed it
        (core/fetch/fetch.h's fetch_reply_new) — its status in decimal, its status message, its filtered type
        (`basic`, `cors` or `opaque`), the host's computed type, its URL list joined by `\n`, its header list as
        `name: value\r\n` lines in list order, and its body by the SHA-256 in hex of its octets, which a body
-       store keeps by that digest — with every response field empty for a network error. */
+       store keeps by that digest — with every response field empty for a network error; last, the egress grants
+       the sends that produced it relied on (solver/reply_record.h's grants text: per grant, the widened origin
+       and its `signal=value` pairs), empty for none. A replay answered from a record sends nothing, so the
+       divergence rule does not read them: they state the table a live send of the request needs. */
     RECIPE_REPLY = 'R',
     /* E api call value: an environment value the fired path read, by its API's name and the call's number in
        decimal, then the value (solver/env_record.h's spelling of each); a re-fire adopts it before it runs. */
@@ -114,6 +117,7 @@ typedef struct {
     char *text, *type, *sniffed, *urls;   /* status message, filtered type, computed type, URL list; "" for a network error */
     char *headers;    /* "" for a network error */
     char digest[65];  /* the response body's SHA-256 in hex, "" for a network error */
+    char *grants;     /* the grants text, "" for none */
 } RecipeReply;
 
 /* A recipe as values. Every string is owned and NUL-free; `chain` and `head` are NULL for none. */

@@ -219,11 +219,19 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         Call::Provide {
             identity: id,
             how,
+            grants,
             reach,
             reply,
             body,
         } => {
-            inst.qjs_provide(&identity(&id), &how, &reach, &reply, body.as_deref());
+            inst.qjs_provide(
+                &identity(&id),
+                &how,
+                &grants,
+                &reach,
+                &reply,
+                body.as_deref(),
+            );
             Event::Unit
         }
         Call::Decline { line, reason } => {
@@ -237,11 +245,12 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         Call::HostReply {
             req,
             how,
+            grants,
             reach,
             reply,
             body,
         } => {
-            inst.qjs_host_reply(req, &how, &reach, &reply, body.as_deref());
+            inst.qjs_host_reply(req, &how, &grants, &reach, &reply, body.as_deref());
             Event::Unit
         }
         Call::HostAnswer {

@@ -394,8 +394,8 @@ async function child(docPath, schedName) {
       /* This host mints every answer itself, for its one document, the session's own. */
       try { M.ccall("qjs_provide", "void",
                     ["number", "number", "number", "number", "number", "number", "number", "number", "number",
-                     "number", "number", "number", "number"],
-                    [...id.map(cs), cs("answered-locally"), cs("observed"), cs(JSON.stringify(reply)), p,
+                     "number", "number", "number", "number", "number"],
+                    [...id.map(cs), cs("answered-locally"), cs(""), cs("observed"), cs(JSON.stringify(reply)), p,
                      b.length]); }
       finally { M._free(p); }
     };

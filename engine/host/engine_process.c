@@ -616,15 +616,16 @@ int engine_process_main(void)
             break;
         }
         case K_PROVIDE: {
-            char *id[IDENTITY], *how, *reach, *reply, *body;
+            char *id[IDENTITY], *how, *grants, *reach, *reply, *body;
             unsigned len;
 
             take_identity(&c, id);
             how = take_str(&c, "how");
+            grants = take_str(&c, "grants");
             reach = take_str(&c, "reach");
             reply = take_str(&c, "reply record");
             body = take_body(&c, &len, "reply body");
-            qjs_provide(id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7], how, reach, reply, body, len);
+            qjs_provide(id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7], how, grants, reach, reply, body, len);
             answer_unit();
             break;
         }
@@ -638,10 +639,10 @@ int engine_process_main(void)
         case K_SURFACE: answer_string(qjs_surface(), "qjs_surface"); break;
         case K_HOST_REPLY: {
             unsigned req = take_req(&c), len;
-            char *how = take_str(&c, "how"), *reach = take_str(&c, "reach"), *reply = take_str(&c, "reply record");
-            char *body = take_body(&c, &len, "reply body");
+            char *how = take_str(&c, "how"), *grants = take_str(&c, "grants"), *reach = take_str(&c, "reach");
+            char *reply = take_str(&c, "reply record"), *body = take_body(&c, &len, "reply body");
 
-            qjs_host_reply(req, how, reach, reply, body, len);
+            qjs_host_reply(req, how, grants, reach, reply, body, len);
             answer_unit();
             break;
         }

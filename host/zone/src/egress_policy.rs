@@ -461,6 +461,32 @@ impl Decision {
     pub fn may_leave(&self) -> bool {
         self.answerer != Answerer::Record && !matches!(self.admitted, Admission::Refused(_))
     }
+
+    /// The grant a widened admission relied on, as solver/recipe.h's grant line: the origin whose row admitted
+    /// it, then a `signal=value` pair for each gating signal's value the act holds, sorted by signal name, so a
+    /// recipe names a grant by what it permits and never by the table's layout. None for a default arm or a
+    /// refusal, which rely on no grant.
+    pub fn relied_grant(&self) -> Option<String> {
+        let Admission::Widened(origin) = &self.admitted else {
+            return None;
+        };
+        let mut pairs: Vec<(&str, &str)> = ALL_SIGNALS
+            .into_iter()
+            .filter(|&s| SIGNALS[s as usize].gates)
+            .map(|s| {
+                (
+                    signal_name(s),
+                    signal_value_name(s, self.vector[s as usize]),
+                )
+            })
+            .collect();
+        pairs.sort_unstable();
+        let mut line = origin.clone();
+        for (s, v) in pairs {
+            line.push_str(&format!(" {s}={v}"));
+        }
+        Some(line)
+    }
 }
 
 fn signal_named(name: &str) -> Option<usize> {
@@ -1059,6 +1085,19 @@ mod tests {
         assert_eq!(
             decided(&zone, &forced).admitted,
             Admission::Widened(ORIGIN.to_owned())
+        );
+        assert_eq!(
+            decided(&zone, &forced).relied_grant().as_deref(),
+            Some(
+                "https://app.test actor=page bytes=concrete cookies=yes destination=value \
+                 doc-reach=observed header-authority=unknown lineage=unknown method=GET \
+                 provenance=forced reaches=another-party url-authority=unknown witness=unpinned"
+            ),
+            "a widened admission names its origin and every gating value it held, by signal name"
+        );
+        assert_eq!(
+            decided(&zone, &own_act(Role::Person, "")).relied_grant(),
+            None
         );
         assert!(!decided(&zone, &own_act(Role::Solving, "")).may_leave());
         assert_eq!(

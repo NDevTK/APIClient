@@ -207,16 +207,16 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, residue, arriv
     /* This host mints every answer itself, for a document it opened as the session's own. */
     try { M.ccall('qjs_provide', 'void',
                   ['number','number','number','number','number','number','number','number','number','number',
-                   'number','number','number'],
-                  [...id.map(cs), cs('answered-locally'), cs('observed'), cs(JSON.stringify(reply)), p, n]); }
+                   'number','number','number','number'],
+                  [...id.map(cs), cs('answered-locally'), cs(''), cs('observed'), cs(JSON.stringify(reply)), p, n]); }
     finally { M._free(p); }
   };
   /* A network send's answer (qjs_host_reply): the reply record and its bytes, which the engine records under the
      request's identity. This host serves out of memory, so its word is `answered-locally`. */
   const reply = (id, meta, body) => {
     const [p, n] = bs(body);
-    try { M.ccall('qjs_host_reply', 'void', ['number','number','number','number','number','number'],
-                  [id, cs('answered-locally'), cs('observed'), cs(JSON.stringify(meta)), p, n]); }
+    try { M.ccall('qjs_host_reply', 'void', ['number','number','number','number','number','number','number'],
+                  [id, cs('answered-locally'), cs(''), cs('observed'), cs(JSON.stringify(meta)), p, n]); }
     finally { M._free(p); }
   };
   /* A `null` body is an answer that carries no bytes (a provision's), passed as (NULL, 0). */

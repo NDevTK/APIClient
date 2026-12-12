@@ -570,6 +570,7 @@ impl EngineProcess {
         &mut self,
         id: &RequestIdentity<'_>,
         how: &[u8],
+        grants: &[u8],
         reach: &[u8],
         reply: &[u8],
         body: Option<&[u8]>,
@@ -577,6 +578,7 @@ impl EngineProcess {
         self.unit_call(Call::Provide {
             identity: owned(id),
             how: how.to_vec(),
+            grants: grants.to_vec(),
             reach: reach.to_vec(),
             reply: reply.to_vec(),
             body: body.map(<[u8]>::to_vec),
@@ -594,6 +596,7 @@ impl EngineProcess {
         &mut self,
         req: u32,
         how: &[u8],
+        grants: &[u8],
         reach: &[u8],
         reply: &[u8],
         body: Option<&[u8]>,
@@ -601,6 +604,7 @@ impl EngineProcess {
         self.unit_call(Call::HostReply {
             req,
             how: how.to_vec(),
+            grants: grants.to_vec(),
             reach: reach.to_vec(),
             reply: reply.to_vec(),
             body: body.map(<[u8]>::to_vec),

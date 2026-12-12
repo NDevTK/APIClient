@@ -2309,8 +2309,8 @@ QJS_EXPORT const char *qjs_request(const char *method, const char *mode, const c
 
 QJS_EXPORT void qjs_provide(const char *method, const char *mode, const char *referrer_policy,
                             const char *referrer, const char *headers, const char *request_body,
-                            const char *occurrence, const char *url, const char *how, const char *reach,
-                            const char *reply, const char *body, unsigned body_len)
+                            const char *occurrence, const char *url, const char *how, const char *grants,
+                            const char *reach, const char *reply, const char *body, unsigned body_len)
 {
     PendRequestKey key = { method, mode, referrer_policy, referrer, headers, request_body, occurrence, url };
 
@@ -2328,7 +2328,7 @@ QJS_EXPORT void qjs_provide(const char *method, const char *mode, const char *re
         JSValue v = engine_reply_record(g_ctx, reply, (const uint8_t *)body, (size_t)body_len);
         /* A reply for a pair with no outstanding park is asserted by engine_provide: the zone answers only what
            it was handed, and a handed request stays outstanding until its answer or refusal. */
-        (void)engine_provide(g_ctx, &key, how, reach, v);
+        (void)engine_provide(g_ctx, &key, how, grants, reach, v);
         JS_FreeValue(g_ctx, v);
     }
 }
@@ -2435,23 +2435,24 @@ QJS_EXPORT void qjs_host_answer(unsigned req, const char *json, unsigned complet
 }
 
 /* The answer to a rendezvous that is a network send (XHR §3.5.6's fetch): the reply record as JSON with its bytes
-   beside it, as qjs_host_answer's, and `how` and `reach`, the two statements qjs_provide's reply carries, which the
-   engine records the reply under (solver/engine.h's engine_host_reply). */
-QJS_EXPORT void qjs_host_reply(unsigned req, const char *how, const char *reach, const char *json, const char *body,
-                               unsigned body_len)
+   beside it, as qjs_host_answer's, and `how`, `grants` and `reach`, the statements qjs_provide's reply carries,
+   which the engine records the reply under (solver/engine.h's engine_host_reply). */
+QJS_EXPORT void qjs_host_reply(unsigned req, const char *how, const char *grants, const char *reach, const char *json,
+                               const char *body, unsigned body_len)
 {
     JSValue v;
 
     DCHECK(g_begun, "a send's answer was provided to an engine that never ran");
-    DCHECK(how != NULL && reach != NULL && json != NULL && (body != NULL || body_len == 0),
-           "a send's answer arrived without its `how`, its `reach` or its record, or with a length and no bytes");
+    DCHECK(how != NULL && grants != NULL && reach != NULL && json != NULL && (body != NULL || body_len == 0),
+           "a send's answer arrived without its `how`, its `grants`, its `reach` or its record, or with a length "
+           "and no bytes");
     engine_rest_arm();
     v = JS_ParseJSON(g_ctx, json, strlen(json), "<host-reply>");
     DCHECK(JS_IsObject(v), "a send's answer is not a reply record — the zone answers XHR §3.5.6's fetch with one, "
                            "whose body is absent for the network error");
     if (body && JS_IsObject(v)) fetch_reply_set_body(g_ctx, v, (const uint8_t *)body, (size_t)body_len);
     engine_rest_disarm();
-    engine_host_reply(g_ctx, (uint32_t)req, how, reach, v);
+    engine_host_reply(g_ctx, (uint32_t)req, how, grants, reach, v);
     JS_FreeValue(g_ctx, v);
 }
 

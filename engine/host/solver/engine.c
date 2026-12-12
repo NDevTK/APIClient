@@ -2358,7 +2358,7 @@ static void host_send_key_free(ReplyRecordKey *k) {
    trail. A record whose body is null is the network error (XHR §3.5.6 "The send() method" leaves the response
    one) and is recorded as JS_NULL, as engine_provide records one. */
 static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, const char *how,
-                              const char *reach, JSValueConst value) {
+                              const char *grants, const char *reach, JSValueConst value) {
     JSValue rb;
     ReplyRecordKey k;
     uint64_t id;
@@ -2377,7 +2377,7 @@ static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, co
     }
     id = reply_record_add(ctx, &k, engine_asker_name(p), engine_provenance_of_token(reach),
                           (int)pending_get_int(p, PEND_PROV), (int)pending_get_int(p, PEND_DRIVEN),
-                          reply_how_of_token(how), JS_IsNull(rb) || JS_IsUndefined(rb) ? JS_NULL : value);
+                          reply_how_of_token(how), grants, JS_IsNull(rb) || JS_IsUndefined(rb) ? JS_NULL : value);
     pending_set_int(p, PEND_REPLY_ID, (int64_t)id);
     JS_FreeValue(ctx, rb);
     host_send_key_free(&k);
@@ -2407,18 +2407,19 @@ static int host_answer_is_peer(JSContext *ctx, const char *op, JSValueConst valu
 #endif
 
 static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
-                       int completion, int source, const char *how, const char *reach);
+                       int completion, int source, const char *how, const char *grants, const char *reach);
 
 int engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
                        int completion, int source) {
-    return host_answer(ctx, req, world, marks, value, completion, source, NULL, NULL);
+    return host_answer(ctx, req, world, marks, value, completion, source, NULL, NULL, NULL);
 }
 
-int engine_host_reply(JSContext *ctx, uint32_t req, const char *how, const char *reach, JSValueConst value) {
+int engine_host_reply(JSContext *ctx, uint32_t req, const char *how, const char *grants, const char *reach,
+                      JSValueConst value) {
     JSValue rb;
     int network_error;
 
-    DCHECK(how != NULL && reach != NULL, "a send's answer states no `how` or no `reach`");
+    DCHECK(how != NULL && grants != NULL && reach != NULL, "a send's answer states no `how`, `grants` or `reach`");
     DCHECK(JS_IsObject(value), "a send's answer is not a reply record");
     /* A record with no body is Fetch §2.2.6's network error, which host_reply_record stores as JS_NULL, so the
        asking machine takes the value a replay of this answer delivers: JS_NULL, which §7.4.5's load reads as
@@ -2427,11 +2428,11 @@ int engine_host_reply(JSContext *ctx, uint32_t req, const char *how, const char 
     network_error = JS_IsNull(rb) || JS_IsUndefined(rb);
     JS_FreeValue(ctx, rb);
     return host_answer(ctx, req, NULL, NULL, network_error ? JS_NULL : value, ENGINE_COMPLETION_NORMAL,
-                       ENGINE_ANSWER_HOST, how, reach);
+                       ENGINE_ANSWER_HOST, how, grants, reach);
 }
 
 static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
-                       int completion, int source, const char *how, const char *reach) {
+                       int completion, int source, const char *how, const char *grants, const char *reach) {
     int extra = 0, fixed = 0, refused = 0;
     StepUnit verdict;
     /* The record of the network send this answer was written onto, once it has been (a pointer, compared only). */
@@ -2533,7 +2534,7 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
                             "through engine_host_reply, which states how it was produced, and no other answer "
                             "does (op `%.40s`)", op);
 #endif
-                    if (how) host_reply_record(ctx, p, op, how, reach, value);
+                    if (how) host_reply_record(ctx, p, op, how, grants, reach, value);
                     JS_FreeCString(ctx, op);
                     JS_FreeValue(ctx, ov);
                 }
@@ -5473,15 +5474,15 @@ JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *bod
    promise with a GET's reply, the mode (Fetch §2.2.5's request mode) because the trusted zone answers a `cors`
    request and a `no-cors` one to the same address differently, and the referrer pair because two referrers are
    two requests to the server. Returns how many entries it filled. */
-int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, const char *reach,
+int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, const char *grants, const char *reach,
                    JSValueConst value) {
     const char *method = key->method, *mode = key->mode, *referrer_policy = key->referrer_policy;
     const char *referrer = key->referrer, *url = key->url;
     PendIndexNode *node;
     int n = 0, i, m;
     PendRecs filled = PEND_RECS_INIT;   /* the records this reply fills, held for the wake that follows them */
-    /* The zone's two statements about its answer, through the mappings that own the words; both are fatal on
-       an absent or undefined one. */
+    /* The zone's statements about its answer, through the mappings that own the words; each is fatal on an
+       absent or undefined one, the grants text here, since a streamed head records nothing yet. */
     ReplyHow reply_how = reply_how_of_token(how);
     int reply_reach = engine_provenance_of_token(reach);
     /* The record this answer becomes (solver/reply_record.h): its id, stamped on every park it fills, and the
@@ -5495,6 +5496,8 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
        yet", which the tail refuses to hand on. */
     int reply_prov = -1;
     int reply_driven = -1;   /* the same join for the drive mark: `undriven` if any record's flow was not a drive */
+    CHECK(reply_grants_well_formed(grants), "engine: a reply was provided with a grants text that is not origin "
+                                            "and signal=value lines in canonical order");
     DCHECK(url != NULL, "a body was provided for no URL");
     /* What the host sends back must be what the join emitted: an absent method is a host not converted to the
        pair (the JS bridge's `Provide` carries one), and an address in the method's place is that host with its
@@ -5698,7 +5701,8 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
         uint64_t got;
 
         rec_key.credentials = fetch_credentials_token(rec_cred);
-        got = reply_record_add(ctx, &rec_key, rec_askers, reply_reach, reply_prov, reply_driven, reply_how, value);
+        got = reply_record_add(ctx, &rec_key, rec_askers, reply_reach, reply_prov, reply_driven, reply_how, grants,
+                               value);
         DCHECKF(got == rec_id,
                 "a reply was recorded under the id %llu and its parks were stamped %llu — the store issues ids "
                 "in arrival order and nothing records between the stamp and the add",

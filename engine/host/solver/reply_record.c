@@ -28,6 +28,53 @@ ReplyHow reply_how_of_token(const char *token) {
                 "answered-locally and unknown — the zone is writing another vocabulary", token);
 }
 
+/* One word of a grant line: at least one printable ASCII octet other than the space and `stop`; answers the octet
+   after it, or NULL for an empty word. */
+static const char *grant_word(const char *s, char stop) {
+    const char *w = s;
+
+    while (*s > ' ' && *s < 0x7f && *s != stop) s++;
+    return s > w ? s : NULL;
+}
+
+/* Whether the `an` octets at `a` sort strictly before the `bn` octets at `b`. */
+static int octets_before(const char *a, size_t an, const char *b, size_t bn) {
+    int c = memcmp(a, b, an < bn ? an : bn);
+
+    return c < 0 || (c == 0 && an < bn);
+}
+
+int reply_grants_well_formed(const char *text) {
+    const char *line = text, *prev = NULL;
+    size_t prev_n = 0;
+
+    if (!text) return 0;
+    if (!*text) return 1;
+    for (;;) {
+        const char *s = grant_word(line, '\0'), *name = NULL;
+        size_t name_n = 0;
+
+        if (!s || *s != ' ') return 0;
+        while (*s == ' ') {
+            const char *eq = grant_word(s + 1, '='), *end;
+            size_t n;
+
+            end = eq && *eq == '=' ? grant_word(eq + 1, '=') : NULL;
+            if (!end || (*end != ' ' && *end != '\n' && *end != '\0')) return 0;
+            n = (size_t)(eq - s - 1);
+            if (name && !octets_before(name, name_n, s + 1, n)) return 0;
+            name = s + 1;
+            name_n = n;
+            s = end;
+        }
+        if (prev && !octets_before(prev, prev_n, line, (size_t)(s - line))) return 0;
+        prev = line;
+        prev_n = (size_t)(s - line);
+        if (!*s) return 1;
+        line = s + 1;
+    }
+}
+
 void reply_record_key_body(ReplyRecordKey *k, const uint8_t *body, size_t n) {
     SecureHash h;
 
@@ -65,6 +112,7 @@ struct ReplyRecord {
     char *askers;
     int reach, prov, driven;
     ReplyHow how;
+    char *grants;
     JSValue reply;
 };
 
@@ -144,7 +192,7 @@ static char *reply_copy(const char *s) {
 }
 
 uint64_t reply_record_add(JSContext *ctx, const ReplyRecordKey *k, const char *askers, int reach, int prov,
-                          int driven, ReplyHow how, JSValueConst reply) {
+                          int driven, ReplyHow how, const char *grants, JSValueConst reply) {
     ReplyKeyNode *node;
     ReplyRecord *r;
     uint32_t h;
@@ -157,6 +205,9 @@ uint64_t reply_record_add(JSContext *ctx, const ReplyRecordKey *k, const char *a
     DCHECK(JS_IsObject(reply) || JS_IsNull(reply),
            "a reply was recorded that is neither the host's record nor the network error");
     (void)reply_how_token(how);
+    CHECK(reply_grants_well_formed(grants),
+          "engine: a reply was recorded with a grants text that is not origin and signal=value lines in canonical "
+          "order — the zone is writing another grammar");
     h = reply_key_hash(k);
     node = reply_node_find(k, h);
     if (!node) {
@@ -186,6 +237,7 @@ uint64_t reply_record_add(JSContext *ctx, const ReplyRecordKey *k, const char *a
     r->prov = prov;
     r->driven = driven;
     r->how = how;
+    r->grants = reply_copy(grants);
     r->reply = JS_DupValue(ctx, reply);
     if (node->n == node->cap) {
         node->cap = node->cap ? node->cap * 2 : 2;
@@ -235,6 +287,7 @@ int         reply_record_reach(const ReplyRecord *r)  { return r->reach; }
 int         reply_record_prov(const ReplyRecord *r)   { return r->prov; }
 int         reply_record_driven(const ReplyRecord *r) { return r->driven; }
 ReplyHow    reply_record_how(const ReplyRecord *r)    { return r->how; }
+const char *reply_record_grants(const ReplyRecord *r) { return r->grants; }
 JSValue     reply_record_reply(JSContext *ctx, const ReplyRecord *r) { return JS_DupValue(ctx, r->reply); }
 void reply_record_key(const ReplyRecord *r, ReplyRecordKey *k) {
     const ReplyKeyNode *n = r->key;
@@ -324,6 +377,7 @@ void reply_record_reset(JSContext *ctx) {
     for (uint64_t i = 0; i < g_recs_n; i++) {
         JS_FreeValue(ctx, g_recs[i]->reply);
         free(g_recs[i]->askers);
+        free(g_recs[i]->grants);
         free(g_recs[i]);
     }
     for (uint32_t i = 0; i < g_key_buckets; i++)

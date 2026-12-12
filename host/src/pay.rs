@@ -280,6 +280,7 @@ pub fn pay_line(
         return Ok(Paying::Now(Owed::Provide {
             line: Box::new(p),
             how: "answered-locally",
+            grants: String::new(),
             reach,
             record: "null".to_owned(),
             body: None,
@@ -331,11 +332,12 @@ pub fn paid(m: Payment, outcome: Outcome) -> Owed {
                 reason: token,
             }
         }
-        Outcome::NetworkError { how, why } => {
+        Outcome::NetworkError { how, why, grants } => {
             say(&p, "network-error", &why);
             Owed::Provide {
                 line: p,
                 how,
+                grants,
                 reach,
                 record: "null".to_owned(),
                 body: None,
@@ -358,6 +360,7 @@ pub fn paid(m: Payment, outcome: Outcome) -> Owed {
                 how: r.how,
                 reach,
                 record: r.record_json(),
+                grants: r.grants,
                 body: Some(r.body),
             }
         }

@@ -112,13 +112,20 @@ pub struct Response {
     pub computed_type: String,
     /// solver/reply_record.h's word for how the zone produced it: `sent`, or `answered-locally` from a record.
     pub how: &'static str,
+    /// The grants its sends relied on (`Fetch::grants_text`).
+    pub grants: String,
 }
 
 /// How a fetch ended. `Declined` is the zone's own refusal, its token in solver/pending_index.h's
-/// PEND_DECLINE_RULES vocabulary; `NetworkError` is Fetch's network error, with whether the request left.
+/// PEND_DECLINE_RULES vocabulary; `NetworkError` is Fetch's network error, with whether the request left and the
+/// grants the sends it made relied on.
 pub enum Outcome {
     Declined(String),
-    NetworkError { how: &'static str, why: String },
+    NetworkError {
+        how: &'static str,
+        why: String,
+        grants: String,
+    },
     Response(Response),
 }
 
@@ -129,11 +136,13 @@ enum Stop {
     NetworkError { how: &'static str, why: String },
 }
 
-impl From<Stop> for Outcome {
-    fn from(s: Stop) -> Outcome {
-        match s {
+impl Stop {
+    /// The outcome the stop ends its fetch with, a network error stating `grants`, the grants the fetch's sends
+    /// relied on.
+    fn outcome(self, grants: String) -> Outcome {
+        match self {
             Stop::Declined(t) => Outcome::Declined(t),
-            Stop::NetworkError { how, why } => Outcome::NetworkError { how, why },
+            Stop::NetworkError { how, why } => Outcome::NetworkError { how, why, grants },
         }
     }
 }
@@ -281,12 +290,13 @@ struct Act {
     credentialed: bool,
 }
 
-/// One exchange of a hop: its act, who answers it (the egress decision's answerer), the decision's refusal, the
-/// HTTP cache key and the network partition it is sent in.
+/// One exchange of a hop: its act, who answers it (the egress decision's answerer), the decision's refusal or the
+/// grant it admitted the act by, the HTTP cache key and the network partition it is sent in.
 struct Exchange {
     act: Act,
     answerer: Answerer,
     refusal: Option<Refusal>,
+    grant: Option<String>,
     key: Option<Key>,
     partition: String,
     hop: usize,
@@ -569,6 +579,8 @@ struct Hop {
     body_length: Option<usize>,
     answerer: Answerer,
     refusal: Option<Refusal>,
+    /// The grant the egress decision admitted the actual request by, where a widening admitted it.
+    grant: Option<String>,
     key: Option<Key>,
     /// The preflight's answerer, where §4.4 asks one.
     preflight_answerer: Option<Answerer>,
@@ -592,10 +604,18 @@ struct Fetch {
     /// `sent` once a hop of it left for another party, `answered-locally` while every hop was answered from
     /// the HTTP cache or an observed answer's record.
     how: &'static str,
+    /// The grant lines (Decision::relied_grant) of every send it issued and of the send that produced every
+    /// record it was answered from.
+    grants: BTreeSet<String>,
     hop: Option<Hop>,
 }
 
 impl Fetch {
+    /// solver/recipe.h's grants text: its grant lines in byte order, joined by `\n`; empty for none.
+    fn grants_text(&self) -> String {
+        self.grants.iter().cloned().collect::<Vec<_>>().join("\n")
+    }
+
     fn hop(&self) -> &Hop {
         self.hop
             .as_ref()
@@ -692,9 +712,9 @@ pub struct ZoneFetch {
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
-    /// Every act that was sent, or answered from the observed world's HTTP cache, with whose act it was and the
-    /// newest answer it was given; the person's answer is kept over the tool's.
-    answers: HashMap<Act, (Answerer, Answer)>,
+    /// Every act that was sent, or answered from the observed world's HTTP cache, with whose act it was, the
+    /// newest answer it was given and the grant that send relied on; the person's answer is kept over the tool's.
+    answers: HashMap<Act, (Answerer, Answer, Option<String>)>,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
     /// Every request solving worlds asked that the egress decision refused, one per identity, in the order each
@@ -784,6 +804,7 @@ impl ZoneFetch {
                 Outcome::NetworkError {
                     how: "answered-locally",
                     why,
+                    grants: String::new(),
                 },
             ));
             return id;
@@ -800,6 +821,7 @@ impl ZoneFetch {
                 Outcome::NetworkError {
                     how: "answered-locally",
                     why,
+                    grants: String::new(),
                 },
             ));
             return id;
@@ -833,6 +855,7 @@ impl ZoneFetch {
             policy: r.referrer_policy,
             tainting: Tainting::Basic,
             how: "answered-locally",
+            grants: BTreeSet::new(),
             hop: None,
             r,
         };
@@ -933,10 +956,6 @@ impl ZoneFetch {
 
     /// The person confirmed permitting `permits` at `origin` on the zone's own surface: each is added to the
     /// live policy, and the table is written to the profile before another question reads it.
-    /// Named residual. Not covered: a recipe's record of the grants its sends relied on, which are host state a
-    /// flow reads. Next diff hands a widened send's admitting origin and values with its reply (qjs_provide) and
-    /// writes them on the recipe's `R` entry (solver/recipe.h). Absence shows as a recipe whose reply left by a
-    /// widening naming no grant, so a replay under a table without it is not told it rests on one.
     pub fn confirmed(&mut self, origin: &str, permits: &[(&'static str, &'static str)]) {
         for &(s, v) in permits {
             self.policy.permit(origin, s, v, true);
@@ -1158,29 +1177,46 @@ impl ZoneFetch {
         }
     }
 
-    /// `a`, the answer to exchange `x`, kept as `x`'s act's record: the person's replaces any, and the tool's is
-    /// kept only where no answer is.
+    /// `a`, the answer to exchange `x`, kept as `x`'s act's record with the grant its send relied on: the
+    /// person's replaces any, and the tool's is kept only where no answer is.
     fn keep_answer(&mut self, x: &Exchange, a: &Answer) {
         debug_assert!(
             x.answerer != Answerer::Record,
             "a re-execution's act was sent; the person's record answers it and it never leaves"
         );
+        debug_assert!(
+            x.answerer == Answerer::Tool || x.grant.is_none(),
+            "the person's act was admitted by a widening; a default arm admits every act of the person's instance"
+        );
         match self.answers.get(&x.act) {
-            Some((Answerer::Person, _)) if x.answerer != Answerer::Person => {}
+            Some((Answerer::Person, ..)) if x.answerer != Answerer::Person => {}
             _ => {
-                self.answers.insert(x.act.clone(), (x.answerer, a.clone()));
+                self.answers
+                    .insert(x.act.clone(), (x.answerer, a.clone(), x.grant.clone()));
             }
         }
     }
 
-    /// The record that answers exchange `x`, the tool's or a re-execution, if one does: the person's answer to its
-    /// act answers both, and the tool's own answer answers only the tool.
-    fn recorded_for(&self, x: &Exchange) -> Option<Answer> {
+    /// The record that answers exchange `x`, the tool's or a re-execution, if one does, with the grant the send
+    /// that produced it relied on: the person's answer to its act answers both, and the tool's own answer answers
+    /// only the tool.
+    fn recorded_for(&self, x: &Exchange) -> Option<(Answer, Option<String>)> {
         match self.answers.get(&x.act) {
-            Some((by, a)) if *by == Answerer::Person || x.answerer == Answerer::Tool => {
-                Some(a.clone())
+            Some((by, a, g)) if *by == Answerer::Person || x.answerer == Answerer::Tool => {
+                Some((a.clone(), g.clone()))
             }
             Some(_) | None => None,
+        }
+    }
+
+    /// Fetch `id` relied on `grant`, where a grant admitted the send of one of its exchanges.
+    fn relied(&mut self, id: FetchId, grant: Option<&String>) {
+        if let Some(g) = grant {
+            self.fetches
+                .get_mut(&id)
+                .expect("an exchange of a fetch being made relied on a grant")
+                .grants
+                .insert(g.clone());
         }
     }
 
@@ -1236,7 +1272,8 @@ impl ZoneFetch {
     /// alone, the observed world's cache neither read nor written.
     fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, x: Exchange) {
         if x.answerer != Answerer::Person {
-            if let Some(a) = self.recorded_for(&x) {
+            if let Some((a, grant)) = self.recorded_for(&x) {
+                self.relied(id, grant.as_ref());
                 return self.answered(net, id, leg, Ok((a, None)));
             }
             if self.sends.values().any(|o| {
@@ -1354,6 +1391,7 @@ impl ZoneFetch {
             serde_json::json!({"method": sent.method, "url": sent.url, "hop": x.hop,
                                "weight": sent.priority_weight, "headers": listed})
         );
+        self.relied(id, x.grant.as_ref());
         match net.issue(&x.partition, &sent) {
             Ok(send) => {
                 self.sends.insert(
@@ -1381,7 +1419,7 @@ impl ZoneFetch {
     ) {
         let (answer, network) = match result {
             Ok(a) => a,
-            Err(s) => return self.end(id, s.into()),
+            Err(s) => return self.end(id, s),
         };
         let mut f = self
             .fetches
@@ -1393,7 +1431,10 @@ impl ZoneFetch {
                     self.fetches.insert(id, f);
                     self.actual(net, id);
                 }
-                Err(s) => self.finished.push((id, s.into())),
+                Err(s) => {
+                    let outcome = s.outcome(f.grants_text());
+                    self.finished.push((id, outcome));
+                }
             },
             Leg::Actual => match self.after_actual(&mut f, answer, network) {
                 Next::Hop => {
@@ -1405,9 +1446,13 @@ impl ZoneFetch {
         }
     }
 
-    fn end(&mut self, id: FetchId, outcome: Outcome) {
-        self.fetches.remove(&id);
-        self.finished.push((id, outcome));
+    /// Fetch `id` stopped by `s` before its response.
+    fn end(&mut self, id: FetchId, s: Stop) {
+        let f = self
+            .fetches
+            .remove(&id)
+            .expect("a fetch ends while it is being made");
+        self.finished.push((id, s.outcome(f.grants_text())));
     }
 
     /// One hop of fetch `id` begun: its facts computed, then its CORS-preflight fetch where §4.4 HTTP fetch asks
@@ -1418,7 +1463,10 @@ impl ZoneFetch {
             .remove(&id)
             .expect("a hop begins on a fetch being made");
         match self.hop_facts(&mut f) {
-            Err(s) => self.finished.push((id, s.into())),
+            Err(s) => {
+                let outcome = s.outcome(f.grants_text());
+                self.finished.push((id, outcome));
+            }
             Ok((hop, preflight)) => {
                 f.hop = Some(hop);
                 self.fetches.insert(id, f);
@@ -1455,6 +1503,7 @@ impl ZoneFetch {
             },
             answerer: h.answerer,
             refusal: h.refusal.clone(),
+            grant: h.grant.clone(),
             key: h.key.clone(),
             partition: h.partition.clone(),
             hop: h.index,
@@ -1527,6 +1576,7 @@ impl ZoneFetch {
         };
         let decision = self.policy.decide(&facts).map_err(refused_url)?;
         let refusal = refusal_of(&decision, index, &facts);
+        let grant = decision.relied_grant();
         let answerer = decision.answerer;
         let site_fn = |h: &str| public_suffix::registrable_domain(h).map(str::to_owned);
         let url_origins: Vec<Origin> = f.url_list.iter().map(origin_of_url).collect();
@@ -1639,6 +1689,7 @@ impl ZoneFetch {
                     },
                     answerer: d.answerer,
                     refusal: refusal_of(&d, index, &preflight_facts),
+                    grant: d.relied_grant(),
                     key: key.clone(),
                     partition: partition.clone(),
                     hop: index,
@@ -1670,6 +1721,7 @@ impl ZoneFetch {
                 body_length,
                 answerer,
                 refusal,
+                grant,
                 key,
                 preflight_answerer,
             },
@@ -1744,6 +1796,7 @@ impl ZoneFetch {
             f.how = "sent";
         }
         let how = f.how;
+        let grants = f.grants_text();
         let h = f.hop.take().expect("an answered hop is the fetch's hop");
         // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
         if let (true, Some(reply)) = (h.include_credentials, &network) {
@@ -1776,6 +1829,7 @@ impl ZoneFetch {
         {
             return Next::Done(Outcome::NetworkError {
                 how,
+                grants,
                 why: format!("{current} failed the CORS check"),
             });
         }
@@ -1790,6 +1844,7 @@ impl ZoneFetch {
                 let Ok(mut next) = current.join(&isomorphic(&only.value)) else {
                     return Next::Done(Outcome::NetworkError {
                         how,
+                        grants,
                         why: "a redirect's Location is not a URL".to_owned(),
                     });
                 };
@@ -1799,6 +1854,7 @@ impl ZoneFetch {
                 if !matches!(next.scheme(), "http" | "https") || f.url_list.len() > 20 {
                     return Next::Done(Outcome::NetworkError {
                         how,
+                        grants,
                         why: format!("a redirect to {next} that HTTP-redirect fetch refuses"),
                     });
                 }
@@ -1809,6 +1865,7 @@ impl ZoneFetch {
                 {
                     return Next::Done(Outcome::NetworkError {
                         how,
+                        grants,
                         why: "a CORS redirect to a URL with credentials".to_owned(),
                     });
                 }
@@ -1848,6 +1905,7 @@ impl ZoneFetch {
             if locations.len() > 1 {
                 return Next::Done(Outcome::NetworkError {
                     how,
+                    grants,
                     why: "a redirect with more than one Location".to_owned(),
                 });
             }
@@ -1885,6 +1943,7 @@ impl ZoneFetch {
         if mime_blocked || nosniff_blocked {
             return Next::Done(Outcome::NetworkError {
                 how,
+                grants,
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
             });
         }
@@ -1897,6 +1956,7 @@ impl ZoneFetch {
             tainting: f.tainting.word(),
             computed_type,
             how,
+            grants,
         }))
     }
 }
@@ -2026,7 +2086,7 @@ mod tests {
         }
     }
 
-    fn exchange(answerer: Answerer) -> Exchange {
+    fn exchange(answerer: Answerer, grant: Option<&str>) -> Exchange {
         Exchange {
             act: Act {
                 request: request(&[]),
@@ -2034,6 +2094,7 @@ mod tests {
             },
             answerer,
             refusal: None,
+            grant: grant.map(str::to_owned),
             key: None,
             partition: String::new(),
             hop: 0,
@@ -2048,20 +2109,26 @@ mod tests {
         }
     }
 
-    /// An act already answered is answered from that record: the tool's answer serves the tool's identical act
-    /// and never a re-execution, and the person's answer serves both and is never replaced by the tool's.
+    /// An act already answered is answered from that record, which states the grant its send relied on: the
+    /// tool's answer serves the tool's identical act and never a re-execution, and the person's answer, which
+    /// relied on none, serves both and is never replaced by the tool's.
     #[test]
     fn an_answered_act_is_never_sent_again() {
         let mut z = zone_fetch();
-        let (tool, replay) = (exchange(Answerer::Tool), exchange(Answerer::Record));
+        let grant = "https://a.test method=GET";
+        let (tool, replay) = (
+            exchange(Answerer::Tool, Some(grant)),
+            exchange(Answerer::Record, None),
+        );
+        let served = |z: &ZoneFetch, x: &Exchange| z.recorded_for(x).map(|(a, g)| (a.status, g));
         assert!(z.recorded_for(&tool).is_none());
         z.keep_answer(&tool, &answer(201));
-        assert_eq!(z.recorded_for(&tool).map(|a| a.status), Some(201));
+        assert_eq!(served(&z, &tool), Some((201, Some(grant.to_owned()))));
         assert!(z.recorded_for(&replay).is_none());
-        z.keep_answer(&exchange(Answerer::Person), &answer(200));
+        z.keep_answer(&exchange(Answerer::Person, None), &answer(200));
         z.keep_answer(&tool, &answer(202));
-        assert_eq!(z.recorded_for(&tool).map(|a| a.status), Some(200));
-        assert_eq!(z.recorded_for(&replay).map(|a| a.status), Some(200));
+        assert_eq!(served(&z, &tool), Some((200, None)));
+        assert_eq!(served(&z, &replay), Some((200, None)));
     }
 
     /// A refused request is kept once per act and refusing value: a repeat is a sighting, a new judgement a

@@ -38,12 +38,12 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_request", "i64(i64,i64,i64,i64,i64,i64,i64,i64)"),
     (
         "qjs_provide",
-        "(i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i32)",
+        "(i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i32)",
     ),
     ("qjs_decline", "(i64,i64)"),
     ("qjs_host_requests", "i64()"),
     ("qjs_host_notices", "i64()"),
-    ("qjs_host_reply", "(i32,i64,i64,i64,i64,i32)"),
+    ("qjs_host_reply", "(i32,i64,i64,i64,i64,i64,i32)"),
     ("qjs_host_decline", "i32(i32,i64)"),
     ("qjs_host_answer", "(i32,i64,i32,i64,i32)"),
     ("qjs_route", "(i64,i64,i64)"),
@@ -353,19 +353,22 @@ impl EngineInstance {
         text
     }
 
-    /// qjs_provide: the zone's answer to the request `id` names. `how` and `reach` are its two statements
-    /// (solver/reply_record.h's words, the asking documents' reach), `reply` the record's JSON (`null` for a
-    /// network error) and `body` its bytes, None for a network error. Every operand is copied within the call.
+    /// qjs_provide: the zone's answer to the request `id` names. `how`, `grants` and `reach` are its statements
+    /// (solver/reply_record.h's words, the grants its sends relied on as solver/recipe.h's grants text, the
+    /// asking documents' reach), `reply` the record's JSON (`null` for a network error) and `body` its bytes,
+    /// None for a network error. Every operand is copied within the call.
     pub fn qjs_provide(
         &mut self,
         id: &RequestIdentity<'_>,
         how: &[u8],
+        grants: &[u8],
         reach: &[u8],
         reply: &[u8],
         body: Option<&[u8]>,
     ) {
         let mut a: Vec<Val> = id.fields().iter().map(|f| self.str_arg(f)).collect();
         a.push(self.str_arg(how));
+        a.push(self.str_arg(grants));
         a.push(self.str_arg(reach));
         a.push(self.str_arg(reply));
         let len = body.map_or(0, <[u8]>::len);
@@ -394,11 +397,12 @@ impl EngineInstance {
     }
 
     /// qjs_host_reply: the zone's answer to the rendezvous `req` that is a network send, as qjs_provide's `how`,
-    /// `reach`, record and body (None for a network error). Every operand is copied within the call.
+    /// `grants`, `reach`, record and body (None for a network error). Every operand is copied within the call.
     pub fn qjs_host_reply(
         &mut self,
         req: u32,
         how: &[u8],
+        grants: &[u8],
         reach: &[u8],
         reply: &[u8],
         body: Option<&[u8]>,
@@ -406,6 +410,7 @@ impl EngineInstance {
         let mut a = vec![
             Val::I32(req as i32),
             self.str_arg(how),
+            self.str_arg(grants),
             self.str_arg(reach),
             self.str_arg(reply),
         ];
@@ -419,7 +424,7 @@ impl EngineInstance {
         a.push(body_arg);
         a.push(Val::I32(len as i32));
         self.call("qjs_host_reply", &a, &mut []);
-        self.release_args(&a[1..4]);
+        self.release_args(&a[1..5]);
         if body.is_some() {
             self.release(guest_address(&body_arg));
         }

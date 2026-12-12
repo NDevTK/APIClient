@@ -817,6 +817,7 @@ static void trail_replies(JSContext *ctx, const Flow *f, Recipe *r)
             JS_FreeValue(ctx, body);
         }
         rep.headers = hdr;
+        rep.grants = (char *)reply_record_grants(rec);
         recipe_add_reply(r, &rep);
         free(hdr); free(text); free(sniffed); free(urls);
         JS_FreeValue(ctx, v);

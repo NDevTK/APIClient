@@ -27,6 +27,12 @@ typedef enum {
 const char *reply_how_token(ReplyHow how);
 ReplyHow reply_how_of_token(const char *token);
 
+/* Whether `text` is a grants text, the grants an answer's sends relied on as the zone states them beside `how`
+   (solver/recipe.h's `R` entry spells it): empty for none, else grant lines joined by `\n` in strictly ascending
+   byte order, each a widened origin then one or more ` signal=value` pairs in strictly ascending signal name, every
+   octet printable ASCII. */
+int reply_grants_well_formed(const char *text);
+
 #define REPLY_BODY_DIGEST_LEN 32
 
 /* A send's identity: Fetch §2.2.5 Requests' method, mode, referrer policy, referrer and URL as the pending line
@@ -51,10 +57,10 @@ typedef struct ReplyRecord ReplyRecord;
 /* Records one answered send and returns its id: ids are 1-based and issued in arrival order, so the next id is
    reply_record_last_id() + 1. `askers` is the line's comma-joined asking documents, `reach` the asking
    document's reach and `prov` the reply's grade (both solver/pending.h's PROV_ values), `driven` the reply's
-   drive mark. `reply` is the host's record whole, or JS_NULL for a network error; the store takes its own
-   reference. Everything borrowed is copied. */
+   drive mark, `grants` the zone's grants text (fatal unless reply_grants_well_formed). `reply` is the host's record
+   whole, or JS_NULL for a network error; the store takes its own reference. Everything borrowed is copied. */
 uint64_t reply_record_add(JSContext *ctx, const ReplyRecordKey *k, const char *askers, int reach, int prov,
-                          int driven, ReplyHow how, JSValueConst reply);
+                          int driven, ReplyHow how, const char *grants, JSValueConst reply);
 
 /* The id of the newest record, 0 before the first. Also the lifetime count of records. */
 uint64_t reply_record_last_id(void);
@@ -71,6 +77,7 @@ int         reply_record_reach(const ReplyRecord *r);
 int         reply_record_prov(const ReplyRecord *r);
 int         reply_record_driven(const ReplyRecord *r);
 ReplyHow    reply_record_how(const ReplyRecord *r);
+const char *reply_record_grants(const ReplyRecord *r);
 /* The recorded reply, owned by the caller. */
 JSValue     reply_record_reply(JSContext *ctx, const ReplyRecord *r);
 /* The record's key, its strings borrowed from the store. */

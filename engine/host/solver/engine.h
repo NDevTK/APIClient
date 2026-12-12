@@ -789,11 +789,12 @@ enum { ENGINE_ANSWER_HOST, ENGINE_ANSWER_PEER };
 int      engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
                             int completion, int source);
 /* The trusted zone's answer to a rendezvous that is a network send (XHR §3.5.6's fetch, an `xhr.send` op): its reply
-   record `value`, whose body is null for the network error, and the two statements engine_provide takes, `how`
-   (solver/reply_record.h's words) and `reach` (a provenance word). Recorded in the reply store under the request's
+   record `value`, whose body is null for the network error, and the statements engine_provide takes, `how`
+   (solver/reply_record.h's words), `grants` (its grants text) and `reach` (a provenance word). Recorded in the reply store under the request's
    identity and stamped on the asking entry, whose flow's trail then names it, and delivered as a host answer,
    the network error as JS_NULL. Returns engine_host_answer's answer. A send's answer arrives through here only, and nothing else does. */
-int      engine_host_reply(JSContext *ctx, uint32_t req, const char *how, const char *reach, JSValueConst value);
+int      engine_host_reply(JSContext *ctx, uint32_t req, const char *how, const char *grants, const char *reach,
+                           JSValueConst value);
 /* The peer's word that no timeline holding the rendezvous `req` names will answer again (`remoteop.exhausted`).
    Marks every entry of the request; an unanswered one, a standby or an issuer nothing answered, retires at its
    flow's next step. Returns how many waiting entries it reached. */
@@ -1148,11 +1149,12 @@ void engine_pending_split(char *line, const char **method, const char **destinat
 char *engine_pending_request(JSContext *ctx, const PendRequestKey *key);
 /* Deliver a body for one request, keyed on the identity the flow parked on (solver/pending_index.h's
    PendRequestKey). Returns how many entries it filled. A reply for a pair with no outstanding park is the zone writing an
-   answer it does not owe (answered, refused, withdrawn or never shown), asserted here. `how` and `reach` are
-   the zone's two statements about its answer, required on every provide: how it was produced
-   (solver/reply_record.h's REPLY_HOW_TOKEN_ words) and the asking document's reach (a PENDING_PROVENANCE_
-   word). The answer is recorded under them (solver/reply_record.h). */
-int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, const char *reach,
+   answer it does not owe (answered, refused, withdrawn or never shown), asserted here. `how`, `grants` and
+   `reach` are the zone's statements about its answer, required on every provide: how it was produced
+   (solver/reply_record.h's REPLY_HOW_TOKEN_ words), the grants its sends relied on (reply_grants_well_formed's
+   text) and the asking document's reach (a PENDING_PROVENANCE_ word). The answer is recorded under them
+   (solver/reply_record.h). */
+int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, const char *grants, const char *reach,
                    JSValueConst value);
 /* The reply record a host hands engine_provide, built from the trusted zone's two halves (main.c's qjs_provide):
    `json`, the record's metadata as JSON text (`null` for a network error), and `body`/`n`, §2.2.4's bytes beside

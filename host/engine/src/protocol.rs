@@ -68,11 +68,12 @@ pub enum Call {
     ReceiveCookies(Vec<u8>),
     /// qjs_request over a pending line's identity (abi.rs's RequestIdentity, in its order).
     Request([Vec<u8>; IDENTITY]),
-    /// qjs_provide: the identity, `how`, `reach`, the reply record's JSON, and its body, None for a network
-    /// error.
+    /// qjs_provide: the identity, `how`, the grants its sends relied on, `reach`, the reply record's JSON, and its
+    /// body, None for a network error.
     Provide {
         identity: [Vec<u8>; IDENTITY],
         how: Vec<u8>,
+        grants: Vec<u8>,
         reach: Vec<u8>,
         reply: Vec<u8>,
         body: Option<Vec<u8>>,
@@ -97,10 +98,11 @@ pub enum Call {
     /// The answer to the process's `SpillRead`: the bytes asked for, None for a read the zone refused.
     SpillBytes(Option<Vec<u8>>),
     /// qjs_host_reply: the answer to the rendezvous `req` (a qjs_host_requests id) that is a network send, with
-    /// qjs_provide's `how` and `reach`, the reply record's JSON and its body, None for a network error.
+    /// qjs_provide's `how`, grants and `reach`, the reply record's JSON and its body, None for a network error.
     HostReply {
         req: u32,
         how: Vec<u8>,
+        grants: Vec<u8>,
         reach: Vec<u8>,
         reply: Vec<u8>,
         body: Option<Vec<u8>>,
@@ -807,6 +809,7 @@ impl Call {
             Call::Provide {
                 identity,
                 how,
+                grants,
                 reach,
                 reply,
                 body,
@@ -816,6 +819,7 @@ impl Call {
                     w.bytes(f);
                 }
                 w.bytes(how);
+                w.bytes(grants);
                 w.bytes(reach);
                 w.bytes(reply);
                 match body {
@@ -857,6 +861,7 @@ impl Call {
             Call::HostReply {
                 req,
                 how,
+                grants,
                 reach,
                 reply,
                 body,
@@ -864,6 +869,7 @@ impl Call {
                 let mut w = Writer::new(HOST_REPLY);
                 w.u64(u64::from(*req));
                 w.bytes(how);
+                w.bytes(grants);
                 w.bytes(reach);
                 w.bytes(reply);
                 match body {
@@ -1066,6 +1072,7 @@ impl Call {
             PROVIDE => Call::Provide {
                 identity: r.identity()?,
                 how: r.bytes()?,
+                grants: r.bytes()?,
                 reach: r.bytes()?,
                 reply: r.bytes()?,
                 body: match r.u8()? {
@@ -1088,6 +1095,7 @@ impl Call {
             HOST_REPLY => Call::HostReply {
                 req: r.req()?,
                 how: r.bytes()?,
+                grants: r.bytes()?,
                 reach: r.bytes()?,
                 reply: r.bytes()?,
                 body: match r.u8()? {
@@ -1401,6 +1409,7 @@ mod tests {
             Call::Provide {
                 identity: Default::default(),
                 how: b"sent".to_vec(),
+                grants: Vec::new(),
                 reach: b"observed".to_vec(),
                 reply: b"null".to_vec(),
                 body: None,
@@ -1408,6 +1417,9 @@ mod tests {
             Call::Provide {
                 identity: Default::default(),
                 how: b"sent".to_vec(),
+                grants:
+                    b"https://a.test actor=tool method=GET\nhttps://b.test actor=drive method=GET"
+                        .to_vec(),
                 reach: b"observed".to_vec(),
                 reply: b"{}".to_vec(),
                 body: Some(vec![]),
@@ -1428,6 +1440,7 @@ mod tests {
             Call::HostReply {
                 req: 7,
                 how: b"sent".to_vec(),
+                grants: b"https://a.test actor=tool method=GET".to_vec(),
                 reach: b"derived".to_vec(),
                 reply: b"{}".to_vec(),
                 body: Some(b"<p>".to_vec()),
@@ -1435,6 +1448,7 @@ mod tests {
             Call::HostReply {
                 req: u32::MAX,
                 how: b"unknown".to_vec(),
+                grants: Vec::new(),
                 reach: b"observed".to_vec(),
                 reply: b"{}".to_vec(),
                 body: None,

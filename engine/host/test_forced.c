@@ -1537,6 +1537,9 @@ static int tf_replytwice_holds(const char *line) {
    created it. Absence shows as: a record of a forced child document's request stating `observed`. */
 #define TF_REPLY_HOW   REPLY_HOW_TOKEN_SENT
 #define TF_REPLY_REACH PENDING_PROVENANCE_OBSERVED
+/* The grants each answer's sends relied on: two lines, so the grants text's join and order cross every seam an
+   `R` recipe entry and a park's 'R' record carry it through. */
+#define TF_REPLY_GRANTS "https://cdn.x.test actor=tool method=GET\nhttps://x.test actor=tool method=GET"
 
 /* Writes the owed answer once it is due, whether or not the pair is on this payment's bill: a zone writes
    what it owes. */
@@ -1557,7 +1560,7 @@ static int tf_replytwice_pay(JSContext *ctx) {
             PendRequestKey key = { g_tf_r2.pair[0], g_tf_r2.pair[1], g_tf_r2.pair[2], g_tf_r2.pair[3],
                                    g_tf_r2.pair[4], g_tf_r2.pair[5], g_tf_r2.pair[6], g_tf_r2.pair[7] };
 
-            filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
+            filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
         }
         JS_FreeValue(ctx, reply);
         g_tf_r2.answered++;
@@ -1744,7 +1747,7 @@ static int tf_rp_pay(JSContext *ctx) {
         PendRequestKey key = { g_tf_rp.pair[0], g_tf_rp.pair[1], g_tf_rp.pair[2], g_tf_rp.pair[3],
                                g_tf_rp.pair[4], g_tf_rp.pair[5], g_tf_rp.pair[6], g_tf_rp.pair[7] };
 
-        filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
+        filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
     }
     JS_FreeValue(ctx, reply);
     g_tf_rp.paid++;
@@ -1808,7 +1811,7 @@ static int tf_rt_pay(JSContext *ctx) {
         PendRequestKey key = { g_tf_rt.pair[0], g_tf_rt.pair[1], g_tf_rt.pair[2], g_tf_rt.pair[3],
                                g_tf_rt.pair[4], g_tf_rt.pair[5], g_tf_rt.pair[6], g_tf_rt.pair[7] };
 
-        filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
+        filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
     }
     JS_FreeValue(ctx, reply);
     g_tf_rt.paid++;
@@ -1865,7 +1868,7 @@ static int tf_rw_pay(JSContext *ctx) {
         PendRequestKey key = { g_tf_rw.pair[0], g_tf_rw.pair[1], g_tf_rw.pair[2], g_tf_rw.pair[3],
                                g_tf_rw.pair[4], g_tf_rw.pair[5], g_tf_rw.pair[6], g_tf_rw.pair[7] };
 
-        filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
+        filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
     }
     JS_FreeValue(ctx, reply);
     g_tf_rw.paid++;
@@ -1905,7 +1908,7 @@ static int tf_dk_pay(JSContext *ctx) {
         {
             PendRequestKey key = { f[0], f[7], f[8], f[9], f[10], f[11], f[12], f[15] };
 
-            filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
+            filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
         }
         JS_FreeValue(ctx, reply);
         g_tf_dk.rev_answered++;
@@ -2514,7 +2517,7 @@ static int fixture_provide(JSContext *ctx) {
         if (!strncmp(abs, "https://x.test/api/osdue", strlen("https://x.test/api/osdue"))) g_tf_held_due = 1;
         if (!strncmp(abs, TF_RWA_DONE_URL, strlen(TF_RWA_DONE_URL))) g_tf_rw.a_done = 1;
         if (!JS_IsUninitialized(reply = tf_attacker_site(ctx, abs, mode))) {
-            filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
+            filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
         } else if (tf_replytwice_hold(abs, (const char *const[8]){ method, mode, referrer_policy, referrer, headers_key,
                                                              body_key, occurrence, url })) {
@@ -2588,7 +2591,7 @@ static int fixture_provide(JSContext *ctx) {
                                       (const char *const *)&abs, 1, rtype, "basic");
             header_list_free(&eh);
             if (!strcmp(abs, TF_DKREV_PRE_URL)) tf_dkrev_pre_note();
-            filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
+            filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
             if (!strcmp(abs, TF_REPLYTWICE_URL)) g_tf_r2.answered++;
             if (!strncmp(abs, TF_REPLYTWICE_DUE, strlen(TF_REPLYTWICE_DUE))) g_tf_r2.due = g_tf_payments;
@@ -11576,7 +11579,7 @@ static int hostreq_answer_all(JSContext *ctx)
                 memmem(tab + 1, (size_t)(end - tab - 1), "/data/rwk.txt", 13) != NULL)
                 g_tf_rw.s_before_x |= g_tf_rw.paid == 0;
             if (!strncmp(tab + 1, "xhr.send\t", 9) || !strncmp(tab + 1, "document.fetch\t", 15))
-                n += engine_host_reply(ctx, id, TF_REPLY_HOW, TF_REPLY_REACH, v);
+                n += engine_host_reply(ctx, id, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, v);
             else
                 n += engine_host_answer(ctx, id, NULL, NULL, v, ENGINE_COMPLETION_NORMAL, ENGINE_ANSWER_HOST);
             JS_FreeValue(ctx, v);
@@ -14483,7 +14486,7 @@ static int tf_cold_late_answer(JSContext *ctx, char *line, const char *abs) {
     header_list_append(&eh, "x-echo-method", method);
     reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), &abs, 1, "application/json", "basic");
     header_list_free(&eh);
-    filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
+    filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
     JS_FreeValue(ctx, reply);
     return filled;
 }
@@ -30731,7 +30734,8 @@ TF_UNIT void probes_refirexhr(const char *js, Probe *tab, int *n) {
     fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
              "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the load handler's write never fired");
     fold_row(&q_tt, &q_why, g_rx_replies == 1,
-             "the finding's recipe names no `R` entry for the XMLHttpRequest its fired path consumed");
+             "the finding's recipe names no `R` entry, stating the grants its send relied on, for the XMLHttpRequest its "
+             "fired path consumed");
     fold_row(&r_tt, &r_why, g_rx_a == 1, "a re-fire of the finding under a session marker was not queued");
     fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1,
              "the re-fire of a recipe with an XMLHttpRequest's `R` entry states no poc carrying its marker's witness");
@@ -30762,7 +30766,7 @@ static void fixture_ask_refirexhr(const char *js) {
     g_rx_replies = 0;
     for (int i = 0; r && i < r->nreply; i++)
         g_rx_replies += !strcmp(r->reply[i].url, "https://x.test/data/jsonrest-x.json") &&
-                        !strcmp(r->reply[i].method, "GET");
+                        !strcmp(r->reply[i].method, "GET") && !strcmp(r->reply[i].grants, TF_REPLY_GRANTS);
     recipe_free(r);
     free(text);
     g_rx_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
@@ -30784,7 +30788,8 @@ TF_UNIT void probes_refireframe(const char *js, Probe *tab, int *n) {
     fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
              "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the frame's load handler never wrote");
     fold_row(&q_tt, &q_why, g_rff_replies == 1,
-             "the finding's recipe names no `R` entry for the document load its fired path consumed");
+             "the finding's recipe names no `R` entry, stating the grants its send relied on, for the document load its "
+             "fired path consumed");
     fold_row(&r_tt, &r_why, g_rff_a == 1, "a re-fire of the finding under a session marker was not queued");
     fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1,
              "the re-fire of a recipe with a document load's `R` entry states no poc carrying its marker's witness");
@@ -30815,7 +30820,8 @@ static void fixture_ask_refireframe(const char *js) {
     g_rff_replies = 0;
     for (int i = 0; r && i < r->nreply; i++)
         g_rff_replies += !strcmp(r->reply[i].url, "https://x.test/rfframe.html") &&
-                         !strcmp(r->reply[i].mode, "navigate") && r->reply[i].status == 200;
+                         !strcmp(r->reply[i].mode, "navigate") && r->reply[i].status == 200 &&
+                         !strcmp(r->reply[i].grants, TF_REPLY_GRANTS);
     recipe_free(r);
     free(text);
     g_rff_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
@@ -55406,6 +55412,7 @@ static int abi_pay(void)
             const char *occurrence = abi_take(&p, "request occurrence");
             const char *url = abi_take(&p, "request address");
             const char *how = abi_take(&p, "answer kind");
+            const char *grants_f = abi_take(&p, "grants");
             const char *reach = abi_take(&p, "asking document reach");
 
             reply_b64 = abi_take(&p, "reply record");
@@ -55417,6 +55424,8 @@ static int abi_pay(void)
                the grammar would then depend on a property of the ENCODER rather than of the channel, which is
                a coupling nothing would assert and the next producer would not know it had. */
             {
+                size_t grants_n;
+                char *grants = abi_bytes(grants_f, &grants_n, "grants");
                 char *reply = abi_bytes(reply_b64, &json_n, "reply record");
                 DCHECK(json_n == strlen(reply),
                        "a reply record carries a NUL — it reaches the ABI as a C string, so everything past "
@@ -55426,8 +55435,10 @@ static int abi_pay(void)
                        "a reply body is longer than the ABI's length parameter can name — the truncated value "
                        "would be accepted, so the flow would resume on a PREFIX of the response and every "
                        "value learned from it would be a fact about bytes the server did not send");
-                qjs_provide(method, mode, referrer_policy, referrer, headers_key, body_key, occurrence, url, how, reach,
-                            reply, body, (unsigned)body_n);
+                DCHECK(grants_n == strlen(grants), "a reply's grants carry a NUL");
+                qjs_provide(method, mode, referrer_policy, referrer, headers_key, body_key, occurrence, url, how,
+                            grants, reach, reply, body, (unsigned)body_n);
+                free(grants);
                 free(reply);
                 free(body);
             }
@@ -55492,10 +55503,12 @@ static int abi_pay(void)
             }
             paid++;
         } else if (!strcmp(verb, "reply")) {
-            /* A send's answer (qjs_host_reply): `reply<TAB>id<TAB>how<TAB>reach<TAB>record<TAB>body`. */
+            /* A send's answer (qjs_host_reply): `reply<TAB>id<TAB>how<TAB>grants<TAB>reach<TAB>record<TAB>body`, the
+               grants base64 since they are lines. */
             const char *id_f = abi_take(&p, "request id"), *how_f = abi_take(&p, "reply how"),
-                       *reach_f = abi_take(&p, "reply reach");
-            char *end, *json;
+                       *grants_f = abi_take(&p, "reply grants"), *reach_f = abi_take(&p, "reply reach");
+            char *end, *json, *grants;
+            size_t grants_n;
 
             json_f = abi_take(&p, "reply record");
             body_f = abi_take(&p, "reply body");
@@ -55504,10 +55517,13 @@ static int abi_pay(void)
             id = strtoul(id_f, &end, 10);
             CHECKF(*id_f != '\0' && *end == '\0', "a reply names a request id that is not a number: `%s`", id_f);
             json = abi_bytes(json_f, &json_n, "reply record");
+            grants = abi_bytes(grants_f, &grants_n, "reply grants");
             body = abi_maybe_bytes(body_f, &body_n, "reply body");
             DCHECK(json_n == strlen(json), "a reply record carries a NUL — it reaches the ABI as a C string");
+            DCHECK(grants_n == strlen(grants), "a reply's grants carry a NUL");
             DCHECK(body_n <= (size_t)UINT_MAX, "a reply's body is longer than the ABI's length parameter can name");
-            qjs_host_reply((unsigned)id, how_f, reach_f, json, body, (unsigned)body_n);
+            qjs_host_reply((unsigned)id, how_f, grants, reach_f, json, body, (unsigned)body_n);
+            free(grants);
             free(json);
             free(body);
             paid++;

@@ -3053,12 +3053,12 @@ static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 
 /* The reply records a member's register names (solver/reply_record.h), each written once per document before the
    member's record: `R<id>,<method>,<mode>,<referrer policy>,<referrer>,<url>,<credentials>,<has body>,<body
-   digest>,<askers>,<reach>,<prov>,<driven>,<how>,<reply>`, its strings in hex (`-` for none), the digest as 64 hex
-   digits and the reply as one cross-session graph at the baseline's floor, in ascending id. A reply no name
+   digest>,<askers>,<reach>,<prov>,<driven>,<how>,<grants>,<reply>`, its strings in hex (`-` for none), the digest
+   as 64 hex digits and the reply as one cross-session graph at the baseline's floor, in ascending id. A reply no name
    reaches is the member's gap `register reply record` and its kind. */
 static ParkPtrMap g_park_replies;
 static void park_reply_render(ParkPut put, void *arg, uint64_t id, const ReplyRecordKey *k, const char *askers,
-                              int reach, int prov, int driven, int how)
+                              int reach, int prov, int driven, int how, const char *grants)
 {
     static const char H[] = "0123456789abcdef";
     char b[48], dig[2 * REPLY_BODY_DIGEST_LEN + 1];
@@ -3082,6 +3082,8 @@ static void park_reply_render(ParkPut put, void *arg, uint64_t id, const ReplyRe
     park_put_name(put, arg, askers);
     w = snprintf(b, sizeof b, ",%d,%d,%d,%d", reach, prov, driven, how);
     put(b, (size_t)w, arg);
+    /* No grant is `-`: a hex field is never empty. */
+    park_put_name(put, arg, *grants ? grants : NULL);
 }
 static void park_rec_reply(uint64_t id, ParkCrossKinds *k)
 {
@@ -3101,7 +3103,7 @@ static void park_rec_reply(uint64_t id, ParkCrossKinds *k)
     reply_record_key(r, &key);
     park_open_rec();
     park_reply_render(park_put_doc, NULL, id, &key, reply_record_askers(r), reply_record_reach(r),
-                      reply_record_prov(r), reply_record_driven(r), (int)reply_record_how(r));
+                      reply_record_prov(r), reply_record_driven(r), (int)reply_record_how(r), reply_record_grants(r));
     park_str(",");
     park_hex_bytes(b, len);
     free(b);
@@ -5602,7 +5604,7 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
 {
     const char *q = p + 1, *hex;
     uint64_t id = (uint64_t)park_field_i64(&q, end, 1, INT64_MAX);
-    char *str[6], *askers;
+    char *str[6], *askers, *grants;
     ReplyRecordKey k = { 0 };
     int reach, prov, driven, how;
 
@@ -5624,10 +5626,13 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
     prov = (int)park_next_i64(&q, end, PROV_OBSERVED, PROV_FORCED);
     driven = (int)park_next_i64(&q, end, 0, 1);
     how = (int)park_next_i64(&q, end, REPLY_HOW_SENT, REPLY_HOW_UNKNOWN);
+    grants = park_next_text(&q, end, true);
+    if (!grants) grants = reclaim_strdup("");
+    CHECK(grants != NULL, "cold: OOM reading an 'R' record's grants");
     hex = park_comma(q);
     CHECK(str[0] && str[1] && str[2] && str[3] && str[4] && str[5] && askers && *askers &&
-              ((end - hex) & 1) == 0 && end - hex >= 8,
-          "cold: an 'R' record's key, askers or reply is missing");
+              reply_grants_well_formed(grants) && ((end - hex) & 1) == 0 && end - hex >= 8,
+          "cold: an 'R' record's key, askers, grants or reply is missing");
     c->replies++;
     if (!c->same_build) {
         c->replies_skipped++;
@@ -5659,11 +5664,11 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
             CHECK(pr->from && pr->to, "cold: OOM holding a resume's reply records");
         }
         pr->from[pr->n] = id;
-        pr->to[pr->n++] = reply_record_add(ctx, &k, askers, reach, prov, driven, (ReplyHow)how, reply);
+        pr->to[pr->n++] = reply_record_add(ctx, &k, askers, reach, prov, driven, (ReplyHow)how, grants, reply);
         born->limit = born->n;
         born->cell_limit = born->n_cells;
         again = JS_FlowGraphCrossWrite(ctx, &reply, 1, 0, &wx, &again_len);
-        park_reply_render(park_put_buf, &w, id, &k, askers, reach, prov, driven, how);
+        park_reply_render(park_put_buf, &w, id, &k, askers, reach, prov, driven, how, grants);
         park_put_hexn(park_put_buf, &w, (const char *)again, again_len);
         park_render_compare(&w, p, end, &c->replies_identical, &c->replies_differ);
         JS_FreeValue(ctx, reply);
@@ -5673,6 +5678,7 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
     }
     for (int i = 0; i < 6; i++) free(str[i]);
     free(askers);
+    free(grants);
 }
 
 /* An 'x' record (park_rec_decision): read with CHECK against the chain the flow's own record stood it on, rebuilt
