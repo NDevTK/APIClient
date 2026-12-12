@@ -8,6 +8,8 @@
 
 #![no_main]
 
+#[path = "../common/trusting.rs"]
+mod trusting;
 use apiclient_net_stack::ssl::client_hello::{ClientHello, Platform};
 use apiclient_net_stack::ssl::extensions::tls_extension_find;
 use apiclient_net_stack::ssl::key_share::SslKeyShare;
@@ -16,6 +18,7 @@ use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
 use apiclient_net_stack::ssl::ssl_lib::Ssl;
 use apiclient_net_stack::ssl::tls_record::Reason;
 use apiclient_net_stack::ssl::tls13_enc::{Digest, traffic_key};
+use trusting::do_handshake_trusting;
 
 use libfuzzer_sys::fuzz_target;
 
@@ -99,7 +102,7 @@ fuzz_target!(|data: &[u8]| {
             ssl.provide_input(&aead.seal(&header, &inner).unwrap());
         }
     }
-    if let Err(e) = ssl.do_handshake() {
+    if let Err(e) = do_handshake_trusting(&mut ssl) {
         assert!(
             e.alert.is_some()
                 || matches!(

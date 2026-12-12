@@ -11,7 +11,9 @@
     "SendUnsolicited*OnCertificate-TLS13": "the client always offers status_request and signed_certificate_timestamp, as Chrome enables both (SSLClientSocketImpl::Init), so a server's OCSP response or SCTs are solicited",
     "NotJustMLKEMKeyShare-*": "ExpectedKeyShares counts the GREASE key share, which this client always sends: Chrome enables GREASE (SSL_CTX_set_grease_enabled in SSLContext)",
     "MLKEMKeyShareIncluded*": "ExpectedKeyShares counts the GREASE key share, which this client always sends: Chrome enables GREASE (SSL_CTX_set_grease_enabled in SSLContext)",
-    "JustConfiguringMLKEMWorks-*": "ExpectedKeyShares counts the GREASE key share, which this client always sends: Chrome enables GREASE (SSL_CTX_set_grease_enabled in SSLContext)"
+    "JustConfiguringMLKEMWorks-*": "ExpectedKeyShares counts the GREASE key share, which this client always sends: Chrome enables GREASE (SSL_CTX_set_grease_enabled in SSLContext)",
+    "Client-VerifyDefault-RSA_PKCS1_SHA1-TLS12": "BoringSSL's default verify preferences include rsa_pkcs1_sha1; Chrome's kVerifyPrefs leave out every SHA-1 signature",
+    "Client-VerifyDefault-ML-DSA-*-TLS13": "BoringSSL's default verify preferences leave out ML-DSA; Chrome's kVerifyPrefs (SSLClientSocketImpl::Init) list ML-DSA-44, -65 and -87 first"
   },
   "ErrorMap": {}
 }

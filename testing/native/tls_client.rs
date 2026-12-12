@@ -4,7 +4,8 @@
 //! JSON line: what the handshake negotiated, the session the zone would keep, the NSS key log line of the
 //! master secret (TLS 1.2) for the server's own to be compared with, and the reply's first line; or the error.
 //! With `resume`, a second connection offers the first one's last session for the zone's cache, and prints its
-//! own line.
+//! own line. The oracle's chains are test chains no root trusts, so the driver answers the verifier's question
+//! itself, valid, and prints how often it was asked ("verifies"; a resumption asks again).
 //!
 //!   tls_client <port> <host> [resume]
 
@@ -14,6 +15,7 @@ use std::time::Duration;
 
 use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::{Platform, client_hello};
+use apiclient_net_stack::ssl::handshake::CertVerifyResult;
 use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
 use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
 use apiclient_net_stack::ssl::ssl_session::SslSession;
@@ -73,12 +75,19 @@ fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession
         .expect("a timeout is set");
 
     let mut new_sessions = Vec::new();
+    let mut verifies = 0;
     let mut result = || -> Result<String, SslError> {
         pump(&mut sock, &mut ssl, |ssl| {
-            Ok(match ssl.do_handshake()? {
-                HandshakeStatus::WantRead => None,
-                status => Some(status),
-            })
+            loop {
+                match ssl.do_handshake()? {
+                    HandshakeStatus::WantRead => return Ok(None),
+                    HandshakeStatus::WantCertificateVerify => {
+                        ssl.set_certificate_verify_result(CertVerifyResult::Ok);
+                        verifies += 1;
+                    }
+                    status => return Ok(Some(status)),
+                }
+            }
         })?;
         let false_start = ssl.in_false_start();
         ssl.write(
@@ -112,7 +121,7 @@ fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession
                 "{{\"result\":\"ok\",\"version\":\"{:#06x}\",\"cipher\":\"{:#06x}\",\"group\":{},",
                 "\"sigalg\":\"{:#06x}\",\"alpn\":\"{}\",\"ems\":{},\"false_start\":{},",
                 "\"session_id_len\":{},\"ticket_len\":{},\"ocsp_len\":{},\"sct\":{},",
-                "\"new_sessions\":{},\"reused\":{},\"renegotiations\":{},\"certs\":{},\"keylog\":\"CLIENT_RANDOM {} {}\",",
+                "\"new_sessions\":{},\"reused\":{},\"verifies\":{},\"renegotiations\":{},\"certs\":{},\"keylog\":\"CLIENT_RANDOM {} {}\",",
                 "\"reply\":{:?}}}"
             ),
             session.ssl_version,
@@ -128,6 +137,7 @@ fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession
             session.signed_cert_timestamp_list.is_some(),
             new_sessions.len(),
             ssl.session_reused(),
+            verifies,
             ssl.total_renegotiations(),
             session.certs.len(),
             hex(&client_random),

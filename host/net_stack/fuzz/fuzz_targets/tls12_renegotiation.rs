@@ -18,6 +18,9 @@ use apiclient_net_stack::ssl::tls13_enc::Digest;
 
 use libfuzzer_sys::fuzz_target;
 
+#[path = "../common/trusting.rs"]
+mod trusting;
+use trusting::do_handshake_trusting;
 #[path = "../common/fixed_rng.rs"]
 mod fixed_rng;
 use fixed_rng::FixedRng;
@@ -36,7 +39,10 @@ fn established() -> (Ssl, SslAeadContext) {
     ssl.do_handshake().expect("the ClientHello is written");
     let (server_random, records) = FLIGHT.split_at(32);
     ssl.provide_input(records);
-    assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::Complete));
+    assert_eq!(
+        do_handshake_trusting(&mut ssl),
+        Ok(HandshakeStatus::Complete)
+    );
     assert_eq!(
         ssl.read(),
         Ok(ReadStatus::WantRead),

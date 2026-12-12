@@ -9,7 +9,7 @@ use rand_core::CryptoRng;
 use super::client_hello::{
     ClientHello, Platform, client_hello, client_hello_for_renegotiation, ssl_offered_session,
 };
-use super::handshake::{SslHandshake, Wait};
+use super::handshake::{CertVerifyResult, SslHandshake, Wait};
 use super::handshake_client::{SSL3_MT_HELLO_REQUEST, ssl_client_handshake};
 use super::ssl_config::TLS1_3_VERSION;
 use super::ssl_config::{SslConfig, SslContextConfig};
@@ -28,6 +28,9 @@ pub enum HandshakeStatus {
     /// SSL_ERROR_WANT_X509_LOOKUP: the server asked for a client certificate and the configuration has no
     /// choice, so the connection fails as Chrome's does, ERR_SSL_CLIENT_AUTH_CERT_NEEDED.
     WantClientCertificate,
+    /// SSL_ERROR_WANT_CERTIFICATE_VERIFY: the server's chain waits on the verifier; hand its answer to
+    /// set_certificate_verify_result and call again.
+    WantCertificateVerify,
     /// The handshake completed, or returned early for TLS 1.2 False Start (SSL_in_false_start), when the
     /// connection may write and a read finishes the handshake first.
     Complete,
@@ -57,6 +60,11 @@ pub enum WriteStatus {
     /// A renegotiation's server asked for a client certificate, as HandshakeStatus::WantClientCertificate.
     WantClientCertificate,
 }
+
+/// Why SSL_read and SSL_write never wait on the verifier: the chain is verified before False Start returns,
+/// and a renegotiation's is compared with the established one instead (ssl_verify_peer_cert).
+const RENEGOTIATION_VERIFIES_BY_COMPARISON: &str =
+    "only the first handshake asks the verifier, before it returns";
 
 /// SSL_CONFIG: what every handshake of the connection is made from, kept between handshakes because Chrome
 /// may renegotiate (ssl_maybe_shed_handshake_config never sheds it while ssl_can_renegotiate).
@@ -143,6 +151,27 @@ impl Ssl {
         self.s3.established_session.as_ref()
     }
 
+    /// The session whose chain waits on the verifier: its certs, ocsp_response and signed_cert_timestamp_list
+    /// are CertVerifier::RequestParams' inputs (SSL_get0_peer_certificates and the stapled data).
+    pub fn certificate_verify_session(&self) -> &SslSession {
+        let hs = self
+            .hs
+            .as_ref()
+            .filter(|hs| hs.wait == Wait::CertificateVerify)
+            .expect("the handshake waits on the verifier");
+        hs.handshake_session()
+    }
+
+    /// The verifier's answer for the chain the handshake waits on; the next call resumes it.
+    pub fn set_certificate_verify_result(&mut self, result: CertVerifyResult) {
+        let hs = self
+            .hs
+            .as_mut()
+            .filter(|hs| hs.wait == Wait::CertificateVerify && hs.cert_verify_result.is_none())
+            .expect("the handshake waits on the verifier and has no answer yet");
+        hs.cert_verify_result = Some(result);
+    }
+
     /// SSL_session_reused: the handshake resumed the session the zone offered.
     pub fn session_reused(&self) -> bool {
         self.s3.session_reused
@@ -185,6 +214,9 @@ impl Ssl {
                     HandshakeStatus::WantRead => return Ok(ReadStatus::WantRead),
                     HandshakeStatus::WantClientCertificate => {
                         return Ok(ReadStatus::WantClientCertificate);
+                    }
+                    HandshakeStatus::WantCertificateVerify => {
+                        unreachable!("{RENEGOTIATION_VERIFIES_BY_COMPARISON}")
                     }
                     HandshakeStatus::Complete if self.hs.is_some() => {
                         unreachable!("False Start returns early once, and a read finishes it")
@@ -303,6 +335,9 @@ impl Ssl {
                 HandshakeStatus::WantClientCertificate => {
                     return Ok(WriteStatus::WantClientCertificate);
                 }
+                HandshakeStatus::WantCertificateVerify => {
+                    unreachable!("{RENEGOTIATION_VERIFIES_BY_COMPARISON}")
+                }
                 HandshakeStatus::Complete => {}
             }
         }
@@ -410,6 +445,10 @@ impl Ssl {
                     }
                 }
                 Wait::X509Lookup => return Ok(HandshakeStatus::WantClientCertificate),
+                Wait::CertificateVerify if hs.cert_verify_result.is_none() => {
+                    return Ok(HandshakeStatus::WantCertificateVerify);
+                }
+                Wait::CertificateVerify => {}
                 Wait::EarlyReturn => {
                     hs.wait = Wait::Ok;
                     return Ok(HandshakeStatus::Complete);
@@ -450,6 +489,21 @@ fn ssl_check_hello_request(msg: &super::s3_both::SslMessage) -> Result<(), SslEr
         ));
     }
     Ok(())
+}
+
+/// For tests: SSL_do_handshake with every chain the verifier is asked about answered valid.
+#[cfg(test)]
+impl Ssl {
+    pub(crate) fn do_handshake_trusting(&mut self) -> Result<HandshakeStatus, SslError> {
+        loop {
+            match self.do_handshake() {
+                Ok(HandshakeStatus::WantCertificateVerify) => {
+                    self.set_certificate_verify_result(CertVerifyResult::Ok);
+                }
+                r => return r,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -698,7 +752,7 @@ mod tests {
     #[test]
     fn rfc8448_refuses_record_size_limit() {
         let mut ssl = connect(rfc_hello());
-        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+        assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::WantRead));
         assert_eq!(ssl.take_output(), record(22, 0x0301, &rfc("client_hello")));
         ssl.provide_input(&server_hello_record());
         ssl.provide_input(&test_vector(RECORDS, "server_handshake_record"));
@@ -706,8 +760,8 @@ mod tests {
             Reason::UNEXPECTED_EXTENSION,
             SSL_AD_UNSUPPORTED_EXTENSION,
         ));
-        assert_eq!(ssl.do_handshake(), refused);
-        assert_eq!(ssl.do_handshake(), refused, "the error is sticky");
+        assert_eq!(ssl.do_handshake_trusting(), refused);
+        assert_eq!(ssl.do_handshake_trusting(), refused, "the error is sticky");
         let out = ssl.take_output();
         assert_eq!(out[..6], CCS);
         // RFC 8448 §3's client_handshake_traffic_secret.
@@ -744,12 +798,12 @@ mod tests {
         let flight = server_flight(t, &shared, &ee, &[]);
 
         let mut ssl = connect(rfc_hello());
-        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+        assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::WantRead));
         ssl.take_output();
         ssl.provide_input(&server_hello_record());
-        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+        assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::WantRead));
         ssl.provide_input(&flight.server_record);
-        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::Complete));
+        assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::Complete));
         assert_eq!(
             ssl.take_output(),
             [&CCS[..], &flight.client_record].concat()
@@ -766,7 +820,7 @@ mod tests {
         );
         assert_eq!(session.certs.len(), 1);
         assert!(ssl.alpn_selected().is_empty());
-        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::Complete));
+        assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::Complete));
     }
 
     /// A signature or Finished that does not verify is decrypt_error; a message out of order is
@@ -785,22 +839,22 @@ mod tests {
         ] {
             let flight = tampered_flight(t.clone(), &shared, &ee, &[], tamper);
             let mut ssl = connect(rfc_hello());
-            ssl.do_handshake().unwrap();
+            ssl.do_handshake_trusting().unwrap();
             ssl.provide_input(&server_hello_record());
             ssl.provide_input(&flight.server_record);
             assert_eq!(
-                ssl.do_handshake(),
+                ssl.do_handshake_trusting(),
                 Err(SslError::alert(reason, SSL_AD_DECRYPT_ERROR))
             );
         }
         // An unexpected message where EncryptedExtensions belongs.
         let flight = server_flight(t, &shared, &handshake_message(11, |_| {}), &[]);
         let mut ssl = connect(rfc_hello());
-        ssl.do_handshake().unwrap();
+        ssl.do_handshake_trusting().unwrap();
         ssl.provide_input(&server_hello_record());
         ssl.provide_input(&flight.server_record);
         assert_eq!(
-            ssl.do_handshake(),
+            ssl.do_handshake_trusting(),
             Err(SslError::alert(
                 Reason::UNEXPECTED_MESSAGE,
                 SSL_AD_UNEXPECTED_MESSAGE
@@ -821,11 +875,11 @@ mod tests {
         let run = |tamper| {
             let flight = tampered_flight(t.clone(), &shared, &ee, &[], tamper);
             let mut ssl = connect(rfc_hello());
-            ssl.do_handshake().unwrap();
+            ssl.do_handshake_trusting().unwrap();
             ssl.take_output();
             ssl.provide_input(&server_hello_record());
             ssl.provide_input(&flight.server_record);
-            ssl.do_handshake()
+            ssl.do_handshake_trusting()
                 .map(|s| (s, ssl.take_output()[6..] == flight.client_record))
         };
         assert_eq!(
@@ -857,10 +911,10 @@ mod tests {
         sh[4 + 2 + 32 + 1] = 0x13;
         sh[4 + 2 + 32 + 2] = 0x04;
         let mut ssl = connect(rfc_hello());
-        ssl.do_handshake().unwrap();
+        ssl.do_handshake_trusting().unwrap();
         ssl.provide_input(&record(22, 0x0303, &sh));
         assert_eq!(
-            ssl.do_handshake(),
+            ssl.do_handshake_trusting(),
             Err(SslError::alert(
                 Reason::WRONG_CIPHER_RETURNED,
                 SSL_AD_ILLEGAL_PARAMETER
@@ -880,7 +934,7 @@ mod tests {
             Platform { aes_hardware: true },
             rng(),
         );
-        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+        assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::WantRead));
         let ch1 = ssl.take_output()[5..].to_vec();
         let session_id = ch1[4 + 2 + 32 + 1..4 + 2 + 32 + 1 + 32].to_vec();
         let hrr = handshake_message(2, |c| {
@@ -899,7 +953,7 @@ mod tests {
             });
         });
         ssl.provide_input(&record(22, 0x0303, &hrr));
-        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
+        assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::WantRead));
         let out = ssl.take_output();
         assert_eq!(out[..6], CCS);
         let ch2 = out[6 + 5..].to_vec();
@@ -979,7 +1033,7 @@ mod tests {
         let flight = server_flight(t, &shared.raw_secret_bytes()[..], &ee, &client_ee);
         ssl.provide_input(&record(22, 0x0303, &sh));
         ssl.provide_input(&flight.server_record);
-        assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::Complete));
+        assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::Complete));
         assert_eq!(
             ssl.take_output(),
             flight.client_record,
@@ -1003,7 +1057,7 @@ mod tests {
                 Platform { aes_hardware: true },
                 rng(),
             );
-            ssl.do_handshake().unwrap();
+            ssl.do_handshake_trusting().unwrap();
             let ch1 = ssl.take_output()[5..].to_vec();
             let session_id = ch1[4 + 2 + 32 + 1..4 + 2 + 32 + 1 + 32].to_vec();
             let hrr = handshake_message(2, |c| {
@@ -1021,10 +1075,10 @@ mod tests {
             });
             ssl.provide_input(&record(22, 0x0303, &hrr));
             if second {
-                ssl.do_handshake().unwrap();
+                ssl.do_handshake_trusting().unwrap();
                 ssl.provide_input(&record(22, 0x0303, &hrr));
             }
-            ssl.do_handshake()
+            ssl.do_handshake_trusting()
         };
         assert_eq!(
             run(29, false),

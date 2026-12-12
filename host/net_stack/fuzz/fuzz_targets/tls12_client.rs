@@ -18,6 +18,9 @@ use apiclient_net_stack::ssl::tls_record::{Reason, SslError};
 
 use libfuzzer_sys::fuzz_target;
 
+#[path = "../common/trusting.rs"]
+mod trusting;
+use trusting::do_handshake_trusting;
 #[path = "../common/fixed_rng.rs"]
 mod fixed_rng;
 use fixed_rng::FixedRng;
@@ -53,7 +56,7 @@ fuzz_target!(|data: &[u8]| {
             ssl.provide_input(&record);
         }
     }
-    let result = match ssl.do_handshake() {
+    let result = match do_handshake_trusting(&mut ssl) {
         Ok(HandshakeStatus::Complete) if ssl.in_false_start() => ssl.read().map(|_| ()),
         r => r.map(|_| ()),
     };

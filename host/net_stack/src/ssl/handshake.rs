@@ -11,8 +11,8 @@ use super::ssl_privkey::PeerKey;
 use super::ssl_session::SslSession;
 use super::ssl_transcript::SslTranscript;
 use super::tls_record::{
-    Reason, SSL_AD_DECODE_ERROR, SSL_AD_ILLEGAL_PARAMETER, SSL_AD_UNEXPECTED_MESSAGE,
-    SSL_AD_UNSUPPORTED_EXTENSION, SslError,
+    Reason, SSL_AD_CERTIFICATE_UNKNOWN, SSL_AD_DECODE_ERROR, SSL_AD_ILLEGAL_PARAMETER,
+    SSL_AD_UNEXPECTED_MESSAGE, SSL_AD_UNSUPPORTED_EXTENSION, Ssl3State, SslError,
 };
 use super::tls13_enc::KeySchedule;
 
@@ -30,6 +30,8 @@ pub enum Wait {
     ReadServerHello,
     /// ssl_hs_x509_lookup: the server asked for a client certificate and the configuration has made no choice.
     X509Lookup,
+    /// ssl_hs_certificate_verify: the verifier has not answered for the server's chain yet.
+    CertificateVerify,
     /// ssl_hs_read_change_cipher_spec: read TLS 1.2's ChangeCipherSpec record.
     ReadChangeCipherSpec,
     /// ssl_hs_early_return: the handshake reports completion before it ends (TLS 1.2 False Start); the
@@ -133,6 +135,9 @@ pub struct SslHandshake {
     /// The handshake made a session for the zone's cache (do_finish_client_handshake's has_new_session): a full
     /// handshake's, or a resumption's with a renewed ticket.
     pub(super) has_new_session: bool,
+    /// The verifier's answer for this handshake's chain, handed in while it waits on CertificateVerify and
+    /// taken by the state that asked.
+    pub(super) cert_verify_result: Option<CertVerifyResult>,
 }
 
 impl SslHandshake {
@@ -179,6 +184,7 @@ impl SslHandshake {
             can_early_write: false,
             session: None,
             has_new_session: false,
+            cert_verify_result: None,
         }
     }
 
@@ -196,6 +202,72 @@ impl SslHandshake {
         self.new_session
             .as_mut()
             .expect("the new session is made at ServerHello")
+    }
+}
+
+/// The certificate verifier's answer for the server's chain (Chrome's HandleVerifyResult once no longer
+/// pending): valid, or invalid with the //net error it queues, if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertVerifyResult {
+    Ok,
+    Invalid { net_error: Option<i32> },
+}
+
+/// Whether ssl_verify_peer_cert finished (ssl_verify_ok) or waits on the verifier (ssl_verify_retry); its
+/// ssl_verify_invalid is the Err.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Verify {
+    Ok,
+    Retry,
+}
+
+/// ssl_verify_peer_cert under Chrome's configuration, SSL_VERIFY_PEER with a custom verify callback that
+/// answers once its CertVerifier has. In a renegotiation the server may not change its certificate (the
+/// triple handshake attack, mitls.org/pages/attacks/3SHAKE) and the established session's OCSP response and
+/// SCTs stand for the identical chain, which is not verified again.
+///
+/// Named residual. Not covered: the verifier that answers, CertVerifyProcBuiltin over the Chrome Root Store;
+/// today's callers are test drivers answering for themselves. Next diff: gate G2's verifier, which the
+/// network process asks. Its absence shows as a handshake completing with a chain Chrome refuses.
+pub(super) fn ssl_verify_peer_cert(
+    s3: &Ssl3State,
+    hs: &mut SslHandshake,
+) -> Result<Verify, SslError> {
+    if let Some(previous) = &s3.established_session {
+        if hs.new_session().certs != previous.certs {
+            return Err(SslError::alert(
+                Reason::SERVER_CERT_CHANGED,
+                SSL_AD_ILLEGAL_PARAMETER,
+            ));
+        }
+        let (ocsp, sct) = (
+            previous.ocsp_response.clone(),
+            previous.signed_cert_timestamp_list.clone(),
+        );
+        let session = hs.new_session();
+        session.ocsp_response = ocsp;
+        session.signed_cert_timestamp_list = sct;
+        return Ok(Verify::Ok);
+    }
+    ssl_reverify_peer_cert(hs)
+}
+
+/// ssl_reverify_peer_cert, and ssl_verify_peer_cert's callback half: the verifier's answer, or a wait for it.
+/// Chrome's callback sets no alert, so an invalid chain is certificate_unknown after the verifier's error.
+pub(super) fn ssl_reverify_peer_cert(hs: &mut SslHandshake) -> Result<Verify, SslError> {
+    match hs.cert_verify_result.take() {
+        None => Ok(Verify::Retry),
+        Some(CertVerifyResult::Ok) => Ok(Verify::Ok),
+        Some(CertVerifyResult::Invalid { net_error }) => {
+            let e = SslError::alert(
+                Reason::CERTIFICATE_VERIFY_FAILED,
+                SSL_AD_CERTIFICATE_UNKNOWN,
+            );
+            Err(match net_error {
+                Some(n) => e.after(Reason::NetError(n)),
+                None => e,
+            })
+        }
     }
 }
 

@@ -7,6 +7,8 @@
 
 #![no_main]
 
+#[path = "../common/trusting.rs"]
+mod trusting;
 use apiclient_net_stack::ssl::client_hello::{ClientHello, Platform};
 use apiclient_net_stack::ssl::extensions::tls_extension_find;
 use apiclient_net_stack::ssl::key_share::SslKeyShare;
@@ -17,6 +19,7 @@ use apiclient_net_stack::ssl::tls_record::Reason;
 use apiclient_net_stack::ssl::tls13_enc::{
     Digest, KeySchedule, SERVER_APPLICATION_TRAFFIC, SERVER_HANDSHAKE_TRAFFIC, traffic_key,
 };
+use trusting::do_handshake_trusting;
 
 use libfuzzer_sys::fuzz_target;
 
@@ -110,7 +113,10 @@ fuzz_target!(|data: &[u8]| {
     record.extend(&sh);
     ssl.provide_input(&record);
     ssl.provide_input(&seal(&mut aead(&handshake), &[FLIGHT, &[22]].concat()));
-    assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::Complete));
+    assert_eq!(
+        do_handshake_trusting(&mut ssl),
+        Ok(HandshakeStatus::Complete)
+    );
 
     let mut server = aead(&application);
     let mut rest = data;

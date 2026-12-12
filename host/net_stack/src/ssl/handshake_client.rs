@@ -5,11 +5,8 @@
 //! NewSessionTicket (RFC 5077), False Start (RFC 7918) as Chrome enables it; a resumption of the zone's session,
 //! whose server finishes first; and renegotiation (RFC 5746), the same states over the established connection,
 //! whose server keeps its version, binding, extended_master_secret and certificate.
-//!
-//! Named residual. Not covered: verification of the server's chain (ssl_verify_peer_cert, and on resumption
-//! ssl_reverify_peer_cert, which Chrome's SSL_CTX_set_reverify_on_resume asks for), as in tls13_client.rs. Next
-//! diff: design §5's verifier (gate G2). Absence shows as a handshake completing with a certificate Chrome
-//! refuses.
+//! The server's chain is verified by the caller's verifier (handshake.rs ssl_verify_peer_cert), and again on
+//! resumption, as Chrome's SSL_CTX_set_reverify_on_resume asks.
 
 use sha2::Digest as _;
 use subtle::ConstantTimeEq;
@@ -21,7 +18,8 @@ use super::extensions::{
     ssl_parse_serverhello_tlsext, tls1_check_group_id, tls1_parse_peer_sigalgs,
 };
 use super::handshake::{
-    ClientState, SslExtension, SslHandshake, Wait, ssl_check_message_type, ssl_parse_extensions,
+    ClientState, SslExtension, SslHandshake, Verify, Wait, ssl_check_message_type,
+    ssl_parse_extensions, ssl_reverify_peer_cert, ssl_verify_peer_cert,
 };
 use super::key_share::SslKeyShare;
 use super::s3_both::SslMessage;
@@ -330,9 +328,11 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
     Ok(Wait::Ok)
 }
 
-/// do_reverify_server_certificate: Chrome verifies a resumed session's chain again (reverify_on_resume);
-/// ssl_reverify_peer_cert is the module's named residual, and no verdict refuses the chain yet.
+/// do_reverify_server_certificate: Chrome verifies a resumed session's chain again (reverify_on_resume).
 fn do_reverify_server_certificate(hs: &mut SslHandshake) -> Result<Wait, SslError> {
+    if ssl_reverify_peer_cert(hs)? == Verify::Retry {
+        return Ok(Wait::CertificateVerify);
+    }
     hs.state = ClientState::ReadSessionTicket;
     Ok(Wait::Ok)
 }
@@ -394,25 +394,10 @@ fn do_read_certificate_status(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Resu
     Ok(Wait::Ok)
 }
 
-/// do_verify_server_certificate: ssl_verify_peer_cert. In a renegotiation the server may not change its
-/// certificate (the triple handshake attack, mitls.org/pages/attacks/3SHAKE), and the established session's
-/// OCSP response and SCTs stand for the identical chain. Otherwise the module's named residual: no verdict
-/// refuses the chain yet.
+/// do_verify_server_certificate: ssl_verify_peer_cert, which waits on the verifier until it answers.
 fn do_verify_server_certificate(s3: &Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
-    if let Some(previous) = &s3.established_session {
-        if hs.new_session.as_ref().expect("made at ServerHello").certs != previous.certs {
-            return Err(SslError::alert(
-                Reason::SERVER_CERT_CHANGED,
-                SSL_AD_ILLEGAL_PARAMETER,
-            ));
-        }
-        let (ocsp, sct) = (
-            previous.ocsp_response.clone(),
-            previous.signed_cert_timestamp_list.clone(),
-        );
-        let session = hs.new_session();
-        session.ocsp_response = ocsp;
-        session.signed_cert_timestamp_list = sct;
+    if ssl_verify_peer_cert(s3, hs)? == Verify::Retry {
+        return Ok(Wait::CertificateVerify);
     }
     hs.state = ClientState::ReadServerKeyExchange;
     Ok(Wait::Ok)
@@ -934,12 +919,15 @@ mod tests {
 mod tls12_tests {
     use super::*;
     use crate::ssl::client_hello::{Platform, client_hello};
+    use crate::ssl::handshake::CertVerifyResult;
     use crate::ssl::ssl_aead_ctx::SslAeadContext;
     use crate::ssl::ssl_config::SslConfig;
     use crate::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
     use crate::ssl::t1_enc::tls1_prf;
     use crate::ssl::test_vector;
-    use crate::ssl::tls_record::{SSL_AD_NO_RENEGOTIATION, SSL_AD_UNSUPPORTED_EXTENSION};
+    use crate::ssl::tls_record::{
+        SSL_AD_CERTIFICATE_UNKNOWN, SSL_AD_NO_RENEGOTIATION, SSL_AD_UNSUPPORTED_EXTENSION,
+    };
     use rand_core::CryptoRng;
     use rsa::BoxedUint;
     use x25519_dalek::{PublicKey, StaticSecret};
@@ -1207,7 +1195,7 @@ mod tls12_tests {
 
         fn handshake(&mut self, input: &[u8]) -> Result<HandshakeStatus, SslError> {
             self.ssl.provide_input(input);
-            self.ssl.do_handshake()
+            self.ssl.do_handshake_trusting()
         }
 
         /// Reads the client's second flight (ClientKeyExchange, ChangeCipherSpec, the sealed Finished), checks
@@ -1473,6 +1461,54 @@ mod tls12_tests {
         );
         assert_eq!(p.ssl.session(), Some(&session));
         assert!(p.ssl.take_new_sessions().is_empty());
+    }
+
+    /// The chain waits on the verifier after Certificate, which a resumption asks again about the session's
+    /// chain (reverify_on_resume); an invalid answer ends the handshake with certificate_unknown after the
+    /// verifier's //net error, before the ServerKeyExchange is read.
+    #[test]
+    fn verifier_answers() {
+        let mut p = Peer::new(true);
+        let flight = p.rsa_flight(&[(0xff01, &[0])]);
+        p.ssl.provide_input(&flight);
+        assert_eq!(
+            p.ssl.do_handshake(),
+            Ok(HandshakeStatus::WantCertificateVerify)
+        );
+        let chain = p.ssl.certificate_verify_session().certs.clone();
+        assert_eq!(chain, [certificate_der(&rsa_spki(), None)]);
+        assert_eq!(
+            p.ssl.do_handshake(),
+            Ok(HandshakeStatus::WantCertificateVerify),
+            "the handshake waits until the verifier answers"
+        );
+        p.ssl
+            .set_certificate_verify_result(CertVerifyResult::Invalid {
+                net_error: Some(-202),
+            });
+        let refused = SslError::alert(
+            Reason::CERTIFICATE_VERIFY_FAILED,
+            SSL_AD_CERTIFICATE_UNKNOWN,
+        )
+        .after(Reason::NetError(-202));
+        assert_eq!(p.ssl.do_handshake(), Err(refused));
+        assert_eq!(
+            p.ssl.take_output(),
+            [21, 3, 3, 0, 2, 2, SSL_AD_CERTIFICATE_UNKNOWN]
+        );
+
+        let session = cached_session(0x009c, false, &[7; 32], &[]);
+        let mut p = Peer::offering(false, Some(session.clone()));
+        let sh = p.server_hello_with_id(&[7; 32], 0x009c, &[]);
+        let (flight, _) = p.resumed_flight(&session.secret, 0x009c, None);
+        p.ssl.provide_input(&[sh, flight].concat());
+        assert_eq!(
+            p.ssl.do_handshake(),
+            Ok(HandshakeStatus::WantCertificateVerify)
+        );
+        assert_eq!(p.ssl.certificate_verify_session().certs, session.certs);
+        p.ssl.set_certificate_verify_result(CertVerifyResult::Ok);
+        assert_eq!(p.ssl.do_handshake(), Ok(HandshakeStatus::Complete));
     }
 
     /// A resumption must keep the session's suite and its extended_master_secret; a server that does not
@@ -2135,7 +2171,7 @@ mod tls12_tests {
             p.client_random = hello.client_random;
             p.transcript = hello.message.clone();
             let mut ssl = Ssl::connect_with_hello("server", context, config, platform, hello, r);
-            ssl.do_handshake().unwrap();
+            ssl.do_handshake_trusting().unwrap();
             ssl.take_output();
             ssl
         };

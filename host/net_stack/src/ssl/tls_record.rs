@@ -34,6 +34,7 @@ pub const SSL3_AL_FATAL: u8 = 2;
 pub const SSL_AD_CLOSE_NOTIFY: u8 = 0;
 pub const SSL_AD_UNEXPECTED_MESSAGE: u8 = 10;
 pub const SSL_AD_BAD_RECORD_MAC: u8 = 20;
+pub const SSL_AD_CERTIFICATE_UNKNOWN: u8 = 46;
 pub const SSL_AD_HANDSHAKE_FAILURE: u8 = 40;
 pub const SSL_AD_RECORD_OVERFLOW: u8 = 22;
 pub const SSL_AD_ILLEGAL_PARAMETER: u8 = 47;
@@ -69,6 +70,7 @@ pub enum Reason {
     CA_DN_TOO_LONG,
     CERT_DECOMPRESSION_FAILED,
     CERT_LENGTH_MISMATCH,
+    CERTIFICATE_VERIFY_FAILED,
     /// CIPHER_R_BAD_DECRYPT: a record's AEAD (or TLS 1.2 CBC MAC and padding) did not verify.
     CIPHER_BAD_DECRYPT,
     DATA_LENGTH_TOO_LONG,
@@ -130,6 +132,8 @@ pub enum Reason {
     WRONG_VERSION_NUMBER,
     /// The peer's fatal alert with this description (SSL_AD_REASON_OFFSET + description).
     PeerAlert(u8),
+    /// A //net error the certificate verifier queued (OpenSSLPutNetError), by its negative value.
+    NetError(i32),
     /// The peer's close_notify during the handshake (SSL_ERROR_ZERO_RETURN).
     ZeroReturn,
     /// A server choice whose handling this stack has not built, named at the site that refuses it; this

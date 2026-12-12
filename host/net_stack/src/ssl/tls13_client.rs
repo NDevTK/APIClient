@@ -2,11 +2,9 @@
 //! from the server's first reply to the client's Finished. Each state reads at most one message; every refusal
 //! names the alert BoringSSL sends for it.
 //!
-//! Named residual. Not covered: verification of the server's chain (ssl_verify_peer_cert, Chrome's
-//! CertVerifyProcBuiltin), so any chain whose leaf key signs the transcript completes; a client certificate
-//! with its CertificateVerify; resumption and early data. Next diffs: design §5's verifier (gate G2), then
-//! tickets as zone state. Absent verification shows as a handshake completing with a certificate Chrome
-//! refuses, which is why the switch commit waits on G2.
+//! Named residual. Not covered: a client certificate with its CertificateVerify; resumption and early data.
+//! Next diff: offering a TLS 1.3 session (client_hello.rs's residual). Its absence shows as a TLS 1.3
+//! connection that never resumes.
 
 use sha2::Digest as _;
 
@@ -17,7 +15,8 @@ use super::extensions::{
     tls1_parse_peer_sigalgs,
 };
 use super::handshake::{
-    SslExtension, SslHandshake, Tls13State, Wait, ssl_check_message_type, ssl_parse_extensions,
+    SslExtension, SslHandshake, Tls13State, Verify, Wait, ssl_check_message_type,
+    ssl_parse_extensions, ssl_verify_peer_cert,
 };
 use super::handshake_client::{ParsedServerHello, parse_server_hello_tls13};
 use super::s3_both::SslMessage;
@@ -376,7 +375,9 @@ fn do_read_server_certificate_verify(
     let Some(msg) = s3.get_message() else {
         return Ok(Wait::ReadMessage);
     };
-    // ssl_verify_peer_cert: the named residual above; no verdict refuses the chain yet.
+    if ssl_verify_peer_cert(s3, hs)? == Verify::Retry {
+        return Ok(Wait::CertificateVerify);
+    }
     ssl_check_message_type(&msg, SSL3_MT_CERTIFICATE_VERIFY)?;
     tls13_process_certificate_verify(hs, &msg)?;
     hs.transcript.update(&msg.raw);
