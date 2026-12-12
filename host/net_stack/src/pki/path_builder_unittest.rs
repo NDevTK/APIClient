@@ -1,13 +1,13 @@
 //! BoringSSL pki/path_builder_unittest.cc at b780f192, case for case: PathBuilderMultiRootTest,
-//! PathBuilderKeyRolloverTest, PathBuilderDistrustTest, PathBuilderCheckPathAfterVerificationTest and
-//! PathBuilderPrioritizationTest. Each test reads its certificates from pki/testdata/path_builder_unittest.
+//! PathBuilderKeyRolloverTest, PathBuilderDistrustTest, PathBuilderCheckPathAfterVerificationTest,
+//! PathBuilderMTCPlants04Test and PathBuilderPrioritizationTest. Each test reads its certificates from pki/testdata/path_builder_unittest.
 //!
 //! BoringSSL's delegates derive from SimplePathBuilderDelegate and override single methods; here one
 //! TestPathBuilderDelegate wraps it with the overrides as fields. Its deadline flag is shared, since
 //! TestDeadline's issuer source sets it while the builder holds the delegate.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::Poll;
@@ -18,6 +18,7 @@ use super::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest, GetNe
 use super::cert_issuer_source_static::CertIssuerSourceStatic;
 use super::certificate_policies::ANY_POLICY_OID;
 use super::common_cert_errors as cert_errors;
+use super::merkle_tree::{Subtree, TreeHash};
 use super::mock_signature_verify_cache::MockSignatureVerifyCache;
 use super::parse_certificate::ParseCertificateOptions;
 use super::parse_values::GeneralizedTime;
@@ -31,7 +32,9 @@ use super::test_helpers::{
     VerifyCertChainTest, read_cert_from_file, read_test_data_from_pem_file,
     read_verify_cert_chain_test_from_file, required,
 };
-use super::trust_store::{MtcAnchor, TrustStore};
+use super::trust_store::{
+    LogTrustedSubtrees, MtcAnchor, MtcSpecVersion, TrustStore, TrustedSubtree,
+};
 use super::trust_store_collection::TrustStoreCollection;
 use super::trust_store_in_memory::TrustStoreInMemory;
 use super::verify_certificate_chain::{
@@ -40,12 +43,22 @@ use super::verify_certificate_chain::{
 };
 use super::verify_error::StatusCode;
 use super::verify_signed_data::{PublicKey, SignatureVerifyCache};
+use crate::ssl::bytestring::{CBS_ASN1_BITSTRING, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 
 /// CheckPathAfterVerification's override, given the path.
 type CheckPath = Box<dyn FnMut(&mut CertPathBuilderResultPath)>;
 
+/// GetMTCCosigner's override, given the cosigner ID.
+type GetMtcCosigner = Box<dyn FnMut(&[u8]) -> Option<MtcCosigner>>;
+
+/// IsCosignatureVerificationResultAcceptable's override, given the anchor and the valid additional cosigners.
+type CosignatureResult = Box<dyn FnMut(&MtcAnchor, Vec<Vec<u8>>) -> bool>;
+
 /// TestPathBuilderDelegate, and with `check_path` set the CertPathBuilderDelegateBase subclasses that override
-/// CheckPathAfterVerification. Every call of it is counted, for MockPathBuilderDelegate's expectations.
+/// CheckPathAfterVerification. Every call of it is counted, for MockPathBuilderDelegate's expectations. The MTC
+/// delegates override the two cosigner questions.
 struct TestPathBuilderDelegate {
     simple: SimplePathBuilderDelegate,
     deadline_is_expired: Rc<Cell<bool>>,
@@ -54,6 +67,8 @@ struct TestPathBuilderDelegate {
     cache: MockSignatureVerifyCache,
     check_path: Option<CheckPath>,
     check_path_calls: usize,
+    get_mtc_cosigner: Option<GetMtcCosigner>,
+    cosignature_result: Option<CosignatureResult>,
 }
 
 impl TestPathBuilderDelegate {
@@ -66,6 +81,8 @@ impl TestPathBuilderDelegate {
             cache: MockSignatureVerifyCache::default(),
             check_path: None,
             check_path_calls: 0,
+            get_mtc_cosigner: None,
+            cosignature_result: None,
         }
     }
 
@@ -110,7 +127,10 @@ impl VerifyCertificateChainDelegate for TestPathBuilderDelegate {
     }
 
     fn get_mtc_cosigner(&mut self, cosigner_id: &[u8]) -> Option<MtcCosigner> {
-        self.simple.get_mtc_cosigner(cosigner_id)
+        match &mut self.get_mtc_cosigner {
+            Some(get_mtc_cosigner) => get_mtc_cosigner(cosigner_id),
+            None => self.simple.get_mtc_cosigner(cosigner_id),
+        }
     }
 
     fn is_cosignature_verification_result_acceptable(
@@ -118,8 +138,13 @@ impl VerifyCertificateChainDelegate for TestPathBuilderDelegate {
         mtc_anchor: &MtcAnchor,
         valid_additional_cosigners: Vec<Vec<u8>>,
     ) -> bool {
-        self.simple
-            .is_cosignature_verification_result_acceptable(mtc_anchor, valid_additional_cosigners)
+        match &mut self.cosignature_result {
+            Some(cosignature_result) => cosignature_result(mtc_anchor, valid_additional_cosigners),
+            None => self.simple.is_cosignature_verification_result_acceptable(
+                mtc_anchor,
+                valid_additional_cosigners,
+            ),
+        }
     }
 
     fn is_debug_log_enabled(&mut self) -> bool {
@@ -1710,6 +1735,487 @@ fn check_path_sets_delegate_data() {
         .and_then(|d| d.downcast_ref::<DelegateData>())
         .expect("the delegate set its data");
     assert_eq!(0xB33F, data.value);
+}
+
+/// ExportPublicKeyFromSeed: the ML-DSA-44 public key that ML-DSA.KeyGen_internal derives from `seed`, as
+/// EVP_PKEY_from_private_seed does, marshalled as p_mldsa.cc's EncodePublic writes it: SEQUENCE { SEQUENCE {
+/// id-ml-dsa-44 }, BIT STRING { the encoded key } }, the algorithm's parameters absent.
+fn export_public_key_from_seed(seed: &[u8; 32]) -> Vec<u8> {
+    use ml_dsa::Keypair;
+    const OID_ML_DSA_44: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11];
+    let key = ml_dsa::SigningKey::<ml_dsa::MlDsa44>::from_seed(&ml_dsa::Seed::from(*seed));
+    let public_key = key.verifying_key().encode();
+    let mut spki = Cbb::new();
+    spki.add_asn1(CBS_ASN1_SEQUENCE, |spki| {
+        spki.add_asn1(CBS_ASN1_SEQUENCE, |algorithm| {
+            algorithm.add_asn1(CBS_ASN1_OBJECT, |oid| oid.add_bytes(OID_ML_DSA_44))
+        })?;
+        spki.add_asn1(CBS_ASN1_BITSTRING, |key_bitstring| {
+            key_bitstring.add_u8(0);
+            key_bitstring.add_bytes(&public_key);
+        })
+    })
+    .expect("an ML-DSA-44 key fits a DER length");
+    spki.into_bytes()
+}
+
+/// MTCCosignerNotCalledPathBuilderDelegate, a plain mock: GetMTCCosigner fails the test, and
+/// IsCosignatureVerificationResultAcceptable answers gmock's default for an uninteresting call, false.
+fn mtc_cosigner_not_called_delegate() -> TestPathBuilderDelegate {
+    let mut delegate = TestPathBuilderDelegate::base();
+    delegate.get_mtc_cosigner = Some(Box::new(|cosigner_id: &[u8]| {
+        panic!("GetMTCCosigner({cosigner_id:02x?}) is not called")
+    }));
+    delegate.cosignature_result = Some(Box::new(|_: &MtcAnchor, _: Vec<Vec<u8>>| false));
+    delegate
+}
+
+/// EXPECT_CALL(IsCosignatureVerificationResultAcceptable(`anchor`, ElementsAre(`valid_cosigners`))) answering
+/// `answer`.
+struct CosignatureExpectation {
+    anchor: Arc<MtcAnchor>,
+    valid_cosigners: Vec<Vec<u8>>,
+    answer: bool,
+}
+
+/// StrictMock<MtcCosignersPathBuilderDelegate>: GetMTCCosigner answers from `cosigners`; a call of
+/// IsCosignatureVerificationResultAcceptable not matching `expectation`, or any call without one, fails the test.
+/// The returned count is of the matching calls, for WillOnce's.
+fn mtc_cosigners_delegate(
+    cosigners: BTreeMap<Vec<u8>, MtcCosigner>,
+    expectation: Option<CosignatureExpectation>,
+) -> (TestPathBuilderDelegate, Rc<Cell<usize>>) {
+    let calls = Rc::new(Cell::new(0));
+    let mut delegate = TestPathBuilderDelegate::base();
+    delegate.get_mtc_cosigner = Some(Box::new(move |cosigner_id: &[u8]| {
+        cosigners.get(cosigner_id).cloned()
+    }));
+    let counted = calls.clone();
+    delegate.cosignature_result = Some(Box::new(
+        move |mtc_anchor: &MtcAnchor, valid_additional_cosigners: Vec<Vec<u8>>| {
+            let expectation = expectation
+                .as_ref()
+                .expect("IsCosignatureVerificationResultAcceptable is not called");
+            assert!(
+                std::ptr::eq(mtc_anchor, &*expectation.anchor),
+                "the anchor differs"
+            );
+            assert_eq!(expectation.valid_cosigners, valid_additional_cosigners);
+            counted.set(counted.get() + 1);
+            expectation.answer
+        },
+    ));
+    (delegate, calls)
+}
+
+/// PathBuilderMTCPlants04Test's fixture: the CA's anchors with a trusted subtree, under the key its seed derives
+/// and under another seed's, with a wrong subtree hash, and with no subtrees under either key.
+struct MtcPlants04 {
+    mtc_anchor: Arc<MtcAnchor>,
+    mtc_anchor_wrong_key: Arc<MtcAnchor>,
+    mtc_anchor_wrong_subtree_hash: Arc<MtcAnchor>,
+    mtc_anchor_no_subtrees: Arc<MtcAnchor>,
+    mtc_anchor_no_subtrees_wrong_key: Arc<MtcAnchor>,
+}
+
+impl MtcPlants04 {
+    fn set_up() -> Self {
+        let subtree_hash = STANDARD
+            .decode("ir6iVcgTrbuHdXB3lKGny6VKSlE1OB5Q+LrtdFH+qIE=")
+            .expect("base64");
+        let subtrees = |hash: TreeHash| {
+            vec![LogTrustedSubtrees {
+                log_number: 1,
+                trusted_subtrees: vec![TrustedSubtree {
+                    range: Subtree { start: 0, end: 10 },
+                    hash,
+                }],
+            }]
+        };
+        let subtrees1 = subtrees(subtree_hash.try_into().expect("a SHA-256 hash"));
+        let subtrees2 = subtrees([1; 32]);
+        const CA_ID: &[u8] = &[0x81, 0xfd, 0x59, 0x01];
+        // With ML-DSA the private key's seed is far more compact than the public key.
+        let ca_private_key_seed: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let spki = export_public_key_from_seed(&ca_private_key_seed);
+        let spki2 = export_public_key_from_seed(&[0; 32]);
+        let anchor = |spki: &Vec<u8>, subtrees: &Vec<LogTrustedSubtrees>| {
+            let anchor = Arc::new(MtcAnchor::new(
+                CA_ID,
+                SignatureAlgorithm::Mldsa44,
+                spki.clone(),
+                subtrees.clone(),
+            ));
+            assert_eq!(anchor.spec_version(), MtcSpecVersion::Plants04);
+            anchor
+        };
+        Self {
+            mtc_anchor: anchor(&spki, &subtrees1),
+            mtc_anchor_wrong_key: anchor(&spki2, &subtrees1),
+            mtc_anchor_wrong_subtree_hash: anchor(&spki, &subtrees2),
+            mtc_anchor_no_subtrees: anchor(&spki, &Vec::new()),
+            mtc_anchor_no_subtrees_wrong_key: anchor(&spki2, &Vec::new()),
+        }
+    }
+
+    fn trust_store(anchor: &Arc<MtcAnchor>) -> TrustStoreInMemory {
+        let mut trust_store = TrustStoreInMemory::new();
+        assert!(trust_store.add_mtc_trust_anchor(anchor.clone()));
+        trust_store
+    }
+}
+
+/// RunPathBuilder: `leaf` at its notBefore, with `delegate` or SimplePathBuilderDelegate(2048, kStrong).
+fn run_mtc(
+    leaf: &Arc<ParsedCertificate>,
+    trust_store: &mut TrustStoreInMemory,
+    intermediates: Option<&mut CertIssuerSourceStatic>,
+    delegate: Option<&mut TestPathBuilderDelegate>,
+) -> CertPathBuilderResult {
+    let mut default_delegate = TestPathBuilderDelegate::new(2048, DigestPolicy::Strong);
+    let delegate = delegate.unwrap_or(&mut default_delegate);
+    let time = leaf.tbs().validity_not_before;
+    let mut path_builder = builder(leaf, trust_store, delegate, time);
+    if let Some(intermediates) = intermediates {
+        path_builder.add_cert_issuer_source(Box::new(intermediates));
+    }
+    run(&mut path_builder)
+}
+
+/// The best path is invalid with `error`.
+fn expect_best_path_error(result: &CertPathBuilderResult, error: &'static CertErrorId) {
+    assert!(!result.has_valid_path());
+    let best = result
+        .get_best_path_possibly_invalid()
+        .expect("a best path");
+    assert!(
+        best.errors.contains_error(error),
+        "{}",
+        best.errors.to_debug_string(&best.certs)
+    );
+}
+
+/// A signatureless certificate verifies against a trusted subtree under either key, and fails with no subtrees;
+/// a standalone one also verifies by its CA cosignature, and only under the CA's key. A wrong subtree hash, a
+/// missing, duplicated or misordered CA cosignature fail.
+#[test]
+fn mtc_plants04_verification() {
+    let t = MtcPlants04::set_up();
+    let signatureless_leaf = read_test_cert("mtc_plants04/mtc-leaf.pem");
+    let standalone_leaf = read_test_cert("mtc_plants04/mtc-leaf-standalone.pem");
+    let mut trust_store_with_subtrees = MtcPlants04::trust_store(&t.mtc_anchor);
+    let mut trust_store_with_subtrees_wrong_key = MtcPlants04::trust_store(&t.mtc_anchor_wrong_key);
+    let mut trust_store_wrong_subtreehash =
+        MtcPlants04::trust_store(&t.mtc_anchor_wrong_subtree_hash);
+    let mut trust_store_no_subtrees = MtcPlants04::trust_store(&t.mtc_anchor_no_subtrees);
+    let mut trust_store_no_subtrees_wrong_key =
+        MtcPlants04::trust_store(&t.mtc_anchor_no_subtrees_wrong_key);
+
+    let mut not_called = mtc_cosigner_not_called_delegate();
+    // WillRepeatedly: any number of calls.
+    let (mut no_cosigners, _) = mtc_cosigners_delegate(
+        BTreeMap::new(),
+        Some(CosignatureExpectation {
+            anchor: t.mtc_anchor_no_subtrees.clone(),
+            valid_cosigners: Vec::new(),
+            answer: true,
+        }),
+    );
+
+    // A trusted subtree: no cosignature is checked, whatever the anchor's key.
+    let result = run_mtc(
+        &signatureless_leaf,
+        &mut trust_store_with_subtrees,
+        None,
+        Some(&mut not_called),
+    );
+    assert!(result.has_valid_path());
+    let result = run_mtc(
+        &signatureless_leaf,
+        &mut trust_store_with_subtrees_wrong_key,
+        None,
+        Some(&mut not_called),
+    );
+    assert!(result.has_valid_path());
+
+    // No subtrees: a signatureless certificate has nothing to verify.
+    let result = run_mtc(
+        &signatureless_leaf,
+        &mut trust_store_no_subtrees,
+        None,
+        Some(&mut not_called),
+    );
+    expect_best_path_error(&result, &cert_errors::MTC_LANDMARK_NOT_RECOGNIZED);
+    let result = run_mtc(
+        &signatureless_leaf,
+        &mut trust_store_no_subtrees_wrong_key,
+        None,
+        Some(&mut not_called),
+    );
+    expect_best_path_error(&result, &cert_errors::MTC_LANDMARK_NOT_RECOGNIZED);
+
+    // A standalone certificate against a trusted subtree, whatever the anchor's key.
+    let result = run_mtc(
+        &standalone_leaf,
+        &mut trust_store_with_subtrees,
+        None,
+        Some(&mut not_called),
+    );
+    assert!(result.has_valid_path());
+    let result = run_mtc(
+        &standalone_leaf,
+        &mut trust_store_with_subtrees_wrong_key,
+        None,
+        Some(&mut not_called),
+    );
+    assert!(result.has_valid_path());
+
+    // Without subtrees, only under the CA's key.
+    let result = run_mtc(
+        &standalone_leaf,
+        &mut trust_store_no_subtrees,
+        None,
+        Some(&mut no_cosigners),
+    );
+    assert!(result.has_valid_path());
+    let result = run_mtc(
+        &standalone_leaf,
+        &mut trust_store_no_subtrees_wrong_key,
+        None,
+        Some(&mut no_cosigners),
+    );
+    expect_best_path_error(&result, &cert_errors::VERIFY_SIGNED_DATA_FAILED);
+
+    // A wrong subtree hash fails both.
+    let result = run_mtc(
+        &signatureless_leaf,
+        &mut trust_store_wrong_subtreehash,
+        None,
+        Some(&mut not_called),
+    );
+    expect_best_path_error(&result, &cert_errors::VERIFY_SIGNED_DATA_FAILED);
+    let result = run_mtc(
+        &standalone_leaf,
+        &mut trust_store_wrong_subtreehash,
+        None,
+        Some(&mut not_called),
+    );
+    expect_best_path_error(&result, &cert_errors::VERIFY_SIGNED_DATA_FAILED);
+
+    // Three cosigners, the CA's valid among them: the unknown ones are ignored.
+    let standalone_leaf_3_cosigners =
+        read_test_cert("mtc_plants04/mtc-leaf-standalone-3cosigners.pem");
+    let result = run_mtc(
+        &standalone_leaf_3_cosigners,
+        &mut trust_store_no_subtrees,
+        None,
+        Some(&mut no_cosigners),
+    );
+    assert!(result.has_valid_path());
+    // But not under a wrong CA key.
+    let result = run_mtc(
+        &standalone_leaf_3_cosigners,
+        &mut trust_store_no_subtrees_wrong_key,
+        None,
+        Some(&mut no_cosigners),
+    );
+    expect_best_path_error(&result, &cert_errors::VERIFY_SIGNED_DATA_FAILED);
+
+    // A cosigner but not the CA, the CA twice, and cosigners out of order.
+    for file in [
+        "mtc_plants04/mtc-leaf-standalone-no_ca_signer.pem",
+        "mtc_plants04/mtc-leaf-standalone-duplicate_ca_signer.pem",
+        "mtc_plants04/mtc-leaf-standalone-cosigner_wrong_order.pem",
+    ] {
+        let leaf = read_test_cert(file);
+        let result = run_mtc(
+            &leaf,
+            &mut trust_store_no_subtrees,
+            None,
+            Some(&mut no_cosigners),
+        );
+        expect_best_path_error(&result, &cert_errors::VERIFY_SIGNED_DATA_FAILED);
+    }
+}
+
+/// The valid additional cosigners reach IsCosignatureVerificationResultAcceptable only after a valid CA
+/// cosignature, and its answer decides the path.
+#[test]
+fn mtc_plants04_cosignature_verification() {
+    let t = MtcPlants04::set_up();
+    let cosigner_id_1 = vec![0x81, 0xfd, 0x59, 0x00];
+    let cosigner_private_key_seed_1: [u8; 32] = std::array::from_fn(|i| {
+        if i < 17 {
+            0xaa
+        } else if i == 17 {
+            0xa1
+        } else {
+            0x11
+        }
+    });
+    let cosigner_id_2 = vec![0x81, 0xfd, 0x59, 0x02];
+    let cosigner_private_key_seed_2: [u8; 32] =
+        std::array::from_fn(|i| if i < 16 { 0xaa } else { 0x22 });
+    let cosigner = |seed: &[u8; 32]| MtcCosigner {
+        signature_algorithm: SignatureAlgorithm::Mldsa44,
+        key: export_public_key_from_seed(seed),
+    };
+    let cosigners = |key_1: &[u8; 32], key_2: &[u8; 32]| {
+        BTreeMap::from([
+            (cosigner_id_1.clone(), cosigner(key_1)),
+            (cosigner_id_2.clone(), cosigner(key_2)),
+        ])
+    };
+    let expect = |valid_cosigners: Vec<Vec<u8>>, answer: bool| {
+        Some(CosignatureExpectation {
+            anchor: t.mtc_anchor_no_subtrees.clone(),
+            valid_cosigners,
+            answer,
+        })
+    };
+    let mut trust_store_no_subtrees = MtcPlants04::trust_store(&t.mtc_anchor_no_subtrees);
+    let mut trust_store_no_subtrees_wrong_key =
+        MtcPlants04::trust_store(&t.mtc_anchor_no_subtrees_wrong_key);
+    let standalone_leaf_3_cosigners =
+        read_test_cert("mtc_plants04/mtc-leaf-standalone-3cosigners.pem");
+    let (seed_1, seed_2) = (&cosigner_private_key_seed_1, &cosigner_private_key_seed_2);
+
+    // Both cosigners valid: their IDs are passed, and the path verifies.
+    let (mut delegate, calls) = mtc_cosigners_delegate(
+        cosigners(seed_1, seed_2),
+        expect(vec![cosigner_id_1.clone(), cosigner_id_2.clone()], true),
+    );
+    let result = run_mtc(
+        &standalone_leaf_3_cosigners,
+        &mut trust_store_no_subtrees,
+        None,
+        Some(&mut delegate),
+    );
+    assert!(result.has_valid_path());
+    assert_eq!(1, calls.get());
+
+    // A wrong CA key fails before the delegate is asked.
+    let (mut delegate, _) = mtc_cosigners_delegate(cosigners(seed_1, seed_2), None);
+    let result = run_mtc(
+        &standalone_leaf_3_cosigners,
+        &mut trust_store_no_subtrees_wrong_key,
+        None,
+        Some(&mut delegate),
+    );
+    expect_best_path_error(&result, &cert_errors::VERIFY_SIGNED_DATA_FAILED);
+
+    // The CA's cosignature valid and neither other: the delegate is asked with none.
+    let (mut delegate, calls) =
+        mtc_cosigners_delegate(cosigners(seed_2, seed_1), expect(Vec::new(), true));
+    let result = run_mtc(
+        &standalone_leaf_3_cosigners,
+        &mut trust_store_no_subtrees,
+        None,
+        Some(&mut delegate),
+    );
+    assert!(result.has_valid_path());
+    assert_eq!(1, calls.get());
+
+    // One valid and one not: the delegate is asked with the valid one.
+    let (mut delegate, calls) = mtc_cosigners_delegate(
+        cosigners(seed_2, seed_2),
+        expect(vec![cosigner_id_2.clone()], true),
+    );
+    let result = run_mtc(
+        &standalone_leaf_3_cosigners,
+        &mut trust_store_no_subtrees,
+        None,
+        Some(&mut delegate),
+    );
+    assert!(result.has_valid_path());
+    assert_eq!(1, calls.get());
+
+    // Valid cosigners the delegate refuses.
+    let (mut delegate, calls) = mtc_cosigners_delegate(
+        cosigners(seed_1, seed_2),
+        expect(vec![cosigner_id_1.clone(), cosigner_id_2.clone()], false),
+    );
+    let result = run_mtc(
+        &standalone_leaf_3_cosigners,
+        &mut trust_store_no_subtrees,
+        None,
+        Some(&mut delegate),
+    );
+    expect_best_path_error(
+        &result,
+        &cert_errors::MTC_UNACCEPTABLE_COSIGNATURE_VERIFICATION_RESULT,
+    );
+    assert_eq!(1, calls.get());
+}
+
+/// An MTC path is valid with no delegate, and an error the delegate adds to the other errors maps to
+/// VERIFICATION_FAILURE.
+#[test]
+fn mtc_plants04_check_path_after_verification() {
+    let t = MtcPlants04::set_up();
+    let mtc_leaf = read_test_cert("mtc_plants04/mtc-leaf.pem");
+    let mut in_memory = MtcPlants04::trust_store(&t.mtc_anchor);
+    let result = run_mtc(&mtc_leaf, &mut in_memory, None, None);
+    assert!(result.has_valid_path());
+
+    let mut delegate = TestPathBuilderDelegate::base();
+    delegate.check_path = Some(Box::new(|path: &mut CertPathBuilderResultPath| {
+        path.errors
+            .get_other_errors()
+            .add_error(&ERROR_FROM_DELEGATE);
+    }));
+    let result = run_mtc(&mtc_leaf, &mut in_memory, None, Some(&mut delegate));
+    assert!(!result.has_valid_path());
+    assert!(result.best_result_index < result.paths.len());
+    let failed_path = &result.paths[result.best_result_index];
+    assert!(
+        failed_path
+            .errors
+            .other_errors()
+            .contains_error(&ERROR_FROM_DELEGATE)
+    );
+    assert_code(&result, StatusCode::VerificationFailure);
+}
+
+/// An MTC anchor issues only the path's target: its intermediate verifies as a target, and a leaf beneath that
+/// intermediate violates the path length.
+#[test]
+fn mtc_plants04_path_length() {
+    let t = MtcPlants04::set_up();
+    let leaf = read_test_cert("mtc_plants04/leaf.pem");
+    let ica = read_test_cert("mtc_plants04/mtc-ica.pem");
+
+    // The leaf verifies with the intermediate as the anchor.
+    let mut in_memory = TrustStoreInMemory::new();
+    in_memory.add_trust_anchor(ica.clone());
+    assert!(run_mtc(&leaf, &mut in_memory, None, None).has_valid_path());
+
+    // The intermediate, as the target, verifies under the MTC anchor.
+    let mut in_memory = MtcPlants04::trust_store(&t.mtc_anchor);
+    assert!(run_mtc(&ica, &mut in_memory, None, None).has_valid_path());
+
+    // The leaf does not verify under the MTC anchor.
+    let mut in_memory = MtcPlants04::trust_store(&t.mtc_anchor);
+    let mut intermediates = CertIssuerSourceStatic::new();
+    intermediates.add_cert(ica.clone());
+    let result = run_mtc(&leaf, &mut in_memory, Some(&mut intermediates), None);
+    assert!(!result.has_valid_path());
+    assert_code(&result, StatusCode::PathNotFound);
+    let path = result
+        .get_best_path_possibly_invalid()
+        .expect("a best path");
+    certs_eq(
+        &path.certs,
+        &[
+            &leaf,
+            &ica,
+            t.mtc_anchor.as_cert().expect("a synthetic certificate"),
+        ],
+    );
+    assert!(
+        path.errors
+            .contains_error(&cert_errors::MAX_PATH_LENGTH_VIOLATED)
+    );
 }
 
 /// Each path's validity and certificates, in order, and no others.

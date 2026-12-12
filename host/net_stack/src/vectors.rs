@@ -1,7 +1,8 @@
 //! Gate G3: every crypto primitive the stack uses, run on Wycheproof's vectors (C2SP/wycheproof testvectors_v1)
 //! and NIST ACVP's (usnistgov/ACVP-Server gen-val/json-files) through the calls the stack makes: the record
 //! AEADs, AES-CBC and HMAC, HKDF, X25519 and ECDH as SslKeyShare, ECDSA, RSA PKCS#1 v1.5 and PSS, and ML-DSA as
-//! ssl_parse_peer_subject_public_key_info and ssl_public_key_verify, and ML-KEM-768 as the hybrid share runs it.
+//! ssl_parse_peer_subject_public_key_info and ssl_public_key_verify, and ML-KEM-768 as the hybrid share runs it;
+//! also ML-DSA key generation from a seed, which only the pki tests call.
 //! testing/net_stack_vectors.sh fetches the files at pinned commits, checks their digests, and runs these
 //! ignored tests with NET_STACK_VECTORS naming the directory.
 //!
@@ -636,6 +637,42 @@ fn acvp_mldsa() {
             } else {
                 c.failed
                     .push(format!("tcId {} ({})", t["tcId"], t["reason"]));
+            }
+        }
+    }
+    c.finish();
+}
+
+/// NIST ACVP ML-DSA keyGen: SigningKey::from_seed is FIPS 204's ML-DSA.KeyGen_internal (Algorithm 6) on the
+/// seed, as BoringSSL's EVP_PKEY_from_private_seed is. The stack never generates an ML-DSA key; the pki tests
+/// derive their MTC cosigner keys from seeds with it.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn acvp_mldsa_keygen() {
+    fn run<P: ml_dsa::MlDsaParams>(seed: &[u8], pk: &[u8], sk: &[u8]) -> bool {
+        use ml_dsa::Keypair;
+        let seed = ml_dsa::Seed::try_from(seed).expect("a 32-byte seed");
+        let key = ml_dsa::SigningKey::<P>::from_seed(&seed);
+        // The expanded encoding is deprecated in ml-dsa 0.1 in favour of seeds; ACVP's keyGen vectors carry it.
+        #[allow(deprecated)]
+        let expanded = key.expanded_key().to_expanded();
+        key.verifying_key().encode().as_slice() == pk && expanded.as_slice() == sk
+    }
+    let mut c = Census::new("ML-DSA-keyGen-FIPS204 (ACVP)");
+    let doc = load("acvp", "ML-DSA-keyGen-FIPS204.json");
+    for g in doc["testGroups"].as_array().expect("testGroups") {
+        for t in g["tests"].as_array().expect("tests") {
+            let (seed, pk, sk) = (field(t, "seed"), field(t, "pk"), field(t, "sk"));
+            let ok = match g["parameterSet"].as_str() {
+                Some("ML-DSA-44") => run::<ml_dsa::MlDsa44>(&seed, &pk, &sk),
+                Some("ML-DSA-65") => run::<ml_dsa::MlDsa65>(&seed, &pk, &sk),
+                Some("ML-DSA-87") => run::<ml_dsa::MlDsa87>(&seed, &pk, &sk),
+                other => panic!("parameter set {other:?}"),
+            };
+            if ok {
+                *c.passed.entry("expected".into()).or_default() += 1;
+            } else {
+                c.failed.push(format!("tcId {}", t["tcId"]));
             }
         }
     }
