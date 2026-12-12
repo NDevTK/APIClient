@@ -3769,8 +3769,10 @@ static void flow_install_base(Flow *f, JSContext *realm, JSValue *base)
  * mapping crosses a park in the commitment record (flow.h) and is not carried across a re-run of the document.
  * `f` makes the delivery in this same step; at most one arm per delivery. A cross-agent operation is received by
  * the same rule (flow_perform): its arm is the timeline never asked. */
-static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
-                                     void *dec_blob, void *pin_blob, FlowPathMarks marks);
+static Flow *engine_sibling_assemble_at(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
+                                        void *dec_blob, void *pin_blob, FlowPathMarks marks, int line);
+/* The asking line travels, so an assert on the assembly names the fork that minted the arm. */
+#define engine_sibling_assemble(...) engine_sibling_assemble_at(__VA_ARGS__, __LINE__)
 static void engine_arm_rereaches(Flow *sib, const Flow *parent, bool ahead_of_frame);
 /* What the step names itself (defined with the scheduler below). A refusal is a step that consumed a record and
    delivered nothing, and it says so. */
@@ -7192,16 +7194,16 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
     g_fork_stood = forked;
 }
 
-static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone, void *parked, void *dec_blob,
-                                     void *pin_blob, FlowPathMarks marks) {
+static Flow *engine_sibling_assemble_at(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
+                                        void *dec_blob, void *pin_blob, FlowPathMarks marks, int line) {
     DCHECK(parent != NULL, "a sibling was assembled with no parent flow — every field below is copied from one");
     /* Every fork a replay below its parked coordinate re-reaches was taken by its recording, whose arm is its own
        member; an arm minted here would also inherit trail rows for parks the replay has not made again. */
     DCHECKF(!flow_in_prefix(parent),
-            "an arm was assembled off a replay at path work %lld below its parked coordinate %lld — the replay "
-            "answers each fork of its prefix from its record, so a question with no recorded slot reached it "
-            "early (hold it to the coordinate, as dec_arrival_ahead does) or its path diverged",
-            (long long)parent->pc.path_work, (long long)parent->resume_pc.path_work);
+            "an arm was assembled at engine.c:%d off a replay at path work %lld below its parked coordinate %lld — "
+            "the replay answers each fork of its prefix from its record, so a question with no recorded slot reached "
+            "it early (hold it to the coordinate, as dec_arrival_ahead does) or its path diverged",
+            line, (long long)parent->pc.path_work, (long long)parent->resume_pc.path_work);
     DCHECK(dec_blob != NULL, "a sibling was assembled with no decision state — every branch its parent took would be "
                              "re-asked");
     DCHECK(!parent->dispatch_due,
