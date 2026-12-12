@@ -844,8 +844,8 @@ static char *ev_scroll_keyword(JSContext *ctx, JSValueConst v, const char *membe
               "of one. So neither arm may be picked and both must run. BUILD the fork at the value's own "
               "resolution site: this member is a step machine, so hand its `JSStepHdr` to this function and "
               "ask `step_fork_run` over the enumeration's values with outcome 0 the IDL's own "
-              "DEFAULT — which is step_fork_run's one numbering rule, since outcome 0 is what a run with no "
-              "forking policy takes. core/dom/abort.c states the same conversion for the same reason");
+              "DEFAULT — which is step_fork_run's one numbering rule, since outcome 0 is the ordinary "
+              "completion. core/dom/abort.c states the same conversion for the same reason");
     DCHECK(JS_IsString(v),
            "§6's `scrollIntoView` read a dictionary member declared as a Web IDL ENUMERATION and found neither "
            "a string nor unknown external input — §3.2.18's conversion is part of the TYPE and rejects every "
@@ -938,7 +938,7 @@ static int js_ev_scroll_into_view_step(JSContext *ctx, JSStepHdr *hdr, void *st,
                   "scroll positions. The union's ARM was already forked by the conversion (IDL_BOOL_OR_DICT is "
                   "IDL_CONCOLIC_FORKS); what is missing is the fork over the boolean's own VALUE, which belongs "
                   "at this stage: ask `step_fork_run` over two outcomes, outcome 0 being `true` because that is "
-                  "the arm a run with no forking policy takes and it leaves every default in place");
+                  "the ordinary completion and it leaves every default in place");
         } else {
             JSValue v;
 
