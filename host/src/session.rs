@@ -2784,7 +2784,7 @@ impl Session {
                 )?;
                 let h = self
                     .operations
-                    .take(&token)
+                    .spend(&token)
                     .expect("the token was just found");
                 self.deliver(h.asker, Delivery::Exhausted(h.req));
                 Ok(())
@@ -3023,8 +3023,10 @@ impl Session {
     ) -> Result<bool, EngineFailure> {
         let from = self.instances[i].id;
         // The asking instance lists an operation every step until a peer timeline answers it; the zone already
-        // holds one it handed.
-        if self.operations.holds(&operations::Table::token(from, req)) {
+        // holds one it handed. Steps run concurrently, so a listing can cross the exhaustion that spent its token:
+        // the asker hears the answers and the exhaustion at its next step, and the operation is not performed again.
+        let token = operations::Table::token(from, req);
+        if self.operations.holds(&token) || self.operations.spent(&token) {
             return Ok(false);
         }
         let verb = op.split('\t').next().unwrap_or(op);
@@ -3094,7 +3096,6 @@ impl Session {
                 }
             }
         }
-        let token = operations::Table::token(from, req);
         self.operations.hand(
             token.clone(),
             Handed {

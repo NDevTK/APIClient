@@ -4,7 +4,7 @@
 //! instance answers each through its notices (`remoteop.answer`, `remoteop.exhausted`, `remoteop.retracted`),
 //! which name a token; only a token this table holds, from the instance it was handed to, is relayed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::registry::InstanceId;
 
@@ -88,6 +88,9 @@ pub struct Handed {
 #[derive(Default)]
 pub struct Table {
     handed: BTreeMap<String, Handed>,
+    /// Tokens the performer exhausted: no timeline answers them again, and an asker never re-mints a rendezvous
+    /// id (the engine's counter only climbs), so one is never handed again.
+    spent: BTreeSet<String>,
 }
 
 impl Table {
@@ -97,6 +100,11 @@ impl Table {
     }
 
     pub fn hand(&mut self, token: String, h: Handed) {
+        assert!(
+            !self.spent.contains(&token),
+            "an operation was handed under a token its performer exhausted — the session asks `spent` before it \
+             hands one"
+        );
         let had = self.handed.insert(token, h);
         assert!(
             had.is_none(),
@@ -117,6 +125,18 @@ impl Table {
 
     pub fn take(&mut self, token: &str) -> Option<Handed> {
         self.handed.remove(token)
+    }
+
+    /// The operation `token` names, taken for good: its performer said no timeline will answer it again.
+    pub fn spend(&mut self, token: &str) -> Option<Handed> {
+        let h = self.handed.remove(token)?;
+        self.spent.insert(token.to_owned());
+        Some(h)
+    }
+
+    /// Whether the performer exhausted the operation `token` names.
+    pub fn spent(&self, token: &str) -> bool {
+        self.spent.contains(token)
     }
 }
 
@@ -141,5 +161,25 @@ mod tests {
         assert!(parse("windowproxy.destroy\td2\td1:0:3\tm\t-").is_ok());
         assert!(parse("windowproxy.unloaded\td2\td1:0:3\tm\t-\tx").is_err());
         assert!(is_operation("object.has\td2") && !is_operation("xhr.send\t{}"));
+    }
+
+    /// An exhausted token is spent for good, while a taken one (a retraction) may be handed again.
+    #[test]
+    fn an_exhausted_token_is_spent() {
+        let handed = || Handed {
+            asker: InstanceId(1),
+            req: 1,
+            asker_doc: "d1".to_owned(),
+            record: "windowproxy.get\td2\td1:0:3\tm\t-\tlength".to_owned(),
+            performer: InstanceId(2),
+            by: Vec::new(),
+        };
+        let mut t = Table::default();
+        let token = Table::token(InstanceId(1), 1);
+        t.hand(token.clone(), handed());
+        assert!(t.take(&token).is_some() && !t.holds(&token) && !t.spent(&token));
+        t.hand(token.clone(), handed());
+        assert!(t.spend(&token).is_some() && !t.holds(&token) && t.spent(&token));
+        assert!(t.spend(&token).is_none());
     }
 }
