@@ -152,6 +152,16 @@ void html_form_install_legend_members(JSContext *ctx, JSValueConst legend_proto)
    descendant of a `fieldset` whose `disabled` attribute is set and it is not inside that fieldset's first
    legend child. §4.13.5 step 10.2's condition. */
 bool html_form_control_is_disabled(JSContext *ctx, JSValueConst wrap);
+/* §2.9's activation behaviour of a form control, by Chrome's reading: whether `el` is a submit or reset button with
+   a form owner (html_form.c says why only those), and the behaviour itself, HTML §4.10.6 steps 1-3 (and
+   §4.10.5.1.18-20's input states): a submit button submits its form owner from itself with userInvolvement
+   "activation", parked on the submission as a call (step_call_run) in `cb` (at least
+   HTML_FORM_ACTIVATION_CB_SLOTS) under `call_phase`. Answers 0 when done, or a step code to return; `in` is the
+   re-entry's completion, consumed on every entry. */
+#define HTML_FORM_ACTIVATION_CB_SLOTS 3
+bool html_form_activation_has(JSContext *ctx, JSValueConst el);
+int html_form_activation_run(JSContext *ctx, JSValueConst el, uint8_t *call_phase, JSValue *cb, int cb_cap,
+                             JSValue in, JSValue **out_cb, int *out_argc);
 /* HTML §4.15 Disabled elements' "actually disabled" for element `n`, which is what :disabled matches. `*kind` is
    set when `n` is one of the elements HTML §4.16.3's :enabled can match (button, input, select, textarea,
    optgroup, option, fieldset, a form-associated custom element), so :enabled is `*kind && !result`. `realm` is

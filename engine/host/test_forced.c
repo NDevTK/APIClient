@@ -3167,6 +3167,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/navxdoc.h"
 #include "fixture/navxframe.h"
 #include "fixture/navxattr.h"
+#include "fixture/btnact.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -4275,6 +4276,7 @@ TF_DOCS[] = {
     { "navxdoc", HTML_NAVXDOC },
     { "navxframe", HTML_NAVXFRAME },
     { "navxattr", HTML_NAVXATTR },
+    { "btnact", HTML_BTNACT },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },
@@ -35226,6 +35228,42 @@ TF_UNIT void probes_navxattr(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 5);
 }
 
+/* The rows of the `btnact` document (fixture/btnact.h): DOM §2.9 runs a form control's activation behaviour
+   before a hyperlink around it, by Chrome's reading of which controls have one. */
+TF_UNIT void probes_btnact(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *url, *src, *ui; } nav[] = {
+        { "btnact-button", "/api/bta-form1", "bb1", "true" },
+        { "btnact-input", "/api/bta-form2", "bi2", "true" },
+        { "btnact-typebutton", "/api/bta-link3", "ba3", "false" },
+        { "btnact-noform", "/api/bta-link5", "ba5", "false" },
+    };
+    Probe rows[5];
+
+    for (int i = 0; i < 4; i++) {
+        const char *w = NULL; int tt = 1;
+
+        fold_row(&tt, &w, !!strstr(js, nav[i].url),
+                 "NOT REACHED: the click's activation behaviour began no navigation to this destination");
+        fold_row(&tt, &w, param_value_only(js, nav[i].url, "src", nav[i].src),
+                 "the navigate event's sourceElement is not Chrome's");
+        fold_row(&tt, &w, param_value_only(js, nav[i].url, "ui", nav[i].ui),
+                 "the navigate event's userInitiated is not Chrome's");
+        rows[i] = (Probe){ nav[i].row, tt, "/api/bta-", SESS_EXPLORE, w };
+    }
+    {
+        const char *w = NULL; int tt = 1;
+
+        fold_row(&tt, &w, !!strstr(js, "\"/api/bta-done"),
+                 "NOT REACHED: there is no /api/bta-done record, so the page did not reach its timer");
+        fold_row(&tt, &w, param_value_only(js, "/api/bta-done", "submits", "bf1:bb1.bf2:bi2"),
+                 "the submit events are not Chrome's: one per submit control, with the control as submitter");
+        fold_row(&tt, &w, !strstr(js, "\"/api/bta-link1") && !strstr(js, "\"/api/bta-link2"),
+                 "a hyperlink around a submit control navigated as well as the form");
+        rows[4] = (Probe){ "btnact-submits", tt, "/api/bta-done", SESS_EXPLORE, w };
+    }
+    probes_append(tab, n, rows, 5);
+}
+
 /* The row of the `lochashbail` document (fixture/lochashbail.h): HTML §7.2.4's hash setter step 8 over a reply's
    value is a question over the reply, so the observed run navigates as Chrome does with {"hash":"h"} and a
    world where the computed fragment equals the address's bails out as Chrome does with {"hash":""}. */
@@ -42192,6 +42230,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_navxdoc);
     PROBES_DOC(probes_navxframe);
     PROBES_DOC(probes_navxattr);
+    PROBES_DOC(probes_btnact);
     PROBES_DOC(probes_lochashbail);
     PROBES_DOC(probes_lochashunk);
     PROBES_DOC(probes_cfchl);

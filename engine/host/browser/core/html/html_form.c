@@ -1369,11 +1369,11 @@ static void form_planned_set(JSContext *ctx, JSValueConst form, JSValue v)
    targetNavigable to url using the form element's node document, with historyHandling …, userInvolvement …,
    sourceElement set to submitter, referrerPolicy set to referrerPolicy, documentResource set to postResource …".
    Arguments: the form, targetNavigable's WindowProxy, the serialized url, referrerPolicy, postResource as
-   [ArrayBuffer body, content-type] or JS_NULL, and the submitter. The navigate runs §7.4.2.2's cross-document
+   [ArrayBuffer body, content-type] or JS_NULL, the submitter, the entry list and the userInvolvement. The navigate runs §7.4.2.2's cross-document
    navigate event (navigable.h's navigate record), so the task rests across the page's `navigate` listeners.
-   userInvolvement is "none": every submission this build starts is `submit()` or `requestSubmit()`, which Chrome
-   155 reports as `userInitiated` false (a submit button's activation behaviour, which Chrome reports as true even
-   for a script `click()`, is not built).
+   userInvolvement is "none" for `submit()` and `requestSubmit()`, which Chrome 155 reports as `userInitiated` false,
+   and "activation" for a submit button's activation behaviour, which Chrome 155.0.8059.84 reports as true even for
+   a script `click()` (measured headless: `<button>`, `<input type=submit>` and `<input type=image>` in a form).
    Named residual. Not covered: CSP §4.2.4's navigation check, which §7.4.5 runs for a navigation whose
    cspNavigationType is "form-submission". Next diff builds: that check at the load, with the navigation type the
    form states. Absence shows as: a CSP `form-action` not blocking a submission. */
@@ -1397,7 +1397,7 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
     const char *url, *refpol, *handling;
     JSValue r = JS_UNDEFINED;
     bool owed;
-    int rc;
+    int rc, involvement = 0;
 
     STEP_DISPATCH(PLAN_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
 
@@ -1406,9 +1406,11 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
     s->started = 1;
     navigable_navigate_start(&s->nav);
     DCHECK(window_proxy_is(target) && JS_IsString(step_arg(&s->hdr, 2)) && JS_IsString(step_arg(&s->hdr, 3)) &&
-           (JS_IsNull(step_arg(&s->hdr, 4)) || JS_IsArray(step_arg(&s->hdr, 4))) && JS_IsObject(step_arg(&s->hdr, 5)),
+           (JS_IsNull(step_arg(&s->hdr, 4)) || JS_IsArray(step_arg(&s->hdr, 4))) && JS_IsObject(step_arg(&s->hdr, 5)) &&
+           JS_IsNumber(step_arg(&s->hdr, 7)),
            "a form's planned navigation was queued without targetNavigable, its url, its referrer policy, its "
-           "postResource or its submitter — submit_plan_navigation writes all six arguments");
+           "postResource, its submitter or its userInvolvement — submit_plan_navigation writes all eight arguments");
+    if (JS_ToInt32(ctx, &involvement, step_arg(&s->hdr, 7)) != 0) return JS_STEP_ABRUPT;
     form_planned_set(ctx, form, JS_UNDEFINED);                                  /* step 4.1 */
     /* Steps 24-25's historyHandling: "replace" when the form document is targetNavigable's active document and
        has not yet completely loaded, else "auto". */
@@ -1429,7 +1431,8 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
         CHECK(ctype != NULL, "form: OOM reading a planned navigation's request content-type");
         owed = navigable_navigate_begin(ctx, &s->nav, target, url, /*documentResource*/ NULL, &post, refpol,
                                         handling,                                                /* step 4.2 */
-                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), step_arg(&s->hdr, 6),
+                                        (UserNavigationInvolvement)involvement, step_arg(&s->hdr, 5),
+                                        step_arg(&s->hdr, 6),
                                         /*exceptionsEnabled*/ false, &r);
         JS_FreeCString(ctx, ctype);
         JS_FreeValue(ctx, pt);
@@ -1437,7 +1440,8 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
     } else {
         owed = navigable_navigate_begin(ctx, &s->nav, target, url, /*documentResource*/ NULL, /*post*/ NULL,
                                         refpol, handling,                                        /* step 4.2 */
-                                        USER_NAVIGATION_INVOLVEMENT_NONE, step_arg(&s->hdr, 5), step_arg(&s->hdr, 6),
+                                        (UserNavigationInvolvement)involvement, step_arg(&s->hdr, 5),
+                                        step_arg(&s->hdr, 6),
                                         /*exceptionsEnabled*/ false, &r);
     }
     JS_FreeCString(ctx, refpol);
@@ -1482,9 +1486,9 @@ static const JSTrampStepDef plan_def = {
    submission's entry list, which step 4.2 passes as formDataEntryList (all borrowed). */
 static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueConst target, const char *url,
                                    const char *body, size_t body_n, const char *mime, JSValueConst submitter,
-                                   JSValueConst entry_list)
+                                   JSValueConst entry_list, UserNavigationInvolvement involvement)
 {
-    JSValueConst argv[7];
+    JSValueConst argv[8];
     JSValue fn, planned, urlv, refv, postv = JS_NULL;
     JSTaskHandle handle;
     uint64_t h;
@@ -1504,7 +1508,7 @@ static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueCon
         JS_FreeValue(ctx, planned);
     }
     /* Step 4. The callee is minted in the form's realm, which is the element task's document. */
-    fn = JS_NewCFunction2(ctx, NULL, "plannedNavigation", 7, JS_CFUNC_step, g_plan_stepid);
+    fn = JS_NewCFunction2(ctx, NULL, "plannedNavigation", 8, JS_CFUNC_step, g_plan_stepid);
     urlv = JS_NewString(ctx, url);
     CHECK(!JS_IsException(fn) && !JS_IsException(urlv) && !JS_IsException(refv),
           "form: OOM queueing a planned navigation");
@@ -1526,7 +1530,8 @@ static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueCon
     argv[4] = postv;
     argv[5] = submitter;   /* step 4.2's sourceElement */
     argv[6] = entry_list;  /* step 4.2's formDataEntryList */
-    handle = JS_EnqueueCallTask(ctx, fn, 7, argv, TASK_SOURCE_DOM_MANIPULATION);
+    argv[7] = JS_NewInt32(ctx, (int32_t)involvement);   /* step 4.2's userInvolvement */
+    handle = JS_EnqueueCallTask(ctx, fn, 8, argv, TASK_SOURCE_DOM_MANIPULATION);
     form_planned_set(ctx, form, JS_NewBigUint64(ctx, (uint64_t)handle));        /* step 5 */
     JS_FreeValue(ctx, postv);
     JS_FreeValue(ctx, refv);
@@ -1655,8 +1660,16 @@ static const char *const SUBMIT_STEPS_REQUEST[] = {
     NULL
 };
 
-/* `arg`: WHICH member entered, which IS the algorithm's own "submitted from submit() method" boolean. */
-enum { SUBMIT_FROM_METHOD = 0, SUBMIT_FROM_REQUEST };
+static const char *const SUBMIT_STEPS_ACTIVATION[] = {
+    SUBMIT_STAGES(JS_STEP_STAGE_LABEL,
+                  "HTML §4.10.6 The button element's activation behavior step 3 (submit element's form owner from "
+                  "element with userInvolvement), through §4.10.22.3 steps 1-5.2")
+    NULL
+};
+
+/* `arg`: WHICH entry ran, which IS the algorithm's own "submitted from submit() method" boolean, and for a submit
+   button's activation behaviour its userInvolvement. */
+enum { SUBMIT_FROM_METHOD = 0, SUBMIT_FROM_REQUEST, SUBMIT_FROM_ACTIVATION };
 
 typedef struct JSSubmitState {
     JSStepHdr hdr;         /* FIRST — the driver writes the def and the operand bounds through it */
@@ -1692,6 +1705,14 @@ typedef struct JSSubmitState {
     /* §4.11.4's own run, held across its `beforetoggle` dispatch. NULL until step 11.6 starts one. */
     DialogCloseRun *closing;
 } JSSubmitState;
+
+/* The submission's userInvolvement, which plan to navigate step 4 hands §7.4.2.2: "activation" for a submit
+   button's activation behaviour, "none" for the two methods. */
+static UserNavigationInvolvement submit_involvement(const JSSubmitState *s)
+{
+    return s->hdr.arg == SUBMIT_FROM_ACTIVATION ? USER_NAVIGATION_INVOLVEMENT_ACTIVATION
+                                                : USER_NAVIGATION_INVOLVEMENT_NONE;
+}
 
 static void js_submit_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
@@ -1992,11 +2013,13 @@ static int submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *par
     } else if (method == FORM_METHOD_POST) {
         /* A noopener destination's create already navigated with the resource. */
         if (!at_destination)
-            submit_plan_navigation(ctx, form, nav, url, body, body_n, mime, s->submitter, s->entry_list);
+            submit_plan_navigation(ctx, form, nav, url, body, body_n, mime, s->submitter, s->entry_list,
+                                   submit_involvement(s));
         free(body);
         free(mime);
     } else if (!at_destination) {
-        submit_plan_navigation(ctx, form, nav, url, NULL, 0, NULL, s->submitter, s->entry_list);
+        submit_plan_navigation(ctx, form, nav, url, NULL, 0, NULL, s->submitter, s->entry_list,
+                               submit_involvement(s));
     }
     JS_FreeValue(ctx, nav);
     free(url);
@@ -2229,6 +2252,12 @@ static int js_submit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
             } else {
                 s->submitter = JS_DupValue(ctx, s->hdr.this_val);   /* step 2 */
             }
+        } else if (s->hdr.arg == SUBMIT_FROM_ACTIVATION) {
+            /* §4.10.6's "submit element's form owner from element": the submitter is the button, whose form
+               owner this form is (html_form_activation_run asked it at the call). */
+            DCHECK(html_form_is_submit_button(ctx, given),
+                   "a submit button's activation behaviour entered the submission with no submit button");
+            s->submitter = JS_DupValue(ctx, given);
         } else {
             /* §4.10.3's submit() steps: "submit this from THIS" — the submitter is the form, which is what
                makes §4.10.22.4 step 5.1's "field is a button but it is not submitter" drop every button. */
@@ -2367,6 +2396,91 @@ static const JSTrampStepDef js_reqsubmit_def = {
     .algorithm = "HTML §4.10.22.3 submit a form (from HTMLFormElement.requestSubmit())",
     .steps = SUBMIT_STEPS_REQUEST
 };
+
+static const JSTrampStepDef js_actsubmit_def = {
+    sizeof(JSSubmitState), js_submit_step, js_submit_fini, SUBMIT_FROM_ACTIVATION, .visit = js_submit_visit,
+    .algorithm = "HTML §4.10.22.3 submit a form (from a submit button's activation behavior)",
+    .steps = SUBMIT_STEPS_ACTIVATION
+};
+
+/* ---- §4.10.6 and §4.10.5.1.18-20: a form control's activation behaviour ------------------------------------ */
+
+static int g_id_actsubmit = -1;
+
+/* Which activation behaviour a form control has, by Chrome's reading: HTML gives every `button` one (§4.10.6
+   steps 1-4), and Chrome 155.0.8059.84 runs a link's around a `type=button` button and around a button with no
+   form owner (measured headless, the button inside `<a href>`: the link navigates), so only a submit or reset
+   button with a form owner claims the click. */
+enum { FORM_ACTIVATION_NONE = 0, FORM_ACTIVATION_SUBMIT, FORM_ACTIVATION_RESET };
+
+static int form_activation_kind(JSContext *ctx, JSValueConst el)
+{
+    lxb_dom_node_t *n = node_of(el);
+    JSValue owner;
+    int kind;
+
+    if (!n || n->type != LXB_DOM_NODE_TYPE_ELEMENT) return FORM_ACTIVATION_NONE;
+    if (html_form_is_submit_button(ctx, el)) kind = FORM_ACTIVATION_SUBMIT;
+    else if (tag_is(n, "input")) kind = html_form_input_state(n) == INPUT_STATE_RESET ? FORM_ACTIVATION_RESET : 0;
+    else if (tag_is(n, "button")) kind = button_type_state(n) == BUTTON_TYPE_RESET ? FORM_ACTIVATION_RESET : 0;
+    else kind = FORM_ACTIVATION_NONE;
+    if (kind == FORM_ACTIVATION_NONE) return kind;
+    owner = html_form_owner_of(ctx, el);
+    if (JS_IsNull(owner) || JS_IsUndefined(owner)) kind = FORM_ACTIVATION_NONE;
+    JS_FreeValue(ctx, owner);
+    return kind;
+}
+
+bool html_form_activation_has(JSContext *ctx, JSValueConst el)
+{
+    return form_activation_kind(ctx, el) != FORM_ACTIVATION_NONE;
+}
+
+int html_form_activation_run(JSContext *ctx, JSValueConst el, uint8_t *call_phase, JSValue *cb, int cb_cap,
+                             JSValue in, JSValue **out_cb, int *out_argc)
+{
+    JSValue fn, owner, out = JS_UNDEFINED;
+    JSValueConst argv[1];
+    lxb_dom_node_t *n = node_of(el);
+    int r;
+
+    DCHECK(cb_cap >= HTML_FORM_ACTIVATION_CB_SLOTS,
+           "a submit button's activation behaviour was handed a request buffer narrower than step_call_run's "
+           "[this, func, submitter] shape");
+    if (*call_phase != 0) {                       /* the submission, parked on the page's `submit` listeners */
+        r = step_call_run(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, 1, NULL, in, &out, out_cb,
+                          out_argc);
+        JS_FreeValue(ctx, out);
+        return r;
+    }
+    JS_FreeValue(ctx, in);
+    /* §4.10.6 steps 1-2, which §4.10.5.1.18-20's input states share: a disabled control and one whose node
+       document is not fully active do nothing. */
+    if (html_form_control_is_disabled(ctx, el)) return 0;
+    if (n->owner_document != document_associated(ctx) || !document_fully_active(ctx)) return 0;
+    switch (form_activation_kind(ctx, el)) {
+    case FORM_ACTIVATION_SUBMIT:
+        break;
+    case FORM_ACTIVATION_RESET:
+        DFAIL("HTML §4.10.22.6 Resetting a form is not built: a reset button's activation behaviour resets its form "
+              "owner, firing a cancelable `reset` event and running each resettable element's reset algorithm. "
+              "Build it beside HTMLFormElement.reset(), which runs the same algorithm");
+        return 0;
+    default:
+        return 0;                                 /* the form owner changed while the click's listeners ran */
+    }
+    /* Step 3: "submit element's form owner from element with userInvolvement set to event's user navigation
+       involvement" — "activation", as Chrome reports it for a script click() too (submit_involvement). */
+    owner = html_form_owner_of(ctx, el);
+    fn = JS_NewCFunction2(ctx, NULL, "submit", 1, JS_CFUNC_step, g_id_actsubmit);
+    CHECK(!JS_IsException(fn), "form: OOM making a submit button's submission");
+    argv[0] = el;
+    r = step_call_run(ctx, call_phase, cb, cb_cap, fn, owner, 1, argv, JS_UNDEFINED, &out, out_cb, out_argc);
+    JS_FreeValue(ctx, fn);
+    JS_FreeValue(ctx, owner);
+    if (r <= 0) JS_FreeValue(ctx, out);
+    return r;
+}
 
 /* ---- §4.10.18.3 the form owner ------------------------------------------------------------------------------
  *
@@ -3460,6 +3574,7 @@ void html_form_declare(JSContext *ctx)
        is one because §4.10.22.4's `formdata` event is the page's code and it runs on that path too. */
     g_id_submit = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_submit_def);
     g_id_reqsubmit = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_reqsubmit_def);
+    g_id_actsubmit = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_actsubmit_def);
     g_plan_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &plan_def);
     /* §4.10.5.4's `value` takes a DOMString like the others, and input_value.c decides what its four modes do
        with it — including the File Upload state's throw, which reaches the page because a setter's exception
@@ -3534,4 +3649,5 @@ void html_form_free(JSRuntime *rt)
     JS_FreeValueRT(rt, g_planned_key);
     g_planned_key = JS_UNDEFINED;
     g_plan_stepid = -1;
+    g_id_actsubmit = -1;
 }

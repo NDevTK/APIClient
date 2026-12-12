@@ -30,6 +30,7 @@
 #include "solver/solve.h"      /* the @S URL class's ONE detector — §4.6.5 step 4 is an arrival at it */
 #include "solver/concolic.h"   /* href is a slot a SOURCE can be stashed in — the members keep its provenance */
 #include "core/html/hyperlink.h"
+#include "core/html/activation_behavior.h"   /* §2.9's one pair, which this file registers */
 #include "core/html/referrer_policy_attribute.h"   /* §4.6.5 step 11's hyperlink referrer policy */
 #include "core/html/html_base_element.h"   /* §4.2.3's get an element's target — see §4.6.5 step 3 below */
 #include "core/dom/element.h"
@@ -409,7 +410,7 @@ bool hyperlink_rel_supported(const char *token, size_t len)
     return false;
 }
 
-static bool link_has_activation(JSContext *ctx, JSValueConst el)
+bool hyperlink_has_activation(JSContext *ctx, JSValueConst el)
 {
     lxb_dom_node_t *n = node_of(el);
     size_t qn = 0;
@@ -470,9 +471,9 @@ static char *link_url_string(JSContext *ctx, const char *href)
     return out;
 }
 
-static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
-                               uint8_t *ua_phase, uint8_t *call_phase, JSValue *cb, int cb_cap, JSValue in,
-                               uint32_t *req, JSValue **out_cb, int *out_argc)
+int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
+                             uint8_t *ua_phase, uint8_t *call_phase, JSValue *cb, int cb_cap, JSValue in,
+                             uint32_t *req, JSValue **out_cb, int *out_argc)
 {
     /* §4.6.5 step 11's navigate parked in §7.4.2.3.3, which owns the rest of this behaviour: its answer ends it. */
     if (*phase == LINK_FRAGMENT) {
@@ -549,7 +550,7 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
        which is §Re-execution discharging the constraint rather than modelling it. */
     if (*phase == LINK_CHOOSE) solve_url_sink(ctx, hrefv);   /* once, at the behaviour's first entry */
     DCHECK(href_is_unknown || JS_IsString(hrefv),
-           "a hyperlink with no href was picked as an activation target — link_has_activation is what decides "
+           "a hyperlink with no href was picked as an activation target — hyperlink_has_activation is what decides "
            "that, and it reads the same attribute");
     /* Borrowed from `hrefv`, which outlives the navigation below — one read of the attribute, not two. NULL
        for an unknown destination, which is the same word core/frame/navigable.c hands navigable_open from
@@ -740,7 +741,7 @@ void hyperlink_declare(JSContext *ctx)
     g_hl_tostring = idl_method_id(ctx, NULL, 0, js_link_tostring, 0);
     /* §2.9 asks ONE pair for every element, so it is registered with the declarations rather than from a
        per-prototype install that would set the same two pointers once per interface per realm. */
-    event_target_set_activation(link_has_activation, link_run_activation);
+    event_target_set_activation(activation_behavior_has, activation_behavior_run);
 }
 
 void hyperlink_free(void)

@@ -5,7 +5,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include <stdint.h>
+
 #include "quickjs.h"
+#include "quickjs-step.h"
 
 /* Install §4.6.3's members on an interface prototype that includes the mixin — HTMLAnchorElement and
    HTMLAreaElement. `href` RESOLVES against the document base and re-serialises, which is why it is not the
@@ -17,6 +20,12 @@ void hyperlink_install(JSContext *ctx, JSValueConst proto);
    BEHAVIOUR, which this file registered with the events layer: that slot is event_target.c's state pointing at
    this file's code, so the claimant is what releases it, and event_target_free asserts that it did. */
 void hyperlink_free(void);
+/* §4.6.5's activation behaviour of `a` and `area`: whether `el` has one (an `href`), and the behaviour, with
+   core/events/event_target.h's EventActivationRun contract. core/html/activation_behavior.c asks them. */
+bool hyperlink_has_activation(JSContext *ctx, JSValueConst el);
+int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
+                             uint8_t *ua_phase, uint8_t *call_phase, JSValue *cb, int cb_cap, JSValue in,
+                             uint32_t *req, JSValue **out_cb, int *out_argc);
 
 /* THE `rel` SUPPORTED TOKENS OF §4.6.2 "Links created by a and area elements" AND §4.10.3 "The form element",
    one keyword at a time — the answer DOM §7.1 "Interface DOMTokenList"'s validation steps ask for, reached
