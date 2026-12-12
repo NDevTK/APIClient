@@ -38491,6 +38491,8 @@ TF_UNIT void probes_css(const char *js, Probe *tab, int *n) {
     int csscounter_tt = strstr(js, "CSSCOUNTEROK") != NULL;
     /* css-content-3 §4.1's `quotes`: grammar, specified serialization and inherited computed value. */
     int cssquotes_tt = strstr(js, "CSSQUOTESOK") != NULL;
+    /* CSSOM §6.7.2's <number> as Chrome 155 serializes it: six significant digits, an exponent outside [1e-4, 1e6). */
+    int cssnumber_tt = strstr(js, "CSSNUMBEROK") != NULL;
     const Probe rows[] = {
         { "cssprop", cssprop_tt, "/api/cssprop?", SESS_EXPLORE, cssprop_why },
         { "cssprop-text", csspropText_tt, "/api/csspropText", SESS_EXPLORE, csspropText_why },
@@ -38506,6 +38508,7 @@ TF_UNIT void probes_css(const char *js, Probe *tab, int *n) {
         { "css-content-property", csscontent_tt, "/api/csscontent", SESS_EXPLORE },
         { "css-counter-properties", csscounter_tt, "/api/csscounter", SESS_EXPLORE },
         { "css-quotes-property", cssquotes_tt, "/api/cssquotes", SESS_EXPLORE },
+        { "css-number-serialization", cssnumber_tt, "/api/cssnumber", SESS_EXPLORE },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

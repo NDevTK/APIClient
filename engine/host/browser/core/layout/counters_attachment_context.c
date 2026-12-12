@@ -161,7 +161,8 @@ static void ca_push(CaStack *s, lxb_dom_element_t *creator, int value)
 }
 
 /* Blink's RemoveStaleCounters: pops the entries whose creator's box parent is not an ancestor of `obj`, the
-   scopes the walk has left. */
+   scopes the walk has left (css-lists-3 §4.3 "Nested Counters and Scope": a counter's scope is its creator's
+   descendants and following siblings). */
 static void ca_remove_stale(struct CaWalk *w, lxb_dom_element_t *obj, const char *name, size_t len)
 {
     CaStack *s = ca_stack(w, name, len, false);
@@ -174,7 +175,7 @@ static void ca_remove_stale(struct CaWalk *w, lxb_dom_element_t *obj, const char
     }
 }
 
-/* Blink's CreateCounter: §4.4.2's "if innermost counter's originating element is element or a previous sibling
+/* Blink's CreateCounter: css-lists-3 §4.4.2 "Instantiating Counters"' "if innermost counter's originating element is element or a previous sibling
    of element, remove innermost counter", read as a shared box parent. */
 static void ca_create(struct CaWalk *w, lxb_dom_element_t *obj, const char *name, size_t len, int value)
 {
@@ -206,7 +207,9 @@ static void ca_update(struct CaWalk *w, lxb_dom_element_t *obj, const char *name
 
 /* Blink's RemoveCounterIfAncestorExists, at the end of `obj`'s subtree: the counter `obj` created is dropped
    when the entry below it was created by an ancestor of `obj`, or by a box whose parent is an ancestor of `obj`
-   other than `obj`'s own parent, because the walk always reads the ancestor's first. */
+   other than `obj`'s own parent. css-lists-3 §4.3 keeps it in the following siblings' scope; Chrome 155 does
+   not, measured: in `<div r><p i/><div r><p i/><p i/></div><p i/></div>` the last p's counters(c) reads `2`
+   where §4.4.1 "Inheriting Counters" gives `1.3` (css16-chrome/ctr3.html, t4). */
 static void ca_remove_if_ancestor_exists(struct CaWalk *w, lxb_dom_element_t *obj, const char *name, size_t len)
 {
     CaStack *s = ca_stack(w, name, len, false);
@@ -343,10 +346,13 @@ static bool ca_in_reversed_ol(lxb_dom_element_t *li)
     return false;
 }
 
-/* Blink's MaybeCreateListItemCounter, with Chrome 155's state (CSSListCounterAccounting disabled), as a page
-   observes it at the first layout (css16-chrome/ctr4.html): a list item adds 1, or -1 in a reversed `ol`, and
-   its `value` attribute is not read; an `ol` creates the counter at `start` - 1 (+ 1 when reversed), or at 0,
-   or at 1 when reversed with no `start`; `ul`, `menu` and `dir` create it at 0. */
+/* css-lists-3 §4.6 "The Implicit list-item Counter" as Blink's MaybeCreateListItemCounter makes it, with Chrome
+   155's state (CSSListCounterAccounting disabled), as a page observes it at the first layout
+   (css16-chrome/ctr4.html): a list item adds 1, or -1 in a reversed `ol`; an `ol` creates the counter at
+   `start` - 1 (+ 1 when reversed), or at 0; `ul`, `menu` and `dir` create it at 0. Two readings depart from
+   HTML's ordinal value (§4.4.8 "The li element"), which the default marker shows: counter(list-item) ignores
+   `li[value]` (`<li value=10>` reads 3), and a reversed `ol` with no `start` creates the counter at 1, so its
+   items read 0, -1, -2. */
 static void ca_list_item_counter(struct CaWalk *w, lxb_dom_element_t *el)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
