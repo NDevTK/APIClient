@@ -255,6 +255,11 @@ typedef struct {
     JSUnknownPiece *piece;
     int piece_n;
     uint8_t piece_known;
+    /* A concatenation's pieces are its kept operands', found by walking them (pieces_each), never listed in
+       `piece`: `cat_units` holds each side's example units at the mint and `cat_pieces` how many runs there are,
+       saturating. */
+    uint32_t cat_units[2];
+    uint64_t cat_pieces;
     /* A lower bound, in every world, on the String's length in code units: the facet ECMAScript §7.1.2
        ToBoolean ( argument ) asks of a String. Written once, at a concatenation whose String arm is taken in
        every world, as the sum of its operands' (a concrete String's own length); 0, which states nothing, on
@@ -324,6 +329,10 @@ typedef struct {
    hole, owned (both defined with the spelling). */
 static int cat_is(const Concolic *c);
 static char *cat_prefix(const Concolic *c);
+/* A value's piece runs: how many, and each meeting a window of units (defined with the concatenation's). */
+typedef int (*PieceFn)(void *ud, const JSUnknownPiece *p);
+static uint64_t piece_count(const Concolic *c);
+static int pieces_each(const Concolic *c, uint32_t from, uint32_t to, PieceFn fn, void *ud);
 
 /* The value's injection identity, wherever the record keeps it. */
 #define CSRC(c) ((c)->src_is_shape ? (c)->shape : (c)->src)
@@ -9385,6 +9394,28 @@ static const char *component_read(JSValueConst v, char *prefix)
     return g_srcs[row].src;
 }
 
+/* concolic_component_reads' runs, in order: each a whole component read starting where the last ended. */
+typedef struct { JSContext *ctx; const char **srcs; char *prefixes; int i; uint32_t end; int ok; } ComponentRun;
+static int component_run_one(void *ud, const JSUnknownPiece *pc)
+{
+    ComponentRun *w = ud;
+    JSValue px;
+    uint32_t units;
+
+    if ((w->i && pc->offset != w->end) || pc->image_pos != 0 ||
+        !(w->srcs[w->i] = component_read(pc->unknown, &w->prefixes[w->i]))) {
+        w->ok = 0;
+        return 1;
+    }
+    px = concolic_example(w->ctx, pc->unknown);
+    units = JS_IsString(px) ? example_units(w->ctx, px) : UINT32_MAX;
+    JS_FreeValue(w->ctx, px);
+    if (pc->length != units) { w->ok = 0; return 1; }
+    w->end = pc->offset + pc->length;
+    w->i++;
+    return 0;
+}
+
 int concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, char *prefixes, int cap, char *tail)
 {
     const Concolic *c = JS_GetConcolicRecord(v);
@@ -9392,20 +9423,15 @@ int concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, 
     JSValue ex;
 
     DCHECK(srcs != NULL && prefixes != NULL && cap > 0, "a value's component reads were asked with nowhere to put them");
-    if (!c || !c->piece_known || c->piece_n < 1 || c->piece_n > cap) return -1;
-    end = c->piece[0].offset;
-    for (int i = 0; i < c->piece_n; i++) {
-        const JSUnknownPiece *pc = &c->piece[i];
-        JSValue px;
-        uint32_t units;
+    if (!c || !c->piece_known || piece_count(c) < 1 || piece_count(c) > (uint64_t)cap) return -1;
+    {
+        ComponentRun w = { ctx, srcs, prefixes, 0, 0, 1 };
 
-        if (pc->offset != end || pc->image_pos != 0 || !(srcs[i] = component_read(pc->unknown, &prefixes[i])))
-            return -1;
-        px = concolic_example(ctx, pc->unknown);
-        units = JS_IsString(px) ? example_units(ctx, px) : UINT32_MAX;
-        JS_FreeValue(ctx, px);
-        if (pc->length != units) return -1;
-        end += pc->length;
+        pieces_each(c, 0, UINT32_MAX, component_run_one, &w);
+        if (!w.ok) return -1;
+        DCHECKF((uint64_t)w.i == piece_count(c), "a piece walk met %d runs of a table counting %llu", w.i,
+                (unsigned long long)piece_count(c));
+        end = w.end;
     }
     ex = concolic_example(ctx, v);
     total = JS_IsString(ex) ? example_units(ctx, ex) : 0;
@@ -9429,7 +9455,7 @@ int concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, 
         JS_FreeCString(ctx, e);
     }
     JS_FreeValue(ctx, ex);
-    return c->piece_n;
+    return (int)piece_count(c);
 }
 
 /* The claimant of keyed rows and its URL §5.2 value serializer (concolic_set_tuple_serializer). */
@@ -12772,8 +12798,12 @@ uint32_t concolic_utf8_units(const char *s, size_t n)
 static uint32_t example_units(JSContext *ctx, JSValueConst ex)
 {
     size_t n = 0;
-    const char *t = JS_ToCStringLen(ctx, &n, ex);
+    const char *t;
     uint32_t u;
+
+    /* A String's code units are its length (§6.1.4 The String Type), read without flattening it. */
+    if (JS_IsString(ex)) return JS_StringUnits(ex);
+    t = JS_ToCStringLen(ctx, &n, ex);
 
     CHECK(t != NULL, "concolic: an example's string form could not be read");
     u = concolic_utf8_units(t, n);
@@ -12781,56 +12811,94 @@ static uint32_t example_units(JSContext *ctx, JSValueConst ex)
     return u;
 }
 
-/* `v`'s pieces shifted by `off`, appended to `*out` (`*n` long, grown here): a concolic with recorded pieces
-   gives them, any other concolic is one piece of `units` owned by itself (a run of no units where its example is
-   empty), and a concrete operand gives none. */
-static void pieces_append(JSContext *ctx, JSValueConst v, uint32_t off, uint32_t units, JSUnknownPiece **out,
-                          int *n)
+/* How many runs `c`'s piece table holds: a concatenation's kept count, any other value's list. */
+static uint64_t piece_count(const Concolic *c)
 {
-    const Concolic *c = JS_GetConcolicRecord(v);
-    int add = !c ? 0 : c->piece_known ? c->piece_n : 1;
-    JSUnknownPiece *g;
-
-    if (!add) return;
-    g = realloc(*out, (size_t)(*n + add) * sizeof *g);
-    CHECK(g, "concolic: OOM recording which unknown owns which units of a string");
-    *out = g;
-    for (int i = 0; i < add; i++) {
-        JSUnknownPiece *pc = &g[*n + i];
-
-        memset(pc, 0, sizeof *pc);
-        pc->example = true;
-        if (c->piece_known) {
-            DCHECK(c->piece[i].offset + c->piece[i].length <= units,
-                   "an operand's piece ends past its own example — pieces are runs of the value's example");
-            pc->offset = off + c->piece[i].offset;
-            pc->length = c->piece[i].length;
-            pc->image_pos = c->piece[i].image_pos;
-            pc->unknown = JS_DupValue(ctx, c->piece[i].unknown);
-        } else {
-            pc->offset = off;
-            pc->length = units;
-            pc->unknown = JS_DupValue(ctx, v);
-        }
-    }
-    *n += add;
+    return cat_is(c) ? c->cat_pieces : (uint64_t)c->piece_n;
 }
 
-/* `r` is the string concatenation of `a` (whose example is `ua` code units) and `b` (`ub`): its pieces are
-   theirs, in order. Only a concolic `r` holds them; a candidate re-fire's plain String carries none. */
-static void pieces_concat(JSContext *ctx, JSValueConst r, JSValueConst a, uint32_t ua, JSValueConst b, uint32_t ub)
+/* `r` is the string concatenation of `a` (whose example is `ua` code units) and `b` (`ub`): its pieces are theirs,
+   in order, found through the operands it keeps (pieces_each): a concolic with recorded pieces gives them, any
+   other concolic is one piece of its units owned by itself (a run of no units where its example is empty), and a
+   concrete operand gives none. Only a concolic `r` holds them; a candidate re-fire's plain String carries none. */
+static void pieces_concat(JSValueConst r, JSValueConst a, uint32_t ua, JSValueConst b, uint32_t ub)
 {
     Concolic *c = JS_GetConcolicRecord(r);
-    JSUnknownPiece *pc = NULL;
-    int n = 0;
+    uint64_t n = 0;
 
     if (!c) return;
-    DCHECK(!c->piece_known, "a concatenation's pieces were recorded twice");
-    pieces_append(ctx, a, 0, ua, &pc, &n);
-    pieces_append(ctx, b, ua, ub, &pc, &n);
-    c->piece = pc;
-    c->piece_n = n;
+    DCHECK(cat_is(c) && !c->piece_known, "a concatenation's pieces were recorded twice, or over no operands");
+    for (int i = 0; i < 2; i++) {
+        const Concolic *k = JS_GetConcolicRecord(i ? b : a);
+        uint64_t m = !k ? 0 : k->piece_known ? piece_count(k) : 1;
+
+        n = n > UINT64_MAX - m ? UINT64_MAX : n + m;
+    }
+    c->cat_units[0] = ua;
+    c->cat_units[1] = ub;
+    c->cat_pieces = n;
     c->piece_known = 1;
+}
+
+/* Each run of `c`'s piece table that meets units `[from, to]`, in order and with its offset in `c`'s example, to
+   `fn`, until `fn` answers nonzero, which is returned: a run of units where it overlaps `[from, to)`, an empty run
+   where it lies in `[from, to]`. Operands wholly outside the window are stepped over by their kept units, so the
+   cost is the depth plus the runs met. `c` has recorded pieces. */
+static int pieces_each(const Concolic *c, uint32_t from, uint32_t to, PieceFn fn, void *ud)
+{
+    typedef struct { JSValueConst v; const Concolic *k; uint32_t base, units; } PieceItem;
+    PieceItem *st = NULL;
+    size_t n = 0, cap = 0;
+    int stop = 0;
+
+    DCHECK(c && c->piece_known, "a piece walk was asked of a value that records no pieces");
+#define PIECES_PUSH(V, K, B, U)                                                                       \
+    do {                                                                                              \
+        if (n == cap) {                                                                               \
+            cap = cap ? 2 * cap : 32;                                                                 \
+            st = reclaim_realloc(st, cap * sizeof *st);                                               \
+            CHECK(st, "concolic: OOM walking a concatenation's pieces");                              \
+        }                                                                                             \
+        st[n].v = (V); st[n].k = (K); st[n].base = (B); st[n++].units = (U);                          \
+    } while (0)
+    PIECES_PUSH(JS_UNDEFINED, c, 0, cat_is(c) ? c->cat_units[0] + c->cat_units[1] : 0);
+    while (n && !stop) {
+        PieceItem t = st[--n];
+        JSUnknownPiece p;
+
+        if (t.k && t.k->piece_known && cat_is(t.k)) {
+            uint32_t at = t.base + t.k->cat_units[0];
+
+            DCHECKF(t.k == c || t.k->cat_units[0] + t.k->cat_units[1] <= t.units, "an operand's pieces end at unit %u, "
+                    "past the %u its example spelled where it was kept", t.k->cat_units[0] + t.k->cat_units[1], t.units);
+            if (t.k != c && (t.base > to || t.base + t.units < from)) continue;
+            for (int i = 1; i >= 0; i--) {
+                const Concolic *s = t.k->cat_val >> i & 1 ? JS_GetConcolicRecord(t.k->cat_op[i]) : NULL;
+
+                if (s) PIECES_PUSH(t.k->cat_op[i], s, i ? at : t.base, t.k->cat_units[i]);
+            }
+            continue;
+        }
+        if (t.k && t.k->piece_known) {   /* a slice's own list */
+            for (int i = 0; i < t.k->piece_n && !stop; i++) {
+                p = t.k->piece[i];
+                p.offset += t.base;
+                if (p.length ? p.offset < to && from < p.offset + p.length : from <= p.offset && p.offset <= to)
+                    stop = fn(ud, &p);
+            }
+            continue;
+        }
+        memset(&p, 0, sizeof p);
+        p.example = true;
+        p.offset = t.base;
+        p.length = t.units;
+        p.unknown = t.v;   /* borrowed: a receiver that keeps it duplicates it */
+        if (p.length ? p.offset < to && from < p.offset + p.length : from <= p.offset && p.offset <= to)
+            stop = fn(ud, &p);
+    }
+#undef PIECES_PUSH
+    free(st);
+    return stop;
 }
 
 /* An operand's own length lower bound in a concatenation: a concolic's facet, a concrete String's length, and 0
@@ -12891,35 +12959,41 @@ static uint32_t unknown_units(JSContext *ctx, JSValueConst u)
 
 /* `r` is the slice [from, to) of `s`, a range crossing pieces: its pieces are `s`'s clipped to the range and
    shifted to it, a partly covered run keeping its unknown at a later `image_pos`. */
+typedef struct { JSContext *ctx; JSUnknownPiece *pc; int n; uint32_t from, to; } PieceClip;
+static int piece_clip_one(void *ud, const JSUnknownPiece *q)
+{
+    PieceClip *k = ud;
+    uint32_t lo = q->offset > k->from ? q->offset : k->from;
+    uint32_t hi = q->offset + q->length < k->to ? q->offset + q->length : k->to;
+    JSUnknownPiece *g = realloc(k->pc, (size_t)(k->n + 1) * sizeof *g);
+
+    CHECK(g, "concolic: OOM recording which unknown owns which units of a slice");
+    k->pc = g;
+    memset(&g[k->n], 0, sizeof g[k->n]);
+    g[k->n].example = true;
+    g[k->n].offset = lo - k->from;
+    g[k->n].length = hi - lo;
+    g[k->n].image_pos = q->image_pos + (lo - q->offset);
+    g[k->n].unknown = JS_DupValue(k->ctx, q->unknown);
+    k->n++;
+    return 0;
+}
+
 static void pieces_clip(JSContext *ctx, JSValueConst r, JSValueConst s, uint32_t from, uint32_t to)
 {
     Concolic *rc = JS_GetConcolicRecord(r);
     const Concolic *sc = JS_GetConcolicRecord(s);
-    JSUnknownPiece *pc = NULL;
-    int n = 0;
+    PieceClip k = { ctx, NULL, 0, from, to };
 
     if (!rc || !sc || !sc->piece_known) return;
     DCHECK(!rc->piece_known, "a slice's pieces were recorded twice");
-    for (int i = 0; i < sc->piece_n; i++) {
-        const JSUnknownPiece *q = &sc->piece[i];
-        uint32_t lo = q->offset > from ? q->offset : from, hi = q->offset + q->length < to ? q->offset + q->length : to;
-        JSUnknownPiece *g;
-
-        /* A run of no units is kept where it lies in the range, either end included. */
-        if (q->length ? lo >= hi : (q->offset < from || q->offset > to)) continue;
-        g = realloc(pc, (size_t)(n + 1) * sizeof *g);
-        CHECK(g, "concolic: OOM recording which unknown owns which units of a slice");
-        pc = g;
-        memset(&pc[n], 0, sizeof pc[n]);
-        pc[n].example = true;
-        pc[n].offset = lo - from;
-        pc[n].length = hi - lo;
-        pc[n].image_pos = q->image_pos + (lo - q->offset);
-        pc[n].unknown = JS_DupValue(ctx, q->unknown);
-        n++;
-    }
-    rc->piece = pc;
-    rc->piece_n = n;
+    /* Named residual: a slice lists the runs its range meets. Not covered: a slice of a concatenation derived
+       from itself holds a list as long as the runs its range meets, not the operands it spans. Next diff: a slice
+       keeps its receiver and range, and its runs are the receiver's walked over the range. How its absence
+       shows: memory per slice that grows with the runs of a long range. */
+    pieces_each(sc, from, to, piece_clip_one, &k);
+    rc->piece = k.pc;
+    rc->piece_n = k.n;
     rc->piece_known = 1;
 }
 
@@ -13143,47 +13217,56 @@ static void slice_class_state(JSContext *ctx, JSValueConst r, JSValueConst u)
 #endif
 }
 
+/* What concolic_piece_slice's range meets: an empty run inside it, a run it overlaps without lying inside, or the
+   one run it lies inside. The walk stops at the first two, which decide the answer alone. */
+typedef struct { uint32_t from, to; int empty, partial; JSUnknownPiece inside; int has_inside; } PieceRange;
+static int piece_range_one(void *ud, const JSUnknownPiece *p)
+{
+    PieceRange *r = ud;
+
+    if (!p->length) { r->empty = 1; return 1; }
+    if (r->from < p->offset || r->to > p->offset + p->length) { r->partial = 1; return 1; }
+    r->inside = *p;
+    r->has_inside = 1;
+    return 0;
+}
+
 JSValue concolic_piece_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint32_t to, JSValue example)
 {
     const Concolic *c = JS_GetConcolicRecord(s);
-    int touched = 0;
+    PieceRange m = { from, to, 0, 0, { 0 }, 0 };
+    const JSUnknownPiece *p = &m.inside;
+    JSValueConst ops[3];
+    JSValue r;
 
     if (!c || !c->piece_known || to <= from) { JS_FreeValue(ctx, example); return JS_UNINITIALIZED; }
     /* An unknown whose example is empty lies in the range where its place does, either end included: its bytes
-       in another world are among the range's, so the range is neither one piece's nor the page's own. */
-    for (int i = 0; i < c->piece_n; i++)
-        if (!c->piece[i].length && from <= c->piece[i].offset && c->piece[i].offset <= to) {
-            JS_FreeValue(ctx, example);
-            return JS_UNINITIALIZED;
-        }
-    for (int i = 0; i < c->piece_n; i++) {
-        const JSUnknownPiece *p = &c->piece[i];
-        JSValueConst ops[3];
-        JSValue r;
-
-        touched |= from < p->offset + p->length && p->offset < to;
-        if (from < p->offset || to > p->offset + p->length) continue;
-        DCHECK(p->offset <= from && to <= p->offset + p->length,
-               "a slice was answered by a piece its range does not lie inside");
-        if (p->image_pos == 0 && from == p->offset && to == p->offset + p->length &&
-            p->length == unknown_units(ctx, p->unknown)) {
-            JS_FreeValue(ctx, example);
-            return JS_DupValue(ctx, p->unknown);
-        }
-        ops[0] = p->unknown;
-        ops[1] = JS_NewInt32(ctx, (int32_t)(p->image_pos + from - p->offset));
-        ops[2] = JS_NewInt32(ctx, (int32_t)(p->image_pos + to - p->offset));
-        r = concolic_new_derived(ctx, "§22.1.3.22 String.prototype.slice", ops, 3, example);
-        if (concolic_is(r)) {
-            concolic_type_state(r, CTY_STRING);
-            slice_class_state(ctx, r, p->unknown);
-        }
-        return r;
-    }
+       in another world are among the range's, so the range is neither one piece's nor the page's own. A run the
+       range overlaps without lying inside makes it no one piece's either. */
+    pieces_each(c, from, to, piece_range_one, &m);
+    if (m.empty || m.partial) { JS_FreeValue(ctx, example); return JS_UNINITIALIZED; }
     /* Units no piece owns are the page's own bytes, so a range of them alone is those bytes. */
-    if (!touched && JS_IsString(example)) return example;
-    JS_FreeValue(ctx, example);
-    return JS_UNINITIALIZED;
+    if (!m.has_inside) {
+        if (JS_IsString(example)) return example;
+        JS_FreeValue(ctx, example);
+        return JS_UNINITIALIZED;
+    }
+    DCHECK(p->offset <= from && to <= p->offset + p->length,
+           "a slice was answered by a piece its range does not lie inside");
+    if (p->image_pos == 0 && from == p->offset && to == p->offset + p->length &&
+        p->length == unknown_units(ctx, p->unknown)) {
+        JS_FreeValue(ctx, example);
+        return JS_DupValue(ctx, p->unknown);
+    }
+    ops[0] = p->unknown;
+    ops[1] = JS_NewInt32(ctx, (int32_t)(p->image_pos + from - p->offset));
+    ops[2] = JS_NewInt32(ctx, (int32_t)(p->image_pos + to - p->offset));
+    r = concolic_new_derived(ctx, "§22.1.3.22 String.prototype.slice", ops, 3, example);
+    if (concolic_is(r)) {
+        concolic_type_state(r, CTY_STRING);
+        slice_class_state(ctx, r, p->unknown);
+    }
+    return r;
 }
 
 /* The union of two classes, owned; NULL where either states nothing. */
@@ -13833,7 +13916,7 @@ void concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     if (string_arm) {
         cat_install(ctx, result, a, b, lit, shape, slen, lead, dig);   /* consumes lead and dig */
     }
-    if (string_arm && hava && havb) pieces_concat(ctx, result, a, ua, b, ub);
+    if (string_arm && hava && havb) pieces_concat(result, a, ua, b, ub);
     if (string_fixed) len_lo_concat(ctx, result, a, b);
     /* §13.15.3 answers a String, a Number or a BigInt; the numeric arm is a Number unless both operands may be
        BigInts (carith_result_types's reading of step 4), and is reached only when neither may be a String. */

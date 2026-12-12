@@ -1772,6 +1772,9 @@ JS_EXTERN void JS_FreeCString(JSContext *ctx, const char *ptr);
    off the value without flattening a rope or allocating; 0 for a value that is not a String. A census that
    measures a string by converting it allocates a block as long as the string. */
 JS_EXTERN size_t JS_StringStorageBytes(JSValueConst v);
+/* A String value's length in code units (ECMAScript §6.1.4 The String Type), read off the value without flattening
+   a rope or allocating. The value is a String, which the function asserts. */
+JS_EXTERN uint32_t JS_StringUnits(JSValueConst v);
 JS_EXTERN void JS_FreeCStringRT(JSRuntime *rt, const char *ptr);
 JS_EXTERN void JS_FreeCStringUTF16(JSContext *ctx, const uint16_t *ptr);
 JS_EXTERN void JS_FreeCStringRT_UTF16(JSRuntime *rt, const uint16_t *ptr);

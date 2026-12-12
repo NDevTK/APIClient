@@ -7527,6 +7527,13 @@ size_t JS_StringStorageBytes(JSValueConst v)
     return 0;
 }
 
+uint32_t JS_StringUnits(JSValueConst v)
+{
+    if (JS_VALUE_GET_TAG(v) == JS_TAG_STRING_ROPE) return JS_VALUE_GET_STRING_ROPE(v)->len;
+    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_STRING, "a String's length was asked of a value that is no String");
+    return JS_VALUE_GET_STRING(v)->len;
+}
+
 const char *JS_ToCStringLen2At(JSContext *ctx, size_t *plen, JSValueConst val1,
                                bool cesu8, const char *file, int line)
 {
