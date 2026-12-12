@@ -543,7 +543,7 @@ static void utf16_string(void)
         assert(JS_IsError(e));
         const char *s = JS_ToCString(ctx, e);
         assert(s);
-        assert(strstr(s, "invalid string length") != NULL);
+        assert(strstr(s, "Invalid string length") != NULL);
         JS_FreeCString(ctx, s);
         JS_FreeValue(ctx, e);
     }

@@ -11,7 +11,7 @@
  * unit read, is searched breadth first, so the witness is a shortest String the members admit over the
  * caller's alphabet. The search proposes; the caller's program decides by running on the witness. */
 
-/* A String's length is below 2^30 units (quickjs.c's JS_STRING_LEN_MAX), so no loop iterates more often. */
+/* A String's length is at most quickjs.c's JS_STRING_LEN_MAX, below 2^30 units, so no loop iterates more often. */
 #define LRE_DOM_UNITS_MAX     (1u << 30)
 /* A position register set with no unit read since, and one set before the last unit read. Counters never
    take these values: a counter is at most INT32_MAX. */

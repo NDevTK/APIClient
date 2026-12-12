@@ -1543,7 +1543,7 @@ static int js_str_recv_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             return JS_ThrowRangeError(ctx, "invalid repeat count"), -1;
         if (len == 0 || cnt == 1) { s->result = js_dup(s->str); return 0; }
         if (cnt * len > JS_STRING_LEN_MAX)
-            return JS_ThrowRangeError(ctx, "invalid string length"), -1;
+            return JS_ThrowStringLengthError(ctx), -1;
         if (string_buffer_init2(ctx, rb, (int)(cnt * len), p->is_wide_char))
             return -1;
         if (len == 1) {
@@ -1568,7 +1568,7 @@ static int js_str_recv_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             if (p1->len == 0) { s->result = js_dup(s->str); return 0; }
             if (p1->len == 1) { c = string_get(p1, 0); p1 = NULL; }
         }
-        if (n > JS_STRING_LEN_MAX) { JS_ThrowRangeError(ctx, "invalid string length"); return -1; }
+        if (n > JS_STRING_LEN_MAX) { JS_ThrowStringLengthError(ctx); return -1; }
         if (string_buffer_init(ctx, pb, n)) return -1;
         n -= len;
         if (mode == STRRECV_PADEND && string_buffer_concat(pb, p, 0, len)) goto pad_fail;
@@ -1752,8 +1752,8 @@ static int js_string_concat_fast(JSContext *ctx, JSValueConst this_val, int argc
             return 0;
         len += p->len;
     }
-    if (len > INT_MAX>>is_wide_char) {
-        *out = JS_ThrowOutOfMemory(ctx);
+    if (len > JS_STRING_LEN_MAX) {
+        *out = JS_ThrowStringLengthError(ctx);
         return 1;
     }
     p = JS_VALUE_GET_STRING(this_val);

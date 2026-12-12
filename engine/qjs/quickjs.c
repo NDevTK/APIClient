@@ -169,7 +169,12 @@ typedef enum JSErrorEnum {
    routing never overflows the frame's stack buffer (e.g. a getter invoked at max stack depth during parameter
    destructuring). The compile-time stack_size check is reduced by the same amount so the sum stays <= uint16. */
 #define TRAMP_STACK_SLACK 4
-#define JS_STRING_LEN_MAX ((1 << 30) - 1)
+/* ECMA-262 §6.1.4 The String Type admits up to 2^53 - 1 elements. Chromium follows V8's 64-bit
+   String::kMaxLength, 2^29 - 24, and a longer String is a RangeError "Invalid string length" (measured in Chrome
+   for Testing 155.0.8059.84: 'a'.repeat(536870888) succeeds, 'a'.repeat(536870889) and 'a'.repeat(536870888) +
+   'b' throw), so a page sees that limit here. JSString's 31-bit `len` holds more. */
+#define JS_STRING_LEN_MAX ((1 << 29) - 24)
+#define JS_ThrowStringLengthError(ctx) JS_ThrowRangeError(ctx, "Invalid string length")
 // 1,024 bytes is about the cutoff point where it starts getting
 // more profitable to ref slice than to copy
 #define JS_STRING_SLICE_LEN_MAX 1024 // in bytes
@@ -6857,7 +6862,7 @@ static no_inline int string_buffer_realloc(StringBuffer *s, int new_len, int c)
         return -1;
 
     if (new_len > JS_STRING_LEN_MAX) {
-        JS_ThrowRangeError(s->ctx, "invalid string length");
+        JS_ThrowStringLengthError(s->ctx);
         return string_buffer_set_error(s);
     }
     new_size = min_int(max_int(new_len, s->size * 3 / 2), JS_STRING_LEN_MAX);
@@ -7138,6 +7143,12 @@ static JSValue string_buffer_end(StringBuffer *s)
     str = s->str;
     if (s->error_status)
         return JS_EXCEPTION;
+    /* A buffer initialised with room past the limit grows without string_buffer_realloc's test, so the
+       String it becomes is asked here. */
+    if (unlikely(s->len > JS_STRING_LEN_MAX)) {
+        string_buffer_set_error(s);
+        return JS_ThrowStringLengthError(s->ctx);
+    }
     if (s->len == 0) {
         js_free(s->ctx, str);
         s->str = NULL;
@@ -7261,7 +7272,7 @@ JSValue JS_NewStringLen(JSContext *ctx, const char *buf, size_t buf_len)
 {
     JSValue r = js_new_string_len_or_null(ctx, buf, buf_len);
     if (unlikely(JS_IsNull(r)))
-        return JS_ThrowRangeError(ctx, "invalid string length");
+        return JS_ThrowStringLengthError(ctx);
     return r;
 }
 
@@ -7272,7 +7283,7 @@ JSValue JS_NewStringUTF16(JSContext *ctx, const uint16_t *buf, size_t len)
     if (unlikely(!len))
         return js_empty_string(ctx->rt);
     if (unlikely(len > JS_STRING_LEN_MAX))
-        return JS_ThrowRangeError(ctx, "invalid string length");
+        return JS_ThrowStringLengthError(ctx);
 
     str = js_alloc_string(ctx, len, 1);
     if (unlikely(!str))
@@ -7894,7 +7905,7 @@ static JSValue js_new_string_rope(JSContext *ctx, JSValue op1, JSValue op2)
         depth = max_int(depth, r2->depth);
     }
     if (len > JS_STRING_LEN_MAX) {
-        JS_ThrowInternalError(ctx, "string too long");
+        JS_ThrowStringLengthError(ctx);
         goto fail;
     }
     r = js_malloc(ctx, sizeof(*r));
@@ -8113,7 +8124,7 @@ static JSValue JS_ConcatString1(JSContext *ctx, JSString *p1, JSString *p2)
 
     len = p1->len + p2->len;
     if (len > JS_STRING_LEN_MAX)
-        return JS_ThrowRangeError(ctx, "invalid string length");
+        return JS_ThrowStringLengthError(ctx);
     is_wide_char = p1->is_wide_char | p2->is_wide_char;
     p = js_alloc_string(ctx, len, is_wide_char);
     if (!p)
@@ -8142,7 +8153,10 @@ static JSValue JS_ConcatString2(JSContext *ctx, JSValue op1, JSValue op2)
     if (p2->len == 0) {
         goto ret_op1;
     }
+    /* The in-place append asks the length limit too, or a slack allocation would grow past it; a longer
+       result falls to JS_ConcatString1, which throws. */
     if (JS_REF_COUNT(p1) == 1 && p1->is_wide_char == p2->is_wide_char
+    &&  p1->len + p2->len <= JS_STRING_LEN_MAX
     &&  js_malloc_usable_size(ctx, p1) >= sizeof(*p1) + ((p1->len + p2->len) << p2->is_wide_char) + 1 - p1->is_wide_char) {
         /* Concatenate in place in available space at the end of p1 */
         if (p1->is_wide_char) {
@@ -13358,7 +13372,7 @@ static JSValue get_func_name_value(JSContext *ctx, JSValueConst func)
 
 /* The same name ENCODED, for a caller that prints it. Nothing here re-creates a JS string: a name that came
    out of one is already within JS_STRING_LEN_MAX, and round-tripping it through JS_NewString re-scanned the
-   UTF-8 and could report an "invalid string length" RangeError — a throw, inside a capture, that built an
+   UTF-8 and could report an "Invalid string length" RangeError — a throw, inside a capture, that built an
    error, that captured a stack. That was the last edge of the error/property cycle. */
 static const char *get_func_name(JSContext *ctx, JSValueConst func)
 {
