@@ -15,6 +15,8 @@
 #include "core/realm.h"
 #include "core/dom/document.h"
 #include "core/frame/window_proxy.h"
+#include "core/dom/node.h"   /* node_of, for a frame's container */
+#include "core/events/listener_act.h"   /* an act's target locator */
 #include "core/html/close_watcher.h"
 #include "core/html/html_iframe.h"
 #include "core/html/user_activation.h"
@@ -25,6 +27,7 @@
 #include "solver/decide.h"
 #include "solver/engine.h"   /* the routed record a remote ancestor's notification crosses as */
 #include "solver/flow.h"
+#include "solver/reclaim.h"
 #include "solver/world.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -172,6 +175,49 @@ static JSValue ua_never_activated(JSContext *ctx, uint32_t doc)
    reference for the life of the realm. So the local reference is released here on both paths.
    OUTCOME 0 IS THE EXAMPLE'S ANSWER (no activation), which is what a run with no forking policy — the @S
    candidate re-fire — must take. */
+/* The act a person performs for the activated arm of `ctx`'s Window's sticky question: an activation triggering
+   input event in its document (§6.4.2), stated with the Window's frame path, each step its container's locator in
+   its parent's document, outermost first. A modelled act is the tool's, so pushing it onto the running flow makes
+   its requests driven (flow_path_driven), as a modelled scroll's or close request's are. Pushed once per Window
+   on a path: an ask the flow's path already settled states nothing new.
+   Named residual. Not covered: a Window whose ancestors a peer instance holds, whose path is stated from this
+   agent's outermost document. Next diff builds: the remaining path from the zone's frame-tree record. Its absence
+   shows as an activation act naming a frame path that does not start at the top-level document. */
+static void ua_push_act(JSContext *ctx)
+{
+    Flow *f = flow_running();
+    JSValue cur = JS_DupValue(ctx, document_window_proxy(ctx)), parent;
+    char *frames = reclaim_strdup(""), *act;
+    int at;
+
+    CHECK(f != NULL && frames != NULL, "user activation: an activated arm was taken outside a flow, or OOM");
+    while (window_proxy_is(parent = window_proxy_parent_navigable(ctx, cur)) && !window_proxy_is_remote(parent)) {
+        JSValue container = window_proxy_container(ctx, cur);
+        char *loc = listener_act_target_locator(window_proxy_realm(ctx, parent), node_of(container));
+        char *next = composef("\"%s\"%s%s", loc ? loc : "", *frames ? "," : "", frames);
+
+        CHECK(next != NULL, "user activation: OOM spelling an activation act's frame path");
+        free(loc);
+        free(frames);
+        frames = next;
+        JS_FreeValue(ctx, container);
+        JS_FreeValue(ctx, cur);
+        cur = parent;
+    }
+    JS_FreeValue(ctx, parent);
+    JS_FreeValue(ctx, cur);
+    act = composef("{\"kind\":\"activation\",\"target\":\"document\",\"frames\":[%s]}", frames);
+    free(frames);
+    CHECK(act != NULL, "user activation: OOM spelling an activation act");
+    for (int i = 0; i < f->user_acts_n; i++)
+        if (!strcmp(f->user_acts[i], act)) {
+            free(act);
+            return;
+        }
+    at = !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
+    flow_user_act_push(f, act, at);
+}
+
 static int ua_ask(JSContext *ctx, JSStepHdr *h, JSValue last, const char *op, bool *out)
 {
     int arm = 0, rc;
@@ -183,6 +229,7 @@ static int ua_ask(JSContext *ctx, JSStepHdr *h, JSValue last, const char *op, bo
     JS_FreeValue(ctx, last);
     if (rc) return rc;
     *out = (arm == 1);
+    if (arm == 1 && !strcmp(op, UA_OP_STICKY)) ua_push_act(ctx);
     return 0;
 }
 
