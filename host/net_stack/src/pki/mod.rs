@@ -15,6 +15,7 @@ pub mod common_cert_errors;
 pub mod extended_key_usage;
 pub mod general_names;
 pub mod ip_util;
+pub mod merkle_tree;
 pub mod name_constraints;
 pub mod parse_certificate;
 pub mod parse_name;

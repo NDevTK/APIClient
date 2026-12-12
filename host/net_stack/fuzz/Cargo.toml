@@ -133,3 +133,10 @@ path = "fuzz_targets/verify_signed_data.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "merkle_tree"
+path = "fuzz_targets/merkle_tree.rs"
+test = false
+doc = false
+bench = false
