@@ -75,6 +75,9 @@ int         solve_refire(const char *src, const char *sink_name, const char *mar
 int         solve_refire_named(const char *digest, const char *marker);
 /* The recipe digest and marker of queued re-fire `refire` (a Flow.cand_refire), borrowed. */
 void        solve_refire_name(int refire, const char **digest, const char **marker);
+/* The due point of the `i`-th of flow `f`'s recipe acts (recipe.h's `after`), from the replies its path consumed,
+   malloc'd: what the person's world states of an act as it is performed (solver/act_record.c). */
+char       *solve_act_after(JSContext *ctx, const struct Flow *f, int i);
 /* Whether a queued recipe's member is still to be seeded: before a session begins, the session's only seeding. */
 int         solve_refires_owed(void);
 /* The running flow, a re-fire member, has left its recipe's path for the divergence rule's reason `why` (static):

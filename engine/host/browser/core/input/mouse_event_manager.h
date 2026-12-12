@@ -23,6 +23,12 @@ JSValue mouse_event_manager_click_new(JSContext *ctx);
    (`screen_x`, `screen_y`) as every event's coordinates. Owned by the caller. */
 JSValue *mouse_event_manager_person_click_flow(JSContext *ctx, double client_x, double client_y, double screen_x,
                                                double screen_y);
+/* A click the person's world recorded, performed again (solver/act_replay.h): the same machine at `target`, an
+   element of this realm's active document, with `view` its node document's Window and the recorded client and
+   screen point as every event's coordinates; no hit test runs, since the record names the target. Owned by the
+   caller. */
+JSValue *mouse_event_manager_recorded_click_flow(JSContext *ctx, JSValueConst target, JSValueConst view,
+                                                 double client_x, double client_y, double screen_x, double screen_y);
 /* The `data-intent` of the person's last click's hit target or its nearest ancestor element that has one; "" when
    none has one or before the first. Borrowed until the next person's click. */
 const char *mouse_event_manager_person_hit_intent(void);

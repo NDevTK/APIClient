@@ -169,6 +169,12 @@ pub enum Call {
     /// qjs_set_presented: a window presents this instance's world to the person, which lives while the window
     /// is open; stated after SetObservedWorld and before Begin.
     SetPresented,
+    /// qjs_set_replays_person: this solving instance re-executes the person's presented world; before Begin.
+    SetReplaysPerson,
+    /// qjs_person_act: the person's act that world stated, relayed as its `person.act` fields; after Begin.
+    PersonAct(Vec<u8>),
+    /// qjs_person_ended: the person's world this instance re-executes ended; after Begin.
+    PersonEnded,
     /// qjs_set_popups_allowed: the profile's popups content setting allows popups; stated before Init.
     SetPopupsAllowed,
     /// qjs_person_resize: the person resized the presenting window, the display's next reading as one
@@ -267,6 +273,7 @@ impl Call {
             | Call::Request(_)
             | Call::AdoptEnvironment(_)
             | Call::PersonResize(_)
+            | Call::PersonAct(_)
             | Call::PersonHitIntent
             | Call::ParkBlob(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
@@ -288,6 +295,8 @@ impl Call {
             | Call::RequestPaintEveryWorld
             | Call::SetObservedWorld
             | Call::SetPresented
+            | Call::SetReplaysPerson
+            | Call::PersonEnded
             | Call::SetPopupsAllowed
             | Call::PersonClick { .. }
             | Call::PersonTraverse(_)
@@ -528,6 +537,9 @@ const PERSON_RESIZE: u8 = 52;
 const PAINT_DOCUMENT: u8 = 53;
 const PERSON_KEY: u8 = 54;
 const PERSON_LEAVE: u8 = 55;
+const SET_REPLAYS_PERSON: u8 = 56;
+const PERSON_ACT: u8 = 57;
+const PERSON_ENDED: u8 = 58;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -755,6 +767,9 @@ impl Call {
             Call::RequestPaintEveryWorld => bare(REQUEST_PAINT_EVERY_WORLD),
             Call::SetObservedWorld => bare(SET_OBSERVED_WORLD),
             Call::SetPresented => bare(SET_PRESENTED),
+            Call::SetReplaysPerson => bare(SET_REPLAYS_PERSON),
+            Call::PersonAct(b) => one(PERSON_ACT, b),
+            Call::PersonEnded => bare(PERSON_ENDED),
             Call::SetPopupsAllowed => bare(SET_POPUPS_ALLOWED),
             Call::AdoptEnvironment(b) => one(ADOPT_ENVIRONMENT, b),
             Call::PersonResize(b) => one(PERSON_RESIZE, b),
@@ -1020,6 +1035,9 @@ impl Call {
             REQUEST_PAINT_EVERY_WORLD => Call::RequestPaintEveryWorld,
             SET_OBSERVED_WORLD => Call::SetObservedWorld,
             SET_PRESENTED => Call::SetPresented,
+            SET_REPLAYS_PERSON => Call::SetReplaysPerson,
+            PERSON_ACT => Call::PersonAct(r.bytes()?),
+            PERSON_ENDED => Call::PersonEnded,
             SET_POPUPS_ALLOWED => Call::SetPopupsAllowed,
             ADOPT_ENVIRONMENT => Call::AdoptEnvironment(r.bytes()?),
             PERSON_RESIZE => Call::PersonResize(r.bytes()?),
@@ -1501,6 +1519,9 @@ mod tests {
             Call::RequestPaintEveryWorld,
             Call::SetObservedWorld,
             Call::SetPresented,
+            Call::SetReplaysPerson,
+            Call::PersonAct(b"click\t\tparse#4\t{}\tnone\tcomplete".to_vec()),
+            Call::PersonEnded,
             Call::SetPopupsAllowed,
             Call::AdoptEnvironment(b"viewport-size 0 1280,720".to_vec()),
             Call::PersonResize(b"viewport-size 1 800,600\nwindow-rect 1 0,0,800,674\n".to_vec()),

@@ -270,10 +270,17 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
             s->target = JS_UNDEFINED;
             s->view = JS_UNDEFINED;
         } else {
-            /* A listener act's click: its target and view are given and its point is 0. */
+            /* A listener act's click: its target and view are given and its point is 0. A recorded click's point
+               follows them (mouse_event_manager_recorded_click_flow). */
             s->target = JS_DupValue(ctx, step_arg(&s->hdr, 0));
             s->view = JS_DupValue(ctx, step_arg(&s->hdr, 1));
             s->client_x = s->client_y = s->screen_x = s->screen_y = 0.0;
+            if (s->hdr.argc == 6) {
+                JS_ToFloat64(ctx, &s->client_x, step_arg(&s->hdr, 2));
+                JS_ToFloat64(ctx, &s->client_y, step_arg(&s->hdr, 3));
+                JS_ToFloat64(ctx, &s->screen_x, step_arg(&s->hdr, 4));
+                JS_ToFloat64(ctx, &s->screen_y, step_arg(&s->hdr, 5));
+            }
             s->hdr.stage = CLICK_POINTERDOWN;
         }
     }
@@ -440,5 +447,25 @@ JSValue *mouse_event_manager_person_click_flow(JSContext *ctx, double client_x, 
     base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 4, (JSValueConst *)argv, false);
     JS_FreeValue(ctx, fn);
     CHECK(base != NULL, "the person's click frame could not be allocated");
+    return base;
+}
+
+JSValue *mouse_event_manager_recorded_click_flow(JSContext *ctx, JSValueConst target, JSValueConst view,
+                                                 double client_x, double client_y, double screen_x, double screen_y)
+{
+    JSValue fn = mouse_event_manager_click_new(ctx), argv[6];
+    JSValue *base;
+
+    argv[0] = JS_DupValue(ctx, target);
+    argv[1] = JS_DupValue(ctx, view);
+    argv[2] = JS_NewFloat64(ctx, client_x);
+    argv[3] = JS_NewFloat64(ctx, client_y);
+    argv[4] = JS_NewFloat64(ctx, screen_x);
+    argv[5] = JS_NewFloat64(ctx, screen_y);
+    base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 6, (JSValueConst *)argv, false);
+    JS_FreeValue(ctx, fn);
+    JS_FreeValue(ctx, argv[0]);
+    JS_FreeValue(ctx, argv[1]);
+    CHECK(base != NULL, "a recorded click's frame could not be allocated");
     return base;
 }

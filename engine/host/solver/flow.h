@@ -620,6 +620,12 @@ typedef struct Flow {
        rebuild drops them, since its replay records each again at the rung it re-reaches. */
     struct FlowAct *recipe_acts;
     int             recipe_acts_n;
+    /* solver/act_replay.c's reading of this path's reply trail for relayed act `act_seen_for - 1` (0 for none): the
+       trail head it read last, the record id it read last, and the observed replies matching the act's due input
+       it counted. A cache over the path: zero in a new flow and reset by a rebuild, whose trail is read afresh. */
+    const struct ReplyTrailRow *act_seen_row;
+    uint64_t act_seen_last;
+    int      act_seen_n, act_seen_for;
     /* The acts another party performs this flow has been asked about since its page code last ran, whichever arm
        it took (engine.c's engine_user_scroll and engine_listener_act), each a key naming the act (malloc'd);
        copied by a fork, owned, and released when page code runs (flow_acts_asked_release), since what an act

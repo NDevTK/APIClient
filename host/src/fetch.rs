@@ -1300,10 +1300,11 @@ impl ZoneFetch {
                 return;
             }
             // Named residual. Not covered: the trunk's other nondeterministic inputs answered from the person's
-            // instance's record (the person's acts, peer messages, the order replies were delivered in); the
-            // environment is the zone's one statement to both (environment.rs). Next diff builds the person's
-            // acts handed to the trunk at their recorded task boundaries. How its absence would show: the
-            // session's DCHECK that the person's world, at rest, never asked an act the trunk awaits.
+            // instance's record (peer messages, the order replies were delivered in); the person's acts are relayed
+            // to it (session.rs's relay_person_act) and the environment is the zone's one statement to both
+            // (environment.rs). Next diff builds the messages the person's instances exchanged relayed to the trunk
+            // as recorded inputs. How its absence would show: the session's DCHECK that the person's world, at rest,
+            // never asked an act the trunk awaits.
             if x.answerer == Answerer::Record {
                 self.awaiting_observed.push(Parked { fetch: id, leg, x });
                 return;

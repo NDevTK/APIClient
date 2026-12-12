@@ -1349,6 +1349,41 @@ QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, c
     engine_person_key(&k);
 }
 
+/* This solving instance re-executes the person's presented world: the zone relays each act that world performs
+   (qjs_person_act) until it ends (qjs_person_ended), and a timeline at rest that has performed every act relayed
+   waits for the next (solver/act_replay.h). Stated before qjs_begin, since it decides whether the last timeline
+   finishes. */
+QJS_EXPORT void qjs_set_replays_person(void)
+{
+    DCHECK(!g_observed_world && !g_begun, "qjs_set_replays_person was stated of the person's own world, or after the "
+                                          "frontier was seeded");
+    engine_replays_person();
+}
+
+/* The person's next act, as the person's world stated it in its `person.act` notice after the operation name
+   (solver/act_replay.h's record), relayed by the zone. Answers "" or why the record is refused, taking nothing; a
+   zone that relayed a refused record fails the instance that stated it. Host time, between steps, after
+   qjs_begin. */
+QJS_EXPORT const char *qjs_person_act(const char *record)
+{
+    const char *why;
+
+    DCHECK(g_begun && !g_observed_world, "the person's act was relayed to the person's own world, or before the "
+                                         "frontier was seeded");
+    CHECK(record != NULL, "qjs_person_act was handed no record");
+    why = engine_person_act_relayed(record);
+    return why ? why : "";
+}
+
+/* The person's world this instance re-executes ended: no act is relayed after those already relayed. Host time,
+   between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_ended(void)
+{
+    DCHECK(g_begun && !g_observed_world, "the person's world's end was stated to the person's own world, or before "
+                                         "the frontier was seeded");
+    engine_person_world_ended();
+}
+
 /* The person left the window's top-level traversable: navigated it to a document another instance holds
    (`closed` 0), handed to the presented instance, or closed the window (`closed` 1), handed to every instance of the
    person's world. The presented document is unloaded, or every top-level traversable this instance holds the active

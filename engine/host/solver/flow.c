@@ -4059,6 +4059,9 @@ void flow_rebuild_begin(Flow *f) {
     f->user_acts = NULL; f->user_act_at = NULL; f->user_act_attacker = NULL; f->user_acts_n = 0;
     flow_acts_asked_release(f);
     recipe_acts_release(f);
+    f->act_seen_row = NULL;
+    f->act_seen_last = 0;
+    f->act_seen_n = f->act_seen_for = 0;
     source_cut_flow_rebuild(f);
     /* And it stands where a from-baseline member stands, at its family's keyless site, so its stand series is
        re-derived from the series' start. */

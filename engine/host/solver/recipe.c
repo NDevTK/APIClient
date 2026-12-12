@@ -186,8 +186,7 @@ static int word_in(const char *word, const char *list) {
     return 0;
 }
 
-/* Why `a`, the `index`-th act of its recipe, is not an `A` entry recipe.h's grammar states, or NULL. */
-static const char *act_refusal(const RecipeAct *a, int index) {
+const char *recipe_act_refusal(const RecipeAct *a, int index) {
     size_t dn = strlen(a->detail);
     long v;
 
@@ -229,7 +228,7 @@ void recipe_add_act(Recipe *r, const RecipeAct *a) {
     p->by = recipe_strdup(a->by); p->kind = recipe_strdup(a->kind); p->doc = recipe_strdup(a->doc);
     p->target = recipe_strdup(a->target); p->detail = recipe_strdup(a->detail); p->after = recipe_strdup(a->after);
     p->readiness = recipe_strdup(a->readiness);
-    DCHECK(act_refusal(p, r->nact - 1) == NULL, "a recorded act is not an `A` entry recipe.h's grammar states");
+    DCHECK(recipe_act_refusal(p, r->nact - 1) == NULL, "a recorded act is not an `A` entry recipe.h's grammar states");
 }
 
 void recipe_add_write(Recipe *r, int frames, uint64_t path) {
@@ -694,7 +693,7 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
             const char *no;
 
             LIT(a->by); LIT(a->kind); LIT(a->doc); LIT(a->target); LIT(a->detail); LIT(a->after); LIT(a->readiness);
-            if ((no = act_refusal(a, r->nact - 1)) != NULL) REFUSE(no);
+            if ((no = recipe_act_refusal(a, r->nact - 1)) != NULL) REFUSE(no);
             break;
         }
         case RECIPE_ANSWER: {

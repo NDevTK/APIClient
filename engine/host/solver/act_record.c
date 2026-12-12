@@ -7,7 +7,10 @@
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "solver/act_record.h"
+#include "solver/engine.h"
 #include "solver/flow.h"
+#include "solver/solve.h"
+#include "solver/world.h"
 
 void act_record(struct Flow *f, JSContext *ctx, const char *by, const char *kind, const lxb_dom_element_t *el,
                 const char *word, const char *detail)
@@ -28,4 +31,18 @@ void act_record(struct Flow *f, JSContext *ctx, const char *by, const char *kind
     }
     flow_recipe_act_push(f, by, kind, document_doc(ctx), name ? name : word, detail, document_readiness_of(document));
     free(name);
+    /* The person's world states each of the person's acts to the zone as it is performed, with its due point, so
+       the solving instance re-executing that world performs it as a recorded input (solver/act_replay.h):
+       `person.act <kind> <document> <target> <detail> <after> <readiness>`, `none` for no due input. */
+    if (!engine_session_forks() && !strcmp(by, "person")) {
+        const FlowAct *a = &f->recipe_acts[f->recipe_acts_n - 1];
+        char *after = solve_act_after(ctx, f, f->recipe_acts_n - 1), *op;
+        const char *const fields[] = { a->kind, world_doc_seed_path(a->doc), a->target, a->detail,
+                                       *after ? after : "none", a->readiness };
+
+        op = engine_notice_build("person.act", fields, sizeof fields / sizeof fields[0]);
+        engine_host_notify(ctx, op);
+        free(op);
+        free(after);
+    }
 }

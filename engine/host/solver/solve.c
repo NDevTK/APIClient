@@ -847,11 +847,31 @@ static char *act_after(const Flow *f, int i, const Recipe *r, int nreply, const 
         if (j < 0) out = reclaim_strdup("");
         else {
             const RecipeReply *p = &r->reply[j];
+            long occ = 0;
 
-            out = composef("R %ld %s %s%s%s", p->occurrence, p->method, p->url, *p->body ? " " : "", p->body);
+            /* Counted among the fields `after` states, so the entry names its reply without the `R` list. */
+            for (int e = 0; e < j; e++)
+                occ += !strcmp(r->reply[e].method, p->method) && !strcmp(r->reply[e].url, p->url) &&
+                       !strcmp(r->reply[e].body, p->body);
+            out = composef("R %ld %s %s%s%s", occ, p->method, p->url, *p->body ? " " : "", p->body);
         }
     }
     CHECK(out != NULL, "solve: OOM stating an act's due point");
+    return out;
+}
+
+char *solve_act_after(JSContext *ctx, const Flow *f, int i)
+{
+    Recipe *r = recipe_new();
+    int *at = NULL;
+    char *out;
+
+    DCHECKF(i >= 0 && i < f->recipe_acts_n, "the due point of act %d of a path holding %d was asked", i,
+            f->recipe_acts_n);
+    trail_replies(ctx, f, r, &at);
+    out = act_after(f, i, r, r->nreply, at);
+    free(at);
+    recipe_free(r);
     return out;
 }
 

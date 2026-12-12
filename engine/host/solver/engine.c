@@ -47,6 +47,8 @@
 #include "solver/post_index.h"
 #include "solver/flow.h"
 #include "solver/act_record.h"
+#include "solver/act_replay.h"
+#include "core/dom/creation_name.h"   /* a relayed act's target, by its creation name */
 #include "solver/dyn_body.h"  /* a queued program's source text — one buffer, every timeline that holds it */
 #include "solver/decide.h"
 #include "solver/concolic.h"
@@ -1257,7 +1259,7 @@ static int g_presented;
    holds a reference into the document, or the person, while a window presents it. Every site that decides whether
    the last timeline may finish or the frontier may close asks this one question; the resting step's unit names
    which of the two the timeline waits for. */
-int engine_held_open(void) { return g_referenced || g_presented; }
+int engine_held_open(void) { return g_referenced || g_presented || act_replay_person_live(); }
 
 int engine_presented(void) { return g_presented; }
 
@@ -9915,6 +9917,7 @@ static char *presented_act_detail(const PresentedAct *c) {
         json_buf_printf(&b, "\"displayCall\":%u", (unsigned)c->display_call);
         break;
     case PRESENTED_LEAVE:
+        json_buf_printf(&b, "\"closed\":%s", c->closed ? "true" : "false");
         break;
     default:
         DFAIL("a presented act's detail was asked of a click or of a kind engine_presented_act_queue does not queue");
@@ -9972,11 +9975,12 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         if (doc == NULL && c.kind == PRESENTED_KEY) presented_key_free(&c.key);
     }
     /* The path's record of the act, before any of it runs; a click's target is its hit test's answer, which the
-       click's machine records. A key addresses the document's focus and every other act the window. */
+       click's machine records. A key addresses the document's focus and every other act the window. The zone's
+       view state is the zone's own act on its chrome, so the tool's. */
     if (c.kind != PRESENTED_CLICK) {
         char *detail = presented_act_detail(&c);
 
-        act_record(f, doc, "person", presented_act_kind(c.kind), NULL,
+        act_record(f, doc, c.kind == PRESENTED_VIEW_STATE ? "tool" : "person", presented_act_kind(c.kind), NULL,
                    c.kind == PRESENTED_KEY ? "document" : "window", detail);
         free(detail);
     }
@@ -10021,6 +10025,102 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
     return true;
 }
 
+/* The number member `name` of JSON object `obj`, a recorded act's detail this instance's grammar check admitted. */
+static double replayed_number(JSContext *ctx, JSValueConst obj, const char *name) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, name);
+    double d = 0;
+
+    DCHECKF(JS_IsNumber(v), "a relayed act's detail has no number `%s`", name);
+    JS_ToFloat64(ctx, &d, v);
+    JS_FreeValue(ctx, v);
+    return d;
+}
+
+/* The string member `name` of `obj`, malloc'd. */
+static char *replayed_string(JSContext *ctx, JSValueConst obj, const char *name) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, name);
+    const char *c;
+    char *out;
+
+    DCHECKF(JS_IsString(v), "a relayed act's detail has no string `%s`", name);
+    c = JS_ToCString(ctx, v);
+    out = c ? strdup(c) : NULL;
+    CHECK(out != NULL, "engine: OOM reading a relayed act's detail");
+    JS_FreeCString(ctx, c);
+    JS_FreeValue(ctx, v);
+    return out;
+}
+
+/* The person's next act relayed from the person's world (solver/act_replay.h), performed by `f` at this task
+   boundary when its due point holds: the path consumed the input its `after` names, the act's document is a fully
+   active document of this agent at the recorded readiness or later (HTML §3.1.5), and its target exists there. The
+   act is the person's and the observed world's own, so, as engine_person_act's, it is no fork and marks nothing.
+   A click is performed at the element its record names, with the recorded point, rather than hit-tested again.
+   Answers whether an act was taken. */
+static bool engine_replayed_act(JSContext *ctx, Flow *f) {
+    int k = act_replay_next(f);
+    const RecipeAct *a;
+    JSContext *doc;
+    const lxb_dom_node_t *document;
+    lxb_dom_element_t *el = NULL;
+    JSValue detail;
+
+    if (k < 0 || !act_replay_input_consumed(ctx, f, k)) return false;
+    a = act_replay_at(k);
+    if (strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "leave")) {
+        DFAILF("the person's %s was relayed to the world re-executing theirs, which performs only a click, a key and "
+               "a leave: build its delivery here as engine_person_act performs it, a resize adopting the display "
+               "reading the zone relays beside it", a->kind);
+        return false;
+    }
+    if ((doc = engine_click_realm(ctx, world_doc_of_seed_path(a->doc))) == NULL) return false;
+    document = node_of(document_object(doc));
+    if (act_replay_readiness_rank(document_readiness_of(document)) < act_replay_readiness_rank(a->readiness))
+        return false;
+    if (strcmp(a->target, "document") && strcmp(a->target, "window") &&
+        (el = element_by_creation_name(doc, document, a->target)) == NULL)
+        return false;
+    act_record(f, doc, "person", a->kind, el, el ? NULL : a->target, a->detail);
+    detail = JS_ParseJSON(doc, a->detail, strlen(a->detail), "<relayed act>");
+    CHECK(!JS_IsException(detail), "engine: a relayed act's detail is no JSON object");
+    if (!strcmp(a->kind, "click")) {
+        JSValue target;
+
+        DCHECK(el != NULL, "a relayed click names no element, which the person's hit test always found");
+        target = node_wrap(doc, lxb_dom_interface_node(el));
+        flow_install_base(f, doc, mouse_event_manager_recorded_click_flow(
+                                      doc, target, document_window_of(document), replayed_number(doc, detail, "clientX"),
+                                      replayed_number(doc, detail, "clientY"), replayed_number(doc, detail, "screenX"),
+                                      replayed_number(doc, detail, "screenY")));
+        JS_FreeValue(doc, target);
+    } else if (!strcmp(a->kind, "key")) {
+        JSValue pressed = JS_GetPropertyStr(doc, detail, "pressed"), repeat = JS_GetPropertyStr(doc, detail, "repeat");
+        char *key = replayed_string(doc, detail, "key"), *code = replayed_string(doc, detail, "code"),
+             *text = replayed_string(doc, detail, "text");
+        EngineKey k2 = { .pressed = JS_ToBool(doc, pressed), .repeat = JS_ToBool(doc, repeat), .key = key,
+                         .code = code, .text = text,
+                         .location = (uint32_t)replayed_number(doc, detail, "location"),
+                         .key_code = (uint32_t)replayed_number(doc, detail, "keyCode"),
+                         .modifiers = (uint32_t)replayed_number(doc, detail, "modifiers") };
+
+        flow_install_base(f, doc, keyboard_event_manager_person_key_flow(doc, &k2));
+        free(key); free(code); free(text);
+        JS_FreeValue(doc, pressed); JS_FreeValue(doc, repeat);
+    } else {
+        JSValue closed = JS_GetPropertyStr(doc, detail, "closed");
+
+        /* As engine_person_act's leave: the person's navigation away unloads the document, a close closes the
+           top-level traversable. */
+        if (JS_ToBool(doc, closed))
+            document_lifecycle_close_top_level(doc);
+        else
+            document_lifecycle_unload_replaced(doc);
+        JS_FreeValue(doc, closed);
+    }
+    JS_FreeValue(doc, detail);
+    return true;
+}
+
 /* `a` queued as this instance's newest act, every timeline resting on the person or a peer woken. */
 static void engine_presented_act_queue(PresentedAct a) {
     int n = flow_count();
@@ -10036,6 +10136,31 @@ static void engine_presented_act_queue(PresentedAct a) {
     g_presented_acts[g_presented_acts_n++] = a;
     /* A timeline resting on the person (STEP_UNIT_AWAIT_PERSON) is host-owed and out of the pick; this act is
        the host's answer to it. */
+    for (int i = 0; i < n; i++) flow_clear_host_owed(flow_at(i));
+}
+
+void engine_replays_person(void) {
+    DCHECK(g_sess_live == 0, "an instance was said to re-execute the person's world after its frontier was seeded");
+    act_replay_set_person();
+}
+
+const char *engine_person_act_relayed(const char *record) {
+    const char *why;
+    int n = flow_count();
+
+    DCHECK(g_sess_live && g_sess_forking,
+           "the person's act was relayed to an instance whose session ended or forks nothing — the zone relays it to "
+           "the solving instance re-executing the person's world");
+    if ((why = act_replay_add(record)) != NULL) return why;
+    /* A timeline resting on the person (STEP_UNIT_AWAIT_PERSON) is host-owed; the act is the host's answer. */
+    for (int i = 0; i < n; i++) flow_clear_host_owed(flow_at(i));
+    return NULL;
+}
+
+void engine_person_world_ended(void) {
+    int n = flow_count();
+
+    act_replay_person_ended();
     for (int i = 0; i < n; i++) flow_clear_host_owed(flow_at(i));
 }
 
@@ -10150,6 +10275,7 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
            "and nothing ran on the flow since");
     if (engine_person_act(ctx, f)) return STEP_UNIT_PERSON_ACT;
     if (!g_sess_forking || engine_orphan_take_parked(f)) return STEP_UNIT_NONE;
+    if (engine_replayed_act(ctx, f)) return STEP_UNIT_PERSON_ACT;
     if (!(doc = engine_act_realm(ctx))) return STEP_UNIT_NONE;
     /* A listener act in every document of this agent the timeline holds, in HTML §8.1.7.3 Processing model's list
        order (navigable_tree_order): a popup the page opened holds listeners a person or the attacker reaches.
@@ -14236,12 +14362,15 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 }
                 /* The person's act is taken before either wait, since a document a peer references (an embedder of a
                    cross-agent frame, or that frame) is also one the person clicks. */
-                if (engine_person_act(ctx, f)) { g_step_unit = STEP_UNIT_PERSON_ACT_AT_REST; return 0; }
+                if (engine_person_act(ctx, f) || (g_sess_forking && engine_replayed_act(ctx, f))) {
+                    g_step_unit = STEP_UNIT_PERSON_ACT_AT_REST;
+                    return 0;
+                }
                 if (g_referenced) { g_step_unit = STEP_UNIT_AWAIT_PEER; return FLOW_STEP_OWED; }
                 /* The person's world while its window is open: HTML §8.1.7.3's event loop "must continually run
                    through the following steps for as long as it exists", and the person can still act in the
                    document, so the timeline waits on the host for the next act (engine_set_presented). */
-                if (g_presented) {
+                if (g_presented || act_replay_awaits_person(f)) {
                     g_step_unit = STEP_UNIT_AWAIT_PERSON;
                     return FLOW_STEP_OWED;
                 }

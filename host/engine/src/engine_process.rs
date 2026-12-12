@@ -334,6 +334,15 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         }
         Call::PersonResize(lines) => Event::Bytes(inst.qjs_person_resize(&lines)),
         Call::PersonHitIntent => Event::Bytes(inst.qjs_person_hit_intent()),
+        Call::SetReplaysPerson => {
+            inst.qjs_set_replays_person();
+            Event::Unit
+        }
+        Call::PersonAct(record) => Event::Bytes(inst.qjs_person_act(&record)),
+        Call::PersonEnded => {
+            inst.qjs_person_ended();
+            Event::Unit
+        }
         Call::ApplyViewState(records) => {
             inst.qjs_apply_view_state(&records);
             Event::Unit

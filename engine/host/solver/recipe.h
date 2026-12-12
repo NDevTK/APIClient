@@ -68,7 +68,8 @@ typedef enum {
        element's creation name (core/dom/creation_name.h), never a position in the tree; `detail` a JSON object of
        the kind's own fields (a click's point, a key's key, code and text, a traversal's delta). The due point is
        `after`, the last recorded input the path consumed before the act — `R <occurrence> <method> <url>` and
-       ` <body digest>` when the request has a body, naming an `R` entry, or `A <index>`, the act before it in this
+       ` <body digest>` when the request has a body, the reply consumed after `occurrence` others of that method,
+       URL and body, or `A <index>`, the act before it in this
        sequence, or empty for none — and `readiness`, the document's readiness then (HTML §3.1.5 Reporting document
        loading status: `loading`, `interactive` or `complete`). */
     RECIPE_ACT = 'A',
@@ -169,6 +170,8 @@ void    recipe_add_delivery(Recipe *r, const char *src, const char *val);
 void    recipe_add_serve(Recipe *r, const char *method, const char *url, const char *src);
 void    recipe_add_drive(Recipe *r, uint64_t locator, const char *doc);
 void    recipe_add_act(Recipe *r, const RecipeAct *a);
+/* Why `a`, the `index`-th act of its sequence, is not an `A` entry this grammar states, or NULL. */
+const char *recipe_act_refusal(const RecipeAct *a, int index);
 void    recipe_add_write(Recipe *r, int frames, uint64_t path);
 void    recipe_add_answer(Recipe *r, const char *key, int arm);
 void    recipe_add_reply(Recipe *r, const RecipeReply *rep);

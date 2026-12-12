@@ -438,8 +438,15 @@ void engine_person_key(const EngineKey *k);
    only; a close to any instance of the person's world. The last act the zone hands an instance. Host time,
    between steps (asserted). */
 void engine_person_leave(bool closed);
-/* Whether a peer's reference or a window's presentation keeps this instance's last timeline from finishing. */
+/* Whether a peer's reference, a window's presentation or the person's world this instance re-executes keeps its last
+   timeline from finishing. */
 int  engine_held_open(void);
+/* This solving instance re-executes the person's presented world (solver/act_replay.h), stated before the frontier
+   is seeded; the person's act that world performed, relayed (NULL, or why the record is refused); and that world's
+   end. A relayed act and the end wake every timeline resting on the person. */
+void        engine_replays_person(void);
+const char *engine_person_act_relayed(const char *record);
+void        engine_person_world_ended(void);
 /* Whether a window presents this instance's top-level traversable (engine_set_presented). */
 int  engine_presented(void);
 struct SourceCutLog;

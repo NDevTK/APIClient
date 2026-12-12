@@ -69,8 +69,8 @@ use crate::fetch::{
 use crate::level1::{self, Level1};
 use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
 use crate::notice::{
-    self, Child, Create, Effect, Open, Provision, RouteSeed, declined, navigable_identity,
-    sandbox_word, world_document,
+    self, Child, Create, Effect, HandedAct, Open, PersonActNotice, Provision, RouteSeed,
+    attest_person_act, declined, navigable_identity, sandbox_word, world_document,
 };
 use crate::operations::{self, Handed};
 use crate::panel_document::Panel;
@@ -178,6 +178,10 @@ enum Delivery {
         facts: Vec<Vec<u8>>,
         arrival: String,
     },
+    /// The person's act the person's world stated, relayed to the solving instance re-executing that world
+    /// (qjs_person_act), and that world's end (qjs_person_ended).
+    PersonAct(String),
+    PersonEnded,
     /// The answer a fetch of the zone ended with, and the line it answers, owed until it is written.
     Owed {
         owed: Owed,
@@ -455,6 +459,9 @@ struct Instance {
     /// Its worlds a peer may hold a segment of: each field of a world vector its posts, operations and answers
     /// carried that names one of its own documents, less those it announced gone (`world.gone`).
     crossed: BTreeSet<String>,
+    /// The person's acts the zone handed it that it has not yet stated performed, where a solving instance
+    /// re-executes its world: the zone's record a `person.act` notice is attested against (attest_person_act).
+    handed: VecDeque<HandedAct>,
 }
 
 /// Where the person's world is shown: the window's sink for its pictures, and the instance holding the
@@ -777,6 +784,9 @@ pub struct Session {
     level1: Level1,
     held: Held,
     instances: Vec<Instance>,
+    /// The solving instance re-executing each person's root instance whose world still runs, by the person's
+    /// instance: the one the person's acts that world states are relayed to (qjs_person_act).
+    trunks: BTreeMap<InstanceId, InstanceId>,
     /// The documents the zone refused to make, by name, with the refusal: a post naming one is declined with it.
     unmade: BTreeMap<String, String>,
     /// How many route documents of each address this session has named (`route_name`).
@@ -1195,6 +1205,7 @@ impl Session {
             level1: Level1::default(),
             held: Held::default(),
             instances: Vec::new(),
+            trunks: BTreeMap::new(),
             unmade: BTreeMap::new(),
             routes: BTreeMap::new(),
             parked_worlds: Vec::new(),
@@ -1485,6 +1496,7 @@ impl Session {
             left: false,
             close: Close::NotHanded,
             crossed: BTreeSet::new(),
+            handed: VecDeque::new(),
         });
         self.reg.seat(id, seated);
         if let Some(old) = left {
@@ -1508,6 +1520,7 @@ impl Session {
             self.fail_instance(i, f);
             return;
         }
+        self.handed_person(i, "leave", None, serde_json::json!({"closed": false}));
         let x = &mut self.instances[i];
         if x.state == State::Stalled {
             x.state = State::Running;
@@ -1539,7 +1552,9 @@ impl Session {
             self.instances[i].close = Close::Running;
             if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave(true)) {
                 self.fail_instance(i, f);
+                continue;
             }
+            self.handed_person(i, "leave", None, serde_json::json!({"closed": true}));
         }
     }
 
@@ -1797,6 +1812,7 @@ impl Session {
         }
         self.held.end(at);
         self.gone.push(f);
+        self.person_world_ended(at);
         if let Some(v) = &mut self.view
             && v.root == Some(at)
         {
@@ -1820,12 +1836,8 @@ impl Session {
     /// The person's acts the window handed over, each given to the instance holding its document (a click's as the
     /// zone's hit test routed it, `click_target`) in the order the person performed them, between two of its
     /// steps; one whose step is out takes them after it. An act given wakes a resting instance, since it is the
-    /// person's answer to the wait. Named residual. Not
-    /// covered: the solving trunk that re-executes the person's world taking the same acts as recorded inputs.
-    /// Next diff builds: each act recorded with its spec-level anchor (the target its hit test found, a key's
-    /// KeyboardEvent members and the focused area it reached) and answered
-    /// to the trunk when its replay reaches the act. How its absence would show: the trunk's surface missing
-    /// what a request the person's click made in their own world reached.
+    /// person's answer to the wait. The instance states each act it performs as `person.act`, at its target and
+    /// due point, which `relay_person_act` hands the solving instance re-executing that world.
     fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) {
         let root = self.root_document();
         let Some(v) = &mut self.view else {
@@ -1970,6 +1982,9 @@ impl Session {
                         s.instances[i]
                             .process
                             .qjs_person_click(&doc, client, screen)?;
+                        let detail = serde_json::json!({"clientX": client.0, "clientY": client.1,
+                                                        "screenX": screen.0, "screenY": screen.1});
+                        s.handed_person(i, "click", Some(doc.clone()), detail);
                         let v = s.view.as_mut().expect("tested above");
                         v.presses.entry(doc.clone()).or_default().events +=
                             ACTIVATION_EVENTS_PER_PRESS;
@@ -1987,9 +2002,19 @@ impl Session {
                             s.instances[i]
                                 .process
                                 .qjs_person_resize(reading.as_bytes())?;
+                            let detail = serde_json::json!({"displayCall": call});
+                            s.handed_person(i, "resize", None, detail);
                         }
                     }
-                    PersonAct::Key(k) => s.instances[i].process.qjs_person_key(&person_key(&k))?,
+                    PersonAct::Key(k) => {
+                        let k = person_key(&k);
+                        s.instances[i].process.qjs_person_key(&k)?;
+                        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+                        let detail = serde_json::json!({"pressed": k.pressed, "repeat": k.repeat,
+                            "key": text(&k.key), "code": text(&k.code), "text": text(&k.text),
+                            "location": k.location, "keyCode": k.key_code, "modifiers": k.modifiers});
+                        s.handed_person(i, "key", None, detail);
+                    }
                 }
                 Ok(())
             });
@@ -2100,6 +2125,7 @@ impl Session {
             .expect("the history holds entries only of a presented document");
         let i = self.index_of(root);
         let handed = self.named(i, |s| s.instances[i].process.qjs_person_traverse(delta));
+        self.handed_person(i, "traverse", None, serde_json::json!({"delta": delta}));
         if let Err(f) = handed {
             self.fail_instance(i, f);
             return;
@@ -2300,14 +2326,108 @@ impl Session {
         }
         let person = pay::observed_record(pay::PERSON_ROOT_NAME, &doc.url)
             .expect("the zone's response URL is a URL");
+        let seated =
+            |s: &Self, before: usize| (s.instances.len() > before).then(|| s.instances[before].id);
+        let before = self.instances.len();
         self.seat_root(&doc, person, Role::Person)?;
+        let person = seated(self, before);
         // Web-test mode's verdict is the person's world's report alone, which the person's instance runs as a
         // browser does (one world, forking nothing). A solving instance would add nothing the verdict reads, and
         // its failure (a forced flow's DCHECK) would end the session before the harness printed its verdict.
         if self.web_test.is_some() {
             return Ok(());
         }
-        self.seat_root(&doc, doc.record.clone(), Role::Solving)
+        let before = self.instances.len();
+        self.seat_root(&doc, doc.record.clone(), Role::Solving)?;
+        // The solving root re-executes the person's presented world, taking the person's acts as that world
+        // performs them; one whose person's instance failed as it was seated is told at once that none follow.
+        if self.view.is_some()
+            && let Some(trunk) = seated(self, before)
+        {
+            match person {
+                Some(p) => {
+                    self.trunks.insert(p, trunk);
+                }
+                None => self.person_world_ended_for(trunk),
+            }
+        }
+        Ok(())
+    }
+
+    /// The person's act `n` the person's instance `i` stated, relayed to the solving instance re-executing its
+    /// world before that instance's next step, as the zone's own record of the act it handed `i` composes it
+    /// (attest_person_act); a statement of an act the zone never handed is `i`'s failure. The requests the relayed
+    /// act leads to stay the page's unforced run (actor `page`, unpinned), so the egress policy answers each from
+    /// the person's record of the identical request and sends none (Answerer::Record). An instance stating it while no solving instance re-executes it (a
+    /// person's child instance, or one seated with no window) relays nothing. Named residual. Not covered: the acts
+    /// of the person's instances other than the root, which the solving instance holding the same document would
+    /// take. Next diff builds: the person's instance mapped to the solving instance holding the document by its
+    /// creation path. Absence shows as: a click in a cross-origin frame never reaching the solving world's surface.
+    fn relay_person_act(&mut self, i: usize, n: PersonActNotice) -> Result<(), EngineFailure> {
+        if !self.instances[i].observed {
+            return Err(EngineFailure(format!(
+                "a solving instance stated a person's act, which only the person's world performs: {n:?}"
+            )));
+        }
+        let Some(&trunk) = self.trunks.get(&self.instances[i].id) else {
+            return Ok(());
+        };
+        let at = self.instances[i].id;
+        let reg = &self.reg;
+        let record = attest_person_act(
+            &mut self.instances[i].handed,
+            pay::PERSON_ROOT_NAME,
+            |d| reg.holder(d) == Some(at),
+            &n,
+        )
+        .map_err(EngineFailure)?;
+        self.deliver_to_trunk(trunk, Delivery::PersonAct(record));
+        Ok(())
+    }
+
+    /// The zone's record of the person's act it handed instance `i` (attest_person_act): kept only while a solving
+    /// instance re-executes `i`'s world, since no other statement of it is relayed.
+    fn handed_person(
+        &mut self,
+        i: usize,
+        kind: &'static str,
+        doc: Option<String>,
+        detail: serde_json::Value,
+    ) {
+        if self.trunks.contains_key(&self.instances[i].id) {
+            self.instances[i].handed.push_back(HandedAct {
+                kind,
+                doc,
+                detail: detail.to_string(),
+            });
+        }
+    }
+
+    /// The person's root instance `at` ended: the solving instance re-executing its world takes no act after those
+    /// relayed.
+    fn person_world_ended(&mut self, at: InstanceId) {
+        if let Some(trunk) = self.trunks.remove(&at) {
+            self.person_world_ended_for(trunk);
+        }
+    }
+
+    /// Solving instance `trunk` told that the person's world it re-executes ended.
+    fn person_world_ended_for(&mut self, trunk: InstanceId) {
+        self.deliver_to_trunk(trunk, Delivery::PersonEnded);
+    }
+
+    /// `d` queued for solving instance `trunk`'s next step, which it wakes: a person's act is the zone's answer to
+    /// a timeline resting on the person.
+    fn deliver_to_trunk(&mut self, trunk: InstanceId, d: Delivery) {
+        let t = self.index_of(trunk);
+        let x = &mut self.instances[t];
+        if x.state.ended() {
+            return;
+        }
+        x.inbox.push(d);
+        if x.state == State::Stalled {
+            x.state = State::Running;
+        }
     }
 
     /// `doc` seated under `record` as a new top-level traversable's document, in an instance of `role`.
@@ -2364,9 +2484,13 @@ impl Session {
         replays: bool,
         residue: Option<&Residue>,
     ) -> Result<(Reporter, bool), EngineFailure> {
-        // The window presents the person's top-level traversable, whose world then lives while it is open.
+        // The window presents the person's top-level traversable, whose world then lives while it is open, and
+        // the solving root re-executes that world, taking the person's acts as it performs them.
         if !replays && self.view.is_some() {
             process.qjs_set_presented()?;
+        }
+        if replays && self.view.is_some() {
+            process.qjs_set_replays_person()?;
         }
         let facts = top_level_facts(
             doc.url.as_bytes(),
@@ -2458,6 +2582,19 @@ impl Session {
                     );
                 }
                 Delivery::Exhausted(req) => me.process.qjs_host_answers_exhausted(req)?,
+                // The person's instance stated the record; the zone relays it unread, so a refusal is the failure of
+                // the world taking it, named with the record.
+                Delivery::PersonAct(record) => {
+                    let why = me.process.qjs_person_act(&record)?;
+                    refuse_unless(
+                        why.is_empty(),
+                        format!(
+                            "the person's world stated the act {record:?}, which its re-execution refused: {}",
+                            String::from_utf8_lossy(&why)
+                        ),
+                    )?;
+                }
+                Delivery::PersonEnded => me.process.qjs_person_ended()?,
                 Delivery::Join {
                     html,
                     facts,
@@ -2597,6 +2734,7 @@ impl Session {
         if step == ENGINE_STEP_DONE {
             self.instances[i].state = State::Done;
             self.held.end(at);
+            self.person_world_ended(at);
             // An instance waiting on this one's answer is refused now, which it learns by listing again.
             self.wake_stalled();
             return Ok(());
@@ -2736,6 +2874,7 @@ impl Session {
                 Ok(())
             }
             Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
+            Effect::PersonAct(n) => self.relay_person_act(i, n),
             Effect::WorldGone(world) => {
                 self.instances[i].crossed.remove(&world);
                 // Broadcast: the sender does not track which peers a flow reached, and releasing a world with no
@@ -4044,6 +4183,7 @@ impl Session {
             left: false,
             close: Close::NotHanded,
             crossed: BTreeSet::new(),
+            handed: VecDeque::new(),
         });
         Ok(())
     }

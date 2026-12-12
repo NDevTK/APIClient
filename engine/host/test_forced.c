@@ -2990,6 +2990,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cuthold.h"
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
+#include "fixture/personrelay.h"
 #include "fixture/cwmix.h"
 #include "fixture/typeoffacet.h"
 #include "fixture/sparoute.h"
@@ -4087,6 +4088,7 @@ TF_DOCS[] = {
     { "cuthold", HTML_CUTHOLD },
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
+    { "personrelay", HTML_PERSONRELAY },
     { "cwmix", HTML_CWMIX },
     { "typeoffacet", HTML_TYPEOFFACET },
     { "sparoute", HTML_SPAROUTE },
@@ -31487,6 +31489,30 @@ TF_UNIT void probes_closerequest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* Whether the person's act was relayed to the exploring session of the `personrelay` document. */
+static int g_pr_relayed;
+
+/* The rows of the `personrelay` document (fixture/personrelay.h): the relayed click reached the forking session as
+   the person's act, so a record of its request reads undriven and carries the recorded point. */
+TF_UNIT void probes_personrelay(const char *js, Probe *tab, int *n) {
+    EmittedRec rec[4];
+    int nrec = emitted_records(js, "/api/pr-clicked", rec, (int)COUNTOF(rec)), page = 0;
+
+    for (int i = 0; i < nrec; i++) page |= !emitted_rec_driven(&rec[i]);
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, g_pr_relayed, "the person's click was never relayed to the exploring session");
+    fold_row(&tt, &why, nrec > 0, "NOT REACHED: there is no /api/pr-clicked record, so no click reached the button");
+    fold_row(&tt, &why, page,
+             "every /api/pr-clicked record reads driven, so only the tool's listener act clicked: the relayed "
+             "person's click was never performed by the forking session");
+    fold_row(&tt, &why, param_value_is(js, "/api/pr-clicked", "x", "7"),
+             "no /api/pr-clicked record carries x=7, the relayed click's clientX");
+    const Probe rows[] = {
+        { "pr-person-click", tt, "/api/pr-clicked", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `dialogteardown` document (fixture/dialogteardown.h): the cancel listener ran inside
    requestClose(), so the arm the session releases parked on the refusal stands between request to close the
    dialog's step 4 and step 8, and the failure arm finished the request. Reaching the row at all is the
@@ -41776,6 +41802,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_cuthold);
     PROBES_DOC(probes_typedinput);
     PROBES_DOC(probes_closerequest);
+    PROBES_DOC(probes_personrelay);
     PROBES_DOC(probes_dialogteardown);
     PROBES_DOC(probes_cwmix);
     PROBES_DOC(probes_typeoffacet);
@@ -42687,6 +42714,15 @@ static int fixture_have_answers(void) {
         CHECK(rj, "the fixture could not render the result document the re-fire act reads");
         fixture_ask_refire(rj);
         free(rj);
+    }
+    /* The person's world states its click at once and ends: the exploring session performs the click where its due
+       point holds, and no timeline waits on the person after it. */
+    if (g_doc == HTML_PERSONRELAY && g_sess == SESS_EXPLORE && !g_pr_relayed) {
+        const char *why = engine_person_act_relayed(TF_PERSONRELAY_ACT);
+
+        DCHECKF(why == NULL, "the fixture's relayed click was refused: %s", why ? why : "");
+        engine_person_world_ended();
+        g_pr_relayed = 1;
     }
     if (g_doc == HTML_REFIREDRIVE && g_sess == SESS_EXPLORE && g_rd_a < 0) {
         char *rj = tf_result_text(g_probe_ctx);
@@ -58237,6 +58273,8 @@ int main(int argc, char **argv) {
     else                           engine_set_park_hook(fixture_have_answers);
     /* The fixture document is the one this process was named, the way a person names a seed. */
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
+    /* The person-relay document's exploring session re-executes a person's presented world. */
+    if (g_doc == HTML_PERSONRELAY && g_sess == SESS_EXPLORE) engine_replays_person();
     {
         ThreadWorkCensus at_run;
 

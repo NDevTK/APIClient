@@ -92,6 +92,9 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_leave", "(i32)"),
     ("qjs_apply_view_state", "(i64)"),
     ("qjs_person_hit_intent", "i64()"),
+    ("qjs_set_replays_person", "()"),
+    ("qjs_person_act", "i64(i64)"),
+    ("qjs_person_ended", "()"),
 ];
 
 pub struct ExportTable {
@@ -705,6 +708,26 @@ impl EngineInstance {
         let text = self.string(guest_address(&r[0]));
         self.release_args(&a);
         text
+    }
+
+    /// qjs_set_replays_person: this solving instance re-executes the person's presented world.
+    pub fn qjs_set_replays_person(&mut self) {
+        self.call("qjs_set_replays_person", &[], &mut []);
+    }
+
+    /// qjs_person_act: the person's act that world stated, relayed; answers the record's refusal, empty when taken.
+    pub fn qjs_person_act(&mut self, record: &[u8]) -> Vec<u8> {
+        let a = [self.str_arg(record)];
+        let mut r = [Val::I64(0)];
+        self.call("qjs_person_act", &a, &mut r);
+        let text = self.string(guest_address(&r[0]));
+        self.release_args(&a);
+        text
+    }
+
+    /// qjs_person_ended: the person's world this instance re-executes ended.
+    pub fn qjs_person_ended(&mut self) {
+        self.call("qjs_person_ended", &[], &mut []);
     }
 
     /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; answers the

@@ -11,7 +11,8 @@ struct Flow;
 /* Records on `f` an act `by` (`person` or `tool`) of `kind` performed on the document of `ctx`'s realm, in the
    running timeline: at element `el`, named by its creation, or with `el` NULL at `word` (`document` or `window`);
    `detail` is the kind's JSON object. The document's readiness is read now, so the caller records the act before
-   it runs any of it. */
+   it runs any of it. In the person's world (a session that forks nothing) a person's act is also stated to the
+   zone, as a `person.act` notice carrying its `A` fields, for the instance re-executing that world. */
 void act_record(struct Flow *f, JSContext *ctx, const char *by, const char *kind, const lxb_dom_element_t *el,
                 const char *word, const char *detail);
 

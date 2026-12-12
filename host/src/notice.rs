@@ -14,6 +14,8 @@ use apiclient_zone::egress_policy::{
     DocRecord, Driven, Marks, Pinned, Reach, Stated, marks_contract,
 };
 
+use std::collections::VecDeque;
+
 use apiclient_engine::process::EngineFailure;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -274,6 +276,9 @@ pub enum Effect {
     },
     /// `world.gone`: a world of this instance every peer may release.
     WorldGone(String),
+    /// `person.act`: an act of the person this instance's world states it performed, which the zone relays to the
+    /// instance re-executing that world only as one it handed (attest_person_act).
+    PersonAct(PersonActNotice),
     /// `world.parked`: a foreign world a park of this instance carried to its residue, by its vector.
     WorldParked(String),
     /// `remoteop.answer`: a completion one of this instance's timelines produced for the operation the zone
@@ -661,6 +666,79 @@ pub fn declined(notice: &str, token: &str) {
     );
 }
 
+/// A `person.act` notice's fields (engine/host/solver/act_record.c): the act's kind, its document by its creation
+/// path below the instance's seed, its target, and its due point and readiness. The detail field is not kept: the
+/// zone composes it from its own record of the act.
+#[derive(Debug)]
+pub struct PersonActNotice {
+    pub kind: String,
+    pub doc: String,
+    pub target: String,
+    pub after: String,
+    pub readiness: String,
+}
+
+/// An act of the person's the zone handed a person's instance: its `person.act` kind, the document it went to (a
+/// click's, as the zone's hit test routed it; None for an act on the instance's active document, which the
+/// instance names), and its detail as the zone composes it from what it handed (a click's point, a key's fields).
+#[derive(Debug)]
+pub struct HandedAct {
+    pub kind: &'static str,
+    pub doc: Option<String>,
+    pub detail: String,
+}
+
+/// The record relayed to the instance re-executing a person's world for notice `n` of that world's instance, whose
+/// documents descend from the seed `seed` and of which `holds` answers whether the instance holds a document: the
+/// oldest act in `handed` of the notice's kind and document, with the acts handed before it taken as performing
+/// nothing (an act on a document that is no longer active, a click whose hit test found no element). The kind,
+/// document and detail are the zone's; the instance states only what the zone cannot compute, the target's creation
+/// name, the act's due point and the readiness it saw, and the target's word must be the one the kind addresses.
+/// An act the zone never handed is refused: an engine's statement about itself grants nothing.
+pub fn attest_person_act(
+    handed: &mut VecDeque<HandedAct>,
+    seed: &str,
+    holds: impl Fn(&str) -> bool,
+    n: &PersonActNotice,
+) -> Result<String, String> {
+    let name = format!("{seed}{}", n.doc);
+    let at = handed.iter().position(|h| {
+        h.kind == n.kind
+            && match &h.doc {
+                Some(d) => *d == name,
+                None => holds(&name),
+            }
+    });
+    let Some(at) = at else {
+        return Err(format!(
+            "the person's world stated a {} on {name:?} that the zone never handed it",
+            n.kind
+        ));
+    };
+    let word = match n.kind.as_str() {
+        "click" => None,
+        "key" => Some("document"),
+        _ => Some("window"),
+    };
+    let targets_word = n.target == "document" || n.target == "window";
+    if word.is_some_and(|w| w != n.target) || (word.is_none() && targets_word) {
+        return Err(format!(
+            "the person's world stated a {} at {:?}, which that act does not address",
+            n.kind, n.target
+        ));
+    }
+    let act = handed.drain(..=at).next_back().expect("position found it");
+    Ok([
+        act.kind,
+        &n.doc,
+        &n.target,
+        &act.detail,
+        &n.after,
+        &n.readiness,
+    ]
+    .join("\t"))
+}
+
 /// One notice line of instance `at`, judged, and what it asks of the session; an Err is a notice outside the
 /// engine's grammar.
 pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, EngineFailure> {
@@ -818,6 +896,23 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             delta,
             url: (*url).to_owned(),
         });
+    }
+    if verb == "person.act" {
+        // `person.act <kind> <document> <target> <detail> <after> <readiness>`: the instance re-executing the
+        // person's world is the one reader of its grammar, and its refusal fails this instance.
+        // The seed document's creation path is empty; every other field holds a word.
+        if f.len() != 7 || f.iter().enumerate().any(|(k, x)| x.is_empty() && k != 2) {
+            return Err(EngineFailure(format!(
+                "a person.act notice is not six fields, only its document empty: {line:?}"
+            )));
+        }
+        return Ok(Effect::PersonAct(PersonActNotice {
+            kind: f[1].to_owned(),
+            doc: f[2].to_owned(),
+            target: f[3].to_owned(),
+            after: f[5].to_owned(),
+            readiness: f[6].to_owned(),
+        }));
     }
     if verb == "world.gone" {
         if f.len() != 2 || f[1].is_empty() {
@@ -1229,6 +1324,90 @@ mod tests {
             judge(&r, InstanceId(2), &seed("https://a.test/b", "forced", "d1")),
             Ok(Effect::Seed(_))
         ));
+    }
+
+    #[test]
+    fn person_act_is_relayed_unread() {
+        let reg = Registry::new();
+        let at = InstanceId(1);
+        let line = "person.act\tclick\t.2\tparse#4\t{\"clientX\":1}\tnone\tcomplete";
+        let Ok(Effect::PersonAct(n)) = judge(&reg, at, line) else {
+            panic!("a person.act notice was not judged an act")
+        };
+        assert_eq!(
+            (&n.kind[..], &n.doc[..], &n.target[..]),
+            ("click", ".2", "parse#4")
+        );
+        for bad in [
+            "person.act\tclick",
+            "person.act\t\t\tparse#4\t{}\tnone\tcomplete",
+        ] {
+            assert!(judge(&reg, at, bad).is_err(), "{bad:?} was taken");
+        }
+    }
+
+    fn notice(kind: &str, doc: &str, target: &str) -> PersonActNotice {
+        PersonActNotice {
+            kind: kind.to_owned(),
+            doc: doc.to_owned(),
+            target: target.to_owned(),
+            after: "none".to_owned(),
+            readiness: "complete".to_owned(),
+        }
+    }
+
+    #[test]
+    fn honest_person_act_takes_the_zones_record() {
+        let mut handed = VecDeque::from([
+            HandedAct {
+                kind: "click",
+                doc: Some("p.1".to_owned()),
+                detail: "{\"clientX\":3}".to_owned(),
+            },
+            HandedAct {
+                kind: "key",
+                doc: None,
+                detail: "{\"key\":\"a\"}".to_owned(),
+            },
+        ]);
+        // The click performed nothing; the key is the act the instance states, with the zone's detail.
+        let got = attest_person_act(
+            &mut handed,
+            "p",
+            |d| d == "p",
+            &notice("key", "", "document"),
+        );
+        assert_eq!(
+            got.unwrap(),
+            "key\t\tdocument\t{\"key\":\"a\"}\tnone\tcomplete"
+        );
+        assert!(handed.is_empty());
+    }
+
+    #[test]
+    fn dishonest_person_act() {
+        let handed = || {
+            VecDeque::from([HandedAct {
+                kind: "click",
+                doc: Some("p".to_owned()),
+                detail: "{}".to_owned(),
+            }])
+        };
+        // An act never handed, a click on another document, a key the zone handed none of, a document the
+        // instance does not hold, and a click stated at the window.
+        for (n, holds) in [
+            (notice("click", ".9", "parse#4"), false),
+            (notice("key", "", "document"), true),
+            (notice("leave", ".3", "window"), false),
+            (notice("click", "", "window"), true),
+        ] {
+            let mut h = handed();
+            assert!(
+                attest_person_act(&mut h, "p", |_| holds, &n).is_err(),
+                "{n:?} was relayed"
+            );
+            assert_eq!(h.len(), 1, "a refused act consumed the zone's record");
+        }
     }
 
     #[test]

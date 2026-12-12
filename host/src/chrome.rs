@@ -320,6 +320,18 @@ fn rest(p: &mut EngineProcess) -> Result<(), EngineFailure> {
             String::from_utf8_lossy(&pending),
             String::from_utf8_lossy(&requests)
         ),
+    )?;
+    // The chrome states the person's acts as every presented world does; no solving instance re-executes the
+    // chrome, so they go to none.
+    let notices = p.qjs_host_notices()?;
+    refuse_unless(
+        notices
+            .split(|&b| b == b'\n')
+            .all(|l| l.is_empty() || l.starts_with(b"person.act\t")),
+        format!(
+            "the chrome document stated a notice other than the person's act: [{}]",
+            String::from_utf8_lossy(&notices)
+        ),
     )
 }
 

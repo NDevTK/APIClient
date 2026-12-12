@@ -837,6 +837,24 @@ impl EngineProcess {
         }
     }
 
+    /// This solving instance re-executes the person's presented world: the zone relays each act that world states
+    /// until it ends, and a timeline that performed every act relayed waits for the next; before `qjs_begin`.
+    pub fn qjs_set_replays_person(&mut self) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetReplaysPerson)
+    }
+
+    /// The person's act the person's world stated in its `person.act` notice (the fields after the operation name),
+    /// relayed to the instance re-executing that world; between steps, after `qjs_begin`. Answers why the record is
+    /// refused, empty when it was taken: the person's instance stated it, so a refusal is that instance's failure.
+    pub fn qjs_person_act(&mut self, record: &str) -> Result<Vec<u8>, EngineFailure> {
+        self.bytes_call(Call::PersonAct(record.as_bytes().to_vec()))
+    }
+
+    /// The person's world this instance re-executes ended: no act follows; between steps, after `qjs_begin`.
+    pub fn qjs_person_ended(&mut self) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PersonEnded)
+    }
+
     /// The environment the instance runs under, `api call value` lines (engine/host/solver/env_record.h);
     /// stated before `qjs_init`. The zone composed the lines, so a refusal is the engine's failure.
     pub fn qjs_adopt_environment(&mut self, lines: &[u8]) -> Result<(), EngineFailure> {
