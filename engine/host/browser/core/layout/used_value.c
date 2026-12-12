@@ -5000,10 +5000,12 @@ CssPx used_value_replaced_contribution_px(lxb_dom_element_t *el, bool min_conten
     box = uv_box_kind(el);
     width = uv_preferred_len(el, box, false);
     if (min_content && (uv_len_has_pct(width) || uv_len_has_pct(css_computed_length(el, "max-width")))) {
-        /* §5.2.1 resolves a cyclic preferred or max size against zero for the min-content contribution; Chrome
-           155.0.8059.84 compresses the whole content width to zero instead (measured: an img of width 200 with
-           `max-width: calc(50% + 30px)`, or with `width: calc(50% + 30px)`, in a `width: min-content` box
-           contributes 0, not 30). The engine follows Chrome; §10.4's floor still applies. */
+        /* §5.2.1: "If the box is replaced, a cyclic percentage in the value of any max size property or
+           preferred size property (width/max-width/height/max-height), is resolved against zero when
+           calculating the min-content contribution in the corresponding axis." Chrome 155.0.8059.84 compresses
+           the whole content width to zero instead: an img of width 200 with `max-width: calc(50% + 30px)`, or
+           with `width: calc(50% + 30px)`, in a `width: min-content` box contributes 0 where the text gives 30
+           (fixture replacedpct, rows d and g). The engine follows Chrome; §10.4's floor still applies. */
         width = uv_len_px(css_px(0.0));
     } else if (uv_len_has_pct(width)) {
         /* "treated ... for the purpose of calculating the box's max-content contributions only as that
