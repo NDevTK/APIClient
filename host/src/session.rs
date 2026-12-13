@@ -2531,10 +2531,14 @@ impl Session {
         };
         let at = self.instances[i].id;
         let reg = &self.reg;
+        // A document name is unique within its browsing context group only: every person's root is the seed.
+        let group = reg
+            .group(at)
+            .expect("an instance stating an act was seated in a group");
         let record = attest_person_act(
             &mut self.instances[i].handed,
             pay::PERSON_ROOT_NAME,
-            |d| reg.holder(d) == Some(at),
+            |d| reg.holder_in(group, d) == Some(at),
             &n,
         )
         .map_err(EngineFailure)?;
