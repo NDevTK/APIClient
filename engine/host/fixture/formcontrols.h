@@ -1,19 +1,16 @@
-/* The form controls document (`formcontrols`): a default text field and button laid out and painted with Chrome
-   155's UA rows and Blink's text field size, beside the four 3-D border styles, which a frame paints. Chrome for
-   Testing 155.0.8059.84 (FONTCONFIG_FILE=paint6-chrome/fonts.conf; paint10-chrome/forms-chrome155.png and
-   types-chrome155.txt in the lane scratchpad) lays the field out 185x21 and the button 64.17x21, their tops
-   level on one line, and a checkbox and a radio 13x13, each 3px below the top of a 20px line (paint11-chrome/
-   tick-chrome155.txt). The document fetches /api/formcontrols with `f`, the field's width and height, `b`, the
-   button's, `dy`, the field's top less the button's, `t`, the checkbox's and radio's sizes, their tops in their
-   paragraph and its height, and `a`, the computed `appearance` of a checkbox and of a radio styled
-   `-webkit-appearance: none`, and the sizes of the two styled `appearance: none` (Chrome: auto, none, 0x0, 0x0),
-   and `x`, a default textarea's size, a 10x3 one's with `overflow: hidden`, the first's computed `overflow-y`
-   and its top in its paragraph, and `p`, four text fields with `line-height: 30px` as width x height @ baseline
-   (a `height` of 50%, of calc(50% + 4px), auto and min-content; Chrome: 185x21@15 twice, then 185x36@22 twice,
-   paint12-chrome/pcth-chrome155.txt), and `g`, a meter, a progress and a 24px meter as width x height @ top in
-   their paragraph / its height (Chrome: 80x16@1.1875/18, 160x16@1.1875/18, 120x24@2.796875/28,
-   paint12-chrome/meter-chrome155.txt), after a frame. One of test_forced.c's exploring
-   documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
+/* The form controls document (`formcontrols`): form controls laid out and painted with Chrome 155's UA rows and
+   Blink's control sizes, beside the four 3-D border styles. Every expected value is Chrome for Testing
+   155.0.8059.84's (FONTCONFIG_FILE=paint6-chrome/fonts.conf; lane scratchpad paint10-chrome/forms-chrome155.png,
+   types-chrome155.txt, paint11-chrome/tick-chrome155.txt, paint12-chrome/pcth- and meter-chrome155.txt). The
+   document fetches /api/formcontrols after a frame with `f`, a default field's size (185x21), `b`, a button's
+   (64.17x21), `dy`, the field's top less the button's (0), `t`, a checkbox's and a radio's sizes, their tops in
+   their paragraph and its height, `a`, the computed `appearance` of a checkbox and of a radio styled
+   `-webkit-appearance: none` and the sizes of two styled `appearance: none`, `x`, two textareas' sizes, the
+   first's `overflow-y` and its top in its paragraph, `p`, four fields with `line-height: 30px` (`height` 50%,
+   calc(50% + 4px), auto, min-content) as width x height @ baseline, and `g`, a meter, a progress and a 24px
+   meter as width x height @ top in their paragraph / its height. The probe table states each value. One of
+   test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
+   defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FORMCONTROLS_H
 #define ENGINE_HOST_FIXTURE_FORMCONTROLS_H
 #ifndef TF_CANVAS_INK
