@@ -7207,8 +7207,36 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
     g_fork_stood = forked;
 }
 
+static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
+                                             void *dec_blob, void *pin_blob, FlowPathMarks marks, int line);
+/* The arm's records are built inside a fork's assembly (JS_FlowAssembleBegin), so what they allocate draws no
+   creation ordinal from the running parent: a replay answering this fork from its record assembles nothing. */
 static Flow *engine_sibling_assemble_at(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
                                         void *dec_blob, void *pin_blob, FlowPathMarks marks, int line) {
+    Flow *sib;
+
+    JS_FlowAssembleBegin();
+    sib = engine_sibling_assemble_records(ctx, parent, clone, parked, dec_blob, pin_blob, marks, line);
+    JS_FlowAssembleEnd();
+    return sib;
+}
+
+/* An act's arm off the running `f`, whose base flow `base` was made since `mark` (concolic_mint_mark): the arm takes
+   the counter past the base's creations, as its replay makes the base on its own turn, and `f` goes back to the mark,
+   as its replay takes no arm and makes no base. */
+static Flow *engine_act_arm_assemble_at(JSContext *ctx, Flow *f, JSValue *base, void *dblob, uint32_t mark,
+                                        int line) {
+    Flow *sib;
+
+    DCHECK(f == flow_running() && base != NULL,
+           "an act's arm was assembled off a flow not running, whose counter its base did not draw, or with no base");
+    sib = engine_sibling_assemble_at(ctx, f, base, NULL, dblob, concolic_pins_suspend(), flow_path_marks(f), line);
+    concolic_mint_rewind(mark);
+    return sib;
+}
+
+static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
+                                             void *dec_blob, void *pin_blob, FlowPathMarks marks, int line) {
     DCHECK(parent != NULL, "a sibling was assembled with no parent flow — every field below is copied from one");
     /* Every fork a replay below its parked coordinate re-reaches was taken by its recording, whose arm is its own
        member; an arm minted here would also inherit trail rows for parks the replay has not made again. */
@@ -9786,10 +9814,11 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
         act_record(f, ctx, "tool", "scroll", target, NULL, "{}");
         flow_install_base(f, ctx, user_scroll_flow(ctx, target));
     } else if (dblob != NULL) {   /* a new choice: this flow does not scroll, its sibling does */
+        const uint32_t mark = concolic_mint_mark();
         Flow *sib;
 
         base = user_scroll_flow(ctx, target);
-        sib = engine_sibling_assemble(ctx, f, base, NULL, dblob, concolic_pins_suspend(), flow_path_marks(f));
+        sib = engine_act_arm_assemble_at(ctx, f, base, dblob, mark, __LINE__);
         flow_user_act_push(sib, act, at);
         act_record(sib, ctx, "tool", "scroll", target, NULL, "{}");
     } else {
@@ -9868,8 +9897,9 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
                "a flow inside a modelled close request is not graded driven — its requests would be graded the "
                "page's although no user sent the gesture");
     } else if (dblob != NULL) {   /* a new choice: this flow sends none, its sibling does */
-        Flow *sib = engine_sibling_assemble(ctx, f, close_request_flow(ctx, document), NULL, dblob,
-                                            concolic_pins_suspend(), flow_path_marks(f));
+        const uint32_t mark = concolic_mint_mark();
+        JSValue *base = close_request_flow(ctx, document);
+        Flow *sib = engine_act_arm_assemble_at(ctx, f, base, dblob, mark, __LINE__);
 
         sib->close_req = 1;
         flow_user_act_push(sib, act, at);
@@ -9923,8 +9953,9 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
         act_record(f, ctx, "attacker", "open", NULL, "window", "{}");
         flow_install_base(f, ctx, open_again_flow(ctx));
     } else if (dblob != NULL) {   /* a new choice: this flow does not open it, its sibling does */
-        Flow *sib = engine_sibling_assemble(ctx, f, open_again_flow(ctx), NULL, dblob, concolic_pins_suspend(),
-                                            flow_path_marks(f));
+        const uint32_t mark = concolic_mint_mark();
+        JSValue *base = open_again_flow(ctx);
+        Flow *sib = engine_act_arm_assemble_at(ctx, f, base, dblob, mark, __LINE__);
 
         flow_attacker_act_push(sib, act, at);
         act_record(sib, ctx, "attacker", "open", NULL, "window", "{}");

@@ -2581,6 +2581,11 @@ JS_EXTERN int JS_FlowResidencyOpen(void);
    path. Brackets nest. */
 JS_EXTERN void JS_FlowRealizeBegin(void);
 JS_EXTERN void JS_FlowRealizeEnd(void);
+/* A fork's assembly the embedder makes outside the fork hook (an arm a host act or a delivery forks): the records it
+   builds for the arm are made only where the fork is taken live, so their births retire no work and their creations
+   take no creation ordinal, as inside JSFlowControlHooks.fork. Brackets nest with the hook's. */
+JS_EXTERN void JS_FlowAssembleBegin(void);
+JS_EXTERN void JS_FlowAssembleEnd(void);
 /* An analysis span (core/timing/thread_work.h's): while one is open a JS object's birth retires no share of the
    collection work on the running flow's clock, since the host's bookkeeping, not the flow's path, made it. The
    birth still counts toward the heap's growth. Spans nest. */

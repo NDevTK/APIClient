@@ -4602,6 +4602,11 @@ static _Thread_local JSConcolicHooks g_concolic = { JS_CONCOLIC_ASKED_OF_ANY_VAL
    no running flow's work (js_flow_birth_retire) and its creations draw no flow's creation ordinal
    (js_mint_creation_ord). */
 static _Thread_local int g_flow_realize_depth;
+/* A fork's assembly is on the C stack (JSFlowControlHooks.fork, or the clone JS_FlowClone takes for it): the
+   host builds the arm's records, which only a fork taken live makes and a replay answering that fork from its
+   record does not, so they are no flow's births (js_flow_birth_retire) and draw no flow's creation ordinal
+   (js_mint_creation_ord). */
+static _Thread_local int g_flow_fork_depth;
 
 /* The ordinal half of a page-created value's name, asked in one place for every carrier (`func`, `regexp`,
    `object`, `array`, `cfunc` and `tail`'s `creation_ord`), so no second site can mint without the assert below; a host
@@ -4615,12 +4620,12 @@ static uint32_t js_mint_creation_ord(JSContext *ctx)
 {
     uint32_t ord;
 
-    /* A compile stint's creations are held for every world that reaches the bytes, and a realization's for every
-       timeline that reads its holder, so neither draws a world's counter or has a creation name: the first timeline
-       to read a lazy slot or a node realizes it for all, and a later one (a replay among them) would otherwise mint
-       one ordinal fewer than the one that realized it, and name every later value it makes apart from its
-       recording. */
-    if (JS_FlowInCompileStint() || g_flow_realize_depth != 0) return 0;
+    /* A compile stint's creations are held for every world that reaches the bytes, a realization's for every
+       timeline that reads its holder, and a fork assembly's are made only where the fork is taken live, so none
+       draws a world's counter or has a creation name: the first timeline to read a lazy slot or a node realizes it
+       for all, and a replay answers a fork from its record without assembling an arm, so a replay would otherwise
+       mint fewer ordinals than its recording and name every later value it makes apart from it. */
+    if (JS_FlowInCompileStint() || g_flow_realize_depth != 0 || g_flow_fork_depth != 0) return 0;
     ord = g_concolic.mint_ordinal(ctx);
 
     DCHECK(g_concolic.mint_ordinal == js_concolic_none_mint_ordinal || ord != 0,
@@ -27684,11 +27689,6 @@ static void js_hook_install_check(const char *hook)
             "%s was called while a flow's code stands: an engine-wide hook is one value for every flow of the "
             "thread, so install it at the host's bring-up or teardown, outside any flow", hook);
 }
-/* A fork's assembly is on the C stack (JSFlowControlHooks.fork, or the clone JS_FlowClone takes for it): the
-   host builds the arm's records, which are no flow's births, as a fork's clone is no flow's work
-   (js_flow_birth_retire). */
-static _Thread_local int g_flow_fork_depth;
-
 /* The yield request: the engine's one suspend-point mechanism, polled at every dispatch (V8's StackGuard
    interrupt request, SpiderMonkey's interruptBits_). Anything may raise it (a back-edge, a call, a fork, the
    dispatch-counted budget, a rank change through frontier_rank_changed) and the scheduler's policy on the other
@@ -27885,6 +27885,12 @@ void JS_FlowResidencyEnd(void)
     g_flow_residency--;
 }
 int JS_FlowResidencyOpen(void) { return g_flow_residency != 0; }
+void JS_FlowAssembleBegin(void) { g_flow_fork_depth++; }
+void JS_FlowAssembleEnd(void)
+{
+    DCHECK(g_flow_fork_depth > 0, "a fork's assembly ended with none open");
+    g_flow_fork_depth--;
+}
 void JS_FlowRealizeBegin(void) { g_flow_realize_depth++; }
 void JS_FlowRealizeEnd(void)
 {

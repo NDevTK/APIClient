@@ -1946,6 +1946,11 @@ uint32_t    concolic_env_call(ConcolicEnvCall api);
 /* The running flow's environment reads: raise `api_bit` (1u << EnvApi), and the bits its path has raised. */
 void        concolic_note_env_read(unsigned api_bit);
 unsigned    concolic_env_read(void);
+/* The running flow's creation-ordinal counter, and its rewind to a mark taken earlier on the same flow. An act's arm
+   whose base flow is made on the parent's turn takes the counter past the base's creations at its fork
+   (concolic_pins_suspend), and the parent goes back to the mark, so those ordinals are the arm's alone. */
+uint32_t    concolic_mint_mark(void);
+void        concolic_mint_rewind(uint32_t mark);
 /* Swap the per-flow pin map when the scheduler interleaves flows: suspend freezes the head for a fork, which both
    arms then share; park moves it into the blob for a switch-out, unfrozen; resume restores either. */
 void       *concolic_pins_suspend(void);

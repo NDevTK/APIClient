@@ -2872,7 +2872,8 @@ void *concolic_pins_blob_read(const uint8_t *bytes, size_t len, void *seg) {
 
 /* The ordinal half of a creation name, answered at the engine's creation seam (JSConcolicHooks.mint_ordinal).
    Nonzero is the contract, hence the pre-increment: QuickJS reads 0 as "no creation name", so the first mint is
-   1. Apart from the per-flow reset and restore points above, this is the counter's only writer. */
+   1. Apart from the per-flow reset and restore points above and concolic_mint_rewind, this is the counter's only
+   writer. */
 static uint32_t concolic_mint_ordinal_hook(JSContext *ctx) {
     (void)ctx;
     DCHECK(g_mint_ord != UINT32_MAX,
@@ -2885,6 +2886,13 @@ static uint32_t concolic_mint_ordinal_hook(JSContext *ctx) {
            "Reaching it is a statement about the width of this counter and never a reason to reset it; what it "
            "asks for is a 64-bit ordinal, which fits all three carriers without widening JSObject's union");
     return ++g_mint_ord;
+}
+/* See concolic.h. */
+uint32_t concolic_mint_mark(void) { return g_mint_ord; }
+void concolic_mint_rewind(uint32_t mark) {
+    DCHECKF(mark <= g_mint_ord, "a creation-ordinal counter was rewound to %u, past its value %u — a mark is taken "
+            "earlier on the same flow and the counter only climbs", mark, g_mint_ord);
+    g_mint_ord = mark;
 }
 /* ECMAScript §21.3.2.28 Math.random ( ) (JSConcolicHooks.random): an environment value, named by its API and
    its call, the count of this path's earlier calls (`Math.random()#k`), so a replay and a later build name it
