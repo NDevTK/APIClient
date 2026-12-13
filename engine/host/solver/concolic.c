@@ -860,11 +860,11 @@ static char *literal_ident(JSContext *ctx, JSValueConst v)
            substitute. A name lets concolic_branch_decided collapse a repeated question; N distinct named
            operands still owe N questions. */
         /* Named residual. Not covered: a page-minted `Symbol("x")`, which has no site composer, and an object
-           made at host time; a branch over one records no constraint and re-forks every time. Next diff: a site
-           composer for `Symbol("x")`, an atom above JS_ATOM_END that costs no object a byte. How its absence shows:
-           a rendered shape with `?` at an operand position and a `~` site row climbing while `replayHits` stays
-           flat; at the sharpest, concolic_exotic_own_names' `!c->ident` arm aborting on a record whose shape is
-           spelled except for one `?` argument, since an absent argument makes the whole call identity absent.
+           made at host time; a branch over one has no key, which decide_arm refuses. Next diff: a site composer
+           for `Symbol("x")`, an atom above JS_ATOM_END that costs no object a byte. How its absence shows: a
+           rendered shape with `?` at an operand position and decide_arm's keyless DFAIL; at the sharpest,
+           concolic_exotic_own_names' `!c->ident` arm aborting on a record whose shape is spelled except for one
+           `?` argument, since an absent argument makes the whole call identity absent.
            An object built inside a C builtin (every record `JSON.parse` returns) shares the site of the call,
            so its ordinal does all the naming: locality is lost there, no arm is. */
         char *nm = intrinsic_name(ctx, v);

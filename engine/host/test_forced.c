@@ -17131,15 +17131,12 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
        shares its key and the FIRST fork is the only one that files: a flow that has decided the branch does
        not re-ask it. A count-1 row admitted during boot is the argmin of a filling table, so it is the first
        name evicted — the one row of this census whose absence a reader must NOT read as never-filed.
-       SO ABSENCE IS THREE STATES AND THE CENSUS PUBLISHES THE DISCRIMINATOR FOR TWO OF THEM. decide_fork_json
+       So absence is two states and the census publishes the discriminator. decide_fork_json
        writes `_the most any site this table is not holding can have taken` on every object that has rows at
        all, and its own note states the bit this row needs: "`spill == 0` IS `every key ever seen is
        resident`". Above zero, absence is Space-Saving's silence and this row may say nothing about the
-       branch. And a fork whose question this engine could not SPELL is filed by decide_branch's `else` arm
-       into a DIFFERENT table under `~<shape>` — 26.9-37.2% of all forks on the real page fork_site_name
-       measures — so a branch can have forked, twice over, without its constraint key existing at all.
-       A 1 here beside a 0 on `role-public` still separates (fork happened, arm did not arrive) from (no
-       fork); what the clauses below add is that a 0 no longer collapses those last three into the first.
+       branch. A 1 here beside a 0 on `role-public` still separates (fork happened, arm did not arrive) from (no
+       fork); what the clauses below add is that a 0 no longer collapses those last two into the first.
        THE NEEDLES ARE COMPOSED BY THE ENGINE'S OWN SPELLER, never typed as bytes: `concolic_ident_compose` is
        the ONE encoding every constraint key is written in, so a probe that restated `<len>:<bytes>` here would
        be the second copy of a fact concolic.c owns and would silently read a name nothing writes the day the
@@ -17176,8 +17173,8 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
         char *fa = tf_take(decide_fork_json);
         const char *sfield[1], *mfield[2], *bfield[1];
         char *sid, *mid, *key;
-        char q[256], qs[128];
-        int qn, qsn;
+        char q[256];
+        int qn;
         /* THE CENSUS'S OWN STATEMENT ABOUT THE KEYS IT IS NOT HOLDING, and it is READ rather than assumed
            because the alternative is this row accusing the engine of concretizing §Boot's gate on the
            evidence that a 64-slot table evicted a count-1 name. It is decide_fork_json's own literal and is
@@ -17185,7 +17182,7 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
         static const char BOUND[] =
             "\"_the most any site this table is not holding can have taken\":";
         const char *bp;
-        int complete, named, resident, sited;
+        int complete, named, resident;
 
         CHECK(fa, "the fork census could not render — this row's whole claim is a function of that table, and "
                   "the question it answers (did §Boot's own gate fork) has no other statement anywhere in "
@@ -17212,24 +17209,8 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
                "the quoted constraint key did not fit its needle buffer — a truncated key is a PREFIX match "
                "against a table whose keys are length-prefixed, so this row would answer about some other "
                "predicate; raise q[] here");
-        /* …AND THE SECOND NAMESPACE, WHICH IS THE ONE `keyed by the PREDICATE` DOES NOT REACH. decide_branch
-           files a predicate row only where `key != NULL`; where this engine cannot spell the question it
-           files into g_fork_sites under the value's DISPLAY SHAPE with decide.c's FORK_SITE_PREFIX written in
-           front at the emission. So this needle is composed from the same two literals the key is —
-           absent.c's ns_member_spell braces the src and concolic_exotic_get appends `.<field>`, which is
-           `{state}.admin` — and a hit on it says the branch FORKED while recording no constraint. */
-        /* THE BRACES ARE IN THE NAME AND ARE NOT ADDED HERE. This composed `~{%s}` around a bare `state`,
-           which produced the right site shape from the wrong literal and hid the identity defect above —
-           the site needle worked, so only the constraint-key needle was silent, and one working needle
-           beside one silent one reads as a census with nothing to say. */
-        qsn = snprintf(qs, sizeof qs, "\"~%s.%s\"", sfield[0], mfield[1]);
-        DCHECK(qsn > 0 && (size_t)qsn < sizeof qs,
-               "the quoted site shape did not fit its needle buffer — a truncated shape is a PREFIX match "
-               "against a table holding the page's own bytes, so this clause would answer about whatever "
-               "shape happens to extend it; raise qs[] here");
         named    = !!strstr(fa, sid);
         resident = !!strstr(fa, q);
-        sited    = !!strstr(fa, qs);
         bp       = strstr(fa, BOUND);
         /* decide_fork_json emits that member with EVERY non-empty object — its own comment says a member
            that came and went "cannot be told from a member a PRODUCER PREDATING IT never wrote" — and rows
@@ -17249,44 +17230,31 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
                  "has, not just the boot one — or this probe composed a source identity the engine does not "
                  "use, and the clauses below are then silent about the branch rather than negative about it");
         /* THE ACCUSATION IS NOW THE NARROWEST CLAUSE AND NOT THE WIDEST, which is the whole of this repair.
-           It stood as `strstr(fa, q)` alone and therefore fired on THREE states — a gate that was decided, a
-           branch filed under a shape, and a name a full table evicted — of which only the first is the thing
-           it names. `fold_row` keeps the FIRST failing clause, so the order below is what routes each of them
-           to its own sentence: this clause can only be reached when the census is COMPLETE (nothing has ever
-           been excluded) and the branch is in NEITHER namespace, which is the one state in which "it did not
-           fork" is the only reading left. */
-        bootfork_decided = named && !resident && !sited && complete;
-        fold_row(&bootfork_tt, &bootfork_why, resident || sited || !complete,
+           It stood as `strstr(fa, q)` alone and therefore fired on two states — a gate that was decided and a
+           name a full table evicted — of which only the first is the thing it names. `fold_row` keeps the
+           FIRST failing clause, so the order below is what routes each of them to its own sentence: this clause
+           can only be reached when the census is COMPLETE (nothing has ever been excluded) and the branch has no
+           row, which is the one state in which "it did not fork" is the only reading left. */
+        bootfork_decided = named && !resident && complete;
+        fold_row(&bootfork_tt, &bootfork_why, resident || !complete,
                  "the `state` source forks elsewhere, this census has NEVER EXCLUDED A KEY, and `state.admin` "
-                 "is in neither the predicate table nor the unnamed-site one: §Boot's own `if(cfg.admin)` was "
+                 "is not in the predicate table: §Boot's own `if(cfg.admin)` was "
                  "DECIDED by a concrete operand rather than forked into two arms. That is the concretized "
                  "gate §Solver-half forbids for server-injected absent state, and it is upstream of every "
                  "`*fork` row in this file — a sibling that was never created cannot be starved, lost or "
                  "short of its sink");
-        fold_row(&bootfork_tt, &bootfork_why, resident || sited,
-                 "THIS RUN CANNOT SAY: `state.admin` is in neither fork table and the census reports that it "
+        fold_row(&bootfork_tt, &bootfork_why, resident,
+                 "THIS RUN CANNOT SAY: `state.admin` is not in the fork table and the census reports that it "
                  "has EXCLUDED keys, so Space-Saving's silence and a branch that never forked are the same "
                  "absence here. This key is the most evictable row the table can hold — it is filed once, at "
                  "boot, and every later `cfg.admin` site shares it — so an eviction is the LIKELIER of the "
                  "two and the concretized-gate reading above is withheld rather than published. Read the "
                  "census's own bound beside this row; raise DECIDE_FORK_KEYS to resolve it");
-        fold_row(&bootfork_tt, &bootfork_why, resident,
-                 "the branch FORKED and its question was never SPELLED: `state.admin` is absent from the "
-                 "predicate table and present in the unnamed-site one, so decide_branch took its `else` arm "
-                 "and recorded no constraint. §Boot's gate is not concretized — but with no constraint it "
-                 "re-forks at every reach and a resumed flow replays it only by its code-site slot. That is "
-                 "an identity concolic.c could not spell for `state.admin`, "
-                 "which every other row of this family depends on");
-        /* RESIDUAL. WHAT IS NOT COVERED: `BOUND` and the `~`/`{}` of the site needle are decide.c's and
-           absent.c's literals RESTATED here, which is the second copy of a fact those files own — the same
-           debt the three tags above carry, one level out. WHAT THE NEXT DIFF BUILDS: `decide_fork_bound()` on
-           solver/decide.h, answering the excluded-mass bound as a long from the table itself, and
-           `decide_fork_site_name()` composing the site needle through the same fork_site_name the emission
-           uses. HOW ITS ABSENCE WOULD SHOW: the bound half is LOUD — the DCHECK above fires the day
-           decide_fork_json renames that member, because rows without it is a shape that writer does not
-           produce. The site half is SILENT and is the one to check by hand: rename FORK_SITE_PREFIX or change
-           how ns_member_spell braces a src, and the last clause simply stops matching, after which a fork
-           filed as a site reads as one that never happened again. */
+        /* Named residual. Not covered: `BOUND` is decide.c's literal restated here, which is the second copy
+           of a fact that file owns — the same debt the three tags above carry, one level out. Next diff
+           builds: `decide_fork_bound()` on solver/decide.h, answering the excluded-mass bound as a long
+           from the table itself. How its absence would show: the DCHECK above fires the day decide_fork_json
+           renames that member, because rows without it is a shape that writer does not produce. */
         free(key); free(mid); free(sid); free(fa);
     }
     int role_admin  = param_value_is(js, "/api/data", "role", "admin");

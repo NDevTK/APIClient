@@ -94,31 +94,20 @@ static unsigned char *g_ans_met = NULL;
 static JSValue g_cur_fn = JS_UNDEFINED;   /* borrowed from the running Flow (alive for the run) */
 static int g_running = 0;
 
-/* The fork census's rows, three populations in three tables (see fork_key_count and decide.h). A mechanism row
+/* The fork census's rows, two populations in two tables (see fork_key_count and decide.h). A mechanism row
  * is prose written at a call site in this tree (each reaches fork_key_count with its caller's name), so a
  * document cannot enlarge the set; it is counted exactly in a table that grows. A constraint key is the page's
  * and unbounded, so it gets a fixed table with Space-Saving admission (Metwally, Agrawal & El Abbadi, "Efficient
  * Computation of Frequent and Top-k Elements in Data Streams", ICDT 2005): an eviction hands the departing row's
  * mass to its replacement, so counters sum to arrivals, and `n - err` is a per-row floor, so a named row can only
  * understate. Misra-Gries is rejected: its decrement-all mixes mass from held and unheld sites into one number.
- * The third population is unnamed sites, where decide_key or outcome_key answers NULL (`operand_kind` refuses an
- * Object or Symbol, whose identity is its address, and concolic_ident_compose propagates that), so the branch
- * keeps both arms and records no constraint. Its key is the value's display shape: always present, composed from
- * program facts, stable across resume, with `?` where identity went absent. It is a reporting address and must
- * never become the constraint key, which would let one flow's `a[x]` decide another's `b[x]`. It gets its own
- * fixed table, and its keys open on `~`, a byte this file writes, because the namespace is the writer's to
- * state, never the object's to sniff. */
+ * A question with no key forks nowhere (decide_arm), so it has no row. */
 #define DECIDE_FORK_KEYS 64
-/* Smaller than the predicates' table: a predicate row names a question, and a document asks many; an unnamed
-   site names a shape, and only a handful of expression forms reach it (a dynamic key read on an ordinary object,
-   a derivation over one, a comparison between two). */
-#define DECIDE_SITE_KEYS 32
 /* One row shape for every admitted table, because Space-Saving is one algorithm. `err` is the mass inherited from
    the row displaced, so `n - err` is the floor a row may publish; a row admitted before its table filled carries
    0. */
 typedef struct { char *key; long n, err; } ForkRow;
 static ForkRow g_fork_keys[DECIDE_FORK_KEYS];
-static ForkRow g_fork_sites[DECIDE_SITE_KEYS];
 static struct { char *key; long n; } *g_fork_mech;   /* grows: bounded by this tree, never by a document */
 static int  g_fork_mech_n, g_fork_mech_cap;
 static long g_fork_total;
@@ -159,7 +148,7 @@ static void decide_count_over_pinned(const char *src) {
     if (concolic_src_pinned(src)) g_fork_over_pinned++;
     thread_work_analysis_end(&span);
 }
-/* The branch forks (dec_fork_here, the one site a predicate or an unnamed site forks at), split by whether this
+/* The branch forks (dec_fork_here, the one site a predicate forks at), split by whether this
    session's own observation picked one of the two arms. An observed fork's other arm is chosen and marked forced
    (decide_note_forced_arm); an unobserved fork's two arms are both chosen and neither is marked, which is the
    population a page error on such an arm is still filed as the page's from. The rest of `g_fork_total` is the
@@ -180,8 +169,7 @@ static long g_replay_contradicted; /* EVENTS: candidates whose delivery contradi
    constraint (no slot, no member, no cost), replayed from a recorded slot (g_replay_hits), or new (a fork,
    counted per predicate by fork_key_count, or dec_answer_here's site answer). `refined` counts the first, which
    is what a name buys. `asked` is its reachability witness, on the idiom flow.h's `index_asked` uses: `refined`
-   at 0 means either no branch was re-asked inside one flow's constraint or no spellable question was reached (the
-   state fork_site_name's residual describes). Both count at decide_arm only: concolic_branch_decided's other
+   at 0 means either no branch was re-asked inside one flow's constraint or no spellable question was reached. Both count at decide_arm only: concolic_branch_decided's other
    callers (decide_value_arm, outcome_settle) read the constraint without deciding, and must not consume a slot. */
 static long g_branch_asked;       /* DECISIONS reached over a question this engine can spell (decide_arm)  */
 static long g_branch_refined;     /* …of those, answered from this flow's own constraint (no slot, no fork) */
@@ -209,15 +197,13 @@ static void dec_ensure(int n) {
  * 32 bits: the likeliest divergence is one inserted or deleted question, and the damage is done at the first
  * misaligned slot, where an 8-bit key would false-agree 1 in 256 to save 3 bytes per slot.
  *
- * Three namespaces share the column, so no two kinds of slot share a hash. A predicate (decide_key, outcome_key)
- * clears both bits; a branch with no spellable question is keyed by dec_site_hash, which sets DEC_KEY_SITE; a
- * completion (decide_completion: a value another party delivered) is keyed by its mechanism's name with
- * DEC_KEY_ARRIVAL set. A position, a pc or a display shape cannot key a predicate, since that would claim
- * knowledge the identity layer lacks. A site slot claims no predicate: it records a schedule choice at a code
- * location, which is knowledge the engine has. An arrival slot is apart because its place among the program's own
- * slots is where the delivery happened to land, which decide_history_name must not read. 0 is in no namespace, so
- * dec_append's `asked != 0` catches a slot written with no key computed. */
-#define DEC_KEY_SITE 0x80000000u
+ * Two namespaces share the column, so no two kinds of slot share a hash. A predicate (decide_key, outcome_key)
+ * clears DEC_KEY_ARRIVAL; a completion (decide_completion: a value another party delivered) is keyed by its
+ * mechanism's name with it set. A position, a pc or a display shape cannot key a predicate, since that would claim
+ * knowledge the identity layer lacks, so a question with no key records no slot (decide_arm). An arrival slot is
+ * apart because its place among the program's own slots is where the delivery happened to land, which
+ * decide_history_name must not read. 0 is in no namespace, so dec_append's `asked != 0` catches a slot written with
+ * no key computed. */
 #define DEC_KEY_ARRIVAL 0x40000000u
 
 static uint32_t dec_fnv(uint32_t h, const void *bytes, size_t n) {
@@ -233,9 +219,9 @@ static uint32_t dec_fnv(uint32_t h, const void *bytes, size_t n) {
 static uint32_t dec_key_hash(const char *key) {
     uint32_t h;
 
-    DCHECK(key != NULL, "a predicate's question hash was asked of no key — a branch with no spellable question "
-                        "is keyed by its code site (dec_site_hash), never by the predicate namespace");
-    h = dec_fnv(2166136261u, key, strlen(key)) & ~(DEC_KEY_SITE | DEC_KEY_ARRIVAL);
+    DCHECK(key != NULL, "a predicate's question hash was asked of no key — a question with no key records no "
+                        "slot (decide_arm), so no caller has one to hash");
+    h = dec_fnv(2166136261u, key, strlen(key)) & ~DEC_KEY_ARRIVAL;
     return h ? h : 1u;   /* 0 is in no namespace, so a key that lands on it is nudged off */
 }
 
@@ -244,11 +230,10 @@ static uint32_t dec_key_hash(const char *key) {
 static uint32_t dec_arrival_hash(const char *why, const void *what, size_t n) {
     DCHECK(why != NULL && *why == '(', "a completion's slot key was asked of something that is not a mechanism's "
                                        "name — the census files those as synthetic rows, whose names open on `(`");
-    return (dec_fnv(dec_fnv(2166136261u, why, strlen(why)), what, n) & ~DEC_KEY_SITE) | DEC_KEY_ARRIVAL;
+    return dec_fnv(dec_fnv(2166136261u, why, strlen(why)), what, n) | DEC_KEY_ARRIVAL;
 }
 
-static int dec_key_is_site(uint32_t asked) { return (asked & DEC_KEY_SITE) != 0; }
-static int dec_key_is_arrival(uint32_t asked) { return (asked & (DEC_KEY_SITE | DEC_KEY_ARRIVAL)) == DEC_KEY_ARRIVAL; }
+static int dec_key_is_arrival(uint32_t asked) { return (asked & DEC_KEY_ARRIVAL) != 0; }
 
 /* The history name's hash (decide_history_name) of an empty history, and the hash after one more slot: FNV-1a over
    each program slot's question and arm. An arrival slot leaves it as it was (decide_history_name says why). */
@@ -588,12 +573,6 @@ void decide_free(void) {
         free(g_fork_keys[i].key);
         g_fork_keys[i].key = NULL; g_fork_keys[i].n = g_fork_keys[i].err = 0;
     }
-    /* The unnamed sites' rows hold the page's bytes, unbounded in length and count, so they are released with
-       the session too. */
-    for (i = 0; i < DECIDE_SITE_KEYS; i++) {
-        free(g_fork_sites[i].key);
-        g_fork_sites[i].key = NULL; g_fork_sites[i].n = g_fork_sites[i].err = 0;
-    }
     for (i = 0; i < g_fork_mech_n; i++) free(g_fork_mech[i].key);
     free(g_fork_mech); g_fork_mech = NULL; g_fork_mech_n = g_fork_mech_cap = 0;
     g_fork_total = 0;
@@ -623,19 +602,13 @@ int decide_cursor(void) { return g_c; }
  * shows as many one-hit rows, which is itself the answer. The admission policy is stated where the rows are
  * declared: an undercount that says so is a measurement. */
 /* The row holds the whole key, because a census that truncates its key merges the rows it exists to tell apart.
-   The table holds three namespaces, distinguished by first byte and asserted where every row converges: a
+   The table holds two namespaces, distinguished by first byte and asserted where every row converges: a
    constraint key is concolic_ident_compose's output, every field written `<len>:<bytes>`, so it opens on a decimal
-   digit; a synthetic row is prose this file and engine.c write, opening on `(`; an unnamed site opens on
-   FORK_SITE_PREFIX. A collision would add two populations into one row that still sums into the total. The
-   namespace is the caller's to state, not this function's to sniff: a predicate key opening on `(` would
-   otherwise pass as synthetic, so each site names the population it files into. A fork whose value this engine
-   could not name is neither a predicate (nothing was asked or recorded) nor prose this tree authored. */
-typedef enum { FORK_ROW_PREDICATE, FORK_ROW_SYNTHETIC, FORK_ROW_SITE } ForkRowKind;
-
-/* The byte this file writes in front of an unnamed site's shape: the third namespace, declared once because the
-   filing site and the emission assert it and engine/build.mjs partitions the object by it. It is a prefix because
-   a shape is the page's bytes, which can spell `(` or a digit. */
-#define FORK_SITE_PREFIX '~'
+   digit; a synthetic row is prose this file and engine.c write, opening on `(`. A collision would add two
+   populations into one row that still sums into the total. The namespace is the caller's to state, not this
+   function's to sniff: a predicate key opening on `(` would otherwise pass as synthetic, so each site names the
+   population it files into. */
+typedef enum { FORK_ROW_PREDICATE, FORK_ROW_SYNTHETIC } ForkRowKind;
 
 /* The census's own arithmetic, walked rather than carried: the check that the rows account for every fork is
    computed from the rows at every row that changes, not from a running sum kept beside them. Both are pure and
@@ -650,7 +623,7 @@ static long ss_sum(const ForkRow *rows, int cap)
 }
 static long fork_census_sum(void)
 {
-    long s = ss_sum(g_fork_keys, DECIDE_FORK_KEYS) + ss_sum(g_fork_sites, DECIDE_SITE_KEYS);
+    long s = ss_sum(g_fork_keys, DECIDE_FORK_KEYS);
     int i;
 
     for (i = 0; i < g_fork_mech_n; i++) s += g_fork_mech[i].n;
@@ -675,7 +648,6 @@ static int fork_rows_sane(void)
     int i;
 
     if (!ss_rows_sane(g_fork_keys, DECIDE_FORK_KEYS)) return 0;
-    if (!ss_rows_sane(g_fork_sites, DECIDE_SITE_KEYS)) return 0;
     for (i = 0; i < g_fork_mech_n; i++)
         if (!g_fork_mech[i].key || g_fork_mech[i].n < 1) return 0;
     return 1;
@@ -770,13 +742,8 @@ static void fork_key_count(const char *key, ForkRowKind kind)
            "the prose rows are told apart from constraint keys by their leading `(` and by nothing else, so a "
            "name without it is a fabricated predicate: it merges with a real key the moment one spells the "
            "same way, and until then it reports a branch the program never took");
-    /* An unnamed site is checked by neither: its name is the page's display shape, which can open on any byte. Its
-       namespace is made at the emission, where FORK_SITE_PREFIX is written (see fork_site_name and
-       decide_fork_json). Here the caller's kind picks the table, so the three populations cannot collide however a
-       key is spelled; the asserts check that a site files into the population it thinks it is. */
     g_fork_total++;
-    if (kind == FORK_ROW_PREDICATE) ss_admit(g_fork_keys,  DECIDE_FORK_KEYS, key);
-    else if (kind == FORK_ROW_SITE) ss_admit(g_fork_sites, DECIDE_SITE_KEYS, key);
+    if (kind == FORK_ROW_PREDICATE) ss_admit(g_fork_keys, DECIDE_FORK_KEYS, key);
     else                            fork_mech_count(key);
     DCHECK(fork_rows_sane(),
            "a fork census row is a shape this table cannot publish — every claimed row holds at least the one "
@@ -790,85 +757,12 @@ static void fork_key_count(const char *key, ForkRowKind kind)
            "identity `created = 1 + forks + …` no longer closes over anything a reader can subtract");
 }
 
-/* The name of a fork this engine could not spell a question for: the value's display shape, borrowed from the
- * record (the census strdups what it admits; decide_fork_json writes the `~` byte). It answers where, never
- * what: it is never handed to concolic_constrain_branch, since `a[x]` and `b[x]` over two ordinary objects
- * compose one shape ("Absence costs forks; a wrong identity costs the arm."), and the question column takes it
- * only beside the branch's code site (dec_site_hash). The shape is total (concolic_alloc strdups `{}` for a value
- * handed none), so the DCHECK asserts it; it is borrowed, so this class of fork allocates no key.
- *
- * Named residual: the operand has no name. Not covered: `Symbol("x")`, `[]` and the exotic-state classes
- * enumerated at concolic.c's literal_ident; a branch over one records no constraint and re-forks at each reach,
- * because an address is reused and survives no park.
- * Next diff builds: creation names for those classes, beside JS_CreationName's (site, creating flow's ordinal),
- * JS_IntrinsicName and JS_SymbolRegistryKey, after which decide_key stops answering NULL and the fork moves to the
- * predicate rows (engine/tests/solver/unknown_key_*.html state the shapes). How its absence shows: on one
- * document a `~` row grows while `branchRefined` stays flat; a working namer lowers the site row and raises
- * `branchRefined`. */
-static const char *fork_site_name(JSValueConst subject) {
-    const char *sh = concolic_shape_c(subject);
-
-    DCHECK(sh != NULL,
-           "a fork with no spellable question was asked to name its site over a value that is not a concolic "
-           "— every value this seam decides over is one (decide_branch and solver_outcome both assert it), and "
-           "every concolic carries a display shape because its mint copies `{}` for a value handed none, so a "
-           "NULL here is a decision reached over something that never went through that mint");
-    return sh;
-}
-
-/* The question a branch with no spellable predicate records, in DEC_KEY_SITE's namespace: its code site and its
-   subject's shape. The code site is where the page's code stands (JS_RunningSiteHash: the body's cross-session
-   locator, which folds the bundle's content digest, plus the source line and column of the opcode), the asking
-   C site by basename and line, and, for an outcome walk, the operation and the completion asked about. No page
-   frame standing (host time, a restartable fork's re-run) folds its own tag, never a reserved hash, so the C
-   site alone names it. The asking C site is a fact of this build, so a park resumed by another build can meet a
-   different key here and diverge through dec_leave_path. */
-static uint32_t dec_site_hash(JSContext *ctx, JSValueConst subject, const char *op, int completion,
-                              const char *site) {
-    uint32_t h = 2166136261u;
-    uint64_t at;
-    unsigned char tag, b[8];
-    const char *base, *shape;
-    int i;
-
-    DCHECK(site != NULL, "a branch with no spellable question reached the site key with no ask site — "
-                         "SOLVER_SITE_HERE is captured at every ask and threaded, so NULL is a caller that "
-                         "dropped it");
-    tag = JS_RunningSiteHash(ctx, &at) ? 1 : 0;
-    h = dec_fnv(h, &tag, 1);
-    if (tag) {
-        for (i = 0; i < 8; i++) b[i] = (unsigned char)(at >> (56 - 8 * i));
-        h = dec_fnv(h, b, sizeof b);
-    }
-    base = strrchr(site, '/');
-    base = base ? base + 1 : site;
-    h = dec_fnv(h, base, strlen(base) + 1);
-    tag = op ? 1 : 0;
-    h = dec_fnv(h, &tag, 1);
-    if (op) {
-        h = dec_fnv(h, op, strlen(op) + 1);
-        for (i = 0; i < 4; i++) b[i] = (unsigned char)((uint32_t)completion >> (24 - 8 * i));
-        h = dec_fnv(h, b, 4);
-    }
-    shape = fork_site_name(subject);
-    h = dec_fnv(h, shape, strlen(shape));
-    return h | DEC_KEY_SITE;
-}
-
-/* The question a decision's slot is recorded under: the predicate's key where `key` spells one, else the code
-   site (dec_site_hash). One derivation for decide_arm and for an arrival hold that must recognise the slot its
-   own step's ask records, so the two cannot key one question two ways. */
-static uint32_t dec_question_hash(JSContext *ctx, const char *key, JSValueConst subject, const char *op,
-                                  int completion, const char *site) {
-    return key ? dec_key_hash(key) : dec_site_hash(ctx, subject, op, completion, site);
-}
-
 /* The census serializes itself, as solver/result.c's rule says for every surface (endpoint.c its endpoints,
    solve.c its sinks): a constraint key carries control-character separators, so the escaping belongs with the
    table. It rides the result document as `_forkAt`. A predicate row publishes its floor `n - err`; the inherited
    mass is published once, summed, as an overflow row under prose no key can spell, so mechanism rows, floors and
    overflow partition the counters and still sum to the forks. The overflow row is absent exactly when nothing
-   was evicted, and bounds how far any named row understates. Each table also publishes, as a `_`-prefixed member
+   was evicted, and bounds how far any named row understates. The predicate table also publishes, as a `_`-prefixed member
    rather than a row (it is a bound on hits, not hits, and must not enter the sum), Space-Saving's bound on a key
    it is not holding: the lightest resident count, which separates an evicted site from one never reached. It is
    present on every object with rows, with value 0 when nothing was excluded, so its absence means a producer
@@ -884,30 +778,19 @@ int decide_fork_json(JsonBuf *b)
        It is this file's literal, written unescaped; engine/build.mjs reads it to tell the member from a row and
        refuses an escaped spelling. */
     static const char LIGHTEST_KEY[] = "_the most any site this table is not holding can have taken";
-    /* The unnamed sites' own pair, since a bound is about the one table that did the evicting. The overflow row
-       opens on `(`, not the site prefix: it is the mass of sites the table cannot name, matched by name before
-       any byte test, as decide.h states for its twin. */
-    static const char SITE_OVERFLOW_KEY[] =
-        "(forks at unnamed sites the named shapes cannot prove are their own)";
-    static const char SITE_LIGHTEST_KEY[] =
-        "_the most any unnamed fork site this table is not holding can have taken";
     /* Members, not rows: the count places the separating commas, and this object has members that are not
        rows. */
     int i, phase, members = 0;
     long spill = 0, sum = 0, lightest;
-    long site_spill = 0, site_lightest;
 
     for (i = 0; i < DECIDE_FORK_KEYS; i++)
         if (g_fork_keys[i].key) spill += g_fork_keys[i].err;
-    for (i = 0; i < DECIDE_SITE_KEYS; i++)
-        if (g_fork_sites[i].key) site_spill += g_fork_sites[i].err;
     json_buf_raw(b, "{");
     /* The bound first, before the rows it qualifies, on every object that has rows, so its absence beside rows
        means only a producer that predates it. `spill == 0` means every key seen is resident (an eviction leaves
        `inherited >= 1` that no admission clears), so the bound is exactly 0; above zero it is Space-Saving's,
        which holds over the full table a non-zero spill proves. `{}` still says this document never forked. */
-    lightest      = spill      ? ss_min(g_fork_keys,  DECIDE_FORK_KEYS) : 0;
-    site_lightest = site_spill ? ss_min(g_fork_sites, DECIDE_SITE_KEYS) : 0;
+    lightest = spill ? ss_min(g_fork_keys, DECIDE_FORK_KEYS) : 0;
     if (g_fork_total) {
         DCHECK(lightest >= 0,
                "the fork census has mass it cannot attribute and yet reports an unclaimed predicate row — an "
@@ -928,84 +811,38 @@ int decide_fork_json(JsonBuf *b)
                "taken against a denominator no fork produced");
         members++;
         json_buf_printf(b, "\"%s\":%ld", LIGHTEST_KEY, lightest);
-        /* The unnamed sites' bound, on every object with rows, for its twin's reason; the two DCHECKs are made
-           again over this table, which has its own history. */
-        DCHECK(site_lightest >= 0,
-               "the fork census has unattributable mass among its UNNAMED SITES and yet reports an unclaimed "
-               "site row — an eviction only ever happens on a FULL table, so this pair says a shape was "
-               "displaced out of a table that still had a free slot, and the bound about to be published "
-               "holds over a full table and nothing else");
-        DCHECK((site_lightest > 0) == (site_spill > 0),
-               "the fork census's bound on the unnamed sites it is not holding disagrees with that table's "
-               "own overflow row about whether anything was ever excluded — one fact stated twice, so a "
-               "reader trusting either is contradicted by the other and the pair stops separating an EVICTED "
-               "shape from one this document never reached");
-        DCHECK(SITE_LIGHTEST_KEY[0] == '_',
-               "the unnamed-site bound is named in a namespace a ROW can spell — a consumer tells a member "
-               "from a row by that leading `_` and by nothing else, so a name without it is summed into the "
-               "forks as mass no fork produced");
-        members++;
-        json_buf_printf(b, ",\"%s\":%ld", SITE_LIGHTEST_KEY, site_lightest);
     }
-    for (phase = 0; phase < 5; phase++)
-    for (i = 0; i < (phase == 0 ? g_fork_mech_n :
-                     phase == 1 ? DECIDE_FORK_KEYS :
-                     phase == 3 ? DECIDE_SITE_KEYS : 1); i++) {
+    for (phase = 0; phase < 3; phase++)
+    for (i = 0; i < (phase == 0 ? g_fork_mech_n : phase == 1 ? DECIDE_FORK_KEYS : 1); i++) {
         const char *k;
         long hits;
-        /* The one phase whose namespace is made here rather than carried on the key (see fork_site_name). */
-        int prefixed = (phase == 3);
 
         if (phase == 0) {                               /* the mechanisms: exact, and no error to publish */
             k = g_fork_mech[i].key; hits = g_fork_mech[i].n;
         } else if (phase == 1) {                        /* the predicates: the floor, never the counter */
             if (!g_fork_keys[i].key) continue;
             k = g_fork_keys[i].key; hits = g_fork_keys[i].n - g_fork_keys[i].err;
-        } else if (phase == 2) {
+        } else {
             if (!spill) continue;
             k = OVERFLOW_KEY; hits = spill;
-        } else if (phase == 3) {                        /* the unnamed sites: the floor, on its own table */
-            if (!g_fork_sites[i].key) continue;
-            k = g_fork_sites[i].key; hits = g_fork_sites[i].n - g_fork_sites[i].err;
-        } else {
-            if (!site_spill) continue;
-            k = SITE_OVERFLOW_KEY; hits = site_spill;
         }
         sum += hits;
-        /* The namespace, asserted where the consumer reads it: a reader splitting predicates from fork sites
-           tests exactly this first byte, so a fourth spelling would be read as one of the three. */
-        DCHECK(prefixed || *k == '(' || (*k >= '0' && *k <= '9'),
-               "the fork census is emitting a row whose name opens on none of its three namespaces — a "
-               "constraint key opens on concolic_ident_compose's decimal length prefix, a mechanism row and "
-               "the two overflow rows on `(`, and an unnamed fork site on the prefix written one line below "
-               "this; the object is partitioned by that byte alone. A row outside all three is read as "
-               "whichever of them its first byte happens to resemble, which files a mechanism's exact count "
-               "among the predicate floors, or a page's shape among rows a document cannot grow");
-        DCHECK(!prefixed || FORK_SITE_PREFIX != '(',
-               "the unnamed-site prefix has become a byte one of the other namespaces already owns — the "
-               "three populations are told apart by that byte and nothing else, so this would file every "
-               "shape a document forked at among the rows a document cannot grow");
+        /* The namespace, asserted where the consumer reads it: a reader splitting predicates from mechanism rows
+           tests exactly this first byte, so a third spelling would be read as one of the two. */
+        DCHECK(*k == '(' || (*k >= '0' && *k <= '9'),
+               "the fork census is emitting a row whose name opens on neither of its namespaces — a constraint "
+               "key opens on concolic_ident_compose's decimal length prefix, a mechanism row and the overflow "
+               "row on `(`, and the object is partitioned by that byte alone");
         if (members++) json_buf_raw(b, ",");
-        /* The namespace byte goes inside the quotes, before the page's key, because it is this file's
-           literal. */
-        if (prefixed) {
-            const char pre[3] = { '"', FORK_SITE_PREFIX, 0 };
-
-            json_buf_raw(b, pre);
-            json_buf_str_body(b, k, strlen(k));
-            json_buf_raw(b, "\"");
-        } else {
-            json_buf_str(b, k);
-        }
+        json_buf_str(b, k);
         json_buf_printf(b, ":%ld", hits);
     }
     json_buf_raw(b, "}");
     DCHECK(sum == g_fork_total,
            "the fork census object's rows do not sum to the forks it counted, and the object is where that "
            "identity is actually READ — a consumer takes the total off these rows, so a partition that leaks "
-           "hands back percentages of a denominator that is not the number of forks. The five phases are a "
-           "partition of Space-Saving's counters over BOTH admitted tables (a mechanism's exact count, a "
-           "predicate's floor `n - err`, that table's errors summed once, an unnamed site's floor, and that "
+           "hands back percentages of a denominator that is not the number of forks. The three phases are a "
+           "partition of the counters (a mechanism's exact count, a predicate's floor `n - err`, and that "
            "table's errors summed once), so a mismatch is a phase that skipped a claimed row or "
            "double-counted an error. `sum` is over ROWS ONLY and the bound member is deliberately outside it — it is a bound "
            "on hits and not a count of them, and adding it here would make this identity close over mass no "
@@ -1588,16 +1425,14 @@ static int dec_arrival_ahead(uint32_t asked, uint32_t lead, int arm) {
 }
 
 /* See decide.h. */
-int decide_completion_ahead(JSContext *ctx, const char *why, JSValueConst lead, const char *lead_site) {
+int decide_completion_ahead(const char *why, JSValueConst lead) {
     uint32_t lk = 0;
 
-    DCHECK(!concolic_is(lead) || lead_site != NULL,
-           "an arrival's leading question was named with no ask site — a question with no spellable predicate "
-           "is keyed by the site that asks it, so the hold needs the one its step's ask passes");
+    /* A lead with no key records no slot (decide_arm), so it leaves `lk` 0, which matches no slot. */
     if (concolic_is(lead) && decide_value_arm(lead) < 0) {
         char *key = decide_key(lead);
 
-        lk = dec_question_hash(ctx, key, lead, NULL, -1, lead_site);
+        if (key) lk = dec_key_hash(key);
         free(key);
     }
     return dec_arrival_ahead(dec_arrival_hash(why, NULL, 0), lk, -1);
@@ -2082,20 +1917,13 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
     DCHECK(real_arm == REAL_ARM_UNOBSERVED || real_arm == 0 || real_arm == 1,
            "a fork was told the real arm is a value that is neither arm nor the unobserved marker — it comes "
            "from one ToBoolean of one example, so a third value is a caller computing it somewhere else");
-    /* The census namespaces part here, where the site knows which population it has. A branch over a value
-       concolic.c declines to spell (a dynamic key read on an ordinary object, a derivation over one, a comparison
-       between two) files a site row named by its shape: where a fork happened, not what it asked, so it is a third
-       population rather than a predicate. decide_key answered NULL, so no constraint is recorded; the slot below
-       is keyed by the branch's code site instead (dec_site_hash). */
-    DCHECK((key == NULL) == dec_key_is_site(asked),
-           "a fork is filing into the census under a NAME and into the decision vector under a question hash "
-           "that disagree about whether this engine could spell its question — a site row is filed exactly "
-           "when no key was spelled, and exactly then the slot is keyed by the branch's code site. Split them "
-           "and a predicate's slot could be matched by a code site, or a site's by a predicate");
+    DCHECK(key != NULL && asked == dec_key_hash(key),
+           "a fork was asked over no key, or under a question hash that is not its key's — decide_arm forks "
+           "only a question with a key, and records its slot under that key's hash");
     if (real_arm == REAL_ARM_UNOBSERVED) g_fork_unobserved++;
     else                                 g_fork_observed++;
     dblob = decide_fork_blob(g_c, !take, asked, concolic_root_sig(subject));
-    if (key && flow_running() && flow_running()->orphan) {
+    if (flow_running() && flow_running()->orphan) {
         size_t kn = strlen(key);
         char *ok = reclaim_malloc(kn + sizeof DECIDE_FORK_ORPHAN_FIELD);
 
@@ -2104,20 +1932,14 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
         memcpy(ok + kn, DECIDE_FORK_ORPHAN_FIELD, sizeof DECIDE_FORK_ORPHAN_FIELD);
         fork_key_count(ok, FORK_ROW_PREDICATE);
         free(ok);
-    } else if (key) {
-        fork_key_count(key, FORK_ROW_PREDICATE);
     } else {
-        fork_key_count(fork_site_name(subject), FORK_ROW_SITE);
+        fork_key_count(key, FORK_ROW_PREDICATE);
     }
     pblob = concolic_pins_suspend();
     *forked = engine_prepare_fork(ctx, dblob, pblob, key, restartable, site, assumed_slot, env_slot,
                                   assumed_slot >= 0 || env_slot >= 0 ? concolic_root_c(subject) : NULL);
     /* This flow's own arm, onto the head the freeze emptied, under the question both arms answer, so the sibling
-       and every later replay of this path check the slot against what they ask and diverge on a mismatch.
-       Named residual. Not covered: one code site with the same subject shape met in swapped order across
-       occurrences, which a site key cannot tell apart. Next diff builds: a predicate identity for a keyless
-       subject from the identity layer. How its absence would show: a resumed flow's emissions after that cursor
-       differ from what its family emitted before the park, with `replayLeft` silent. */
+       and every later replay of this path check the slot against what they ask and diverge on a mismatch. */
     dec_append(take, asked, concolic_root_sig(subject));
     g_c++;
     return take;
@@ -2139,36 +1961,34 @@ static int dec_answer_here(const char *key, JSValueConst subject, uint32_t asked
            copied printable-only for the reader looking for an identifier, as engine.c's C-body fork does. */
         char name[192];
         size_t i;
-        for (i = 0; i + 1 < sizeof name && key && key[i]; i++)
+        for (i = 0; i + 1 < sizeof name && key[i]; i++)
             name[i] = (key[i] >= 0x20 && key[i] < 0x7f) ? key[i] : '.';
         name[i] = '\0';
         CHECK_FAILF("a NEW decision was reached in a session that explores nothing, and the site that asked it "
                     "declared no non-forking answer (SOLVER_NO_NONFORKING_ARM) — so there is one world to be in "
                     "and no way to say which. The seam will not pick: a two-armed question its own site cannot "
                     "answer is a program deleted at random. Fix the CALLER that put an undecidable operand in "
-                    "front of this site in a non-forking session, not the site. The question was: %s",
-                    key ? name : "(no source identity)");
+                    "front of this site in a non-forking session, not the site. The question was: %s", name);
     }
-    /* Recorded under the question decide_arm computed, a predicate's or a code site's, as in dec_fork_here. */
+    /* Recorded under the question decide_arm computed, as in dec_fork_here. */
     dec_append(nonforking, asked, concolic_root_sig(subject));
     g_c++;
     return nonforking;
 }
 
 /* The decision itself, over a predicate identified by `key` (NULL when the tested value has no identity this
-   engine can spell: uncertainty, which keeps both arms). Its two callers are the two places control flow turns on
+   engine can spell). Its two callers are the two places control flow turns on
    unknown input: a bytecode branch and a native operation whose completion depends on it. They share the same
    vector slot, constraint and replay; only what the interpreter does with the arm differs.
    A decision is reached one of three ways: refined from the constraint, replayed from a recorded slot (the one
    place a slot is consumed, so its question is compared here), or new. `nonforking` (the site's answer for a
    session that explores nothing; see decide.h) and `real_arm` (what the run observed) are consulted only for a
    new decision, since the other two are answers this flow already has, and re-deciding them from an example
-   would be a second evaluator. `subject`, `op` and `completion` are read only to key a branch with no spellable
-   question by its code site (dec_site_hash) and name its census row, never for the arm; both entries assert
-   `subject` is a concolic (decide_branch's guard, solver_outcome's DCHECK). `op` is NULL for a branch. */
-static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, const char *op, int completion,
-                      int restartable, int nonforking, int real_arm, int refined, int *forked, const char *site) {
-    uint32_t asked = dec_question_hash(ctx, key, subject, op, completion, site);
+   would be a second evaluator. Both entries assert `subject` is a concolic (decide_branch's guard,
+   solver_outcome's DCHECK). */
+static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int restartable, int nonforking,
+                      int real_arm, int refined, int *forked, const char *site) {
+    uint32_t asked = key ? dec_key_hash(key) : 0;
     const int c0 = g_c;
     int arm = -1;
     *forked = 0;
@@ -2206,9 +2026,17 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, con
            it with the same facets filed and consumes no slot either. */
         arm = refined;
         if (key) g_branch_refined++;
+    } else if (!key) {
+        /* A question no key names can be neither recorded nor refined, and a slot keyed by anything else (a code
+           site, a display shape) would let two operands answer one question. The release arm takes the example's
+           arm with no fork and no slot, which a replay reproduces because it reads the same example. */
+        DFAIL("a decision was reached over a value this engine cannot name, so its question has no key and can be "
+              "neither recorded nor forked. Build: a name for the operand's class (concolic.c's literal_ident: "
+              "JS_IntrinsicName, JS_CreationName or platform_object_name)");
+        arm = real_arm < 0 ? 1 : real_arm;
     } else if (g_c < dec_total() && (arm = dec_replay(asked, concolic_root_sig(subject))) >= 0) {   /* REPLAY */
         /* the cursor moved inside dec_replay, and only because the slot answered this question */
-    } else if (arm != DEC_REPLAY_CONTRADICTED && key && dec_answer_of(key, asked) >= 0) {
+    } else if (arm != DEC_REPLAY_CONTRADICTED && dec_answer_of(key, asked) >= 0) {
         /* A recipe's forced arm: an input of the run this member re-executes, recorded as a slot as an answered
            decision is, so the path it stands on holds every arm it took. */
         if (g_c < dec_total()) dec_leave_path();
@@ -2239,7 +2067,7 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, con
                     "a candidate's delivery made the page ask `%s` at slot %d of its recorded path of %d, where the "
                     "path asked another question and no observation had left it — the delivery contradicts the "
                     "path; compose the delivery from the path's facets on the delivered source (concolic_compose_head) "
-                    "or prune the arm as DEC_REPLAY_CONTRADICTED does", key ? key : "(a site's outcome)", g_c,
+                    "or prune the arm as DEC_REPLAY_CONTRADICTED does", key, g_c,
                     dec_total());
             dec_leave_path();
         }
@@ -2400,7 +2228,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     pread = concolic_propose_read(cond);
     pfacets = pread ? concolic_read_facets(pread) : 0;
     slot = g_c;
-    arm = decide_arm(ctx, key, cond, NULL, -1, restartable, nonforking, real, refined, &forked, site);
+    arm = decide_arm(ctx, key, cond, restartable, nonforking, real, refined, &forked, site);
     /* Whether that fork was taken over a subject this flow had already proved (see the counter). Raised here,
        the one line holding both `forked` (decide_arm's answer) and `src` (the subject's source as concolic_cmp
        read it); the pin consulted is from an earlier branch, since this branch's `concolic_pin` is below. */
@@ -2766,22 +2594,13 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
                "be a permutation of the completions, and a repeat leaves one of them with no question and one "
                "flow standing on a completion nothing eliminated");
         key = outcome_key(over, op, c);
-        /* A NULL key is uncertainty, decided exactly as decide_branch decides it. An absent identity bottoms out
-           at an Object or Symbol (`operand_kind` classifies it CONCOLIC_LIT_NONE, whose identity would be its
-           address, and concolic_ident_compose propagates absence), which literal_ident and
-           concolic_key_read_hook declare correct. It costs forks, never the arm: both completions stay, no
-           constraint or slot is recorded, and dec_fork_here files the sibling under FORK_ROW_SITE.
-           Named residual. Not covered: a second ask about the same operand and operation re-forks rather than
-           being refined; a replay re-reaching this completion takes its code-site slot. Next diff builds: a
-           spellable identity for an ordinary object from program facts (JS_CreationName pairs a site with the
-           creating flow's mint ordinal, but its site is a bytecode body locator, which an ordinary object lacks).
-           How its absence would show: a large FORK_ROW_SITE row in `_forkAt` with no predicate row beside it. */
+        /* A NULL key is decided exactly as decide_branch decides it: decide_arm's keyless arm. */
         /* Not restartable: an outcome ask comes from a C body mid-algorithm, so the sibling's resume point can only
            be the step driver's snapshot of the machine. No non-forking arm: a session that does not fork installs
            no outcome hook, and an unknown reaching the driver there crashes at the ask, so
            SOLVER_NO_NONFORKING_ARM makes reaching here in such a session crash naming the question. */
         slot = g_c;
-        arm = decide_arm(ctx, key, over, op, c, 0, SOLVER_NO_NONFORKING_ARM, real_arm, -1, &forked, site);
+        arm = decide_arm(ctx, key, over, 0, SOLVER_NO_NONFORKING_ARM, real_arm, -1, &forked, site);
         free(key);
         /* The arm this flow ends on, against the machine's declaration, as decide_branch does, before the forked
            bit (a message to the driver, not part of the arm) is composed. Only i == 0 can fire it. */

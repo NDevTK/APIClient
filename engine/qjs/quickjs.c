@@ -93358,9 +93358,9 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
            own slot and not a new id — and it must not leave two agent_state rows against one mint, because
            core/platform.c's identity counts declarations against the allocator and would then report a mint
            nobody made. The other seventeen are new ids, exactly as the seven above were.
-         HOW ITS ABSENCE WOULD SHOW: a fork census whose heavy `~?[…]` site rows are computed property reads
-           on a CSS RULE — a page walking `cssRules` and reading a property off a rule object — where the
-           same rows for a style declaration or a stylesheet now carry a name.
+         How its absence would show: decide_arm's keyless DFAIL at a computed property read on a CSS RULE — a
+           page walking `cssRules` and reading a property off a rule object — where the same read on a style
+           declaration or a stylesheet carries a name.
        THE PRECEDENT IS IN THIS TREE AND ITS REGISTRY CALL IS THE ONE THING NOT TO COPY FROM IT:
        core/timing/user_timing.c mints `PerformanceMark` and `PerformanceMeasure` as plain classes for exactly
        this purpose — no object wears either — so those two answer `%PerformanceMark.prototype%` CORRECTLY

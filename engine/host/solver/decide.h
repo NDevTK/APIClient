@@ -198,48 +198,23 @@ int  decide_cursor(void);
    answer, a message from one arm of a sender's branch, a drive of a function the page never called are three
    different things and one row for all three describes none of them — and never a fabricated predicate key,
    which would merge with a real one the moment a predicate spelled the same way.
-   THE THREE ARE COUNTED IN SEPARATE TABLES AND RENDERED IN ONE OBJECT, because only one of them is not a
+   The two are counted in separate tables and rendered in one object, because only one of them is not a
    page's to enlarge: a mechanism row is prose written at a call site in this tree, so that population is
    enumerable where it is authored and is counted EXACTLY, while a constraint key is the document's and is what
    a fixed census must choose among. Sharing one table would spend its scarce slots on rows that were never at
    risk and would let the heaviest mechanism — one that fires on every orphan drive outweighs every individual
    branch beneath it — evict the predicates the census exists to name. A consumer that wants "which PREDICATE"
    rather than "which fork site" partitions the object by the same rule fork_key_count asserts: a constraint
-   key opens on concolic_ident_compose's decimal length prefix, a mechanism row on `(`, an UNNAMED FORK SITE on
-   the `~` this file writes in front of it, and the census's own bound members on `_`. THE OVERFLOW ROWS ARE
-   MATCHED BY NAME BEFORE THAT TEST AND NEVER BY IT — they are prose, so they open on `(` exactly as a
-   mechanism does, and they are the opposite kind of thing: a mechanism row NAMES a site this tree wrote, an
+   key opens on concolic_ident_compose's decimal length prefix, a mechanism row on `(`, and the census's own
+   bound member on `_`. The overflow row is matched by name before that test and never by it — it is prose, so
+   it opens on `(` exactly as a mechanism does, and it is the opposite kind of thing: a mechanism row NAMES a site this tree wrote, an
    overflow row is the mass of the sites its table CANNOT name. Splitting on the byte first and subtracting
    after files the largest thing in the object under the population that is exact by construction, which is the
    argmax reading inverted rather than approximated.
 
-   AND THE THIRD POPULATION IS EVERY FORK THAT ASKED NOTHING THIS ENGINE COULD SPELL, WHICH USED TO BE ONE ROW.
-   BOTH key spellers answer NULL for a value whose identity concolic.c cannot spell — decide_key at a bytecode
-   branch and outcome_key at a native operation's completion — and every route to that NULL bottoms out in one
-   classification: an Object or a Symbol operand THAT NO REGISTRY NAMES, whose only name would be its ADDRESS —
-   which does not survive the park a resumed flow replays through — after which concolic_ident_compose makes
-   everything derived from it unspellable too. An INTRINSIC is not in that population: it is a singleton of its
-   realm, so JS_IntrinsicName names it by the slot it occupies and a branch over it composes a real key. What
-   is left here is the PAGE-CREATED object, which needs its creation site AND the creating flow's count of
-   prior creations there. Such a branch, and such an outcome walk, keeps BOTH arms and records no constraint;
-   its replay slot is keyed by its code site (decide.c's dec_site_hash). One hand-written row for all of it
-   would name an action with no object, in the one table whose whole job is to say WHERE, and it can be the
-   largest thing in the object.
-   ITS KEY IS THE VALUE'S OWN DISPLAY SHAPE AND IT ANSWERS "WHERE", NEVER "WHAT". A shape is always present
-   (the mint copies `{}` for a value handed none), it is composed from PROGRAM FACTS and carries no address —
-   so it names the same thing on the flow that minted it, on the flow that resumes it from the cold tier and in
-   the next session, which is the property an ordinal over a mutable set and a raw pc both lack — and it
-   renders `?` at exactly the operand whose identity went absent, so a row merges precisely what this engine
-   cannot tell apart. It is NEVER a constraint key: filing a shape there would let one flow's `a[x]` decide
-   another flow's `b[x]`, and concolic.c prices that in one line beside the field itself: "Absence costs
-   forks; a wrong identity costs the arm." The replay slot is keyed by the branch's code site and this shape
-   together, which claims no predicate: it records which arm the schedule took at a code location.
-   READING IT: these rows are floors on their own admitted table, with their own overflow row and their own
-   bound, because Space-Saving's guarantee is about the table that did the evicting and one number over two
-   tables would answer each table's question with the other's fact. A large site row is a statement about which
-   EXPRESSION FORM the frontier is growing at — a dynamic key read on an ordinary object, a derivation over
-   one, a comparison between two — and never about which branch: two textually different branches over the
-   same expression form are ONE row here, by construction and on purpose.
+   A fork that asked nothing this engine could spell has no row: a question with no key forks nowhere
+   (decide.c's decide_arm crashes there in a dev build and takes the example's arm in release).
+
    READ THE COUNTS AS ARRIVALS, NOT AS PRODUCTION. Each row is how many flows REACHED that site, and every
    fork upstream doubles what reaches everything below it, so a program with k independent gates in sequence
    produces rows in a geometric series and the LAST site in program order is always the largest. A biggest row
@@ -315,11 +290,8 @@ long  decide_fork_total(void);
  * every one of them published `resumed`/`resumedSegs`/`resumedFlows`/`resumedCands` IDENTICAL to a session that
  * replayed every arm. Those four say what the DOCUMENT HELD; these three say what the REPLAY DID WITH IT.
  *
- * SCOPE: every slot a replay consumes carries a question a later run can re-ask — a predicate's hash, or for
- * a branch with no spellable question its code site and subject shape (decide.c's dec_site_hash), and
- * dec_append refuses a slot with neither. The one population a hit can miscount is decide.c's site-slot
- * residual: one code site with one subject shape met in swapped order across occurrences agrees with itself.
- * That is the one property of this ledger that cannot be checked off the emitted numbers.
+ * SCOPE: every slot a replay consumes carries a question a later run can re-ask — a predicate's hash or an
+ * arrival's — and dec_append refuses a slot with neither; a question with no key records no slot.
  * KIND: all three are LIFETIME COUNTS over the SESSION, released with it (decide_free), monotone within one,
  * and therefore differenceable between two samples of ONE session — unlike the `stepUnits` GAUGE beside them
  * in the same census, which states who is standing in an arm at the instant it is taken.
@@ -400,17 +372,14 @@ void decide_fork_observation_stats(long *total, long *observed, long *unobserved
  * no member is minted, nothing is explored twice), REPLAYED from a recorded slot (`replayHits`), or NEW (a fork,
  * counted per predicate by the `_forkAt` census, or dec_answer_here's declared answer). The last two were
  * published and the FIRST was counted nowhere, so the question every naming diff in this engine exists to move
- * — how much did giving this operand an identity collapse — had no reading on any document. fork_site_name's
- * banner states the converse falsifier it can offer without these rows and states why it is not enough: a named
- * repeat is REFINED and not REPLAYED, so `replayHits` moves by ONE per collapsed fork whatever the repeat count
- * is, while the re-asks the name actually paid for are this pair's numerator.
+ * — how much did giving this operand an identity collapse — had no reading on any document. A named repeat is
+ * REFINED and not REPLAYED, so `replayHits` moves by ONE per collapsed fork whatever the repeat count is, while
+ * the re-asks the name actually paid for are this pair's numerator.
  *
  * `asked` IS A REACHABILITY WITNESS AND NOT A SECOND OUTCOME, on the idiom flow.h's FlowKeyChecks states for its
  * `armed` row. `refined` at 0 has two readings and they take OPPOSITE work: no branch was
- * ever re-asked inside one flow's constraint, or NO SPELLABLE QUESTION WAS REACHED AT ALL. The second is not
- * the exotic case — it is the state fork_site_name's residual is entirely about, and the population it measures
- * was 26.9-37.2% of all forks on the one real document anybody has pooled — so a bare `refined` would read as a
- * finding about refinement on exactly the runs where it is a finding about SPELLING.
+ * ever re-asked inside one flow's constraint, or no spellable question was reached at all, so a bare `refined`
+ * would read as a finding about refinement on runs where it is a finding about SPELLING.
  *
  * KIND: both are LIFETIME COUNTS over the SESSION, released with it (decide_free), monotone within one, and
  * therefore differenceable between two samples of ONE session.
@@ -432,7 +401,7 @@ void decide_fork_observation_stats(long *total, long *observed, long *unobserved
  *
  * NAMED RESIDUAL — WHAT IS NOT COVERED: WHICH predicate was refined. `asked` and `refined` are session totals,
  * so a document whose `branchRefined` is large says that naming paid and not WHERE, while the `_forkAt` census
- * beside them says exactly where a fork happened, per predicate and per unnamed site. A run in which one named
+ * beside them says exactly where a fork happened, per predicate. A run in which one named
  * operand collapses a thousand repeats and a second re-forks at every reach reads identically to one in which
  * both half-collapse. WHAT THE NEXT DIFF BUILDS: a refinement count per constraint key, filed through
  * fork_key_count's own Space-Saving table under a THIRD namespace byte (the two it already partitions are
@@ -530,11 +499,9 @@ void  decide_history_name(uint64_t *identity, int *ordinal);
    arrival belongs past the record). One owed behind the cursor (passed over for a later question) is due, not
    ahead, and so is one with only slots over a source the running candidate delivers between the cursor and that
    point, which no question reaches.
-   `lead` is the predicate the arrival's own step asks before its completion (JS_UNDEFINED for none), and
-   `lead_site` the site that step's ask passes to solver_decide_at: the slot that ask records first at the cursor
-   belongs to the arrival and does not stand before it. The step's state must be the ask's, since a question with
-   no spellable predicate is keyed by the page code standing and that site (decide.c's dec_site_hash). */
-int   decide_completion_ahead(JSContext *ctx, const char *why, JSValueConst lead, const char *lead_site);
+   `lead` is the predicate the arrival's own step asks before its completion (JS_UNDEFINED for none): the slot
+   that ask records first at the cursor belongs to the arrival and does not stand before it. */
+int   decide_completion_ahead(const char *why, JSValueConst lead);
 /* The same question of an arrival this flow can name (`why` and `what`, decide_arrival_landed's key). */
 int   decide_arrival_ahead(const char *why, uint64_t what);
 /* The same question of that arrival's sibling arm alone (arm 1), the slot decide_arrival_taken consumes: a slot of

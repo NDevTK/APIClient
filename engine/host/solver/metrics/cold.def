@@ -288,8 +288,8 @@ METRIC(replay_contradicted, "replayContradicted", LIFETIME, "divergence", AGENT,
 /* The third of decide_arm's three arms. A spellable decision is refined (no slot, no member),
    replayed (`replayHits`) or new (`_forkAt`'s predicate rows). The unit is decisions, not
    `replayHits`' arms, so the two ledgers may not be summed. `branchAsked` is the reachability
-   witness: zero `branchRefined` beside zero `branchAsked` is no spellable question reached
-   (decide.c's fork_site_name residual). Read as a fraction or not at all. */
+   witness: zero `branchRefined` beside zero `branchAsked` is no spellable question reached.
+   Read as a fraction or not at all. */
 METRIC(branch_asked, "branchAsked", LIFETIME, "decision", AGENT, "solver/decide.c", INT)
 METRIC(branch_refined, "branchRefined", LIFETIME, "decision", AGENT, "solver/decide.c", INT)
 /* …and of the new decisions, how many forked over a subject this flow had already proved. The two

@@ -277,9 +277,9 @@ function retiredReading(c) {
    are the reading and a list of every row is not. `{}` is the positive statement that nothing forked.
    Rows are classified by solver/decide.c's own rule, which it asserts at `fork_key_count` and in
    `decide_fork_json`: a constraint key opens on concolic_ident_compose's decimal length prefix, a mechanism
-   row on `(`, an unnamed fork site on `~`, and the census's own bounds on `_`. Any other first byte throws.
-   The two overflow rows are matched by name before that test, because they are prose opening on `(` like a
-   mechanism row and are the opposite thing: the mass of the sites a fixed-size table cannot name.
+   row on `(`, and the census's own bound on `_`. Any other first byte throws. The overflow row is matched by
+   name before that test, because it is prose opening on `(` like a mechanism row and is the opposite thing:
+   the mass of the sites a fixed-size table cannot name.
    A mechanism row (an orphan drive, for one) is this tree's own call site, counted exactly, and is not a
    predicate even when it leads. Whether an excluded site could outrank the largest named predicate is
    answered by the bound decide.c emits (Space-Saving's: the most any absent site can have taken).
@@ -289,9 +289,8 @@ function forkReading(t) {
   const keys = Object.keys(t);
   if (!keys.length) return `forks: NONE — not one predicate of this document ever split a flow`;
   const over = forkOverflowKey(), lightest = forkLightestKey();
-  const siteOver = forkSiteOverflowKey(), siteLightest = forkSiteLightestKey();
-  const mech = [], pred = [], site = [];
-  let spill = 0, bound = null, siteSpill = 0, siteBound = null;
+  const mech = [], pred = [];
+  let spill = 0, bound = null;
   for (const k of keys) {
     const v = t[k];
         /* A row is at least 1 and a bound may be 0 (solver/decide.c's `fork_rows_sane`): a row is claimed by an
@@ -300,45 +299,32 @@ function forkReading(t) {
       throw new Error(`[stages] the @FORKAT census carries ${JSON.stringify(v)} under ${JSON.stringify(k)} — ` +
                       `a row of it is a count of forks and is at least 1 (solver/decide.c's fork_rows_sane: a ` +
                       `row is claimed by an arrival and only grows, so ZERO is not a state that table can be ` +
-                      `in and absence is its only way of saying "not seen"), and each of its two bound ` +
-                      `members is a non-negative integer. Anything else is that composer having lost the row rather than a ` +
+                      `in and absence is its only way of saying "not seen"), and its bound ` +
+                      `member is a non-negative integer. Anything else is that composer having lost the row rather than a ` +
                       `table with a strange shape, and every percentage taken off it would be a reading of ` +
                       `that loss.`);
-        /* Both overflow rows are matched by name before any byte test (solver/decide.h's rule), since each opens
-       on `(` like a mechanism row. */
+        /* The overflow row is matched by name before any byte test (solver/decide.h's rule), since it opens on
+       `(` like a mechanism row. */
     if (k === over) { spill = v; continue; }
-    if (k === siteOver) { siteSpill = v; continue; }
     if (k.startsWith("_")) {
-      if (k !== lightest && k !== siteLightest)
+      if (k !== lightest)
         throw new Error(`[stages] the @FORKAT census carries an unknown member ${JSON.stringify(k)} — the ` +
                         `leading \`_\` is how solver/decide.c marks what is NOT a row, and this reader knows ` +
-                        `exactly two of those (one bound per admitted table). A member it cannot name is ` +
+                        `exactly one of those (the predicate table's bound). A member it cannot name is ` +
                         `either summed into the forks as mass no fork produced or silently dropped out of a ` +
                         `partition it is supposed to close, so it stops here instead.`);
-      if (k === lightest) bound = v; else siteBound = v;
+      bound = v;
       continue;
     }
     if (k.startsWith("(")) { mech.push(k); continue; }
     if (k[0] >= "0" && k[0] <= "9") { pred.push(k); continue; }
-        /* An unnamed fork site: a fork that asked nothing this engine could spell, named by the value's display
-       shape. solver/decide.c writes the `~` prefix in front of that shape, because a page can spell any first
-       byte. */
-    if (k[0] === "~") { site.push(k); continue; }
     throw new Error(`[stages] the @FORKAT census carries a row ${JSON.stringify(k)} opening on none of its ` +
                     `namespaces — solver/decide.c asserts that a constraint key opens on ` +
-                    `concolic_ident_compose's decimal length prefix, a mechanism row on \`(\`, an unnamed ` +
-                    `fork site on \`~\` and the census's own bounds on \`_\`, and this object is ` +
-                    `partitioned by that byte alone. A fourth spelling is read as whichever of the three ` +
-                    `populations it resembles, which files a mechanism's exact count among the predicate ` +
-                    `floors or a page's shape among rows a document cannot grow.`);
+                    `concolic_ident_compose's decimal length prefix, a mechanism row on \`(\` and the ` +
+                    `census's own bound on \`_\`, and this object is partitioned by that byte alone. A third ` +
+                    `spelling is read as whichever of the two populations it resembles, which files a ` +
+                    `mechanism's exact count among the predicate floors.`);
   }
-  if (siteBound === null && bound !== null)
-    throw new Error(`[stages] the @FORKAT census carries \`${lightest}\` and not \`${siteLightest}\` — ` +
-                    `solver/decide.c emits ONE bound per admitted table and emits both with every object ` +
-                    `that has rows at all. A census carrying one of the pair was written by an engine that ` +
-                    `knew only one admitted table, so its unnamed-fork sites — if it had any — are in no ` +
-                    `namespace this reader can partition and would be summed into whichever population ` +
-                    `their first byte resembles.`);
   if (bound === null)
     throw new Error(`[stages] the @FORKAT census has ${keys.length} row(s) and no \`${lightest}\` member — ` +
                     `solver/decide.c emits that bound with every object that has rows at all, precisely so ` +
@@ -351,15 +337,9 @@ function forkReading(t) {
                     `holds ${spill} — those are one fact stated twice (a spill is an eviction's residue and ` +
                     `an eviction is the only way a key leaves that table), so this census contradicts itself ` +
                     `and neither number separates an EVICTED site from one this document never reached.`);
-  if ((siteBound > 0) !== (siteSpill > 0))
-    throw new Error(`[stages] the @FORKAT census bounds an absent unnamed fork SITE at ${siteBound} while ` +
-                    `that table's overflow row holds ${siteSpill} — one fact stated twice (a spill is an ` +
-                    `eviction's residue and an eviction is the only way a key leaves that table), so this ` +
-                    `census contradicts itself and neither number separates an EVICTED shape from one this ` +
-                    `document never reached.`);
   const sum = (a) => a.reduce((n, k) => n + t[k], 0);
-  const mechSum = sum(mech), predSum = sum(pred), siteSum = sum(site);
-  const total = mechSum + predSum + spill + siteSum + siteSpill;
+  const mechSum = sum(mech), predSum = sum(pred);
+  const total = mechSum + predSum + spill;
     /* A bound with no rows is not a document that never forked (that is `{}`): solver/decide.c emits the member
      only where it counted a fork, and every fork it counts is filed into a row. Refused rather than divided
      by, since every percentage below is over this total. */
@@ -384,15 +364,9 @@ function forkReading(t) {
                     `table and rows are never released, so this pair cannot both be true. Space-Saving's ` +
                     `bound on an excluded site holds over a full table and nothing else, and the reading ` +
                     `below quotes it.`);
-  const siteSlots = forkSiteKeySlots();
-  if (siteSpill > 0 && site.length !== siteSlots)
-    throw new Error(`[stages] the @FORKAT census reports ${siteSpill} unattributable fork(s) at unnamed ` +
-                    `sites with ${site.length} site row(s) in a table of ${siteSlots} — a row is only ever ` +
-                    `displaced out of a FULL table and rows are never released, so this pair cannot both be ` +
-                    `true.`);
   const pct = (v) => Math.round(100 * v / total);
   const top = (a) => (a.length ? a.reduce((x, k) => (t[k] > t[x] ? k : x), a[0]) : null);
-  const tp = top(pred), tm = top(mech), ts = top(site);
+  const tp = top(pred), tm = top(mech);
     /* Sentence one answers which predicate is growing the frontier, out of the predicate population alone. */
   return `forks: ${total} — ` +
     (tp === null
@@ -407,22 +381,7 @@ function forkReading(t) {
         `${pct(t[tm])}% at ${JSON.stringify(tm)}, counted exactly — those rows are this tree's own call sites ` +
         `and not questions the program asked, so a document cannot add one and the largest of them leading ` +
         `is not an answer about a predicate`) +
-        /* Sentence three: an unnamed-site row names where a fork happened (the value's display shape) and not
-       what it asked; both arms were kept and no constraint was recorded. They are floors over their own
-       admitted table. */
-    `. ` + (ts === null
-      ? (siteSum + siteSpill === 0
-          ? `Every fork this document took asked a question this engine could spell`
-          : `${siteSpill} (${pct(siteSpill)}%) forked over a value this engine could not spell and NOT ONE ` +
-            `of those sites is named here`)
-      : `${siteSum + siteSpill} (${pct(siteSum + siteSpill)}%) forked over a value this engine could not ` +
-        `spell — no predicate, no constraint, no replay slot — at ${site.length} named site(s), the largest ` +
-        `${pct(t[ts])}% at ${JSON.stringify(ts)}` +
-        (siteSpill === 0
-          ? `, and that table did not overflow, so every such site this document reached is named`
-          : `, with ${siteSpill} (${pct(siteSpill)}%) the named shapes cannot prove is theirs and no site ` +
-            `it dropped taking more than ${siteBound} fork(s)`)) +
-        /* Sentence four: what the predicate table could not hold, and whether the argmax above is safe to quote.
+        /* Sentence three: what the predicate table could not hold, and whether the argmax above is safe to quote.
        `tp` is non-null on every arm that reads it: a spill proves a full table, and the check above proves a
        full table has its rows. */
     `. ` + (spill === 0
@@ -705,18 +664,6 @@ const forkLightestKey = sourceFact(() =>
                  "can have taken — from the rows by that exact name, and without it that bound is summed into " +
                  "the forks as mass no fork produced and every percentage is taken against the wrong " +
                  "denominator"));
-/* The same pair for the unnamed-fork-site table. A bound is a statement about one table (Space-Saving's
-   guarantee is about the table that did the evicting), so the two tables have two spills and two bounds. */
-const forkSiteOverflowKey = sourceFact(() =>
-  forkCensusName("SITE_OVERFLOW_KEY",
-                 "the @FORKAT reader tells the unnamed-fork-site table's overflow BUCKET from the shapes it " +
-                 "could name by that exact name — it is prose opening on `(` exactly as a mechanism row is, " +
-                 "so without it the mass that table could not attribute is reported as one of this tree's " +
-                 "own call sites"));
-const forkSiteLightestKey = sourceFact(() =>
-  forkCensusName("SITE_LIGHTEST_KEY",
-                 "the @FORKAT reader tells the unnamed-fork-site table's BOUND from the rows by that exact " +
-                 "name, and without it that bound is summed into the forks as mass no fork produced"));
 /* The pull a site's service is counted in (solver/flow.c's FlowSite), read rather than copied. */
 const pullWork = sourceFact(() =>
   hostDefine("solver/engine.h", "ENGINE_PULL_WORK",
@@ -734,11 +681,6 @@ const forkKeySlots = sourceFact(() =>
   hostDefine("solver/decide.c", "DECIDE_FORK_KEYS",
              "the @FORKAT reader checks that a census reporting an eviction is one whose predicate table is " +
              "actually full, which is the condition Space-Saving's bound holds under"));
-const forkSiteKeySlots = sourceFact(() =>
-  hostDefine("solver/decide.c", "DECIDE_SITE_KEYS",
-             "the @FORKAT reader checks that an unnamed-fork-site table reporting an eviction is actually " +
-             "full, which is the condition Space-Saving's bound holds under — the same check the predicate " +
-             "table gets, over its own size"));
 const progressEvery = sourceFact(() =>
   hostDefine("solver/engine.c", "ENGINE_PROGRESS_WORK",
              "hungCauseCensus states its window as an absolute span of engine work and the census cadence is " +
