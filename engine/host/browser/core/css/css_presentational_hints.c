@@ -36,7 +36,7 @@ static void hint_declaration(const char *property, const char *value, CssHintSin
         return;
     }
     for (i = 0; i < n; i++) {
-        char *out = css_shorthand_component(property, value, longhands[i]);
+        char *out = css_shorthand_component(property, value, longhands[i], LXB_CSS_NUMBER_FORM_EXACT);
 
         DCHECKF(out != NULL,
                 "a presentational hint row declares `%s: %s`, which is a shorthand of `%s`, and the shorthand's "

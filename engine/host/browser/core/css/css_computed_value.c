@@ -397,7 +397,7 @@ static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
        than real: see core/css/css_pending_substitution.h, and do not repair it here. */
     if (css_pending_split(cascaded, &shorthand, &original)) {
         sub = css_cv_substitute_for(el, original);
-        out = sub != NULL ? css_shorthand_component(shorthand, sub, name) : NULL;
+        out = sub != NULL ? css_shorthand_component(shorthand, sub, name, LXB_CSS_NUMBER_FORM_EXACT) : NULL;
         free(sub);
         free(shorthand);
         free(cascaded);
@@ -3410,7 +3410,7 @@ static char *computed_content(lxb_dom_element_t *el, char *spec)
     merged.length = cv_content_merge(c->items, c->length, merged.items, owned);
     merged.alt = c->alt;
     merged.alt_length = c->alt_length;
-    out = css_value_parse_serialize(&vp, &merged, LXB_CSS_PROPERTY_CONTENT);
+    out = css_value_parse_serialize(&vp, &merged, LXB_CSS_PROPERTY_CONTENT, LXB_CSS_NUMBER_FORM_CSSOM);
     for (i = 0; i < merged.length; i++)
         if (owned[i]) free(merged.items[i].str.data);
     free(merged.items);
@@ -3465,7 +3465,7 @@ static char *computed_counter_list(lxb_dom_element_t *el, CssPropertyId id, char
                                              : n <= -2147483648.0 ? -2147483648L : (long)n;
         }
     }
-    text = css_value_parse_serialize(&vp, &out, css_property_lexbor_id(id));
+    text = css_value_parse_serialize(&vp, &out, css_property_lexbor_id(id), LXB_CSS_NUMBER_FORM_CSSOM);
     free(out.items);
     css_value_parse_end(&vp);
     free(spec);

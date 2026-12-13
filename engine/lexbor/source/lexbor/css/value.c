@@ -65,18 +65,38 @@ lxb_css_value_serialize(lxb_css_value_type_t type,
 /* CSSOM §6.7.2 "Serializing CSS Values"' <number>, as Chrome 155.0.8059.84 writes every CSS number: printf's
    `%.6g` (six significant digits, an exponent below 1e-4 and from 1e6 on) with no sign on zero, where §6.7.2
    rounds to six decimals and uses no exponent (css16-chrome/num1.html, num2.html and num3.html in the lane
-   scratchpad: 21.34375 is `21.3438`, 1234567 is `1.23457e+06`). The one formatter of a CSS number: the host's
-   css_length_serialize_number writes through it. */
+   scratchpad: 21.34375 is `21.3438`, 1234567 is `1.23457e+06`). That form is what a page reads; the exact form
+   is lexbor_dtoa's round-trip digits, which parse back to `num` itself, for text the engine carries a value in
+   and parses again (Chrome keeps the double: `height: 10.015625px` reads `10.0156px` and lays out 10.015625px). */
 size_t
-lxb_css_value_number_to_data(double num, lxb_char_t *buf, size_t len)
+lxb_css_value_number_to_data(double num, lxb_css_number_form_t form, lxb_char_t *buf, size_t len)
 {
     int n;
 
-    DCHECK(len >= 16, "a CSS number was serialized into a buffer narrower than `%.6g`'s widest form");
+    DCHECK(len >= 32, "a CSS number was serialized into a buffer narrower than its widest form");
+    if (form == LXB_CSS_NUMBER_FORM_EXACT) {
+        DCHECK(isfinite(num), "a number that is not finite reached the exact CSS number form");
+        return lexbor_conv_float_to_data(num == 0.0 ? 0.0 : num, buf, len);
+    }
+    DCHECK(form == LXB_CSS_NUMBER_FORM_CSSOM, "a CSS number was asked for in a form that is not one");
     n = snprintf((char *) buf, len, "%.6g", num == 0.0 ? 0.0 : num);
-    CHECK(n > 0 && (size_t) n < len, "a finite double's `%.6g` form did not fit 16 bytes");
+    CHECK(n > 0 && (size_t) n < len, "a finite double's `%.6g` form did not fit 32 bytes");
 
     return (size_t) n;
+}
+
+lxb_status_t
+lxb_css_number_exact_cb(const lxb_char_t *data, size_t len, void *ctx)
+{
+    const lxb_css_number_exact_sink_t *sink = ctx;
+
+    return sink->cb(data, len, sink->ctx);
+}
+
+lxb_css_number_form_t
+lxb_css_number_form_of(lexbor_serialize_cb_f cb)
+{
+    return cb == lxb_css_number_exact_cb ? LXB_CSS_NUMBER_FORM_EXACT : LXB_CSS_NUMBER_FORM_CSSOM;
 }
 
 lxb_status_t
@@ -89,7 +109,7 @@ lxb_css_value_percentage_sr(const lxb_css_value_percentage_t *percent,
 
     static const lexbor_str_t str_per = lexbor_str("%");
 
-    length = lxb_css_value_number_to_data(percent->num, buf, sizeof(buf));
+    length = lxb_css_value_number_to_data(percent->num, lxb_css_number_form_of(cb), buf, sizeof(buf));
 
     lexbor_serialize_write(cb, buf, length, ctx, status);
     lexbor_serialize_write(cb, str_per.data, str_per.length, ctx, status);
@@ -106,7 +126,7 @@ lxb_css_value_length_sr(const lxb_css_value_length_t *len,
     lxb_status_t status;
     const lxb_css_data_t *unit;
 
-    length = lxb_css_value_number_to_data(len->num, buf, sizeof(buf));
+    length = lxb_css_value_number_to_data(len->num, lxb_css_number_form_of(cb), buf, sizeof(buf));
 
     lexbor_serialize_write(cb, buf, length, ctx, status);
 
@@ -132,7 +152,7 @@ lxb_css_value_number_sr(const lxb_css_value_number_t *number,
     lxb_char_t buf[128];
     lxb_status_t status;
 
-    length = lxb_css_value_number_to_data(number->num, buf, sizeof(buf));
+    length = lxb_css_value_number_to_data(number->num, lxb_css_number_form_of(cb), buf, sizeof(buf));
 
     lexbor_serialize_write(cb, buf, length, ctx, status);
 
@@ -345,7 +365,7 @@ lxb_css_value_angle_sr(const lxb_css_value_angle_t *angle,
     lxb_status_t status;
     const lxb_css_data_t *data;
 
-    length = lxb_css_value_number_to_data(angle->num, buf, sizeof(buf));
+    length = lxb_css_value_number_to_data(angle->num, lxb_css_number_form_of(cb), buf, sizeof(buf));
 
     lexbor_serialize_write(cb, buf, length, ctx, status);
 

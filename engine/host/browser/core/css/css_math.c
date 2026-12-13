@@ -1023,8 +1023,10 @@ void css_math_free(void)
 }
 
 typedef struct {
-    char  *p;
-    size_t n, cap;
+    char                 *p;
+    size_t               n, cap;
+    /* The form its numbers are written in; zero-initialized, it is CSSOM's. */
+    lxb_css_number_form_t form;
 } MthBuf;
 
 static void mth_buf_put(MthBuf *b, const char *s, size_t n)
@@ -1305,7 +1307,7 @@ static void mth_ser_number(MthBuf *b, double v, const char *unit)
         }
         return;
     }
-    t = css_length_serialize_number(v, unit);
+    t = css_length_serialize_number_in(v, unit, b->form);
     mth_buf_puts(b, t);
     free(t);
 }
@@ -1359,7 +1361,7 @@ static void mth_ser_sum_terms(MthBuf *b, MthTerm *t, unsigned n)
 
 static void mth_ser_stripped(MthBuf *b, const MthVal *v)
 {
-    MthBuf in = { NULL, 0, 0 };
+    MthBuf in = { NULL, 0, 0, b->form };
 
     mth_ser(&in, v);
     if (in.n >= 2 && in.p[0] == '(' && in.p[in.n - 1] == ')') mth_buf_put(b, in.p + 1, in.n - 2);
@@ -1459,9 +1461,9 @@ static void mth_ser(MthBuf *b, const MthVal *v)
 
 /* §10.13's serialize a math function whose root is `root`: a function node writes its own name, and any other
    root — a calc-operator node, or a numeric value in a specified value — writes `calc(`. */
-static char *mth_ser_root(const MthVal *root)
+static char *mth_ser_root(const MthVal *root, lxb_css_number_form_t form)
 {
-    MthBuf b = { NULL, 0, 0 };
+    MthBuf b = { NULL, 0, 0, form };
 
     if (root->node != NULL && root->node->op == MTH_NODE_FUNCTION) {
         mth_ser(&b, root);
@@ -1480,7 +1482,7 @@ char *css_math_tree_serialize(const CssMathTree *tree)
     DCHECK(tree != NULL, "a calculation tree was serialized that does not exist");
     root = mth_val(tree->type, 0.0);
     root.node = (struct CssMathTree *)tree;
-    return mth_ser_root(&root);
+    return mth_ser_root(&root, LXB_CSS_NUMBER_FORM_CSSOM);
 }
 
 /* ---- the three public questions -------------------------------------------------------------------------- */
@@ -1489,10 +1491,10 @@ char *css_math_tree_serialize(const CssMathTree *tree)
    (§10.9.1), answered at the rung `gate` names; then, where `res` is given, §10.10.1 simplified. The syntax
    rung's answer does not depend on `want`: §10.9's algebra is total over failure, so no type stops the parse. */
 static bool mth_tree(const lxb_css_math_node_t *root, const CssMathResolver *res, lxb_css_math_production_t want,
-                     MthGate gate, CssMathValue *out, char **specified);
+                     MthGate gate, CssMathValue *out, char **specified, lxb_css_number_form_t form);
 
 static bool mth_top(const char *text, size_t len, const CssMathResolver *res, lxb_css_math_production_t want,
-                    MthGate gate, CssMathValue *out, char **specified)
+                    MthGate gate, CssMathValue *out, char **specified, lxb_css_number_form_t form)
 {
     CssValueParse vp;
     lxb_css_math_node_t *root = NULL;
@@ -1512,14 +1514,14 @@ static bool mth_top(const char *text, size_t len, const CssMathResolver *res, lx
     lxb_css_parser_memory_set(vp.parser, NULL);
     CHECK(status == LXB_STATUS_OK, "css math: lexbor's math function parse failed as a run (memory, stage or "
                                    "arguments), which is not text that is no math function");
-    if (root != NULL) ok = mth_tree(root, res, want, gate, out, specified);
+    if (root != NULL) ok = mth_tree(root, res, want, gate, out, specified, form);
     css_value_parse_end(&vp);
     return ok;
 }
 
 /* mth_top's answer for the calculation tree `root` lexbor already parsed. */
 static bool mth_tree(const lxb_css_math_node_t *root, const CssMathResolver *res, lxb_css_math_production_t want,
-                     MthGate gate, CssMathValue *out, char **specified)
+                     MthGate gate, CssMathValue *out, char **specified, lxb_css_number_form_t form)
 {
     Mth m = { res, NULL, specified != NULL };
     MthVal v;
@@ -1536,7 +1538,7 @@ static bool mth_tree(const lxb_css_math_node_t *root, const CssMathResolver *res
     if (specified == NULL && (res == NULL || out == NULL)) goto done;
     v = mth_simplify(&m, root);
     if (specified != NULL) {
-        *specified = mth_ser_root(&v);
+        *specified = mth_ser_root(&v, form);
         goto done;
     }
     DCHECK(!v.live, "a math function's top-level value carries a block its function node was meant to absorb");
@@ -1594,7 +1596,7 @@ done:
 
 bool css_math_matches(const char *text, size_t len, lxb_css_math_production_t want)
 {
-    return mth_top(text, len, NULL, want, MTH_GATE_PRODUCTION, NULL, NULL);
+    return mth_top(text, len, NULL, want, MTH_GATE_PRODUCTION, NULL, NULL, LXB_CSS_NUMBER_FORM_CSSOM);
 }
 
 bool css_math_is_valid_function(const char *text, size_t len)
@@ -1608,14 +1610,16 @@ bool css_math_is_valid_function(const char *text, size_t len)
        it, and `calc(25% + 10deg)` is INVALID under it and valid in a position that states an
        `<angle-percentage>`. A caller that knows the position asks `css_math_matches` for it instead, and gets
        §10.9's last rule read against that position rather than against this one. */
-    return mth_top(text, len, NULL, LXB_CSS_MATH_PRODUCTION_NUMBER, MTH_GATE_VALID, NULL, NULL);
+    return mth_top(text, len, NULL, LXB_CSS_MATH_PRODUCTION_NUMBER, MTH_GATE_VALID, NULL, NULL,
+                   LXB_CSS_NUMBER_FORM_CSSOM);
 }
 
 bool css_math_is_lone_function(const char *text, size_t len)
 {
     /* The answer does not depend on the context named: §10.9's algebra is total over failure, so no type stops
        lexbor's parse. `<number>`'s context is the one whose percentages resolve against nothing. */
-    return mth_top(text, len, NULL, LXB_CSS_MATH_PRODUCTION_NUMBER, MTH_GATE_SYNTAX, NULL, NULL);
+    return mth_top(text, len, NULL, LXB_CSS_MATH_PRODUCTION_NUMBER, MTH_GATE_SYNTAX, NULL, NULL,
+                   LXB_CSS_NUMBER_FORM_CSSOM);
 }
 
 bool css_math_eval(const char *text, size_t len, const CssMathResolver *res, lxb_css_math_production_t want,
@@ -1625,7 +1629,7 @@ bool css_math_eval(const char *text, size_t len, const CssMathResolver *res, lxb
            "a math function was evaluated with no resolver or nowhere to write the result — the TYPE question "
            "needs neither and is `css_math_matches`, so an absent one here is a caller that meant to ask that "
            "one instead");
-    return mth_top(text, len, res, want, MTH_GATE_PRODUCTION, out, NULL);
+    return mth_top(text, len, res, want, MTH_GATE_PRODUCTION, out, NULL, LXB_CSS_NUMBER_FORM_CSSOM);
 }
 
 static CssPx mth_specified_length(void *ctx, double n, const char *unit, size_t unit_len)
@@ -1641,13 +1645,14 @@ bool css_math_eval_tree(const lxb_css_math_node_t *root, const CssMathResolver *
 {
     DCHECK(root != NULL && res != NULL && out != NULL,
            "a calculation tree was evaluated with no tree, no resolver or nowhere to write the result");
-    return mth_tree(root, res, want, MTH_GATE_PRODUCTION, out, NULL);
+    return mth_tree(root, res, want, MTH_GATE_PRODUCTION, out, NULL, LXB_CSS_NUMBER_FORM_CSSOM);
 }
 
-char *css_math_specified_serialize(const char *text, size_t len, lxb_css_math_production_t want)
+char *css_math_specified_serialize(const char *text, size_t len, lxb_css_math_production_t want,
+                                   lxb_css_number_form_t form)
 {
     CssMathResolver res = { mth_specified_length, NULL, NULL };
     char *s = NULL;
 
-    return mth_top(text, len, &res, want, MTH_GATE_PRODUCTION, NULL, &s) ? s : NULL;
+    return mth_top(text, len, &res, want, MTH_GATE_PRODUCTION, NULL, &s, form) ? s : NULL;
 }

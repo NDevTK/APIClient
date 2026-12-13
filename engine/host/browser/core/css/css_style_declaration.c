@@ -368,13 +368,17 @@ static char *cssd_decl_name(const lxb_css_rule_declaration_t *d)
    and `border-*-style` spellings — is the RAW TOKEN STREAM with the whitespace tokens in it. `border-top-
    style: solid ;` would otherwise reach its grammar as "solid " and match no keyword in it, and the failure
    would be a silent initial value rather than a crash. Leading whitespace is already gone: the parser consumes
-   it between the colon and the first value token. OWNED. */
-static char *cssd_decl_value(const lxb_css_rule_declaration_t *d)
+   it between the colon and the first value token. Numbers a registry row types are written in `form`. OWNED. */
+static char *cssd_decl_value(const lxb_css_rule_declaration_t *d, lxb_css_number_form_t form)
 {
     CssBuf b = { 0 };
+    lxb_css_number_exact_sink_t exact = { css_buf_cb, &b };
     size_t n;
 
-    lxb_css_property_serialize(d->u.user, d->type, css_buf_cb, &b);
+    if (form == LXB_CSS_NUMBER_FORM_EXACT)
+        lxb_css_property_serialize(d->u.user, d->type, lxb_css_number_exact_cb, &exact);
+    else
+        lxb_css_property_serialize(d->u.user, d->type, css_buf_cb, &b);
     if (!b.s) return NULL;
     for (n = b.n; n > 0 && isspace((unsigned char)b.s[n - 1]); n--) { }
     b.s[n] = '\0';
@@ -493,7 +497,15 @@ typedef struct { char *name; char *value; bool important; } CssDecl;
    restrictions and why the question belongs to the rule rather than to any reader. This is the one place a
    block's declarations are built, which is why it is asked here and nowhere else, and CSSOM_BLOCK_UNRESTRICTED
    is ZERO so that the `{ 0 }` every collector starts from states it. */
-typedef struct { CssDecl *v; unsigned n, cap; CssomBlockContext context; } CssDecls;
+typedef struct {
+    CssDecl *v;
+    unsigned n, cap;
+    CssomBlockContext context;
+    /* The form of the values' numbers: CSSOM's (zero) for what a page reads, exact for the cascade, which parses a
+       value again and must get back the double declared (Chrome lays out `height: 10.015625px` at 10.015625px
+       and reads it back as `10.0156px`). */
+    lxb_css_number_form_t form;
+} CssDecls;
 
 static void cssd_decls_free(CssDecls *d)
 {
@@ -578,9 +590,9 @@ static lxb_status_t cssd_buf_put(const lxb_char_t *data, size_t len, void *ctx)
 /* css-lists-3 §4.1 and §4.2's counter properties with a math function as an item's <integer>: each such
    function written as css-values-4 §10.13 "Serialization" writes its specified value (`c calc(1 + 2)` is
    `c calc(3)`, `calc(1/0)` is `calc(infinity)`, unrounded: `calc(1.5)` stays, as Chrome 155 serializes them,
-   css16-chrome/ctr2-chrome155.txt in the lane scratchpad), the rest as lexbor's row writes it. Takes and
-   returns ownership of `value`. */
-static char *cssd_counter_specified(const char *name, char *value)
+   css16-chrome/ctr2-chrome155.txt in the lane scratchpad), the rest as lexbor's row writes it, numbers in
+   `form`. Takes and returns ownership of `value`. */
+static char *cssd_counter_specified(const char *name, char *value, lxb_css_number_form_t form)
 {
     CssPropertyId id = css_property_id_of(name);
     const lxb_css_rule_declaration_t *d;
@@ -603,6 +615,7 @@ static char *cssd_counter_specified(const char *name, char *value)
     for (i = 0; i < list->length; i++) {
         char *calc;
         CssdBuf m = { NULL, 0, 0 };
+        lxb_css_number_exact_sink_t exact = { cssd_buf_put, &m };   /* the tree's text is parsed again */
 
         if (i > 0) cssd_buf_put((const lxb_char_t *)" ", 1, &b);
         lxb_css_serialize_identifier(list->items[i].name.data, list->items[i].name.length, cssd_buf_put, &b);
@@ -612,8 +625,8 @@ static char *cssd_counter_specified(const char *name, char *value)
             continue;
         }
         cssd_buf_put((const lxb_char_t *)"", 0, &m);
-        lxb_css_math_serialize(list->items[i].value.math, cssd_buf_put, &m);
-        calc = css_math_specified_serialize(m.s, m.len, LXB_CSS_MATH_PRODUCTION_NUMBER);
+        lxb_css_math_serialize(list->items[i].value.math, lxb_css_number_exact_cb, &exact);
+        calc = css_math_specified_serialize(m.s, m.len, LXB_CSS_MATH_PRODUCTION_NUMBER, form);
         DCHECKF(calc != NULL, "`%s: %s`: an <integer> math function lexbor typed does not serialize as one", name,
                 value);
         cssd_buf_put((const lxb_char_t *)(calc != NULL ? calc : m.s), strlen(calc != NULL ? calc : m.s), &b);
@@ -628,12 +641,13 @@ static char *cssd_counter_specified(const char *name, char *value)
 /* SVG 2's stroke-dasharray with a math function as an item: each such item written as css-values-4 §10.13
    "Serialization" writes its specified value (`calc(1px + 2px)` is `calc(3px)`, `max(3, 4)` is `calc(4)`), the
    list as lexbor's row writes it, items joined by `, `: Chrome 155's specified values (css17-chrome/da1 in the lane
-   scratchpad). Takes and returns ownership of `value`. */
-static char *cssd_dasharray_specified(const char *name, char *value)
+   scratchpad), numbers in `form`. Takes and returns ownership of `value`. */
+static char *cssd_dasharray_specified(const char *name, char *value, lxb_css_number_form_t form)
 {
     const lxb_css_rule_declaration_t *d;
     const lxb_css_property_stroke_dasharray_t *da;
     CssdBuf b = { NULL, 0, 0 };
+    lxb_css_number_exact_sink_t item = { cssd_buf_put, &b };
     CssValueParse vp;
     size_t i;
 
@@ -648,17 +662,21 @@ static char *cssd_dasharray_specified(const char *name, char *value)
     cssd_buf_put((const lxb_char_t *)"", 0, &b);
     for (i = 0; i < da->length; i++) {
         CssdBuf m = { NULL, 0, 0 };
+        lxb_css_number_exact_sink_t exact = { cssd_buf_put, &m };   /* the tree's text is parsed again */
         char *calc;
 
         if (i > 0) cssd_buf_put((const lxb_char_t *)", ", 2, &b);
         if (da->items[i].type != LXB_CSS_VALUE__MATH) {
-            lxb_css_value_number_length_percentage_type_sr(&da->items[i], cssd_buf_put, &b);
+            if (form == LXB_CSS_NUMBER_FORM_EXACT)
+                lxb_css_value_number_length_percentage_type_sr(&da->items[i], lxb_css_number_exact_cb, &item);
+            else
+                lxb_css_value_number_length_percentage_type_sr(&da->items[i], cssd_buf_put, &b);
             continue;
         }
         cssd_buf_put((const lxb_char_t *)"", 0, &m);
-        lxb_css_math_serialize(da->items[i].u.math, cssd_buf_put, &m);
-        calc = css_math_specified_serialize(m.s, m.len, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE);
-        if (calc == NULL) calc = css_math_specified_serialize(m.s, m.len, LXB_CSS_MATH_PRODUCTION_NUMBER);
+        lxb_css_math_serialize(da->items[i].u.math, lxb_css_number_exact_cb, &exact);
+        calc = css_math_specified_serialize(m.s, m.len, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE, form);
+        if (calc == NULL) calc = css_math_specified_serialize(m.s, m.len, LXB_CSS_MATH_PRODUCTION_NUMBER, form);
         DCHECKF(calc != NULL, "`%s: %s`: a dash item math function lexbor typed serializes as neither a "
                 "<length-percentage> nor a <number>", name, value);
         cssd_buf_put((const lxb_char_t *)(calc != NULL ? calc : m.s), strlen(calc != NULL ? calc : m.s), &b);
@@ -672,8 +690,8 @@ static char *cssd_dasharray_specified(const char *name, char *value)
 
 /* A lone math function's value under a property this engine types, as css-values-4 §10.13 "Serialization"
    writes its specified value (`calc(50% * 2 - 10px)` is `calc(100% - 10px)`), in place of the text as
-   written; any other value unchanged. Takes and returns ownership of `value`. */
-static char *cssd_math_specified(const char *name, char *value)
+   written, numbers in `form`; any other value unchanged. Takes and returns ownership of `value`. */
+static char *cssd_math_specified(const char *name, char *value, lxb_css_number_form_t form)
 {
     unsigned prods, p;
     size_t len;
@@ -681,8 +699,8 @@ static char *cssd_math_specified(const char *name, char *value)
     if (value == NULL || (name[0] == '-' && name[1] == '-') || css_pending_is(value) ||
         css_var_references(value))
         return value;
-    value = cssd_counter_specified(name, value);
-    value = cssd_dasharray_specified(name, value);
+    value = cssd_counter_specified(name, value, form);
+    value = cssd_dasharray_specified(name, value, form);
     if (!css_property_numeric_audited(name)) return value;
     len = strlen(value);
     if (!css_math_is_lone_function(value, len)) return value;
@@ -691,7 +709,7 @@ static char *cssd_math_specified(const char *name, char *value)
         char *s;
 
         if ((prods & CSS_NUMERIC_BIT(p)) == 0) continue;
-        s = css_math_specified_serialize(value, len, (lxb_css_math_production_t)p);
+        s = css_math_specified_serialize(value, len, (lxb_css_math_production_t)p, form);
         if (s != NULL) {
             free(value);
             return s;
@@ -764,7 +782,7 @@ static void cssd_decls_collect(CssDecls *d, const char *name, char *value, bool 
                "re-judge in this file — and make it ask this property's own production");
     }
 #endif
-    value = cssd_math_specified(name, value);
+    value = cssd_math_specified(name, value, d->form);
     if (at >= 0) {
         if (d->v[at].important && !important) { free(value); return; }
         cssd_decls_remove_at(d, (unsigned)at);
@@ -1102,9 +1120,15 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
         return;
     }
     /* A shorthand with NO VALUE matches no shorthand's grammar — every one of them names at least one
-       component — so it sets nothing, exactly as an out-of-grammar value does. */
+       component — so it sets nothing, exactly as an out-of-grammar value does.
+       Named residual: the shorthands whose grammar the host owns (`font`, `background`, `animation`,
+       `grid-template`, ...) and css_shorthand_longhand_value write a number they re-spell in CSSOM's six-digit
+       form whatever `d->form` asks, as do a presentational hint's and an `el.style` write's values, which reach
+       the cascade through cssom_parse_a_css_value and the style attribute. The next diff hands those grammars
+       the form. Its absence shows as a box laid out at a length rounded to six significant digits where the
+       page wrote more through one of those routes. */
     for (i = 0; i < n; i++) {
-        values[i] = value ? css_shorthand_component(name, value, lh[i]) : NULL;
+        values[i] = value ? css_shorthand_component(name, value, lh[i], d->form) : NULL;
         if (!values[i]) break;
     }
     if (i < n) {
@@ -1167,7 +1191,7 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
  * that, because the re-judge is asked ABOUT the raw span and there is none to ask about.
  * ON FALSE NEITHER OUT-PARAMETER IS WRITTEN, so a caller cannot free what it never received. */
 static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text, size_t len,
-                           CssomBlockContext context, char **pname, char **pvalue)
+                           CssomBlockContext context, lxb_css_number_form_t form, char **pname, char **pvalue)
 {
     char *name, *value;
 
@@ -1321,7 +1345,7 @@ static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text
         return true;
     }
     if (d->type == LXB_CSS_PROPERTY__UNDEF) {
-        value = cssd_decl_value(d);
+        value = cssd_decl_value(d, form);
         if (value && cssd_undef_is_declaration(name, value)) {
             *pname = name;
             *pvalue = value;
@@ -1332,7 +1356,7 @@ static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text
         return false;
     }
     *pname = name;
-    *pvalue = cssd_decl_value(d);   /* the trimmed value — see its note */
+    *pvalue = cssd_decl_value(d, form);   /* the trimmed value — see its note */
     return true;
 }
 
@@ -1350,7 +1374,7 @@ static size_t cssd_decls_take_one(const lxb_css_rule_t *r, const char *text, siz
 
     if (r->type != LXB_CSS_RULE_DECLARATION) return 0;
     d = lxb_css_rule_declaration(r);
-    if (!cssd_decl_take(d, text, len, out->context, &name, &value)) return 0;
+    if (!cssd_decl_take(d, text, len, out->context, out->form, &name, &value)) return 0;
     taken = strlen(name) + (value ? strlen(value) : 0);
     cssd_decls_collect_declaration(out, name, value, d->important);
     free(name);
@@ -1532,13 +1556,13 @@ static bool cssd_property_important(const CssDecls *d, const char *name)
    its index in the block so two members of a css-logical-1 §4 pair declared in it are ordered against each
    other. The block is parsed once per element. css-cascade-5 §6.1 puts them in the author origin, after every
    style sheet in Order of Appearance and in no explicit layer, and compares their importance before their
-   attached-ness. */
+   attached-ness. Values carry their numbers exactly, as every value the cascade parses again does. */
 static void cssd_inline_collect(lxb_dom_element_t *el, CssCascadedStyle *s, CssLayerOrder *order,
                                 uint32_t seq)
 {
     size_t len = 0;
     const char *text = cssd_inline_text(el, &len);
-    CssDecls d = { 0 };
+    CssDecls d = { .form = LXB_CSS_NUMBER_FORM_EXACT };
     uint32_t j;
 
     cssd_decls_from_text(text, len, &d);
@@ -1937,7 +1961,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                 const CssLayerNode *layer = view->layer[at->rule];
                 lxb_css_selector_specificity_t spec = 0;
                 uint32_t proximity = CSS_SCOPE_PROXIMITY_NONE;
-                CssDecls rd = { 0 };
+                CssDecls rd = { .form = LXB_CSS_NUMBER_FORM_EXACT };
                 uint32_t j;
 
                 DCHECK((r->type == LXB_CSS_RULE_STYLE) == (layer != NULL),
@@ -1985,7 +2009,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                 /* The rule's own §6.6 declarations, expanded to longhands and collapsed to one per property,
                    so every declaration of one rule shares `seq + rule` (css-cascade-5 §6.1's Order of
                    Appearance, and §7.3.6 `revert-rule`'s rule identity) and is ordered within it by its
-                   index. css-logical-1 §4's pair is two names in one such block. */
+                   index. css-logical-1 §4's pair is two names in one such block. Numbers are exact. */
                 cssd_decls_from_list(st->declarations, view->text, strlen(view->text), &rd);
                 for (j = 0; j < rd.n; j++)
                     if (rd.v[j].value)
@@ -4849,7 +4873,8 @@ char *cssom_parse_a_css_value(const char *name, const char *value)
            write does not lose it: `css_rule_set_block_text` re-serializes the whole block through the rule's
            own context afterwards, which is the second of the two moments a restricted block's text is
            DECIDED. */
-        if (!d->important && cssd_decl_take(d, text.s, text.n, CSSOM_BLOCK_UNRESTRICTED, &dname, &dvalue)) {
+        if (!d->important && cssd_decl_take(d, text.s, text.n, CSSOM_BLOCK_UNRESTRICTED, LXB_CSS_NUMBER_FORM_CSSOM,
+                                            &dname, &dvalue)) {
             DCHECK(dname != NULL,
                    "cssd_decl_take answered TRUE with no property name — a declaration this engine holds is "
                    "one whose name §6.6.1's set a CSS declaration compares case-sensitively, so a nameless "
@@ -4882,7 +4907,7 @@ static void cssd_decls_set(CssDecls *d, const char *name, char *value, bool impo
     bool physical = true, move = false;
     unsigned j;
 
-    value = cssd_math_specified(name, value);
+    value = cssd_math_specified(name, value, d->form);
     if (at >= 0) {
         group = css_logical_group_of(name, &physical);
         for (j = (unsigned)at + 1; group != CSS_LOGICAL_GROUP_NONE && j < d->n; j++) {
@@ -4964,7 +4989,7 @@ static void cssd_decls_set_property(CssDecls *d, const char *name, const char *v
         return;
     }
     for (i = 0; i < n; i++) {
-        values[i] = css_shorthand_component(name, parsed, lh[i]);
+        values[i] = css_shorthand_component(name, parsed, lh[i], LXB_CSS_NUMBER_FORM_CSSOM);
         if (!values[i]) break;
     }
     free(parsed);

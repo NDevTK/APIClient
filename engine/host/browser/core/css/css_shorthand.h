@@ -27,11 +27,15 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include <lexbor/css/value.h>   /* lxb_css_number_form_t */
+
 /* The SPECIFIED value that the declaration `shorthand: value` gives to `longhand`. NULL when `shorthand` is not
    one this component expands, when it does not set `longhand`, or when `value` does not match the shorthand's
    grammar — the last is an INVALID declaration, which the cascade drops, and returning NULL is how it is
-   dropped. OWNED: the caller frees. */
-char *css_shorthand_component(const char *shorthand, const char *value, const char *longhand);
+   dropped. A lexbor registry row writes the longhand's numbers in `form` (lexbor/css/value.h). OWNED: the caller
+   frees. */
+char *css_shorthand_component(const char *shorthand, const char *value, const char *longhand,
+                              lxb_css_number_form_t form);
 
 /* Does this component own `longhand`'s OWN value grammar — is it one lexbor's property registry does not carry
    and nothing else has validated? The cascade asks before it takes a declaration's value verbatim, because the

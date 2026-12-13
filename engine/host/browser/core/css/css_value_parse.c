@@ -35,19 +35,44 @@ const lxb_css_rule_declaration_t *css_value_parse(CssValueParse *s, uintptr_t id
     return d;
 }
 
-char *css_value_parse_serialize(CssValueParse *s, const void *style, uintptr_t id)
+/* The serialization's bytes, grown as the registry writes them. */
+typedef struct {
+    char   *s;
+    size_t n, cap;
+} CssVpBuf;
+
+static lxb_status_t css_vp_buf_put(const lxb_char_t *data, size_t len, void *ctx)
 {
-    lexbor_str_t str = { 0 };
-    char *out;
+    CssVpBuf *b = ctx;
+
+    if (b->n + len + 1 > b->cap) {
+        size_t cap = (b->n + len + 1) * 2;
+        char *grown = lexbor_realloc(b->s, cap);
+
+        CHECK(grown != NULL, "css: OOM serializing a value");
+        b->s = grown;
+        b->cap = cap;
+    }
+    memcpy(b->s + b->n, data, len);
+    b->n += len;
+    b->s[b->n] = '\0';
+    return LXB_STATUS_OK;
+}
+
+char *css_value_parse_serialize(CssValueParse *s, const void *style, uintptr_t id, lxb_css_number_form_t form)
+{
+    CssVpBuf b = { NULL, 0, 0 };
+    lxb_css_number_exact_sink_t exact = { css_vp_buf_put, &b };
 
     DCHECK(s != NULL && s->mem != NULL && style != NULL, "a value was serialized outside a session or from none");
-    CHECK(lxb_css_property_serialize_str(style, id, s->mem->mraw, &str) == LXB_STATUS_OK,
+    DCHECK(form == LXB_CSS_NUMBER_FORM_CSSOM || form == LXB_CSS_NUMBER_FORM_EXACT,
+           "a value was serialized in a number form that is not one");
+    css_vp_buf_put((const lxb_char_t *)"", 0, &b);
+    CHECK((form == LXB_CSS_NUMBER_FORM_EXACT ? lxb_css_property_serialize(style, id, lxb_css_number_exact_cb, &exact)
+                                             : lxb_css_property_serialize(style, id, css_vp_buf_put, &b))
+              == LXB_STATUS_OK,
           "css: lexbor could not serialize a value");
-    out = lexbor_malloc(str.length + 1);
-    CHECK(out != NULL, "css: OOM copying a serialized value");
-    memcpy(out, str.data, str.length);
-    out[str.length] = '\0';
-    return out;
+    return b.s;
 }
 
 void css_value_parse_end(CssValueParse *s)

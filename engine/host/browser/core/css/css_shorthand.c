@@ -840,7 +840,7 @@ static char *list_style_type_term(const char *w, size_t n)
     d = css_value_parse(&vp, LXB_CSS_PROPERTY_LIST_STYLE_TYPE, w, n);
     if (d != NULL && (d->u.list_style_type->type == LXB_CSS_VALUE__COUNTER_STYLE ||
                       d->u.list_style_type->type == LXB_CSS_VALUE__STRING))
-        out = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_LIST_STYLE_TYPE);
+        out = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_LIST_STYLE_TYPE, LXB_CSS_NUMBER_FORM_CSSOM);
     css_value_parse_end(&vp);
     return out;
 }
@@ -949,9 +949,11 @@ static char *list_style_longhand_value(const char *longhand, const char *value)
     return css_image_is_image(w[0], wl[0]) ? css_sh_dupn(w[0], wl[0]) : NULL;
 }
 
-static bool css_sh_lexbor_expands(const char *shorthand, const char *value, const char *longhand, char **out);
+static bool css_sh_lexbor_expands(const char *shorthand, const char *value, const char *longhand,
+                                  lxb_css_number_form_t form, char **out);
 
-char *css_shorthand_component(const char *shorthand, const char *value, const char *longhand)
+char *css_shorthand_component(const char *shorthand, const char *value, const char *longhand,
+                              lxb_css_number_form_t form)
 {
     const char *w[4];
     size_t wl[4];
@@ -964,7 +966,7 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
     /* THE SHORTHANDS THIS COMPONENT EXPANDS. Every other name — a longhand, a custom property, a shorthand
        nothing here reads — sets no longhand through this path, which is what css_shorthand_complete_for is for:
        it is the assertion that the caller's longhand is one whose shorthands are all in this function. */
-    if (css_sh_lexbor_expands(shorthand, value, longhand, &lexbor_out)) return lexbor_out;
+    if (css_sh_lexbor_expands(shorthand, value, longhand, form, &lexbor_out)) return lexbor_out;
 
     /* ---- css-fonts-4 §2.7's `font` ------------------------------------------------------------------------
        The whole grammar — including CSS Cascade §7.3's keywords, which for this shorthand reach the RESET-ONLY
@@ -1547,8 +1549,10 @@ static const CssShorthandRow *css_sh_row(const char *name)
 }
 
 /* css_shorthand_component for a CSS_SH_LEXBOR row: TRUE when `shorthand` is one, with `*out` the longhand's
-   specified value, or NULL for a longhand it does not set or a value its grammar does not admit. */
-static bool css_sh_lexbor_expands(const char *shorthand, const char *value, const char *longhand, char **out)
+   specified value, its numbers in `form`, or NULL for a longhand it does not set or a value its grammar does not
+   admit. */
+static bool css_sh_lexbor_expands(const char *shorthand, const char *value, const char *longhand,
+                                  lxb_css_number_form_t form, char **out)
 {
     const CssShorthandRow *row = css_sh_row(shorthand);
     const lxb_css_entry_data_t *e;
@@ -1574,7 +1578,7 @@ static bool css_sh_lexbor_expands(const char *shorthand, const char *value, cons
         void *lv = e->longhand(vp.mem, d->u.user, i);
 
         CHECK(lv != NULL, "cssom: OOM expanding a lexbor shorthand into a longhand");
-        *out = css_value_parse_serialize(&vp, lv, e->longhands[i]);
+        *out = css_value_parse_serialize(&vp, lv, e->longhands[i], form);
     }
     css_value_parse_end(&vp);
     return true;
@@ -1603,7 +1607,7 @@ static char *css_sh_lexbor_value(const CssShorthandRow *row, const char *const *
     }
     if (i == row->n) {
         CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK, "cssom: OOM composing a lexbor shorthand");
-        if (whole != NULL) out = css_value_parse_serialize(&vp, whole, e->unique);
+        if (whole != NULL) out = css_value_parse_serialize(&vp, whole, e->unique, LXB_CSS_NUMBER_FORM_CSSOM);
     }
     css_value_parse_end(&vp);
     return out;
@@ -2066,7 +2070,8 @@ void css_shorthand_init(void)
                "initial case is detected by — the second is what decides that the first is ever reached");
         if (row->whole_initial != NULL)
             for (j = 0; j < row->n; j++) {
-                char *from_whole = css_shorthand_component(row->name, row->whole_initial, row->longhands[j]);
+                char *from_whole = css_shorthand_component(row->name, row->whole_initial, row->longhands[j],
+                                                           LXB_CSS_NUMBER_FORM_CSSOM);
 
                 DCHECK(from_whole != NULL && strcmp(from_whole, row->initial[j]) == 0,
                        "a shorthand's own `Initial:` line does not EXPAND to its longhands' own initial values, "
@@ -2119,7 +2124,7 @@ void css_shorthand_init(void)
            no fixture here. */
         if (row->kind == CSS_SH_LEXBOR) continue;
         for (j = 0; j < row->n; j++) {
-            values[j] = css_shorthand_component(row->name, row->probe, row->longhands[j]);
+            values[j] = css_shorthand_component(row->name, row->probe, row->longhands[j], LXB_CSS_NUMBER_FORM_CSSOM);
             DCHECK(values[j] != NULL,
                    "a shorthand this table says it EXPANDS gave one of its own longhands no value. The reverse "
                    "reading gained a longhand that the forward one has no branch for, and nothing else would "
@@ -2202,7 +2207,7 @@ void css_shorthand_init(void)
             char *got[3];
 
             for (j = 0; j < CSS_SH_N(got); j++) {
-                got[j] = css_shorthand_component("flex", FLEX_CASES[i].value, LH_FLEX[j]);
+                got[j] = css_shorthand_component("flex", FLEX_CASES[i].value, LH_FLEX[j], LXB_CSS_NUMBER_FORM_CSSOM);
                 DCHECKF(got[j] != NULL && strcmp(got[j], FLEX_CASES[i].want[j]) == 0,
                         "css-flexbox-1 §7.1's expansion of `flex: %s` gave `%s` the value `%s` where the "
                         "section states `%s`. This is the failure that does not crash: the declaration is "
@@ -2223,7 +2228,8 @@ void css_shorthand_init(void)
                     "\"cannot exactly represent\" arm has claimed a triple this grammar produces",
                     FLEX_CASES[i].value);
             for (j = 0; j < CSS_SH_N(got); j++) {
-                char *again = back ? css_shorthand_component("flex", back, LH_FLEX[j]) : NULL;
+                char *again = back ? css_shorthand_component("flex", back, LH_FLEX[j],
+                                                             LXB_CSS_NUMBER_FORM_CSSOM) : NULL;
 
                 DCHECKF(again != NULL && strcmp(again, FLEX_CASES[i].want[j]) == 0,
                         "css-flexbox-1 §7.1's serialization shortened `flex: %s` to `%s`, and re-expanding "
@@ -2252,7 +2258,7 @@ void css_shorthand_init(void)
         }
         for (i = 0; i < CSS_SH_N(FLEX_INVALID); i++)
             for (j = 0; j < CSS_SH_N(LH_FLEX); j++) {
-                char *got = css_shorthand_component("flex", FLEX_INVALID[i], LH_FLEX[j]);
+                char *got = css_shorthand_component("flex", FLEX_INVALID[i], LH_FLEX[j], LXB_CSS_NUMBER_FORM_CSSOM);
 
                 DCHECKF(got == NULL,
                         "css-flexbox-1 §7.1's expansion accepted `flex: %s` and gave `%s` the value `%s`. CSS "
@@ -2343,7 +2349,8 @@ void css_shorthand_init(void)
             char *got[3];
 
             for (j = 0; j < CSS_SH_N(got); j++) {
-                got[j] = css_shorthand_component("list-style", LIST_STYLE_CASES[i].value, LH_LIST_STYLE[j]);
+                got[j] = css_shorthand_component("list-style", LIST_STYLE_CASES[i].value, LH_LIST_STYLE[j],
+                                                 LXB_CSS_NUMBER_FORM_CSSOM);
                 DCHECKF(got[j] != NULL && strcmp(got[j], LIST_STYLE_CASES[i].want[j]) == 0,
                         "css-lists-3 §3.6's expansion of `list-style: %s` gave `%s` the value `%s` where the "
                         "section states `%s`. This is the failure that does not crash: the declaration is "
@@ -2369,7 +2376,7 @@ void css_shorthand_init(void)
                     "which state that is",
                     back ? back : "(nothing)", LIST_STYLE_CASES[i].value);
             for (j = 0; back != NULL && j < CSS_SH_N(got); j++) {
-                char *again = css_shorthand_component("list-style", back, LH_LIST_STYLE[j]);
+                char *again = css_shorthand_component("list-style", back, LH_LIST_STYLE[j], LXB_CSS_NUMBER_FORM_CSSOM);
 
                 DCHECKF(again != NULL && strcmp(again, LIST_STYLE_CASES[i].want[j]) == 0,
                         "css-lists-3 §3.6's serialization shortened `list-style: %s` to `%s`, and re-expanding "
@@ -2386,7 +2393,8 @@ void css_shorthand_init(void)
         }
         for (i = 0; i < CSS_SH_N(LIST_STYLE_INVALID); i++)
             for (j = 0; j < CSS_SH_N(LH_LIST_STYLE); j++) {
-                char *got = css_shorthand_component("list-style", LIST_STYLE_INVALID[i], LH_LIST_STYLE[j]);
+                char *got = css_shorthand_component("list-style", LIST_STYLE_INVALID[i], LH_LIST_STYLE[j],
+                                                    LXB_CSS_NUMBER_FORM_CSSOM);
 
                 DCHECKF(got == NULL,
                         "css-lists-3 §3.6's expansion accepted `list-style: %s` and gave `%s` the value `%s`. "

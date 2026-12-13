@@ -269,7 +269,8 @@ static bool cs_integer(CsWalk *w, long min, CsText *b, int *n)
         if (!css_math_matches(span, span_len, LXB_CSS_MATH_PRODUCTION_INTEGER)) return false;
         if (!css_math_eval(span, span_len, &res, LXB_CSS_MATH_PRODUCTION_INTEGER, &v)) return false;
         DCHECK(v.tree == NULL && !v.pct_term, "an <integer> math function kept a percentage term");
-        calc = css_math_specified_serialize(span, span_len, LXB_CSS_MATH_PRODUCTION_NUMBER);
+        calc = css_math_specified_serialize(span, span_len, LXB_CSS_MATH_PRODUCTION_NUMBER,
+                                            LXB_CSS_NUMBER_FORM_CSSOM);
         DCHECK(calc != NULL, "an <integer> math function css_math_matches admitted does not serialize as one");
         if (calc == NULL) return false;
         *n = cs_clamp_int(v.num.px);

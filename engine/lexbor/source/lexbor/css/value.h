@@ -310,10 +310,33 @@ struct lxb_css_value_color {
 };
 
 
-/* A CSS number's serialization (CSSOM §6.7.2 as Chrome writes it; see value.c) into `buf` of `len` >= 16 bytes,
-   NUL-terminated; answers its length. */
+/* The form a CSS number is written in: CSSOM's, which is what a page reads, or exact, which parses back to the
+   number written and is the form of text the engine itself parses again. */
+typedef enum {
+    LXB_CSS_NUMBER_FORM_CSSOM = 0,
+    LXB_CSS_NUMBER_FORM_EXACT
+}
+lxb_css_number_form_t;
+
+/* A sink whose serialization writes its numbers in the exact form: a serializer handed lxb_css_number_exact_cb
+   with one of these as its context writes every byte to `cb` and `ctx`. Every number writer asks its sink with
+   lxb_css_number_form_of, so the form reaches the leaves without a parameter on each serializer. */
+typedef struct {
+    lexbor_serialize_cb_f cb;
+    void                  *ctx;
+}
+lxb_css_number_exact_sink_t;
+
+/* A CSS number (see value.c) in `form` into `buf` of `len` >= 32 bytes; answers its length. */
 LXB_API size_t
-lxb_css_value_number_to_data(double num, lxb_char_t *buf, size_t len);
+lxb_css_value_number_to_data(double num, lxb_css_number_form_t form, lxb_char_t *buf, size_t len);
+
+LXB_API lxb_status_t
+lxb_css_number_exact_cb(const lxb_char_t *data, size_t len, void *ctx);
+
+/* The form a number written to `cb` takes: exact for lxb_css_number_exact_cb, CSSOM's for any other sink. */
+LXB_API lxb_css_number_form_t
+lxb_css_number_form_of(lexbor_serialize_cb_f cb);
 
 LXB_API const lxb_css_data_t *
 lxb_css_value_by_id(uintptr_t id);

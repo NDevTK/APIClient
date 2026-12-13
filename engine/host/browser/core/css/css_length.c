@@ -1634,12 +1634,12 @@ CssPx css_length_snap_line_width(JSContext *realm, CssPx len)
     return res;
 }
 
-/* CSSOM §6.7.2 "Serializing CSS Values"' <number>, then `suffix` (the unit, verbatim; a media feature's may be any
-   identifier). The number is lexbor's lxb_css_value_number_to_data, the one formatter of a CSS number, which
-   follows Chrome where it departs from §6.7.2's text (see its definition). */
-char *css_length_serialize_number(double v, const char *suffix)
+/* CSSOM §6.7.2 "Serializing CSS Values"' <number> in `form`, then `suffix` (the unit, verbatim; a media feature's
+   may be any identifier). The number is lexbor's lxb_css_value_number_to_data, the one formatter of a CSS
+   number (see its definition for the two forms). */
+char *css_length_serialize_number_in(double v, const char *suffix, lxb_css_number_form_t form)
 {
-    lxb_char_t num[16];
+    lxb_char_t num[32];
     char *out;
     size_t n, len;
 
@@ -1647,13 +1647,18 @@ char *css_length_serialize_number(double v, const char *suffix)
            "a value that is not a finite number reached the CSS number serializer; every number a CSS value "
            "holds is a declaration's or arithmetic over one, so a NaN or an infinity lost an operand");
     DCHECK(suffix != NULL, "a CSS number was serialized with a NULL unit; the empty unit is spelled \"\"");
-    n = lxb_css_value_number_to_data(v, num, sizeof num);
+    n = lxb_css_value_number_to_data(v, form, num, sizeof num);
     len = n + strlen(suffix) + 1;
     out = reclaim_malloc(len);
     CHECK(out != NULL, "cssom: OOM serializing a CSS number");
     memcpy(out, num, n);
     memcpy(out + n, suffix, len - n);
     return out;
+}
+
+char *css_length_serialize_number(double v, const char *suffix)
+{
+    return css_length_serialize_number_in(v, suffix, LXB_CSS_NUMBER_FORM_CSSOM);
 }
 
 char *css_length_serialize_px(double px)   { return css_length_serialize_number(px, "px"); }

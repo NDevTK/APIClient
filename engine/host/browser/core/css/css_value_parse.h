@@ -23,8 +23,9 @@ void css_value_parse_begin(CssValueParse *s);
    bytes are not one value of the property (trailing tokens, `!important` and an empty value included). */
 const lxb_css_rule_declaration_t *css_value_parse(CssValueParse *s, uintptr_t id, const char *text, size_t len);
 
-/* `style`, a value of registry property `id`, serialized by the registry. OWNED (lexbor_malloc, freed with free). */
-char *css_value_parse_serialize(CssValueParse *s, const void *style, uintptr_t id);
+/* `style`, a value of registry property `id`, serialized by the registry with its numbers in `form`
+   (lexbor/css/value.h). OWNED (lexbor_malloc, freed with free). */
+char *css_value_parse_serialize(CssValueParse *s, const void *style, uintptr_t id, lxb_css_number_form_t form);
 
 /* Frees every declaration the session returned. */
 void css_value_parse_end(CssValueParse *s);

@@ -50,7 +50,7 @@ char *css_position_specified(const char *text, size_t len, bool bg)
         /* One item of either grammar serializes as the `<position>` row does: §8.3.2 per item. */
         one.type = LXB_CSS_VALUE__POSITION;
         one.position = *p;
-        out = css_value_parse_serialize(&vp, &one, LXB_CSS_PROPERTY_PERSPECTIVE_ORIGIN);
+        out = css_value_parse_serialize(&vp, &one, LXB_CSS_PROPERTY_PERSPECTIVE_ORIGIN, LXB_CSS_NUMBER_FORM_CSSOM);
     }
     css_value_parse_end(&vp);
     return out;

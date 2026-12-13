@@ -86,7 +86,7 @@ char *css_align_serialize(CssPropertyId id, CssAlign a)
     v.baseline = css_align_value_id(a.baseline);
     v.legacy = a.legacy;
     css_value_parse_begin(&vp);
-    out = css_value_parse_serialize(&vp, &v, css_property_lexbor_id(id));
+    out = css_value_parse_serialize(&vp, &v, css_property_lexbor_id(id), LXB_CSS_NUMBER_FORM_CSSOM);
     css_value_parse_end(&vp);
     return out;
 }

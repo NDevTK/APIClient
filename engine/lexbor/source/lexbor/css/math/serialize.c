@@ -95,7 +95,7 @@ lxb_css_math_ser_leaf(lxb_css_math_ser_t *s, const lxb_css_math_node_t *node, bo
     num = negate ? -node->number : node->number;
 
     if (isfinite(num)) {
-        length = lxb_css_value_number_to_data(num, buf, sizeof(buf));
+        length = lxb_css_value_number_to_data(num, lxb_css_number_form_of(s->cb), buf, sizeof(buf));
 
         status = lxb_css_math_ser_write(s, (const char *) buf, length);
         if (status != LXB_STATUS_OK) {

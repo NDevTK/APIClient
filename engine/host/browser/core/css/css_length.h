@@ -135,6 +135,7 @@
 #include "core/css/css_keyword.h"
 #include "core/fonts/installed_font.h"
 #include "quickjs.h"
+#include <lexbor/css/value.h>   /* lxb_css_number_form_t */
 
 /* ONE ENVIRONMENT FACT. Every entry is a fact core/frame/viewport.h has already decided is PICKED rather than
    DERIVED — the test is that component's, not this one's, and a fact that fails it (a scroll position, a screen
@@ -602,6 +603,9 @@ char *css_length_serialize_pct(double pct);
    length, a percentage, an angle, a time, a Typed OM unit value, a media feature value), in Chrome's measured
    six-significant-digit form (see the definition). OWNED: the caller frees. */
 char *css_length_serialize_number(double v, const char *unit);
+/* The same number in `form`: LXB_CSS_NUMBER_FORM_EXACT for text the engine parses again, which carries the
+   double itself. OWNED: the caller frees. */
+char *css_length_serialize_number_in(double v, const char *unit, lxb_css_number_form_t form);
 
 /* css-values-4 §10.13 "Serialization" for §10.11's two-term residue, whose shape that section pins exactly.
    The root is a Sum, so "serialize a math function" wraps it in `calc(`; "serialize a calculation tree"'s Sum

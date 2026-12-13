@@ -47405,7 +47405,7 @@ TF_UNIT void css_serialize_url_selftest(void)
         css_value_parse_begin(&vp);
         d = css_value_parse(&vp, LXB_CSS_PROPERTY_FILL, PAINT[i].v, strlen(PAINT[i].v));
         CHECKF(d != NULL, "lexbor refused `fill: %s`", PAINT[i].v);
-        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_FILL);
+        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_FILL, LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, PAINT[i].ser) == 0, "CSSOM §2.1: `fill: %s` serialized as `%s`, not Chrome 155's `%s`",
                PAINT[i].v, ser, PAINT[i].ser);
         free(ser);
@@ -47485,7 +47485,7 @@ TF_UNIT void css_four_side_selftest(void)
             void *lv = e->longhand(vp.mem, d->u.user, k);
 
             CHECK(lv != NULL, "a four-side longhand was not created");
-            side[k] = css_value_parse_serialize(&vp, lv, e->longhands[k]);
+            side[k] = css_value_parse_serialize(&vp, lv, e->longhands[k], LXB_CSS_NUMBER_FORM_CSSOM);
         }
         for (k = 0; k < 4; k++) {
             const lxb_css_rule_declaration_t *ld = css_value_parse(&vp, e->longhands[k], side[k], strlen(side[k]));
@@ -47497,7 +47497,7 @@ TF_UNIT void css_four_side_selftest(void)
         }
         CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK && whole != NULL,
               "four longhands of one shorthand value did not compose");
-        ser = css_value_parse_serialize(&vp, whole, ROW[i].id);
+        ser = css_value_parse_serialize(&vp, whole, ROW[i].id, LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, ROW[i].ser) == 0, "`%s: %s` composed back as `%s`, not Chrome 155's `%s`",
                (const char *)e->name,
                ROW[i].v, ser, ROW[i].ser);
@@ -47560,7 +47560,8 @@ TF_UNIT void css_gap_selftest(void)
         for (k = 0; k < 2; k++) {
             const lxb_css_rule_declaration_t *ld;
 
-            side[k] = css_value_parse_serialize(&vp, e->longhand(vp.mem, d->u.user, k), e->longhands[k]);
+            side[k] = css_value_parse_serialize(&vp, e->longhand(vp.mem, d->u.user, k), e->longhands[k],
+                                                LXB_CSS_NUMBER_FORM_CSSOM);
             CHECKF(strcmp(side[k], k == 0 ? GAP[i].row : GAP[i].column) == 0,
                    "`gap: %s` set longhand %zu to `%s`", GAP[i].v, k, side[k]);
             ld = css_value_parse(&vp, e->longhands[k], side[k], strlen(side[k]));
@@ -47569,7 +47570,7 @@ TF_UNIT void css_gap_selftest(void)
         }
         CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK && whole != NULL,
               "the longhands of one gap value did not compose");
-        ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_GAP);
+        ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_GAP, LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, GAP[i].ser) == 0, "`gap: %s` composed back as `%s`, not Chrome 155's `%s`", GAP[i].v,
                ser, GAP[i].ser);
         free(ser);
@@ -47598,7 +47599,7 @@ TF_UNIT void css_gap_selftest(void)
             char *ser;
 
             CHECKF(whole != NULL, "`row-gap: %s; column-gap: %s` did not compose", PAIR[i].row, PAIR[i].column);
-            ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_GAP);
+            ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_GAP, LXB_CSS_NUMBER_FORM_CSSOM);
             CHECKF(strcmp(ser, PAIR[i].ser) == 0, "`row-gap: %s; column-gap: %s` composed as `%s`, not `%s`",
                    PAIR[i].row, PAIR[i].column, ser, PAIR[i].ser);
             free(ser);
@@ -47688,7 +47689,8 @@ TF_UNIT void css_font_synthesis_selftest(void)
             const char *want = k == 0 ? FS[i].w : k == 1 ? FS[i].s : FS[i].sc;
             const lxb_css_rule_declaration_t *ld;
 
-            lh[k] = css_value_parse_serialize(&vp, e->longhand(vp.mem, d->u.user, k), e->longhands[k]);
+            lh[k] = css_value_parse_serialize(&vp, e->longhand(vp.mem, d->u.user, k), e->longhands[k],
+                                              LXB_CSS_NUMBER_FORM_CSSOM);
             CHECKF(strcmp(lh[k], want) == 0, "`font-synthesis: %s` set longhand %zu to `%s`, not `%s`", FS[i].v, k,
                    lh[k], want);
             ld = css_value_parse(&vp, e->longhands[k], lh[k], strlen(lh[k]));
@@ -47697,7 +47699,7 @@ TF_UNIT void css_font_synthesis_selftest(void)
         }
         CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK && whole != NULL,
               "the longhands of one font-synthesis value did not compose");
-        ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_FONT_SYNTHESIS);
+        ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_FONT_SYNTHESIS, LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, FS[i].ser) == 0, "`font-synthesis: %s` composed back as `%s`, not Chrome 155's `%s`",
                FS[i].v, ser, FS[i].ser);
         free(ser);
@@ -47725,7 +47727,7 @@ TF_UNIT void css_font_synthesis_selftest(void)
             char *ser;
 
             CHECKF(whole != NULL, "`%s %s %s` did not compose", v[0], v[1], v[2]);
-            ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_FONT_SYNTHESIS);
+            ser = css_value_parse_serialize(&vp, whole, LXB_CSS_PROPERTY_FONT_SYNTHESIS, LXB_CSS_NUMBER_FORM_CSSOM);
             CHECKF(strcmp(ser, TRIPLE[i].ser) == 0, "`%s %s %s` composed as `%s`, not `%s`", v[0], v[1], v[2], ser,
                    TRIPLE[i].ser);
             free(ser);
@@ -47772,7 +47774,7 @@ TF_UNIT void css_color_scheme_selftest(void)
             continue;
         }
         CHECKF(d != NULL, "lexbor refused `color-scheme: %s`", ROW[i].v);
-        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_COLOR_SCHEME);
+        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_COLOR_SCHEME, LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, ROW[i].ser) == 0, "`color-scheme: %s` serialized as `%s`, not Chrome 155's `%s`",
                ROW[i].v, ser, ROW[i].ser);
         free(ser);
@@ -47873,7 +47875,7 @@ TF_UNIT void css_light_dark_selftest(void)
             continue;
         }
         CHECKF(d != NULL, "lexbor refused `color: %s`", ROW[i].v);
-        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_COLOR);
+        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_COLOR, LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, ROW[i].ser) == 0, "`color: %s` serialized as `%s`, not Chrome 155's `%s`",
                ROW[i].v, ser, ROW[i].ser);
         free(ser);
@@ -47896,7 +47898,7 @@ TF_UNIT void css_light_dark_selftest(void)
         css_value_parse_begin(&vp);
         d = css_value_parse(&vp, LXB_CSS_PROPERTY_FILL, "color(display-p3 1 0 0)", 23);
         CHECK(d != NULL, "lexbor's <paint> refused `fill: color(display-p3 1 0 0)`, which Chrome 155 accepts");
-        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_FILL);
+        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_FILL, LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, "color(display-p3 1 0 0)") == 0, "`fill: color(display-p3 1 0 0)` serialized as `%s`",
                ser);
         free(ser);
@@ -47956,7 +47958,7 @@ TF_UNIT void css_list_style_type_selftest(void)
             continue;
         }
         CHECKF(d != NULL, "lexbor refused `list-style-type: %s`", ROW[i].v);
-        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_LIST_STYLE_TYPE);
+        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_LIST_STYLE_TYPE, LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, ROW[i].ser) == 0, "`list-style-type: %s` serialized as `%s`, not Chrome 155's `%s`",
                ROW[i].v, ser, ROW[i].ser);
         free(ser);
@@ -47987,7 +47989,8 @@ TF_UNIT void css_list_style_position_selftest(void)
             continue;
         }
         CHECKF(d != NULL, "lexbor refused `list-style-position: %s`", ROW[i].v);
-        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_LIST_STYLE_POSITION);
+        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_LIST_STYLE_POSITION,
+                                        LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, ROW[i].ser) == 0, "`list-style-position: %s` serialized as `%s`, not `%s`", ROW[i].v,
                ser, ROW[i].ser);
         free(ser);
@@ -48017,7 +48020,7 @@ static void css_position_rows(uintptr_t id, const char *name, const TfPositionRo
             continue;
         }
         CHECKF(d != NULL, "lexbor refused `%s: %s`", name, row[i].v);
-        ser = css_value_parse_serialize(&vp, d->u.user, id);
+        ser = css_value_parse_serialize(&vp, d->u.user, id, LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, row[i].ser) == 0, "`%s: %s` serialized as `%s`, not Chrome 155's `%s`", name, row[i].v,
                ser, row[i].ser);
         free(ser);
@@ -48118,7 +48121,7 @@ TF_UNIT void css_math_property_selftest(void)
             continue;
         }
         CHECKF(d != NULL, "lexbor refused `%s`, a math function its state must read: %s", ROW[i].v, ROW[i].why);
-        ser = css_value_parse_serialize(&vp, d->u.user, ROW[i].id);
+        ser = css_value_parse_serialize(&vp, d->u.user, ROW[i].id, LXB_CSS_NUMBER_FORM_CSSOM);
         CHECKF(strcmp(ser, ROW[i].ser) == 0, "lexbor serialized `%s` as `%s`, not `%s`: %s", ROW[i].v, ser,
                ROW[i].ser, ROW[i].why);
         free(ser);
