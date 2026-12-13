@@ -391,10 +391,10 @@ bool used_value_abs_static_position_read(lxb_dom_element_t *el, bool vertical, S
    `auto`. The solve asserts each read against the same test over its own length. */
 bool used_value_abs_auto_height_read(lxb_dom_element_t *el);
 
-/* Whether the same solve's block axis reads the content-based height of `el`'s containing block's element:
-   §10.1's fourth case (the padding box of the positioned ancestor, stored at `*ancestor`) whose height is
-   core/layout/block_flow.h's §10.6.3 walk. False for every other containing block and box kind. */
-bool used_value_abs_cb_content_height_read(lxb_dom_element_t *el, lxb_dom_element_t **ancestor);
+/* The operands of the containing-block height the same solve reads on the block axis, asked: under §10.1's
+   fourth case the positioned ancestor's used height, whatever algorithm sizes it. False ("not yet") when one was
+   deferred. */
+bool used_value_abs_cb_height_ask(lxb_dom_element_t *el);
 
 /* Every operand that solve reads on one axis, asked under a resting drive so the solve's own drives
    (`flow_static_position`, `block_flow_auto_height`) find them answered: the static position, the shrink-to-fit

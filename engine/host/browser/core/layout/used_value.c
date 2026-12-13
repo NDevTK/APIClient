@@ -3993,26 +3993,20 @@ bool used_value_abs_static_position_read(lxb_dom_element_t *el, bool vertical, S
     return true;
 }
 
-bool used_value_abs_cb_content_height_read(lxb_dom_element_t *el, lxb_dom_element_t **ancestor)
+static bool uv_operands_ask(lxb_dom_element_t *el, bool vertical);
+
+bool used_value_abs_cb_height_ask(lxb_dom_element_t *el)
 {
     UvCb cb;
-    UvBox box;
     char nbuf[160];
 
-    DCHECKF(el != NULL && ancestor != NULL && uv_abs_positioned(el, uv_box_kind(el)),
+    DCHECKF(el != NULL && uv_abs_positioned(el, uv_box_kind(el)),
             "%s: CSS 2.1 §10.6.4's containing-block height is read only by an absolutely positioned box's solve",
             box_subject(el, nbuf, sizeof nbuf));
     cb = uv_cb(el);
-    if (cb.box != UV_CB_POSITIONED_PADDING) return false;
-    *ancestor = cb.element;
-    box = uv_box_kind(cb.element);
-    /* An absolutely positioned ancestor's height is its own solve's, which reads the walk under the same test
-       its own solve asserts; a block container in flow, floated or inline-block reads it where its `height`
-       behaves as auto. Every other box kind sizes its block axis by its own algorithm. */
-    if (box == UV_BOX_ABS) return uv_abs_reads_auto_height(cb.element, css_computed_length(cb.element, "height"));
-    if (box != UV_BOX_BLOCK_FLOW && box != UV_BOX_FLOAT && box != UV_BOX_INLINE_BLOCK) return false;
-    return block_flow_display_is_block_container(css_computed_display(cb.element)) &&
-           used_value_height_behaves_as_auto(cb.element);
+    /* §10.1's fourth case: the ancestor's padding box, whose height is its own used height under whichever
+       algorithm sizes it (a flex item's is its container's lines, a block's its walk). */
+    return cb.box != UV_CB_POSITIONED_PADDING || uv_operands_ask(cb.element, true);
 }
 
 bool used_value_abs_auto_height_read(lxb_dom_element_t *el)
@@ -4051,7 +4045,6 @@ bool used_value_abs_solve_ask(lxb_dom_element_t *el, bool vertical)
 
         if (!used_value_inline_cb_ask(anc, &est, &r)) return false;
     }
-    anc = NULL;
     /* A table is sized by CSS 2.1 §17.5.2 and §17.5.3, whose walks are each cell's intrinsic widths and, on
        the block axis, its content height. */
     if (box == UV_BOX_TABLE) {
@@ -4073,7 +4066,7 @@ bool used_value_abs_solve_ask(lxb_dom_element_t *el, bool vertical)
         return intrinsic_inline_sizes_ask(el);
     }
     if (used_value_abs_auto_height_read(el) && !block_flow_auto_height_ask(el, &unused)) return false;
-    return !used_value_abs_cb_content_height_read(el, &anc) || block_flow_auto_height_ask(anc, &unused);
+    return used_value_abs_cb_height_ask(el);
 }
 
 /* The static position as `uv_abs_solve` reads it, asserting that `used_value_abs_static_position_read`

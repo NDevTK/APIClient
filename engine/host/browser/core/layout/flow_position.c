@@ -913,13 +913,9 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositi
        subtraction is reversed and the rectangle's extent (the ancestor's padding box under §10.1's fourth
        case) is added to reach that edge; the block axis reads its height the same way. */
     if (vertical) {
-        lxb_dom_element_t *anc = NULL;
-        CssPx unused;
         bool definite;
 
-        /* A positioned ancestor whose height is content-based answers it from its own walk, asked first. */
-        if (used_value_abs_cb_content_height_read(el, &anc) && !block_flow_auto_height_ask(anc, &unused))
-            return false;
+        if (!used_value_abs_cb_height_ask(el)) return false;
         cb_extent = css_px(0.0);
         definite = used_value_containing_block_height(el, &cb_extent);
         DCHECKF(definite, "%s: §10.1 gave an absolutely positioned box a containing block with no height",
