@@ -9451,6 +9451,13 @@ static inline void cow_capture_obj(JSContext *ctx, JSObject *p) {
         g_time_travel.obj_state(ctx, js_object_value(p));
 }
 
+/* Time-travel capture for an object's KEY ORDER, before its key list changes: add_property and delete_property
+   are the two places a shape gains or loses an entry. See JSTimeTravelHooks.layout_state. */
+static inline void cow_capture_layout(JSContext *ctx, JSObject *p) {
+    if (g_time_travel.layout_state)
+        g_time_travel.layout_state(ctx, js_object_value(p));
+}
+
 /* Time-travel capture for an ITERATION RECORD: an iterator's cursor lives in the class opaque, which is neither
    a property slot nor one of the three fields cow_capture_obj holds, so nothing above could see it advance.
    It is reached BY THE ACCESSOR rather than at each write — a record a flow has reached is one it may write,

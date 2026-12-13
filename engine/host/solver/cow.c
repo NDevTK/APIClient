@@ -1070,6 +1070,11 @@ static void *cow_state_save(JSContext *ctx, const CowEntry *e) {
                     "into every sibling");
         return blob;
     }
+    case COW_STATE_LAYOUT: {
+        void *blob = JS_ObjLayoutSave(ctx, e->obj);
+        CHECK(blob, "cow: OOM saving an object's key order");
+        return blob;
+    }
     case COW_STATE_ITER: {
         void *blob = JS_IterStateSave(ctx, e->obj);
         CHECK(blob, "cow: OOM saving an iteration record's state — a lost cursor leaves two arms of a fork "
@@ -1145,6 +1150,9 @@ static void cow_state_restore(JSContext *ctx, const CowEntry *e, void *blob) {
     case COW_STATE_ITER:
         JS_IterStateRestore(ctx, e->obj, blob);  /* asserts the blob's presence itself, at the field it needs */
         break;
+    case COW_STATE_LAYOUT:
+        JS_ObjLayoutRestore(ctx, e->obj, blob);  /* asserts the blob's presence itself */
+        break;
     default:
         DCHECK(e->state_kind == COW_STATE_ASYNC, "a COW state entry names a target kind with no restore");
         JS_AsyncStateRestore(ctx, e->obj, blob);
@@ -1161,6 +1169,7 @@ static void cow_state_free(JSRuntime *rt, const CowEntry *e, void *blob) {
     case COW_STATE_BODY: free(blob); break;   /* POD bytes: nothing in it holds a reference */
     case COW_STATE_BUFFER: JS_BufferStateFree(rt, blob); break;   /* it holds real storage and view references */
     case COW_STATE_OBJECT: JS_ObjStateFree(rt, blob); break;   /* it holds a proto and an internal-slot value */
+    case COW_STATE_LAYOUT: JS_ObjLayoutFree(rt, blob); break;   /* it holds an atom per key */
     case COW_STATE_ITER: JS_IterStateFree(rt, blob); break;   /* per arm: the parked candidate's ATOM, a walk's
                                                                  own source VALUE — the engine's to free */
     case COW_STATE_HOST_REC:
@@ -1799,6 +1808,28 @@ void cow_capture_obj_state(JSContext *ctx, JSValueConst obj) {
     cow_capture_end();
 }
 
+/* A shared object's key order (COW_STATE_LAYOUT; see cow.h). A slot entry restores whether a key exists, and a
+   removed key it puts back is appended, so this entry restores where each key stands. Per object, deduped,
+   under the same generational skip as every capture; the first capture in a segment holds the order the
+   segment's slot entries are restored against. */
+void cow_capture_layout_state(JSContext *ctx, JSValueConst obj) {
+    COW_CHECK_COMPILE_STINT(obj, "the key order");
+    CowDelta *d = cow_state_ask(COW_STATE_LAYOUT);
+    if (!d) return;
+    DCHECK(JS_IsObject(obj), "an object's key order was captured with no object");
+    if (JS_ObjFlowGen(obj) > d->fork_gen) return;   /* flow-private skip — the O(shared-state) invariant */
+    if (cow_hash_find(d, cow_key_state(COW_STATE_LAYOUT, JS_VALUE_GET_PTR(obj))) >= 0) return;
+    cow_capture_begin();
+    cow_room_for_one(d, "cow: OOM growing delta (layout) — a lost key order leaks one flow's key list into "
+                            "every sibling");
+    CowEntry *e = COW_E(d, d->n++);
+    cow_entry_init(e);
+    e->obj = JS_DupValue(ctx, obj);
+    cow_state_entry_set(d, e, COW_STATE_LAYOUT, JS_VALUE_GET_PTR(obj));
+    e->a_base = cow_state_save(ctx, e);   /* the order as this flow found it */
+    cow_capture_end();
+}
+
 /* AN ITERATION RECORD'S STATE — the same nineteen lines as cow_capture_obj_state, over a different unit, for
    the reason COW_STATE_ITER's banner gives: the cursor in an iterator's class opaque is neither a property nor
    one of that entry's three fields.
@@ -2198,6 +2229,10 @@ static void cow_restore_base(JSContext *ctx, CowEntry *e) {
         JS_DeleteOwnSlot(ctx, e->obj, e->atom);
 }
 
+static bool cow_entry_is_layout(const CowEntry *e) {
+    return e->is_state && e->state_kind == COW_STATE_LAYOUT;
+}
+
 /* A SAVE IS A READ OF THE SAME HEAP A RESTORE WRITES, so ALL of one segment's entries are read BEFORE ANY of
    them is put back. Interleaving them — one loop that saved entry i and immediately restored it — made an
    entry's record of "what this flow has" depend on what a LATER-CAPTURED entry's restore had already changed,
@@ -2215,7 +2250,15 @@ static void cow_restore_base(JSContext *ctx, CowEntry *e) {
    instant and are deduped, so no slot appears twice. */
 static void cow_unapply_entries(JSContext *ctx, const CowEntries *ents, int n) {
     for (int i = 0; i < n; i++) cow_save_cur(ctx, CowEntries_at(ents, (size_t)i));
-    for (int i = n - 1; i >= 0; i--) cow_restore_base(ctx, CowEntries_at(ents, (size_t)i));
+    for (int i = n - 1; i >= 0; i--) {
+        CowEntry *e = CowEntries_at(ents, (size_t)i);
+        if (!cow_entry_is_layout(e)) cow_restore_base(ctx, e);
+    }
+    /* pass 3: the key orders, which permute the keys the slot entries have just put back */
+    for (int i = 0; i < n; i++) {
+        CowEntry *e = CowEntries_at(ents, (size_t)i);
+        if (cow_entry_is_layout(e)) cow_restore_base(ctx, e);
+    }
 }
 
 /* UNAPPLY (flow -> parked): ONLY THE HEAD. The base chain stays applied and g_cow_installed says so — the
@@ -2248,6 +2291,7 @@ static void cow_apply_entries(JSContext *ctx, const CowEntries *ents, int n, con
     for (int i = 0; i < n; i++) {   /* forward: replay the writes over the chain below */
         CowEntry *e = CowEntries_at(ents, (size_t)i);
         if (e->is_gendata) { cow_gd_install(e, e->g1); continue; }   /* install this flow's own clone */
+        if (cow_entry_is_layout(e)) continue;   /* after every slot, below */
         if (e->is_state) {
             /* THE BANNER BELOW SAYS THIS SENTENCE IS "SAID ONCE FOR THE WHOLE UNIT" AND IT WAS NOT: its
                `DCHECKF` reads `cur_state`, which is the PROPERTY and CELL entry's recorded-ness, and a state
@@ -2329,6 +2373,13 @@ static void cow_apply_entries(JSContext *ctx, const CowEntries *ents, int n, con
                `Object.defineProperty` on shared state makes one every time. */
             JS_DeleteOwnSlot(ctx, e->obj, e->atom);
         }
+    }
+    for (int i = 0; i < n; i++) {   /* the key orders, over the keys the slots above put in place */
+        CowEntry *e = CowEntries_at(ents, (size_t)i);
+        if (!cow_entry_is_layout(e)) continue;
+        DCHECKF(e->a_cur != NULL, "a COW apply met a key-order entry whose flow-side order was never saved — "
+                "entry %d of %d, applied by %s", i, n, who);
+        cow_state_restore(ctx, e, e->a_cur);
     }
 }
 
@@ -2966,7 +3017,8 @@ static const char *cow_entry_unwritten(const CowEntry *e) {
     if (e->is_map) return "delta map";
     if (e->is_state)
         return e->state_kind == COW_STATE_HOST || e->state_kind == COW_STATE_BODY ||
-               e->state_kind == COW_STATE_HOST_REC || e->state_kind == COW_STATE_ASYNC
+               e->state_kind == COW_STATE_HOST_REC || e->state_kind == COW_STATE_ASYNC ||
+               e->state_kind == COW_STATE_LAYOUT
                    ? NULL : g_cow_state_gap[e->state_kind];
     return NULL;
 }
@@ -3209,7 +3261,8 @@ size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSVa
     for (int i = 0; i < d->n; i++) {
         const CowEntry *e = COW_E(d, i);
         uint8_t kind = e->is_gendata ? 'G' : e->vref ? 'C' : !e->is_state ? 'P'
-                     : e->state_kind == COW_STATE_HOST_REC ? 'R' : e->state_kind == COW_STATE_ASYNC ? 'A' : 'H';
+                     : e->state_kind == COW_STATE_HOST_REC ? 'R' : e->state_kind == COW_STATE_ASYNC ? 'A'
+                     : e->state_kind == COW_STATE_LAYOUT ? 'L' : 'H';
 
         DCHECKF(cow_entry_unwritten(e) == NULL, "a sold member's head was written holding an entry of kind %s, "
                 "which has no writer — the sale writes only a head cow_delta_head_gaps found whole",
@@ -3250,6 +3303,18 @@ size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSVa
             take(JS_DupValue(ctx, e->cur.value), arg);
             take(JS_DupValue(ctx, e->cur.getter), arg);
             take(JS_DupValue(ctx, e->cur.setter), arg);
+            continue;
+        }
+        if (kind == 'L') {
+            /* an object's key order: each half by key name (JS_ObjLayoutWrite) */
+            CowBlobIO bio = { .o = &o, .take = take, .arg = arg };
+            JSStateBlobIO io = { .put = cow_io_put, .take = cow_io_take, .arg = &bio };
+            for (int h = 0; h < 2; h++) {
+                const void *blob = h ? e->a_cur : e->a_base;
+                uint8_t has = blob != NULL;
+                cow_bytes_put(&o, &has, 1);
+                if (has) JS_ObjLayoutWrite(ctx, blob, &io);
+            }
             continue;
         }
         if (kind == 'A') {
@@ -3333,7 +3398,7 @@ int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_
 
         cow_entry_init(e);
         cow_read_take(&r, &kind, 1);
-        CHECK(kind == 'P' || kind == 'C' || kind == 'H' || kind == 'R' || kind == 'A' || kind == 'G',
+        CHECK(kind == 'P' || kind == 'C' || kind == 'H' || kind == 'R' || kind == 'A' || kind == 'G' || kind == 'L',
               "cow: a sold member's head names an entry kind it has no reader for");
         CHECK(v < n_vals, "cow: a sold member's head holds more values than were read back");
         e->obj = vals[v++];
@@ -3364,6 +3429,17 @@ int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_
             JS_FreeValue(ctx, vals[v++]);
             e->base.value = vals[v++]; e->base.getter = vals[v++]; e->base.setter = vals[v++];
             e->cur.value = vals[v++]; e->cur.getter = vals[v++]; e->cur.setter = vals[v++];
+        } else if (kind == 'L') {
+            CowBlobIO bio = { .p = &r.p, .end = r.end, .vals = vals, .v = &v, .n_vals = n_vals };
+            JSStateBlobIO io = { .get = cow_io_get, .next = cow_io_next, .arg = &bio };
+            e->is_state = 1;
+            e->state_kind = COW_STATE_LAYOUT;
+            e->state_key = JS_VALUE_GET_PTR(e->obj);   /* the identity cow_capture_layout_state files it under */
+            for (int h = 0; h < 2; h++) {
+                uint8_t has;
+                cow_read_take(&r, &has, 1);
+                if (has) *(h ? &e->a_cur : &e->a_base) = JS_ObjLayoutRead(ctx, &io);
+            }
         } else if (kind == 'A') {
             CowBlobIO bio = { .p = &r.p, .end = r.end, .vals = vals, .v = &v, .n_vals = n_vals };
             JSStateBlobIO io = { .get = cow_io_get, .next = cow_io_next, .arg = &bio };
@@ -3454,6 +3530,7 @@ void cow_install_time_travel_hooks(JSTimeTravelGenFork gen_fork, uint64_t (*time
         .map_add = cow_capture_map_add, .map_mutate = cow_capture_map_mutate,
         .async_state = cow_capture_async_state, .module_eval = cow_capture_module_eval,
         .obj_state = cow_capture_obj_state, .iter_state = cow_capture_iter_state,
+        .layout_state = cow_capture_layout_state,
         .async_fork = cow_capture_async_fork, .gen_isolate = cow_capture_gen_isolate,
         .agen_isolate = cow_capture_agen_isolate,
         .body_mark = cow_capture_body_mark };
@@ -3502,7 +3579,9 @@ void cow_slot_each(const CowDelta *d, const void *seg, void (*visit)(const CowSl
 /* The cross-session form of a state entry (cow.h's cow_state_cross_each). A body's entered mark is its body and
    two bytes, and a shared async object's settlement is its owner and each half's engine blob, whose fields are
    plain bytes and values (JS_AsyncStateWrite); every other kind names a C record or a blob by address. */
-static bool cow_state_crosses(int kind) { return kind == COW_STATE_BODY || kind == COW_STATE_ASYNC; }
+static bool cow_state_crosses(int kind) {
+    return kind == COW_STATE_BODY || kind == COW_STATE_ASYNC || kind == COW_STATE_LAYOUT;
+}
 bool cow_state_kind_is_host_rec(int kind) {
     DCHECKF(kind >= 0 && kind < COW_STATE_KIND_N, "a state kind %d outside COW_STATE_KINDS was asked", kind);
     return kind == COW_STATE_HOST_REC;
@@ -3630,13 +3709,15 @@ static void cow_state_chunk(CowEntry *e, int n, void *arg) {
             cow_host_rec_cross_put(w, &e[i]);
             continue;
         }
-        if (e[i].state_kind == COW_STATE_ASYNC) {
+        if (e[i].state_kind == COW_STATE_ASYNC || e[i].state_kind == COW_STATE_LAYOUT) {
             JSStateBlobIO io = { .put = cow_state_put_bytes, .take = cow_state_take, .arg = w };
 
             for (int h = 0; h < 2; h++) {
                 const void *blob = h ? e[i].a_cur : e[i].a_base;
                 w->put(JS_NewBool(w->ctx, blob != NULL), w->arg);
-                if (blob) JS_AsyncStateWrite(blob, &io);
+                if (!blob) continue;
+                if (e[i].state_kind == COW_STATE_LAYOUT) JS_ObjLayoutWrite(w->ctx, blob, &io);
+                else JS_AsyncStateWrite(blob, &io);
             }
             continue;
         }
@@ -3937,12 +4018,14 @@ static bool cow_cross_entry(CowCrossIn *in, CowEntry *e, int *index, const char 
         e->a_cur = cow_in_body_mark(in);
         return true;
     }
-    CHECK(JS_IsObject(e->obj), "cow: a cross-session async entry's owner is not an object");
+    CHECK(JS_IsObject(e->obj), "cow: a cross-session async or key-order entry's owner is not an object");
     e->state_key = JS_VALUE_GET_PTR(e->obj);
     for (int h = 0; h < 2; h++) {
         JSStateBlobIO io = { .get = cow_in_get, .next = cow_in_value, .arg = in };
 
-        if (cow_in_bool(in)) *(h ? &e->a_cur : &e->a_base) = JS_AsyncStateRead(ctx, &io);
+        if (cow_in_bool(in))
+            *(h ? &e->a_cur : &e->a_base) = e->state_kind == COW_STATE_LAYOUT ? JS_ObjLayoutRead(ctx, &io)
+                                                                              : JS_AsyncStateRead(ctx, &io);
     }
     return true;
 }

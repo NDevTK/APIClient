@@ -5,6 +5,7 @@ static JSProperty *add_property(JSContext *ctx,
 {
     JSShape *sh, *new_sh;
 
+    cow_capture_layout(ctx, p);
     if (unlikely(p->is_prototype && __JS_AtomIsTaggedInt(prop)))
         js_std_array_proto_touch(ctx->rt, p);
     sh = p->shape;
@@ -137,6 +138,8 @@ static int delete_property(JSContext *ctx, JSObject *p, JSAtom atom, bool as_slo
             /* found ! */
             if (!(pr->flags & JS_PROP_CONFIGURABLE) && !as_slot)
                 return false;
+            if (!as_slot)
+                cow_capture_layout(ctx, p);
             /* realloc the shape if needed */
             if (lpr)
                 lpr_idx = lpr - get_shape_prop(sh);

@@ -213,6 +213,11 @@ void      cow_capture_obj_state(JSContext *ctx, JSValueConst obj);
    counted. Arms differ in what they own; none of them can be expressed from out here. */
 void      cow_capture_iter_state(JSContext *ctx, JSValueConst obj);
 
+/* Install as JSTimeTravelHooks.layout_state: capture a shared object's KEY ORDER before this flow creates or
+   removes one of its slots. The slot entries restore which keys exist; this entry, restored after them in both
+   directions, restores their order (§10.1.11.1 OrdinaryOwnPropertyKeys). One entry per object per segment. */
+void      cow_capture_layout_state(JSContext *ctx, JSValueConst obj);
+
 /* Install as JSTimeTravelHooks.async_state: capture a shared promise's settlement (state + result + pending
    reactions) or a resolving-function pair's already_resolved latch before this flow changes it, so each arm of
    a fork settles a pre-fork promise on its OWN timeline. */
@@ -509,7 +514,8 @@ void cow_install_time_travel_hooks(JSTimeTravelGenFork gen_fork, uint64_t (*time
     X(BUFFER,   "buffer")   \
     X(OBJECT,   "object")   \
     X(ITER,     "iter")     \
-    X(BODY,     "body")
+    X(BODY,     "body")     \
+    X(LAYOUT,   "layout")
 
 /* HOW WIDE ONE OF THE TWO KIND HISTOGRAMS IS AS JSON, DERIVED FROM THE LIST RATHER THAN COUNTED BY HAND — the
    derivation solver/step_unit.h makes and for its reason: this sizes a STACK buffer a caller fills row by row,

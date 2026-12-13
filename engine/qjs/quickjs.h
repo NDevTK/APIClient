@@ -2699,6 +2699,11 @@ typedef struct JSTimeTravelHooks {
        were each permanent for every sibling. One hook for the three because they are one object; the host
        captures per object and puts back what it saved (JS_ObjStateSave / Restore / Free). */
     void (*obj_state)(JSContext *ctx, JSValueConst obj);
+    /* Before a flow changes a shared object's KEY LIST — a slot created or removed. The order of an object's
+       keys is observable (§10.1.11.1 OrdinaryOwnPropertyKeys) and is neither a slot's state nor obj_state's: a
+       removed slot put back by the slot entry is appended, so the host captures the order per object and puts
+       it back after the slots (JS_ObjLayoutSave / Restore / Free). */
+    void (*layout_state)(JSContext *ctx, JSValueConst obj);
     /* Before a flow ADVANCES a shared ITERATION RECORD — the engine's own class opaque behind an iterator
        object (`p->u.for_in_iterator`, `p->u.array_iterator_data`, and the siblings that have no arm yet),
        whose cursor says how far through the walk this object is. `obj` is the ITERATOR object.
@@ -2879,6 +2884,8 @@ typedef struct JSStateBlobIO {
 } JSStateBlobIO;
 JS_EXTERN void  JS_AsyncStateWrite(const void *blob, const JSStateBlobIO *io);
 JS_EXTERN void *JS_AsyncStateRead(JSContext *ctx, const JSStateBlobIO *io);
+JS_EXTERN void  JS_ObjLayoutWrite(JSContext *ctx, const void *blob, const JSStateBlobIO *io);
+JS_EXTERN void *JS_ObjLayoutRead(JSContext *ctx, const JSStateBlobIO *io);
 #define JS_MAP_MUTATE_OVERWRITE 1
 #define JS_MAP_MUTATE_DELETE    2
 /* The FORK GENERATION stamped onto every object created from now on: 0 = no flow is running (baseline), else
@@ -3002,6 +3009,13 @@ JS_EXTERN int           JS_IsWeakCollection(JSValueConst obj);
 JS_EXTERN void *JS_ObjStateSave(JSContext *ctx, JSValueConst obj);
 JS_EXTERN void  JS_ObjStateRestore(JSContext *ctx, JSValueConst obj, void *blob);
 JS_EXTERN void  JS_ObjStateFree(JSRuntime *rt, void *blob);
+
+/* A shared object's key order (JSTimeTravelHooks.layout_state): its String and Symbol keys in creation order,
+   saved into an engine-owned blob of atom references and put back by permuting the shape. Restore asserts that
+   the object holds exactly the saved keys. Write and Read carry the blob by key name (JSStateBlobIO). */
+JS_EXTERN void *JS_ObjLayoutSave(JSContext *ctx, JSValueConst obj);
+JS_EXTERN void  JS_ObjLayoutRestore(JSContext *ctx, JSValueConst obj, void *blob);
+JS_EXTERN void  JS_ObjLayoutFree(JSRuntime *rt, void *blob);
 
 /* A shared ITERATION RECORD's state (JSTimeTravelHooks.iter_state), saved into an engine-owned blob and put
    back on a context switch — the iterator twin of JS_ObjStateSave, engine-owned for the reason that covers

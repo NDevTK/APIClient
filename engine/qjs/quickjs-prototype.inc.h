@@ -243,6 +243,211 @@ void JS_ObjStateFree(JSRuntime *rt, void *blob)
     js_free_rt(rt, st);
 }
 
+/* An object's key order, saved and put back (JSTimeTravelHooks.layout_state). §10.1.11.1 OrdinaryOwnPropertyKeys
+   lists array indices ascending, then String and Symbol keys "in ascending chronological order of property
+   creation", which is the order of their entries in the shape. So the blob is the shape's keys that are not array
+   indices, in shape order, each an atom reference; an index's place in the shape is not observable. */
+typedef struct JSObjLayout {
+    uint32_t n;
+    JSAtom atoms[];
+} JSObjLayout;
+
+/* Is the shape entry `prs` one whose order the layout records: a live key that is not an array index. */
+static bool js_layout_orders(JSContext *ctx, const JSShapeProperty *prs)
+{
+    uint32_t idx;
+    return prs->atom != JS_ATOM_NULL && !JS_AtomIsArrayIndex(ctx, &idx, prs->atom);
+}
+
+void *JS_ObjLayoutSave(JSContext *ctx, JSValueConst obj)
+{
+    JSObject *p;
+    JSShape *sh;
+    JSShapeProperty *prs;
+    JSObjLayout *l;
+    int i;
+
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)), "a key-order capture on something that is not an object");
+    p = JS_VALUE_GET_OBJ(obj);
+    sh = p->shape;
+    l = js_malloc(ctx, sizeof(*l) + sizeof(l->atoms[0]) * (size_t)sh->prop_count);
+    if (!l)
+        return NULL;
+    l->n = 0;
+    for (i = 0, prs = get_shape_prop(sh); i < sh->prop_count; i++, prs++) {
+        if (js_layout_orders(ctx, prs))
+            l->atoms[l->n++] = JS_DupAtom(ctx, prs->atom);
+    }
+    return l;
+}
+
+/* The keys of `l`, or of `p`'s ordered shape entries when `l` is NULL, as text for a diagnostic. */
+static void js_layout_render(JSContext *ctx, JSObject *p, const JSObjLayout *l, char *buf, size_t size)
+{
+    size_t at = 0;
+    int i, n = l ? (int)l->n : p->shape->prop_count;
+
+    buf[0] = '\0';
+    for (i = 0; i < n && at + 1 < size; i++) {
+        const JSShapeProperty *prs = l ? NULL : &get_shape_prop(p->shape)[i];
+        char name[ATOM_GET_STR_BUF_SIZE];
+        int w;
+
+        if (prs && !js_layout_orders(ctx, prs))
+            continue;
+        w = snprintf(buf + at, size - at, "%s%s", at ? "," : "",
+                     JS_AtomGetStr(ctx, name, sizeof name, l ? l->atoms[i] : prs->atom));
+        if (w < 0)
+            break;
+        at += (size_t)w;
+    }
+}
+
+/* The restore permutes the ordered entries among the shape positions they occupy now, so an Array's `length`
+   keeps position 0 and an index keeps its place, and rebuilds the hash chains. The shape is made the object's
+   own first (js_shape_prepare_update) and stays unhashed: a permuted shape is not the end of any transition
+   chain, so the shared shape table must not hand it to an object whose keys were created in another order. */
+void JS_ObjLayoutRestore(JSContext *ctx, JSValueConst obj, void *blob)
+{
+    JSObject *p = JS_VALUE_GET_OBJ(obj);
+    const JSObjLayout *l = blob;
+    JSShape *sh;
+    JSShapeProperty *prs0, *tmp_s;
+    JSProperty *tmp_p;
+    uint32_t *pos, *ord, m = 0, k = 0, i, found;
+    uint8_t *used;
+    intptr_t h;
+
+    DCHECK(l != NULL, "an object's key order was re-applied before any unapply had recorded one");
+    sh = p->shape;
+    prs0 = get_shape_prop(sh);
+    for (i = 0; i < (uint32_t)sh->prop_count; i++) {
+        if (js_layout_orders(ctx, &prs0[i])) {
+            if (k < l->n && prs0[i].atom == l->atoms[k])
+                k++;
+            else
+                k = UINT32_MAX - 1;
+            m++;
+        }
+    }
+    if (k == l->n && m == l->n)
+        return;   /* already in the saved order */
+    if (js_shape_prepare_update(ctx, p, NULL))
+        CHECK_FAIL("a COW key-order restore could not make the object's shape its own");
+    sh = p->shape;
+    prs0 = get_shape_prop(sh);
+    pos = js_malloc(ctx, sizeof(*pos) * (m ? m : 1));
+    ord = js_malloc(ctx, sizeof(*ord) * (m ? m : 1));
+    used = js_mallocz(ctx, (size_t)sh->prop_count + 1);
+    tmp_s = js_malloc(ctx, sizeof(*tmp_s) * (m ? m : 1));
+    tmp_p = js_malloc(ctx, sizeof(*tmp_p) * (m ? m : 1));
+    CHECK(pos && ord && used && tmp_s && tmp_p, "OOM restoring an object's key order");
+    for (i = 0, m = 0; i < (uint32_t)sh->prop_count; i++) {
+        if (js_layout_orders(ctx, &prs0[i]))
+            pos[m++] = i;
+    }
+    /* the saved keys first, in the saved order; any ordered key the save does not name keeps its relative
+       order after them, which is the release arm of the check below */
+    for (i = 0, k = 0; i < l->n; i++) {
+        JSProperty *pr;
+        JSShapeProperty *prs = find_own_property(&pr, p, l->atoms[i]);
+        uint32_t at;
+
+        if (!prs)
+            continue;
+        at = (uint32_t)(prs - prs0);
+        if (used[at])
+            continue;
+        used[at] = 1;
+        ord[k++] = at;
+    }
+    found = k;
+    for (i = 0; i < m; i++) {
+        if (!used[pos[i]])
+            ord[k++] = pos[i];
+    }
+#if APICLIENT_DEV
+    if (found != l->n || m != l->n) {
+        char saved[400], live[400], why[1000];
+
+        js_layout_render(ctx, p, l, saved, sizeof saved);
+        js_layout_render(ctx, p, NULL, live, sizeof live);
+        snprintf(why, sizeof why,
+                 "a COW key-order restore found the object's keys are not the set its layout entry saved: saved "
+                 "[%s], live [%s]. Every change to a shared object's key list is captured before it happens "
+                 "(add_property, delete_property), and the slot entries put the saved set back before this "
+                 "runs, so a key list changed at a site that does not capture",
+                 saved, live);
+        DFAIL(why);
+    }
+#endif
+    (void)found;
+    for (i = 0; i < m; i++) {
+        tmp_s[i] = prs0[ord[i]];
+        tmp_p[i] = p->prop[ord[i]];
+    }
+    for (i = 0; i < m; i++) {
+        prs0[pos[i]].atom = tmp_s[i].atom;
+        prs0[pos[i]].flags = tmp_s[i].flags;
+        p->prop[pos[i]] = tmp_p[i];
+    }
+    memset(prop_hash_end(sh) - (sh->prop_hash_mask + 1), 0, sizeof(prop_hash_end(sh)[0]) * (sh->prop_hash_mask + 1));
+    for (i = 0; i < (uint32_t)sh->prop_count; i++) {
+        if (prs0[i].atom == JS_ATOM_NULL)
+            continue;
+        h = (uintptr_t)prs0[i].atom & sh->prop_hash_mask;
+        prs0[i].hash_next = prop_hash_end(sh)[-h - 1];
+        prop_hash_end(sh)[-h - 1] = i + 1;
+    }
+    js_free(ctx, pos);
+    js_free(ctx, ord);
+    js_free(ctx, used);
+    js_free(ctx, tmp_s);
+    js_free(ctx, tmp_p);
+}
+
+void JS_ObjLayoutFree(JSRuntime *rt, void *blob)
+{
+    JSObjLayout *l = blob;
+    uint32_t i;
+
+    if (!l)
+        return;
+    for (i = 0; i < l->n; i++)
+        JS_FreeAtomRT(rt, l->atoms[i]);
+    js_free_rt(rt, l);
+}
+
+/* The blob for a sold member's head: its count, then each key as a value (a String, or the Symbol itself), so it
+   reads back by name in a later instance. */
+void JS_ObjLayoutWrite(JSContext *ctx, const void *blob, const JSStateBlobIO *io)
+{
+    const JSObjLayout *l = blob;
+    uint32_t i;
+
+    io->put(&l->n, sizeof l->n, io->arg);
+    for (i = 0; i < l->n; i++)
+        io->take(JS_AtomToValue(ctx, l->atoms[i]), io->arg);
+}
+
+void *JS_ObjLayoutRead(JSContext *ctx, const JSStateBlobIO *io)
+{
+    JSObjLayout *l;
+    uint32_t n, i;
+
+    io->get(&n, sizeof n, io->arg);
+    l = js_malloc(ctx, sizeof(*l) + sizeof(l->atoms[0]) * (size_t)n);
+    CHECK(l != NULL, "OOM reading a sold member's key order");
+    for (i = 0; i < n; i++) {
+        JSValue v = io->next(io->arg);
+        l->atoms[i] = JS_ValueToAtom(ctx, v);
+        JS_FreeValue(ctx, v);
+        CHECK(l->atoms[i] != JS_ATOM_NULL, "a sold member's key order holds a key that did not read back as one");
+    }
+    l->n = n;
+    return l;
+}
+
 /* AN ITERATION RECORD'S STATE — the cursor that says how far through a walk a shared iterator object is, plus
  * whatever else that walk writes into the class opaque. See JSTimeTravelHooks.iter_state for why a flow-private
  * looking object needs this at all (a snapshot fork dups the operand stack, so a JSValue is a reference and both
