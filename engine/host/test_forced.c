@@ -43546,7 +43546,13 @@ static int fixture_have_answers(void) {
     /* The zone relays the reading the person's window stated before the resize act that shows it. */
     if (g_doc == HTML_PERSONRESIZE && g_sess == SESS_EXPLORE && !g_prz_relayed) {
         uint32_t call = 0;
-        const char *why = env_record_adopt_display_reading(TF_PERSONRESIZE_READING, &call);
+        const char *why;
+
+        /* The display's first reading, which a host states before qjs_init (qjs_adopt_environment) and this
+           instance draws where its page has not read it: a later reading is adopted only after it. */
+        (void)env_record_answer(ENV_VIEWPORT_SIZE, 0);
+        (void)env_record_answer(ENV_WINDOW_RECT, 0);
+        why = env_record_adopt_display_reading(TF_PERSONRESIZE_READING, &call);
 
         DCHECKF(why == NULL && call == 1, "the fixture's display reading was refused: %s", why ? why : "");
         why = engine_person_act_relayed(TF_PERSONRESIZE_ACT);
