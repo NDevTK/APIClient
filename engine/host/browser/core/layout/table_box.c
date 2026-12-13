@@ -645,6 +645,42 @@ BoxTreeChild table_ref_next_sibling(TableRef table, BoxTreeChild child)
     return box_tree_table_next_sibling(table.container, member, child);
 }
 
+/* The sequences a row group's or a row's member `m` of a table's sequence adds to §17.2.1's walk: its own, and
+   for a row group each of its rows'. Any other member's contents are not walked. */
+static bool tb_member_ask(BoxTreeChild m)
+{
+    lxb_dom_element_t *el;
+    TableBoxKind k;
+    BoxTreeChild r;
+
+    if (box_tree_child_is_generated(m) || box_tree_child_node(m)->type != LXB_DOM_NODE_TYPE_ELEMENT) return true;
+    el = lxb_dom_interface_element(box_tree_child_node(m));
+    k = table_box_kind(css_computed_display(el));
+    if (k != TABLE_BOX_ROW && !table_box_kind_is_row_group(k)) return true;
+    if (!box_tree_children_style_ask(el)) return false;
+    if (k == TABLE_BOX_ROW) return true;
+    for (r = box_tree_first_child(el); box_tree_child_exists(r); r = box_tree_next_sibling(el, r)) {
+        lxb_dom_node_t *n = box_tree_child_node(r);
+
+        if (box_tree_child_is_generated(r) || n->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
+        if (table_box_kind(css_computed_display(lxb_dom_interface_element(n))) == TABLE_BOX_ROW &&
+            !box_tree_children_style_ask(lxb_dom_interface_element(n)))
+            return false;
+    }
+    return true;
+}
+
+bool table_box_ask(TableRef table)
+{
+    BoxTreeChild m;
+
+    tb_ref_check(table, "box generation's styles");
+    if (!box_tree_children_style_ask(table.element != NULL ? table.element : table.container)) return false;
+    for (m = table_ref_first_child(table); box_tree_child_exists(m); m = table_ref_next_sibling(table, m))
+        if (!tb_member_ask(m)) return false;
+    return true;
+}
+
 size_t table_box_captions(TableRef table, lxb_dom_element_t ***out)
 {
     TbChild *v = NULL;

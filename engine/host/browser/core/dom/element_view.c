@@ -1615,8 +1615,12 @@ static bool ev_client_rects_ask(const EvTarget *t)
     }
     if (kind == ELEMENT_VIEW_FRAGMENTS_TABLE) {
         lxb_dom_element_t **frags = NULL;
-        size_t n = ev_table_fragments(el, &frags), i;
-        bool done = flow_table_box_origin_ask(el, &o);
+        size_t n, i;
+        bool done;
+
+        if (!table_box_ask(table_ref_of_element(el))) return false;
+        n = ev_table_fragments(el, &frags);
+        done = flow_table_box_origin_ask(el, &o);
 
         /* The table box's extents are the element's, and each caption is a border area of its own. */
         for (i = 0; done && i < n; i++)

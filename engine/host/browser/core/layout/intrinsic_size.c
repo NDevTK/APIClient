@@ -1772,7 +1772,7 @@ static bool is_table_steps(TableRef table, IsHeld *h)
     IsTable *t;
 
     if (h->table == NULL) {
-        if (!layout_job_line_items_left()) return false;
+        if (!layout_job_line_items_left() || !table_box_ask(table)) return false;
         h->table = lexbor_calloc(1, sizeof *h->table);
         CHECK(h->table != NULL, "out of memory holding one table's grid for its intrinsic inline sizes");
         table_grid_build(table, &h->table->grid);

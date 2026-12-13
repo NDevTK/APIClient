@@ -2403,6 +2403,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
         if (!block_flow_establishes_inline_context_ask(el, &w.ifc) || !box_tree_children_style_ask(el))
             return bf_walk_stage(body, el, &w, &out);
     }
+    if (!resumed && wrapper && !table_box_ask(table_ref_of_element(el))) return bf_walk_stage(body, el, &w, &out);
     if (wrapper) wn = bf_wrapper_boxes(el, &wl);
     w.classified = true;
     /* Where this walk stands in its block formatting context. Its top content edge is known at once when a
@@ -4068,6 +4069,7 @@ bool block_flow_table_caption_extents_ask(lxb_dom_element_t *table, CssPx *above
     DCHECKF(table_wrapper_generates(css_computed_display(table)),
             "%s: a table wrapper box's caption extents were asked of an element that generates none",
             box_subject(table, nbuf, sizeof nbuf));
+    if (!table_box_ask(table_ref_of_element(table))) return false;
     n = bf_wrapper_boxes(table, &v);
     for (k = 0; k < n && v[k] != NULL; k++) {}
     DCHECK(k < n, "a table wrapper box's child list holds no table box entry");

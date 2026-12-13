@@ -182,4 +182,10 @@ TableRef table_box_table_of(lxb_dom_element_t *internal);
    Placement relative to the table box is `caption-side`'s (§17.4.1 Caption position and alignment). */
 size_t table_box_captions(TableRef table, lxb_dom_element_t ***out);
 
+/* Every style §17.2.1's box generation reads for `table_box_rows`, `table_box_row_groups` and
+   `table_box_captions`, asked: the sequence of the table (an anonymous table's container), of each row group and
+   of each row (core/layout/box_tree.h's box_tree_children_style_ask). False ("not yet") at the first that parked;
+   true at once off a resting drive. */
+bool table_box_ask(TableRef table);
+
 #endif
