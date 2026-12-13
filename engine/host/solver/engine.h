@@ -1658,7 +1658,7 @@ long engine_rows_awaiting_bytes(void);
 int engine_flow_rows_awaiting(const struct Flow *f);
 /* How many of those rows no FLOW_PENDING_DOCSCRIPT entry on the member's register names by `dyn_id`.
  * engine_queue_into makes the park with the row and the delivery retires both, so a resident member's answer is
- * 0. Not asked of a stub, whose register holds only its keyed stand-ins. */
+ * 0. Not asked of a stub, whose register holds only its stand-ins. */
 int engine_flow_rows_unparked(const struct Flow *f);
 
 /* Whether any program has started in this instance: one monotone bit (`g_prog_starts` crossing zero), read by

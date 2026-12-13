@@ -651,7 +651,7 @@ typedef struct Flow {
        ranks it, and its recipe: the decision blob, the candidate, drive and commitment fields, the routed records
        it has not delivered, the log of those it has, and its reply trail. What a replay of that recipe re-derives
        is given back, and its register holds only stand-ins for the parks the host can still answer
-       (pending_stand_ins). It is out of the host-owed list and out of the pager's tail, so no query sells it.
+       (pending_stand_ins), and an unwritten one's also the answers its trail has not rowed (pending_stand_ins_take). It is out of the host-owed list and out of the pager's tail, so no query sells it.
        A stub whose sale wrote it (`sold`) keeps its host-owed mark and stands on the written list; while it is not
        host-owed it stands in the order's index in a class of its own (FlowIxTreap's `stub`), so the pick reads it
        as it reads a resident member, and its pick restores it in place (engine.c). An unwritten stub stands in the

@@ -954,10 +954,12 @@ JSValue pending_fork(JSValueConst reg);
    the register's records and whose restore reads them back whole. */
 JSValue pending_stand_ins(JSValueConst reg);
 /* The same register for an unwritten stub, whose register nothing reads again (its rebuild replays), made from
-   `*preg` itself so it asks the allocator for nothing: the keyed records stay in it, in order, each that no other
-   register names stripped of those same fields, and every other entry is given back as pending_remove gives one
-   back. Takes `*preg` (left JS_UNDEFINED). */
-JSValue pending_stand_ins_take(JSValue *preg);
+   `*preg` itself so it asks the allocator for nothing: the keyed records stay in it, in order, and so does each
+   answer whose reply record is above `rowed` (the stub's trail mark), which its rebuild or the park rows on its
+   trail (engine.c's engine_trail_arrivals); each that no other register names is stripped of those same fields,
+   an answer of its value too, and every other entry is given back as pending_remove gives one back. Takes `*preg`
+   (left JS_UNDEFINED). */
+JSValue pending_stand_ins_take(JSValue *preg, uint64_t rowed);
 /* Each record's standing in the outstanding set, for a register a sale or a park writes: 0 untracked, 1 tracked,
    2 keyed. `*out` is malloc'd, one byte per record; returns the count. */
 int     pending_track_states(JSValueConst reg, uint8_t **out);

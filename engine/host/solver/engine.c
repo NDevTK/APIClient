@@ -11420,7 +11420,7 @@ int engine_flow_rows_unparked(const Flow *f)
 {
     int n = 0;
 
-    DCHECK(!f->bulk_released, "a stub's register is its stand-ins, which name only its keyed records");
+    DCHECK(!f->bulk_released, "a stub's register is its stand-ins, which name no row's park");
     if (!f->dyn_cand) return 0;
     for (int r = 0; r < f->dyn_n; r++) {
         int parked = 0;
@@ -12015,8 +12015,8 @@ void engine_work_settle(JSContext *ctx) {
 
 /* Brings `f`'s reply trail up to the newest record: a row for every park a record filled on its register since
    it last ran, in arrival order, at the reply clock it rests at (solver/reply_record.h). Called at a step's
-   entry, since a host's reply arrives between steps and the flow has not moved since any of them, at a sale, and
-   on an unwritten stub's stand-ins at its rebuild. */
+   entry, since a host's reply arrives between steps and the flow has not moved since any of them, at a written
+   stub's sale, and on an unwritten stub's stand-ins at its rebuild and at the stop's park. */
 static void engine_trail_arrivals(Flow *f) {
     uint64_t last = reply_record_last_id();
     struct { uint64_t id; int64_t slot, due; } *rows = NULL;
@@ -16402,6 +16402,10 @@ static void engine_park_frontier(JSContext *ctx, Flow *cur)
     /* A snapshot has no recipe of its own (its path replayed is its parent's history), so it is shed, not written. */
     engine_shed_cuts(ctx, 1);
     engine_park_shed_stubs(ctx);
+    /* An unwritten stub's answers its sale left unrowed (pending_stand_ins_take), rowed on its trail, which the park
+       writes and its resumed replay is answered from; its stand-ins are not written. */
+    for (int i = 0; flow_at(i) != NULL; i++)
+        if (flow_cold(flow_at(i)) && flow_at(i)->restore == NULL) engine_trail_arrivals(flow_at(i));
     /* The questions this instance was asked and did not start are handed back first; they are not this instance's
        work to save. A token is the zone's name for a flow suspended in another instance, carries no generation and
        does not outlive the zone session, so it may never enter a recipe (engine.h). Returning them lets cold_park's
@@ -17806,8 +17810,8 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     DCHECK(f->started == (path != NULL) && !f->paged,
            "an unwritten stub's recorded path and its start mark disagree, or its recipe is already in the park "
            "document — a stub that ran stands on its chain, and the park writes a member once");
-    /* What its stand-ins were answered while it was cold is a reply its recorded path took: rowed on its trail at
-       its parked coordinate before they go, so its replay's park is answered from the record. */
+    /* What its stand-ins were answered before its sale or while it was cold is a reply its recorded path took:
+       rowed on its trail at its parked coordinate before they go, so its replay's park is answered from the record. */
     engine_trail_arrivals(f);
     f->pending = JS_UNDEFINED;
     flow_rebuild_begin(f);
@@ -17923,15 +17927,18 @@ static int engine_sale_release(Flow *tail) {
     }
     sale_vals_free(&vals);
     free(head);
-    /* A reply that reached the register and was not yet taken is one the path took: rowed on the trail here, since
-       the stand-ins copy only the parks still owed and a rebuild's replay is answered from the trail. */
-    SALE_STEP(funded, "engine_trail_arrivals", engine_trail_arrivals(tail));
+    /* A reply that reached the register and was not yet taken is one the path took, and a replay is answered from
+       the trail. A written stub's (its sale is funded) is rowed here, since its stand-ins copy only the parks still
+       owed. An unwritten stub keeps it among its stand-ins, which ask the allocator for nothing, and its rebuild or
+       the park rows it at the same reply clock, since a stub does not move. */
+    if (tail->sold) engine_trail_arrivals(tail);
     SALE_STEP(funded, "flow_sale_begin", flow_sale_begin(tail));
     /* The stand-ins before the bulk release frees the register, so each park the stub still owes its replay is
        named by a register that is restored with it. A written stub's bytes name its records, so its stand-ins are
        copies (its sale is funded); an unwritten one's register becomes its stand-ins in place. */
     SALE_STEP(funded, "pending_stand_ins", stand_ins = tail->sold ? pending_stand_ins(tail->pending)
-                                                                    : pending_stand_ins_take(&tail->pending));
+                                                                    : pending_stand_ins_take(&tail->pending,
+                                                                                             tail->trail_seen));
     /* What the release leaves counted is where a cycle the member alone held now is: the scope notes it, above
        the generation the member last forked at, and owes a collection over that neighbourhood (quickjs.h). */
     /* A scope's notes are storage its releases grow, which only a funded sale has: one without a block releases

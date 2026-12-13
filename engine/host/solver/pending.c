@@ -1819,7 +1819,7 @@ JSValue pending_stand_ins(JSValueConst reg)
     return out;
 }
 
-JSValue pending_stand_ins_take(JSValue *preg)
+JSValue pending_stand_ins_take(JSValue *preg, uint64_t rowed)
 {
     static const int strip[] = { PEND_RESOLVE, PEND_SCRIPT_EL, PEND_ADDRESS_VALUE, PEND_ADDRESS_URL };
     JSValue reg = *preg;
@@ -1832,6 +1832,24 @@ JSValue pending_stand_ins_take(JSValue *preg)
     for (i = 0; i < n; i++) {
         JSValue e = pending_entry(reg, i);
 
+        /* An answer whose record the trail has not rowed stays, named, for the rebuild to row; its value goes with
+           the other fields, since the row is the record's id, slot and due point. */
+        if ((uint64_t)pending_get_int(e, PEND_REPLY_ID) > rowed) {
+            DCHECKF(!pending_index_keyed(e) && !pend_owed(e),
+                    "the park of slot %lld names reply record %llu above its trail's mark %llu and is keyed %d or "
+                    "unanswered — a record's id is stamped with its answer, which takes the park out of the keyed "
+                    "set", (long long)pending_get_int(e, PEND_SLOT),
+                    (unsigned long long)pending_get_int(e, PEND_REPLY_ID), (unsigned long long)rowed,
+                    pending_index_keyed(e));
+            cow_engine_write_begin();
+            if (pending_index_namers(e) == 1) {
+                for (size_t s = 0; s < sizeof strip / sizeof strip[0]; s++) pend_put(e, strip[s], JS_UNDEFINED);
+                pend_put(e, PEND_VALUE, JS_UNDEFINED);
+            }
+            JS_SetPropertyUint32(pend_ctx(), reg, (uint32_t)k++, e);
+            cow_engine_write_end();
+            continue;
+        }
         if (!pending_index_keyed(e)) {
             /* Given back as pending_remove gives an entry back: its blocking count, then its naming. */
             if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ && pend_owed(e)) {
