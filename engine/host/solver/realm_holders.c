@@ -303,13 +303,11 @@ out:
 /* See realm_holders.h. */
 bool realm_holders_census(RealmHolders *out) {
     int unheld = -1;
-    const size_t outer = c_alloc_block_watch_open();
+    const CAllocBlockWatch outer = c_alloc_block_watch_open(
+        BUCKET_PAGE_BYTES, "the realm-holder census: a block sized by the realms or the segments; page the structure");
     const bool ok = holders_census(out, &unheld);
-    const size_t block = c_alloc_block_watch_take(outer);
 
-    DCHECKF(block <= BUCKET_PAGE_BYTES,
-            "the realm-holder census over %d live realms asked the allocator for one block of %zu bytes — a block "
-            "sized by the realms or the segments; page the structure", navigable_realm_count(), block);
+    (void)c_alloc_block_watch_take(outer);
 #if APICLIENT_DEV
     if (unheld >= 0 && !g_root_path_dumped) g_root_path_owed = unheld;
 #endif

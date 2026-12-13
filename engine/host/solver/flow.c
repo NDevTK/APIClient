@@ -8485,7 +8485,9 @@ void flow_wfq_census(WfqCensus *out) {
 #endif
     /* The census is composed between steps, where a refusal cannot sell, so it asks for no block the frontier
        sizes: one over a page, at the RAM floor, only new address space could answer. Watched from here. */
-    const size_t block_outer = c_alloc_block_watch_open();
+    const CAllocBlockWatch block_outer =
+        c_alloc_block_watch_open(BUCKET_PAGE_BYTES, "the order's census: a block sized by the frontier; keep the count "
+                                                    "as members join and leave, or page the structure");
     /* The best weight any ready job holder offers, held as a separate maximum because `job_w_gap` is a difference
        against a top known only when flow_best runs below, and "no ready holder" must differ from "a ready holder
        at weight zero". */
@@ -9432,10 +9434,7 @@ void flow_wfq_census(WfqCensus *out) {
     DCHECK(out->br_fan_max == 0 || out->br_fan_depth > 0,
            "the census reports a deep fork at fork-tree depth 0 — a fan's node has a parent and flow_acct_edge "
            "wrote its depth, so `up` names a node no fork attached or `depth` was not written");
-    const size_t block = c_alloc_block_watch_take(block_outer);
-    DCHECKF(block <= BUCKET_PAGE_BYTES,
-            "the order's census over %d members asked the allocator for one block of %zu bytes — a block sized by "
-            "the frontier; keep the count as members join and leave, or page the structure", g_flows_n, block);
+    (void)c_alloc_block_watch_take(block_outer);
 }
 
 /* The four questions, each a seed, a filter or a direction over the one scan above. */

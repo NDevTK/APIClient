@@ -17639,20 +17639,20 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
    sales first. Absence shows as: `rebuilt` beside `soldWaitsGap` and `soldWaitsOther`, its prefix work in
    `prefixWorkLife`. */
 /* One step of a sale, `stmt`, watched when the sale's block was not held (`funded` 0): such a sale runs at the floor
-   with nothing set aside, where a block it asked for would be refused inside the reclaim, which is fatal, so the
-   watch asserts it asked the allocator for none. An ask a free chunk served counts too: whether one is free at the
-   floor is the fragmentation's choice. */
+   with nothing set aside, where a block it asked for would be refused inside the reclaim, which is fatal, so its
+   watch's ceiling is zero. An ask a free chunk served counts too: whether one is free at the floor is the
+   fragmentation's choice. */
 #if APICLIENT_DEV
 #define SALE_STEP(funded, what, ...)                                                                          \
     do {                                                                                                      \
-        const size_t sale_outer_ = (funded) ? 0 : c_alloc_block_watch_open();                               \
+        CAllocBlockWatch sale_outer_ = { 0 };                                                                 \
+        if (!(funded))                                                                                        \
+            sale_outer_ = c_alloc_block_watch_open(0, "a sale its block did not fund, in " what ", which at "  \
+                                                      "the RAM floor is refused inside the reclaim; hand back " \
+                                                      "into the member's own storage or into storage reserved " \
+                                                      "before the sale");                                     \
         __VA_ARGS__;                                                                                          \
-        if (!(funded)) {                                                                                      \
-            const size_t sale_asked_ = c_alloc_block_watch_take(sale_outer_);                                \
-            DCHECKF(sale_asked_ == 0, "a sale its block did not fund asked the allocator for a block of %zu " \
-                    "bytes in %s — at the RAM floor that ask is refused inside the reclaim; hand back into "  \
-                    "the member's own storage or into storage reserved before the sale", sale_asked_, what); \
-        }                                                                                                     \
+        if (!(funded)) (void)c_alloc_block_watch_take(sale_outer_);                                           \
     } while (0)
 #else
 #define SALE_STEP(funded, what, ...) do { __VA_ARGS__; } while (0)
@@ -18358,18 +18358,17 @@ int engine_compose_at_rest(int (*compose)(void *arg), void *arg, size_t *need) {
     for (;;) {
         size_t ask = 0, refused = 0;
 
-        size_t outer, block;
+        CAllocBlockWatch outer;
 
         attempts++;
         if (c_alloc_span_measured()) c_alloc_span_open();
-        outer = c_alloc_block_watch_open();
+        outer = c_alloc_block_watch_open(BUCKET_PAGE_BYTES,
+                                         "a composition between steps: a block sized by what it composes, which at "
+                                         "the RAM floor only new address space can answer; compose into pages "
+                                         "(core/json_buf.h)");
         ok = compose(arg);
-        block = c_alloc_block_watch_take(outer);
+        (void)c_alloc_block_watch_take(outer);
         if (c_alloc_span_measured()) ask = c_alloc_span_take(&refused);
-        DCHECKF(block <= BUCKET_PAGE_BYTES,
-                "a composition between steps asked the allocator for one block of %zu bytes — a block sized by what "
-                "it composes, which at the RAM floor only new address space can answer; compose into pages "
-                "(core/json_buf.h)", block);
 #if APICLIENT_DEV
         realm_holders_root_path_dump();   /* a whole-heap walk, outside the composition's block watch */
 #endif

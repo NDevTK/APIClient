@@ -2355,23 +2355,24 @@ static void tf_census_block_act(JSContext *ctx, const char *urls) {
     RealmHolders hold;
     JsonBuf doc = { 0 };
     long segs = 0, entries = 0;
-    size_t outer, got;
+    CAllocBlockWatch outer;
+    size_t got;
     int taken;
 
     if (!strstr(urls, "/api/cb-owed")) return;
     /* The result document composed between steps as the host's partial emission composes it, and the largest
        block that composition asked for. */
-    outer = c_alloc_block_watch_open();
+    outer = c_alloc_block_watch_open(C_ALLOC_NO_CEILING, "the test's measurement");
     taken = result_json_at_rest(&doc, ctx, NULL, RESULT_WHOLE);
     got = c_alloc_block_watch_take(outer);
     if (taken && doc.n > g_tf_cblock.doc_bytes) { g_tf_cblock.doc_bytes = doc.n; g_tf_cblock.doc_block = got; }
     json_buf_free(&doc);
-    outer = c_alloc_block_watch_open();
+    outer = c_alloc_block_watch_open(C_ALLOC_NO_CEILING, "the test's measurement");
     flow_wfq_census(&w);
     got = c_alloc_block_watch_take(outer);
     if (w.members > g_tf_cblock.members) { g_tf_cblock.members = w.members; g_tf_cblock.block = got; }
     cow_chain_stats(&segs, &entries);
-    outer = c_alloc_block_watch_open();
+    outer = c_alloc_block_watch_open(C_ALLOC_NO_CEILING, "the test's measurement");
     taken = realm_holders_census(&hold) && hold.max >= 0;
     got = c_alloc_block_watch_take(outer);
     if (segs > g_tf_cblock.segs) {
@@ -5991,7 +5992,8 @@ TF_UNIT void gc_scope_pages_selftest(void)
     JSRuntime *rt = JS_NewRuntime();
     JSContext *ctx;
     JSValue holder;
-    size_t outer, block;
+    CAllocBlockWatch outer;
+    size_t block;
     bool done = false;
 
     CHECK(rt != NULL, "the release scopes' witness could not make a runtime");
@@ -6005,7 +6007,7 @@ TF_UNIT void gc_scope_pages_selftest(void)
         CHECK(JS_SetPropertyUint32(ctx, holder, (uint32_t)i, JS_NewObject(ctx)) >= 0,
               "the release scopes' witness could not hold an object");
     /* Only the queues allocate inside the watch: each read takes a reference the holder outlives. */
-    outer = c_alloc_block_watch_open();
+    outer = c_alloc_block_watch_open(C_ALLOC_NO_CEILING, "the test's measurement");
     for (int i = 0; i < N; i++) {
         JSValue x = JS_GetPropertyUint32(ctx, holder, (uint32_t)i);
 

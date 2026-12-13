@@ -43,12 +43,19 @@ size_t c_alloc_span_take(size_t *refused);
 /* Whether this build measures a span: not under a sanitizer. */
 int    c_alloc_span_measured(void);
 
-/* A watch over the largest single block asked of the family, served or refused. c_alloc_block_watch_open starts one
-   at zero and answers what the watch it stands inside had seen; c_alloc_block_watch_take(outer) answers this watch's
-   largest request and hands the enclosing watch back with that request folded in, so watches nest. Measured exactly
-   where a span is (c_alloc_span_measured); elsewhere both answer 0. */
-size_t c_alloc_block_watch_open(void);
-size_t c_alloc_block_watch_take(size_t outer);
+/* A watch over the single blocks asked of the family, served or refused, nesting. c_alloc_block_watch_open starts one
+   at zero under `ceiling` and answers the enclosing watch's state; c_alloc_block_watch_take(outer) answers this
+   watch's largest request and hands the enclosing watch back with that request folded in. A request over the
+   smallest ceiling an open watch set is a DFAIL at the request itself, naming that watch's `what` and the request's
+   caller, so the code that sized the block is named where it asked; C_ALLOC_NO_CEILING only measures. Measured
+   exactly where a span is (c_alloc_span_measured); elsewhere nothing is watched and take answers 0. */
+#define C_ALLOC_NO_CEILING SIZE_MAX
+typedef struct {
+    size_t max, ceiling;
+    const char *what;
+} CAllocBlockWatch;
+CAllocBlockWatch c_alloc_block_watch_open(size_t ceiling, const char *what);
+size_t c_alloc_block_watch_take(CAllocBlockWatch outer);
 
 /* The rest pages: the pages (solver/paged.h's BUCKET_PAGE_BYTES) a composition between steps is written into
    (core/json_buf.h's JSON_BUF_AT_REST chunks). A freed one is kept for the next composition rather than given

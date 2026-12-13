@@ -22,6 +22,14 @@
 _Static_assert(JSON_BUF_PAGE == BUCKET_PAGE_BYTES, "a JSON buffer's chunk is not the rest page it is written into");
 #include "solver/static_guard.h"   /* static_guard_record_open: a fresh record is its creator's */
 #include "solver/reclaim.h"   /* a record the platform refuses asks the refusal edge first */
+#if !defined(__EMSCRIPTEN__)
+#include <dlfcn.h>   /* dladdr: a watched request's caller, named as an offset in its object */
+/* The code that asked the family for a block: the entry's return address. */
+#define C_ALLOC_CALLER() __builtin_return_address(0)
+#else
+/* A WASM build has no code address to name; the abort's stack names the caller. */
+#define C_ALLOC_CALLER() NULL
+#endif
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 #define C_ALLOC_SANITIZED 1
@@ -66,8 +74,11 @@ void c_free_rest_page(void *p) { free(p); }
 
 void c_alloc_span_open(void) { }
 int c_alloc_span_measured(void) { return 0; }
-size_t c_alloc_block_watch_open(void) { return 0; }
-size_t c_alloc_block_watch_take(size_t outer) { (void)outer; return 0; }
+CAllocBlockWatch c_alloc_block_watch_open(size_t ceiling, const char *what)
+{
+    return (CAllocBlockWatch){ 0, ceiling, what };
+}
+size_t c_alloc_block_watch_take(CAllocBlockWatch outer) { (void)outer; return 0; }
 
 int c_alloc_probe_pages(size_t n)
 {
@@ -157,15 +168,40 @@ static void c_alloc_span_refused(size_t n)
     if (g_span_open && n > g_span_refused) g_span_refused = n;
 }
 
-/* The open block watches (c_alloc.h): how many stand, and the largest request any entry was asked since the
-   innermost opened. Engine thread only, as the span. */
+/* The open block watches (c_alloc.h): how many stand, the largest request any entry was asked since the innermost
+   opened, and the smallest ceiling an open watch set with that watch's `what`. Engine thread only, as the span. */
 static int    g_block_watches;
 static size_t g_block_max;
+static size_t g_block_ceiling = C_ALLOC_NO_CEILING;
+static const char *g_block_what;
 
-/* A request of `n` bytes was asked of the family, whatever its answer. */
-static void c_alloc_block_seen(size_t n)
+/* A request of `n` bytes from `caller` passed the binding watch's ceiling. The report's own allocations are no
+   watched code's, so the ceiling is lifted until that watch is taken; the release arm serves the request. */
+__attribute__((noinline, cold)) static void c_alloc_block_over(size_t n, const void *caller)
 {
-    if (g_block_watches && n > g_block_max) g_block_max = n;
+    const size_t ceiling = g_block_ceiling;
+
+    g_block_ceiling = C_ALLOC_NO_CEILING;
+#if defined(__EMSCRIPTEN__)
+    (void)caller;
+    DFAILF("one block of %zu bytes was asked of the allocator past the ceiling of %zu bytes set by %s", n, ceiling,
+           g_block_what);
+#else
+    Dl_info at = { 0 };
+    const int found = dladdr(caller, &at);
+
+    DCHECKF(found != 0 && at.dli_fname != NULL, "the allocator's caller %p lies in no loaded object", caller);
+    DFAILF("one block of %zu bytes was asked of the allocator, from %s+%#lx, past the ceiling of %zu bytes set by %s",
+           n, at.dli_fname, (unsigned long)((uintptr_t)caller - (uintptr_t)at.dli_fbase), ceiling, g_block_what);
+#endif
+}
+
+/* A request of `n` bytes was asked of the family by `caller`, whatever its answer. */
+static void c_alloc_block_seen(size_t n, const void *caller)
+{
+    if (!g_block_watches) return;
+    if (n > g_block_max) g_block_max = n;
+    if (n > g_block_ceiling) c_alloc_block_over(n, caller);
 }
 
 #if !defined(__EMSCRIPTEN__)
@@ -311,7 +347,7 @@ void *malloc(size_t n)
 {
     void *p;
     C_ALLOC_ENTER();
-    c_alloc_block_seen(n);
+    c_alloc_block_seen(n, C_ALLOC_CALLER());
     p = C_ALLOC_MALLOC(n);
     if (!p && c_page_drain()) p = C_ALLOC_MALLOC(n);
     if (!p) c_alloc_span_refused(n);
@@ -323,7 +359,7 @@ void *calloc(size_t k, size_t n)
 {
     void *p;
     C_ALLOC_ENTER();
-    if (!n || k <= SIZE_MAX / n) c_alloc_block_seen(k * n);
+    if (!n || k <= SIZE_MAX / n) c_alloc_block_seen(k * n, C_ALLOC_CALLER());
     p = C_ALLOC_CALLOC(k, n);
     if (!p && c_page_drain()) p = C_ALLOC_CALLOC(k, n);
     if (!p && n && k <= SIZE_MAX / n) c_alloc_span_refused(k * n);
@@ -354,7 +390,7 @@ void *realloc(void *p, size_t n)
 {
     void *q;
     if (!p) return malloc(n);
-    c_alloc_block_seen(n);
+    c_alloc_block_seen(n, C_ALLOC_CALLER());
     /* While the call is in flight both blocks may be mapped (glibc's malloc-copy-free fallback), so an open span
        takes the footprint plus the new size as its peak first: exact for that fallback, an upper bound for an
        in-place grow or an mremap. */
@@ -382,7 +418,7 @@ void *memalign(size_t align, size_t n)
 {
     void *p;
     C_ALLOC_ENTER();
-    c_alloc_block_seen(n);
+    c_alloc_block_seen(n, C_ALLOC_CALLER());
     p = C_ALLOC_MEMALIGN(align, n);
     if (!p && c_page_drain()) p = C_ALLOC_MEMALIGN(align, n);
     if (!p) c_alloc_span_refused(n);
@@ -466,22 +502,29 @@ void c_alloc_span_open(void)
     g_span_refused = 0;
 }
 
-size_t c_alloc_block_watch_open(void)
+CAllocBlockWatch c_alloc_block_watch_open(size_t ceiling, const char *what)
 {
-    size_t outer = g_block_max;
+    const CAllocBlockWatch outer = { g_block_max, g_block_ceiling, g_block_what };
 
+    DCHECK(what != NULL, "a block watch was opened naming no watcher, so a request past its ceiling names nothing");
     g_block_watches++;
     g_block_max = 0;
+    if (ceiling < g_block_ceiling) {
+        g_block_ceiling = ceiling;
+        g_block_what = what;
+    }
     return outer;
 }
 
-size_t c_alloc_block_watch_take(size_t outer)
+size_t c_alloc_block_watch_take(CAllocBlockWatch outer)
 {
     size_t got = g_block_max;
 
     DCHECK(g_block_watches > 0, "a block watch was taken that was never opened");
     g_block_watches--;
-    g_block_max = got > outer ? got : outer;
+    g_block_max = got > outer.max ? got : outer.max;
+    g_block_ceiling = outer.ceiling;
+    g_block_what = outer.what;
     return got;
 }
 
