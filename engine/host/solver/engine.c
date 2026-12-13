@@ -13936,7 +13936,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
             nu.arm != NEXT_FORK_DECLINED && nu.arm != NEXT_FORK_REPLY_SUCCESS && nu.arm != NEXT_HOST_BLOCKED &&
             nu.arm != NEXT_AWAIT_PARSER_SCRIPT && nu.arm != NEXT_MODULE_LOAD) {
             f->unit_seq = flow_work_seq_next();
-            engine_task_begins(f);
+            /* A checkpoint is its task's own step 2.8, so the task it closes keeps its start. */
+            if (nu.arm != NEXT_MICROTASK) engine_task_begins(f);
         }
         /* One arm per distinct answer, before anything else this flow could do: everything else consumes what the
            arm is made of. The arm clones the frame this flow is suspended in, and the first resume below takes the
