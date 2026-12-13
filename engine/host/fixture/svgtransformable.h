@@ -2,7 +2,8 @@
    transformable element and §4's used transform-origin, read through getComputedStyle. `#r` and `#g` are SVG
    renderable elements and `#lg` a paint server, so §4's `Applies to: transformable elements` holds and the
    resolved value is the used one, `0 0` by §4's UA rule for SVG elements without a CSS layout box. `#ts` is a
-   descendant of a text content element and `#d` a never-rendered `desc`, outside both categories, so theirs is
+   descendant of a text content element (inside `defs`, so the painter's unbuilt SVG text is not reached when the
+   viewport reads below wait for layout) and `#d` a never-rendered `desc`, outside both categories, so theirs is
    the computed value, the same UA rule's. The outermost `#s` and the `div` `#b` are the first category: the
    initial `50% 50%` of a 100px square, and `10px 25%` of a 40x20 border box. `#c1` to `#g1` resolve percentages
    against css-transforms-1 §5's reference box of an SVG element: a fill box, the nearest viewport (an outermost
@@ -20,7 +21,7 @@ static const char HTML_SVGTRANSFORMABLE[] =
     "<!doctype html><html><body style=\"margin:0\">"
     "<svg id=s width=\"100\" height=\"100\">"
     "<g id=g><rect id=r width=\"10\" height=\"10\" style=\"transform:rotate(10deg)\"/></g>"
-    "<text>x<tspan id=ts style=\"transform:scale(2)\">y</tspan></text>"
+    "<defs><text>x<tspan id=ts style=\"transform:scale(2)\">y</tspan></text></defs>"
     "<linearGradient id=lg style=\"transform:scale(2)\"/>"
     "<desc id=d style=\"transform:scale(2)\"></desc>"
     "<circle id=c1 cx=\"30\" cy=\"40\" r=\"10\" style=\"transform-box:fill-box;transform-origin:50%\"/>"
