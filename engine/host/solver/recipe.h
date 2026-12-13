@@ -61,16 +61,15 @@ typedef enum {
        JS_OrphanHash locator) and the document its body belongs to, by its creation path below the session's seed
        document (solver/world.h's world_doc_seed_path; empty for the seed itself). */
     RECIPE_DRIVE = 'O',
-    /* A by kind document target detail after readiness: an act a person performed in the window presenting the
-       session (`by` is `person`), one the tool performed for the victim (`tool`: a scroll, a close request, an
-       activation), or the attacker's own (`attacker`: opening the page's address again), in performed order. `kind` is the act's event (RECIPE_ACT_KINDS); `document` the document it
-       targets, by its creation path below the seed (as `O`'s); `target` `document`, `window`, or the target
-       element's creation name (core/dom/creation_name.h), never a position in the tree; `detail` a JSON object of
-       exactly the kind's own fields (recipe.c's ACT_DETAIL: a click's point, a key's key, code and text, a
-       traversal's delta). The due point is
-       `after`, the last recorded input the path consumed before the act — `R <occurrence> <method> <url>` and
-       ` <body digest>` when the request has a body, the reply consumed after `occurrence` others of that method,
-       URL and body, or `A <index>`, the act before it in this
+    /* A by kind document target detail after readiness: an act a person performed in the window presenting the session
+       (`by` is `person`), one the tool performed for the victim (`tool`: a scroll, a close request, an activation), or
+       the attacker's own (`attacker`: opening the page's address again), in performed order. `kind` is the act's event
+       (RECIPE_ACT_KINDS); `document` the document it targets, by its creation path below the seed (as `O`'s); `target`
+       `document`, `window`, or the target element's creation name (core/dom/creation_name.h), never a position in the
+       tree; `detail` a JSON object of exactly the kind's own fields (recipe.c's ACT_DETAIL: a click's point, a key's
+       key, code and text, a traversal's delta). The due point is `after`, the last recorded input the path consumed
+       before the act — `R <occurrence> <method> <url>` and ` <body digest>` when the request has a body, the reply
+       consumed after `occurrence` others of that method, URL and body, or `A <index>`, the act before it in this
        sequence, or empty for none — and `readiness`, the document's readiness then (HTML §3.1.5 Reporting document
        loading status: `loading`, `interactive` or `complete`). */
     RECIPE_ACT = 'A',

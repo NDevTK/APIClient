@@ -31108,7 +31108,8 @@ TF_UNIT void probes_persontraverse(const char *js, Probe *tab, int *n) {
     for (int i = 0; i < nrec; i++) page |= !emitted_rec_driven(&rec[i]);
     const char *why = NULL; int tt = 1;
     fold_row(&tt, &why, g_pt_relayed, "the person's traversal was never relayed to the exploring session");
-    fold_row(&tt, &why, nrec > 0, "NOT REACHED: there is no /api/pt-popped record, so no popstate reached the listener");
+    fold_row(&tt, &why, nrec > 0,
+             "NOT REACHED: there is no /api/pt-popped record, so no popstate reached the listener");
     fold_row(&tt, &why, page,
              "every /api/pt-popped record reads driven, so only the tool's listener act called the listener: the "
              "relayed traversal was never performed by the forking session");

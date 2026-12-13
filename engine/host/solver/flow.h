@@ -2370,8 +2370,8 @@ void  flow_user_act_push(Flow *f, char *act, int at);
    victim performed it (flow_path_victim_driven). */
 void  flow_attacker_act_push(Flow *f, char *act, int at);
 void  flow_user_acts_copy(Flow *dst, const Flow *src);
-/* One act of a path's recipe (`recipe_acts`): who performed it (`person`, `tool` or `attacker`), its kind, the handle of the
-   document it targets, its target (`document`, `window` or an element's creation name), its detail (a JSON
+/* One act of a path's recipe (`recipe_acts`): who performed it (`person`, `tool` or `attacker`), its kind, the handle
+   of the document it targets, its target (`document`, `window` or an element's creation name), its detail (a JSON
    object) and that document's readiness, all owned; and how many replies the path had consumed before it, as
    reply_trail rows with consecutive repeats folded, which places its due point. */
 typedef struct FlowAct { char *by, *kind, *target, *detail, *readiness; uint32_t doc; int replies; } FlowAct;
