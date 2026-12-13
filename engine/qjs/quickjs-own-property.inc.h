@@ -614,6 +614,9 @@ void JS_SetOwnSlotDesc(JSContext *ctx, JSValueConst obj, JSAtom prop, JSProperty
     p = JS_VALUE_GET_OBJ(obj);
     DCHECK(p->class_id != JS_CLASS_PROXY,
            "a COW delta holds a Proxy: capturing or swapping it would run the page's traps mid-context-switch");
+    /* An index slot put back on a prototype can be the accessor or read-only slot the fast append must see. */
+    if (p->is_prototype && __JS_AtomIsTaggedInt(prop))
+        js_std_array_proto_touch(ctx->rt, p);
 
  retry:
     prs = find_own_property(&pr, p, prop);

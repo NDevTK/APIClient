@@ -5,15 +5,8 @@ static JSProperty *add_property(JSContext *ctx,
 {
     JSShape *sh, *new_sh;
 
-    if (unlikely(p->is_prototype)) {
-        /* track addition of small integer properties to
-           Array.prototype and Object.prototype */
-        if (unlikely((p == JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_ARRAY]) ||
-                      p == JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_OBJECT])) &&
-                     __JS_AtomIsTaggedInt(prop))) {
-            ctx->std_array_prototype = false;
-        }
-    }
+    if (unlikely(p->is_prototype && __JS_AtomIsTaggedInt(prop)))
+        js_std_array_proto_touch(ctx->rt, p);
     sh = p->shape;
     if (sh->is_hashed) {
         /* try to find an existing shape */
@@ -60,10 +53,8 @@ static no_inline __exception int convert_fast_array_to_array(JSContext *ctx,
     JSShape *sh;
     uint32_t i, len, new_count;
 
-    /* track modification of Array.prototype */
-    if (unlikely(p == JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_ARRAY]))) {
-        ctx->std_array_prototype = false;
-    }
+    if (unlikely(p->is_prototype))
+        js_std_array_proto_touch(ctx->rt, p);
     if (js_shape_prepare_update(ctx, p, NULL))
         return -1;
     len = p->u.array.count;

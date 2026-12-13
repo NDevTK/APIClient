@@ -14233,6 +14233,25 @@ static const JSClassExoticMethods *js_exotic_getproto(JSRuntime *rt, JSObject *p
     return (em && em->get_prototype) ? em : NULL;
 }
 
+/* Lowers JSContext.std_array_prototype in every realm whose %Array.prototype% or %Object.prototype% is `p`, which
+   a write to `p` (an index key, its prototype, a slot put back by a flow switch) may have made other than normal.
+   The realm is found from the object, not the running context: a same-origin document writes another realm's
+   prototypes, and a switch puts slots back with no realm running. Lowering is always sound, since the slow path
+   is the spec's algorithm. */
+static void js_std_array_proto_touch(JSRuntime *rt, JSObject *p)
+{
+    struct list_head *el;
+
+    list_for_each(el, &rt->context_list) {
+        JSContext *c = list_entry(el, JSContext, link);
+
+        if (c->refs_released || !c->std_array_prototype) continue;
+        if ((JS_IsObject(c->class_proto[JS_CLASS_ARRAY]) && p == JS_VALUE_GET_OBJ(c->class_proto[JS_CLASS_ARRAY])) ||
+            (JS_IsObject(c->class_proto[JS_CLASS_OBJECT]) && p == JS_VALUE_GET_OBJ(c->class_proto[JS_CLASS_OBJECT])))
+            c->std_array_prototype = false;
+    }
+}
+
 #include "quickjs-prototype.inc.h"
 
 JSValue JS_NewArrayInternal(JSContext *ctx)
@@ -97556,7 +97575,13 @@ static int JS_AddIntrinsicBasicObjects(JSContext *ctx)
     ctx->class_proto[JS_CLASS_ARRAY] =
         JS_NewObjectProtoClass(ctx, ctx->class_proto[JS_CLASS_OBJECT],
                                JS_CLASS_ARRAY);
+    if (JS_IsException(ctx->class_proto[JS_CLASS_ARRAY]))
+        return -1;
     ctx->std_array_prototype = true;
+    /* js_std_array_proto_touch is reached through writes to objects marked as prototypes, so both of the
+       latch's objects are marked from the start. */
+    JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_ARRAY])->is_prototype = true;
+    JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_OBJECT])->is_prototype = true;
 
     static const JSShapeProperty array_props[] = {
         {.atom=JS_ATOM_length,          .flags=JS_PROP_WRITABLE|JS_PROP_LENGTH},

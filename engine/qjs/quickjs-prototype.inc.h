@@ -152,12 +152,8 @@ static int JS_SetPrototypeInternal(JSContext *ctx, JSValueConst obj,
     sh->proto = proto;
     if (proto)
         proto->is_prototype = true;
-    if (p->is_prototype) {
-        /* track modification of Array.prototype */
-        if (unlikely(p == JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_ARRAY]))) {
-            ctx->std_array_prototype = false;
-        }
-    }
+    if (p->is_prototype)
+        js_std_array_proto_touch(ctx->rt, p);
     return true;
 }
 
@@ -213,6 +209,7 @@ static int js_proto_slot_write(JSContext *ctx, JSObject *p, JSObject *proto)
     if (sh->proto) JS_FreeValue(ctx, js_object_value(sh->proto));
     sh->proto = proto;
     if (proto) proto->is_prototype = true;
+    if (p->is_prototype) js_std_array_proto_touch(ctx->rt, p);
     return 0;
 }
 
