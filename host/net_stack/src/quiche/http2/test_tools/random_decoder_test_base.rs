@@ -246,6 +246,14 @@ pub fn validate_done_and_empty_no_arg<'v, T: 'v>(
     validate_done_and_empty(Some(Box::new(move |t, _, _| wrapped(t))))
 }
 
+/// A validator that decoding failed.
+pub fn validate_error<'v, T: 'v>() -> Validator<'v, T> {
+    Box::new(|_, _, status| {
+        http2_verify_eq!(status, DecodeStatus::DecodeError);
+        Ok(())
+    })
+}
+
 /// Wraps `wrapped` in a check that decoding is done and has consumed `offset` bytes.
 pub fn validate_done_and_offset<'v, T: 'v>(
     offset: usize,

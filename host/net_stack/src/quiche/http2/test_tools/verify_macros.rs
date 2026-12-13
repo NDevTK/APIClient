@@ -59,6 +59,11 @@ macro_rules! http2_verify_eq {
         $crate::quiche::http2::test_tools::verify_macros::http2_verify_cmp!($a, ==, $b $(, $($msg)+)?)
     };
 }
+macro_rules! http2_verify_ne {
+    ($a:expr, $b:expr $(, $($msg:tt)+)?) => {
+        $crate::quiche::http2::test_tools::verify_macros::http2_verify_cmp!($a, !=, $b $(, $($msg)+)?)
+    };
+}
 macro_rules! http2_verify_le {
     ($a:expr, $b:expr $(, $($msg:tt)+)?) => {
         $crate::quiche::http2::test_tools::verify_macros::http2_verify_cmp!($a, <=, $b $(, $($msg)+)?)
@@ -86,5 +91,5 @@ pub fn expect_success(r: AssertionResult) {
 
 pub(crate) use {
     http2_verify_cmp, http2_verify_core, http2_verify_eq, http2_verify_false, http2_verify_gt,
-    http2_verify_le, http2_verify_lt, http2_verify_success, http2_verify_true,
+    http2_verify_le, http2_verify_lt, http2_verify_ne, http2_verify_success, http2_verify_true,
 };
