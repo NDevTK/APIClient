@@ -1724,24 +1724,31 @@ static bool dom_created_node_owned(const lxb_dom_node_t *n)
             "the root then outlives the delta that is freeing the tree", (int)n->type);
     return true;
 }
+/* A created attribute still on an element is on one of the flow's own (an element whose attribute writes took no
+   entry, dom_attr_capture), whose destroy frees its attribute list. */
+static bool dom_created_attr_owned(const lxb_dom_node_t *n)
+{
+    const lxb_dom_element_t *owner = lxb_dom_interface_attr((lxb_dom_node_t *)(uintptr_t)n)->owner;
+    lxb_dom_node_t *el;
 
-/* The owned pass: every creation that hangs under another hands its claim to that root before any node of the
-   block is destroyed, since the root's deep destroy frees it. A created attribute still on an element is on one
-   of the flow's own (an element whose attribute writes took no entry, dom_attr_capture), whose destroy frees
-   its attribute list. */
+    if (owner == NULL) return false;
+    el = lxb_dom_interface_node((lxb_dom_element_t *)(uintptr_t)owner);
+    DCHECKF(dom_created_root_is_owned(dom_parse_root_of(el)),
+            "a flow's created attribute is on an element (type %d) in a tree no creation of any delta owns — an "
+            "attribute on a shared element is detached by its kind-0 entry before the release", (int)el->type);
+    return true;
+}
+
+/* The owned pass: every creation that hangs under another (a node under a root, an attribute on an element)
+   hands its claim to that root before any node of the block is destroyed, since the root's deep destroy frees
+   it. */
 static void dom_release_created_owned(DomUndo *e, int n)
 {
     for (int i = 0; i < n; i++) {
         if (e[i].kind == 4 && e[i].node && dom_created_node_owned(e[i].node)) {
             dom_claim_forget(e[i].node);
             e[i].node = NULL;
-        } else if (e[i].kind == 6 && e[i].node && lxb_dom_interface_attr(e[i].node)->owner) {
-            lxb_dom_node_t *el = lxb_dom_interface_node(lxb_dom_interface_attr(e[i].node)->owner);
-
-            DCHECKF(dom_created_root_is_owned(dom_parse_root_of(el)),
-                    "a flow's created attribute is on an element (type %d) in a tree no creation of any delta "
-                    "owns — an attribute on a shared element is detached by its kind-0 entry before the release",
-                    (int)el->type);
+        } else if (e[i].kind == 6 && e[i].node && dom_created_attr_owned(e[i].node)) {
             e[i].node = NULL;
         }
     }
@@ -4083,9 +4090,12 @@ void dom_cow_made_free(void *made, int n_made, bool destroy)
 {
     DomMade *m = made;
 
+    /* dom_release_created_owned's pass, over the member's creation list. */
     for (int i = 0; i < n_made && destroy; i++)
         if (m[i].kind == 4 && dom_created_node_owned(m[i].p)) {
             dom_claim_forget(m[i].p);
+            m[i].p = NULL;
+        } else if (m[i].kind == 6 && dom_created_attr_owned(m[i].p)) {
             m[i].p = NULL;
         }
     for (int i = 0; i < n_made; i++) {
