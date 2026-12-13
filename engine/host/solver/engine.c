@@ -10109,10 +10109,10 @@ static bool engine_replayed_act(JSContext *ctx, Flow *f) {
     } else {
         JSValue closed = JS_GetPropertyStr(doc, detail, "closed");
 
-        /* As engine_person_act's leave: the person's navigation away unloads the document, a close closes the
-           top-level traversable. */
+        /* As engine_person_act's leave: the person's navigation away unloads the document, a close closes each
+           top-level traversable this agent holds. */
         if (JS_ToBool(doc, closed))
-            document_lifecycle_close_top_level(doc);
+            document_lifecycle_close_top_levels(doc);
         else
             document_lifecycle_unload_replaced(doc);
         JS_FreeValue(doc, closed);
