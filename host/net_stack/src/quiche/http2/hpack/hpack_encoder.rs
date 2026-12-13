@@ -165,8 +165,10 @@ impl HpackEncoder {
 
     /// Applies a SETTINGS_HEADER_TABLE_SIZE the peer sent and this endpoint acknowledged (RFC 9113 §6.5.3
     /// Settings Synchronization). The next block starts with the size updates RFC 7541 §4.2 Maximum Table Size
-    /// asks for.
-    pub fn apply_header_table_size_setting(&mut self, size_setting: usize) {
+    /// asks for. The setting is a SETTINGS frame's 32-bit value (RFC 9113 §6.5.1 SETTINGS Format), as
+    /// HpackDecoder's is; quiche takes a size_t.
+    pub fn apply_header_table_size_setting(&mut self, size_setting: u32) {
+        let size_setting = size_setting as usize;
         if size_setting == self.header_table.settings_size_bound()
             && size_setting <= self.table_size_upper_bound
         {
@@ -267,10 +269,13 @@ impl HpackEncoder {
         }
     }
 
-    /// Appends a table index or a string length as an integer (RFC 7541 §5.1 Integer Representation). The
-    /// stream takes 32 bits, as quiche's does, and no field this encoder is given reaches 4 GiB.
+    /// Appends a table index, a table size or a string length as an integer (RFC 7541 §5.1 Integer
+    /// Representation) through the stream's 32-bit append, as quiche does. Each is below 2^32: a table size is
+    /// at most a 32-bit setting, so an index is at most 61 plus a 32nd of it; and a name or value reaches the
+    /// network process, which runs this encoder, inside one frame of at most host/net's MAX_PAYLOAD (2^30)
+    /// bytes, its reader refusing a longer one.
     fn append_size(&mut self, n: usize) {
-        let n = u32::try_from(n).expect("an HPACK index or length fits in 32 bits");
+        let n = u32::try_from(n).expect("an HPACK index, table size or length is below 2^32");
         self.output_stream.append_uint32(n);
     }
 

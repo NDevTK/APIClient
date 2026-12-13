@@ -896,8 +896,9 @@ fn header_table_size_update_upper_bound_is_zero() {
 fn header_table_size_update_with_min() {
     for_each_strategy(|t| {
         let starting_size = t.table().settings_size_bound();
-        t.encoder.apply_header_table_size_setting(starting_size - 2);
-        t.encoder.apply_header_table_size_setting(starting_size - 1);
+        let setting = u32::try_from(starting_size).unwrap();
+        t.encoder.apply_header_table_size_setting(setting - 2);
+        t.encoder.apply_header_table_size_setting(setting - 1);
         // The low watermark is encoded, so the peer knows to evict entries if necessary.
         t.expect_header_table_size_update(starting_size - 2);
         t.expect_header_table_size_update(starting_size - 1);
@@ -909,7 +910,8 @@ fn header_table_size_update_with_min() {
 fn header_table_size_update_with_existing_size() {
     for_each_strategy(|t| {
         let size = t.table().settings_size_bound();
-        t.encoder.apply_header_table_size_setting(size);
+        t.encoder
+            .apply_header_table_size_setting(u32::try_from(size).unwrap());
         // No encoded size update.
         expect_key3_added(t);
     });
@@ -919,8 +921,9 @@ fn header_table_size_update_with_existing_size() {
 fn header_table_size_updates_with_greater_size() {
     for_each_strategy(|t| {
         let starting_size = t.table().settings_size_bound();
-        t.encoder.apply_header_table_size_setting(starting_size + 1);
-        t.encoder.apply_header_table_size_setting(starting_size + 2);
+        let setting = u32::try_from(starting_size).unwrap();
+        t.encoder.apply_header_table_size_setting(setting + 1);
+        t.encoder.apply_header_table_size_setting(setting + 2);
         // Only a single size update to the final size.
         t.expect_header_table_size_update(starting_size + 2);
         expect_key3_added(t);
