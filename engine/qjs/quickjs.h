@@ -4294,7 +4294,9 @@ JS_EXTERN void JS_FlowReachEnd(JSFlowReach *out);
    refused growth sells through the refusal edge, and is fatal where nothing is left to sell. */
 /* The first of the interpreter's one-activation hand-off slots that still holds something, by name, or NULL when
    every one is drained: each realm's parked import capability, module load result, deferred iterator closes and
-   keyed-operation unwind, and the runtime's pending exception and backtrace latch. Each is filled and drained
+   keyed-operation unwind, and the runtime's pending exception, backtrace latch, standing frame chain (which a
+   backtrace walks), untaken suspension record
+   (JS_TakeSuspension), promise-hook parent link and import() load call path. Each is filled and drained
    within one activation, so none may be held where a flow is switched; a host asserts this at its switches. */
 JS_EXTERN const char *JS_HandOffHeld(JSRuntime *rt);
 JS_EXTERN JSFlowMark *JS_FlowMarkNew(JSRuntime *rt);

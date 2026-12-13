@@ -50016,6 +50016,10 @@ const char *JS_HandOffHeld(JSRuntime *rt)
 
     if (!JS_IsUninitialized(rt->current_exception)) return "the runtime's pending exception";
     if (rt->in_build_stack_trace) return "the runtime's backtrace latch";
+    if (rt->current_stack_frame != NULL) return "a standing activation's frame chain";
+    if (!JS_IsUndefined(rt->suspended_on)) return "the runtime's untaken suspension record";
+    if (rt->parent_promise != NULL) return "the runtime's promise-hook parent link";
+    if (rt->import_call_frames != 0) return "the runtime's import() load call path";
     list_for_each(el, &rt->context_list) {
         JSContext *c = list_entry(el, JSContext, link);
 
