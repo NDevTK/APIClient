@@ -310,6 +310,9 @@ typedef struct {
     /* The peer wait: the continuation, plus one, of the walk waiting on this remote navigable's report, per
        operation; zero while none is outstanding. */
     uint8_t peer_after[WP_SUBTREE_OP_N];
+    /* §7.4.2.4's unloadPromptShown and finalStatus as the check's tasks below this navigable left them
+       (WP_PROMPT_*), while a check runs over it. */
+    uint8_t unload_prompt;
     /* Which document the navigable's active document is: the id the world registry names worlds by, so "is this
        remote?" is one comparison against one identity. A proxy whose doc is this instance's has a live `window`;
        any other doc is in a peer instance and has none. The two are asserted together, because a proxy where they
@@ -1886,6 +1889,33 @@ int window_proxy_child_wait_report(JSContext *ctx, JSValueConst proxy, int op)
            "WP_SUBTREE_OP_N with the operation");
     if (p->child_wait[op] == 0) return WP_WAIT_NONE;
     return --p->child_wait[op] == 0 ? WP_WAIT_LAST : WP_WAIT_MORE;
+}
+
+bool window_proxy_child_waiting(JSValueConst proxy, int op)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL && op >= 0 && op < WP_SUBTREE_OP_N,
+           "a subtree wait was asked of something that is not a WindowProxy, or for an operation it cannot hold");
+    return p->child_wait[op] != 0;
+}
+
+int window_proxy_unload_prompt(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "the unload prompt state of something that is not a WindowProxy was read");
+    return p->unload_prompt;
+}
+
+void window_proxy_unload_prompt_set(JSContext *ctx, JSValueConst proxy, int bits)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    (void)ctx;
+    DCHECK(p != NULL, "the unload prompt state of something that is not a WindowProxy was written");
+    DCHECK((bits & ~(WP_PROMPT_SHOWN | WP_PROMPT_CANCELED)) == 0, "an unload prompt state outside WP_PROMPT_*");
+    p->unload_prompt = (uint8_t)bits;
 }
 
 void window_proxy_peer_wait_set(JSContext *ctx, JSValueConst proxy, int op, int after)

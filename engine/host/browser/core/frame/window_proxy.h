@@ -489,6 +489,14 @@ void window_proxy_discard_browsing_context(JSContext *ctx, JSValueConst proxy);
 enum { WP_WAIT_NONE = 0, WP_WAIT_MORE, WP_WAIT_LAST };
 void window_proxy_child_wait_set(JSContext *ctx, JSValueConst proxy, int op, uint32_t n);
 int  window_proxy_child_wait_report(JSContext *ctx, JSValueConst proxy, int op);
+/* Whether the navigable waits on a child for operation `op`: a walk of it is in flight above that child. */
+bool window_proxy_child_waiting(JSValueConst proxy, int op);
+/* §7.4.2.4 check if unloading is canceled's unloadPromptShown and finalStatus ("canceled-by-beforeunload") as
+   WP_PROMPT_* bits, kept on the navigable per flow: core/frame/document_lifecycle.c's check writes them on each
+   navigable its walk is waiting at, so every task of one check reads what the others did. */
+enum { WP_PROMPT_SHOWN = 1, WP_PROMPT_CANCELED = 2 };
+int  window_proxy_unload_prompt(JSValueConst proxy);
+void window_proxy_unload_prompt_set(JSContext *ctx, JSValueConst proxy, int bits);
 /* THE PEER WAIT — a child navigable whose active document another agent holds reports through that agent, so the
    walk waiting on it keeps the continuation here instead of sending it: the peer is untrusted, and a continuation
    it echoed back could run any of them. `_set` records `after` (>= 0) when the operation is asked of the peer and

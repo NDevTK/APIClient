@@ -59,7 +59,7 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 use crate::bad_message::{self, World, received_bad_message};
 use crate::chrome::{ChromeInput, Found};
 use crate::chrome_document::{ChromeState, Intent};
-use crate::confirmation::{Answer, Confirmation};
+use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
@@ -493,6 +493,8 @@ struct PageView {
     leaving: Option<InstanceId>,
     /// The person's navigation while the presented document's check if unloading is canceled runs.
     check: Option<UnloadCheck>,
+    /// The unload prompts the person's world's paused tasks asked, oldest first; the surface shows the first.
+    prompts: VecDeque<Prompt>,
     /// The person's acts in the page's area, as the window's thread hands them, and those taken from it that no
     /// instance has been handed yet, each with the document it goes to: a click's, as the zone's hit test routed
     /// it, or None for the root's document when it is handed. An act waits while its instance's step is out.
@@ -537,8 +539,19 @@ struct UnloadCheck {
     answered: bool,
     /// The navigation's fetch has begun.
     begun: bool,
+    /// An unload prompt was shown before the fetch began, which stops the timeout as Chrome's dialog stops its
+    /// unload timer: the check then ends only with its answer.
+    prompted: bool,
     /// Each navigation fetch that ended before the check answered, in order, as `Then::Seed`'s fields.
     held: Vec<(String, Option<NavigationId>, Outcome)>,
+}
+
+/// HTML §7.4.2.4's unload prompt a task of the person's world paused on: its instance, the rendezvous the person's
+/// answer is written to, and the surface's ask.
+struct Prompt {
+    at: InstanceId,
+    req: u32,
+    ask: u64,
 }
 
 /// HTML §6.4.2's activation triggering input events one press of the person's dispatches: `pointerdown` with
@@ -612,15 +625,17 @@ impl PanelView {
         self.asks += 1;
         let c = Confirmation {
             ask: self.asks,
-            origin: g.0.clone(),
-            permits: permits.iter().map(|(s, v)| format!("{s}={v}")).collect(),
-            released: released
-                .iter()
-                .map(|(seq, _)| {
-                    let r = zone.refused(*seq);
-                    format!("{} {}", r.method, r.url)
-                })
-                .collect(),
+            kind: Ask::Grant {
+                origin: g.0.clone(),
+                permits: permits.iter().map(|(s, v)| format!("{s}={v}")).collect(),
+                released: released
+                    .iter()
+                    .map(|(seq, _)| {
+                        let r = zone.refused(*seq);
+                        format!("{} {}", r.method, r.url)
+                    })
+                    .collect(),
+            },
         };
         self.asked = Some(GrantAsk {
             ask: self.asks,
@@ -748,6 +763,15 @@ impl PageView {
         p.show(feed, zone);
         self.shown.panel_open = p.open;
         self.show_state();
+    }
+
+    /// The first unload prompt owed on the zone's surface, or the surface withdrawn when none is.
+    fn show_prompt(&mut self) {
+        let c = self.prompts.front().map(|p| Confirmation {
+            ask: p.ask,
+            kind: Ask::Leave,
+        });
+        (self.panel.link.confirm)(c);
     }
 
     fn show_state(&self) {
@@ -1333,6 +1357,7 @@ impl Session {
             root: None,
             leaving: None,
             check: None,
+            prompts: VecDeque::new(),
             acts,
             owed: VecDeque::new(),
             display_call: 0,
@@ -1593,6 +1618,10 @@ impl Session {
     fn person_closed(&mut self, out: &BTreeMap<u64, usize>) {
         if !apiclient_sandbox::platform::stop_requested() || self.view.is_none() {
             return;
+        }
+        // No person answers a prompt after the stop: each shown or owed is answered unconfirmed.
+        while self.view.as_ref().is_some_and(|v| !v.prompts.is_empty()) {
+            self.prompt_answered(false);
         }
         for i in 0..self.instances.len() {
             let x = &self.instances[i];
@@ -1879,6 +1908,7 @@ impl Session {
         self.gone.push(f);
         self.person_world_ended(at);
         self.unload_ended(at);
+        self.prompts_ended(at);
         if let Some(v) = &mut self.view
             && v.root == Some(at)
         {
@@ -1991,8 +2021,11 @@ impl Session {
             v.panel.ask_grant(&self.zone, g);
         }
         let answers: Vec<Answer> = v.panel.link.answers.try_iter().collect();
+        let mut prompted = Vec::new();
         for a in answers {
-            if v.panel.answered(&mut self.zone, a) {
+            if v.prompts.front().is_some_and(|p| p.ask == a.ask) {
+                prompted.push(a.confirmed);
+            } else if v.panel.answered(&mut self.zone, a) {
                 v.panel.show(feed, &self.zone);
             }
         }
@@ -2006,6 +2039,9 @@ impl Session {
                 v.show_state();
             }
             v.panel.show(feed, &self.zone);
+        }
+        for confirmed in prompted {
+            self.prompt_answered(confirmed);
         }
         if let Some(address) = typed {
             let v = self.view.as_mut().expect("tested above");
@@ -2200,6 +2236,7 @@ impl Session {
                     asked: None,
                     answered: false,
                     begun: false,
+                    prompted: false,
                     held: Vec::new(),
                 });
                 v.state(address, true);
@@ -2250,18 +2287,116 @@ impl Session {
     }
 
     /// Instance `i` stated that the person's navigation's check ended (`unload.checked`): one it was never
-    /// handed, or one it already answered, is refused.
-    fn unload_checked(&mut self, i: usize) -> Result<(), EngineFailure> {
+    /// handed, or one it already answered, is refused. A check `canceled` before the fetch began aborts the
+    /// navigation (HTML §7.4.2.2 navigate: "If unloadPromptCanceled is not "continue" ... Abort these steps"), and
+    /// the omnibox shows the current address, loading no more, as Chrome's does; after the fetch began, Chrome
+    /// 155 commits whatever the person answered (ui17's reading), so the status is not read.
+    fn unload_checked(&mut self, i: usize, canceled: bool) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
-        let c = self.view.as_mut().and_then(|v| v.check.as_mut());
-        match c {
-            Some(c) if c.at == at && c.asked.is_some() && !c.answered => {
-                c.answered = true;
-                Ok(())
-            }
-            _ => Err(EngineFailure(
+        let v = self.view.as_mut();
+        let Some(v) = v.filter(|v| {
+            v.check
+                .as_ref()
+                .is_some_and(|c| c.at == at && c.asked.is_some() && !c.answered)
+        }) else {
+            return Err(EngineFailure(
                 "an unload.checked for no check the zone handed this instance".to_owned(),
-            )),
+            ));
+        };
+        let c = v.check.as_mut().expect("tested above");
+        c.answered = true;
+        if canceled && !c.begun {
+            v.check = None;
+            let current = v
+                .history
+                .current_url()
+                .expect("a presented document is a current entry's")
+                .to_owned();
+            v.state(&current, false);
+            eprintln!(
+                "[host] @NAVIGATIONABORTED {}",
+                serde_json::json!({"why": "canceled-by-beforeunload"})
+            );
+        }
+        Ok(())
+    }
+
+    /// HTML §7.4.2.4's unload prompt, asked by instance `i`'s paused task as rendezvous `req`: shown on the zone's
+    /// surface once the prompts before it are answered, the person's Leave or Cancel its answer
+    /// (`prompt_answered`). One shown while the person's navigation has not begun its fetch stops the check's
+    /// timeout. After the person's stop no person answers, so it is answered unconfirmed at once ("If the user did
+    /// not confirm the page navigation"). Answers whether it was answered now.
+    fn unload_prompt(&mut self, i: usize, req: u32) -> Result<bool, EngineFailure> {
+        refuse_unless(
+            self.instances[i].observed && self.view.is_some(),
+            "an unload.prompt from an instance outside the person's world".to_owned(),
+        )?;
+        let at = self.instances[i].id;
+        if self.stopping() {
+            Owed::HostAnswer {
+                req,
+                answer: "false".to_owned(),
+            }
+            .write(&mut self.instances[i].process)?;
+            return Ok(true);
+        }
+        self.owed_reqs.insert((at, req));
+        let v = self.view.as_mut().expect("tested above");
+        if let Some(c) = &mut v.check
+            && !c.begun
+        {
+            c.prompted = true;
+        }
+        v.panel.asks += 1;
+        v.prompts.push_back(Prompt {
+            at,
+            req,
+            ask: v.panel.asks,
+        });
+        if v.prompts.len() == 1 {
+            v.show_prompt();
+        }
+        Ok(false)
+    }
+
+    /// The person answered the prompt shown: written into its instance before its next step, and the next prompt
+    /// shown.
+    fn prompt_answered(&mut self, confirmed: bool) {
+        let v = self
+            .view
+            .as_mut()
+            .expect("a prompt is answered under a window");
+        let p = v
+            .prompts
+            .pop_front()
+            .expect("an answer matched the prompt shown");
+        v.show_prompt();
+        eprintln!(
+            "[host] @UNLOADPROMPT {}",
+            serde_json::json!({"instance": p.at.0, "confirmed": confirmed})
+        );
+        self.deliver(
+            p.at,
+            Delivery::Owed {
+                owed: Owed::HostAnswer {
+                    req: p.req,
+                    answer: confirmed.to_string(),
+                },
+                clears: Clears::Req(p.req),
+            },
+        );
+    }
+
+    /// Instance `at` ended: its prompts are owed to no task.
+    fn prompts_ended(&mut self, at: InstanceId) {
+        if let Some(v) = &mut self.view
+            && v.prompts.iter().any(|p| p.at == at)
+        {
+            let shown = v.prompts.front().map(|p| p.ask);
+            v.prompts.retain(|p| p.at != at);
+            if v.prompts.front().map(|p| p.ask) != shown {
+                v.show_prompt();
+            }
         }
     }
 
@@ -2271,7 +2406,7 @@ impl Session {
         let Some(c) = self.view.as_mut().and_then(|v| v.check.as_mut()) else {
             return Ok(());
         };
-        let timed_out = c.asked.is_some_and(|t| t.elapsed() >= UNLOAD_CHECK_TIMEOUT);
+        let timed_out = !c.prompted && c.asked.is_some_and(|t| t.elapsed() >= UNLOAD_CHECK_TIMEOUT);
         if !c.begun && (c.answered || timed_out) {
             c.begun = true;
             let (address, cache_mode, id) = (c.address.clone(), c.cache_mode, c.id);
@@ -2943,6 +3078,7 @@ impl Session {
             self.held.end(at);
             self.person_world_ended(at);
             self.unload_ended(at);
+            self.prompts_ended(at);
             // An instance waiting on this one's answer is refused now, which it learns by listing again.
             self.wake_stalled();
             return Ok(());
@@ -2967,6 +3103,10 @@ impl Session {
             }
             let split = requests::split_line(line)?;
             if self.owed_reqs.contains(&(at, split.0)) {
+                continue;
+            }
+            if split.2 == "unload.prompt" {
+                answered |= self.unload_prompt(i, split.0)?;
                 continue;
             }
             if let Some(p) = notice::provision_record(split.2)? {
@@ -3082,7 +3222,7 @@ impl Session {
                 Ok(())
             }
             Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
-            Effect::UnloadChecked => self.unload_checked(i),
+            Effect::UnloadChecked { canceled } => self.unload_checked(i, canceled),
             Effect::UnloadDone => self.unload_done(i),
             Effect::PersonAct(n) => self.relay_person_act(i, n),
             Effect::WorldGone(world) => {

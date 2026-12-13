@@ -282,7 +282,9 @@ static bool document_sandboxes_modals(JSContext *ctx)
                 "with the legacy target override flag, then the first two conjuncts of the unload prompt)") \
     X(BU_PROMPT, "HTML §7.4.2.4 step 6's third conjunct (the document's relevant global object has STICKY " \
                  "ACTIVATION — unknown external state, so this is where the flow forks and only one of the " \
-                 "two worlds shows an unload prompt)")
+                 "two worlds shows an unload prompt)") \
+    X(BU_ASK,    "HTML §7.4.2.4 fire beforeunload step 6.4 (ask the user to confirm that they wish to unload the " \
+                 "document, and pause while waiting for the user's response)")
 enum { BEFOREUNLOAD_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const BEFOREUNLOAD_STEPS[] = { BEFOREUNLOAD_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -290,6 +292,7 @@ typedef struct {
     JSStepHdr hdr;
     uint8_t   fphase;   /* the fire request's own phase */
     uint8_t   ua_phase; /* the sticky-activation question's own phase (core/html/user_activation.h) */
+    uint32_t  req;      /* the unload prompt's rendezvous with the zone, 0 until asked */
     JSValue   ev;       /* the BeforeUnloadEvent, minted once and read back after the dispatch (owned) */
     EventFireCb   cb;    /* the fire request's buffer — event_target_fire_run needs four slots */
 } BeforeUnloadState;
@@ -403,6 +406,41 @@ typedef struct {
     uint8_t  took;
 } DescendState;
 
+/* §7.4.2.4's unloadPromptShown and finalStatus as the task at `proxy` reads them (WP_PROMPT_*): what its own
+   navigable's descendants recorded and what each ancestor whose walk still waits below it holds, up to the check's
+   root. A check clears each navigable's state as its walk takes it (js_descend_step), before any task below runs. */
+static int unload_check_state(JSContext *ctx, JSValueConst proxy)
+{
+    int bits = window_proxy_unload_prompt(proxy);
+    JSValue at = window_proxy_parent_navigable(ctx, proxy);
+
+    while (window_proxy_is(at) && !window_proxy_is_remote(at) && window_proxy_child_waiting(at, LC_BEFOREUNLOAD)) {
+        JSValue up = window_proxy_parent_navigable(ctx, at);
+
+        bits |= window_proxy_unload_prompt(at);
+        JS_FreeValue(ctx, at);
+        at = up;
+    }
+    JS_FreeValue(ctx, at);
+    return bits;
+}
+
+/* `bits` recorded by the task at `proxy` for every later task of its check: on its own navigable and on each
+   ancestor whose walk waits below it, so a sibling's task and the root read them. */
+static void unload_check_record(JSContext *ctx, JSValueConst proxy, int bits)
+{
+    JSValue at = JS_DupValue(ctx, proxy);
+
+    do {
+        JSValue up = window_proxy_parent_navigable(ctx, at);
+
+        window_proxy_unload_prompt_set(ctx, at, window_proxy_unload_prompt(at) | bits);
+        JS_FreeValue(ctx, at);
+        at = up;
+    } while (window_proxy_is(at) && !window_proxy_is_remote(at) && window_proxy_child_waiting(at, LC_BEFOREUNLOAD));
+    JS_FreeValue(ctx, at);
+}
+
 /* A SUBTREE OPERATION HAS FINISHED FOR ONE NAVIGABLE — report it upwards, and run the operation's continuation
    when there is nothing above waiting for it. The three answers are the three cases and none of them is a
    fallback: LAST is step 5's wait being over, MORE is a sibling still outstanding, and NONE means no navigable
@@ -419,17 +457,20 @@ static void subtree_report(JSContext *ctx, JSValueConst proxy, int op, int after
         case LC_AFTER_NONE:
             break;
         case LC_AFTER_UNLOAD:
-            /* §7.3 definitely close step 3, reached because §7.4.2.4 answered "continue" for every document in
-               the subtree — which is the only answer it can give here; the one place that could change it is
-               the prompt conjunction in js_beforeunload_step, and that is where the accumulator it would need
-               is named. */
-            descend_enqueue(ctx, proxy, LC_UNLOAD, LC_AFTER_DESTROY_TRAVERSABLE);
+            /* §7.3.1.6 definitely close step 2: a check that did not answer "continue" leaves the traversable
+               open; step 3 otherwise. */
+            if (!(window_proxy_unload_prompt(proxy) & WP_PROMPT_CANCELED))
+                descend_enqueue(ctx, proxy, LC_UNLOAD, LC_AFTER_DESTROY_TRAVERSABLE);
             break;
         case LC_AFTER_DESTROY_TRAVERSABLE:
             destroy_a_top_level_traversable(ctx, proxy);
             break;
         case LC_AFTER_REPORT_PEER:
-            /* The root of an operation the container's agent queued: its increment step runs there. */
+            /* The root of an operation the container's agent queued: its increment step runs there.
+               Named residual. Not covered: §7.4.2.4's unloadPromptShown and finalStatus across agents; the ask
+               carries no shown and the report no (shown, canceled). Next diff builds: both fields on
+               `windowproxy.beforeunload` and `.beforeunloaded` (remote_op.c, operations.rs arities). Absence
+               shows as: a second prompt in one check, or a frame's Cancel that does not keep the document. */
             CHECK(window_proxy_is(parent) && window_proxy_is_remote(parent),
                   "a subtree operation a peer queued finished at a root whose parent navigable is not that peer's "
                   "— document_lifecycle_peer_subtree starts it only at a navigable rooted under a peer parent, "
@@ -437,10 +478,12 @@ static void subtree_report(JSContext *ctx, JSValueConst proxy, int op, int after
             peer_ask_enqueue(ctx, parent, LC_OP_N + op);
             break;
         case LC_AFTER_STATE_CHECKED:
-            /* "continue" is the only status the steps to fire beforeunload produce until the unload prompt is
-               built (js_beforeunload_step), so the notice states the check's end. A world re-executing the
-               person's states nothing: the zone waits on the presented instance alone. */
-            if (engine_presented()) engine_host_notify(ctx, "unload.checked");
+            /* The check's finalStatus. A world re-executing the person's states nothing: the zone waits on the
+               presented instance alone. */
+            if (engine_presented())
+                engine_host_notify(ctx, window_proxy_unload_prompt(proxy) & WP_PROMPT_CANCELED
+                                            ? "unload.checked\tcanceled-by-beforeunload"
+                                            : "unload.checked\tcontinue");
             break;
         case LC_AFTER_DEACTIVATED:
             /* The leave already took the presentation, so the person's own world is the one that forks nothing. */
@@ -470,6 +513,7 @@ static int js_descend_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         int n = 0, k;
 
         s->took = 1;
+        if (op == LC_BEFOREUNLOAD) window_proxy_unload_prompt_set(ctx, proxy, 0);
         s->kids = JS_NewArray(ctx);
         CHECK(!JS_IsException(s->kids),
               "OOM taking a subtree operation's child navigables — a walk that loses half its subtree leaves "
@@ -539,6 +583,7 @@ static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         s->fphase = 0;
         s->ua_phase = 0;
+        s->req = 0;
         STEP_GOTO(s->hdr.stage, BU_FIRE, &s->fphase, &s->ua_phase, NULL);
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
@@ -569,7 +614,8 @@ static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSV
            would have been a C `if` over a value the solver had not decided — the arm-picking this whole
            mechanism exists to prevent — and the fire above would have been re-run on every re-entry, because a
            machine may have exactly one request outstanding and this stage already spends it on the dispatch. */
-        if (before_unload_event_asks_to_cancel(cctx, s->ev)          /* the event's own two-part answer */
+        if (!(unload_check_state(ctx, proxy) & WP_PROMPT_SHOWN)          /* unloadPromptShown is false */
+            && before_unload_event_asks_to_cancel(cctx, s->ev)          /* the event's own two-part answer */
             && !document_sandboxes_modals(cctx))
             STEP_GOTO(s->hdr.stage, BU_PROMPT, &s->fphase, &s->ua_phase, NULL);
     }
@@ -581,17 +627,37 @@ static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSV
                              "it of — the stage is only ever set inside the branch that has one");
         r = user_activation_sticky_run(cctx, &s->hdr, &s->ua_phase, &sticky);
         if (r) return r;
-        if (sticky) {
-            DFAIL("§7.4.2.4 reached the unload prompt — BUILD the two things it needs: an unload prompt (the "
-                  "user agent asks the user to confirm and PAUSES, so it is a suspension of this flow and not "
-                  "a call), and the accumulator its answer feeds — unloadPromptShown and finalStatus are "
-                  "shared by every task of one check-if-unloading-canceled, so they belong to the operation "
-                  "the fan-out is running and have to be reported up with each child, exactly as the wait is. "
-                  "Until then subtree_report's LC_AFTER_UNLOAD and LC_AFTER_STATE_CHECKED read \"continue\", "
-                  "the only status this can produce");
+        /* The fifth conjunct, the user agent's judgement, is Chrome's: it prompts wherever the other four hold. */
+        if (sticky && engine_session_forks()) {
+            DFAIL("§7.4.2.4 reached the unload prompt in a world that forks — BUILD the person's answer there: in "
+                  "a world re-executing the person's, the answer the person's world took, relayed as the person's "
+                  "act; elsewhere a victim act, both arms. Until then this world's check answers \"continue\"");
+        } else if (sticky) {
+            STEP_GOTO(s->hdr.stage, BU_ASK, &s->fphase, &s->ua_phase, NULL);
         }
     }
-    DCHECK(s->hdr.stage == BU_FIRE || s->hdr.stage == BU_PROMPT,
+    if (s->hdr.stage == BU_ASK) {
+        JSValue confirmed;
+        int completion = ENGINE_COMPLETION_NORMAL;
+
+        /* The person's world forks nothing, so the person answers it: the zone draws the prompt and answers the
+           rendezvous with whether the person confirmed. A declined ask is one no person confirmed. */
+        if (s->req == 0) {
+            s->req = engine_host_request(ctx, "unload.prompt");
+            return JS_STEP_YIELD;
+        }
+        if (!engine_host_answered(s->req, NULL)) return JS_STEP_YIELD;
+        confirmed = engine_host_take(ctx, s->req, &completion);
+        s->req = 0;
+        DCHECKF(completion == ENGINE_COMPLETION_DECLINED || JS_IsBool(confirmed),
+                "the zone answered the unload prompt with completion %d and no boolean", completion);
+        unload_check_record(ctx, proxy,
+                            WP_PROMPT_SHOWN | (completion == ENGINE_COMPLETION_NORMAL && JS_ToBool(ctx, confirmed)
+                                                   ? 0
+                                                   : WP_PROMPT_CANCELED));
+        JS_FreeValue(ctx, confirmed);
+    }
+    DCHECK(s->hdr.stage == BU_FIRE || s->hdr.stage == BU_PROMPT || s->hdr.stage == BU_ASK,
            "§7.4.2.4's beforeunload task resumed at a stage it does not have");
     JS_FreeValue(ctx, cb_result);
     subtree_report(ctx, proxy, LC_BEFOREUNLOAD, after);

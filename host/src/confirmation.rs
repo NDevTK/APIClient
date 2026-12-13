@@ -1,8 +1,8 @@
-//! The zone's confirmation surface for an act that carries authority: a fixed layout the window's thread draws
-//! over everything it composites, in the zone's own bitmap font (bitmap_font.rs), from text the session
-//! serialized. No chrome document or page instance draws any of it. While it is shown it takes all input: a
-//! click acts only on its Confirm or Cancel, Escape cancels, and the rest is dropped. As Chromium's dialog
-//! buttons do (ui/views/window/dialog_client_view.cc's InputEventActivationProtector and
+//! The zone's confirmation surface for an act that carries authority, and for HTML §7.4.2.4's unload prompt: a
+//! fixed layout the window's thread draws over everything it composites, in the zone's own bitmap font
+//! (bitmap_font.rs), from text the session serialized or the surface's own. No chrome document or page instance
+//! draws any of it. While it is shown it takes all input: a click acts only on its two controls, Escape cancels,
+//! Return takes the unload prompt's default control, and the rest is dropped. As Chromium's dialog buttons do (ui/views/window/dialog_client_view.cc's InputEventActivationProtector and
 //! ui/views/input_protection/default_input_protection_policy.cc, 155.0.8059.84), an activation within
 //! views::GetDoubleClickInterval of the surface showing, of the window moving, or of the previous activation
 //! is ignored.
@@ -17,17 +17,29 @@ use crate::bitmap_font::{self, COLUMNS, ROWS};
 /// Absence shows as the surface taking a click sooner or later after it shows than a dialog in Chrome there.
 pub const PROTECTION: Duration = Duration::from_millis(500);
 
-/// A grant the session asks the person to confirm.
+/// What the session asks the person to confirm.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Confirmation {
     /// The session's number of this ask, which the answer names.
     pub ask: u64,
-    /// The origin the grant is at, in the URL serializer's ASCII form.
-    pub origin: String,
-    /// The signal values it permits there, as `signal=value` words.
-    pub permits: Vec<String>,
-    /// The recorded requests a trial of it releases, as `METHOD url`.
-    pub released: Vec<String>,
+    pub kind: Ask,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// A grant of the egress policy.
+    Grant {
+        /// The origin the grant is at, in the URL serializer's ASCII form.
+        origin: String,
+        /// The signal values it permits there, as `signal=value` words.
+        permits: Vec<String>,
+        /// The recorded requests a trial of it releases, as `METHOD url`.
+        released: Vec<String>,
+    },
+    /// HTML §7.4.2.4's unload prompt: whether the person leaves the document their navigation unloads. Its text
+    /// is the user agent's, never the page's ("the actual value of the returnValue attribute is ignored"):
+    /// Chrome 155's tab-modal dialog's, laid out at the top of the page's area, Leave its default control.
+    Leave,
 }
 
 /// The person's answer to ask `ask`.
@@ -69,8 +81,8 @@ const BLUE: u32 = 0x001a_73e8;
 /// The widest line, in glyphs.
 const MAX_COLUMNS: u32 = 80;
 
-/// The surface laid out on a window: its box, each line of text at its position, and its controls. Confirm is
-/// absent where the window cannot show every value the grant permits.
+/// The surface laid out on a window: its box, each line of text at its position, and its controls with their
+/// labels. Confirm is absent where the window cannot show every value a grant permits.
 #[derive(Debug, PartialEq)]
 struct Layout {
     px: u32,
@@ -78,6 +90,7 @@ struct Layout {
     lines: Vec<(u32, u32, u32, String)>,
     confirm: Option<Rect>,
     cancel: Rect,
+    labels: (&'static str, &'static str),
 }
 
 /// `text` broken into lines of at most `cols` bytes, each continuation indented by `indent` more spaces.
@@ -98,7 +111,64 @@ fn wrap(text: &str, cols: usize, indent: usize, out: &mut Vec<String>) {
     }
 }
 
-fn layout(c: &Confirmation, width: u32, height: u32, scale: f64) -> Layout {
+/// A grant's lines for `cols` glyphs and `room` lines, and whether they show it whole.
+fn grant_lines(
+    origin: &str,
+    permits: &[String],
+    released: &[String],
+    cols: u32,
+    room: u32,
+) -> (Vec<String>, bool) {
+    let mut required = Vec::new();
+    for (text, indent) in [
+        ("Allow the tool's own requests to leave?".to_owned(), 0),
+        (String::new(), 0),
+        (format!("Origin  {origin}"), 8),
+        (String::new(), 0),
+        ("This grant permits, at that origin:".to_owned(), 0),
+    ] {
+        wrap(&text, cols as usize, indent, &mut required);
+    }
+    for p in permits {
+        wrap(&format!("  {p}"), cols as usize, 2, &mut required);
+    }
+    required.push(String::new());
+    required.push(format!(
+        "It releases {} recorded request(s) refused now:",
+        released.len()
+    ));
+    let foot = [
+        String::new(),
+        "Later requests there holding only permitted values leave too.".to_owned(),
+    ];
+    let fits = cols >= 24 && required.len() + foot.len() < room as usize;
+    if !fits {
+        return (
+            vec!["The window is too small to show this grant.".to_owned()],
+            false,
+        );
+    }
+    let mut lines = required;
+    // Each released request whole, while the rest still has a line to be counted on.
+    let mut left = room as usize - lines.len() - foot.len();
+    for (k, r) in released.iter().enumerate() {
+        let mut one = Vec::new();
+        wrap(&format!("  {r}"), cols as usize, 2, &mut one);
+        let more = released.len() - k - 1;
+        if one.len() + usize::from(more > 0) > left {
+            lines.push(format!("  and {} more", released.len() - k));
+            break;
+        }
+        left -= one.len();
+        lines.extend(one);
+    }
+    lines.extend(foot);
+    (lines, true)
+}
+
+/// `c` laid out on a window `width` by `height` whose page area starts `top` pixels down: a grant centred on the
+/// window, the unload prompt at the top of the page's area, as Chrome's tab-modal dialog is.
+fn layout(c: &Confirmation, width: u32, height: u32, top: u32, scale: f64) -> Layout {
     let px = ((2.0 * scale).round() as u32).max(1);
     let (cell, line) = ((COLUMNS + 1) * px, (ROWS + 3) * px);
     let pad = 2 * cell;
@@ -110,56 +180,37 @@ fn layout(c: &Confirmation, width: u32, height: u32, scale: f64) -> Layout {
     };
     let cols = ((width.saturating_sub(4 * cell + 2 * pad)) / cell).min(MAX_COLUMNS);
     let room = height.saturating_sub(4 * line + 2 * pad + button.height + line) / line;
-    let mut required = Vec::new();
-    for (text, indent) in [
-        ("Allow the tool's own requests to leave?".to_owned(), 0),
-        (String::new(), 0),
-        (format!("Origin  {}", c.origin), 8),
-        (String::new(), 0),
-        ("This grant permits, at that origin:".to_owned(), 0),
-    ] {
-        wrap(&text, cols as usize, indent, &mut required);
-    }
-    for p in &c.permits {
-        wrap(&format!("  {p}"), cols as usize, 2, &mut required);
-    }
-    required.push(String::new());
-    required.push(format!(
-        "It releases {} recorded request(s) refused now:",
-        c.released.len()
-    ));
-    let foot = [
-        String::new(),
-        "Later requests there holding only permitted values leave too.".to_owned(),
-    ];
-    let fits = cols >= 24 && required.len() + foot.len() < room as usize;
-    let mut lines = if fits {
-        required
-    } else {
-        vec!["The window is too small to show this grant.".to_owned()]
-    };
-    if fits {
-        // Each released request whole, while the rest still has a line to be counted on.
-        let mut left = room as usize - lines.len() - foot.len();
-        for (k, r) in c.released.iter().enumerate() {
-            let mut one = Vec::new();
-            wrap(&format!("  {r}"), cols as usize, 2, &mut one);
-            let more = c.released.len() - k - 1;
-            if one.len() + usize::from(more > 0) > left {
-                lines.push(format!("  and {} more", c.released.len() - k));
-                break;
-            }
-            left -= one.len();
-            lines.extend(one);
+    let (lines, fits, labels) = match &c.kind {
+        Ask::Grant {
+            origin,
+            permits,
+            released,
+        } => {
+            let (lines, fits) = grant_lines(origin, permits, released, cols, room);
+            (lines, fits, ("Confirm", "Cancel"))
         }
-        lines.extend(foot);
-    }
+        Ask::Leave => {
+            let mut lines = Vec::new();
+            wrap("Leave site?", cols as usize, 0, &mut lines);
+            wrap(
+                "Changes you made may not be saved.",
+                cols as usize,
+                0,
+                &mut lines,
+            );
+            (lines, true, ("Leave", "Cancel"))
+        }
+    };
     let inner = lines.iter().map(|l| l.len() as u32).max().unwrap_or(0) * cell;
     let frame_w = (inner.max(2 * button.width + cell) + 2 * pad).min(width);
     let frame_h = (lines.len() as u32 * line + line + button.height + 2 * pad).min(height);
+    let y = match c.kind {
+        Ask::Grant { .. } => (height - frame_h) / 2,
+        Ask::Leave => top.min(height - frame_h),
+    };
     let frame = Rect {
         x: (width - frame_w) / 2,
-        y: (height - frame_h) / 2,
+        y,
         width: frame_w,
         height: frame_h,
     };
@@ -182,6 +233,7 @@ fn layout(c: &Confirmation, width: u32, height: u32, scale: f64) -> Layout {
         lines: placed,
         confirm: fits.then(|| at(0)),
         cancel: if fits { at(1) } else { at(0) },
+        labels,
     }
 }
 
@@ -284,13 +336,23 @@ impl Shown {
         }
     }
 
-    /// The surface drawn over `target`, `width` by `height` window pixels at `scale` window pixels per logical
-    /// pixel: everything beneath is dimmed, then the box, its text and its controls.
-    pub fn paint(&mut self, target: &mut [u32], width: u32, height: u32, scale: f64) {
+    /// Return takes the unload prompt's default control, Leave, which carries no authority: the person's own
+    /// navigation goes on. A grant has no default control.
+    pub fn enter(&self) -> Option<Answer> {
+        matches!(self.confirmation.kind, Ask::Leave).then_some(Answer {
+            ask: self.confirmation.ask,
+            confirmed: true,
+        })
+    }
+
+    /// The surface drawn over `target`, `width` by `height` window pixels whose page area starts `top` pixels
+    /// down, at `scale` window pixels per logical pixel: everything beneath is dimmed, then the box, its text and
+    /// its controls.
+    pub fn paint(&mut self, target: &mut [u32], width: u32, height: u32, top: u32, scale: f64) {
         for p in target.iter_mut() {
             *p = (*p >> 1) & 0x007f_7f7f;
         }
-        let l = layout(&self.confirmation, width, height, scale);
+        let l = layout(&self.confirmation, width, height, top, scale);
         let px = l.px;
         boxed(target, width, l.frame, px, EDGE, PAPER);
         for (x, y, ink, text) in &l.lines {
@@ -303,10 +365,10 @@ impl Shown {
         };
         if let Some(r) = l.confirm {
             boxed(target, width, r, px, BLUE, BLUE);
-            label(target, r, "Confirm", PAPER);
+            label(target, r, l.labels.0, PAPER);
         }
         boxed(target, width, l.cancel, px, BLUE, PAPER);
-        label(target, l.cancel, "Cancel", BLUE);
+        label(target, l.cancel, l.labels.1, BLUE);
         self.painted = Some(l);
     }
 }
@@ -318,23 +380,25 @@ mod tests {
     fn ask(released: usize) -> Confirmation {
         Confirmation {
             ask: 7,
-            origin: "https://xn--bcher-kva.example".to_owned(),
-            permits: vec!["provenance=forced".to_owned(), "method=GET".to_owned()],
-            released: (0..released)
-                .map(|k| format!("GET https://xn--bcher-kva.example/{k}"))
-                .collect(),
+            kind: Ask::Grant {
+                origin: "https://xn--bcher-kva.example".to_owned(),
+                permits: vec!["provenance=forced".to_owned(), "method=GET".to_owned()],
+                released: (0..released)
+                    .map(|k| format!("GET https://xn--bcher-kva.example/{k}"))
+                    .collect(),
+            },
         }
     }
 
     /// Every permitted value is drawn and Confirm offered where they fit; where they do not, only Cancel is.
     #[test]
     fn confirm_only_where_the_grant_is_shown_whole() {
-        let l = layout(&ask(2), 1280, 800, 1.0);
+        let l = layout(&ask(2), 1280, 800, 0, 1.0);
         let text: Vec<&str> = l.lines.iter().map(|(_, _, _, t)| t.as_str()).collect();
         assert!(text.contains(&"  provenance=forced") && text.contains(&"  method=GET"));
         assert!(text.contains(&"  GET https://xn--bcher-kva.example/1"));
         assert!(l.confirm.is_some());
-        let small = layout(&ask(2), 1280, 120, 1.0);
+        let small = layout(&ask(2), 1280, 120, 0, 1.0);
         assert_eq!(small.confirm, None);
         assert_eq!(small.lines.len(), 1);
     }
@@ -342,7 +406,7 @@ mod tests {
     /// Released requests that do not fit are counted on the last line.
     #[test]
     fn released_requests_beyond_the_window_are_counted() {
-        let l = layout(&ask(500), 1280, 800, 1.0);
+        let l = layout(&ask(500), 1280, 800, 0, 1.0);
         let last_listed = l
             .lines
             .iter()
@@ -364,7 +428,7 @@ mod tests {
         let t0 = Instant::now();
         let mut s = Shown::new(ask(1), t0);
         let mut target = vec![0u32; 1280 * 800];
-        s.paint(&mut target, 1280, 800, 1.0);
+        s.paint(&mut target, 1280, 800, 0, 1.0);
         let c = s.painted.as_ref().unwrap().confirm.unwrap();
         let at = (f64::from(c.x + 2), f64::from(c.y + 2));
         let click = |s: &mut Shown, ms: u64| {
@@ -389,5 +453,29 @@ mod tests {
         // A press off the controls, or released elsewhere, acts on nothing.
         s.press((0.0, 0.0));
         assert_eq!(s.release(at, t0 + Duration::from_millis(5000)), None);
+    }
+
+    /// The unload prompt is the user agent's two lines at the top of the page's area, Leave its default control;
+    /// a grant has none.
+    #[test]
+    fn the_unload_prompt_is_the_user_agents_text_at_the_page_top() {
+        let leave = Confirmation {
+            ask: 3,
+            kind: Ask::Leave,
+        };
+        let l = layout(&leave, 1280, 800, 87, 1.0);
+        let text: Vec<&str> = l.lines.iter().map(|(_, _, _, t)| t.as_str()).collect();
+        assert_eq!(text, ["Leave site?", "Changes you made may not be saved."]);
+        assert_eq!((l.frame.y, l.labels), (87, ("Leave", "Cancel")));
+        assert!(l.confirm.is_some());
+        let t0 = Instant::now();
+        assert_eq!(
+            Shown::new(leave, t0).enter(),
+            Some(Answer {
+                ask: 3,
+                confirmed: true
+            })
+        );
+        assert_eq!(Shown::new(ask(1), t0).enter(), None);
     }
 }

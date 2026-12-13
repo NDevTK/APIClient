@@ -303,9 +303,12 @@ pub enum Effect {
         delta: i64,
         url: String,
     },
-    /// `unload.checked`: the check if unloading is canceled the person's navigation handed the presented instance
-    /// ended, with "continue".
-    UnloadChecked,
+    /// `unload.checked <status>`: the check if unloading is canceled the person's navigation handed the presented
+    /// instance ended, with "continue" or, where the person did not confirm its unload prompt,
+    /// "canceled-by-beforeunload" (`canceled`).
+    UnloadChecked {
+        canceled: bool,
+    },
     /// `unload.done`: HTML §7.5.9's unload a document and its descendants, run for the document the person's
     /// navigation replaced, ended.
     UnloadDone,
@@ -910,12 +913,16 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         });
     }
     if verb == "unload.checked" {
-        if f.len() != 1 {
-            return Err(EngineFailure(format!(
-                "an unload.checked notice carries fields: {line:?}"
-            )));
-        }
-        return Ok(Effect::UnloadChecked);
+        let canceled = match f.get(1..) {
+            Some(["continue"]) => false,
+            Some(["canceled-by-beforeunload"]) => true,
+            _ => {
+                return Err(EngineFailure(format!(
+                    "an unload.checked notice is not one status: {line:?}"
+                )));
+            }
+        };
+        return Ok(Effect::UnloadChecked { canceled });
     }
     if verb == "unload.done" {
         if f.len() != 1 {

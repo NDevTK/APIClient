@@ -301,6 +301,7 @@ impl Ui {
                 (None, _) => None,
             },
             Input::Key(k) if k.pressed && k.key == "Escape" => Some(s.escape()),
+            Input::Key(k) if k.pressed && k.key == "Enter" => s.enter(),
             Input::PointerButton { .. } | Input::Key(_) => None,
         };
         if let Some(a) = answer {
@@ -510,7 +511,7 @@ impl Shell for Ui {
             .collect();
         compose(target, width, height, CANVAS, &layers);
         if let Some(s) = &mut self.confirming {
-            s.paint(target, width, height, self.scale);
+            s.paint(target, width, height, band, self.scale);
         }
     }
 
