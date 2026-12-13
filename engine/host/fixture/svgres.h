@@ -4,8 +4,9 @@
    use of its #0000ff rect, the same file served text/plain, an empty reply, an ID it lacks, and a rect filled
    with its #ff00ff gradient. A gradient's `href` template into another document is requested by nothing. At
    `load` the page reads `s`, the sprite's state in the document's record, which is `loaded` because the use
-   element's fetch delays the load event, and once a frame has painted it fetches /api/svgres with `s` and each
-   cell's pixel. Chrome for Testing 155.0.8059.84 (paint6 font profile) requests the sprite with Sec-Fetch-Dest
+   element's fetch delays the load event. The gradient's document is requested at the first paint, which may
+   follow `load`, so the page waits for its record to say `loaded`; once a frame has painted after that it
+   fetches /api/svgres with `s` and each cell's pixel. Chrome for Testing 155.0.8059.84 (paint6 font profile) requests the sprite with Sec-Fetch-Dest
    image and Sec-Fetch-Mode same-origin, fires `load` after it answered, requests no template, and paints the
    cells 0000ff, 00ff00, 00ff00, 00ff00 and ff00ff over the 00ff00 ink (paint13-hdrsrv and paint14-srv in the lane
    scratchpad). One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
@@ -30,13 +31,21 @@ static const char HTML_SVGRES[] =
     "<svg class=\"c\" style=\"left: 120px\" width=\"20\" height=\"20\">"
     "<rect width=\"20\" height=\"20\" fill=\"url(/svgres/sprite.svg?v=1#g) #ffff00\"/></svg>"
     "<script>"
-    "addEventListener('load', function () {"
-    "  var s = svgResourceState('https://x.test/svgres/sprite.svg?v=1');"
+    "var svgS;"
+    "function svgSample() {"
+    "  if (svgResourceState('https://x.test/svgres/sprite.svg?v=1', 'property') !== 'loaded') {"
+    "    requestAnimationFrame(svgSample);"
+    "    return;"
+    "  }"
     "  requestAnimationFrame(function () { setTimeout(function () {"
-    "    fetch('/api/svgres?s=' + s + '&a=' + paintedFramePixel(10, 50) + '&b=' + paintedFramePixel(40, 50) +"
+    "    fetch('/api/svgres?s=' + svgS + '&a=' + paintedFramePixel(10, 50) + '&b=' + paintedFramePixel(40, 50) +"
     "          '&c=' + paintedFramePixel(70, 50) + '&d=' + paintedFramePixel(100, 50) +"
     "          '&e=' + paintedFramePixel(130, 50));"
     "  }, 0); });"
+    "}"
+    "addEventListener('load', function () {"
+    "  svgS = svgResourceState('https://x.test/svgres/sprite.svg?v=1');"
+    "  requestAnimationFrame(svgSample);"
     "});"
     "</script>"
     TF_CANVAS_INK

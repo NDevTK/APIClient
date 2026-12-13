@@ -758,9 +758,9 @@ static JSValue js_child_realm_count(JSContext *ctx, JSValueConst this_val, int a
     return JS_NewInt32(ctx, navigable_realm_count());
 }
 
-/* `svgResourceState(url)`: the state core/svg/svg_resource_document.h's record holds for a `use` element's resource
-   document at `url` (absolute, no fragment) in the calling document: "none", "loading", "loaded" or "error". A
-   fixture's own surface. */
+/* `svgResourceState(url[, "property"])`: the state core/svg/svg_resource_document.h's record holds for a `use`
+   element's resource document at `url` (absolute, no fragment) in the calling document, or a style property's
+   with "property": "none", "loading", "loaded" or "error". A fixture's own surface. */
 static JSValue js_svg_resource_state(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     static const char *const WORD[SVG_RESOURCE_STATES] = { "none", "loading", "loaded", "error" };
     const char *url = argc >= 1 ? JS_ToCString(ctx, argv[0]) : NULL;
@@ -768,7 +768,19 @@ static JSValue js_svg_resource_state(JSContext *ctx, JSValueConst this_val, int 
 
     (void)this_val;
     if (url == NULL) return JS_ThrowTypeError(ctx, "svgResourceState takes a URL");
-    state = svg_resource_document_state(ctx, url, SVG_RESOURCE_FROM_USE);
+    if (argc >= 2 && JS_IsString(argv[1])) {
+        const char *from = JS_ToCString(ctx, argv[1]);
+        bool property = from != NULL && strcmp(from, "property") == 0;
+
+        JS_FreeCString(ctx, from);
+        if (!property) {
+            JS_FreeCString(ctx, url);
+            return JS_ThrowTypeError(ctx, "svgResourceState's second argument is \"property\" or absent");
+        }
+        state = svg_resource_document_state(ctx, url, SVG_RESOURCE_FROM_PROPERTY);
+    } else {
+        state = svg_resource_document_state(ctx, url, SVG_RESOURCE_FROM_USE);
+    }
     JS_FreeCString(ctx, url);
     return JS_NewString(ctx, WORD[state]);
 }
