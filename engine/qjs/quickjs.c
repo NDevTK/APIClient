@@ -2611,7 +2611,8 @@ _Static_assert(sizeof(JSValue) <= sizeof(((JSObject *)0)->u.tail.held) &&
                "a class js_class_named_tail lists holds a member that reaches the tail's name");
 
 /* Whether a class's own union member fits u.tail.held, so the tail holds its creation name: the host's classes
-   (an opaque) and the engine classes whose member is one pointer or a JSValue. */
+   (an opaque) and the engine classes whose member is one pointer or a JSValue, or which have none (Iterator, a
+   module namespace). */
 static inline bool js_class_named_tail(JSClassID class_id)
 {
     if (class_id >= JS_CLASS_INIT_COUNT)
@@ -2629,6 +2630,9 @@ static inline bool js_class_named_tail(JSClassID class_id)
     case JS_CLASS_WRAPPED_FUNCTION: case JS_CLASS_PROMISE: case JS_CLASS_PROMISE_RESOLVE_FUNCTION:
     case JS_CLASS_PROMISE_REJECT_FUNCTION: case JS_CLASS_ASYNC_FUNCTION_RESOLVE:
     case JS_CLASS_ASYNC_FUNCTION_REJECT: case JS_CLASS_ASYNC_FROM_SYNC_ITERATOR: case JS_CLASS_ASYNC_GENERATOR:
+    case JS_CLASS_DISPOSABLE_STACK: case JS_CLASS_ASYNC_DISPOSABLE_STACK: case JS_CLASS_WEAK_REF:
+    case JS_CLASS_FINALIZATION_REGISTRY: case JS_CLASS_DOM_EXCEPTION: case JS_CLASS_CALL_SITE:
+    case JS_CLASS_ITERATOR: case JS_CLASS_MODULE_NS:
         return true;
     default:
         return false;
