@@ -206,27 +206,16 @@ static int destroy_a_document_run(JSContext *ctx, JSValueConst proxy, DocumentAb
     return 0;
 }
 
-/* §7.5.9's SALVAGEABLE STATE, DECIDED HERE AND HELD NOWHERE.
- *
- * A Document's salvageable state starts true and step 9 sets it to false whenever `intendToKeepInBfcache` is
- * false — and intendToKeepInBfcache is "true if the user agent intends to keep oldDocument alive in a session
- * history entry, such that it can later be used for history traversal". This user agent holds session history
- * entries (core/frame/session_history.c) and NO BFCACHE to keep a document in: §7.4.1.2's document state may
- * have its document nulled out precisely so a later traversal rebuilds it, and the traversal this build performs
- * is the SAME-DOCUMENT one, which rebuilds nothing — §7.4.6.1's cross-document arm, the only one that would want
- * a document back, is the assertion session_history.c makes rather than a path it takes. (A parked FLOW resumes
- * into the document it was suspended in, which is the opposite arrangement to a bfcache: the snapshot carries
- * the document rather than a cache holding it.) So intendToKeepInBfcache is FALSE for every document, and
- * salvageable is FALSE by the time any step reads it.
- *
- * SO THERE IS NO FIELD. A `salvageable` byte on the Document would be written once and read four times with
- * the same answer every time, which is a field nothing can ever read differently — and its four readers say
- * something worth reading instead: `pagehide`'s `persisted` is FALSE (this document is not being kept), step 20
- * DOES destroy the document, and the cleanup steps below DO clear the timers (Chrome 155 fires no unload).
- * The day a bfcache exists it is intendToKeepInBfcache that has to be computed, and this is the one place that
- * computes it. §7.5.10's destroy a Document writes the same false at ITS step 3, over a Document that reached it
- * either through the unload above (which set it at step 9) or through a destruction that never unloads — and
- * either way it is the value this constant already is, which is why that step has no site of its own. */
+/* §7.5.9 unload a Document's salvageable state after its step 9: false, since intendToKeepInBfcache ("true if the
+ * user agent intends to keep oldDocument alive in a session history entry, such that it can later be used for
+ * history traversal") is false for every document; this user agent keeps no document in an entry, and a
+ * cross-document traversal populates its entry anew. Its readers: pagehide's persisted (false), step 20's destroy
+ * and the cleanup steps' timer clear. §7.5.10 destroy a Document step 3 writes the same false.
+ * Named residual. Not covered: the back/forward cache, which Chrome 155 keeps a navigated-away document in
+ * (pagehide persisted=true in every omnibox navigation measured, same-site and cross-site). Next diff builds:
+ * intendToKeepInBfcache computed here from Chrome's eligibility, the kept document in its entry, and the
+ * traversal that restores it (pageshow persisted=true). Absence shows as: pagehide reading persisted=false,
+ * and Back loading anew a document Chrome restores. */
 #define UNLOAD_SALVAGEABLE false
 
 /* HTML §7.5.9 "Unloading documents"' unloading document cleanup steps. One body with two entries: unload a
