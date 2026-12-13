@@ -222,7 +222,9 @@ static JSValue io_doc_list(JSContext *ctx)
 
 /* WHICH DOCUMENT AN OBSERVER'S ROOT IS IN, as §2.2 defines it: the root's node document for an explicit root,
    and "the top-level browsing context's document node" — the IMPLICIT ROOT — for a null one. Answers the realm
-   whose list the observer belongs on. */
+   whose list the observer belongs on. When the top-level traversable's document is a peer instance's, that is
+   the local root's: the nearest inclusive ancestor navigable of this agent whose parent is a peer's, whose update
+   steps run this subtree's implicit-root observers as Chromium's local frame root does. */
 static JSContext *io_root_document_realm(JSContext *ctx, JSValueConst root)
 {
     JSValue top;
@@ -235,11 +237,17 @@ static JSContext *io_root_document_realm(JSContext *ctx, JSValueConst root)
                           "`(Element or Document)?` and the type is what refuses everything else");
         return document_realm_of(n);
     }
-    top = window_proxy_top_navigable(ctx, document_window_proxy(ctx));
-    DCHECK(window_proxy_materialized(top),
-           "the top-level traversable is not materialized while a document inside it is constructing an "
-           "implicit-root IntersectionObserver — this document is IN it, so it is the one navigable that "
-           "cannot be deferred");
+    top = JS_DupValue(ctx, document_window_proxy(ctx));
+    while (!window_proxy_parent_is_peer(top)) {
+        JSValue up = window_proxy_parent_navigable(ctx, top);
+
+        if (JS_IsUndefined(up)) break;
+        JS_FreeValue(ctx, top);
+        top = up;
+    }
+    DCHECK(window_proxy_materialized(top) && !window_proxy_is_remote(top),
+           "the local root of a document constructing an implicit-root IntersectionObserver is not a "
+           "materialized navigable of this agent — this document is inside it, and the walk stops below a peer");
     topctx = window_proxy_realm(ctx, top);
     JS_FreeValue(ctx, top);
     return topctx;
@@ -260,9 +268,11 @@ static bool io_root_in_tree(JSContext *ctx, JSValueConst state)
         /* THE IMPLICIT ROOT IS THE TOP-LEVEL BROWSING CONTEXT'S DOCUMENT, and registration put the observer on
            exactly that realm's list — so being on this list IS being in that tree, and the assert is what
            keeps that a derivation rather than an assumption. */
-        DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)),
-               "an implicit-root IntersectionObserver is on a list belonging to a document that is not the "
-               "top-level browsing context's — §2.2 makes the implicit root that document and nothing else");
+        DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)) ||
+                   window_proxy_parent_is_peer(document_window_proxy(ctx)),
+               "an implicit-root IntersectionObserver is on a list belonging to a document that is neither the "
+               "top-level browsing context's nor a local root under a peer's — io_root_document_realm registers "
+               "it on one of those two");
         return true;
     }
     n = node_of(root);
@@ -497,9 +507,9 @@ typedef struct {
 } IoRoot;
 
 /* §2.2's root intersection rectangle with its rootMargin dilation, and its clip. The dilation is unconditional
-   although §2.2 applies it only to same-origin-domain targets: a target reaches this component through
-   `observe(Element target)`, an element of this agent's heap, and an agent is one origin-keyed agent cluster,
-   so every target it can be given is same-origin-domain. An element root clips on both axes or not at all:
+   although §2.2 applies it only to same-origin-domain targets: an agent is one site-keyed agent cluster, so a
+   target is cross-origin-domain with the top-level origin only below a local root under a peer, whose arm
+   DFAILs. An element root clips on both axes or not at all:
    Chrome 155 takes the border box of a root that clips on one axis only (InitializeRootRect's
    ShouldClipOverflowAlongBothAxis; row a of layout11-chrome/io3.html). */
 static IoRoot io_root_bounds(JSContext *ctx, JSValueConst state)
@@ -512,7 +522,15 @@ static IoRoot io_root_bounds(JSContext *ctx, JSValueConst state)
     bool scrollable;
 
     if (JS_IsNull(root)) {
-        r = io_viewport_rect(ctx);                                  /* the implicit root */
+        /* The implicit root. At a local root under a peer (io_root_document_realm) it is another agent's
+           viewport, seen through every ancestor's clip, and its targets are cross-origin-domain. */
+        if (!window_proxy_is_top_level(document_window_proxy(ctx)))
+            DFAIL("INTERSECTION OBSERVER §2.2: an implicit-root observer's root intersection rectangle is the "
+                  "top-level traversable's viewport, which a peer instance holds. Build the cross-instance read: "
+                  "a remote op answering the local root's viewport intersection in its own coordinates, asked "
+                  "from the update walk as a suspend point, with rootBounds null and no margins for these "
+                  "cross-origin-domain targets");
+        r = io_viewport_rect(ctx);
         scrollable = true;                                          /* the viewport's scrolling box */
     } else {
         lxb_dom_node_t *n = node_of(root);
@@ -604,7 +622,11 @@ static bool io_compute_intersection(JSContext *ctx, lxb_dom_node_t *target, JSVa
                That document ends the walk when it is the intersection root: the implicit root is the top-level
                browsing context's document (§2.2), and an explicit Document root is this one. */
             if (rootn == NULL) {
-                if (window_proxy_is_top_level(document_window_proxy(tctx))) break;
+                /* The implicit root's document, or the local root under a peer, whose clip by the peer's
+                   ancestors is in the root rectangle (io_root_bounds). */
+                if (window_proxy_is_top_level(document_window_proxy(tctx)) ||
+                    window_proxy_parent_is_peer(document_window_proxy(tctx)))
+                    break;
             } else if (rootn->type == LXB_DOM_NODE_TYPE_DOCUMENT) {
                 if (rootn == lxb_dom_interface_node(target->owner_document)) break;
             } else {
