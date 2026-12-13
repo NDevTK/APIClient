@@ -2159,8 +2159,7 @@ bool box_paint_ready(BoxPaintWalk *w)
            "job the walk paints on");
     if (!bp_hold_next(w)) return bp_decode_pending(w);
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
-    layout_job_drive_begin_resting(&d);
-    ready = element_view_client_rects_ask(w->el, &d) &&
+    ready = layout_job_drive_begin_resting(&d) && element_view_client_rects_ask(w->el, &d) &&
             (w->step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(w->el) && bp_atomic_inlines_ask(w->el, &d)));
     layout_job_drive_end(&d);
     rest_unit_end();

@@ -500,8 +500,7 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     if (rc) return rc;
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
-    layout_job_drive_begin_resting(&d);
-    matched = element_view_box_tests_ask(n);
+    matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(n);
     if (matched && !element_view_has_box(n)) {
         done = true;
     } else if (matched) {

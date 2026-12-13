@@ -508,8 +508,7 @@ static int js_hev_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
     if (rc) return rc;
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
-    layout_job_drive_begin_resting(&d);
-    matched = element_view_box_tests_ask(lxb_dom_interface_node(el));
+    matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el));
     if (matched) {
         hev_target(hdr->this_val, &t);
         /* The chain check runs for every member: `offsetWidth` reads no ancestor, yet CSS Viewport §4 makes its

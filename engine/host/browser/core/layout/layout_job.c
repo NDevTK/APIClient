@@ -83,6 +83,7 @@ struct LayoutJob {
     size_t    emits;     /* rules its author origin's emission may still write in this activation */
     int64_t   work_end;     /* the engine work count at which a resting drive's activation has spent its work */
     bool      resting;   /* a resting drive is open, as the job's outermost */
+    bool      undrained; /* …and its begin spent an allowance computing the last activation's questions */
     LjSlot   *memo;
     LayoutAnswer **answers;   /* chunks of LJ_ANSWER_CHUNK answers, owned */
     size_t    answer_chunks, answer_cap, answer_used;
@@ -691,7 +692,7 @@ void layout_job_drive_begin_at(LayoutJobDrive *d, const char *file, int line, st
     job->drives++;
 }
 
-void layout_job_drive_begin_resting(LayoutJobDrive *d)
+bool layout_job_drive_begin_resting(LayoutJobDrive *d)
 {
     LayoutJob *job = g_entered;
 
@@ -722,6 +723,8 @@ void layout_job_drive_begin_resting(LayoutJobDrive *d)
     job->emits = rest_unit_items(REST_UNIT_CASCADE_EMITS);
     job->work_end = engine_work_retired() + (int64_t)rest_unit_items(REST_UNIT_LAYOUT_WORK);
     job->resting = true;
+    job->undrained = !block_flow_drive_deferred(d);
+    return !job->undrained;
 }
 
 /* Whether one of the activation's seven allowances is spent: six counts and its engine work. */
@@ -1018,7 +1021,7 @@ void layout_job_drive_end(LayoutJobDrive *d)
     job->drives--;
     job->drive_file = d->outer_file;
     job->drive_line = d->outer_line;
-    if (d->rests) job->resting = false;
+    if (d->rests) job->resting = job->undrained = false;
 }
 
 /* ---- the stacked questions ------------------------------------------------------------------------------ */
@@ -1050,6 +1053,10 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
     DCHECK(job->drives > 0,
            "a stacked layout question was asked with no drive open — its asker is a body or a reader, and a "
            "reader that cannot propagate \"not yet\" is itself a drive, so a drive is always beneath it");
+    DCHECK(!job->undrained,
+           "a step asked a layout question after its resting drive's begin answered false: the activation spent "
+           "an allowance computing the last one's questions, so the ask could meet one still suspended; the step "
+           "rests asking nothing");
     METRIC_ADD(stacked_asks, 1);
     if (bf) METRIC_ADD(bf_asks, 1);
     layout_job_context_taint();

@@ -753,8 +753,7 @@ static int js_ev_scroll_to_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         if (rc) return rc;
         rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
         layout_job_enter(s->job);
-        layout_job_drive_begin_resting(&d);
-        matched = element_view_box_tests_ask(lxb_dom_interface_node(el));
+        matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el));
         /* Steps 1 to 10 run inside the same drive, so the computed values they read are the job's held
            record's; a scrolling box whose layout defers parks the open, and the next activation repeats these
            steps, which read and write nothing but this state. */
@@ -1018,8 +1017,7 @@ static int js_ev_scroll_into_view_step(JSContext *ctx, JSStepHdr *hdr, void *st,
                "walk");
         rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
         layout_job_enter(s->job);
-        layout_job_drive_begin_resting(&d);
-        matched = element_view_box_tests_ask(lxb_dom_interface_node(element_of_value(hdr->this_val)));
+        matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(element_of_value(hdr->this_val)));
         /* Read inside the job, so the box tests' cascade is held by the job's records for step 8's walk, and
            the walk is begun there too: its entry asserts the target's box over the same records. */
         if (matched) ev_target(hdr->this_val, &t);
@@ -1198,8 +1196,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     /* One activation is one unit, measured against the slice like each of `scrollIntoView`'s. */
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
-    layout_job_drive_begin_resting(&d);
-    if (element_view_box_tests_ask(lxb_dom_interface_node(el))) {
+    if (layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el))) {
         /* Read inside the job, so the box tests' cascade is held by the job's records across activations. */
         ev_target(hdr->this_val, &t);
         direct = ev_client_extent_direct(ctx, &t, vertical, presult);
@@ -1944,8 +1941,7 @@ static int js_ev_rects_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     if (rc) return rc;
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
-    layout_job_drive_begin_resting(&d);
-    done = element_view_client_rects_ask(element_of_value(hdr->this_val), &d);
+    done = layout_job_drive_begin_resting(&d) && element_view_client_rects_ask(element_of_value(hdr->this_val), &d);
     if (done) {
         ev_target(hdr->this_val, &t);
         n = ev_client_rects_px(&t, &r);
@@ -2056,8 +2052,7 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     if (rc) return rc;
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
-    layout_job_drive_begin_resting(&d);
-    matched = element_view_box_tests_ask(lxb_dom_interface_node(el));
+    matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el));
     layout_job_drive_end(&d);
     rest_unit_end();
     if (matched) {
@@ -2111,7 +2106,7 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
            drive's boxes, then retries the node. */
         rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
         layout_job_enter(s->job);
-        layout_job_drive_begin_resting(&d);
+        (void)layout_job_drive_begin_resting(&d);
         while (k < n && !scrolling_area_walk_done(&s->area) && block_flow_drive_deferred(&d)) {
             if (scrolling_area_walk_step(&s->area)) k++;
             else if (layout_job_drive_spent(&d)) break;

@@ -215,8 +215,7 @@ static int click_hit(JSContext *ctx, ClickState *s, bool *none)
     if (rc) return rc;
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
-    layout_job_drive_begin_resting(&d);
-    done = hit_test_ask(&s->hit, &d);
+    done = layout_job_drive_begin_resting(&d) && hit_test_ask(&s->hit, &d);
     layout_job_drive_end(&d);
     layout_job_leave(s->job);
     rest_unit_end();

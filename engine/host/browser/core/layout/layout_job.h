@@ -264,7 +264,10 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at);
 void layout_job_drive_end(LayoutJobDrive *d);
 
 /* A drive whose driver rests (a step machine's, on its entered job). `begin_resting` asserts it is the job's
-   outermost drive and takes every suspended entry the last activation left as its own; `spent` answers whether
+   outermost drive, takes every suspended entry the last activation left as its own and computes them first, so
+   the step asks again over their answers; it answers false when an allowance was spent computing them, and the
+   step then rests asking nothing, since an ask could meet one of them still suspended
+   (a driver whose loop drives first may discard the answer, which that drive repeats). `spent` answers whether
    this activation has laid out its rest_unit_items(REST_UNIT_LAYOUT_BOXES) boxes, examined its
    rest_unit_items(REST_UNIT_LAYOUT_ELEMENT_SCAN) elements, taken its rest_unit_items(REST_UNIT_LAYOUT_LINE_ITEMS)
    line box items, derived its rest_unit_items(REST_UNIT_LAYOUT_LINE_METRICS) box metrics, tested its
@@ -273,7 +276,7 @@ void layout_job_drive_end(LayoutJobDrive *d);
    none is left or an allowance is spent, leaves the rest in place for the next activation, and asserts none is
    computing. So an ask under a resting drive answers "not yet" by suspending a question or by spending an
    allowance, and its step rests either way. */
-void layout_job_drive_begin_resting(LayoutJobDrive *d);
+bool layout_job_drive_begin_resting(LayoutJobDrive *d);
 bool layout_job_drive_spent(const LayoutJobDrive *d);
 /* Whether the innermost drive is a resting one whose allowance is spent: the one condition, besides a suspended
    question (layout_job_deferred), under which an ask under it answers "not yet". */

@@ -61,6 +61,7 @@ static bool walk_style_ask(lxb_dom_node_t *el)
 int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
 {
     LayoutJobDrive d;
+    bool ready;
     int rc;
 
     rc = layout_job_fork(ctx, hdr, w->job);
@@ -68,8 +69,8 @@ int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
     if (w->cursor == NULL) return 0;
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(w->job);
-    layout_job_drive_begin_resting(&d);
-    while (w->cursor != NULL) {
+    ready = layout_job_drive_begin_resting(&d);
+    while (ready && w->cursor != NULL) {
         if (!walk_style_ask(w->cursor)) {
             break;
         }

@@ -2114,8 +2114,7 @@ static int js_range_rects_step(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
     CHECK(rects != NULL, "CSSOM View §9's per-element rectangle list could not be allocated");
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(s->job);
-    layout_job_drive_begin_resting(&d);
-    done = range_rects_measure(els, m, &d, rects);
+    done = layout_job_drive_begin_resting(&d) && range_rects_measure(els, m, &d, rects);
     layout_job_drive_end(&d);
     layout_job_leave(s->job);
     rest_unit_end();

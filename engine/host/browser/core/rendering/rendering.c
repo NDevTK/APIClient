@@ -325,8 +325,7 @@ static int ur_paint_root_style_ask(JSContext *ctx, JSUpdateRendering *s, JSConte
     if (root == NULL) return 0;
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_enter(u->job);
-    layout_job_drive_begin_resting(&d);
-    done = cssom_style_ask(lxb_dom_interface_element(root));
+    done = layout_job_drive_begin_resting(&d) && cssom_style_ask(lxb_dom_interface_element(root));
     layout_job_drive_end(&d);
     layout_job_leave(u->job);
     rest_unit_end();

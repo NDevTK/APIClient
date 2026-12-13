@@ -408,7 +408,7 @@ bool element_scrolling_measure_next(ElementScrollingMeasure *m)
         /* The step is the walk's drive: a node whose origin answers "not yet" leaves its questions suspended,
            and each activation computes them first, up to the drive's boxes, then retries the node. */
         rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
-        layout_job_drive_begin_resting(&d);
+        (void)layout_job_drive_begin_resting(&d);
         while (k < n && !scrolling_area_walk_done(&m->area) && block_flow_drive_deferred(&d)) {
             if (scrolling_area_walk_step(&m->area)) k++;
             else if (layout_job_drive_spent(&d)) break;
@@ -448,7 +448,7 @@ static bool es_box_layout_ask(lxb_dom_element_t *el)
     bool ready = false;
 
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
-    layout_job_drive_begin_resting(&d);
+    (void)layout_job_drive_begin_resting(&d);
     /* Each pass computes the questions the last one suspended, up to the drive's allowances, then asks again. */
     while (!ready && block_flow_drive_deferred(&d)) {
         ready = flow_padding_box_origin_ask(el, &o) && used_value_padding_edge_ask(el, false, &px) &&
@@ -468,7 +468,7 @@ static bool es_target_rects_ask(lxb_dom_element_t *target)
     bool ready = false;
 
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
-    layout_job_drive_begin_resting(&d);
+    (void)layout_job_drive_begin_resting(&d);
     while (!ready && block_flow_drive_deferred(&d)) {
         ready = element_view_client_rects_ask(target, &d);
         DCHECK(ready || layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
