@@ -1896,7 +1896,9 @@ static int js_xhr_response_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         s->started = 1;
         s->phase = 0;
         for (int k = 0; k < 3; k++) s->cb[k] = JS_UNDEFINED;
-        s->text = infra_json_bytes_string(ctx, bytes, len);
+        /* The decoded String is the reply's one source, the value responseText mints over the same address,
+           so the parse runs over that unknown and the record it caches is derived from it. */
+        s->text = xhr_reply_content(ctx, d, CONCOLIC_TYF_STRING, infra_json_bytes_string(ctx, bytes, len));
         if (JS_IsException(s->text)) { s->text = JS_UNDEFINED; return JS_STEP_ABRUPT; }
         hdr->stage = RESPONSE_JSON;
         goto json;
@@ -1920,11 +1922,9 @@ json:
             *presult = JS_NULL;
             return 0;
         }
-        /* THE PROVENANCE RIDES THE CACHED OBJECT AND NOT THE READ. §3.6.9 step 4 answers with this's response
-           object once it is set, so `xhr.response === xhr.response` — minting per read would hand the page two
-           records where the spec gives it one, and only the first read's would be the one a later gate is
-           deciding about. */
-        xhr_set_w(ctx, hdr->this_val, response_object, xhr_reply_content(ctx, d, CONCOLIC_TYF_JSON, parsed));
+        /* §3.6.9 step 4 answers with this's response object once it is set, so `xhr.response === xhr.response`:
+           the parse's value, derived from the reply's text, is cached once. */
+        xhr_set_w(ctx, hdr->this_val, response_object, parsed);
         *presult = JS_DupValue(ctx, d->response_object);
         return 0;
     }

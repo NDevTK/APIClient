@@ -4161,7 +4161,7 @@ static const IdlStepDecl js_from_call_decl = {
  *
  * WHAT `make` IS. The value the page finally gets — a string, a parsed JSON, an ArrayBuffer, a Blob — is the
  * CALLING spec's, not this one's, and it is one C function over the finished bytes, then, for a reader that
- * names one, a call of `callee` over what `make` built, made as a request (DS_CONVERT) and handed to `finish`.
+ * names one, a call of `callee` over what `make` built, made as a request (DS_CONVERT), whose value is the answer.
  * Carrying them here is what lets a drain answer `response.json()`'s promise directly rather than answering
  * bytes that something else then has to react to a second time. */
 enum { DRAIN_OK = 0, DRAIN_ERR, DRAIN_N };
@@ -4175,7 +4175,6 @@ typedef struct {
     JSValue parts;
     JSValue (*make)(JSContext *ctx, JSValueConst recv, const char *bytes, size_t len);
     JSValue (*callee)(JSContext *ctx);                              /* NULL: `make`'s value is the answer */
-    JSValue (*finish)(JSContext *ctx, JSValueConst recv, JSValue value);   /* the call's value, CONSUMED */
 } DrainData;
 
 static JSClassID g_drain_class;
@@ -4448,7 +4447,7 @@ static int js_drain_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
             s->value = JS_GetException(ctx);
             s->reject = 1;
         } else {
-            s->value = dr->finish(ctx, dr->recv, out);
+            s->value = out;
         }
         STEP_GOTO(s->hdr.stage, DS_SETTLE, &s->phase, NULL);
     }
@@ -4476,14 +4475,12 @@ JSValue readable_stream_drain(JSContext *ctx, JSValueConst reader, JSValueConst 
                               JSValueConst recv,
                               JSValue (*make)(JSContext *ctx, JSValueConst recv, const char *bytes,
                                               size_t len),
-                              JSValue (*callee)(JSContext *ctx),
-                              JSValue (*finish)(JSContext *ctx, JSValueConst recv, JSValue value))
+                              JSValue (*callee)(JSContext *ctx))
 {
     DrainData *dr;
     JSValue obj, promise;
 
     DCHECK(make != NULL, "a drain was started with nothing to build from the bytes");
-    DCHECK(callee == NULL || finish != NULL, "a drain was given a call over its bytes and nothing to take its value");
     obj = JS_NewObjectClass(ctx, g_drain_class);
     if (JS_IsException(obj)) return obj;
     dr = js_mallocz(ctx, sizeof *dr);
@@ -4496,7 +4493,6 @@ JSValue readable_stream_drain(JSContext *ctx, JSValueConst reader, JSValueConst 
     dr->recv = JS_DupValue(ctx, recv);
     dr->make = make;
     dr->callee = callee;
-    dr->finish = finish;
     promise = JS_NewPromiseCapability(ctx, dr->funcs);
     if (JS_IsException(promise)) { JS_FreeValue(ctx, obj); return promise; }
     if (drain_react(ctx, read_promise, obj) < 0) {

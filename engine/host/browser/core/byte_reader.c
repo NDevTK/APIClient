@@ -54,7 +54,6 @@
 #define BYTE_READER_IFACE_MAX 4
 
 static JSValue byte_reader_content(JSContext *ctx, JSValueConst recv, unsigned types, JSValue value);
-static JSValue byte_reader_json_content(JSContext *ctx, JSValueConst recv, JSValue value);
 
 static const ByteReaderIface *g_iface[BYTE_READER_IFACE_MAX];
 static int g_iface_stepid[BYTE_READER_IFACE_MAX][BYTE_READER_MAX];
@@ -95,7 +94,6 @@ static const char *const js_byte_reader_steps[] = { BYTE_READER_STAGES(JS_STEP_S
 typedef struct JSByteReaderState {
     JSStepHdr hdr;      /* FIRST — the driver writes the def and the operand bounds through it */
     uint8_t   cphase;   /* the settle call's own phase, so the stage can hold it across a suspension */
-    uint8_t   content;  /* the conversion's value is the content of bytes this reader read (byte_reader_content) */
     JSValue   promise;  /* the capability's promise — this machine's result (owned) */
     JSValue   func;     /* its resolve or its reject, whichever this read settles with (owned) */
     JSValue   value;    /* what it settles WITH: the text, the parsed body, or the error (owned) */
@@ -238,7 +236,6 @@ static int js_byte_reader_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
                 s->value = JS_GetException(ctx);
                 reject = 1;
             } else if (rd->callee != NULL) {
-                s->content = 1;
                 STEP_GOTO(s->hdr.stage, BR_CONVERT, &s->cphase, NULL);
             }
         }
@@ -267,7 +264,7 @@ static int js_byte_reader_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
             s->value = JS_GetException(ctx);
             reject = 1;
         } else {
-            s->value = s->content ? byte_reader_json_content(ctx, s->hdr.this_val, out) : out;
+            s->value = out;
         }
         if (byte_reader_capability(ctx, s, reject) < 0) return JS_STEP_ABRUPT;
         STEP_GOTO(s->hdr.stage, BR_SETTLE, &s->cphase, NULL);
@@ -296,8 +293,7 @@ static int js_byte_reader_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         /* The DRAIN owns the settle from here: it holds the accumulating bytes, it reacts to each read, and it
            resolves with what this reader's `make` builds. So this machine's result IS its promise. */
         s->promise = readable_stream_drain(ctx, s->reader, read_promise, s->hdr.this_val,
-                                           f->readers[s->hdr.arg].make, f->readers[s->hdr.arg].callee,
-                                           byte_reader_json_content);
+                                           f->readers[s->hdr.arg].make, f->readers[s->hdr.arg].callee);
         JS_FreeValue(ctx, read_promise);
         return JS_IsException(s->promise) ? JS_STEP_ABRUPT : JS_STEP_DONE;
     }
@@ -370,39 +366,20 @@ void byte_reader_install(JSContext *ctx, JSValueConst proto, int handle)
 
 /* ---- the readers both specs declare in the same words ------------------------------------------------------ */
 
-/* A BYTE SEQUENCE SOMEBODY ELSE FILLED BECOMES §solver's TRIPLE, AND ONLY THE TWO CONTENT READERS ASK.
+/* A byte sequence somebody else filled becomes a concolic triple: the decoded text, which text() hands over and
+ * json() parses. A server's bytes are unknown per-visitor input, so the value carries them as its example and
+ * stays opaque for control flow. json() runs %JSON.parse% over that unknown text, whose completion is a value
+ * derived from it (ECMAScript §25.5.2 JSON.parse ( text [ , reviver ] )): solver/concolic.c's exotic [[Get]]
+ * reads each member through the parsed example, so `cfg.region` carries the bytes that were sent while
+ * `if (cfg.admin)` forks whether or not the payload holds `admin`, and the parse's throw arm is forked too.
+ * The wrap states one fact, provenance; the decode and the parse are the real codecs run on the real bytes.
  *
- * §solver's trust boundary states the whole rule and states it about this exact case: "a config/data fetch is
- * ALWAYS loaded so its fields become concrete examples, while its use in a BRANCH still forks (a loaded
- * `features.admin:false` must NOT concretize the gate, or the admin endpoint is lost — config is
- * opaque-for-control-flow yet carries its loaded value as the example)". A record handed back as a PLAIN
- * object answers both halves wrong at once: `cfg.region` is concrete, which is right, but `if (cfg.admin)`
- * over a member the payload holds as `false` takes one arm, and `cfg.admin` over a member it does NOT hold
- * answers `undefined` — and the admin surface behind either gate is never reached. Wrapping the value in the
- * triple fixes both from one place, because solver/concolic.c's exotic [[Get]] then reads each member THROUGH
- * the example: a member the record holds arrives with the bytes that were actually sent, a member it does not
- * hold arrives with none, and both are opaque for control flow so the gate forks either way.
- *
- * IT IS NOT A SECOND JSON IMPLEMENTATION AND NOT A TAINT TRACKER. The value being wrapped is what the REAL
- * codec produced — Encoding §6 "Hooks for standards"'s UTF-8 decode, then
- * ECMAScript §25.5.2 "JSON.parse ( text [ , reviver ] )"'s own parser — run on the real bytes, and nothing
- * here derives a transform expression from it or predicts what an operation would have made of it. The wrap
- * states one fact, provenance, and hands the computed value over as the example; every later operation over
- * it runs for real, which is what §Re-execution requires and what a recorded expression cannot do.
- *
- * THE PARSER'S NUMBER STOOD AS `25.5.1`, which the standard now titles JSON.isRawJSON ( obj ); the parser is
- * ECMAScript §25.5.2 "JSON.parse ( text [ , reviver ] )". A retired number that still RESOLVES and still
- * names a REAL section is the one shape no channel here can accuse — there is no title beside it to
- * mismatch and no absent section to report — so it is read off the standard's text rather than recalled.
- * The sibling move of JSON.stringify to ECMAScript §25.5.4 "JSON.stringify ( value [ , replacer [ , space ] ] )"
- * is recorded in the engine at its own machine.
- *
- * THE OTHER READERS DO NOT WRAP, and that is a fact about their VALUES rather than an omission. `arrayBuffer()`,
+ * The other readers do not wrap, and that is a fact about their values rather than an omission. `arrayBuffer()`,
  * `bytes()` and `blob()` answer with a CONTAINER over the same bytes, not with the content: the page writes
  * `new Uint8Array(await r.arrayBuffer())`, and a concolic in the container's place breaks the construction
- * instead of describing it. The first two record their bytes as an image of this value instead. `formData()`'s entries are values the page reads, and they are a separate reader's
- * to state when its parser is taught to carry them — recorded here rather than silently included, because a
- * wrap applied to a container is a defect and an unasked question is a gap.
+ * instead of describing it. The first two record their bytes as an image of this value instead. `formData()`'s
+ * entries are values the page reads, and they are a separate reader's to state when its parser is taught to
+ * carry them.
  *
  * `value` is CONSUMED. A host that is not exploring gets exactly what its spec says to return. */
 static JSValue byte_reader_content(JSContext *ctx, JSValueConst recv, unsigned types, JSValue value)
@@ -445,27 +422,13 @@ static JSValue byte_reader_content(JSContext *ctx, JSValueConst recv, unsigned t
        construction rather than by this line and that one matching. */
     r = attacker ? concolic_source_wrap(ctx, shape, src, types, value)
                  : concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, types, value);
-    /* Whatever bytes a reply sends, text() makes a String and json() a ParseJSON value. A pin or a candidate
+    /* Whatever bytes a reply sends, the decode makes a String, which is a ParseJSON value. A pin or a candidate
        answers the bytes themselves, whose reads are real. */
     if (concolic_is(r))
         concolic_mark_json_value(r);
     free(shape);
     free(src);
     return r;
-}
-
-/* The content of a reader's callee's value. The one callee is %JSON.parse% with no reviver, so the value is one
-   ECMAScript §25.5.2.1 ParseJSON ( text ) produces. */
-static JSValue byte_reader_json_content(JSContext *ctx, JSValueConst recv, JSValue value)
-{
-#if APICLIENT_DEV
-    const ByteReaderIface *f = iface_of(recv);
-
-    for (int i = 0; f && i < f->nreaders; i++)
-        DCHECK(f->readers[i].callee == NULL || f->readers[i].callee == infra_json_parse_fn,
-               "a byte reader calls a function other than %JSON.parse%, so its value's types are not ParseJSON's");
-#endif
-    return byte_reader_content(ctx, recv, CONCOLIC_TYF_JSON, value);
 }
 
 JSValue byte_reader_text(JSContext *ctx, JSValueConst recv, const char *bytes, size_t len)
@@ -505,9 +468,11 @@ JSValue byte_reader_json_string(JSContext *ctx, JSValueConst recv, const char *b
        then parse a JSON string to a JavaScript value given string. This is the first; the second is the
        reader's `callee` (%JSON.parse%), which the machine calls over this String as a request, so the parse
        rests at the quantum like the page's own JSON.parse. Infra §6 numbers each of its algorithm lists from
-       1, so the list is named and never a bare step number. */
-    (void)recv;
-    return infra_json_bytes_string(ctx, (const uint8_t *)bytes, len);
+       1, so the list is named and never a bare step number.
+       The decoded String is the body's one source, the value text() mints over the same bytes, so the parse
+       runs over that unknown: its throw arm forks, and the record's members are derivations of the parse. */
+    return byte_reader_content(ctx, recv, CONCOLIC_TYF_STRING,
+                               infra_json_bytes_string(ctx, (const uint8_t *)bytes, len));
 }
 
 /* A COPY, for both of these, because what the page gets is ITS OWN to detach, transfer or write through —
