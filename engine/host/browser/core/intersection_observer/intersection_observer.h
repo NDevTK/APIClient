@@ -114,6 +114,11 @@ typedef struct IoUpdateWalk {
     uint8_t  peer;
     uint32_t req;
     double   peer_rect[4];
+    /* Where the zone declined that ask, the arm step 2.2.11's isIntersecting took for target `t` over the unknown
+       answer (`shows`), and on its true arm the target's intersectionRatio, an unknown with no example (owned,
+       visited with `pred`, released when the target's step 2.2 ends). */
+    uint8_t  shows;
+    JSValue  ratio;
 } IoUpdateWalk;
 void     intersection_observer_walk_start(IoUpdateWalk *w);
 /* Step 2 for observer `i`, a stage of the update-the-rendering machine `hdr`. `frame_ts` is a moment, which is

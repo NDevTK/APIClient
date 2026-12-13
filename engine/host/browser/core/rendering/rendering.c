@@ -360,6 +360,7 @@ static void js_update_rendering_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->frame_ts);
     v->val(ctx, &s->layout_start);
     v->val(ctx, &s->iow.pred);
+    v->val(ctx, &s->iow.ratio);
     report_exception_work_visit(ctx, &s->rep, v);
     STEP_CB_FOREACH(s->cb, k)
         v->val(ctx, &s->cb[k]);

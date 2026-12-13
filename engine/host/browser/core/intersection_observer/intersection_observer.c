@@ -505,13 +505,14 @@ static IoRect io_dilate(JSContext *ctx, IoRect r, JSValueConst margin)
    intersection root's rectangle", and Chrome 155 applies the scroll margin to the intersection only, resolved
    against the root-margin-dilated rectangle (ApplyClip; rows m, n and t of layout11-chrome/io2.html). */
 /* Where a local root's ask of its peer parent stands (IoUpdateWalk.peer). */
-enum { IO_PEER_UNASKED = 0, IO_PEER_ASKED, IO_PEER_SHOWN, IO_PEER_NONE };
+enum { IO_PEER_UNASKED = 0, IO_PEER_ASKED, IO_PEER_SHOWN, IO_PEER_NONE, IO_PEER_UNKNOWN };
 
 typedef struct {
     IoRect bounds, clip;
     /* `peer`: the implicit root at a local root under a peer, whose targets are cross-origin-domain, so rootBounds
-       is null and `clip` is the peer's answer; `none` when it answered that nothing of the local root shows. */
-    bool peer, none;
+       is null and `clip` is the peer's answer; `none` when it answered that nothing of the local root shows;
+       `unknown` when the zone declined the ask, so `clip` is this viewport, the bound every answer lies in. */
+    bool peer, none, unknown;
 } IoRoot;
 
 /* §2.2's root intersection rectangle with its rootMargin dilation, and its clip. The dilation applies to every
@@ -542,14 +543,20 @@ static IoRoot io_root_bounds(JSContext *ctx, JSValueConst state, const IoUpdateW
         /* The implicit root at a local root under a peer (io_root_document_realm): the top-level viewport seen
            through every ancestor's clip, as the peer answered it in this viewport's coordinates (io_peer_ask).
            §2.2 ignores rootMargin and scrollMargin for these cross-origin-domain targets. */
-        DCHECK(w->peer == IO_PEER_SHOWN || w->peer == IO_PEER_NONE,
+        DCHECK(w->peer == IO_PEER_SHOWN || w->peer == IO_PEER_NONE || w->peer == IO_PEER_UNKNOWN,
                "an implicit-root observer at a local root under a peer was walked before the peer answered");
         out.peer = true;
         out.none = w->peer == IO_PEER_NONE;
-        out.clip.x = css_px(w->peer_rect[0]);
-        out.clip.y = css_px(w->peer_rect[1]);
-        out.clip.w = css_px(w->peer_rect[2]);
-        out.clip.h = css_px(w->peer_rect[3]);
+        out.unknown = w->peer == IO_PEER_UNKNOWN;
+        if (out.unknown) {
+            /* The peer's rectangle is part of this viewport (intersection_observer_frame_shown). */
+            out.clip = io_viewport_rect(ctx);
+        } else {
+            out.clip.x = css_px(w->peer_rect[0]);
+            out.clip.y = css_px(w->peer_rect[1]);
+            out.clip.w = css_px(w->peer_rect[2]);
+            out.clip.h = css_px(w->peer_rect[3]);
+        }
         out.bounds = out.clip;
         JS_FreeValue(ctx, scroll_margin);
         JS_FreeValue(ctx, margin);
@@ -794,10 +801,13 @@ static int io_peer_ask(JSContext *ctx, IoUpdateWalk *w)
     }
     if (w->peer != IO_PEER_ASKED) return 0;
     if (!engine_host_answered(w->req, NULL)) return JS_STEP_YIELD;
-    if (engine_host_declined(w->req))
-        DFAIL("INTERSECTION OBSERVER §2.2: the trusted zone declined a local root's viewport intersection read, so "
-              "the rectangle is unknown. Build it as the world's unknown (an isIntersecting and intersectionRect "
-              "nobody computed), as a declined WindowProxy read mints its member");
+    if (engine_host_declined(w->req)) {
+        /* No peer computed the rectangle, so the walk asks over it as the world's unknown (io_unknown_shows);
+           `req` stays, naming this update's sources. */
+        JS_FreeValue(ctx, engine_host_take(ctx, w->req, &completion));
+        w->peer = IO_PEER_UNKNOWN;
+        return 0;
+    }
     completion = ENGINE_COMPLETION_NORMAL;
     v = engine_host_take(ctx, w->req, &completion);
     w->req = 0;
@@ -901,6 +911,21 @@ static JSValue io_rect_value(JSContext *rctx, IoRect r)
                                                              JS_NewFloat64(rctx, r.h.px)));
 }
 
+/* One of the unknowns a declined ask of the peer leaves for target `w->t` (io_peer_ask): `iface`'s `member`, named
+   `label` in the source, the world's unknown with no example, since this agent has no record of the parent's
+   layout. One source per request and target, minted in `rctx`; `ctx` is the walked document's realm. Owned. */
+static JSValue io_unknown(JSContext *ctx, JSContext *rctx, const IoUpdateWalk *w, const char *label,
+                          const char *iface, const char *member)
+{
+    char src[192], shape[196];
+    int n = snprintf(src, sizeof src, "%s.viewportintersection#%u[%u].%s",
+                     world_doc_name(window_proxy_doc(document_window_proxy(ctx))), w->req, w->t, label);
+
+    CHECK(n > 0 && (size_t)n < sizeof src, "a declined viewport intersection read's source name did not fit");
+    snprintf(shape, sizeof shape, "{%s}", src);
+    return concolic_new(rctx, shape, src, CONCOLIC_WHOSE_WORLD, idl_member_types(iface, member), JS_UNDEFINED);
+}
+
 /* §3.2.6 "QUEUE AN IntersectionObserverEntry":
      1. Construct an IntersectionObserverEntry, passing in time, rootBounds, boundingClientRect,
         intersectionRect, isIntersecting and target.
@@ -909,30 +934,53 @@ static JSValue io_rect_value(JSContext *rctx, IoRect r)
    The entry is minted in the OBSERVER'S realm — §2.3 makes its `time` relative to that global's time origin and
    Web IDL makes a [NewObject] there — while step 3's task is queued for the DOCUMENT this walk is for, which is
    `ctx`. Those are two different realms whenever an implicit-root observer was constructed inside an iframe.
-   `root` is NULL for a cross-origin-domain target, whose rootBounds §2.2 makes null. */
+   `root` is NULL for a cross-origin-domain target, whose rootBounds §2.2 makes null. `unknown` is the walk where
+   the peer's answer is the world's unknown and its isIntersecting arm is true: the intersectionRect is then
+   unknown, and the intersectionRatio is its `ratio` where the target has an area. Everything this agent computes
+   (time, boundingClientRect, isVisible) stays concrete.
+   Named residual. Not covered: the unknown intersectionRect's members carry neither the interval this viewport's
+   part of the target bounds them to nor their relation to the ratio. Next diff builds: a rectangle facet on the
+   request's source the four members and the ratio are read from. Absence shows as: a page branching on
+   `intersectionRect.width` forking an arm wider than the target. */
 static void io_queue_entry(JSContext *ctx, JSValueConst observer, JSValueConst state, JSValueConst frame_ts,
                            const IoRect *root, IoRect target_rect, IoRect inter, bool is_intersecting,
-                           bool is_visible, CssPx ratio, JSValueConst target)
+                           bool is_visible, CssPx ratio, JSValueConst target, const IoUpdateWalk *unknown)
 {
     JSContext *rctx = io_realm(ctx, state);
     JSValue entries = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ENTRIES);
-    JSValue entry, entry_time;
+    JSValue entry, entry_time, inter_v, ratio_v;
 
     (void)observer;
     /* §2.3's `time` — the relative high resolution time of the frame's moment, in the OBSERVER's environment.
        A value and not a flattened double: the frame's moment can be unknown external input, and §2.3's record
        takes JSValues. */
     entry_time = hr_time_relative(rctx, frame_ts);
+    if (unknown) {
+        DCHECK(is_intersecting && root == NULL,
+               "an entry's intersection was made unknown on an arm where the peer shows nothing, or for a root "
+               "this agent computed");
+        inter_v = dom_rect_readonly_new_values(rctx,
+                                               io_unknown(ctx, rctx, unknown, "intersectionRect.x", "DOMRectReadOnly", "x"),
+                                               io_unknown(ctx, rctx, unknown, "intersectionRect.y", "DOMRectReadOnly", "y"),
+                                               io_unknown(ctx, rctx, unknown, "intersectionRect.width", "DOMRectReadOnly",
+                                                          "width"),
+                                               io_unknown(ctx, rctx, unknown, "intersectionRect.height", "DOMRectReadOnly",
+                                                          "height"));
+    } else {
+        inter_v = io_rect_value(rctx, inter);
+    }
+    if (unknown && !JS_IsUndefined(unknown->ratio)) {
+        ratio_v = JS_DupValue(rctx, unknown->ratio);
+    } else {
+        ratio_v = viewport_env_derived(ratio, VIEWPORT_LENGTH_NUMBER,
+                                       idl_member_types("IntersectionObserverEntry", "intersectionRatio"),
+                                       JS_NewFloat64(rctx, ratio.px));
+    }
     entry = intersection_observer_entry_new(rctx, entry_time,
                                             root ? io_rect_value(rctx, *root) : JS_NULL,
-                                            io_rect_value(rctx, target_rect),
-                                            io_rect_value(rctx, inter),
+                                            io_rect_value(rctx, target_rect), inter_v,
                                             JS_NewBool(rctx, is_intersecting), JS_NewBool(rctx, is_visible),
-                                            viewport_env_derived(ratio, VIEWPORT_LENGTH_NUMBER,
-                                                                 idl_member_types("IntersectionObserverEntry",
-                                                                                  "intersectionRatio"),
-                                                                 JS_NewFloat64(rctx, ratio.px)),
-                                            target);
+                                            ratio_v, target);
     io_push(ctx, entries, entry);                                         /* step 2 */
     JS_FreeValue(ctx, entries);
     io_queue_task(ctx);                                                   /* step 3 */
@@ -960,10 +1008,12 @@ static bool io_in_containing_chain(lxb_dom_node_t *target, lxb_dom_node_t *root)
 static const char *const IO_UPDATE_ASK[] = {
     "INTERSECTION OBSERVER §3.2.10 step 2.2.2: the time since the last update is less than delay",
     "INTERSECTION OBSERVER §3.2.10 step 2.2.13: a threshold is greater than intersectionRatio",
+    "INTERSECTION OBSERVER §3.2.10 step 2.2.11: the parent's viewport shows part of the target",
 };
-enum { IO_ASK_THROTTLE, IO_ASK_THRESHOLD };
-/* The ask a target stands at (IoUpdateWalk.phase): step 2.2.2's, then step 2.2.13's walk over thresholds. */
-enum { IOW_THROTTLE = 0, IOW_THRESHOLD };
+enum { IO_ASK_THROTTLE, IO_ASK_THRESHOLD, IO_ASK_SHOWS };
+/* The ask a target stands at (IoUpdateWalk.phase): step 2.2.2's, step 2.2.11's over an unknown peer answer, then
+   step 2.2.13's walk over thresholds. */
+enum { IOW_THROTTLE = 0, IOW_SHOWS, IOW_THRESHOLD };
 
 void intersection_observer_walk_start(IoUpdateWalk *w)
 {
@@ -972,6 +1022,8 @@ void intersection_observer_walk_start(IoUpdateWalk *w)
     w->pred = JS_UNDEFINED;
     w->peer = IO_PEER_UNASKED;
     w->req = 0;
+    w->shows = 0;
+    w->ratio = JS_UNDEFINED;
 }
 
 /* ECMAScript §13.8.2 The Subtraction Operator ( - ) over two moments, run as the interpreter runs it where
@@ -1065,7 +1117,7 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
         r = io_update_ask(ctx, hdr, w, IO_ASK_THROTTLE, &holds);
         if (r || holds) { JS_FreeValue(ctx, reg); return r; }               /* step 2.2.2 */
         JS_SetPropertyUint32(ctx, reg, IOR_LAST_UPDATE, JS_DupValue(ctx, frame_ts));     /* step 2.2.3 */
-        w->phase = IOW_THRESHOLD;
+        w->phase = IOW_SHOWS;
         w->k = 0;
     }
 
@@ -1094,11 +1146,28 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
        rectangle. */
     if (skipped || !element_view_has_box(tn))
         root_bounds.x = root_bounds.y = root_bounds.w = root_bounds.h = css_px(0.0);
+    /* Step 2.2.11 over a declined peer answer: `inter` is the most of the target the peer could show, and whether
+       it shows any is the world's unknown, asked once per target. */
+    if (root.unknown && is_intersecting) {
+        if (w->phase == IOW_SHOWS) {
+            if (JS_IsUndefined(w->pred))
+                w->pred = io_unknown(ctx, ctx, w, "isIntersecting", "IntersectionObserverEntry", "isIntersecting");
+            r = io_update_ask(ctx, hdr, w, IO_ASK_SHOWS, &holds);
+            if (r) { JS_FreeValue(ctx, reg); return r; }
+            w->shows = (uint8_t)(holds != 0);
+        }
+        is_intersecting = w->shows;
+        if (!is_intersecting) inter.x = inter.y = inter.w = inter.h = css_px(0.0);
+    }
+    w->phase = IOW_THRESHOLD;
     target_area = css_px_mul(target_rect.w, target_rect.h);               /* step 2.2.9 */
     inter_area = css_px_mul(inter.w, inter.h);                            /* step 2.2.10 */
     /* step 2.2.12 */
     ratio = target_area.px != 0.0 ? css_px_div(inter_area, target_area)
                                   : css_px(is_intersecting ? 1.0 : 0.0);
+    /* Over a declined peer answer the ratio of a target with an area, on the arm where some of it shows. */
+    if (root.unknown && is_intersecting && target_area.px != 0.0 && JS_IsUndefined(w->ratio))
+        w->ratio = io_unknown(ctx, ctx, w, "intersectionRatio", "IntersectionObserverEntry", "intersectionRatio");
     /* STEP 2.2.13 — "the index of the FIRST entry in observer.thresholds whose value is GREATER THAN
        intersectionRatio, or the LENGTH of thresholds if intersectionRatio is greater than or equal to the last
        entry". The list is sorted ascending by §3.2.1 step 7, so the first such index is the walk's first hit
@@ -1111,9 +1180,16 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
     for (; w->k < nth; w->k++) {
         if (JS_IsUndefined(w->pred)) {
             JSValue t = JS_GetPropertyUint32(ctx, thresholds, w->k);
-            JSValue rv = JS_NewFloat64(ctx, ratio.px);
+            double tv = 0.0;
 
-            w->pred = concolic_less_than(ctx, rv, t);
+            if (JS_IsUndefined(w->ratio)) {
+                w->pred = concolic_less_than(ctx, JS_NewFloat64(ctx, ratio.px), t);
+            } else if (JS_IsNumber(t) && JS_ToFloat64(ctx, &tv, t) == 0 && tv <= 0.0) {
+                /* Step 2.2.12's ratio is a quotient of two areas, so no threshold of 0 is greater than it. */
+                w->pred = JS_FALSE;
+            } else {
+                w->pred = concolic_less_than(ctx, w->ratio, t);
+            }
             JS_FreeValue(ctx, t);
         }
         r = io_update_ask(ctx, hdr, w, IO_ASK_THRESHOLD, &holds);
@@ -1133,11 +1209,13 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
     if ((double)threshold_index != prev_index || is_intersecting != prev_intersecting ||
         is_visible != prev_visible)                                       /* step 2.2.18 */
         io_queue_entry(ctx, observer, state, frame_ts, root.peer ? NULL : &root_bounds, target_rect, inter,
-                       is_intersecting, is_visible, ratio, target);
+                       is_intersecting, is_visible, ratio, target, root.unknown && is_intersecting ? w : NULL);
     JS_SetPropertyUint32(ctx, reg, IOR_PREV_THRESHOLD, JS_NewFloat64(ctx, (double)threshold_index)); /* 2.2.19 */
     JS_SetPropertyUint32(ctx, reg, IOR_PREV_INTERSECTING, JS_NewBool(ctx, is_intersecting));         /* 2.2.20 */
     JS_SetPropertyUint32(ctx, reg, IOR_PREV_VISIBLE, JS_NewBool(ctx, is_visible));                   /* 2.2.21 */
     JS_FreeValue(ctx, reg);
+    JS_FreeValue(ctx, w->ratio);
+    w->ratio = JS_UNDEFINED;
     return 0;
 }
 
