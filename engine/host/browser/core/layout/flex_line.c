@@ -807,15 +807,16 @@ static size_t fl_break_lines(FlItem *items, size_t n, CssPx inner_main, CssPx ga
     return n == 0 ? 0 : b.line + 1;
 }
 
-/* §9.2 and §9.3's steps up to 5 for `container`: its items measured, in order-modified document order, and
-   broken into lines. Returns the item count with `*items` owned by the caller (NULL when there are none). */
-static size_t fl_lines_build(lxb_dom_element_t *container, FlItem **items, CssPx *inner_main, CssPx *gap,
+/* §9.2 and §9.3's steps up to 5 for `container`, whose main-axis content box is `inner_main`: its items
+   measured, in order-modified document order, and broken into lines. Returns the item count with `*items` owned
+   by the caller (NULL when there are none). */
+static size_t fl_lines_build(lxb_dom_element_t *container, CssPx inner_main, FlItem **items, CssPx *gap,
                              size_t *lines)
 {
     size_t n, filled;
     bool vertical;
 
-    DCHECK(container != NULL && items != NULL && inner_main != NULL && gap != NULL && lines != NULL,
+    DCHECK(container != NULL && items != NULL && gap != NULL && lines != NULL,
            "css-flexbox-1 §9.3 \"Main Size Determination\"'s lines were asked for with no container or no out");
     /* §5.1's mapping, asked first over the whole container: which physical axis is the main one is a fact of
        its `flex-direction` (§9.3 and §9.4 share no step). `fl_measure_element` and `fl_measure_run` measure
@@ -829,24 +830,24 @@ static size_t fl_lines_build(lxb_dom_element_t *container, FlItem **items, CssPx
        automatic block size of a block-level flex container is its max-content size") through
        `flex_intrinsic_automatic_block_size_ask`. So no definiteness gate here.
        It is the content box (§9.2 says "content box"; `used_value_px` would be the border box under
-       `border-box`), on the main axis, "that dimension". */
-    *inner_main = used_value_content_px(container, vertical);
-    *gap = flex_container_gap(container, FLEX_AXIS_MAIN, inner_main);
+       `border-box`), on the main axis, "that dimension". The caller asked it outside the lines context: the
+       container's own size is no answer of that context, and a read inside it would miss what the ask paid. */
+    *gap = flex_container_gap(container, FLEX_AXIS_MAIN, &inner_main);
     *items = NULL;
     *lines = 0;
-    n = fl_collect(container, *inner_main, vertical, NULL);
+    n = fl_collect(container, inner_main, vertical, NULL);
     if (n == 0) return 0;
     *items = (FlItem *)calloc(n, sizeof **items);
     CHECK(*items != NULL,
           "allocating css-flexbox-1 §6 \"Flex Lines\"' items for §9.7 \"Resolving Flexible Lengths\" failed. "
           "The record is one per flex item of ONE container and its caller frees it before returning, so this "
           "is the physical RAM floor and not a leak");
-    filled = fl_collect(container, *inner_main, vertical, *items);
+    filled = fl_collect(container, inner_main, vertical, *items);
     DCHECK(filled == n,
            "css-flexbox-1 §4 \"Flex Items\"' walk counted one number of items and then filled another over the "
            "same child list, so the list changed under the walk");
     qsort(*items, n, sizeof **items, fl_order_compare);
-    *lines = fl_break_lines(*items, n, *inner_main, *gap, flex_container_is_multi_line(container));
+    *lines = fl_break_lines(*items, n, inner_main, *gap, flex_container_is_multi_line(container));
     return n;
 }
 
@@ -858,15 +859,15 @@ struct FlexLinesAnswer {
     CssPx *target;
 };
 
-/* §9.3's steps 5 and 6 over measured operands, copied into the job's storage. */
-static const struct FlexLinesAnswer *fl_answer_of(lxb_dom_element_t *container)
+/* §9.3's steps 5 and 6 over measured operands, copied into the job's storage; `inner_main` is §9.2's step 2. */
+static const struct FlexLinesAnswer *fl_answer_of(lxb_dom_element_t *container, CssPx inner_main)
 {
     struct FlexLinesAnswer *a;
     FlItem *items;
     size_t n, i, start, lines;
-    CssPx inner_main, gap;
+    CssPx gap;
 
-    n = fl_lines_build(container, &items, &inner_main, &gap, &lines);
+    n = fl_lines_build(container, inner_main, &items, &gap, &lines);
     /* §9.3's step 6, "Resolve the flexible lengths of all the flex items to find their used main size", which
        §9.7 states per line ("To resolve the flexible lengths of the items within a flex line"). Each line is a
        contiguous run of the reordered items. */
@@ -920,7 +921,7 @@ void flex_line_question_run(LayoutQuestion q, size_t at)
         layout_job_suspend(at);
         return;
     }
-    a.flex_lines = fl_answer_of(q.element);
+    a.flex_lines = fl_answer_of(q.element, inner);
     if (multi) layout_job_flex_lines_leave(q.element, outer);
     thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
     layout_job_answer(at, &a);
