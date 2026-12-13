@@ -7780,9 +7780,11 @@ static void flow_answer_standby(JSContext *ctx, Flow *f, int i) {
                "a standby was forked with another flow switched in, or with parked continuations off the runtime");
         in_program = flow_frame(f) != NULL;
         in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
-        DCHECK(in_program != flow_task_parked(ctx),
-               "a flow holding a peer's answer is suspended in neither home or in both — the standby clones the one "
-               "call site the answer is read at, and a spinning parse beside it");
+        /* The answer is read in the frame, or in a job parked in the runtime beside a frame parked at its microtask
+           checkpoint or beside none, as engine_fork_finalize's job branch clones it. */
+        DCHECK(in_program || flow_task_parked(ctx),
+               "a flow holding a peer's answer is suspended in neither home — the standby clones the frame or the "
+               "parked job the answer is read in, and whatever is parked beside it");
         w = JS_ToCString(ctx, wv);
         CHECK(w != NULL, "engine: OOM reading the peer timeline a standby's parent takes");
         flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "a peer answer's standby");
@@ -7817,9 +7819,12 @@ static void flow_leave_source_cut(JSContext *ctx, Flow *f) {
            "a cut was taken with another flow switched in, or with parked continuations off the runtime");
     in_program = flow_frame(f) != NULL;
     in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
-    DCHECK(in_program != flow_task_parked(ctx),
-           "a flow parked at a read for a cut is suspended in neither home or in both — the cut clones the one call "
-           "site the read is at, and a spinning parse beside it");
+    /* The read is in the frame, or in a job parked in the runtime beside a frame parked at its microtask checkpoint
+       (a dispatch between listeners, a parse task after its script) or beside none, as engine_fork_finalize's job
+       branch clones it. */
+    DCHECK(in_program || flow_task_parked(ctx),
+           "a flow parked at a read for a cut is suspended in neither home — the cut clones the frame or the parked job "
+           "the read is in, and whatever is parked beside it");
     flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "a source read's cut");
     sib = engine_sibling_assemble(ctx, f, clone, parked,
                                   decide_fork_same_path("(an attacker source is about to be read for the first time "
@@ -17812,7 +17817,8 @@ Flow *engine_cut_arm(JSContext *ctx, Flow *standby, const void *path, const stru
     }
     in_program = flow_frame(standby) != NULL;
     in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
-    DCHECK(in_program != flow_task_parked(ctx), "a snapshot is suspended in neither home or in both");
+    DCHECK(in_program || flow_task_parked(ctx), "a snapshot is suspended in neither home — its cut took the frame or "
+                                                "the parked job its read is in (flow_leave_source_cut)");
     /* A standby is held at an attacker source's read, and no atomic operation runs page code, so a snapshot never
        stands inside one; the clone asserts it. */
     flow_suspension_clone(ctx, standby, in_program, in_job, &clone, &parked, "a candidate's arm off a snapshot");
