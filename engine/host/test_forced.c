@@ -3088,6 +3088,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/persontraverse.h"
 #include "fixture/refireopen.h"
 #include "fixture/personresize.h"
+#include "fixture/personleave.h"
 #include "fixture/cwmix.h"
 #include "fixture/typeoffacet.h"
 #include "fixture/sparoute.h"
@@ -4206,6 +4207,7 @@ TF_DOCS[] = {
     { "persontraverse", HTML_PERSONTRAVERSE },
     { "refireopen", HTML_REFIREOPEN },
     { "personresize", HTML_PERSONRESIZE },
+    { "personleave", HTML_PERSONLEAVE },
     { "cwmix", HTML_CWMIX },
     { "typeoffacet", HTML_TYPEOFFACET },
     { "sparoute", HTML_SPAROUTE },
@@ -42606,6 +42608,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_persontraverse);
     PROBES_DOC(probes_refireopen);
     PROBES_DOC(probes_personresize);
+    PROBES_DOC(probes_personleave);
     PROBES_DOC(probes_dialogteardown);
     PROBES_DOC(probes_cwmix);
     PROBES_DOC(probes_typeoffacet);
@@ -43559,6 +43562,13 @@ static int fixture_have_answers(void) {
         DCHECKF(why == NULL, "the fixture's relayed resize was refused: %s", why ? why : "");
         engine_person_world_ended();
         g_prz_relayed = 1;
+    }
+    if (g_doc == HTML_PERSONLEAVE && g_sess == SESS_EXPLORE && !g_plv_relayed) {
+        const char *why = engine_person_act_relayed(TF_PERSONLEAVE_ACT);
+
+        DCHECKF(why == NULL, "the fixture's relayed navigation away was refused: %s", why ? why : "");
+        engine_person_world_ended();
+        g_plv_relayed = 1;
     }
     if (g_doc == HTML_PERSONTRAVERSE && g_sess == SESS_EXPLORE && !g_pt_relayed) {
         const char *why = engine_person_act_relayed(TF_PERSONTRAVERSE_ACT);
@@ -59285,7 +59295,7 @@ int main(int argc, char **argv) {
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
     /* The person-relay documents' exploring sessions re-execute a person's presented world. */
     if ((g_doc == HTML_PERSONRELAY || g_doc == HTML_REFIREACT || g_doc == HTML_PERSONTRAVERSE ||
-         g_doc == HTML_PERSONRESIZE) &&
+         g_doc == HTML_PERSONRESIZE || g_doc == HTML_PERSONLEAVE) &&
         g_sess == SESS_EXPLORE)
         engine_replays_person();
     {
