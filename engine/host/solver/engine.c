@@ -10141,11 +10141,11 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
     if (tool && !strcmp(a->kind, "activation")) return STEP_UNIT_NONE;
     if (tool ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
              : strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
-                   strcmp(a->kind, "leave")) {
+                   strcmp(a->kind, "leave") && strcmp(a->kind, "traverse")) {
         DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's click, key, "
-               "navigation's start and leave and the tool's scroll, close request and activation: build its delivery "
-               "here as engine_person_act or the act's modelled arm performs it, a resize adopting the display reading "
-               "recorded beside it", a->by, a->kind);
+               "navigation's start, leave and traversal and the tool's scroll, close request and activation: build "
+               "its delivery here as engine_person_act or the act's modelled arm performs it, a resize adopting the "
+               "display reading the zone relays beside it", a->by, a->kind);
         return STEP_UNIT_NONE;
     }
     if ((doc = engine_click_realm(ctx, world_doc_of_seed_path(a->doc))) == NULL) return STEP_UNIT_NONE;
@@ -10213,6 +10213,10 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
         JS_FreeValue(doc, pressed); JS_FreeValue(doc, repeat);
     } else if (!strcmp(a->kind, "navigate")) {
         document_lifecycle_check_unload_for_navigation(doc);   /* as engine_person_act's navigate */
+    } else if (!strcmp(a->kind, "traverse")) {
+        /* As engine_person_act's: the person's back or forward button, HTML §7.4.3 traverse the history by a delta
+           from the browser UI. */
+        flow_install_base(f, doc, session_history_traverse_flow(doc, (int32_t)replayed_number(doc, detail, "delta")));
     } else {
         JSValue closed = JS_GetPropertyStr(doc, detail, "closed");
 
