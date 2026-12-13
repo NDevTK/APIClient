@@ -2554,7 +2554,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              /* …and what those walks cost, with both denominators. `_orphanWalkEntries /
                                 _orphanWalks` is the mean object-list length one take reads.
                                 `_orphanWalkFullCandidates / _orphanWalksFull` is the mean candidate population
-                                over the walks that ended, each having read every list; a walk freed before it
+                                over the walks that ended, each having reached its world; a walk freed before it
                                 ended saw a prefix. That population is what separates the two readings of
                                 `_orphansDriven: 0` — no uncalled code shipped, or a frontier that never reached
                                 the question (engine_orphan_seed's residual). */

@@ -28,11 +28,13 @@
    the calibration box, so 6 units per KiB. A key is the predicate's spelling and grows with the path that built
    it, which is why an ask is priced by its bytes and not per call. */
 #define THREAD_WORK_UNITS_PER_KIB_CONSTRAINT 6
-/* The orphan take walks the running timeline's lists of function objects (quickjs.c's JS_OrphanWalkStep) in an
-   analysis span, so this rate sets only how often the walk offers the host its turn, per 1024 entries and lists. The `orphanrest` fixture (2211ec3e, dev, load ~5.5) read 3,000,234 in
-   107,231 us of its stints' spans (twOrphanWalkUs), 35.7 ns each, against 137.6 ns a unit of stepUs over stepWork
-   with the spans and the charged units taken out, so 266 units. A placeholder: one fixture's uniform closures,
-   until the same reading from a real site whose walks run. */
+/* The orphan take marks the running flow's world and tests each closure it marks (quickjs.c's JS_OrphanWalkStep)
+   in an analysis span, so this rate sets only how often the take offers the host its turn and spends the slice,
+   per 1024 objects marked and constants read. The `orphanrest` fixture (2211ec3e, dev, load ~5.5) read 3,000,234
+   index entries in 107,231 us of its stints' spans (twOrphanWalkUs), 35.7 ns each, against 137.6 ns a unit of
+   stepUs over stepWork with the spans and the charged units taken out, so 266 units. A placeholder: an index entry
+   of a timeline list, not a marked object, over one fixture's uniform closures, until the same reading of the
+   reach from a real site whose takes run. */
 #define THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES 266
 /* The cycle collector, per 1024 units of its work (quickjs.h's JS_GCStep: an object or edge visited, an object
    freed): what solver/engine.c's engine_collect_slice counts a slice's quantum and residency's collections in.
@@ -120,7 +122,7 @@ typedef enum {
     THREAD_WORK_CSS_PARSE,      /* bytes a style sheet parse tokenized (core/css/css_style_declaration.c) */
     THREAD_WORK_XML_PARSE,      /* bytes an XML parse step consumed (core/xml/xml_parse.c's xml_parse_step) */
     THREAD_WORK_CONSTRAINT,     /* a path-constraint key asked (solver/concolic.c's cons_ask_charge) */
-    THREAD_WORK_ORPHAN_WALK,    /* entries and lists an orphan take read and objects its world's reach marked
+    THREAD_WORK_ORPHAN_WALK,    /* objects an orphan take's reach of its world marked and constants it read
                                    (solver/engine.c's engine_orphan_take), in an analysis span */
     THREAD_WORK_INTL,           /* an Intl host question's bytes (core/intl/intl_host.h) */
     THREAD_WORK_LAYOUT_BOX,     /* a §9.4.1 question body run, charged per question answered (layout_job.c) */
@@ -150,7 +152,7 @@ void thread_work_begin(ThreadWorkSpan *s);
    dev and a release build. */
 void thread_work_end(ThreadWorkSpan *s, ThreadWorkKind kind, uint64_t bytes);
 
-/* Charge `bytes` of `kind` (entries and lists for THREAD_WORK_ORPHAN_WALK) to the running flow's clock at the kind's
+/* Charge `bytes` of `kind` (objects and constants for THREAD_WORK_ORPHAN_WALK) to the running flow's clock at the kind's
    rate per 1024 (rounded up), through the
    interpreter's retired-work count (quickjs.h's JS_FlowRetireWork). Script parse is charged by quickjs's
    tokenizer itself and is not a kind this takes. With no flow running the charge is discarded at the next

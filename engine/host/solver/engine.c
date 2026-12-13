@@ -9213,11 +9213,22 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
    reach, it would make an older closure of the claimed body a candidate the recording's take never saw, ranked
    ahead of the one it took by creation number. */
 static void world_reach_value(FlowRootKind k, JSValueConst v, void *arg) {
-    if (k != FLOW_ROOT_CLAIM_FN) JS_FlowMarkValue(arg, v);
+    if (k == FLOW_ROOT_CLAIM_FN) return;
+    JS_FlowMarkLabel(arg, flow_root_kind_name(k));
+    JS_FlowMarkValue(arg, v);
 }
-static void world_reach_frame(FlowRootKind k, void *frame, void *arg) { (void)k; JS_FlowMarkFrame(arg, frame); }
-static void world_reach_parked(FlowRootKind k, void *ring, void *arg) { (void)k; JS_FlowMarkParked(arg, ring); }
-static void world_reach_realm(FlowRootKind k, JSContext *realm, void *arg) { (void)k; JS_FlowMarkRealm(arg, realm); }
+static void world_reach_frame(FlowRootKind k, void *frame, void *arg) {
+    JS_FlowMarkLabel(arg, flow_root_kind_name(k));
+    JS_FlowMarkFrame(arg, frame);
+}
+static void world_reach_parked(FlowRootKind k, void *ring, void *arg) {
+    JS_FlowMarkLabel(arg, flow_root_kind_name(k));
+    JS_FlowMarkParked(arg, ring);
+}
+static void world_reach_realm(FlowRootKind k, JSContext *realm, void *arg) {
+    JS_FlowMarkLabel(arg, flow_root_kind_name(k));
+    JS_FlowMarkRealm(arg, realm);
+}
 static const FlowRootVisit world_reach_visit = { world_reach_value, world_reach_frame, world_reach_parked,
                                                  world_reach_realm };
 
@@ -9235,8 +9246,10 @@ static JSFlowMark *engine_world_reach(JSContext *ctx, const Flow *f) {
 
     DCHECK(flow_running() == f && g_sess_ctx != NULL,
            "a world's reach was fed for a flow that is not switched in, or outside a session");
+    JS_FlowMarkLabel(m, "the session's realm");
     JS_FlowMarkRealm(m, g_sess_ctx);
     flow_roots_each(f, &world_reach_visit, m);
+    JS_FlowMarkLabel(m, "the runtime's parks");
     JS_FlowMarkRuntimeParks(m);
     return m;
 }
@@ -9287,15 +9300,15 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
    progress at this boundary, which only that rung resumes. */
 static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != NULL; }
 
-/* The walk of an orphan take, in stints of REST_UNIT_ORPHAN_ENTRIES entries and lists (quickjs.h's
-   JS_OrphanWalkStep), with a suspend point offered after every stint the take does not end in: answers
+/* The walk of an orphan take, the reach of the flow's world in stints of REST_UNIT_ORPHAN_ENTRIES objects
+   (quickjs.h's JS_OrphanWalkStep), with a suspend point offered after every stint the take does not end in: answers
    ORPHAN_STEP_RESTED when the policy took the thread, otherwise the seed's outcome (engine_orphan_seed_taken), 0 for
    an empty walk.
    The walk is the scheduler's search for code to drive, not the page's path, so each stint runs in an analysis
    span and retires nothing on the flow's clock, as a memo answer retires nothing: a member the cold tier rebuilt is
    handed its body by a route and never walks, and the two must reach its moves at the same path work. Its charge
    offers the host its turn and spends the open slice (`g_slice_walk`), so the take rests at the quantum keeping
-   the reach it has marked so far.
+   the reach it has marked so far, and ends when the reach does.
    A body is a candidate only through a closure the flow's own world reaches (engine_world_reach), not one another
    flow's reference keeps alive, so the candidate set is a function of the path. A flow that ran between two stints
    moved its coordinate and may have changed what it reaches, so the take begins again over a new reach. */
@@ -11659,9 +11672,9 @@ static int64_t g_slice_work0 = 0;
    an analysis span and retire nothing on the flow's clock, so this is the slice's only record of them.
    Named residual. Not covered: the walk's units are not on the flow's clock, so they move no path coordinate,
    service or aging; a routed drive takes its body without walking, and its coordinate must equal its
-   recording's. Next diff builds: the take's charge as a function of the path (its selection read off the reach),
-   carried to the route. Absence shows as: a flow resting inside a long take outranking, slice after slice,
-   flows that ran page code for the same units. */
+   recording's. Next diff builds: the take's charge on the flow's clock, a function of the path now that its
+   selection is read off the reach, carried to the route. Absence shows as: a flow resting inside a long take
+   outranking, slice after slice, flows that ran page code for the same units. */
 static int64_t g_slice_walk = 0;
 
 /* Bank `units` the running flow retired: the instance's counter moves, and the event-loop clock (HTML §8.1.7.3's

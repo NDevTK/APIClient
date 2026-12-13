@@ -126,9 +126,10 @@ typedef enum {
        a script reply's decode, which solver/engine.c runs at the row before its compile. Cost: one byte through
        a decoder, charged as core/timing/thread_work.h's decode by the same input. */
     REST_UNIT_DECODE_BYTES,
-    /* One index entry or timeline list an orphan take reads (quickjs.h's JS_OrphanWalkStep), which
-       solver/engine.c's take reads in stints of this many. Cost: a candidate test and a take-count read, in an
-       analysis span that retires no work, so bound (2) holds for any unit and no bracket measures it. */
+    /* One object an orphan take's reach marks (quickjs.h's JS_OrphanWalkStep), which solver/engine.c's take marks
+       in stints of this many. Cost: the object's edges, and for a closure a candidate test and a take-count read or
+       a constant pool's descent, in an analysis span that retires no work, so bound (2) holds for any unit and no
+       bracket measures it. */
     REST_UNIT_ORPHAN_ENTRIES,
     /* One node a tree walk reads in stints of this many: the scheduler's listener act walk
        (core/events/listener_act.h's ListenerActWalk, solver/engine.c), whose stints run in an analysis span that

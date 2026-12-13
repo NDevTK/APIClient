@@ -1,8 +1,8 @@
-/* THE ORPHAN-REST DOCUMENT: the boot program builds ORPHANREST_N closures of one body nobody calls, so every orphan
-   take a flow of this document asks reads that many index entries of the boot timeline's list (quickjs.c's
-   JS_OrphanWalkStep), a walk that offers a suspend point and the host its turn inside the list and retires no work.
-   `orphRestDrive`, created first and spelling `fetch`, is the walk's preferred take; the closures' body is taken
-   next, and every later walk reads the whole list and finds nothing.
+/* THE ORPHAN-REST DOCUMENT: the boot program builds ORPHANREST_N closures of one body nobody calls and holds them
+   in a global array, so every orphan take a flow of this document asks marks and tests that many closures of its
+   world (quickjs.c's JS_OrphanWalkStep), a reach that offers a suspend point and the host its turn inside the array
+   and retires no work. `orphRestDrive`, created first and spelling `fetch`, is the walk's preferred take; the
+   closures' body is taken next, and every later walk reaches the whole array and finds nothing.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_ORPHANREST_H

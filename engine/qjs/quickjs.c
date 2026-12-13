@@ -507,13 +507,9 @@ struct JSRuntime {
        when it has not. Wraps at 2^32 as a MONOTONE COUNTER is entitled to — a host compares it for INEQUALITY
        only, so a wrap costs one redundant walk and never a skipped one. */
     uint32_t orphan_gen;
-    /* The function objects the orphan take enumerates: every object of a bytecode class whose body is set, one
-       list per timeline stamp (`u.func.timeline`) in creation order, each node numbered by `orphan_fn_seq`
-       (js_orphan_fn_add, which writes the stamp, at each site that sets the body; js_orphan_fn_remove in its
-       finalizer), with an address map from object to node and a map from stamp to list. A take walks only the
-       lists of the timelines the running one continues. */
-    struct JSOrphanTimeline **orphan_tl_map;
-    uint32_t orphan_tl_map_cap, orphan_tl_n;
+    /* The orphan index: every object of a bytecode class whose body is set, by address, each node numbered by
+       `orphan_fn_seq` (js_orphan_fn_add, which writes the timeline stamp `u.func.timeline`, at each site that sets
+       the body; js_orphan_fn_remove in its finalizer). A take looks up each closure its world's reach marks. */
     struct JSOrphanFnNode **orphan_fn_map;
     uint32_t orphan_fn_map_cap, orphan_fn_n;
     uint64_t orphan_fn_seq;
@@ -532,9 +528,9 @@ struct JSRuntime {
        take. That residual states the question in its own words: "how many live, never-entered, non-program
        JSFunctionBytecode exist at ask time", and that it is what separates the TWO READINGS of a `driven` 0 —
        a page that ships no uncalled code, and a frontier that never reached the question.
-       `walks` AND `entries` ARE THE PRICE. The walk enumerates the function objects (`orphan_tl_map`'s lists), so
+       `walks` AND `entries` ARE THE PRICE. A take tests the function objects its world's reach marks, so
        `entries / walks` is the mean number of them one take reads. Both are LIFETIME counts and may be differenced across two censuses of one run.
-       `walks_full` AND `full_candidates` ARE THE POPULATION: the walks that ended, each of which read every list,
+       `walks_full` AND `full_candidates` ARE THE POPULATION: the walks that ended, each of which reached its world,
        and the candidates they saw, so `full_candidates / walks_full` is the mean candidate set. A walk freed
        before it ended (`abandoned`, or one still open) saw a prefix and is left out.
        AND `walks` IS THE WITNESS FOR THE ONE-ENUMERATION CHANGE, which is why it is a count of walks rather than
@@ -544,7 +540,6 @@ struct JSRuntime {
     uint64_t orphan_walks;
     uint64_t orphan_walk_entries;
     uint64_t orphan_walk_visible;   /* …of which the running timeline can see (JSOrphanWalkCost's `visible`) */
-    uint64_t orphan_walk_lists;     /* timeline lists those walks looked up (JSOrphanWalkCost's `lists`) */
     uint64_t orphan_walks_abandoned; /* …freed before they ended (JSOrphanWalkCost's `abandoned`) */
     uint64_t orphan_walk_restarts;  /* …begun again over a world that ran (JSOrphanWalkCost's `restarts`) */
     uint64_t orphan_walk_reached;   /* objects their reaches marked (JSOrphanWalkCost's `reached`) */
@@ -49909,22 +49904,31 @@ struct JSFlowMark {
     const void **set; size_t set_cap, set_n;
     JSGCObjectHeader **stk; size_t stk_cap, stk_n;
     bool stepped;   /* a step ran: no root is fed after the first */
+    const char *label;   /* the holder the roots fed next belong to (JS_FlowMarkLabel), borrowed */
+#if APICLIENT_DEV
+    /* Per set slot, the object whose edges marked it, or NULL for a root, whose holder `root` names: the
+       retaining path a dev build's assert over a marked object prints (flow_mark_path). */
+    const void **via;
+    const char **root;
+#endif
 };
 JS_STATIC_ACTIVATION static JSFlowMark *g_flow_mark;
+/* The object whose edges the open step is reading, NULL while a root is fed. */
+JS_STATIC_ACTIVATION static const void *g_flow_mark_from;
+
+/* The set's bytes per slot: the set itself and, in a dev build, the retaining path beside it. */
+static size_t flow_mark_slot_bytes(void)
+{
+#if APICLIENT_DEV
+    return sizeof(const void *) * 2 + sizeof(const char *);
+#else
+    return sizeof(const void *);
+#endif
+}
 
 static size_t flow_mark_slot(const void *p, size_t cap)
 {
     return ((uintptr_t)p * 0x9E3779B97F4A7C15ull >> 17) & (cap - 1);
-}
-
-static bool flow_mark_has(const JSFlowMark *m, const void *p)
-{
-    size_t h;
-
-    if (!m->set_cap) return false;
-    for (h = flow_mark_slot(p, m->set_cap); m->set[h]; h = (h + 1) & (m->set_cap - 1))
-        if (m->set[h] == p) return true;
-    return false;
 }
 
 /* Marks `gp` and queues its edges, unless it was marked already. */
@@ -49935,21 +49939,39 @@ static void flow_mark_push(JSFlowMark *m, JSGCObjectHeader *gp)
     if (m->set_n * 2 >= m->set_cap) {
         size_t ncap = m->set_cap ? m->set_cap * 2 : 4096;
         const void **ns = js_mallocz_rt(m->rt, ncap * sizeof *ns);
+#if APICLIENT_DEV
+        const void **nv = js_mallocz_rt(m->rt, ncap * sizeof *nv);
+        const char **nr = js_mallocz_rt(m->rt, ncap * sizeof *nr);
 
+        CHECK(nv != NULL && nr != NULL, "quickjs: OOM growing a world reach's retaining paths");
+#endif
         CHECK(ns != NULL, "quickjs: OOM growing a world reach's marked set");
-        m->rt->flow_mark_bytes += (ncap - m->set_cap) * sizeof *ns;
+        m->rt->flow_mark_bytes += (ncap - m->set_cap) * flow_mark_slot_bytes();
         for (size_t i = 0; i < m->set_cap; i++) {
             if (!m->set[i]) continue;
             for (h = flow_mark_slot(m->set[i], ncap); ns[h]; h = (h + 1) & (ncap - 1)) {}
             ns[h] = m->set[i];
+#if APICLIENT_DEV
+            nv[h] = m->via[i];
+            nr[h] = m->root[i];
+#endif
         }
         js_free_rt(m->rt, m->set);
         m->set = ns; m->set_cap = ncap;
+#if APICLIENT_DEV
+        js_free_rt(m->rt, m->via);
+        js_free_rt(m->rt, m->root);
+        m->via = nv; m->root = nr;
+#endif
     }
     for (h = flow_mark_slot(gp, m->set_cap); m->set[h]; h = (h + 1) & (m->set_cap - 1))
         if (m->set[h] == gp) return;
     m->set[h] = gp;
     m->set_n++;
+#if APICLIENT_DEV
+    m->via[h] = g_flow_mark_from;
+    m->root[h] = g_flow_mark_from ? NULL : m->label;
+#endif
     if (m->stk_n == m->stk_cap) {
         size_t ncap = m->stk_cap ? m->stk_cap * 2 : 1024;
         JSGCObjectHeader **ns = js_realloc_rt(m->rt, m->stk, ncap * sizeof *ns);
@@ -49967,17 +49989,51 @@ static void flow_mark_edge(JSRuntime *rt, JSGCObjectHeader *gp)
     flow_mark_push(g_flow_mark, gp);
 }
 
-/* Points the mark callback at `m` for the length of one feed or step. */
-static void flow_mark_begin(JSFlowMark *m)
+/* Points the mark callback at `m` for the length of one feed or step, reading the edges of `from` (NULL: a
+   root's). */
+static void flow_mark_begin(JSFlowMark *m, const void *from)
 {
     DCHECK(g_flow_mark == NULL, "a world reach was fed or stepped inside another's step");
     g_flow_mark = m;
+    g_flow_mark_from = from;
 }
 
 static void flow_mark_end(void)
 {
     g_flow_mark = NULL;
+    g_flow_mark_from = NULL;
 }
+
+#if APICLIENT_DEV
+/* Writes into `buf` the path by which `m` marked `gp`, from the holder of its root to `gp`, each hop as its GC
+   type, its class and the fork generation it was born at. `gp` was marked by `m`. */
+static void flow_mark_path(const JSFlowMark *m, const void *gp, char *buf, size_t cap)
+{
+    const void *hops[48];
+    const char *root = "(unnamed root)";
+    size_t n = 0, at = 0;
+
+    for (const void *o = gp; o != NULL && n < countof(hops);) {
+        size_t h;
+
+        for (h = flow_mark_slot(o, m->set_cap); m->set[h] != o; h = (h + 1) & (m->set_cap - 1))
+            DCHECK(m->set[h] != NULL, "a retaining path named an object its reach never marked");
+        hops[n++] = o;
+        if (!m->via[h] && m->root[h]) root = m->root[h];
+        o = m->via[h];
+    }
+    at += (size_t)snprintf(buf + at, cap - at, "%s", root);
+    while (n-- > 0 && at < cap) {
+        const JSGCObjectHeader *g = hops[n];
+
+        if (JS_GC_TYPE(g) == JS_GC_OBJ_TYPE_JS_OBJECT)
+            at += (size_t)snprintf(buf + at, cap - at, " > class %u gen %u", ((const JSObject *)g)->class_id,
+                                   ((const JSObject *)g)->flow_gen);
+        else
+            at += (size_t)snprintf(buf + at, cap - at, " > gc type %u", (unsigned)JS_GC_TYPE(g));
+    }
+}
+#endif
 
 JSFlowMark *JS_FlowMarkNew(JSRuntime *rt)
 {
@@ -49985,6 +50041,7 @@ JSFlowMark *JS_FlowMarkNew(JSRuntime *rt)
 
     CHECK(m != NULL, "quickjs: OOM beginning a world reach");
     m->rt = rt;
+    m->label = "(unlabelled)";
     rt->flow_marks_live++;
     return m;
 }
@@ -50001,10 +50058,17 @@ static void flow_mark_feed_check(const JSFlowMark *m)
                                      "edges the new root's objects may already have been denied");
 }
 
+void JS_FlowMarkLabel(JSFlowMark *m, const char *label)
+{
+    flow_mark_feed_check(m);
+    DCHECK(label != NULL, "a world reach's roots were labelled with no name");
+    m->label = label;
+}
+
 void JS_FlowMarkValue(JSFlowMark *m, JSValueConst v)
 {
     flow_mark_feed_check(m);
-    flow_mark_begin(m);
+    flow_mark_begin(m, NULL);
     JS_MarkValue(m->rt, v, flow_mark_edge);
     flow_mark_end();
 }
@@ -50013,7 +50077,7 @@ void JS_FlowMarkFrame(JSFlowMark *m, void *frame)
 {
     flow_mark_feed_check(m);
     DCHECK(frame != NULL, "a world reach was fed no frame");
-    flow_mark_begin(m);
+    flow_mark_begin(m, NULL);
     async_func_mark(m->rt, (JSAsyncFunctionState *)frame, flow_mark_edge);
     flow_mark_end();
 }
@@ -50044,31 +50108,34 @@ void JS_FlowMarkRealm(JSFlowMark *m, JSContext *realm)
 {
     flow_mark_feed_check(m);
     DCHECK(realm != NULL && realm->rt == m->rt, "a world reach was fed no realm, or one of another runtime");
-    flow_mark_begin(m);
+    flow_mark_begin(m, NULL);
     flow_mark_push(m, &realm->header);
     flow_mark_end();
 }
 
-bool JS_FlowMarkStep(JSFlowMark *m, uint64_t budget, uint64_t *read)
+/* What a reach's step hands each object whose edges it read, once per object of the world: the units of further
+   work the visit did, which count against the step's budget. It must not allocate a GC object or run code. */
+typedef uint64_t FlowMarkVisitFn(JSRuntime *rt, JSGCObjectHeader *gp, void *opaque);
+
+/* Reads the edges of at most `budget` objects of the stack, handing each to `visit`, and answers true once nothing
+   is left to mark. `*read` is the objects read plus the units the visits answered. */
+static bool flow_mark_step(JSFlowMark *m, uint64_t budget, uint64_t *read, FlowMarkVisitFn *visit, void *opaque)
 {
     uint64_t n = 0;
 
-    DCHECK(m != NULL && read != NULL && budget > 0, "a world reach was stepped with no walk, count or budget");
+    DCHECK(m != NULL && read != NULL && budget > 0 && visit != NULL,
+           "a world reach was stepped with no walk, count, budget or visitor");
     m->stepped = true;
-    flow_mark_begin(m);
     while (m->stk_n && n < budget) {
-        mark_children(m->rt, m->stk[--m->stk_n], flow_mark_edge);
-        n++;
+        JSGCObjectHeader *gp = m->stk[--m->stk_n];
+
+        flow_mark_begin(m, gp);
+        mark_children(m->rt, gp, flow_mark_edge);
+        flow_mark_end();
+        n += 1 + visit(m->rt, gp, opaque);
     }
-    flow_mark_end();
     *read = n;
     return m->stk_n == 0;
-}
-
-bool JS_FlowMarkReached(const JSFlowMark *m, JSValueConst v)
-{
-    DCHECK(m != NULL && m->stepped && m->stk_n == 0, "a world reach was asked about an object before it ended");
-    return JS_VALUE_HAS_REF_COUNT(v) && flow_mark_has(m, JS_VALUE_GET_PTR(v));
 }
 
 void JS_FlowMarkFree(JSFlowMark *m)
@@ -50076,7 +50143,7 @@ void JS_FlowMarkFree(JSFlowMark *m)
     size_t held;
 
     if (!m) return;
-    held = m->set_cap * sizeof *m->set + m->stk_cap * sizeof *m->stk;
+    held = m->set_cap * flow_mark_slot_bytes() + m->stk_cap * sizeof *m->stk;
     DCHECKF(m->rt->flow_marks_live > 0 && m->rt->flow_mark_bytes >= held,
             "a world reach holding %zu bytes was freed against a gauge of %llu reach(es) and %llu bytes — every "
             "growth and every New adds to the gauge, so a reach was made or grown past them",
@@ -50084,6 +50151,10 @@ void JS_FlowMarkFree(JSFlowMark *m)
     m->rt->flow_marks_live--;
     m->rt->flow_mark_bytes -= held;
     js_free_rt(m->rt, m->set);
+#if APICLIENT_DEV
+    js_free_rt(m->rt, m->via);
+    js_free_rt(m->rt, m->root);
+#endif
     js_free_rt(m->rt, m->stk);
     js_free_rt(m->rt, m);
 }
@@ -92126,7 +92197,6 @@ JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt)
     c.walks = rt->orphan_walks;
     c.entries = rt->orphan_walk_entries;
     c.visible = rt->orphan_walk_visible;
-    c.lists = rt->orphan_walk_lists;
     c.abandoned = rt->orphan_walks_abandoned;
     c.open = rt->orphan_walks_open;
     c.walks_full = rt->orphan_walks_full;
@@ -92153,87 +92223,30 @@ void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *opaque)
 }
 
 /* IS THIS GC OBJECT A BODY THE PAGE DEFINED AND NOBODY HAS EVER ENTERED — the candidate test, factored out so
-   that the two passes of the walk below ask ONE question and cannot come apart. It is a pure predicate: it
+   that the walk and its take ask ONE question and cannot come apart. It is a pure predicate: it
    decides nothing, marks nothing and allocates nothing, and it hands back the object and its body so neither
    caller re-derives them.
    A TOP-LEVEL PROGRAM IS NOT A FUNCTION THE PAGE DEFINED. A script, a module body and an eval's body are each
    compiled as a function because that is how the interpreter runs them, and the scheduler already owns running
    them — calling one as an orphan would run a whole script a second time, with its side effects, against a
    delta that may already hold them. */
-/* The orphan index: one node per function object with a body, on its timeline stamp's list in creation order and
-   numbered in creation order across all lists (`seq`), with an open-addressed map from the object's address to its
-   node, deleted by backward shift so no probe chain breaks. A node a resting take pins (`pins`) outlives its
-   object as a tombstone, `p` NULL and still linked, until the last pin is dropped. */
+/* The orphan index: one node per function object with a body, numbered in creation order (`seq`), in an
+   open-addressed map from the object's address to its node, deleted by backward shift so no probe chain breaks. A
+   node a resting take pins (`pins`) outlives its object as a tombstone, `p` NULL and out of the map, until the last
+   pin is dropped. */
 typedef struct JSOrphanFnNode {
-    struct list_head link;
     JSObject *p;
     uint64_t seq;
     uint32_t pins;
 } JSOrphanFnNode;
-
-/* One timeline stamp's list. A stamp's entry lives as long as the runtime: a timeline whose closures all died keeps
-   an empty list, one lookup in a walk. */
-typedef struct JSOrphanTimeline {
-    uint32_t handle;
-    struct list_head fns;
-} JSOrphanTimeline;
 
 static uint32_t orphan_fn_slot(const JSRuntime *rt, const JSObject *p)
 {
     return (uint32_t)(((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ULL >> 32) & (rt->orphan_fn_map_cap - 1);
 }
 
-static uint32_t orphan_tl_slot(uint32_t handle, uint32_t cap)
-{
-    return (uint32_t)(((uint64_t)handle * 0x9E3779B97F4A7C15ULL) >> 32) & (cap - 1);
-}
-
-/* The list of stamp `handle`, or NULL when no function object was ever stamped with it. */
-static JSOrphanTimeline *orphan_tl_find(const JSRuntime *rt, uint32_t handle)
-{
-    uint32_t i;
-
-    if (!rt->orphan_tl_map_cap) return NULL;
-    for (i = orphan_tl_slot(handle, rt->orphan_tl_map_cap); rt->orphan_tl_map[i];
-         i = (i + 1) & (rt->orphan_tl_map_cap - 1))
-        if (rt->orphan_tl_map[i]->handle == handle) return rt->orphan_tl_map[i];
-    return NULL;
-}
-
-/* The list of stamp `handle`, made empty on its first stamp. */
-static JSOrphanTimeline *orphan_tl_of(JSRuntime *rt, uint32_t handle)
-{
-    JSOrphanTimeline *tl = orphan_tl_find(rt, handle);
-    uint32_t i;
-
-    if (tl) return tl;
-    if ((rt->orphan_tl_n + 1) * 2 > rt->orphan_tl_map_cap) {
-        uint32_t cap = rt->orphan_tl_map_cap ? rt->orphan_tl_map_cap * 2 : 64;
-        JSOrphanTimeline **map = js_mallocz_rt(rt, sizeof(*map) * cap);
-
-        CHECK(map != NULL, "quickjs: OOM growing the orphan index's timeline map");
-        for (uint32_t k = 0; k < rt->orphan_tl_map_cap; k++) {
-            if (!rt->orphan_tl_map[k]) continue;
-            for (i = orphan_tl_slot(rt->orphan_tl_map[k]->handle, cap); map[i]; i = (i + 1) & (cap - 1)) {}
-            map[i] = rt->orphan_tl_map[k];
-        }
-        js_free_rt(rt, rt->orphan_tl_map);
-        rt->orphan_tl_map = map;
-        rt->orphan_tl_map_cap = cap;
-    }
-    tl = js_malloc_rt(rt, sizeof *tl);
-    CHECK(tl != NULL, "quickjs: OOM adding a timeline to the orphan index");
-    tl->handle = handle;
-    init_list_head(&tl->fns);
-    for (i = orphan_tl_slot(handle, rt->orphan_tl_map_cap); rt->orphan_tl_map[i];
-         i = (i + 1) & (rt->orphan_tl_map_cap - 1)) {}
-    rt->orphan_tl_map[i] = tl;
-    rt->orphan_tl_n++;
-    return tl;
-}
-
-/* Stamps `p` with `timeline` and files it in that stamp's list: the stamp and the list are written together, so
-   no site can file an object under a value its field held before. */
+/* Stamps `p` with `timeline` and files it in the index: the stamp is written here only, so a take reads the
+   timeline the object was created under. */
 static void js_orphan_fn_add(JSRuntime *rt, JSObject *p, uint32_t timeline)
 {
     JSOrphanFnNode *n;
@@ -92262,25 +92275,28 @@ static void js_orphan_fn_add(JSRuntime *rt, JSObject *p, uint32_t timeline)
     n->p = p;
     n->seq = rt->orphan_fn_seq++;
     n->pins = 0;
-    list_add_tail(&n->link, &orphan_tl_of(rt, p->u.func.timeline)->fns);
     for (i = orphan_fn_slot(rt, p); rt->orphan_fn_map[i]; i = (i + 1) & (rt->orphan_fn_map_cap - 1))
         DCHECK(rt->orphan_fn_map[i]->p != p, "a function object entered the orphan index twice");
     rt->orphan_fn_map[i] = n;
     rt->orphan_fn_n++;
 }
 
-/* Frees the index's maps and timeline lists at the runtime's end, every node already unlinked by its finalizer. */
+/* Frees the index's map at the runtime's end, every node already freed by its object's finalizer. */
 static void js_orphan_index_free(JSRuntime *rt)
 {
-    for (uint32_t i = 0; i < rt->orphan_tl_map_cap; i++) {
-        if (!rt->orphan_tl_map[i]) continue;
-        DCHECK(list_empty(&rt->orphan_tl_map[i]->fns),
-               "a timeline's orphan list still holds a node with the address map empty — a node was unlinked from "
-               "one and not the other");
-        js_free_rt(rt, rt->orphan_tl_map[i]);
-    }
-    js_free_rt(rt, rt->orphan_tl_map);
     js_free_rt(rt, rt->orphan_fn_map);
+}
+
+/* The node of a function object with a body, which every site that sets the body files (js_orphan_fn_add). */
+static JSOrphanFnNode *orphan_fn_find(const JSRuntime *rt, const JSObject *p)
+{
+    uint32_t i;
+
+    DCHECK(rt->orphan_fn_map_cap != 0, "a function object with a body was looked up before the orphan index held "
+                                       "any — every site that sets a body adds the object");
+    for (i = orphan_fn_slot(rt, p); rt->orphan_fn_map[i]; i = (i + 1) & (rt->orphan_fn_map_cap - 1))
+        if (rt->orphan_fn_map[i]->p == p) return rt->orphan_fn_map[i];
+    return NULL;
 }
 
 static void js_orphan_fn_remove(JSRuntime *rt, JSObject *p)
@@ -92294,12 +92310,8 @@ static void js_orphan_fn_remove(JSRuntime *rt, JSObject *p)
     n = rt->orphan_fn_map[i];
     CHECK(n != NULL, "quickjs: a function object with a body was freed and is not in the orphan index — a site that "
                      "sets `u.func.function_bytecode` did not add it, and the take would read the freed object");
-    if (n->pins) {
-        n->p = NULL;
-    } else {
-        list_del(&n->link);
-        js_free_rt(rt, n);
-    }
+    if (n->pins) n->p = NULL;
+    else         js_free_rt(rt, n);
     rt->orphan_fn_map[i] = NULL;
     rt->orphan_fn_n--;
     /* Backward shift: a later entry of the probe chain whose home slot does not lie in (i, j] moves into the hole. */
@@ -92357,8 +92369,7 @@ static bool orphan_candidate(JSGCObjectHeader *gp, JSObject **pp, JSFunctionByte
     return true;
 }
 
-/* One take of a body of `script` in timeline `timeline`, recorded after the walk has finished: it allocates, and a
-   stint asserts it allocates nothing. A failed growth makes that script look fresher than it is on this path, an
+/* One take of a body of `script` in timeline `timeline`, recorded at the take. A failed growth makes that script look fresher than it is on this path, an
    order and never a loss, so it is a DCHECK and not fatal. */
 static void orphan_script_take_record(JSRuntime *rt, uint32_t timeline, JSAtom script)
 {
@@ -92381,11 +92392,11 @@ static void orphan_script_take_record(JSRuntime *rt, uint32_t timeline, JSAtom s
     rt->orphan_script_takes[rt->orphan_script_takes_count++] = (struct JSOrphanScriptTakes){ timeline, script, 1 };
 }
 
-/* A take in progress (quickjs.h's JS_OrphanWalkNew): the running timeline's chain, copied at the take's start, the
-   list being read and the node its next stint reads first, and the best candidate of each set so far. Between two
-   stints the cursor and the two bests are pinned (`pins`), so a finalizer that runs between them leaves each node
-   linked as a tombstone, and the walk resumes where it rested whatever was freed. A world the running one forked
-   into continues every timeline of the copied chain, so every entry the walk reads stays visible. */
+/* A take in progress (quickjs.h's JS_OrphanWalkNew): the running timeline's chain, copied at the take's start, its
+   world's reach, and the best candidate of each set the reach has marked so far. Between two stints the bests are
+   pinned (`pins`), so a finalizer that runs between them leaves each node a tombstone. Nothing between two stints
+   changes a marked closure's candidacy: what the running world reaches outlives other flows' code, and a body's
+   mark is per timeline (js_body_mark_entered), so only the flow's own run does, which begins the take again. */
 struct JSOrphanWalk {
     uint32_t *chain;
     uint32_t chain_n;
@@ -92393,9 +92404,6 @@ struct JSOrphanWalk {
     struct JSOrphanPathTakes { JSAtom script; uint32_t takes; } *takes;
     int takes_n;
     int memo;                       /* the index orphan_walk_takes_of answered last, -1 for none */
-    int k;                          /* -1 for the baseline's list, else the index into `chain` */
-    const JSOrphanTimeline *tl;     /* list `k`, NULL before it is looked up */
-    JSOrphanFnNode *at;             /* the node the next stint reads first; NULL at the head of `tl` */
     JSOrphanFnNode *best[2];        /* every candidate's best, and the preferred set's */
     uint32_t best_q[2];
     /* The same two over the bodies held in a reached enclosing closure's constant pool (orphan_walk_nest): the
@@ -92406,8 +92414,7 @@ struct JSOrphanWalk {
     uint64_t candidates;
     int64_t epoch;                  /* the asking timeline's page epoch (JS_OrphanWalkNew) */
     int ended;                      /* a step answered 0 or 1 */
-    JSFlowMark *reach;              /* the running flow's world, owned; the lists are read once it has ended */
-    bool reach_done;
+    JSFlowMark *reach;              /* the running flow's world, owned; each closure it marks is a candidate test */
 };
 
 static void orphan_node_pin(JSOrphanFnNode *n)
@@ -92415,15 +92422,12 @@ static void orphan_node_pin(JSOrphanFnNode *n)
     if (n) n->pins++;
 }
 
-/* Answers 1 when the unpin freed a tombstone. */
-static int orphan_node_unpin(JSRuntime *rt, JSOrphanFnNode *n)
+static void orphan_node_unpin(JSRuntime *rt, JSOrphanFnNode *n)
 {
-    if (!n) return 0;
+    if (!n) return;
     DCHECK(n->pins > 0, "an orphan index node was unpinned more times than it was pinned");
-    if (--n->pins || n->p) return 0;
-    list_del(&n->link);
+    if (--n->pins || n->p) return;
     js_free_rt(rt, n);
-    return 1;
 }
 
 static int orphan_handle_cmp(const void *a, const void *b)
@@ -92434,7 +92438,7 @@ static int orphan_handle_cmp(const void *a, const void *b)
 }
 
 /* The walk's path takes: the table's rows of the baseline and of every timeline the flow continues, summed by
-   script into `w->takes` once at the take's start, so a stint allocates nothing. */
+   script into `w->takes` once at the take's start. */
 static void orphan_walk_path_takes(JSRuntime *rt, JSOrphanWalk *w)
 {
     uint32_t *sorted = NULL;
@@ -92483,7 +92487,6 @@ static void orphan_walk_read_flow(JSRuntime *rt, JSOrphanWalk *w, JSFlowMark *re
 
     DCHECK(reach != NULL, "an orphan take began with no reach of the running flow's world");
     w->reach = reach;
-    w->reach_done = false;
     if (chain_n) {
         w->chain = js_malloc_rt(rt, sizeof *w->chain * chain_n);
         CHECK(w->chain != NULL, "quickjs: OOM copying the running timeline's chain for an orphan take");
@@ -92491,7 +92494,6 @@ static void orphan_walk_read_flow(JSRuntime *rt, JSOrphanWalk *w, JSFlowMark *re
     }
     w->chain_n = chain_n;
     orphan_walk_path_takes(rt, w);
-    w->k = -1;
 }
 
 JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach, int64_t epoch)
@@ -92509,7 +92511,23 @@ JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach, int64_t epoch)
     return w;
 }
 
-static void orphan_walk_restart(JSRuntime *rt, JSOrphanWalk *w);
+/* Drops the bests and frees what the walk read of its flow. */
+static void orphan_walk_clear(JSRuntime *rt, JSOrphanWalk *w)
+{
+    for (int s = 0; s < 2; s++) {
+        orphan_node_unpin(rt, w->best[s]); w->best[s] = NULL; w->best_q[s] = 0;
+        orphan_node_unpin(rt, w->nest[s]); w->nest[s] = NULL; w->nest_at[s] = 0; w->nest_q[s] = 0;
+    }
+    w->candidates = 0;
+    js_free_rt(rt, w->chain);
+    js_free_rt(rt, w->takes);
+    w->chain = NULL;
+    w->chain_n = 0;
+    w->takes = NULL;
+    w->takes_n = 0;
+    JS_FlowMarkFree(w->reach);
+    w->reach = NULL;
+}
 
 void JS_OrphanWalkRestart(JSContext *ctx, JSOrphanWalk *w, JSFlowMark *reach, int64_t epoch)
 {
@@ -92518,15 +92536,7 @@ void JS_OrphanWalkRestart(JSContext *ctx, JSOrphanWalk *w, JSFlowMark *reach, in
     DCHECK(w != NULL && !w->ended && epoch >= w->epoch && epoch < INT64_MAX,
            "an orphan take was restarted that had ended or never began, or at an epoch below its own");
     w->epoch = epoch;
-    orphan_node_unpin(rt, w->at);
-    w->at = NULL;
-    orphan_walk_restart(rt, w);
-    js_free_rt(rt, w->chain);
-    js_free_rt(rt, w->takes);
-    w->chain = NULL;
-    w->takes = NULL;
-    w->takes_n = 0;
-    JS_FlowMarkFree(w->reach);
+    orphan_walk_clear(rt, w);
     orphan_walk_read_flow(rt, w, reach);
     rt->orphan_walk_restarts++;
 }
@@ -92535,22 +92545,8 @@ void JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w)
 {
     if (!w) return;
     if (!w->ended) { rt->orphan_walks_open--; rt->orphan_walks_abandoned++; }
-    orphan_node_unpin(rt, w->at);
-    for (int s = 0; s < 2; s++) { orphan_node_unpin(rt, w->best[s]); orphan_node_unpin(rt, w->nest[s]); }
-    js_free_rt(rt, w->chain);
-    js_free_rt(rt, w->takes);
-    JS_FlowMarkFree(w->reach);
+    orphan_walk_clear(rt, w);
     js_free_rt(rt, w);
-}
-
-/* Whether a best kept across rests is still a candidate: its object alive and its body still never entered in the
-   running timeline. */
-static bool orphan_walk_best_holds(const JSOrphanFnNode *n, int64_t epoch)
-{
-    JSObject *p;
-    JSFunctionBytecode *b;
-
-    return !n || (n->p && orphan_candidate(&n->p->header, &p, &b, epoch));
 }
 
 /* The body a reached enclosing closure holds at `at` of its bytecode's constant pool, or NULL when `p` is no such
@@ -92574,30 +92570,11 @@ static JSFunctionBytecode *orphan_nest_body(const JSObject *p, int at, int64_t e
     return b;
 }
 
-/* Whether a nest best kept across rests still holds: its enclosing closure alive and its body still a nest body. */
-static bool orphan_walk_nest_holds(const JSOrphanFnNode *n, int at, int64_t epoch)
-{
-    return !n || (n->p && orphan_nest_body(n->p, at, epoch));
-}
-
-/* The walk starts again from the baseline's list: a best stopped being a candidate during a rest, so the minimum
-   over what is left is in the prefix already read. */
-static void orphan_walk_restart(JSRuntime *rt, JSOrphanWalk *w)
-{
-    for (int s = 0; s < 2; s++) {
-        orphan_node_unpin(rt, w->best[s]); w->best[s] = NULL; w->best_q[s] = 0;
-        orphan_node_unpin(rt, w->nest[s]); w->nest[s] = NULL; w->nest_at[s] = 0; w->nest_q[s] = 0;
-    }
-    DCHECK(w->at == NULL, "an orphan take restarted with its cursor pinned");
-    w->k = -1; w->tl = NULL; w->candidates = 0;
-}
-
 /* The take's order over two entries the walking flow sees, a function of its path: the closures every timeline
    shares (stamp 0: the baseline's and a compile stint's) first, then the creation ordinal, which the path mints
    and a rebuild's replay and a sale's restore reproduce, then the body's locator. A node's `seq` is the runtime's
    arrival order, which a held compile's closure and a restored member's re-filed closures do not share with the
-   path, so it decides only between two closures of one body's bytes under one ordinal. A best that died during a
-   rest is a tombstone, after every live node; the end of the walk restarts over it. */
+   path, so it decides only between two closures of one body's bytes under one ordinal. */
 static int orphan_node_cmp(JSRuntime *rt, const JSOrphanFnNode *a, const JSOrphanFnNode *b)
 {
     const JSObject *pa = a->p, *pb = b->p;
@@ -92605,7 +92582,8 @@ static int orphan_node_cmp(JSRuntime *rt, const JSOrphanFnNode *a, const JSOrpha
     uint64_t la, lb;
 
     if (a == b) return 0;
-    if (!pa || !pb) return !pa - !pb;
+    DCHECK(pa != NULL && pb != NULL, "an orphan take compared a node whose object died during its rest — what the "
+                                     "running world reaches outlives other flows' code");
     sa = pa->u.func.timeline != 0;
     sb = pb->u.func.timeline != 0;
     if (sa != sb) return sa - sb;
@@ -92632,9 +92610,8 @@ static bool orphan_nest_before(JSRuntime *rt, const JSOrphanWalk *w, int s, uint
 }
 
 /* The descent into the constant pool of `nd`'s closure, which the reach marked and whose body ran here: each nest
-   body there (orphan_nest_body) competes for the nest bests. Answers the constants read; adds to `*freed` what an
-   unpin freed. */
-static uint64_t orphan_walk_nest(JSRuntime *rt, JSOrphanWalk *w, JSOrphanFnNode *nd, size_t *freed)
+   body there (orphan_nest_body) competes for the nest bests. Answers the constants read. */
+static uint64_t orphan_walk_nest(JSRuntime *rt, JSOrphanWalk *w, JSOrphanFnNode *nd)
 {
     const JSFunctionBytecode *pb = nd->p->u.func.function_bytecode;
 
@@ -92648,137 +92625,94 @@ static uint64_t orphan_walk_nest(JSRuntime *rt, JSOrphanWalk *w, JSOrphanFnNode 
             if (s == 1 && !b->spells_net_entry) break;
             if (!orphan_nest_before(rt, w, s, t, nd, at)) continue;
             orphan_node_pin(nd);
-            *freed += orphan_node_unpin(rt, w->nest[s]);
+            orphan_node_unpin(rt, w->nest[s]);
             w->nest[s] = nd; w->nest_at[s] = at; w->nest_q[s] = t;
         }
     }
     return (uint64_t)pb->cpool_count;
 }
 
-/* The order over the candidates (a body the running timeline can see and may take at this epoch, orphan_candidate) is
-   an order, never a bound: every candidate is in the fallback set and the preferred set is the cut of those whose
-   compile resolved a door's entry name (`spells_net_entry`), so every body the walk can hand over it still does and
-   only when moves. Within a set the minimum is kept by (the script's take count on this path, orphan_node_cmp's
-   order), the fairness over scripts `orphan_script_takes` states, so a tie keeps the path's creation order whichever
-   list is read first. Every list is read to its end: a list's order is its arrivals', which a sale's restore and a
-   held compile do not keep in the path's. The lists are the baseline's and those of the running timeline and every
-   timeline it continues, exactly the stamps orphan_visible admits, so the walk's input is a function of the running
-   flow's path. Nothing in a stint allocates: a GC object created while a list is walked would join that list.
-   A body with no closure is a nest body of an enclosing closure (orphan_walk_nest), taken only when no closure was
-   a candidate: a body whose own closure the world reaches is driven through it, with its environment's real
-   cells, and only a walk that read every list knows none is. An enclosing closure's constants are read whole, so
-   a stint may pass its budget by one constant pool. */
+/* The candidate test of one object the reach marked (FlowMarkVisitFn). A function object with a body is looked up
+   in the index; the running timeline sees it unless a cross-session read built it for no timeline, since a closure
+   of another timeline is no part of this world. A candidate (orphan_candidate) competes for the bests by (the
+   script's take count on this path, orphan_node_cmp's order), the fairness over scripts `orphan_script_takes`
+   states; a closure that is none but whose body ran is descended for nest bodies while no candidate has been
+   found, since a nest body is handed over only by a take that found none. Answers the constants a descent read. */
+static uint64_t orphan_walk_visit(JSRuntime *rt, JSGCObjectHeader *gp, void *opaque)
+{
+    JSOrphanWalk *w = opaque;
+    JSOrphanFnNode *nd;
+    JSObject *p;
+    JSFunctionBytecode *b;
+    uint32_t t;
+
+    if (JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_JS_OBJECT) return 0;
+    p = (JSObject *)gp;
+    if (!js_class_has_bytecode(p->class_id) || !p->u.func.function_bytecode) return 0;
+    nd = orphan_fn_find(rt, p);
+    DCHECK(nd != NULL, "a reached function object with a body is not in the orphan index — every site that sets "
+                       "`u.func.function_bytecode` adds it");
+    rt->orphan_walk_entries++;
+    if (!orphan_visible(gp)) {
+#if APICLIENT_DEV
+        char fn[64], file[128], path[1024];
+
+        if (p->u.func.timeline != JS_TIMELINE_UNPLACED) flow_mark_path(w->reach, gp, path, sizeof path);
+        DCHECKF(p->u.func.timeline == JS_TIMELINE_UNPLACED,
+                "a world's reach marked a closure of timeline %u, which the running timeline %u does not continue "
+                "(the closure `%s` at %s:%d, creation ordinal %u, generation %u, reached from %s) — a COW delta left "
+                "another world's creation reachable from this one",
+                (unsigned)p->u.func.timeline, (unsigned)js_timeline_handle(),
+                JS_AtomGetStrRT(rt, fn, sizeof fn, p->u.func.function_bytecode->func_name),
+                JS_AtomGetStrRT(rt, file, sizeof file, p->u.func.function_bytecode->filename),
+                p->u.func.function_bytecode->line_num, (unsigned)p->u.func.creation_ord, (unsigned)p->flow_gen,
+                path);
+#endif
+        return 0;
+    }
+    rt->orphan_walk_visible++;
+    if (!orphan_candidate(gp, &p, &b, w->epoch)) {
+        uint64_t k;
+
+        if (w->best[0] || p->u.func.function_bytecode->mark.entered != JS_BODY_RAN ||
+            p->u.func.function_bytecode->cpool_count == 0)
+            return 0;
+        k = orphan_walk_nest(rt, w, nd);
+        rt->orphan_walk_nest_read += k;
+        return k;
+    }
+    w->candidates++;
+    t = orphan_walk_takes_of(w, b->filename);
+    for (int s = 0; s < 2; s++) {
+        if (s == 1 && !b->spells_net_entry) break;
+        if (w->best[s] && (t > w->best_q[s] || (t == w->best_q[s] && orphan_node_cmp(rt, nd, w->best[s]) > 0)))
+            continue;
+        orphan_node_pin(nd);
+        orphan_node_unpin(rt, w->best[s]);
+        w->best[s] = nd; w->best_q[s] = t;
+    }
+    return 0;
+}
+
+/* The take is the reach of the running flow's world with the candidate test at every object it marks
+   (orphan_walk_visit), so the candidates are exactly the closures that world reaches and the order is a function
+   of the flow's path. It is an order, never a bound: every candidate is in the fallback set and the preferred set
+   is the cut of those whose compile resolved a door's entry name (`spells_net_entry`), so every body the walk can
+   hand over it still does and only when moves. The take ends when the reach does, holding nothing past it; a
+   resting take holds the reach marked so far. */
 int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t *read,
                       JSOrphanVisitFn *visit, void *opaque)
 {
     JSRuntime *rt = ctx->rt;
-    struct list_head *el;
-    uint64_t n_read = 0;
+    const uint64_t nest0 = rt->orphan_walk_nest_read;
     int took = 0, s;
-#if APICLIENT_DEV
-    size_t mc0 = rt->malloc_state.malloc_count, freed = 0;
-#else
-    size_t freed = 0;
-#endif
+    bool done;
 
     DCHECK(visit != NULL && read != NULL && budget > 0 && !w->ended,
            "an orphan take's stint was given no visitor, no count to report or no budget, or its take had ended");
-    /* The world's reach first, in stints of its own: candidacy reads it. */
-    if (!w->reach_done) {
-        w->reach_done = JS_FlowMarkStep(w->reach, budget, read);
-        rt->orphan_walk_reached += *read;
-        return -1;
-    }
-    /* The pinned cursor stays linked as a tombstone if its object died during the rest. */
-    DCHECK(!w->tl == !w->at, "an orphan take rested inside a list with no node to resume at, or outside one with "
-                             "a node pinned");
-    el = w->at ? &w->at->link : NULL;
-    for (;;) {
-        JSOrphanFnNode *nd;
-        struct list_head *next;
-        JSObject *p;
-        JSFunctionBytecode *b;
-        uint32_t t;
-
-        if (!w->tl) {
-            if (w->k >= (int)w->chain_n) {
-                /* Every list read. A best that died or was entered during a rest restarts the walk, charged as
-                   read again. */
-                if (!orphan_walk_best_holds(w->best[0], w->epoch) || !orphan_walk_best_holds(w->best[1], w->epoch) ||
-                    !orphan_walk_nest_holds(w->nest[0], w->nest_at[0], w->epoch) ||
-                    !orphan_walk_nest_holds(w->nest[1], w->nest_at[1], w->epoch)) {
-                    orphan_walk_restart(rt, w);
-                    continue;
-                }
-                break;
-            }
-            DCHECK(w->k < 0 || w->chain[w->k] != 0,
-                   "the running timeline's chain names the baseline, which the walk reads first");
-            if (n_read >= budget) break;
-            rt->orphan_walk_lists++;
-            n_read++;
-            w->tl = orphan_tl_find(rt, w->k < 0 ? 0 : w->chain[w->k]);
-            if (!w->tl) { w->k++; continue; }
-            el = w->tl->fns.next;
-        }
-        if (el == &w->tl->fns) { w->tl = NULL; w->k++; continue; }
-        nd = list_entry(el, JSOrphanFnNode, link);
-        if (n_read >= budget) break;
-        next = el->next;
-        if (nd == w->at) { freed += orphan_node_unpin(rt, nd); w->at = NULL; }
-        el = next;
-        if (!nd->p) continue;   /* a tombstone another rest pinned */
-        rt->orphan_walk_entries++;
-        n_read++;
-        DCHECK(nd->p->u.func.timeline == w->tl->handle,
-               "an orphan index entry sits in the list of a stamp other than its own — js_orphan_fn_add writes the "
-               "stamp and the list together, so something wrote `u.func.timeline` after the add");
-        DCHECK(orphan_visible(&nd->p->header), "the orphan walk read an entry of a timeline the running one does "
-                                               "not continue — the host's timeline chain and its continuation "
-                                               "test disagree");
-        rt->orphan_walk_visible++;
-        if (!orphan_candidate(&nd->p->header, &p, &b, w->epoch)) {
-            if (!w->best[0] && nd->p->u.func.function_bytecode->mark.entered == JS_BODY_RAN &&
-                nd->p->u.func.function_bytecode->cpool_count > 0 &&
-                JS_FlowMarkReached(w->reach, js_object_value(nd->p))) {
-                uint64_t k = orphan_walk_nest(rt, w, nd, &freed);
-
-                n_read += k;
-                rt->orphan_walk_nest_read += k;
-            }
-            continue;
-        }
-        if (!JS_FlowMarkReached(w->reach, js_object_value(p))) continue;
-        w->candidates++;
-        t = orphan_walk_takes_of(w, b->filename);
-        for (s = 0; s < 2; s++) {
-            if (s == 1 && !b->spells_net_entry) break;
-            if (w->best[s] && (t > w->best_q[s] || (t == w->best_q[s] && orphan_node_cmp(rt, nd, w->best[s]) > 0)))
-                continue;
-            orphan_node_pin(nd);
-            freed += orphan_node_unpin(rt, w->best[s]);
-            w->best[s] = nd; w->best_q[s] = t;
-        }
-    }
-    *read = n_read;
-#if APICLIENT_DEV
-    DCHECK(rt->malloc_state.malloc_count + freed == mc0,
-           "an orphan take's stint allocated inside the runtime — a GC object created here joins a list the walk "
-           "is reading, so the walk either visits it or runs off a freed link");
-#else
-    (void)freed;
-#endif
-    if (w->tl || w->k < (int)w->chain_n) {
-        /* Rest: the next stint reads `el` first, a node of `tl` (the loop leaves a list at its head). */
-        JSOrphanFnNode *cur = w->tl ? list_entry(el, JSOrphanFnNode, link) : NULL;
-
-        if (cur != w->at) {
-            DCHECK(w->at == NULL, "an orphan take rested past its cursor without unpinning it");
-            orphan_node_pin(cur);
-            w->at = cur;
-        }
-        return -1;
-    }
+    done = flow_mark_step(w->reach, budget, read, orphan_walk_visit, w);
+    rt->orphan_walk_reached += *read - (rt->orphan_walk_nest_read - nest0);
+    if (!done) return -1;
     w->ended = 1;
     rt->orphan_walks_open--;
     rt->orphan_walks_full++;
@@ -92795,9 +92729,9 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         JSFunctionBytecode *bb;
 
         if (!w->best[s]) continue;
-        DCHECK(orphan_is_candidate(&w->best[s]->p->header, w->epoch),
-               "an orphan take's best is not a candidate at the take — the end of the walk restarts it when one "
-               "stopped being a candidate during a rest");
+        DCHECK(w->best[s]->p != NULL && orphan_is_candidate(&w->best[s]->p->header, w->epoch),
+               "an orphan take's best died or stopped being a candidate during a rest — what the running world "
+               "reaches outlives other flows' code, and its marks are this timeline's");
         bp = w->best[s]->p;
         bb = bp->u.func.function_bytecode;
         if (s) rt->orphan_preferred_takes++;
@@ -92815,9 +92749,11 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
 
         if (!w->nest[s]) continue;
         ep = w->nest[s]->p;
+        DCHECK(ep != NULL, "an orphan take's nest best died during a rest — what the running world reaches outlives "
+                           "other flows' code");
         nb = orphan_nest_body(ep, w->nest_at[s], w->epoch);
-        DCHECK(nb != NULL, "an orphan take's nest best is not a nest body at the take — the end of the walk restarts "
-                           "it when one stopped being one during a rest");
+        DCHECK(nb != NULL, "an orphan take's nest best stopped being a nest body during a rest — a body's mark is "
+                           "this timeline's, which only the flow's own run moves");
         if (s) rt->orphan_preferred_takes++;
         rt->orphan_nest_takes++;
         js_body_mark_entered(ctx, nb, JS_BODY_TAKEN, w->epoch);

@@ -23318,7 +23318,7 @@ TF_UNIT void probes_orphandeep(const char *js, Probe *tab, int *n) {
     fold_row(&ct, &cwhy, entries > 0 && visible >= 0,
              "the result document carries no `_orphanWalkEntries` or `_orphanWalkVisible`, or no walk visited one");
     fold_row(&ct, &cwhy, entries > 0 && entries == visible,
-             "the orphan walk visited index entries the running timeline cannot see: they are other timelines' "
+             "the orphan walk's reach marked closures the running timeline cannot see: they are other timelines' "
              "closures, whose number is the schedule's, so the walk's thread cost is not the input it counts");
     const Probe row[] = { { "orphan-deep-ancestry", tt, "odDeep", SESS_EXPLORE, why },
                           { "orphan-walk-charged", ct, "odDeep", SESS_EXPLORE, cwhy } };
@@ -23326,7 +23326,7 @@ TF_UNIT void probes_orphandeep(const char *js, Probe *tab, int *n) {
 }
 
 /* The row of the `orphanrest` document (fixture/orphanrest.h): the boot program's answer and the preferred drive
-   reached their records, a walk that ran to the end of its lists read the ORPHANREST_N closures, and no turn of
+   reached their records, a walk that reached its whole world tested the ORPHANREST_N closures, and no turn of
    the document retired a quantum with no suspend point (`sliceOverrunSeamless`) or held the thread for one between
    two offers (`sliceOverrunGapWork`). The walk runs in an analysis span and retires nothing, so the two slice rows
    read the boot program's own work. */
@@ -23346,12 +23346,12 @@ TF_UNIT void probes_orphanrest(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no /api/orphrest/drive record, so no orphan take handed over the preferred body");
     fold_row(&tt, &why, full >= 1 && entries >= ORPHANREST_N,
              "the result document carries no `_orphanWalksFull` or `_orphanWalkEntries`, or no walk ran to the end "
-             "of its lists over the box's closures");
+             "of its world's reach over the box's closures");
     fold_row(&tt, &why, gap >= 0 && seamless >= 0,
              "the result document carries no `sliceOverrunGapWork` or `sliceOverrunSeamless`");
     fold_row(&tt, &why, seamless == 0,
              "a turn retired a quantum or more with no suspend point offered: an orphan walk over the box's "
-             "closures read its lists in one activation");
+             "closures marked them in one activation");
     fold_row(&tt, &why, gap >= 0 && gap < ENGINE_QUANTUM_WORK,
              "a turn held the thread for a quantum or more between two offers");
     const Probe rows[] = { { "orphan-walk-rest", tt, "/api/orphrest/end", SESS_EXPLORE, why } };

@@ -3840,15 +3840,14 @@ JS_EXTERN int      JS_FlowIsCall(const JSValue *flow);
 JS_EXTERN int      JS_FlowIsProgram(const JSValue *flow);
 /* AN ORPHAN TAKE: the function object, among those the running timeline can see, whose body no call frame has
    begun, handed over with its declared formal parameter count; quickjs.c's JS_OrphanWalkStep states the order. One
-   body per take, because its consumer turns each into a flow. A take is a resting pass: `New` begins it over the
-   running timeline's chain and counts a walk; each `Step` reads at most `budget` index entries and lists (adding
-   them to `*read`'s fresh count) and answers -1 when the take is not over, 1 when it ended handing a body to
-   `visit`, 0 when it ended with none. A body is a candidate only through a closure `reach` marked: the running
-   flow's world (JS_FlowMark*, fed by the caller, owned by the take), which the first steps walk to its end before
-   any list is read, so the set is a function of the flow's path and not of what other flows keep alive. Between
-   two steps the runtime may run anything: other flows' code, which a closure of this world outlives, and a
-   closure built behind the cursor waits for the next take; a best that died or was entered restarts the walk.
-   When the asking flow itself ran since, the caller begins the take again over a new reach (`Restart`, one ask
+   body per take, because its consumer turns each into a flow. A take is a resting pass over `reach`, the running
+   flow's world (JS_FlowMark*, fed by the caller, owned by the take), testing each closure it marks, so the
+   candidates are a function of the flow's path and not of what other flows keep alive. `New` begins it and counts a
+   walk; each `Step` marks at most `budget` objects (adding them and the constants a nest descent read to `*read`'s
+   fresh count) and answers -1 when the reach is not over, 1 when it ended handing a body to `visit`, 0 when it
+   ended with none. A resting take holds the reach marked so far and nothing past it. Between two steps the runtime
+   may run other flows' code, which a closure of this world outlives and which moves no mark of this timeline;
+   when the asking flow itself ran since, the caller begins the take again over a new reach (`Restart`, one ask
    and one walk still). `visit` must not allocate; `fn` is borrowed. `Free` ends a take, finished or not (an
    unfinished one counts as abandoned, JSOrphanWalkCost). */
 /* A body with no closure of its own is handed over when an enclosing closure the reach marked has run in this
@@ -3893,8 +3892,8 @@ JS_EXTERN bool JS_FunctionHasBody(JSValueConst v);
    count the orphan take hands over beside a body. */
 JS_EXTERN int JS_FunctionArgCount(JSValueConst fn);
 /* WHAT THAT TAKE'S WALK COST AND HOW MANY CANDIDATES IT HAD TO CHOOSE FROM. FOUR NUMBERS AND TWO
- * DENOMINATORS: `entries / walks` is the mean heap length one take reads, and `full_candidates / walks_full`
- * is the mean candidate population over the walks that ended, each of which read every list. A walk freed
+ * DENOMINATORS: `entries / walks` is the mean count of closures one take tests, and `full_candidates / walks_full`
+ * is the mean candidate population over the walks that ended, each of which reached its whole world. A walk freed
  * before it ended saw a prefix and is left out of the population rows.
  * `walks` IS ALSO THE WITNESS THAT ONE TAKE IS ONE ENUMERATION: exactly one walk happens per call, so a host
  * that counts its own asks can assert `walks == asks_that_walked` and would read about four times that against
@@ -3902,13 +3901,11 @@ JS_EXTERN int JS_FunctionArgCount(JSValueConst fn);
  */
 typedef struct {
     uint64_t walks;            /* calls that enumerated the object list at all */
-    uint64_t entries;          /* object-list entries those walks stepped over */
-    uint64_t walks_full;       /* …of which ended, having read every list */
+    uint64_t entries;          /* function objects with a body those walks' reaches marked */
+    uint64_t walks_full;       /* …of which ended, having reached their whole world */
     uint64_t full_candidates;  /* candidates seen by THOSE walks only — see above for why not by all of them */
     uint64_t visible;          /* …of the entries, those the running timeline can see (a baseline closure or one
-                                  its own path built), which is every entry the walk reads */
-    uint64_t lists;            /* timeline lists those walks looked up: the baseline's and one per timeline of
-                                  the running one's chain; with `visible`, the walk's price */
+                                  its own path built), which is every entry but a cross-session read's unplaced */
     uint64_t abandoned;        /* walks freed before they ended */
     uint64_t open;             /* walks begun and neither ended nor freed: a gauge, so `walks` is the sum of
                                   `open`, `abandoned` and the walks that ended */
@@ -3963,7 +3960,7 @@ JS_EXTERN void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *o
    dozens of identical one-line bodies a minifier emits.
    IT NAMES THE BYTECODE, NOT THE CLOSURE, for the take's reason: `entered` is a bit on the JSFunctionBytecode,
    so two closures of one body hash the same, except that a closure JS_OrphanNestClosure made is named apart from
-   every closure the page made. ALLOCATION-FREE, so it may be called inside the object-list walk.
+   every closure the page made. ALLOCATION-FREE, so it may be called inside an orphan take's stint.
    `fn` must be an object with a bytecode body compiled by this runtime. */
 JS_EXTERN uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn);
 /* The spelling of JS_OrphanHash's composition, which a host writes beside every name it persists, so a name
@@ -4289,22 +4286,21 @@ JS_EXTERN void JS_FlowReachFrame(JSValue *frame);
 JS_EXTERN void JS_FlowReachParked(void *parked);
 JS_EXTERN void JS_FlowReachEnd(JSFlowReach *out);
 /* A world's reach: every GC object reachable from the roots a host feeds, over the collector's own edges
-   (mark_children), walked in stints that may rest between them. Unlike JS_FlowReach it stops at nothing and keeps
-   its visited set until freed, so `Reached` answers whether an object belongs to the fed world. Roots are fed
-   after `New` and before the first `Step`: a value, a suspended frame (a JS_FlowNew or JS_FlowClone handle), a
-   parked ring, the runtime's own parks (the switched-in flow's) or a realm. Each `Step` marks at most `budget`
-   objects, adds them to `*read`'s fresh count, and answers true once nothing is left to mark. The answer describes
-   the world as it stood at the feed, so the caller begins again when anything of that world ran since, and an
-   object of it cannot be freed meanwhile. The runtime's memory: a refused growth sells through the refusal edge,
-   and is fatal where nothing is left to sell. */
+   (mark_children), walked in stints that may rest between them; an orphan take (JS_OrphanWalkStep) steps it.
+   Unlike JS_FlowReach it stops at nothing. Roots are fed after `New` and before the first step: a value, a
+   suspended frame (a JS_FlowNew or JS_FlowClone handle), a parked ring, the runtime's own parks (the switched-in
+   flow's) or a realm. The walk describes the world as it stood at the feed, so the caller begins again when
+   anything of that world ran since, and an object of it cannot be freed meanwhile. The runtime's memory: a
+   refused growth sells through the refusal edge, and is fatal where nothing is left to sell. */
 JS_EXTERN JSFlowMark *JS_FlowMarkNew(JSRuntime *rt);
+/* Names the holder of the roots fed next, which a dev build's assert over a marked object prints as the start of
+   its retaining path. `label` is borrowed for the reach's life. */
+JS_EXTERN void JS_FlowMarkLabel(JSFlowMark *m, const char *label);
 JS_EXTERN void JS_FlowMarkValue(JSFlowMark *m, JSValueConst v);
 JS_EXTERN void JS_FlowMarkFrame(JSFlowMark *m, void *frame);
 JS_EXTERN void JS_FlowMarkParked(JSFlowMark *m, void *parked);
 JS_EXTERN void JS_FlowMarkRuntimeParks(JSFlowMark *m);
 JS_EXTERN void JS_FlowMarkRealm(JSFlowMark *m, JSContext *realm);
-JS_EXTERN bool JS_FlowMarkStep(JSFlowMark *m, uint64_t budget, uint64_t *read);
-JS_EXTERN bool JS_FlowMarkReached(const JSFlowMark *m, JSValueConst v);
 JS_EXTERN void JS_FlowMarkFree(JSFlowMark *m);
 /* The world reaches not yet freed and the bytes their visited sets and work stacks hold, both gauges. */
 JS_EXTERN void JS_FlowMarkCensus(JSRuntime *rt, uint64_t *live, uint64_t *bytes);
