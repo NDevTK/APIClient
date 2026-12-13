@@ -904,6 +904,12 @@ static int tf_cold_late_awaits(JSContext *ctx);
 static int  g_xd_ready, g_xd_routed, g_xdm_ready, g_xdm_routed, g_ch_ready, g_ch_routed;
 /* Whether `/api/osdue` was asked: until then hostreq_answer_all holds every `held.` host read (HTML_OWEDSALE). */
 static int  g_tf_held_due;
+/* The operation-due document (fixture/opdue.h): whether the page asked `/api/od-ready`, whether its two peers have
+   asked, and per question the answers that came back and how many of them read the count the row expects. */
+static int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_late_n, g_od_late_one;
+static void fixture_ask_opdue(JSContext *ctx);
+/* The fixture's realm, set in main before the scheduler is seeded. */
+static JSContext *g_probe_ctx;
 /* The sources each routed post mints, written when it is routed and read by the rows; empty before. */
 #define TF_DELIVERY_SRC_CAP 64
 static char g_xd_dsrc[TF_DELIVERY_SRC_CAP], g_xd_osrc[TF_DELIVERY_SRC_CAP];
@@ -2637,6 +2643,7 @@ static int fixture_provide(JSContext *ctx) {
         if (!strcmp(abs, "https://x.test/api/xdready")) g_xd_ready = 1;
         if (!strcmp(abs, "https://x.test/api/xdmready")) g_xdm_ready = 1;
         if (!strcmp(abs, "https://x.test/api/chready")) g_ch_ready = 1;
+        if (!strcmp(abs, "https://x.test/api/od-ready")) g_od_ready = 1;
         if (!strncmp(abs, "https://x.test/api/osdue", strlen("https://x.test/api/osdue"))) g_tf_held_due = 1;
         if (!strncmp(abs, TF_RWA_DONE_URL, strlen(TF_RWA_DONE_URL))) g_tf_rw.a_done = 1;
         if (!JS_IsUninitialized(reply = tf_attacker_site(ctx, abs, mode))) {
@@ -3124,6 +3131,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/refireopen.h"
 #include "fixture/personresize.h"
 #include "fixture/personleave.h"
+#include "fixture/opdue.h"
 #include "fixture/cwmix.h"
 #include "fixture/typeoffacet.h"
 #include "fixture/sparoute.h"
@@ -4249,6 +4257,7 @@ TF_DOCS[] = {
     { "refireopen", HTML_REFIREOPEN },
     { "personresize", HTML_PERSONRESIZE },
     { "personleave", HTML_PERSONLEAVE },
+    { "opdue", HTML_OPDUE },
     { "cwmix", HTML_CWMIX },
     { "typeoffacet", HTML_TYPEOFFACET },
     { "sparoute", HTML_SPAROUTE },
@@ -11447,6 +11456,44 @@ static int tf_shown(const char *path)
     return c;
 }
 
+/* One answer notice of the operation-due document's two questions (`remoteop.answer<TAB><token><TAB><world><TAB>
+   <marks><TAB><completion>`, engine.c's perform_answer_notify), counted against the count its question expects. */
+#define TF_OPDUE_NOW "tf-opdue-now"
+#define TF_OPDUE_LATE "tf-opdue-late"
+static void tf_opdue_answer(const char *nz, size_t len)
+{
+    static const char head[] = "remoteop.answer\t";
+    const char *tok = nz + sizeof head - 1, *f[3];
+    char *completion;
+    size_t tlen;
+    int c = -1, now, late;
+    int32_t count = -1;
+    JSValue v;
+
+    if (len < sizeof head || memcmp(nz, head, sizeof head - 1)) return;
+    f[0] = memchr(tok, '\t', len - (size_t)(tok - nz));
+    f[1] = f[0] ? memchr(f[0] + 1, '\t', len - (size_t)(f[0] + 1 - nz)) : NULL;
+    f[2] = f[1] ? memchr(f[1] + 1, '\t', len - (size_t)(f[1] + 1 - nz)) : NULL;
+    DCHECK(f[2] != NULL, "an operation's answer notice is not `remoteop.answer<TAB><token><TAB><world><TAB><marks>"
+                         "<TAB><completion>` — engine.c's perform_answer_notify writes all five with one snprintf");
+    if (f[2] == NULL) return;
+    tlen = (size_t)(f[0] - tok);
+    now = tlen == strlen(TF_OPDUE_NOW) && !memcmp(tok, TF_OPDUE_NOW, tlen);
+    late = tlen == strlen(TF_OPDUE_LATE) && !memcmp(tok, TF_OPDUE_LATE, tlen);
+    if (!now && !late) return;
+    completion = strndup(f[2] + 1, len - (size_t)(f[2] + 1 - nz));
+    CHECK(completion != NULL, "test_forced: OOM reading an operation's answer");
+    v = remote_completion_decode(g_probe_ctx, completion, &c);
+    free(completion);
+    DCHECK(c == ENGINE_COMPLETION_NORMAL && JS_IsNumber(v),
+           "the read of `length` answered a throw or a value that is not a number — window.c's getter returns "
+           "the count of child navigables");
+    if (JS_IsNumber(v)) JS_ToInt32(g_probe_ctx, &count, v);
+    JS_FreeValue(g_probe_ctx, v);
+    if (now) { g_od_now_n++; g_od_now_zero += count == 0; }
+    else { g_od_late_n++; g_od_late_one += count == 1; }
+}
+
 /* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
    a zone reads each line in as it arrives; fixture_provide drains here first for that order. */
 static void tf_notices_drain(void)
@@ -11525,6 +11572,7 @@ static void tf_notices_drain(void)
                 !memcmp(tab + 1, PENDING_PROVENANCE_DERIVED, plen))
                 g_seed_route_derived = 1;
         }
+        tf_opdue_answer(nz, len);
         if (!end) break;
         nz = end + 1;
     }
@@ -14791,7 +14839,6 @@ static void tf_cold_late_load(const char *path) {
     closed = ferror(f) | fclose(f);
     CHECK(closed == 0, "this host could not read its record of the sends its parked instance left in flight");
 }
-static JSContext *g_probe_ctx;
 /* …and the two censuses the cold rows are statements about, filled by main after its run. An exploring session
    leaves them at zero and selects none of those rows. */
 static ColdParked g_cp;
@@ -32065,6 +32112,31 @@ TF_UNIT void probes_personrelay(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `opdue` document (fixture/opdue.h): a timeline takes a peer's question once its reply clock has
+   reached the question's due point. The question due at 0 is the control: it reads the count before the timer
+   ran, so the late question's count after it is the due point's doing. */
+TF_UNIT void probes_opdue(const char *js, Probe *tab, int *n) {
+    (void)js;
+    tf_notices_drain();
+    const char *now_why = NULL, *late_why = NULL; int now_tt = 1, late_tt = 1;
+    fold_row(&now_tt, &now_why, g_od_asked, "NOT REACHED: the page never asked /api/od-ready, so no peer asked");
+    fold_row(&now_tt, &now_why, g_od_now_n > 0, "no timeline answered the question due at 0");
+    fold_row(&now_tt, &now_why, g_od_now_zero == g_od_now_n,
+             "a timeline answered the question due at 0 with a count other than 0: the timer had grown the "
+             "child navigable before a question every clock had reached was taken");
+    fold_row(&late_tt, &late_why, g_od_asked, "NOT REACHED: the page never asked /api/od-ready, so no peer asked");
+    fold_row(&late_tt, &late_why, g_od_late_n > 0,
+             "no timeline answered the question due ahead of its clock: no flow moved its clock to the due point");
+    fold_row(&late_tt, &late_why, g_od_late_one == g_od_late_n,
+             "a timeline answered the question due ahead of its clock with a count other than 1: it took the "
+             "question before its clock reached the due point, before the timer's deadline");
+    const Probe rows[] = {
+        { "opdue-now", now_tt, "function odGrow", SESS_EXPLORE, now_why },
+        { "opdue-late", late_tt, "function odGrow", SESS_EXPLORE, late_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `dialogteardown` document (fixture/dialogteardown.h): the cancel listener ran inside
    requestClose(), so the arm the session releases parked on the refusal stands between request to close the
    dialog's step 4 and step 8, and the failure arm finished the request. Reaching the row at all is the
@@ -42941,6 +43013,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_refireopen);
     PROBES_DOC(probes_personresize);
     PROBES_DOC(probes_personleave);
+    PROBES_DOC(probes_opdue);
     PROBES_DOC(probes_dialogteardown);
     PROBES_DOC(probes_cwmix);
     PROBES_DOC(probes_typeoffacet);
@@ -43937,6 +44010,7 @@ static int fixture_have_answers(void) {
         fixture_ask_refireact(rj);
         free(rj);
     }
+    fixture_ask_opdue(g_probe_ctx);
     if (g_doc == HTML_REFIREDRIVE && g_sess == SESS_EXPLORE && g_rd_a < 0) {
         char *rj = tf_result_text(g_probe_ctx);
 
@@ -44292,6 +44366,30 @@ static int fixture_cold_moment_met(void) { return g_cold_moment; }
 /* AND THE WINDOW, READ THE SAME WAY — see the forward declaration. */
 static int fixture_op_asked(void) { return g_op_asked; }
 
+/* The world of the peer document `peer_doc` in the one wire form there is, read back from the segment table this
+   instance materialized it into. `world_serialize` refuses a world this instance did not mint (only the minting
+   instance holds the fork edges), so a fixture standing in for a peer performs the arrival first, as a real one
+   does, and reads the text its own writer produced. Owned by the segment table. */
+static const char *tf_peer_vector(JSContext *ctx, const char *peer_doc)
+{
+    WorldId peer = { world_doc_intern(peer_doc), 1, 0 };
+    const char *const *carried;
+    int n;
+
+    world_segment(ctx, peer, NULL, 0);
+    n = world_segments_park(&carried);
+    for (int i = 0; i < n; i++) {
+        WorldId back;
+        const WorldId *anc;
+
+        world_parse(carried[i], &back, &anc);
+        if (world_eq(back, peer)) return carried[i];
+    }
+    CHECK_FAIL("the peer world this fixture just materialized is not in the segment table it was materialized "
+               "into — a record naming it would name a timeline this instance does not hold");
+    return NULL;
+}
+
 /* A PEER'S POSTED MESSAGE, ROUTED IN AS THE TRUSTED ZONE ROUTES ONE — the other half of what this fixture
  * stands in for, and the only producer of an 'r' record there is on a host with one instance.
  *
@@ -44301,10 +44399,9 @@ static int fixture_op_asked(void) { return g_op_asked; }
  * is delivered locally and never leaves. A commitment is a fact about a RECEIVER, so what has to be stood in
  * for is the SENDER, exactly as the operation above stands in for an ASKER.
  *
- * THE VECTOR IS READ BACK OUT OF THE SEGMENT TABLE AND NOT COMPOSED, for the reason fixture_ask_remote_op
- * gives at its own materialization: world_serialize refuses a world this instance did not mint, so a fixture
- * standing in for a peer cannot call it, and writing the text here would be the second spelling of a grammar
- * solver/world.c owns. The peer is a DIFFERENT document from the operation's, so the two stand-ins cannot
+ * The vector is read back out of the segment table, not composed (tf_peer_vector): writing the text here
+ * would be the second spelling of a grammar solver/world.c owns. The peer is a DIFFERENT document from the
+ * operation's, so the two stand-ins cannot
  * interact — a commitment to one says nothing about a record from the other — and each is one 'w' record.
  *
  * THE PAYLOAD IS THE ENGINE'S OWN CODEC AND NOT A HAND-BUILT BLOB. §2.7's serialize produces what the sending
@@ -44320,28 +44417,13 @@ static int fixture_op_asked(void) { return g_op_asked; }
  * is about, and the arm a same-origin stand-in would never reach. */
 static void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const char *message,
                                    const char *origin, char *data_src, char *origin_src) {
-    WorldId peer = { world_doc_intern(peer_doc), 1, 0 };
-    const char *const *carried;
-    const char *vector = NULL;
+    const char *vector = tf_peer_vector(ctx, peer_doc);
     StructuredData sd = { NULL, 0 };
     JSValue payload;
     char *b64, *rec;
     size_t b64_cap, n, rec_cap;
-    int nseg, i, ser;
+    int ser;
 
-    world_segment(ctx, peer, NULL, 0);
-    nseg = world_segments_park(&carried);
-    for (i = 0; i < nseg; i++) {
-        WorldId back;
-        const WorldId *anc;
-
-        world_parse(carried[i], &back, &anc);
-        if (world_eq(back, peer)) { vector = carried[i]; break; }
-    }
-    CHECK(vector != NULL,
-          "the peer world this fixture just materialized for a posted message is not in the segment table it "
-          "was materialized into — the record below would name a timeline this instance does not hold, and "
-          "the commitment every receiving flow writes would be to a world no resume can relate anything to");
     /* §2.7's SERIALIZE, AND THE VALUE IS A STRING BECAUSE THE DELIVERY IS WHAT IS UNDER TEST AND NOT THE
        CLONE. A structured graph would exercise core/structured_clone.c, which has its own rows; what this
        needs is bytes the DESERIALIZE in §9.3.3 step 8's task accepts, so that the task reaches an end rather
@@ -44414,6 +44496,30 @@ static void fixture_route_gadget_post(JSContext *ctx) {
     }
 }
 
+/* The operation-due document's two questions (fixture/opdue.h), asked once the page has armed its timer, each by
+   its own peer so their records differ: `length` due at 0, then `length` due TF_OPDUE_LEAD_WORK past the furthest
+   timeline's reply clock, which the timer's deadline precedes. A flow's queue is taken in order, so the question
+   due first is queued first. `length` is answered from §7.2.3's record when a timeline takes the question
+   (flow_perform), so the count each answer reads is the count at its take. */
+static void fixture_ask_opdue(JSContext *ctx) {
+    char marks[64], rec[512];
+    EngineArrival clear = { PROV_DERIVED, 0, 0 };
+    int64_t furthest = 0;
+    Flow *f;
+
+    if (!g_od_ready || g_od_asked || g_doc != HTML_OPDUE || g_sess != SESS_EXPLORE) return;
+    g_od_asked = 1;
+    for (int i = 0; (f = flow_at(i)) != NULL; i++)
+        if (engine_reply_clock(f) > furthest) furthest = engine_reply_clock(f);
+    engine_arrival_token(clear, marks, sizeof marks);
+    snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
+             tf_peer_vector(ctx, "odpeernow"), marks, ENGINE_ADDRESSEE_NONE);
+    engine_perform(ctx, TF_OPDUE_NOW, rec, 0);
+    snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
+             tf_peer_vector(ctx, "odpeerlate"), marks, ENGINE_ADDRESSEE_NONE);
+    engine_perform(ctx, TF_OPDUE_LATE, rec, furthest + TF_OPDUE_LEAD_WORK);
+}
+
 /* THE QUESTION, ASKED ONCE, THROUGH THE PRODUCTION DOOR. `windowproxy.get … window` is HTML §7.2.1.3.1
    "CrossOriginProperties ( O )"'s `{ [[Property]]: "window", [[NeedsGetter]]: true }`, a member a cross-origin
    WindowProxy really does expose, whose getter returns this's relevant WindowProxy: it reads, allocates no
@@ -44422,32 +44528,12 @@ static void fixture_route_gadget_post(JSContext *ctx) {
    answered from §7.2.3's record at arrival (window_proxy_record_member_of_document) and leave no row. */
 #define TF_REMOTEOP_MEMBER "window"
 static void fixture_ask_remote_op(JSContext *ctx) {
-    WorldId peer = { world_doc_intern("opeer"), 1, 0 };
-    const char *const *carried;
-    const char *vector = NULL;
+    const char *vector;
     char rec[512];
-    int n, i;
 
     if (g_op_asked) return;
     g_op_asked = 1;
-    /* THE PEER'S WORLD IN THE ONE WIRE FORM THERE IS. `world_serialize` refuses a world this instance did not
-       mint — correctly: only the minting instance holds the fork edges — so a fixture standing in for a peer
-       cannot call it, and composing the text here would be the second spelling of a grammar html_iframe.c was
-       already caught writing twice. The segment table holds the vector its own writer produced, so the arrival
-       is performed first (which is what a real one does) and the text is read back out of it. */
-    world_segment(ctx, peer, NULL, 0);
-    n = world_segments_park(&carried);
-    for (i = 0; i < n; i++) {
-        WorldId back;
-        const WorldId *anc;
-
-        world_parse(carried[i], &back, &anc);
-        if (world_eq(back, peer)) { vector = carried[i]; break; }
-    }
-    CHECK(vector != NULL,
-          "the peer world this fixture just materialized is not in the segment table it was materialized into "
-          "— the operation below would name a timeline this instance does not hold, and the park's own "
-          "hand-back would be exercised against a question no flow was ever given");
+    vector = tf_peer_vector(ctx, "opeer");
     /* UNADDRESSED, AND THE TOKEN IS WHAT SAYS SO. The addressee is the third TRANSPORT field
        (core/frame/remote_op.h) and this fixture stands in for an asking instance that has taken no answer
        from this one — so there is no timeline of ours it is in, and every one of our timelines may answer.
