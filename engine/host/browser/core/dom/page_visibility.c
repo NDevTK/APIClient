@@ -1,5 +1,6 @@
 /* PAGE VISIBILITY — HTML §6.2 "Page visibility". See page_visibility.h for why this is ONE source and one
    derived comparison. */
+#include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
@@ -11,13 +12,11 @@
 #include "core/dom/page_visibility.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
+#include "solver/compose.h"
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
 #include "solver/decide.h"
-
-/* THE SOURCE IDENTITY. One string, used by both members and by the engine's own read, because it is the key
-   the path constraint is built from — a second spelling would be a second fact. */
-#define VIS_SRC "{visibilityState}"
+#include "solver/world.h"
 
 /* §6.2's states. This user agent PRESENTS every document it holds — it computes every step of
    update-the-rendering and omits only the paint, which is the one step with no headless equivalent — so the
@@ -44,26 +43,49 @@
  * bare-concrete. */
 static JSClassID g_vis_slot = JS_INVALID_CLASS_ID;
 
-static const char *vis_state_of(JSContext *ctx)
+/* The record's integer field `name`. */
+static int32_t vis_field(JSContext *ctx, const char *name)
 {
     JSValue rec = realm_value_get(ctx, g_vis_slot), v;
-    int32_t hidden = 0;
+    int32_t n = 0;
 
     DCHECK(JS_IsObject(rec), "a realm answered for its document's visibility state with no record");
-    v = JS_GetPropertyStr(ctx, rec, "hidden");
-    JS_ToInt32(ctx, &hidden, v);
+    v = JS_GetPropertyStr(ctx, rec, name);
+    DCHECKF(JS_IsNumber(v), "the visibility state record has no number `%s`", name);
+    JS_ToInt32(ctx, &n, v);
     JS_FreeValue(ctx, v);
     JS_FreeValue(ctx, rec);
-    return hidden ? VIS_HIDDEN : VIS_VISIBLE;
+    return n;
+}
+
+static const char *vis_state_of(JSContext *ctx)
+{
+    return vis_field(ctx, "hidden") ? VIS_HIDDEN : VIS_VISIBLE;
+}
+
+/* THE SOURCE IDENTITY, malloc'd, spelled once for both members and the engine's own read, because it is the key
+   the path constraint is built from. The state is a function of the document and of how many times §6.2's update
+   moved it (the unload steps hide it, HTML §7.5.9), so both are in the key: one identity names one value on a
+   path, and a page's read before the unload and its `visibilitychange` listener's read after are two questions. */
+static char *vis_src(JSContext *ctx)
+{
+    char *src = composef("{visibilityState#%s@%d}", world_doc_name(document_doc(ctx)), (int)vis_field(ctx, "changes"));
+
+    CHECK(src != NULL, "page visibility: OOM composing the visibility state's source identity");
+    return src;
 }
 
 /* `readonly attribute DocumentVisibilityState visibilityState` — the SOURCE, whose example is the state. */
 static JSValue js_vis_state(JSContext *ctx, JSValueConst this_val, int magic)
 {
+    char *src = vis_src(ctx);
+    JSValue v;
+
     (void)this_val; (void)magic;
-    return concolic_source_wrap(ctx, "{" VIS_HIDDEN "|" VIS_VISIBLE "}", VIS_SRC,
-                                idl_member_types("Document", "visibilityState"),
-                                JS_NewString(ctx, vis_state_of(ctx)));
+    v = concolic_source_wrap(ctx, "{" VIS_HIDDEN "|" VIS_VISIBLE "}", src,
+                             idl_member_types("Document", "visibilityState"), JS_NewString(ctx, vis_state_of(ctx)));
+    free(src);
+    return v;
 }
 
 bool page_visibility_set(JSContext *ctx, bool hidden)
@@ -75,6 +97,7 @@ bool page_visibility_set(JSContext *ctx, bool hidden)
     rec = realm_value_get(ctx, g_vis_slot);
     DCHECK(JS_IsObject(rec), "a realm was asked to update a visibility state it has no record for");
     JS_SetPropertyStr(ctx, rec, "hidden", JS_NewInt32(ctx, hidden ? 1 : 0));   /* step 2 */
+    JS_SetPropertyStr(ctx, rec, "changes", JS_NewInt32(ctx, vis_field(ctx, "changes") + 1));
     JS_FreeValue(ctx, rec);
     return true;
 }
@@ -85,6 +108,7 @@ bool page_visibility_set(JSContext *ctx, bool hidden)
 static JSValue vis_hidden_value(JSContext *ctx)
 {
     JSValue state = js_vis_state(ctx, JS_UNDEFINED, 0), r;
+    char *src;
 
     if (!concolic_is(state)) {
         /* No source overlay (a conformance host): the state is the plain modelled string, so the comparison is
@@ -98,8 +122,11 @@ static JSValue vis_hidden_value(JSContext *ctx)
     /* THE KIND IS STATED AND NOT ASSUMED — HTML §6.2 Page visibility defines this member as a comparison of
        the visibility state against the STRING "hidden", which is what makes the key this composes identical
        to the one a page's own `document.visibilityState === "hidden"` composes. */
-    r = concolic_new_cmp(ctx, VIS_SRC, OPCMP_EQ, CONCOLIC_LIT_STRING, VIS_HIDDEN);
-    concolic_set_example(ctx, r, JS_FALSE);   /* the comparison over the example: "visible" is not "hidden" */
+    src = vis_src(ctx);
+    r = concolic_new_cmp(ctx, src, OPCMP_EQ, CONCOLIC_LIT_STRING, VIS_HIDDEN);
+    free(src);
+    /* The comparison over the example. */
+    concolic_set_example(ctx, r, JS_NewBool(ctx, !strcmp(vis_state_of(ctx), VIS_HIDDEN)));
     JS_FreeValue(ctx, state);
     return r;
 }
@@ -186,6 +213,7 @@ void page_visibility_install(JSContext *ctx, JSValueConst proto)
 
     CHECK(!JS_IsException(rec), "page visibility: OOM building a realm's §6.2 visibility state record");
     JS_SetPropertyStr(ctx, rec, "hidden", JS_NewInt32(ctx, 0));
+    JS_SetPropertyStr(ctx, rec, "changes", JS_NewInt32(ctx, 0));
     realm_value_set(ctx, g_vis_slot, rec);
 
     idl_install_accessor(ctx, proto, "visibilityState", js_vis_state, 0, -1);
