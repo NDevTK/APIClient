@@ -4507,6 +4507,21 @@ static int flow_perform_clock_owed(const Flow *f)
            !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
 }
 
+static int join_owed(const Flow *f, uint32_t doc);
+
+/* The document an operation `record` addresses (remote_op.h's field 1), interned. */
+static uint32_t perform_target_doc(const char *record)
+{
+    const char *a = strchr(record, '\t'), *b = a ? strchr(a + 1, '\t') : NULL;
+    char name[256];
+
+    DCHECK(a != NULL && b != NULL && b - a - 1 > 0 && (size_t)(b - a - 1) < sizeof name,
+           "a queued cross-agent operation names no document — engine_perform parsed it before queueing it");
+    memcpy(name, a + 1, (size_t)(b - a - 1));
+    name[b - a - 1] = '\0';
+    return world_doc_intern(name);
+}
+
 static int flow_perform_due(JSContext *ctx, const Flow *f)
 {
     JSValue e, rv;
@@ -4521,7 +4536,11 @@ static int flow_perform_due(JSContext *ctx, const Flow *f)
     rv = JS_GetPropertyUint32(ctx, e, 0);
     record = JS_ToCString(ctx, rv);
     CHECK(record != NULL, "engine: OOM reading a queued cross-agent operation to ask whether it is due");
-    due = !decide_arrival_ahead(PERFORM_TAKEN, perform_what(record));
+    /* An operation addressing a document this timeline is still owed waits for the join: the peer asked it of a
+       document it saw joined, so in every timeline the document's arrival comes first, and the join's clock move
+       (flow_join_clock_owed) brings it. A fresh flow's seed and a fork's arm are owed every join at a due point of
+       their own, while the question reaches them at once. */
+    due = !join_owed(f, perform_target_doc(record)) && !decide_arrival_ahead(PERFORM_TAKEN, perform_what(record));
     JS_FreeCString(ctx, record);
     JS_FreeValue(ctx, rv);
     JS_FreeValue(ctx, e);
@@ -10821,6 +10840,16 @@ static const JoinedSeed *join_seed_of(uint32_t doc)
     for (int j = 0; j < g_joins_n; j++)
         if (g_joins[j].doc == doc) return &g_joins[j];
     return NULL;
+}
+
+/* Whether `f` is owed `doc` and has not taken it: queued, or past its replay's cursor in its log. */
+static int join_owed(const Flow *f, uint32_t doc)
+{
+    for (int i = 0; i < f->join_q_n; i++)
+        if (f->join_q[i] == doc) return 1;
+    for (int i = f->join_done; i < f->join_log_n; i++)
+        if (f->join_log[i] == doc) return 1;
+    return 0;
 }
 
 /* Whether `f` is owed `doc` or its path has taken it. A document joins an agent once (main.c's qjs_join), so a flow
