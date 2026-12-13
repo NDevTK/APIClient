@@ -931,8 +931,10 @@ void engine_drive_restored(const struct Flow *f);
    question has an answer per timeline. Each flow performs it as its own next program (a peer answers by
    running one, never by reading a property from C) and emits the completion as a notice naming `token`, which
    the zone routes back to the asker. `token` is the zone's rendezvous, opaque here, since a request id is
-   unique only inside the instance that minted it. Nothing runs inside this call. */
-void engine_perform(JSContext *ctx, const char *token, const char *record);
+   unique only inside the instance that minted it. `due` is the zone's point on this instance's reply clocks at
+   which the question arrives, as engine_route's is: a timeline takes it once its own clock has reached that
+   point. Nothing runs inside this call. */
+void engine_perform(JSContext *ctx, const char *token, const char *record, int64_t due);
 
 /* What the ask side did, as lifetime counts. `asks` is how many cross-agent operations reached this instance,
  * raised before any check can refuse them; `attached` is how many (operation, timeline) pairs engine_perform

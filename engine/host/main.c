@@ -2544,11 +2544,17 @@ QJS_EXPORT void qjs_world_gone(const char *world)
  * live timeline of the named document on the one frontier. Each completion leaves through `qjs_host_notices` as
  * `remoteop.answer<TAB><token><TAB><world><TAB><marks><TAB><completion>`, one per timeline, since that document's
  * state is its flows; `<world>` distinguishes N true answers from one answer relayed N times. */
-QJS_EXPORT void qjs_perform(const char *token, const char *record)
+QJS_EXPORT void qjs_perform(const char *token, const char *record, const char *due)
 {
+    char *end = NULL;
+    long long at;
+
     DCHECK(g_begun, "a cross-agent operation was asked of an engine whose frontier was never seeded — there is "
                     "no timeline to perform it in and no scheduler to run the program that answers it");
-    engine_perform(g_ctx, token, record);
+    CHECK(due != NULL && *due, "an operation was handed with no due point — the zone states one for every operation");
+    at = strtoll(due, &end, 10);
+    CHECK(*end == '\0', "an operation was handed with a due point that is not a decimal — the zone writes one");
+    engine_perform(g_ctx, token, record, (int64_t)at);
 }
 
 /* The peer's completion coming back, in remote_object.c's grammar rather than JSON, so it is a second entry beside

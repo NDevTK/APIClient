@@ -1780,7 +1780,21 @@ static uint32_t host_request_ask(JSContext *ctx, const char *op) {
     /* A synchronous cross-agent read names a request id and no markup. */
     e = pending_push(&f->pending, FLOW_PENDING_HOSTREQ, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
                      /*parser_inserted*/0, flow_work_seq_next(), flow_entry_next(f));
-    pending_set(e, PEND_OP, JS_NewString(ctx, op));
+    /* A cross-agent operation ends in the asking flow's reply clock, as a post's notice does (engine_notice_clock):
+       the zone places the question's due point on the performer's line from it and strips it before routing. */
+    if (remote_op_names_operation(op)) {
+        char clock[ENGINE_CLOCK_TOKEN_CAP];
+        char *timed;
+
+        engine_notice_clock(clock);
+        timed = reclaim_malloc(strlen(op) + strlen(clock) + 2);
+        CHECK(timed != NULL, "engine: OOM stating a cross-agent operation's asking moment");
+        sprintf(timed, "%s\t%s", op, clock);
+        pending_set(e, PEND_OP, JS_NewString(ctx, timed));
+        free(timed);
+    } else {
+        pending_set(e, PEND_OP, JS_NewString(ctx, op));
+    }
     /* Which document asked: the realm the operation was entered with. The trusted zone judges the request
        against that document's record (engine_host_requests). */
     pending_set_int(e, PEND_DOC, (int)document_environment_doc(ctx));
@@ -4239,13 +4253,13 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
 
 /* ---- Asked to perform one: the half with an answer --------------------------------------------------- */
 
-/* The unstarted-operation FIFO (flow.h's perform_q): a JS Array of immutable [record, token] Arrays. Three
+/* The unstarted-operation FIFO (flow.h's perform_q): a JS Array of immutable [record, token, due] Arrays. Three
  * operations only, since an entry is never edited after its push: append at arrival, take from the front at the
  * start, and give a fork's arm its own Array naming the same entries. Every mutation runs inside
  * cow_engine_write_begin/end for pending.h's reason: this is the scheduler's record about a flow, the host
  * writes it outside any flow's delta (engine_perform walks every flow), and a delta that captured it would
  * truncate an entry away when a sibling switched in. */
-static void perform_q_push(JSContext *ctx, Flow *f, const char *record, const char *token) {
+static void perform_q_push(JSContext *ctx, Flow *f, const char *record, const char *token, int64_t due) {
     const int at = flow_perform_pending(f);
     JSValue e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e), "engine: OOM allocating a cross-agent operation record — a dropped record is a "
@@ -4253,6 +4267,7 @@ static void perform_q_push(JSContext *ctx, Flow *f, const char *record, const ch
     cow_engine_write_begin();
     JS_SetPropertyUint32(ctx, e, 0, JS_NewString(ctx, record));
     JS_SetPropertyUint32(ctx, e, 1, JS_NewString(ctx, token));
+    JS_SetPropertyUint32(ctx, e, 2, JS_NewInt64(ctx, due));
     if (!JS_IsObject(f->perform_q)) {
         JS_FreeValue(ctx, f->perform_q);
         f->perform_q = JS_NewArray(ctx);
@@ -4303,6 +4318,23 @@ static JSValue perform_q_fork(JSContext *ctx, const Flow *parent) {
 }
 
 static int64_t join_point(const Flow *f);
+
+/* The queue head's due point on `f`'s reply clock (engine_perform), or INT64_MAX for an empty queue or a held
+   replay's arm, which takes a question where its frozen path did, as it delivers a routed record. */
+static int64_t perform_head_due(const Flow *f)
+{
+    JSValue e, dv;
+    int64_t due;
+
+    if (flow_perform_pending(f) == 0 || f->hold_on) return INT64_MAX;
+    e = JS_GetPropertyUint32(pending_ctx(), f->perform_q, 0);
+    dv = JS_GetPropertyUint32(pending_ctx(), e, 2);
+    DCHECK(JS_IsNumber(dv), "a queued cross-agent operation carries no due point — perform_q_push writes one");
+    CHECK(JS_ToInt64(pending_ctx(), &due, dv) == 0, "engine: a queued operation's due point could not be read");
+    JS_FreeValue(pending_ctx(), dv);
+    JS_FreeValue(pending_ctx(), e);
+    return due;
+}
 
 /* The arrival slot an operation's take lands in (decide_arrival_landed), keyed by its record's text: the member
    named by what it asks, never by a token, a position or its ordinal among the takes. */
@@ -4505,8 +4537,22 @@ static int flow_perform_clock_owed(const Flow *f)
     return at > engine_reply_clock(f) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
            (!flow_deliver_pending(f) || f->hold_on || flow_deliver_due(f, 0) > at) &&
-           (join_point(f) < 0 || join_point(f) > at) &&
+           (join_point(f) < 0 || join_point(f) > at) && perform_head_due(f) > at &&
            !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
+}
+
+/* Whether the queue's first operation waits for `f`'s clock alone: its due point lies ahead of the clock and of
+   every other due point, and no owed operation of the replay comes first. A rebuild's prefix takes nothing
+   fresh, since its path is the recorded one. */
+static int flow_perform_head_clock_owed(const Flow *f)
+{
+    int64_t at = perform_head_due(f);
+
+    return at != INT64_MAX && at > engine_reply_clock(f) && !flow_in_prefix(f) &&
+           (f->op_done >= f->op_log_n || f->op_at[f->op_done] > at) &&
+           (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
+           (!flow_deliver_pending(f) || f->hold_on || flow_deliver_due(f, 0) > at) &&
+           (join_point(f) < 0 || join_point(f) > at);
 }
 
 static int join_owed(const Flow *f, uint32_t doc);
@@ -4533,7 +4579,7 @@ static int flow_perform_due(JSContext *ctx, const Flow *f)
     if (f->op_done < f->op_log_n)
         return engine_reply_clock(f) >= f->op_at[f->op_done] &&
                !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
-    if (flow_perform_pending(f) == 0) return 0;
+    if (flow_perform_pending(f) == 0 || (!f->hold_on && perform_head_due(f) > engine_reply_clock(f))) return 0;
     e = JS_GetPropertyUint32(ctx, f->perform_q, 0);
     rv = JS_GetPropertyUint32(ctx, e, 0);
     record = JS_ToCString(ctx, rv);
@@ -4653,7 +4699,7 @@ void engine_perform_census(long *asks, long *attached, long *inherited)
     *asks = g_perform_asks; *attached = g_perform_attached; *inherited = g_perform_inherited;
 }
 
-void engine_perform(JSContext *ctx, const char *token, const char *record)
+void engine_perform(JSContext *ctx, const char *token, const char *record, int64_t due)
 {
     RemoteOp *op;
     char *addressee = NULL;
@@ -4756,7 +4802,7 @@ void engine_perform(JSContext *ctx, const char *token, const char *record)
            handed back is that take's, not a new question, and a re-ask of one it held queued is queued again. */
         if (!perform_log_attach(f, record, token)) {
             if (reask && !perform_back_take(f, record)) continue;
-            perform_q_push(ctx, f, record, token);
+            perform_q_push(ctx, f, record, token, due);
         }
         g_perform_attached++;
         /* A held snapshot never runs a program, so the question waits on its queue for the arms forked off it
@@ -14493,6 +14539,14 @@ static int flow_step(JSContext *ctx, Flow *f) {
                        "the replay stands at a boundary with less run than its path had when it took the question");
                 engine_reply_wait(f, f->op_at[f->op_done] - engine_reply_clock(f));
                 g_step_unit = STEP_UNIT_OPERATION_CLOCK_MOVE;
+                return 0;
+            }
+            /* A peer's operation due ahead of the clock and of every other due point, and nothing else to run: the
+               flow waits for the question as for a routed record, its clock moving to the due point, after which
+               the operation rung takes it (flow_perform_due). */
+            else if (flow_perform_head_clock_owed(f)) {
+                engine_reply_wait(f, perform_head_due(f) - engine_reply_clock(f));
+                g_step_unit = STEP_UNIT_OPERATION_DUE_CLOCK_MOVE;
                 return 0;
             }
             /* A join due ahead of the clock and of every other due point, and nothing else to run: the flow waits

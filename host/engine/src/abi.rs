@@ -48,7 +48,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_host_answer", "(i32,i64,i32,i64,i32)"),
     ("qjs_route", "(i64,i64,i64)"),
     ("qjs_world_gone", "(i64)"),
-    ("qjs_perform", "(i64,i64)"),
+    ("qjs_perform", "(i64,i64,i64)"),
     ("qjs_host_answer_remote", "i32(i32,i64,i64,i64)"),
     ("qjs_host_answers_exhausted", "(i32)"),
     ("qjs_result", "i64()"),
@@ -487,9 +487,10 @@ impl EngineInstance {
         self.release_args(&a);
     }
 
-    /// qjs_perform: the cross-agent operation `record` asked of this instance under the zone's `token`.
-    pub fn qjs_perform(&mut self, token: &[u8], record: &[u8]) {
-        let a = [self.str_arg(token), self.str_arg(record)];
+    /// qjs_perform: the cross-agent operation `record` asked of this instance under the zone's `token`, due at the
+    /// decimal `due` on this instance's reply clocks.
+    pub fn qjs_perform(&mut self, token: &[u8], record: &[u8], due: &[u8]) {
+        let a = [self.str_arg(token), self.str_arg(record), self.str_arg(due)];
         self.call("qjs_perform", &a, &mut []);
         self.release_args(&a);
     }

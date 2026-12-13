@@ -197,6 +197,8 @@
     X(ROUTED_CLOCK_MOVE,  "move-to-a-routed-record-due-point", BELOW)             \
     /* an idle flow's reply clock moves to the point its replay owes an operation at */ \
     X(OPERATION_CLOCK_MOVE, "move-to-an-owed-operation-take-point", BELOW)        \
+    /* an idle flow's reply clock moves to a peer operation's due point          */ \
+    X(OPERATION_DUE_CLOCK_MOVE, "move-to-an-operation-due-point", BELOW)          \
     /* an idle flow's reply clock moves to the point its replay owes a join at   */ \
     X(JOIN_CLOCK_MOVE,    "move-to-an-owed-join-take-point", BELOW)               \
     /* an answer the pass's own rungs made due, landed above the clock         */ \

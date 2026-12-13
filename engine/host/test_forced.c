@@ -11591,21 +11591,20 @@ static int hostreq_answer_all(JSContext *ctx)
                 /* THE PEER'S HALF of §7.2.5.1's cross-instance [[Get]]. A real host routes this to the
                    instance holding that document and answers under the named world; this fixture stands in for
                    that peer exactly as it stands in for the network, so the SUSPEND/RESUME path is exercised
-                   end to end without a second instance. The member is the last tab-separated field.
-                   IT IS STILL THE LAST ONE AFTER THE ADDRESSEE LANDED, which is why this arm did not move: a
-                   `windowproxy.get` is `<verb> <doc> <world> <addressee> <member>` and the pin went in at
-                   index 3, ahead of every operand, so the scan back from this record's end finds the member
-                   exactly as it did. That is a property of THIS verb and not of the grammar — `object.apply`
-                   ends in a variadic argument list — and it is the reason this reader survives a change the
-                   writer beside it had to make. */
+                   end to end without a second instance. The member is the field before the asking clock,
+                   which ends every listed operation (engine.c's host_request_ask): a `windowproxy.get` is
+                   `<verb> <doc> <world> <marks> <addressee> <member>` and nothing follows the member, which is a
+                   property of THIS verb (`object.apply` ends in a variadic argument list). */
                 /* BOUNDED TO THIS RECORD. The joined buffer is `id<TAB>asker<TAB>op<NL>` repeated, so it is NOT
                    NUL-terminated at the newline — an strrchr from the op start finds the last tab in every
                    record that follows, and the member read was a field of some later request. Scan back from
                    this record's end instead. */
-                const char *last = end;
+                const char *last = end, *mend;
                 size_t mlen;
                 while (last > tab && last[-1] != '\t') last--;
-                mlen = (size_t)(end - last);
+                mend = last - 1;
+                for (last = mend; last > tab && last[-1] != '\t'; ) last--;
+                mlen = (size_t)(mend - last);
                 v = (mlen == 6 && !memcmp(last, "closed", 6)) ? JS_FALSE
                   : (mlen == 6 && !memcmp(last, "length", 6)) ? JS_NewInt32(ctx, 0)
                                                               : JS_NULL;
@@ -44476,7 +44475,7 @@ static void fixture_ask_remote_op(JSContext *ctx) {
     /* THE TOKEN IS THE TRUSTED ZONE'S NAME and this fixture is standing in for the zone, so it mints one. It is
        the thing that may never enter a recipe (solver/engine.h), which is the whole reason the park hands the
        question back instead of carrying it. */
-    engine_perform(ctx, "tf-remoteop", rec);
+    engine_perform(ctx, "tf-remoteop", rec, 0);
 }
 
 /* THE MOMENT IS THE WHOLE PREDICATE, and the second conjunct that stood beside it is deleted rather than
@@ -57295,6 +57294,7 @@ static int abi_pay(void)
                instance and which request the answer belongs to, which the asking flow's own id cannot, since
                two peers may hold the same number. */
             const char *token = abi_take(&p, "rendezvous token");
+            const char *due = abi_take(&p, "due point");
             char *rec_f = abi_take(&p, "cross-agent operation");
             size_t rn = 0;
             char *op;
@@ -57308,7 +57308,7 @@ static int abi_pay(void)
             DCHECK(rn == strlen(op),
                    "a cross-agent operation carries a NUL — it reaches the ABI as a C string, so everything "
                    "past that byte is an operand the asking instance wrote and this engine will never see");
-            qjs_perform(token, op);
+            qjs_perform(token, op, due);
             free(op);
             paid++;
         } else if (!strcmp(verb, "remote")) {

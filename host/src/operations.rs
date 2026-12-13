@@ -142,6 +142,8 @@ pub struct Handed {
     pub answerer: Answerer,
     /// The performing timelines that have answered, by world: one timeline answers one question once.
     pub by: Vec<String>,
+    /// The asking flow's reply clock (solver/engine.h's engine_notice_clock), which places a re-ask's due point.
+    pub clock: u64,
 }
 
 #[derive(Default)]
@@ -254,6 +256,7 @@ mod tests {
             performer: InstanceId(2),
             answerer: Answerer::Person,
             by: Vec::new(),
+            clock: 0,
         };
         let mut t = Table::default();
         let token = Table::token(InstanceId(1), 1);

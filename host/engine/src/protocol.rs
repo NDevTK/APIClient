@@ -132,10 +132,12 @@ pub enum Call {
     /// qjs_world_gone: a world another instance finished with (world_serialize's grammar).
     WorldGone(Vec<u8>),
     /// qjs_perform: a cross-agent operation another instance asked of a document of this one, verbatim
-    /// (remote_op.h's record), under the zone's rendezvous token.
+    /// (remote_op.h's record), under the zone's rendezvous token, due at `due` on this instance's reply clocks as
+    /// a Route is.
     Perform {
         token: Vec<u8>,
         record: Vec<u8>,
+        due: i64,
     },
     /// qjs_host_answer_remote: a completion a peer's timeline `world` (with its marks) produced for this
     /// instance's rendezvous `req`, in remote_object.c's grammar; answered by whether a flow took it.
@@ -956,10 +958,11 @@ impl Call {
                 w.bytes(world);
                 w.frame()
             }
-            Call::Perform { token, record } => {
+            Call::Perform { token, record, due } => {
                 let mut w = Writer::new(PERFORM);
                 w.bytes(token);
                 w.bytes(record);
+                w.u64(*due as u64);
                 w.frame()
             }
             Call::HostAnswerRemote {
@@ -1175,6 +1178,7 @@ impl Call {
             PERFORM => Call::Perform {
                 token: r.bytes()?,
                 record: r.bytes()?,
+                due: r.u64()? as i64,
             },
             HOST_ANSWER_REMOTE => Call::HostAnswerRemote {
                 req: r.req()?,
@@ -1517,6 +1521,7 @@ mod tests {
             Call::Perform {
                 token: b"2#7".to_vec(),
                 record: b"windowproxy.get\td2\td1:3\tforced=0\t-\tlength".to_vec(),
+                due: -3,
             },
             Call::HostAnswerRemote {
                 req: 7,

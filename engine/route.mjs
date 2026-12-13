@@ -504,7 +504,10 @@ async function service(e) {
     if (t2 <= t1 + 1)
       fail(`a host request line is not \`id<TAB>asker<TAB>op\`: ${l} — engine_host_requests names the asking ` +
            'document on every record');
-    const id = +l.slice(0, t1), op = l.slice(t2 + 1);
+    /* A cross-agent operation's listing ends in the asking flow's clock (engine.c's host_request_ask), which this
+       driver does not place on the performer's path: each is performed due at 0, as each post is routed. */
+    const listed = l.slice(t2 + 1), timed = listed.startsWith('windowproxy.') || listed.startsWith('object.');
+    const id = +l.slice(0, t1), op = timed ? listed.slice(0, listed.lastIndexOf('\t')) : listed;
     /* A CROSS-AGENT OPERATION IS RECORDED THE FIRST TIME IT IS ASKED and never answered here, because there is
        nothing in the ABI to ask the peer WITH. It is not skipped silently: leaving it out of the accounting is
        how a seam whose read half has never run reports OK. */
@@ -546,7 +549,7 @@ async function service(e) {
       /* THE PEER IS ASKED, AND NOTHING IS ANSWERED INSIDE THAT CALL. It answers by RUNNING A PROGRAM — the IDL
          getter HTML §7.2.1.3.4 CrossOriginGetOwnPropertyHelper ( O, P ) reaches the member through, as a flow
          on its own frontier — once per timeline, on later rounds, through its notices (relayAnswer). */
-      holder.M.ccall('qjs_perform', 'void', ['number','number'], [holder.cs(key), holder.cs(op)]);
+      holder.M.ccall('qjs_perform', 'void', ['number','number','number'], [holder.cs(key), holder.cs(op), holder.cs('0')]);
       continue;
     }
     console.log(`  [${e.docId}] request: ${op.slice(0, 90)}`);
@@ -1174,7 +1177,8 @@ if (process.argv[2] === 'park-probe') {
   if (!sample) fail('park-probe: no read in this drive was held by the peer, so there is no record to park it on');
   console.log(`\npark-probe (variant A): routing a record to [${peer.tag}] and parking it WITHOUT a step`);
   console.log(`  record: ${sample.op}`);
-  peer.M.ccall('qjs_perform', 'void', ['number','number'], [peer.cs('park-probe'), peer.cs(sample.op)]);
+  peer.M.ccall('qjs_perform', 'void', ['number','number','number'],
+               [peer.cs('park-probe'), peer.cs(sample.op), peer.cs('0')]);
   /* NOT PUMPED. The record is in `perform_q` and no flow has stepped it, which is disjunct (1) exactly. */
   peer.M.ccall('qjs_request_park', 'void', [], []);
   const st = await peer.M.ccall('qjs_step', 'number', [], [], { async: true });

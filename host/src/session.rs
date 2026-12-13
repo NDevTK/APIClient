@@ -14,10 +14,12 @@
 //! recorded when the auxiliary navigable was opened (`navigable.open`), never the one the engine claims.
 
 //!
-//! Named residual. Not covered: the cluster's timeline for records other than posts (`world.gone`, a join and
-//! an operation and its answers are written before the receiver's next step, at no due point). Next diff: a due
-//! point on the cluster's line, PEER_RECORD_LATENCY_WORK after the sender's clock, for every record. Its absence shows as an operation's answer landing in
-//! the asker before a reply that arrived earlier on the cluster's line.
+//! Named residual. Not covered: the cluster's timeline for records other than posts and operations (`world.gone`,
+//! a join and an operation's answers are written before the receiver's next step, at no due point), and a record
+//! reaching a receiver already past its due point, which takes it late. Next diffs: a due point on the cluster's
+//! line, PEER_RECORD_LATENCY_WORK after the sender's clock, for every record, then a record past due taken by the
+//! receiver re-executed to its due point. Its absence shows as an operation's answer landing in the asker before a
+//! reply that arrived earlier on the cluster's line.
 //!
 //! Novelty against the product: each instance reports to the record store in its stamp's partition. It is
 //! handed the partition's identities before its document is parsed and before each step, and what it filed
@@ -163,10 +165,11 @@ enum Delivery {
         due: i64,
     },
     WorldGone(String),
-    /// A cross-agent operation the zone hands this instance to perform (qjs_perform).
+    /// A cross-agent operation the zone hands this instance to perform (qjs_perform), due as a Route is.
     Perform {
         token: String,
         record: String,
+        due: i64,
     },
     /// A peer timeline's completion for this instance's rendezvous `req` (qjs_host_answer_remote).
     Answer {
@@ -1009,8 +1012,9 @@ pub fn refuse_unless(ok: bool, why: String) -> Result<(), EngineFailure> {
     if ok { Ok(()) } else { Err(EngineFailure(why)) }
 }
 
-/// A qjs_host_requests line split as `id<TAB>asker<TAB>op` when its op is a cross-agent operation, or None.
-fn operation_line(line: &str) -> Result<Option<(u32, &str, &str)>, EngineFailure> {
+/// A qjs_host_requests line split as `id<TAB>asker<TAB>op<TAB>clock` when its op is a cross-agent operation, with
+/// the asking flow's reply clock (engine.c's host_request_ask) taken off the record, or None.
+fn operation_line(line: &str) -> Result<Option<(u32, &str, &str, u64)>, EngineFailure> {
     let mut f = line.splitn(3, '\t');
     let (Some(id), Some(asker), Some(op)) = (f.next(), f.next(), f.next()) else {
         return Err(EngineFailure(format!(
@@ -1025,7 +1029,15 @@ fn operation_line(line: &str) -> Result<Option<(u32, &str, &str)>, EngineFailure
         .ok()
         .filter(|&r| r != 0)
         .ok_or_else(|| EngineFailure(format!("a host request names the id `{id}`")))?;
-    Ok(Some((req, asker, op)))
+    let Some((op, clock)) = op
+        .rsplit_once('\t')
+        .and_then(|(o, c)| Some((o, notice::clock_of(c)?)))
+    else {
+        return Err(EngineFailure(format!(
+            "a cross-agent operation's host request does not end in its asking clock: {line:?}"
+        )));
+    };
+    Ok(Some((req, asker, op, clock)))
 }
 
 /// The test_forced.c abi_main order (init, load to completion, the peer reference and arrival, begin), with the
@@ -2978,9 +2990,10 @@ impl Session {
                         .qjs_route(record.as_bytes(), stamp.as_bytes(), due)?
                 }
                 Delivery::WorldGone(world) => me.process.qjs_world_gone(world.as_bytes())?,
-                Delivery::Perform { token, record } => me
-                    .process
-                    .qjs_perform(token.as_bytes(), record.as_bytes())?,
+                Delivery::Perform { token, record, due } => {
+                    me.process
+                        .qjs_perform(token.as_bytes(), record.as_bytes(), due)?
+                }
                 Delivery::Answer {
                     req,
                     world,
@@ -3183,8 +3196,8 @@ impl Session {
         let mut lines: Vec<&str> = asked.split('\n').filter(|l| !l.is_empty()).collect();
         lines.sort_by_key(|l| l.split('\t').next().and_then(|id| id.parse::<u32>().ok()));
         for line in lines {
-            if let Some((req, asker, op)) = operation_line(line)? {
-                answered |= self.ask_operation(i, req, asker, op)?;
+            if let Some((req, asker, op, clock)) = operation_line(line)? {
+                answered |= self.ask_operation(i, req, asker, op, clock)?;
                 continue;
             }
             let split = requests::split_line(line)?;
@@ -3401,7 +3414,7 @@ impl Session {
                     return Ok(());
                 }
                 // The asker answers for its own ask: a failure there is its, never the retracting instance's.
-                if let Err(f) = self.ask_operation(a, h.req, &h.asker_doc, &h.record) {
+                if let Err(f) = self.ask_operation(a, h.req, &h.asker_doc, &h.record, h.clock) {
                     self.fail_instance(a, f);
                 }
                 Ok(())
@@ -3620,6 +3633,7 @@ impl Session {
         req: u32,
         asker: &str,
         op: &str,
+        clock: u64,
     ) -> Result<bool, EngineFailure> {
         let from = self.instances[i].id;
         // The asking instance lists an operation every step until a peer timeline answers it; the zone already
@@ -3731,18 +3745,26 @@ impl Session {
                 performer: to,
                 answerer: d.answerer,
                 by: Vec::new(),
+                clock,
             },
         );
+        // Due a latency after the asking flow's point on the cluster's line, as a routed record is (route).
+        let due = i128::from(self.instances[i].path_origin)
+            + i128::from(clock)
+            + i128::from(PEER_RECORD_LATENCY_WORK)
+            - i128::from(self.instances[t].path_origin);
+        let due = i64::try_from(due).expect("a due point on the cluster's line fits i64");
         eprintln!(
             "[host] @PERFORM {}",
             serde_json::json!({"from": from.0, "to": to.0, "token": token, "verb": o.verb, "target": o.target,
-                               "world": o.world})
+                               "world": o.world, "due": due})
         );
         self.deliver(
             to,
             Delivery::Perform {
                 token,
                 record: op.to_owned(),
+                due,
             },
         );
         Ok(false)

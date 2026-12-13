@@ -658,11 +658,18 @@ impl EngineProcess {
         self.unit_call(Call::WorldGone(world.to_vec()))
     }
 
-    /// qjs_perform: the cross-agent operation `record` another instance asked of this one, under `token`.
-    pub fn qjs_perform(&mut self, token: &[u8], record: &[u8]) -> Result<(), EngineFailure> {
+    /// qjs_perform: the cross-agent operation `record` another instance asked of this one, under `token`, due at
+    /// `due` on this instance's reply clocks.
+    pub fn qjs_perform(
+        &mut self,
+        token: &[u8],
+        record: &[u8],
+        due: i64,
+    ) -> Result<(), EngineFailure> {
         self.unit_call(Call::Perform {
             token: token.to_vec(),
             record: record.to_vec(),
+            due,
         })
     }
 

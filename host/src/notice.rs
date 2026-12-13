@@ -340,7 +340,7 @@ fn pinned_of(w: &str) -> Option<Pinned> {
 }
 
 /// solver/engine.h's engine_notice_clock: a decimal count with no leading zero.
-fn clock_of(w: &str) -> Option<u64> {
+pub(crate) fn clock_of(w: &str) -> Option<u64> {
     (!w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()) && (w == "0" || !w.starts_with('0')))
         .then(|| w.parse().ok())
         .flatten()

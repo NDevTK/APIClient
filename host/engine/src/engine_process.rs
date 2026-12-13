@@ -275,8 +275,8 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_world_gone(&world);
             Event::Unit
         }
-        Call::Perform { token, record } => {
-            inst.qjs_perform(&token, &record);
+        Call::Perform { token, record, due } => {
+            inst.qjs_perform(&token, &record, due.to_string().as_bytes());
             Event::Unit
         }
         Call::HostAnswerRemote {

@@ -749,8 +749,10 @@ int engine_process_main(void)
         case K_LEVEL1_ACCOUNT: answer_string(qjs_level1_account(), "qjs_level1_account"); break;
         case K_PERFORM: {
             char *token = take_str(&c, "rendezvous token"), *record = take_str(&c, "operation record");
+            char due[24];
 
-            qjs_perform(token, record);
+            snprintf(due, sizeof due, "%lld", (long long)(int64_t)take_u64(&c, "due point"));
+            qjs_perform(token, record, due);
             answer_unit();
             break;
         }
