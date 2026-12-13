@@ -456,8 +456,9 @@ static void bt_require_in_sequence(lxb_dom_element_t *box, BoxTreeChild child)
         return;
     }
     APICLIENT_UNPRICED_BLOCK { member = bt_in_sequence(box, child); }
+    /* An anonymous table is a generated member, so the part test reads its run's first part. */
     if (box_tree_child_is_table(child))
-        DCHECKF(bt_generates_tables_in(box) && bt_is_table_part(child),
+        DCHECKF(bt_generates_tables_in(box) && bt_is_table_part(box_tree_child_of_node(child.node)),
                 "%s, stepped as a child of %s: an anonymous table this sequence does not yield. CSS 2.1 §17.2.1's "
                 "third stage generates one around a run of cells and proper table children of a box that is not "
                 "a tabular container", bt_subject(child, nbuf, sizeof nbuf), box_subject(box, bbuf, sizeof bbuf));
