@@ -42,7 +42,9 @@ static const char HTML_ABSENTARM[] =
     "fetch('/api/abssumx?n=' + (0 + absS) + '&t=' + ('0' + absS) + '&k=' + tfSumHole);"
     "</script>"
     /* One iterator per sequence whose first `done` is an unknown: a spread, for-of, for-await and Promise.all
-       each count the values they took, so each forks §7.4.7 IteratorComplete's ToBoolean. */
+       each count the values they took, so each forks §7.4.7 IteratorComplete's ToBoolean; a `has` and a `set`
+       trap returning an unknown fork §10.5.7 [[HasProperty]] ( propertyKey ) step 7 and §10.5.9 [[Set]]
+       ( propertyKey, value, receiver ) step 7 the same way. */
     "<script>"
     "function dnIt(d) { var n = 0; return { [Symbol.iterator]() { return this; },"
     " next() { return n++ ? { done: true } : { done: d, value: 1 }; } }; }"
@@ -51,6 +53,8 @@ static const char HTML_ABSENTARM[] =
     "(async function () { var c = 0; for await (var x of dnIt(window.__tfDnAwait)) c++;"
     " fetch('/api/dnawait?c=' + c); })();"
     "Promise.all(dnIt(window.__tfDnAll)).then(function (v) { fetch('/api/dnall?c=' + v.length); });"
+    "fetch('/api/dnhas?c=' + ('k' in new Proxy({}, { has: function () { return window.__tfDnHas; } })));"
+    "fetch('/api/dnset?c=' + Reflect.set(new Proxy({}, { set: function () { return window.__tfDnSet; } }), 'k', 1));"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

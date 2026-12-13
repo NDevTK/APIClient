@@ -24276,6 +24276,13 @@ TF_UNIT void probes_absentarm(const char *js, Probe *tab, int *n) {
                  "a sequence over an iterator with an unknown `done` did not count both 0 and 1 values, so its "
                  "ToBoolean of `done` did not fork");
     }
+    static const char *const dn_traps[] = { "/api/dnhas", "/api/dnset" };
+
+    for (size_t k = 0; k < COUNTOF(dn_traps); k++)
+        fold_row(&dndone_tt, &dndone_why,
+                 param_value_is(js, dn_traps[k], "c", "true") && param_value_is(js, dn_traps[k], "c", "false"),
+                 "a Proxy trap returning an unknown did not answer both true and false, so the ToBoolean of its "
+                 "result did not fork");
     const Probe rows[] = {
         { "absent-done", dndone_tt, "__tfDnFor", SESS_EXPLORE, dndone_why },
         { "absent-arm", absarm_tt, "__tfAbsentGate", SESS_EXPLORE, absarm_why },

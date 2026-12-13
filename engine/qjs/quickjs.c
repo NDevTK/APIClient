@@ -22750,7 +22750,9 @@ typedef struct ContRecFieldsVisit {
     F(POD, uint8_t, no_throw)                                                                                  \
     F(DESC_OUT, JSDescFacts *, desc_out)                                                                       \
     F(POD, uint8_t, nargs)                                                                                     \
-    F(OWN_ARRAY, 6, cb)
+    F(OWN_ARRAY, 6, cb)                                                                                        \
+    F(OWN_LIST, ask_n, ask)           /* [this, the realm's ToBoolean asker, the trap's unknown result] */     \
+    F(POD, int, ask_n)
 CONT_RECORD_DEFINE(JSGetProp, js_getprop, JS_GETPROP_FIELDS)
 #define GP_GET 0
 #define GP_HAS 1
@@ -40857,6 +40859,24 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JUMP(do_getprop_deliver);
                 }
                 if (0) {
+/* §7.1.2 ToBoolean of a trap's result that is unknown input: the result moves into the record's `ask` and the
+   realm's asker is called from there with this record as its outer, so its Boolean re-enters do_getprop_deliver
+   in the trap result's place and the flow forks at the asker. */
+#define GETPROP_TOBOOL_ASK()                                                                                   \
+    do {                                                                                                       \
+        if (js_tobool_ask_list(ctx, &gp->ask, &gp->ask_n, ret_val) < 0) {                                      \
+            ret_val = JS_EXCEPTION;                                                                            \
+            js_getprop_free(ctx, gp);                                                                          \
+            ir.gp_outer = gouter; ir.gp_outer_kind = gouter_kind;                                              \
+            JUMP(getprop_throw);                                                                               \
+        }                                                                                                      \
+        ret_val = JS_UNDEFINED;                                                                                \
+        ir.cont_st = NULL;                                                                                     \
+        ir.call_argv = (JSValueConst *)&gp->ask[2]; ir.call_argc = 1;                                          \
+        ir.tramp_first = -2; ir.tramp_is_tail = 0;                                                             \
+        ir.cd_outer = gp; ir.cd_outer_kind = CONT_GETPROP;                                                     \
+        JUMP(do_cont_dispatch);                                                                                \
+    } while (0)
                 do_getprop_deliver: ;
                     /* THE ONE completion of a keyed property OPERATION — reached from every frame kind the trap or
                        accessor can have: a returned heap frame, and a callee with no frame at all (a C, bound,
@@ -40869,6 +40889,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        operand, which then read a garbage callee. */
                     JSGetProp *gp = ir.cont_st;
                     JSValue *gcargv = sp - ir.call_pop;
+                    /* A held ToBoolean ask (GETPROP_TOBOOL_ASK) is spent: `ret_val` is its Boolean, which is
+                       ToBoolean of the trap's result and so stands in for it, or the asker's throw. */
+                    if (gp->ask) {
+                        DCHECK(JS_IsBool(ret_val) || JS_IsException(ret_val),
+                               "a keyed operation's ToBoolean ask was answered with something not a Boolean");
+                        free_arg_list(ctx, gp->ask, gp->ask_n);
+                        gp->ask = NULL; gp->ask_n = 0;
+                    }
                     DCHECK(ir.call_pop >= ir.call_first_r, "a property-operation request records operands ending below where they start");
                     for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, gcargv[i]);
                     sp += ir.call_first_r - ir.call_pop;
@@ -41247,6 +41275,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                 ret_val = JS_EXCEPTION;
                             }
                         } else {
+                            if (js_value_is_concolic(ret_val)) GETPROP_TOBOOL_ASK();
                             tres6 = JS_ToBoolFree(ctx, ret_val);
                             ret_val = JS_UNDEFINED;
                             /* 10.5.2 step 8 / 10.5.4 step 8: a false trap result is the answer, and neither
@@ -41289,7 +41318,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* the trap's boolean, and then 10.5.7 step 9 / 10.5.10 steps 9-12 against the TARGET —
                            its descriptor bits and its extensibility, both internal methods, which the C forms
                            read directly. The machine below issues them. */
-                        int tb = JS_ToBoolFree(ctx, ret_val);
+                        int tb;
+                        if (js_value_is_concolic(ret_val)) GETPROP_TOBOOL_ASK();
+                        tb = JS_ToBoolFree(ctx, ret_val);
                         ret_val = JS_UNDEFINED;
                         if (JS_IsUndefined(gp->target)) {
                             /* a class's step [[GetOwnProperty]] answered: no trap, so no target to check */
@@ -41335,6 +41366,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                "a setter-body [[Set]]/[[Get]] has no target and no invariant — it must not reach "
                                "the machine");
                         if (op7 != GP_GET) {
+                            if (js_value_is_concolic(ret_val)) GETPROP_TOBOOL_ASK();
                             tb7 = JS_ToBoolFree(ctx, ret_val);
                             ret_val = JS_UNDEFINED;
                             if (!tb7) {
