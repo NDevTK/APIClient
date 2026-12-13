@@ -103,6 +103,12 @@ BoxTreeChild box_tree_table_first_child(BoxTreeChild table);
 /* The anonymous table member of `box`'s sequence whose run holds `part`, a 'table-cell' or proper table child
    whose box parent is `box`, a box the third stage generates anonymous tables in. */
 BoxTreeChild box_tree_table_holding(lxb_dom_element_t *box, lxb_dom_node_t *part);
+
+/* The member of its box parent's sequence that position node `n` names: the anonymous table whose run opens at
+   `n` where `n` is a cell or proper table child of a box the third stage generates anonymous tables in, else
+   the source-document member `n`. A walk that records a member by its node (a block-level box, a run bound)
+   recovers it here; a part inside a run past its first names no member and is refused. */
+BoxTreeChild box_tree_member_at(lxb_dom_node_t *n);
 BoxTreeChild box_tree_table_next_sibling(lxb_dom_element_t *box, BoxTreeChild table, BoxTreeChild child);
 
 /* The characters of `e`'s text sequence (`box_tree_child_is_text`), borrowed for the life of the current layout

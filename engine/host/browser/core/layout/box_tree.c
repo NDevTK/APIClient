@@ -356,6 +356,23 @@ BoxTreeChild box_tree_table_holding(lxb_dom_element_t *box, lxb_dom_node_t *part
     return bt_table_ending_at(box, c);
 }
 
+BoxTreeChild box_tree_member_at(lxb_dom_node_t *n)
+{
+    BoxTreeChild c = box_tree_child_of_node(n), t;
+    lxb_dom_element_t *box;
+    char nbuf[200];
+
+    DCHECK(n != NULL, "a box-tree member was asked of no node");
+    box = box_tree_parent(c);
+    if (box == NULL || !bt_is_table_part(c) || !bt_generates_tables_in(box)) return c;
+    t = bt_table_ending_at(box, c);
+    DCHECKF(t.node == n,
+            "%s: a position recorded at a cell or proper table child past the first of its anonymous table's run; "
+            "the run is one member of its box's sequence, named by its first part", bt_subject(c, nbuf, sizeof nbuf));
+    (void) nbuf;
+    return t;
+}
+
 BoxTreeChild box_tree_table_first_child(BoxTreeChild table)
 {
     DCHECK(box_tree_child_is_table(table), "an anonymous table's members were asked of a member that is not one");
@@ -462,6 +479,11 @@ static void bt_require_in_sequence(lxb_dom_element_t *box, BoxTreeChild child)
                 "%s, stepped as a child of %s: an anonymous table this sequence does not yield. CSS 2.1 §17.2.1's "
                 "third stage generates one around a run of cells and proper table children of a box that is not "
                 "a tabular container", bt_subject(child, nbuf, sizeof nbuf), box_subject(box, bbuf, sizeof bbuf));
+    DCHECKF(box_tree_child_is_generated(child) || !bt_is_table_part(child) || !bt_generates_tables_in(box),
+            "%s, stepped as a child of %s: a cell or proper table child of a box CSS 2.1 §17.2.1's third "
+            "stage generates anonymous tables in is a member of its anonymous table's sequence, not of this "
+            "one. A walk holding the run's first part as a node recovers the member with "
+            "box_tree_member_at", bt_subject(child, nbuf, sizeof nbuf), box_subject(box, bbuf, sizeof bbuf));
     if (box_tree_child_is_text(child))
         DCHECKF(bt_has_text(lxb_dom_interface_element(child.node)),
                 "%s, stepped as a child of %s: a text sequence its element does not have; an input button's "
