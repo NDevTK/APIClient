@@ -1,9 +1,16 @@
 //! quiche/http2/hpack: HPACK (RFC 7541), the header compression of HTTP/2.
 
 pub mod decoder;
+pub mod hpack_constants;
+pub mod hpack_entry;
+pub mod hpack_static_table;
 pub mod http2_hpack_constants;
 pub mod huffman;
 pub mod varint;
 
+#[cfg(test)]
+mod hpack_entry_test;
+#[cfg(test)]
+mod hpack_static_table_test;
 #[cfg(test)]
 mod http2_hpack_constants_test;

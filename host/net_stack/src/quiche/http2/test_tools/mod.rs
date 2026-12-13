@@ -18,6 +18,7 @@ pub mod http2_structures_test_util;
 pub mod payload_decoder_base_test_util;
 pub mod quiche_test;
 pub mod random_decoder_test_base;
+pub mod random_util;
 pub mod verify_macros;
 
 mod hpack_block_builder_test;
