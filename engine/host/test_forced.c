@@ -35259,15 +35259,16 @@ TF_UNIT void probes_btnact(const char *js, Probe *tab, int *n) {
 
         fold_row(&tt, &w, !!strstr(js, "\"/api/bta-done"),
                  "NOT REACHED: there is no /api/bta-done record, so the page did not reach its timer");
-        static char other[512], msg[768];
-        if (param_values_other(js, "/api/bta-done", "submits", "bf1:bb1.bf2:bi2", other, sizeof other)) {
+        static char got[512], msg[768];
+        /* The page's own run is Chrome's: an orphan drive of the `submit` listener pushes its own entry in a
+           driven world, whose /api/bta-done is a separate record. */
+        if (!param_value_only_observed(js, "/api/bta-done", "submits", "bf1:bb1.bf2:bi2")) {
+            param_undriven_values(js, "/api/bta-done", "submits", got, sizeof got);
             snprintf(msg, sizeof msg,
-                     "the submit events are not Chrome's `bf1:bb1.bf2:bi2`, one per submit control with the control "
-                     "as submitter (it read `%s`)", other);
+                     "the page's own submit events are not Chrome's `bf1:bb1.bf2:bi2`, one per submit control with "
+                     "the control as submitter (its undriven records read `%s`)", got);
             fold_row(&tt, &w, 0, msg);
         }
-        fold_row(&tt, &w, param_value_only(js, "/api/bta-done", "submits", "bf1:bb1.bf2:bi2"),
-                 "no submit events string is Chrome's: one per submit control, with the control as submitter");
         fold_row(&tt, &w, !strstr(js, "\"/api/bta-link1") && !strstr(js, "\"/api/bta-link2"),
                  "a hyperlink around a submit control navigated as well as the form");
         rows[4] = (Probe){ "btnact-submits", tt, "/api/bta-done", SESS_EXPLORE, w };
@@ -35296,21 +35297,22 @@ TF_UNIT void probes_jsframe(const char *js, Probe *tab, int *n) {
    navigable, by Chrome's reading of §4.10.22.3's planned navigation. */
 TF_UNIT void probes_formsched(const char *js, Probe *tab, int *n) {
     static const char want[] = "fa=/fs1/b,fb=/fs2/c,fc=/fs2/d,fd=/fs3/loc";
-    static char other[512], msg[768];
+    static char got[512], msg[768];
     Probe rows[1];
     const char *w = NULL;
     int tt = 1;
 
     fold_row(&tt, &w, !!strstr(js, "\"/api/fs-done"),
              "NOT REACHED: there is no /api/fs-done record, so the frames did not each load once");
-    if (param_values_other(js, "/api/fs-done", "frames", want, other, sizeof other)) {
+    /* The page's own run is Chrome's; a driven `load` handler reports into its own world's record. */
+    if (!param_value_only_observed(js, "/api/fs-done", "frames", want)) {
+        param_undriven_values(js, "/api/fs-done", "frames", got, sizeof got);
         snprintf(msg, sizeof msg,
-                 "the frames' paths after one task's submissions are not Chrome's `%s` (it read `%s`): Chrome keeps "
-                 "one scheduled submission per target navigable and cancels it for a later cross-document "
-                 "navigation of that navigable", want, other);
+                 "the frames' paths after one task's submissions are not Chrome's `%s` (the undriven records read "
+                 "`%s`): Chrome keeps one scheduled submission per target navigable and cancels it for a later "
+                 "cross-document navigation of that navigable", want, got);
         fold_row(&tt, &w, 0, msg);
     }
-    fold_row(&tt, &w, param_value_only(js, "/api/fs-done", "frames", want), "no frame report is Chrome's");
     rows[0] = (Probe){ "formsched-frames", tt, "/api/fs-done", SESS_EXPLORE, w };
     probes_append(tab, n, rows, 1);
 }
