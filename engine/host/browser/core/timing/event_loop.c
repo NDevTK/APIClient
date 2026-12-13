@@ -830,6 +830,7 @@ void event_loop_advance_to(JSContext *ctx, JSValueConst when, JSValueConst due)
             int64_t work = llround((b - a) * EVENT_LOOP_WORK_PER_MS);
 
             if (work > 0) engine_reply_wait(flow_running(), work);
+            engine_task_begins(flow_running());
         } else {
             DFAIL("the event loop's clock jumped to or from a moment with no example, so the wait it stands in for "
                   "has no span the reply clock can move by; build the span from the deadline's domain");

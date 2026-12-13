@@ -195,8 +195,8 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    stand_digest, stand_moves, work_digest: the stand series, folded at every move to a different code site over
      the move's `framed_work` and the site (flow_stand_at), the move count, and the work series, folded at the
      same moves over `path_work` and `birth_share`, which frameless work or a birth on the move's other side moves.
-   reply_skip: the work an idle flow's reply clock moved to reach its next due point or an event loop deadline
-     (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight.
+   reply_skip: what an idle flow's reply clock moved to reach a due point or a deadline (engine.h's engine_reply_wait).
+   task_at: the reply clock where the member's current unit began (engine.h's engine_task_begins).
    birth_share: the births' share of collector work not yet a whole unit, in 1024ths (JS_FlowBirthShareRead).
    replies_taken: the replies taken (flow_deliver_one_reply), which name the arrival slots a replay takes them at.
    entries_pushed: register entries pushed (flow_entry_next); an ordinal names the arrival a deadline races.
@@ -204,7 +204,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
      generation a Document's style change event is current at (document_animations_style_stale). */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
-    X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, birth_share) X(uint32_t, replies_taken) \
+    X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
     X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) FLOW_REASK_COUNTERS(X)
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;

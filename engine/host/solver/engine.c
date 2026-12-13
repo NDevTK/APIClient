@@ -4347,6 +4347,16 @@ static int64_t perform_head_due(const Flow *f)
     return due;
 }
 
+/* The earliest due point among `f`'s queued peer operations and routed records, INT64_MAX for none. Both queues are
+   ordered by due point (flow_queue_insert_due), so each head is its queue's earliest. */
+static int64_t engine_peer_due_least(const Flow *f)
+{
+    int64_t least = perform_head_due(f);
+
+    if (flow_deliver_pending(f) && flow_deliver_due(f, 0) < least) least = flow_deliver_due(f, 0);
+    return least;
+}
+
 /* The arrival slot an operation's take lands in (decide_arrival_landed), keyed by its record's text: the member
    named by what it asks, never by a token, a position or its ordinal among the takes. */
 #define PERFORM_TAKEN "(a peer's cross-agent operation was taken — no predicate was asked)"
@@ -7192,6 +7202,13 @@ void engine_reply_wait(Flow *f, int64_t work) {
             "a reply clock was moved %lld units on a flow that is not running — a wait is the running flow's "
             "own, and a move of no work is a call that should not have been made", (long long)work);
     f->pc.reply_skip += work;
+}
+
+void engine_task_begins(Flow *f) {
+    DCHECK(f != NULL && f == flow_running() && g_in_step > 0,
+           "a unit was begun on a flow that is not stepping — a rung or the event loop's jump begins the running "
+           "flow's own");
+    f->pc.task_at = engine_reply_clock(f);
 }
 
 /* What the open step has retired with its compile and its delivery's composition left out: the path's coordinate. */
@@ -13917,8 +13934,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
             nu.arm != NEXT_COMPOSE_DELIVERY &&
             nu.arm != NEXT_LEAVE_SOURCE_CUT && nu.arm != NEXT_FORK_PEER_ANSWER && nu.arm != NEXT_LEAVE_STANDBY &&
             nu.arm != NEXT_FORK_DECLINED && nu.arm != NEXT_FORK_REPLY_SUCCESS && nu.arm != NEXT_HOST_BLOCKED &&
-            nu.arm != NEXT_AWAIT_PARSER_SCRIPT && nu.arm != NEXT_MODULE_LOAD)
+            nu.arm != NEXT_AWAIT_PARSER_SCRIPT && nu.arm != NEXT_MODULE_LOAD) {
             f->unit_seq = flow_work_seq_next();
+            engine_task_begins(f);
+        }
         /* One arm per distinct answer, before anything else this flow could do: everything else consumes what the
            arm is made of. The arm clones the frame this flow is suspended in, and the first resume below takes the
            answer off the register and leaves that call site; the flow is switched in, so its delta, DOM head and
@@ -19840,14 +19859,28 @@ static int engine_sched_slice(void) {
                "the frontier reported a stall while a member waits on nothing — every entry on its register is "
                "answered and delivered, so its mark was laid while it still had work");
         /* A peer's queued question or record is due at a point on the member's own clock, which its clock-move
-           rungs reach without the host, so a member holding one rests only on a reply the host still owes. */
-        DCHECKF(flow_held(flow_at(i)) || flow_cold(flow_at(i)) || pending_host_outstanding(flow_at(i)->pending) ||
-                    (flow_perform_pending(flow_at(i)) == 0 && flow_deliver_pending(flow_at(i)) == 0),
-                "the frontier reported a stall while a member holds %d queued peer operation(s) and %d routed "
-                "record(s) — their due points are on its own reply clock, so a rung that moves the clock to them "
-                "declined (flow_perform_head_clock_owed, the routed clock move) or the member was marked host-owed "
-                "after engine_perform cleared it",
-                flow_perform_pending(flow_at(i)), flow_deliver_pending(flow_at(i)));
+           rungs reach without the host, so a member holding one rests only inside a task (a synchronous ask) or on a
+           reply the host still owes. HTML §8.1.7.3 Processing model runs one task at a time, so it may hold one due
+           after its current task began; one due before was queued when step 2.1 chose that task, so a timeline
+           re-executed up to its due point owes it. */
+        {
+            const Flow *m = flow_at(i);
+            const int queued = flow_perform_pending(m) + flow_deliver_pending(m);
+            const int64_t least = engine_peer_due_least(m);
+
+            DCHECKF(flow_held(m) || flow_cold(m) || queued == 0 || flow_blocked(m) ||
+                        pending_host_outstanding(m->pending),
+                    "the frontier reported a stall while a member between tasks holds %d queued peer operation(s) "
+                    "and %d routed record(s) — their due points are on its own reply clock, so a rung that moves the "
+                    "clock to them declined (flow_perform_head_clock_owed, the routed clock move) or the member was "
+                    "marked host-owed after engine_perform cleared it",
+                    flow_perform_pending(m), flow_deliver_pending(m));
+            DCHECKF(flow_held(m) || flow_cold(m) || queued == 0 || least >= m->pc.task_at,
+                    "the frontier reported a stall while a member holds a peer arrival due at %lld, before its "
+                    "current task began at %lld (reply clock %lld) — build the timeline re-executed up to the due "
+                    "point that takes it there, placed when the arrival is queued past due",
+                    (long long)least, (long long)m->pc.task_at, (long long)engine_reply_clock(m));
+        }
     }
     /* STALLED, not exhausted: the run queue is empty but flows are parked on something only the host can supply.
        Asked before closing, so the session and every parked snapshot stay live and the host steps again once it

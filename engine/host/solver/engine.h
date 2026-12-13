@@ -701,6 +701,10 @@ void engine_peer_arrival_hold(struct Flow *f, const char *name, double at);
    moment the answer can arrive. */
 void engine_reply_owe(JSContext *ctx, struct Flow *f, JSValueConst e);
 void engine_reply_wait(struct Flow *f, int64_t work);
+/* The running flow `f`'s current unit begins at its reply clock now (flow.h's `task_at`), HTML §8.1.7.3 Processing
+   model step 2.2's taskStartTime: asked where a rung begins a unit and where the event loop's jump to a deadline
+   makes that deadline's task due. A peer arrival due before it was queued when step 2.1 chose that task. */
+void engine_task_begins(struct Flow *f);
 /* The running flow's reply clock as the decimal a notice states it in, the point on the emitting path a peer's
    due point is placed by; 0 for a pre-boot baseline act, which precedes every path. ENGINE_CLOCK_TOKEN_CAP holds
    any int64_t. CHECKs that a flow is running once a session has begun. */
