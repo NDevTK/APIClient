@@ -210,7 +210,7 @@ bool viewport_canvas_region(JSContext *ctx, CssPx out[4])
    algorithm asks about the OUTPUT DEVICE, which exists whether or not this document is on it. One condition
    for both would either crash for a border width on a DOMParser element or wave through a length derived from
    a rectangle that does not exist. */
-/* THE THIRD COLUMN IS A SECOND QUESTION OVER THE SAME FACT: whether the fact is a function of the display reading
+/* The third column is a second question over the same fact: whether the fact is a function of the display reading
    the client window shows (viewport_display_call), which a person's resize moves, so its source key holds the
    reading (viewport_src_key). The rectangles and the output device's pixel ratio are; the default font sizes
    are the reader's preference and the font metrics the installed face's, in CSS pixels, and no act a person
