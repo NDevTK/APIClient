@@ -10,6 +10,8 @@ How each claim was obtained:
 - **crate**: read in the .crate source from static.crates.io.
 - **capture**: read in a CI Chrome capture: CfT 155.0.8059.84 under stock policy, from the host-matrix
   measure job.
+- **local capture**: read in a capture of CfT 155.0.8059.84 on the development box, whose managed policies
+  set nothing HTTP/2 framing reads; the command is stated with the reading.
 
 ## 1. Where the code lives
 
@@ -25,26 +27,43 @@ How each claim was obtained:
 | pki/, cert/ | BoringSSL pki/, net/cert | verification (docs/net-stack-verify-design.md) |
 | base/, url/ | net/base, url/ | net errors, IP addresses, host canonicalization, registry-controlled domains |
 | http/ | net/http/http_stream_parser.cc | HTTP/1.1 over a stream |
-| spdy/ | quiche HpackEncoder, net/spdy (SpdySession, SpdyStream) | HTTP/2 |
+| quiche/http2/ | quiche/http2 core, decoder and hpack at the DEPS revision | HTTP/2 framing and HPACK, the tree mirroring quiche's |
+| spdy/ | net/spdy (BufferedSpdyFramer, SpdySession, SpdyStream, SpdyHttpStream) | HTTP/2 sessions and streams |
 | quic/, http3/ | net/quic, quiche QpackEncoder | QUIC and HTTP/3 |
 
 The network process links the crate. The zone links only the state types that cross the protocol (§3).
 
-## 2. Crates (bind before build)
+## 2. Dependencies (bind before build)
 
-**Crypto primitives** are all pure Rust, from RustCrypto and dalek:
-- x25519-dalek, ml-kem, p256, p384 and p521;
-- aes-gcm, chacha20poly1305, aes with hmac and sha1 for the TLS 1.2 CBC suites;
-- hkdf, sha2;
-- rsa (public-key operations only), ml-dsa (verify only);
-- brotli-decompressor, for certificate decompression;
-- getrandom, as the CSPRNG.
+The stack is ported from the sources Chrome 155 links. Under CLAUDE.md (e78f24b8d), a new external crate goes
+in only where no port can meet a stated requirement, such as an OS's own platform API. A crate already in the
+tree is no precedent.
+
+Each crate host/net_stack depends on today, against what Chrome links in its place:
+
+| crate | Chrome's counterpart | disposition |
+|---|---|---|
+| getrandom | BoringSSL RAND_bytes over the OS source (getrandom(2) on Linux, ProcessPrng on Windows, getentropy on macOS) | stays: the OS's own entropy API, which no port can stand in for |
+| rand_core | none: the trait getrandom and the curve crates share | goes with the curve crates |
+| x25519-dalek, subtle | BoringSSL crypto/curve25519, constant-time helpers in crypto/internal.h | goes: port |
+| ml-kem, ml-dsa | BoringSSL crypto/fipsmodule mlkem and mldsa | goes: port |
+| hkdf, hmac, sha2, sha1 | BoringSSL crypto/fipsmodule hkdf, hmac, sha | goes: port |
+| aes, aes-gcm, chacha20poly1305 | BoringSSL crypto/fipsmodule aes (AES, CBC, GCM) and cipher, crypto/chacha, crypto/poly1305, crypto/cipher | goes: port, with the AES-NI/ARMv8 paths through core::arch |
+| rsa, p256, p384, p521, ecdsa, elliptic-curve | BoringSSL crypto/fipsmodule rsa, ec, ecdsa | goes: port |
+| brotli-decompressor | third_party/brotli's decoder | goes: port |
+| idna, icu_normalizer, icu_properties | url_idna_icu.cc over third_party/icu's UTS 46 and normalization data | goes: port of ICU's uts46 and its data |
+| url | url/ (GURL, url_canon) | goes: url/ is already partly ported here |
+| base64 | base/base64 | goes: port |
+| yoke | none: ParsedCertificate's self-reference | goes: ParsedCertificate owns its DER and holds offsets into it |
+| serde_json (tests only) | base/json/json_reader | goes: port |
+
+A crate leaves in the commit whose port replaces it. Until then each is in the tree, not a decision for the
+next component.
 
 The stack's randomness (client random, GREASE, extension permutation, key shares) is not a recipe input:
 no page-observable value depends on it.
 
-**The protocol code is a port of the code Chrome runs**, cited per site. It is not a fork of a Rust
-protocol crate.
+**The protocol code is a port of the code Chrome runs**, cited per site.
 
 *TLS: not rustls.* Evidence (crate, capture):
 - rustls lacks the TLS 1.2 CBC and static-RSA suites Chrome offers. Those are 0xc013, 0xc014, 0x009c,
@@ -52,17 +71,16 @@ protocol crate.
 - It lacks False Start.
 - It lacks BoringSSL's extension permutation, GREASE, ALPS, trust_anchors and server_padding.
 
-*HPACK: ported from quiche's HpackEncoder, not h2's encoder.*
-- Chrome's representation choices are `:path` without indexing, everything else incremental, and Huffman
-  when shorter (capture).
-- Its HEADERS frames carry PRIORITY (capture).
+*HTTP/2: quiche's http2 and net/spdy, not h2.* The measured differences are in step 6 of §4.
 
-*QUIC: quinn-proto, forked into host/third_party/quinn-proto.* The fork adds:
-- Chrome's transport parameters and their order;
-- its connection-ID lengths and its Initial padding;
-- a TLS session supplied by net_stack's QUIC-mode handshake.
-
-*HTTP/3 framing and QPACK* (a port of quiche's QpackEncoder) are built in http3/.
+*QUIC and HTTP/3: quiche's QUIC and net/quic, not quinn-proto.*
+- The port covers quiche/quic/core at the DEPS revision 0b2bc13f: the connection, framer, streams,
+  congestion control, crypto streams, and http/ and qpack/.
+- Above it sit net/quic's QuicChromiumClientSession, QuicSessionPool and QuicHttpStream.
+- The QUIC-mode TLS handshake is net_stack's own ssl/.
+- The transport parameters, their order, the connection-ID lengths and the Initial padding are then the ones
+  Chrome sends, because the code that sends them is ported. They are measured against Chrome like every other
+  wire fact.
 
 *Verification: a port of BoringSSL pki/.* No verifier crate is forked (docs/net-stack-verify-design.md §3).
 
@@ -111,12 +129,62 @@ Each step is its own commits, each with its readings.
      runs a reply once whole and once split across reads.
    - The network process moves its sends onto this stream in the switch commit (step 9); until then it runs in
      the crate's tests and testing/native/tls_client.rs.
-6. HTTP/2:
-   - SETTINGS 1:65536 2:0 4:6291456 6:262144 and WINDOW_UPDATE 15663105;
-   - pseudo-header order :method :authority :scheme :path;
-   - PRIORITY from the request priority;
-   - quiche's HPACK policy;
-   - wire_native reads 0 differences.
+6. HTTP/2, a port of what Chrome 155 links: quiche's http2 core, decoder and HPACK at
+   0b2bc13f4fdad122a0ffc163b182a9b0f9cfdfbd (DEPS), under net/spdy's BufferedSpdyFramer and SpdySession.
+   - Why a port. Chrome's split is quiche for framing and HPACK, and net/spdy for the session: flow control,
+     the write queue, priorities, pings and GOAWAY. hyperium h2 does both jobs in one crate. Against Chrome
+     (table below), h2 0.4.12 would need its own versions of several parts replaced: the pseudo-header order,
+     PRIORITY emission, the HPACK Huffman and indexing policy, the write scheduler (proto/streams/prioritize.rs),
+     the window-update rule and the DATA chunk size. Those parts are SpdySession's job, so a fork of h2 would be
+     a port with extra steps. Since e78f24b8d, CLAUDE.md also adds no external dependency where a port can meet
+     the requirement.
+   - Size, non-blank non-comment C++ lines of the fetched, blob-checked sources:
+     - the quiche files net/spdy reaches through includes: 111 files, 12,758 lines (core 5,094, decoder 2,640,
+       hpack 5,024);
+     - net/spdy's session layer: 6,341 lines (SpdySession, SpdyStream, SpdyHttpStream, BufferedSpdyFramer,
+       spdy_http_utils, Http2PriorityDependencies, the read and write queues, SpdyBuffer, HeaderCoalescer).
+   - Members, in order. Each lands with its quiche or net unittests, case for case:
+     1. core/http2_constants and http2_structures, decoder/decode_buffer and decode_http2_structures, with the
+        test tools they need (Http2Random, Http2FrameBuilder, Randomize).
+     2. The frame decoder: decode_status, Http2StructureDecoder, FrameDecoderState, the payload decoders and
+        Http2FrameDecoder, with a fuzz target over frames (gate G4).
+     3. The HPACK decoder (varint, Huffman, string and entry decoders, tables, HpackDecoder,
+        HpackDecoderAdapter), with a fuzz target over header blocks.
+     4. The HPACK encoder: HpackEncoder, HpackHeaderTable, HpackOutputStream and the Huffman encoder.
+     5. spdy_protocol, SpdyFrameBuilder, SpdyFramer, Http2DecoderAdapter, the ALTSVC wire format, and
+        quiche/common's HttpHeaderBlock.
+     6. net/spdy: BufferedSpdyFramer, HeaderCoalescer, SpdyBuffer, SpdyWriteQueue, SpdyReadQueue,
+        Http2PriorityDependencies and spdy_http_utils.
+     7. SpdySession, SpdyStream and SpdyHttpStream. The session pool's key → connection index stays in the
+        zone (§3).
+     - wire_capture's comparison gains the request-body, DATA-size and WINDOW_UPDATE rows below.
+     - wire_native over testing/h2_flow_site.mjs reads 0 differences.
+   - The wire tests. These rows are measured from a local capture, one run, with this command:
+     `node testing/wire_capture.mjs --chrome /opt/chrome-for-testing-155.0.8059.84/chrome <out> 18471
+     --site testing/h2_flow_site.mjs`
+     The h2 column comes from a scratch h2 0.4.12 client (rustls 0.23.49) sending the same requests, set to
+     Chrome's SETTINGS and connection window.
+
+     | fact | Chrome 155 | h2 0.4.12 configured | source of Chrome's behaviour |
+     |---|---|---|---|
+     | preamble | SETTINGS 1:65536 2:0 4:6291456 6:262144, then WINDOW_UPDATE 0 +15663105, before the first HEADERS | the same (by default: empty SETTINGS, no WINDOW_UPDATE) | SpdySession::SendInitialData |
+     | pseudo-header order | :method :authority :scheme :path | :method :scheme :authority :path | spdy_http_utils CreateSpdyHeadersFromHttpRequest |
+     | HEADERS flags | END_HEADERS\|PRIORITY, plus END_STREAM without a body (37, 36) | no PRIORITY (5, 4) | SpdySession::CreateHeaders |
+     | priority | exclusive; parent is the newest open stream of the same or higher priority; weights 256, 220, 147 | none | Http2PriorityDependencies, Spdy3PriorityToHttp2Weight |
+     | HPACK | full static match indexed; pseudo-headers other than :authority without indexing; else incremental; Huffman only when shorter | the same indexing on these fields; Huffman always (4 of Chrome's first request's fields differ) | HpackEncoder DefaultPolicy, EmitString |
+     | request body | HEADERS without END_STREAM, then DATA of at most 16375 bytes; a frame cut by the window (35) is followed by the rest of its buffer (16340) | DATA of 16384 | kMaxSpdyFrameChunkSize, SpdyHttpStream::kRequestBodyBufferSize |
+     | two bodies at once | the high-priority one's HEADERS first though issued second, and most of its DATA ahead | issue order, round-robin DATA | SpdyWriteQueue by priority |
+     | stream WINDOW_UPDATE | +3.146–3.153 MB each, once consumed-but-unacked bytes exceed half of 6291456 | +2.1–3.9 MB | SpdyStream::IncreaseRecvWindowSize |
+     | connection WINDOW_UPDATE | +7.864–7.869 MB, past half of 15728640 | +4.7–6.4 MB | SpdySession::IncreaseRecvWindowSize |
+
+   - Not reached by these captures:
+     - the 5-second rule that sends a smaller WINDOW_UPDATE to a slow reader (kDefaultTimeToBufferSmallWindowUpdates);
+     - PRIORITY frames on a priority change;
+     - ping-based connection checks;
+     - cookie crumbling;
+     - SETTINGS GREASE (off by default);
+     - GOAWAY and RST_STREAM codes on malformed server frames. Those rows come from the ported unittests and a
+       differential fuzz of the decoder.
 7. Tickets and resumption as zone state (§3): the protocol gains the session fields.
 8. Verification's remaining inputs, which G2 needs:
    - the platform trust anchors (docs/net-stack-platform-trust-design.md §2.4);
@@ -131,8 +199,10 @@ Each step is its own commits, each with its readings.
    - the chrome_root_store PEM bundle goes with them;
    - the commit asserts that every WantCertificateVerify is answered by the verifier's result;
    - Linux wire readings read 0 differences against Chrome.
-10. QUIC, HTTP/3 and Alt-Svc on the quinn-proto fork, with the QUIC transport parameters measured against
-   Chrome.
+10. QUIC, HTTP/3 and Alt-Svc, a port of quiche/quic at 0b2bc13f under net/quic's session, pool and
+   stream, with the QUIC transport parameters measured against Chrome.
+11. The crates §2 marks "goes", each replaced by its port in its own commit, with the corpus that checks it:
+   Wycheproof and ACVP for the crypto (G3), the url and IDNA unittests for url/.
 
 ## 5. Gates for the switch commit
 
