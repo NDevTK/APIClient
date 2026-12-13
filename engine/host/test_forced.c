@@ -921,6 +921,10 @@ static char g_xdm1_dsrc[TF_DELIVERY_SRC_CAP], g_xdm1_osrc[TF_DELIVERY_SRC_CAP];
 static char g_xdm2_dsrc[TF_DELIVERY_SRC_CAP], g_xdm2_osrc[TF_DELIVERY_SRC_CAP];
 static char g_ch_dsrc[TF_DELIVERY_SRC_CAP], g_ch_osrc[TF_DELIVERY_SRC_CAP];
 static void fixture_route_gadget_post(JSContext *ctx);
+/* The routetimer document (fixture/replyrecord.h): whether the page asked `/api/rr-rtm-ready`, and whether its
+   peer's post has been routed. */
+static int  g_rtm_ready, g_rtm_routed;
+static void fixture_route_routetimer(JSContext *ctx);
 
 /* ─── THE ADDRESSES THIS HOST SERVES AS SOMETHING OTHER THAN JSON: A PAIR, AND A THIRD AT ANOTHER DOOR ───
  *
@@ -2648,6 +2652,7 @@ static int fixture_provide(JSContext *ctx) {
         if (!strcmp(abs, "https://x.test/api/xdmready")) g_xdm_ready = 1;
         if (!strcmp(abs, "https://x.test/api/chready")) g_ch_ready = 1;
         if (!strcmp(abs, "https://x.test/api/od-ready")) g_od_ready = 1;
+        if (!strcmp(abs, "https://x.test/api/rr-rtm-ready")) g_rtm_ready = 1;
         if (!strcmp(abs, "https://x.test/api/od-grown")) g_od_grown = 1;
         if (!strncmp(abs, "https://x.test/api/osdue", strlen("https://x.test/api/osdue"))) g_tf_held_due = 1;
         if (!strncmp(abs, TF_RWA_DONE_URL, strlen(TF_RWA_DONE_URL))) g_tf_rw.a_done = 1;
@@ -4058,6 +4063,7 @@ TF_DOCS[] = {
     { "replyreferrer", HTML_REPLYREFERRER },
     { "replycsp", HTML_REPLYCSP },
     { "replytimer", HTML_REPLYTIMER },
+    { "routetimer", HTML_ROUTETIMER },
     { "replywake", HTML_REPLYWAKE },
     { "rangeinsertrest", HTML_RANGEINSERTREST },
     { "rangedelrest", HTML_RANGEDELREST },
@@ -22791,7 +22797,36 @@ TF_UNIT void probes_replyrecord(const char *js, Probe *tab, int *n) {
                           param_value_is(js, "/api/rr-wk-done", "s", "false"),
              "NOT REACHED: no /api/rr-wk-done record for each of s=true and s=false, so an owing arm did not "
              "report the reply after its rebuild");
+    /* route-timer-rebuilt: in routetimer the members waiting on /api/rr-tm-owed after the post's take were sold at
+       the floor, and a sold member was rebuilt, so its replay held the post and asked the deadline race where its
+       recording did. Every rebuilt member that reached its parked stand series did so on the same series and work
+       series (flow_resume_stand's left count 0), the path events a replay that took other pass boundaries or
+       other arms would change. route-timer-reports: both race arms reported, timer first (`f=1`) and post first
+       (`f=0`). */
+    const char *rwhy = NULL, *rrwhy;
+    int rt = 1, rr;
+    long st_armed = 0, st_met = 0, st_left = 0;
+
+    flow_resume_stand(&st_armed, &st_met, &st_left);
+    fold_row(&rt, &rwhy, g_rtm_routed, "NOT REACHED: the page never asked /api/rr-rtm-ready, so no post was routed");
+    fold_row(&rt, &rwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0 && g_tf_rt.paid > 0,
+             "NOT ARMED: the frontier waiting on /api/rr-tm-owed was not sold at the floor, or the reply was not "
+             "answered after the sale");
+    fold_row(&rt, &rwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
+             "NOT ARMED: no sold member was rebuilt by replay (`rebuilt`)");
+    fold_row(&rt, &rwhy, st_met > 0, "NOT ARMED: no rebuilt member reached its parked stand series' move count");
+    fold_row(&rt, &rwhy, st_left == 0,
+             "a rebuilt member reached its parked stand series' move count on another series: its replay across "
+             "the held post's deadline race took other pass boundaries or arms than its recording");
+    rr = rt;
+    rrwhy = rwhy;
+    fold_row(&rr, &rrwhy, param_value_is(js, "/api/rr-rtm-done", "f", "1") &&
+                          param_value_is(js, "/api/rr-rtm-done", "f", "0"),
+             "NOT REACHED: no /api/rr-rtm-done record for each of f=1 and f=0, so a race arm did not report the "
+             "reply after its rebuild");
     const Probe rows_[] = {
+        { "route-timer-rebuilt", rt, "rtmFired", SESS_EXPLORE, rwhy },
+        { "route-timer-reports", rr, "rtmFired", SESS_EXPLORE, rrwhy },
         { "reply-record-trailed", tt, "rrTrail", SESS_EXPLORE, twhy },
         { "reply-wake-rebuilt", wt, "rrWake", SESS_EXPLORE, wwhy },
         { "reply-wake-reports", wr, "rrWake", SESS_EXPLORE, wrwhy },
@@ -43973,6 +44008,7 @@ static int fixture_have_answers(void) {
 
     /* Before the sampling gate, so the post leaves at the first consultation after the page asked for it. */
     fixture_route_gadget_post(g_probe_ctx);
+    fixture_route_routetimer(g_probe_ctx);
     /* And for the same reason the re-fire document's host act, asked at the first consultation after its fire. */
     if (g_doc == HTML_REFIRE && g_sess == SESS_EXPLORE && g_rf_a < 0) {
         char *rj = tf_result_text(g_probe_ctx);
@@ -44448,7 +44484,7 @@ static const char *tf_peer_vector(JSContext *ctx, const char *peer_doc)
  * wraps the stamped serialization concolic rather than concretising it — which is the arm §Attacker-sources
  * is about, and the arm a same-origin stand-in would never reach. */
 static void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const char *message,
-                                   const char *origin, char *data_src, char *origin_src) {
+                                   const char *origin, char *data_src, char *origin_src, int64_t due) {
     const char *vector = tf_peer_vector(ctx, peer_doc);
     StructuredData sd = { NULL, 0 };
     JSValue payload;
@@ -44496,8 +44532,8 @@ static void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const c
        name the engine emits. */
     if (data_src) window_message_delivery_sources(rec, NULL, peer_doc, data_src, origin_src, TF_DELIVERY_SRC_CAP);
     /* THE ORIGIN TRAVELS BESIDE THE RECORD AND NEVER INSIDE IT (SECURITY.md): only the trusted zone may stamp
-       one, and this function is standing in for that zone. Due at 0, which every timeline's clock has reached. */
-    engine_route(ctx, rec, origin, 0);
+       one, and this function is standing in for that zone. `due` is on the receiving timelines' reply clocks. */
+    engine_route(ctx, rec, origin, due);
     free(rec);
     free(b64);
     structured_data_free(ctx, &sd);
@@ -44506,7 +44542,7 @@ static void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const c
 static void fixture_route_peer_post(JSContext *ctx) {
     if (g_post_routed || (g_sess != SESS_PARK && g_sess != SESS_WHOLE)) return;
     g_post_routed = 1;
-    fixture_post_from_peer(ctx, "mpeer", "tf-peer-post", "https://peer.example", NULL, NULL);
+    fixture_post_from_peer(ctx, "mpeer", "tf-peer-post", "https://peer.example", NULL, NULL, 0);
 }
 
 /* The peer is cross-origin and is not the origin either handler gates on, so the stamped origin is the
@@ -44514,18 +44550,34 @@ static void fixture_route_peer_post(JSContext *ctx) {
 static void fixture_route_gadget_post(JSContext *ctx) {
     if (g_xd_ready && !g_xd_routed) {
         g_xd_routed = 1;
-        fixture_post_from_peer(ctx, "xpeer", "<b>xdpost</b>", "https://peer.example", g_xd_dsrc, g_xd_osrc);
+        fixture_post_from_peer(ctx, "xpeer", "<b>xdpost</b>", "https://peer.example", g_xd_dsrc, g_xd_osrc, 0);
     }
     /* Two records in one consultation, so every timeline appends them in post order (engine_route). */
     if (g_xdm_ready && !g_xdm_routed) {
         g_xdm_routed = 1;
-        fixture_post_from_peer(ctx, "xmpeer", "xdmone", "https://peer.example", g_xdm1_dsrc, g_xdm1_osrc);
-        fixture_post_from_peer(ctx, "xmpeer", "<b>xdmtwo</b>", "https://peer.example", g_xdm2_dsrc, g_xdm2_osrc);
+        fixture_post_from_peer(ctx, "xmpeer", "xdmone", "https://peer.example", g_xdm1_dsrc, g_xdm1_osrc, 0);
+        fixture_post_from_peer(ctx, "xmpeer", "<b>xdmtwo</b>", "https://peer.example", g_xdm2_dsrc, g_xdm2_osrc,
+                               0);
     }
     if (g_ch_ready && !g_ch_routed) {
         g_ch_routed = 1;
-        fixture_post_from_peer(ctx, "chpeer", "chgo", "https://peer.example", g_ch_dsrc, g_ch_osrc);
+        fixture_post_from_peer(ctx, "chpeer", "chgo", "https://peer.example", g_ch_dsrc, g_ch_osrc, 0);
     }
+}
+
+/* The routetimer document's post (fixture/replyrecord.h), routed once the page has armed its timer and listens,
+   due TF_ROUTETIMER_LEAD_WORK past the least timeline's reply clock: ahead of the timer on a timeline that has
+   not run it, so the record is the arrival its idle step races the timer against. */
+static void fixture_route_routetimer(JSContext *ctx) {
+    int64_t least = INT64_MAX;
+    Flow *f;
+
+    if (g_doc != HTML_ROUTETIMER || g_sess != SESS_EXPLORE || !g_rtm_ready || g_rtm_routed) return;
+    g_rtm_routed = 1;
+    for (int i = 0; (f = flow_at(i)) != NULL; i++)
+        if (engine_reply_clock(f) < least) least = engine_reply_clock(f);
+    DCHECK(least != INT64_MAX, "the routetimer post was routed with no timeline to receive it");
+    fixture_post_from_peer(ctx, "rtmpeer", "rtm", "https://peer.example", NULL, NULL, least + TF_ROUTETIMER_LEAD_WORK);
 }
 
 /* The operation-due document's two questions (fixture/opdue.h), asked once the page has armed its timer, each by

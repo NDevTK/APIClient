@@ -86,6 +86,30 @@ static const char HTML_REPLYTIMER[] =
     TF_CANVAS_INK
     "</body></html>";
 
+/* `routetimer`: the page listens for a peer's post and arms a timer 60 ms on, then asks /api/rr-rtm-ready.
+   test_forced.c then routes one post due TF_ROUTETIMER_LEAD_WORK past the least timeline's reply clock, ahead of the
+   timer, so a timeline idle with it queued races it against the timer (event_loop_deadline_first). The listener
+   asks /api/rr-tm-owed, sold as replytimer's is, so a member that took the post is rebuilt with it held
+   (source_cut_rebuild_hold) and its replay asks the race again where its recording did. Each arm reports which
+   came first. */
+static const char HTML_ROUTETIMER[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var rtmFired = 0;"
+    "window.addEventListener('message', function () {"
+    "  fetch('/api/rr-tm-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/rr-rtm-done?b=' + t.length + '&f=' + rtmFired); });"
+    "});"
+    "setTimeout(function () { rtmFired = 1; }, 60);"
+    "fetch('/api/rr-rtm-ready');"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* The post's lead past the least reply clock: 30 ms (core/timing/event_loop.h's EVENT_LOOP_WORK_PER_MS), half the
+   timer's delay. */
+#define TF_ROUTETIMER_LEAD_WORK 3000000LL
+
 /* `replywake`: /api/rr-wk-x is asked, a loop runs the reply clock past its due point, and a synchronous XHR
    (XHR §3.5.6 send() with the synchronous flag) blocks the script inside the step that ran the loop's end, so the
    step returns host-owed waiting on both. test_forced.c's provider answers the send at once and /api/rr-wk-x only
