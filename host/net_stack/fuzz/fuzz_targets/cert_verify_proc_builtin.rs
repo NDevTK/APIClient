@@ -18,7 +18,7 @@ use apiclient_net_stack::base::net_errors::OK;
 use apiclient_net_stack::base::time::{Time, TimeDelta};
 use apiclient_net_stack::cert::cert_status_flags::is_cert_status_error;
 use apiclient_net_stack::cert::cert_verify_proc::{
-    InstanceParams, VERIFY_DISABLE_NETWORK_FETCHES, VERIFY_SXG_CT_REQUIREMENTS,
+    CertVerifyProc, InstanceParams, VERIFY_DISABLE_NETWORK_FETCHES, VERIFY_SXG_CT_REQUIREMENTS,
 };
 use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
 use apiclient_net_stack::cert::cert_verify_result::CertVerifyResult;

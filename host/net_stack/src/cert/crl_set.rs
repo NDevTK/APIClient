@@ -110,6 +110,19 @@ impl CrlSet {
         Self::for_testing(true, None, &[], "", &[])
     }
 
+    /// A set whose only entries are `spki_hashes`, known interception keys: what a CRLSet file listing them in
+    /// its known_interception_spkis parses to.
+    #[cfg(test)]
+    pub fn known_interception_for_testing(spki_hashes: &[[u8; 32]]) -> Self {
+        let mut known_interception_spkis: Vec<Vec<u8>> =
+            spki_hashes.iter().map(|h| h.to_vec()).collect();
+        known_interception_spkis.sort();
+        Self {
+            known_interception_spkis,
+            ..Self::default()
+        }
+    }
+
     /// ForTesting: expired when `is_expired`; covering certificates `issuer_spki` (an SPKI hash) issued, with
     /// `serial_number` (DER contents) revoked; and revoking a subject that is only `utf8_common_name` as a
     /// UTF8String unless its SPKI hash is in `acceptable_spki_hashes_for_cn`.

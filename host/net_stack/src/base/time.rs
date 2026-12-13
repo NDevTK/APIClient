@@ -37,9 +37,22 @@ impl TimeDelta {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Time(i64);
 
+/// kTimeTToMicrosecondsOffset: base::Time's 1601 epoch is this many microseconds before the Unix epoch.
+const TIME_T_TO_MICROSECONDS_OFFSET: i64 = 11_644_473_600_000_000;
+
 impl Time {
     /// UnixEpoch.
     pub const UNIX_EPOCH: Time = Time(0);
+
+    /// is_null: base::Time's internal value 0, 1601-01-01T00:00:00Z.
+    pub const fn is_null(self) -> bool {
+        self.0 == -TIME_T_TO_MICROSECONDS_OFFSET
+    }
+
+    /// is_max: base::Time::Max, whose internal value is the largest int64.
+    pub const fn is_max(self) -> bool {
+        self.0 == i64::MAX - TIME_T_TO_MICROSECONDS_OFFSET
+    }
 
     /// FromTimeT: `t` seconds after the Unix epoch.
     pub const fn from_time_t(t: i64) -> Self {

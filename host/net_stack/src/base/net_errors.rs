@@ -20,3 +20,14 @@ pub const ERR_CERT_VALIDITY_TOO_LONG: NetError = -213;
 pub const ERR_CERTIFICATE_TRANSPARENCY_REQUIRED: NetError = -214;
 pub const ERR_CERT_KNOWN_INTERCEPTION_BLOCKED: NetError = -217;
 pub const ERR_CERT_SELF_SIGNED_LOCAL_NETWORK: NetError = -219;
+/// ERR_CERT_END: one past the last certificate error.
+pub const ERR_CERT_END: NetError = -220;
+/// ERR_CERT_BEGIN.
+pub const ERR_CERT_BEGIN: NetError = ERR_CERT_COMMON_NAME_INVALID;
+
+/// IsCertificateError (net_errors.cc): a code from ERR_CERT_BEGIN down to ERR_CERT_END exclusive, or
+/// ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN.
+pub fn is_certificate_error(error: NetError) -> bool {
+    (error <= ERR_CERT_BEGIN && error > ERR_CERT_END)
+        || error == ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN
+}

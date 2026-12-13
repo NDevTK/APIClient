@@ -1,7 +1,6 @@
 //! net/cert/cert_verify_proc_builtin_unittest.cc at 155.0.8059.84, case for case under Chrome's names. Where
 //! Chrome reads base::Time::Now() under a mock clock, a case reads NOW, the recorded time the zone stamps, and
-//! a TimeTracker's answer is passed beside it. CertBuilder draws keys and names from a fixed stream. `verify`
-//! runs CertVerifyProc::Verify's first half, which no case here tells apart from the whole.
+//! a TimeTracker's answer is passed beside it. CertBuilder draws keys and names from a fixed stream.
 //!
 //! Not ported, and why:
 //! - online revocation (CertNetFetcherShouldBypassHSTS, TimeTrackerRevocationFailureIsRetriedWithSystemTime,
@@ -11,7 +10,7 @@
 //! - ChromeRootStoreVersionNetLog and IterationLimit's NetLog assertion: no NetLog;
 //! - the QWAC suites, and the SelfSigned suite's enabled instance: kVerifyQWACs and
 //!   kSelfSignedLocalNetworkInterstitial are disabled by default in 155;
-//! - DeadlineExceededDuringSyncGetIssuers: the deadline residual; the SelfSigned name-mismatch case: Verify's.
+//! - DeadlineExceededDuringSyncGetIssuers: the deadline residual.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -21,7 +20,9 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use super::cert_status_flags::*;
-use super::cert_verify_proc::{CertificateWithConstraints, Cidr, InstanceParams, VerifyFlags};
+use super::cert_verify_proc::{
+    CertVerifyProc, CertificateWithConstraints, Cidr, InstanceParams, VerifyFlags,
+};
 use super::cert_verify_proc_builtin::CertVerifyProcBuiltin;
 use super::cert_verify_result::{
     CRS_ROOT_ID_PRIVATELY_TRUSTED_ROOT, CRS_ROOT_ID_UNKNOWN_ID, CertVerifyResult,
@@ -387,7 +388,7 @@ impl CertVerifyProcBuiltinTest {
             .insert(root.cert_buffer().to_vec());
     }
 
-    /// Verify: CertVerifyProc::Verify's reset and VerifyInternal (the steps after it are the next diff).
+    /// Verify.
     fn verify_with(
         &self,
         cert: &Arc<X509Certificate>,
@@ -396,11 +397,8 @@ impl CertVerifyProcBuiltinTest {
         sct_list: &[u8],
         flags: VerifyFlags,
     ) -> (NetError, CertVerifyResult) {
-        let mut verify_result = CertVerifyResult {
-            verified_cert: Some(cert.clone()),
-            ..Default::default()
-        };
-        let error = self.verify_proc.verify_internal(
+        let mut verify_result = CertVerifyResult::default();
+        let error = self.verify_proc.verify(
             cert,
             hostname,
             ocsp_response,
@@ -1384,6 +1382,16 @@ fn self_signed_cert_not_local_network_ipv6() {
     assert_not_self_signed_local(t.verify(
         &self_signed(None, Some(&ip)),
         "2001:4860:4860::8888",
+        0,
+    ));
+}
+
+#[test]
+fn self_signed_cert_on_local_network_hostname_name_mismatch_takes_precedence() {
+    let t = CertVerifyProcBuiltinTest::new();
+    assert_not_self_signed_local(t.verify(
+        &self_signed(Some("nottesturl.local"), None),
+        "testurl.local",
         0,
     ));
 }

@@ -406,6 +406,12 @@ impl CertBuilder {
         self.set_extension(AUTHORITY_KEY_IDENTIFIER_OID, value, false);
     }
 
+    /// SetSignatureAlgorithm: the algorithm the issuer signs with, and both AlgorithmIdentifiers it writes.
+    pub fn set_signature_algorithm(&self, signature_algorithm: SignatureAlgorithm) {
+        self.state.borrow_mut().signature_algorithm = Some(signature_algorithm);
+        self.invalidate();
+    }
+
     /// SetSignatureAlgorithmTLV: both the outer and the TBSCertificate's AlgorithmIdentifier.
     pub fn set_signature_algorithm_tlv(&self, tlv: &[u8]) {
         self.set_outer_signature_algorithm_tlv(tlv);
@@ -612,6 +618,20 @@ impl CertBuilder {
             if c.issuer.is_none() {
                 break;
             }
+            intermediates.push(c.get_cert_buffer());
+            cert = c.issuer.clone();
+        }
+        X509Certificate::create_from_buffer(self.get_cert_buffer(), intermediates)
+            .expect("a built certificate parses")
+    }
+}
+
+impl CertBuilder {
+    /// GetX509CertificateFullChain: this certificate with every issuer, the self-signed root included.
+    pub fn get_x509_certificate_full_chain(&self) -> Arc<X509Certificate> {
+        let mut intermediates = Vec::new();
+        let mut cert = self.issuer.clone();
+        while let Some(c) = cert {
             intermediates.push(c.get_cert_buffer());
             cert = c.issuer.clone();
         }

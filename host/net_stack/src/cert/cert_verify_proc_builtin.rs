@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 
 use super::cert_status_flags::*;
 use super::cert_verify_proc::{
-    CertificateWithConstraints, InstanceParams, VERIFY_DISABLE_NETWORK_FETCHES,
+    CertVerifyProc, CertificateWithConstraints, InstanceParams, VERIFY_DISABLE_NETWORK_FETCHES,
     VERIFY_REV_CHECKING_ENABLED, VERIFY_REV_CHECKING_REQUIRED_LOCAL_ANCHORS,
     VERIFY_SXG_CT_REQUIREMENTS, VerifyFlags,
 };
@@ -1084,12 +1084,16 @@ impl CertVerifyProcBuiltin {
             Poll::Pending => unreachable!("no issuer source added here waits on a fetch"),
         }
     }
+}
 
-    /// VerifyInternal: verifies `input_cert` for `hostname` (the name match is CertVerifyProc::Verify's).
-    /// `now` is the system clock and `network_time` the time tracker's answer, both recorded by the zone;
-    /// with a network time, attempts use it first and the system time only after one fails on time.
-    #[allow(clippy::too_many_arguments)]
-    pub fn verify_internal(
+impl CertVerifyProc for CertVerifyProcBuiltin {
+    fn crl_set(&self) -> &CrlSet {
+        &self.crl_set
+    }
+
+    /// VerifyInternal: with a network time, attempts use it first and the system time only after one fails on
+    /// time.
+    fn verify_internal(
         &self,
         input_cert: &X509Certificate,
         hostname: &str,

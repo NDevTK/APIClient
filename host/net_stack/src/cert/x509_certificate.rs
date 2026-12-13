@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use public_suffix::{PrivateRegistryFilter, UnknownRegistryFilter, get_canonical_host_registry};
 
+use super::asn1_util::extract_spki_from_der_cert;
 use super::x509_cert_types::CertPrincipal;
 use super::x509_util::default_parse_certificate_options;
 use crate::base::time::Time;
@@ -21,6 +22,7 @@ use crate::pki::parse_certificate::{
 use crate::pki::parse_name::PrintableStringHandling;
 use crate::pki::parsed_certificate::ParsedCertificate;
 use crate::pki::verify_certificate_chain::verify_certificate_is_self_signed;
+use crate::ssl::ssl_privkey::{PeerKey, ssl_parse_peer_subject_public_key_info};
 use crate::url::url_canon_ip::CanonHostInfo;
 
 /// SplitOnChar: `src` split before the first `c`, the right part keeping it; the whole of `src` and an empty
@@ -30,6 +32,14 @@ fn split_on_char(src: &[u8], c: u8) -> (&[u8], &[u8]) {
         Some(pos) => src.split_at(pos),
         None => (src, &[]),
     }
+}
+
+/// PublicKeyType.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PublicKeyType {
+    Unknown,
+    Rsa,
+    Ecdsa,
 }
 
 /// X509Certificate's ParsedFields.
@@ -96,6 +106,11 @@ impl X509Certificate {
             cert_buffers,
             parsed: self.parsed.clone(),
         })
+    }
+
+    /// cert_buffers: the leaf, then the intermediates.
+    pub fn cert_buffers(&self) -> &[Arc<[u8]>] {
+        &self.cert_buffers
     }
 
     pub fn cert_buffer(&self) -> &Arc<[u8]> {
@@ -270,6 +285,41 @@ impl X509Certificate {
         let (mut dns_names, mut ip_addrs) = (Vec::new(), Vec::new());
         self.get_subject_alt_name(&mut dns_names, &mut ip_addrs);
         Self::verify_hostname(hostname, &dns_names, &ip_addrs)
+    }
+
+    /// GetPublicKeyInfo: the type and size of the key in `cert_buffer`'s subjectPublicKeyInfo, as
+    /// EVP_parse_public_key decodes it (crypto::evp::PublicKeyFromBytes): an RSA key's modulus bits, an EC key's
+    /// group order bits; Unknown with 0 bits when the SPKI is not found or does not decode.
+    ///
+    /// Named residual. Not covered: the sizes of the keys EVP_parse_public_key decodes that the TLS stack's
+    /// parser does not (P-224, X25519, ML-KEM), and Ed25519's and ML-DSA's EVP_PKEY_bits; these answer
+    /// Unknown with 0 bits, where only P-224 is ECDSA in Chrome. Next diff: the key-size histograms, the only
+    /// reader of these sizes, would build them. Absence shows nowhere a verdict is read: IsWeakKey reads RSA only.
+    pub fn get_public_key_info(cert_buffer: &[u8]) -> (usize, PublicKeyType) {
+        let Some(spki) = extract_spki_from_der_cert(cert_buffer) else {
+            return (0, PublicKeyType::Unknown);
+        };
+        match ssl_parse_peer_subject_public_key_info(spki) {
+            Ok(PeerKey::Rsa(key)) => {
+                use rsa::traits::PublicKeyParts;
+                let n = key.n_bytes();
+                let n = &n[n.iter().position(|&b| b != 0).unwrap_or(n.len())..];
+                let bits = n
+                    .first()
+                    .map_or(0, |&b| 8 * n.len() - b.leading_zeros() as usize);
+                (bits, PublicKeyType::Rsa)
+            }
+            Ok(PeerKey::EcP256(..)) => (256, PublicKeyType::Ecdsa),
+            Ok(PeerKey::EcP384(..)) => (384, PublicKeyType::Ecdsa),
+            Ok(PeerKey::EcP521(..)) => (521, PublicKeyType::Ecdsa),
+            Ok(
+                PeerKey::Ed25519(_)
+                | PeerKey::MlDsa44(_)
+                | PeerKey::MlDsa65(_)
+                | PeerKey::MlDsa87(_),
+            )
+            | Err(_) => (0, PublicKeyType::Unknown),
+        }
     }
 
     /// IsSelfSigned: `cert_buffer` parses, names itself its issuer, and its own key verifies its signature.
