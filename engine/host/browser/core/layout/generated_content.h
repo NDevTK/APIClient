@@ -29,15 +29,19 @@ bool generated_content_box_ask(lxb_dom_element_t *el, lxb_css_selector_pseudo_el
 
 /* The text sequence of `box`, a record `generated_content_box` answered: the concatenated text of its computed
    `content` list, `*len` bytes of UTF-8 borrowed from the record for the life of the current layout job. A list
-   that reads a counter is built where core/layout/counters_attachment_context.h's walk reaches `box`. */
+   that reads a counter or a quote is built where core/layout/counters_attachment_context.h's walk reaches `box`. */
 const lxb_char_t *generated_content_text(lxb_dom_element_t *box, size_t *len);
 
 /* What the entry above reads, asked under the caller's resting drive: the counters walk up to `box` where its
-   `content` reads a counter. False ("not yet") at the first style that parked. */
+   `content` reads a counter or a quote. False ("not yet") at the first style that parked. */
 bool generated_content_text_ask(lxb_dom_element_t *box);
 
-/* Builds `box`'s text into its record, which must not hold one; a counter item reads the counters walk, which
-   must be building `box` (the walk calls this). */
+/* Builds `box`'s text into its record, which must not hold one; a counter or quote item reads the counters walk,
+   which must be building `box` (the walk calls this). */
 void generated_content_build_text(lxb_dom_element_t *box);
+
+/* Moves the counters walk's quote depth over the quote items of `marker`'s computed `content`, a ::marker the walk
+   is passing, whose text this file does not build (core/layout/list_marker.h). */
+void generated_content_walk_quotes(lxb_dom_element_t *marker);
 
 #endif

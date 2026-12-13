@@ -115,7 +115,8 @@ lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originatin
                                                   lxb_css_selector_pseudo_element_id_t id);
 
 /* Whether a rule whose subject names `originating`'s pseudo-element `id` may apply to it, from its closed author
-   match (core/css/css_match_result.h's pseudo_styled bits); its match is closed in this job (asserted). */
+   match (core/css/css_match_result.h's pseudo_styled bits, which also carry the UA origin's pseudo-element
+   rules); its match is closed in this job (asserted). */
 bool css_cascade_pass_pseudo_styled(const lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id);
 
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and

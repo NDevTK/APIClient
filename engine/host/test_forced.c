@@ -3277,6 +3277,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cssescunk.h"
 #include "fixture/gencontent.h"
 #include "fixture/counters.h"
+#include "fixture/quotes.h"
 #include "fixture/globalcall.h"
 #include "fixture/dynfuncsink.h"
 #include "fixture/joincompose.h"
@@ -4391,6 +4392,7 @@ TF_DOCS[] = {
     { "cssescunk", HTML_CSSESCUNK },
     { "gencontent", HTML_GENCONTENT },
     { "counters", HTML_COUNTERS },
+    { "quotes", HTML_QUOTES },
     { "globalcall", HTML_GLOBALCALL },
     { "dynfuncsink", HTML_DYNFUNCSINK },
     { "joincompose", HTML_JOINCOMPOSE },
@@ -37047,6 +37049,34 @@ TF_UNIT void probes_counters(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `quotes` document (fixture/quotes.h): css-content-3 §4's quote depth and marks and HTML's UA
+   `q` rules, measured against Chrome 155. */
+TF_UNIT void probes_quotes(const char *js, Probe *tab, int *n) {
+    const char *depth_why = NULL, *auto_why = NULL, *ua_why = NULL;
+    int depth_tt = 1, auto_tt = 1, ua_tt = 1;
+    fold_row(&depth_tt, &depth_why, !!strstr(js, "\"/api/qtdepth"),
+             "NOT REACHED: there is no /api/qtdepth record, so the page's script did not run to its readings");
+    fold_row(&depth_tt, &depth_why, param_value_is(js, "/api/qtdepth", "v", "QTDEPTHOK"),
+             "a quote item did not insert the mark of its depth, or did not move the depth, as Chrome 155 does (the "
+             "record carries QTDEPTHBAD: with the widths that answered)");
+    fold_row(&auto_tt, &auto_why, !!strstr(js, "\"/api/qtauto"),
+             "NOT REACHED: there is no /api/qtauto record, so the page's script did not run to its readings");
+    fold_row(&auto_tt, &auto_why, param_value_is(js, "/api/qtauto", "v", "QTAUTOOK"),
+             "`quotes: auto` did not choose a content language's marks, or their font, as Chrome 155 does (the "
+             "record carries QTAUTOBAD: with the widths that answered)");
+    fold_row(&ua_tt, &ua_why, !!strstr(js, "\"/api/qtua"),
+             "NOT REACHED: there is no /api/qtua record, so the page's script did not run to its readings");
+    fold_row(&ua_tt, &ua_why, param_value_is(js, "/api/qtua", "v", "QTUAOK"),
+             "a `q` element's UA ::before or ::after rule, or `quotes`, did not compute as Chrome 155's does (the "
+             "record carries QTUABAD: with the values that answered)");
+    const Probe rows[] = {
+        { "quote-depth", depth_tt, "/api/qtdepth", SESS_EXPLORE, depth_why },
+        { "quote-auto", auto_tt, "/api/qtauto", SESS_EXPLORE, auto_why },
+        { "quote-ua", ua_tt, "/api/qtua", SESS_EXPLORE, ua_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `inlineflex` document (fixture/inlineflex.h). */
 TF_UNIT void probes_inlineflex(const char *js, Probe *tab, int *n) {
     /* css-flexbox-1 §8.5 "Flex Container Baselines": an `inline-flex` on a line beside text. */
@@ -42425,6 +42455,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_cssescunk);
     PROBES_DOC(probes_gencontent);
     PROBES_DOC(probes_counters);
+    PROBES_DOC(probes_quotes);
     PROBES_DOC(probes_globalcall);
     PROBES_DOC(probes_dynfuncsink);
     PROBES_DOC(probes_joincompose);

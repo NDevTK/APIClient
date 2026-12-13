@@ -1805,6 +1805,50 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t si, const char *text, si
    ordering that keeps them apart is written. */
 STATIC_ACTIVATION static bool g_collecting_sheets = false;
 
+/* The UA origin's pseudo-element rules: HTML §15.3.4 Phrasing content's `q::before { content: open-quote; }` and
+   `q::after { content: close-quote; }`, which Chrome 155.0.8059.84's html.css also declares. Each row is an HTML
+   element's local name, the pseudo-element and one longhand declaration. */
+static const struct {
+    lxb_tag_id_t tag;
+    lxb_css_selector_pseudo_element_id_t id;
+    const char *prop, *value;
+} UA_PSEUDO[] = {
+    { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "content", "open-quote" },
+    { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER, "content", "close-quote" },
+};
+
+static bool cssd_ua_pseudo_row_matches(size_t i, const lxb_dom_element_t *origin,
+                                       lxb_css_selector_pseudo_element_id_t id)
+{
+    const lxb_dom_node_t *n = lxb_dom_interface_node(origin);
+
+    return UA_PSEUDO[i].id == id && n->ns == LXB_NS_HTML && n->local_name == UA_PSEUDO[i].tag;
+}
+
+/* Records on `m` each pseudo-element a UA_PSEUDO row styles on `origin`. */
+static void cssd_ua_pseudo_styled(CssMatchResult *m, const lxb_dom_element_t *origin)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof UA_PSEUDO / sizeof UA_PSEUDO[0]; i++)
+        if (cssd_ua_pseudo_row_matches(i, origin, UA_PSEUDO[i].id))
+            css_match_result_pseudo_styled_add(m, UA_PSEUDO[i].id);
+}
+
+/* Every UA_PSEUDO declaration on pseudo-element record `el`, added to `s` at Order of Appearance position `seq`. */
+static void cssd_ua_pseudo_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq)
+{
+    const PseudoElement *pe = pseudo_element_from(el);
+    uint32_t k = 0;
+    size_t i;
+
+    DCHECK(pe != NULL, "the UA origin's pseudo-element rules were collected for an element of a document");
+    for (i = 0; i < sizeof UA_PSEUDO / sizeof UA_PSEUDO[0]; i++)
+        if (cssd_ua_pseudo_row_matches(i, pe->originating, pe->id))
+            css_cascaded_style_add_held(s, UA_PSEUDO[i].prop, CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
+                                        UA_PSEUDO[i].value);
+}
+
 /* The pseudo-elements that generate boxes from their own style, whose rules css_match_result_pseudo_styled
    records on the originating element's match (css-pseudo-4 §4.1's ::before and ::after, css-lists-3 §3.1's
    ::marker). */
@@ -1955,6 +1999,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
         at->seq += view->n;
         cssd_sheet_parse_drop(&scratch);
     }
+    if (pe == NULL) cssd_ua_pseudo_styled(m, origin);
     css_match_result_finish(m, at->seq);
     closed = true;
 out:
@@ -4271,12 +4316,12 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
        155.0.8059.84 enforces by dropping every other declaration (measured: `::marker { z-index: 7 }` reads
        back `auto`). Next diff: that per-pseudo-element filter on the author declarations above. Its absence
        shows as such a declaration changing a computed value Chrome leaves inherited or initial.
-       Named residual. Not covered: the UA origin's pseudo-element rules (HTML §15.3.3's `q::before` and
-       `q::after`, css-lists-3 §3.1.1's ::marker declarations, ::backdrop and ::placeholder), which the UA table
-       below cannot key. Next diff: a pseudo-element column in that table, beside the `content` property its
-       first rules declare. Its absence shows as a pseudo-element's UA-declared property answering its
-       inherited or initial value. */
-    if (pseudo_element_from(el) == NULL) {
+       Named residual. Not covered: the UA origin's pseudo-element rules other than UA_PSEUDO's (css-lists-3
+       §3.1.1's ::marker declarations, ::backdrop and ::placeholder). Next diff: their rows in UA_PSEUDO. Its
+       absence shows as a pseudo-element's UA-declared property answering its inherited or initial value. */
+    if (pseudo_element_from(el) != NULL) {
+        cssd_ua_pseudo_collect(el, s, ++seq);
+    } else {
         cssd_inline_collect(el, s, order, ++seq);
         hints.s = s;
         hints.seq = ++seq;

@@ -60,6 +60,7 @@ struct CaWalk {
     size_t nframes, frames_cap;
     bool started;
     lxb_dom_element_t *building;   /* the generated box whose text is being built, which §4.7's reads are at */
+    int quote_depth;               /* css-content-3 §4.2's, before the next quote item the walk reaches */
 };
 
 /* One counter name's directives on one box, combined as Blink's CounterDirectives combines them: §4.1 honours
@@ -430,15 +431,15 @@ static void ca_push_frame(struct CaWalk *w, lxb_dom_element_t *e, bool entered)
     w->nframes++;
 }
 
-/* A ::marker, ::before or ::after box: entered, its text built where it is a generated box, and left. */
+/* A ::marker, ::before or ::after box: entered, its text built where it is a generated box (a ::marker's quote
+   items move the depth, as Chrome 155's do), and left. */
 static void ca_visit_pseudo(struct CaWalk *w, lxb_dom_element_t *pe, bool generated_box)
 {
     ca_enter(w, pe);
-    if (generated_box && !pseudo_element_from(pe)->text_built) {
-        w->building = pe;
-        generated_content_build_text(pe);
-        w->building = NULL;
-    }
+    w->building = pe;
+    if (generated_box && !pseudo_element_from(pe)->text_built) generated_content_build_text(pe);
+    else if (!generated_box) generated_content_walk_quotes(pe);
+    w->building = NULL;
     ca_leave(w, pe);
 }
 
@@ -591,6 +592,20 @@ int *counters_attachment_values(lxb_dom_element_t *pe, const char *name, size_t 
     for (i = only_last ? s->n - 1 : 0; i < s->n; i++) out[k++] = s->e[i].value;
     *n = k;
     return out;
+}
+
+int counters_attachment_quote_depth(lxb_dom_element_t *pe, bool open)
+{
+    struct CaWalk *w = ca_walk_of(pe, false);
+    int depth;
+
+    DCHECK(w != NULL && w->building == pe,
+           "a quote item was read at a generated box the counters walk is not building, so its depth would be "
+           "some other place's: §4.2 counts the quotes in all generated text before it");
+    if (w == NULL || w->building != pe) return 0;
+    depth = w->quote_depth;
+    w->quote_depth = open ? depth + 1 : depth > 0 ? depth - 1 : 0;
+    return depth;
 }
 
 void counters_attachment_record_release(CountersAttachmentRecord *r)

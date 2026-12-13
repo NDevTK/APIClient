@@ -519,7 +519,7 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
     char *family;
     bool parsed, any_web = false;
     size_t i, lang_len;
-    const char *lang = element_language(style, &lang_len);
+    const char *lang = element_style_locale(style, &lang_len);
     double weight;
 
     DCHECK(style != NULL && style->node.owner_document != NULL,

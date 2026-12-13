@@ -19,4 +19,11 @@
    An empty value is the empty tag, which is also unknown. */
 const char *element_language(lxb_dom_element_t *el, size_t *len);
 
+/* The locale Chrome 155.0.8059.84 gives `el`'s style (Blink's FontDescription::Locale), which font matching and
+   css-content-3 §4.1's `quotes: auto` read: `el`'s language, except on the ::before or ::after of an HTML `q` or
+   `blockquote`, which take the language of that element's parent or shadow host, or INTL_DEFAULT_LOCALE where it
+   has neither (Blink's HTMLQuoteElement::AdjustPseudoStyleLocale, after csswg-drafts issue 5478's "content
+   language of the parent"). Borrowed, as element_language's answer is. */
+const char *element_style_locale(lxb_dom_element_t *el, size_t *len);
+
 #endif /* ENGINE_HOST_BROWSER_CORE_DOM_ELEMENT_LANGUAGE_H */

@@ -7,6 +7,7 @@
 #include "check.h"
 #include "core/dom/element_language.h"
 #include "core/dom/pseudo_element.h"
+#include "core/intl/intl_environment.h"
 
 /* The value of `el`'s attribute `lang` in namespace `ns`, or NULL. `lang` is the document's attribute data for
    the local name, NULL when no attribute of the document has that name. */
@@ -50,4 +51,26 @@ const char *element_language(lxb_dom_element_t *el, size_t *len)
     }
     *len = 0;
     return NULL;
+}
+
+const char *element_style_locale(lxb_dom_element_t *el, size_t *len)
+{
+    const PseudoElement *pe = pseudo_element_from(el);
+    lxb_dom_node_t *q, *parent;
+
+    DCHECK(len != NULL, "a style's locale was asked with nowhere to put its length");
+    if (pe == NULL ||
+        (pe->id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE && pe->id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER))
+        return element_language(el, len);
+    q = lxb_dom_interface_node(pe->originating);
+    if (q->ns != LXB_NS_HTML || (q->local_name != LXB_TAG_Q && q->local_name != LXB_TAG_BLOCKQUOTE))
+        return element_language(el, len);
+    /* Blink's ParentOrShadowHostElement. */
+    parent = q->parent;
+    if (parent != NULL && parent->type == LXB_DOM_NODE_TYPE_SHADOW_ROOT)
+        parent = &lxb_dom_interface_shadow_root(parent)->host->node;
+    if (parent != NULL && parent->type == LXB_DOM_NODE_TYPE_ELEMENT)
+        return element_language(lxb_dom_interface_element(parent), len);
+    *len = sizeof INTL_DEFAULT_LOCALE - 1;
+    return INTL_DEFAULT_LOCALE;
 }

@@ -1085,7 +1085,7 @@ void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out)
 
     DCHECK(el != NULL, "css-fonts-4 §5.2's family walk was asked for no element");
     family = css_computed_value(el, "font-family");
-    lang = element_language(el, &lang_len);
+    lang = element_style_locale(el, &lang_len);
     font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), out);
     free(family);
 }
