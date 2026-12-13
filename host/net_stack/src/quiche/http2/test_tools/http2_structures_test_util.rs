@@ -1,0 +1,98 @@
+//! quiche/http2/test_tools/http2_structures_test_util.cc at 0b2bc13f: SerializeStructure and Randomize, which
+//! sets a structure's fields to random values an encoder could write (a 24-bit field has only its low 24 bits
+//! set).
+//!
+//! Named residual. Not covered: ScrubFlagsOfHeader, FrameIsPadded, FrameHasPriority, FrameCanHavePayload and
+//! FrameCanHaveHpackPayload. Next diff: the frame decoder's member, with http2_constants_test_util's
+//! InvalidFlagMaskForFrameType they read. Absence shows as a payload decoder test that cannot compile.
+
+use super::http2_frame_builder::{AppendTo, Http2FrameBuilder};
+use super::http2_random::Http2Random;
+use crate::quiche::http2::core::http2_constants::{
+    Http2ErrorCode, Http2FrameType, Http2SettingsParameter, stream_id_mask,
+};
+use crate::quiche::http2::core::http2_structures::{
+    Http2AltSvcFields, Http2FrameHeader, Http2GoAwayFields, Http2PingFields, Http2PriorityFields,
+    Http2PriorityUpdateFields, Http2PushPromiseFields, Http2RstStreamFields, Http2SettingFields,
+    Http2Structure, Http2WindowUpdateFields,
+};
+
+pub fn serialize_structure<S: Http2Structure + AppendTo>(s: &S) -> Vec<u8> {
+    let mut fb = Http2FrameBuilder::new();
+    fb.append(s);
+    assert_eq!(S::ENCODED_SIZE, fb.size());
+    fb.buffer().to_vec()
+}
+
+pub trait Randomize {
+    fn randomize(&mut self, rng: &mut Http2Random);
+}
+
+impl Randomize for Http2FrameHeader {
+    fn randomize(&mut self, rng: &mut Http2Random) {
+        self.payload_length = rng.rand32() & 0xff_ffff;
+        self.r#type = Http2FrameType(rng.rand8());
+        self.flags = rng.rand8();
+        self.stream_id = rng.rand32() & stream_id_mask();
+    }
+}
+
+impl Randomize for Http2PriorityFields {
+    fn randomize(&mut self, rng: &mut Http2Random) {
+        self.stream_dependency = rng.rand32() & stream_id_mask();
+        self.weight = u32::from(rng.rand8()) + 1;
+        self.is_exclusive = rng.one_in(2);
+    }
+}
+
+impl Randomize for Http2RstStreamFields {
+    fn randomize(&mut self, rng: &mut Http2Random) {
+        self.error_code = Http2ErrorCode(rng.rand32());
+    }
+}
+
+impl Randomize for Http2SettingFields {
+    fn randomize(&mut self, rng: &mut Http2Random) {
+        self.parameter = Http2SettingsParameter(rng.rand16());
+        self.value = rng.rand32();
+    }
+}
+
+impl Randomize for Http2PushPromiseFields {
+    fn randomize(&mut self, rng: &mut Http2Random) {
+        self.promised_stream_id = rng.rand32() & stream_id_mask();
+    }
+}
+
+impl Randomize for Http2PingFields {
+    fn randomize(&mut self, rng: &mut Http2Random) {
+        for b in &mut self.opaque_bytes {
+            *b = rng.rand8();
+        }
+    }
+}
+
+impl Randomize for Http2GoAwayFields {
+    fn randomize(&mut self, rng: &mut Http2Random) {
+        self.last_stream_id = rng.rand32() & stream_id_mask();
+        self.error_code = Http2ErrorCode(rng.rand32());
+    }
+}
+
+impl Randomize for Http2WindowUpdateFields {
+    fn randomize(&mut self, rng: &mut Http2Random) {
+        self.window_size_increment = rng.rand32() & 0x7fff_ffff;
+    }
+}
+
+impl Randomize for Http2AltSvcFields {
+    fn randomize(&mut self, rng: &mut Http2Random) {
+        self.origin_length = rng.rand16();
+    }
+}
+
+impl Randomize for Http2PriorityUpdateFields {
+    fn randomize(&mut self, rng: &mut Http2Random) {
+        self.prioritized_stream_id = rng.rand32() & stream_id_mask();
+    }
+}
