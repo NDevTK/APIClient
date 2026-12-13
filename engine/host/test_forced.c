@@ -35295,30 +35295,24 @@ TF_UNIT void probes_jsframe(const char *js, Probe *tab, int *n) {
 /* The rows of the `formsched` document (fixture/formsched.h): a form submission is scheduled on its target
    navigable, by Chrome's reading of §4.10.22.3's planned navigation. */
 TF_UNIT void probes_formsched(const char *js, Probe *tab, int *n) {
-    Probe rows[3];
-    const char *w;
-    int tt;
+    static const char want[] = "fa=/fs1/b,fb=/fs2/c,fc=/fs2/d,fd=/fs3/loc";
+    static char other[512], msg[768];
+    Probe rows[1];
+    const char *w = NULL;
+    int tt = 1;
 
-    w = NULL; tt = 1;
     fold_row(&tt, &w, !!strstr(js, "\"/api/fs-done"),
-             "NOT REACHED: there is no /api/fs-done record, so the page did not reach its timer");
-    fold_row(&tt, &w, !!strstr(js, "\"/fs1/b"), "the second form submitted into one navigable did not navigate it");
-    fold_row(&tt, &w, !strstr(js, "\"/fs1/a"),
-             "the first of two forms submitted into one navigable in one task navigated it as well, where Chrome "
-             "keeps one scheduled submission per navigable");
-    rows[0] = (Probe){ "formsched-one-navigable", tt, "/fs1/", SESS_EXPLORE, w };
-    w = NULL; tt = 1;
-    fold_row(&tt, &w, !!strstr(js, "\"/fs2/c") && !!strstr(js, "\"/fs2/d"),
-             "one form submitted into two navigables in one task did not navigate both, where Chrome keys the "
-             "scheduled submission on the navigable and not on the form");
-    rows[1] = (Probe){ "formsched-two-navigables", tt, "/fs2/", SESS_EXPLORE, w };
-    w = NULL; tt = 1;
-    fold_row(&tt, &w, !!strstr(js, "\"/fs3/loc"), "the frame's location assignment did not navigate it");
-    fold_row(&tt, &w, !strstr(js, "\"/fs3/e"),
-             "a submission scheduled into a frame navigated after the frame's own location assignment, which "
-             "Chrome cancels it for");
-    rows[2] = (Probe){ "formsched-cancel", tt, "/fs3/", SESS_EXPLORE, w };
-    probes_append(tab, n, rows, 3);
+             "NOT REACHED: there is no /api/fs-done record, so the frames did not each load once");
+    if (param_values_other(js, "/api/fs-done", "frames", want, other, sizeof other)) {
+        snprintf(msg, sizeof msg,
+                 "the frames' paths after one task's submissions are not Chrome's `%s` (it read `%s`): Chrome keeps "
+                 "one scheduled submission per target navigable and cancels it for a later cross-document "
+                 "navigation of that navigable", want, other);
+        fold_row(&tt, &w, 0, msg);
+    }
+    fold_row(&tt, &w, param_value_only(js, "/api/fs-done", "frames", want), "no frame report is Chrome's");
+    rows[0] = (Probe){ "formsched-frames", tt, "/api/fs-done", SESS_EXPLORE, w };
+    probes_append(tab, n, rows, 1);
 }
 
 /* The row of the `lochashbail` document (fixture/lochashbail.h): HTML §7.2.4's hash setter step 8 over a reply's
