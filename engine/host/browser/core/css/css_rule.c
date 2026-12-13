@@ -4401,24 +4401,6 @@ static long counter_style_count_of(CssCounterStyleDescriptor d, const char *text
     return n;
 }
 
-/* Blink's StyleRuleCounterStyle::HasValidSymbols: whether a rule of `system` with these symbol counts defines a
-   counter style (§3.1's per-system minimums, and §3.1.7's "must not contain a symbols or additive-symbols
-   descriptor"). */
-static bool counter_style_symbols_valid(CssCounterStyleSystemKind system, long symbols, long additive)
-{
-    switch (system) {
-    case CSS_CS_SYSTEM_CYCLIC:
-    case CSS_CS_SYSTEM_FIXED:
-    case CSS_CS_SYSTEM_SYMBOLIC:   return symbols >= 1;
-    case CSS_CS_SYSTEM_ALPHABETIC:
-    case CSS_CS_SYSTEM_NUMERIC:    return symbols >= 2;
-    case CSS_CS_SYSTEM_ADDITIVE:   return additive >= 1;
-    case CSS_CS_SYSTEM_EXTENDS:    return symbols < 0 && additive < 0;
-    }
-    DFAILF("counter style system %d is outside the enum", (int)system);
-    return false;
-}
-
 /* css-counter-styles-3 §9.2's descriptor setters: "parse the given value as the descriptor associated with
    the attribute. If the result is invalid according to the given descriptor's grammar, or would cause the
    @counter-style rule to not define a counter style, do nothing and abort these steps. ... If the attribute
@@ -4452,10 +4434,10 @@ static JSValue js_rule_set_counter_style(JSContext *ctx, JSValueConst this_val, 
     if (d == CSS_CS_SYSTEM)
         ok = counter_style_system_of(v[CSS_CS_SYSTEM]) == nv.system;
     else if (d == CSS_CS_SYMBOLS)
-        ok = counter_style_symbols_valid(counter_style_system_of(v[CSS_CS_SYSTEM]), (long)nv.n_symbols,
+        ok = css_counter_style_symbols_define(counter_style_system_of(v[CSS_CS_SYSTEM]), (long)nv.n_symbols,
                                          counter_style_count_of(CSS_CS_ADDITIVE_SYMBOLS, v[CSS_CS_ADDITIVE_SYMBOLS]));
     else if (d == CSS_CS_ADDITIVE_SYMBOLS)
-        ok = counter_style_symbols_valid(counter_style_system_of(v[CSS_CS_SYSTEM]),
+        ok = css_counter_style_symbols_define(counter_style_system_of(v[CSS_CS_SYSTEM]),
                                          counter_style_count_of(CSS_CS_SYMBOLS, v[CSS_CS_SYMBOLS]), (long)nv.n_symbols);
     if (ok && !(v[d] && strcmp(v[d], nv.text) == 0)) {
         free(v[d]);
@@ -5001,6 +4983,10 @@ typedef struct {
        scratch emitter, since a font face is per document and a scratch condition holds per element */
     CssRuleFontFace     *font_faces;
     uint32_t             nfont_faces, font_faces_cap;
+    /* css-counter-styles-3 §3's applying `@counter-style` rules the walk met, in document order, owned; none
+       for a scratch emitter, since a counter style is per tree scope */
+    CssRuleCounterStyle *counter_styles;
+    uint32_t             ncounter_styles, counter_styles_cap;
     bool                 scratch;
 } CascadeEmit;
 
@@ -5008,6 +4994,8 @@ static void cascade_emit_registration(JSContext *ctx, CascadeEmit *e, const CssR
 static void cascade_emit_registrations_free(CascadeEmit *e);
 static void cascade_emit_keyframes(JSContext *ctx, CascadeEmit *e, const CssRuleData *r);
 static void cascade_emit_font_face(JSContext *ctx, CascadeEmit *e, const CssRuleData *r);
+static void cascade_emit_counter_style(JSContext *ctx, CascadeEmit *e, const CssRuleData *r,
+                                       const CssLayerNode *layer);
 
 /* The memo of `@media` answers the walk's current run reads (core/css/media_query.h): set for the run's length
    and cleared at every return, so it is never kept across a rest. */
@@ -5381,13 +5369,12 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
        document with a null `PageRevealEvent.viewTransition`. */
     if (r->type == RULE_TYPE_VIEW_TRANSITION) return true;
     /* An `@counter-style` has no selector: css-counter-styles-3 §3 makes it a counter style available to the
-       document, which reaches an element through counter() and list-style-type below the cascade.
-       Named residual: not covered is §3's author counter style itself — no rule this walk meets reaches
-       core/css/counter_style.c, so a name it defines is unknown there and §2.2 makes it `decimal`. The next
-       diff collects the applying rules here, with their cascade layers, into the author sheet set and resolves
-       a <counter-style-name> through them. Its absence shows as a counter() in a custom style rendering
-       decimal digits. */
-    if (r->type == RULE_TYPE_COUNTER_STYLE) return true;
+       document, which reaches an element through counter() below the cascade (core/css/counter_style.c),
+       reading the rules collected here under the same gates as the rules emitted, with their layers. */
+    if (r->type == RULE_TYPE_COUNTER_STYLE) {
+        if (!e->scratch) cascade_emit_counter_style(ctx, e, r, cur);
+        return true;
+    }
     /* A CSS Cascade 5 §6.4.4.2 `@layer` STATEMENT CONTRIBUTES ONLY TO THE ORDER, which is the whole of what the
        at-rule is for: CSS Cascade 5 §6.4.1 "Declaring Cascade Layers" lists it as "declaring a named layer
        without assigning any rules", so there is nothing inside it for a selector to match and nothing to emit.
@@ -5633,6 +5620,10 @@ CssRuleCascadeStep css_rule_cascade_walk_run(JSContext *ctx, CssRuleCascadeWalk 
     out->nfont_faces = w->e.nfont_faces;
     w->e.font_faces = NULL;
     w->e.nfont_faces = w->e.font_faces_cap = 0;
+    out->counter_styles = w->e.counter_styles;
+    out->ncounter_styles = w->e.ncounter_styles;
+    w->e.counter_styles = NULL;
+    w->e.ncounter_styles = w->e.counter_styles_cap = 0;
     w->e.out.s = NULL;
     w->e.layer = NULL;
     w->e.cq = NULL;
@@ -5698,6 +5689,10 @@ void css_rule_cascade_sheet_free(CssRuleCascadeSheet *s)
     free(s->font_faces);
     s->font_faces = NULL;
     s->nfont_faces = 0;
+    for (i = 0; i < s->ncounter_styles; i++) css_rule_counter_style_free(&s->counter_styles[i]);
+    free(s->counter_styles);
+    s->counter_styles = NULL;
+    s->ncounter_styles = 0;
     s->text = NULL;
     s->layer = NULL;
     s->n = 0;
@@ -5765,6 +5760,42 @@ static void cascade_emit_registrations_free(CascadeEmit *e)
     free(e->font_faces);
     e->font_faces = NULL;
     e->nfont_faces = e->font_faces_cap = 0;
+    for (i = 0; i < e->ncounter_styles; i++) css_rule_counter_style_free(&e->counter_styles[i]);
+    free(e->counter_styles);
+    e->counter_styles = NULL;
+    e->ncounter_styles = e->counter_styles_cap = 0;
+}
+
+void css_rule_counter_style_free(CssRuleCounterStyle *c)
+{
+    free(c->name);
+    free(c->block);
+    c->name = c->block = NULL;
+    c->layer = NULL;
+}
+
+/* `r`'s name and descriptors with the layer `layer` it sits in, appended to `e`'s in document order. Whether it
+   defines a counter style (§3.1's symbol minimums) is the reader's question, since an earlier rule of the name
+   stays in force when a later one defines none. */
+static void cascade_emit_counter_style(JSContext *ctx, CascadeEmit *e, const CssRuleData *r,
+                                       const CssLayerNode *layer)
+{
+    CssRuleCounterStyle *c;
+
+    DCHECK(JS_IsString(r->counter_style_name) && JS_IsString(r->block_text),
+           "an `@counter-style` record lacks the name or block its constructor always writes");
+    if (e->ncounter_styles == e->counter_styles_cap) {
+        uint32_t cap = e->counter_styles_cap ? e->counter_styles_cap * 2 : 8;
+        CssRuleCounterStyle *grown = lexbor_realloc(e->counter_styles, (size_t)cap * sizeof *grown);
+
+        CHECK(grown != NULL, "cssom: OOM recording a sheet's `@counter-style` rules");
+        e->counter_styles = grown;
+        e->counter_styles_cap = cap;
+    }
+    c = &e->counter_styles[e->ncounter_styles++];
+    c->name = rule_field_cstr(ctx, r->counter_style_name);
+    c->block = rule_field_cstr(ctx, r->block_text);
+    c->layer = layer;
 }
 
 void css_rule_font_face_free(CssRuleFontFace *f)

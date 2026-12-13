@@ -394,6 +394,18 @@ typedef struct {
 
 void css_rule_font_face_free(CssRuleFontFace *f);
 
+/* One applying css-counter-styles-3 §3 `@counter-style` rule: its <counter-style-name> and its descriptor
+   block as the rule stores it (core/css/css_counter_style_descriptors.h's serializations), with the cascade
+   layer it is declared in, which §3's "only one wins, according to standard cascade rules" orders by. The
+   strings are owned; the layer is the walk's order's. */
+typedef struct {
+    char               *name;
+    char               *block;
+    const CssLayerNode *layer;
+} CssRuleCounterStyle;
+
+void css_rule_counter_style_free(CssRuleCounterStyle *c);
+
 struct ContainerQuery;
 typedef struct {
     char                *text;    /* the flattened sheet. OWNED. NULL when the sheet emitted nothing. */
@@ -417,6 +429,8 @@ typedef struct {
     uint32_t             nkeyframes;
     CssRuleFontFace     *font_faces;      /* the sheet's applying `@font-face` rules in document order. OWNED. */
     uint32_t             nfont_faces;
+    CssRuleCounterStyle *counter_styles;  /* the sheet's applying `@counter-style` rules in document order. OWNED. */
+    uint32_t             ncounter_styles;
 } CssRuleCascadeSheet;
 
 void css_rule_cascade_sheet_free(CssRuleCascadeSheet *s);

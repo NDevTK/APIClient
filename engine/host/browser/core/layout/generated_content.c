@@ -133,7 +133,7 @@ static void gc_append_counter(PseudoElement *pe, size_t *cap, const lxb_css_prop
     for (i = 0; i < n; i++) {
         if (i > 0) gc_append(pe, cap, it->separator.data, it->separator.length);
         if (style->type != LXB_CSS_VALUE_NONE) {
-            char *rep = counter_style_representation(style, v[i]);
+            char *rep = counter_style_representation(lxb_dom_interface_node(el), style, v[i]);
 
             gc_append(pe, cap, (const lxb_char_t *)rep, strlen(rep));
             free(rep);

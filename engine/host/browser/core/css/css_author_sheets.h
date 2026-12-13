@@ -60,5 +60,8 @@ bool css_author_sheets_keyframes(const CssAuthorSheets *s, const char *name);
 /* css-fonts-4 §4.1's half: the applying `@font-face` rules of the set's sheets in document order, `*n` of
    them, borrowed for the set's life. */
 const CssRuleFontFace *css_author_sheets_font_faces(const CssAuthorSheets *s, uint32_t *n);
+/* css-counter-styles-3 §3's half: the applying `@counter-style` rules of the set's sheets in document order,
+   `*n` of them, borrowed for the set's life; their layers are nodes of css_author_sheets_order's order. */
+const CssRuleCounterStyle *css_author_sheets_counter_styles(const CssAuthorSheets *s, uint32_t *n);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_CSS_CSS_AUTHOR_SHEETS_H */

@@ -31,6 +31,8 @@ struct CssAuthorSheets {
     uint32_t            nkeyframes, keyframes_cap;
     CssRuleFontFace    *font_faces;  /* every applying sheet's `@font-face` rules, in document order, owned */
     uint32_t            nfont_faces, font_faces_cap;
+    CssRuleCounterStyle *counter_styles;  /* every applying sheet's `@counter-style` rules, in order, owned */
+    uint32_t            ncounter_styles, counter_styles_cap;
     uint32_t            at;       /* the sheet list position the build reads next */
     CssRuleCascadeWalk *walk;     /* owned: the walk over the sheet at `at`, NULL between sheets */
     bool                sealed;
@@ -137,6 +139,28 @@ static void cas_take_font_faces(CssAuthorSheets *s, CssRuleCascadeSheet *view)
     view->nfont_faces = 0;
 }
 
+/* `view`'s `@counter-style` rules moved onto the set's, after every earlier sheet's. */
+static void cas_take_counter_styles(CssAuthorSheets *s, CssRuleCascadeSheet *view)
+{
+    uint32_t i;
+
+    if (view->ncounter_styles == 0) return;
+    if (s->ncounter_styles + view->ncounter_styles > s->counter_styles_cap) {
+        uint32_t cap = s->counter_styles_cap ? s->counter_styles_cap : 8;
+        CssRuleCounterStyle *grown;
+
+        while (cap < s->ncounter_styles + view->ncounter_styles) cap *= 2;
+        grown = lexbor_realloc(s->counter_styles, (size_t)cap * sizeof *grown);
+        CHECK(grown != NULL, "cssom: OOM recording the author origin's `@counter-style` rules");
+        s->counter_styles = grown;
+        s->counter_styles_cap = cap;
+    }
+    for (i = 0; i < view->ncounter_styles; i++) s->counter_styles[s->ncounter_styles++] = view->counter_styles[i];
+    free(view->counter_styles);
+    view->counter_styles = NULL;
+    view->ncounter_styles = 0;
+}
+
 /* The sheets hang off the root's wrapper, which belongs to the realm whose record owns the document. */
 static JSContext *cas_realm(const CssAuthorSheets *s)
 {
@@ -212,6 +236,7 @@ bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
         cas_take_registrations(s, &view);
         cas_take_keyframes(s, &view);
         cas_take_font_faces(s, &view);
+        cas_take_counter_styles(s, &view);
         /* A sheet of `@layer a, b;` alone emits no rule and has already declared its layers. */
         if (view.text == NULL) { css_rule_cascade_sheet_free(&view); continue; }
         {
@@ -247,6 +272,8 @@ void css_author_sheets_free(CssAuthorSheets *s)
     free(s->keyframes);
     for (i = 0; i < s->nfont_faces; i++) css_rule_font_face_free(&s->font_faces[i]);
     free(s->font_faces);
+    for (i = 0; i < s->ncounter_styles; i++) css_rule_counter_style_free(&s->counter_styles[i]);
+    free(s->counter_styles);
     free(s->v);
     css_layer_order_free(s->order);
     free(s);
@@ -323,4 +350,12 @@ const CssRuleFontFace *css_author_sheets_font_faces(const CssAuthorSheets *s, ui
            "the `@font-face` rules were asked of no sheet set, an open one, or with nowhere to put their count");
     *n = s->nfont_faces;
     return s->font_faces;
+}
+
+const CssRuleCounterStyle *css_author_sheets_counter_styles(const CssAuthorSheets *s, uint32_t *n)
+{
+    DCHECK(s != NULL && s->sealed && n != NULL,
+           "the `@counter-style` rules were asked of no sheet set, an open one, or with nowhere to put their count");
+    *n = s->ncounter_styles;
+    return s->counter_styles;
 }

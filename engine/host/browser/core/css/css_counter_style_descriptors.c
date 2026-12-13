@@ -552,6 +552,21 @@ bool css_counter_style_value_parse(CssCounterStyleDescriptor d, const char *valu
     return true;
 }
 
+bool css_counter_style_symbols_define(CssCounterStyleSystemKind system, long symbols, long additive)
+{
+    switch (system) {
+    case CSS_CS_SYSTEM_CYCLIC:
+    case CSS_CS_SYSTEM_FIXED:
+    case CSS_CS_SYSTEM_SYMBOLIC:   return symbols >= 1;
+    case CSS_CS_SYSTEM_ALPHABETIC:
+    case CSS_CS_SYSTEM_NUMERIC:    return symbols >= 2;
+    case CSS_CS_SYSTEM_ADDITIVE:   return additive >= 1;
+    case CSS_CS_SYSTEM_EXTENDS:    return symbols < 0 && additive < 0;
+    }
+    DFAILF("counter style system %d is outside the enum", (int)system);
+    return false;
+}
+
 char *css_counter_style_descriptor_value(const char *name, const char *value, size_t len)
 {
     int d = css_counter_style_descriptor_of(name);

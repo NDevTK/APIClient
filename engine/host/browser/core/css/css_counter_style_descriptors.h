@@ -70,6 +70,11 @@ bool css_counter_style_value_parse(CssCounterStyleDescriptor d, const char *valu
                                    CssCounterStyleValue *out);
 void css_counter_style_value_free(CssCounterStyleValue *v);
 
+/* Blink's StyleRuleCounterStyle::HasValidSymbols: whether a rule of `system` with `symbols` symbols and
+   `additive` additive tuples (-1 for a descriptor not declared) defines a counter style — §3.1's per-system
+   minimums, and §3.1.7's "it must not contain a symbols or additive-symbols descriptor". */
+bool css_counter_style_symbols_define(CssCounterStyleSystemKind system, long symbols, long additive);
+
 /* The serialized value of descriptor `name` (lowercased by the caller) over the page's `value` span, or NULL
    for a value outside its grammar. Owned. */
 char *css_counter_style_descriptor_value(const char *name, const char *value, size_t len);
