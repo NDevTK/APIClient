@@ -31122,8 +31122,8 @@ TF_UNIT void probes_persontraverse(const char *js, Probe *tab, int *n) {
 }
 
 /* The re-fire-of-recorded-acts document's ask (fixture_ask_refireact): whether the person's click was relayed,
-   solve_refire's answer (-1 before the ask), and whether the finding's recipe holds the tool's activation then the
-   person's click as its `A` entries (-1 before it is read). */
+   solve_refire's answer (-1 before the ask), and whether the finding's recipe holds the tool's activation and, after
+   it, the person's click among its `A` entries (-1 before it is read). */
 static int g_rfa_relayed, g_rfa_a = -1, g_rfa_acts = -1;
 
 /* The rows of the `refireact` document (fixture/refireact.h): the finding fires after the tool's activation and the
@@ -31140,18 +31140,20 @@ TF_UNIT void probes_refireact(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the person's click never reached "
              "the write on an activated path");
     fold_row(&a_tt, &a_why, g_rfa_acts == 1,
-             "the finding's recipe does not hold the tool's activation then the person's click on the button as "
-             "its `A` entries");
+             "the finding's recipe does not hold the tool's activation and, after it, the person's click on the "
+             "button among its `A` entries");
     fold_row(&r_tt, &r_why, g_rfa_a == 1, "a re-fire of the finding under a session marker was not queued");
     fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1 && rf_record_has(js, TF_REFIRE_A, 1, wa) == 1,
-             "the re-fire of a recipe with two `A` entries states no poc and attack carrying its own marker");
-    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the re-fire of a recipe with two `A` entries diverged");
+             "the re-fire of a recipe holding the activation and the click states no poc and attack carrying its "
+             "own marker");
+    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"),
+             "the re-fire of a recipe holding the activation and the click diverged");
     fold_row(&n_tt, &n_why, rf_record_has(js, TF_REFIRE_FRESH, 0, wn) == 1 &&
                             rf_record_has(js, TF_REFIRE_FRESH, 1, wn) == 1,
-             "the fresh instance's re-fire of a recipe with two `A` entries states no poc and attack carrying its "
-             "own marker");
+             "the fresh instance's re-fire of a recipe holding the activation and the click states no poc and "
+             "attack carrying its own marker");
     fold_row(&n_tt, &n_why, !strstr(js, "\"diverged\":"),
-             "the fresh instance's re-fire of a recipe with two `A` entries diverged");
+             "the fresh instance's re-fire of a recipe holding the activation and the click diverged");
     const Probe rows[] = {
         { "rfa-fired", f_tt, "rfaOut", SESS_EXPLORE, f_why },
         { "rfa-recipe-acts", a_tt, "rfaOut", SESS_EXPLORE, a_why, .gate = "rfa-fired" },
@@ -31179,9 +31181,13 @@ static void fixture_ask_refireact(const char *js) {
     at = rec ? strstr(rec, "\"recipe\":\"") : NULL;
     text = at && at < rec + span ? rf_recipe_of(rec, &len) : NULL;
     r = text ? recipe_read(text, len, &why) : NULL;
-    g_rfa_acts = r && r->nact == 2 && !strcmp(r->act[0].by, "tool") && !strcmp(r->act[0].kind, "activation") &&
-                 !strcmp(r->act[1].by, "person") && !strcmp(r->act[1].kind, "click") &&
-                 !strcmp(r->act[1].target, "parse#4");
+    /* The two acts in order among the path's others: the tool's close requests are offered beside them. */
+    g_rfa_acts = 0;
+    for (int i = 0, act = -1; r && i < r->nact; i++)
+        if (act < 0 && !strcmp(r->act[i].by, "tool") && !strcmp(r->act[i].kind, "activation")) act = i;
+        else if (act >= 0 && !strcmp(r->act[i].by, "person") && !strcmp(r->act[i].kind, "click") &&
+                 !strcmp(r->act[i].target, "parse#4"))
+            g_rfa_acts = 1;
     recipe_free(r);
     free(text);
     g_rfa_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
