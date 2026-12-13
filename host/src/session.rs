@@ -14,12 +14,10 @@
 //! recorded when the auxiliary navigable was opened (`navigable.open`), never the one the engine claims.
 
 //!
-//! Named residual. Not covered: the cluster's timeline for records other than posts and operations (`world.gone`,
-//! a join and an operation's answers are written before the receiver's next step, at no due point), and a record
-//! reaching a receiver already past its due point, which takes it late. Next diffs: a due point on the cluster's
-//! line, PEER_RECORD_LATENCY_WORK after the sender's clock, for every record, then a record past due taken by the
-//! receiver re-executed to its due point. Its absence shows as an operation's answer landing in the asker before a
-//! reply that arrived earlier on the cluster's line.
+//! Named residual. Not covered: a due point for `world.gone`, a join and an operation's answer (written before
+//! the receiver's next step), and a record reaching a receiver past its due point, which takes it late. Next
+//! diffs: those due points, then a late record taken by the receiver re-executed to its due point. Absence shows
+//! as an operation's answer landing in the asker before a reply that arrived earlier on the cluster's line.
 //!
 //! Novelty against the product: each instance reports to the record store in its stamp's partition. It is
 //! handed the partition's identities before its document is parsed and before each step, and what it filed
