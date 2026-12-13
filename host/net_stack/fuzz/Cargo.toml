@@ -93,6 +93,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "verify_hostname"
+path = "fuzz_targets/verify_hostname.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "name_constraints"
 path = "fuzz_targets/name_constraints.rs"
 test = false

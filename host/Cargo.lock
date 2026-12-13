@@ -196,6 +196,7 @@ dependencies = [
  "p256",
  "p384",
  "p521",
+ "public_suffix",
  "rand_core",
  "rsa",
  "serde_json",

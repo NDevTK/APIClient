@@ -32,4 +32,6 @@ pub mod signed_certificate_timestamp_and_status;
 pub mod time_conversions;
 pub mod x509_cert_types;
 pub mod x509_certificate;
+#[cfg(test)]
+mod x509_certificate_unittest;
 pub mod x509_util;

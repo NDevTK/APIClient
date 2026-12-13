@@ -3,15 +3,34 @@
 
 use std::sync::Arc;
 
+use public_suffix::{PrivateRegistryFilter, UnknownRegistryFilter, get_canonical_host_registry};
+
 use super::x509_cert_types::CertPrincipal;
 use super::x509_util::default_parse_certificate_options;
 use crate::base::time::Time;
+use crate::base::url_util::{
+    canonicalize_host_supports_bare_ipv6, is_canonicalized_host_compliant,
+};
 use crate::pki::cert_errors::CertErrors;
 use crate::pki::encode_values::generalized_time_to_posix_time;
-use crate::pki::parse_certificate::{parse_certificate, parse_tbs_certificate};
+use crate::pki::general_names::GeneralNames;
+use crate::pki::parse_certificate::{
+    SUBJECT_ALT_NAME_OID, consume_extension, parse_certificate, parse_extensions,
+    parse_tbs_certificate,
+};
 use crate::pki::parse_name::PrintableStringHandling;
 use crate::pki::parsed_certificate::ParsedCertificate;
 use crate::pki::verify_certificate_chain::verify_certificate_is_self_signed;
+use crate::url::url_canon_ip::CanonHostInfo;
+
+/// SplitOnChar: `src` split before the first `c`, the right part keeping it; the whole of `src` and an empty
+/// right part when there is none.
+fn split_on_char(src: &[u8], c: u8) -> (&[u8], &[u8]) {
+    match src.iter().position(|&b| b == c) {
+        Some(pos) => src.split_at(pos),
+        None => (src, &[]),
+    }
+}
 
 /// X509Certificate's ParsedFields.
 #[derive(Clone, Debug)]
@@ -106,6 +125,151 @@ impl X509Certificate {
     /// EqualsIncludingChain: the same certificates in the same order.
     pub fn equals_including_chain(&self, other: &X509Certificate) -> bool {
         self.cert_buffers == other.cert_buffers
+    }
+
+    /// GetSubjectAltName: the leaf's subjectAltName dNSNames and iPAddresses, and whether it has either. False
+    /// with both empty when the certificate or the extension does not parse or is absent.
+    pub fn get_subject_alt_name(
+        &self,
+        dns_names: &mut Vec<String>,
+        ip_addrs: &mut Vec<Vec<u8>>,
+    ) -> bool {
+        dns_names.clear();
+        ip_addrs.clear();
+        let mut errors = CertErrors::new();
+        let Some(fields) = parse_certificate(self.cert_buffer(), &mut errors) else {
+            return false;
+        };
+        let Some(tbs) = parse_tbs_certificate(
+            fields.tbs_certificate_tlv,
+            &default_parse_certificate_options(),
+            &mut errors,
+        ) else {
+            return false;
+        };
+        let Some(extensions_tlv) = tbs.extensions_tlv else {
+            return false;
+        };
+        let Some(mut extensions) = parse_extensions(extensions_tlv) else {
+            return false;
+        };
+        let Some(subject_alt_names_extension) =
+            consume_extension(SUBJECT_ALT_NAME_OID, &mut extensions)
+        else {
+            return false;
+        };
+        let Some(subject_alt_names) =
+            GeneralNames::create(subject_alt_names_extension.value, &mut errors)
+        else {
+            return false;
+        };
+        dns_names.extend(
+            subject_alt_names
+                .dns_names
+                .iter()
+                .map(|name| name.to_string()),
+        );
+        ip_addrs.extend(
+            subject_alt_names
+                .ip_addresses
+                .iter()
+                .map(|addr| addr.to_vec()),
+        );
+        !subject_alt_names.dns_names.is_empty() || !subject_alt_names.ip_addresses.is_empty()
+    }
+
+    /// VerifyHostname: whether `hostname`, the reference identifier (RFC 6125), matches a presented identifier.
+    /// An IP address matches an iPAddress name byte for byte; a DNS name matches a dNSName exactly or by a
+    /// whole-label `*` in its first label, which is refused under a public (ICANN or unknown) registry and for
+    /// a numeric host. Precondition: `hostname` is not empty.
+    pub fn verify_hostname(
+        hostname: &[u8],
+        cert_san_dns_names: &[impl AsRef<[u8]>],
+        cert_san_ip_addrs: &[impl AsRef<[u8]>],
+    ) -> bool {
+        debug_assert!(!hostname.is_empty(), "VerifyHostname of an empty host");
+        if cert_san_dns_names.is_empty() && cert_san_ip_addrs.is_empty() {
+            return false;
+        }
+        let mut host_info = CanonHostInfo::default();
+        let mut reference_name = canonicalize_host_supports_bare_ipv6(hostname, &mut host_info);
+        if reference_name.is_empty() {
+            return false;
+        }
+        if host_info.is_ip_address() {
+            return cert_san_ip_addrs
+                .iter()
+                .any(|addr| addr.as_ref() == host_info.address_span());
+        }
+        // Only DNS names remain, in the preferred name syntax, absolute or relative, and not the root.
+        if reference_name == b"." || !is_canonicalized_host_compliant(&reference_name) {
+            return false;
+        }
+        if reference_name.last() == Some(&b'.') {
+            reference_name.pop();
+        }
+        // "www.f.com" splits as "www" and ".f.com"; a name with no dot has an empty domain.
+        let (reference_host, reference_domain) = split_on_char(&reference_name, b'.');
+        let mut allow_wildcards = false;
+        if !reference_domain.is_empty() {
+            debug_assert!(
+                reference_domain.starts_with(b"."),
+                "SplitOnChar keeps the dot on the right"
+            );
+            // A wildcard is refused for an ICANN or unknown registry (*.com, *.co.uk, *.intranet) but not for a
+            // private one (*.appspot.com), so the domain it stands under has a label that is not a registry.
+            let reference_str =
+                std::str::from_utf8(&reference_name).expect("a compliant host is ASCII");
+            let registry_length = get_canonical_host_registry(
+                reference_str,
+                UnknownRegistryFilter::IncludeUnknownRegistries,
+                PrivateRegistryFilter::ExcludePrivateRegistries,
+            )
+            .expect("a canonical host is not empty")
+            .len();
+            let is_registry_controlled =
+                registry_length != 0 && registry_length == reference_domain.len() - 1;
+            allow_wildcards = !is_registry_controlled
+                && reference_name
+                    .iter()
+                    .any(|&c| !c.is_ascii_digit() && c != b'.');
+        }
+        for cert_san_dns_name in cert_san_dns_names {
+            let cert_san_dns_name = cert_san_dns_name.as_ref();
+            if cert_san_dns_name.is_empty() || cert_san_dns_name.contains(&0) {
+                continue;
+            }
+            let mut presented_name = cert_san_dns_name.to_ascii_lowercase();
+            if presented_name.last() == Some(&b'.') {
+                presented_name.pop();
+            }
+            // A wildcard matches at least one character, so the reference is at least as long.
+            if presented_name.len() > reference_name.len() {
+                continue;
+            }
+            let (presented_host, presented_domain) = split_on_char(&presented_name, b'.');
+            if presented_domain != reference_domain {
+                continue;
+            }
+            if presented_host != b"*" {
+                if presented_host == reference_host {
+                    return true;
+                }
+                continue;
+            }
+            if !allow_wildcards {
+                continue;
+            }
+            return true;
+        }
+        false
+    }
+
+    /// VerifyNameMatch: VerifyHostname against the leaf's subjectAltName.
+    pub fn verify_name_match(&self, hostname: &[u8]) -> bool {
+        let (mut dns_names, mut ip_addrs) = (Vec::new(), Vec::new());
+        self.get_subject_alt_name(&mut dns_names, &mut ip_addrs);
+        Self::verify_hostname(hostname, &dns_names, &ip_addrs)
     }
 
     /// IsSelfSigned: `cert_buffer` parses, names itself its issuer, and its own key verifies its signature.
