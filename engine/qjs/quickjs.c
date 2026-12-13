@@ -50013,6 +50013,24 @@ static void flow_mark_path(const JSFlowMark *m, const void *gp, char *buf, size_
 }
 #endif
 
+const char *JS_HandOffHeld(JSRuntime *rt)
+{
+    struct list_head *el;
+
+    if (!JS_IsUninitialized(rt->current_exception)) return "the runtime's pending exception";
+    if (rt->in_build_stack_trace) return "the runtime's backtrace latch";
+    list_for_each(el, &rt->context_list) {
+        JSContext *c = list_entry(el, JSContext, link);
+
+        if (c->pending_import_cap != NULL) return "a realm's parked import capability";
+        if (!JS_IsUndefined(c->module_load_pending) || !JS_IsUndefined(c->module_load_pending_name))
+            return "a realm's module load result";
+        if (c->pending_close_n != 0) return "a realm's deferred iterator closes";
+        if (c->pending_gp_unwind != NULL) return "a realm's keyed-operation unwind";
+    }
+    return NULL;
+}
+
 JSFlowMark *JS_FlowMarkNew(JSRuntime *rt)
 {
     JSFlowMark *m = js_mallocz_rt(rt, sizeof *m);

@@ -4292,6 +4292,11 @@ JS_EXTERN void JS_FlowReachEnd(JSFlowReach *out);
    flow's) or a realm. The walk describes the world as it stood at the feed, so the caller begins again when
    anything of that world ran since, and an object of it cannot be freed meanwhile. The runtime's memory: a
    refused growth sells through the refusal edge, and is fatal where nothing is left to sell. */
+/* The first of the interpreter's one-activation hand-off slots that still holds something, by name, or NULL when
+   every one is drained: each realm's parked import capability, module load result, deferred iterator closes and
+   keyed-operation unwind, and the runtime's pending exception and backtrace latch. Each is filled and drained
+   within one activation, so none may be held where a flow is switched; a host asserts this at its switches. */
+JS_EXTERN const char *JS_HandOffHeld(JSRuntime *rt);
 JS_EXTERN JSFlowMark *JS_FlowMarkNew(JSRuntime *rt);
 /* Names the holder of the roots fed next, which a dev build's assert over a marked object prints as the start of
    its retaining path. `label` is borrowed for the reach's life. */

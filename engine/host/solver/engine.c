@@ -15616,6 +15616,9 @@ long engine_sched_events(void) {
 }
 
 static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot its solver state, restore baseline */
+    DCHECKF(JS_HandOffHeld(JS_GetRuntime(ctx)) == NULL,
+            "a flow was switched out holding %s — those slots are realm and runtime C state no COW delta captures, "
+            "so the next flow would drain this one's", JS_HandOffHeld(JS_GetRuntime(ctx)));
     /* The parked continuations travel with the flow, as the delta does: each resumes a suspended async activation
        of this flow under this flow's heap, and left in the runtime it would be resumed by whichever flow ran next,
        against the wrong delta. The whole set moves, since a step reaches as many bases as it reaches. */
@@ -15644,6 +15647,9 @@ static void engine_show_baseline(JSContext *ctx) {
 static void engine_sale_restore(JSContext *ctx, Flow *f);
 static void engine_sale_rebuild(JSContext *ctx, Flow *f);
 static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply its delta + solver state */
+    DCHECKF(JS_HandOffHeld(JS_GetRuntime(ctx)) == NULL,
+            "a flow was switched in while the runtime held %s — those slots are realm and runtime C state no COW "
+            "delta captures, so this flow would drain another's", JS_HandOffHeld(JS_GetRuntime(ctx)));
     /* What this flow was ranked on when the pick chose it: the pick compared it against every runnable member and
        found none strictly better, so from here the value yield may fire only if one of these moves. Read before a
        stub's install, since a rebuild re-stands the member (flow_rebuild_begin's site move), a rank change after
