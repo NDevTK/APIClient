@@ -52,7 +52,7 @@ static void rb_push(JSContext *ctx, JSValueConst arr, JSValue v)
     int r;
 
     cow_engine_write_begin();
-    r = JS_SetPropertyUint32(ctx, arr, rb_len(ctx, arr), v);
+    r = JS_DefinePropertyValueUint32(ctx, arr, rb_len(ctx, arr), v, JS_PROP_C_W_E);
     cow_engine_write_end();
     CHECK(r >= 0, "reply_body: OOM appending to a body source's list");
 }

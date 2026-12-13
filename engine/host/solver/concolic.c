@@ -8495,7 +8495,8 @@ JSValue concolic_split(JSContext *ctx, JSValueConst s, char sep)
         CHECK(!JS_IsException(ex), "concolic: OOM building a split's example");
         for (i = 0; i <= el; i++)
             if (i == el || es[i] == sep) {
-                JS_SetPropertyUint32(ctx, ex, n++, JS_NewStringLen(ctx, es + from, i - from));
+                CHECK(JS_DefinePropertyValueUint32(ctx, ex, n++, JS_NewStringLen(ctx, es + from, i - from),
+                                                   JS_PROP_C_W_E) >= 0, "concolic: OOM building a split's example");
                 from = i + 1;
             }
         JS_FreeCString(ctx, es);
@@ -10009,11 +10010,12 @@ JSValue concolic_buffer_operands(JSContext *ctx, JSValueConst src, const uint8_t
         DCHECK(end >= at && end <= len, "a buffer source's unknown runs are out of order or outside the window "
                                         "whose bytes the caller copied");
         if (end > at)
-            CHECK(JS_SetPropertyUint32(ctx, ops, k++, buffer_concrete_run(ctx, window + at, end - at)) >= 0,
+            CHECK(JS_DefinePropertyValueUint32(ctx, ops, k++, buffer_concrete_run(ctx, window + at, end - at),
+                                               JS_PROP_C_W_E) >= 0,
                   "concolic: OOM listing a buffer source's operands");
         if (i == n)
             break;
-        CHECK(JS_SetPropertyUint32(ctx, ops, k++, concolic_buffer_run(ctx, &u[i], window)) >= 0,
+        CHECK(JS_DefinePropertyValueUint32(ctx, ops, k++, concolic_buffer_run(ctx, &u[i], window), JS_PROP_C_W_E) >= 0,
               "concolic: OOM listing a buffer source's operands");
         if (!u[i].example)
             *example = false;
@@ -10021,7 +10023,7 @@ JSValue concolic_buffer_operands(JSContext *ctx, JSValueConst src, const uint8_t
     }
     JS_FreeBufferUnknowns(ctx, u, n);
     if (k == 0)
-        CHECK(JS_SetPropertyUint32(ctx, ops, k++, buffer_concrete_run(ctx, window, 0)) >= 0,
+        CHECK(JS_DefinePropertyValueUint32(ctx, ops, k++, buffer_concrete_run(ctx, window, 0), JS_PROP_C_W_E) >= 0,
               "concolic: OOM listing a buffer source's operands");
     return ops;
 }

@@ -1851,7 +1851,8 @@ JSValue pending_stand_ins_take(JSValue *preg)
         cow_engine_write_begin();
         if (pending_index_namers(e) == 1)
             for (size_t s = 0; s < sizeof strip / sizeof strip[0]; s++) pend_put(e, strip[s], JS_UNDEFINED);
-        JS_SetPropertyUint32(pend_ctx(), reg, (uint32_t)k++, e);
+        CHECK(JS_DefinePropertyValueUint32(pend_ctx(), reg, (uint32_t)k++, e, JS_PROP_C_W_E) >= 0,
+              "pending: OOM compacting a sold register");
         cow_engine_write_end();
     }
     DCHECK(pend_rv_owed(reg, PEND_RV_SYNC) + pend_rv_owed(reg, PEND_RV_ASYNC) == 0 && pend_rv_at(reg) < 0,

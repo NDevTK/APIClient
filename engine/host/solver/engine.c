@@ -4259,14 +4259,22 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
  * cow_engine_write_begin/end for pending.h's reason: this is the scheduler's record about a flow, the host
  * writes it outside any flow's delta (engine_perform walks every flow), and a delta that captured it would
  * truncate an entry away when a sibling switched in. */
+/* Element `i` of the queue or of one entry, written by [[DefineOwnProperty]], as flow.c's flow_list_put writes the
+   delivery queue: each is an Array of a page's realm, and a [[Set]] at or past its end consults %Array.prototype%,
+   where the page may put a setter. Takes `v`. */
+static void perform_q_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "engine: OOM writing an operation queue");
+}
+
 static void perform_q_push(JSContext *ctx, Flow *f, const char *record, const char *token, int64_t due) {
     JSValue e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e), "engine: OOM allocating a cross-agent operation record — a dropped record is a "
                               "peer's flow suspended at the read that asked, for the rest of its process");
     cow_engine_write_begin();
-    JS_SetPropertyUint32(ctx, e, 0, JS_NewString(ctx, record));
-    JS_SetPropertyUint32(ctx, e, 1, JS_NewString(ctx, token));
-    JS_SetPropertyUint32(ctx, e, 2, JS_NewInt64(ctx, due));
+    perform_q_put(ctx, e, 0, JS_NewString(ctx, record));
+    perform_q_put(ctx, e, 1, JS_NewString(ctx, token));
+    perform_q_put(ctx, e, 2, JS_NewInt64(ctx, due));
     flow_queue_insert_due(ctx, &f->perform_q, flow_perform_pending(f), e);
     cow_engine_write_end();
 }
@@ -4285,7 +4293,7 @@ static JSValue perform_q_take(JSContext *ctx, Flow *f) {
     DCHECK(JS_IsObject(e), "a flow's operation queue held something that is not a [record, token] pair");
     cow_engine_write_begin();
     for (i = 1; i < n; i++)
-        JS_SetPropertyUint32(ctx, f->perform_q, (uint32_t)(i - 1), JS_GetPropertyUint32(ctx, f->perform_q, (uint32_t)i));
+        perform_q_put(ctx, f->perform_q, (uint32_t)(i - 1), JS_GetPropertyUint32(ctx, f->perform_q, (uint32_t)i));
     flow_queue_shrink(ctx, &f->perform_q, n - 1);
     cow_engine_write_end();
     return e;
@@ -4306,8 +4314,7 @@ static JSValue perform_q_fork(JSContext *ctx, const Flow *parent) {
                                 "peer's operation and tells nobody");
     cow_engine_write_begin();
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, (uint32_t)i,
-                             JS_GetPropertyUint32(ctx, parent->perform_q, (uint32_t)i));
+        perform_q_put(ctx, out, (uint32_t)i, JS_GetPropertyUint32(ctx, parent->perform_q, (uint32_t)i));
     cow_engine_write_end();
     return out;
 }
