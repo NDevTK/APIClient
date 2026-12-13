@@ -34552,7 +34552,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(exception);
                     }
                 } else if (fu->ph == 1 && js_value_is_concolic(ret_val)) {
-                    /* §7.4.4 IteratorComplete's ToBoolean of an unknown `done`: the realm's asker forks the flow
+                    /* §7.4.7 IteratorComplete's ToBoolean of an unknown `done`: the realm's asker forks the flow
                        and is called from this record's own buffer, so no operand is pushed on the loop's frame. */
                     int ar = js_tobool_ask_list(ctx, &fu->ask, &fu->ask_n, ret_val);
                     ret_val = JS_UNDEFINED;
@@ -38695,7 +38695,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     s->ask = NULL; s->ask_n = 0;
                     s->res_ph = 1;
                 } else if (s->res_ph == 1 && js_value_is_concolic(giter)) {
-                    /* §7.4.4 IteratorComplete's ToBoolean of an unknown `done`: the realm's asker forks the flow,
+                    /* §7.4.7 IteratorComplete's ToBoolean of an unknown `done`: the realm's asker forks the flow,
                        called from this record's own buffer. */
                     if (unlikely(js_tobool_ask_list(ctx, &s->ask, &s->ask_n, giter) < 0)) {
                         ir.cont_st = s;
@@ -76847,7 +76847,7 @@ static int setop_copy_this(JSContext *ctx, JSIterConsume *s)
 }
 
 /* §7.1.2 ToBoolean ( argument ) over unknown input, for a sequence that needs the answer as a C truth: an iterator
-   result's `done` (§7.4.4 IteratorComplete), a terminal's or a set operation's predicate result. The sequence calls
+   result's `done` (§7.4.7 IteratorComplete), a terminal's or a set operation's predicate result. The sequence calls
    the realm's asker (JSContext.tobool_ask) with the value through do_cont_dispatch and is re-entered with the
    Boolean. Its one ask is step_tobool_run, so the flow forks at the machine and each arm delivers one answer; the
    predicate is keyed by the value's own branch identity, so `if (r.done)` and the protocol's read are one entry. */
@@ -95828,7 +95828,7 @@ static int js_promise_all_step(JSContext *ctx, JSPromiseAll *s, JSValue res)
         s->ask = NULL; s->ask_n = 0;
         s->res_ph = 1;
     } else if (s->res_ph == 1 && js_value_is_concolic(res)) {
-        /* §7.4.4 IteratorComplete's ToBoolean of an unknown `done`: code 11 calls the realm's asker from `ask` */
+        /* §7.4.7 IteratorComplete's ToBoolean of an unknown `done`: code 11 calls the realm's asker from `ask` */
         if (js_tobool_ask_list(ctx, &s->ask, &s->ask_n, res) < 0) {
             CONT_OWN_CLEAR(ctx, &s->res_obj); s->res_ph = 0;
             return -1;

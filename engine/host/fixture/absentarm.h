@@ -10,9 +10,7 @@
    session's own arm. A last script reads identifiers no binding resolves, whose unknowns hold no example (the
    session's read throws, §6.2.5.5 GetValue step 2, so the world reading on is the engine's): a promise is
    resolved with one, so §27.5.1.3 resolveSteps forks over whether it is a thenable, and `s`'s two sums are sent
-   again beside another, so that address spells shapes. A fifth script walks one iterator per sequence whose first
-   result's `done` is an unknown: a spread, for-of, for-await over a sync iterator and Promise.all each count the
-   values they took, so each forks §7.4.4 IteratorComplete's ToBoolean. One of test_forced.c's exploring documents (TF_DOCS); it
+   again beside another, so that address spells shapes. One of test_forced.c's exploring documents (TF_DOCS); it
    ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_ABSENTARM_H
 #define ENGINE_HOST_FIXTURE_ABSENTARM_H
@@ -43,6 +41,8 @@ static const char HTML_ABSENTARM[] =
     "Promise.resolve().then(function () { trM = 'trJOB'; });"
     "fetch('/api/abssumx?n=' + (0 + absS) + '&t=' + ('0' + absS) + '&k=' + tfSumHole);"
     "</script>"
+    /* One iterator per sequence whose first `done` is an unknown: a spread, for-of, for-await and Promise.all
+       each count the values they took, so each forks §7.4.7 IteratorComplete's ToBoolean. */
     "<script>"
     "function dnIt(d) { var n = 0; return { [Symbol.iterator]() { return this; },"
     " next() { return n++ ? { done: true } : { done: d, value: 1 }; } }; }"

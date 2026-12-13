@@ -24262,7 +24262,7 @@ TF_UNIT void probes_absentarm(const char *js, Probe *tab, int *n) {
     fold_row(&abstext_tt, &abstext_why, param_value_only_all(js, "/api/abstext", "w", "string"),
              "text() over a body built from an unknown resolved with a value whose type is not String in every "
              "world, so `typeof` forked arms Fetch §5.3's UTF-8 decode never produces");
-    /* §7.4.4 IteratorComplete is ToBoolean of `done`; over an unknown each sequence forks, so one world takes the
+    /* §7.4.7 IteratorComplete is ToBoolean of `done`; over an unknown each sequence forks, so one world takes the
        first value (c=1) and the other takes none (c=0). The spread is the consume machine's, the others are the
        for-of tail, the async-from-sync unpack and the Promise combinators' walk. */
     const char *dndone_why = NULL; int dndone_tt = 1;
