@@ -36,6 +36,7 @@
 #include "core/html/image_input_type.h"   /* image_input_bitmap — an Image Button's image */
 #include "core/image/bitmap_image.h"      /* an image's decoded frame, and the decode a paint steps */
 #include "core/layout/block_flow.h"  /* CSS 2.2 §9.2.1.1's TWO shapes of one inline formatting context */
+#include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"   /* css-display-3 §2.5's spliced child sequence — the range this walk steps */
 #include "core/layout/containment.h"
 #include "core/layout/line_box.h"    /* line_box_glyphs — CSS 2.1 §E.2 step 7.2.1's "the text", placed */
@@ -1428,6 +1429,14 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             r->past_end = true;
             return true;
         }
+        if (box_tree_child_is_table(member)) {
+            char nbuf[160];
+
+            DFAILF("%s: an anonymous 'inline-table' on a line. BUILD its step 7.2.1 offer over a TableRef",
+                   box_subject_node(member.node, nbuf, sizeof nbuf));
+            (void) nbuf;
+            continue;
+        }
         /* css-lists-3 §3.5's outside marker box "is placed outside the principal block box", so it is not a box
            "in that line box" and step 7.2.1 lays nothing for it — the arm core/layout/line_box.c's fill takes.
            NAMED RESIDUAL — not covered: the marker box's own marks, at the place in the painting order §3.5
@@ -2083,7 +2092,8 @@ static bool bp_atomic_inlines_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
     for (m = box_tree_first_child(el); box_tree_child_exists(m); m = box_tree_next_sibling(el, m)) {
         lxb_dom_element_t *box;
 
-        if (box_tree_child_is_text(m) || box_tree_child_is_marker(m) ||
+        /* An anonymous 'inline-table' is refused where step 7.2.1 meets it (bp_step_7_2_1). */
+        if (box_tree_child_is_text(m) || box_tree_child_is_marker(m) || box_tree_child_is_table(m) ||
             m.node->type != LXB_DOM_NODE_TYPE_ELEMENT ||
             block_flow_child_kind(el, m) != BLOCK_FLOW_CHILD_INLINE)
             continue;

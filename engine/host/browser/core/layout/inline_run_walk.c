@@ -7,6 +7,7 @@
 
 #include "check.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/inline_run_walk.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
@@ -47,6 +48,7 @@ void inline_run_walk_begin(InlineRunWalk *w, lxb_dom_element_t *style, BlockFlow
 InlineRunNext inline_run_walk_next(InlineRunWalk *w, lxb_dom_element_t **parent, BoxTreeChild *c)
 {
     InlineRunFrame *top;
+    char nbuf[160];
 
     DCHECK(!w->done && w->n > 0, "a run's walk was stepped after its end");
     top = &w->frames[w->n - 1];
@@ -58,6 +60,11 @@ InlineRunNext inline_run_walk_next(InlineRunWalk *w, lxb_dom_element_t **parent,
             w->done = true;
             return INLINE_RUN_END;
         }
+        /* CSS 2.1 §17.2.1's third stage generates an 'inline-table' in an inline box. */
+        if (box_tree_child_is_table(top->c))
+            DFAILF("%s: an anonymous 'inline-table' on a line. BUILD it as CSS 2.2 §10.8's atomic inline over a "
+                   "TableRef in each walk of a run (the fill, the measurement, the paint)",
+                   box_subject_node(top->c.node, nbuf, sizeof nbuf));
         *parent = top->el;
         *c = top->c;
         w->pending = true;
