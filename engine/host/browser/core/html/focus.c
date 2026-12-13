@@ -36,8 +36,7 @@
  * — it computes every step of update-the-rendering and omits only the paint — so its top-level traversable has
  * system focus, exactly as page_visibility.c's initial visibility state is "visible" for the same reason. The
  * one thing that can MOVE system focus between traversables is `window.focus()` on another top-level
- * traversable, which is another instance; that read crosses the instance boundary and is not built, so it
- * aborts where it is asked rather than answering for a traversable this instance cannot see.
+ * traversable, which is another instance; that transfer is not built, so it aborts where it is asked.
  *
  * FIRING A FOCUS EVENT IS A FocusEvent, AND NOTHING LESS IS THE SAME EVENT. §6.6.4's "fire a focus event"
  * fires "using FocusEvent, with the relatedTarget attribute initialized to r, the view attribute initialized to
@@ -160,22 +159,22 @@ static JSContext *top_traversable_realm(JSContext *ctx)
 }
 
 /* §6.6.2's "a top-level traversable HAS SYSTEM FOCUS when it can receive keyboard input channeled from the
-   operating system". See the file header for the decision: this user agent presents every document it holds, so
-   its own top-level traversable has it. The traversable is resolved rather than assumed, because a document
-   whose top is in ANOTHER instance cannot answer for that instance's system focus — `window.focus()` on a
-   cross-origin popup is what moves it, and that transfer is a cross-instance operation this engine has not
-   built. */
+   operating system". See the file header: this user agent presents every top-level traversable it holds and
+   nothing moves system focus between them, so every one has it, whichever instance holds it. A top in another
+   instance is answered here rather than asked of it, because system focus is page state that Chromium keeps a
+   copy of in every process holding a frame of the page (content/browser/renderer_host/frame_tree.cc
+   FrameTree::ReplicatePageFocus sends RemoteFrame.SetPageFocus, at 155.0.8059.84), so a cross-origin frame
+   reads it locally.
+   Named residual. Not covered: a change of system focus reaching the instances that hold the page's other
+   frames. Next diff builds: `window.focus()`'s transfer between top-level traversables (FOC_ENTER's DCHECK),
+   which writes this fact into every instance holding a frame of either page. Absence shows as: an opener's
+   frames answering `hasFocus()` true after its popup took the focus. */
 static bool traversable_has_system_focus(JSContext *ctx)
 {
-    JSContext *top = top_traversable_realm(ctx);
-
-    DCHECK(top != NULL, "HTML §6.6.2's system focus was asked of a top-level traversable in ANOTHER WASM "
-                        "instance — the answer lives with that instance's engine and reaching it is a "
-                        "cross-instance read (SECURITY.md's closed set), which suspends the asking flow and "
-                        "resumes it with the answer. Build that request in core/frame/window_proxy.c beside "
-                        "the other cross-origin members, and route `window.focus()`'s system-focus transfer "
-                        "through it");
-    return top != NULL;
+    DCHECK(window_proxy_is(document_window_proxy(ctx)),
+           "HTML §6.6.2's system focus was asked of a realm whose Document has no navigable, so it has no "
+           "top-level traversable to have it — §6.6.6's has focus steps answer false before asking");
+    return true;
 }
 
 /* The CONTENT NAVIGABLE of an element, as a realm — NULL for an element that is not a navigable container, has
@@ -756,7 +755,9 @@ static void focus_chain_build(JSContext *ctx, JSValueConst chain, uint32_t *pn, 
 }
 
 /* §6.6.2's CURRENTLY FOCUSED AREA OF A TOP-LEVEL TRAVERSABLE. `*pk` is FA_NONE when the traversable does not
-   have system focus. The value is OWNED. */
+   have system focus, and when another instance holds it: focus enters a document of this instance under a
+   peer's top only through §6.6.4's chain climbing out of it, which navigable_container_of refuses, so no area
+   here is focused. The value is OWNED. */
 static void currently_focused_area(JSContext *ctx, int *pk, JSValue *pv)
 {
     JSContext *realm;
