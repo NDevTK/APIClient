@@ -89,10 +89,31 @@ static bool svg_uri_fetches(SvgUriReferenceKind kind, SvgResourceReferrer *from)
     return kind != SVG_URI_TEMPLATE;
 }
 
+/* §16.1.7.4 "Identifying the target element" in the referenced document `doc` for the fragment `frag` (NULL for
+   none): the root element without a fragment, else the first element in tree order whose ID is the fragment. */
+static lxb_dom_element_t *svg_identify_target(lxb_dom_document_t *doc, const char *frag)
+{
+    size_t bytes_n = 0, id_n = 0;
+    char *bytes, *id;
+    lxb_dom_element_t *found = NULL;
+
+    if (frag == NULL) return lxb_dom_document_element(doc);
+    bytes = url_percent_decode(frag, strlen(frag), &bytes_n);
+    CHECK(bytes != NULL, "svg: OOM percent-decoding a URL reference's fragment");
+    id = encoding_utf8_decode_without_bom(bytes, bytes_n, &id_n);
+    CHECK(id != NULL, "svg: OOM decoding a URL reference's fragment");
+    /* DOM §4.9 "Interface Element": an element's ID is never the empty string, so an empty fragment matches
+       nothing. */
+    if (id_n > 0) found = svg_element_with_id(doc, id, id_n);
+    free(id);
+    free(bytes);
+    return found;
+}
+
 lxb_dom_element_t *svg_uri_reference_target(lxb_dom_element_t *from, const char *url, size_t len,
                                             SvgUriReferenceKind kind)
 {
-    lxb_dom_document_t *doc;
+    lxb_dom_document_t *doc, *referenced = NULL;
     lxb_dom_element_t *found = NULL;
     SvgResourceReferrer referrer;
     char *abs, *frag;
@@ -101,31 +122,19 @@ lxb_dom_element_t *svg_uri_reference_target(lxb_dom_element_t *from, const char 
     DCHECK(from != NULL && url != NULL, "a URL reference was resolved from no element or of no URL");
     doc = lxb_dom_interface_node(from)->owner_document;
     if (!svg_uri_resolve(doc, url, len, &abs, &same, &frag)) return NULL;
-    if (!same) {
+    if (same) {
+        referenced = doc;
+    } else {
         JSContext *ctx = document_realm_of(lxb_dom_interface_node(from));
 
-        /* §16.1.7.2: a document with no client to fetch for (a DOMParser document) treats it as a network error. */
+        /* §16.1.7.2: a document with no client to fetch for (a DOMParser document, or a resource document in
+           §16.1.7.3's secure static mode) treats it as a network error. Until the document has loaded the
+           reference is unresolved. */
         if (svg_uri_fetches(kind, &referrer) && ctx != NULL && document_associated(ctx) == doc &&
             svg_resource_document_fetch(ctx, from, abs, referrer) == SVG_RESOURCE_LOADED)
-            DFAILF("an SVG URL reference names `%s#%s`, whose resource document has loaded; §16.1.7.3 \"Processing "
-                   "the subresource document\" is not built. BUILD the reply's parse in secure static mode and the "
-                   "lookup of the fragment in it", abs, frag != NULL ? frag : "");
-    } else if (frag == NULL) {
-        found = lxb_dom_document_element(doc);
-    } else {
-        size_t bytes_n = 0, id_n = 0;
-        char *bytes = url_percent_decode(frag, strlen(frag), &bytes_n);
-        char *id;
-
-        CHECK(bytes != NULL, "svg: OOM percent-decoding a URL reference's fragment");
-        id = encoding_utf8_decode_without_bom(bytes, bytes_n, &id_n);
-        CHECK(id != NULL, "svg: OOM decoding a URL reference's fragment");
-        /* DOM §4.9 "Interface Element": an element's ID is never the empty string, so an empty fragment matches
-           nothing. */
-        if (id_n > 0) found = svg_element_with_id(doc, id, id_n);
-        free(id);
-        free(bytes);
+            referenced = svg_resource_document_get(ctx, abs, referrer);
     }
+    if (referenced != NULL) found = svg_identify_target(referenced, frag);
     free(frag);
     free(abs);
     return found;

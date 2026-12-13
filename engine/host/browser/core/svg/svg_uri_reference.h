@@ -21,9 +21,10 @@ typedef enum {
 
 /* §16.1.7.4 "Identifying the target element" for the `len` bytes of `url`, by §16.1.7.1 "Generating the absolute
    URL" in the document `from` belongs to: for a same-document URL reference, the first element in tree order whose
-   ID is the fragment, or the root element for a URL with no fragment; NULL where none currently matches, the URL
-   does not parse, or it names another document. Another document's reference of a fetching kind is §16.1.7.2's
-   request (core/svg/svg_resource_document.h) when its document has not made it. */
+   ID is the fragment, or the root element for a URL with no fragment; NULL where none currently matches or the URL
+   does not parse. Another document's reference of a fetching kind is §16.1.7.2's request
+   (core/svg/svg_resource_document.h) when its document has not made it, and is identified in §16.1.7.3's parsed
+   document once it has loaded; any other reference into another document is NULL. */
 lxb_dom_element_t *svg_uri_reference_target(lxb_dom_element_t *from, const char *url, size_t len,
                                             SvgUriReferenceKind kind);
 

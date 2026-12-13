@@ -1046,6 +1046,11 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01"
     "\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0"
     "\xf0\x1f\x00\x05\x00\x01\xff\x89\x99\x3d\x1d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+/* fixture/svgres.h's sprite: a 20 by 20 #0000ff rect and a #ff00ff gradient, each by its ID. */
+#define SVGRES_SPRITE                                                                                         \
+    "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"hand\" width=\"20\" height=\"20\" fill=\"#0000ff\"/>"  \
+    "<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff00ff\"/>"                                  \
+    "<stop offset=\"1\" stop-color=\"#ff00ff\"/></linearGradient></svg>"
 static const TfServed TF_SERVED[] = {
     /* HTML_PARSEBLOCK's scripts (fixture/parseblock.h): the deferred one, the parsing-blocking one, which records
        what it saw of the parse, the XML page's parsing-blocking one, and the one answered 404. */
@@ -1355,6 +1360,11 @@ static const TfServed TF_SERVED[] = {
     /* HTML_USPUNION's reply: a URLSearchParams init of each of §6.2's three arms. */
     { "https://x.test/api/uspi", "application/json",
       "{\"q\":\"a=1\",\"o\":{\"b\":\"2\"},\"l\":[[\"c\",\"3\"]],\"k\":\"a\"}" },
+    /* HTML_SVGRES's resource documents (fixture/svgres.h): the sprite, the same file served text/plain, and an
+       empty one. */
+    { "https://x.test/svgres/sprite.svg?v=1", "image/svg+xml", SVGRES_SPRITE },
+    { "https://x.test/svgres/plain.svg", "text/plain", SVGRES_SPRITE },
+    { "https://x.test/svgres/empty.svg", "image/svg+xml", "" },
 };
 
 /* …ASKED OF THE ABSOLUTE SERIALIZED ADDRESS, which is what a park carries and what the caller holds by the
@@ -33668,11 +33678,19 @@ TF_UNIT void probes_framepaint(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The row of the `svgres` document (fixture/svgres.h): a `use` element's resource document is requested as
-   Chrome 155 requests it and holds the load event, and a paint server's template into another document is not
-   requested. */
+/* The rows of the `svgres` document (fixture/svgres.h): a `use` element's resource document is requested as
+   Chrome 155 requests it and holds the load event, a paint server's template into another document is not
+   requested, and the cells paint as Chrome 155 paints them. */
 TF_UNIT void probes_svgres(const char *js, Probe *tab, int *n) {
-    const char *why = NULL; int tt = 1;
+    static const char *const CELL[][3] = {
+        { "a", "0000ff", "the use of the sprite's rect does not paint its #0000ff (§16.1.7.3's parse, then "
+                         "§16.1.7.4 in the parsed document)" },
+        { "b", "00ff00", "the use of a text/plain reply painted something; Chrome 155 parses none" },
+        { "c", "00ff00", "the use of an empty reply painted something; §16.1.7.2 makes it an invalid reference" },
+        { "d", "00ff00", "the use of an ID the sprite lacks painted something" },
+        { "e", "ff00ff", "the rect filled with the sprite's gradient does not paint its #ff00ff" },
+    };
+    const char *why = NULL, *cwhy = NULL; int tt = 1, ct = 1;
 
     fold_row(&tt, &why, tf_seen_request("https://x.test/svgres/sprite.svg?v=1", NULL, NULL),
              "NOT REACHED: the use element's resource document was never requested (SVG 2 §16.1.7's processing "
@@ -33686,8 +33704,13 @@ TF_UNIT void probes_svgres(const char *js, Probe *tab, int *n) {
              "structurally external element; Chrome 155 waits for it)");
     fold_row(&tt, &why, !tf_seen_request("https://x.test/svgres/template.svg", NULL, NULL),
              "a gradient's href template into another document was requested; Chrome 155 requests none");
+    fold_row(&ct, &cwhy, param_undriven_count(js, "/api/svgres", "a", NULL) > 0,
+             "NOT REACHED: no undriven /api/svgres record, so no frame painted after `load`");
+    for (size_t i = 0; i < COUNTOF(CELL); i++)
+        fold_row(&ct, &cwhy, param_value_only_undriven(js, "/api/svgres", CELL[i][0], CELL[i][1]), CELL[i][2]);
     const Probe rows[] = {
         { "svg-use-resource-document", tt, "/api/svgres", SESS_EXPLORE, why },
+        { "svg-resource-document-paint", ct, "/api/svgres", SESS_EXPLORE, cwhy },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

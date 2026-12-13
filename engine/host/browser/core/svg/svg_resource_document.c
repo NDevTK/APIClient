@@ -9,19 +9,31 @@
 #include "core/agent_state.h"
 #include "core/realm.h"
 #include "core/dom/document.h"
+#include "core/dom/node.h"
+#include "core/dom/node_interface.h"
 #include "core/fetch/fetch.h"
+#include "core/fetch/headers.h"
+#include "core/html/html_parse.h"
+#include "core/loader/document_load.h"
+#include "core/loader/document_load_decode.h"
+#include "core/loader/document_load_type.h"
 #include "core/loader/script_fetch.h"   /* Fetch §2.2.3 "Statuses"' ok status */
+#include "core/mime/mime_type.h"
+#include "core/rendering/visual_update.h"
 #include "core/svg/svg_resource_document.h"
+#include "quickjs-step.h"
 #include "solver/engine.h"
 #include "solver/flow.h"
 #include "solver/reclaim.h"
 
-static const char *const STATE_WORD[SVG_RESOURCE_STATES] = { NULL, "loading", "loaded", "error" };
+/* A record entry is one of these words, or the parsed Document for a loaded resource. */
+static const char *const STATE_WORD[SVG_RESOURCE_STATES] = { NULL, "loading", NULL, "error" };
 /* The record's key prefix per referrer: two referrers make two requests with different modes. */
 static const char *const FROM_WORD[SVG_RESOURCE_FROM_N] = { "use", "property" };
 
 static JSClassID  g_slot = JS_INVALID_CLASS_ID;   /* the per-realm record: referrer and URL -> state */
 static JSRuntime *g_rt;                           /* the runtime this was declared in */
+static int        g_parse_stepid = -1;            /* the processResponse machine (srd_parse_def) */
 
 static JSValue srd_record(JSContext *ctx)
 {
@@ -57,6 +69,10 @@ static SvgResourceState srd_state_of_key(JSContext *ctx, const char *key)
 
     JS_FreeValue(ctx, rec);
     if (JS_IsUndefined(v)) return SVG_RESOURCE_NONE;
+    if (JS_IsObject(v)) {
+        JS_FreeValue(ctx, v);
+        return SVG_RESOURCE_LOADED;
+    }
     s = JS_ToCString(ctx, v);
     CHECK(s != NULL, "svg: OOM reading a resource document's state");
     for (int i = SVG_RESOURCE_LOADING; i < SVG_RESOURCE_STATES; i++)
@@ -71,8 +87,8 @@ static void srd_set_state(JSContext *ctx, const char *key, SvgResourceState stat
 {
     JSValue rec = srd_record(ctx);
 
-    DCHECK(state > SVG_RESOURCE_NONE && state < SVG_RESOURCE_STATES,
-           "a resource document was given a state that is not one of the three");
+    DCHECK(state == SVG_RESOURCE_LOADING || state == SVG_RESOURCE_ERROR,
+           "a resource document was given a state word other than loading or error; a loaded one is its Document");
     JS_SetPropertyStr(ctx, rec, key, JS_NewString(ctx, STATE_WORD[state]));
     JS_FreeValue(ctx, rec);
 }
@@ -86,32 +102,186 @@ SvgResourceState svg_resource_document_state(JSContext *ctx, const char *url, Sv
     return state;
 }
 
-/* §16.1.7.2's processResponse for the request keyed `func_data[0]`: "If the fetching algorithm results in an
-   error or an empty response body, the reference URL is treated as an invalid reference." A network error is the
-   host's null; a status that is not an ok status is one too. An ok reply is recorded as loaded and its body is
-   left unread (svg_resource_document.h's residual). */
-static JSValue srd_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic,
-                           JSValueConst *func_data)
+lxb_dom_document_t *svg_resource_document_get(JSContext *ctx, const char *url, SvgResourceReferrer from)
 {
-    const char *key;
-    bool ok;
+    char *key = srd_key(url, from);
+    JSValue rec = srd_record(ctx), v = JS_GetPropertyStr(ctx, rec, key);
+    lxb_dom_document_t *doc = NULL;
 
-    (void)this_val; (void)magic;
-    DCHECK(argc >= 1 && (JS_IsObject(argv[0]) || JS_IsNull(argv[0])),
-           "an SVG resource document's reply was delivered as something other than the host's reply record or "
-           "null for a network error");
-    ok = argc >= 1 && JS_IsObject(argv[0]) && script_fetch_status_ok(fetch_reply_status(ctx, argv[0]));
-    key = JS_ToCString(ctx, func_data[0]);
+    if (JS_IsObject(v)) {
+        doc = lxb_dom_interface_document(node_of(v));
+        DCHECK(doc != NULL, "a loaded resource document's record entry is an object that is no Document");
+    }
+    JS_FreeValue(ctx, v);
+    JS_FreeValue(ctx, rec);
+    free(key);
+    return doc;
+}
+
+/* Whether a reply whose Content-Type essence is `essence` is parsed. §16.1.7.3 parses "a type that the user agent
+   can parse to create a document object model". Chrome for Testing 155.0.8059.84 parses image/svg+xml, text/xml,
+   application/xml and application/xhtml+xml, matched without case or parameters, and no other type: neither
+   another `+xml` subtype nor a type it would sniff from a reply with no Content-Type (paint14-srv in the lane
+   scratchpad). Each of the four is an XML MIME type, whose computed type is the supplied one (MIME Sniffing §7),
+   so HTML §7.4.5's dispatch sends each to §7.5.3. */
+static bool srd_parses(const char *essence)
+{
+    return strcmp(essence, "image/svg+xml") == 0 || strcmp(essence, "text/xml") == 0 ||
+           strcmp(essence, "application/xml") == 0 || strcmp(essence, "application/xhtml+xml") == 0;
+}
+
+/* §16.1.7.2's processResponse and §16.1.7.3 for the request keyed by the closure's first datum, as a machine,
+   because the parse is work of the reply's size, one rest unit per step (core/loader/document_load.h). The
+   closure's second datum is the load-event delay the request raised. */
+#define SRD_PARSE_STAGES(X) \
+    X(SRD_RESPONSE, "SVG 2 §16.1.7.2 \"Fetching the document\"'s response (an error or an empty response body " \
+                    "is an invalid reference), then §16.1.7.3 \"Processing the subresource document\"'s " \
+                    "Document created and its parse opened in secure static mode") \
+    X(SRD_PARSE,    "SVG 2 §16.1.7.3 \"Processing the subresource document\" (the fetched file parsed into a " \
+                    "document object model, one rest unit per step)") \
+    X(SRD_LOADED,   "SVG 2 §16.1.7.3 \"Processing the subresource document\" (the parsed document kept for " \
+                    "§16.1.7.4's identification of the target element)")
+enum { SRD_PARSE_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const SRD_PARSE_STEPS[] = { SRD_PARSE_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr     hdr;       /* first: the driver writes the def and the operand bounds through it */
+    uint8_t       started;
+    JSValue       doc;       /* the Document the reply parses into (owned), JS_UNDEFINED for none */
+    DocumentLoad *load;      /* its §7.5.3 load while the parse stands (owned), NULL otherwise */
+} SrdParse;
+
+static void srd_parse_visit(JSContext *ctx, void *stp, JSStepVisit *v)
+{
+    SrdParse *s = stp;
+
+    /* A step state arrives zeroed, and a zeroed JSValue is not JS_UNDEFINED, so nothing is owned before the
+       first step places the fields. */
+    if (!s->started) return;
+    v->val(ctx, &s->doc);
+    if (s->load != NULL) v->tree(ctx, (void **)&s->load, NULL, 0, &document_load_step_ops);
+}
+
+/* SRD_RESPONSE's half after the status: false where the reply is an invalid reference. Otherwise creates the
+   Document (a Document with no browsing context, so its scripts never run and it fetches nothing: §16.1.7.3's
+   secure static mode) and opens its load through HTML §7.4.5's dispatch, as a shared parse because the load
+   spans rest points a fork may stand between. */
+static bool srd_open(JSContext *ctx, SrdParse *s, JSValueConst reply)
+{
+    HeaderList hl = { 0 };
+    MimeType mt;
+    JSValue body = fetch_reply_body(ctx, reply);
+    size_t n = 0, text_n = 0;
+    const uint8_t *bytes = fetch_body_bytes(ctx, body, &n);
+    char *content_type, *essence = NULL, *url, *text;
+    bool have_mime, ok;
+    int encoding;
+    lxb_html_document_t *dom;
+
+    fetch_reply_header_list(ctx, reply, &hl);
+    content_type = header_list_get(&hl, "content-type");
+    have_mime = mime_type_extract(&mt, content_type);
+    free(content_type);
+    if (have_mime) essence = mime_type_essence(&mt);
+    ok = n > 0 && essence != NULL && srd_parses(essence);
+    if (ok) {
+        DCHECK(document_load_type_of(&mt) == DOC_LOAD_XML,
+               "a resource document type this file parses is not one HTML §7.4.5 sends to §7.5.3; the four are "
+               "XML MIME types");
+        /* HTML §13.2.3.2 by the component every Document built from a response calls; a resource document has
+           no container document. */
+        encoding = document_load_decode(&text, &text_n, &hl, bytes, n, -1);
+        dom = dom_document_create();
+        CHECK(dom != NULL, "svg: OOM creating a resource document");
+        url = fetch_reply_url(ctx, reply);
+        CHECK(url != NULL, "svg: a loaded resource document's reply carries no URL");
+        s->doc = document_new(ctx, dom, url, DOCUMENT_IFACE_DOCUMENT, document_kind(/*is_xml*/true, essence));
+        CHECK(!JS_IsException(s->doc), "svg: OOM wrapping a resource document");
+        s->load = document_load_begin(dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_DISABLED, &mt, encoding,
+                                      (const lxb_char_t *)text, text_n);
+        CHECK(s->load != NULL, "svg: HTML §7.4.5 refused a resource document's XML arm");
+        free(text);   /* §7.5.3's build takes its own copy at its open */
+        free(url);
+    }
+    free(essence);
+    if (have_mime) mime_type_free(&mt);
+    header_list_free(&hl);
+    JS_FreeValue(ctx, body);
+    return ok;
+}
+
+/* The record's entry for this request: the parsed Document, or `error` for an invalid reference. Then the
+   load-event delay the request raised is lowered, and a loaded document asks its referencing document to render
+   again, since a reference that was unresolved may now name a target. */
+static void srd_settle(JSContext *ctx, SrdParse *s, bool loaded)
+{
+    JSValueConst keyv = JS_StepClosureData(&s->hdr, 0), delay = JS_StepClosureData(&s->hdr, 1);
+    const char *key = JS_ToCString(ctx, keyv);
+    JSValue rec;
+
     CHECK(key != NULL, "svg: OOM reading the key a resource document's reply answered");
     DCHECKF(srd_state_of_key(ctx, key) == SVG_RESOURCE_LOADING,
             "a reply for the resource document `%s` arrived for a request that is not loading; the fetch is issued "
             "once per document and writes `loading` before it parks", key);
-    srd_set_state(ctx, key, ok ? SVG_RESOURCE_LOADED : SVG_RESOURCE_ERROR);
+    if (loaded) {
+        DCHECK(JS_IsObject(s->doc), "a resource document settled as loaded with no Document");
+        rec = srd_record(ctx);
+        JS_SetPropertyStr(ctx, rec, key, JS_DupValue(ctx, s->doc));
+        JS_FreeValue(ctx, rec);
+        visual_update_document_changed(document_associated(ctx));
+    } else {
+        srd_set_state(ctx, key, SVG_RESOURCE_ERROR);
+    }
     JS_FreeCString(ctx, key);
-    if (!JS_IsNull(func_data[1]))   /* the load-event delay a `use` element's request raised */
-        document_load_event_delay_lower(ctx, JS_DupValue(ctx, func_data[1]));
-    return JS_UNDEFINED;
+    if (!JS_IsNull(delay)) document_load_event_delay_lower(ctx, JS_DupValue(ctx, delay));
 }
+
+static int srd_parse_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    SrdParse *s = stp;
+    JSValueConst reply = step_arg(&s->hdr, 0);
+
+    (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);
+    STEP_DISPATCH(SRD_PARSE_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(SRD_RESPONSE);
+    s->started = 1;
+    s->doc = JS_UNDEFINED;
+    s->load = NULL;
+    DCHECK(s->hdr.argc >= 1 && (JS_IsObject(reply) || JS_IsNull(reply)),
+           "an SVG resource document's reply was delivered as something other than the host's reply record or "
+           "null for a network error");
+    /* A network error is the host's null; a status that is not an ok status is an error too. */
+    if (JS_IsNull(reply) || !script_fetch_status_ok(fetch_reply_status(ctx, reply)) || !srd_open(ctx, s, reply)) {
+        srd_settle(ctx, s, false);
+        return JS_STEP_DONE;
+    }
+    s->hdr.stage = SRD_PARSE;
+    return JS_STEP_YIELD;
+
+    STEP_ARM(SRD_PARSE);
+    if (!document_load_ended(s->load)) {
+        document_load_step(s->load);
+        return JS_STEP_YIELD;
+    }
+    s->hdr.stage = SRD_LOADED;
+
+    STEP_ARM(SRD_LOADED);
+    /* §7.5.3 defines no failure: an ill-formed file is a Document holding its inline report, in which §16.1.7.4
+       finds no target. */
+    CHECK(document_load_finish(s->load) == LXB_STATUS_OK, "svg: a resource document's parse failed to allocate");
+    s->load = NULL;
+    srd_settle(ctx, s, true);
+    return JS_STEP_DONE;
+}
+
+static const JSTrampStepDef srd_parse_def = {
+    sizeof(SrdParse), srd_parse_step, NULL, 0,
+    .visit = srd_parse_visit,
+    .algorithm = "SVG 2 §16.1.7.2's processResponse and §16.1.7.3 \"Processing the subresource document\"",
+    .steps = SRD_PARSE_STEPS
+};
 
 SvgResourceState svg_resource_document_fetch(JSContext *ctx, lxb_dom_element_t *el, const char *url,
                                              SvgResourceReferrer from)
@@ -126,7 +296,7 @@ SvgResourceState svg_resource_document_fetch(JSContext *ctx, lxb_dom_element_t *
     char *key = srd_key(url, from), *abs, *up;
     SvgResourceState state = srd_state_of_key(ctx, key);
     JSValueConst data[2];
-    JSValue keyv, deliver, delay = JS_NULL;
+    JSValue keyv, deliver, delay;
 
     DCHECK(el != NULL && lxb_dom_interface_node(el)->owner_document == document_associated(ctx),
            "an SVG resource document was fetched for an element outside its realm's associated Document; only "
@@ -151,10 +321,11 @@ SvgResourceState svg_resource_document_fetch(JSContext *ctx, lxb_dom_element_t *
     }
     keyv = JS_NewString(ctx, key);
     CHECK(!JS_IsException(keyv), "svg: OOM keeping a resource document's key for its reply");
-    if (from == SVG_RESOURCE_FROM_USE) delay = document_load_event_delay_raise(ctx, lxb_dom_interface_node(el));
+    delay = document_load_event_delay_raise(ctx, lxb_dom_interface_node(el));
     data[0] = keyv;
     data[1] = delay;
-    deliver = JS_NewCFunctionData(ctx, srd_deliver, 1, 0, 2, data);
+    DCHECK(g_parse_stepid >= 0, "an SVG resource document was fetched before its processResponse was registered");
+    deliver = JS_NewStepClosure(ctx, g_parse_stepid, 1, 2, data);
     CHECK(!JS_IsException(deliver), "svg: OOM allocating a resource document's processResponse steps");
     JS_FreeValue(ctx, keyv);
     JS_FreeValue(ctx, delay);
@@ -180,6 +351,7 @@ void svg_resource_document_init(JSContext *ctx)
     DCHECK(g_rt == NULL, "svg_resource_document_init ran twice; one declaration per agent");
     g_rt = JS_GetRuntime(ctx);
     g_slot = realm_value_declare(ctx, "SVG 2 §16.1.7.2 a document's resource documents");
+    g_parse_stepid = JS_RegisterStepDef(g_rt, &srd_parse_def);
     agent_state_ptr("svg_resource_document", &g_rt, "the runtime the resource-document realm-value slot was "
                                                     "declared in");
     agent_state_realm_slot("svg_resource_document", &g_slot, "the per-realm slot a document's SVG resource "
@@ -203,5 +375,6 @@ void svg_resource_document_free(JSRuntime *rt)
     DCHECK(g_rt != NULL, "the SVG resource documents were released in an agent that never declared them");
     DCHECK(g_rt == rt, "the SVG resource documents were released against a runtime other than their own");
     g_slot = JS_INVALID_CLASS_ID;
+    g_parse_stepid = -1;
     g_rt = NULL;
 }

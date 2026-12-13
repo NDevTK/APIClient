@@ -6,12 +6,10 @@
  * mode "same-origin", where §16.1.7.2 states "no-cors", and a `fill` or `stroke` property's with destination
  * "image" and mode "cors", §16.1.7.2's "anonymous" state; it requests none for a gradient's, a pattern's or a
  * `textPath`'s external `href` (paint13-hdrsrv in the lane scratchpad, served by a server that logs each
- * request's headers). A `use` element's fetch delays its document's load event, as §16.1.7's unresolved
- * references of a structurally external element do; Chrome 155 fires `load` after a sprite answered 2 s late. */
-/* Named residual. Not covered: a loaded reply is never parsed, so §16.1.7.3 "Processing the subresource document"
- * has no document to identify a target in. Next diff builds: the reply parsed through core/loader/'s XML load in
- * secure static mode into an immutable Document the record holds, the lookup of the fragment in it, and the visual
- * update a finished load requests. Absence shows as the DFAIL in svg_uri_reference.c naming a loaded document. */
+ * request's headers). Either fetch delays its document's load event: Chrome 155 fires `load` after a sprite a use
+ * element references, or a gradient a `fill` references, answered 2.5 s or 3 s late (paint14-srv).
+ * §16.1.7.3 parses an ok, non-empty reply of an XML type Chrome 155 parses into a Document the record holds, by
+ * HTML §7.4.5's dispatch to §7.5.3, with no browsing context and scripting disabled (secure static mode). */
 #ifndef ENGINE_HOST_BROWSER_CORE_SVG_SVG_RESOURCE_DOCUMENT_H
 #define ENGINE_HOST_BROWSER_CORE_SVG_SVG_RESOURCE_DOCUMENT_H
 
@@ -42,6 +40,10 @@ typedef enum {
 
 /* The state of the resource document at `url` (absolute, no fragment) asked for by `from` in `ctx`'s document. */
 SvgResourceState svg_resource_document_state(JSContext *ctx, const char *url, SvgResourceReferrer from);
+
+/* §16.1.7.3's parsed document for `url` asked for by `from` in `ctx`'s document, or NULL until it has loaded. The
+   record owns it. */
+lxb_dom_document_t *svg_resource_document_get(JSContext *ctx, const char *url, SvgResourceReferrer from);
 
 /* §16.1.7.2 for `el`, whose node document is `ctx`'s associated Document: requests `url` (absolute, no fragment)
    for `from` unless the document's record has asked for it already, through Fetch §4.1 "Main fetch" steps 4, 6
