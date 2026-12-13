@@ -4342,12 +4342,13 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
             DFAIL("a paid match result re-derived in a residency span did not answer as the hit");
     }
     if (match == NULL || !css_match_result_closed(match)) {
-        /* A build a resting ask parked is finished here: this reader cannot rest.
-           Named residual. Not covered: an element whose style no cssom_style_ask reached first is matched whole
-           by its first read, which is the general case of the styles layout walks read under a resting drive.
-           Next diff builds: the computed-style read itself answering "not yet" under a resting drive, as
-           CSS 2.1 §9.4.1 asks do, which deletes every cssom_style_ask a walk makes before its reads. Absence
-           shows as: a REST_UNIT_LAYOUT_DESCENDANTS overrun whose host charges are rule tests. */
+        /* Under a resting drive a step asks every style it reads (cssom_style_ask) and rests on "not yet", so its
+           read finds the match closed; a match run whole here would be a step's work no allowance counts. Off a
+           resting drive, and on a release DFAIL's arm, the read finishes it. */
+        if (layout_job_rests_innermost())
+            DFAIL("an element's style was read under a resting drive without a cssom_style_ask that answered it, so "
+                  "its author match runs whole inside one step. The reading step asks the style first (for a box "
+                  "tree step, core/layout/box_tree.h's ask mode) and rests on \"not yet\"");
         if (match == NULL) match = css_match_result_create(el, sheets);
         if (!cssd_match_result_run(match, false))
             DFAIL("an author match built with no resting drive stopped before the set's end — only a resting "
