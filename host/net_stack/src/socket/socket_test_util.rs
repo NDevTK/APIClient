@@ -9,6 +9,7 @@ use std::rc::Rc;
 use crate::base::ip_address::IpAddress;
 use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::net_errors::*;
+use crate::ssl::ssl_info::SslInfo;
 
 use super::stream_socket::StreamSocket;
 
@@ -121,6 +122,10 @@ impl StreamSocket for MockTransport {
             return Err(ERR_SOCKET_NOT_CONNECTED);
         }
         Ok(mock_peer_address())
+    }
+
+    fn get_ssl_info(&self) -> Option<SslInfo> {
+        None
     }
 }
 
@@ -632,5 +637,9 @@ impl StreamSocket for MockTcpClientSocket {
             return Err(ERR_SOCKET_NOT_CONNECTED);
         }
         Ok(mock_peer_address())
+    }
+
+    fn get_ssl_info(&self) -> Option<SslInfo> {
+        None
     }
 }

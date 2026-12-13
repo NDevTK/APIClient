@@ -184,3 +184,46 @@ fn is_hostname_non_unique_cases() {
         );
     }
 }
+
+/// UrlUtilTest.SimplifyUrlForRequest.
+#[test]
+fn simplify_url_for_request_cases() {
+    let cases = [
+        // The fragment goes, # and all.
+        (
+            "http://www.google.com:78/foobar?query=1#hash",
+            "http://www.google.com:78/foobar?query=1",
+        ),
+        (
+            "http://192.168.0.1?query=1#hash#10#11#13#14",
+            "http://192.168.0.1?query=1",
+        ),
+        // So do the username and password.
+        ("http://user:pass@google.com", "http://google.com/"),
+        (
+            "http://user:pass@google.com:80/sup?yo#X#X",
+            "http://google.com/sup?yo",
+        ),
+        (
+            "https://user:pass@google.com:80/sup?yo#X#X",
+            "https://google.com:80/sup?yo",
+        ),
+        (
+            "ftp://user:pass@google.com:80/sup?yo#X#X",
+            "ftp://google.com:80/sup?yo",
+        ),
+        (
+            "foobar://user:pass@google.com:80/sup?yo#X#X",
+            "foobar://google.com:80/sup?yo",
+        ),
+    ];
+    for (input, expected) in cases {
+        let input = url::Url::parse(input).unwrap();
+        let expected = url::Url::parse(expected).unwrap();
+        assert_eq!(
+            super::url_util::simplify_url_for_request(&input),
+            expected,
+            "{input}"
+        );
+    }
+}

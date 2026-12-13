@@ -1,5 +1,6 @@
 //! Chromium net/http/http_util.cc at 155.0.8059.84, the part HTTP/1.1 response parsing and request headers use:
-//! LWS and token classes, the header-block locators, AssembleRawHeaders, and the header and value iterators.
+//! LWS and token classes, the header-block locators, AssembleRawHeaders, the header and value iterators, and the
+//! request line.
 //! Header bytes are bytes, not text: a server may send any octet but CR, LF and NUL in a value.
 //!
 //! Named residual. Not covered: HttpUtil's other parsers (content type, ranges, Retry-After, name-value pairs,
@@ -8,8 +9,33 @@
 //! content type for the network process's replies. Absence shows as a reply field the zone has to parse itself.
 
 use crate::base::string_tokenizer::StringTokenizer;
+use crate::base::url_util::simplify_url_for_request;
 
 use super::http_response_headers::HttpResponseHeaders;
+
+/// GenerateRequestLine: "<method> <target> HTTP/1.1\r\n", whose target is the path and query, or for a GET
+/// through an HTTP proxy the absolute URL (RFC 9112 §3.2 request target).
+pub fn generate_request_line(
+    method: &[u8],
+    url: &url::Url,
+    is_for_get_to_http_proxy: bool,
+) -> Vec<u8> {
+    let simplified;
+    let path = if is_for_get_to_http_proxy {
+        simplified = spec_for_request(url);
+        simplified.as_str()
+    } else {
+        // PathForRequest.
+        &url[url::Position::BeforePath..url::Position::AfterQuery]
+    };
+    [method, b" ", path.as_bytes(), b" HTTP/1.1\r\n"].concat()
+}
+
+/// SpecForRequest: an http(s) or ws(s) URL as a request names it.
+pub fn spec_for_request(url: &url::Url) -> url::Url {
+    debug_assert!(matches!(url.scheme(), "http" | "https" | "ws" | "wss"));
+    simplify_url_for_request(url)
+}
 
 /// IsLWS: linear white space, SP or HT (HTTP_LWS).
 pub fn is_lws(c: u8) -> bool {
@@ -726,5 +752,65 @@ mod tests {
         trim_lws_offsets(input, &mut begin, &mut end);
         assert_eq!((begin, end), (3, 8));
         assert_eq!(trim_lws(&input[0..11]), &input[3..8]);
+    }
+
+    /// HttpUtilTest.RequestUrlSanitize.
+    #[test]
+    fn request_url_sanitize() {
+        for (url, expected) in [
+            // The fragment goes, # and all.
+            (
+                "http://www.google.com:78/foobar?query=1#hash",
+                "http://www.google.com:78/foobar?query=1",
+            ),
+            (
+                "http://192.168.0.1?query=1#hash#10#11#13#14",
+                "http://192.168.0.1/?query=1",
+            ),
+            // So do the username and password.
+            ("http://user:pass@google.com", "http://google.com/"),
+            (
+                "https://www.google.com:78/foobar?query=1#hash",
+                "https://www.google.com:78/foobar?query=1",
+            ),
+            (
+                "ws://www.google.com:78/foobar?query=1#hash",
+                "ws://www.google.com:78/foobar?query=1",
+            ),
+            (
+                "wss://www.google.com:78/foobar?query=1#hash",
+                "wss://www.google.com:78/foobar?query=1",
+            ),
+        ] {
+            assert_eq!(
+                spec_for_request(&url::Url::parse(url).unwrap()).as_str(),
+                expected
+            );
+        }
+    }
+
+    /// The request target: origin form, with the query and without the fragment, or the absolute form a GET
+    /// to an HTTP proxy uses.
+    #[test]
+    fn generate_request_line_targets() {
+        let url = url::Url::parse("http://user:pw@example.com:8080/a/b?q=1&r#frag").unwrap();
+        assert_eq!(
+            generate_request_line(b"GET", &url, false),
+            b"GET /a/b?q=1&r HTTP/1.1\r\n"
+        );
+        assert_eq!(
+            generate_request_line(b"GET", &url, true),
+            b"GET http://example.com:8080/a/b?q=1&r HTTP/1.1\r\n"
+        );
+        let url = url::Url::parse("https://example.com").unwrap();
+        assert_eq!(
+            generate_request_line(b"HEAD", &url, false),
+            b"HEAD / HTTP/1.1\r\n"
+        );
+        let url = url::Url::parse("https://example.com/?").unwrap();
+        assert_eq!(
+            generate_request_line(b"POST", &url, false),
+            b"POST /? HTTP/1.1\r\n"
+        );
     }
 }

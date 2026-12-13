@@ -1,5 +1,5 @@
-//! Chromium net/base/url_util.cc at 155.0.8059.84: canonicalizing a bare host, and the DNS compliance check
-//! over a canonical one.
+//! Chromium net/base/url_util.cc at 155.0.8059.84: canonicalizing a bare host, the DNS compliance check over a
+//! canonical one, and the URL a request names.
 
 use crate::url::url_canon_host::{
     canonicalize_file_host_verbose, canonicalize_special_host_verbose,
@@ -136,4 +136,17 @@ pub fn is_hostname_non_unique(hostname: &[u8]) -> bool {
         canonical_name_str,
         PrivateRegistryFilter::ExcludePrivateRegistries,
     )
+}
+
+/// SimplifyUrlForRequest: `url` without its username, password and fragment, which a request never carries.
+pub fn simplify_url_for_request(url: &url::Url) -> url::Url {
+    let mut simplified = url.clone();
+    simplified
+        .set_username("")
+        .expect("a URL with a username can drop it");
+    simplified
+        .set_password(None)
+        .expect("a URL with a password can drop it");
+    simplified.set_fragment(None);
+    simplified
 }

@@ -831,6 +831,14 @@ impl StreamSocket for SslClientSocketImpl {
     fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
         self.stream_socket.get_peer_address()
     }
+
+    fn get_ssl_info(&self) -> Option<SslInfo> {
+        SslClientSocketImpl::get_ssl_info(self)
+    }
+
+    fn confirm_handshake(&mut self) -> NetError {
+        SslClientSocketImpl::confirm_handshake(self)
+    }
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ use apiclient_net_stack::base::time::{Clock, Time, TimeTicks};
 use apiclient_net_stack::http::http_request_headers::HttpRequestHeaders;
 use apiclient_net_stack::http::http_stream_parser::HttpStreamParser;
 use apiclient_net_stack::socket::stream_socket::StreamSocket;
+use apiclient_net_stack::ssl::ssl_info::SslInfo;
 
 use libfuzzer_sys::fuzz_target;
 
@@ -83,6 +84,10 @@ impl StreamSocket for ScriptedSocket {
 
     fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
         Ok(IpEndPoint::new(IpAddress::from_bytes(&[192, 0, 2, 1]), 80))
+    }
+
+    fn get_ssl_info(&self) -> Option<SslInfo> {
+        None
     }
 }
 

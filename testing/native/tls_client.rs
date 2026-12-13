@@ -1,12 +1,12 @@
 //! Runs apiclient-net-stack's SSLClientSocketImpl over a TCP connection to a local TLS server for
 //! testing/tls_server_oracle.mjs. Connect sends Chrome's ClientHello for `host`, runs the handshake, and has
 //! CertVerifyProcBuiltin verify the server's chain against the Chrome Root Store plus the oracle's root, given
-//! as an additional trust anchor as an enterprise policy adds one. One HTTP/1.1 request is written as soon as
-//! Connect completes (before the server's Finished under False Start), and the reply is read to the peer's
-//! close. It prints one JSON line: GetSSLInfo's version, suite, group, signature algorithm, handshake type and
+//! as an additional trust anchor as an enterprise policy adds one. One HTTP/1.1 request is sent through
+//! HttpBasicStream as soon as Connect completes (before the server's Finished under False Start), and the
+//! response's head and body are read through it. It prints one JSON line: GetSSLInfo's version, suite, group, signature algorithm, handshake type and
 //! cert status; the negotiated protocol; whether the connection False Started; the sessions the zone's cache
 //! would keep; the NSS key log line of the master secret (TLS 1.2), for the server's own to be compared with;
-//! and the reply's first line. On failure it prints the net error and the operation that answered it. With
+//! and the response's status line and body. On failure it prints the net error and the operation that answered it. With
 //! `resume`, a second connection offers the first one's last session, and prints its own line.
 //!
 //!   tls_client <port> <host> <root.der> [resume]
@@ -18,10 +18,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use apiclient_net_stack::base::io_buffer::IoBuffer;
 use apiclient_net_stack::base::ip_address::IpAddress;
 use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
 use apiclient_net_stack::base::net_errors::*;
-use apiclient_net_stack::base::time::Time;
+use apiclient_net_stack::base::time::{Clock, Time, TimeTicks};
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
 use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
 use apiclient_net_stack::cert::crl_set::CrlSet;
@@ -31,19 +32,23 @@ use apiclient_net_stack::cert::ev_root_ca_metadata::EvRootCaMetadata;
 use apiclient_net_stack::cert::internal::system_trust_store::create_chrome_only_system_trust_store;
 use apiclient_net_stack::cert::internal::trust_store_chrome::TrustStoreChrome;
 use apiclient_net_stack::cert::x509_util::default_parse_certificate_options;
+use apiclient_net_stack::http::http_basic_stream::HttpBasicStream;
+use apiclient_net_stack::http::http_request_headers::HttpRequestHeaders;
+use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
 use apiclient_net_stack::pki::cert_errors::CertErrors;
 use apiclient_net_stack::pki::parsed_certificate::ParsedCertificate;
 use apiclient_net_stack::socket::ssl_client_socket_impl::{
     Completions, ConnectionInputs, SslClientContext, SslClientSocketImpl,
 };
 use apiclient_net_stack::socket::stream_socket::StreamSocket;
+use apiclient_net_stack::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
 use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::Platform;
 use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
 use apiclient_net_stack::ssl::ssl_connection_status_flags::{
     SslVersion, ssl_connection_status_to_cipher_suite, ssl_connection_status_to_version,
 };
-use apiclient_net_stack::ssl::ssl_info::HandshakeType;
+use apiclient_net_stack::ssl::ssl_info::{HandshakeType, SslInfo};
 use apiclient_net_stack::ssl::ssl_session::SslSession;
 
 /// How long the server may stay silent while the client waits on it.
@@ -157,11 +162,35 @@ impl StreamSocket for TcpTransport {
         };
         Ok(IpEndPoint::new(address, peer.port()))
     }
+
+    fn get_ssl_info(&self) -> Option<SslInfo> {
+        None
+    }
 }
 
-/// The owner's loop for one pending operation: the socket's posted tasks first, else a wait until the
-/// transport is readable, the read gate opened and the readiness signalled, until `pick` finds the
-/// operation's completion.
+/// The owner's turn: the socket's posted tasks first, else a wait until the transport is readable, the read
+/// gate opened and the readiness signalled.
+fn next_completions(
+    socket: &mut SslClientSocketImpl,
+    waiter: &TcpStream,
+    wire: &RefCell<Wire>,
+) -> Completions {
+    if socket.has_posted_tasks() {
+        socket.run_posted_tasks()
+    } else {
+        match waiter.peek(&mut [0]) {
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                panic!("the server sent nothing for {SERVER_SILENCE:?}")
+            }
+            Err(e) => panic!("the socket failed: {e}"),
+        }
+        wire.borrow_mut().gate_open = true;
+        socket.on_transport_read_ready(OK)
+    }
+}
+
+/// The owner's loop for one pending socket operation, until `pick` finds its completion.
 fn run_until(
     socket: &mut SslClientSocketImpl,
     waiter: &TcpStream,
@@ -169,22 +198,44 @@ fn run_until(
     pick: fn(&Completions) -> Option<NetError>,
 ) -> NetError {
     loop {
-        let completions = if socket.has_posted_tasks() {
-            socket.run_posted_tasks()
-        } else {
-            match waiter.peek(&mut [0]) {
-                Ok(_) => {}
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                    panic!("the server sent nothing for {SERVER_SILENCE:?}")
-                }
-                Err(e) => panic!("the socket failed: {e}"),
-            }
-            wire.borrow_mut().gate_open = true;
-            socket.on_transport_read_ready(OK)
-        };
-        if let Some(rv) = pick(&completions) {
+        if let Some(rv) = pick(&next_completions(socket, waiter, wire)) {
             return rv;
         }
+    }
+}
+
+/// The owner's loop for a stream operation that answered ERR_IO_PENDING: the socket's Write completion and
+/// read readiness go to the stream until it answers.
+fn drive(
+    stream: &mut HttpBasicStream<SslClientSocketImpl>,
+    waiter: &TcpStream,
+    wire: &RefCell<Wire>,
+    mut rv: NetError,
+) -> NetError {
+    while rv == ERR_IO_PENDING {
+        let completions = next_completions(stream.socket_mut(), waiter, wire);
+        if let Some(written) = completions.write {
+            rv = stream.on_io_complete(written);
+        }
+        if rv == ERR_IO_PENDING
+            && let Some(ready) = completions.read
+        {
+            rv = stream.on_read_ready(ready);
+        }
+    }
+    rv
+}
+
+/// The stream's clock: the system's, as the zone answers it in the host.
+struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&mut self) -> Time {
+        Time::from_milliseconds_since_unix_epoch(now().as_millis() as i64)
+    }
+
+    fn now_ticks(&mut self) -> TimeTicks {
+        TimeTicks::from_microseconds(now().as_micros() as i64)
     }
 }
 
@@ -272,7 +323,7 @@ fn connect(
         SslClientSocketImpl::new(context, Box::new(transport), host, config, 0, inputs);
 
     let mut new_sessions = Vec::new();
-    let mut run = || -> Result<String, (&'static str, NetError)> {
+    let run = || -> Result<String, (&'static str, NetError)> {
         let mut rv = socket.connect();
         if rv == ERR_IO_PENDING {
             rv = run_until(&mut socket, &waiter, &wire, |c| c.connect);
@@ -290,38 +341,52 @@ fn connect(
         let false_start = version == SslVersion::Tls1_2
             && info.handshake_type == HandshakeType::Full
             && !wire.borrow().read_since_write;
-        let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
-        let mut rv = socket.write(request.as_bytes());
-        if rv == ERR_IO_PENDING {
-            rv = run_until(&mut socket, &waiter, &wire, |c| c.write);
-        }
+        let mut stream = HttpBasicStream::new(
+            StreamSocketHandle::new(socket, SocketReuseType::Unused),
+            false,
+        );
+        stream.register_request(HttpRequestInfo {
+            url: url::Url::parse(&format!("https://{host}/")).expect("a URL for the host"),
+            method: b"GET".to_vec(),
+            upload_data_stream: None,
+        });
+        assert_eq!(stream.initialize_stream(false, Box::new(SystemClock)), OK);
+        let mut headers = HttpRequestHeaders::new();
+        headers.set_header(b"Host", host.as_bytes());
+        headers.set_header(b"Connection", b"close");
+        let rv = stream.send_request(&headers);
+        let rv = drive(&mut stream, &waiter, &wire, rv);
         if rv < 0 {
             return Err(("write", rv));
         }
-        assert_eq!(
-            rv as usize,
-            request.len(),
-            "a write takes the whole request"
-        );
-        let mut reply = Vec::new();
+        let rv = stream.read_response_headers();
+        let rv = drive(&mut stream, &waiter, &wire, rv);
+        if rv < 0 {
+            return Err(("read", rv));
+        }
+        let mut body = Vec::new();
+        let buf = IoBuffer::new(4096);
         loop {
-            let mut buf = [0u8; 4096];
-            let rv = socket.read_if_ready(&mut buf);
-            if rv == ERR_IO_PENDING {
-                let rv = run_until(&mut socket, &waiter, &wire, |c| c.read);
-                if rv != OK {
-                    return Err(("read", rv));
-                }
-                continue;
-            }
+            let rv = stream.read_response_body(&buf, 4096);
+            let rv = drive(&mut stream, &waiter, &wire, rv);
             if rv < 0 {
                 return Err(("read", rv));
             }
             if rv == 0 {
                 break;
             }
-            reply.extend_from_slice(&buf[..rv as usize]);
+            body.extend_from_slice(&buf.span()[..rv as usize]);
         }
+        let status_line = String::from_utf8_lossy(
+            stream
+                .response_info()
+                .headers
+                .as_ref()
+                .expect("a read head")
+                .get_status_line(),
+        )
+        .into_owned();
+        let socket = stream.socket_mut();
         new_sessions = socket.take_new_sessions();
         let reused = info.handshake_type == HandshakeType::Resume;
         // The session this connection established, as the zone would store it: a new one, else the resumed one.
@@ -334,18 +399,13 @@ fn connect(
             ),
             _ => String::new(),
         };
-        let first_line = String::from_utf8_lossy(&reply)
-            .lines()
-            .next()
-            .unwrap_or("")
-            .to_owned();
         Ok(format!(
             concat!(
                 "{{\"result\":\"ok\",\"version\":\"{}\",\"cipher\":\"{:#06x}\",\"group\":{},",
                 "\"sigalg\":\"{:#06x}\",\"alpn\":\"{}\",\"false_start\":{},\"reused\":{},",
                 "\"cert_status\":{},\"known_root\":{},\"verified_chain\":{},",
                 "\"new_sessions\":{},\"ems\":{},\"session_id_len\":{},\"ticket_len\":{},\"ocsp_len\":{},",
-                "\"sct\":{},\"keylog\":\"{}\",\"reply\":{:?}}}"
+                "\"sct\":{},\"keylog\":\"{}\",\"reply\":{:?},\"body\":{:?}}}"
             ),
             match version {
                 SslVersion::Tls1_2 => "0x0303",
@@ -371,7 +431,8 @@ fn connect(
             established.map_or(0, |s| s.ocsp_response.as_ref().map_or(0, Vec::len)),
             established.is_some_and(|s| s.signed_cert_timestamp_list.is_some()),
             keylog,
-            first_line,
+            status_line,
+            String::from_utf8_lossy(&body),
         ))
     };
     match run() {

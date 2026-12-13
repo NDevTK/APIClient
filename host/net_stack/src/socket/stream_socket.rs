@@ -7,7 +7,8 @@
 //! once a Write that answered ERR_IO_PENDING finished, `on_transport_write_complete` with its result.
 
 use crate::base::ip_endpoint::IpEndPoint;
-use crate::base::net_errors::NetError;
+use crate::base::net_errors::{NetError, OK};
+use crate::ssl::ssl_info::SslInfo;
 
 /// A connected byte stream. Results follow //net's convention: a count of bytes, 0 for the peer's end of
 /// stream on a read, ERR_IO_PENDING, or another net error.
@@ -32,4 +33,12 @@ pub trait StreamSocket {
 
     /// GetPeerAddress: the address the stream is connected to; ERR_SOCKET_NOT_CONNECTED once it is not.
     fn get_peer_address(&self) -> Result<IpEndPoint, NetError>;
+
+    /// GetSSLInfo: what a TLS socket established; None for a stream that is not TLS.
+    fn get_ssl_info(&self) -> Option<SslInfo>;
+
+    /// ConfirmHandshake: OK once the handshake is confirmed, which a stream with no handshake always is.
+    fn confirm_handshake(&mut self) -> NetError {
+        OK
+    }
 }

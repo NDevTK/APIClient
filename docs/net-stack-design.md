@@ -100,7 +100,17 @@ Each step is its own commits, each with its readings.
 4. The TLS socket over a transport: SSLClientSocketImpl's Connect, ReadIfReady and Write through
    SocketBIOAdapter, with //net's error mapping.
 5. The network process's sends through that socket, over the connection the zone hands it, and HTTP/1.1
-   over the stream (HttpStreamParser).
+   over the stream: HttpBasicStream over HttpStreamParser, over SSLClientSocketImpl for https and the
+   transport itself for http.
+   - The parser's Read is made of ReadIfReady, as TCPSocket's is: a read that answered ERR_IO_PENDING is issued
+     again into the same buffer on the socket's readiness, which the owner forwards with each Write's and
+     upload read's completion.
+   - A request body is an UploadDataStream: ElementsUploadDataStream over the bytes the zone computed, merged
+     into the head's write when small, or ChunkedUploadDataStream.
+   - The response head is read through HttpResponseHeaders::TryToCreate, and the parser has a fuzz target that
+     runs a reply once whole and once split across reads.
+   - The network process moves its sends onto this stream in the switch commit (step 9); until then it runs in
+     the crate's tests and testing/native/tls_client.rs.
 6. HTTP/2:
    - SETTINGS 1:65536 2:0 4:6291456 6:262144 and WINDOW_UPDATE 15663105;
    - pseudo-header order :method :authority :scheme :path;
