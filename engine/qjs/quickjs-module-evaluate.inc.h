@@ -760,6 +760,12 @@ typedef struct JSModuleEvalState {
        here and its contents are a shallow copy. */
     JSModuleDef **async_parent_modules;
     int async_parent_modules_count;
+    /* The load's half: 16.2.1.5's [[Status]] `new` (JSModuleDef.loaded) and [[LoadedModules]], one record per
+       request (each req_module_entries[i].module, borrowed from the realm's registry). A world loads a graph
+       through its own module map, so which record answers a request is that world's. The array is owned. */
+    bool loaded;
+    JSModuleDef **loaded_modules;
+    int loaded_modules_count;
 } JSModuleEvalState;
 
 /* One copy helper, because the obligation is at four sites — save, restore, clone, free — and a field added to
@@ -776,6 +782,33 @@ static JSModuleDef **js_module_apm_dup(JSContext *ctx, JSModuleDef **src, int co
     return dst;
 }
 
+/* [[LoadedModules]] read off the request table, and written back. NULL for a record with no requests. */
+static JSModuleDef **js_module_lm_save(JSContext *ctx, const JSModuleDef *m)
+{
+    JSModuleDef **dst;
+    int i;
+
+    if (m->req_module_entries_count <= 0)
+        return NULL;
+    dst = js_malloc(ctx, sizeof(*dst) * m->req_module_entries_count);
+    if (!dst)
+        return NULL;
+    for (i = 0; i < m->req_module_entries_count; i++)
+        dst[i] = m->req_module_entries[i].module;
+    return dst;
+}
+
+static void js_module_lm_restore(JSModuleDef *m, const JSModuleEvalState *b)
+{
+    int i;
+
+    DCHECK(b->loaded_modules_count == m->req_module_entries_count,
+           "a module's saved [[LoadedModules]] has another length than its request table, which is fixed once "
+           "its source is parsed");
+    for (i = 0; i < b->loaded_modules_count; i++)
+        m->req_module_entries[i].module = b->loaded_modules[i];
+}
+
 void *JS_ModuleEvalStateSave(JSContext *ctx, void *mod)
 {
     JSModuleDef *m = mod;
@@ -790,6 +823,14 @@ void *JS_ModuleEvalStateSave(JSContext *ctx, void *mod)
         js_free(ctx, b);
         return NULL;
     }
+    b->loaded_modules_count = m->req_module_entries_count;
+    b->loaded_modules = js_module_lm_save(ctx, m);
+    if (b->loaded_modules_count > 0 && !b->loaded_modules) {
+        js_free(ctx, b->async_parent_modules);
+        js_free(ctx, b);
+        return NULL;
+    }
+    b->loaded = m->loaded;
     b->status = m->status;
     b->eval_started = m->eval_started;
     b->dfs_index = m->dfs_index;
@@ -848,6 +889,8 @@ void JS_ModuleEvalStateRestore(JSContext *ctx, void *mod, void *blob)
           "out of memory restoring a module's async parent list — the flow's accounting cannot be made whole");
     m->async_parent_modules_count = b->async_parent_modules_count;
     m->async_parent_modules_size = b->async_parent_modules_count;
+    m->loaded = b->loaded;
+    js_module_lm_restore(m, b);
 }
 
 void *JS_ModuleEvalStateClone(JSContext *ctx, void *blob)
@@ -862,6 +905,12 @@ void *JS_ModuleEvalStateClone(JSContext *ctx, void *blob)
     c->async_parent_modules = js_module_apm_dup(ctx, b->async_parent_modules,
                                                 b->async_parent_modules_count);
     if (b->async_parent_modules_count > 0 && !c->async_parent_modules) {
+        js_free(ctx, c);
+        return NULL;
+    }
+    c->loaded_modules = js_module_apm_dup(ctx, b->loaded_modules, b->loaded_modules_count);
+    if (b->loaded_modules_count > 0 && !c->loaded_modules) {
+        js_free(ctx, c->async_parent_modules);
         js_free(ctx, c);
         return NULL;
     }
@@ -899,6 +948,7 @@ void JS_ModuleEvalStateFree(JSRuntime *rt, void *blob)
     JS_FreeValueRT(rt, b->eval_exception);
     JS_FreeValueRT(rt, b->meta_obj);
     js_free_rt(rt, b->async_parent_modules);
+    js_free_rt(rt, b->loaded_modules);
     js_free_rt(rt, b);
 }
 

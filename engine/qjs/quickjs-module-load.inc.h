@@ -820,6 +820,7 @@ static void js_gls_mark_loaded(JSContext *ctx, JSValueConst state)
         el = JS_GetPropertyUint32(ctx, arr, i);
         DCHECK(JS_VALUE_GET_TAG(el) == JS_TAG_MODULE,
                "a module load's [[Visited]] holds something that is not a module record");
+        js_module_eval_capture(ctx, JS_VALUE_GET_PTR(el));   /* [[Status]] is the loading world's */
         ((JSModuleDef *)JS_VALUE_GET_PTR(el))->loaded = true;
         JS_FreeValue(ctx, el);
     }
@@ -949,6 +950,7 @@ static int js_module_request_step(JSContext *ctx, void *st, JSValue cb_result, J
        statement two module records. */
     DCHECK(rme->module == NULL || rme->module == m,
            "16.2.1.10's idempotence broken: one (referrer, request) was answered with two different records");
+    js_module_eval_capture(ctx, referrer);   /* [[LoadedModules]] is the loading world's */
     rme->module = m;                     /* step 1.b: append to referrer's [[LoadedModules]] */
     js_continue_module_loading(ctx, state, m);
     return JS_STEP_DONE;
@@ -987,6 +989,7 @@ static JSModuleDef *js_module_request_host_load(JSContext *ctx, JSValueConst sta
     m1 = js_host_resolve_imported_module_atom(ctx, referrer->module_name,
                                               rme->module_name, rme->attributes);
     if (m1) {
+        js_module_eval_capture(ctx, referrer);
         rme->module = m1;                /* 16.2.1.11 step 1.b, answered synchronously */
         return m1;
     }
