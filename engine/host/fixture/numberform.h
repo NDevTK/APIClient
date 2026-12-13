@@ -1,7 +1,8 @@
 /* The number form document (`numberform`): a declared number reaches layout as the double the page wrote and a
    page reads it back in CSSOM §6.7.2 "Serializing CSS Values"' six-significant-digit form. Lengths with more
    digits than that in a `style` attribute, a style rule, a lone math function and a lexbor registry shorthand
-   (`gap`) each size or place a box; four rows read the specified and the computed value back. Each box row is
+   (`gap`) each size or place a box; five rows read the specified and the computed value back. The last box,
+   123.456789px tall, is laid out at the 1/64 px floor of its double (LayoutUnit), a row of its own. Each box row is
    a border box in the viewport, WxH@X_Y; Chrome for Testing 155.0.8059.84 (FONTCONFIG_FILE the paint6 profile)
    gives every value expected. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with
    TF_CANVAS_INK, which test_forced.c defines before including it. */
@@ -17,11 +18,11 @@ static const char HTML_NUMBERFORM[] =
     ".g { display: flex; flex-direction: column; gap: 10.015625px; }"
     "</style></head><body>"
     "<i id=\"a\" style=\"height: 10.015625px\"></i>"
-    "<i id=\"b\" style=\"height: 123.456789px\"></i>"
     "<i id=\"c\" style=\"width: 1234567.5px; height: 1px\"></i>"
     "<i id=\"s\"></i>"
     "<i id=\"f\" style=\"height: calc(10.015625px + 0px)\"></i>"
     "<div class=\"g\"><i></i><i id=\"g\"></i></div>"
+    "<i id=\"b\" style=\"height: 123.456789px\"></i>"
     "<script>"
     "function R(i){var r=document.getElementById(i).getBoundingClientRect();"
     "return r.width+'x'+r.height+'@'+r.left+'_'+r.top;}"
