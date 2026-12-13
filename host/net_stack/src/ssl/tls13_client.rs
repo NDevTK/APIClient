@@ -539,6 +539,7 @@ fn do_send_client_certificate(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Resu
         hs.tls13_state = Tls13State::CompleteSecondFlight;
         return Ok(Wait::Ok);
     }
+    s3.certificate_requested = true;
     if !hs.config.send_client_cert {
         return Ok(Wait::X509Lookup);
     }

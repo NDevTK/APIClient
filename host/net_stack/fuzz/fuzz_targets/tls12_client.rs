@@ -77,8 +77,8 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
-/// A failure names an alert to send, unless the peer ended the connection, BoringSSL fails the KeyUsage check
-/// without one, or a HelloRequest reached the unbuilt renegotiation; and it is sticky.
+/// A failure names an alert to send, unless the peer ended the connection or BoringSSL fails the KeyUsage
+/// check or the leaf's parse without one; and it is sticky.
 fn check_failure(ssl: &mut Ssl, e: SslError) {
     assert!(
         e.alert.is_some()
@@ -89,7 +89,6 @@ fn check_failure(ssl: &mut Ssl, e: SslError) {
                     | Reason::HANDSHAKE_FAILURE_ON_CLIENT_HELLO
                     | Reason::KEY_USAGE_BIT_INCORRECT
                     | Reason::CANNOT_PARSE_LEAF_CERT
-                    | Reason::NotBuilt(_)
             ),
         "{e:?}"
     );

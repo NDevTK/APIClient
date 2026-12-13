@@ -143,9 +143,6 @@ pub enum Reason {
     NetError(i32),
     /// The peer's close_notify during the handshake (SSL_ERROR_ZERO_RETURN).
     ZeroReturn,
-    /// A server choice whose handling this stack has not built, named at the site that refuses it; this
-    /// stack's own reason, not BoringSSL's.
-    NotBuilt(&'static str),
 }
 
 /// A refused record or write: why, and the fatal alert to send the peer, if any (none after the peer's own
@@ -292,6 +289,10 @@ pub struct Ssl3State {
     pub(super) send_connection_binding: bool,
     /// Renegotiations begun on this connection (total_renegotiations).
     pub(super) total_renegotiations: u32,
+    /// A handshake of this connection reached its client certificate with the server having asked for one,
+    /// where BoringSSL calls the certificate callback (cert_cb), which sets SSLClientSocketImpl's
+    /// certificate_requested_.
+    pub(super) certificate_requested: bool,
 }
 
 impl Default for Ssl3State {
@@ -330,6 +331,7 @@ impl Ssl3State {
             initial_handshake_complete: false,
             send_connection_binding: false,
             total_renegotiations: 0,
+            certificate_requested: false,
         }
     }
 

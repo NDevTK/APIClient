@@ -1,11 +1,27 @@
-//! Net error codes (Chromium net/base/net_error_list.h at 155.0.8059.84): the values the certificate verifier
-//! returns. The list is Chromium's, so a code keeps its number wherever it is reported.
+//! Net error codes (Chromium net/base/net_error_list.h at 155.0.8059.84): the values the TLS socket and the
+//! certificate verifier return. The list is Chromium's, so a code keeps its number wherever it is reported.
 
 pub type NetError = i32;
 
 pub const OK: NetError = 0;
+pub const ERR_IO_PENDING: NetError = -1;
+pub const ERR_FAILED: NetError = -2;
+pub const ERR_UNEXPECTED: NetError = -9;
+pub const ERR_CONNECTION_CLOSED: NetError = -100;
+pub const ERR_CONNECTION_RESET: NetError = -101;
+pub const ERR_SSL_PROTOCOL_ERROR: NetError = -107;
+pub const ERR_SSL_CLIENT_AUTH_CERT_NEEDED: NetError = -110;
+pub const ERR_SSL_VERSION_OR_CIPHER_MISMATCH: NetError = -113;
+pub const ERR_BAD_SSL_CLIENT_AUTH_CERT: NetError = -117;
+pub const ERR_SSL_DECOMPRESSION_FAILURE_ALERT: NetError = -125;
+pub const ERR_SSL_BAD_RECORD_MAC_ALERT: NetError = -126;
 pub const ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN: NetError = -150;
+pub const ERR_SSL_DECRYPT_ERROR_ALERT: NetError = -153;
+pub const ERR_SSL_SERVER_CERT_CHANGED: NetError = -156;
+pub const ERR_SSL_UNRECOGNIZED_NAME_ALERT: NetError = -159;
 pub const ERR_SSL_SERVER_CERT_BAD_FORMAT: NetError = -167;
+pub const ERR_TLS13_DOWNGRADE_DETECTED: NetError = -180;
+pub const ERR_SSL_KEY_USAGE_INCOMPATIBLE: NetError = -181;
 pub const ERR_CERT_COMMON_NAME_INVALID: NetError = -200;
 pub const ERR_CERT_DATE_INVALID: NetError = -201;
 pub const ERR_CERT_AUTHORITY_INVALID: NetError = -202;

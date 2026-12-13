@@ -1,0 +1,31 @@
+//! Chromium net/socket/stream_socket.h at 155.0.8059.84: the byte stream a layered socket runs over, here the
+//! transport under SSLClientSocketImpl. The stack opens no socket, so the network process implements this
+//! over the connection the zone handed it.
+//!
+//! Chrome completes a pending operation by running its callback. Here the owner of the transport does: once a
+//! ReadIfReady that answered ERR_IO_PENDING can be retried, it calls the layer's `on_transport_read_ready`, and
+//! once a Write that answered ERR_IO_PENDING finished, `on_transport_write_complete` with its result.
+
+use crate::base::net_errors::NetError;
+
+/// A connected byte stream. Results follow //net's convention: a count of bytes, 0 for the peer's end of
+/// stream on a read, ERR_IO_PENDING, or another net error.
+pub trait StreamSocket {
+    /// ReadIfReady: bytes into `buf` if any can be read now; otherwise ERR_IO_PENDING, after which the owner
+    /// signals readiness and the caller reads again. `buf` is not empty.
+    fn read_if_ready(&mut self, buf: &mut [u8]) -> NetError;
+
+    /// Write: how many of `buf`'s bytes were written; or ERR_IO_PENDING, when the transport keeps the bytes
+    /// and the owner reports how many it wrote once it finishes. `buf` is not empty, and no other write is
+    /// pending.
+    fn write(&mut self, buf: &[u8]) -> NetError;
+
+    /// Disconnect: closes the stream; any pending operation is abandoned.
+    fn disconnect(&mut self);
+
+    /// IsConnected: the stream is open and the peer has not ended it, as far as is known.
+    fn is_connected(&self) -> bool;
+
+    /// IsConnectedAndIdle: connected, and no unread byte is waiting.
+    fn is_connected_and_idle(&self) -> bool;
+}

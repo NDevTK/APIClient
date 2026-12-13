@@ -81,7 +81,6 @@ fn error_name(reason: Reason) -> String {
         }
         .to_owned(),
         Reason::ZeroReturn => "ZERO_RETURN".to_owned(),
-        Reason::NotBuilt(what) => format!("NOT_BUILT {what}"),
         // A CIPHER_ or EVP_ reason is printed without its library, as ERR_print_errors names it.
         r => {
             let name = format!("{r:?}");

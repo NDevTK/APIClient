@@ -530,6 +530,7 @@ fn do_send_client_certificate(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Resu
         hs.state = ClientState::SendClientKeyExchange;
         return Ok(Wait::Ok);
     }
+    s3.certificate_requested = true;
     if !hs.config.send_client_cert {
         return Ok(Wait::X509Lookup);
     }
@@ -1206,6 +1207,17 @@ mod tls12_tests {
             .concat()
         }
 
+        /// The ClientHello record another client wrote, in place of this peer's own: its random, session ID
+        /// and message start the transcript the server's messages are computed over.
+        fn adopt_hello(&mut self, hello: &[u8]) {
+            assert_eq!(hello[0], 22, "one handshake record");
+            let msg = &hello[5..];
+            assert_eq!((msg[0], hello.len()), (1, 5 + msg.len()), "one ClientHello");
+            self.client_random = msg[6..38].try_into().unwrap();
+            self.client_session_id = msg[39..39 + usize::from(msg[38])].to_vec();
+            self.transcript = msg.to_vec();
+        }
+
         fn handshake(&mut self, input: &[u8]) -> Result<HandshakeStatus, SslError> {
             self.ssl.provide_input(input);
             self.ssl.do_handshake_trusting()
@@ -1222,6 +1234,18 @@ mod tls12_tests {
             ticket: Option<&[u8]>,
         ) -> (Vec<u8>, SslAeadContext) {
             let out = self.ssl.take_output();
+            self.finish_flight(&out, ems, suite, tamper, ticket)
+        }
+
+        /// finish, over the client's second flight `out` as written elsewhere than this peer's own Ssl.
+        fn finish_flight(
+            &mut self,
+            out: &[u8],
+            ems: bool,
+            suite: u16,
+            tamper: bool,
+            ticket: Option<&[u8]>,
+        ) -> (Vec<u8>, SslAeadContext) {
             let (cke_len, rest) = (usize::from(u16::from_be_bytes([out[3], out[4]])), &out[5..]);
             let cke = rest[..cke_len].to_vec();
             assert_eq!(cke[0], SSL3_MT_CLIENT_KEY_EXCHANGE);
@@ -1531,10 +1555,11 @@ mod tls12_tests {
         assert_eq!(p.ssl.do_handshake(), Ok(HandshakeStatus::Complete));
     }
 
-    /// SSLClientSocketImpl answers the verify wait with CertVerifyProc::Verify over the Chrome Root Store. A
-    /// chain to a root the store lacks is ERR_CERT_AUTHORITY_INVALID and certificate_unknown on the wire; with
-    /// that root an additional anchor, the chain completes the handshake for the leaf's name, and another name
-    /// is ERR_CERT_COMMON_NAME_INVALID; past the leaf's notAfter it is ERR_CERT_DATE_INVALID.
+    /// SSLClientSocketImpl, over a scripted transport, answers the verify wait with CertVerifyProc::Verify
+    /// over the Chrome Root Store. A chain to a root the store lacks is ERR_CERT_AUTHORITY_INVALID and
+    /// certificate_unknown on the wire; with that root an additional anchor, the chain completes the handshake
+    /// for the leaf's name, and another name is ERR_CERT_COMMON_NAME_INVALID; past the leaf's notAfter it is
+    /// ERR_CERT_DATE_INVALID. The connected socket then carries application data both ways.
     #[test]
     fn verifier_over_chrome_root_store() {
         use std::rc::Rc;
@@ -1552,7 +1577,10 @@ mod tls12_tests {
         use crate::cert::internal::system_trust_store::create_chrome_only_system_trust_store;
         use crate::cert::internal::trust_store_chrome::TrustStoreChrome;
         use crate::cert::x509_util::parse_all_valid_certs;
-        use crate::socket::ssl_client_socket_impl::SslClientSocketImpl;
+        use crate::socket::socket_test_util::MockTransport;
+        use crate::socket::ssl_client_socket_impl::{
+            Completions, ConnectionInputs, SslClientContext, SslClientSocketImpl,
+        };
         use crate::test::cert_builder::CertBuilder;
 
         let now = Time::from_time_t(1_765_000_000);
@@ -1586,12 +1614,35 @@ mod tls12_tests {
             ]
             .concat()
         };
-        let refused_with = |net_error| {
-            Err(SslError::alert(
-                Reason::CERTIFICATE_VERIFY_FAILED,
-                SSL_AD_CERTIFICATE_UNKNOWN,
-            )
-            .after(Reason::NetError(net_error)))
+        // The socket over a scripted transport, connected: its ClientHello written, and the peer computing
+        // the server's messages for it.
+        let connect = |anchors: Vec<Arc<[u8]>>, host: &str, at: Time| {
+            let context = SslClientContext {
+                config: SslContextConfig::chrome(),
+                platform: Platform { aes_hardware: true },
+                cert_verifier: verifier(anchors),
+            };
+            let mut config = SslConfig::https();
+            config.alpn_protos.clear();
+            config.application_settings.clear();
+            let (transport, data) = MockTransport::new();
+            let inputs = ConnectionInputs {
+                rng: rng(),
+                current_time: crate::ssl::test_clock(),
+                verify_time: at,
+                network_time: None,
+            };
+            let mut socket =
+                SslClientSocketImpl::new(&context, Box::new(transport), host, config, 0, inputs);
+            assert_eq!(socket.connect(), ERR_IO_PENDING);
+            let hello = std::mem::take(&mut data.borrow_mut().writes).concat();
+            let mut p = Peer::new(false);
+            p.adopt_hello(&hello);
+            (socket, data, p)
+        };
+        let connected = |net_error| Completions {
+            connect: Some(net_error),
+            ..Default::default()
         };
 
         for (anchors, host, at, net_error, cert_status) in [
@@ -1617,40 +1668,67 @@ mod tls12_tests {
                 CERT_STATUS_DATE_INVALID,
             ),
         ] {
-            let mut p = Peer::new(false);
-            let f = flight(&mut p);
-            p.ssl.provide_input(&f);
-            let mut socket = SslClientSocketImpl::new(host, 0, verifier(anchors));
+            let (mut socket, data, mut p) = connect(anchors, host, at);
+            data.borrow_mut().add_read(&flight(&mut p));
             assert_eq!(
-                socket.do_handshake(&mut p.ssl, at, None),
-                refused_with(net_error),
+                socket.on_transport_read_ready(OK),
+                connected(net_error),
                 "{host}"
             );
             assert_eq!(
-                p.ssl.take_output(),
+                data.borrow().written(),
                 [21, 3, 3, 0, 2, 2, SSL_AD_CERTIFICATE_UNKNOWN]
             );
             assert_eq!(socket.server_cert_verify_result().cert_status, cert_status);
         }
 
-        let mut p = Peer::new(false);
-        let f = flight(&mut p);
-        p.ssl.provide_input(&f);
-        let mut socket = SslClientSocketImpl::new("server", 0, verifier(vec![root.clone()]));
-        assert_eq!(
-            socket.do_handshake(&mut p.ssl, now, None),
-            Ok(HandshakeStatus::WantRead)
-        );
+        let (mut socket, data, mut p) = connect(vec![root.clone()], "server", now);
+        data.borrow_mut().add_read(&flight(&mut p));
+        assert_eq!(socket.on_transport_read_ready(OK), Completions::default());
         let result = socket.server_cert_verify_result();
         assert_eq!(result.cert_status, 0);
         assert!(!result.is_issued_by_known_root);
         assert_eq!(result.public_key_hashes.len(), 3);
-        let (finished, _) = p.finish(false, 0xc02b, false, None);
-        p.ssl.provide_input(&finished);
-        assert_eq!(
-            socket.do_handshake(&mut p.ssl, now, None),
-            Ok(HandshakeStatus::Complete)
-        );
+        let second_flight = std::mem::take(&mut data.borrow_mut().writes).concat();
+        let (finished, mut server) = p.finish_flight(&second_flight, false, 0xc02b, false, None);
+        data.borrow_mut().add_read(&finished);
+        assert_eq!(socket.on_transport_read_ready(OK), connected(OK));
+        assert_eq!(socket.negotiated_protocol(), None);
+
+        // The posted peek finds nothing yet; a write goes out sealed, and a record's data arrives across two
+        // reads of a smaller buffer, the second without the transport.
+        assert!(socket.has_posted_tasks());
+        assert_eq!(socket.run_posted_tasks(), Completions::default());
+        assert_eq!(socket.write(b"GET"), 3);
+        let written = std::mem::take(&mut data.borrow_mut().writes).concat();
+        let opened = p
+            .client_opener
+            .as_mut()
+            .unwrap()
+            .open_tls12(23, TLS1_2_VERSION, &written[5..])
+            .unwrap();
+        assert_eq!(opened, b"GET");
+        let mut buf = [0u8; 4];
+        assert_eq!(socket.read_if_ready(&mut buf), ERR_IO_PENDING);
+        data.borrow_mut()
+            .add_read(&sealed(&mut server, &record(23, b"200 OK")));
+        let read_ready = Completions {
+            read: Some(OK),
+            ..Default::default()
+        };
+        assert_eq!(socket.on_transport_read_ready(OK), read_ready);
+        assert_eq!(socket.read_if_ready(&mut buf), 4);
+        assert_eq!(&buf, b"200 ");
+        let asked = data.borrow().reads_asked;
+        assert_eq!(socket.read_if_ready(&mut buf), 2);
+        assert_eq!(&buf[..2], b"OK");
+        assert_eq!(data.borrow().reads_asked, asked);
+        // A server's end without close_notify reads as a clean end.
+        assert_eq!(socket.read_if_ready(&mut buf), ERR_IO_PENDING);
+        data.borrow_mut().add_eof();
+        assert_eq!(socket.on_transport_read_ready(OK), read_ready);
+        assert_eq!(socket.read_if_ready(&mut buf), 0);
+        assert!(socket.was_ever_used());
     }
 
     /// A resumption must keep the session's suite and its extended_master_secret; a server that does not

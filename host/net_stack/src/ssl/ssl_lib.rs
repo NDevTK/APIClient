@@ -128,11 +128,6 @@ impl Ssl {
     /// with the ClientHello built at once (do_start_connect) from `rng` and `current_time`, which the
     /// connection keeps for every later random draw and clock read. A server name refused, or a hello too
     /// long for its prefixes, fails with no alert, and no connection is made.
-    ///
-    /// Named residual. Not covered: SSLClientSocketImpl::Init's mapping of the server name's refusal to
-    /// ERR_UNEXPECTED (net/socket/ssl_client_socket_impl.cc:700 at 155.0.8059.84). Next diff: the network
-    /// process's TLS socket, which maps this stack's errors to net errors. Its absence shows as that refusal
-    /// reaching the caller as an SslError reason, where Chrome reports a net error.
     pub fn connect(
         host: &str,
         context: SslContextConfig,
@@ -243,6 +238,17 @@ impl Ssl {
     /// SSL_total_renegotiations.
     pub fn total_renegotiations(&self) -> u32 {
         self.s3.total_renegotiations
+    }
+
+    /// Whether the server asked for a client certificate in a handshake that reached the client's answer
+    /// (the certificate callback's certificate_requested_).
+    pub fn certificate_requested(&self) -> bool {
+        self.s3.certificate_requested
+    }
+
+    /// Bytes handed in that no call has consumed yet, which a read may open without the socket.
+    pub fn has_buffered_input(&self) -> bool {
+        !self.read_buffer.is_empty()
     }
 
     /// SSL_in_false_start: the handshake reported completion early and has not ended.

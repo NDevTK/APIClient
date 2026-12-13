@@ -1,3 +1,7 @@
-//! Chromium //net/socket: the TLS client socket's certificate verification.
+//! Chromium //net/socket: the TLS client socket over a transport the network process hands it.
 
+pub mod socket_bio_adapter;
+#[cfg(test)]
+pub mod socket_test_util;
 pub mod ssl_client_socket_impl;
+pub mod stream_socket;
