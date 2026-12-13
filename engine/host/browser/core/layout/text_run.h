@@ -425,6 +425,9 @@ size_t text_run_fill_lines(const TextRunFill *f, const TextRunLine **lines);
 void text_run_fill_set_available(TextRunFill *f, CssPx available);
 /* The items the fill has taken so far: every item before this index is on an emitted or the open line. */
 size_t text_run_fill_items_taken(const TextRunFill *f, const TextRunMeasure *m);
+/* Whether the open line's content up to its last break position, `*size` wide, does not fit the available width.
+   Only the line's first piece can overflow, since a later one closes the line before it. */
+bool text_run_fill_open_overflows(const TextRunFill *f, const TextRunMeasure *m, CssPx *size);
 
 /* CSS 2.2 §9.4.2's theorem: is there anywhere inside this run for the fill to break. False means one line box
    at every available width, so a caller need not derive one. */

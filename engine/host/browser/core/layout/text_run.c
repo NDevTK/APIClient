@@ -2014,6 +2014,15 @@ size_t text_run_fill_items_taken(const TextRunFill *f, const TextRunMeasure *m)
     return i == m->ncps ? m->count : tr_item_boundary_of_cp(m->item_of_cp, i);
 }
 
+bool text_run_fill_open_overflows(const TextRunFill *f, const TextRunMeasure *m, CssPx *size)
+{
+    DCHECK(f != NULL && m != NULL && size != NULL,
+           "CSS 2.2 §9.4.2's open line was asked about with no fill, no run or nowhere to put its size");
+    if (f->complete || f->prev <= f->start) return false;
+    *size = tr_line_sum_size(m, &f->at_prev);
+    return !text_run_fits(*size, f->available);
+}
+
 void text_run_fill_set_available(TextRunFill *f, CssPx available)
 {
     DCHECK(f != NULL && !f->complete, "CSS 2.2 §9.4.2's open line was narrowed after the fill's last position");
