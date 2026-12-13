@@ -63,7 +63,7 @@ pub struct SeedDocument {
 }
 
 /// The root document's name, `d1`, the first of the session's document names: the solving instance's.
-const ROOT_NAME: &str = "d1";
+pub const ROOT_NAME: &str = "d1";
 /// The person's own instance's root document's name. Every document name derives from its creator's
 /// (registry.rs's name_parent), so the person's world and its re-execution never share a name.
 pub const PERSON_ROOT_NAME: &str = "p1";

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use apiclient_zone::egress_policy::Answerer;
 
+use crate::pay::{PERSON_ROOT_NAME, ROOT_NAME};
 use crate::registry::InstanceId;
 
 /// HTML §7.2.1.3.1 CrossOriginProperties ( O )'s Window arm, the entries whose [[NeedsGetter]] is true: the
@@ -78,7 +79,8 @@ pub fn parse(op: &str) -> Result<Operation<'_>, String> {
 /// An operation's identity in the zone's answer record (answer_record.rs): its verb, the document it addresses
 /// and its arguments, without the asking timeline's world vector, marks and addressee timeline. A WorldId is minted
 /// from each instance's own counter (solver/world.h), so the person's instance and a solving one name a document's
-/// timelines in unrelated forests and no addressee timeline of one is ever the other's.
+/// timelines in unrelated forests and no addressee timeline of one is ever the other's. Document names are read in
+/// the person's world's namespace (`observed_name`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OperationAct {
     verb: String,
@@ -96,9 +98,21 @@ impl OperationAct {
         );
         OperationAct {
             verb: f[0].to_owned(),
-            document: f[1].to_owned(),
-            arguments: f[5..].iter().map(|&a| a.to_owned()).collect(),
+            document: observed_name(f[1]),
+            arguments: f[5..].iter().map(|&a| observed_name(a)).collect(),
         }
+    }
+}
+
+/// `name` in the person's world's namespace: a document of the solving trunk re-executing the person's world, whose
+/// root is ROOT_NAME, is named as the person's document it re-executes. Every name derives from its creator's
+/// (registry.rs's name_parent), so the two trees differ in their root alone. Any other text is itself.
+fn observed_name(name: &str) -> String {
+    match name.strip_prefix(ROOT_NAME) {
+        Some(rest) if rest.is_empty() || rest.starts_with('.') => {
+            format!("{PERSON_ROOT_NAME}{rest}")
+        }
+        _ => name.to_owned(),
     }
 }
 
@@ -255,10 +269,22 @@ mod tests {
     /// means the same in every instance is served from a record.
     #[test]
     fn an_operation_is_identified_without_its_timeline() {
-        let a = OperationAct::of("windowproxy.viewportintersection\td2\td1:0:3\tm\t-\td3");
-        let b = OperationAct::of("windowproxy.viewportintersection\td2\td1:4:7\tn\td2:0:1\td3");
-        let c = OperationAct::of("windowproxy.viewportintersection\td2\td1:0:3\tm\t-\td4");
+        let person = "windowproxy.viewportintersection\tp1\tp1.1-0123456789abcdef:0:3\tm\t-\tp1.1-0123456789abcdef";
+        let a = OperationAct::of(person);
+        let b = OperationAct::of(
+            "windowproxy.viewportintersection\td1\td1.1-0123456789abcdef:4:7\tn\td1:0:1\td1.1-0123456789abcdef",
+        );
+        let c = OperationAct::of(
+            "windowproxy.viewportintersection\tp1\tp1.1-0123456789abcdef:0:3\tm\t-\tp1.2-0123456789abcdef",
+        );
+        let d = OperationAct::of(
+            "windowproxy.viewportintersection\td10\tw\tm\t-\tr00-1.1-0123456789abcdef",
+        );
         assert!(a == b && a != c);
+        assert_eq!(
+            (d.document.as_str(), d.arguments[0].as_str()),
+            ("d10", "r00-1.1-0123456789abcdef")
+        );
         assert!(completion_portable(".sMCA1MCAxMDAgNzA=") && completion_portable(".b1"));
         assert!(!completion_portable(".od2:0:4") && !completion_portable("!od2:0:9"));
         assert!(!completion_portable("s") && !completion_portable(""));

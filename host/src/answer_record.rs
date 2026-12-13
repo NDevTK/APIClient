@@ -116,9 +116,12 @@ mod tests {
     #[test]
     fn the_persons_completion_answers_an_identical_operation() {
         let mut r = AnswerRecord::default();
-        let asked = OperationAct::of("windowproxy.viewportintersection\td2\td1:0:3\tm\t-\td3");
-        let forced =
-            OperationAct::of("windowproxy.viewportintersection\td2\td1:9:4\tn\td2:0:2\td3");
+        let asked = OperationAct::of(
+            "windowproxy.viewportintersection\tp1\tw\tm\t-\tp1.1-0123456789abcdef",
+        );
+        let forced = OperationAct::of(
+            "windowproxy.viewportintersection\td1\tv\tn\td1:0:2\td1.1-0123456789abcdef",
+        );
         assert!(r.completion_for(&forced, Answerer::Tool).is_none());
         r.keep_completion(&asked, ".sMCAwIDEwIDEw");
         r.keep_completion(&asked, ".sMCA1MCAxMDAgNzA=");
