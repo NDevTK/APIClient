@@ -467,6 +467,12 @@ struct Instance {
     left: bool,
     /// Where the person's close stands in it (person_closed).
     close: Close,
+    /// The person's instance whose document this one's navigation replaced, while that document's unload runs:
+    /// HTML §7.4.6.1 apply the history step runs afterPotentialUnloads, after which this document's scripts may run,
+    /// once the unload ended (`unload.done`), so this instance takes no step until then. Only for a same-site
+    /// navigation: Chrome 155 unloads a cross-site document in its own renderer process in parallel, measured
+    /// running the new document's script while the old one's pagehide listener still ran.
+    after_unload: Option<InstanceId>,
     /// Its worlds a peer may hold a segment of: each field of a world vector its posts, operations and answers
     /// carried that names one of its own documents, less those it announced gone (`world.gone`).
     crossed: BTreeSet<String>,
@@ -1512,6 +1518,7 @@ impl Session {
         if !observed {
             self.level1.seat(&site, id);
         }
+        let same_site = left.is_some_and(|old| self.instances[self.index_of(old)].site == site);
         self.instances.push(Instance {
             id,
             process,
@@ -1528,25 +1535,54 @@ impl Session {
             site,
             left: false,
             close: Close::NotHanded,
+            after_unload: None,
             crossed: BTreeSet::new(),
             handed: VecDeque::new(),
         });
         self.reg.seat(id, seated);
-        if let Some(old) = left {
-            self.person_left(old);
+        if let Some(old) = left
+            && self.person_left(old)
+            && same_site
+        {
+            let n = self.index_of(id);
+            self.instances[n].after_unload = Some(old);
         }
         Ok(())
     }
 
     /// The person's navigation away from instance `old`'s document applied: the instance unloads it before its next
-    /// step and, presented no more, ends once its timelines finish.
-    fn person_left(&mut self, old: InstanceId) {
+    /// step and, presented no more, ends once its timelines finish. Answers whether it was handed the leave: one
+    /// that ended has no document to unload.
+    fn person_left(&mut self, old: InstanceId) -> bool {
         let i = self.index_of(old);
         if self.instances[i].state.ended() {
-            return;
+            return false;
         }
         self.instances[i].left = true;
         self.deliver(old, Delivery::PersonLeave);
+        true
+    }
+
+    /// Instance `i` stated that the unload of the document the person's navigation replaced ended (`unload.done`):
+    /// the navigation's document's scripts may run. One the person did not navigate away from is refused.
+    fn unload_done(&mut self, i: usize) -> Result<(), EngineFailure> {
+        let x = &self.instances[i];
+        refuse_unless(
+            x.observed && x.left && x.close == Close::NotHanded,
+            "an unload.done from an instance the person did not navigate away from".to_owned(),
+        )?;
+        self.unload_ended(x.id);
+        Ok(())
+    }
+
+    /// The document instance `old` held stopped holding back the one that replaced it: its unload ended, or the
+    /// instance ended with it, as Chrome commits once the renderer it waited on is gone.
+    fn unload_ended(&mut self, old: InstanceId) {
+        for x in &mut self.instances {
+            if x.after_unload == Some(old) {
+                x.after_unload = None;
+            }
+        }
     }
 
     /// The person closed the window, which quits the user agent: it closes every top-level traversable of the
@@ -1637,6 +1673,7 @@ impl Session {
             loop {
                 let ready = |x: &Instance, i: usize| {
                     x.state == State::Running
+                        && x.after_unload.is_none()
                         && !pick_of.contains_key(&i)
                         && !out.values().any(|&k| k == i)
                 };
@@ -1841,6 +1878,7 @@ impl Session {
         self.held.end(at);
         self.gone.push(f);
         self.person_world_ended(at);
+        self.unload_ended(at);
         if let Some(v) = &mut self.view
             && v.root == Some(at)
         {
@@ -2904,6 +2942,7 @@ impl Session {
             self.instances[i].state = State::Done;
             self.held.end(at);
             self.person_world_ended(at);
+            self.unload_ended(at);
             // An instance waiting on this one's answer is refused now, which it learns by listing again.
             self.wake_stalled();
             return Ok(());
@@ -3044,6 +3083,7 @@ impl Session {
             }
             Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
             Effect::UnloadChecked => self.unload_checked(i),
+            Effect::UnloadDone => self.unload_done(i),
             Effect::PersonAct(n) => self.relay_person_act(i, n),
             Effect::WorldGone(world) => {
                 self.instances[i].crossed.remove(&world);
@@ -4356,6 +4396,7 @@ impl Session {
             site,
             left: false,
             close: Close::NotHanded,
+            after_unload: None,
             crossed: BTreeSet::new(),
             handed: VecDeque::new(),
         });

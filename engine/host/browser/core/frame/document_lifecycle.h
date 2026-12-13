@@ -129,25 +129,16 @@ void document_lifecycle_peer_subtree(JSContext *ctx, int op);
 void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_world);
 
 /* HTML §7.4.6.1 "Updating the traversable"'s deactivate a document for a cross-document navigation, for the
- * Document the person's navigation away replaced: its one caller is the person's leave, taken as the person's act
- * at a task boundary of the presented instance's timeline (solver/engine.c's engine_person_act). The person's
- * world forks nothing, so that one timeline is the document's.
- *
- * It is not §7.3.1.6 "Navigable destruction": a navigation destroys no navigable, only its active Document
- * changes. The two meet one step down, since §7.5.9 "Unloading documents" ends "if oldDocument's salvageable
- * state is false, then destroy oldDocument" (§7.5.10 "Destroying documents"), so one machine serves both and
- * only the entry differs.
- *
- * No continuation, `pageswap` or `beforeunload`. The incoming Document is seated in another instance by the
- * zone before this runs, which is §7.4.6.1's own order (it unloads `displayedDocument` given `targetEntry`'s
- * document), so no afterPotentialUnloads is owed here; §7.4.2.4's check if unloading is canceled runs before
- * the navigation starts, which is the zone's (host/src/session.rs person_left).
- *
- * `ctx` is the outgoing document's realm and the whole input: §7.5.9's unload a document and its descendants
- * step 6 queues on that document's relevant global object, and the optional newDocument only feeds document
- * unload timing info, which this user agent does not carry (unload a Document step 3 answers its absence).
- * §7.5.10 step 5 does not remove this operation: the unload reaches it from inside its own task, which has left
- * the queue, and the removal is the destroying timeline's only (solver/engine.c's job-drop hook). */
+ * Document the person's navigation away replaced; its one caller is the person's leave (solver/engine.c's
+ * engine_person_act and its replay). Not §7.3.1.6 "Navigable destruction": no navigable is destroyed, but §7.5.9
+ * ends "if oldDocument's salvageable state is false, then destroy oldDocument", so one machine serves both.
+ * No `pageswap` or `beforeunload`: the zone seats the incoming Document in another instance before this runs, as
+ * §7.4.6.1 orders it, and §7.4.2.4's check runs before the navigation starts. afterPotentialUnloads, which lets the
+ * incoming document's scripts run, is the zone's: when the unload ends, the person's world states `unload.done`
+ * (host/src/session.rs unload_done). `ctx` is the outgoing document's realm and the whole input: §7.5.9's unload
+ * a document and its descendants step 6 queues on its relevant global object, and newDocument only feeds unload
+ * timing info, which this user agent does not carry. §7.5.10 step 5 does not remove this operation: the unload
+ * reaches it from inside its own task, which has left the queue (solver/engine.c's job-drop hook). */
 void document_lifecycle_unload_replaced(JSContext *ctx);
 
 /* The agent's half: registers the lifecycle's step machines with the runtime, and gives the ids back. */

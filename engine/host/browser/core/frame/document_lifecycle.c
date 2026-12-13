@@ -66,7 +66,10 @@ enum {
     LC_AFTER_REPORT_PEER,
     /* §7.4.2.2 navigate's in-parallel steps for the person's navigation: the check's result goes to the zone, which
        begins the fetch on "continue". */
-    LC_AFTER_STATE_CHECKED
+    LC_AFTER_STATE_CHECKED,
+    /* §7.4.6.1 deactivate a document for a cross-document navigation's afterPotentialUnloads, which is the zone's:
+       it activates the incoming document, whose scripts may run from then on. */
+    LC_AFTER_DEACTIVATED
 };
 
 /* A cross-agent ask's verb, indexed by the operation for the ask that queues it in the child's agent and by
@@ -438,6 +441,10 @@ static void subtree_report(JSContext *ctx, JSValueConst proxy, int op, int after
                built (js_beforeunload_step), so the notice states the check's end. A world re-executing the
                person's states nothing: the zone waits on the presented instance alone. */
             if (engine_presented()) engine_host_notify(ctx, "unload.checked");
+            break;
+        case LC_AFTER_DEACTIVATED:
+            /* The leave already took the presentation, so the person's own world is the one that forks nothing. */
+            if (!engine_session_forks()) engine_host_notify(ctx, "unload.done");
             break;
         default:
             DFAIL("a subtree operation finished with a continuation §7.3 and §7.5.9 do not define");
@@ -1317,9 +1324,9 @@ void document_lifecycle_destroy_child(JSContext *ctx, JSValueConst proxy)
 
 /* ---- §7.4.6.1's DEACTIVATE A DOCUMENT FOR A CROSS-DOCUMENT NAVIGATION ----------------------------------------
  *
- * See the header for why this is not §7.3.1.6's entry and why it carries no continuation, no `pageswap` and no
- * `beforeunload`. What is left of §7.4.6.1 once those three are accounted for is one line, and it is the same
- * line §7.3's definitely close reaches at ITS step 3: unload the document and its descendants. */
+ * See the header for why this is not §7.3.1.6's entry and why it carries no `pageswap` and no `beforeunload`. What
+ * is left of §7.4.6.1 is the line §7.3's definitely close reaches at its step 3, unload the document and its
+ * descendants, given afterPotentialUnloads. */
 void document_lifecycle_unload_replaced(JSContext *ctx)
 {
     /* THE NAVIGABLE IS ASKED OF THE REALM, WHICH IS WHY THERE IS NO LONGER A PAIR TO ASSERT AGREES. §7.5.9
@@ -1341,7 +1348,7 @@ void document_lifecycle_unload_replaced(JSContext *ctx)
            "a navigation replaced a Document this navigable had already destroyed — the person leaves a presented "
            "document once, so this is a second leave or a leave of the wrong document; unloading again would "
            "enqueue a walk over a subtree that is gone");
-    descend_enqueue(ctx, proxy, LC_UNLOAD, LC_AFTER_NONE);
+    descend_enqueue(ctx, proxy, LC_UNLOAD, LC_AFTER_DEACTIVATED);
 }
 
 void document_lifecycle_check_unload_for_navigation(JSContext *ctx)
