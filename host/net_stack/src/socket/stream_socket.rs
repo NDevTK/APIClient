@@ -6,6 +6,7 @@
 //! ReadIfReady that answered ERR_IO_PENDING can be retried, it calls the layer's `on_transport_read_ready`, and
 //! once a Write that answered ERR_IO_PENDING finished, `on_transport_write_complete` with its result.
 
+use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::net_errors::NetError;
 
 /// A connected byte stream. Results follow //net's convention: a count of bytes, 0 for the peer's end of
@@ -28,4 +29,7 @@ pub trait StreamSocket {
 
     /// IsConnectedAndIdle: connected, and no unread byte is waiting.
     fn is_connected_and_idle(&self) -> bool;
+
+    /// GetPeerAddress: the address the stream is connected to; ERR_SOCKET_NOT_CONNECTED once it is not.
+    fn get_peer_address(&self) -> Result<IpEndPoint, NetError>;
 }

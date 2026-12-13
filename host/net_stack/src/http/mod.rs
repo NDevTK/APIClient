@@ -1,7 +1,14 @@
 //! Chromium net/http at 155.0.8059.84: HTTP/1.1 over a stream, ported one component per file.
 
 pub mod http_chunked_decoder;
+pub mod http_connection_info;
 pub mod http_request_headers;
 pub mod http_response_headers;
+pub mod http_response_info;
+pub mod http_status_code;
+pub mod http_stream_parser;
 pub mod http_util;
 pub mod http_version;
+
+#[cfg(test)]
+mod http_stream_parser_unittest;

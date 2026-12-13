@@ -1,4 +1,4 @@
-//! base::Time and base::TimeDelta (Chromium base/time/time.h at 155.0.8059.84), microseconds. base::Time counts
+//! base::Time, base::TimeTicks and base::TimeDelta (Chromium base/time/time.h at 155.0.8059.84), microseconds. base::Time counts
 //! from 1601; this one counts from the Unix epoch, which changes no comparison or difference. The stack reads no
 //! clock: every Time arrives from the zone, which records it as a flow's input.
 
@@ -73,6 +73,44 @@ impl Time {
     pub const fn in_milliseconds_since_unix_epoch(self) -> i64 {
         self.0.div_euclid(1_000)
     }
+}
+
+impl Default for Time {
+    /// base::Time(): the null time.
+    fn default() -> Self {
+        Self(-TIME_T_TO_MICROSECONDS_OFFSET)
+    }
+}
+
+/// base::TimeTicks: a reading of a monotonic clock, from an origin that has no meaning of its own. The default is
+/// the null reading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TimeTicks(i64);
+
+impl TimeTicks {
+    pub const fn from_microseconds(us: i64) -> Self {
+        Self(us)
+    }
+
+    pub const fn is_null(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl Add<TimeDelta> for TimeTicks {
+    type Output = TimeTicks;
+    fn add(self, rhs: TimeDelta) -> TimeTicks {
+        TimeTicks(self.0 + rhs.0)
+    }
+}
+
+/// base::Clock and base::TickClock: where a component that stamps its results reads the time. The zone supplies
+/// the clock and records each reading as the flow's input.
+pub trait Clock {
+    /// Clock::Now.
+    fn now(&mut self) -> Time;
+    /// TickClock::NowTicks.
+    fn now_ticks(&mut self) -> TimeTicks;
 }
 
 impl Sub for Time {

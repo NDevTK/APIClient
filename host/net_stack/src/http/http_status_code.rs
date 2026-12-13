@@ -1,0 +1,6 @@
+//! Chromium net/http/http_status_code_list.h at 155.0.8059.84: the status codes the stack's own algorithms test.
+
+pub const HTTP_EARLY_HINTS: i32 = 103;
+pub const HTTP_NO_CONTENT: i32 = 204;
+pub const HTTP_RESET_CONTENT: i32 = 205;
+pub const HTTP_NOT_MODIFIED: i32 = 304;

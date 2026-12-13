@@ -13,11 +13,13 @@
 
 use std::cell::RefCell;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::{IpAddr, Shutdown, TcpStream};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use apiclient_net_stack::base::ip_address::IpAddress;
+use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
 use apiclient_net_stack::base::net_errors::*;
 use apiclient_net_stack::base::time::Time;
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
@@ -139,6 +141,21 @@ impl StreamSocket for TcpTransport {
             .set_nonblocking(false)
             .expect("the socket's mode is set");
         idle
+    }
+
+    fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
+        if self.disconnected {
+            return Err(ERR_SOCKET_NOT_CONNECTED);
+        }
+        let peer = self
+            .sock
+            .peer_addr()
+            .expect("a connected socket has a peer");
+        let address = match peer.ip() {
+            IpAddr::V4(a) => IpAddress::from_bytes(&a.octets()),
+            IpAddr::V6(a) => IpAddress::from_bytes(&a.octets()),
+        };
+        Ok(IpEndPoint::new(address, peer.port()))
     }
 }
 

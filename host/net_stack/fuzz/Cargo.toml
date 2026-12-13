@@ -18,6 +18,8 @@ getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
 # The RFC 8448 client key the tls13_client target installs, the version apiclient-net-stack pins.
 x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets"] }
+# The request URL the http_stream_parser target hands HttpStreamParser, the version apiclient-net-stack pins.
+url = "=2.5.8"
 
 [workspace]
 members = ["."]
@@ -200,6 +202,13 @@ bench = false
 [[bin]]
 name = "http_response_headers"
 path = "fuzz_targets/http_response_headers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_stream_parser"
+path = "fuzz_targets/http_stream_parser.rs"
 test = false
 doc = false
 bench = false

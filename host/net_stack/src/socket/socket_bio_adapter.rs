@@ -270,7 +270,7 @@ impl SocketBioAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::socket::socket_test_util::{MockTransport, MockWrite};
+    use crate::socket::socket_test_util::{MockTransport, TransportWrite};
 
     /// A read of a whole buffer is handed out in pieces; the end of stream reads as ERR_CONNECTION_CLOSED, and
     /// keeps doing so.
@@ -307,12 +307,12 @@ mod tests {
     #[test]
     fn ring() {
         let (mut t, data) = MockTransport::new();
-        data.borrow_mut().write_results = vec![MockWrite::Pending].into();
+        data.borrow_mut().write_results = vec![TransportWrite::Pending].into();
         let mut a = SocketBioAdapter::new(8, 8);
         assert_eq!(a.bio_write(&mut t, b"0123456789"), Bio::Bytes(8));
         assert_eq!(a.bio_write(&mut t, b"89"), Bio::Retry);
         // The transport took the first five bytes of the pending write.
-        data.borrow_mut().write_results = vec![MockWrite::Pending].into();
+        data.borrow_mut().write_results = vec![TransportWrite::Pending].into();
         let ready = a.on_socket_write_complete(&mut t, 5);
         assert_eq!(
             ready,
@@ -322,7 +322,7 @@ mod tests {
             }
         );
         assert_eq!(a.bio_write(&mut t, b"89abcdef"), Bio::Bytes(5));
-        data.borrow_mut().write_results = vec![MockWrite::All].into();
+        data.borrow_mut().write_results = vec![TransportWrite::All].into();
         assert_eq!(
             a.on_socket_write_complete(&mut t, 3),
             Ready {
@@ -344,7 +344,7 @@ mod tests {
         let mut a = SocketBioAdapter::new(8, 8);
         let mut out = [0u8; 8];
         assert_eq!(a.bio_read(&mut t, &mut out), Bio::Retry);
-        data.borrow_mut().write_results = vec![MockWrite::Error(ERR_CONNECTION_RESET)].into();
+        data.borrow_mut().write_results = vec![TransportWrite::Error(ERR_CONNECTION_RESET)].into();
         assert_eq!(a.bio_write(&mut t, b"x"), Bio::Bytes(1));
         assert!(a.read_ready_posted());
         assert!(a.call_on_read_ready().read);

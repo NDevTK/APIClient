@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use rand_core::CryptoRng;
 
+use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::net_errors::*;
 use crate::base::time::Time;
 use crate::cert::cert_verify_proc::{CertVerifyProc, VerifyFlags};
@@ -803,6 +804,35 @@ impl SslClientSocketImpl {
     }
 }
 
+/// The TLS socket is the stream a layer above it, HTTP/1.1's parser, reads and writes. Its owner forwards the
+/// transport's signals and runs the Completions they return.
+impl StreamSocket for SslClientSocketImpl {
+    fn read_if_ready(&mut self, buf: &mut [u8]) -> NetError {
+        SslClientSocketImpl::read_if_ready(self, buf)
+    }
+
+    fn write(&mut self, buf: &[u8]) -> NetError {
+        SslClientSocketImpl::write(self, buf)
+    }
+
+    fn disconnect(&mut self) {
+        SslClientSocketImpl::disconnect(self)
+    }
+
+    fn is_connected(&self) -> bool {
+        SslClientSocketImpl::is_connected(self)
+    }
+
+    fn is_connected_and_idle(&self) -> bool {
+        SslClientSocketImpl::is_connected_and_idle(self)
+    }
+
+    /// GetPeerAddress: the transport's.
+    fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
+        self.stream_socket.get_peer_address()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -889,7 +919,7 @@ mod tests {
 
         let (mut s, data) = socket("example.test");
         data.borrow_mut().write_results.push_back(
-            crate::socket::socket_test_util::MockWrite::Error(ERR_CONNECTION_RESET),
+            crate::socket::socket_test_util::TransportWrite::Error(ERR_CONNECTION_RESET),
         );
         assert_eq!(s.connect(), ERR_CONNECTION_RESET);
     }
@@ -926,7 +956,7 @@ mod tests {
         let (mut s, data) = socket("example.test");
         data.borrow_mut()
             .write_results
-            .push_back(crate::socket::socket_test_util::MockWrite::Pending);
+            .push_back(crate::socket::socket_test_util::TransportWrite::Pending);
         assert_eq!(s.connect(), ERR_IO_PENDING);
         let hello_len = data.borrow().writes[0].len();
         // The hello fits the ring; the handshake then waits on the server, not on the write.

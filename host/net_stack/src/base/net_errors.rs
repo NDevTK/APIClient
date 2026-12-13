@@ -1,12 +1,15 @@
-//! Net error codes (Chromium net/base/net_error_list.h at 155.0.8059.84): the values the TLS socket and the
-//! certificate verifier return. The list is Chromium's, so a code keeps its number wherever it is reported.
+//! Net error codes (Chromium net/base/net_error_list.h at 155.0.8059.84): the values the TLS socket, the
+//! certificate verifier and the HTTP stream return. The list is Chromium's, so a code keeps its number wherever
+//! it is reported.
 
 pub type NetError = i32;
 
 pub const OK: NetError = 0;
 pub const ERR_IO_PENDING: NetError = -1;
 pub const ERR_FAILED: NetError = -2;
+pub const ERR_INVALID_ARGUMENT: NetError = -4;
 pub const ERR_UNEXPECTED: NetError = -9;
+pub const ERR_SOCKET_NOT_CONNECTED: NetError = -15;
 pub const ERR_CONNECTION_CLOSED: NetError = -100;
 pub const ERR_CONNECTION_RESET: NetError = -101;
 pub const ERR_SSL_PROTOCOL_ERROR: NetError = -107;
@@ -42,6 +45,15 @@ pub const ERR_CERT_END: NetError = -220;
 /// ERR_CERT_BEGIN.
 pub const ERR_CERT_BEGIN: NetError = ERR_CERT_COMMON_NAME_INVALID;
 pub const ERR_INVALID_CHUNKED_ENCODING: NetError = -321;
+pub const ERR_EMPTY_RESPONSE: NetError = -324;
+pub const ERR_RESPONSE_HEADERS_TOO_BIG: NetError = -325;
+pub const ERR_RESPONSE_HEADERS_MULTIPLE_CONTENT_LENGTH: NetError = -346;
+pub const ERR_RESPONSE_HEADERS_MULTIPLE_CONTENT_DISPOSITION: NetError = -349;
+pub const ERR_RESPONSE_HEADERS_MULTIPLE_LOCATION: NetError = -350;
+pub const ERR_CONTENT_LENGTH_MISMATCH: NetError = -354;
+pub const ERR_INCOMPLETE_CHUNKED_ENCODING: NetError = -355;
+pub const ERR_RESPONSE_HEADERS_TRUNCATED: NetError = -357;
+pub const ERR_INVALID_HTTP_RESPONSE: NetError = -370;
 
 /// IsCertificateError (net_errors.cc): a code from ERR_CERT_BEGIN down to ERR_CERT_END exclusive, or
 /// ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN.

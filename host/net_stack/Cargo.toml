@@ -62,6 +62,9 @@ idna = "=1.1.0"
 # with icu_normalizer's UTS 46 mapper to apply ICU's Punycode length limits.
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 icu_properties = { version = "=2.3.0", default-features = false }
+# HttpStreamParser's request URL (GURL): its scheme and whether its port is the scheme's default, the version
+# the workspace locks.
+url.workspace = true
 # The base-64 of an OCSP GET request's path (RFC 6960 appendix A.1); pki/testdata's PEM files in tests.
 base64.workspace = true
 
