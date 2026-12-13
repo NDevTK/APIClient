@@ -15,16 +15,17 @@
 #include "core/css/css_length.h"
 #include "core/css/font_metrics.h"   /* the parent's x-height `middle` aligns against */
 #include "core/layout/block_flow.h"
+#include "core/layout/box_subject.h"
+#include "core/layout/box_tree.h"
 #include "core/layout/flex_container_baseline.h"
 #include "core/layout/float_placement.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/grid_baseline.h"
-#include "core/layout/box_subject.h"
-#include "core/layout/box_tree.h"
 #include "core/layout/inline_run_walk.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/layout_job.h"   /* the line box record of the job whose activation holds the thread */
 #include "core/layout/layout_text_control.h"
+#include "core/layout/layout_unit.h"
 #include "core/layout/line_box.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
@@ -225,7 +226,11 @@ static CssPx lb_own_baseline_shift(lxb_dom_element_t *el)
     CssLength shift = css_computed_length(el, "baseline-shift");
     lxb_dom_element_t *parent;
 
-    if (shift.kind == CSS_LENGTH_ABSOLUTE) return shift.px;
+    /* A <length> lands on Blink's LayoutUnit grid through its LayoutUnit(double) constructor, truncated toward
+       zero: Chrome for Testing 155.0.8059.84 puts a meter lowered by `vertical-align: -0.2em` at 1.1875px into its
+       18px paragraph at 16px and 2.796875px into its 28px one at 24px (paint12-chrome/meter-chrome155.txt), where
+       an unsnapped shift gives 1.2 and 2.8. */
+    if (shift.kind == CSS_LENGTH_ABSOLUTE) return layout_unit_truncate(shift.px);
     if (shift.kind != CSS_LENGTH_KEYWORD) return css_length_resolve_pct(shift, css_used_line_height_px(el));
     DCHECKF(shift.keyword == CSS_KEYWORD_SUB || shift.keyword == CSS_KEYWORD_SUPER,
             "`baseline-shift: %s` reached the baseline-relative shift; lb_require_baseline_alignment refuses "
