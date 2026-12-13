@@ -2191,21 +2191,24 @@ static LbLines lb_reduce(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvai
                "`<number [0,∞]>` / `<length-percentage [0,∞]>` and says outright that \"negative values are "
                "illegal\" — so a negative maximum is a declaration that should have been dropped by "
                "css-values-4 §5.1's range restriction reaching the arithmetic");
+        DCHECKF(facts[i].top.px >= out.height.px,
+                "a line box's top (%g px) is above the bottom of the one before it (%g px); §9.4.2's line boxes "
+                "\"never overlap\"", facts[i].top.px, out.height.px);
         /* §10.8's step 3 measures a line box "between the uppermost box top and the lowermost box bottom", and
-           `e.above` is the maximum `A'` across it, so its baseline is that far below its top, and the stack has
-           reached the heights of the lines above. Read before the advance and overwritten by each existing line,
-           so the last one's survives: §10.8.1's words, and the coordinate `line_box_inline_fragments` uses. */
-        out.last_baseline = css_px_add(out.height, e.above);
+           `e.above` is the maximum `A'` across it, so its baseline is that far below its top. Overwritten by each
+           existing line, so the last one's survives: §10.8.1's words, and the coordinate
+           `line_box_inline_fragments` uses. */
+        out.last_baseline = css_px_add(facts[i].top, e.above);
         /* The same coordinate kept for the first existing line: css-inline-3 §4.2.1's `first` arm and CSS 2.1
            §17.5.3 Table height algorithms' "the baseline of a cell is the baseline of the first in-flow line box
            in the cell". The test is `out.any`, not an index, because zero-height lines are `continue`d above, so
            line 0 of the fill need not exist. */
         if (!out.any) out.first_baseline = out.last_baseline;
         out.any = true;
-        /* §9.4.2: "line boxes are stacked with no vertical separation (except as specified elsewhere) and they
-           never overlap", so §10.6.3's distance to "the bottom edge of the last line box" is the sum of the
-           heights, with no gap term. */
-        out.height = css_px_add(out.height, lh);
+        /* §10.6.3's distance to "the bottom edge of the last line box". §9.4.2 stacks line boxes "with no vertical
+           separation (except as specified elsewhere)", and §9.5's shift below a float is that elsewhere, so the
+           bottom is the line's own top plus its height rather than a sum of heights. */
+        out.height = css_px_add(facts[i].top, lh);
     }
     return out;
 }
