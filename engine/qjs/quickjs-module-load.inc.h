@@ -241,8 +241,14 @@ static int step_module_link_run(JSContext *ctx, JSModuleLinkOp *op, JSModuleDef 
         op->started = 1;
         JS_FreeValue(ctx, in);
         /* must be done before the link because of cyclic references: every module of the graph needs its
-           function object and its exported variable slots to exist before any of them resolves an import. */
-        if (js_create_module_function(ctx, m) < 0)
+           function object and its exported variable slots to exist before any of them resolves an import.
+           They are built once per record from its bytecode alone and shared by every world the record's map
+           entry reaches, as the record itself is, so they are built in a compile stint: baseline timeline and
+           generation, no world's capture. A world's own link state is its JSModuleEvalState. */
+        js_compile_stint_open();
+        r = js_create_module_function(ctx, m);
+        js_compile_stint_close();
+        if (r < 0)
             return -1;
         if (js_module_link_init(ctx, &op->walk, m) < 0)
             goto abrupt;
