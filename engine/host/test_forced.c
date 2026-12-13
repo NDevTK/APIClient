@@ -2929,6 +2929,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flexautomargin.h"
 #include "fixture/tablerows.h"
 #include "fixture/anontable.h"
+#include "fixture/flexabspseudo.h"
 #include "fixture/uichrome.h"
 #include "fixture/uichromeedit.h"
 #include "fixture/flexgap.h"
@@ -4029,6 +4030,7 @@ TF_DOCS[] = {
     { "flexautomargin", HTML_FLEXAUTOMARGIN },
     { "tablerows", HTML_TABLEROWS },
     { "anontable", HTML_ANONTABLE },
+    { "flexabspseudo", HTML_FLEXABSPSEUDO },
     { "uichrome", HTML_UICHROME },
     { "uichromeedit", HTML_UICHROMEEDIT },
     { "flexgap", HTML_FLEXGAP },
@@ -27522,6 +27524,40 @@ TF_UNIT void probes_anontable(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `flexabspseudo` document (fixture/flexabspseudo.h): each box's border box in the viewport,
+   X_Y_W_H; Chrome for Testing 155.0.8059.84 gives every value they expect. */
+TF_UNIT void probes_flexabspseudo(const char *js, Probe *tab, int *n) {
+    static const struct { const char *key, *want, *why; } ROWS[] = {
+        { "c", "0_0_300_100", "Chrome: the column flex container is missized" },
+        { "a", "0_0_300_80",
+          "Chrome: css-flexbox-1 §9.7: a flexible item does not take the column container's free space" },
+        { "s", "20_5_30_70",
+          "Chrome: CSS 2.1 §10.6.4: an absolute box's top and bottom do not resolve against a column item's height" },
+        { "d", "0_80_300_20", "Chrome: the column item after the flexible one is misplaced" },
+        { "w", "0_100_300_70", "Chrome: a wrapping row container is not as tall as its two lines" },
+        { "b", "0_100_200_30",
+          "Chrome: css-flexbox-1 §9.4 step 11: an item is not stretched to its line in a wrapping container" },
+        { "t", "20_100_30_30",
+          "Chrome: CSS 2.1 §10.6.4: an absolute box's top and bottom do not resolve against a stretched item's height" },
+        { "g", "0_100_10_10", "Chrome: the stretched item's own content is misplaced" },
+        { "f", "200_100_50_30", "Chrome: the second item on the first line is misplaced" },
+        { "e", "0_130_200_40", "Chrome: the item wrapped to the second line is misplaced" },
+        { "z", "0_170_1280_4", "Chrome: the block after the wrapping container is misplaced" },
+    };
+    const char *at_why = NULL; int at_tt = !!strstr(js, "\"/api/flexabspseudo\"");
+    unsigned i;
+
+    fold_row(&at_tt, &at_why, at_tt,
+             "NOT REACHED: there is no /api/flexabspseudo record at all, so the document aborted before its fetch");
+    for (i = 0; i < COUNTOF(ROWS); i++)
+        fold_row(&at_tt, &at_why, param_value_is(js, "/api/flexabspseudo", ROWS[i].key, ROWS[i].want),
+                 ROWS[i].why);
+    const Probe rows[] = {
+        { "flex-item-abspos-height", at_tt, "/api/flexabspseudo", SESS_EXPLORE, at_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `absstatic` document (fixture/absstatic.h): each box's border box and offset, WxH@X_Y;
    Chrome for Testing 155.0.8059.84 gives every value they expect. */
 TF_UNIT void probes_absstatic(const char *js, Probe *tab, int *n) {
@@ -42294,6 +42330,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_flexautomargin);
     PROBES_DOC(probes_tablerows);
     PROBES_DOC(probes_anontable);
+    PROBES_DOC(probes_flexabspseudo);
     PROBES_DOC(probes_uichrome);
     PROBES_DOC(probes_uichromeedit);
     PROBES_DOC(probes_flexgap);
