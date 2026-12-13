@@ -1890,28 +1890,40 @@ static int tf_rp_pay(JSContext *ctx) {
     return filled;
 }
 
-/* The zone's lag for the replytimer and replywake documents (fixture/replyrecord.h): /api/rr-tm-owed and
+/* The zone's lag for the replytimer, replywake and routetimer documents (fixture/replyrecord.h): /api/rr-tm-owed and
    /api/rr-wk-owed are owed from the bill that shows them until no member can run without them, and are written
    after that payment's sale (tf_sale_act), so the members waiting on one are sold with it in flight and answered
-   while cold. A run explores one document, so one record serves both. */
+   while cold. Every distinct request for the URL a bill shows is owed: in routetimer the bill lists two, at
+   occurrences 0 and 1. A run explores one document, so one record serves all three. */
 #define TF_RTOWED_URL "https://x.test/api/rr-tm-owed"
 #define TF_RWOWED_URL "https://x.test/api/rr-wk-owed"
+#define TF_RT_PAIRS_MAX 16
 static struct {
-    char *pair[8];    /* the identity the owed answer is written under, in PendRequestKey's order, or NULL */
+    char *pair[TF_RT_PAIRS_MAX][8];  /* each owed request's identity, in PendRequestKey's order */
+    int n;                           /* how many are recorded */
     const char *abs;  /* which of the two URLs it is */
     int fired;        /* tf_sale_act sold the frontier waiting on it */
-    int held, paid;   /* bills that showed the owed pair, and answers written for it */
-} g_tf_rt = { { NULL }, NULL, 0, 0, 0 };
+    int held, paid;   /* bills that showed an owed pair, and answers written */
+} g_tf_rt = { { { NULL } }, 0, NULL, 0, 0, 0 };
+
+/* Whether `pair` names recorded request `i`: its method, occurrence and URL. */
+static int tf_rt_same(int i, const char *method, const char *occurrence, const char *url) {
+    return !strcmp(method, g_tf_rt.pair[i][0]) && !strcmp(occurrence, g_tf_rt.pair[i][6]) &&
+           !strcmp(url, g_tf_rt.pair[i][7]);
+}
 
 static int tf_rt_hold(const char *abs, const char *const pair[8]) {
     if ((strcmp(abs, TF_RTOWED_URL) && strcmp(abs, TF_RWOWED_URL)) || g_tf_rt.paid) return 0;
     g_tf_rt.held++;
     g_tf_rt.abs = !strcmp(abs, TF_RTOWED_URL) ? TF_RTOWED_URL : TF_RWOWED_URL;
-    if (g_tf_rt.pair[0] != NULL) return 1;
+    for (int i = 0; i < g_tf_rt.n; i++)
+        if (tf_rt_same(i, pair[0], pair[6], pair[7])) return 1;
+    CHECK(g_tf_rt.n < TF_RT_PAIRS_MAX, "the fixture owes more distinct requests for one URL than it can record");
     for (int k = 0; k < 8; k++) {
-        g_tf_rt.pair[k] = strdup(pair[k]);
-        CHECK(g_tf_rt.pair[k] != NULL, "the fixture could not record the request it owes an answer for");
+        g_tf_rt.pair[g_tf_rt.n][k] = strdup(pair[k]);
+        CHECK(g_tf_rt.pair[g_tf_rt.n][k] != NULL, "the fixture could not record the request it owes an answer for");
     }
+    g_tf_rt.n++;
     return 1;
 }
 
@@ -1919,38 +1931,38 @@ static int tf_rt_holds(const char *line) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
     const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
     char *one = strdup(line);
-    int held;
+    int held = 0;
 
     CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
                          &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
-    held = g_tf_rt.pair[0] != NULL && !strcmp(method, g_tf_rt.pair[0]) && !strcmp(occurrence, g_tf_rt.pair[6]) &&
-           !strcmp(url, g_tf_rt.pair[7]);
+    for (int i = 0; i < g_tf_rt.n && !held; i++) held = tf_rt_same(i, method, occurrence, url);
     free(one);
     return held;
 }
 
-/* Writes the owed answer once the frontier waiting on it has been sold. */
+/* Writes the owed answers once the frontier waiting on them has been sold. */
 static int tf_rt_pay(JSContext *ctx) {
     static const char rbody[] = "{\"region\":\"us-west-2\"}";
     const char *const list[1] = { g_tf_rt.abs };
-    HeaderList eh = { 0 };
-    JSValue reply;
-    int filled;
+    int filled = 0;
 
-    if (g_tf_rt.pair[0] == NULL || !g_tf_rt.fired) return 0;
-    header_list_append(&eh, "x-echo-method", g_tf_rt.pair[0]);
-    reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), list, 1, "application/json", "basic");
-    header_list_free(&eh);
-    {
-        PendRequestKey key = { g_tf_rt.pair[0], g_tf_rt.pair[1], g_tf_rt.pair[2], g_tf_rt.pair[3],
-                               g_tf_rt.pair[4], g_tf_rt.pair[5], g_tf_rt.pair[6], g_tf_rt.pair[7] };
+    if (g_tf_rt.n == 0 || !g_tf_rt.fired) return 0;
+    for (int i = 0; i < g_tf_rt.n; i++) {
+        char **pr = g_tf_rt.pair[i];
+        PendRequestKey key = { pr[0], pr[1], pr[2], pr[3], pr[4], pr[5], pr[6], pr[7] };
+        HeaderList eh = { 0 };
+        JSValue reply;
 
-        filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
+        header_list_append(&eh, "x-echo-method", pr[0]);
+        reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), list, 1, "application/json", "basic");
+        header_list_free(&eh);
+        filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
+        JS_FreeValue(ctx, reply);
+        for (int k = 0; k < 8; k++) { free(pr[k]); pr[k] = NULL; }
     }
-    JS_FreeValue(ctx, reply);
+    g_tf_rt.n = 0;
     g_tf_rt.paid++;
-    for (int k = 0; k < 8; k++) { free(g_tf_rt.pair[k]); g_tf_rt.pair[k] = NULL; }
     return filled;
 }
 
