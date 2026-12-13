@@ -15251,7 +15251,7 @@ static int param_value_count(const char *js, const char *url, const char *pname)
    from that source, and the control asking for the bare source and the row asking for what a member did to it
    read the same 1. A row whose claim really is about a substring of a RECORD says so through emitted_record_has,
    which names the scope it is asking in; there is no substring reader over a VALUE.
-   The escape check is `param_value_only`'s and is here for the same reason — a `val` needing a JSON escape is
+   The escape check is `param_value_only_all`'s and is here for the same reason — a `val` needing a JSON escape is
    being compared against a spelling json_buf_str never writes, which reads as a row stuck at 0.
    IT IS A QUESTION ASKED OF THE COUNTER BELOW AND NOT A SECOND WALK, because "is this value here" and "how
    many times is it here" over one array is one question with two answers, and two right answers to one
@@ -15596,7 +15596,8 @@ static void fork_row_impl(const char *js, int *row, const char **why,
    HOW ITS ABSENCE WOULD SHOW: a reader meeting a value row at 0 is told which value is missing and never
    whether something else arrived in its place, so a fork reaching a sink the fixture calls determined reads as
    an arithmetic mistake in the statement. */
-static int param_value_only(const char *js, const char *url, const char *pname, const char *val) {
+/* Over every record: the page's own run, its forced worlds and its driven calls. */
+static int param_value_only_all(const char *js, const char *url, const char *pname, const char *val) {
     const int mine = param_value_count_of(js, url, pname, val);
 
     return mine > 0 && mine == param_value_count(js, url, pname);
@@ -15682,7 +15683,7 @@ static int param_undriven_values(const char *js, const char *url, const char *pn
     return k;
 }
 
-/* `param_value_only` over the undriven records no forced world made, of which there is at least one: the
+/* `param_value_only_all` over the undriven records no forced world made, of which there is at least one: the
    observed run's answer, which is the one Chrome's is compared with. A forced world reads its own delivery. */
 static int param_value_only_observed(const char *js, const char *url, const char *pname, const char *val) {
     const int mine = param_undriven_count_of(js, url, pname, val, true);
@@ -15690,7 +15691,7 @@ static int param_value_only_observed(const char *js, const char *url, const char
     return mine > 0 && mine == param_undriven_count_of(js, url, pname, NULL, true);
 }
 
-/* `param_value_only` over the undriven records, of which there is at least one. */
+/* `param_value_only_all` over the undriven records, of which there is at least one. */
 static int param_value_only_undriven(const char *js, const char *url, const char *pname, const char *val) {
     const int mine = param_undriven_count(js, url, pname, val);
 
@@ -16726,16 +16727,16 @@ TF_UNIT void probes_fetchreply(const char *js, Probe *tab, int *n) {
     fold_row(&body_bytes, &body_bytes_why, !!strstr(js, "\"/api/bodybytes\""),
              "NOT REACHED: there is no /api/bodybytes record at all, so this run did not answer the "
              "statement. That is the SCHEDULE");
-    fold_row(&body_bytes, &body_bytes_why, param_value_only(js, "/api/bodybytes", "len", "22"),
+    fold_row(&body_bytes, &body_bytes_why, param_value_only_all(js, "/api/bodybytes", "len", "22"),
              "§6.4.1 arrayBuffer()'s `byteLength` is not exactly 22 — the record did not carry the reply's "
              "own length");
-    fold_row(&body_bytes, &body_bytes_why, param_value_only(js, "/api/bodybytes", "n", "22"),
+    fold_row(&body_bytes, &body_bytes_why, param_value_only_all(js, "/api/bodybytes", "n", "22"),
              "§6.4.2 bytes()'s `length` is not exactly 22 — it disagrees with arrayBuffer()'s byteLength on "
              "the SAME reply, so the two are not two views of one byte sequence");
-    fold_row(&body_bytes, &body_bytes_why, param_value_only(js, "/api/bodybytes", "b0", "123"),
+    fold_row(&body_bytes, &body_bytes_why, param_value_only_all(js, "/api/bodybytes", "b0", "123"),
              "§6.4.2 the first byte is not exactly 123 (`{`) — the two reads agreed on a length and not on "
              "the bytes");
-    fold_row(&body_bytes, &body_bytes_why, param_value_only(js, "/api/bodybytes", "kind", "truetrue"),
+    fold_row(&body_bytes, &body_bytes_why, param_value_only_all(js, "/api/bodybytes", "kind", "truetrue"),
              "§6.4.1/§6.4.2 the two results are not an ArrayBuffer and a Uint8Array");
     /* THE SPAN REACHED THE @H SURFACE AS A NAMED FIELD -- the whole point of recording which BYTES of a body
        came from an unknown, and the thing that turns "replay these bytes verbatim" into a field a reviewer can
@@ -16842,21 +16843,21 @@ TF_UNIT void probes_fetchreply(const char *js, Probe *tab, int *n) {
     fold_row(&hdrs, &hdrs_why, strstr(js, "\"/api/hdrs\"") != NULL,
              "NOT REACHED: there is no /api/hdrs record at all, so the §5 Headers statement never ran and none "
              "of the six facts below is being reported on. That is the SCHEDULE");
-    fold_row(&hdrs, &hdrs_why, param_value_only(js, "/api/hdrs", "acc", "application/json"),
+    fold_row(&hdrs, &hdrs_why, param_value_only_all(js, "/api/hdrs", "acc", "application/json"),
              "§5 the record fill: /api/hdrs' `acc` is not exactly `application/json` — the Headers record "
              "constructor did not take the init bag's entry, or `get` did not read it back");
-    fold_row(&hdrs, &hdrs_why, param_value_only(js, "/api/hdrs", "sc", "2:a=1:b=2"),
+    fold_row(&hdrs, &hdrs_why, param_value_only_all(js, "/api/hdrs", "sc", "2:a=1:b=2"),
              "§5 the list keeps REPEATS: /api/hdrs' `sc` is not exactly `2:a=1:b=2` — two `Set-Cookie` appends "
              "did not stay two entries, so getSetCookie read a map rather than a header list");
-    fold_row(&hdrs, &hdrs_why, param_value_only(js, "/api/hdrs", "join", "k1, k2"),
+    fold_row(&hdrs, &hdrs_why, param_value_only_all(js, "/api/hdrs", "join", "k1, k2"),
              "§5 §2.2.2 `get` COMBINES: /api/hdrs' `join` is not exactly `k1, k2` — append did not keep both "
              "entries, or get returned one instead of the combined value");
-    fold_row(&hdrs, &hdrs_why, param_value_only(js, "/api/hdrs", "set", "k3"),
+    fold_row(&hdrs, &hdrs_why, param_value_only_all(js, "/api/hdrs", "set", "k3"),
              "§5 `set` REPLACES every entry with that name: /api/hdrs' `set` is not exactly `k3`");
-    fold_row(&hdrs, &hdrs_why, param_value_only(js, "/api/hdrs", "has", "truefalse"),
+    fold_row(&hdrs, &hdrs_why, param_value_only_all(js, "/api/hdrs", "has", "truefalse"),
              "§5 a name is matched CASE-INSENSITIVELY: /api/hdrs' `has` is not exactly `truefalse` — `accept` "
              "did not find the header stored as `Accept`, or `nope` found one that is not there");
-    fold_row(&hdrs, &hdrs_why, param_value_only(js, "/api/hdrs", "miss", "null"),
+    fold_row(&hdrs, &hdrs_why, param_value_only_all(js, "/api/hdrs", "miss", "null"),
              "§5 an ABSENT header is null and not \"\": /api/hdrs' `miss` is not exactly `null`");
     /* The record arm through a PROXY: its ownKeys and its get ran as the page's code (seen == 'trapped') and
        the header still arrived.
@@ -16876,10 +16877,10 @@ TF_UNIT void probes_fetchreply(const char *js, Probe *tab, int *n) {
     fold_row(&hdrproxy, &hdrproxy_why, strstr(js, "\"/api/hdrproxy\"") != NULL,
              "NOT REACHED: there is no /api/hdrproxy record at all, so the §5 record-arm-through-a-Proxy "
              "statement never ran and neither fact below is being reported on. That is the SCHEDULE");
-    fold_row(&hdrproxy, &hdrproxy_why, param_value_only(js, "/api/hdrproxy", "v", "tv"),
+    fold_row(&hdrproxy, &hdrproxy_why, param_value_only_all(js, "/api/hdrproxy", "v", "tv"),
              "§5.1 the record arm converts a PROXY like any other object: /api/hdrproxy' `v` is not exactly "
              "`tv` — the header did not survive a trap-bearing init, so ownKeys or get did not deliver it");
-    fold_row(&hdrproxy, &hdrproxy_why, param_value_only(js, "/api/hdrproxy", "t", "trapped"),
+    fold_row(&hdrproxy, &hdrproxy_why, param_value_only_all(js, "/api/hdrproxy", "t", "trapped"),
              "§5.1 the trap RAN as the page's code: /api/hdrproxy' `t` is not exactly `trapped` — the "
              "conversion read the target behind the proxy instead of driving its get");
     /* §5.2's iterable<>: sorted names, values combined per name, set-cookie NOT combined, and forEach handing
@@ -16894,7 +16895,7 @@ TF_UNIT void probes_fetchreply(const char *js, Probe *tab, int *n) {
        headers object, so a run with a wrong `this` cannot produce an `f` equal to the string below. Asked as a
        whole-document `!strstr` it was a weaker claim wearing the shape of an extra one — it could be defeated
        by no statement of this fixture and satisfied by every one — and a reader who re-derives the missing
-       clause would re-introduce a check that `param_value_only` already subsumes.
+       clause would re-introduce a check that `param_value_only_all` already subsumes.
        `_only` throughout: every one of these four is a value the code DETERMINED from a real Headers list, so
        a second DISTINCT VALUE means the flow forked where this statement cannot. AND THE EXISTENCE CLAUSE
        LEADS. */
@@ -16904,20 +16905,20 @@ TF_UNIT void probes_fetchreply(const char *js, Probe *tab, int *n) {
              "NOT REACHED: there is no /api/hdriter record at all, so the §5.2 iterable<> statement never ran "
              "and none of the four behaviours below is being reported on. That is the SCHEDULE");
     fold_row(&hdriter, &hdriter_why,
-             param_value_only(js, "/api/hdriter", "k", "set-cookie|set-cookie|x-a|x-b"),
+             param_value_only_all(js, "/api/hdriter", "k", "set-cookie|set-cookie|x-a|x-b"),
              "§5.2 keys() SORTS by name and keeps one entry per set-cookie VALUE: /api/hdriter' `k` is not "
              "exactly `set-cookie|set-cookie|x-a|x-b` — the two x-a appends did not combine into one key, or "
              "the two set-cookies did, or the names came back unsorted");
-    fold_row(&hdriter, &hdriter_why, param_value_only(js, "/api/hdriter", "v", "c1|c2|1, 9|2"),
+    fold_row(&hdriter, &hdriter_why, param_value_only_all(js, "/api/hdriter", "v", "c1|c2|1, 9|2"),
              "§5.2 values() COMBINES a name's values and does NOT combine set-cookie: /api/hdriter' `v` is not "
              "exactly `c1|c2|1, 9|2` — x-a's two values did not join as `1, 9`, or set-cookie's two did");
     fold_row(&hdriter, &hdriter_why,
-             param_value_only(js, "/api/hdriter", "e", "set-cookie=c1;set-cookie=c2;x-a=1, 9;x-b=2;"),
+             param_value_only_all(js, "/api/hdriter", "e", "set-cookie=c1;set-cookie=c2;x-a=1, 9;x-b=2;"),
              "§3.7.9 @@iterator and entries are the SAME function object, so `for...of` over the Headers walks "
              "PAIRS: /api/hdriter' `e` is not exactly the entries spelling — for...of found no pair iterator, "
              "or found one that is not entries");
     fold_row(&hdriter, &hdriter_why,
-             param_value_only(js, "/api/hdriter", "f", "set-cookie:c1;set-cookie:c2;x-a:1, 9;x-b:2;"),
+             param_value_only_all(js, "/api/hdriter", "f", "set-cookie:c1;set-cookie:c2;x-a:1, 9;x-b:2;"),
              "§5.2 forEach hands the callback (value, key, headers) IN THAT ORDER: /api/hdriter' `f` is not "
              "exactly the forEach spelling — the first two arguments arrived swapped, or the third was not the "
              "headers object, which appends BADTHIS and is why no separate clause looks for it");
@@ -16958,38 +16959,38 @@ TF_UNIT void probes_fetchreply(const char *js, Probe *tab, int *n) {
              "iterator into a cycle with its own target never ran — JS_FreeRuntime's gc_obj_list walk was "
              "therefore asked NOTHING about core/idl_iter.c's gc_mark on this run, and a clean leak report "
              "from it is not evidence about that entry either way. That is the SCHEDULE");
-    fold_row(&itercyc_tt, &itercyc_why, param_value_only(js, "/api/itercycle", "c", "cyc"),
+    fold_row(&itercyc_tt, &itercyc_why, param_value_only_all(js, "/api/itercycle", "c", "cyc"),
              "the statement RAN and `c` is not exactly `cyc`: the expando `h.it` did not read back as the "
              "iterator it was assigned, so THERE IS NO CYCLE — the iterator holds its target and nothing "
              "holds the iterator, the pair dies by refcount, and the gc_obj_list walk is asked nothing "
              "however clean it reports. This is the clause the whole statement exists for");
-    fold_row(&itercyc_tt, &itercyc_why, param_value_only(js, "/api/itercycle", "v", "x-cyc"),
+    fold_row(&itercyc_tt, &itercyc_why, param_value_only_all(js, "/api/itercycle", "v", "x-cyc"),
              "the statement RAN and `v` is not exactly `x-cyc`: the first pair's KEY is not the name the "
              "Headers was built with, so the iterator this cycle is made of is not stepping the list it "
              "holds, and what the cycle reaches is not what this row believes it reaches");
-    fold_row(&itercyc_tt, &itercyc_why, param_value_only(js, "/api/itercycle", "w", "cv"),
+    fold_row(&itercyc_tt, &itercyc_why, param_value_only_all(js, "/api/itercycle", "w", "cv"),
              "the statement RAN and `w` is not exactly `cv`: the first pair's VALUE is not the one the "
              "Headers was built with");
-    fold_row(&itercyc_tt, &itercyc_why, param_value_only(js, "/api/itercycle", "d", "done"),
+    fold_row(&itercyc_tt, &itercyc_why, param_value_only_all(js, "/api/itercycle", "d", "done"),
              "the statement RAN and `d` is not exactly `done`: a one-header list answered a SECOND pair, so "
              "the cursor is not bounded by the list it iterates");
     /* §5.1's sequence arm: a generator init (the protocol, not an array walk), a Map (iterable, not an array),
        an array, a malformed pair, and null — which is NOT "no init". */
-    int hdrseq = (param_value_only(js, "/api/hdrseq", "g", "g1, g2") &&
-                  param_value_only(js, "/api/hdrseq", "m", "m1") &&
-                  param_value_only(js, "/api/hdrseq", "a", "a1") &&
-                  param_value_only(js, "/api/hdrseq", "bad", "threw") &&
-                  param_value_only(js, "/api/hdrseq", "nul", "threw"));
+    int hdrseq = (param_value_only_all(js, "/api/hdrseq", "g", "g1, g2") &&
+                  param_value_only_all(js, "/api/hdrseq", "m", "m1") &&
+                  param_value_only_all(js, "/api/hdrseq", "a", "a1") &&
+                  param_value_only_all(js, "/api/hdrseq", "bad", "threw") &&
+                  param_value_only_all(js, "/api/hdrseq", "nul", "threw"));
     /* §3.2.23's record dedup is by ByteString KEY and case-SENSITIVE, so both pairs of {'X-Rec','x-rec'} reach
        the fill and both APPEND — `get` combines them into "r1, r2" over the one name the list holds. The fill's
        old replace loop matched the lowercased HEADER name instead and answered "r2". */
-    int hdrrec = (param_value_only(js, "/api/hdrrec", "v", "r1, r2") &&
-                  param_value_only(js, "/api/hdrrec", "k", "x-rec"));
+    int hdrrec = (param_value_only_all(js, "/api/hdrrec", "v", "r1, r2") &&
+                  param_value_only_all(js, "/api/hdrrec", "k", "x-rec"));
     /* §4.10.22.8's escape over a field name written inside quotes: `a"\r\nb` is `a%22%0D%0Ab`, and the RAW
        quote must be gone — a body that carried it would let a page's own field name close the quoted name and
        forge a part header. */
-    int mpesc = (param_value_only(js, "/api/mpesc", "esc", "true") &&
-                 param_value_only(js, "/api/mpesc", "raw", "false"));
+    int mpesc = (param_value_only_all(js, "/api/mpesc", "esc", "true") &&
+                 param_value_only_all(js, "/api/mpesc", "raw", "false"));
     /* THE ENDPOINT CARRIES ITS HEADERS: the two literals as the strings the code computed, and the
        Authorization as a SHAPE, because a value built out of unknown input is not one this engine may invent.
        The method comes from the same init, so a POST recorded as a GET would fail here too. */
@@ -17133,7 +17134,7 @@ TF_UNIT void probes_fetchreply(const char *js, Probe *tab, int *n) {
            `/api/xkspki` among them, which is what says the document did not stop.
            THE DISCRIMINATOR IS THE ROW'S KIND AND IT IS HANDED OVER AS A DERIVATION, because a count written
            here rots: `grep -n 'FORK_ROW(js' test_forced.c` is the two-world set, and a terminal `@H` line
-           scored against that set separates those rows from the `fold_row`/`param_value_only` ones they are
+           scored against that set separates those rows from the `fold_row`/`param_value_only_all` ones they are
            INTERLEAVED with in DECLARATION order. The adjacency is what makes the interleaving look like a
            boundary, and a reader who stops at `floc-iso` never sees the single-world rows below it answering.
            AND ONE CENSUS CANNOT SAY WHETHER THE LOST WORLDS ARE A BUDGET FACT, WHICH IS EXACTLY WHAT
@@ -17547,7 +17548,7 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
     fold_row(&async_preempt, &async_preempt_why, !!strstr(js, "\"/api/asyncloop\""),
              "NOT REACHED: there is no /api/asyncloop record at all, so the preempted async body never "
              "reached its fetch. That is the SCHEDULE");
-    fold_row(&async_preempt, &async_preempt_why, param_value_only(js, "/api/asyncloop", "s", "2000"),
+    fold_row(&async_preempt, &async_preempt_why, param_value_only_all(js, "/api/asyncloop", "s", "2000"),
              "the async body RAN and /api/asyncloop's `s` is not exactly `2000` — the deep-preempt rebuilt "
              "the TrampFrame chain at some other iteration, so the loop resumed short of its end or ran an "
              "iteration twice. Asked as `_only` because the sum is a value the code DETERMINED: a SECOND "
@@ -17584,10 +17585,10 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
        0 when they are skipped) and what one write to a baseline object added (`pub`, the positive control). */
     const char *floc_count_why = NULL;
     int floc_count = 1;
-    fold_row(&floc_count, &floc_count_why, param_value_only(js, "/api/floc", "pub", "grew"),
+    fold_row(&floc_count, &floc_count_why, param_value_only_all(js, "/api/floc", "pub", "grew"),
              "a write to the baseline object flocB added no entry to the writing flow's delta head, or no arm "
              "reached /api/floc: the positive control did not count a capture");
-    fold_row(&floc_count, &floc_count_why, param_value_only(js, "/api/floc", "priv", "0"),
+    fold_row(&floc_count, &floc_count_why, param_value_only_all(js, "/api/floc", "priv", "0"),
              "writes to an object the flow created after its fork added entries to its delta head: cow.c captured "
              "flow-private state, which no other world can read");
     const char *floc_iso_why = NULL;
@@ -18042,24 +18043,24 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
        name neither: whether the path RAN, and whether the operand stack was where the next opcode expected it
        when it came back. Every claim is an exactly-one value, because every one of these values is DETERMINED
        by the code — a second DISTINCT VALUE means the flow forked where the statement says it cannot,
-       which is a finding rather than a match, and `param_value_only` is what says so. */
+       which is a finding rather than a match, and `param_value_only_all` is what says so. */
 
     /* THE HEAD REJECTED AND ITS HANDLER RAN: `v` is the rethrown Error's own message, which no other statement
        in this document produces. Nothing else here reaches the head's abrupt handler at all — every other
        `for await` drives a generator that yields — so a 0 in this row is the handler being unreachable and not
        a value being wrong. */
-    int faw_handler = param_value_only(js, "/api/faw", "v", "fawREJ");
+    int faw_handler = param_value_only_all(js, "/api/faw", "v", "fawREJ");
     /* AND THE HANDLER LEFT THE STACK WHERE THE NEXT OPCODE EXPECTS IT. `(1+2)*(3+4)` is evaluated in the same
        frame AFTER the catch, so a handler that dropped one thing too few or too many either aborts on the
        height assert or computes this from the wrong slots. It is a separate row from the one above because
        "the handler ran" and "the handler balanced" are different failures with different fixes. */
-    int faw_depth = param_value_only(js, "/api/faw", "after", "21");
+    int faw_depth = param_value_only_all(js, "/api/faw", "after", "21");
     /* A CALLBACK FRAME OWNS ITS ARGUMENTS: the rest parameter is the only arg shape that BUILDS an object out
        of the callee's argument slots, so it is the only one that can observe them being someone else's. `n`
        and `t` are the length and the LAST of forEach's three arguments — a frame that lost the tail of its
        arguments still answers `e` and fails these two. */
-    int rest_args = (param_value_only(js, "/api/rest", "n", "3") &&
-                     param_value_only(js, "/api/rest", "t", "object"));
+    int rest_args = (param_value_only_all(js, "/api/rest", "n", "3") &&
+                     param_value_only_all(js, "/api/rest", "t", "object"));
     /* AND THE DRIVE IS A LOOP: two invocations, two elements, so `e` carries exactly two values. One means the
        machine ran its callback once; zero means the endpoint is absent and `rest_args` already said so. */
     int rest_loop = (param_value_count(js, "/api/rest", "e") == 2);
@@ -18215,14 +18216,14 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
     }
     /* THE CONSTRUCT-TIME THROW HAPPENED. Without this row a green `con_shape` below is also what a statement
        that never threw produces, which is the failure mode of asserting only the consequence. */
-    int con_threw = param_value_only(js, "/api/conshape", "c", "threw");
+    int con_threw = param_value_only_all(js, "/api/conshape", "c", "threw");
     /* AND THE NEXT CONSTRUCT IN THE SAME FRAME COMPLETED — TWO RUNGS, AND THE FIRST ONE IS NEW BECAUSE THE
        ROW BELOW CAME BACK 0 IN A STATE THAT CANNOT PRODUCE IT. `con_threw` is 1, so `/api/conshape` was
        emitted and its `c` merged to exactly one value; every emission of that endpoint therefore also carried
        an `s`, computed by `'' + 1 + 2` from two literals, which no flow can disagree about. And the pending-
        call idle check did NOT fire, so the shape this statement is about was not left standing either. A 0
        below under those three facts is not the defect this statement was written for and must not be read as
-       it — `param_value_only` is false for a value that is WRONG and for a param carrying more than one
+       it — `param_value_only_all` is false for a value that is WRONG and for a param carrying more than one
        value, and those are different findings. This rung separates them: 1 here says the construct produced
        ONE answer across every flow and the row below is about WHICH answer; 0 here says it produced several
        or none, which is a fact about the flows and not about the operand shape at all. */
@@ -18231,36 +18232,36 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
        the idle-register check fires at the first opcode boundary after the catch and names the register — so
        a `@WHY` over the pending-call registers is this statement's signature and this row is the release-
        shaped half of it. */
-    int con_shape = param_value_only(js, "/api/conshape", "s", "12");
+    int con_shape = param_value_only_all(js, "/api/conshape", "s", "12");
     /* (2d)'s FOUR ROWS, AND THE FIRST IS THE ONE THAT MAKES THE OTHER THREE READABLE. `td_reach` is emitted
        by the statement's own first line, so it separates "the arm ran and answered wrongly" from "the
        statement never began" — which for these three is a live possibility rather than a formality, since a
        document reaches them only if this engine has AsyncDisposableStack at all. `td_reach` at 0 says the
        fixture is what needs fixing; at 1 it says every 0 below is the engine's.
-       EACH ROW IS `param_value_only` AND NOT `_has`, because each of these three settlements is DETERMINED —
+       Each row is `param_value_only_all` and not `_has`, because each of these three settlements is determined —
        the dispose methods run no unknown and take no gate, so a param carrying two values means the flow
        forked where this statement says it cannot, which is a finding rather than a match. `_has` would also
        be the wrong instrument for a second reason: it is a SUBSTRING test, so an `ok` row would be satisfied
        by the failure spelling of a value that contained it. */
-    int td_reach = param_value_only(js, "/api/tdreach", "d", "ok");
+    int td_reach = param_value_only_all(js, "/api/tdreach", "d", "ok");
     /* 27.5.4.7.1 step 2's build path with a plain thenable, then 27.5.1.3 step 2.f's `then` read. */
-    int td_plain = param_value_only(js, "/api/tdplain", "d", "ok");
+    int td_plain = param_value_only_all(js, "/api/tdplain", "d", "ok");
     /* THE SAME WALK WITH `then` BEHIND AN ACCESSOR — the page code a C activation has no flow base for, and
        the exact shape the deleted selector refused. */
-    int td_acc = param_value_only(js, "/api/tdacc", "d", "ok");
+    int td_acc = param_value_only_all(js, "/api/tdacc", "d", "ok");
     /* AND THE CHAIN LINK'S OWN PromiseResolve, reached only under a previous error: `rej` rather than `ok`
        because the stack must still reject once a dispose method has thrown. A row asserting `ok` here would
        be asserting the bug. */
-    int td_prev = param_value_only(js, "/api/tdprev", "d", "rej");
+    int td_prev = param_value_only_all(js, "/api/tdprev", "d", "rej");
     /* THE BYOB READ'S THREE WORLDS, AND THE ROW THAT SAYS WHETHER THE STATEMENT RAN AT ALL. `bs-reach` is
        emitted by the statement's own body BEFORE the read, so it separates "the arms answered wrongly" from
        "the statement never began" — which here is a live possibility and not a formality, since a document
        reaches the read only if this engine has ReadableStream, its byte controller and a BYOB reader.
-       IT IS ASKED WITH `param_value_only` AND NOT `_has`: `d` is `ok` on one path and `no` on the other, so a
+       It is asked with `param_value_only_all` and not `_has`: `d` is `ok` on one path and `no` on the other, so a
        containment test would read 1 for a statement that threw before it began. */
     const char *bs_reach_why = NULL;
  int bs_reach = 1;
-    fold_row(&bs_reach, &bs_reach_why, param_value_only(js, "/api/bsreach", "d", "ok"),
+    fold_row(&bs_reach, &bs_reach_why, param_value_only_all(js, "/api/bsreach", "d", "ok"),
              "the BYOB read statement did not begin. /api/bsreach's `d` is not exactly `ok`, and its TWO "
              "readings are told apart by the record itself: NO /api/bsreach record at all means no flow "
              "reached this statement in this run, so every `bs-min` clause below is about how far the run got "
@@ -18288,7 +18289,7 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
        whole assertion. A 0 here while `w` carries `read` says the pulling world reached §4.9.5 and came back
        with no fill (or forked downstream of a read this statement does not fork); a 0 here while `w` does NOT
        carry `read` is that world lost, and the clause above is the one that names it. */
-    fold_row(&bsmin_tt, &bsmin_why, param_value_only(js, "/api/bsdone", "d", "false"),
+    fold_row(&bsmin_tt, &bsmin_why, param_value_only_all(js, "/api/bsdone", "d", "false"),
              "the pulling world settled without a chunk: /api/bsdone's `d` is not exactly `false`. Read it "
              "against /api/bsmin's `w` — with `read` present this is §4.9.5's fill answering `done` true or "
              "answering twice, and with `read` absent it is the clause above's lost world showing up a "
@@ -18300,13 +18301,13 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
     int ctorfork_tt = 1;
     FORK_ROW(js, &ctorfork_tt, &ctorfork_why, "/api/ctorsuper", "w",
              "a fork inside a new.target `prototype` trap under super(a, b)", "A", "B");
-    fold_row(&ctorfork_tt, &ctorfork_why, param_value_only(js, "/api/ctorsuper", "v", "xy"),
+    fold_row(&ctorfork_tt, &ctorfork_why, param_value_only_all(js, "/api/ctorsuper", "v", "xy"),
              "a world of the super() construct forked in its new.target's `prototype` trap did not receive the "
              "arguments `x`, `y`: /api/ctorsuper's `v` is not exactly `xy`, so the sibling read its borrowed "
              "argument window somewhere other than its own copy of the derived constructor's operand stack");
     FORK_ROW(js, &ctorfork_tt, &ctorfork_why, "/api/ctorrefl", "w",
              "a fork inside a new.target `prototype` trap under Reflect.construct", "C", "D");
-    fold_row(&ctorfork_tt, &ctorfork_why, param_value_only(js, "/api/ctorrefl", "v", "xy"),
+    fold_row(&ctorfork_tt, &ctorfork_why, param_value_only_all(js, "/api/ctorrefl", "v", "xy"),
              "a world of the Reflect.construct forked in its new.target's `prototype` trap did not receive the "
              "arguments `x`, `y`: /api/ctorrefl's `v` is not exactly `xy`, so the sibling's owned argument "
              "block is not its own copy");
@@ -19086,14 +19087,14 @@ TF_UNIT void probes_modules(const char *js, Probe *tab, int *n) {
        far the run got and not about §29.4.5. A record whose `d` carries `no` means generateKey itself rejected
        and its `n` param NAMES the DOMException, which is this fixture asking for a capability rather than the
        export answering wrongly.
-       EACH ARM IS `param_value_only` AND NOT `_has`: every one of these settlements is DETERMINED — the key's
+       Each arm is `param_value_only_all` and not `_has`: every one of these settlements is determined — the key's
        length, its usages and its extractability are all fixed by the statement's own literals and §29.4.5
        branches on nothing else — so a param carrying two values means the flow forked where this statement
        says it cannot, which is a finding and not a match. `_has` is also a SUBSTRING test, so an `ok` row
        would be satisfied by a failure spelling that happened to contain it. */
     const char *xkreach_why = NULL;
  int xk_reach = 1;
-    fold_row(&xk_reach, &xkreach_why, param_value_only(js, "/api/xkreach", "d", "ok"),
+    fold_row(&xk_reach, &xkreach_why, param_value_only_all(js, "/api/xkreach", "d", "ok"),
              "§14.3.6 generateKey over §29.4.3 AES-GCM did not resolve, so NOTHING below is about §29.4.5. "
              "Its TWO readings are told apart by the record: no /api/xkreach record at all means no flow "
              "reached this statement — check `jobs run` before reading it as a defect, because every record "
@@ -19106,7 +19107,7 @@ TF_UNIT void probes_modules(const char *js, Probe *tab, int *n) {
     const char *xkraw_why = NULL;
  int xk_raw = 1;
     fold_row(&xk_raw, &xkraw_why, xk_reach, xkreach_why);
-    fold_row(&xk_raw, &xkraw_why, param_value_only(js, "/api/xkraw", "d", "ok"),
+    fold_row(&xk_raw, &xkraw_why, param_value_only_all(js, "/api/xkraw", "d", "ok"),
              "§29.4.5 step 2's `raw` arm did not hand back the key's 32 octets: `d` carries `wrong` (the "
              "ArrayBuffer came back a different length than §29.4.3 step 3 drew), or a DOMException name (the "
              "arm threw where the standard defines no throw for `raw`), or two values (the flow forked over a "
@@ -19119,17 +19120,17 @@ TF_UNIT void probes_modules(const char *js, Probe *tab, int *n) {
     const char *xkjwk_why = NULL;
  int xk_jwk = 1;
     fold_row(&xk_jwk, &xkjwk_why, xk_reach, xkreach_why);
-    fold_row(&xk_jwk, &xkjwk_why, param_value_only(js, "/api/xkjwk", "kty", "oct"),
+    fold_row(&xk_jwk, &xkjwk_why, param_value_only_all(js, "/api/xkjwk", "kty", "oct"),
              "§29.4.5 step 2's `jwk` arm did not set `kty` to \"oct\" — or it threw, in which case `kty` "
              "carries the DOMException name instead, which is the same param deliberately so that a throw "
              "cannot read as an absent record");
-    fold_row(&xk_jwk, &xkjwk_why, param_value_only(js, "/api/xkjwk", "alg", "A256GCM"),
+    fold_row(&xk_jwk, &xkjwk_why, param_value_only_all(js, "/api/xkjwk", "alg", "A256GCM"),
              "§29.4.5's `alg` sub-step answered the wrong clause for a 256-bit key. Its three clauses are "
              "128/192/256 against A128GCM/A192GCM/A256GCM and it has NO Otherwise, so a wrong value here is "
              "the length selector disagreeing with §29.4.3 step 8's `length`, not a page's input");
-    fold_row(&xk_jwk, &xkjwk_why, param_value_only(js, "/api/xkjwk", "ext", "true"),
+    fold_row(&xk_jwk, &xkjwk_why, param_value_only_all(js, "/api/xkjwk", "ext", "true"),
              "§29.4.5's `ext` sub-step did not copy the [[extractable]] slot this statement set to true");
-    fold_row(&xk_jwk, &xkjwk_why, param_value_only(js, "/api/xkjwk", "ops", "encrypt.decrypt"),
+    fold_row(&xk_jwk, &xkjwk_why, param_value_only_all(js, "/api/xkjwk", "ops", "encrypt.decrypt"),
              "§29.4.5's `key_ops` sub-step did not answer §9's recognized ORDER. The statement asked for "
              "['encrypt','decrypt'] and §9 lists encrypt before decrypt, so `decrypt.encrypt` here is the two "
              "walks core/crypto/crypto_key.h keeps as one having come apart, and a membership test would miss "
@@ -19142,7 +19143,7 @@ TF_UNIT void probes_modules(const char *js, Probe *tab, int *n) {
     const char *xkspki_why = NULL;
  int xk_spki = 1;
     fold_row(&xk_spki, &xkspki_why, xk_reach, xkreach_why);
-    fold_row(&xk_spki, &xkspki_why, param_value_only(js, "/api/xkspki", "d", "NotSupportedError"),
+    fold_row(&xk_spki, &xkspki_why, param_value_only_all(js, "/api/xkspki", "d", "NotSupportedError"),
              "§29.4.5 step 2's `Otherwise: throw a NotSupportedError` did not fire for \"spki\": `d` carries "
              "`resolved` (an AES-GCM key was exported in a format §29.4.5 defines no arm for) or another "
              "DOMException name (the refusal happened for a different reason than the format)");
@@ -19739,7 +19740,7 @@ TF_UNIT void probes_min(const char *js, Probe *tab, int *n) {
     fold_row(&blankpost_tt, &blankpost_why, strstr(js, "\"/api/blankpost") != NULL,
              "NOT REACHED: there is no /api/blankpost record, so the srcdoc document never received the message "
              "posted after its load");
-    fold_row(&blankpost_tt, &blankpost_why, param_value_only(js, "/api/blankpost", "v", "late"),
+    fold_row(&blankpost_tt, &blankpost_why, param_value_only_all(js, "/api/blankpost", "v", "late"),
              "the srcdoc document received a message other than `late`: the one posted to its navigable's initial "
              "about:blank before the load was delivered to the loaded document, whose Window was not the target");
     const Probe rows[] = {
@@ -19758,7 +19759,7 @@ TF_UNIT void probes_navigation(const char *js, Probe *tab, int *n) {
     fold_row(&hostreq_tt, &hostreq_why, !!strstr(js, "\"/api/hostreq\""),
              "NOT REACHED: there is no /api/hostreq record at all, so the three synchronous host reads never "
              "reached their fetch. That is the SCHEDULE");
-    fold_row(&hostreq_tt, &hostreq_why, param_value_only(js, "/api/hostreq", "v", "hr0hr1hr2"),
+    fold_row(&hostreq_tt, &hostreq_why, param_value_only_all(js, "/api/hostreq", "v", "hr0hr1hr2"),
              "the loop RAN and /api/hostreq's `v` is not exactly `hr0hr1hr2` — an answer landed in a call "
              "that did not ask for it, was reused across iterations, or arrived out of order. Asked as "
              "`_only` because the concatenation is a value the code DETERMINED: a second DISTINCT "
@@ -19829,7 +19830,7 @@ TF_UNIT void probes_navigation(const char *js, Probe *tab, int *n) {
                  "non-HTTP API, or the root's Path=/p `rootc` was", flowjar_other);
         fold_row(&flowjar_tt, &flowjar_why, 0, flowjar_msg);
     }
-    fold_row(&flowjar_tt, &flowjar_why, param_value_only(js, "/api/cookieload", "c", "flowc%3D1"),
+    fold_row(&flowjar_tt, &flowjar_why, param_value_only_all(js, "/api/cookieload", "c", "flowc%3D1"),
              "no loaded /cookieload Document's document.cookie is `flowc=1`");
     fold_row(&flowjar_tt, &flowjar_why, !!strstr(js, "\"/api/cookiesib\""),
              "NOT REACHED: no /api/cookiesib record, so the sibling arm's read is unscored");
@@ -19841,7 +19842,7 @@ TF_UNIT void probes_navigation(const char *js, Probe *tab, int *n) {
                  "missing", cookiesib_other);
         fold_row(&flowjar_tt, &flowjar_why, 0, cookiesib_msg);
     }
-    fold_row(&flowjar_tt, &flowjar_why, param_value_only(js, "/api/cookiesib", "c", "rootc%3D1"),
+    fold_row(&flowjar_tt, &flowjar_why, param_value_only_all(js, "/api/cookiesib", "c", "rootc%3D1"),
              "no sibling arm's document.cookie is the root's `rootc=1`");
     /* The negative control for the flow-jar row's length facet: `document.cookie.slice(7)` drops the seven
        units the jar's `flowc=1` fixes, so its bound is 0 and `|| 'none'` must still fork both arms. */
@@ -19858,7 +19859,7 @@ TF_UNIT void probes_navigation(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no /api/rejnote record, so the navigated Document's own rejection was never notified");
     fold_row(&rtime_tt, &rtime_why, param_value_is(js, "/api/rejsib", "a", "P"),
              "NOT REACHED: no /api/rejsib record from arm P, so the sibling's checkpoints are unscored");
-    fold_row(&rtime_tt, &rtime_why, param_value_only(js, "/api/rejnote", "a", "A"),
+    fold_row(&rtime_tt, &rtime_why, param_value_only_all(js, "/api/rejnote", "a", "A"),
              "a /rejload Document's unhandledrejection reported an opener arm other than `A`: a checkpoint of the "
              "arm that never built that Document notified its rejection (core/realm.c realm_next_environment)");
     /* The root document's own response's Set-Cookie is in the jar before its first script runs. */
@@ -20046,15 +20047,15 @@ TF_UNIT void probes_navigation(const char *js, Probe *tab, int *n) {
     fold_row(&sbx_tt, &sbx_why, !!strstr(js, "\"/api/sbxbound\""),
              "NOT REACHED: there is no /api/sbxbound record, so the bound sandbox fetch or its control never "
              "settled");
-    fold_row(&sbx_tt, &sbx_why, param_value_only(js, "/api/sbxbound", "v", "same") &&
-                                param_value_only(js, "/api/sbxbound", "m", "POST") &&
-                                param_value_only(js, "/api/sbxbound", "realm", "this"),
+    fold_row(&sbx_tt, &sbx_why, param_value_only_all(js, "/api/sbxbound", "v", "same") &&
+                                param_value_only_all(js, "/api/sbxbound", "m", "POST") &&
+                                param_value_only_all(js, "/api/sbxbound", "realm", "this"),
              "a fetch taken from a removed iframe's window and bound to this window was not this window's "
              "request: its referrer differs from this document's own fetch (`v`), its method is not POST "
              "(`m`), or its Response is not this realm's (`realm`, Fetch §5.6's relevantRealm)");
     const char *sbxdead_why = NULL;
     int sbxdead_tt = 1;
-    fold_row(&sbxdead_tt, &sbxdead_why, param_value_only(js, "/api/sbxdetached", "v", "TypeError"),
+    fold_row(&sbxdead_tt, &sbxdead_why, param_value_only_all(js, "/api/sbxdetached", "v", "TypeError"),
              "a fetch called with a removed iframe's window as its receiver did not reject with a TypeError, "
              "which Chrome 155 does");
     /* HR-TIME §4 over a deferred about:blank (fixture/navigation.h): the child's time origin is its navigable's
@@ -20063,7 +20064,7 @@ TF_UNIT void probes_navigation(const char *js, Probe *tab, int *n) {
     int torigin_tt = 1;
     fold_row(&torigin_tt, &torigin_why, !!strstr(js, "\"/api/timeorigin"),
              "NOT REACHED: there is no /api/timeorigin record, so the deferred child's time origin was never read");
-    fold_row(&torigin_tt, &torigin_why, param_value_only(js, "/api/timeorigin", "v", "earlier"),
+    fold_row(&torigin_tt, &torigin_why, param_value_only_all(js, "/api/timeorigin", "v", "earlier"),
              "the deferred about:blank child's performance.timeOrigin is not earlier than its creator's read made "
              "after creating it: its realm's time origin is the moment the realm was built, not HTML §7.3.2.1's "
              "unsafeContextCreationTime of its navigable");
@@ -22033,7 +22034,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                               "with its reply (/api/sl-take-done?b=22)";
 
         fold_row(&tkw, &tkwwhy, armed, unarmed);
-        fold_row(&tkw, &tkwwhy, param_value_only(js, "/api/sl-take-done", "c", "0"),
+        fold_row(&tkw, &tkwwhy, param_value_only_all(js, "/api/sl-take-done", "c", "0"),
                  "a world of the member owing the reply counted a close of the iterator made before the fork: a "
                  "member sold inside take's limit coercion ran the IteratorClose its abrupt completion owes, and "
                  "the close ran in another member's world");
@@ -24238,7 +24239,7 @@ TF_UNIT void probes_absentarm(const char *js, Probe *tab, int *n) {
 
     fold_row(&abstext_tt, &abstext_why, !!strstr(js, "\"/api/abstext\""),
              "NOT REACHED: no /api/abstext record, so text() over a body built from an unknown never settled");
-    fold_row(&abstext_tt, &abstext_why, param_value_only(js, "/api/abstext", "w", "string"),
+    fold_row(&abstext_tt, &abstext_why, param_value_only_all(js, "/api/abstext", "w", "string"),
              "text() over a body built from an unknown resolved with a value whose type is not String in every "
              "world, so `typeof` forked arms Fetch §5.3's UTF-8 decode never produces");
     const Probe rows[] = {
@@ -24596,7 +24597,7 @@ TF_UNIT void probes_sbxnavigate(const char *js, Probe *tab, int *n) {
     fold_row(&tt, &why, !!strstr(js, "\"/api/sbxnav"),
              "NOT REACHED: there is no /api/sbxnav record, so the parent's report timer never ran");
     for (size_t i = 0; i < COUNTOF(want); i++)
-        fold_row(&tt, &why, param_value_only(js, "/api/sbxnav", want[i][0], want[i][1]),
+        fold_row(&tt, &why, param_value_only_all(js, "/api/sbxnav", want[i][0], want[i][1]),
                  "an /api/sbxnav value is not the one Chrome 155 answered (fixture/sbxnavigate.h)");
     /* Chrome 155 with its popup blocker on answers null for the allow-popups frame's open(u, 'sib') without
        activation and a new window ('other') after a click, leaving the sibling frame where it was. */
@@ -24642,7 +24643,7 @@ TF_UNIT void probes_sbxscripts(const char *js, Probe *tab, int *n) {
     fold_row(&tt, &why, !!strstr(js, "\"/api/sbxscripts"),
              "NOT REACHED: there is no /api/sbxscripts record, so the parent's report timer never ran");
     for (size_t i = 0; i < COUNTOF(want); i++)
-        fold_row(&tt, &why, param_value_only(js, "/api/sbxscripts", want[i][0], want[i][1]),
+        fold_row(&tt, &why, param_value_only_all(js, "/api/sbxscripts", want[i][0], want[i][1]),
                  "an /api/sbxscripts value is not the one Chrome 155 answered (fixture/sbxscripts.h)");
     /* §8.7 substep 9.5: Chrome 155 requests the allow-scripts frame's two timers and neither sandboxed one. */
     fold_row(&tt, &why, param_undriven_count(js, "/api/sbxtimer", "k", "fnc") > 0 &&
@@ -27963,7 +27964,7 @@ TF_UNIT void probes_scrollrestore(const char *js, Probe *tab, int *n) {
 
     fold_row(&sr_tt, &sr_why, sr_tt,
              "NOT REACHED: there is no /api/scrollrestore record at all, so the document aborted before its fetch");
-    fold_row(&sr_tt, &sr_why, param_value_only(js, "/api/scrollrestore", "r1", "900"),
+    fold_row(&sr_tt, &sr_why, param_value_only_all(js, "/api/scrollrestore", "r1", "900"),
              "HTML §7.4.6.1/§7.4.6.5: going back changed the scroll position, 900, though the first entry was left "
              "by pushState and so was never saved to (save persisted state runs only in activate history entry)");
     fold_row(&sc_tt, &sc_why, sc_tt,
@@ -27977,16 +27978,16 @@ TF_UNIT void probes_scrollrestore(const char *js, Probe *tab, int *n) {
 
     fold_row(&sf_tt, &sf_why, sf_tt,
              "NOT REACHED: there is no /api/scrollfwd record at all, so the document aborted before its fetch");
-    fold_row(&sf_tt, &sf_why, param_value_only(js, "/api/scrollfwd", "p", "200"),
+    fold_row(&sf_tt, &sf_why, param_value_only_all(js, "/api/scrollfwd", "p", "200"),
              "the second popstate did not see the position the first one scrolled to (200): §7.4.6.2 restores at "
              "step 6.4.4, after step 6.4.3's popstate");
-    fold_row(&sf_tt, &sf_why, param_value_only(js, "/api/scrollfwd", "r3", "900"),
+    fold_row(&sf_tt, &sf_why, param_value_only_all(js, "/api/scrollfwd", "r3", "900"),
              "going forward did not restore the 900 that going back saved into the pushed entry (HTML §7.4.6.5)");
     fold_row(&sfc_tt, &sfc_why, sfc_tt,
              "NOT REACHED: there is no /api/scrollfwdclamp record at all, so the document aborted before its fetch");
-    fold_row(&sfc_tt, &sfc_why, param_value_only(js, "/api/scrollfwdclamp", "p", "200"),
+    fold_row(&sfc_tt, &sfc_why, param_value_only_all(js, "/api/scrollfwdclamp", "p", "200"),
              "the second popstate did not see the position the first one scrolled to (200)");
-    fold_row(&sfc_tt, &sfc_why, param_value_only(js, "/api/scrollfwdclamp", "r4", "0"),
+    fold_row(&sfc_tt, &sfc_why, param_value_only_all(js, "/api/scrollfwdclamp", "r4", "0"),
              "the restored 900 did not clamp to 0 in the document the popstate listener shrank — the restore "
              "measured a layout from before the listener ran");
     const Probe rows[] = {
@@ -28006,14 +28007,14 @@ TF_UNIT void probes_travnav(const char *js, Probe *tab, int *n) {
 
     fold_row(&ev_tt, &ev_why, !!strstr(js, "\"/api/travnav\""),
              "NOT REACHED: no /api/travnav record, so no navigate event reached the listener on history.back()");
-    fold_row(&ev_tt, &ev_why, param_value_only(js, "/api/travnav", "t", "traverse") &&
-                              param_value_only(js, "/api/travnav", "c", "true") &&
-                              param_value_only(js, "/api/travnav", "s", "true"),
+    fold_row(&ev_tt, &ev_why, param_value_only_all(js, "/api/travnav", "t", "traverse") &&
+                              param_value_only_all(js, "/api/travnav", "c", "true") &&
+                              param_value_only_all(js, "/api/travnav", "s", "true"),
              "HTML §7.4.6.1 step 5: history.back()'s navigate event is not a cancelable same-document "
              "\"traverse\" (§7.2.6.10.4 inner steps 8-9)");
     fold_row(&cx_tt, &cx_why, !!strstr(js, "\"/api/travnavend\""),
              "NOT REACHED: no /api/travnavend record, so the document's later read never ran");
-    fold_row(&cx_tt, &cx_why, param_value_only(js, "/api/travnavend", "h", "%23b"),
+    fold_row(&cx_tt, &cx_why, param_value_only_all(js, "/api/travnavend", "h", "%23b"),
              "HTML §7.4.6.1 step 5: a traversal whose navigate event was canceled was applied anyway — the document "
              "left the pushed entry's #b");
     const Probe rows[] = {
@@ -35212,10 +35213,10 @@ TF_UNIT void probes_navxdoc(const char *js, Probe *tab, int *n) {
 
         fold_row(&tt, &w, !!strstr(js, nav[i].url),
                  "NOT REACHED: no navigate event was heard for this navigation, so §7.4.2.2 fired none");
-        fold_row(&tt, &w, param_value_only(js, nav[i].url, "src", nav[i].src),
+        fold_row(&tt, &w, param_value_only_all(js, nav[i].url, "src", nav[i].src),
                  "the navigate event's sourceElement is not Chrome's");
-        fold_row(&tt, &w, param_value_only(js, nav[i].url, "ui", "false") &&
-                 param_value_only(js, nav[i].url, "sd", "false") && param_value_only(js, nav[i].url, "c", "true"),
+        fold_row(&tt, &w, param_value_only_all(js, nav[i].url, "ui", "false") &&
+                 param_value_only_all(js, nav[i].url, "sd", "false") && param_value_only_all(js, nav[i].url, "c", "true"),
                  "the navigate event's userInitiated, destination.sameDocument or cancelable is not Chrome's "
                  "false, false, true");
         rows[i] = (Probe){ nav[i].row, tt, "/api/nxd-", SESS_EXPLORE, w };   /* the source composes the rest */
@@ -35225,9 +35226,9 @@ TF_UNIT void probes_navxdoc(const char *js, Probe *tab, int *n) {
 
         fold_row(&tt, &w, !!strstr(js, "\"/api/nxd-done"),
                  "NOT REACHED: there is no /api/nxd-done record, so the document did not survive to its timer");
-        fold_row(&tt, &w, param_value_only(js, "/api/nxd-done", "same", "true"),
+        fold_row(&tt, &w, param_value_only_all(js, "/api/nxd-done", "same", "true"),
                  "a canceled cross-document navigation moved the document");
-        fold_row(&tt, &w, param_value_only(js, "/api/nxd-done", "ow", "true"),
+        fold_row(&tt, &w, param_value_only_all(js, "/api/nxd-done", "ow", "true"),
                  "HTML §7.2.2.1 step 19: open(url, '_self') did not return this window's WindowProxy");
         rows[4] = (Probe){ "navxdoc-cancel", tt, "/api/nxd-done", SESS_EXPLORE, w };
     }
@@ -35250,14 +35251,14 @@ TF_UNIT void probes_navxframe(const char *js, Probe *tab, int *n) {
 
         fold_row(&tt, &w, !!strstr(js, nav[i].url),
                  "NOT REACHED: the frame's Navigation heard no navigate event for this navigation");
-        fold_row(&tt, &w, param_value_only(js, nav[i].url, "src", nav[i].src),
+        fold_row(&tt, &w, param_value_only_all(js, nav[i].url, "src", nav[i].src),
                  "the navigate event's sourceElement is not Chrome's");
-        fold_row(&tt, &w, param_value_only(js, nav[i].url, "ui", "false") &&
-                 param_value_only(js, nav[i].url, "sd", "false") && param_value_only(js, nav[i].url, "c", "true") &&
-                 param_value_only(js, nav[i].url, "type", "push"),
+        fold_row(&tt, &w, param_value_only_all(js, nav[i].url, "ui", "false") &&
+                 param_value_only_all(js, nav[i].url, "sd", "false") && param_value_only_all(js, nav[i].url, "c", "true") &&
+                 param_value_only_all(js, nav[i].url, "type", "push"),
                  "the navigate event's userInitiated, destination.sameDocument, cancelable or navigationType is "
                  "not Chrome's false, false, true, push");
-        fold_row(&tt, &w, param_value_only(js, nav[i].url, "realm", "true"),
+        fold_row(&tt, &w, param_value_only_all(js, nav[i].url, "realm", "true"),
                  "the navigate event was not created in the frame's realm");
         rows[i] = (Probe){ nav[i].row, tt, "/api/nxf-", SESS_EXPLORE, w };
     }
@@ -35266,9 +35267,9 @@ TF_UNIT void probes_navxframe(const char *js, Probe *tab, int *n) {
 
         fold_row(&tt, &w, !!strstr(js, "\"/api/nxf-done"),
                  "NOT REACHED: there is no /api/nxf-done record, so the parent did not reach its timer");
-        fold_row(&tt, &w, param_value_only(js, "/api/nxf-done", "same", "true"),
+        fold_row(&tt, &w, param_value_only_all(js, "/api/nxf-done", "same", "true"),
                  "a canceled navigation of the frame moved it");
-        fold_row(&tt, &w, param_value_only(js, "/api/nxf-done", "ow", "true"),
+        fold_row(&tt, &w, param_value_only_all(js, "/api/nxf-done", "ow", "true"),
                  "HTML §7.2.2.1: open(url, name) did not return the named frame's WindowProxy");
         rows[4] = (Probe){ "navxframe-cancel", tt, "/api/nxf-done", SESS_EXPLORE, w };
     }
@@ -35291,14 +35292,14 @@ TF_UNIT void probes_navxattr(const char *js, Probe *tab, int *n) {
 
         fold_row(&tt, &w, !!strstr(js, nav[i].url),
                  "NOT REACHED: the frame's Navigation heard no navigate event for this attribute write");
-        fold_row(&tt, &w, param_value_only(js, nav[i].url, "ui", "false") &&
-                 param_value_only(js, nav[i].url, "sd", "false") && param_value_only(js, nav[i].url, "c", "true") &&
-                 param_value_only(js, nav[i].url, "src", "null"),
+        fold_row(&tt, &w, param_value_only_all(js, nav[i].url, "ui", "false") &&
+                 param_value_only_all(js, nav[i].url, "sd", "false") && param_value_only_all(js, nav[i].url, "c", "true") &&
+                 param_value_only_all(js, nav[i].url, "src", "null"),
                  "the navigate event's userInitiated, destination.sameDocument, cancelable or sourceElement is not "
                  "Chrome's false, false, true, null");
-        fold_row(&tt, &w, param_value_only(js, nav[i].url, "type", nav[i].type),
+        fold_row(&tt, &w, param_value_only_all(js, nav[i].url, "type", nav[i].type),
                  "the navigate event's navigationType is not Chrome's");
-        fold_row(&tt, &w, param_value_only(js, nav[i].url, "realm", "true"),
+        fold_row(&tt, &w, param_value_only_all(js, nav[i].url, "realm", "true"),
                  "the navigate event was not created in the frame's realm");
         rows[i] = (Probe){ nav[i].row, tt, "/api/nxa-", SESS_EXPLORE, w };
     }
@@ -35308,9 +35309,9 @@ TF_UNIT void probes_navxattr(const char *js, Probe *tab, int *n) {
         fold_row(&tt, &w, !!strstr(js, "\"/api/nxa-done"),
                  "NOT REACHED: there is no /api/nxa-done record, so the parent did not reach its timer");
         fold_row(&tt, &w,
-                 param_value_only(js, "/api/nxa-done", "seq", "srcdoc.w1.blank.w2.attr.w3.prop.w4.blank.w5"),
+                 param_value_only_all(js, "/api/nxa-done", "seq", "srcdoc.w1.blank.w2.attr.w3.prop.w4.blank.w5"),
                  "the navigate events did not fire inside the writes, one per write, in Chrome's order");
-        fold_row(&tt, &w, param_value_only(js, "/api/nxa-done", "same", "true"),
+        fold_row(&tt, &w, param_value_only_all(js, "/api/nxa-done", "same", "true"),
                  "a canceled navigation of the frame moved it");
         rows[4] = (Probe){ "navxattr-order", tt, "/api/nxa-done", SESS_EXPLORE, w };
     }
@@ -35333,9 +35334,9 @@ TF_UNIT void probes_btnact(const char *js, Probe *tab, int *n) {
 
         fold_row(&tt, &w, !!strstr(js, nav[i].url),
                  "NOT REACHED: the click's activation behaviour began no navigation to this destination");
-        fold_row(&tt, &w, param_value_only(js, nav[i].url, "src", nav[i].src),
+        fold_row(&tt, &w, param_value_only_all(js, nav[i].url, "src", nav[i].src),
                  "the navigate event's sourceElement is not Chrome's");
-        fold_row(&tt, &w, param_value_only(js, nav[i].url, "ui", nav[i].ui),
+        fold_row(&tt, &w, param_value_only_all(js, nav[i].url, "ui", nav[i].ui),
                  "the navigate event's userInitiated is not Chrome's");
         rows[i] = (Probe){ nav[i].row, tt, "/api/bta-", SESS_EXPLORE, w };
     }
@@ -35368,12 +35369,12 @@ TF_UNIT void probes_jsframe(const char *js, Probe *tab, int *n) {
 
     fold_row(&tt, &w, !!strstr(js, "\"/api/jsf-done"),
              "NOT REACHED: there is no /api/jsf-done record, so the page did not reach its timer");
-    fold_row(&tt, &w, param_value_only(js, "/api/jsf-done", "ran", "1"),
+    fold_row(&tt, &w, param_value_only_all(js, "/api/jsf-done", "ran", "1"),
              "the frame's javascript: URL did not run exactly once");
-    fold_row(&tt, &w, param_value_only(js, "/api/jsf-done", "loads", "1"),
+    fold_row(&tt, &w, param_value_only_all(js, "/api/jsf-done", "loads", "1"),
              "the frame's load event did not fire exactly once — §7.4.2.3.2's null arm runs the iframe load event "
              "steps for initialInsertion");
-    fold_row(&tt, &w, param_value_only(js, "/api/jsf-done", "href", "about:blank"),
+    fold_row(&tt, &w, param_value_only_all(js, "/api/jsf-done", "href", "about:blank"),
              "the frame is not showing its initial about:blank");
     probes_append(tab, n, (Probe[]){ { "jsframe-load", tt, "/api/jsf-done", SESS_EXPLORE, w } }, 1);
 }
@@ -35493,10 +35494,10 @@ TF_UNIT void probes_cfchl(const char *js, Probe *tab, int *n) {
     const char *why = NULL; int tt = 1;
     fold_row(&tt, &why, !!strstr(js, "\"/api/cfchl"),
              "NOT REACHED: there is no /api/cfchl record, so replaceState to `/cf?tk=1` + location.hash aborted");
-    fold_row(&tt, &why, param_value_only(js, "/api/cfchl", "s", "%3Ftk%3D1"),
+    fold_row(&tt, &why, param_value_only_all(js, "/api/cfchl", "s", "%3Ftk%3D1"),
              "location.search after the replaceState is not Chrome's ?tk=1 in every world: the query ahead of the "
              "attacker's fragment was read as depending on it");
-    fold_row(&tt, &why, param_value_only(js, "/api/cfchl", "p", "%2Fcf"),
+    fold_row(&tt, &why, param_value_only_all(js, "/api/cfchl", "p", "%2Fcf"),
              "location.pathname after the replaceState is not Chrome's /cf in every world");
     fold_row(&tt, &why, param_undriven_count(js, "/api/cfchl", "h", "empty") > 0,
              "the observed run did not answer Chrome's h=empty: the fixture's address has no fragment");
@@ -36776,17 +36777,17 @@ TF_UNIT void probes_uspiso(const char *js, Probe *tab, int *n) {
     const char *st_why = NULL; int st_tt = 1;
     fold_row(&st_tt, &st_why, !!strstr(js, "\"/api/usiso-set\""),
              "NOT REACHED: there is no /api/usiso-set record, so the mutating arm never read its objects");
-    fold_row(&st_tt, &st_why, param_value_only(js, "/api/usiso-set", "p", "changed"),
+    fold_row(&st_tt, &st_why, param_value_only_all(js, "/api/usiso-set", "p", "changed"),
              "URL §6.2 set(): the mutating arm's URLSearchParams does not read back its own `changed`");
-    fold_row(&st_tt, &st_why, param_value_only(js, "/api/usiso-set", "u", "%3Fmode%3Dchanged"),
+    fold_row(&st_tt, &st_why, param_value_only_all(js, "/api/usiso-set", "u", "%3Fmode%3Dchanged"),
              "URL §6.2's update steps: the mutating arm's URL query is not `?mode=changed`");
     const char *kp_why = NULL; int kp_tt = 1;
     fold_row(&kp_tt, &kp_why, !!strstr(js, "\"/api/usiso-kept\""),
              "NOT REACHED: there is no /api/usiso-kept record, so the arm that keeps its objects never read them");
-    fold_row(&kp_tt, &kp_why, param_value_only(js, "/api/usiso-kept", "p", "base"),
+    fold_row(&kp_tt, &kp_why, param_value_only_all(js, "/api/usiso-kept", "p", "base"),
              "the arm that never called set() reads a URLSearchParams value its sibling wrote: the list is not "
              "per-flow state");
-    fold_row(&kp_tt, &kp_why, param_value_only(js, "/api/usiso-kept", "u", "%3Fmode%3Dbase"),
+    fold_row(&kp_tt, &kp_why, param_value_only_all(js, "/api/usiso-kept", "u", "%3Fmode%3Dbase"),
              "the arm that never called set() reads a URL query its sibling's searchParams wrote: the URL record "
              "is not per-flow state");
     const Probe rows[] = {
@@ -37141,16 +37142,16 @@ TF_UNIT void probes_typefacet(const char *js, Probe *tab, int *n) {
     const char *ty_why = NULL; int ty_tt = 1;
     fold_row(&ty_tt, &ty_why, !!strstr(js, "\"/api/tyfacet\""),
              "NOT REACHED: there is no /api/tyfacet record at all — the script threw before its fetch");
-    fold_row(&ty_tt, &ty_why, param_value_only(js, "/api/tyfacet", "t", "boolean"),
+    fold_row(&ty_tt, &ty_why, param_value_only_all(js, "/api/tyfacet", "t", "boolean"),
              "ECMAScript §13.5.7: `typeof !!__DEV__` is not \"boolean\" on every arm — the Logical NOT result "
              "carries no Boolean type, so typeof answered an unknown");
-    fold_row(&ty_tt, &ty_why, param_value_only(js, "/api/tyfacet", "b", "1"),
+    fold_row(&ty_tt, &ty_why, param_value_only_all(js, "/api/tyfacet", "b", "1"),
              "ECMAScript §7.2.14: a flow found the Boolean `!!__DEV__` to be neither true nor false");
-    fold_row(&ty_tt, &ty_why, param_value_only(js, "/api/tyfacet", "n", "number"),
+    fold_row(&ty_tt, &ty_why, param_value_only_all(js, "/api/tyfacet", "n", "number"),
              "ECMAScript §13.5.4.1: `typeof +x` over an unknown is not \"number\" on every arm");
-    fold_row(&ty_tt, &ty_why, param_value_only(js, "/api/tyfacet", "str", "string"),
+    fold_row(&ty_tt, &ty_why, param_value_only_all(js, "/api/tyfacet", "str", "string"),
              "ECMAScript §13.15.3: `typeof (\"a\" + x)` over an unknown is not \"string\" on every arm");
-    fold_row(&ty_tt, &ty_why, param_value_only(js, "/api/tyfacet", "fu", "0"),
+    fold_row(&ty_tt, &ty_why, param_value_only_all(js, "/api/tyfacet", "fu", "0"),
              "ECMAScript §13.5.3.1: the fused `typeof s === \"undefined\"` or `=== \"function\"` over the Boolean "
              "`!!__DEV__` is not false on every arm");
     const Probe rows[] = {
@@ -37164,7 +37165,7 @@ TF_UNIT void probes_listenerglobal(const char *js, Probe *tab, int *n) {
     const char *lg_why = NULL; int lg_tt = 1;
     fold_row(&lg_tt, &lg_why, !!strstr(js, "\"/api/lglobal\""),
              "NOT REACHED: there is no /api/lglobal record at all — the script threw before its fetch");
-    fold_row(&lg_tt, &lg_why, param_value_only(js, "/api/lglobal", "v", "lg.main"),
+    fold_row(&lg_tt, &lg_why, param_value_only_all(js, "/api/lglobal", "v", "lg.main"),
              "DOM §2.9 Dispatching events (inner invoke step 2.8): the log is not `lg.main` — a listener whose "
              "realm's Document, or whose target's node document's, is no longer fully active ran, or the attached "
              "child's listener or this realm's did not");
@@ -37195,8 +37196,8 @@ TF_UNIT void probes_windowthis(const char *js, Probe *tab, int *n) {
     fold_row(&wt_tt, &wt_why, !!strstr(js, "\"/api/winthis\""),
              "NOT REACHED: there is no /api/winthis record at all — the script threw before its fetch");
     for (i = 0; i < sizeof ONE / sizeof ONE[0]; i++)
-        fold_row(&wt_tt, &wt_why, param_value_only(js, "/api/winthis", ONE[i].p, "1"), ONE[i].why);
-    fold_row(&wt_tt, &wt_why, param_value_only(js, "/api/winthis", "fn", "function"),
+        fold_row(&wt_tt, &wt_why, param_value_only_all(js, "/api/winthis", ONE[i].p, "1"), ONE[i].why);
+    fold_row(&wt_tt, &wt_why, param_value_only_all(js, "/api/winthis", "fn", "function"),
              "DOM §2.7: EventTarget's addEventListener is not reached through `window`");
     const Probe rows[] = {
         { "window-is-global-this", wt_tt, "/api/winthis", SESS_EXPLORE, wt_why },
@@ -37211,11 +37212,11 @@ TF_UNIT void probes_slotkeys(const char *js, Probe *tab, int *n) {
 
     fold_row(&sk_tt, &sk_why, !!strstr(js, "\"/api/slotkeys\""),
              "NOT REACHED: there is no /api/slotkeys record at all, so the document aborted before its fetch");
-    fold_row(&sk_tt, &sk_why, param_value_only(js, "/api/slotkeys", "ctl", "2"),
+    fold_row(&sk_tt, &sk_why, param_value_only_all(js, "/api/slotkeys", "ctl", "2"),
              "the control is not armed: a page object's unique and registered symbols are not both reported");
     if (param_values_other(js, "/api/slotkeys", "k", "none", leaks, sizeof leaks) > 0)
         fold_row(&sk_tt, &sk_why, 0, leaks);
-    fold_row(&sk_tt, &sk_why, param_value_only(js, "/api/slotkeys", "n", "0"),
+    fold_row(&sk_tt, &sk_why, param_value_only_all(js, "/api/slotkeys", "n", "0"),
              "ECMAScript §6.1.7.2: a platform object lists a key that is no property its interface defines");
     static char seen[1024];
     const char *tr_why = NULL; int tr_tt = 1;
@@ -37224,15 +37225,15 @@ TF_UNIT void probes_slotkeys(const char *js, Probe *tab, int *n) {
              "NOT REACHED: there is no /api/slotkeystrap record at all, so the document aborted before its fetch");
     if (param_values_other(js, "/api/slotkeystrap", "tk", "none", seen, sizeof seen) > 0)
         fold_row(&tr_tt, &tr_why, 0, seen);
-    fold_row(&tr_tt, &tr_why, param_value_only(js, "/api/slotkeystrap", "trap", "0"),
+    fold_row(&tr_tt, &tr_why, param_value_only_all(js, "/api/slotkeystrap", "trap", "0"),
              "ECMAScript §6.1.7.2: an internal slot is not inherited, and a slot write walked a prototype chain "
              "into a page's Proxy");
-    fold_row(&tr_tt, &tr_why, param_value_only(js, "/api/slotkeystrap", "frz", "1"),
+    fold_row(&tr_tt, &tr_why, param_value_only_all(js, "/api/slotkeystrap", "frz", "1"),
              "DOM §2.7: a listener added to a non-extensible element did not fire, so its listener list was "
              "refused as a property");
-    fold_row(&tr_tt, &tr_why, param_value_only(js, "/api/slotkeystrap", "brand", "TypeError"),
+    fold_row(&tr_tt, &tr_why, param_value_only_all(js, "/api/slotkeystrap", "brand", "TypeError"),
              "DOM §2.2: an Event getter over a Proxy did not throw a TypeError");
-    fold_row(&tr_tt, &tr_why, param_value_only(js, "/api/slotkeystrap", "rcv", "TypeError-TypeError"),
+    fold_row(&tr_tt, &tr_why, param_value_only_all(js, "/api/slotkeystrap", "rcv", "TypeError-TypeError"),
              "Web IDL §3.7 Interfaces: addEventListener or the classList getter did not refuse a Proxy "
              "receiver, which implements no interface, with a TypeError");
     static char meta[512];
@@ -37242,7 +37243,7 @@ TF_UNIT void probes_slotkeys(const char *js, Probe *tab, int *n) {
              "NOT REACHED: there is no /api/slotkeysmeta record at all, so the module script did not run");
     if (param_values_other(js, "/api/slotkeysmeta", "k", "none", meta, sizeof meta) > 0)
         fold_row(&mt_tt, &mt_why, 0, meta);
-    fold_row(&mt_tt, &mt_why, param_value_only(js, "/api/slotkeysmeta", "n", "0"),
+    fold_row(&mt_tt, &mt_why, param_value_only_all(js, "/api/slotkeysmeta", "n", "0"),
              "HTML §8.1.6.7.1 HostGetImportMetaProperties: import.meta or its resolve function lists a key "
              "no specification defines");
     const Probe rows[] = {
@@ -37266,7 +37267,7 @@ TF_UNIT void probes_intl(const char *js, Probe *tab, int *n) {
     fold_row(&tz_tt, &tz_why, !!strstr(js, "\"/api/intltz\""),
              "NOT REACHED: there is no /api/intltz record at all — the script threw before its fetch");
     for (i = 0; i < sizeof TZ / sizeof TZ[0]; i++)
-        fold_row(&tz_tt, &tz_why, param_value_only(js, "/api/intltz", TZ[i].p, TZ[i].v), TZ[i].why);
+        fold_row(&tz_tt, &tz_why, param_value_only_all(js, "/api/intltz", TZ[i].p, TZ[i].v), TZ[i].why);
     /* Each service's row: the record exists, and every value is the one ECMA-402 computes over data every ICU
        and CLDR release agrees on. */
     static const struct { const char *url, *p, *v, *why; } VALS[] = {
@@ -37314,11 +37315,11 @@ TF_UNIT void probes_intl(const char *js, Probe *tab, int *n) {
                  "NOT REACHED: the service's record is absent — the Intl script threw before its fetch");
         for (i = 0; i < sizeof VALS / sizeof VALS[0]; i++)
             if (strcmp(VALS[i].url, SVC[k][0]) == 0)
-                fold_row(&svc_tt[k], &svc_why[k], param_value_only(js, VALS[i].url, VALS[i].p, VALS[i].v), VALS[i].why);
+                fold_row(&svc_tt[k], &svc_why[k], param_value_only_all(js, VALS[i].url, VALS[i].p, VALS[i].v), VALS[i].why);
     }
     fold_row(&der_tt, &der_why, !!strstr(js, "\"/api/intlder\""),
              "NOT REACHED: there is no /api/intlder record — the derived NumberFormat threw before its fetch");
-    fold_row(&der_tt, &der_why, param_value_only(js, "/api/intlder", "v", "1,234.5"),
+    fold_row(&der_tt, &der_why, param_value_only_all(js, "/api/intlder", "v", "1,234.5"),
              "a NumberFormat over navigator.language does not carry the default locale's 1,234.5 as its example");
     fold_row(&der_tt, &der_why, !!strstr(js, "\"name\":\"v\",\"location\":\"query\",\"valueClass\":\"unknown\""),
              "a NumberFormat over navigator.language formats a concrete value: the locale's unknown was not kept");
@@ -38275,7 +38276,7 @@ TF_UNIT void probes_dom(const char *js, Probe *tab, int *n) {
        claim is `valueClass: unknown` (the param holds a hole) beside the value DOM §7.1's contains steps give
        for the token's own example — `location.hash` is "" here, which is in no token set, so `false`. An
        emission that carried the shape instead would be the example withheld, not the hole kept. */
-    int clunk_ran_tt = param_value_only(js, "/api/clunknown", "c", "true");
+    int clunk_ran_tt = param_value_only_all(js, "/api/clunknown", "c", "true");
     int clunk_src_tt = param_value_is(js, "/api/clunknown", "h", LOCATION_HASH_SHAPE);
     int clunk_tt     = emitted_record_has(js, "/api/clunknown",
                                           "\"name\":\"v\",\"location\":\"query\",\"valueClass\":\"unknown\"") &&
@@ -38760,7 +38761,7 @@ TF_UNIT void probes_idb(const char *js, Probe *tab, int *n) {
              "NOT REACHED: there is no /api/idbopen record at all, so §5.1's open never reached `success`. "
              "That is the SCHEDULE");
     fold_row(&idbopen_tt, &idbopen_why,
-             param_value_only(js, "/api/idbopen", "v",
+             param_value_only_all(js, "/api/idbopen", "v",
                               "0:1:versionchange:pending:a+b:same:plain:DataError:99:done:7:u-9"
                               ":a+b:perhandle:1:fixture"),
              "the open SUCCEEDED and /api/idbopen's `v` is not exactly the marker the statement composes — "
@@ -38789,7 +38790,7 @@ TF_UNIT void probes_idb(const char *js, Probe *tab, int *n) {
              "NOT REACHED: there is no /api/idbuniq record at all, so the open request's `error` handler "
              "never ran. That is the SCHEDULE");
     fold_row(&idbuniq_tt, &idbuniq_why,
-             param_value_only(js, "/api/idbuniq", "v", "ConstraintError:AbortError"),
+             param_value_only_all(js, "/api/idbuniq", "v", "ConstraintError:AbortError"),
              "the handler RAN and /api/idbuniq's `v` is not exactly `ConstraintError:AbortError` — §4.5's "
              "population failure did not abort the whole UPGRADE TRANSACTION, or the two errors are not the "
              "two independent ones (the transaction's says why it died, §5.1 step 10.8's says what the open "
@@ -38846,17 +38847,17 @@ TF_UNIT void probes_idb(const char *js, Probe *tab, int *n) {
        taken — the SUPERSET, which is exploration. Its two other readings are the ones this row exists to
        refuse: an invented number (one record, or two) is §RUN-DON'T-MATCH's fabricated observation, and a
        coercion that decided the completion takes the endpoint away entirely.
-       EACH IS `param_value_only` AND NOT `_has`: nothing on this path branches on an unknown, so a second
+       Each is `param_value_only_all` and not `_has`: nothing on this path branches on an unknown, so a second
        value means the walk forked where this statement says it cannot, which is a finding and not a match.
        `idb-range-throw` and `idb-range-order` are the dictionary half, and they are two rows because a
        TypeError raised AFTER the page's `toString` ran is a different defect from no TypeError at all — the
        first is a refusal in the wrong place (the consumer's, not the type's), the second is no refusal. Web
        IDL §3.2.17 Dictionary types reads members "in lexicographical order" and converts each one where it
        reads it, so `count` is refused before `direction` is fetched off the object at all. */
-    int idbcount_known_tt = param_value_only(js, "/api/idbcount", "k", "g1g2");
-    int idbcount_unk_tt   = param_value_only(js, "/api/idbcount", "u", "g1g2g3");
-    int idbrange_throw_tt = param_value_only(js, "/api/idbcount", "e", "TypeError");
-    int idbrange_order_tt = param_value_only(js, "/api/idbcount", "d", "unread");
+    int idbcount_known_tt = param_value_only_all(js, "/api/idbcount", "k", "g1g2");
+    int idbcount_unk_tt   = param_value_only_all(js, "/api/idbcount", "u", "g1g2g3");
+    int idbrange_throw_tt = param_value_only_all(js, "/api/idbcount", "e", "TypeError");
+    int idbrange_order_tt = param_value_only_all(js, "/api/idbcount", "d", "unread");
     const Probe rows[] = {
         { "idb-open", idbopen_tt, "/api/idbopen", SESS_EXPLORE, idbopen_why },
         { "idb-record", idbrec_tt, "/api/idbrec", SESS_EXPLORE },
@@ -39038,13 +39039,13 @@ TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
        of other statements' values and param names. */
     const char *deadline_why = NULL;
     int deadline_tt = 1;
-    fold_row(&deadline_tt, &deadline_why, param_value_only(js, "/api/deadline", "v", "live"),
+    fold_row(&deadline_tt, &deadline_why, param_value_only_all(js, "/api/deadline", "v", "live"),
              "NOT REACHED or wrong: a timeout signal read in the task that built it was not live (`v` is not "
              "only `live`)");
-    fold_row(&deadline_tt, &deadline_why, param_value_only(js, "/api/anyiter", "v", "itercold"),
+    fold_row(&deadline_tt, &deadline_why, param_value_only_all(js, "/api/anyiter", "v", "itercold"),
              "NOT REACHED or wrong: AbortSignal.any over a parking iterator yielding a live timeout signal did "
              "not answer a live dependent signal (`v` is not only `itercold`)");
-    fold_row(&deadline_tt, &deadline_why, param_value_only(js, "/api/reqsigfork", "v", "reqcold"),
+    fold_row(&deadline_tt, &deadline_why, param_value_only_all(js, "/api/reqsigfork", "v", "reqcold"),
              "NOT REACHED or wrong: Fetch §5.4 step 30's dependent signal over a live timeout signal was not "
              "live (`v` is not only `reqcold`)");
     /* A timeout signal the page outlives: AbortSignal.timeout step 3's task signals abort with a TimeoutError,
@@ -39077,18 +39078,18 @@ TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
     int apabort_tt = 1;
     fold_row(&apabort_tt, &apabort_why, !!strstr(js, "\"/api/apread\"") && !!strstr(js, "\"/api/apunread\""),
              "a request whose signal the page aborted after its response arrived is missing from the record");
-    fold_row(&apabort_tt, &apabort_why, param_value_only(js, "/api/apabort", "own", "read") &&
-                                        param_value_only(js, "/api/apabort", "late", "AbortError"),
+    fold_row(&apabort_tt, &apabort_why, param_value_only_all(js, "/api/apabort", "own", "read") &&
+                                        param_value_only_all(js, "/api/apabort", "late", "AbortError"),
              "the page's own reads around an abort differ from Chrome 155's: a body read before the abort "
              "must keep its bytes (`own`), and one read after it must reject with an AbortError (`late`)");
     /* A clone teed before the abort reads every byte: §5.6's abort errors only the response's own body, and
        the tee forwards only its source's error to the clone's branch (Streams §4.9.1 ReadableByteStreamTee).
        Chrome 155 rejects the first clone; this row states the spec. */
-    fold_row(&apabort_tt, &apabort_why, param_value_only(js, "/api/apabort", "clone", "read"),
+    fold_row(&apabort_tt, &apabort_why, param_value_only_all(js, "/api/apabort", "clone", "read"),
              "a clone teed before the abort, from a response read to its end, did not read its bytes — Fetch "
              "§5.6's abort errors only the response's own body, which was closed");
-    fold_row(&apabort_tt, &apabort_why, param_value_only(js, "/api/apteedab", "own", "AbortError") &&
-                                        param_value_only(js, "/api/apteedab", "clone", "read"),
+    fold_row(&apabort_tt, &apabort_why, param_value_only_all(js, "/api/apteedab", "own", "AbortError") &&
+                                        param_value_only_all(js, "/api/apteedab", "clone", "read"),
              "an abort over a response unread since its clone did not error that response alone — its own "
              "branch must reject with an AbortError (`own`) and the clone's branch must read (`clone`)");
     /* Fetch §5.6 "Fetch methods"' abort steps, as the engine's cancel edge: §4.1 "Main fetch" runs in parallel
@@ -39096,7 +39097,7 @@ TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
        and the answer reaches no flow that aborted. */
     const char *apcancel_why = NULL;
     int apcancel_tt = 1;
-    fold_row(&apcancel_tt, &apcancel_why, param_value_only(js, "/api/apcancelled", "v", "AbortError"),
+    fold_row(&apcancel_tt, &apcancel_why, param_value_only_all(js, "/api/apcancelled", "v", "AbortError"),
              "NOT REACHED or wrong: a fetch whose signal was aborted while its reply was owed did not reject "
              "with an AbortError");
     fold_row(&apcancel_tt, &apcancel_why, tf_shown("/api/apcancel") >= 1,
@@ -39114,8 +39115,8 @@ TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
        sent it; step 2's request error steps are the page's answer. */
     const char *xaabort_why = NULL;
     int xaabort_tt = 1;
-    fold_row(&xaabort_tt, &xaabort_why, param_value_only(js, "/api/xaaborted", "v", "abort-loadend") &&
-                                        param_value_only(js, "/api/xaaborted", "rs", "0"),
+    fold_row(&xaabort_tt, &xaabort_why, param_value_only_all(js, "/api/xaaborted", "v", "abort-loadend") &&
+                                        param_value_only_all(js, "/api/xaaborted", "rs", "0"),
              "abort() during an asynchronous send did not answer locally with `abort` then `loadend` and no "
              "`load` or `error`, leaving readyState 0");
     fold_row(&xaabort_tt, &xaabort_why, tf_seen_content("/api/xaabort\"", "\"GET\""),
@@ -39124,8 +39125,8 @@ TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
     /* §3.5.1 open() mid-send: step 10 terminates the controller the same way, and fires nothing. */
     const char *xaopen_why = NULL;
     int xaopen_tt = 1;
-    fold_row(&xaopen_tt, &xaopen_why, param_value_only(js, "/api/xareopened", "v", "none") &&
-                                      param_value_only(js, "/api/xareopened", "rs", "1"),
+    fold_row(&xaopen_tt, &xaopen_why, param_value_only_all(js, "/api/xareopened", "v", "none") &&
+                                      param_value_only_all(js, "/api/xareopened", "rs", "1"),
              "open() during an asynchronous send did not end it silently, leaving readyState 1 with no event");
     fold_row(&xaopen_tt, &xaopen_why, tf_seen_content("/api/xaopen\"", "\"GET\""),
              "an asynchronous send that open() terminated in the task that made it was never shown to the zone");
@@ -39268,7 +39269,7 @@ TF_UNIT void probes_scripts(const char *js, Probe *tab, int *n) {
     fold_row(&scriptorder_tt, &scriptorder_why, !!strstr(js, "\"/api/scriptorder\""),
              "NOT REACHED: there is no /api/scriptorder record at all, so the reporting <script> never ran. "
              "That is the SCHEDULE");
-    fold_row(&scriptorder_tt, &scriptorder_why, param_value_only(js, "/api/scriptorder", "seq", "AXBC"),
+    fold_row(&scriptorder_tt, &scriptorder_why, param_value_only_all(js, "/api/scriptorder", "seq", "AXBC"),
              "§4.12.1.1 the injected inline script did not run inside the appendChild that connected it: "
              "/api/scriptorder's `seq` is not exactly `AXBC`. `ABXC` is it deferred to after the <script> "
              "that injected it, `ABC` is it taken to the tail. Asked as `_only` because the sequence is a "
@@ -39630,10 +39631,10 @@ TF_UNIT void probes_platform(const char *js, Probe *tab, int *n) {
        `no=2` and every other digit the same, so the claim is all five params of the one statement, each the
        only value its param carries. A record lists its params apart, so no query-string needle can ask it. */
     fold_row(&platalgo_tt, &platalgo_why,
-             param_value_only(js, "/api/importarm", "no", "0") && param_value_only(js, "/api/importarm", "dict", "2") &&
-             param_value_only(js, "/api/importarm", "self", "0") &&
-             param_value_only(js, "/api/importarm", "bool", "2") &&
-             param_value_only(js, "/api/importarm", "attr", "impattr"),
+             param_value_only_all(js, "/api/importarm", "no", "0") && param_value_only_all(js, "/api/importarm", "dict", "2") &&
+             param_value_only_all(js, "/api/importarm", "self", "0") &&
+             param_value_only_all(js, "/api/importarm", "bool", "2") &&
+             param_value_only_all(js, "/api/importarm", "attr", "impattr"),
              "/api/importarm");
     /* ---- §8.1.6.4 step 7.4: A REPORT THIS ENGINE TAKES BACK -------------------------------------------------
      *
@@ -39941,7 +39942,7 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
     fold_row(&jsonfork_tt, &jsonfork_why, !!strstr(js, "\"/api/jsonthrew\""),
              "the THROW completion of JSON.parse over unknown text was never reached: there is no "
              "/api/jsonthrew record, so `catch` never ran on that arm");
-    fold_row(&jsonfork_tt, &jsonfork_why, param_value_only(js, "/api/jsonthrew", "n", "SyntaxError"),
+    fold_row(&jsonfork_tt, &jsonfork_why, param_value_only_all(js, "/api/jsonthrew", "n", "SyntaxError"),
              "the throw arm ran with something that is not a real SyntaxError: /api/jsonthrew's `n` is not "
              "exactly `SyntaxError`, so `catch` received a shape rather than an Error object");
     fold_row(&jsonfork_tt, &jsonfork_why, !!strstr(js, "\"/api/jsonrawthrew\""),
@@ -41499,7 +41500,7 @@ TF_UNIT void probes_forms(const char *js, Probe *tab, int *n) {
              "a single-select is the state step 2 exists to make unreachable");
     /* …and the same two steps as §4.10.22.4's ENTRY LIST, which is the half a member read cannot state. The
        negative clause is the assertion in each: step 1 picks `a` AND NOT `b`, step 2 keeps `b` AND NOT `a`. It
-       is spelled as an equality plus a refusal rather than as param_value_only, because two provenance grades
+       is spelled as an equality plus a refusal rather than as param_value_only_all, because two provenance grades
        of ONE statement legitimately carry the same value twice and `only` would read that as a fork. The
        address is the resolved one, which is what a form submission requests. */
     const char *lfasel1_why = NULL;
@@ -42051,13 +42052,13 @@ TF_UNIT void probes_tabytes(const char *js, Probe *tab, int *n) {
     const char *fi_why = NULL, *lu_why = NULL, *pr_why = NULL;
     int fi_tt = 1, lu_tt = 1, pr_tt = 1;
 
-    fold_row(&fi_tt, &fi_why, param_value_only(js, "/api/tb-forin", "v", "01"),
+    fold_row(&fi_tt, &fi_why, param_value_only_all(js, "/api/tb-forin", "v", "01"),
              "the for-in walk over a two-element Uint8Array did not yield exactly its keys `0` and `1`");
     for (int i = 0; i < 3; i++)
         fold_row(&lu_tt, &lu_why, param_value_is(js, "/api/tb-lut", "v", lut[i]),
                  "the read of tbLut at location.hash's key did not reach an arm for each element (7, 8) and one "
                  "for none: the partition over a typed array's own keys lost an arm");
-    fold_row(&pr_tt, &pr_why, param_value_only(js, "/api/tb-pre", "v", "10.20.30.40-5.0-3-z-0.0-0"),
+    fold_row(&pr_tt, &pr_why, param_value_only_all(js, "/api/tb-pre", "v", "10.20.30.40-5.0-3-z-0.0-0"),
              "an arm read something other than the baseline before its own writes: the sibling's write to a "
              "shared buffer was left standing by a writer that did not raise the byte entry");
     const char *fk_why = NULL;
