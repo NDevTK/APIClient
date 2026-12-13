@@ -23239,6 +23239,26 @@ typedef struct JSAsyncPost {
     JSValue await_promise;    /* the attach's promise (owned); UNDEFINED for a settle */
     JSAsyncFunctionData *st;  /* AWAIT only: a reference the finish releases */
 } JSAsyncPost;
+/* The call [undefined, the realm's ToBoolean asker (js_tobool_ask_def), v] a sequence holds in its own record's
+   OWN_LIST while it asks §7.1.2 ToBoolean of unknown input; `v` is owned and moves into the list, or is freed on
+   OOM (-1). The sequence dispatches it through do_cont_dispatch with itself as the outer and is re-entered with
+   the Boolean. */
+static int js_tobool_ask_list(JSContext *ctx, JSValue **plist, int *pn, JSValue v)
+{
+    JSValue *l;
+    DCHECK(js_value_is_concolic(v), "a sequence asked ToBoolean of a value it can answer itself");
+    DCHECK(*plist == NULL, "a sequence asked a second ToBoolean with one in flight");
+    DCHECK(JS_IsObject(ctx->tobool_ask), "a realm with no ToBoolean asker ran a sequence that asks one — "
+                                         "JS_AddIntrinsicBaseObjects makes it for every realm");
+    l = js_malloc(ctx, 3 * sizeof(JSValue));
+    if (unlikely(!l)) { JS_FreeValue(ctx, v); return -1; }
+    l[0] = JS_UNDEFINED;
+    l[1] = js_dup(ctx->tobool_ask);
+    l[2] = v;
+    *plist = l; *pn = 3;
+    return 0;
+}
+
 #define CONT_FOROF_UNPACK  46  /* gp_outer = JSForOfUnpack: the for-of / iterator-next protocol TAIL's
                                   IteratorComplete and IteratorValue. Both read the RESULT object, which a
                                   hand-written iterator can make an accessor or a Proxy, and js_forof_deliver ran
@@ -25686,7 +25706,9 @@ static void js_promise_all_clone_fresh(JSContext *ctx, const struct JSPromiseAll
     F(POD, uint8_t, iter_done)        /* the iterator is exhausted: a finalize error does not close it */      \
     F(OWN_VAL, JSValue, fin_arg)      /* the finalize argument, until it moves onto the operand stack */       \
     F(OWN_VAL, JSValue, res_obj)      /* the iterator result whose `done`/`value` reads are out */             \
-    F(POD, uint8_t, res_ph)           /* 0 none, 1 `done` read out, 2 `value` read out */                      \
+    F(POD, uint8_t, res_ph)           /* 0 none, 1 `done` read out, 2 `value` read out, 3 `done` asked */      \
+    F(OWN_LIST, ask_n, ask)           /* res_ph 3's call [this, the realm's ToBoolean asker, `done`] */        \
+    F(POD, int, ask_n)                                                                                         \
     F(OWN_VAL, JSValue, owed_res)     /* a sibling's delivery parked behind its capability (UNINITIALIZED) */  \
     F(POD, uint8_t, owed_entry)       /* PA_OWED_*: the entry a sibling's capability request resumes */        \
     F(OWN_VAL, JSValue, att_promise)  /* the element wrapper the `then` attach is on */                        \
@@ -25818,7 +25840,10 @@ static void js_async_from_sync_clone_fresh(JSContext *ctx, const struct JSAsyncF
     F(POD, uint8_t, close_on_rejection)                                                                        \
     F(OWN_VAL, JSValue, drive_next)   /* the sync record's nextMethod, taken at construction */                \
     F(OWN_VAL, JSValue, res_obj)                                                                               \
-    F(POD, uint8_t, res_ph)           /* 0 none, 1 `done`, 2 `value`, 3 GetMethod of the sync return/throw */  \
+    F(POD, uint8_t, res_ph)           /* 0 none, 1 `done`, 2 `value`, 3 GetMethod of the sync return/throw, */ \
+                                      /* 4 the ToBoolean of an unknown `done` */                               \
+    F(OWN_LIST, ask_n, ask)           /* res_ph 4's call [this, the realm's ToBoolean asker, `done`] */        \
+    F(POD, int, ask_n)                                                                                         \
     F(POD, uint8_t, res_done)                                                                                  \
     F(POD, void *, call_outer)                                                                                 \
     F(POD, uint8_t, call_outer_kind)                                                                           \
@@ -32998,14 +33023,35 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         sp += cfirst1 - cargc1;
                         JUMP(exception);
                     }
-                    if (sk0 == CONT_FOROF_UNPACK) {
-                        /* the for-of tail's ToBoolean ask threw: the tail ends its step as a throwing read does */
+                    if (sk0 == CONT_FOROF_UNPACK || sk0 == CONT_AFS_GET || sk0 == CONT_PROMISE_ALL_GET) {
+                        /* an unpack's ToBoolean ask threw: the unpack ends as its throwing `done` read does */
                         DCHECK(souter0 != NULL && h->orig_cfirst == 0 && h->orig_cargc == 0,
-                               "the for-of tail's ToBoolean ask threw with operands on the frame or no record");
+                               "an unpack's ToBoolean ask threw with operands on the frame or no record");
                         h->outer = NULL; h->outer_kind = CONT_NONE;
                         tramp_step_abrupt_free(ctx, stt);
-                        ret_val = JS_EXCEPTION; ir.cont_st = souter0;
-                        JUMP(do_forof_unpack_step);
+                        if (sk0 == CONT_FOROF_UNPACK) {
+                            ret_val = JS_EXCEPTION; ir.cont_st = souter0;
+                            JUMP(do_forof_unpack_step);
+                        }
+                        if (sk0 == CONT_AFS_GET) {
+                            JSAsyncFromSync *as0 = souter0;
+                            DCHECK(as0->res_ph == 4, "an async-from-sync ask threw while its record asked none");
+                            free_arg_list(ctx, as0->ask, as0->ask_n);
+                            as0->ask = NULL; as0->ask_n = 0;
+                            ir.cont_st = as0;
+                            ret_val = JS_UNINITIALIZED;
+                            JUMP(do_afs_read_throw);
+                        }
+                        {
+                            JSPromiseAll *pa0 = souter0;
+                            DCHECK(pa0->res_ph == 3, "a Promise combinator's ask threw while its record asked none");
+                            free_arg_list(ctx, pa0->ask, pa0->ask_n);
+                            pa0->ask = NULL; pa0->ask_n = 0;
+                            CONT_OWN_CLEAR(ctx, &pa0->res_obj); pa0->res_ph = 0;
+                            ir.cont_st = pa0;
+                            ret_val = JS_UNINITIALIZED;
+                            JUMP(do_promise_all_err_entry);
+                        }
                     }
                     if (sk0 == CONT_ITER_CONSUME || sk0 == CONT_ITER_HELPER
                         || sk0 == CONT_ITER_CLOSE_CALL || sk0 == CONT_ASYNC_FROM_SYNC
@@ -33253,12 +33299,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         ret_val = JS_UNDEFINED;
                         JUMP(do_consume_deliver_iterator);
                     }
-                    if (souter_kind == CONT_FOROF_UNPACK) {
-                        /* the machine WAS the realm's ToBoolean asker, called from the for-of tail's own buffer
-                           (an inner machine), so there are no operands to drop. */
+                    if (souter_kind == CONT_FOROF_UNPACK || souter_kind == CONT_AFS_GET
+                        || souter_kind == CONT_PROMISE_ALL_GET) {
+                        /* the machine WAS the realm's ToBoolean asker, called by an iterator-result unpack from
+                           its record's own buffer (an inner machine), so there are no operands to drop. The
+                           unpack's phase says the Boolean answers its ask. */
                         DCHECK(souter != NULL && cfirst == 0 && cargc == 0,
-                               "the for-of tail's ToBoolean ask completed with operands on the frame or no record");
+                               "an unpack's ToBoolean ask completed with operands on the frame or no record");
                         ret_val = r; ir.cont_st = souter;
+                        if (souter_kind == CONT_AFS_GET) JUMP(do_async_from_sync_step);
+                        if (souter_kind == CONT_PROMISE_ALL_GET) JUMP(do_promise_all_step);
                         JUMP(do_forof_unpack_step);
                     }
                     if (souter_kind == CONT_ITER_CONSUME || souter_kind == CONT_ITER_HELPER
@@ -34504,24 +34554,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 } else if (fu->ph == 1 && js_value_is_concolic(ret_val)) {
                     /* §7.4.4 IteratorComplete's ToBoolean of an unknown `done`: the realm's asker forks the flow
                        and is called from this record's own buffer, so no operand is pushed on the loop's frame. */
-                    DCHECK(JS_IsObject(ctx->tobool_ask), "a realm with no ToBoolean asker ran a for-of tail — "
-                                                         "JS_AddIntrinsicBaseObjects makes it for every realm");
-                    DCHECK(fu->ask == NULL, "the for-of tail asked a second ToBoolean with one in flight");
-                    fu->ask = js_malloc(ctx, 3 * sizeof(JSValue));
-                    if (unlikely(!fu->ask)) {
-                        JS_FreeValue(ctx, ret_val);
+                    int ar = js_tobool_ask_list(ctx, &fu->ask, &fu->ask_n, ret_val);
+                    ret_val = JS_UNDEFINED;
+                    if (unlikely(ar < 0)) {
                         if (fu->mode == FOU_FOROF) { JS_FreeValue(ctx, sp[fu->rfof]); sp[fu->rfof] = JS_UNDEFINED; }
                         ir.cont_st = NULL;
                         js_forof_unpack_free(ctx, fu);
-                        JS_ThrowOutOfMemory(ctx);
                         JUMP(exception);
                     }
-                    fu->ask[0] = JS_UNDEFINED;
-                    fu->ask[1] = js_dup(ctx->tobool_ask);
-                    fu->ask[2] = ret_val;
-                    fu->ask_n = 3;
                     fu->ph = 3;
-                    ret_val = JS_UNDEFINED;
                     ir.cont_st = NULL;
                     ir.call_argv = (JSValueConst *)&fu->ask[2]; ir.call_argc = 1;
                     ir.tramp_first = -2; ir.tramp_is_tail = 0;
@@ -38338,6 +38379,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     ir.gp_op = (st == 9) ? GP_GETOWNPROP : GP_GET; ir.gp_val = JS_UNDEFINED;
                     JUMP(do_getprop_tramp);
                 }
+                if (st == 11) {
+                    /* the ToBoolean of an unknown `done`, held in the record's own buffer; the asker's Boolean
+                       re-enters the step (CONT_PROMISE_ALL_GET) and its throw takes the read throw's path. */
+                    ir.call_argv = (JSValueConst *)&s->ask[2]; ir.call_argc = 1;
+                    ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.cd_outer = s; ir.cd_outer_kind = CONT_PROMISE_ALL_GET;
+                    JUMP(do_cont_dispatch);
+                }
                 if (st == 7) {
                     /* the .next() RESULT's IteratorComplete / IteratorValue. */
                     ir.gp_outer = s; ir.gp_outer_kind = CONT_PROMISE_ALL_GET;
@@ -38638,6 +38687,28 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     ir.gp_obj = s->res_obj; ir.gp_atom = JS_ATOM_done;
                     ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     JUMP(do_getprop_tramp);
+                }
+                if (s->res_ph == 4) {
+                    /* the asker answered the ToBoolean of an unknown `done` (its throw is routed to the read
+                       throw's rejection): `giter` is the Boolean */
+                    free_arg_list(ctx, s->ask, s->ask_n);
+                    s->ask = NULL; s->ask_n = 0;
+                    s->res_ph = 1;
+                } else if (s->res_ph == 1 && js_value_is_concolic(giter)) {
+                    /* §7.4.4 IteratorComplete's ToBoolean of an unknown `done`: the realm's asker forks the flow,
+                       called from this record's own buffer. */
+                    if (unlikely(js_tobool_ask_list(ctx, &s->ask, &s->ask_n, giter) < 0)) {
+                        ir.cont_st = s;
+                        ret_val = JS_UNINITIALIZED;
+                        JUMP(do_afs_read_throw);   /* releases the result it was unpacking, then rejects */
+                    }
+                    s->res_ph = 4;
+                    ret_val = JS_UNDEFINED;
+                    ir.cont_st = NULL;
+                    ir.call_argv = (JSValueConst *)&s->ask[2]; ir.call_argc = 1;
+                    ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.cd_outer = s; ir.cd_outer_kind = CONT_AFS_GET;
+                    JUMP(do_cont_dispatch);
                 }
                 if (s->res_ph == 1) {
                     s->res_done = JS_ToBoolFree(ctx, giter) ? 1 : 0;
@@ -76827,16 +76898,7 @@ static const JSTrampStepDef js_tobool_ask_def = {
    `ask`, and the machine is re-entered with the Boolean as `res`. */
 static int js_iter_consume_ask(JSContext *ctx, JSIterConsume *s, JSValue v)
 {
-    DCHECK(js_value_is_concolic(v), "the consume machine asked ToBoolean of a value it can answer itself");
-    DCHECK(s->ask == NULL, "the consume machine asked a second ToBoolean with one in flight");
-    DCHECK(JS_IsObject(ctx->tobool_ask), "a realm with no ToBoolean asker ran a consume machine — "
-                                         "JS_AddIntrinsicBaseObjects makes it for every realm");
-    s->ask = js_malloc(ctx, 3 * sizeof(JSValue));
-    if (unlikely(!s->ask)) { JS_FreeValue(ctx, v); return -1; }
-    s->ask[0] = JS_UNDEFINED;
-    s->ask[1] = js_dup(ctx->tobool_ask);
-    s->ask[2] = v;
-    s->ask_n = 3;
+    if (js_tobool_ask_list(ctx, &s->ask, &s->ask_n, v) < 0) return -1;
     return 8;
 }
 
@@ -95758,6 +95820,21 @@ static int js_promise_all_step(JSContext *ctx, JSPromiseAll *s, JSValue res)
         CONT_OWN_MOVE(&s->res_obj, res);
         s->res_ph = 1;
         return 7;
+    }
+    if (s->res_ph == 3) {
+        /* the asker answered the ToBoolean of an unknown `done` (its throw is routed to the error entry) */
+        DCHECK(!JS_IsException(res), "a Promise combinator's ToBoolean ask threw into the step, not the error entry");
+        free_arg_list(ctx, s->ask, s->ask_n);
+        s->ask = NULL; s->ask_n = 0;
+        s->res_ph = 1;
+    } else if (s->res_ph == 1 && js_value_is_concolic(res)) {
+        /* §7.4.4 IteratorComplete's ToBoolean of an unknown `done`: code 11 calls the realm's asker from `ask` */
+        if (js_tobool_ask_list(ctx, &s->ask, &s->ask_n, res) < 0) {
+            CONT_OWN_CLEAR(ctx, &s->res_obj); s->res_ph = 0;
+            return -1;
+        }
+        s->res_ph = 3;
+        return 11;
     }
     if (s->res_ph == 1) {
         done = JS_ToBoolFree(ctx, res);
