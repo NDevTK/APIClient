@@ -8,8 +8,8 @@
 // Chrome is pointed at on the first host), `wait` (milliseconds Chrome runs) and reply({ method, authority, path })
 // answering { status, headers: [[name, value]], body }.
 //
-//   node testing/wire_capture.mjs <port> <out.jsonl> [cert-dir]   (a self-signed certificate for wire.test, kept in
-//                                                                 cert-dir when one is named)
+//   node testing/wire_capture.mjs <port> <out.jsonl> [cert-dir] [--site <module>]   (a self-signed certificate for
+//                                                                 wire.test, kept in cert-dir when one is named)
 //   node testing/wire_capture.mjs --chrome <chrome binary> <out.jsonl> <port> [--site <module>]
 //                                                                 (Chrome's own navigation, captured)
 //   node testing/wire_capture.mjs (--compare | --compare-hellos) <a.jsonl> <b.jsonl>   (all facts, or hellos only)
@@ -196,20 +196,38 @@ function hpackLiteral(name, value) {
   return Buffer.concat([Buffer.from([0x00, ...hpackIntEncode(n.length, 7, 0)]), n, Buffer.from(hpackIntEncode(v.length, 7, 0)), v]);
 }
 // One reply on `stream`: a HEADERS frame carrying :status and the module's fields, then the body in DATA frames no
-// larger than the default SETTINGS_MAX_FRAME_SIZE (RFC 9113 §6.5.2), the last one ending the stream.
-function h2Reply(tls, stream, r) {
+// larger than the default SETTINGS_MAX_FRAME_SIZE (RFC 9113 §6.5.2), the last one ending the stream. The body
+// is queued on `fc` and sent as the client's flow-control windows allow.
+function h2Reply(tls, fc, stream, r) {
   const block = Buffer.concat([hpackLiteral(':status', r.status), ...r.headers.map(([n, v]) => hpackLiteral(n.toLowerCase(), v))]);
   const body = Buffer.from(r.body || '', 'utf8');
   tls.write(Buffer.concat([frameHeader(block.length, 1, body.length ? 4 : 5, stream), block]));
-  for (let o = 0; o < body.length; o += 16384) {
-    const part = body.subarray(o, o + 16384);
-    tls.write(Buffer.concat([frameHeader(part.length, 0, o + 16384 >= body.length ? 1 : 0, stream), part]));
+  if (body.length) { fc.queue.set(stream, { body, sent: 0 }); pumpH2(tls, fc); }
+}
+
+// RFC 9113 §6.9.1 The Flow-Control Window: DATA is sent while both the stream's and the connection's send
+// windows are positive. A stream's window starts at the client's SETTINGS_INITIAL_WINDOW_SIZE (§6.9.2 Initial
+// Flow-Control Window Size), the connection's at 65,535, and the client's WINDOW_UPDATE frames grow them.
+function pumpH2(tls, fc) {
+  for (const [stream, q] of fc.queue) {
+    if (!fc.windows.has(stream)) fc.windows.set(stream, fc.initial);
+    while (q.sent < q.body.length) {
+      const n = Math.min(16384, q.body.length - q.sent, fc.windows.get(stream), fc.connection);
+      if (n <= 0) break;
+      const part = q.body.subarray(q.sent, q.sent + n);
+      q.sent += n; fc.connection -= n; fc.windows.set(stream, fc.windows.get(stream) - n); fc.connSent += n;
+      tls.write(Buffer.concat([frameHeader(n, 0, q.sent === q.body.length ? 1 : 0, stream), part]));
+    }
+    if (q.sent === q.body.length) fc.queue.delete(stream);
   }
 }
 
 function serveH2(tls, conn, flush) {
   const hpack = new HpackDecoder();
   let buf = Buffer.alloc(0), prefaced = false, block = null;
+  // The server's send windows, and each stream's reply, which waits for the request's last frame so that a client
+  // sending a body is never answered mid-request.
+  const fc = { initial: 65535, connection: 65535, connSent: 0, windows: new Map(), queue: new Map(), held: new Map() };
   conn.h2 = { frames: [] };
   tls.write(frameHeader(0, 4, 0, 0));
   tls.on('data', (d) => {
@@ -225,10 +243,21 @@ function serveH2(tls, conn, flush) {
       const f = { type: FRAME_NAMES[type] || type, flags, stream };
       if (type === 4) {
         f.settings = [];
-        for (let i = 0; i + 6 <= p.length; i += 6) f.settings.push([SETTING_NAMES[p.readUInt16BE(i)] || named(p.readUInt16BE(i)), p.readUInt32BE(i + 2)]);
+        for (let i = 0; i + 6 <= p.length; i += 6) {
+          const id = p.readUInt16BE(i), v = p.readUInt32BE(i + 2);
+          f.settings.push([SETTING_NAMES[id] || named(id), v]);
+          if (id === 4) { for (const [s, w] of fc.windows) fc.windows.set(s, w + v - fc.initial); fc.initial = v; }
+        }
         if (!(flags & 1)) tls.write(frameHeader(0, 4, 1, 0));
       } else if (type === 8) {
+        // The increment, and how many DATA bytes this server had sent on the stream (on the connection, for
+        // stream 0) when it arrived.
         f.increment = p.readUInt32BE(0) & 0x7fffffff;
+        if (stream === 0) { f.sent = fc.connSent; fc.connection += f.increment; } else {
+          const q = fc.queue.get(stream);
+          f.sent = q ? q.sent : null;
+          fc.windows.set(stream, (fc.windows.has(stream) ? fc.windows.get(stream) : fc.initial) + f.increment);
+        }
       } else if (type === 2) {
         f.priority = { exclusive: !!(p[0] & 0x80), dependency: p.readUInt32BE(0) & 0x7fffffff, weight: p[4] + 1 };
       } else if (type === 1 || type === 9) {
@@ -237,12 +266,26 @@ function serveH2(tls, conn, flush) {
         if (type === 1 && (flags & 0x20)) {
           f.priority = { exclusive: !!(p[o] & 0x80), dependency: p.readUInt32BE(o) & 0x7fffffff, weight: p[o + 4] + 1 }; o += 5;
         }
-        block = Buffer.concat([block || Buffer.alloc(0), p.subarray(o, p.length - pad)]);
+        if (type === 1) block = { stream, ends: !!(flags & 0x01), bytes: Buffer.alloc(0) };
+        block.bytes = Buffer.concat([block.bytes, p.subarray(o, p.length - pad)]);
         if (flags & 0x04) {
-          f.fields = hpack.block(block); block = null;
+          f.fields = hpack.block(block.bytes);
           const pseudo = Object.fromEntries(f.fields.filter(([n]) => n.startsWith(':')));
-          h2Reply(tls, stream, siteReply(pseudo[':method'], pseudo[':authority'], pseudo[':path']));
+          const s = block.stream;
+          const r = () => h2Reply(tls, fc, s, siteReply(pseudo[':method'], pseudo[':authority'], pseudo[':path']));
+          if (block.ends) r(); else fc.held.set(s, r);
+          block = null;
         }
+      } else if (type === 0) {
+        // RFC 9113 §6.1 DATA: the request body's frame sizes are recorded, and the bytes are returned to the
+        // client's windows at once, so the client's sending is paced by its own scheduling alone.
+        f.length = len;
+        if (len) {
+          const wu = Buffer.alloc(4); wu.writeUInt32BE(len);
+          tls.write(Buffer.concat([frameHeader(4, 8, 0, 0), wu]));
+          if (!(flags & 1)) tls.write(Buffer.concat([frameHeader(4, 8, 0, stream), wu]));
+        }
+        if (flags & 1) { const h = fc.held.get(stream); fc.held.delete(stream); if (h) h(); }
       } else if (type === 6) {
         if (!(flags & 1)) tls.write(Buffer.concat([frameHeader(8, 6, 1, 0), p]));
       } else if (type === 7) {
@@ -253,6 +296,7 @@ function serveH2(tls, conn, flush) {
         f.length = len;
       }
       conn.h2.frames.push(f);
+      pumpH2(tls, fc);
       flush();
     }
   });
@@ -365,7 +409,7 @@ function likeForLike(x, y) {
 function transport(c) {
   const first = c.h2 ? c.h2.frames.findIndex((f) => f.fields) : -1;
   return { ...hello(c), alpn: c.alpn, tls: c.tls_version, cipher: c.cipher,
-           h2_preamble: first >= 0 ? JSON.stringify(c.h2.frames.slice(0, first)) : 'h1' };
+           h2_preamble: first >= 0 ? JSON.stringify(c.h2.frames.slice(0, first).map(({ sent, ...f }) => f)) : 'h1' };
 }
 
 // The keys on which two transport shapes differ; extensions as the entries each side lacks.
@@ -486,13 +530,15 @@ async function captureChrome(chrome, out, port) {
   process.exit(0);
 }
 
-if (process.argv[2] === '--compare' || process.argv[2] === '--compare-hellos') {
-  const d = (process.argv[2] === '--compare' ? compare : compareHellos)(process.argv[3], process.argv[4]);
+const argv = process.argv.slice(2);
+const siteAt = argv.indexOf('--site');
+if (siteAt >= 0) SITE = await import(pathToFileURL(resolve(argv.splice(siteAt, 2)[1])).href);
+if (argv[0] === '--compare' || argv[0] === '--compare-hellos') {
+  const d = (argv[0] === '--compare' ? compare : compareHellos)(argv[1], argv[2]);
   for (const l of d) console.log(l);
   console.log(`${d.length - 1} differences`);
-} else if (process.argv[2] === '--chrome') {
-  if (process.argv[6] === '--site') SITE = await import(pathToFileURL(resolve(process.argv[7])).href);
-  await captureChrome(process.argv[3], process.argv[4], Number(process.argv[5]));
+} else if (argv[0] === '--chrome') {
+  await captureChrome(argv[1], argv[2], Number(argv[3]));
 } else {
-  serve(Number(process.argv[2]), process.argv[3], process.argv[4]);
+  serve(Number(argv[0]), argv[1], argv[2]);
 }
