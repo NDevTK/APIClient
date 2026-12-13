@@ -51818,7 +51818,12 @@ static void fg_act_root(FGWriter *w, FGBuf *out, void *a)
    branded host object (fg_class_is_brand) is its class and its properties, and a Promise or a promise resolving
    function writes its record first (fg_promise, fg_resolver), a Map or Set its records (fg_map), an ArrayBuffer
    its slots and bytes (fg_abuf). A host's object for a named thing (FG_HOST) is its prototype and properties,
-   the thing itself named in the cross-session header. A weak key or target has no writer yet. */
+   the thing itself named in the cross-session header. A weak key or target has no writer yet.
+   Named residual. Not covered: an object's creation name (u.object's, u.array's and u.tail's site and ordinal,
+   a namespace object's def_name), which a closure and a C function carry; a shell is allocated at host time, so
+   a rebuilt object names nothing. Next diff builds: each class's name written beside its body and read into the
+   shell, as fg_cfunc does. Absence shows as: a question over a rebuilt object keyed apart from its recording,
+   or keyless, after a cold resume. */
 static void fg_body(FGWriter *w, FGBuf *out, uint32_t id)
 {
     JSObject *p = w->order[id];
