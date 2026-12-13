@@ -3104,6 +3104,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/bigintunk.h"
 #include "fixture/dateparsecoerce.h"
 #include "fixture/capstackproxy.h"
+#include "fixture/errorstack.h"
 #include "fixture/rxmodule.h"
 #include "fixture/rxmodstatic.h"
 #include "fixture/rxliteral.h"
@@ -4214,6 +4215,7 @@ TF_DOCS[] = {
     { "bigintunk", HTML_BIGINTUNK },
     { "dateparsecoerce", HTML_DATEPARSECOERCE },
     { "capstackproxy", HTML_CAPSTACKPROXY },
+    { "errorstack", HTML_ERRORSTACK },
     { "rxmodule", HTML_RXMODULE },
     { "rxmodstatic", HTML_RXMODSTATIC },
     { "rxliteral", HTML_RXLITERAL },
@@ -32162,6 +32164,34 @@ TF_UNIT void probes_capstackproxy(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `errorstack` document (fixture/errorstack.h), each Chrome for Testing 155.0.8059.84's answer to
+   the same script (headless, fresh profile): the two statics' shapes, when the hook is read, how the limit is
+   read, and that a thrown non-Error has no stack. */
+TF_UNIT void probes_errorstack(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *url, *want, *why; } want[] = {
+        { "es-desc", "/api/es-desc", "10-true-true-true-absent",
+          "Error.stackTraceLimit is not a writable, enumerable, configurable data property holding 10, or "
+          "Error.prepareStackTrace exists before a page assigns it" },
+        { "es-hook", "/api/es-hook", "LATE-B",
+          "the stack accessor did not run the hook installed when the stack was first read" },
+        { "es-getter", "/api/es-getter", "0-1-1",
+          "an Error.prepareStackTrace getter did not run once, at the first stack read and not at construction" },
+        { "es-limit", "/api/es-limit", "u.1.u0.u.0.0.0.1",
+          "Error.stackTraceLimit was not read as a data property along %Error%'s chain, capturing no stack for a "
+          "non-Number and calling no getter" },
+        { "es-prim", "/api/es-prim", "undefined-false", "a thrown non-Error answered a stack" },
+    };
+    Probe rows[COUNTOF(want)];
+
+    for (size_t i = 0; i < COUNTOF(want); i++) {
+        const char *why = NULL; int tt = 1;
+
+        fold_row(&tt, &why, param_value_is(js, want[i].url, "v", want[i].want), want[i].why);
+        rows[i] = (Probe){ want[i].row, tt, want[i].url, SESS_EXPLORE, why };
+    }
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `rxmodule` document (fixture/rxmodule.h): the imported module's literal program matches, and
    its compile rested inside the module source's parse. The document runs no RegExp constructor or compile, so
    every rest it counts is the literal's. */
@@ -42309,6 +42339,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_bigintunk);
     PROBES_DOC(probes_dateparsecoerce);
     PROBES_DOC(probes_capstackproxy);
+    PROBES_DOC(probes_errorstack);
     PROBES_DOC(probes_rxmodule);
     PROBES_DOC(probes_rxmodstatic);
     PROBES_DOC(probes_rxliteral);

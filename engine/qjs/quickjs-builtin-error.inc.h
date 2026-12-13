@@ -381,16 +381,36 @@ static bool js_error_stack_formatting(void)
 
 /* `Error.prototype.stack` IS NOT ECMASCRIPT — it is V8's stack-trace API, and its steps are that API's, so
    they are cited by their documented names rather than by a clause number that does not exist. The read either
-   answers a string the capture already formatted, or CALLS the page's `Error.prepareStackTrace(error,
-   callsites)` and memoizes what it returns; the call is the one thing that reaches the page, and it is the
-   stage this machine parks at. */
+   answers a string the capture already formatted, or reads `Error.prepareStackTrace` with an ordinary [[Get]]
+   and CALLS it as `prepareStackTrace(error, callsites)`, memoizing what it returns. V8 reads the hook when the
+   stack is first read, not when the error is built: Chrome 155 runs a hook installed after construction, the
+   one installed last, and calls a getter there once, at the first read. */
 #define ESTACK_STAGES(X) \
     X(ESTACK_READ,    "V8 stack-trace API: read the Error's captured stack — a formatted string is the answer, " \
-                      "and a pending [prepareStackTrace, callsites] pair becomes the call below") \
+                      "and a parked CallSite array is formatted below") \
+    X(ESTACK_GET,     "V8 stack-trace API: Get(%Error%, \"prepareStackTrace\"), the hook the formatting runs") \
     X(ESTACK_PREPARE, "V8 stack-trace API: Error.prepareStackTrace(error, structuredStackTrace), whose result " \
                       "is memoized onto the Error")
 enum { ESTACK_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_error_get_stack_steps[] = { ESTACK_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+/* Formats `p`'s parked CallSite array the default way into s->result, memoized when `memoize`: with no hook
+   installed nothing about that answer can change, while a read inside a running hook leaves the trace parked so
+   a later read outside it still runs the hook. */
+static int js_error_get_stack_default(JSContext *ctx, JSErrGetStack *s, JSObject *p, bool memoize)
+{
+    s->result = js_callsite_array_render(ctx, p->u.object_data);
+    if (JS_IsException(s->result))
+        return -1;
+    if (memoize) {
+        /* forced-exec: a memoisation is a shared-state write — one flow reading `err.stack` fixed the formatted
+           value for every sibling. */
+        cow_capture_obj(ctx, p);
+        JS_FreeValue(ctx, p->u.object_data);
+        p->u.object_data = js_dup(s->result);
+    }
+    return 0;
+}
 
 static int js_error_get_stack_step(JSContext *ctx, void *st, JSValue cb_result,
                                    JSValue **out_cb, int *out_argc)
@@ -401,7 +421,7 @@ static int js_error_get_stack_step(JSContext *ctx, void *st, JSValue cb_result,
     if (s->hdr.stage == ESTACK_READ) {
         JSValue d;
         JS_FreeValue(ctx, cb_result);
-        s->hdr.stage = ESTACK_PREPARE;
+        cb_result = JS_UNDEFINED;
         s->result = JS_UNDEFINED;
         s->cb[0] = JS_UNDEFINED; s->cb[1] = JS_UNDEFINED;
         s->cb[2] = JS_UNDEFINED; s->cb[3] = JS_UNDEFINED;
@@ -415,53 +435,53 @@ static int js_error_get_stack_step(JSContext *ctx, void *st, JSValue cb_result,
         d = p->u.object_data;
         if (!js_error_stack_is_pending(d)) {
             DCHECK(JS_IsUndefined(d) || JS_IsString(d) || JS_IsNull(d),
-                   "an Error's u.object_data is neither a formatted stack nor the pending prepare pair — "
+                   "an Error's u.object_data is neither a formatted stack nor the parked CallSite array — "
                    "something other than build_backtrace wrote it");
             s->result = js_dup(d);
             return 0;
         }
-        /* [prepare, callsites] -> prepare.call(Error, error, callsites). The pair's own elements are taken
-           into the request buffer so the memoizing write below cannot free them out from under the call. */
-        s->cb[0] = js_dup(ctx->error_ctor);           /* `this` */
-        s->cb[1] = js_error_stack_pair_get(d, 0);    /* the callee: prepareStackTrace */
-        s->cb[2] = js_dup(s->hdr.this_val);
-        s->cb[3] = js_error_stack_pair_get(d, 1);
-        /* THE DEFAULT RENDERING IS THE OTHER HALF OF THIS ONE OPERATION, not a case the CAPTURE decided.
-           build_backtrace used to render it, which is what made building an error reach the string builder and
-           through it every throw; it parks the frames now and the choice is made here, where it is a read of
-           the value the capture recorded. Two ways to reach it, and they differ:
-           `prepare` is not callable — nobody installed a hook, or installed something that is not a function —
-           so 20.5's own formatting applies, and it MEMOIZES like the hook's answer because nothing about it
-           can change.
-           Or a hook IS installed and is already running on this flow: V8 returns the default while
+        /* A hook already running on this flow reads the default: V8 answers it while
            Isolate::formatting_stack_trace is set, the documented contract mjsunit's own formatter is built on
-           (it ends with `catch (e) {}; return error.stack;`). That one does NOT memoize — the pending pair
-           stays, so a later read from outside the hook still runs the hook. */
-        if (!JS_IsFunction(ctx, s->cb[1]) || js_error_stack_formatting()) {
-            bool memoize = !JS_IsFunction(ctx, s->cb[1]);
-            s->result = js_callsite_array_render(ctx, s->cb[3]);
-            if (JS_IsException(s->result))
-                return -1;
-            if (memoize) {
-                /* forced-exec: a MEMOISATION is a shared-state write — one flow reading `err.stack` fixed the
-                   formatted value for every sibling. */
-                cow_capture_obj(ctx, p);
-                JS_FreeValue(ctx, p->u.object_data);
-                p->u.object_data = js_dup(s->result);
-            }
-            return 0;
+           (it ends with `catch (e) {}; return error.stack;`). */
+        if (js_error_stack_formatting())
+            return js_error_get_stack_default(ctx, s, p, false);
+        s->hdr.stage = ESTACK_GET;
+    }
+    if (s->hdr.stage == ESTACK_GET) {
+        JSValue prepare;
+        int r = step_getprop_run(ctx, &s->hdr, ctx->error_ctor, JS_ATOM_prepareStackTrace, cb_result, &prepare,
+                                 out_cb, out_argc);
+
+        if (r) return r < 0 ? -1 : r;
+        p = JS_VALUE_GET_OBJ(s->hdr.this_val);
+        /* A getter is the page's code, and a read of this error's stack inside it formats nothing, since this
+           machine is on the chain (js_error_stack_formatting); the trace is still parked. */
+        DCHECK(js_error_stack_is_pending(p->u.object_data),
+               "an Error's parked trace was formatted while its own accessor was reading Error.prepareStackTrace");
+        if (!JS_IsFunction(ctx, prepare)) {
+            JS_FreeValue(ctx, prepare);
+            return js_error_get_stack_default(ctx, s, p, true);
         }
+        s->cb[0] = js_dup(ctx->error_ctor);          /* `this` */
+        s->cb[1] = prepare;                          /* the callee */
+        s->cb[2] = js_dup(s->hdr.this_val);
+        s->cb[3] = js_error_stack_sites_copy(ctx, p->u.object_data);
+        if (JS_IsException(s->cb[3])) {
+            s->cb[3] = JS_UNDEFINED;
+            return -1;
+        }
+        s->hdr.stage = ESTACK_PREPARE;
         *out_cb = s->cb; *out_argc = 2;
         return 3;
     }
     DCHECK(s->hdr.stage == ESTACK_PREPARE, "the Error stack accessor resumed in an unknown stage");
-    /* the hook's THROW propagates out of the accessor, exactly as any getter's does. build_backtrace used to
-       swallow it because it ran under a live exception; there is no exception here to protect. */
+    /* the hook's THROW propagates out of the accessor, exactly as any getter's does, and leaves the trace parked. */
     if (JS_IsException(cb_result))
         return -1;
     p = JS_VALUE_GET_OBJ(s->hdr.this_val);
     DCHECK(p->class_id == JS_CLASS_ERROR && js_error_stack_is_pending(p->u.object_data),
-           "the Error whose stack was being formatted stopped being one mid-call");
+           "the Error whose stack was being formatted stopped being one mid-call, or a read inside its hook "
+           "memoized — a read there answers the default and leaves the trace parked");
     cow_capture_obj(ctx, p);                      /* forced-exec: the memoisation is a shared-state write */
     JS_FreeValue(ctx, p->u.object_data);
     p->u.object_data = cb_result;                 /* memoized: the hook runs once per error */
@@ -513,45 +533,6 @@ static JSValue js_error_isError(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
     return js_bool(JS_IsError(argv[0]));
-}
-
-static JSValue js_error_get_stackTraceLimit(JSContext *ctx, JSValueConst this_val)
-{
-    JSValue val;
-
-    val = JS_ToObject(ctx, this_val);
-    if (JS_IsException(val))
-        return val;
-    JS_FreeValue(ctx, val);
-    return js_dup(ctx->error_stack_trace_limit);
-}
-
-static JSValue js_error_set_stackTraceLimit(JSContext *ctx, JSValueConst this_val, JSValueConst value)
-{
-    if (JS_IsUndefined(this_val) || JS_IsNull(this_val))
-        return JS_ThrowTypeErrorNotAnObject(ctx);
-    ctx->error_stack_trace_limit = js_dup(value);
-    return JS_UNDEFINED;
-}
-
-static JSValue js_error_get_prepareStackTrace(JSContext *ctx, JSValueConst this_val)
-{
-    JSValue val;
-
-    val = JS_ToObject(ctx, this_val);
-    if (JS_IsException(val))
-        return val;
-    JS_FreeValue(ctx, val);
-    return js_dup(ctx->error_prepare_stack);
-}
-
-static JSValue js_error_set_prepareStackTrace(JSContext *ctx, JSValueConst this_val, JSValueConst value)
-{
-    if (JS_IsUndefined(this_val) || JS_IsNull(this_val))
-        return JS_ThrowTypeErrorNotAnObject(ctx);
-    JS_FreeValue(ctx, ctx->error_prepare_stack);
-    ctx->error_prepare_stack = js_dup(value);
-    return JS_UNDEFINED;
 }
 
 /* proposal-error-capturestacktrace §20.5.2.1 Error.captureStackTrace ( O [ , limit ] ), under its data-property
@@ -623,7 +604,8 @@ static JSValue js_error_capture_fini(JSContext *ctx, void *st, bool take_result)
 static const JSCFunctionListEntry js_error_funcs[] = {
     JS_CFUNC_DEF("isError", 1, js_error_isError ),
     JS_CFUNC_STEP_DEF("captureStackTrace", 2, STEPDEF_ERROR_CAPTURE ),
-    JS_CGETSET_DEF("stackTraceLimit", js_error_get_stackTraceLimit, js_error_set_stackTraceLimit ),
-    JS_CGETSET_DEF("prepareStackTrace", js_error_get_prepareStackTrace, js_error_set_prepareStackTrace ),
+    /* V8's data property, writable, enumerable and configurable as Chrome 155 reports it. prepareStackTrace is
+       absent until a page assigns it. Both are ordinary properties, so a flow's write is captured like any other. */
+    JS_PROP_INT32_DEF("stackTraceLimit", 10, JS_PROP_C_W_E ),
 };
 

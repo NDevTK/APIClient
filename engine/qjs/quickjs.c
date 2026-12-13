@@ -1150,8 +1150,6 @@ struct JSContext {
        when idle. */
     void *pending_gp_unwind;
     uint8_t pending_gp_unwind_kind;
-    JSValue error_prepare_stack;
-    JSValue error_stack_trace_limit;
     JSValue iterator_ctor;
     JSValue iterator_ctor_getset;
     JSValue async_iterator_proto;
@@ -5656,8 +5654,6 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     ctx->module_load_pending_name = JS_UNDEFINED;
     ctx->pending_gp_unwind = NULL;
     ctx->pending_gp_unwind_kind = 0;   /* CONT_NONE */
-    ctx->error_prepare_stack = JS_UNDEFINED;
-    ctx->error_stack_trace_limit = js_int32(10);
     ctx->compile_strings_check = JS_UNDEFINED;
     init_list_head(&ctx->loaded_modules);
 
@@ -5886,8 +5882,6 @@ static void JS_MarkContext(JSRuntime *rt, JSContext *ctx,
     JS_MarkValue(rt, ctx->error_ctor, mark_func);
     for (i = 0; i < 3; i++) JS_MarkValue(rt, ctx->wasm_error_ctor[i], mark_func);
     JS_MarkValue(rt, ctx->oom_error, mark_func);
-    JS_MarkValue(rt, ctx->error_prepare_stack, mark_func);
-    JS_MarkValue(rt, ctx->error_stack_trace_limit, mark_func);
     for(i = 0; i < rt->class_count; i++) {
         JS_MarkValue(rt, ctx->class_proto[i], mark_func);
         JS_MarkValue(rt, ctx->class_ctor[i], mark_func);
@@ -5998,8 +5992,6 @@ static void js_context_release_refs(JSRuntime *rt, JSContext *ctx)
     while (ctx->pending_close_n > 0)   /* normally empty (drained at the exception label); free defensively */
         JS_FreeValue(ctx, ctx->pending_close_iters[--ctx->pending_close_n]);
     JS_FreeValue(ctx, ctx->oom_error);
-    JS_FreeValue(ctx, ctx->error_prepare_stack);
-    JS_FreeValue(ctx, ctx->error_stack_trace_limit);
     for(i = 0; i < rt->class_count; i++) {
         JS_FreeValue(ctx, ctx->class_proto[i]);
         JS_FreeValue(ctx, ctx->class_ctor[i]);
@@ -12981,18 +12973,17 @@ JSValue JS_Throw(JSContext *ctx, JSValue obj)
 
 /* return the pending exception (cannot be called twice). */
 static bool js_error_stack_is_pending(JSValueConst v);
-/* Element `i` of the pending pair [prepareStackTrace, callsites] build_backtrace parks in an Error's
-   u.object_data. The engine made that array with exactly two elements and it has no JS exposure, so the element
-   is read out of its own storage: a [[Get]] here would put every throw's trace capture on the property walk. */
-static JSValue js_error_stack_pair_get(JSValueConst pair, uint32_t i)
+/* A fresh Array of the CallSites build_backtrace parked in an Error's u.object_data, for the page's
+   Error.prepareStackTrace: the parked array has no JS exposure, so a hook that edits what it is handed changes no
+   later rendering. Its elements are read out of the engine's own fast array, never by a [[Get]]. Owned. */
+static JSValue js_error_stack_sites_copy(JSContext *ctx, JSValueConst sites)
 {
     JSObject *p;
 
-    DCHECK(js_error_stack_is_pending(pair), "a pending stack pair's element was read off something else");
-    p = JS_VALUE_GET_OBJ(pair);
-    DCHECK(p->fast_array && p->u.array.count == 2 && i < 2,
-           "the pending stack pair is not the two-element fast array build_backtrace made");
-    return js_dup(p->u.array.u.values[i]);
+    DCHECK(js_error_stack_is_pending(sites), "a parked CallSite array was copied off something else");
+    p = JS_VALUE_GET_OBJ(sites);
+    DCHECK(p->fast_array, "the parked CallSite array is not the fast array build_backtrace made");
+    return js_create_array(ctx, p->u.array.count, p->u.array.u.values);
 }
 
 /* THE NAME OF THE RECEIVER'S TYPE, read WITHOUT running a line of the page's code — the same discipline
@@ -13210,56 +13201,27 @@ static JSValue js_callsite_data_render(JSContext *ctx, const JSCallSiteData *csd
     return r;
 }
 
-/* The same text, from the CallSite OBJECTS a pending trace holds. The accessor renders from these because by
-   then the records belong to the objects; the rendering is the one above, not a second copy.
-
-   THE ELEMENTS ARE READ OUT OF THE ENGINE'S OWN ELEMENT STORAGE, NEVER THROUGH [[Get]], AND THE ARRAY IS PAGE
-   DATA RATHER THAN THE ENGINE'S OWN RECORD — the second half is what makes the first half necessary, and it
-   was not true when this was written. build_backtrace parks [prepare, callsites] and the ACCESSOR hands the
-   callsites array to `Error.prepareStackTrace(error, structuredStackTrace)`, so the page holds it; and a hook
-   that THROWS leaves the pair pending (the memoising write is on the normal-return arm), so the very same
-   array comes back here on the next read and on every host diagnostic taken of that error afterwards. Two
-   measured shapes, both of which aborted the engine on ordinary page data:
-     - `Object.defineProperty(frames, 0, {get(){}})` made the element read an accessor, and
-       `JS_GetPropertyUint32` reached JS_GetPropertyInternal's getter DFAIL — a host diagnostic running the
-       page's code, which is the one thing a diagnostic must not do;
-     - `frames[0] = 1` left the array dense with a non-CallSite in it, and the DCHECK that stood here fired.
-       That assert claimed "only build_backtrace fills that array"; the page fills it too, so it was asserting
-       an invariant page data can break, which is not a should-never-happen at all. It is deleted, not
-       softened: a slot that is not a CallSite is SKIPPED, because what a diagnostic owes is the frames it can
-       still read and never an abort decided by the document it is describing.
-   Reading `u.array` directly closes both at once — the dense storage is the engine's own, a shape read reaches
-   no accessor and no Proxy trap, and an array the page has converted away from that representation simply has
-   no frames this function can read (`n` stays 0 and the render is the empty string, which is what a trace of
-   no frames renders to anyway — one path, no special case). V8 formats its default stack from its internal
-   frame array for the same reason, so a page mutating the structured array does not change it there either.
-   RESIDUAL — the code is right and narrower than V8, and here is exactly how much. A page that converts the
-   array out of the fast representation (`delete frames[0]`, a non-index own property, an index define) keeps
-   its CallSites as ordinary own data slots, and V8's default rendering is unaffected because V8 never reads
-   the structured array at all: it holds the frames privately and materializes that array only for the hook.
-   This renders "" for such an error instead. THE NEXT DIFF IS THE V8 SHAPE, not an own-index walk that would
-   only re-derive the same list one atom at a time: the pending pair holds the CallSite objects because the
-   HOOK needs them as a JS array, so what it should park is the frames in a form the page cannot reach, with
-   the accessor building the array at the moment it calls `prepareStackTrace`. ITS ABSENCE SHOWS as an error
-   whose `.stack` is empty after a hook that mutated the shape of the array it was handed, and as a host
-   diagnostic naming no throw site for that same error while the frames are still sitting on the object. */
+/* The same text, from the CallSite objects an Error's parked trace holds (build_backtrace). That array has no JS
+   exposure: the accessor hands Error.prepareStackTrace a copy (js_error_stack_sites_copy), as V8 materializes
+   the structured trace only for the hook. So the array and its elements are the engine's own, read out of its
+   dense storage with no [[Get]], and a hook that edits what it was handed changes no later rendering. */
 static JSValue js_callsite_array_render(JSContext *ctx, JSValueConst arr)
 {
     DynBuf dbuf;
     JSValue r;
-    JSObject *p = NULL;
-    uint32_t k, n = 0;
+    JSObject *p;
+    uint32_t k;
 
-    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(arr))) {
-        p = JS_VALUE_GET_OBJ(arr);
-        if (p->class_id == JS_CLASS_ARRAY && p->fast_array)
-            n = p->u.array.count;
-    }
+    DCHECK(js_error_stack_is_pending(arr) && JS_VALUE_GET_OBJ(arr)->fast_array,
+           "a trace was rendered from something other than the dense CallSite array build_backtrace parked");
+    p = JS_VALUE_GET_OBJ(arr);
     js_dbuf_init(ctx, &dbuf);
-    for (k = 0; k < n; k++) {
+    for (k = 0; k < p->u.array.count; k++) {
         const JSCallSiteData *csd = JS_GetOpaque(p->u.array.u.values[k], JS_CLASS_CALL_SITE);
-        if (csd)
-            js_callsite_data_line(ctx, &dbuf, csd);
+
+        DCHECK(csd != NULL, "the parked CallSite array holds something other than a CallSite — only "
+                            "build_backtrace fills it, and the page is handed a copy");
+        js_callsite_data_line(ctx, &dbuf, csd);
     }
     r = dbuf_error(&dbuf) ? JS_NULL : JS_NewStringLen(ctx, (char *)dbuf.buf, dbuf.size);
     dbuf_free(&dbuf);
@@ -13274,7 +13236,7 @@ static bool js_read_is_page_code(JSContext *ctx, JSValueConst v, JSAtom atom);
 /* The recorded stack of an Error, WITHOUT running any of the page's code — for a host printing a diagnostic.
    Reading the `stack` PROPERTY invokes the accessor, and that accessor may have to call Error.prepareStackTrace,
    which is the page's function: a host diagnostic must no more run page code than safeFetch's chokepoint may be
-   bypassed. When the trace is still the pending [prepare, callsites] pair the answer is the DEFAULT rendering —
+   bypassed. When the trace is still the parked CallSite array the answer is the DEFAULT rendering —
    the same one the accessor gives a read that happens inside the hook. It used to be UNDEFINED, on the grounds
    that the engine had no rendering of its own and inventing one would be a second formatter; there is one
    formatter now, so the diagnostic gets the real frames without running a line of the page's code.
@@ -13330,13 +13292,8 @@ JSValue JS_GetErrorStackString(JSContext *ctx, JSValueConst error)
         return js_dup(pr->u.value);
     }
     if (js_error_stack_is_pending(p->u.object_data)) {
-        /* THE PAIR IS NOT THE ARRAY, and only the array is page data. `u.object_data` has no JS exposure — the
-           accessor takes the pair's two elements and hands out the SECOND, never the pair — so this read is on
-           an object build_backtrace made and nothing else can reach, read out of its own storage
-           (js_error_stack_pair_get) while the element read below is page data. */
-        JSValue sites = js_error_stack_pair_get(p->u.object_data, 1), r;
-        r = js_callsite_array_render(ctx, sites);
-        JS_FreeValue(ctx, sites);
+        /* The parked CallSite array has no JS exposure: the accessor hands the hook a copy. */
+        JSValue r = js_callsite_array_render(ctx, p->u.object_data);
         return JS_IsException(r) ? JS_UNDEFINED : r;
     }
     if (!JS_IsString(p->u.object_data))
@@ -13678,13 +13635,47 @@ static int js_error_add_own(JSContext *ctx, JSValueConst obj, JSAtom prop, JSVal
    which is the page's function and needs a flow base this C activation does not have. Every other route out of
    here is a DATA property, which by construction has nothing to defer TO, so it leaves rendered, and one DCHECK
    below holds every such route to it. */
+/* V8's read of Error.stackTraceLimit (Isolate::GetStackTraceLimit, a JSReceiver::GetDataProperty): the first
+   own `stackTraceLimit` along %Error%'s prototype chain, read without running the page's code. An accessor, or an
+   object whose own properties an exotic hook answers (a Proxy), answers undefined. Chrome 155 honours
+   Function.prototype.stackTraceLimit once %Error%'s own is deleted, and calls no getter. Owned. */
+static JSValue js_error_stack_trace_limit(JSContext *ctx)
+{
+    JSObject *p = JS_IsObject(ctx->error_ctor) ? JS_VALUE_GET_OBJ(ctx->error_ctor) : NULL;
+
+    for (; p != NULL; p = p->shape->proto) {
+        const JSClassExoticMethods *em = ctx->rt->class_array[p->class_id].exotic;
+        JSShapeProperty *prs;
+        JSProperty *pr;
+
+        if (p->class_id == JS_CLASS_PROXY || (p->is_exotic && em && em->get_own_property))
+            return JS_UNDEFINED;
+        prs = find_own_property(&pr, p, JS_ATOM_stackTraceLimit);
+        if (!prs)
+            continue;
+        switch (prs->flags & JS_PROP_TMASK) {
+        case JS_PROP_NORMAL:
+            return js_dup(pr->u.value);
+        case JS_PROP_VARREF:
+            return js_dup(*pr->u.var_ref->pvalue);
+        case JS_PROP_GETSET:
+            return JS_UNDEFINED;
+        default:
+            DCHECK(false, "a `stackTraceLimit` along %Error%'s chain is a lazily built slot — no function list "
+                          "declares one, so a page or %Error%'s own data property is all this read can meet");
+            return JS_UNDEFINED;
+        }
+    }
+    return JS_UNDEFINED;
+}
+
 static void build_backtrace(JSContext *ctx, JSValueConst error_val,
                             JSValueConst filter_func, const char *filename,
                             int line_num, int col_num, int backtrace_flags,
                             JSValue *pstack)
 {
     JSStackFrame *sf, *sf_start;
-    JSValue stack, prepare, saved_exception, error_obj;
+    JSValue stack, limit, saved_exception, error_obj;
     JSObject *p;
     JSFunctionBytecode *b;
     bool backtrace_barrier, has_filter_func, to_error_data, to_own_slot;
@@ -13699,9 +13690,15 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
         *pstack = JS_UNDEFINED;
     if (rt->in_build_stack_trace)
         return;
+    /* No Number in Error.stackTraceLimit captures no stack at all: Chrome 155 answers `new Error().stack`
+       undefined with the property deleted, a String or an accessor there. */
+    limit = js_error_stack_trace_limit(ctx);
+    if (!JS_IsNumber(limit)) {
+        JS_FreeValue(ctx, limit);
+        return;
+    }
     rt->in_build_stack_trace = true;
     error_obj = js_dup(error_val);
-    prepare = JS_UNDEFINED;   /* read only when there IS an %Error%; the release below is unconditional */
 
     /* Error.stackTraceLimit IS READ, NOT COERCED. It is V8's API and V8's rule: a value that is not a Number
        captures no frames at all — there is no ToNumber step, so an object with a valueOf is simply "not a
@@ -13709,12 +13706,7 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
        page code in a C activation with no flow base AND a throw source in the one function that must not throw:
        building an error's backtrace can then build another error. That is what the save-and-restore of the
        pending exception around it was for, and both go together. */
-    if (JS_TAG_IS_FLOAT64(JS_VALUE_GET_TAG(ctx->error_stack_trace_limit)))
-        d = JS_VALUE_GET_FLOAT64(ctx->error_stack_trace_limit);
-    else if (JS_VALUE_GET_TAG(ctx->error_stack_trace_limit) == JS_TAG_INT)
-        d = JS_VALUE_GET_INT(ctx->error_stack_trace_limit);
-    else
-        d = NAN;
+    d = JS_VALUE_GET_TAG(limit) == JS_TAG_INT ? JS_VALUE_GET_INT(limit) : JS_VALUE_GET_FLOAT64(limit);
     if (isnan(d) || d < 0.0)
         stack_trace_limit = 0;
     else if (d > INT32_MAX)
@@ -13726,11 +13718,6 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
     stack_trace_limit = max_int(stack_trace_limit, 0);
     has_filter_func = backtrace_flags & JS_BACKTRACE_FLAG_FILTER_FUNC;
     i = 0;
-
-    /* Whatever Error.prepareStackTrace holds RIGHT NOW, function or not: the accessor tests it when it renders,
-       and a non-function means the default rendering, which is the same answer this used to compute here. */
-    if (!JS_IsNull(ctx->error_ctor))
-        prepare = js_dup(ctx->error_prepare_stack);
 
     /* ONE capture, whether or not a hook is installed. The two used to be different walks — one filling
        JSCallSiteData records for Error.prepareStackTrace, one printing straight into a DynBuf — and the second
@@ -13814,8 +13801,9 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
        append used, every throw in the engine. Error construction then reached error construction: exactly the
        cycle `in_build_stack_trace` exists to suppress at runtime.
        V8 formats lazily in BOTH cases and for the same reason it runs the hook lazily, so there is one path
-       now: park the frames, and let the accessor decide between the hook and the default rendering. `prepare`
-       is still captured HERE, so which hook a read runs is the one installed when the error was created.
+       now: park the frames, and let the accessor decide between the hook and the default rendering. The
+       accessor reads Error.prepareStackTrace when it renders, as V8 does: Chrome 155 runs a hook installed
+       after the error was built, and the one installed last.
        The array is built from a filled vector rather than appended to element by element: a fresh array of
        known length is JS_NewArrayFrom's job, and JS_DefinePropertyValueUint32 was the general
        [[DefineOwnProperty]] answering a question that has no descriptor in it. */
@@ -13838,15 +13826,7 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
             JS_FreeValue(ctx, csd[k].eval_origin);
         }
         arr = JS_NewArrayFrom(ctx, j, sites);          /* takes the CallSites */
-        if (JS_IsException(arr)) {
-            JS_FreeValue(ctx, prepare);
-            stack = JS_NULL;
-        } else {
-            JSValue pending[2] = { prepare, arr };     /* both references are HANDED OVER to the array */
-            stack = JS_NewArrayFrom(ctx, 2, pending);
-            if (JS_IsException(stack))
-                stack = JS_NULL;
-        }
+        stack = JS_IsException(arr) ? JS_NULL : arr;
     }
     JS_Throw(ctx, saved_exception);
 
@@ -13876,9 +13856,7 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
        accessed". Eager here is the API, not a narrowing of it. */
     if (pstack || to_own_slot) {
         if (js_error_stack_is_pending(stack)) {
-            JSValue sites = js_error_stack_pair_get(stack, 1);
-            JSValue rendered = js_callsite_array_render(ctx, sites);
-            JS_FreeValue(ctx, sites);
+            JSValue rendered = js_callsite_array_render(ctx, stack);
             JS_FreeValue(ctx, stack);
             stack = JS_IsException(rendered) ? JS_NULL : rendered;
         }
@@ -13890,7 +13868,7 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
            a string method a hundred frames away, which is how this was found. */
         DCHECK(JS_IsString(stack) || JS_IsNull(stack),
                "a stack leaving build_backtrace for a DATA property must already be the rendered string — an "
-               "unrendered [prepare, callsites] pair there is an array where every consumer expects text "
+               "unrendered CallSite array there is an array where every consumer expects text "
                "(pstack non-NULL: Error.captureStackTrace's target; NULL: a DOMException's own `stack`)");
     }
 
@@ -51608,7 +51586,7 @@ static void fg_body(FGWriter *w, FGBuf *out, uint32_t id)
     if (w->kinds[id] == FG_ABUF) fg_abuf(w, out, p);
     fg_props(w, out, p, 0);
     if (w->kinds[id] == FG_ERROR) {
-        /* its stack: undefined, the formatted string, or the pending [prepareStackTrace, callsites] pair */
+        /* its stack: undefined, the formatted string, or the parked CallSite array */
         fg_u8(out, p->is_uncatchable_error);
         fg_value(w, out, p->u.object_data);
     }
