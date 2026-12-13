@@ -478,6 +478,37 @@ static void js_modsrc_compile_destroy(JSContext *ctx, void *p)
    record that is published first wins and a parked parse of the same name is dropped. The final stint publishes
    inside the stint, so nothing interleaves between that check and the publication.
    0 with *pm the record, JS_STEP_YIELD while the parse is parked in *pcomp, -1 with the exception pending. */
+/* The content digest of the source a module record was compiled from (js_parse_digest_to's FNV-1a 64 over the
+   UTF-8 bytes, finalized as the parse finalizes it), read off its body whether or not it is linked yet. */
+static uint64_t js_module_source_digest(const JSModuleDef *m)
+{
+    const JSFunctionBytecode *b;
+
+    if (JS_VALUE_GET_TAG(m->func_obj) == JS_TAG_FUNCTION_BYTECODE)
+        b = JS_VALUE_GET_PTR(m->func_obj);
+    else {
+        DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(m->func_obj)) &&
+               js_class_has_bytecode(JS_VALUE_GET_OBJ(m->func_obj)->class_id),
+               "a published Source Text Module Record has neither a body nor a function object over one");
+        b = JS_VALUE_GET_OBJ(m->func_obj)->u.func.function_bytecode;
+    }
+    DCHECK(b->script_digest != 0, "a module body carries no content digest — every compile finalizes one");
+    return b->script_digest;
+}
+
+/* Whether `src_v` is the text record `m` was compiled from. */
+static bool js_module_source_is(JSContext *ctx, const JSModuleDef *m, JSValueConst src_v)
+{
+    size_t len;
+    const char *src = JS_ToCStringLen(ctx, &len, src_v);
+    uint64_t h = 0xcbf29ce484222325ULL;
+
+    CHECK(src != NULL, "quickjs: OOM reading a module's source text to compare it with its published record");
+    for (size_t i = 0; i < len; i++) { h ^= (uint8_t)src[i]; h *= 0x100000001b3ULL; }
+    JS_FreeCString(ctx, src);
+    return (h ? h : 1) == js_module_source_digest(m);
+}
+
 static int step_module_source_compile(JSContext *ctx, void **pcomp, JSValueConst src_v, JSValueConst name_v,
                                       JSModuleDef **pm)
 {
@@ -491,6 +522,13 @@ static int step_module_source_compile(JSContext *ctx, void **pcomp, JSValueConst
     m = js_find_loaded_module(ctx, name_atom);
     JS_FreeAtom(ctx, name_atom);
     if (m) {
+        /* The map is the realm's, so the record another world published is shared by every world, with its
+           function object and cells built once from its bytes (a compile stint). A world whose own reply
+           carried other text would run that world's code. */
+        if (!js_module_source_is(ctx, m, src_v))
+            DFAIL("a world's reply to a module URL is text other than the record another world published under "
+                  "that key, and the realm's module map hands this world that record: build the module map per "
+                  "world (HTML's map is the document's), so each world links the record its own reply made");
         if (c) {
             js_modsrc_compile_destroy(ctx, c);
             *pcomp = NULL;
