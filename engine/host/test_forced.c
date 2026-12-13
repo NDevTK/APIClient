@@ -32123,7 +32123,8 @@ TF_UNIT void probes_opdue(const char *js, Probe *tab, int *n) {
     fold_row(&now_tt, &now_why, g_od_now_n > 0, "no timeline answered the question due at 0");
     fold_row(&now_tt, &now_why, g_od_now_zero == g_od_now_n,
              "a timeline answered the question due at 0 with a count other than 0: the timer had grown the "
-             "child navigable before a question every clock had reached was taken");
+             "child navigable before a question every clock had reached was taken, as when it waits behind the "
+             "later-due question asked before it");
     fold_row(&late_tt, &late_why, g_od_asked, "NOT REACHED: the page never asked /api/od-ready, so no peer asked");
     fold_row(&late_tt, &late_why, g_od_late_n > 0,
              "no timeline answered the question due ahead of its clock: no flow moved its clock to the due point");
@@ -44497,10 +44498,11 @@ static void fixture_route_gadget_post(JSContext *ctx) {
 }
 
 /* The operation-due document's two questions (fixture/opdue.h), asked once the page has armed its timer, each by
-   its own peer so their records differ: `length` due at 0, then `length` due TF_OPDUE_LEAD_WORK past the furthest
-   timeline's reply clock, which the timer's deadline precedes. A flow's queue is taken in order, so the question
-   due first is queued first. `length` is answered from §7.2.3's record when a timeline takes the question
-   (flow_perform), so the count each answer reads is the count at its take. */
+   its own peer so their records differ: `length` due TF_OPDUE_LEAD_WORK past the furthest timeline's reply clock,
+   which the timer's deadline precedes, then `length` due at 0. The second is asked last and due first, so a
+   timeline takes it ahead of the first only because its queue is ordered by due point (flow_queue_insert_due).
+   `length` is answered from §7.2.3's record when a timeline takes the question (flow_perform), so the count each
+   answer reads is the count at its take. */
 static void fixture_ask_opdue(JSContext *ctx) {
     char marks[64], rec[512];
     EngineArrival clear = { PROV_DERIVED, 0, 0 };
@@ -44513,11 +44515,11 @@ static void fixture_ask_opdue(JSContext *ctx) {
         if (engine_reply_clock(f) > furthest) furthest = engine_reply_clock(f);
     engine_arrival_token(clear, marks, sizeof marks);
     snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
-             tf_peer_vector(ctx, "odpeernow"), marks, ENGINE_ADDRESSEE_NONE);
-    engine_perform(ctx, TF_OPDUE_NOW, rec, 0);
-    snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
              tf_peer_vector(ctx, "odpeerlate"), marks, ENGINE_ADDRESSEE_NONE);
     engine_perform(ctx, TF_OPDUE_LATE, rec, furthest + TF_OPDUE_LEAD_WORK);
+    snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
+             tf_peer_vector(ctx, "odpeernow"), marks, ENGINE_ADDRESSEE_NONE);
+    engine_perform(ctx, TF_OPDUE_NOW, rec, 0);
 }
 
 /* THE QUESTION, ASKED ONCE, THROUGH THE PRODUCTION DOOR. `windowproxy.get … window` is HTML §7.2.1.3.1

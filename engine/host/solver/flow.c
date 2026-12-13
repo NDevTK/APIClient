@@ -5178,6 +5178,44 @@ void flow_queue_shrink(JSContext *ctx, JSValue *q, int n) {
     }
 }
 
+/* The due point of a queue entry: element 2 of a delivery's or an operation's entry. */
+static int64_t flow_entry_due(JSValueConst e)
+{
+    JSValue dv = JS_GetPropertyUint32(pending_ctx(), e, 2);
+    int64_t due = 0;
+
+    DCHECK(JS_IsNumber(dv), "a queued delivery or operation holds no due point — its push writes one on every entry");
+    CHECK(JS_ToInt64(pending_ctx(), &due, dv) == 0, "flow: a queued entry's due point could not be read");
+    JS_FreeValue(pending_ctx(), dv);
+    return due;
+}
+
+static void flow_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v);
+
+/* See flow.h. The position is a binary search over the due points (an upper bound); the shift is the take's. */
+void flow_queue_insert_due(JSContext *ctx, JSValue *q, int n, JSValue e)
+{
+    const int64_t due = flow_entry_due(e);
+    int lo = 0, hi = n;
+
+    DCHECK(q != NULL && n >= 0 && (n == 0 || JS_IsObject(*q)),
+           "an entry was inserted into a queue with entries and no Array standing");
+    if (!JS_IsObject(*q)) {
+        JS_FreeValue(ctx, *q);
+        *q = JS_NewArray(ctx);
+        CHECK(!JS_IsException(*q), "flow: OOM allocating a flow's queue");
+    }
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        JSValue m = JS_GetPropertyUint32(ctx, *q, (uint32_t)mid);
+
+        if (flow_entry_due(m) <= due) lo = mid + 1; else hi = mid;
+        JS_FreeValue(ctx, m);
+    }
+    for (int i = n; i > lo; i--) flow_list_put(ctx, *q, (uint32_t)i, JS_GetPropertyUint32(ctx, *q, (uint32_t)(i - 1)));
+    flow_list_put(ctx, *q, (uint32_t)lo, e);
+}
+
 /* The delivery queue's length (flow.h). Same context and tag assert as the operation queue, because it is the same
    shape: an Array this engine appends to and nothing outside it touches. */
 int flow_deliver_pending(const Flow *f) {
@@ -5193,11 +5231,10 @@ static void flow_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue
     CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "flow: OOM writing a queue");
 }
 
-/* The unmade-delivery FIFO (flow.h has the shape, and why all three mutators live beside the field). An entry is an
-   immutable three-element [record, senderOrigin, due] Array, so append, take-from-the-front and fork are the whole
-   of it. */
+/* The unmade-delivery queue (flow.h has the shape, and why all three mutators live beside the field). An entry is an
+   immutable three-element [record, senderOrigin, due] Array, so insert by due point, take-from-the-front and fork
+   are the whole of it. */
 void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, int64_t due) {
-    const int at = flow_deliver_pending(f);
     JSValue e;
 
     DCHECK(record != NULL && *record, "a routed delivery was queued with no record");
@@ -5212,19 +5249,14 @@ void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *
     flow_list_put(ctx, e, 0, JS_NewString(ctx, record));
     flow_list_put(ctx, e, 1, JS_NewString(ctx, sender_origin));
     flow_list_put(ctx, e, 2, JS_NewInt64(ctx, due));
-    if (!JS_IsObject(f->deliver_q)) {
-        JS_FreeValue(ctx, f->deliver_q);
-        f->deliver_q = JS_NewArray(ctx);
-        CHECK(!JS_IsException(f->deliver_q), "flow: OOM allocating a flow's delivery queue");
-    }
-    flow_list_put(ctx, f->deliver_q, (uint32_t)at, e);
+    flow_queue_insert_due(ctx, &f->deliver_q, flow_deliver_pending(f), e);
     cow_engine_write_end();
 }
 
-/* Take the oldest, which is why this is a queue: HTML §9.3.3 "Posting messages" ends the window post message steps
-   by queueing a global task on the posted message task source, and §8.1.7.1 "Definitions" gives a task a source to
-   "group and serialize related tasks", so the page observes messages in arrival order. A swap-remove would hand the
-   page one sender's second message before its first. */
+/* Take the earliest arrival, which is why this is a queue: HTML §9.3.3 "Posting messages" ends the window post
+   message steps by queueing a global task on the posted message task source, and §8.1.7.1 "Definitions" gives a
+   task a source to "group and serialize related tasks", so the page observes messages in arrival order. A record
+   arrives at its due point, so the head is the earliest due point, whichever sender's record was routed first. */
 JSValue flow_deliver_take(JSContext *ctx, Flow *f) {
     int n = flow_deliver_pending(f), i;
     JSValue e;
@@ -5255,13 +5287,9 @@ JSValue flow_deliver_entry(const Flow *f, int i) {
 }
 
 int64_t flow_deliver_due(const Flow *f, int i) {
-    JSValue e = flow_deliver_entry(f, i), dv = JS_GetPropertyUint32(pending_ctx(), e, 2);
-    int64_t due = 0;
+    JSValue e = flow_deliver_entry(f, i);
+    int64_t due = flow_entry_due(e);
 
-    DCHECK(JS_IsNumber(dv), "a routed delivery's entry holds no due point — flow_deliver_push writes one on every "
-                            "entry");
-    CHECK(JS_ToInt64(pending_ctx(), &due, dv) == 0, "flow: a routed delivery's due point could not be read");
-    JS_FreeValue(pending_ctx(), dv);
     JS_FreeValue(pending_ctx(), e);
     return due;
 }

@@ -3311,8 +3311,8 @@ static StepUnit deliver_admits(JSContext *ctx, const Flow *f, const char *vec)
                    rather than the vector's shape, which also keeps the condition side-effect free
                    (`world_vec_fork_point` allocates, `world_vec_relate` interns).
                    The arm still holds this record: it inherited this flow's delivery queue when `c` was consumed
-                   (flow_deliver_fork), the queue is FIFO, and flow.c's release asserts that no flow leaves
-                   holding a routed delivery unless its recipe went to the cold tier.
+                   (flow_deliver_fork), the queue is consumed only from its head, and flow.c's release asserts
+                   that no flow leaves holding a routed delivery unless its recipe went to the cold tier.
                    FLOW_COMMIT_ARM_NONE is today a root world, a flow created from the baseline for which the
                    delivery-time fork declined to mint; it is not spelled as one because a later mechanism may
                    reach "no flow on the other side" another way. Roots are minted by every
@@ -4012,7 +4012,7 @@ static void deliver_take_marks(Flow *f, EngineArrival m)
     flow_take_peer_marks(f, arrival_marks(m));
 }
 
-/* Whether the oldest routed record on `f` (switched in) may be delivered now: once the flow's reply clock has reached
+/* Whether the earliest-due routed record on `f` (switched in) may be delivered now: once the flow's reply clock has reached
    its due point (engine_route), as a network answer lands, and a replaying flow's record has reached where it took
    the delivery; on an arm of a snapshot, once its replay has reached where its frozen path delivered it, which that
    path did at or past the due point. Both halves of the record's say are source_cut_delivery_ready's. */
@@ -4108,7 +4108,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
         deliver_take_marks(f, marks);
     }
     free(vec);
-    /* The oldest unmade delivery, taken from the front and owned here. One per step: the record becomes a task
+    /* The earliest-due unmade delivery, taken from the front and owned here. One per step: the record becomes a task
        at the receiving Window (window_message_route), so two posts from one sender enqueue two tasks in post
        order, as §9.3.3's task source guarantees. */
     due = flow_deliver_due(f, 0);
@@ -4253,14 +4253,13 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
 
 /* ---- Asked to perform one: the half with an answer --------------------------------------------------- */
 
-/* The unstarted-operation FIFO (flow.h's perform_q): a JS Array of immutable [record, token, due] Arrays. Three
- * operations only, since an entry is never edited after its push: append at arrival, take from the front at the
- * start, and give a fork's arm its own Array naming the same entries. Every mutation runs inside
+/* The unstarted-operation queue (flow.h's perform_q): a JS Array of immutable [record, token, due] Arrays, ordered by
+ * due point (flow_queue_insert_due). Three operations only, since an entry is never edited after its push: insert at
+ * arrival, take from the front at the start, and give a fork's arm its own Array naming the same entries. Every mutation runs inside
  * cow_engine_write_begin/end for pending.h's reason: this is the scheduler's record about a flow, the host
  * writes it outside any flow's delta (engine_perform walks every flow), and a delta that captured it would
  * truncate an entry away when a sibling switched in. */
 static void perform_q_push(JSContext *ctx, Flow *f, const char *record, const char *token, int64_t due) {
-    const int at = flow_perform_pending(f);
     JSValue e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e), "engine: OOM allocating a cross-agent operation record — a dropped record is a "
                               "peer's flow suspended at the read that asked, for the rest of its process");
@@ -4268,18 +4267,14 @@ static void perform_q_push(JSContext *ctx, Flow *f, const char *record, const ch
     JS_SetPropertyUint32(ctx, e, 0, JS_NewString(ctx, record));
     JS_SetPropertyUint32(ctx, e, 1, JS_NewString(ctx, token));
     JS_SetPropertyUint32(ctx, e, 2, JS_NewInt64(ctx, due));
-    if (!JS_IsObject(f->perform_q)) {
-        JS_FreeValue(ctx, f->perform_q);
-        f->perform_q = JS_NewArray(ctx);
-        CHECK(!JS_IsException(f->perform_q), "engine: OOM allocating a flow's operation queue");
-    }
-    JS_SetPropertyUint32(ctx, f->perform_q, (uint32_t)at, e);
+    flow_queue_insert_due(ctx, &f->perform_q, flow_perform_pending(f), e);
     cow_engine_write_end();
 }
 
-/* Takes the oldest, which makes this a queue rather than the register's set: the asking side parks on each
-   operation in turn and expects answers in arrival order, so a swap-remove would answer the second question
-   first. The entry is owned by the caller. */
+/* Takes the earliest due, which makes this a queue rather than the register's set: an operation arrives at its due
+   point, and the asking side parks on each operation in turn and expects answers in arrival order, so a
+   swap-remove would answer the second question first. One asker's due points never decrease, so its questions
+   keep their order; a question from another asker due earlier is taken first. The entry is owned by the caller. */
 static JSValue perform_q_take(JSContext *ctx, Flow *f) {
     int n = flow_perform_pending(f), i;
     JSValue e;
@@ -4524,7 +4519,7 @@ void engine_perform_route_owed(Flow *f, char *const *log, const int64_t *at, int
 
 /* Whether `f` (switched in) takes an operation at this boundary: the oldest its replay owes, once its reply clock has
    reached the point its path took it at and its recorded slot is not ahead of the cursor (decide_arrival_ahead), or
-   else the oldest queued, once its slot is not ahead. A fresh one waits for a replay to pass the record, which holds
+   else the earliest-due queued, once its due point and its slot allow. A fresh one waits for a replay to pass the record, which holds
    no slot for it. A handed-back take is an owed entry like any other, so its clock holds it as its path took it. */
 /* Whether the entry `f`'s replay owes next waits for its clock alone: its take point lies ahead of the clock and
    before the next answer's and the oldest routed record's due points, and its slot is not ahead of the cursor. */

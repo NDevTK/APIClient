@@ -976,8 +976,9 @@ typedef struct Flow {
        A delivery is a work item on the one frontier, attached to every live flow of the receiving document,
        because the page's `message` listener lives in the delta of the flow that registered it; each flow
        delivers under its own delta when it next steps, onto its own task queue.
-       A FIFO, not a slot: HTML §9.3.3 "Posting messages" queues a global task on the posted message task source,
-       so two posts from one sender are two tasks observed in order. Senders whose worlds contradict may not
+       A queue ordered by due point, not a slot: HTML §9.3.3 "Posting messages" queues a global task on the posted
+       message task source, so two posts are two tasks observed in arrival order, and a record arrives at its due
+       point (flow_queue_insert_due). Senders whose worlds contradict may not
        share a timeline; that is a fork, asserted at the arrival (engine_route).
        A JS Array of immutable [record, senderOrigin, due] entries, so it parks (cold.c writes 'm' records) and a
        fork shares the entries at one refcount each. JS_UNDEFINED on a flow with nothing to deliver. */
@@ -997,10 +998,11 @@ typedef struct Flow {
     /* Cross-agent operations this instance was asked to perform: the record the asking instance wrote
        (core/frame/remote_op.h) and the trusted zone's rendezvous token for the waiting flow. Shaped like
        `deliver_q`, plus an answer: a document's state is its flows, so the record is attached to every live
-       flow and each answers under its own delta. A FIFO, because the asking side parks on each operation in
-       turn, so a second arriving before the first started is an ordinary second question.
+       flow and each answers under its own delta. A queue ordered by due point (flow_queue_insert_due), because
+       the asking side parks on each operation in turn, so a second arriving before the first started is an
+       ordinary second question, and an operation arrives at its due point.
        An entry is consumed when the flow turns it into a program: the token moves to that row (`dyn_token`) and
-       the document is the row's `dyn_doc`. A JS Array of immutable [record, token] pairs, per flow because each
+       the document is the row's `dyn_doc`. A JS Array of immutable [record, token, due] entries, per flow because each
        arm answers its own copy. JS_UNDEFINED on a flow with nothing outstanding. */
     JSValue perform_q;
     /* The cross-agent operations this path has taken, in take order, by record and never by token: an input of the
@@ -1266,12 +1268,17 @@ int flow_stack_empty(const Flow *f);
    `perform_q`), inside the caller's engine write bracket; at 0 the Array is released and `*q` holds JS_UNDEFINED,
    the empty queue's one representation. */
 void flow_queue_shrink(JSContext *ctx, JSValue *q, int n);
+/* Inserts entry `e` (taken; its element 2 is its due point) into a due-ordered queue `*q` of `n` entries
+   (`deliver_q`, `perform_q`), after every entry due at or before it: the head is the earliest due point, and
+   entries due at one point keep their arrival order, which a replay re-derives. Mints the Array for an empty
+   queue. Inside the caller's engine write bracket. */
+void flow_queue_insert_due(JSContext *ctx, JSValue *q, int n, JSValue e);
 
 /* How many routed cross-document deliveries this flow holds: the length of `deliver_q`, with one reader of the
    queue's shape. 0 for an untouched flow's JS_UNDEFINED. */
 int flow_deliver_pending(const Flow *f);
 
-/* The three operations on `deliver_q`: append at arrival, take from the front at delivery, and a fork that gives
+/* The three operations on `deliver_q`: insert by due point at arrival, take from the front at delivery, and a fork that gives
  * an arm its own Array naming the same entries (entries are never edited). Declared here because engine.c routes
  * and delivers while cold.c writes and reads it back, and one owner keeps the shape assert. Every mutation runs
  * inside cow_engine_write_begin/end: this is the scheduler's record about a flow, written from outside any
