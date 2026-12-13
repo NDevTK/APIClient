@@ -6,6 +6,9 @@ use std::sync::OnceLock;
 
 use super::hpack_static_table::HpackStaticTable;
 
+/// The initial SETTINGS_HEADER_TABLE_SIZE (RFC 9113 §6.5.2 Defined Settings).
+pub const DEFAULT_HEADER_TABLE_SIZE_SETTING: u32 = 4096;
+
 /// `bits` stored in the top `bit_size` bits of a byte.
 #[derive(Clone, Copy, Debug)]
 pub struct HpackPrefix {
