@@ -60,6 +60,9 @@ struct SourceCutLog *source_cut_rebuild_hold(Flow *f, int path_len);
    its recorded path decides: an arm of a snapshot by its hold, any other flow where its record took the delivery
    (decide_arrival_ahead), which a flow past its record's end takes at once. */
 int  source_cut_delivery_ready(const Flow *f, const char *record, const char *origin);
+/* The key the next delivery of `record` from `origin` lands its arrival slot under on `f`'s path (the take's
+   decide_arrival_landed): its sender origin, text and occurrence. */
+uint64_t source_cut_routed_key(const Flow *f, const char *record, const char *origin);
 
 /* A fork's half (engine_sibling_assemble): `sib` inherits `parent`'s read sources, and its references to the
    lineage's cuts when it can still open a search. */

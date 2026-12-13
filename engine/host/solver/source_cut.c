@@ -131,6 +131,10 @@ static int log_occurrences(const struct SourceCutLog *l, const char *rec, const 
     return n;
 }
 
+uint64_t source_cut_routed_key(const Flow *f, const char *record, const char *origin) {
+    return routed_what(origin, record, log_occurrences(f->deliv_log, record, origin));
+}
+
 void source_cut_note_delivery(const char *record, const char *origin, int64_t due) {
     Flow *f = flow_running();
     int occ;

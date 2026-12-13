@@ -905,11 +905,11 @@ static int  g_xd_ready, g_xd_routed, g_xdm_ready, g_xdm_routed, g_ch_ready, g_ch
 /* Whether `/api/osdue` was asked: until then hostreq_answer_all holds every `held.` host read (HTML_OWEDSALE). */
 static int  g_tf_held_due;
 /* The operation-due document (fixture/opdue.h): whether the page asked `/api/od-ready`, whether its two peers have
-   asked, and per question the answers that came back and how many of them read the count the row expects. */
-static int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_late_n, g_od_late_one;
+   asked, and per question the answers that came back and how many read each count (0 before the timer, 1 after). */
+static int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_late_n, g_od_late_one, g_od_late_zero;
 /* …and the third question, asked once the timer has run (`/api/od-grown`), due at `g_od_asked_at`, the furthest
    reply clock when the first two were asked. */
-static int  g_od_grown, g_od_past_asked, g_od_past_n, g_od_past_zero;
+static int  g_od_grown, g_od_past_asked, g_od_past_n, g_od_past_zero, g_od_past_one;
 static int64_t g_od_asked_at;
 static void fixture_ask_opdue(JSContext *ctx);
 /* The fixture's realm, set in main before the scheduler is seeded. */
@@ -11498,8 +11498,8 @@ static void tf_opdue_answer(const char *nz, size_t len)
     if (JS_IsNumber(v)) JS_ToInt32(g_probe_ctx, &count, v);
     JS_FreeValue(g_probe_ctx, v);
     if (now) { g_od_now_n++; g_od_now_zero += count == 0; }
-    else if (late) { g_od_late_n++; g_od_late_one += count == 1; }
-    else { g_od_past_n++; g_od_past_zero += count == 0; }
+    else if (late) { g_od_late_n++; g_od_late_one += count == 1; g_od_late_zero += count == 0; }
+    else { g_od_past_n++; g_od_past_zero += count == 0; g_od_past_one += count == 1; }
 }
 
 /* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
@@ -32122,8 +32122,11 @@ TF_UNIT void probes_personrelay(const char *js, Probe *tab, int *n) {
 
 /* The rows of the `opdue` document (fixture/opdue.h): a timeline takes a peer's question once its reply clock has
    reached the question's due point. The question due at 0 is the control: it reads the count before the timer
-   ran, so the late question's count after it is the due point's doing. opdue-past is design (b)'s witness: the
-   state at a past due point receives the question. */
+   ran. The order of a peer's question and the timer is the deadline race (core/timing/event_loop.h's
+   event_loop_deadline_first): the due point is the example, so the example-consistent arm answers the count on
+   its side of the timer and the other arm the count on the other side, and both answering shows the race is
+   explored rather than collapsed. opdue-past is design (b)'s witness: the state at a past due point receives the
+   question, so its example-consistent arm answers 0. */
 TF_UNIT void probes_opdue(const char *js, Probe *tab, int *n) {
     (void)js;
     tf_notices_drain();
@@ -32137,17 +32140,27 @@ TF_UNIT void probes_opdue(const char *js, Probe *tab, int *n) {
     fold_row(&late_tt, &late_why, g_od_asked, "NOT REACHED: the page never asked /api/od-ready, so no peer asked");
     fold_row(&late_tt, &late_why, g_od_late_n > 0,
              "no timeline answered the question due ahead of its clock: no flow moved its clock to the due point");
-    fold_row(&late_tt, &late_why, g_od_late_one == g_od_late_n,
-             "a timeline answered the question due ahead of its clock with a count other than 1: it took the "
-             "question before its clock reached the due point, before the timer's deadline");
+    fold_row(&late_tt, &late_why, g_od_late_one > 0,
+             "no timeline answered the question due past the timer's deadline with 1: the example-consistent arm, "
+             "timer first, did not take it at its due point");
+    fold_row(&late_tt, &late_why, g_od_late_zero > 0,
+             "no timeline answered the question due past the timer's deadline with 0: the race's arrival-first arm "
+             "was not explored, so a queued question did not stop the clock's jump to the timer");
+    fold_row(&late_tt, &late_why, g_od_late_one + g_od_late_zero == g_od_late_n,
+             "a timeline answered the question due past the timer's deadline with a count other than 0 or 1");
     const char *past_why = NULL; int past_tt = 1;
     fold_row(&past_tt, &past_why, g_od_past_asked,
              "NOT REACHED: the page never asked /api/od-grown, so the timer never ran and no peer asked past due");
     fold_row(&past_tt, &past_why, g_od_past_n > 0, "no timeline answered the question due behind its clock");
-    fold_row(&past_tt, &past_why, g_od_past_zero == g_od_past_n,
-             "a timeline answered the question due before the timer's deadline with a count other than 0: a "
-             "timeline whose clock had passed the due point took it late, after the timer, where the state at the "
-             "due point (re-executed to it) receives it");
+    fold_row(&past_tt, &past_why, g_od_past_zero > 0,
+             "no timeline answered the question due before the timer's deadline with 0: every timeline whose clock "
+             "had passed the due point took it late, after the timer, where the state at the due point "
+             "(re-executed to it) receives it on the example-consistent arm");
+    fold_row(&past_tt, &past_why, g_od_past_one > 0,
+             "no timeline answered the question due before the timer's deadline with 1: the race's timer-first "
+             "arm was not explored");
+    fold_row(&past_tt, &past_why, g_od_past_zero + g_od_past_one == g_od_past_n,
+             "a timeline answered the question due before the timer's deadline with a count other than 0 or 1");
     const Probe rows[] = {
         { "opdue-now", now_tt, "function odGrow", SESS_EXPLORE, now_why },
         { "opdue-late", late_tt, "function odGrow", SESS_EXPLORE, late_why },

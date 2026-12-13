@@ -230,12 +230,12 @@ uint64_t event_loop_work_banked_life(void);
  * the same way: a virtual deadline of any size is reached instantly and therefore beats every real event
  * deterministically, however long the deadline and however near the event.
  *
- * What falsifies it is an answer still to arrive on the running flow's register (solver/pending.h's
- * `pending_arrival_outstanding`): a reply in flight, or a refusal whose arms are not forked, queues a task
- * into this flow at a moment this clock cannot order. A refused record in its waiting arm is not that: no
- * reply is coming, so the clock moves and timers and frames run, as HTML §8.7 Timers and HTML §8.1.7.3
- * Processing model run them in a browser whose request never settles. Nor is a peer holding a reference to
- * this document, which is why this asks the register and not `engine_set_referenced`.
+ * What falsifies it is an arrival still to come: a reply in flight or a refusal whose arms are not forked
+ * (solver/pending.h's `pending_arrival_outstanding`), or a peer's record or operation due past the reply clock
+ * (solver/engine.h's engine_peer_arrival_ahead), each queueing a task at a moment the jump would step over. A
+ * refused record in its waiting arm is not that: no reply is coming, so timers and frames run, as HTML §8.7
+ * Timers and §8.1.7.3 Processing model run them where a request never settles. Nor is a peer holding a
+ * reference to this document, which is why this asks the flow's queues and not `engine_set_referenced`.
  *
  * IT IS THE RUNNING FLOW'S DEBT, because it is the running flow's CLOCK: both fields of this record ride the
  * per-flow COW delta, so an advance lands in that flow's timeline and a SIBLING's outstanding reply is
@@ -265,19 +265,18 @@ int event_loop_may_advance(void);
 typedef struct { char s[EVENT_LOOP_DEADLINE_NAME_MAX]; } EventLoopDeadlineName;
 
 /* Does the deadline `when` (named `name`), ahead of the clock, come before the answers still to arrive on this
-   flow? 1 when
-   none can (event_loop_may_advance); otherwise the predicate `when` < their arrival, asked through event_loop_before
-   (a restartable fork, so only between a flow's tasks), and a 1 licenses the one forward move to `when` that
-   follows. The arrival is the next one solver/pending.h's pending_next_arrival names, one unknown per register
-   entry (named by its PEND_ENTRY ordinal), so a race whose entry left the register is asked again of the next,
-   and the earliest timer is always the one asked, so a later deadline is never asked against an arrival an
-   earlier one already preceded. The arrival's example is that entry's due point, or the clock for one already
+   flow? 1 when none can (event_loop_may_advance); otherwise the predicate `when` < their arrival, asked through
+   event_loop_before (a restartable fork, so only between a flow's tasks), and a 1 licenses the one forward move to
+   `when` that follows. The arrival is the earlier of the register's next (pending_next_arrival, one unknown per
+   entry, named by its PEND_ENTRY ordinal) and a peer's record or operation due past the reply clock
+   (engine_peer_arrival_ahead, named by its take's key), so a race whose arrival left is asked again of the next;
+   the earliest timer is always the one asked, so a later deadline never races an arrival an earlier one preceded.
+   The example is the arrival's due point, or the clock for one
    landed, so the run carrying the examples takes the order the modelled latency gives and the other arm is an
-   assumption. Named residual. Not
-   covered: the order of the replies among themselves is the host's. Next diff builds: an arrival order asked
-   between answered replies, held until the deadline race's measured family size decides it, since it is the
-   same principle at factorial cost. Absence shows as: a page whose behaviour depends on which of two requests
-   answers first explored in one order only. */
+   assumption. Named residual. Not covered: the order of the replies among themselves is the host's. Next diff
+   builds: an arrival order asked between answered replies, held until the deadline race's measured family size
+   decides it, since it is the same principle at factorial cost. Absence shows as: a page whose behaviour depends
+   on which of two requests answers first explored in one order only. */
 int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name);
 
 /* The same predicate asked before an arrival that has already been answered: the delivery arm's half of the

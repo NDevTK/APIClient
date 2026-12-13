@@ -483,27 +483,48 @@ void event_loop_deadline_race_census(long *idle_asked, long *arrival_asked)
 
 /* The replies' arrival, as a source: the network states it and nothing in this engine computed it. */
 static const char EL_ARRIVAL[] = "HTML §8.1.7.3 Processing model: the arrival of the replies in flight";
+#define EL_ARRIVAL_WHAT_MAX 48
 
-/* `when` < the arrival of the answer to register entry `entry`, the one predicate both halves ask. The arrival is
-   named by the entry whose answer it is (solver/pending.h's PEND_ENTRY), a path ordinal: its example is read off
-   that entry, so a race asked again after the entry left the register (taken by a parse, cancelled, refused) is
-   asked of the entry now next and never decided by an answer about another arrival. The deadline is named by
+/* A register entry's arrival name and its example: the first one its path computed, which the entry holds
+   (pending_arrival_example), since it is one moment. */
+static JSValue el_entry_arrival(uint32_t entry, JSValue example, char *what, size_t cap)
+{
+    DCHECK(entry != 0, "a deadline was raced against the arrival of no register entry — the entry names it");
+    snprintf(what, cap, "entry %u", (unsigned)entry);
+    return pending_arrival_example(flow_running()->pending, entry, example);
+}
+
+/* Whether an arrival from outside the running flow `f`'s own program is still to come: a reply in flight
+   (pending_arrival_outstanding), or a peer's record or operation due past its reply clock
+   (engine_peer_arrival_ahead). Either can queue a task ahead of a deadline the clock would jump to. */
+static int el_arrival_outstanding(const Flow *f)
+{
+    char what[EL_ARRIVAL_WHAT_MAX];
+    int64_t due;
+
+    return pending_arrival_outstanding(f->pending) || engine_peer_arrival_ahead(f, &due, what, sizeof what);
+}
+
+/* `when` < the arrival named `what`, the one predicate both halves ask. A reply's arrival is named by the entry
+   whose answer it is (solver/pending.h's PEND_ENTRY), a path ordinal, so a race asked again after the entry left
+   the register (taken by a parse, cancelled, refused) is asked of the entry now next and never decided by an
+   answer about another arrival; a peer's record or operation is named by the key its take lands under
+   (engine_peer_arrival_ahead). The deadline is named by
    `name` (its source's EventLoopDeadlineName), not by `when`: the moment comes off the work clock, so a
    re-execution whose delivery changed the work before the timer was armed asks the same race at another moment,
    and the key must name the race for the record to answer it. A second ask of one pair on a path is decided by
-   the first. `example` (consumed) is the example this ask computes for the arrival, JS_UNDEFINED for none; the
-   arrival holds the first one its path computed (pending_arrival_example), since it is one moment. */
-static int el_deadline_before_arrival_of(JSContext *ctx, JSValueConst when, const char *name, uint32_t entry,
+   the first. `example` (consumed) is the arrival's example, JS_UNDEFINED for none. */
+static int el_deadline_before_arrival_of(JSContext *ctx, JSValueConst when, const char *name, const char *what,
                                          JSValue example)
 {
-    char src[sizeof EL_ARRIVAL + 32], shape[sizeof src + 2];
+    char src[sizeof EL_ARRIVAL + EL_ARRIVAL_WHAT_MAX + 2], shape[sizeof src + 2];
     JSValue arrival;
     int first;
 
-    DCHECK(entry != 0, "a deadline was raced against the arrival of no register entry — the entry names it");
-    snprintf(src, sizeof src, "%s, entry %u", EL_ARRIVAL, (unsigned)entry);
+    DCHECK(what != NULL && what[0] != '\0' && strlen(what) < EL_ARRIVAL_WHAT_MAX,
+           "a deadline was raced against an arrival with no name, or one longer than its key holds");
+    snprintf(src, sizeof src, "%s, %s", EL_ARRIVAL, what);
     snprintf(shape, sizeof shape, "{%s}", src);   /* a source's shape is its provenance in braces */
-    example = pending_arrival_example(flow_running()->pending, entry, example);
     arrival = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER, example);
     DCHECK(name != NULL && name[0] != '\0',
            "a deadline was raced against an arrival with no name — the name is the race's key, and its moment "
@@ -556,26 +577,40 @@ static uint32_t el_delivered_entry(void)
 
 int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name)
 {
-    int64_t due;
+    char what[EL_ARRIVAL_WHAT_MAX];
+    int64_t due = 0, peer_due = 0;
     uint32_t entry;
-    int first;
+    int first, peer, replies;
+    JSValue example;
 
     if (event_loop_may_advance()) return 1;
     g_deadline_race_asked++;
-    entry = pending_next_arrival(flow_running()->pending, &due);
-    DCHECK(entry != 0, "an arrival is outstanding (event_loop_may_advance) and no register entry is next to arrive "
-                       "— pending_arrival_outstanding and pending_next_arrival read different entries");
-    first = el_deadline_before_arrival_of(ctx, when, name, entry, el_owed_arrival_example(ctx, due));
+    /* The earlier of the two kinds is raced: a register entry already landed (`due` 0) is the earliest. */
+    peer = engine_peer_arrival_ahead(flow_running(), &peer_due, what, sizeof what);
+    replies = pending_arrival_outstanding(flow_running()->pending);
+    entry = replies ? pending_next_arrival(flow_running()->pending, &due) : 0;
+    DCHECK(!replies || entry != 0, "a reply is outstanding and no register entry is next to arrive — "
+                                   "pending_arrival_outstanding and pending_next_arrival read different entries");
+    DCHECK(replies || peer, "the clock may not advance (event_loop_may_advance) and no arrival is outstanding — "
+                            "el_arrival_outstanding and this ask read different sources");
+    if (entry != 0 && (!peer || due <= peer_due))
+        example = el_entry_arrival(entry, el_owed_arrival_example(ctx, due), what, sizeof what);
+    else
+        example = el_owed_arrival_example(ctx, peer_due);
+    first = el_deadline_before_arrival_of(ctx, when, name, what, example);
     if (first) el_num_set(ctx, g_atom_licence, 1);
     return first;
 }
 
 int event_loop_deadline_before_arrival(JSContext *ctx, JSValueConst when, const char *name)
 {
+    char what[EL_ARRIVAL_WHAT_MAX];
+    JSValue example;
     int first;
 
     g_deadline_arrival_asked++;
-    first = el_deadline_before_arrival_of(ctx, when, name, el_delivered_entry(), el_answered_arrival_example(ctx));
+    example = el_entry_arrival(el_delivered_entry(), el_answered_arrival_example(ctx), what, sizeof what);
+    first = el_deadline_before_arrival_of(ctx, when, name, what, example);
     if (first) el_num_set(ctx, g_atom_licence, 1);
     return first;
 }
@@ -594,13 +629,15 @@ static int el_stamped_before_arrival(JSContext *ctx, JSValueConst when, const ch
     int first = 1;
 
     if (!JS_IsUndefined(asked) && event_loop_before(ctx, asked, when)) {
+        char what[EL_ARRIVAL_WHAT_MAX];
         double at = 0;
         JSValue example = el_example_ms(ctx, asked, &at)
                         ? JS_NewFloat64(ctx, at + (double)ENGINE_REPLY_LATENCY_WORK / EVENT_LOOP_WORK_PER_MS)
                         : JS_UNDEFINED;
 
         g_deadline_arrival_asked++;
-        first = el_deadline_before_arrival_of(ctx, when, name, el_delivered_entry(), example);
+        example = el_entry_arrival(el_delivered_entry(), example, what, sizeof what);
+        first = el_deadline_before_arrival_of(ctx, when, name, what, example);
     }
     JS_FreeValue(ctx, asked);
     return first;
@@ -721,7 +758,7 @@ int event_loop_may_advance(void)
     /* COUNTED AT THE ASK, AHEAD OF THE ANSWER, so the pair is a partition of one event rather than two
        writers agreeing — `declined <= asked` is then true by construction and not by inspection. */
     g_advance_asked++;
-    may = !pending_arrival_outstanding(f->pending);
+    may = !el_arrival_outstanding(f);
     if (!may) g_advance_declined++;
     return may;
 }
@@ -759,7 +796,7 @@ void event_loop_advance_to(JSContext *ctx, JSValueConst when, JSValueConst due)
        take, and an assertion that forks manufactures the world in which it holds. -1 is "never asked", which
        is a caller that did not go through the ordering at all and is caught by the monotonicity read above. */
     DCHECK(event_loop_before_decided(ctx, now, when) != 1 || el_num_get(ctx, g_atom_licence) == 1 ||
-           (flow_running() != NULL && !pending_arrival_outstanding(flow_running()->pending)),
+           (flow_running() != NULL && !el_arrival_outstanding(flow_running())),
            "the event loop's clock was jumped FORWARD to a moment it has not reached while the host still "
            "owes this flow a reply — HTML has no step that moves a clock (every read of the unsafe shared "
            "current time in §8.1.7.3 Processing model is a read, and both task sources become due by a WAIT), "

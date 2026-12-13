@@ -4349,6 +4349,49 @@ static uint64_t perform_what(const char *record)
     return h;
 }
 
+/* See engine.h. The candidates are the ones the clock-move rungs wait for (flow_perform_clock_owed,
+   flow_perform_head_clock_owed, the routed rung), so whichever arm the race takes, a rung carries the flow on.
+   A held delivery counts too: its replay's path asked the race where it was queued, and asks it again there. */
+int engine_peer_arrival_ahead(const Flow *f, int64_t *due, char *name, size_t cap)
+{
+    const int64_t now = engine_reply_clock(f);
+    int64_t best = INT64_MAX, at;
+
+    DCHECK(f != NULL && due != NULL && name != NULL && cap > 0, "a peer arrival was asked with nowhere to put it");
+    name[0] = '\0';
+    if (f->op_done < f->op_log_n && f->op_at[f->op_done] > now) {
+        best = f->op_at[f->op_done];
+        snprintf(name, cap, "operation %016llx", (unsigned long long)perform_what(f->op_log[f->op_done]));
+    } else if (f->op_done >= f->op_log_n && (at = perform_head_due(f)) != INT64_MAX && at > now) {
+        JSValue e = JS_GetPropertyUint32(pending_ctx(), f->perform_q, 0), rv = JS_GetPropertyUint32(pending_ctx(), e, 0);
+        const char *record = JS_ToCString(pending_ctx(), rv);
+
+        CHECK(record != NULL, "engine: OOM reading a queued operation to name its arrival");
+        best = at;
+        snprintf(name, cap, "operation %016llx", (unsigned long long)perform_what(record));
+        JS_FreeCString(pending_ctx(), record);
+        JS_FreeValue(pending_ctx(), rv);
+        JS_FreeValue(pending_ctx(), e);
+    }
+    if (flow_deliver_pending(f) && (at = flow_deliver_due(f, 0)) > now && at < best) {
+        JSValue e = flow_deliver_entry(f, 0);
+        JSValue rv = JS_GetPropertyUint32(pending_ctx(), e, 0), ov = JS_GetPropertyUint32(pending_ctx(), e, 1);
+        const char *record = JS_ToCString(pending_ctx(), rv), *origin = JS_ToCString(pending_ctx(), ov);
+
+        CHECK(record != NULL && origin != NULL, "engine: OOM reading a queued routed record to name its arrival");
+        best = at;
+        snprintf(name, cap, "routed %016llx", (unsigned long long)source_cut_routed_key(f, record, origin));
+        JS_FreeCString(pending_ctx(), record);
+        JS_FreeCString(pending_ctx(), origin);
+        JS_FreeValue(pending_ctx(), rv);
+        JS_FreeValue(pending_ctx(), ov);
+        JS_FreeValue(pending_ctx(), e);
+    }
+    if (best == INT64_MAX) return 0;
+    *due = best;
+    return 1;
+}
+
 /* `f`'s path took `record` with its reply clock at `at` (flow.h's `op_log`, `op_at`). */
 static void perform_log_push(Flow *f, const char *record, int64_t at)
 {
@@ -14533,12 +14576,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                frozen path did instead (flow_deliver_head_ready). */
             /* An operation the replay owes, whose take point is ahead of the clock and of every other due point,
                and nothing else to run: the flow waits for the peer's question as for an answer, its clock moving to
-               the point (flow_perform_due). A rebuild's own path never waits here: the run that recorded it took
-               the question at the first boundary after its arrival, at whatever clock that boundary stood. */
+               the point (flow_perform_due). A rebuild waits here where its path waited for the question's due
+               point (the rung below, reached on the deadline race's arrival-first arm too), since the take point
+               is the one that path took it at. */
             else if (flow_perform_clock_owed(f)) {
-                DCHECK(!flow_in_prefix(f),
-                       "a rebuilt member's replay waited for an operation its parked path took without waiting — "
-                       "the replay stands at a boundary with less run than its path had when it took the question");
                 engine_reply_wait(f, f->op_at[f->op_done] - engine_reply_clock(f));
                 g_step_unit = STEP_UNIT_OPERATION_CLOCK_MOVE;
                 return 0;

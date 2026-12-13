@@ -685,6 +685,12 @@ struct Flow;
    (core/timing/event_loop.c's event_loop_advance_to) is a wait the network spends too. */
 int64_t engine_reply_clock(const struct Flow *f);
 int64_t engine_reply_due(const struct Flow *f);
+/* The running flow `f`'s earliest peer arrival still ahead of its reply clock: a routed record at its delivery
+   queue's head, a peer's operation at its operation queue's head, or the operation a replay owes next, whose due
+   point (its take point for an owed one) lies past the clock. Answers 0 for none; else 1, with the point at `*due`
+   and in `name` (`cap` bytes) the key the arrival's take lands under, which names the arrival in the deadline race
+   (core/timing/event_loop.c's event_loop_deadline_first). */
+int engine_peer_arrival_ahead(const struct Flow *f, int64_t *due, char *name, size_t cap);
 /* Gives the register entry `e` of the running flow `f` the due point of an answer asked now and the event loop's
    moment of the ask (solver/pending.h's PEND_DUE and PEND_ASKED_AT), which the deadline race reads as the earliest
    moment the answer can arrive. */
