@@ -1115,7 +1115,6 @@ struct JSContext {
        flag), so the only thing the throw site adds is the throw itself. JS_UNDEFINED where the Error intrinsic
        was never added to this context; the throw then has no object to hand over and says so. */
     JSValue oom_error;
-    JSValue error_back_trace;
     /* import(specifier) whose specifier is an OBJECT: 13.3.10.1 runs ToString INSIDE the promise, so an abrupt
        completion REJECTS rather than throws. The capability is created at the opcode and rides the coercion;
        when the coercion throws, the abandon parks it here and the interpreter's exception label — the only place
@@ -5654,7 +5653,6 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     ctx->error_ctor = JS_NULL;
     for (i = 0; i < 3; i++) ctx->wasm_error_ctor[i] = JS_NULL;
     ctx->oom_error = JS_UNDEFINED;
-    ctx->error_back_trace = JS_UNDEFINED;
     ctx->pending_close_iters = NULL;
     ctx->pending_close_n = 0;
     ctx->pending_close_cap = 0;
@@ -5893,7 +5891,6 @@ static void JS_MarkContext(JSRuntime *rt, JSContext *ctx,
     JS_MarkValue(rt, ctx->error_ctor, mark_func);
     for (i = 0; i < 3; i++) JS_MarkValue(rt, ctx->wasm_error_ctor[i], mark_func);
     JS_MarkValue(rt, ctx->oom_error, mark_func);
-    JS_MarkValue(rt, ctx->error_back_trace, mark_func);
     JS_MarkValue(rt, ctx->error_prepare_stack, mark_func);
     JS_MarkValue(rt, ctx->error_stack_trace_limit, mark_func);
     for(i = 0; i < rt->class_count; i++) {
@@ -6006,7 +6003,6 @@ static void js_context_release_refs(JSRuntime *rt, JSContext *ctx)
     while (ctx->pending_close_n > 0)   /* normally empty (drained at the exception label); free defensively */
         JS_FreeValue(ctx, ctx->pending_close_iters[--ctx->pending_close_n]);
     JS_FreeValue(ctx, ctx->oom_error);
-    JS_FreeValue(ctx, ctx->error_back_trace);
     JS_FreeValue(ctx, ctx->error_prepare_stack);
     JS_FreeValue(ctx, ctx->error_stack_trace_limit);
     for(i = 0; i < rt->class_count; i++) {
@@ -13858,9 +13854,6 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
         }
     }
     JS_Throw(ctx, saved_exception);
-
-    if (JS_IsUndefined(ctx->error_back_trace))
-        ctx->error_back_trace = js_dup(stack);
 
     /* WHICH SLOT THIS TRACE IS ABOUT TO OCCUPY, asked ONCE, because the render below and the install below must
        not be able to disagree about it. Two routes end in a DATA property and one ends in the deferring slot;
@@ -46310,8 +46303,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             JUMP(do_getprop_tramp);
         }
     }
-    if (needs_backtrace(rt->current_exception)
-    || JS_IsUndefined(ctx->error_back_trace)) {
+    if (needs_backtrace(rt->current_exception)) {
         sf->cur_pc = pc;
         build_backtrace(ctx, rt->current_exception, JS_UNDEFINED,
                         NULL, 0, 0, 0, NULL);
@@ -46343,8 +46335,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 } else {
                     *sp++ = rt->current_exception;
                     rt->current_exception = JS_UNINITIALIZED;
-                    JS_FreeValueRT(rt, ctx->error_back_trace);
-                    ctx->error_back_trace = JS_UNDEFINED;
                     pc = b->byte_code_buf + pos;
                     JUMP(restart);
                 }
@@ -46374,8 +46364,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                       propagating exception wins. Discard the finally throw, restore the saved one. */
             JS_FreeValueRT(rt, rt->current_exception);
             rt->current_exception = gtf->close_saved_exc;
-            JS_FreeValueRT(rt, ctx->error_back_trace);
-            ctx->error_back_trace = JS_UNDEFINED;
         }
         JSPromiseAll *pa_throw = (gtf->cont_kind == CONT_PROMISE_ALL) ? (JSPromiseAll *)gtf->cont_state : NULL;
         JSAsyncFromSync *afs_throw = (gtf->cont_kind == CONT_ASYNC_FROM_SYNC) ? (JSAsyncFromSync *)gtf->cont_state : NULL;
@@ -74819,10 +74807,6 @@ static JSValue JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
            "the JS_EvalInternal( sites in this file plus JS_EvalThis2, which is every embedder entry");
     (void)announced;
     (void)is_sink;
-    if (!rt->current_stack_frame) {
-        JS_FreeValueRT(rt, ctx->error_back_trace);
-        ctx->error_back_trace = JS_UNDEFINED;
-    }
     DCHECK((flags & JS_EVAL_TYPE_MASK) != JS_EVAL_TYPE_DIRECT || caller_sf != NULL,
            "a DIRECT eval was routed through this indirection with no caller frame — 13.3.6.1 needs the "
            "caller's variable environment and only the site that HAS the frame can supply it, so a NULL here "
@@ -98968,12 +98952,6 @@ uintptr_t js_std_cmd(int cmd, ...) {
     case 1: // SetOpaque
         rt = va_arg(ap, JSRuntime *);
         rt->libc_opaque = va_arg(ap, void *);
-        break;
-    case 2: // ErrorBackTrace
-        ctx = va_arg(ap, JSContext *);
-        pv = va_arg(ap, JSValue *);
-        *pv = ctx->error_back_trace;
-        ctx->error_back_trace = JS_UNDEFINED;
         break;
     case 3: // GetStringKind
         ctx = va_arg(ap, JSContext *);

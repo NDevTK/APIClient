@@ -4659,13 +4659,7 @@ static void js_std_dump_error1(JSContext *ctx, JSValueConst exception_val)
     for (depth = 0; ; depth++) {
         is_error = JS_IsError(current);
         js_dump_obj(ctx, stderr, current);
-        if (is_error) {
-            val = JS_GetErrorStackString(ctx, current);
-        } else if (depth == 0) {
-            js_std_cmd(/*ErrorBackTrace*/2, ctx, &val);
-        } else {
-            val = JS_UNDEFINED;
-        }
+        val = is_error ? JS_GetErrorStackString(ctx, current) : JS_UNDEFINED;
         if (!JS_IsUndefined(val)) {
             js_dump_obj(ctx, stderr, val);
             JS_FreeValue(ctx, val);
