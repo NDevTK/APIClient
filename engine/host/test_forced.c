@@ -907,6 +907,10 @@ static int  g_tf_held_due;
 /* The operation-due document (fixture/opdue.h): whether the page asked `/api/od-ready`, whether its two peers have
    asked, and per question the answers that came back and how many of them read the count the row expects. */
 static int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_late_n, g_od_late_one;
+/* …and the third question, asked once the timer has run (`/api/od-grown`), due at `g_od_asked_at`, the furthest
+   reply clock when the first two were asked. */
+static int  g_od_grown, g_od_past_asked, g_od_past_n, g_od_past_zero;
+static int64_t g_od_asked_at;
 static void fixture_ask_opdue(JSContext *ctx);
 /* The fixture's realm, set in main before the scheduler is seeded. */
 static JSContext *g_probe_ctx;
@@ -2644,6 +2648,7 @@ static int fixture_provide(JSContext *ctx) {
         if (!strcmp(abs, "https://x.test/api/xdmready")) g_xdm_ready = 1;
         if (!strcmp(abs, "https://x.test/api/chready")) g_ch_ready = 1;
         if (!strcmp(abs, "https://x.test/api/od-ready")) g_od_ready = 1;
+        if (!strcmp(abs, "https://x.test/api/od-grown")) g_od_grown = 1;
         if (!strncmp(abs, "https://x.test/api/osdue", strlen("https://x.test/api/osdue"))) g_tf_held_due = 1;
         if (!strncmp(abs, TF_RWA_DONE_URL, strlen(TF_RWA_DONE_URL))) g_tf_rw.a_done = 1;
         if (!JS_IsUninitialized(reply = tf_attacker_site(ctx, abs, mode))) {
@@ -11460,13 +11465,14 @@ static int tf_shown(const char *path)
    <marks><TAB><completion>`, engine.c's perform_answer_notify), counted against the count its question expects. */
 #define TF_OPDUE_NOW "tf-opdue-now"
 #define TF_OPDUE_LATE "tf-opdue-late"
+#define TF_OPDUE_PAST "tf-opdue-past"
 static void tf_opdue_answer(const char *nz, size_t len)
 {
     static const char head[] = "remoteop.answer\t";
     const char *tok = nz + sizeof head - 1, *f[3];
     char *completion;
     size_t tlen;
-    int c = -1, now, late;
+    int c = -1, now, late, past;
     int32_t count = -1;
     JSValue v;
 
@@ -11480,7 +11486,8 @@ static void tf_opdue_answer(const char *nz, size_t len)
     tlen = (size_t)(f[0] - tok);
     now = tlen == strlen(TF_OPDUE_NOW) && !memcmp(tok, TF_OPDUE_NOW, tlen);
     late = tlen == strlen(TF_OPDUE_LATE) && !memcmp(tok, TF_OPDUE_LATE, tlen);
-    if (!now && !late) return;
+    past = tlen == strlen(TF_OPDUE_PAST) && !memcmp(tok, TF_OPDUE_PAST, tlen);
+    if (!now && !late && !past) return;
     completion = strndup(f[2] + 1, len - (size_t)(f[2] + 1 - nz));
     CHECK(completion != NULL, "test_forced: OOM reading an operation's answer");
     v = remote_completion_decode(g_probe_ctx, completion, &c);
@@ -11491,7 +11498,8 @@ static void tf_opdue_answer(const char *nz, size_t len)
     if (JS_IsNumber(v)) JS_ToInt32(g_probe_ctx, &count, v);
     JS_FreeValue(g_probe_ctx, v);
     if (now) { g_od_now_n++; g_od_now_zero += count == 0; }
-    else { g_od_late_n++; g_od_late_one += count == 1; }
+    else if (late) { g_od_late_n++; g_od_late_one += count == 1; }
+    else { g_od_past_n++; g_od_past_zero += count == 0; }
 }
 
 /* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
@@ -32114,7 +32122,8 @@ TF_UNIT void probes_personrelay(const char *js, Probe *tab, int *n) {
 
 /* The rows of the `opdue` document (fixture/opdue.h): a timeline takes a peer's question once its reply clock has
    reached the question's due point. The question due at 0 is the control: it reads the count before the timer
-   ran, so the late question's count after it is the due point's doing. */
+   ran, so the late question's count after it is the due point's doing. opdue-past is design (b)'s witness: the
+   state at a past due point receives the question. */
 TF_UNIT void probes_opdue(const char *js, Probe *tab, int *n) {
     (void)js;
     tf_notices_drain();
@@ -32131,9 +32140,18 @@ TF_UNIT void probes_opdue(const char *js, Probe *tab, int *n) {
     fold_row(&late_tt, &late_why, g_od_late_one == g_od_late_n,
              "a timeline answered the question due ahead of its clock with a count other than 1: it took the "
              "question before its clock reached the due point, before the timer's deadline");
+    const char *past_why = NULL; int past_tt = 1;
+    fold_row(&past_tt, &past_why, g_od_past_asked,
+             "NOT REACHED: the page never asked /api/od-grown, so the timer never ran and no peer asked past due");
+    fold_row(&past_tt, &past_why, g_od_past_n > 0, "no timeline answered the question due behind its clock");
+    fold_row(&past_tt, &past_why, g_od_past_zero == g_od_past_n,
+             "a timeline answered the question due before the timer's deadline with a count other than 0: a "
+             "timeline whose clock had passed the due point took it late, after the timer, where the state at the "
+             "due point (re-executed to it) receives it");
     const Probe rows[] = {
         { "opdue-now", now_tt, "function odGrow", SESS_EXPLORE, now_why },
         { "opdue-late", late_tt, "function odGrow", SESS_EXPLORE, late_why },
+        { "opdue-past", past_tt, "function odGrow", SESS_EXPLORE, past_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
@@ -44502,18 +44520,28 @@ static void fixture_route_gadget_post(JSContext *ctx) {
    which the timer's deadline precedes, then `length` due at 0. The second is asked last and due first, so a
    timeline takes it ahead of the first only because its queue is ordered by due point (flow_queue_insert_due).
    `length` is answered from §7.2.3's record when a timeline takes the question (flow_perform), so the count each
-   answer reads is the count at its take. */
+   answer reads is the count at its take. Once the timer has run, a third peer asks `length` due at the furthest
+   clock the first two were asked at, which the timer's deadline follows. */
 static void fixture_ask_opdue(JSContext *ctx) {
     char marks[64], rec[512];
     EngineArrival clear = { PROV_DERIVED, 0, 0 };
     int64_t furthest = 0;
     Flow *f;
 
-    if (!g_od_ready || g_od_asked || g_doc != HTML_OPDUE || g_sess != SESS_EXPLORE) return;
+    if (g_doc != HTML_OPDUE || g_sess != SESS_EXPLORE) return;
+    engine_arrival_token(clear, marks, sizeof marks);
+    if (g_od_grown && g_od_asked && !g_od_past_asked) {
+        g_od_past_asked = 1;
+        snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
+                 tf_peer_vector(ctx, "odpeerpast"), marks, ENGINE_ADDRESSEE_NONE);
+        engine_perform(ctx, TF_OPDUE_PAST, rec, g_od_asked_at);
+        return;
+    }
+    if (!g_od_ready || g_od_asked) return;
     g_od_asked = 1;
     for (int i = 0; (f = flow_at(i)) != NULL; i++)
         if (engine_reply_clock(f) > furthest) furthest = engine_reply_clock(f);
-    engine_arrival_token(clear, marks, sizeof marks);
+    g_od_asked_at = furthest;
     snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
              tf_peer_vector(ctx, "odpeerlate"), marks, ENGINE_ADDRESSEE_NONE);
     engine_perform(ctx, TF_OPDUE_LATE, rec, furthest + TF_OPDUE_LEAD_WORK);

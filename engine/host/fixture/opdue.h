@@ -3,7 +3,9 @@
    timer: one due at 0, which every timeline's clock has passed, and one due ahead of every timeline's clock and of
    the timer's deadline. A timeline takes each question when its reply clock reaches the due point, so the first
    answers the count before the timer ran and the second the count after it, as a performer behind the asker's
-   moment does when it runs up to that moment before answering.
+   moment does when it runs up to that moment before answering. Once the timer has run, a third peer asks with
+   its due point at the clock the first two were asked at, behind every timeline that ran the timer: the state that
+   receives it is the timeline's own before the timer, so it answers the count before the timer ran.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_OPDUE_H
@@ -19,6 +21,7 @@ static const char HTML_OPDUE[] =
     "<script>"
     "setTimeout(function odGrow() {"
     "  document.body.appendChild(document.createElement('iframe'));"
+    "  fetch('/api/od-grown');"
     "}, 100);"
     "fetch('/api/od-ready');"
     "</script>"
