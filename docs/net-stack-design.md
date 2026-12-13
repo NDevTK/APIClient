@@ -35,11 +35,13 @@ The network process links the crate. The zone links only the state types that cr
 
 ## 2. Dependencies: the project's own code, a library only as it is
 
-The stack is the project's own code, ported from the sources Chrome 155 links, crypto and protocol parsers
-included. Under CLAUDE.md (6991d816c):
+The stack is the project's own code, ported from the sources Chrome 155 links. Under CLAUDE.md (e6b2f4b71):
 - a library is used only as it is, and only where that has no downside, with the reason stated where it is used;
 - a library that would need a fork or customizing to fit a rule here is written as our own code;
-- a common task is no reason for a dependency.
+- a common task is no reason for a dependency;
+- a cryptographic primitive keeps its crate only where doing better in our own code is hard. Better means
+  constant time where a secret is involved, BoringSSL's results on its test vectors, and no loss of speed against
+  the crate. The crypto rows below are judged one primitive at a time on that test.
 
 Each crate host/net_stack depends on today, beside what Chrome links in its place:
 
@@ -47,8 +49,17 @@ Each crate host/net_stack depends on today, beside what Chrome links in its plac
 |---|---|---|
 | getrandom | BoringSSL RAND_bytes over the OS source (getrandom(2) on Linux, ProcessPrng on Windows, getentropy on macOS) | stays: used as it is, with no downside. It reaches the OS's own entropy API, which no port can replace. |
 | yoke | none: C++ lets ParsedCertificate's der::Input spans point into its own CRYPTO_BUFFER | stays: used as it is, with no downside. Without it, ParsedCertificate's self-reference needs hand-written unsafe, offset spans unlike der::Input, or copies of bytes Chrome does not copy. |
-| x25519-dalek, subtle, ml-kem, ml-dsa, hkdf, hmac, sha2, sha1, aes, aes-gcm, chacha20poly1305, rsa, p256, p384, p521, ecdsa, elliptic-curve | BoringSSL crypto/curve25519, crypto/internal.h's constant-time helpers, crypto/fipsmodule (mlkem, mldsa, hkdf, hmac, sha, aes, cipher, rsa, ec, ecdsa), crypto/chacha, crypto/poly1305, crypto/cipher | goes: port. CLAUDE.md names the stack's crypto as ported from Chromium's sources, and each is a common task. The AES-NI/ARMv8 paths go through core::arch. |
-| rand_core | none: the trait getrandom and the curve crates share | goes with the curve crates |
+| x25519-dalek, subtle | BoringSSL crypto/curve25519 (X25519 over fiat-crypto's curve25519_64 field, with fiat_curve25519_adx_mul.S and _square.S on x86_64), crypto/internal.h's constant-time helpers | goes: port. The field arithmetic is fiat-crypto's verified straight-line output, constant time by construction, and fiat-crypto emits the same arithmetic as Rust; the only assembly is the two ADX routines, which port through asm!. The crate's ladder (curve25519-dalek montgomery.rs) runs on its own serial 51-bit field, not ADX. |
+| ml-kem | BoringSSL crypto/fipsmodule/mlkem/mlkem.cc.inc | goes: port. It is portable scalar C with no assembly in the directory, so a port runs the same algorithm at the same speed and checks against its keygen, encap and decap vector files (crypto/mlkem/mlkem768_*_tests.txt). Its constant-time discipline is crypto/internal.h's constant_time_* and value barriers, which port with an asm! barrier. |
+| ml-dsa | BoringSSL crypto/fipsmodule/mldsa/mldsa.cc.inc | goes: port. The stack only verifies, which reads public data alone, and the code is portable C with no assembly in the directory. |
+| rsa | BoringSSL crypto/fipsmodule/rsa (RSA_verify, PKCS#1 v1.5 and PSS padding) over bn Montgomery exponentiation | goes: port. Verification takes only public inputs, so constant time is not at stake, and a public exponent of 65537 costs 17 modular multiplications. The port gives BoringSSL's own key checks (rsa_check_public_key) and padding checks, where the crate computes over constant-time crypto-bigint. |
+| hkdf, hmac | BoringSSL crypto/fipsmodule/hkdf, hmac | goes: port. Each is a few dozen lines of portable C over the hash, so its speed and constant-time behaviour are the hash's, and RFC 5869 and Wycheproof vectors check it. |
+| sha2, sha1 | BoringSSL crypto/fipsmodule/sha, with sha512-x86_64.pl (SHA-NI for SHA-256; SSSE3 and AVX for SHA-512, its AVX2 path switched off with `$avx = 1`), sha1-x86_64.pl and the ARMv8 files | goes: port. Hashing has no secret-dependent branch or index, so constant time is structural. Each hardware path is a fixed instruction sequence that core::arch intrinsics express one for one, which is what the crate's x86_sha.rs, x86_avx2.rs and aarch64_sha2.rs already do. |
+| aes, aes-gcm | BoringSSL crypto/fipsmodule/aes: aesni-x86_64.pl, vpaes-*.pl, and the stitched AES+GHASH assembly aesni-gcm-x86_64.pl, aes-gcm-avx2-x86_64.pl, aes-gcm-avx512-x86_64.pl and aesv8-gcm-armv8.pl | stays: hard. AES is constant time only on hardware AES or bitsliced software, and BoringSSL's speed is vectorised perlasm. The crate already has AES-NI, VAES-256, VAES-512, ARMv8 and fixsliced backends, and CLMUL/PMULL GHASH through polyval. Matching it means porting that assembly. |
+| chacha20poly1305 | BoringSSL crypto/chacha (chacha-x86_64.pl, SSSE3/AVX2/AVX-512), crypto/poly1305 (poly1305_vec.cc), crypto/cipher/asm/chacha20_poly1305_x86_64.pl | stays: hard. The speed is vectorised: the crate has SSE2, AVX2, AVX-512 and NEON ChaCha20 backends and an AVX2 Poly1305. Matching BoringSSL means porting its stitched assembly. |
+| p256, ecdsa, elliptic-curve | BoringSSL crypto/fipsmodule/ec: p256-nistz (p256-x86_64-asm.pl, p256-armv8-asm.pl) on x86_64 and aarch64, p256.cc.inc (fiat-crypto) elsewhere; ecdsa | stays: hard. P-256 computes ECDH with a secret scalar (a key share after HelloRetryRequest, TLS 1.2 ECDHE), so it must be constant time. Chrome's x86_64 and aarch64 speed is the nistz assembly, with its constant-time table selection. A port of the portable fiat path alone has nothing showing it beats the crate, so doing better means porting that assembly. |
+| p384, p521 | BoringSSL crypto/fipsmodule/ec: EC_GFp_mont_method over BIGNUM Montgomery multiplication (bn/asm x86_64-mont.pl, armv8-mont.pl) | stays: hard. BoringSSL's speed for these curves is the Montgomery assembly. The crates use fixed-size fiat-crypto fields (arithmetic/field.rs), so a port without that assembly would be slower and one with it is an assembly port. P-384 also computes ECDH with a secret scalar (src/ssl/key_share.rs), which the crate's fiat field keeps constant time. |
+| rand_core | none: the trait getrandom and the curve crates share | stays with the curve crates |
 | brotli-decompressor | third_party/brotli's decoder | goes: port. It is a parser of server bytes and a common task. |
 | idna, icu_normalizer, icu_properties | url_idna_icu.cc over third_party/icu's UTS 46 and normalization data | goes: port of ICU's uts46 and its data. Matching Chrome already needs customizing: the ICU4X data is pinned to Chrome's Unicode version, and url_idna.rs re-applies ICU's Punycode length limits around the mapper. |
 | url | url/ (GURL, url_canon) | goes: url/ is already partly ported here, and GURL's canonicalization is the one Chrome sends |
