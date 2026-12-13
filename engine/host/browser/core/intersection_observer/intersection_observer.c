@@ -934,14 +934,8 @@ static JSValue io_unknown(JSContext *ctx, JSContext *rctx, const IoUpdateWalk *w
    The entry is minted in the OBSERVER'S realm — §2.3 makes its `time` relative to that global's time origin and
    Web IDL makes a [NewObject] there — while step 3's task is queued for the DOCUMENT this walk is for, which is
    `ctx`. Those are two different realms whenever an implicit-root observer was constructed inside an iframe.
-   `root` is NULL for a cross-origin-domain target, whose rootBounds §2.2 makes null. `unknown` is the walk where
-   the peer's answer is the world's unknown and its isIntersecting arm is true: the intersectionRect is then
-   unknown, and the intersectionRatio is its `ratio` where the target has an area. Everything this agent computes
-   (time, boundingClientRect, isVisible) stays concrete.
-   Named residual. Not covered: the unknown intersectionRect's members carry neither the interval this viewport's
-   part of the target bounds them to nor their relation to the ratio. Next diff builds: a rectangle facet on the
-   request's source the four members and the ratio are read from. Absence shows as: a page branching on
-   `intersectionRect.width` forking an arm wider than the target. */
+   `root` is NULL for a cross-origin-domain target, whose rootBounds §2.2 makes null. `unknown` is the walk on the
+   true isIntersecting arm over an unknown peer answer, whose intersectionRect and ratio are unknown. */
 static void io_queue_entry(JSContext *ctx, JSValueConst observer, JSValueConst state, JSValueConst frame_ts,
                            const IoRect *root, IoRect target_rect, IoRect inter, bool is_intersecting,
                            bool is_visible, CssPx ratio, JSValueConst target, const IoUpdateWalk *unknown)
@@ -955,6 +949,11 @@ static void io_queue_entry(JSContext *ctx, JSValueConst observer, JSValueConst s
        A value and not a flattened double: the frame's moment can be unknown external input, and §2.3's record
        takes JSValues. */
     entry_time = hr_time_relative(rctx, frame_ts);
+    /* Named residual. Not covered: the unknown intersectionRect's members carry neither the interval this
+       viewport's part of the target bounds them to nor their relation to the ratio. Next diff builds: a rectangle
+       facet on the request's source the members and the ratio are read from. Absence shows as: a page branching
+       on `intersectionRect.width` forking an arm wider than the target. Time, boundingClientRect and isVisible
+       are this agent's own and stay concrete. */
     if (unknown) {
         DCHECK(is_intersecting && root == NULL,
                "an entry's intersection was made unknown on an arm where the peer shows nothing, or for a root "
