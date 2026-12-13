@@ -113,6 +113,131 @@ static DomUndo *g_dom_undo = NULL;
 static int g_dom_undo_n = 0, g_dom_undo_cap = 0;
 int g_dom_capture = 0;
 static JSContext *g_cow_ctx = NULL;   /* the context the change hooks run in (set at init) */
+static bool dom_node_is_flows(const lxb_dom_node_t *n);
+
+/* THE KEYED KINDS: an entry over a value whose whole state its unapply snapshots and its restore puts back —
+   kind 0 over (element, namespace, local name), kind 3 and kind 7 over a node's bytes, kind 8 over a node's node
+   document. The first entry a head holds for a key records the baseline, so a later one for the same key
+   restores nothing the first does not; the head holds one entry per key, as cow.c holds one per slot, and grows
+   with the shared state a flow touched rather than with the number of its writes. */
+enum { DOM_KEYED_ATTR, DOM_KEYED_TEXT, DOM_KEYED_ATTR_NODE, DOM_KEYED_NODE_DOC, DOM_KEYED_N };
+_Static_assert(DOM_KEYED_N == DOM_COW_KEYED_CLASSES, "dom_cow.h's keyed census has a row per key class");
+static int dom_keyed_of(int kind)
+{
+    return kind == 0 ? DOM_KEYED_ATTR : kind == 3 ? DOM_KEYED_TEXT : kind == 7 ? DOM_KEYED_ATTR_NODE
+         : kind == 8 ? DOM_KEYED_NODE_DOC : -1;
+}
+
+/* Each ask of a keyed producer with capture on takes one arm: the key is the running flow's own (born after its
+   last fork, so no other flow reads it), the head already holds the key, or an entry is pushed. Lifetime counts
+   per key class, read by dom_cow_keyed_stats. */
+static long g_dom_keyed_asks[DOM_KEYED_N], g_dom_keyed_own[DOM_KEYED_N], g_dom_keyed_held[DOM_KEYED_N],
+            g_dom_keyed_pushed[DOM_KEYED_N];
+#define DOM_KEYED_ARM(k, arm) do { \
+    g_dom_keyed_asks[k]++; (arm)[k]++; \
+    DCHECK(g_dom_keyed_asks[k] == g_dom_keyed_own[k] + g_dom_keyed_held[k] + g_dom_keyed_pushed[k], \
+           "a keyed DOM capture ask took no arm or two — own, held and pushed partition the asks"); \
+} while (0)
+
+/* Which keys the attached head holds, as the index of the entry holding each. A derived cache of the head: reset
+   when the head is taken, loaded, unapplied or frozen, and rebuilt by dom_flow_rebuild from the head dom_apply
+   replayed. While it is not valid nothing is held, which costs entries and never isolation. A slot is live when
+   its epoch is the current one, so a reset is O(1). */
+typedef struct { uint64_t epoch; int idx; } DomHeldSlot;
+static DomHeldSlot *g_dom_held;
+static size_t g_dom_held_cap, g_dom_held_n;   /* cap a power of two, 0 before the first key */
+static uint64_t g_dom_held_epoch = 1;
+static bool g_dom_held_valid = true;          /* the head starts empty, and so does the index */
+
+static void dom_held_reset(bool valid)
+{
+    g_dom_held_epoch++;
+    g_dom_held_n = 0;
+    g_dom_held_valid = valid;
+}
+
+static uint64_t dom_held_hash(int kind, const void *p, const char *ns, const char *local)
+{
+    uint64_t h = ((uint64_t)(uintptr_t)p ^ (uint64_t)kind) * 0x9E3779B97F4A7C15ull;
+
+    if (kind == 0) {
+        for (const char *s = ns; s && *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull;
+        h = (h ^ 0xff) * 1099511628211ull;
+        for (const char *s = local; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull;
+    }
+    return h ^ (h >> 29);
+}
+
+static bool dom_held_same(const DomUndo *u, int kind, const void *p, const char *ns, const char *local)
+{
+    if (u->kind != kind) return false;
+    if (kind != 0) return u->node == p;
+    return u->el == p && (u->ns == NULL ? ns == NULL : ns != NULL && strcmp(u->ns, ns) == 0) &&
+           strcmp(u->name, local) == 0;
+}
+
+/* The index of the head entry holding the key (`p` is the element for kind 0 and the node otherwise), or -1. */
+static int dom_held_find(int kind, const void *p, const char *ns, const char *local)
+{
+    size_t mask, i;
+
+    if (!g_dom_held_valid || g_dom_held_cap == 0) return -1;
+    mask = g_dom_held_cap - 1;
+    for (i = (size_t)dom_held_hash(kind, p, ns, local) & mask; g_dom_held[i].epoch == g_dom_held_epoch;
+         i = (i + 1) & mask) {
+        int k = g_dom_held[i].idx;
+
+        DCHECKF(k >= 0 && k < g_dom_undo_n,
+                "the held-key index names entry %d of a head of %d — the head changed without a reset, so a key "
+                "it reports held may be one no entry of this head restores", k, g_dom_undo_n);
+        if (dom_held_same(&g_dom_undo[k], kind, p, ns, local)) return k;
+    }
+    return -1;
+}
+
+static void dom_held_put(DomHeldSlot *tab, size_t cap, int kind, const void *p, const char *ns, const char *local,
+                         int k)
+{
+    size_t i;
+
+    for (i = (size_t)dom_held_hash(kind, p, ns, local) & (cap - 1); tab[i].epoch == g_dom_held_epoch;
+         i = (i + 1) & (cap - 1)) ;
+    tab[i].epoch = g_dom_held_epoch;
+    tab[i].idx = k;
+}
+
+static const void *dom_held_key_of(const DomUndo *u) { return u->kind == 0 ? (const void *)u->el : u->node; }
+
+/* Record that head entry `k` holds its key. The table grows through the allocator that can sell a flow; a sale
+   frees other flows' heads and segments and never this head, which is all the index describes. */
+static void dom_held_add(int k)
+{
+    const DomUndo *u = &g_dom_undo[k];
+
+    DCHECK(dom_keyed_of(u->kind) >= 0, "a head entry of an unkeyed kind was offered to the held-key index");
+    if (!g_dom_held_valid) return;
+    DCHECK(dom_held_find(u->kind, dom_held_key_of(u), u->ns, u->name) < 0,
+           "a keyed entry was pushed for a key the head already holds — its producer did not ask the index");
+    if ((g_dom_held_n + 1) * 2 > g_dom_held_cap) {
+        size_t cap = g_dom_held_cap ? g_dom_held_cap : 64;
+        DomHeldSlot *tab;
+
+        while ((g_dom_held_n + 1) * 2 > cap) cap *= 2;
+        tab = reclaim_calloc(cap, sizeof *tab);
+        CHECK(tab != NULL, "dom-cow-oom: the held-key index could not grow");
+        for (size_t i = 0; i < g_dom_held_cap; i++)
+            if (g_dom_held[i].epoch == g_dom_held_epoch) {
+                const DomUndo *v = &g_dom_undo[g_dom_held[i].idx];
+
+                dom_held_put(tab, cap, v->kind, dom_held_key_of(v), v->ns, v->name, g_dom_held[i].idx);
+            }
+        free(g_dom_held);
+        g_dom_held = tab;
+        g_dom_held_cap = cap;
+    }
+    dom_held_put(g_dom_held, g_dom_held_cap, u->kind, dom_held_key_of(u), u->ns, u->name, k);
+    g_dom_held_n++;
+}
 
 /* The DOM half of the persistent-versioned-heap: a mutable HEAD (g_dom_undo) layered over a chain of IMMUTABLE,
    refcounted, structurally-shared base segments (DomSeg), exactly mirroring the JS heap's CowSeg chain. A fork
@@ -927,6 +1052,14 @@ static void dom_undo_push(DomUndo u) {
        cannot reach at all. */
     if (u.kind == 4)
         dom_claim_note(u.node);
+    if (dom_keyed_of(u.kind) >= 0) {
+        const int k = dom_keyed_of(u.kind);
+
+        g_dom_keyed_pushed[k]++;
+        DCHECK(g_dom_keyed_asks[k] == g_dom_keyed_own[k] + g_dom_keyed_held[k] + g_dom_keyed_pushed[k],
+               "a keyed DOM entry was pushed by a producer that did not count its ask");
+        dom_held_add(g_dom_undo_n - 1);
+    }
     /* AND WHICH OF THE PAGE'S OWN LINES DID IT — see dom_site_note above for why this is the ASK for that
        question and not merely the outcome of one. LAST ON THIS PATH, because its table grow asks the
        allocator that can sell a flow and nothing after it reads anything a sale can move. */
@@ -939,8 +1072,12 @@ static void dom_undo_push(DomUndo u) {
    restore must rebuild is that attribute's own, and the caller's is about the attribute it is on its way to
    write. Taken from the caller, `removeAttributeNS(XLINK, "href")` (which has no prefix to pass) reverted to an
    XLink `href` with no prefix at all: the same attribute by §4.9's identity, printing `href` where the page's
-   markup said `xlink:href`. */
-static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *local) {
+   markup said `xlink:href`.
+   No entry when the write changes only the running flow's own state: the element, the attribute serving the
+   identity and `incoming` (the node a list write places, or NULL) were all born after its last fork, so no other
+   flow reads them. Kind 3's capture takes the same test over its node. */
+static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *local,
+                             const lxb_dom_attr_t *incoming) {
     lxb_dom_attr_t *a;
     size_t vl = 0, pl = 0;
     const lxb_char_t *cur, *prefix;
@@ -953,8 +1090,18 @@ static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *
        performed while capture is off is the same write to the cascade. */
     DOM_WRITE_OUTSIDE_LAYOUT();
     if (!g_dom_capture) return;
-    dom_capture_begin();   /* `a`, `cur` and `prefix` are the tree's, held across four allocations that can sell */
     a = dom_attr_get_ns(el, ns, local);
+    if (dom_node_is_flows(lxb_dom_interface_node(el)) && (!a || dom_node_is_flows(lxb_dom_interface_node(a))) &&
+        (!incoming || dom_node_is_flows(lxb_dom_interface_node(incoming)))) {
+        DOM_KEYED_ARM(DOM_KEYED_ATTR, g_dom_keyed_own);
+        return;
+    }
+    if (dom_held_find(0, el, ns, local) >= 0) {
+        DOM_KEYED_ARM(DOM_KEYED_ATTR, g_dom_keyed_held);
+        return;
+    }
+    g_dom_keyed_asks[DOM_KEYED_ATTR]++;   /* the pushed arm is counted by dom_undo_push */
+    dom_capture_begin();   /* `a`, `cur` and `prefix` are the tree's, held across four allocations that can sell */
     cur = a ? lxb_dom_attr_value(a, &vl) : NULL;
     prefix = a ? dom_attr_prefix(a, &pl) : NULL;
     memset(&u, 0, sizeof u);
@@ -1026,13 +1173,23 @@ static void attr_ident_free(AttrIdent *id) { free(id->ns); free(id->prefix); fre
 /* THE DETACHED NODE'S VALUE, as a delta entry over the NODE — kind 3's shape (a value in place on a node whose
    identity must survive the write) over an Attr instead of a CharacterData. Pushed by the DETACH, which is the
    moment a shared attribute's value stops being reachable through its element and starts being reachable only
-   through the object the page is holding. */
+   through the object the page is holding. An attribute born after the running flow's last fork is in no other
+   flow's world, so its detach records nothing. */
 static void dom_attr_node_value_capture(lxb_dom_attr_t *a) {
     DomUndo u;
     size_t vl = 0;
     const lxb_char_t *v;
 
     if (!g_dom_capture) return;
+    if (dom_node_is_flows(lxb_dom_interface_node(a))) {
+        DOM_KEYED_ARM(DOM_KEYED_ATTR_NODE, g_dom_keyed_own);
+        return;
+    }
+    if (dom_held_find(7, lxb_dom_interface_node(a), NULL, NULL) >= 0) {
+        DOM_KEYED_ARM(DOM_KEYED_ATTR_NODE, g_dom_keyed_held);
+        return;
+    }
+    g_dom_keyed_asks[DOM_KEYED_ATTR_NODE]++;
     memset(&u, 0, sizeof u);
     dom_capture_begin();   /* `v` is the detached attribute's own storage, held across the copy below */
     u.kind = 7; u.node = lxb_dom_interface_node(a);
@@ -1058,7 +1215,7 @@ void dom_cow_set_attribute_ns(lxb_dom_element_t *el, const char *ns, const char 
     size_t old_len = 0;
     char *old = (g_attr_hook && g_cow_ctx) ? attr_old_value(el, ns, local, &old_len) : NULL;
 
-    dom_attr_capture(el, ns, local);   /* baseline into the running flow's delta FIRST (no-op if !g_dom_capture) */
+    dom_attr_capture(el, ns, local, NULL);   /* baseline into the running flow's delta FIRST (no-op if !g_dom_capture) */
     {
         bool created = false;
         lxb_dom_attr_t *a = dom_attr_write(el, ns, prefix, local, val, val_len, &created);
@@ -1097,7 +1254,7 @@ void dom_cow_remove_attribute_node(lxb_dom_attr_t *a) {
     el = a->owner;
     if (!el) return;   /* §9.4.7 over an attribute whose element is already null */
     attr_ident_of_node(a, &id);
-    dom_attr_capture(el, id.ns, id.local);
+    dom_attr_capture(el, id.ns, id.local, NULL);
     /* THE DETACHED NODE'S VALUE BECOMES REACHABLE STATE, so it is captured HERE and not at the write that
        changes it. §9.4.7 leaves the removed attribute alive with its value, and a page can write that value
        while it sits detached (`const a = el.removeAttributeNode(x); a.value = "..."`). The node is SHARED —
@@ -1138,7 +1295,7 @@ void dom_cow_put_attribute_node(lxb_dom_element_t *el, lxb_dom_attr_t *a) {
         size_t old_len = 0;
         char *old_val = (g_attr_hook && g_cow_ctx) ? attr_old_value(el, id.ns, id.local, &old_len) : NULL;
 
-        dom_attr_capture(el, id.ns, id.local);
+        dom_attr_capture(el, id.ns, id.local, a);
         v = lxb_dom_attr_value(a, &vl);
         if (old) dom_attr_replace(old, a);             /* step 6 — in place, keeping the index */
         else dom_attr_attach(el, a, NULL);             /* step 7 */
@@ -1551,7 +1708,7 @@ static void dom_release_created_attr(DomUndo *u)
    tree once the delta is unapplied (see the ownership contract above). */
 static bool dom_entry_created_root(const DomUndo *u)
 {
-    if (u->kind == 6) return u->node != NULL;
+    if (u->kind == 6) return u->node != NULL && lxb_dom_interface_attr(u->node)->owner == NULL;
     return u->kind == 4 && u->node != NULL && !dom_is_attached(u->node);
 }
 
@@ -1573,14 +1730,25 @@ static bool dom_created_node_owned(const lxb_dom_node_t *n)
 }
 
 /* The owned pass: every creation that hangs under another hands its claim to that root before any node of the
-   block is destroyed, since the root's deep destroy frees it. */
+   block is destroyed, since the root's deep destroy frees it. A created attribute still on an element is on one
+   of the flow's own (an element whose attribute writes took no entry, dom_attr_capture), whose destroy frees
+   its attribute list. */
 static void dom_release_created_owned(DomUndo *e, int n)
 {
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         if (e[i].kind == 4 && e[i].node && dom_created_node_owned(e[i].node)) {
             dom_claim_forget(e[i].node);
             e[i].node = NULL;
+        } else if (e[i].kind == 6 && e[i].node && lxb_dom_interface_attr(e[i].node)->owner) {
+            lxb_dom_node_t *el = lxb_dom_interface_node(lxb_dom_interface_attr(e[i].node)->owner);
+
+            DCHECKF(dom_created_root_is_owned(dom_parse_root_of(el)),
+                    "a flow's created attribute is on an element (type %d) in a tree no creation of any delta "
+                    "owns — an attribute on a shared element is detached by its kind-0 entry before the release",
+                    (int)el->type);
+            e[i].node = NULL;
         }
+    }
 }
 
 static void dom_release_created_all(DomUndo *e, int n)
@@ -2073,8 +2241,11 @@ void dom_cow_set_node_document(lxb_dom_node_t *node, lxb_dom_document_t *doc) {
     DCHECK(node != NULL, "dom_cow_set_node_document on no node");
     DCHECK(doc != NULL, "a node was given a NULL node document — §4.5 adopts INTO a document, and every node "
                         "has one");
-    if (g_dom_capture && node->owner_document != doc) {
+    if (g_dom_capture && node->owner_document != doc && dom_held_find(8, node, NULL, NULL) >= 0) {
+        DOM_KEYED_ARM(DOM_KEYED_NODE_DOC, g_dom_keyed_held);
+    } else if (g_dom_capture && node->owner_document != doc) {
         DomUndo u; memset(&u, 0, sizeof u);
+        g_dom_keyed_asks[DOM_KEYED_NODE_DOC]++;
         dom_capture_begin();   /* the node's CURRENT document is read off the node and written down by the push */
         u.kind = 8; u.node = node;
         u.doc_old = node->owner_document;
@@ -2124,7 +2295,16 @@ void lxb_dom_capture_character_data(lxb_dom_character_data_t *cd) {
 
     if (dom_cow_restoring()) return;
     DOM_WRITE_OUTSIDE_LAYOUT();
-    if (!g_dom_capture || dom_node_is_flows(lxb_dom_interface_node(cd))) return;
+    if (!g_dom_capture) return;
+    if (dom_node_is_flows(lxb_dom_interface_node(cd))) {
+        DOM_KEYED_ARM(DOM_KEYED_TEXT, g_dom_keyed_own);
+        return;
+    }
+    if (dom_held_find(3, lxb_dom_interface_node(cd), NULL, NULL) >= 0) {
+        DOM_KEYED_ARM(DOM_KEYED_TEXT, g_dom_keyed_held);
+        return;
+    }
+    g_dom_keyed_asks[DOM_KEYED_TEXT]++;
     memset(&u, 0, sizeof u);
     /* The length is read before the allocation and the bytes copied after it, so the sale stands between the
        two (see the capture scope's comment). */
@@ -2790,6 +2970,14 @@ void dom_cow_site_set_stats(long *folds, long *repeats, long *sets_seen) {
     if (repeats)   *repeats   = g_dom_site_repeats;
     if (sets_seen) *sets_seen = g_dom_setseen_n;
 }
+/* The keyed captures' asks and arms — see dom_cow.h. */
+void dom_cow_keyed_stats(long asks[DOM_COW_KEYED_CLASSES], long own[DOM_COW_KEYED_CLASSES],
+                         long held[DOM_COW_KEYED_CLASSES], long pushed[DOM_COW_KEYED_CLASSES]) {
+    for (int k = 0; k < DOM_KEYED_N; k++) {
+        asks[k] = g_dom_keyed_asks[k]; own[k] = g_dom_keyed_own[k];
+        held[k] = g_dom_keyed_held[k]; pushed[k] = g_dom_keyed_pushed[k];
+    }
+}
 
 static void dom_seg_unref(DomSeg *s) {
     while (s && --s->refcount <= 0) {
@@ -2827,6 +3015,7 @@ void dom_unapply(void) {
     /* ONLY THE HEAD. The base chain stays applied and `g_dom_installed` says so — the incoming flow's apply
        decides how much of it actually has to move, which for a sibling is none of it. */
     for (int i = g_dom_undo_n - 1; i >= 0; i--) dom_unapply_entry(&g_dom_undo[i]);
+    dom_held_reset(false);   /* the head is about to be detached; dom_flow_rebuild re-derives the index */
     /* THE SITE SET GOES DOWN WITH THE HEAD IT WAS DERIVED FROM. It is a cache of head-plus-chain and the head
        is about to be detached, so from here until the next dom_apply there is no running flow for it to be the
        set OF. Marked rather than merely stale: dom_site_note asserts on this, so a sited write in the window
@@ -2865,6 +3054,14 @@ static void dom_flow_rebuild(void)
     for (i = 0; i < g_dom_undo_n; i++)
         if (g_dom_undo[i].sited)
             dom_flow_add(g_dom_undo[i].site, 1);   /* the head is what the next fork freezes */
+    /* The held-key index over the head just replayed; a key held twice (pushed while the index was not valid)
+       keeps its first entry, which is the one holding the baseline. */
+    dom_held_reset(true);
+    for (i = 0; i < g_dom_undo_n; i++)
+        if (dom_keyed_of(g_dom_undo[i].kind) >= 0 &&
+            dom_held_find(g_dom_undo[i].kind, dom_held_key_of(&g_dom_undo[i]), g_dom_undo[i].ns,
+                          g_dom_undo[i].name) < 0)
+            dom_held_add(i);
     /* THE DOCUMENT IS STILL SHOWING THE FLOW dom_apply JUST INSTALLED. This walk is the first thing in
        dom_apply that ASKS THE ALLOCATOR — the set tables grow — and an ask can sell a flow, whose release walks
        the frozen chain and can bring the document down to a surviving segment. It cannot reach this flow's
@@ -2956,6 +3153,7 @@ void *dom_cow_fork(void) {
     g_dom_flow_new_n = 0;   /* they belong to the frozen segment now; the fresh head introduces none yet */
     g_dom_seg_live++; g_dom_seg_entries_live += seg->n;
     g_dom_undo = NULL; g_dom_undo_n = 0; g_dom_undo_cap = 0;   /* fresh empty head for the running flow */
+    dom_held_reset(true);
     g_dom_base = seg;
     g_dom_installed = seg;   /* the frozen head belongs to the applied chain now, not to anyone's head */
     for (int i = 0; i < seg->n; i++) dom_apply_entry(&seg->e[i]);   /* re-apply head -> running flow continues */
@@ -2999,8 +3197,19 @@ void dom_buf_free(void *buf, int n) {
 /* dom_buf_snapshot (the O(delta) selective COPY of a continuation's DOM attribute delta) is DELETED: its sole
    caller (flow_defer_callback) now SHARES the delta via dom_cow_fork's refcounted immutable base segment —
    O(1), and it carries the inserted-node (kind-1) entries the copy dropped as pointer-fragile. */
-void *dom_buf_take(int *n, int *cap) { void *b = g_dom_undo; *n = g_dom_undo_n; *cap = g_dom_undo_cap; g_dom_undo = NULL; g_dom_undo_n = 0; g_dom_undo_cap = 0; return b; }
-void dom_buf_load(void *buf, int n, int cap) { g_dom_undo = (DomUndo *)buf; g_dom_undo_n = n; g_dom_undo_cap = cap; }
+void *dom_buf_take(int *n, int *cap) {
+    void *b = g_dom_undo;
+
+    *n = g_dom_undo_n; *cap = g_dom_undo_cap;
+    g_dom_undo = NULL; g_dom_undo_n = 0; g_dom_undo_cap = 0;
+    dom_held_reset(true);
+    return b;
+}
+/* A loaded head's keys are indexed by the dom_apply that shows it (dom_flow_rebuild). */
+void dom_buf_load(void *buf, int n, int cap) {
+    g_dom_undo = (DomUndo *)buf; g_dom_undo_n = n; g_dom_undo_cap = cap;
+    dom_held_reset(n == 0);
+}
 void *dom_buf_fit(void *buf, int n, int *cap)
 {
     DomUndo *fit;

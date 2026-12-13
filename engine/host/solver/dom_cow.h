@@ -379,6 +379,13 @@ void dom_cow_site_stats(long *writes, long *sited, long *unsited, long *sites);
    average site, which is the traffic an identity keyed on the set would have to key, and `repeats / sited` is
    how much of this engine's DOM work is a flow going round again. */
 void dom_cow_site_set_stats(long *folds, long *repeats, long *sets_seen);
+/* The keyed captures (attribute identities, character data, a detached attribute's value, a node document), by
+   class in the order attr, text, attrNode, nodeDoc: per class, lifetime counts of the asks made with capture on
+   and of their three arms, `own` (the state was born after the running flow's last fork), `held` (the head
+   already holds the key's baseline) and `pushed`. `asks == own + held + pushed` is asserted in dom_cow.c. */
+#define DOM_COW_KEYED_CLASSES 4
+void dom_cow_keyed_stats(long asks[DOM_COW_KEYED_CLASSES], long own[DOM_COW_KEYED_CLASSES],
+                         long held[DOM_COW_KEYED_CLASSES], long pushed[DOM_COW_KEYED_CLASSES]);
 /* AND THE SET AT A MOMENT THE STANDARD NAMES, which is the one thing `setsSeen` above says it cannot give: a
    count of SURFACES needs a moment at which a flow's set has SETTLED, and every moment inside the flow is a
    bound somebody chose. HTML §8.1.7.3 "Processing model"'s in-parallel half is not — a rendering opportunity is

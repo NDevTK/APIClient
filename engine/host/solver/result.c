@@ -1058,6 +1058,7 @@ int result_swap_json(JsonBuf *b) {
     long dw = 0, dsi = 0, du = 0, dn = 0;
     long df = 0, dr = 0, dss = 0;
     long roa = 0, rog = 0, ros = 0, rod = 0;
+    long ka[DOM_COW_KEYED_CLASSES], ko[DOM_COW_KEYED_CLASSES], kh[DOM_COW_KEYED_CLASSES], kp[DOM_COW_KEYED_CLASSES];
     RenderingCensus rc;
     char asks[COW_STATE_KINDS_JSON_MAX], made[COW_STATE_KINDS_JSON_MAX];
     char *sites, *composing;
@@ -1068,6 +1069,7 @@ int result_swap_json(JsonBuf *b) {
     dom_cow_chain_stats(&ds, &de);
     dom_cow_site_stats(&dw, &dsi, &du, &dn);
     dom_cow_site_set_stats(&df, &dr, &dss);
+    dom_cow_keyed_stats(ka, ko, kh, kp);
     dom_cow_rendering_stats(&roa, &rog, &ros, &rod);
     rendering_census(&rc);
     cow_state_hist_json(asks, sizeof asks, 0, "cowStateAsks");
@@ -1099,6 +1101,13 @@ int result_swap_json(JsonBuf *b) {
                     `domSiteSetsSeen` is a ceiling on surfaces, not a count: a flow passes through every prefix
                     of its set, and when a set has settled cannot be decided from inside the flow. */
                  "\"domSiteFolds\":%ld,\"domSiteRepeats\":%ld,\"domSiteSetsSeen\":%ld,"
+                 /* The keyed captures by class, lifetime counts from solver/dom_cow.h's `dom_cow_keyed_stats`:
+                    `Asks == Own + Held + Pushed` per class, asserted in dom_cow.c. `Held` and `Own` are writes
+                    that took no entry; `Pushed` is the entries the class added to some head. */
+                 "\"domAttrAsks\":%ld,\"domAttrOwn\":%ld,\"domAttrHeld\":%ld,\"domAttrPushed\":%ld,"
+                 "\"domTextAsks\":%ld,\"domTextOwn\":%ld,\"domTextHeld\":%ld,\"domTextPushed\":%ld,"
+                 "\"domAttrNodeAsks\":%ld,\"domAttrNodeOwn\":%ld,\"domAttrNodeHeld\":%ld,\"domAttrNodePushed\":%ld,"
+                 "\"domNodeDocAsks\":%ld,\"domNodeDocOwn\":%ld,\"domNodeDocHeld\":%ld,\"domNodeDocPushed\":%ld,"
                  /* The moment the standard names: HTML §8.1.7.3 "Processing model"'s rendering opportunity,
                     from solver/dom_cow.h's `dom_cow_rendering_stats` (asserted in dom_cow.c):
                     `renderingOpportunities <= renderingOpportunityAsks`, `renderingOpportunitiesSited <=
@@ -1141,7 +1150,10 @@ int result_swap_json(JsonBuf *b) {
                  /* Slots captured on a composing class's object, by class: cow_composing_json. */
                  "\"cowComposingCaptures\":%s}",
                  sc, st, sm, sc ? (double)st / (double)sc : 0.0, hs, he, ds, de,
-                 dw, dsi, du, dn, df, dr, dss, roa, rog, ros, rod,
+                 dw, dsi, du, dn, df, dr, dss,
+                 ka[0], ko[0], kh[0], kp[0], ka[1], ko[1], kh[1], kp[1],
+                 ka[2], ko[2], kh[2], kp[2], ka[3], ko[3], kh[3], kp[3],
+                 roa, rog, ros, rod,
                  rc.declines[RENDERING_DECLINE_NO_OPPORTUNITY], rc.declines[RENDERING_DECLINE_FRAME_AHEAD],
                  rc.declines[RENDERING_DECLINE_TIMER_FIRST], rc.declines[RENDERING_DECLINE_REPLY_OWED],
                  rc.step1_no_navigable, rc.step1_hidden, rc.step1_render_blocked, rc.step1_no_work,

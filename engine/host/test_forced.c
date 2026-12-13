@@ -1360,6 +1360,8 @@ static const TfServed TF_SERVED[] = {
     /* HTML_COWKEYORDER's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
     { "https://x.test/api/cowkeyorder", "application/json", "{\"v\":1}" },
     { "https://x.test/api/cowkeyordersale", "application/json", "{\"v\":1}" },
+    /* HTML_DOMUNDO's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
+    { "https://x.test/api/domundo", "application/json", "{\"v\":1}" },
     /* HTML_LOCHASHSET's record: a member the document assigns to `location.hash`. */
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_LOCHASHBAIL's record: a member the document assigns to `location.hash`. */
@@ -3281,6 +3283,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/forkenum.h"
 #include "fixture/forkenumq.h"
 #include "fixture/cowkeyorder.h"
+#include "fixture/domundo.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -4407,6 +4410,7 @@ TF_DOCS[] = {
     { "forkenum", HTML_FORKENUM },
     { "forkenumq", HTML_FORKENUMQ },
     { "cowkeyorder", HTML_COWKEYORDER },
+    { "domundo", HTML_DOMUNDO },
     /* the same document at the smallest RAM share, so its worlds are sold and rebuilt from their written heads:
        the round trip this fixture can force in place of a cold park (fixture/cowkeyorder.h) */
     { "cowkeyordersale", HTML_COWKEYORDERSALE, OPENER_POLICY_UNSAFE_NONE, 1 },
@@ -36264,6 +36268,43 @@ TF_UNIT void probes_cowkeyordersale(const char *js, Probe *tab, int *n) {
     cowkeyorder_rows(js, tab, n, "/api/cowkeyordersale-k", "cowkeyordersale");
 }
 
+/* The rows of the `domundo` document (fixture/domundo.h): each world reads its own values of the state both
+   arms share, and the observed arm's 5000 writes to each shared key took one entry while its writes to its own
+   element took none. */
+TF_UNIT void probes_domundo(const char *js, Probe *tab, int *n) {
+    static const char *const url = "/api/domundo-k";
+    static const char *const pn[4] = { "a", "t", "l", "d" };
+    static const char *const ok[4][2] = { { "t0", "v4999" }, { "x", "w4999" }, { "en", "l4999" },
+                                          { "none", "u4999" } };
+    const int reached = param_value_is(js, url, "a", "t0") && param_value_is(js, url, "a", "v4999");
+    const char *iso_why = NULL, *held_why = NULL, *own_why = NULL;
+    int iso_tt = 1, held_tt = 1, own_tt = 1, i, nv, outside = 0;
+
+    for (i = 0; i < 4; i++) outside += param_values_outside(js, url, pn[i], ok[i], 2, &nv);
+    fold_row(&iso_tt, &iso_why, reached, "NOT REACHED: the two worlds did not both read `a`");
+    fold_row(&iso_tt, &iso_why, outside == 0, "a world read a shared value its own writes did not leave");
+    fold_row(&held_tt, &held_why, reached, "NOT REACHED: the two worlds did not both read `a`");
+    fold_row(&held_tt, &held_why, tf_census_row(js, "_swap", "domAttrHeld") >= 2 * 5000 - 2,
+             "`_swap.domAttrHeld` is under the arm's repeat writes to `title` and `lang`: a write to an "
+             "attribute the head already holds pushed another entry");
+    fold_row(&held_tt, &held_why, tf_census_row(js, "_swap", "domTextHeld") >= 5000 - 1,
+             "`_swap.domTextHeld` is under the arm's repeat writes to the text node: a write to text the head "
+             "already holds pushed another entry");
+    fold_row(&own_tt, &own_why, reached, "NOT REACHED: the two worlds did not both read `a`");
+    fold_row(&own_tt, &own_why, tf_census_row(js, "_swap", "domAttrOwn") >= 5000,
+             "`_swap.domAttrOwn` is under the arm's writes to the element it created: a write to the flow's own "
+             "element pushed an entry");
+    fold_row(&own_tt, &own_why, tf_census_row(js, "_swap", "domAttrNodeOwn") >= 5000 - 1,
+             "`_swap.domAttrNodeOwn` is under the arm's removals of a `lang` it had set: the detach of an "
+             "attribute the flow created pushed an entry");
+    const Probe rows[] = {
+        { "domundo-iso", iso_tt, url, SESS_EXPLORE, iso_why },
+        { "domundo-held", held_tt, url, SESS_EXPLORE, held_why },
+        { "domundo-own", own_tt, url, SESS_EXPLORE, own_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -43009,6 +43050,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_forkenumq);
     PROBES_DOC(probes_cowkeyorder);
     PROBES_DOC(probes_cowkeyordersale);
+    PROBES_DOC(probes_domundo);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);
