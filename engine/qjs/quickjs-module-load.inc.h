@@ -521,13 +521,13 @@ static int step_module_source_compile(JSContext *ctx, void **pcomp, JSValueConst
     m = js_find_loaded_module(ctx, name_atom);
     JS_FreeAtom(ctx, name_atom);
     if (m) {
-        /* The map is the realm's, so the record another world published is shared by every world, with its
-           function object and cells built once from its bytes (a compile stint). A world whose own reply
-           carried other text would run that world's code. */
+        /* This world's map gained the record while this parse rested: one entry's waiters share one fetch, so
+           they share its text, except where a root module script's own fetch entered the map (solver/engine.c's
+           script_element_park names that fetch's residual). */
         if (!js_module_source_is(ctx, m, src_v))
-            DFAIL("a world's reply to a module URL is text other than the record another world published under "
-                  "that key, and the realm's module map hands this world that record: build the module map per "
-                  "world (HTML's map is the document's), so each world links the record its own reply made");
+            DFAIL("a module source arrived for a key this world's map holds a record of other text under — the "
+                  "map's one fetch per entry was bypassed: build the module script element's fetch through the "
+                  "module map (solver/engine.c script_element_park's residual)");
         if (c) {
             js_modsrc_compile_destroy(ctx, c);
             *pcomp = NULL;
@@ -565,7 +565,8 @@ static int step_module_source_compile(JSContext *ctx, void **pcomp, JSValueConst
         return -1;
     DCHECK(JS_VALUE_GET_TAG(func_obj) == JS_TAG_MODULE, "compiling a module source did not produce a module record");
     m = JS_VALUE_GET_PTR(func_obj);
-    JS_FreeValue(ctx, func_obj);   /* the module map owns the record */
+    JS_FreeValue(ctx, func_obj);   /* the realm's registry owns the record */
+    js_module_map_set(ctx, m);
     *pm = m;
     return 0;
 }

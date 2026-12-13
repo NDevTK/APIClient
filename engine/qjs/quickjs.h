@@ -4152,6 +4152,13 @@ JS_EXTERN JSValue  JS_RegExpValueName(JSContext *ctx, JSValueConst v, int *state
 JS_EXTERN int      JS_FlowCompileModule(JSContext *ctx, const char *src, size_t len, const char *filename,
                                         int eval_flags, JSValue *pmod, void **pcompile);
 JS_EXTERN int      JS_FlowEvalModuleRecord(JSContext *ctx, JSValueConst mod, JSValue *pev);
+/* The running world's module map (HTML §8.1.4.2 fetch a single module script, steps 5 and 13), for a root the
+   embedder fetched by its address: JS_ModuleMapGet answers the record the map holds under the specifier `name`
+   (owned) or JS_UNDEFINED; JS_ModuleMapSet enters `mod` (borrowed) under its name, which the map must not hold.
+   A record enters a world's map only by that world's own load, so an inline root, which no fetch obtained, is
+   never entered. */
+JS_EXTERN JSValue  JS_ModuleMapGet(JSContext *ctx, const char *name);
+JS_EXTERN void     JS_ModuleMapSet(JSContext *ctx, JSValueConst mod);
 /* 1 = suspended (preempted), 0 = completed. *pres receives the program's COMPLETION VALUE (or JS_EXCEPTION) on
    completion, JS_UNDEFINED while suspended — a script's completion value is part of its completion, so it is not
    optional: pres==NULL is a DCHECK, never a licence to discard the value the program produced. */

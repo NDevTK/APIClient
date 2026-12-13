@@ -1820,6 +1820,9 @@ static JSValue fork_preempt_eval(JSContext *ctx, const char *buf, size_t buf_len
         int ran;
         if (JS_FlowCompileModule(ctx, buf, buf_len, filename, eval_flags, &rec, NULL) <= 0)
             return JS_EXCEPTION;   /* the compile failed; the exception is pending */
+        /* The test file is a root fetched by its name, so the module map holds it: a test importing itself
+           reaches this record. */
+        JS_ModuleMapSet(ctx, rec);
         ran = JS_FlowEvalModuleRecord(ctx, rec, &ev);
         JS_FreeValue(ctx, rec);
         if (ran <= 0)

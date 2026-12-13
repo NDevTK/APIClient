@@ -335,8 +335,6 @@ static int js_module_linking_bindings(JSContext *ctx, JSModuleDef *m)
     return -1;
 }
 
-static void js_module_eval_capture(JSContext *ctx, JSModuleDef *m);
-
 /* EVERY WRITE OF A MODULE'S STATUS, IN EITHER PHASE, AND THE CAPTURE IS PART OF THE WRITE RATHER THAN A CALL
    BESIDE IT. `JSModuleEvalState` holds `status` among its fields, and §16.2.1.6.1.2 Link ( ) and
    §16.2.1.6.1.3 Evaluate ( ) both write it — so a status write that does not announce itself is BASELINE

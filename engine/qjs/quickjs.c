@@ -2234,6 +2234,10 @@ struct JSModuleDef {
        reached this module", set on the way IN, which conflated `new` with the per-load [[Visited]] set — and a
        graph whose child load failed was then never walked again, so its unanswered request reached Link. */
     bool loaded;
+    /* Whether the running world's module map holds this record under `module_name` (js_module_map_set). Per
+       world, in JSModuleEvalState: `loaded_modules` is the realm's registry of every record compiled, and a
+       world's map is the part of it that world's own loads obtained. */
+    bool in_map;
     bool func_created;
     JSModuleStatus status : 8;
     /* temp use during js_module_link() & js_module_evaluate() */

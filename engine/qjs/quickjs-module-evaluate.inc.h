@@ -766,6 +766,7 @@ typedef struct JSModuleEvalState {
     bool loaded;
     JSModuleDef **loaded_modules;
     int loaded_modules_count;
+    bool in_map;   /* whether this world's module map holds the record (js_module_map_set) */
 } JSModuleEvalState;
 
 /* One copy helper, because the obligation is at four sites — save, restore, clone, free — and a field added to
@@ -831,6 +832,7 @@ void *JS_ModuleEvalStateSave(JSContext *ctx, void *mod)
         return NULL;
     }
     b->loaded = m->loaded;
+    b->in_map = m->in_map;
     b->status = m->status;
     b->eval_started = m->eval_started;
     b->dfs_index = m->dfs_index;
@@ -890,6 +892,7 @@ void JS_ModuleEvalStateRestore(JSContext *ctx, void *mod, void *blob)
     m->async_parent_modules_count = b->async_parent_modules_count;
     m->async_parent_modules_size = b->async_parent_modules_count;
     m->loaded = b->loaded;
+    m->in_map = b->in_map;
     js_module_lm_restore(m, b);
 }
 

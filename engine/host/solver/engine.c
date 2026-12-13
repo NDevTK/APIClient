@@ -13402,6 +13402,10 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
             if (r > 0) {
                 JSContext *realm = a->realm;
 
+                /* fetch a module worker script graph fetches the root by its address, through the worker's
+                   module map (HTML §8.1.4.2 fetch a single module script, step 13). */
+                JS_ModuleMapSet(realm, rec);
+
                 r = JS_FlowEvalModuleRecord(realm, rec, &ev);
                 JS_FreeValue(realm, rec);
             }
@@ -14966,13 +14970,22 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    cannot be it, since every inline module of a document is named by the document's address. */
                 JSValue rec = JS_UNDEFINED;
                 if (!f->in_compile) g_module_rows_reached++;
-                if (!compile_pay_record(pb)) {
+                /* HTML §8.1.4.2 fetch a single module script, steps 5 and 13: an external root is fetched by its
+                   address, so one this world's module map already holds runs that entry (two elements naming one
+                   address are one module), and one it compiles enters the map. A root with no address (an inline
+                   script) never enters it. */
+                const int external = flow_dyn_url(f) != NULL;
+                if (external) rec = JS_ModuleMapGet(prog_ctx, prog_name);
+                if (JS_IsUndefined(rec) && !compile_pay_record(pb)) {
                     f->in_compile = 1;
                     g_step_unit = STEP_UNIT_COMPILE_PAID_RESTED;
                     return 0;
                 }
-                int have = dyn_body_parse_ref(pb, prog_ctx, prog_name, src_flags, &rec);
-                if (have) {
+                int mapped = !JS_IsUndefined(rec), have = mapped;
+                if (!mapped) have = dyn_body_parse_ref(pb, prog_ctx, prog_name, src_flags, &rec);
+                if (mapped) {
+                    /* the map's record, run without a compile */
+                } else if (have) {
                     g_module_parse_shared++;
                 } else {
                     /* The compile rests on the body (solver/rest_unit.h's bound (1)); a parked stint leaves the
@@ -14997,6 +15010,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                         have = 1;
                     }
                 }
+                if (have && !mapped && external) JS_ModuleMapSet(prog_ctx, rec);
                 f->in_compile = 0;
                 if (have) engine_stand_entry(f, pb);
                 /* The evaluation folds an abrupt completion into its status, so `started` is one answer. */

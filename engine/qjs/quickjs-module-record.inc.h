@@ -2,9 +2,9 @@
 /* THE RECORD, WITHOUT ITS MODULE-MAP ENTRY. 16.2.1.7.1 ParseModule produces a Source Text Module Record and
    16.2.1.10 HostLoadImportedModule is what puts one in a [[LoadedModules]] list; they are two steps, and this
    engine performed them as one for as long as a module parse could not be interrupted.
-   WHY THEY ARE TWO ENTRIES NOW. `ctx->loaded_modules` IS the module map and js_find_loaded_module is the memo
-   every load consults — two sites say so in their own words ("the module map is the load's memo"). A record
-   published there is therefore reachable by ANY flow of this realm, and a record whose parse has not finished
+   Why they are two entries: `ctx->loaded_modules` is the realm's registry of compiled records, which every
+   world's module map (js_find_loaded_module) and every world's source compile read. A record published there is
+   therefore reachable by ANY flow of this realm, and a record whose parse has not finished
    has `func_obj` UNDEFINED and PARTIALLY FILLED request tables. While a module parse ran inside one call that
    window was zero scheduler steps wide and nothing could look; a parse that hands the thread back makes it
    unbounded, so a sibling flow's `import()` of the same specifier would find a half-built record, walk its
@@ -448,18 +448,52 @@ static char *js_default_module_normalize_name(JSContext *ctx,
     return filename;
 }
 
+static void js_module_eval_capture(JSContext *ctx, JSModuleDef *m);
+
+/* HTML §8.1.4.2 "Fetching scripts"' fetch a single module script, step 5's moduleMap[(url, moduleType)] for the
+   running world: the record its map holds under the key `name` (js_module_map_key), or NULL. The map is the
+   document's, so a record another world obtained is not in it. */
 static JSModuleDef *js_find_loaded_module(JSContext *ctx, JSAtom name)
 {
     struct list_head *el;
     JSModuleDef *m;
 
-    /* first look at the loaded modules */
     list_for_each(el, &ctx->loaded_modules) {
         m = list_entry(el, JSModuleDef, link);
-        if (m->module_name == name)
+        if (m->in_map && m->module_name == name)
             return m;
     }
     return NULL;
+}
+
+/* The same fetch's step 13, "set moduleMap[(url, moduleType)] to moduleScript", for the running world: `m`
+   enters the map under its name, captured as that world's write. Asserted rather than idempotent: a world
+   reaches this only for a key its map did not hold. */
+static void js_module_map_set(JSContext *ctx, JSModuleDef *m)
+{
+    DCHECK(!list_empty(&m->link), "a module record entered a world's map before the realm's registry held it");
+    DCHECK(!m->in_map, "a module record entered a world's map that already holds it");
+    DCHECK(js_find_loaded_module(ctx, m->module_name) == NULL,
+           "a module record entered a world's map under a key that map already holds another record under");
+    js_module_eval_capture(ctx, m);
+    m->in_map = true;
+}
+
+void JS_ModuleMapSet(JSContext *ctx, JSValueConst mod)
+{
+    DCHECK(JS_VALUE_GET_TAG(mod) == JS_TAG_MODULE, "a module map entry was asked for a value that is no record");
+    js_module_map_set(ctx, JS_VALUE_GET_PTR(mod));
+}
+
+JSValue JS_ModuleMapGet(JSContext *ctx, const char *name)
+{
+    JSAtom key = JS_NewAtom(ctx, name);
+    JSModuleDef *m;
+
+    CHECK(key != JS_ATOM_NULL, "quickjs: OOM naming a module map key");
+    m = js_find_loaded_module(ctx, key);
+    JS_FreeAtom(ctx, key);
+    return m ? js_dup(JS_MKPTR(JS_TAG_MODULE, m)) : JS_UNDEFINED;
 }
 
 /* return NULL in case of exception (e.g. module could not be loaded) */
@@ -587,6 +621,9 @@ static JSModuleDef *js_host_resolve_imported_module(JSContext *ctx,
     } else {
         JS_FreeAtom(ctx, module_name);
     }
+    /* A host that answered on the spot obtained the record by this world's own load. */
+    if (m)
+        js_module_map_set(ctx, m);
     js_free(ctx, cname);
     return m;
 }
