@@ -6,6 +6,10 @@ pub mod string_number_conversions;
 pub mod string_split;
 pub mod string_util;
 pub mod time;
+pub mod url_util;
 pub mod utf_string_conversion_utils;
 pub mod version;
 pub mod version_info;
+
+#[cfg(test)]
+mod url_util_unittest;
