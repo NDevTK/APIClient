@@ -4406,6 +4406,8 @@ TF_DOCS[] = {
     { "forkenum", HTML_FORKENUM },
     { "forkenumq", HTML_FORKENUMQ },
     { "cowkeyorder", HTML_COWKEYORDER },
+    /* the same document at the smallest RAM share, so its worlds are sold and rebuilt from their written heads */
+    { "cowkeyordersale", HTML_COWKEYORDER, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
