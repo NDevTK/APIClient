@@ -17985,6 +17985,9 @@ Flow *engine_cut_arm(JSContext *ctx, Flow *standby, const void *path, const stru
 
     DCHECK(flow_running() == NULL && standby != NULL && flow_held(standby) && flow_is_member(standby),
            "an arm was forked off a snapshot with a flow switched in, or off a member that is not a held standby");
+    DCHECK(cow_baseline_shown() && dom_cow_baseline_shown(),
+           "an arm was forked off a snapshot while the heap or the document shows a member's base chain — the "
+           "seeding that calls this shows the baseline first (engine_show_baseline), as flow_seed requires");
     DCHECK(path != NULL, "an arm was forked off a snapshot with no frozen path to stand on");
     DCHECK(standby->cand_payload == NULL && flow_distance(standby) == 0.0,
            "a snapshot standing before a source read is a candidate — source_cut_ask takes none, and the arm "
@@ -18016,6 +18019,9 @@ Flow *engine_cut_arm(JSContext *ctx, Flow *standby, const void *path, const stru
         source_cut_hold_install(sib, standby, log, (int)path_len);
     }
     flow_switch_out(ctx, standby);
+    /* A switch-out leaves the standby's base chain applied; the seeding loop that called this seeds its next
+       candidate from the baseline (flow_seed), so the baseline is shown again. */
+    engine_show_baseline(ctx);
     source_cut_count_arm();
     return sib;
 }

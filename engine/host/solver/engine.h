@@ -463,7 +463,7 @@ int  engine_presented(void);
 struct SourceCutLog;
 /* An arm forked off held snapshot `standby` (solver/source_cut.h), standing on frozen path `path` (borrowed;
    decide_blob_on_path) at the snapshot's cursor, assembled while the standby is switched in and returned with no
-   flow switched in. `log` (borrowed, may be NULL) is the path's delivery log, which the arm's deliveries wait on
+   flow switched in and the baseline shown, as it is on entry. `log` (borrowed, may be NULL) is the path's delivery log, which the arm's deliveries wait on
    (source_cut_hold_install). Called from the scheduler's pick, where no member is switched in. */
 struct Flow *engine_cut_arm(JSContext *ctx, struct Flow *standby, const void *path, const struct SourceCutLog *log);
 
