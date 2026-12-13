@@ -231,10 +231,14 @@ const char *document_readiness_of(const lxb_dom_node_t *doc);
 /* HTML §7.5.8 Finishing the loading process: whether the document of `ctx`'s realm is completely loaded, its
    completely loaded time non-null, in the running world. */
 bool document_completely_loaded(JSContext *ctx);
-/* HTML §7.5.8 completely finish loading steps 3-4 in the agent holding the container (remote_op.c's
-   `windowproxy.load`): `name`, another instance's text, names a peer's document that finished loading in a child
-   navigable of `ctx`'s Document. Fires nothing for a name that is not such a child. */
-void document_peer_child_loaded(JSContext *ctx, const char *name);
+/* The routed record a child's agent sends when §7.5.8 completely finish loading reaches a container in this agent
+   (Chromium's RemoteFrame.DispatchLoadEventForFrameOwner). */
+#define DOCUMENT_LOAD_ROUTED_OP "windowproxy.load"
+/* HTML §7.5.8 completely finish loading steps 3-4 in the agent holding the container, at a routed
+   DOCUMENT_LOAD_ROUTED_OP's arrival: `name`, another instance's text, names a peer's document that finished loading
+   in a child navigable of `ctx`'s Document. True when it queued the iframe load event steps' task; false for a name
+   that is not such a child, or a container this timeline removed. */
+bool document_peer_child_loaded(JSContext *ctx, const char *name);
 
 /* HTML §7.5.11 "Aborting a document load" step 4's active parser, for this realm's Document's own load parser
    (core/loader/document_parse_task.h stands it at its open and lowers it at its end; §8.4.1's script-created one

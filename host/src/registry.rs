@@ -445,10 +445,23 @@ impl Registry {
         })
     }
 
+    /// The container relation as the zone records it, for a record instance `id` sends about its child navigable's
+    /// document `child` to the document holding the container: `id` holds `child` as a child navigable's document,
+    /// and its name parent (its container's document when it was created) is `parent`. Err is the refusal token.
+    pub fn child_of(&self, id: InstanceId, parent: &str, child: &str) -> Result<(), &'static str> {
+        let held = self.asker(id, child).filter(|s| s.record.name == child);
+        if !matches!(held.map(|s| &s.navigable), Some(Navigable::Child(_))) {
+            return Err("blocked-asker:child-not-held");
+        }
+        if name_parent(child) != Some(parent) {
+            return Err("blocked-asker:not-parent");
+        }
+        Ok(())
+    }
+
     /// HTML §6.4.2 activation notification step 3's ancestor relation as the zone records it, for a notification
-    /// instance `id` posts to `parent`: `child` is a child navigable's document `id` holds whose name parent (its
-    /// container's document when it was created) is `parent`, and `child` is `activated` or a name on the walk up
-    /// from `activated` that ends at a top-level traversable's document. Err is the refusal token.
+    /// instance `id` posts to `parent`: `child` is `parent`'s child (child_of), and `child` is `activated` or a name
+    /// on the walk up from `activated` that ends at a top-level traversable's document. Err is the refusal token.
     pub fn activation_ancestor(
         &self,
         id: InstanceId,
@@ -456,13 +469,7 @@ impl Registry {
         child: &str,
         activated: &str,
     ) -> Result<(), &'static str> {
-        let held = self.asker(id, child).filter(|s| s.record.name == child);
-        if !matches!(held.map(|s| &s.navigable), Some(Navigable::Child(_))) {
-            return Err("blocked-activation:child-not-held");
-        }
-        if name_parent(child) != Some(parent) {
-            return Err("blocked-activation:not-parent");
-        }
+        self.child_of(id, parent, child)?;
         let mut n = activated;
         while n != child {
             let top = self.instances.values().any(|i| {
@@ -692,11 +699,11 @@ mod tests {
         );
         assert_eq!(
             r.activation_ancestor(InstanceId(1), "d1", child, child),
-            Err("blocked-activation:child-not-held")
+            Err("blocked-asker:child-not-held")
         );
         assert_eq!(
             r.activation_ancestor(InstanceId(2), "d2", child, child),
-            Err("blocked-activation:not-parent")
+            Err("blocked-asker:not-parent")
         );
         assert_eq!(
             r.activation_ancestor(InstanceId(2), "d1", child, "d9"),

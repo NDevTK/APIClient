@@ -252,8 +252,8 @@ pub enum Effect {
     Open(Box<Open>),
     /// `document.seed`: an address the page declared one of its pages, judged by its issuer's record.
     Seed(Box<RouteSeed>),
-    /// `windowproxy.post`, `messageport.post` or `messageport.close`: the routed record (the notice up to its
-    /// clock), the target
+    /// `windowproxy.post`, `windowproxy.load`, `messageport.post` or `messageport.close`: the routed record (the
+    /// notice up to its clock), the target
     /// document, the sending timeline's world vector and marks, the sending document named by that world, and the
     /// posting flow's clock.
     Post {
@@ -843,6 +843,41 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             clock,
         });
     }
+    if verb == "windowproxy.load" {
+        // `windowproxy.load <parent doc> <world> <marks> <child doc> <clock>`: HTML §7.5.8 completely finish loading
+        // steps 3-4 for a child navigable's document whose container the parent's instance holds (Chromium's
+        // RemoteFrame.DispatchLoadEventForFrameOwner). Routed as a post is, once the zone's frame tree says the
+        // sender holds that child of that parent.
+        let (record, clock) = line.rsplit_once('\t').expect("a split line holds a TAB");
+        let (Some(clock), true, Some(marks)) = (
+            clock_of(clock),
+            f.len() == 6 && f[1..5].iter().all(|x| !x.is_empty()),
+            Marks::of_word(f.get(3).unwrap_or(&"")),
+        ) else {
+            return Err(EngineFailure(format!(
+                "a windowproxy.load notice is not its six fields ending in a clock: {line:?}"
+            )));
+        };
+        let Some(sender) = world_document(f[2]) else {
+            return Err(EngineFailure(format!(
+                "a windowproxy.load notice's world names no document: {line:?}"
+            )));
+        };
+        let sent = reg.asker(at, sender).map(|s| s.record.record);
+        stated_marks(reg, at, Stated::Act, marks, sent.as_slice(), line)?;
+        if let Err(token) = reg.child_of(at, f[1], f[4]) {
+            declined(&format!("{verb} -> {}", f[1]), token);
+            return Ok(Effect::None);
+        }
+        return Ok(Effect::Post {
+            record: record.to_owned(),
+            target: f[1].to_owned(),
+            world: f[2].to_owned(),
+            marks: f[3].to_owned(),
+            sender: sender.to_owned(),
+            clock,
+        });
+    }
     if verb == "messageport.post" || verb == "messageport.close" {
         // `messageport.post <document> <world> <marks> <pair> <base64> <clock>`: HTML §9.4.4 step 7's task for
         // the other end of a pair a routed windowproxy.post shipped (core/events/message_port.c); and
@@ -1308,6 +1343,81 @@ mod tests {
         }
         let seen = ["observed", "undriven", "unpinned"];
         assert!(judge(&r, InstanceId(2), &open("d1", seen)).is_err());
+    }
+
+    /// A child's load report (HTML §7.5.8 steps 3-4) is routed as a post is when the zone's frame tree says its
+    /// sender holds that child of that parent, and declined otherwise.
+    #[test]
+    fn load_report_is_routed_from_the_child_held() {
+        use crate::pay::observed_record;
+        use crate::permissions_policy::InheritedPolicy;
+        use crate::registry::{Navigable, Seated};
+        use apiclient_zone::egress_policy::Role;
+        let mut r = Registry::new();
+        let g = r.new_group(Role::Person);
+        let child = "p1.1-0123456789abcdef";
+        for (id, url, name, navigable) in [
+            (1, "https://a.test/", "p1", Navigable::TopLevel(None)),
+            (
+                2,
+                "https://b.test/",
+                child,
+                Navigable::Child(InheritedPolicy::TOP_LEVEL),
+            ),
+        ] {
+            let u = url::Url::parse(url).unwrap();
+            let k = r.agent_cluster_key(g, &u, true);
+            r.add_instance(InstanceId(id), g, k, crate::fetch::origin_of_url(&u));
+            r.seat(
+                InstanceId(id),
+                Seated {
+                    record: observed_record(name, url).unwrap(),
+                    top_level_site: "https://a.test".to_owned(),
+                    sandbox: 0,
+                    navigable,
+                    declared: Default::default(),
+                },
+            );
+        }
+        let world = format!("{child}:0:1");
+        let load = |parent: &str, kid: &str| {
+            line(&[
+                "windowproxy.load",
+                parent,
+                &world,
+                "derived,undriven,unpinned",
+                kid,
+                "7",
+            ])
+        };
+        assert!(matches!(
+            judge(&r, InstanceId(2), &load("p1", child)),
+            Ok(Effect::Post { ref target, clock: 7, .. }) if target == "p1"
+        ));
+        // Another parent, and a child the sender does not hold.
+        assert!(matches!(
+            judge(&r, InstanceId(2), &load("x1", child)),
+            Ok(Effect::None)
+        ));
+        assert!(matches!(
+            judge(&r, InstanceId(2), &load("p1", "p1.2-0123456789abcdef")),
+            Ok(Effect::None)
+        ));
+        // Short of its child document.
+        assert!(
+            judge(
+                &r,
+                InstanceId(2),
+                &line(&[
+                    "windowproxy.load",
+                    "p1",
+                    &world,
+                    "derived,undriven,unpinned",
+                    "7"
+                ])
+            )
+            .is_err()
+        );
     }
 
     /// A port pair's disentangle record (HTML §9.4.4) is routed as a post is, with no message field.

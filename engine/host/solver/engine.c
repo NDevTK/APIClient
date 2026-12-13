@@ -4225,6 +4225,15 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
             message_port_route_close(rctx, tail);
             DCHECK(flow_jobs_held(f) == jobs0,
                    "a routed disentangle queued work — HTML §9.4.4's disentangle steps fire no event and queue no task");
+        } else if (!strcmp(dup, DOCUMENT_LOAD_ROUTED_OP)) {
+            /* HTML §7.5.8 completely finish loading steps 3-4, the child's agent having run steps 1-2: step 4 queues
+               one element task at the container, none for a name that is no child of this document's or a container
+               this timeline removed. */
+            flow_job_external_begin(entry);
+            queued = document_peer_child_loaded(rctx, tail);
+            flow_job_external_end();
+            DCHECK(flow_jobs_held(f) == jobs0 + queued,
+                   "a routed load report did not become the task §7.5.8 step 4 queues at the container");
         } else if (!strcmp(dup, USER_ACTIVATION_ROUTED_OP)) {
             /* HTML §6.4.2's step 5 is performed here, at the record's arrival, as a renderer applies the activation
                state its browser process propagates when the message arrives: the notification queues no task. */

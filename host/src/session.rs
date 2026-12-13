@@ -3462,10 +3462,10 @@ impl Session {
         Ok(())
     }
 
-    /// A record crossing instances (HTML §9.3.3 Posting messages, §6.4.2's activation notification): it is judged
-    /// by the one firing rule under the sending document's record and the sending timeline's marks, and routed
-    /// whole to the instance holding the target, due a latency after the posting flow's point on the cluster's
-    /// line (reply-schedule.js's replyPeerDue).
+    /// A record crossing instances (HTML §9.3.3 Posting messages, §6.4.2's activation notification, §7.5.8's load
+    /// report): it is judged by the one firing rule under the sending document's record and the sending timeline's
+    /// marks, and routed whole to the instance holding the target, due a latency after the posting flow's point on
+    /// the cluster's line (reply-schedule.js's replyPeerDue).
     fn route(
         &mut self,
         i: usize,
@@ -3545,7 +3545,7 @@ impl Session {
         // shipped pairs are registered as it is routed: a pair already held between two other instances is a
         // second claim on it, and the post is declined. A disentangle (HTML §9.4.4) ends the pair in the registry
         // as it is routed, so neither end's later message crosses. Only a `windowproxy.post` transfers ports; an
-        // activation notice ships none.
+        // activation notice or a load report ships none.
         let shipped = match verb {
             "messageport.post" | "messageport.close" => {
                 let pair = record
@@ -3565,7 +3565,7 @@ impl Session {
             "windowproxy.post" => {
                 notice::post_ports(record).expect("notice.rs judged the post's ports field")
             }
-            "useractivation.notify" => Vec::new(),
+            "useractivation.notify" | "windowproxy.load" => Vec::new(),
             _ => unreachable!(
                 "route was handed a {verb} record, which notice.rs routes no effect of"
             ),

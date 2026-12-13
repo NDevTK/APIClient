@@ -20,7 +20,7 @@ const CROSS_ORIGIN_GETTERS: [&str; 9] = [
 ];
 
 /// The verbs remote_op.c performs, with the fields each record carries at least (its `need`).
-const VERBS: [(&str, usize); 15] = [
+const VERBS: [(&str, usize); 14] = [
     ("windowproxy.get", 6),
     ("windowproxy.close", 5),
     ("windowproxy.beforeunload", 5),
@@ -30,7 +30,6 @@ const VERBS: [(&str, usize); 15] = [
     ("windowproxy.unloaded", 5),
     ("windowproxy.destroyed", 5),
     ("windowproxy.viewportintersection", 6),
-    ("windowproxy.load", 6),
     ("object.get", 7),
     ("object.set", 8),
     ("object.delete", 7),
@@ -240,8 +239,7 @@ mod tests {
         assert!(parse("windowproxy.unloaded\td2\td1:0:3\tm\t-\tx").is_err());
         assert!(parse("windowproxy.viewportintersection\td2\td1:0:3\tm\t-\td3").is_ok());
         assert!(parse("windowproxy.viewportintersection\td2\td1:0:3\tm\t-").is_err());
-        assert!(parse("windowproxy.load\td2\td1:0:3\tm\t-\td3").is_ok());
-        assert!(parse("windowproxy.load\td2\td1:0:3\tm\t-").is_err());
+        assert!(parse("windowproxy.load\td2\td1:0:3\tm\t-\td3").is_err());
         assert!(is_operation("object.has\td2") && !is_operation("xhr.send\t{}"));
     }
 
