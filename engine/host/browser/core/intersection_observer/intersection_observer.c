@@ -34,6 +34,8 @@
 #include "core/realm.h"
 #include "core/timing/hr_time.h"
 #include "solver/concolic.h"   /* §8.1.7.3's frameTimestamp is a MOMENT, and a moment can be unknown */
+#include "solver/engine.h"   /* the peer's answer to a local root's viewport intersection read */
+#include "solver/world.h"    /* the local root's document name that read carries */
 #include "core/idl_lang_types.h"
 
 /* ---- the shapes ------------------------------------------------------------------------------------------
@@ -502,35 +504,60 @@ static IoRect io_dilate(JSContext *ctx, IoRect r, JSValueConst margin)
    for a scrollable root: §2.2's note says "both the scrollMargin and the rootMargin are applied to a scrollable
    intersection root's rectangle", and Chrome 155 applies the scroll margin to the intersection only, resolved
    against the root-margin-dilated rectangle (ApplyClip; rows m, n and t of layout11-chrome/io2.html). */
+/* Where a local root's ask of its peer parent stands (IoUpdateWalk.peer). */
+enum { IO_PEER_UNASKED = 0, IO_PEER_ASKED, IO_PEER_SHOWN, IO_PEER_NONE };
+
 typedef struct {
     IoRect bounds, clip;
+    /* `peer`: the implicit root at a local root under a peer, whose targets are cross-origin-domain, so rootBounds
+       is null and `clip` is the peer's answer; `none` when it answered that nothing of the local root shows. */
+    bool peer, none;
 } IoRoot;
 
-/* §2.2's root intersection rectangle with its rootMargin dilation, and its clip. The dilation is unconditional
-   although §2.2 applies it only to same-origin-domain targets: an agent is one site-keyed agent cluster, so a
-   target is cross-origin-domain with the top-level origin only below a local root under a peer, whose arm
-   DFAILs. An element root clips on both axes or not at all:
+/* §2.2's root intersection rectangle with its rootMargin dilation, and its clip. The dilation applies to every
+   target but a local root's under a peer: an agent is one site-keyed agent cluster, so a target is
+   cross-origin-domain with the top-level origin only there. An element root clips on both axes or not at all:
    Chrome 155 takes the border box of a root that clips on one axis only (InitializeRootRect's
    ShouldClipOverflowAlongBothAxis; row a of layout11-chrome/io3.html). */
-static IoRoot io_root_bounds(JSContext *ctx, JSValueConst state)
+/* Whether the observer `state` has the implicit root. */
+static bool io_root_is_implicit(JSContext *ctx, JSValueConst state)
+{
+    JSValue root = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ROOT);
+    bool implicit = JS_IsNull(root);
+
+    JS_FreeValue(ctx, root);
+    return implicit;
+}
+
+static IoRoot io_root_bounds(JSContext *ctx, JSValueConst state, const IoUpdateWalk *w)
 {
     JSValue root = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ROOT);
     JSValue margin = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ROOT_MARGIN);
     JSValue scroll_margin = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_SCROLL_MARGIN);
-    IoRoot out;
+    IoRoot out = { 0 };
     IoRect r;
     bool scrollable;
 
+    if (JS_IsNull(root) && !window_proxy_is_top_level(document_window_proxy(ctx))) {
+        /* The implicit root at a local root under a peer (io_root_document_realm): the top-level viewport seen
+           through every ancestor's clip, as the peer answered it in this viewport's coordinates (io_peer_ask).
+           §2.2 ignores rootMargin and scrollMargin for these cross-origin-domain targets. */
+        DCHECK(w->peer == IO_PEER_SHOWN || w->peer == IO_PEER_NONE,
+               "an implicit-root observer at a local root under a peer was walked before the peer answered");
+        out.peer = true;
+        out.none = w->peer == IO_PEER_NONE;
+        out.clip.x = css_px(w->peer_rect[0]);
+        out.clip.y = css_px(w->peer_rect[1]);
+        out.clip.w = css_px(w->peer_rect[2]);
+        out.clip.h = css_px(w->peer_rect[3]);
+        out.bounds = out.clip;
+        JS_FreeValue(ctx, scroll_margin);
+        JS_FreeValue(ctx, margin);
+        JS_FreeValue(ctx, root);
+        return out;
+    }
     if (JS_IsNull(root)) {
-        /* The implicit root. At a local root under a peer (io_root_document_realm) it is another agent's
-           viewport, seen through every ancestor's clip, and its targets are cross-origin-domain. */
-        if (!window_proxy_is_top_level(document_window_proxy(ctx)))
-            DFAIL("INTERSECTION OBSERVER §2.2: an implicit-root observer's root intersection rectangle is the "
-                  "top-level traversable's viewport, which a peer instance holds. Build the cross-instance read: "
-                  "a remote op answering the local root's viewport intersection in its own coordinates, asked "
-                  "from the update walk as a suspend point, with rootBounds null and no margins for these "
-                  "cross-origin-domain targets");
-        r = io_viewport_rect(ctx);
+        r = io_viewport_rect(ctx);                                  /* the implicit root */
         scrollable = true;                                          /* the viewport's scrolling box */
     } else {
         lxb_dom_node_t *n = node_of(root);
@@ -581,6 +608,29 @@ static bool io_clip(IoRect *r, IoRect clip, bool x_axis, bool y_axis)
         r->y = t;
         r->h = css_px_sub(bb, t);
     }
+    return true;
+}
+
+/* §3.2.7 steps 3.3 and 3.4 at `container`: a scroll container's clip rect, dilated by `scroll_margin` unless it
+   is undefined, or a content clip. False when `*r` does not even touch it. */
+static bool io_clip_container(JSContext *ctx, IoRect *r, lxb_dom_element_t *container, JSValueConst scroll_margin)
+{
+    if (scroll_container_is(container)) {
+        /* A scroll container clips on both axes (css-overflow-3 §3.1: a `visible` beside a scrollable value
+           computes to `auto`), and apply scroll margin to a scrollport dilates the clip rect it applies. */
+        IoRect clip = io_clip_rect(container);
+
+        return io_clip(r, JS_IsUndefined(scroll_margin) ? clip : io_dilate(ctx, clip, scroll_margin), true, true);
+    }
+    /* Step 3.4's content clip, per axis: `overflow: clip` beside `visible` clips one axis only. */
+    if (scroll_container_content_clip_is(container))
+        return io_clip(r, io_clip_rect(container), scroll_container_content_clip_axis_is(container, false),
+                       scroll_container_content_clip_axis_is(container, true));
+    /* Named residual. Not covered: step 3.4's css clip-path; core/css/css_computed_value.c refuses the
+       property's computed value, so whether a container declares one cannot be asked. Next diff builds: the
+       `clip-path` computed value and its reference box's bounding rectangle, intersected here and with the
+       scroll container's clip rect before the dilation. Absence shows as: a target hidden by an ancestor's
+       clip-path reported intersecting. */
     return true;
 }
 
@@ -643,28 +693,114 @@ static bool io_compute_intersection(JSContext *ctx, lxb_dom_node_t *target, JSVa
             break;
         }
         if (lxb_dom_interface_node(container) == rootn) break;            /* step 3's own condition */
-        if (scroll_container_is(container)) {
-            /* Step 3.3, then 3.4: a scroll container clips on both axes (css-overflow-3 §3.1: a `visible` beside
-               a scrollable value computes to `auto`), and apply scroll margin to a scrollport dilates the clip
-               rect it applies. */
-            hit = io_clip(&r, io_dilate(ctx, io_clip_rect(container), scroll_margin), true, true);
-        } else if (scroll_container_content_clip_is(container)) {
-            /* Step 3.4's content clip, per axis: `overflow: clip` beside `visible` clips one axis only. */
-            hit = io_clip(&r, io_clip_rect(container), scroll_container_content_clip_axis_is(container, false),
-                          scroll_container_content_clip_axis_is(container, true));
-        }
-        /* Named residual. Not covered: step 3.4's css clip-path; core/css/css_computed_value.c refuses the
-           property's computed value, so whether a container declares one cannot be asked. Next diff builds:
-           the `clip-path` computed value and its reference box's bounding rectangle, intersected here and
-           with the scroll container's clip rect before the dilation. Absence shows as: a target hidden by an
-           ancestor's clip-path reported intersecting. */
+        hit = io_clip_container(ctx, &r, container, scroll_margin);       /* steps 3.3 and 3.4 */
         link = used_value_containing_block_link(container);               /* step 3.5 */
     }
-    if (hit) hit = io_clip(&r, root.clip, true, true);                    /* step 5 */
+    if (hit) hit = !root.none && io_clip(&r, root.clip, true, true);     /* step 5 */
     JS_FreeValue(ctx, scroll_margin);
     if (!hit) r.x = r.y = r.w = r.h = css_px(0.0);
     *out = r;
     return hit;                                     /* steps 4 and 6: identities, for step 3.2's reason */
+}
+
+bool intersection_observer_frame_shown(JSContext *ctx, lxb_dom_element_t *container, double out[4])
+{
+    static const char *const PAD[4] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
+    LayoutJob *job;
+    UsedValueCbLink link;
+    IoRect content, r;
+    CssPx b[4], in[4];
+    bool hit;
+
+    DCHECK(container != NULL && document_active_realm_of(lxb_dom_interface_node(container->node.owner_document)) == ctx,
+           "a peer's viewport intersection was computed for a container outside the realm asked");
+    if (!element_view_has_box(lxb_dom_interface_node(container))) return false;
+    job = layout_job_new();
+    layout_job_enter(job);
+    /* The child's viewport is the container's content box (HTML §15.4.1 "Embedded content"). */
+    element_view_bounding_box_px(container, b);
+    used_value_border_widths_px(container, in);
+    for (int k = 0; k < 4; k++) in[k] = css_px_add(in[k], used_value_px(container, PAD[k]));
+    content.x = css_px_add(b[0], in[3]);
+    content.y = css_px_add(b[1], in[0]);
+    content.w = css_px_max(css_px(0.0), css_px_sub(b[2], css_px_add(in[1], in[3])));
+    content.h = css_px_max(css_px(0.0), css_px_sub(b[3], css_px_add(in[0], in[2])));
+    r = content;
+    /* §3.2.7 step 3.1 continued at the browsing context container, in this document's space, with no scroll
+       margin: §2.2 ignores it for a cross-origin-domain target. */
+    hit = true;
+    for (link = used_value_containing_block_link(container); hit && link.element != NULL;
+         link = used_value_containing_block_link(link.element))
+        hit = io_clip_container(ctx, &r, link.element, JS_UNDEFINED);
+    if (hit && !window_proxy_is_top_level(document_window_proxy(ctx)))
+        DFAIL("INTERSECTION OBSERVER §3.2.7 step 3.1: a peer's viewport intersection was asked of a document that "
+              "is not the top-level traversable's, so its own viewport is clipped again by its parent. Build that "
+              "step: a same-instance parent continues the walk at its container, and a peer parent is asked "
+              "this verb in turn (upward only), before the answer is mapped into the child's viewport");
+    if (hit) hit = io_clip(&r, io_viewport_rect(ctx), true, true);
+    layout_job_leave(job);
+    layout_job_free(job);
+    if (!hit) return false;
+    out[0] = r.x.px - content.x.px;
+    out[1] = r.y.px - content.y.px;
+    out[2] = r.w.px;
+    out[3] = r.h.px;
+    return true;
+}
+
+/* Reads the peer's answer `v` (borrowed), another instance's text and so input: "x y w h" with finite numbers and
+   a non-negative size, or anything else, "none" included, which shows nothing. */
+static bool io_peer_parse(JSContext *ctx, JSValueConst v, double out[4])
+{
+    const char *t;
+    int end = -1;
+    bool ok;
+
+    if (!JS_IsString(v)) return false;
+    t = JS_ToCString(ctx, v);
+    CHECK(t != NULL, "intersection observer: OOM reading a peer's viewport intersection");
+    ok = sscanf(t, "%lf %lf %lf %lf%n", &out[0], &out[1], &out[2], &out[3], &end) == 4 && t[end] == '\0' &&
+         isfinite(out[0]) && isfinite(out[1]) && isfinite(out[2]) && isfinite(out[3]) && out[2] >= 0.0 &&
+         out[3] >= 0.0;
+    JS_FreeCString(ctx, t);
+    return ok;
+}
+
+/* §2.2's implicit root at a local root under a peer: asks the agent holding the parent's document what of this
+   local root's viewport shows in the top-level viewport (intersection_observer_frame_shown), once per observer
+   per update, as a suspend point. Returns a step code while parked, or 0 with `w->peer` answered. Chrome
+   computes the same rectangle in the embedder and pushes it to the child (ViewportIntersectionState); asking
+   at the update makes it current where Chrome's is one frame stale. */
+static int io_peer_ask(JSContext *ctx, IoUpdateWalk *w)
+{
+    JSValueConst me = document_window_proxy(ctx);
+    JSValue v;
+    int completion;
+
+    if (w->peer == IO_PEER_UNASKED) {
+        JSValue parent = window_proxy_parent_navigable(ctx, me);
+
+        DCHECK(window_proxy_is(parent) && window_proxy_is_remote(parent),
+               "a local root under a peer asked its parent's agent, and its parent navigable is not a peer's");
+        w->req = window_proxy_peer_request(ctx, parent, "windowproxy.viewportintersection",
+                                           world_doc_name(window_proxy_doc(me)));
+        JS_FreeValue(ctx, parent);
+        w->peer = IO_PEER_ASKED;
+        return JS_STEP_YIELD;   /* park; siblings run until the peer answers */
+    }
+    if (w->peer != IO_PEER_ASKED) return 0;
+    if (!engine_host_answered(w->req, NULL)) return JS_STEP_YIELD;
+    if (engine_host_declined(w->req))
+        DFAIL("INTERSECTION OBSERVER §2.2: the trusted zone declined a local root's viewport intersection read, so "
+              "the rectangle is unknown. Build it as the world's unknown (an isIntersecting and intersectionRect "
+              "nobody computed), as a declined WindowProxy read mints its member");
+    completion = ENGINE_COMPLETION_NORMAL;
+    v = engine_host_take(ctx, w->req, &completion);
+    w->req = 0;
+    w->peer = completion == ENGINE_COMPLETION_NORMAL && io_peer_parse(ctx, v, w->peer_rect) ? IO_PEER_SHOWN
+                                                                                          : IO_PEER_NONE;
+    JS_FreeValue(ctx, v);
+    return 0;
 }
 
 /* INTERSECTION OBSERVER §3.2.8 "Compute whether a Target is unoccluded, untransformed, unfiltered, and
@@ -768,9 +904,10 @@ static JSValue io_rect_value(JSContext *rctx, IoRect r)
      3. Queue an intersection observer task for document.
    The entry is minted in the OBSERVER'S realm — §2.3 makes its `time` relative to that global's time origin and
    Web IDL makes a [NewObject] there — while step 3's task is queued for the DOCUMENT this walk is for, which is
-   `ctx`. Those are two different realms whenever an implicit-root observer was constructed inside an iframe. */
+   `ctx`. Those are two different realms whenever an implicit-root observer was constructed inside an iframe.
+   `root` is NULL for a cross-origin-domain target, whose rootBounds §2.2 makes null. */
 static void io_queue_entry(JSContext *ctx, JSValueConst observer, JSValueConst state, JSValueConst frame_ts,
-                           IoRect root, IoRect target_rect, IoRect inter, bool is_intersecting,
+                           const IoRect *root, IoRect target_rect, IoRect inter, bool is_intersecting,
                            bool is_visible, CssPx ratio, JSValueConst target)
 {
     JSContext *rctx = io_realm(ctx, state);
@@ -783,7 +920,8 @@ static void io_queue_entry(JSContext *ctx, JSValueConst observer, JSValueConst s
        takes JSValues. */
     entry_time = hr_time_relative(rctx, frame_ts);
     entry = intersection_observer_entry_new(rctx, entry_time,
-                                            io_rect_value(rctx, root), io_rect_value(rctx, target_rect),
+                                            root ? io_rect_value(rctx, *root) : JS_NULL,
+                                            io_rect_value(rctx, target_rect),
                                             io_rect_value(rctx, inter),
                                             JS_NewBool(rctx, is_intersecting), JS_NewBool(rctx, is_visible),
                                             viewport_env_derived(ratio, VIEWPORT_LENGTH_NUMBER,
@@ -828,6 +966,8 @@ void intersection_observer_walk_start(IoUpdateWalk *w)
     w->t = w->k = 0;
     w->phase = IOW_THROTTLE;
     w->pred = JS_UNDEFINED;
+    w->peer = IO_PEER_UNASKED;
+    w->req = 0;
 }
 
 /* ECMAScript §13.8.2 The Subtraction Operator ( - ) over two moments, run as the interpreter runs it where
@@ -988,8 +1128,8 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
     JS_FreeValue(ctx, v);
     if ((double)threshold_index != prev_index || is_intersecting != prev_intersecting ||
         is_visible != prev_visible)                                       /* step 2.2.18 */
-        io_queue_entry(ctx, observer, state, frame_ts, root_bounds, target_rect, inter, is_intersecting, is_visible,
-                       ratio, target);
+        io_queue_entry(ctx, observer, state, frame_ts, root.peer ? NULL : &root_bounds, target_rect, inter,
+                       is_intersecting, is_visible, ratio, target);
     JS_SetPropertyUint32(ctx, reg, IOR_PREV_THRESHOLD, JS_NewFloat64(ctx, (double)threshold_index)); /* 2.2.19 */
     JS_SetPropertyUint32(ctx, reg, IOR_PREV_INTERSECTING, JS_NewBool(ctx, is_intersecting));         /* 2.2.20 */
     JS_SetPropertyUint32(ctx, reg, IOR_PREV_VISIBLE, JS_NewBool(ctx, is_visible));                   /* 2.2.21 */
@@ -1026,7 +1166,15 @@ int intersection_observer_update(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w
         JS_FreeValue(ctx, observer);
         return 0;
     }
-    root = io_root_bounds(ctx, state);                                    /* step 2.1 */
+    if (!window_proxy_is_top_level(document_window_proxy(ctx)) && io_root_is_implicit(ctx, state)) {
+        r = io_peer_ask(ctx, w);
+        if (r) {
+            JS_FreeValue(ctx, state);
+            JS_FreeValue(ctx, observer);
+            return r;
+        }
+    }
+    root = io_root_bounds(ctx, state, w);                                 /* step 2.1 */
     targets = JS_GetPropertyUint32(ctx, state, IO_S_TARGETS);
     n = io_len(ctx, targets);
     /* STEP 2.2 — "for each target … PROCESSED IN THE SAME ORDER THAT observe() WAS CALLED on each target",

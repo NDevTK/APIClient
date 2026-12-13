@@ -706,6 +706,16 @@ bool window_proxy_is_remote(JSValueConst proxy);
 /* WHICH DOCUMENT the navigable's active document is — what the host routes a cross-document request by. */
 uint32_t window_proxy_doc(JSValueConst proxy);
 
+/* Sends core/frame/remote_op.h's `verb` about the peer document `proxy`'s navigable shows to the agent holding it
+   (the document, the asking world with its ancestry, the addressee, then `operand` when not NULL) and returns the
+   rendezvous for engine_host_answered. Every field's fit is CHECKed: a truncated name reaches no instance and a
+   truncated addressee names a timeline this flow never committed to. Precondition: a running flow. */
+uint32_t window_proxy_peer_request(JSContext *ctx, JSValueConst proxy, const char *verb, const char *operand);
+
+/* The navigable of this agent showing peer document `doc` whose parent navigable is `ctx`'s document's (owned), or
+   JS_UNDEFINED when there is none. `doc` comes from another instance's record, so a miss is that record's refusal. */
+JSValue window_proxy_remote_child(JSContext *ctx, uint32_t doc);
+
 /* The navigable's identity across navigations: the Document it was created presenting (HTML §7.3.1.3's
    initial about:blank, or an auxiliary's first), whose name every later active document's is minted below. */
 uint32_t window_proxy_navigable_document(JSValueConst proxy);

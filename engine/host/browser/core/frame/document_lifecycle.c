@@ -899,30 +899,6 @@ typedef struct {
     uint32_t req;
 } CloseState;
 
-/* Sends `verb`, one of core/frame/remote_op.h's `windowproxy.*` operations that carry no operand, about the peer's
-   navigable `proxy` to the agent holding its active document: the document, the asking world with its ancestry,
-   and the addressee. The fit of every field is CHECKed, for proxy_get_step's reason: a truncated name reaches no
-   instance and a truncated addressee names a timeline this flow never committed to. */
-static uint32_t peer_request(JSContext *ctx, JSValueConst proxy, const char *verb)
-{
-    const char *doc = world_doc_name(window_proxy_doc(proxy));
-    Flow *f = flow_running();
-    char op[2048], *addr;
-    int n;
-
-    DCHECK(f != NULL, "a cross-agent ask ran outside a flow, so there is nothing to park on the peer's answer");
-    addr = engine_flow_addressee(ctx, f, doc);
-    {
-        char *head = engine_record_head(verb, doc, f);
-
-        n = snprintf(op, sizeof op, "%s\t%s", head, addr ? addr : ENGINE_ADDRESSEE_NONE);
-        free(head);
-    }
-    free(addr);
-    CHECK(n > 0 && (size_t)n < sizeof op, "a cross-agent ask's record did not fit");
-    return engine_host_request(ctx, op);
-}
-
 /* One cross-agent ask as a sub-sequence of the caller's machine, which owns `*req` (0 until sent): sends `verb`,
    parks until a peer timeline answers, and takes the answer. Answers JS_STEP_YIELD while parked and JS_STEP_DONE
    with the completion in `*completion`. Every verb asked this way returns nothing, so the answer is an
@@ -932,7 +908,7 @@ static int peer_ask_run(JSContext *ctx, uint32_t *req, JSValueConst proxy, const
     JSValue ack;
 
     if (*req == 0) {
-        *req = peer_request(ctx, proxy, verb);
+        *req = window_proxy_peer_request(ctx, proxy, verb, NULL);
         return JS_STEP_YIELD;   /* park; siblings run until the peer answers */
     }
     if (!engine_host_answered(*req, NULL)) return JS_STEP_YIELD;
@@ -1432,19 +1408,15 @@ void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_
 {
     WorldId w;
     const WorldId *anc;
-    JSValue kid, parent;
+    JSValue kid;
     int after = -1;
 
     DCHECK(op >= 0 && op < LC_OP_N, "a peer's subtree report names an operation this file does not");
     (void)world_parse(asker_world, &w, &anc);
-    kid = window_proxy_of_document(ctx, w.doc);
     /* Refused unless the reporting document is the active document of a peer's navigable nested in this document's
        navigable, with this operation asked of it: the record is another instance's text. */
-    if (window_proxy_is(kid) && window_proxy_is_remote(kid)) {
-        parent = window_proxy_parent_navigable(ctx, kid);
-        if (JS_IsSameValue(ctx, parent, document_window_proxy(ctx))) after = window_proxy_peer_wait_take(ctx, kid, op);
-        JS_FreeValue(ctx, parent);
-    }
+    kid = window_proxy_remote_child(ctx, w.doc);
+    if (!JS_IsUndefined(kid)) after = window_proxy_peer_wait_take(ctx, kid, op);
     if (after >= 0) subtree_report(ctx, kid, op, after);
     JS_FreeValue(ctx, kid);
 }

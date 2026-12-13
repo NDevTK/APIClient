@@ -2243,6 +2243,39 @@ uint32_t window_proxy_doc(JSValueConst proxy)
     return p->doc;
 }
 
+uint32_t window_proxy_peer_request(JSContext *ctx, JSValueConst proxy, const char *verb, const char *operand)
+{
+    const char *doc = world_doc_name(window_proxy_doc(proxy));
+    Flow *f = flow_running();
+    char op[2048], *addr, *head;
+    int n;
+
+    DCHECK(f != NULL, "a cross-agent ask ran outside a flow, so there is nothing to park on the peer's answer");
+    addr = engine_flow_addressee(ctx, f, doc);
+    head = engine_record_head(verb, doc, f);
+    n = snprintf(op, sizeof op, "%s\t%s%s%s", head, addr ? addr : ENGINE_ADDRESSEE_NONE, operand ? "\t" : "",
+                 operand ? operand : "");
+    free(head);
+    free(addr);
+    CHECK(n > 0 && (size_t)n < sizeof op, "a cross-agent ask's record did not fit");
+    return engine_host_request(ctx, op);
+}
+
+JSValue window_proxy_remote_child(JSContext *ctx, uint32_t doc)
+{
+    JSValue kid = window_proxy_of_document(ctx, doc), parent;
+    bool mine = false;
+
+    if (window_proxy_is(kid) && window_proxy_is_remote(kid)) {
+        parent = window_proxy_parent_navigable(ctx, kid);
+        mine = JS_IsSameValue(ctx, parent, document_window_proxy(ctx));
+        JS_FreeValue(ctx, parent);
+    }
+    if (mine) return kid;
+    JS_FreeValue(ctx, kid);
+    return JS_UNDEFINED;
+}
+
 uint32_t window_proxy_navigable_document(JSValueConst proxy)
 {
     const ProxyData *p = JS_GetOpaque(proxy, g_proxy_class);

@@ -48,6 +48,7 @@ typedef struct RemoteOp RemoteOp;
      windowproxy.get   <doc> <world+ancestry> <marks> <addressee> <member>
      windowproxy.close <doc> <world+ancestry> <marks> <addressee>
      windowproxy.beforeunload|unload|destroy (and each + `ed`, the report) <doc> <world+ancestry> <marks> <addressee>
+     windowproxy.viewportintersection <doc> <world+ancestry> <marks> <addressee> <child document>
      object.get        <doc> <world+ancestry> <marks> <addressee> <generation>:<id> <key>   (and .delete, .has)
      object.set        <doc> <world+ancestry> <marks> <addressee> <generation>:<id> <key> <value>
      object.apply      <doc> <world+ancestry> <marks> <addressee> <generation>:<id> <thisArg> <arg>*
@@ -55,10 +56,9 @@ typedef struct RemoteOp RemoteOp;
    document, so the object is named by (generation, id). The first four fields are the transport's: which
    instance, whose timeline asks, the asking flow's path marks (solver/engine.h's engine_record_head), and which
    of the receiver's timelines the asker is already in; the first three are a routed delivery's, so one router
-   carries both. The addressee sits at index 4, after the marks and before every operand, because
-   the native host reads [1] and engine/route.mjs reads [1] and [2] positionally; index 4 is also
-   the only fixed slot every verb has (`object.apply`'s tail is variadic). Crashes on a verb this agent does
-   not perform: an unanswered record parks the asking flow for ever. */
+   carries both. The addressee sits at index 4, after the marks and before every operand, because the native
+   host reads [1] and engine/route.mjs reads [1] and [2] positionally; index 4 is also the only fixed slot every
+   verb has (`object.apply`'s tail is variadic). Crashes on a verb this agent does not perform. */
 RemoteOp *remote_op_parse(const char *record);
 /* Whether `record`'s verb is one of the operations above, read off the verb alone and never crashing: an asking
    instance's own request register holds these beside its document loads, and a refused one is told apart by

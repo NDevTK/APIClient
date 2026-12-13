@@ -11,7 +11,10 @@
 /* §7.2.1.3.1 CrossOriginProperties ( O )'s list, asked rather than copied — a `windowproxy.get` names a member
    and this agent must not perform one the standard does not list. */
 #include "core/frame/window_proxy.h"
+#include "core/dom/node.h"   /* the container element a viewport intersection measures */
+#include "core/intersection_observer/intersection_observer.h"
 #include "core/realm.h"
+#include "solver/world.h"    /* the child document a viewport intersection names */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
 
@@ -19,7 +22,8 @@
    it carries and the program that performs it were three lists in the host this was hoisted out of, and the
    field count came back as the wrong one once already. */
 enum { OP_WPGET, OP_WPCLOSE, OP_GET, OP_SET, OP_DELETE, OP_APPLY, OP_HAS,
-       OP_WPBEFOREUNLOAD, OP_WPUNLOAD, OP_WPDESTROY, OP_WPBEFOREUNLOADED, OP_WPUNLOADED, OP_WPDESTROYED, OP_N };
+       OP_WPBEFOREUNLOAD, OP_WPUNLOAD, OP_WPDESTROY, OP_WPBEFOREUNLOADED, OP_WPUNLOADED, OP_WPDESTROYED,
+       OP_WPVIEWPORT, OP_N };
 
 /* `need` is the MINIMUM: `object.apply` carries one field per argument and there is no ceiling on how many may
    cross — a bound on the argument count is a bound on which calls this engine can make.
@@ -79,6 +83,10 @@ static const struct { const char *verb; int need; const char *program; } OPS[OP_
     { "windowproxy.beforeunloaded", 5, "__apiclientOp(__apiclientKey)" },
     { "windowproxy.unloaded",       5, "__apiclientOp(__apiclientKey)" },
     { "windowproxy.destroyed",      5, "__apiclientOp(__apiclientKey)" },
+    /* Intersection Observer §2.2's implicit root for a local root under this document: what of the child
+       navigable's viewport shows in this one, asked by the child's agent. The operand names the child's
+       document. */
+    { "windowproxy.viewportintersection", 6, "__apiclientOp(__apiclientKey)" },
 };
 
 struct RemoteOp { int op; char *text; char **f; int nf; };
@@ -117,6 +125,37 @@ static JSValue remote_op_reported(JSContext *ctx, JSValueConst this_val, int arg
     document_lifecycle_peer_reported(ctx, magic, world);
     JS_FreeCString(ctx, world);
     return JS_UNDEFINED;
+}
+
+/* The program's callee for `windowproxy.viewportintersection`: `ctx` is the named document's realm and argv[0] the
+   asking child's document name, another instance's text. Completes with "x y w h" in the child viewport's
+   coordinates or "none" (intersection_observer_frame_shown), and throws a TypeError for a document that is not
+   a peer's child of this one. */
+static JSValue remote_op_viewport(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    const char *name;
+    JSValue kid = JS_UNDEFINED, el;
+    double r[4];
+    char out[128];
+    bool shown = false;
+
+    (void)this_val;
+    DCHECK(argc == 1 && JS_IsString(argv[0]),
+           "a viewport intersection's program passed no child document — remote_op_program hands it as __apiclientKey");
+    name = JS_ToCString(ctx, argv[0]);
+    CHECK(name != NULL, "remote op: OOM reading a viewport intersection's child document");
+    if (*name) kid = window_proxy_remote_child(ctx, world_doc_intern(name));
+    JS_FreeCString(ctx, name);
+    if (JS_IsUndefined(kid))
+        return JS_ThrowTypeError(ctx, "the viewport intersection names no child navigable of this document");
+    el = window_proxy_container(ctx, kid);
+    JS_FreeValue(ctx, kid);
+    if (!JS_IsNull(el)) shown = intersection_observer_frame_shown(ctx, lxb_dom_interface_element(node_of(el)), r);
+    JS_FreeValue(ctx, el);
+    if (!shown) return JS_NewString(ctx, "none");
+    CHECK(snprintf(out, sizeof out, "%.17g %.17g %.17g %.17g", r[0], r[1], r[2], r[3]) < (int)sizeof out,
+          "remote op: a viewport intersection's answer did not fit");
+    return JS_NewString(ctx, out);
 }
 
 /* ---- THE TWO INTRINSICS, PER REALM ----------------------------------------------------------------------- */
@@ -402,6 +441,14 @@ const char *remote_op_program(JSContext *ctx, const RemoteOp *op)
             CHECK(!JS_IsException(w), "remote op: OOM handing a subtree report its asking world");
             remote_op_hand(ctx, g, "__apiclientKey", w);
         }
+    } else if (op->op == OP_WPVIEWPORT) {
+        JSValue fn = JS_NewCFunction(ctx, remote_op_viewport, "viewportintersection", 1);
+        JSValue doc = JS_NewString(ctx, op->f[5]);
+
+        CHECK(!JS_IsException(fn) && !JS_IsException(doc),
+              "remote op: OOM handing a viewport intersection its callee and child document");
+        remote_op_hand(ctx, g, "__apiclientOp", fn);
+        remote_op_hand(ctx, g, "__apiclientKey", doc);
     } else if (op->op == OP_WPCLOSE) {
         JSValue fn = JS_NewCFunction(ctx, remote_op_close, "close", 0);
 

@@ -96,6 +96,11 @@ lxb_dom_element_t *intersection_observer_target_out_of_view(JSContext *ctx,
  * HTML §8.1.7.3 step 1 bound as frameTimestamp; the entry's `time` is that moment made relative to the
  * observer's own global (§2.3), which is a question about a realm and so is asked here. */
 uint32_t intersection_observer_count(JSContext *ctx);
+/* The peer's half of a local root's implicit root (remote_op.c's `windowproxy.viewportintersection`): the part of
+   `container`'s content box, the child navigable's viewport, that §3.2.7 step 3's walk from that child's document
+   leaves after this document's clips and its viewport, written to `out` (x, y, width, height) in the child
+   viewport's coordinates. False when none of it shows. `ctx` is `container`'s document's realm. */
+bool intersection_observer_frame_shown(JSContext *ctx, lxb_dom_element_t *container, double out[4]);
 /* Where step 2's walk over one observer stands while it is parked at an ask: the target (`t`), the ask the
    target is at (`phase`), the threshold step 2.2.13 is at (`k`), and the predicate being asked (owned, held
    across the park so the re-entered ask answers the same value). The update-the-rendering machine owns it,
@@ -104,6 +109,11 @@ typedef struct IoUpdateWalk {
     uint32_t t, k;
     uint8_t  phase;
     JSValue  pred;
+    /* An implicit-root observer at a local root under a peer asks the peer once per update (intersection_observer.c's
+       io_peer_ask): `peer` is where that ask stands, `req` its rendezvous and `peer_rect` the answer. */
+    uint8_t  peer;
+    uint32_t req;
+    double   peer_rect[4];
 } IoUpdateWalk;
 void     intersection_observer_walk_start(IoUpdateWalk *w);
 /* Step 2 for observer `i`, a stage of the update-the-rendering machine `hdr`. `frame_ts` is a moment, which is
