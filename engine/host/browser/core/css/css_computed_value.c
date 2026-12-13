@@ -354,6 +354,13 @@ static char *css_cv_substitute_for(lxb_dom_element_t *el, const char *text)
     return css_var_substitute(text, css_cv_var_lookup, el);
 }
 
+/* Named residual: the cascaded value is text the declaration's serializer wrote, and every computed value is
+   derived by parsing it again, where Chrome hands the cascade the parsed value. Numbers survive the round trip
+   because the cascade's declarations are written in the exact number form (lexbor/css/value.h); a value whose
+   serialization loses anything else (a colour's channels, an angle's unit, an unknown's spelling) does not.
+   The next diff keeps lexbor's typed declaration beside the text for a registry-typed property and has
+   css_computed_length read it, the first reader of many. Its absence shows as a computed or used value that
+   differs from the declared one where only re-serializing the declaration changes it. */
 static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
 {
     char *cascaded = cssom_cascaded_value(el, name);
