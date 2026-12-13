@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use super::hpack_block_builder::HpackBlockBuilder;
 use super::hpack_string_collector::HpackStringCollector;
 use crate::quiche::http2::hpack::decoder::hpack_entry_decoder_listener::HpackEntryDecoderListener;
 use crate::quiche::http2::hpack::decoder::hpack_string_decoder_listener::HpackStringDecoderListener;
@@ -46,6 +47,41 @@ impl HpackEntryCollector {
             started: true,
             ended: true,
             ..Self::default()
+        }
+    }
+
+    /// A complete literal header with an indexed name.
+    pub fn new_indexed_name(
+        header_type: HpackEntryType,
+        index: usize,
+        value_huffman: bool,
+        value: &[u8],
+    ) -> Self {
+        Self {
+            header_type: Some(header_type),
+            index,
+            value: HpackStringCollector::new(value, value_huffman),
+            started: true,
+            ended: true,
+            ..Self::default()
+        }
+    }
+
+    /// A complete literal header with a literal name.
+    pub fn new_literal_name(
+        header_type: HpackEntryType,
+        name_huffman: bool,
+        name: &[u8],
+        value_huffman: bool,
+        value: &[u8],
+    ) -> Self {
+        Self {
+            header_type: Some(header_type),
+            index: 0,
+            name: HpackStringCollector::new(name, name_huffman),
+            value: HpackStringCollector::new(value, value_huffman),
+            started: true,
+            ended: true,
         }
     }
 
@@ -150,6 +186,41 @@ impl HpackEntryCollector {
 
     pub fn set_value(&mut self, v: HpackStringCollector) {
         self.value = v;
+    }
+
+    /// Appends the entry, which must be complete, to `hbb`.
+    pub fn append_to_hpack_block_builder(&self, hbb: &mut HpackBlockBuilder) {
+        assert!(self.started && self.ended, "{self}");
+        let header_type = self.header_type.expect("a complete entry has a kind");
+        match header_type {
+            HpackEntryType::IndexedHeader => hbb.append_indexed_header(self.index as u64),
+            HpackEntryType::DynamicTableSizeUpdate => {
+                hbb.append_dynamic_table_size_update(self.index as u64)
+            }
+            HpackEntryType::IndexedLiteralHeader
+            | HpackEntryType::UnindexedLiteralHeader
+            | HpackEntryType::NeverIndexedLiteralHeader => {
+                assert!(self.value.has_ended(), "{self}");
+                if self.index != 0 {
+                    assert!(self.name.is_clear());
+                    hbb.append_name_index_and_literal_value(
+                        header_type,
+                        self.index as u64,
+                        self.value.huffman_encoded,
+                        &self.value.s,
+                    );
+                } else {
+                    assert!(self.name.has_ended(), "{self}");
+                    hbb.append_literal_name_and_value(
+                        header_type,
+                        self.name.huffman_encoded,
+                        &self.name.s,
+                        self.value.huffman_encoded,
+                        &self.value.s,
+                    );
+                }
+            }
+        }
     }
 
     fn init(&mut self, header_type: HpackEntryType, maybe_index: usize) {
