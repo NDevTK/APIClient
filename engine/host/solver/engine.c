@@ -1053,8 +1053,11 @@ void engine_pending_resource_cancel(JSContext *ctx, JSValueConst deliver) {
 /* Parks an import's module fetch. The same register and URL as a fetch, with a different delivery: the reply
    goes to the module map entry's processResponseConsumeBody, `settle`, which makes the module script or the
    failure every waiter on that entry takes. */
+static long g_module_fetch_parks;   /* lifetime; a report */
+long engine_module_fetch_parks(void) { return g_module_fetch_parks; }
 void engine_pending_module_url(JSContext *ctx, JSValueConst settle, const char *url) {
     Flow *f = flow_running();
+    g_module_fetch_parks++;
     /* The destination is `script` (HTML §8.1.6.7.3 HostLoadImportedModule: "Let destination be `script`";
        loadState is undefined outside a worklet or service worker), which is what makes a chunk a code load at
        the chokepoint. It is stated on the record, not in a side register of specifiers that only one producer

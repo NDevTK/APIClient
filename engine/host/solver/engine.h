@@ -744,6 +744,8 @@ int64_t engine_residency_work(void);
 long    engine_module_compiles(void);
 int64_t engine_module_compile_bytes(void);
 long    engine_module_parse_shared(void);
+/* Lifetime: imports' module fetches parked, one per world whose own module map lacked the entry. */
+long    engine_module_fetch_parks(void);
 /* Lifetime, for a root module row: the worlds that reached its compile arm, the modules whose evaluation started,
    and the source bytes the tokenizer consumed over every compile stint. */
 long    engine_module_rows_reached(void);
