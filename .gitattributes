@@ -15,3 +15,5 @@ hooks/* text eol=lf
 *.ttf binary
 *.ttc binary
 *.otf binary
+# Fuzz corpora are server bytes: a seed's CRLF is its content.
+host/net_stack/fuzz/corpus/** -text

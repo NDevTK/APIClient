@@ -1,0 +1,6 @@
+HTTP/1.1 301 Moved
+Location: 
+Location: http://foo/bar?key=הצü
+Content-Length: 1
+Content-Length: 2
+

@@ -196,3 +196,10 @@ path = "fuzz_targets/http_chunked_decoder.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "http_response_headers"
+path = "fuzz_targets/http_response_headers.rs"
+test = false
+doc = false
+bench = false

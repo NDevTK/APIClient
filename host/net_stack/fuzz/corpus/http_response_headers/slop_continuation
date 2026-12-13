@@ -1,0 +1,7 @@
+xxHTTP/1.0    404   Not   found  
+Foo: 1
+ continuation
+	more
+Set-Cookie: a, b
+Cache-Control: no-cache="a,b", private
+
