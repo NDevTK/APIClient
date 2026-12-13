@@ -190,7 +190,8 @@ const char *recipe_act_refusal(const RecipeAct *a, int index) {
     size_t dn = strlen(a->detail);
     long v;
 
-    if (strcmp(a->by, "person") && strcmp(a->by, "tool")) return "an act performed by neither the person nor the tool";
+    if (strcmp(a->by, "person") && strcmp(a->by, "tool") && strcmp(a->by, "attacker"))
+        return "an act performed by none of the person, the tool and the attacker";
     if (!word_in(a->kind, RECIPE_ACT_KINDS)) return "an act of a kind this format does not name";
     if (!is_seed_path(a->doc)) return "an act's document is not a creation path below the seed document";
     if (strcmp(a->target, "document") && strcmp(a->target, "window") && !element_creation_name_well_formed(a->target))

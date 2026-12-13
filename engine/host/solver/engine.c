@@ -9796,6 +9796,14 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
     return 1;
 }
 
+/* The act envelopes a PoC states for a close request and for the attacker's open (engine_close_request_fork,
+   engine_open_again, and engine_replayed_act performing either from a recipe). The open carries its precondition:
+   HTML §7.3.1.7 "Navigable target names"' rules for choosing a navigable create the new top-level traversable only
+   past a popup blocker when the attacker page's active window has transient activation, and consume it. So the
+   PoC states the victim's click on the attacker page, which the live verify performs as a real click there. */
+#define CLOSE_REQUEST_ACT "{\"kind\":\"close-request\",\"target\":\"document\",\"type\":\"close-request\"}"
+#define OPEN_AGAIN_ACT "{\"kind\":\"open\",\"target\":\"address\",\"type\":\"open\",\"activation\":\"attacker-page\"}"
+
 /* A modelled potential close request: HTML §6.10.1 Close requests' preamble, performed by an agent with no user
  * (Esc, a back gesture), so a run reaches `cancel`/`close` handlers, a dialog's dismissal or a popover's light-
  * dismiss. A recorded two-armed choice (decide_completion): arm 1 performs the arrival as its next frame (the task
@@ -9843,7 +9851,7 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
        document whose traversable was closed (its own close(), a peer's definitely close) is no target. */
     if (!document_fully_active(ctx) || !close_request_would_act(document)) return 0;
     f->close_req_asked = 1;   /* before the fork, so both arms stand in the answer */
-    act = reclaim_strdup("{\"kind\":\"close-request\",\"target\":\"document\",\"type\":\"close-request\"}");
+    act = reclaim_strdup(CLOSE_REQUEST_ACT);
     CHECK(act, "engine: OOM spelling a close-request act");
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_CLOSE_REQUEST);
     at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
@@ -9892,6 +9900,8 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     int arm, at;
 
     if (!g_sess_forking) return 0;   /* the observed world opens nothing the tool composes */
+    /* A re-fire's member performs the opens its recipe states (engine_replayed_act) and no other. */
+    if (solve_refire_recipe(f)) return 0;
     /* The act's precondition, not a dedup: without a write of user-agent-wide state since the question was
        last asked, a second load is the first load again. */
     if (!f->persist_wrote) return 0;
@@ -9900,11 +9910,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
            "at a task boundary of the running flow");
     if (!document_fully_active(ctx) || !open_again_available(ctx)) return 0;
     f->persist_wrote = 0;   /* before the fork, so both arms stand in the answer */
-    /* The act carries its precondition: HTML §7.3.1.7 "Navigable target names"' rules for choosing a navigable
-       create the new top-level traversable only past a popup blocker when the attacker page's active window has
-       transient activation, and consume it. So the PoC states the victim's click on the attacker page, which the
-       live verify performs as a real click there. */
-    act = strdup("{\"kind\":\"open\",\"target\":\"address\",\"type\":\"open\",\"activation\":\"attacker-page\"}");
+    act = strdup(OPEN_AGAIN_ACT);
     CHECK(act, "engine: OOM spelling an open act");
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_OPEN_AGAIN);
     at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
@@ -9912,12 +9918,14 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     if (arm == 1) {   /* a replay whose recorded path opened the page again: this flow is that arm */
         DCHECK(dblob == NULL, "a recorded open choice handed back a sibling's decision state");
         flow_attacker_act_push(f, act, at);
+        act_record(f, ctx, "attacker", "open", NULL, "window", "{}");
         flow_install_base(f, ctx, open_again_flow(ctx));
     } else if (dblob != NULL) {   /* a new choice: this flow does not open it, its sibling does */
         Flow *sib = engine_sibling_assemble(ctx, f, open_again_flow(ctx), NULL, dblob, concolic_pins_suspend(),
                                             flow_path_marks(f));
 
         flow_attacker_act_push(sib, act, at);
+        act_record(sib, ctx, "attacker", "open", NULL, "window", "{}");
     } else {
         free(act);   /* a replay whose recorded path did not open it */
     }
@@ -10122,7 +10130,8 @@ static bool replayed_scroll_other(void *arg, lxb_dom_element_t *t) { return t !=
    nothing, as engine_person_act's act is not. A click is performed at the element its record names, with the
    recorded point, rather than hit-tested again. The tool's scroll and close request are performed as the arms of
    engine_user_scroll and engine_close_request_fork that take them, once the act would do what it did when recorded:
-   the target is an observed target out of view, or the close request steps would act. The tool's activation is
+   the target is an observed target out of view, or the close request steps would act; the attacker's open as
+   engine_open_again's arm that opens, once an open is available. The tool's activation is
    performed where its recipe's `Q` entry answers the sticky activation question it was recorded at
    (core/html/user_activation.c), so its entry waits for that question. Answers the step unit of the act taken, or
    STEP_UNIT_NONE. */
@@ -10133,19 +10142,21 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
     lxb_dom_node_t *document;
     lxb_dom_element_t *el = NULL;
     JSValue detail;
-    bool tool;
+    bool tool, attacker;
 
     if (k < 0 || !act_replay_input_consumed(ctx, f, k)) return STEP_UNIT_NONE;
     a = act_replay_at(f, k);
     tool = !strcmp(a->by, "tool");
+    attacker = !strcmp(a->by, "attacker");
     if (tool && !strcmp(a->kind, "activation")) return STEP_UNIT_NONE;
-    if (tool ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
-             : strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
-                   strcmp(a->kind, "leave") && strcmp(a->kind, "traverse")) {
+    if (attacker ? strcmp(a->kind, "open")
+        : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
+                 : strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
+                       strcmp(a->kind, "leave") && strcmp(a->kind, "traverse")) {
         DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's click, key, "
-               "navigation's start, leave and traversal and the tool's scroll, close request and activation: build "
-               "its delivery here as engine_person_act or the act's modelled arm performs it, a resize adopting the "
-               "display reading the zone relays beside it", a->by, a->kind);
+               "navigation's start, leave and traversal, the tool's scroll, close request and activation, and the "
+               "attacker's open: build its delivery here as engine_person_act or the act's modelled arm performs it, "
+               "a resize adopting the display reading the zone relays beside it", a->by, a->kind);
         return STEP_UNIT_NONE;
     }
     if ((doc = engine_click_realm(ctx, world_doc_of_seed_path(a->doc))) == NULL) return STEP_UNIT_NONE;
@@ -10175,7 +10186,7 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
 
         if (!document_fully_active(doc) || !close_request_would_act(document)) return STEP_UNIT_NONE;
         DCHECK(!f->close_req, "a recorded close request was performed inside another's task");
-        act = reclaim_strdup("{\"kind\":\"close-request\",\"target\":\"document\",\"type\":\"close-request\"}");
+        act = reclaim_strdup(CLOSE_REQUEST_ACT);
         CHECK(act, "engine: OOM spelling a close-request act");
         flow_user_act_push(f, act, at);
         act_record(f, doc, "tool", "close-request", NULL, "document", "{}");
@@ -10184,6 +10195,17 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
         DCHECK(flow_path_driven(f), "a recorded close request's path is not graded driven — its requests would be "
                                     "graded the page's although no user sent the gesture");
         return STEP_UNIT_CLOSE_REQUEST;
+    }
+    if (attacker) {
+        char *act;
+
+        if (!document_fully_active(doc) || !open_again_available(doc)) return STEP_UNIT_NONE;
+        act = strdup(OPEN_AGAIN_ACT);
+        CHECK(act, "engine: OOM spelling an open act");
+        flow_attacker_act_push(f, act, at);
+        act_record(f, doc, "attacker", "open", NULL, "window", "{}");
+        flow_install_base(f, doc, open_again_flow(doc));
+        return STEP_UNIT_OPEN_AGAIN;
     }
     act_record(f, doc, "person", a->kind, el, el ? NULL : a->target, a->detail);
     detail = JS_ParseJSON(doc, a->detail, strlen(a->detail), "<relayed act>");

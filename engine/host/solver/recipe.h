@@ -62,8 +62,8 @@ typedef enum {
        document (solver/world.h's world_doc_seed_path; empty for the seed itself). */
     RECIPE_DRIVE = 'O',
     /* A by kind document target detail after readiness: an act a person performed in the window presenting the
-       session (`by` is `person`), or one the tool performed for the victim (`tool`: a scroll, a close request, an
-       activation), in performed order. `kind` is the act's event (RECIPE_ACT_KINDS); `document` the document it
+       session (`by` is `person`), one the tool performed for the victim (`tool`: a scroll, a close request, an
+       activation), or the attacker's own (`attacker`: opening the page's address again), in performed order. `kind` is the act's event (RECIPE_ACT_KINDS); `document` the document it
        targets, by its creation path below the seed (as `O`'s); `target` `document`, `window`, or the target
        element's creation name (core/dom/creation_name.h), never a position in the tree; `detail` a JSON object of
        the kind's own fields (a click's point, a key's key, code and text, a traversal's delta). The due point is
@@ -100,15 +100,11 @@ typedef enum {
    asked and answered with the recorded reply, every `O` drive was seated, and the `A` acts were performed in order,
    each by its party, of its kind, at its target and with its detail, and no other act. A replay performs each act
    at the first task boundary where its due point holds and its target exists (solver/engine.c's
-   engine_replayed_act), and the tool performs no scroll or close request the recipe does not state. A recorded
+   engine_replayed_act), and the tool performs no scroll, close request or open the recipe does not state. A recorded
    answer the replay never asks is a premise that failed, so the run is new exploration and is never stated as
    resumed; a question the recipe does not answer forks as any question does; an anchor that never occurs is
    stated by name.
-   An `E` entry is met by adoption: a re-fire is refused, never run, under an environment other than its own.
-   Named residual. Not covered: the attacker's act of opening the address again, which no `A` entry states, so a
-   re-fire forks it again. Next diff builds: that act as an `A` entry by the attacker, performed at its due point
-   as the tool's are. Absence shows as: a re-fire of a finding that fired in the reopened window whose member
-   fires only on a sibling it forked. */
+   An `E` entry is met by adoption: a re-fire is refused, never run, under an environment other than its own. */
 
 /* How cold.c's park document maps onto this format, for the diff that moves the cold tier onto it: an `s` slot
    whose question is a predicate is a `Q` entry once the park writes the key itself rather than its 32-bit hash; a
@@ -125,7 +121,7 @@ typedef struct { char *method, *url, *src; } RecipeServe;
 typedef struct { uint64_t locator; char *doc; } RecipeDrive;
 typedef struct { char *by, *kind, *doc, *target, *detail, *after, *readiness; } RecipeAct;
 /* The act kinds an `A` entry names, space-separated. */
-#define RECIPE_ACT_KINDS "click key scroll close-request activation traverse navigate leave resize view-state"
+#define RECIPE_ACT_KINDS "click key scroll close-request activation traverse navigate leave resize view-state open"
 
 typedef struct { int frames; uint64_t path; } RecipeWrite;
 typedef struct { char *key; int arm; } RecipeAnswer;

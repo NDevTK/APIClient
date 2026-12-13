@@ -8,7 +8,7 @@
 
 struct Flow;
 
-/* Records on `f` an act `by` (`person` or `tool`) of `kind` performed on the document of `ctx`'s realm, in the
+/* Records on `f` an act `by` (`person`, `tool` or `attacker`) of `kind` performed on the document of `ctx`'s realm, in the
    running timeline: at element `el`, named by its creation, or with `el` NULL at `word` (`document` or `window`);
    `detail` is the kind's JSON object. The document's readiness is read now, so the caller records the act before
    it runs any of it. In the person's world (a session that forks nothing) a person's act is also stated to the
