@@ -24262,7 +24262,22 @@ TF_UNIT void probes_absentarm(const char *js, Probe *tab, int *n) {
     fold_row(&abstext_tt, &abstext_why, param_value_only_all(js, "/api/abstext", "w", "string"),
              "text() over a body built from an unknown resolved with a value whose type is not String in every "
              "world, so `typeof` forked arms Fetch §5.3's UTF-8 decode never produces");
+    /* §7.4.4 IteratorComplete is ToBoolean of `done`; over an unknown each sequence forks, so one world takes the
+       first value (c=1) and the other takes none (c=0). The spread is the consume machine's, the others are the
+       for-of tail, the async-from-sync unpack and the Promise combinators' walk. */
+    const char *dndone_why = NULL; int dndone_tt = 1;
+    static const char *const dn_urls[] = { "/api/dnspread", "/api/dnfor", "/api/dnawait", "/api/dnall" };
+
+    for (size_t k = 0; k < COUNTOF(dn_urls); k++) {
+        fold_row(&dndone_tt, &dndone_why, param_value_count(js, dn_urls[k], "c") > 0,
+                 "NOT REACHED: a sequence over an iterator with an unknown `done` sent no record");
+        fold_row(&dndone_tt, &dndone_why,
+                 param_value_is(js, dn_urls[k], "c", "0") && param_value_is(js, dn_urls[k], "c", "1"),
+                 "a sequence over an iterator with an unknown `done` did not count both 0 and 1 values, so its "
+                 "ToBoolean of `done` did not fork");
+    }
     const Probe rows[] = {
+        { "absent-done", dndone_tt, "__tfDnFor", SESS_EXPLORE, dndone_why },
         { "absent-arm", absarm_tt, "__tfAbsentGate", SESS_EXPLORE, absarm_why },
         { "absent-body-text", abstext_tt, "/api/abstext", SESS_EXPLORE, abstext_why },
         { "then-throws", thenrej_tt, "/api/tnrej", SESS_EXPLORE, thenrej_why },

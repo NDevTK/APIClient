@@ -10,7 +10,9 @@
    session's own arm. A last script reads identifiers no binding resolves, whose unknowns hold no example (the
    session's read throws, §6.2.5.5 GetValue step 2, so the world reading on is the engine's): a promise is
    resolved with one, so §27.5.1.3 resolveSteps forks over whether it is a thenable, and `s`'s two sums are sent
-   again beside another, so that address spells shapes. One of test_forced.c's exploring documents (TF_DOCS); it
+   again beside another, so that address spells shapes. A fifth script walks one iterator per sequence whose first
+   result's `done` is an unknown: a spread, for-of, for-await over a sync iterator and Promise.all each count the
+   values they took, so each forks §7.4.4 IteratorComplete's ToBoolean. One of test_forced.c's exploring documents (TF_DOCS); it
    ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_ABSENTARM_H
 #define ENGINE_HOST_FIXTURE_ABSENTARM_H
@@ -40,6 +42,15 @@ static const char HTML_ABSENTARM[] =
     "function () { fetch('/api/tnrej?w=trFUL'); }, function () { fetch('/api/tnrej?w=' + trM); });"
     "Promise.resolve().then(function () { trM = 'trJOB'; });"
     "fetch('/api/abssumx?n=' + (0 + absS) + '&t=' + ('0' + absS) + '&k=' + tfSumHole);"
+    "</script>"
+    "<script>"
+    "function dnIt(d) { var n = 0; return { [Symbol.iterator]() { return this; },"
+    " next() { return n++ ? { done: true } : { done: d, value: 1 }; } }; }"
+    "fetch('/api/dnspread?c=' + [...dnIt(window.__tfDnSpread)].length);"
+    "var dnC = 0; for (var dnX of dnIt(window.__tfDnFor)) dnC++; fetch('/api/dnfor?c=' + dnC);"
+    "(async function () { var c = 0; for await (var x of dnIt(window.__tfDnAwait)) c++;"
+    " fetch('/api/dnawait?c=' + c); })();"
+    "Promise.all(dnIt(window.__tfDnAll)).then(function (v) { fetch('/api/dnall?c=' + v.length); });"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
