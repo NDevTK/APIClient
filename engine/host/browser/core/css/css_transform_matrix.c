@@ -455,7 +455,7 @@ static void css_tm_origin_used(lxb_dom_element_t *el, CssTransformOrigin o, CssP
 
 static bool css_tm_origin_used_ask(lxb_dom_element_t *el, CssTransformOrigin o)
 {
-    if (css_transform_category(el) == CSS_TRANSFORMABLE_SVG) return svg_geometry_viewport_size_ask(el);
+    if (css_transform_category(el) == CSS_TRANSFORMABLE_SVG) return svg_geometry_reference_box_ask(el);
     return (o.x.kind == CSS_LENGTH_ABSOLUTE || css_tm_reference_size_ask(el, false)) &&
            (o.y.kind == CSS_LENGTH_ABSOLUTE || css_tm_reference_size_ask(el, true));
 }

@@ -13,6 +13,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_display.h"
 #include "core/css/css_length.h"
+#include "core/css/css_style_declaration.h"
 #include "core/css/css_transform_matrix.h"
 #include "core/graphics/raster_path.h"
 #include "core/layout/used_value.h"
@@ -321,18 +322,43 @@ void svg_geometry_viewport_size(lxb_dom_element_t *el, double *vw, double *vh)
     if (v != NULL) svg_viewport_of(v, vw, vh);
 }
 
-bool svg_geometry_viewport_size_ask(lxb_dom_element_t *el)
+/* Whether the styles a group's object bounding box reads, its SVG descendants', can be read now. */
+static bool svg_subtree_style_ask(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n;
+
+    for (n = lxb_dom_interface_node(el)->first_child; n != NULL; n = n->next) {
+        if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || n->ns != LXB_NS_SVG) continue;
+        if (!cssom_style_ask(lxb_dom_interface_element(n)) || !svg_subtree_style_ask(lxb_dom_interface_element(n)))
+            return false;
+    }
+    return true;
+}
+
+bool svg_geometry_reference_box_ask(lxb_dom_element_t *el)
 {
     lxb_dom_element_t *v = svg_nearest_viewport(el);
     double vb[4];
     CssPx unused;
+    char *kw;
+    bool view;
 
+    /* The viewport chain: a nested svg's computed width and height, up to a viewBox or the outermost content
+       box. */
     while (v != NULL && !(svg_geometry_viewbox(v, vb) && vb[2] > 0 && vb[3] > 0)) {
-        if (svg_is_outermost(v))
-            return used_value_content_ask(v, false, &unused) && used_value_content_ask(v, true, &unused);
+        if (svg_is_outermost(v)) {
+            if (!used_value_content_ask(v, false, &unused) || !used_value_content_ask(v, true, &unused))
+                return false;
+            break;
+        }
+        if (!cssom_style_ask(v)) return false;
         v = svg_nearest_viewport(v);
     }
-    return true;
+    if (!cssom_style_ask(el)) return false;
+    kw = css_computed_value(el, "transform-box");
+    view = kw != NULL && strcmp(kw, "view-box") == 0;
+    free(kw);
+    return view || svg_subtree_style_ask(el);
 }
 
 /* SVG 2 §8.10's object bounding box of `el` as x0, y0, x1, y1 in its user units, or false for an element with no

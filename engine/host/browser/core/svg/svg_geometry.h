@@ -44,12 +44,16 @@ bool svg_geometry_equivalent_path(lxb_dom_element_t *el, double vw, double vh, R
 
 /* The size, in user units, of the nearest SVG viewport of `el` (SVG 2 §8.9's percentage basis), from its
    ancestors: an outermost `svg`'s content box, a nested one's `width` and `height`, either's viewBox where it
-   has one. `_ask` answers false ("not yet") while the outermost content box it reads is unsized. */
+   has one. */
 void svg_geometry_viewport_size(lxb_dom_element_t *el, double *vw, double *vh);
-bool svg_geometry_viewport_size_ask(lxb_dom_element_t *el);
 
 /* css-transforms-1 §5's reference box of SVG element `el` without associated CSS layout box, under a viewport of
    `vw` by `vh`, into `box` (x, y, width, height in its user units). */
 void svg_geometry_reference_box(lxb_dom_element_t *el, double vw, double vh, double box[4]);
+
+/* Whether what that box reads under `el`'s own viewport can be read now, under a resting drive: the styles of
+   `el`, of its nested viewports and, for a box other than the view box, of its SVG descendants, and the
+   outermost svg's content box. False is "not yet", the question suspended for the caller's drive. */
+bool svg_geometry_reference_box_ask(lxb_dom_element_t *el);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_SVG_SVG_GEOMETRY_H */
