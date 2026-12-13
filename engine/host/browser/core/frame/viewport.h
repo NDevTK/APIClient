@@ -286,15 +286,19 @@ extern const int VIEWPORT_SCROLL_TO_OPTIONS_N;
    height changed since the last time these steps were run". LATCHES what it saw, so a caller that asks twice
    gets the change once — and the state it latches into is a per-realm record whose writes are ordinary property
    writes, so the COW delta captures them and each flow keeps its own timeline of the answer.
-   THE FIRST RUN IN A FLOW IS NEVER A CHANGE. "Since the last time these steps were run" has no meaning before
-   there has been one, which is why the record carries whether there HAS been one rather than being seeded with
-   the dimensions at install time — a realm's intrinsics are built before its navigable has a document, so
-   there is no viewport to seed from, and seeding it later inside whichever flow got there first would make that
-   flow's baseline everyone's. */
+   A change is either of two facts. The person resized the client window since the steps last ran
+   (viewport_window_resized), whether or not they ran before and whether or not the size came back: Chrome
+   155.0.8059.84 fires `resize` at the first rendering update after a resize made before the document was
+   revealed, and after a resize and its reverse within one frame (measured over CDP, headless). Otherwise the
+   dimensions differ from the last run's, and a first run is no change: a realm's intrinsics are built before
+   its navigable has a document, so there is no viewport to seed from, and seeding it later inside whichever
+   flow got there first would make that flow's baseline everyone's. */
 bool viewport_resize_changed(JSContext *ctx);
-/* The same question without the latch: whether the viewport measures other than when the resize steps last ran,
-   false before their first run. HTML §8.1.7.3 Processing model's Unnecessary rendering step asks it as a visible
-   effect, so a resize alone makes the document's rendering opportunity due. */
+/* The same question without the latch. HTML §8.1.7.3 Processing model's Unnecessary rendering step asks it as a
+   visible effect, so a resize alone makes the document's rendering opportunity due. */
 bool viewport_resize_pending(JSContext *ctx);
+/* The person resized the client window that shows `ctx`'s document, a top-level traversable's (asserted), to
+   display reading `call` (window_proxy_set_display_call); the next resize steps for the document see a change. */
+void viewport_window_resized(JSContext *ctx, uint32_t call);
 
 #endif

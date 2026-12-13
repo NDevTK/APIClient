@@ -805,9 +805,9 @@ static JSValue js_vp_get(JSContext *ctx, JSValueConst this_val, int magic)
 
 /* ---- CSSOM VIEW §13.1's resize steps, this component's half ----------------------------------------------- */
 
-/* The record's three fields ARE the spec sentence: what the viewport measured the last time the steps ran, and
-   whether there HAS been a last time. See viewport.h for why the second one cannot be replaced by seeding the
-   first at install.
+/* The record's fields are the spec sentence: what the viewport measured the last time the steps ran, whether
+   there has been a last time, and whether the person resized the client window since. See viewport.h for why
+   the second cannot be replaced by seeding the first at install, and for the third.
    WHAT IT LATCHES IS THE MODELLED GEOMETRY, never what a flow decided about it. §13.1 asks whether the VIEWPORT
    changed, and a flow that took the true arm of `innerWidth < 768` did not resize anything — it recorded what
    it believes, and there is no solve-back that hands the model a different width. So the comparison is over the
@@ -816,21 +816,28 @@ static JSValue js_vp_get(JSContext *ctx, JSValueConst this_val, int magic)
 #define VP_RESIZE_RAN "hasBeenRun"
 #define VP_RESIZE_W   "width"
 #define VP_RESIZE_H   "height"
+/* Whether the person resized the client window since the steps last ran (viewport_window_resized). */
+#define VP_RESIZE_WINDOW "windowResized"
 
 static JSClassID g_resize_slot = JS_INVALID_CLASS_ID;
 
-/* Whether the record's dimensions differ from (`w`, `h`), with `*had_run` set to whether the steps ran before. */
+/* Whether the viewport changed since the steps last ran, with `*had_run` set to whether they ran before: the
+   person resized the client window, or the record's dimensions differ from (`w`, `h`). */
 static bool vp_resize_differs(JSContext *ctx, JSValueConst rec, double w, double h, bool *had_run)
 {
-    JSValue ran = JS_GetPropertyStr(ctx, rec, VP_RESIZE_RAN);
+    JSValue ran = JS_GetPropertyStr(ctx, rec, VP_RESIZE_RAN), resized = JS_GetPropertyStr(ctx, rec, VP_RESIZE_WINDOW);
     JSValue lw, lh;
     double dw = 0.0, dh = 0.0;
+    bool window;
 
-    DCHECK(JS_IsBool(ran),
-           "the §13.1 resize-steps record's `has been run` field is not a boolean — nothing but these steps "
-           "ever writes this record, and they write exactly the three fields the algorithm names");
+    DCHECK(JS_IsBool(ran) && JS_IsBool(resized),
+           "the §13.1 resize-steps record's `has been run` or `window resized` field is not a boolean — only these "
+           "steps and viewport_window_resized write this record");
     *had_run = JS_ToBool(ctx, ran);
+    window = JS_ToBool(ctx, resized);
     JS_FreeValue(ctx, ran);
+    JS_FreeValue(ctx, resized);
+    if (window) return true;
     if (!*had_run) return false;
     lw = JS_GetPropertyStr(ctx, rec, VP_RESIZE_W);
     lh = JS_GetPropertyStr(ctx, rec, VP_RESIZE_H);
@@ -865,11 +872,25 @@ bool viewport_resize_changed(JSContext *ctx)
     if (changed || !had_run) {
         JS_SetPropertyStr(ctx, rec, VP_RESIZE_W, JS_NewFloat64(ctx, w));
         JS_SetPropertyStr(ctx, rec, VP_RESIZE_H, JS_NewFloat64(ctx, h));
+        JS_SetPropertyStr(ctx, rec, VP_RESIZE_WINDOW, JS_FALSE);
         if (!had_run)
             JS_SetPropertyStr(ctx, rec, VP_RESIZE_RAN, JS_TRUE);
     }
     JS_FreeValue(ctx, rec);
     return changed;
+}
+
+void viewport_window_resized(JSContext *ctx, uint32_t call)
+{
+    JSValueConst self = document_window_proxy(ctx);
+    JSValue rec;
+
+    DCHECK(window_proxy_is_top_level(self),
+           "the person resized the client window of a document that is not in a top-level traversable");
+    window_proxy_set_display_call(self, call);
+    rec = realm_value_get(ctx, g_resize_slot);
+    JS_SetPropertyStr(ctx, rec, VP_RESIZE_WINDOW, JS_TRUE);
+    JS_FreeValue(ctx, rec);
 }
 
 /* ---- CSSOM VIEW §4's `scroll()`, `scrollTo()` and `scrollBy()` --------------------------------------------- */
@@ -1107,6 +1128,7 @@ static void viewport_install(JSContext *ctx)
     JS_SetPropertyStr(ctx, rec, VP_RESIZE_RAN, JS_FALSE);
     JS_SetPropertyStr(ctx, rec, VP_RESIZE_W, JS_NewFloat64(ctx, 0.0));
     JS_SetPropertyStr(ctx, rec, VP_RESIZE_H, JS_NewFloat64(ctx, 0.0));
+    JS_SetPropertyStr(ctx, rec, VP_RESIZE_WINDOW, JS_FALSE);
     realm_value_set(ctx, g_resize_slot, rec);
 
     /* THE SCROLL POSITION, built WITH the realm for the same reason and seeded at the origin — which is where

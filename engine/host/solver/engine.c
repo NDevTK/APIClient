@@ -11,6 +11,7 @@
 #include "core/input/keyboard_event_manager.h"   /* the person's key act */
 #include "core/frame/view_state.h"              /* a presented act: the zone's view state */
 #include "core/frame/session_history.h"         /* a presented act: the person's history traversal */
+#include "core/frame/viewport.h"                /* a presented act: the person's resize of the client window */
 #include "core/css/css_cascade_pass.h"           /* a presented act: the person's resize moves a cascade input */
 #include "core/file/file_system.h"         /* a drop act's user file */
 #include "core/dom/user_scroll.h"           /* a scroll act's task */
@@ -10084,9 +10085,7 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         g_presented = 0;
         break;
     case PRESENTED_RESIZE:
-        DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)),
-               "the person resized the window of an instance whose session page is not in a top-level traversable");
-        window_proxy_set_display_call(document_window_proxy(ctx), c.display_call);
+        viewport_window_resized(ctx, c.display_call);
         css_cascade_input_written();
         break;
     default:
@@ -10219,7 +10218,7 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
         if (!window_proxy_is_top_level(document_window_proxy(doc)) || env_record_latest(ENV_VIEWPORT_SIZE) < call)
             return STEP_UNIT_NONE;
         act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
-        window_proxy_set_display_call(document_window_proxy(doc), call);
+        viewport_window_resized(doc, call);
         css_cascade_input_written();
         return STEP_UNIT_PERSON_ACT;
     }

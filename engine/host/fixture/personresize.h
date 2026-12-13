@@ -15,7 +15,6 @@
 static const char HTML_PERSONRESIZE[] =
     "<!doctype html><html><body>"
     "<script>"
-    "requestAnimationFrame(function przPainted() { fetch('/api/prz-painted'); });"
     "addEventListener('resize', function przOnResize() {"
     "  fetch('/api/prz-resized?w=' + innerWidth);"
     "});"
@@ -24,12 +23,11 @@ static const char HTML_PERSONRESIZE[] =
     "</body></html>";
 
 /* The display's second reading, as the zone states it with the resize, and the person's resize as the person's world
-   states it (`person.act`'s fields): to reading 1, after the document completed, due after the reply to the fetch the
-   page's first animation frame callback made. A person resizes a window showing the page, so the person's world
-   performed it after the first rendering opportunity (HTML §8.1.7.3 Processing model), whose resize steps (CSSOM View
-   §13.1 Resizing viewports) latch the first reading; a resize due before it would fire no event. */
+   states it (`person.act`'s fields): to reading 1, once the document is interactive. A person's resize reaches a
+   document before it is revealed (HTML §7.4.6.3 Revealing the document), and the first rendering update fires
+   `resize` for it (CSSOM View §13.1 Resizing viewports; Chrome 155.0.8059.84, measured), so its due point names no
+   rendering opportunity. */
 #define TF_PERSONRESIZE_READING "viewport-size 1 777,555\nwindow-rect 1 0,0,777,629\n"
-#define TF_PERSONRESIZE_ACT \
-    "resize\t\twindow\t{\"displayCall\":1}\tR 0 GET https://x.test/api/prz-painted\tcomplete"
+#define TF_PERSONRESIZE_ACT "resize\t\twindow\t{\"displayCall\":1}\tnone\tinteractive"
 
 #endif
