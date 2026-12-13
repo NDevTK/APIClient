@@ -33,29 +33,27 @@ How each claim was obtained:
 
 The network process links the crate. The zone links only the state types that cross the protocol (§3).
 
-## 2. Dependencies: the project's own code, bound only where no port can serve
+## 2. Dependencies: the project's own code, a library only as it is
 
-The stack is the project's own code, ported from the sources Chrome 155 links. Under CLAUDE.md (55d2930c7), a
-library is bound only where no port can meet a stated requirement, such as an OS's own platform API, and that
-reason is stated where it is bound.
+The stack is the project's own code, ported from the sources Chrome 155 links, crypto and protocol parsers
+included. Under CLAUDE.md (6991d816c):
+- a library is used only as it is, and only where that has no downside, with the reason stated where it is used;
+- a library that would need a fork or customizing to fit a rule here is written as our own code;
+- a common task is no reason for a dependency.
 
-Each crate host/net_stack depends on today, against what Chrome links in its place:
+Each crate host/net_stack depends on today, beside what Chrome links in its place:
 
 | crate | Chrome's counterpart | disposition |
 |---|---|---|
-| getrandom | BoringSSL RAND_bytes over the OS source (getrandom(2) on Linux, ProcessPrng on Windows, getentropy on macOS) | bound: the requirement is entropy from the OS, and only the OS's own API (getrandom(2), ProcessPrng, getentropy) gives it, which no port can replace |
+| getrandom | BoringSSL RAND_bytes over the OS source (getrandom(2) on Linux, ProcessPrng on Windows, getentropy on macOS) | stays: used as it is, with no downside. It reaches the OS's own entropy API, which no port can replace. |
+| yoke | none: C++ lets ParsedCertificate's der::Input spans point into its own CRYPTO_BUFFER | stays: used as it is, with no downside. Without it, ParsedCertificate's self-reference needs hand-written unsafe, offset spans unlike der::Input, or copies of bytes Chrome does not copy. |
+| x25519-dalek, subtle, ml-kem, ml-dsa, hkdf, hmac, sha2, sha1, aes, aes-gcm, chacha20poly1305, rsa, p256, p384, p521, ecdsa, elliptic-curve | BoringSSL crypto/curve25519, crypto/internal.h's constant-time helpers, crypto/fipsmodule (mlkem, mldsa, hkdf, hmac, sha, aes, cipher, rsa, ec, ecdsa), crypto/chacha, crypto/poly1305, crypto/cipher | goes: port. CLAUDE.md names the stack's crypto as ported from Chromium's sources, and each is a common task. The AES-NI/ARMv8 paths go through core::arch. |
 | rand_core | none: the trait getrandom and the curve crates share | goes with the curve crates |
-| x25519-dalek, subtle | BoringSSL crypto/curve25519, constant-time helpers in crypto/internal.h | goes: port |
-| ml-kem, ml-dsa | BoringSSL crypto/fipsmodule mlkem and mldsa | goes: port |
-| hkdf, hmac, sha2, sha1 | BoringSSL crypto/fipsmodule hkdf, hmac, sha | goes: port |
-| aes, aes-gcm, chacha20poly1305 | BoringSSL crypto/fipsmodule aes (AES, CBC, GCM) and cipher, crypto/chacha, crypto/poly1305, crypto/cipher | goes: port, with the AES-NI/ARMv8 paths through core::arch |
-| rsa, p256, p384, p521, ecdsa, elliptic-curve | BoringSSL crypto/fipsmodule rsa, ec, ecdsa | goes: port |
-| brotli-decompressor | third_party/brotli's decoder | goes: port |
-| idna, icu_normalizer, icu_properties | url_idna_icu.cc over third_party/icu's UTS 46 and normalization data | goes: port of ICU's uts46 and its data |
-| url | url/ (GURL, url_canon) | goes: url/ is already partly ported here |
-| base64 | base/base64 | goes: port |
-| yoke | none: C++ lets ParsedCertificate's der::Input spans point into its own CRYPTO_BUFFER | bound: the requirement is that self-reference with no unsafe code of ours; a port could meet it only with hand-written unsafe, offset spans unlike der::Input, or copies of bytes Chrome does not copy |
-| serde_json (tests only) | base/json/json_reader | goes: port |
+| brotli-decompressor | third_party/brotli's decoder | goes: port. It is a parser of server bytes and a common task. |
+| idna, icu_normalizer, icu_properties | url_idna_icu.cc over third_party/icu's UTS 46 and normalization data | goes: port of ICU's uts46 and its data. Matching Chrome already needs customizing: the ICU4X data is pinned to Chrome's Unicode version, and url_idna.rs re-applies ICU's Punycode length limits around the mapper. |
+| url | url/ (GURL, url_canon) | goes: url/ is already partly ported here, and GURL's canonicalization is the one Chrome sends |
+| base64 | base/base64 | goes: a common task |
+| serde_json (tests only) | base/json/json_reader | goes: a common task |
 
 A crate leaves in the commit whose port replaces it. Until then each is in the tree, not a decision for the
 next component.
