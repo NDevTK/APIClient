@@ -97,14 +97,18 @@ typedef enum {
 
 /* The divergence rule, which every reader of a recipe applies in one way. A replay of a recipe is its re-fire
    only when every entry it states was met: every `Q` question was asked and took its arm, every `R` identity was
-   asked and answered with the recorded reply, and every `O` drive was seated. A recorded answer the replay never
-   asks is a premise that failed, so the run is new exploration and is never stated as resumed; a question the
-   recipe does not answer forks as any question does; an anchor that never occurs is stated by name.
+   asked and answered with the recorded reply, every `O` drive was seated, and the `A` acts were performed in order,
+   each by its party, of its kind, at its target and with its detail, and no other act. A replay performs each act
+   at the first task boundary where its due point holds and its target exists (solver/engine.c's
+   engine_replayed_act), and the tool performs no scroll or close request the recipe does not state. A recorded
+   answer the replay never asks is a premise that failed, so the run is new exploration and is never stated as
+   resumed; a question the recipe does not answer forks as any question does; an anchor that never occurs is
+   stated by name.
    An `E` entry is met by adoption: a re-fire is refused, never run, under an environment other than its own.
-   Named residual. Not covered: an `A` act delivered by the replay, and so the rule's reading of `A`; a re-fire
-   forks the tool's act again and performs no person's act. Next diff builds: each act delivered at the first task
-   boundary where its due point holds, and the rule requiring each delivered. Absence shows as: a re-fire of a
-   recipe holding a person's act firing on a path that never performed it. */
+   Named residual. Not covered: the attacker's act of opening the address again, which no `A` entry states, so a
+   re-fire forks it again. Next diff builds: that act as an `A` entry by the attacker, performed at its due point
+   as the tool's are. Absence shows as: a re-fire of a finding that fired in the reopened window whose member
+   fires only on a sibling it forked. */
 
 /* How cold.c's park document maps onto this format, for the diff that moves the cold tier onto it: an `s` slot
    whose question is a predicate is a `Q` entry once the park writes the key itself rather than its 32-bit hash; a

@@ -9760,6 +9760,8 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
     JSValue *base;
 
     if (!g_sess_forking) return 0;   /* the observed world sends no scroll the tool composes */
+    /* A re-fire's member performs the scrolls its recipe states (engine_replayed_act) and no other. */
+    if (solve_refire_recipe(f)) return 0;
     DCHECK(flow_running() == f && flow_frame(f) == NULL,
            "a user scroll was modelled for a flow that is not running, or with a frame live — it is modelled only "
            "at a task boundary of the running flow");
@@ -9816,7 +9818,8 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
        answered by a fork, so a non-forking session cannot run these steps to their end (the observed world sends
        no gesture the tool composes). */
     if (!g_sess_forking) return 0;
-    if (f->close_req_asked) return 0;
+    /* A re-fire's member performs the close requests its recipe states (engine_replayed_act) and no other. */
+    if (f->close_req_asked || solve_refire_recipe(f)) return 0;
     DCHECK(flow_running() == f,
            "a modelled close request was built while another flow was switched in — the task reads the close watcher "
            "manager from the running flow's delta");
@@ -10110,36 +10113,78 @@ static char *replayed_string(JSContext *ctx, JSValueConst obj, const char *name)
     return out;
 }
 
-/* The person's next act relayed from the person's world (solver/act_replay.h), performed by `f` at this task
-   boundary when its due point holds: the path consumed the input its `after` names, the act's document is a fully
-   active document of this agent at the recorded readiness or later (HTML §3.1.5), and its target exists there. The
-   act is the person's and the observed world's own, so, as engine_person_act's, it is no fork and marks nothing.
-   A click is performed at the element its record names, with the recorded point, rather than hit-tested again.
-   Answers whether an act was taken. */
-static bool engine_replayed_act(JSContext *ctx, Flow *f) {
-    int k = act_replay_next(f);
+/* Skips every out-of-view target but the one a recorded scroll names. */
+static bool replayed_scroll_other(void *arg, lxb_dom_element_t *t) { return t != arg; }
+
+/* The next act of `f`'s list (solver/act_replay.h), performed by `f` at this task boundary when its due point holds:
+   the path consumed the input its `after` names, the act's document is a fully active document of this agent at the
+   recorded readiness or later (HTML §3.1.5), and its target exists there. A recorded input is no fork and marks
+   nothing, as engine_person_act's act is not. A click is performed at the element its record names, with the
+   recorded point, rather than hit-tested again. The tool's scroll and close request are performed as the arms of
+   engine_user_scroll and engine_close_request_fork that take them, once the act would do what it did when recorded:
+   the target is an observed target out of view, or the close request steps would act. The tool's activation is
+   performed where its recipe's `Q` entry answers the sticky activation question it was recorded at
+   (core/html/user_activation.c), so its entry waits for that question. Answers the step unit of the act taken, or
+   STEP_UNIT_NONE. */
+static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
+    int k = act_replay_next(f), at;
     const RecipeAct *a;
     JSContext *doc;
-    const lxb_dom_node_t *document;
+    lxb_dom_node_t *document;
     lxb_dom_element_t *el = NULL;
     JSValue detail;
+    bool tool;
 
-    if (k < 0 || !act_replay_input_consumed(ctx, f, k)) return false;
-    a = act_replay_at(k);
-    if (strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
-        strcmp(a->kind, "leave")) {
-        DFAILF("the person's %s was relayed to the world re-executing theirs, which performs only a click, a key, a "
-               "navigation's start and a leave: build its delivery here as engine_person_act performs it, a resize adopting the display "
-               "reading the zone relays beside it", a->kind);
-        return false;
+    if (k < 0 || !act_replay_input_consumed(ctx, f, k)) return STEP_UNIT_NONE;
+    a = act_replay_at(f, k);
+    tool = !strcmp(a->by, "tool");
+    if (tool && !strcmp(a->kind, "activation")) return STEP_UNIT_NONE;
+    if (tool ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
+             : strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
+                   strcmp(a->kind, "leave")) {
+        DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's click, key, "
+               "navigation's start and leave and the tool's scroll, close request and activation: build its delivery "
+               "here as engine_person_act or the act's modelled arm performs it, a resize adopting the display reading "
+               "recorded beside it", a->by, a->kind);
+        return STEP_UNIT_NONE;
     }
-    if ((doc = engine_click_realm(ctx, world_doc_of_seed_path(a->doc))) == NULL) return false;
+    if ((doc = engine_click_realm(ctx, world_doc_of_seed_path(a->doc))) == NULL) return STEP_UNIT_NONE;
     document = node_of(document_object(doc));
     if (act_replay_readiness_rank(document_readiness_of(document)) < act_replay_readiness_rank(a->readiness))
-        return false;
+        return STEP_UNIT_NONE;
     if (strcmp(a->target, "document") && strcmp(a->target, "window") &&
         (el = element_by_creation_name(doc, document, a->target)) == NULL)
-        return false;
+        return STEP_UNIT_NONE;
+    at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    if (tool && !strcmp(a->kind, "scroll")) {
+        char *loc;
+
+        if (el == NULL || !document_fully_active(doc) ||
+            intersection_observer_target_out_of_view(doc, replayed_scroll_other, el) != el)
+            return STEP_UNIT_NONE;
+        loc = listener_act_target_locator(doc, lxb_dom_interface_node(el));
+        DCHECK(loc != NULL, "a recorded scroll's target has no locator, which every scrolled target had");
+        flow_user_act_push(f, scroll_act_of(loc), at);
+        free(loc);
+        act_record(f, doc, "tool", "scroll", el, NULL, "{}");
+        flow_install_base(f, doc, user_scroll_flow(doc, el));
+        return STEP_UNIT_USER_SCROLL;
+    }
+    if (tool) {
+        char *act;
+
+        if (!document_fully_active(doc) || !close_request_would_act(document)) return STEP_UNIT_NONE;
+        DCHECK(!f->close_req, "a recorded close request was performed inside another's task");
+        act = reclaim_strdup("{\"kind\":\"close-request\",\"target\":\"document\",\"type\":\"close-request\"}");
+        CHECK(act, "engine: OOM spelling a close-request act");
+        flow_user_act_push(f, act, at);
+        act_record(f, doc, "tool", "close-request", NULL, "document", "{}");
+        flow_install_base(f, doc, close_request_flow(doc, document));
+        f->close_req = 1;
+        DCHECK(flow_path_driven(f), "a recorded close request's path is not graded driven — its requests would be "
+                                    "graded the page's although no user sent the gesture");
+        return STEP_UNIT_CLOSE_REQUEST;
+    }
     act_record(f, doc, "person", a->kind, el, el ? NULL : a->target, a->detail);
     detail = JS_ParseJSON(doc, a->detail, strlen(a->detail), "<relayed act>");
     CHECK(!JS_IsException(detail), "engine: a relayed act's detail is no JSON object");
@@ -10180,7 +10225,7 @@ static bool engine_replayed_act(JSContext *ctx, Flow *f) {
         JS_FreeValue(doc, closed);
     }
     JS_FreeValue(doc, detail);
-    return true;
+    return STEP_UNIT_PERSON_ACT;
 }
 
 /* `a` queued as this instance's newest act, every timeline resting on the person or a peer woken. */
@@ -10344,7 +10389,7 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
            "and nothing ran on the flow since");
     if (engine_person_act(ctx, f)) return STEP_UNIT_PERSON_ACT;
     if (!g_sess_forking || engine_orphan_take_parked(f)) return STEP_UNIT_NONE;
-    if (engine_replayed_act(ctx, f)) return STEP_UNIT_PERSON_ACT;
+    if ((unit = engine_replayed_act(ctx, f)) != STEP_UNIT_NONE) return unit;
     if (!(doc = engine_act_realm(ctx))) return STEP_UNIT_NONE;
     /* A listener act in every document of this agent the timeline holds, in HTML §8.1.7.3 Processing model's list
        order (navigable_tree_order): a popup the page opened holds listeners a person or the attacker reaches.
@@ -14469,8 +14514,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 }
                 /* The person's act is taken before either wait, since a document a peer references (an embedder of a
                    cross-agent frame, or that frame) is also one the person clicks. */
-                if (engine_person_act(ctx, f) || (g_sess_forking && engine_replayed_act(ctx, f))) {
-                    g_step_unit = STEP_UNIT_PERSON_ACT_AT_REST;
+                if (engine_person_act(ctx, f) || (g_sess_forking && engine_replayed_act(ctx, f) != STEP_UNIT_NONE)) {
+                    g_step_unit = STEP_UNIT_ACT_AT_REST;
                     return 0;
                 }
                 if (g_referenced) { g_step_unit = STEP_UNIT_AWAIT_PEER; return FLOW_STEP_OWED; }

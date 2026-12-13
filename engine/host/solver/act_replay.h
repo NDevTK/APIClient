@@ -1,8 +1,9 @@
-/* The person's acts a solving instance re-executes as recorded inputs: the acts the instance running the person's
- * presented world performed (solver/act_record.c states each as a `person.act` notice), which the zone relays here
- * in performed order. Every path of this instance performs each at the first task boundary where its due point
- * holds (solver/recipe.h's `after` and `readiness`) and its target exists, in order, so a path performs an act only
- * after every act before it. See act_replay.c. */
+/* The acts a solving instance re-executes as recorded inputs. A path performs each at the first task boundary where
+ * its due point holds (solver/recipe.h's `after` and `readiness`) and its target exists, in order, so a path performs
+ * an act only after every act before it. A re-fire's member performs its recipe's `A` entries, the person's and the
+ * tool's; any other path of an instance re-executing the person's presented world performs the person's acts that
+ * world performed (solver/act_record.c states each as a `person.act` notice), which the zone relays here in
+ * performed order. See act_replay.c. */
 #ifndef ENGINE_HOST_SOLVER_ACT_REPLAY_H
 #define ENGINE_HOST_SOLVER_ACT_REPLAY_H
 
@@ -25,14 +26,14 @@ void act_replay_person_ended(void);
 /* Whether this instance re-executes the person's world and that world still runs, so its last timeline may not
    finish (engine.h's engine_held_open). */
 bool act_replay_person_live(void);
-/* Whether a path at rest waits on the zone for the person's next act: the person's world still runs and the path
-   has performed every act relayed. */
+/* Whether a path at rest waits on the zone for the person's next act: the person's world still runs, the path is no
+   re-fire's member, and it has performed every act relayed. */
 bool act_replay_awaits_person(const struct Flow *f);
 
-/* The index of the next act path `f` performs, or -1 when it has performed every act relayed. */
+/* The index of the next act path `f` performs in its list, or -1 when it has performed every act of it. */
 int act_replay_next(const struct Flow *f);
-/* Act `k`, borrowed for the instance's life. */
-const RecipeAct *act_replay_at(int k);
+/* Act `k` of path `f`'s list, borrowed for the instance's life. */
+const RecipeAct *act_replay_at(const struct Flow *f, int k);
 /* Whether `f`'s path has consumed act `k`'s due input: the reply its `after` names, by its occurrence among the
    observed replies of that method, URL and body; an act's due point naming the act before it or nothing holds.
    Answered from the rows of `f`'s reply trail added since its last ask, so a path asks in time linear in the

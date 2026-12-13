@@ -701,6 +701,13 @@ static Refire *refire_of(const Flow *f)
     return rf;
 }
 
+const Recipe *solve_refire_recipe(const Flow *f)
+{
+    const Refire *rf = refire_of(f);
+
+    return rf ? rf->r : NULL;
+}
+
 int solve_refire_named(const char *digest, const char *marker)
 {
     for (int i = 0; i < g_refires_n; i++)
@@ -925,6 +932,19 @@ static const char *refire_divergence(JSContext *ctx, Refire *rf, const Flow *f)
         if (!met) why = "a reply the recipe states was never asked, or was answered otherwise";
     }
     recipe_free(now);
+    /* The acts in order: each the recipe states performed by the same party, of its kind, at its target, with its
+       detail, and none the recipe does not state. The due point is no second fact to compare: a replayed act is
+       performed where it holds (engine_replayed_act), and an activation where its question is asked. */
+    if (!why && f->recipe_acts_n < r->nact) why = "an act the recipe states was never performed";
+    if (!why && f->recipe_acts_n > r->nact) why = "an act the recipe does not state was performed";
+    for (int i = 0; !why && i < r->nact; i++) {
+        const FlowAct *b = &f->recipe_acts[i];
+        const RecipeAct *a = &r->act[i];
+
+        if (strcmp(a->by, b->by) || strcmp(a->kind, b->kind) || strcmp(a->doc, world_doc_seed_path(b->doc)) ||
+            strcmp(a->target, b->target) || strcmp(a->detail, b->detail))
+            why = "an act the recipe states was performed otherwise";
+    }
     return why;
 }
 

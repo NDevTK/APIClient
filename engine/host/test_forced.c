@@ -3084,6 +3084,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/refireact.h"
 #include "fixture/cwmix.h"
 #include "fixture/typeoffacet.h"
 #include "fixture/sparoute.h"
@@ -4198,6 +4199,7 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "refireact", HTML_REFIREACT },
     { "cwmix", HTML_CWMIX },
     { "typeoffacet", HTML_TYPEOFFACET },
     { "sparoute", HTML_SPAROUTE },
@@ -31058,6 +31060,68 @@ TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The re-fire-of-recorded-acts document's ask (fixture_ask_refireact): whether the person's click was relayed,
+   solve_refire's answer (-1 before the ask), and whether the finding's recipe holds the tool's activation then the
+   person's click as its `A` entries (-1 before it is read). */
+static int g_rfa_relayed, g_rfa_a = -1, g_rfa_acts = -1;
+
+/* The rows of the `refireact` document (fixture/refireact.h): the finding fires after the tool's activation and the
+   person's relayed click, its recipe states both as `A` entries, and a re-fire of it, in this instance and in a
+   fresh one, performs both from the recipe and fires on its path. */
+TF_UNIT void probes_refireact(const char *js, Probe *tab, int *n) {
+    char hs[1024] = "";
+    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
+    const char *f_why = NULL, *a_why = NULL, *r_why = NULL, *n_why = NULL, *wa = "postMessage(" TF_REFIRE_A ",",
+               *wn = "postMessage(" TF_REFIRE_FRESH ",";
+    int f_tt = 1, a_tt = 1, r_tt = 1, n_tt = 1;
+
+    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the person's click never reached "
+             "the write on an activated path");
+    fold_row(&a_tt, &a_why, g_rfa_acts == 1,
+             "the finding's recipe does not hold the tool's activation then the person's click on the button as "
+             "its `A` entries");
+    fold_row(&r_tt, &r_why, g_rfa_a == 1, "a re-fire of the finding under a session marker was not queued");
+    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1 && rf_record_has(js, TF_REFIRE_A, 1, wa) == 1,
+             "the re-fire of a recipe with two `A` entries states no poc and attack carrying its own marker");
+    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the re-fire of a recipe with two `A` entries diverged");
+    fold_row(&n_tt, &n_why, rf_record_has(js, TF_REFIRE_FRESH, 0, wn) == 1 &&
+                            rf_record_has(js, TF_REFIRE_FRESH, 1, wn) == 1,
+             "the fresh instance's re-fire of a recipe with two `A` entries states no poc and attack carrying its "
+             "own marker");
+    fold_row(&n_tt, &n_why, !strstr(js, "\"diverged\":"),
+             "the fresh instance's re-fire of a recipe with two `A` entries diverged");
+    const Probe rows[] = {
+        { "rfa-fired", f_tt, "rfaOut", SESS_EXPLORE, f_why },
+        { "rfa-recipe-acts", a_tt, "rfaOut", SESS_EXPLORE, a_why, .gate = "rfa-fired" },
+        { "rfa-refired", r_tt, "rfaOut", SESS_EXPLORE, r_why, .gate = "rfa-recipe-acts" },
+        { "rfa-fresh", n_tt, "rfaOut", SESS_REFIRE, n_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The re-fire-of-recorded-acts document's host act, asked at rest once its search fired in `js`: the recipe's `A`
+   entries read, and one re-fire under a session marker. */
+static void fixture_ask_refireact(const char *js) {
+    char hs[1024] = "";
+    size_t len;
+    char *text;
+    const char *why = NULL;
+    Recipe *r;
+
+    if (g_rfa_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
+        s_stage(js, "innerHTML", hs) != S_FIRED)
+        return;
+    text = rf_recipe_of(js, &len);
+    r = text ? recipe_read(text, len, &why) : NULL;
+    g_rfa_acts = r && r->nact == 2 && !strcmp(r->act[0].by, "tool") && !strcmp(r->act[0].kind, "activation") &&
+                 !strcmp(r->act[1].by, "person") && !strcmp(r->act[1].kind, "click") &&
+                 !strcmp(r->act[1].target, "parse#4");
+    recipe_free(r);
+    free(text);
+    g_rfa_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+}
+
 /* The re-fire-under-a-drive document's ask (fixture_ask_refiredrive): solve_refire's answer, -1 before the ask, and
    how many `O` entries the finding's recipe read back with, -1 before it is read. */
 static int g_rd_a = -1, g_rd_drives = -1;
@@ -42414,6 +42478,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_typedinput);
     PROBES_DOC(probes_closerequest);
     PROBES_DOC(probes_personrelay);
+    PROBES_DOC(probes_refireact);
     PROBES_DOC(probes_dialogteardown);
     PROBES_DOC(probes_cwmix);
     PROBES_DOC(probes_typeoffacet);
@@ -43350,6 +43415,20 @@ static int fixture_have_answers(void) {
         DCHECKF(why == NULL, "the fixture's relayed click was refused: %s", why ? why : "");
         engine_person_world_ended();
         g_pr_relayed = 1;
+    }
+    if (g_doc == HTML_REFIREACT && g_sess == SESS_EXPLORE && !g_rfa_relayed) {
+        const char *why = engine_person_act_relayed(TF_REFIREACT_ACT);
+
+        DCHECKF(why == NULL, "the fixture's relayed click was refused: %s", why ? why : "");
+        engine_person_world_ended();
+        g_rfa_relayed = 1;
+    }
+    if (g_doc == HTML_REFIREACT && g_sess == SESS_EXPLORE && g_rfa_a < 0) {
+        char *rj = tf_result_text(g_probe_ctx);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refireact(rj);
+        free(rj);
     }
     if (g_doc == HTML_REFIREDRIVE && g_sess == SESS_EXPLORE && g_rd_a < 0) {
         char *rj = tf_result_text(g_probe_ctx);
@@ -58712,7 +58791,8 @@ int main(int argc, char **argv) {
     g_sess = cold_park_path ? SESS_PARK : cold_repark_path ? SESS_REPARK : cold_resume_path ? SESS_RESUME
            : cold_whole_path ? SESS_WHOLE
            : refire_recipe_path ? SESS_REFIRE : SESS_EXPLORE;
-    DCHECK(!refire_recipe_path || ((doc == HTML_REFIRE || doc == HTML_DETERMINISM) && !cold_doc),
+    DCHECK(!refire_recipe_path || ((doc == HTML_REFIRE || doc == HTML_DETERMINISM || doc == HTML_REFIREACT) &&
+                                   !cold_doc),
            "`--refire-recipe` was given for a document with no re-fire rows, or beside the cold round trip");
     lxb_html_document_t *dom = dom_document_create();
     lxb_dom_element_t *selftest_tree;
@@ -59045,8 +59125,8 @@ int main(int argc, char **argv) {
     else                           engine_set_park_hook(fixture_have_answers);
     /* The fixture document is the one this process was named, the way a person names a seed. */
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
-    /* The person-relay document's exploring session re-executes a person's presented world. */
-    if (g_doc == HTML_PERSONRELAY && g_sess == SESS_EXPLORE) engine_replays_person();
+    /* The person-relay documents' exploring sessions re-execute a person's presented world. */
+    if ((g_doc == HTML_PERSONRELAY || g_doc == HTML_REFIREACT) && g_sess == SESS_EXPLORE) engine_replays_person();
     {
         ThreadWorkCensus at_run;
 

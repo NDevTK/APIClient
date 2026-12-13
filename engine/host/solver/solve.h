@@ -18,6 +18,7 @@
 #include "core/fetch/fetch.h"   /* the request a request-class fire reads */
 #include "core/url/url.h"       /* the records a URL parse the solver observes reads and returns */
 struct Flow;
+struct Recipe;
 
 /* The witness every breakout fires: `void(top.opener||top).postMessage(M,String.fromCharCode(42))`, M the
    marker, a post of the marker to the attacker page that opened or embeds the delivered document's top-level
@@ -75,6 +76,8 @@ int         solve_refire(const char *src, const char *sink_name, const char *mar
 int         solve_refire_named(const char *digest, const char *marker);
 /* The recipe digest and marker of queued re-fire `refire` (a Flow.cand_refire), borrowed. */
 void        solve_refire_name(int refire, const char **digest, const char **marker);
+/* The recipe flow `f` is a re-fire's member of (its `cand_refire`), borrowed for the instance's life, or NULL. */
+const struct Recipe *solve_refire_recipe(const struct Flow *f);
 /* The due point of the `i`-th of flow `f`'s recipe acts (recipe.h's `after`), from the replies its path consumed,
    malloc'd: what the person's world states of an act as it is performed (solver/act_record.c). */
 char       *solve_act_after(JSContext *ctx, const struct Flow *f, int i);

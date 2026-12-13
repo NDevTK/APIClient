@@ -1,4 +1,4 @@
-/* The person's acts a solving instance re-executes as recorded inputs. See act_replay.h. */
+/* The acts a solving instance re-executes as recorded inputs. See act_replay.h. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -7,6 +7,7 @@
 #include "solver/act_replay.h"
 #include "solver/flow.h"
 #include "solver/reply_record.h"
+#include "solver/solve.h"
 
 /* The acts relayed, in performed order, owned; whether this instance re-executes the person's world, and whether
    that world still runs. */
@@ -88,22 +89,43 @@ void act_replay_person_ended(void)
 
 bool act_replay_person_live(void) { return g_replays && g_person_live; }
 
-int act_replay_next(const Flow *f)
+/* The acts path `f` performs, `*n` of them, and whether every act its path records is one of them (a recipe's
+   entries are the person's and the tool's; the relayed list is the person's alone); NULL with `*n` 0 for none. */
+static const RecipeAct *acts_of(const Flow *f, int *n, bool *all)
 {
-    int n = 0;
+    const Recipe *r = solve_refire_recipe(f);
 
-    if (!g_replays) return -1;
-    for (int i = 0; i < f->recipe_acts_n; i++) n += !strcmp(f->recipe_acts[i].by, "person");
-    DCHECKF(n <= g_acts_n, "a path performed %d of the person's acts where %d were relayed", n, g_acts_n);
-    return n < g_acts_n ? n : -1;
+    *all = r != NULL;
+    *n = r ? r->nact : g_replays ? g_acts_n : 0;
+    return r ? r->act : g_replays ? g_acts : NULL;
 }
 
-bool act_replay_awaits_person(const Flow *f) { return act_replay_person_live() && act_replay_next(f) < 0; }
-
-const RecipeAct *act_replay_at(int k)
+int act_replay_next(const Flow *f)
 {
-    DCHECKF(k >= 0 && k < g_acts_n, "act %d of the %d relayed was asked", k, g_acts_n);
-    return &g_acts[k];
+    bool all;
+    int n = 0, total;
+
+    (void)acts_of(f, &total, &all);
+    if (all) n = f->recipe_acts_n;
+    else
+        for (int i = 0; i < f->recipe_acts_n; i++) n += !strcmp(f->recipe_acts[i].by, "person");
+    DCHECKF(n <= total || all, "a path performed %d of the person's acts where %d were relayed", n, total);
+    return n < total ? n : -1;
+}
+
+bool act_replay_awaits_person(const Flow *f)
+{
+    return act_replay_person_live() && !solve_refire_recipe(f) && act_replay_next(f) < 0;
+}
+
+const RecipeAct *act_replay_at(const Flow *f, int k)
+{
+    bool all;
+    int n;
+    const RecipeAct *acts = acts_of(f, &n, &all);
+
+    DCHECKF(k >= 0 && k < n, "act %d of the %d a path performs was asked", k, n);
+    return &acts[k];
 }
 
 int act_replay_readiness_rank(const char *r)
@@ -134,7 +156,7 @@ static bool reply_is(uint64_t id, const char *method, size_t mn, const char *url
 
 bool act_replay_input_consumed(JSContext *ctx, Flow *f, int k)
 {
-    const RecipeAct *a = act_replay_at(k);
+    const RecipeAct *a = act_replay_at(f, k);
     const char *occ, *method, *url, *body;
     const ReplyTrailRow **rows = NULL;
     long want;

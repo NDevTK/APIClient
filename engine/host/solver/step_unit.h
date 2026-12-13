@@ -242,11 +242,12 @@
     /* the walk finding that act gave the thread back between two stints  */ \
     X(LISTENER_ACT_RESTED, "rest-inside-a-listener-act-walk", ABOVE)              \
     /* the person scrolling an observed target into view: a modelled act, as  */ \
-    /* the close request below is (solver/engine.c's engine_user_scroll)       */ \
+    /* the close request below is (solver/engine.c's engine_user_scroll), or   */ \
+    /* one a re-fire's recipe states (engine_replayed_act)                     */ \
     X(USER_SCROLL,        "scroll-a-target-into-view", ABOVE)                     \
     /* the person's own act in the window presenting this world, taken at a   */ \
     /* task boundary (solver/engine.c's engine_person_act), or one relayed    */ \
-    /* from that world, performed by its re-execution (engine_replayed_act)   */ \
+    /* from that world or stated by a re-fire's recipe (engine_replayed_act)  */ \
     X(PERSON_ACT,         "the-persons-act", ABOVE)                               \
     /* AND THE ARRIVAL NOTHING PERFORMED. HTML §6.10.1 Close requests' preamble  */ \
     /* queues a global task for a potential close request, and this agent has no */ \
@@ -461,8 +462,9 @@
     /* it, or its re-execution having performed every act relayed: the next act */ \
     /* is the person's (engine_set_presented, solver/act_replay.h)              */ \
     X(AWAIT_PERSON,       "await-the-person", BELOW)                              \
-    /* the same act taken where the timeline would otherwise rest on it */        \
-    X(PERSON_ACT_AT_REST, "the-persons-act-at-rest", BELOW)                       \
+    /* the person's act, or one a re-fire's recipe states (engine_replayed_act), */ \
+    /* taken where the timeline would otherwise rest on it                       */ \
+    X(ACT_AT_REST,        "an-act-at-rest", BELOW)                                \
     X(FINISHED,           "finished", BELOW)
 
 #define STEP_UNIT_ENUM(id, name, side) STEP_UNIT_##id,
