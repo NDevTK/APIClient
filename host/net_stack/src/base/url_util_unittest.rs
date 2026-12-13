@@ -1,9 +1,9 @@
-//! net/base/url_util_unittest.cc at 155.0.8059.84: CompliantHost case for case, and this port's own cases for
+//! net/base/url_util_unittest.cc at 155.0.8059.84: CompliantHost and kNonUniqueNameTestData case for case, and this port's own cases for
 //! the CanonicalizeHost entry points, which url_util_unittest.cc does not test directly.
 
 use super::url_util::{
     canonicalize_file_host, canonicalize_host, canonicalize_host_supports_bare_ipv6,
-    is_canonicalized_host_compliant,
+    is_canonicalized_host_compliant, is_hostname_non_unique,
 };
 use crate::url::url_canon_ip::{CanonHostInfo, Family};
 
@@ -116,4 +116,71 @@ fn canonicalize_host_entry_points() {
     // A file host canonicalizes as a special one while the space feature is at its default.
     let mut host_info = CanonHostInfo::default();
     assert_eq!(canonicalize_file_host(b"A B", &mut host_info), b"a%20b");
+}
+
+/// kNonUniqueNameTestData: (is_unique, hostname).
+#[rustfmt::skip]
+const NON_UNIQUE_NAME_CASES: &[(bool, &str)] = &[
+    // eTLDs
+    (true, "com"),
+    (true, "com."),
+    (true, ".com"),
+    (true, "co.uk"),
+    (true, "co.uk."),
+    (true, ".co.uk"),
+    (false, "notarealtld"),
+    (false, ".notarealtld"),
+    (false, "notarealtld."),
+    // Domains under ICANN-assigned domains.
+    (true, "google.com"),
+    (true, "google.co.uk"),
+    // Domains under private registries.
+    (true, "appspot.com"),
+    (true, "test.appspot.com"),
+    // Unreserved IPv4 addresses (in various forms).
+    (true, "8.8.8.8"),
+    (true, "99.64.0.0"),
+    (true, "212.15.0.0"),
+    (true, "212.15"),
+    (true, "212.15.0"),
+    (true, "3557752832"),
+    // Reserved IPv4 addresses (in various forms).
+    (false, "192.168.0.0"),
+    (false, "192.168.0.6"),
+    (false, "10.0.0.5"),
+    (false, "10.0"),
+    (false, "10.0.0"),
+    (false, "3232235526"),
+    // Unreserved IPv6 addresses.
+    (true, "FFC0:ba98:7654:3210:FEDC:BA98:7654:3210"),
+    (true, "2000:ba98:7654:2301:EFCD:BA98:7654:3210"),
+    // Reserved IPv6 addresses.
+    (false, "::192.9.5.5"),
+    (false, "FEED::BEEF"),
+    (false, "FEC0:ba98:7654:3210:FEDC:BA98:7654:3210"),
+    // 'internal'/non-IANA assigned domains.
+    (false, "intranet"),
+    (false, "intranet."),
+    (false, "intranet.example"),
+    (false, "host.intranet.example"),
+    // gTLDs under discussion, but not yet assigned.
+    (false, "intranet.corp"),
+    (false, "intranet.internal"),
+    // Invalid host names are treated as unique - but expected to be
+    // filtered out before then.
+    (true, "junk)(\u{a3})$*!@~#"),
+    (true, "w$w.example.com"),
+    (true, "nocolonsallowed:example"),
+    (true, "[::4.5.6.9]"),
+];
+
+#[test]
+fn is_hostname_non_unique_cases() {
+    for &(is_unique, hostname) in NON_UNIQUE_NAME_CASES {
+        assert_eq!(
+            !is_hostname_non_unique(hostname.as_bytes()),
+            is_unique,
+            "{hostname}"
+        );
+    }
 }

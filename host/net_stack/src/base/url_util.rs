@@ -4,6 +4,10 @@
 use crate::url::url_canon_host::{
     canonicalize_file_host_verbose, canonicalize_special_host_verbose,
 };
+use public_suffix::{PrivateRegistryFilter, UnknownRegistryFilter, host_is_registry_identifier};
+
+use super::ip_address::IpAddress;
+use super::registry_controlled_domains::host_has_registry_controlled_domain;
 use crate::url::url_canon_ip::{CanonHostInfo, Family};
 
 /// IsHostCharAlphanumeric: a lower-case ASCII letter or digit (the host is canonical, so lower case).
@@ -91,4 +95,45 @@ pub fn is_canonicalized_host_compliant(host: &[u8]) -> bool {
         return false;
     }
     most_recent_component_started_alphanumeric
+}
+
+/// IsHostnameNonUnique: whether `hostname` names no unique public host: an IP address in an IANA range reserved
+/// for networks that are not publicly routable, or a name with no ICANN registry (private registries chain to
+/// ICANN ones and so do not count) that is not itself a registry. A malformed name is treated as unique.
+pub fn is_hostname_non_unique(hostname: &[u8]) -> bool {
+    // CanonicalizeHost needs the brackets to read an IPv6 address.
+    let host_or_ip = if hostname.contains(&b':') {
+        [b"[".as_slice(), hostname, b"]"].concat()
+    } else {
+        hostname.to_vec()
+    };
+    let mut host_info = CanonHostInfo::default();
+    let canonical_name = canonicalize_host(&host_or_ip, &mut host_info);
+    if canonical_name.is_empty() {
+        return false;
+    }
+    if host_info.is_ip_address() {
+        // Chromium slices `hostname`, not the canonical name, by the canonical host's offsets, with
+        // std::string_view::substr's clamping.
+        let (begin, len) = host_info
+            .out_host
+            .expect("an IP address has a canonical host");
+        let begin = begin.min(hostname.len());
+        let end = begin + len.min(hostname.len() - begin);
+        let mut host_addr = IpAddress::default();
+        if !host_addr.assign_from_ip_literal(&hostname[begin..end]) {
+            return false;
+        }
+        return !host_addr.is_publicly_routable();
+    }
+    let canonical_name_str =
+        std::str::from_utf8(&canonical_name).expect("CanonicalizeHost writes ASCII");
+    !host_has_registry_controlled_domain(
+        &canonical_name,
+        UnknownRegistryFilter::ExcludeUnknownRegistries,
+        PrivateRegistryFilter::ExcludePrivateRegistries,
+    ) && !host_is_registry_identifier(
+        canonical_name_str,
+        PrivateRegistryFilter::ExcludePrivateRegistries,
+    )
 }
