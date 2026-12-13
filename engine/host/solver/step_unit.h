@@ -337,6 +337,9 @@
     /* error, and the work each names is at opposite ends of the engine: one  */ \
     /* is at the compile and one is at the network.                           */ \
     X(SCRIPT_LOAD_FAILED, "script-load-failed", ABOVE)                            \
+    /* A javascript: URL task whose target's scripting is disabled: HTML         */ \
+    /* §7.4.2.3.2's evaluate a javascript: URL runs no program (steps 5-6).     */ \
+    X(SCRIPTING_DISABLED, "javascript-url-scripting-disabled", ABOVE)             \
     /* HTML §4.12.1.1 "execute the script element"'s `importmap` arm: a row  */ \
     /* that registers an import map and runs nothing, or installs the report  */ \
     /* of its parse result's error to rethrow.                                */ \

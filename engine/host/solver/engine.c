@@ -11193,25 +11193,44 @@ void engine_queue_docscript_url(uint32_t doc, const char *url, ScriptType stype,
     engine_queue_el(doc, url, strlen(url), DYN_SCRIPT_SRC, stype, NULL, TASK_SOURCE_NOT_A_TASK, el, parser_inserted);
 }
 
+/* Whether the row at the cursor is HTML §7.4.2.3.2's evaluate a javascript: URL task, of either initialInsertion. */
+static bool flow_dyn_is_javascript_url(const Flow *f) {
+    return flow_dyn_kind(f) == DYN_JAVASCRIPT_URL || flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED;
+}
+
+/* Evaluate a javascript: URL step 3's settings object, targetNavigable's active document's, at the task's start.
+   An initial about:blank nothing has read through yet has no realm, and the task materializes it through the
+   navigable (window_proxy_realm), because §7.4.2.2 step 21's navigate can run inside another document's parse. */
+static JSContext *flow_javascript_url_realm(JSContext *ctx, const Flow *f) {
+    JSContext *realm;
+    JSValue proxy;
+
+    if (window_proxy_document_state(flow_dyn_doc(f)) != WP_DOC_INITIAL) return doc_realm(flow_dyn_doc(f));
+    proxy = window_proxy_of_document(ctx, flow_dyn_doc(f));
+    realm = window_proxy_realm(ctx, proxy);
+    JS_FreeValue(ctx, proxy);
+    DCHECK(realm != NULL, "materializing a javascript: URL task's initial about:blank answered no realm");
+    return realm;
+}
+
 int engine_running_javascript_url_holding(const char *s, size_t n) {
     const Flow *f = flow_running();
     const DynBody *b;
 
-    if (!f || (flow_dyn_kind(f) != DYN_JAVASCRIPT_URL && flow_dyn_kind(f) != DYN_JAVASCRIPT_URL_INSERTED)) return 0;
+    if (!f || !flow_dyn_is_javascript_url(f)) return 0;
     b = f->dyn[f->script_i];
     return memmem(dyn_body_text(b), dyn_body_len(b), s, n) != NULL;
 }
 
-/* HTML §7.4.2.3.2 evaluate a javascript: URL, steps 6-7: "let script be the result of creating a classic script
+/* HTML §7.4.2.3.2 evaluate a javascript: URL, steps 5-6: "let script be the result of creating a classic script
    given scriptSource … let evaluationStatus be the result of running the classic script script". The source is the
    page's own code, so it is a program of the running flow, preemptible, forkable and parkable. `doc` is the target
-   navigable's active document (step 5: "let settings be targetNavigable's active document's relevant settings
-   object"), not always the session's: a `<form action="javascript:…" target=frame>` runs in the frame's realm.
-   Appended, because §7.4.2.2 Beginning navigation reaches this by "Queue a global task on the navigation and
-   traversal task source given navigable's active window to navigate to a javascript: URL", so it is a task.
-   `body_n` is step 3's answer: "Let scriptSource be the UTF-8 decoding of the percent-decoding of
-   encodedScriptSource" reaches all 256 byte values, so `javascript:a=%00` has a U+0000, which ECMAScript §11.1
-   Source Text permits. */
+   navigable's active document (step 3: "let settings be targetNavigable's active document's relevant settings
+   object"), not always the session's: a `<form action="javascript:…" target=frame>` runs in the frame's realm, which
+   the task materializes (flow_javascript_url_realm). Appended, because §7.4.2.2 step 21 queues a global task on the
+   navigation and traversal task source to navigate to a javascript: URL. `body_n` is step 2's answer: the UTF-8
+   decoding of the percent-decoding reaches all 256 byte values, so `javascript:a=%00` has a U+0000, which
+   ECMAScript §11.1 Source Text permits. */
 void engine_queue_javascript_url(uint32_t doc, const char *body, size_t body_n, bool initial_insertion) {
     /* Classic: step 6 says "creating a classic script". */
     engine_queue(doc, body, body_n, initial_insertion ? DYN_JAVASCRIPT_URL_INSERTED : DYN_JAVASCRIPT_URL,
@@ -14461,7 +14480,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                child's globals on its creator, and a peer's operation answers about the wrong document. The queue
                entry answers which document this is a program of, for every kind; a same-origin agent cluster holds
                a realm per document, so the non-session documents are not a fixed set. */
-            JSContext *prog_ctx = doc_realm(flow_dyn_doc(f));
+            JSContext *prog_ctx =
+                flow_dyn_is_javascript_url(f) ? flow_javascript_url_realm(ctx, f) : doc_realm(flow_dyn_doc(f));
             DCHECKF(f->script_i >= f->dyn_n || f->dyn_realm[f->script_i] == 0 ||
                         f->dyn_realm[f->script_i] == JS_GetContextSerial(prog_ctx),
                     "a program row minted for realm %llu of its document is compiling in realm %llu — a timeline's "
@@ -14474,6 +14494,15 @@ static int flow_step(JSContext *ctx, Flow *f) {
             DCHECK(flow_dyn_el(f) == NULL || !scripting_disabled_for_settings(prog_ctx),
                    "a script element's program started in a realm whose scripting is disabled — HTML §4.12.1.1 "
                    "step 18 returns for that element before anything is fetched or queued");
+            /* Evaluate a javascript: URL steps 5-6 when scripting is disabled for settings: creating the classic
+               script empties its source and running it answers "do not run", a completion that is not a String, so
+               step 9 returns null and navigate to a javascript: URL takes its null arm. */
+            if (flow_dyn_is_javascript_url(f) && scripting_disabled_for_settings(prog_ctx)) {
+                if (flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED) navigable_javascript_url_null(prog_ctx);
+                g_step_unit = STEP_UNIT_SCRIPTING_DISABLED;
+                ENGINE_LEAVE_ROW(f);
+                return 0;
+            }
             /* An inline program's name is its document's address: HTML §4.12.1.1's "let base URL be el's node
                document's document base URL" for a script with no `src`, which a relative `import('./chunk.js')`
                inside it resolves against. document_base_url is the one component that owns a document's address,
@@ -14746,6 +14775,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 }
 #endif
                 JS_FreeValue(ctx, exc);
+                /* That abrupt evaluation is step 9's null, so navigate to a javascript: URL takes its null arm. */
+                if (kind == DYN_JAVASCRIPT_URL_INSERTED) navigable_javascript_url_null(prog_ctx);
                 /* Step over it. Not advancing would leave the flow at the same unparseable body, compiled again on
                    every step, never finishing and never progressing. The row counts the parser's verdict whichever
                    arm answered it: a frontier standing here is stepping through bodies that do not parse, and the
@@ -14964,20 +14995,17 @@ static int flow_step(JSContext *ctx, Flow *f) {
                        "execution context stack it is installed on");
                 JS_FreeValue(ctx, e);
             }
-            /* One program's completion value is read, and it decides a navigation. HTML §7.4.2.3.2's evaluate a
-               javascript: URL step 9: "if evaluationStatus is a normal completion, and evaluationStatus.[[Value]]
-               is a String, then set result to it", and a non-null result becomes a new Document, built from a
-               synthesized `text/html` response whose body is that string, which replaces the target navigable's
-               active document. Every other completion is step 10's null, the ordinary `javascript:doThing()`,
-               finished here. This is the only place the value exists, so the condition is asked here rather than
-               at the row that queued the program. */
-            /* §7.4.2.3.2 navigate to a javascript: URL's "if newDocument is null" arm, for a navigation of an
-               `<iframe>` inserted with a `javascript:` src (navigable_javascript_url_null). */
-            if (r == 0 && !JS_IsString(cv) && flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED)
+            /* One program's completion value is read, and it decides a navigation: HTML §7.4.2.3.2's evaluate a
+               javascript: URL step 8 sets result to a normal completion's String, which steps 10-16 load as a new
+               Document from a synthesized `text/html` response; every other completion is step 9's null, for which
+               navigate to a javascript: URL step 7 runs the iframe load event steps of a frame inserted with a
+               `javascript:` src (navigable_javascript_url_null). The value exists only here. Both arms read the
+               row at the cursor, so each asks `is_program` first, as the arms above do. */
+            if (r == 0 && is_program && !JS_IsString(cv) && flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED)
                 navigable_javascript_url_null(doc_realm(flow_dyn_doc(f)));
-            if (r == 0 && JS_IsString(cv) &&
-                (flow_dyn_kind(f) == DYN_JAVASCRIPT_URL || flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED))
-                DFAIL("a `javascript:` URL evaluated to a string, which HTML §7.4.2.3.2 step 9 turns into a new "
+            if (r == 0 && is_program && JS_IsString(cv) && flow_dyn_is_javascript_url(f))
+                DFAIL("a `javascript:` URL evaluated to a string, which HTML §7.4.2.3.2's evaluate a javascript: URL "
+                      "steps 10-16 turn into a new "
                       "Document replacing the active one, built from a synthesized `text/html;charset=utf-8` "
                       "response. §7.4's navigate here loads only addresses the host fetches; build a navigate that "
                       "takes a response the engine already has and route this through it");

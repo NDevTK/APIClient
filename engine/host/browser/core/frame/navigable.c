@@ -13,7 +13,7 @@
 #include "core/frame/window_proxy.h"
 #include "core/frame/policy_container.h"
 #include "core/frame/sandboxing.h"
-#include "core/scripting.h"   /* §7.4.2.3.2 evaluate a javascript: URL steps 5-6 */
+#include "core/scripting.h"   /* scripting_parser_mode */
 #include "core/frame/window_features.h"
 #include "core/frame/opener_policy.h"   /* §7.1.3's policy and §7.1.3.2's group-switch decision */
 #include "core/frame/embedder_policy.h" /* §7.1.4's obtain, which §7.1.7 step 4 makes a container's own item */
@@ -2700,104 +2700,41 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
         free(addr);
         return JS_UNDEFINED;   /* §7.4 step 4: the caller turns this into a SyntaxError */
     }
-    /* §7.4.2.2 STEP 21 — "If url's scheme is `javascript`: QUEUE A GLOBAL TASK on the navigation and traversal
-     * task source given navigable's active window to NAVIGATE TO A javascript: URL … and RETURN."
+    /* §7.4.2.2 step 21: "If url's scheme is `javascript`: … queue a global task on the navigation and traversal
+     * task source given navigable's active window to navigate to a javascript: URL … Return." Steps are counted
+     * over navigate's top-level list (16 is is-delaying-load-events, 17 the target snapshot). Nothing is fetched
+     * and no session history entry names the URL. Every navigation reaches §7.4.2.2 through this function
+     * (core/frame/location.c, core/html/hyperlink.c, core/html/html_iframe.c), so the branch is written once.
+     * It stands above step 15's fragment test, which no javascript: URL can satisfy: no entry's URL is one.
      *
-     * THIS SCHEME TEST WAS WRITTEN AS STEP 16 EVERYWHERE IN THIS FILE, AND 16 NAMES A DIFFERENT STEP OF THE
-     * SAME ALGORITHM: "If navigable's parent is non-null, then set navigable's is delaying load events to
-     * true". That is not this reading's own count against the tree's — core/dom/document.c corrected its own
-     * citation of this algorithm and named 16 the is-delaying-load-events step and 17 the target-snapshot one,
-     * which is the same numbering the scheme test is 21 under. Counted over the TOP-LEVEL items of
-     * `navigate`'s one step list, with the sub-lists under its earlier steps kept at their own depth.
-     *
-     * IT IS THE WHOLE OF WHAT THIS SCHEME GETS, and the return is the load-bearing half: nothing is fetched,
-     * no session history entry is built for the URL (HTML §7.4.2.3.2's own note — "javascript: URLs are never
-     * stored in session history, and so can never be traversed to"), and the document the navigable is
-     * showing stays exactly where it is unless the program's completion value is a string.
-     *
-     * WHAT MADE THIS THE RIGHT SITE is that every navigation converges here — core/frame/location.c's twelve
-     * algorithms, core/html/hyperlink.c's activation behaviour and core/html/html_iframe.c's process-the-
-     * iframe-attributes all reach §7.4.2.2 through this one function — so the branch is written once. A copy at
-     * whichever caller a failure happened to name would be one builtin answering differently depending on how
-     * the page spelled the navigation, which is exactly the shape the load job below already crashes about.
-     *
-     * §7.4.2.3.2's STEPS 1-3 ARE NOT THIS BUILD'S: step 1's assert is over a historyHandling this function does
-     * not carry (navigable_history_handling resolves `javascript:` to "replace"
-     * before it gets here, which is §7.4.2.1's "the navigation must be a replace"'s first disjunct), and steps
-     * 2-3 read and clear §7.4.2.5's ongoing navigation. Named residual. Not covered: a `javascript:` navigation
-     * setting it before the scheme branch, as §7.4.2.2 does, and steps 2-3. Next diff sets it here and hands the
-     * ID to the §7.4.2.3.2 task. Absence shows as a load begun before a `javascript:` navigation of the same
-     * navigable committing after it.
-     * STEP 4 IS BUILT AND IS A SECURITY RETURN, not a formality: "if initiatorOrigin is not same
-     * ORIGIN-DOMAIN with targetNavigable's active document's origin, then return". The initiator is the
-     * document whose script ran, which is `ctx`, and window_proxy_same_origin_domain_of is §7.1.1's other
-     * algorithm asked of the TARGET from the asking realm — the same comparison `iframe.contentDocument` is
-     * filtered by, and the reason `document.domain` participates.
-     * STEPS 5-6 ARE A COMPUTED "Allowed" RATHER THAN AN OMISSION, and they are ONE test in two steps: step 5's
-     * request exists only to be handed to step 6, which the standard says in its own note ("this is a synthetic
-     * request solely for plumbing into the next step. It will never hit the network"). Step 6 is CSP §4.2.4
-     * "Should navigation request of type be blocked by Content Security Policy?", which runs each directive's
-     * PRE-NAVIGATION CHECK, and `form-action` (CSP §6.4.1.1 "form-action Pre-Navigation Check") is the only
-     * directive that defines one — its first step past the assert is "if navigation type is `form-submission`",
-     * and §7.4.2.2 step 1 makes cspNavigationType "other" for every navigation with no form data entry list. A
-     * navigation reached through this function has none (core/html/html_form.c submits through its own path),
-     * so no policy of any document can block it and the answer is "Allowed" for the reason the standard gives
-     * rather than for want of the check.
-     * STEP 7 IS THE EVALUATION, and steps 9-14's new Document is where the completion value goes — which is
-     * the ONE place that value exists, so the string arm crashes by name in solver/engine.c rather than here.
-     * Step 8 is the arm every program with a non-String completion value takes: "if initialInsertion is true,
-     * container is non-null, and targetNavigable's active document's is initial about:blank is true", the
-     * iframe load event steps (navigable_javascript_url_null). `initial_insertion` rides the queued program's
-     * row to the completion, and its one true caller is §4.8.5's post-connection steps for an `<iframe>` whose
-     * `src` is a `javascript:` URL at insertion.
-     *
-     * IT IS WRITTEN ABOVE STEP 15'S ASSERTION AND THE TWO ARMS ARE DISJOINT, which is why the order here does
-     * not restate the standard's. Step 15's third conjunct is "url equals navigable's ACTIVE SESSION HISTORY
-     * ENTRY's URL with exclude fragments set to true", and no entry's URL is ever a `javascript:` URL —
-     * §7.4.2.3.2's own note again — so a destination cannot satisfy both tests and neither arm can hide the
-     * other.
-     *
-     * IT RUNS IN THE TARGET NAVIGABLE'S REALM, which step 7's OWN algorithm states outright — "evaluate a
-     * `javascript:` URL" is defined inside §7.4.2.3.2 and numbered from one of its own, and its step 4 is "let
-     * settings be targetNavigable's active document's relevant settings object". The two step lists are not
-     * interchangeable and reading them as one is how this block came to cite §7.4.2.3.2's step 5 (a synthetic
-     * request) for a sentence about a settings object. It is not always `ctx`: an
-     * `<a href="javascript:x=1" target="frame">` writes `x` into the FRAME's global, where a later script of
-     * that document reads it. The proxy is asserted local above, so the realm is this heap's. */
+     * §7.4.2.3.2 navigate to a javascript: URL, against this build:
+     * - Step 1's historyHandling is "replace" by navigable_history_handling (§7.4.2.1's must-be-a-replace).
+     * - Step 4, a security return, is asked here: `ctx` is the initiator, and window_proxy_same_origin_domain_of
+     *   compares it with the target's active document, document.domain included.
+     * - Step 5's CSP check answers "Allowed": only `form-action` (CSP §6.4.1.1) defines a pre-navigation check,
+     *   and it acts on cspNavigationType "form-submission", which no navigation through here has.
+     * - Step 6 evaluates in the target navigable's active document (evaluate a javascript: URL step 3), not
+     *   always `ctx`'s: `<a href="javascript:x=1" target="frame">` writes the frame's global. Its String arm (a
+     *   new Document) is a DFAIL in solver/engine.c, where the completion value exists.
+     * - Step 7's null arm runs the iframe load event steps for initialInsertion (navigable_javascript_url_null);
+     *   `initial_insertion` rides the queued row, true only from §4.8.5's post-connection steps.
+     * Named residual. Not covered: steps 2-3 (the ongoing navigation, set before the scheme branch by §7.4.2.2
+     * and tested by the task) and step 4 asked when the task runs, against the initiator origin snapshot. Next
+     * diff hands the navigation ID and that snapshot to the task's row. Absence shows as a load begun before a
+     * javascript: navigation of the same navigable committing after it, or a document.domain write between the
+     * two deciding nothing. */
     if (is_javascript) {
-        JSContext *target;
-
         if (!window_proxy_same_origin_domain_of(ctx, proxy)) {
             free(addr);
             return JS_DupValue(ctx, proxy);              /* §7.4.2.3.2 step 4's return */
         }
-        /* THE TARGET'S ACTIVE DOCUMENT IS MATERIALIZED BY THE ASK, WHICH IS WHY NOTHING HERE DEMANDS IT WAS
-           ALREADY. "Evaluate a `javascript:` URL" step 4 wants the settings object of the target navigable's
-           ACTIVE DOCUMENT, and a navigable nothing has read through yet HAS one — the initial about:blank
-           §7.3.2.1 created it with. What it does not have is a REALM, because this engine builds that lazily on
-           the first read that reaches through the navigable (navigable.h states which navigable is materialized
-           WHEN), and window_proxy_realm IS such a read: window_proxy.c's proxy_realm builds this Document from
-           no response, which is the same Document and the same absence of a fetch a property read through the
-           same proxy would produce.
-           A DCHECK STOOD HERE REQUIRING THE NAVIGABLE TO BE MATERIALIZED ALREADY, and it was wrong twice. It
-           was a precondition on its own successor — the line below is what establishes it — and its message
-           instructed the next reader to materialize "here (navigable_realm, with no response)", which is the
-           call proxy_realm already makes and would have made this the SECOND caller of a function that has
-           exactly one. `iframe.src = "javascript:…"` on a frame inserted without one is the ordinary spelling
-           that took it: §4.8.5's attribute change steps reach §7.4.2.2 with the frame still holding the
-           about:blank its insertion created, which is precisely the document the standard names. */
-        target = window_proxy_realm(ctx, proxy);
-        DCHECK(target != NULL,
-               "materializing the target navigable's active document answered no realm — nav_create "
-               "CHECKs that the host's realm builder produced one, so a null here is that guarantee having "
-               "come apart between the build and this read");
-        /* `addr` AND NOT `url`, because "evaluate a `javascript:` URL" step 1 is "let urlString be the result
-           of running the URL SERIALIZER on url" and its step 2 removes a leading `javascript:` from THAT
-           (§7.4.2.3.2's own steps 1-2 are the historyHandling assert and the ongoing-navigation test, and this
-           block cited them for this sentence until the two lists were told apart) — core/html/hyperlink.c
-           hands this function a raw `href` attribute value, so `<a href="JavaScript:x()">` reaches here with a
-           prefix step 2 would not find and the whole URL would run as the program. */
-        navigable_evaluate_javascript_url(target, addr, initial_insertion);
+        /* The task is queued for the target navigable's active document by the proxy's record, never by a realm:
+           a navigable nothing has read through yet holds its initial about:blank with no realm built, and the
+           task materializes it (solver/engine.c's flow_javascript_url_realm), not this navigate, which can run
+           inside another document's parse (§4.8.5's post-connection steps for a markup `<iframe>`).
+           `addr` and not `url`: evaluate a javascript: URL step 1 serializes the URL with exclude scheme set, while
+           core/html/hyperlink.c hands this a raw `href` such as `JavaScript:x()`. */
+        navigable_evaluate_javascript_url(window_proxy_doc(proxy), addr, initial_insertion);
         free(addr);
         return JS_DupValue(ctx, proxy);
     }
@@ -3642,25 +3579,15 @@ char *navigable_javascript_url_source(const char *url, size_t *out_n)
     return source;
 }
 
-/* §7.4.2.3.2's EVALUATE A JAVASCRIPT: URL — see navigable.h for why it is not a load and not a fetch. */
-void navigable_evaluate_javascript_url(JSContext *ctx, const char *url, bool initial_insertion)
+/* §7.4.2.3.2's evaluate a javascript: URL — see navigable.h for why it is not a load and not a fetch. Steps 1-2
+   here; steps 3-6 (the settings object, scripting disabled, creating and running the classic script) are the queued
+   task's, whose completion value decides steps 8-9 (solver/engine.c). */
+void navigable_evaluate_javascript_url(uint32_t doc, const char *url, bool initial_insertion)
 {
     size_t n = 0;
-    char *source;
+    char *source = navigable_javascript_url_source(url, &n);
 
-    /* Steps 5-6 when scripting is disabled for the settings object (HTML §8.1.3.4 "Enabling and disabling
-       scripting"): creating a classic script empties the source and running it answers "do not run", so the
-       completion holds no String and step 9 returns null, which leaves the navigable's document in place. */
-    if (scripting_disabled_for_settings(ctx)) return;
-    source = navigable_javascript_url_source(url, &n);
-
-    /* Steps 4-7: the classic script is created with the target navigable's active document's settings and API
-       base URL — this document's, which is what makes this the same-navigable case the header names — and RUN.
-       Its completion value decides step 9, and the scheduler is the only place that value exists (engine.h). */
-    /* IN THE TARGET NAVIGABLE'S ACTIVE DOCUMENT, which step 5 names as the settings object the script is
-       created with. `ctx` is that document's realm — the activation behaviour that reached here ran in it — so
-       the program is a program OF that document and is compiled there. */
-    engine_queue_javascript_url(document_doc(ctx), source, n, initial_insertion);
+    engine_queue_javascript_url(doc, source, n, initial_insertion);
     free(source);
 }
 

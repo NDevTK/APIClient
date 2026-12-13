@@ -443,18 +443,13 @@ int navigable_navigate_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_
    core/frame/open_again.h and the residual at the definition). */
 void navigable_open_again_load(JSContext *ctx, const char *addr);
 
-/* HTML §7.4.2.3.2's EVALUATE A JAVASCRIPT: URL, over a navigable whose active document is THIS one — which is
- * every `javascript:` navigation whose chosen navigable is the initiator's own, the `_self` case and the one a
- * `javascript:` href or form action takes when nothing names another target.
- *
- * IT IS NOT A FETCH AND IT IS NOT §7.4 STEP 14'S LOAD. Navigating to a `javascript:` URL has its own section
- * precisely because nothing is fetched: the URL's own bytes ARE the program. So this does what that section
- * says and nothing else — serialize, remove the leading `javascript:`, percent-decode, UTF-8 decode, and RUN
- * the classic script — and it runs it as a PROGRAM OF THE RUNNING FLOW rather than through a C `JS_Eval`,
- * because the source is the page's code and may hold a loop, an `await` or a recursion that has to park.
- *
- * `url` is the SERIALIZED URL, whose scheme must be `javascript`; the caller has already parsed it. */
-void navigable_evaluate_javascript_url(JSContext *ctx, const char *url, bool initial_insertion);
+/* HTML §7.4.2.3.2's evaluate a javascript: URL, queued as §7.4.2.2 step 21's task on the navigation and traversal
+ * task source. It is not a fetch and not §7.4 step 14's load: the URL's own bytes are the program, run as a program
+ * of the running flow rather than through a C `JS_Eval`, because it is page code that may loop, await or recurse
+ * and has to park.
+ * `doc` names the target navigable's active document, whose realm the task materializes if nothing has read
+ * through the navigable yet. `url` is the serialized URL, whose scheme must be `javascript`. */
+void navigable_evaluate_javascript_url(uint32_t doc, const char *url, bool initial_insertion);
 /* §7.4.2.3.2 navigate to a javascript: URL's "if newDocument is null" arm for initialInsertion true, over the realm
    of targetNavigable's active document: the iframe load event steps of its container, while it is showing its
    initial about:blank. The scheduler calls it at the program's completion. */
