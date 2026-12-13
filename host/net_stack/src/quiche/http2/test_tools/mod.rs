@@ -5,6 +5,7 @@ pub mod frame_parts;
 pub mod frame_parts_collector;
 pub mod frame_parts_collector_listener;
 pub mod hpack_block_builder;
+pub mod hpack_entry_collector;
 pub mod hpack_string_collector;
 pub mod http2_constants_test_util;
 pub mod http2_frame_builder;

@@ -101,6 +101,13 @@ impl Http2Random {
         lo + self.rand64() % (hi - lo)
     }
 
+    /// A number of logarithmically random scale, below 2^max_log.
+    pub fn skewed(&mut self, max_log: u32) -> u32 {
+        let base = self.rand32() % (max_log + 1);
+        let mask = if base < 32 { 1u32 << base } else { 0 }.wrapping_sub(1);
+        self.rand32() & mask
+    }
+
     /// A number in [0, max] that skews low.
     pub fn random_size_skewed_low(&mut self, max: u64) -> u64 {
         (max as f64 * self.rand_double().powi(2)).round() as u64
