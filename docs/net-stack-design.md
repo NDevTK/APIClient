@@ -33,17 +33,17 @@ How each claim was obtained:
 
 The network process links the crate. The zone links only the state types that cross the protocol (§3).
 
-## 2. Dependencies (bind before build)
+## 2. Dependencies: the project's own code, bound only where no port can serve
 
-The stack is ported from the sources Chrome 155 links. Under CLAUDE.md (e78f24b8d), a new external crate goes
-in only where no port can meet a stated requirement, such as an OS's own platform API. A crate already in the
-tree is no precedent.
+The stack is the project's own code, ported from the sources Chrome 155 links. Under CLAUDE.md (55d2930c7), a
+library is bound only where no port can meet a stated requirement, such as an OS's own platform API, and that
+reason is stated where it is bound.
 
 Each crate host/net_stack depends on today, against what Chrome links in its place:
 
 | crate | Chrome's counterpart | disposition |
 |---|---|---|
-| getrandom | BoringSSL RAND_bytes over the OS source (getrandom(2) on Linux, ProcessPrng on Windows, getentropy on macOS) | stays: the OS's own entropy API, which no port can stand in for |
+| getrandom | BoringSSL RAND_bytes over the OS source (getrandom(2) on Linux, ProcessPrng on Windows, getentropy on macOS) | bound: the requirement is entropy from the OS, and only the OS's own API (getrandom(2), ProcessPrng, getentropy) gives it, which no port can replace |
 | rand_core | none: the trait getrandom and the curve crates share | goes with the curve crates |
 | x25519-dalek, subtle | BoringSSL crypto/curve25519, constant-time helpers in crypto/internal.h | goes: port |
 | ml-kem, ml-dsa | BoringSSL crypto/fipsmodule mlkem and mldsa | goes: port |
@@ -54,7 +54,7 @@ Each crate host/net_stack depends on today, against what Chrome links in its pla
 | idna, icu_normalizer, icu_properties | url_idna_icu.cc over third_party/icu's UTS 46 and normalization data | goes: port of ICU's uts46 and its data |
 | url | url/ (GURL, url_canon) | goes: url/ is already partly ported here |
 | base64 | base/base64 | goes: port |
-| yoke | none: ParsedCertificate's self-reference | goes: ParsedCertificate owns its DER and holds offsets into it |
+| yoke | none: C++ lets ParsedCertificate's der::Input spans point into its own CRYPTO_BUFFER | bound: the requirement is that self-reference with no unsafe code of ours; a port could meet it only with hand-written unsafe, offset spans unlike der::Input, or copies of bytes Chrome does not copy |
 | serde_json (tests only) | base/json/json_reader | goes: port |
 
 A crate leaves in the commit whose port replaces it. Until then each is in the tree, not a decision for the

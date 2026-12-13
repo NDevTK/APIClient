@@ -14,7 +14,8 @@ path = "src/lib.rs"
 [dependencies]
 # check.h's regimes: dfail! records a release run's crossing of an unbuilt capability.
 apiclient-check.workspace = true
-# The CSPRNG every handshake draws from (client random, GREASE, extension permutation, key shares).
+# The CSPRNG every handshake draws from (client random, GREASE, extension permutation, key shares). Bound: the
+# requirement is entropy from the OS, and only the OS's own API (getrandom(2), ProcessPrng, getentropy) gives it.
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
 # X25519 (RFC 7748) on curve25519-dalek, constant time through `subtle`.
@@ -49,8 +50,9 @@ subtle = { version = "=2.6.1", default-features = false }
 # The curve-generic ECDSA verification the three curves share, the versions p256/p384/p521 lock.
 ecdsa = { version = "=0.17.0", default-features = false }
 elliptic-curve = { version = "=0.14.3", default-features = false }
-# pki/'s ParsedCertificate owns its DER, as a CRYPTO_BUFFER does, while its parsed views borrow from it: a
-# yoke is the borrow-checked form of that self-reference, the version the workspace already locks.
+# pki/'s ParsedCertificate owns its DER, as a CRYPTO_BUFFER does, while its parsed views borrow from it. Bound: the
+# requirement is that self-reference with no unsafe code of ours; a port could meet it only with hand-written
+# unsafe, with offset spans unlike Chrome's der::Input, or with copies of bytes Chrome does not copy.
 yoke = { version = "=0.8.4", default-features = false, features = ["alloc", "derive"] }
 # registry_controlled_domains' GetCanonicalHostRegistry, which X509Certificate::VerifyHostname's wildcard
 # rule reads.
