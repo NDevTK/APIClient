@@ -1,6 +1,7 @@
 //! quiche/http2/hpack/decoder: decoding HPACK blocks (RFC 7541 §3 Header Block Decoding).
 
 pub mod hpack_block_decoder;
+pub mod hpack_decoder;
 pub mod hpack_decoder_listener;
 pub mod hpack_decoder_state;
 pub mod hpack_decoder_string_buffer;
@@ -24,6 +25,8 @@ mod hpack_decoder_state_test;
 mod hpack_decoder_string_buffer_test;
 #[cfg(test)]
 mod hpack_decoder_tables_test;
+#[cfg(test)]
+mod hpack_decoder_test;
 #[cfg(test)]
 mod hpack_entry_collector_test;
 #[cfg(test)]
