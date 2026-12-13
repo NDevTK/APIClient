@@ -2963,6 +2963,9 @@ bool document_peer_child_loaded(JSContext *ctx, const char *name)
     lxb_dom_node_t *cn;
 
     if (JS_IsUndefined(kid)) return false;
+    /* §13.2.7 step 13 ran in the child's agent before it sent this: the child no longer delays this document's
+       load event (document_load_event_delayed). */
+    window_proxy_set_peer_loaded(kid);
     container = window_proxy_container(ctx, kid);                                            /* step 3 */
     JS_FreeValue(ctx, kid);
     cn = node_of(container);
@@ -3238,7 +3241,9 @@ void document_load_event_delay_lower(JSContext *ctx, JSValue token)
  * navigable's is delaying load events is true; or anything is delaying the load event of element's content
  * navigable's active document." Readiness < 2 stands for the first bullet, and the walk covers the whole subtree, so a
  * loading grandchild answers the third. It asks the container relation (window_proxy_parent_navigable), which
- * §7.3.1.6 severs when a flow detaches an `<iframe>`. */
+ * §7.3.1.6 severs when a flow detaches an `<iframe>`. A child navigable whose active document a peer holds answers
+ * the first bullet by its §7.5.8 load report (window_proxy_peer_loaded), which that agent sends after its own load
+ * waited for its descendants, so it answers the third too. */
 /* Named residual. Not covered: §13.2.7 step 13 makes a child ready for post-load tasks as soon as step 11 has queued
  * its task, while its readiness moves only when that task runs. Next diff builds: step 13's flag on the readiness
  * record, set beside the "load" latch and never reset, read here, with the initial about:blank's readiness and an
@@ -3246,15 +3251,30 @@ void document_load_event_delay_lower(JSContext *ctx, JSValue token)
  * listener running before its parent's `load`. */
 /* navigable_tree_order lists only materialized local navigables. A child whose document is still being fetched is
  * held by the scheduler instead: §7.4 step 14's fetch parks as a synchronous host request (FLOW_PENDING_HOSTREQ),
- * so flow_blocked is true and no lifecycle stage is asked. A cross-origin child is in another instance and is
- * skipped, so a parent whose only unfinished frame is cross-origin fires `load` early until the cross-instance read
- * §Security describes exists. Per-element sources are named at the call site. */
+ * so flow_blocked is true and no lifecycle stage is asked. Per-element sources are named at the call site. */
+/* Whether a document-tree child navigable of `realm`'s Document shows a peer's document that has not reported its
+   §7.5.8 load. A destroyed one has no active document to wait for. */
+static bool document_peer_child_loading(JSContext *realm)
+{
+    int i, n = iframe_child_navigable_count(realm);
+    bool loading = false;
+
+    for (i = 0; i < n && !loading; i++) {
+        JSValue kid = iframe_child_navigable(realm, i);
+
+        loading = window_proxy_is_remote(kid) && !window_proxy_destroyed(kid) && !window_proxy_peer_loaded(kid);
+        JS_FreeValue(realm, kid);
+    }
+    return loading;
+}
+
 static bool document_load_event_delayed(JSContext *ctx, JSValueConst docs, uint32_t n, JSValueConst self)
 {
     uint32_t j;
 
     if (document_load_delays_add(window_proxy_realm(ctx, self), 0) > 0)   /* the per-element sources */
         return true;
+    if (document_peer_child_loading(window_proxy_realm(ctx, self))) return true;
     for (j = 0; j < n; j++) {
         JSValue other = JS_GetPropertyUint32(ctx, docs, j);
         JSValue up;

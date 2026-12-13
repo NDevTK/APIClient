@@ -319,6 +319,11 @@ typedef struct {
        disagree would answer a cross-document read with this document's Window, the failure the same-origin check
        exists to prevent. */
     uint32_t doc;
+    /* One more than the `active_document` whose §7.5.8 load report this timeline took (window_proxy_set_peer_loaded),
+       0 for none: a remote child navigable's active document is ready for post-load tasks, as this agent learns
+       it, while the two agree, so a navigation that replaces the document needs no reset. Per flow, through
+       proxy_for_write. */
+    uint32_t peer_loaded;
     /* Which timeline created this navigable (flow_running_creation), WORLD_NONE for one made outside any flow. A
        document's name is shared by every timeline whose history created it (solver/world.c's world_mint_doc), and
        two of them create two navigables for it, so a lookup by document answers only the rows the asking timeline
@@ -2034,6 +2039,25 @@ uint32_t window_proxy_active_document(JSValueConst proxy)
     const ProxyData *p = proxy_of(proxy);
     DCHECK(p != NULL, "the active document of something that is not a WindowProxy was asked for");
     return p->active_document;
+}
+
+bool window_proxy_peer_loaded(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL && !world_doc_hosted(p->doc),
+           "a navigable was asked whether its peer's document reported its load, and it is not a peer's");
+    return p->peer_loaded == p->active_document + 1;
+}
+
+void window_proxy_set_peer_loaded(JSValueConst proxy)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    DCHECK(p != NULL && !world_doc_hosted(p->doc),
+           "a load report was taken for a navigable whose active document this agent holds — "
+           "document_peer_child_loaded finds the navigable among this document's remote children");
+    p->peer_loaded = p->active_document + 1;
 }
 
 bool window_proxy_destroyed(JSValueConst proxy)

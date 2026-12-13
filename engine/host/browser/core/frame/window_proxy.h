@@ -333,6 +333,11 @@ bool window_proxy_is_top_level(JSValueConst proxy);
  * (core/frame/document_lifecycle.c). */
 void window_proxy_set_destroyed(JSContext *ctx, JSValueConst proxy);
 bool window_proxy_destroyed(JSValueConst proxy);
+/* HTML §4.8.5's "ready for post-load tasks" for a remote child navigable's active document, as this agent learns it:
+   the routed §7.5.8 load report (core/dom/document.h's DOCUMENT_LOAD_ROUTED_OP) for that document was taken in the
+   running timeline. The setter is the report's taking; a navigation to another document answers false again. */
+bool window_proxy_peer_loaded(JSValueConst proxy);
+void window_proxy_set_peer_loaded(JSValueConst proxy);
 /* Which reading of the person's display a top-level traversable's documents see (see the field in window_proxy.c),
    and the person's resize to the next one. Per flow. */
 uint32_t window_proxy_display_call(JSValueConst proxy);
