@@ -2914,7 +2914,7 @@ impl Session {
         // An opaque origin's document reads no cookie: HTML §3.1.4 Resource metadata management's cookie getter
         // throws a "SecurityError" DOMException for it.
         let cookies = match record.origin {
-            Origin::Opaque(_) => String::new(),
+            Origin::Opaque(_) => "[]".to_owned(),
             Origin::Tuple { .. } => self.zone.document_view_pairs(&doc.url, true),
         };
         let digest = self.digest.clone();
