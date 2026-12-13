@@ -1362,6 +1362,7 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/cowkeyordersale", "application/json", "{\"v\":1}" },
     /* HTML_DOMUNDO's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
     { "https://x.test/api/domundo", "application/json", "{\"v\":1}" },
+    { "https://x.test/api/domundosale", "application/json", "{\"v\":1}" },
     /* HTML_LOCHASHSET's record: a member the document assigns to `location.hash`. */
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_LOCHASHBAIL's record: a member the document assigns to `location.hash`. */
@@ -4413,7 +4414,7 @@ TF_DOCS[] = {
     { "domundo", HTML_DOMUNDO },
     /* the same document at the smallest RAM share: its worlds' heads, the created element's attribute still on
        it, are written and read back */
-    { "domundosale", HTML_DOMUNDO, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "domundosale", HTML_DOMUNDOSALE, OPENER_POLICY_UNSAFE_NONE, 1 },
     /* the same document at the smallest RAM share, so its worlds are sold and rebuilt from their written heads:
        the round trip this fixture can force in place of a cold park (fixture/cowkeyorder.h) */
     { "cowkeyordersale", HTML_COWKEYORDERSALE, OPENER_POLICY_UNSAFE_NONE, 1 },
@@ -36271,11 +36272,10 @@ TF_UNIT void probes_cowkeyordersale(const char *js, Probe *tab, int *n) {
     cowkeyorder_rows(js, tab, n, "/api/cowkeyordersale-k", "cowkeyordersale");
 }
 
-/* The rows of the `domundo` document (fixture/domundo.h): each world reads its own values of the state both
-   arms share, and the observed arm's 5000 writes to each shared key took one entry while its writes to its own
-   element took none. */
-TF_UNIT void probes_domundo(const char *js, Probe *tab, int *n) {
-    static const char *const url = "/api/domundo-k";
+/* The rows of a keyed-capture document (fixture/domundo.h) reporting at `url`, named from `names`, all static:
+   each world reads its own values of the state both arms share, and the observed arm's 5000 writes to each shared
+   key took one entry while its writes to its own element took none. */
+static void domundo_rows(const char *js, Probe *tab, int *n, const char *url, const char *const names[3]) {
     static const char *const pn[6] = { "a", "t", "l", "d", "m", "n" };
     static const char *const ok[6][2] = { { "t0", "v4999" }, { "x", "w4999" }, { "en", "l4999" },
                                           { "none", "u4999" }, { "m0", "null" }, { "null", "m0" } };
@@ -36301,11 +36301,19 @@ TF_UNIT void probes_domundo(const char *js, Probe *tab, int *n) {
              "`_swap.domAttrNodeOwn` is under the arm's removals of a `lang` it had set: the detach of an "
              "attribute the flow created pushed an entry");
     const Probe rows[] = {
-        { "domundo-iso", iso_tt, url, SESS_EXPLORE, iso_why },
-        { "domundo-held", held_tt, url, SESS_EXPLORE, held_why },
-        { "domundo-own", own_tt, url, SESS_EXPLORE, own_why },
+        { names[0], iso_tt, url, SESS_EXPLORE, iso_why },
+        { names[1], held_tt, url, SESS_EXPLORE, held_why },
+        { names[2], own_tt, url, SESS_EXPLORE, own_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+TF_UNIT void probes_domundo(const char *js, Probe *tab, int *n) {
+    static const char *const names[3] = { "domundo-iso", "domundo-held", "domundo-own" };
+    domundo_rows(js, tab, n, "/api/domundo-k", names);
+}
+TF_UNIT void probes_domundosale(const char *js, Probe *tab, int *n) {
+    static const char *const names[3] = { "domundosale-iso", "domundosale-held", "domundosale-own" };
+    domundo_rows(js, tab, n, "/api/domundosale-k", names);
 }
 
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
@@ -43054,6 +43062,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_cowkeyorder);
     PROBES_DOC(probes_cowkeyordersale);
     PROBES_DOC(probes_domundo);
+    PROBES_DOC(probes_domundosale);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);
