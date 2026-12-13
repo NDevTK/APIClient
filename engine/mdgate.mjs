@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const BUDGET_BYTES = 64 * 1024;
+const BUDGET_BYTES = 45 * 1024;
 
 const argv = process.argv.slice(2);
 let md = join(ROOT, "CLAUDE.md");
