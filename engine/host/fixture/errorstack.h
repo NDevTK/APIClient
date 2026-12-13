@@ -72,8 +72,14 @@ static const char HTML_ERRORSTACK[] =
     "function esLn() { return new Error('f').stack.split('\\n'); }"
     "var esLs = esLn(), esAt = esLs.filter(function (l) { return /^\\s+at /.test(l); });"
     "fetch('/api/es-head-lines?v=' + esZ0.replace(/[^A-Za-z0-9]/g, '_') + '-' + (esLs.length - esAt.length));"
-    "fetch('/api/es-frames?v=' + esAt.map(function (l) { var t = l.trim().split(' ')[1];"
-    "  return /^https?:/.test(t) ? 'U' : t.replace(/[^A-Za-z0-9]/g, '_'); }).join('.'));"
+    "function esTok(s) { return s.split('\\n').filter(function (l) { return /^\\s+at /.test(l); })"
+    "  .map(function (l) { var t = l.trim().split(' ')[1];"
+    "  return /^https?:/.test(t) ? 'U' : t.replace(/[^A-Za-z0-9]/g, '_'); }).join('.'); }"
+    "fetch('/api/es-frames?v=' + esTok(esLs.join('\\n')));"
+    "var esM = [1].map(function cb() { return new Error('m').stack; })[0];"
+    "var esMl = esM.split('\\n').filter(function (l) { return /Array\\.map/.test(l); })[0] || 'none';"
+    "fetch('/api/es-frames-map?v=' + esTok(esM) + '-' + esMl.trim().replace(/[^A-Za-z0-9]/g, '_')"
+    "  + '-' + esTok((function () { return new Error('a').stack; })()));"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

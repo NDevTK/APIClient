@@ -32535,6 +32535,9 @@ TF_UNIT void probes_errorstack(const char *js, Probe *tab, int *n) {
         { "es-frames", "/api/es-frames", "esLn.U",
           "a function called from a script's top level did not answer V8's two frames, the function and the "
           "script's anonymous top level" },
+        { "es-frames-map", "/api/es-frames-map", "cb.Array_map.U-at_Array_map___anonymous__-U.U",
+          "a map callback's stack is not V8's callback, `at Array.map (<anonymous>)` and the top level, or a "
+          "nameless function's frame is not its location alone" },
     };
     Probe rows[COUNTOF(want)];
 

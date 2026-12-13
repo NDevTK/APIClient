@@ -254,8 +254,8 @@ void report_exception_work_release(JSContext *ctx, ReportExceptionWork *w)
 
 /* ONE FRAME OF THE RENDERING `js_callsite_data_line` WRITES, DECODED BY THAT RENDERING'S OWN GRAMMAR — which
    is three shapes and not one:
-       at <file>[:<line>:<col>]                       a record with no function at all (a parse error's frame)
-       at <name> (native)                             a frame that is not a script and HAS no position
+       at <file>[:<line>:<col>]                       a parse error's frame, or a nameless one (a top level)
+       at <name> (<anonymous>)                        a frame that is not a script and HAS no position
        at <name> ([<eval origin>, ]<file>[:<line>:<col>])
    `true` only when the frame carries a SCRIPT POSITION, which is exactly the condition the renderer itself
    writes `:<line>:<col>` under (`csd->line_num != -1`), so the two agree by construction. [*fb,*fe) is the
@@ -327,7 +327,7 @@ static bool frame_site(const char *b, const char *e, const char **fb, const char
    IT IS THE FIRST *ADDRESSED* FRAME AND NOT THE TOP ONE, WHICH IS WHAT THESE THREE VALUES MEAN. §8.1.4.6's
    extract derives all three together and they name ONE site; a site is a place in a SCRIPT, and a builtin has
    none — `CustomElementRegistry.define` throwing §4.13.4's SyntaxError renders `at CustomElementRegistry.define
-   (native)` on top of the page frame that called it, and reading the top frame answered "no throw site" with
+   (<anonymous>)` on top of the page frame that called it, and reading the top frame answered "no throw site" with
    the address one line below it. That is not a smaller answer, it is a WRONG one: the address is what a reader
    partitions a run's errors by, so a staged error and a real one became one population. Every engine that
    reports a position does this walk (V8 computes its message location from the first frame that HAS a script,

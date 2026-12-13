@@ -13083,6 +13083,16 @@ static bool js_callsite_running_step(JSContext *ctx, JSCallSiteData *csd);
 /* A record for a frame that has no JSStackFrame: a step machine's activation. It is native by construction —
    there is no bytecode and no position — and it carries the builtin as both function and name, which is what
    makes it render as `Array.map` once the receiver supplies the type. */
+/* Whether a frame above `sf` is an activation, not a flow's call root: the caller of whatever `sf`'s driving
+   builtin was called from. */
+static bool js_frame_has_page_caller(const JSStackFrame *sf)
+{
+    for (sf = sf->prev_frame; sf != NULL; sf = sf->prev_frame)
+        if (!sf->is_call_root)
+            return true;
+    return false;
+}
+
 static void js_new_callsite_data_step(JSContext *ctx, JSCallSiteData *csd, JSValueConst func,
                                       JSValueConst this_val)
 {
@@ -13154,6 +13164,7 @@ static JSValue js_callsite_type_name(JSContext *ctx, const JSCallSiteData *csd)
 static void js_callsite_data_line(JSContext *ctx, DynBuf *dbuf, const JSCallSiteData *csd)
 {
     const char *s;
+    bool anonymous = false;
 
     if (JS_IsNull(csd->func) && JS_IsNull(csd->func_name)) {
         s = JS_IsNull(csd->filename) ? NULL : JS_ToCString(ctx, csd->filename);
@@ -13188,8 +13199,12 @@ static void js_callsite_data_line(JSContext *ctx, DynBuf *dbuf, const JSCallSite
             dbuf_printf(dbuf, "%s", fn);
             if (mname && mname[0] && strcmp(fn, mname) != 0)
                 dbuf_printf(dbuf, " [as %s]", mname);
-        } else {
+        } else if (csd->constructor || JS_IsString(tn) || (mname && mname[0])) {
             dbuf_printf(dbuf, "%s", (mname && mname[0]) ? mname : "<anonymous>");
+        } else {
+            /* V8 names nothing for a nameless function that is no method call and no construct, the top
+               level included: the line is the location alone, with no parentheses (Chrome 155). */
+            anonymous = true;
         }
         JS_FreeCString(ctx, mname);
         JS_FreeCString(ctx, fn);
@@ -13197,9 +13212,10 @@ static void js_callsite_data_line(JSContext *ctx, DynBuf *dbuf, const JSCallSite
         JS_FreeValue(ctx, tn);
     }
     if (csd->native) {
-        dbuf_printf(dbuf, " (native)");
+        /* a builtin's location: Chrome 155 reads `at Array.map (<anonymous>)` */
+        dbuf_printf(dbuf, " (<anonymous>)");
     } else {
-        dbuf_printf(dbuf, " (");
+        if (!anonymous) dbuf_printf(dbuf, " (");
         /* Code that came from an eval is located by WHERE THE eval WAS as well as by where it is: a file name
            of `<input>` and a line of 1 says nothing on its own, and the origin is the only thing that ties the
            frame back to the page. V8 puts it in the same parentheses, before the position, and this is the
@@ -13215,7 +13231,7 @@ static void js_callsite_data_line(JSContext *ctx, DynBuf *dbuf, const JSCallSite
         JS_FreeCString(ctx, s);
         if (csd->line_num != -1)
             dbuf_printf(dbuf, ":%d:%d", csd->line_num, csd->col_num);
-        dbuf_putc(dbuf, ')');
+        if (!anonymous) dbuf_putc(dbuf, ')');
     }
     dbuf_putc(dbuf, '\n');
 }
@@ -13837,8 +13853,11 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
         i++;
 
         /* The builtin that DROVE this frame sits between it and the caller, and it has no JSStackFrame of its
-           own to be found by the walk — a step machine is driven from the interpreter's activation. */
-        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->step_func)) && i < (uint32_t)stack_trace_limit) {
+           own to be found by the walk — a step machine is driven from the interpreter's activation. It is a
+           frame only when page code called it: V8 shows `Array.map` between a callback and the code that called
+           map, and nothing for the task that runs a script, a timer callback or a reaction (Chrome 155). */
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->step_func)) && i < (uint32_t)stack_trace_limit &&
+            js_frame_has_page_caller(sf)) {
             js_new_callsite_data_step(ctx, &csd[i], sf->step_func, sf->step_this);
             i++;
         }
@@ -99146,6 +99165,14 @@ static void js_new_callsite_data(JSContext *ctx, JSCallSiteData *csd, JSStackFra
         csd->func_name = JS_NULL;
 
     p = JS_VALUE_GET_OBJ(sf->cur_func);
+    /* A script's or module's top level is no function, and V8's CallSite gives it no function name (its frame
+       reads `at <url>:<line>:<col>`), where this engine's program body is named "<eval>". An eval's body keeps
+       its name, which the eval-origin rendering below reads. */
+    if (js_class_has_bytecode(p->class_id) && p->u.func.function_bytecode->is_program &&
+        !p->u.func.function_bytecode->from_eval) {
+        JS_FreeValue(ctx, csd->func_name);
+        csd->func_name = JS_NULL;
+    }
     if (js_class_has_bytecode(p->class_id)) {
         JSFunctionBytecode *b = p->u.func.function_bytecode;
         int line_num1, col_num1;
