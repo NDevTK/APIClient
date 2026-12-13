@@ -55226,8 +55226,8 @@ static void pin_subject_example_is(JSContext *ctx, JSValueConst v, const char *w
  * 2^28, which mints (the negative control), and the 29th 2^29, the first past 2^29 - 24, which throws. */
 TF_UNIT void string_limit_concat_selftest(JSContext *ctx)
 {
-    JSValue s, sp[2], e;
-    const char *m;
+    JSValue s, sp[2], e, name, msg;
+    const char *n, *m;
     int i;
 
     s = concolic_new(ctx, "{strlim.t}", "strlim.t", CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_STRING, JS_UNDEFINED);
@@ -55244,11 +55244,20 @@ TF_UNIT void string_limit_concat_selftest(JSContext *ctx)
     CHECKF(i == 29, "the concolic `+` threw at doubling %d (30: never), where the length bound first passes "
                     "2^29 - 24 at the 29th", i);
     CHECK(JS_IsUndefined(sp[0]) && JS_IsUndefined(sp[1]), "a concatenation that threw left an operand slot set");
+    /* The name and message are read as data properties: JS_ToCString over the Error object would run its
+       toString, which a byte consumer refuses. */
     e = JS_GetException(ctx);
-    m = JS_ToCString(ctx, e);
-    CHECKF(JS_IsError(e) && m && !strcmp(m, "RangeError: Invalid string length"),
-           "the concatenation past the limit threw `%s`, not Chromium's RangeError", m ? m : "(unreadable)");
+    name = JS_GetPropertyStr(ctx, e, "name");
+    msg = JS_GetPropertyStr(ctx, e, "message");
+    n = JS_IsString(name) ? JS_ToCString(ctx, name) : NULL;
+    m = JS_IsString(msg) ? JS_ToCString(ctx, msg) : NULL;
+    CHECKF(JS_IsError(e) && n && !strcmp(n, "RangeError") && m && !strcmp(m, "Invalid string length"),
+           "the concatenation past the limit threw `%s: %s`, not Chromium's RangeError", n ? n : "(no name)",
+           m ? m : "(no message)");
+    JS_FreeCString(ctx, n);
     JS_FreeCString(ctx, m);
+    JS_FreeValue(ctx, name);
+    JS_FreeValue(ctx, msg);
     JS_FreeValue(ctx, e);
 }
 
