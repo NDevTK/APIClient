@@ -906,7 +906,7 @@ static int  g_xd_ready, g_xd_routed, g_xdm_ready, g_xdm_routed, g_ch_ready, g_ch
 static int  g_tf_held_due;
 /* The operation-due document (fixture/opdue.h): whether the page asked `/api/od-ready`, whether its two peers have
    asked, and per question the answers that came back and how many read each count (0 before the timer, 1 after). */
-static int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_late_n, g_od_late_one, g_od_late_zero;
+static int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_now_one, g_od_late_n, g_od_late_one, g_od_late_zero;
 /* …and the third question, asked once the timer has run (`/api/od-grown`), due at `g_od_asked_at`, the furthest
    reply clock when the first two were asked. */
 static int  g_od_grown, g_od_past_asked, g_od_past_n, g_od_past_zero, g_od_past_one;
@@ -11503,7 +11503,7 @@ static void tf_opdue_answer(const char *nz, size_t len)
            "the count of child navigables");
     if (JS_IsNumber(v)) JS_ToInt32(g_probe_ctx, &count, v);
     JS_FreeValue(g_probe_ctx, v);
-    if (now) { g_od_now_n++; g_od_now_zero += count == 0; }
+    if (now) { g_od_now_n++; g_od_now_zero += count == 0; g_od_now_one += count == 1; }
     else if (late) { g_od_late_n++; g_od_late_one += count == 1; g_od_late_zero += count == 0; }
     else { g_od_past_n++; g_od_past_zero += count == 0; g_od_past_one += count == 1; }
 }
@@ -32172,6 +32172,17 @@ TF_UNIT void probes_personrelay(const char *js, Probe *tab, int *n) {
    its side of the timer and the other arm the count on the other side, and both answering shows the race is
    explored rather than collapsed. opdue-past is design (b)'s witness: the state at a past due point receives the
    question, so its example-consistent arm answers 0. */
+/* A failed opdue row's reason with the answers it was folded from: how many timelines answered, and how many read
+   each count. `which` picks the row's buffer, since the three rows' reasons stand together in the table. */
+static const char *od_counted(int tt, const char *why, int n, int zero, int one, int which) {
+    static char buf[3][640];
+
+    if (tt) return why;
+    snprintf(buf[which], sizeof buf[which], "%s (answers %d: %d read 0, %d read 1, %d another count)", why, n, zero,
+             one, n - zero - one);
+    return buf[which];
+}
+
 TF_UNIT void probes_opdue(const char *js, Probe *tab, int *n) {
     (void)js;
     tf_notices_drain();
@@ -32206,6 +32217,9 @@ TF_UNIT void probes_opdue(const char *js, Probe *tab, int *n) {
              "arm was not explored");
     fold_row(&past_tt, &past_why, g_od_past_zero + g_od_past_one == g_od_past_n,
              "a timeline answered the question due before the timer's deadline with a count other than 0 or 1");
+    now_why = od_counted(now_tt, now_why, g_od_now_n, g_od_now_zero, g_od_now_one, 0);
+    late_why = od_counted(late_tt, late_why, g_od_late_n, g_od_late_zero, g_od_late_one, 1);
+    past_why = od_counted(past_tt, past_why, g_od_past_n, g_od_past_zero, g_od_past_one, 2);
     const Probe rows[] = {
         { "opdue-now", now_tt, "function odGrow", SESS_EXPLORE, now_why },
         { "opdue-late", late_tt, "function odGrow", SESS_EXPLORE, late_why },
