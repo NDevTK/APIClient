@@ -706,6 +706,144 @@ static void cs_hebrew_under_1000(CsBuf *b, unsigned n)
     if (n % 10) cs_put_cp(b, 1487 + n % 10);
 }
 
+/* css-counter-styles-3 §7.1 "Longhand East Asian Counter Styles" as Blink's CJKIdeoGraphicAlgorithm runs them over
+   every value Chrome represents, over a table in the specification's order: the language (CS_CJK_CHINESE or
+   CS_CJK_KOREAN), three group markers of two code points each (0 where a marker has one), three digit markers, then
+   the digits 0-9. Groups of four digits from the least significant, each with its digit markers; runs of zero
+   digits collapse to one (Chinese) or vanish (Korean), Chinese informal drops a leading one-ten, Korean informal
+   drops a digit one before a marker, and Korean puts a space after each group marker. */
+enum { CS_CJK_CHINESE = 1, CS_CJK_KOREAN = 2 };
+enum {
+    CS_CJK_NO_CHAR = 0, CS_CJK_SECOND_GROUP = 1, CS_CJK_THIRD_GROUP = 3, CS_CJK_FOURTH_GROUP = 5,
+    CS_CJK_SECOND_DIGIT = 7, CS_CJK_THIRD_DIGIT = 8, CS_CJK_FOURTH_DIGIT = 9, CS_CJK_DIGIT0 = 10
+};
+
+static void cs_cjk(CsBuf *b, unsigned number, const uint16_t table[21], bool informal)
+{
+    enum { GROUP = 9, LEN = 4 * GROUP };
+    unsigned char buf[LEN] = { 0 }, last = CS_CJK_NO_CHAR;
+    uint16_t out[2 * LEN];
+    bool chinese = table[0] == CS_CJK_CHINESE, korean = table[0] == CS_CJK_KOREAN;
+    size_t n = 0;
+    unsigned i;
+
+    if (number == 0) {
+        cs_put_cp(b, table[CS_CJK_DIGIT0]);
+        return;
+    }
+    for (i = 0; i < 4; i++) {
+        unsigned gv = number % 10000, d;
+        unsigned char *g = buf + (3 - i) * GROUP;
+        bool trailing_zero, drop_one;
+
+        number /= 10000;
+        if (gv && i) {
+            g[8] = (unsigned char)(CS_CJK_SECOND_GROUP + i);
+            g[7] = (unsigned char)(CS_CJK_SECOND_GROUP - 1 + i);
+        }
+        d = gv % 10;
+        trailing_zero = chinese && !d;
+        if (d && !(korean && informal && d == 1 && i > 0)) g[6] = (unsigned char)(CS_CJK_DIGIT0 + d);
+        if (number != 0 || gv > 9) {
+            d = (gv / 10) % 10;
+            drop_one = korean && informal && d == 1;
+            if ((d && !drop_one) || (!d && !trailing_zero)) g[4] = (unsigned char)(CS_CJK_DIGIT0 + d);
+            trailing_zero = trailing_zero && !d;
+            if (d) g[5] = CS_CJK_SECOND_DIGIT;
+        }
+        if (number != 0 || gv > 99) {
+            d = (gv / 100) % 10;
+            drop_one = korean && informal && d == 1;
+            if ((d && !drop_one) || (!d && !trailing_zero)) g[2] = (unsigned char)(CS_CJK_DIGIT0 + d);
+            trailing_zero = trailing_zero && !d;
+            if (d) g[3] = CS_CJK_THIRD_DIGIT;
+        }
+        if (number != 0 || gv > 999) {
+            d = gv / 1000;
+            drop_one = korean && informal && d == 1;
+            if ((d && !drop_one) || (!d && !trailing_zero)) g[0] = (unsigned char)(CS_CJK_DIGIT0 + d);
+            if (d) g[1] = CS_CJK_FOURTH_DIGIT;
+        }
+        if (trailing_zero && i > 0) {
+            g[6] = g[7];
+            g[7] = g[8];
+            g[8] = CS_CJK_DIGIT0;
+        }
+        if (chinese && informal && gv < 20) {
+            DCHECKF(g[4] == CS_CJK_NO_CHAR || g[4] == CS_CJK_DIGIT0 || g[4] == CS_CJK_DIGIT0 + 1,
+                    "a CJK group under 20 has the tens digit %u", (unsigned)g[4]);
+            g[4] = CS_CJK_NO_CHAR;
+        }
+        if (number == 0) break;
+    }
+    for (i = 0; i < LEN; i++) {
+        unsigned char a = buf[i];
+
+        if (a == CS_CJK_NO_CHAR) continue;
+        if ((a != CS_CJK_DIGIT0 || (chinese && last != CS_CJK_DIGIT0)) && table[a] != 0) {
+            out[n++] = table[a];
+            if (korean && (a == CS_CJK_SECOND_GROUP || a == CS_CJK_THIRD_GROUP || a == CS_CJK_FOURTH_GROUP))
+                out[n++] = ' ';
+        }
+        last = a;
+    }
+    DCHECK(n > 0, "a nonzero value's CJK representation has no character");
+    if ((chinese && last == CS_CJK_DIGIT0) || out[n - 1] == ' ') n--;
+    for (i = 0; i < n; i++) cs_put_cp(b, out[i]);
+}
+
+static const uint16_t CS_CJK_SIMP_INFORMAL[21] = {
+    CS_CJK_CHINESE, 0x4E07, 0x0000, 0x4EBF, 0x0000, 0x4E07, 0x4EBF, 0x5341, 0x767E, 0x5343, 0x96F6,
+    0x4E00, 0x4E8C, 0x4E09, 0x56DB, 0x4E94, 0x516D, 0x4E03, 0x516B, 0x4E5D, 0x0000 };
+static const uint16_t CS_CJK_SIMP_FORMAL[21] = {
+    CS_CJK_CHINESE, 0x4E07, 0x0000, 0x4EBF, 0x0000, 0x4E07, 0x4EBF, 0x62FE, 0x4F70, 0x4EDF, 0x96F6,
+    0x58F9, 0x8D30, 0x53C1, 0x8086, 0x4F0D, 0x9646, 0x67D2, 0x634C, 0x7396, 0x0000 };
+static const uint16_t CS_CJK_TRAD_INFORMAL[21] = {
+    CS_CJK_CHINESE, 0x842C, 0x0000, 0x5104, 0x0000, 0x5146, 0x0000, 0x5341, 0x767E, 0x5343, 0x96F6,
+    0x4E00, 0x4E8C, 0x4E09, 0x56DB, 0x4E94, 0x516D, 0x4E03, 0x516B, 0x4E5D, 0x0000 };
+static const uint16_t CS_CJK_TRAD_FORMAL[21] = {
+    CS_CJK_CHINESE, 0x842C, 0x0000, 0x5104, 0x0000, 0x5146, 0x0000, 0x62FE, 0x4F70, 0x4EDF, 0x96F6,
+    0x58F9, 0x8CB3, 0x53C3, 0x8086, 0x4F0D, 0x9678, 0x67D2, 0x634C, 0x7396, 0x0000 };
+static const uint16_t CS_CJK_KOREAN_HANGUL_FORMAL[21] = {
+    CS_CJK_KOREAN, 0xB9CC, 0x0000, 0xC5B5, 0x0000, 0xC870, 0x0000, 0xC2ED, 0xBC31, 0xCC9C, 0xC601,
+    0xC77C, 0xC774, 0xC0BC, 0xC0AC, 0xC624, 0xC721, 0xCE60, 0xD314, 0xAD6C, 0x0000 };
+static const uint16_t CS_CJK_KOREAN_HANJA_INFORMAL[21] = {
+    CS_CJK_KOREAN, 0x842C, 0x0000, 0x5104, 0x0000, 0x5146, 0x0000, 0x5341, 0x767E, 0x5343, 0x96F6,
+    0x4E00, 0x4E8C, 0x4E09, 0x56DB, 0x4E94, 0x516D, 0x4E03, 0x516B, 0x4E5D, 0x0000 };
+static const uint16_t CS_CJK_KOREAN_HANJA_FORMAL[21] = {
+    CS_CJK_KOREAN, 0x842C, 0x0000, 0x5104, 0x0000, 0x5146, 0x0000, 0x62FE, 0x767E, 0x4EDF, 0x96F6,
+    0x58F9, 0x8CB3, 0x53C3, 0x56DB, 0x4E94, 0x516D, 0x4E03, 0x516B, 0x4E5D, 0x0000 };
+
+/* css-counter-styles-3 §7.2 "Ethiopic Numeric Counter Style: ethiopic-numeric" as Blink's EthiopicNumericAlgorithm
+   runs it: groups of two digits from the least significant, each odd group followed by U+137B (Ethiopic
+   number hundred) when it is not zero and each even group but the last by U+137C (Ethiopic number ten thousand), a group's
+   digits dropped where it is zero, or is one and either odd or the most significant. */
+static void cs_ethiopic(CsBuf *b, unsigned value)
+{
+    uint16_t rev[32];
+    size_t n = 0;
+    bool odd = false;
+
+    DCHECK(value > 0, "ethiopic-numeric's range starts at 1, so a representation of 0 was never asked");
+    if (value < 10) {
+        cs_put_cp(b, 0x1369 + value - 1);
+        return;
+    }
+    for (; value; odd = !odd) {
+        unsigned gv = value % 100;
+
+        value /= 100;
+        if (!odd) rev[n++] = 0x137C;
+        else if (gv) rev[n++] = 0x137B;
+        if (!(!gv || (gv == 1 && !value) || (gv == 1 && odd))) {
+            if (gv % 10) rev[n++] = (uint16_t)(0x1369 + gv % 10 - 1);
+            if (gv / 10) rev[n++] = (uint16_t)(0x1372 + gv / 10 - 1);
+        }
+    }
+    /* rev[0] is the group-0 marker Blink appends and removes after the reversal. */
+    while (n > 1) cs_put_cp(b, rev[--n]);
+}
+
 /* Blink's ArmenianAlgorithmUnder10000: thousands, hundreds, tens and ones letters, each followed by U+0302
    COMBINING CIRCUMFLEX ACCENT in the ten-thousands group. */
 static void cs_armenian_under_10000(CsBuf *b, unsigned n, bool upper, bool circumflex)
@@ -829,20 +967,29 @@ static bool cs_initial(const CsStyle *s, int value, unsigned abs, CsBuf *b)
         cs_hebrew_under_1000(b, abs % 1000);
         return true;
     case CS_SYSTEM_SIMP_CHINESE_INFORMAL:
+        cs_cjk(b, abs, CS_CJK_SIMP_INFORMAL, true);
+        return true;
     case CS_SYSTEM_SIMP_CHINESE_FORMAL:
+        cs_cjk(b, abs, CS_CJK_SIMP_FORMAL, false);
+        return true;
     case CS_SYSTEM_TRAD_CHINESE_INFORMAL:
+        cs_cjk(b, abs, CS_CJK_TRAD_INFORMAL, true);
+        return true;
     case CS_SYSTEM_TRAD_CHINESE_FORMAL:
+        cs_cjk(b, abs, CS_CJK_TRAD_FORMAL, false);
+        return true;
     case CS_SYSTEM_KOREAN_HANGUL_FORMAL:
+        cs_cjk(b, abs, CS_CJK_KOREAN_HANGUL_FORMAL, false);
+        return true;
     case CS_SYSTEM_KOREAN_HANJA_INFORMAL:
+        cs_cjk(b, abs, CS_CJK_KOREAN_HANJA_INFORMAL, true);
+        return true;
     case CS_SYSTEM_KOREAN_HANJA_FORMAL:
-        DFAILF("`%s` is css-counter-styles-3 §7.1 \"Longhand East Asian Counter Styles\"' algorithm, which Chrome "
-               "runs over every integer. Build §7.1.1's digit, digit-marker and group-marker algorithm with the "
-               "tables of §7.1.1.1-§7.1.1.3 (Blink's CJKIdeoGraphicAlgorithm)", s->name);
-        return false;
+        cs_cjk(b, abs, CS_CJK_KOREAN_HANJA_FORMAL, false);
+        return true;
     case CS_SYSTEM_ETHIOPIC_NUMERIC:
-        DFAILF("`%s` is css-counter-styles-3 §7.2 \"Ethiopic Numeric Counter Style\"' algorithm. Build its "
-               "group-of-two-digits steps (Blink's EthiopicNumericAlgorithm)", s->name);
-        return false;
+        cs_ethiopic(b, abs);
+        return true;
     }
     DFAILF("counter style `%s` has a system outside CounterStyleSystem", s->name);
     return false;
