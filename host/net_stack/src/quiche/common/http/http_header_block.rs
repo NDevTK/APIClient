@@ -184,8 +184,9 @@ impl HttpHeaderBlock {
         }
     }
 
-    /// Calls `f` with each name and each fragment of its value, in order.
-    pub fn for_each(&self, mut f: impl FnMut(&[u8], &[u8])) {
+    /// Calls `f` with each name and each fragment of its value, in order. The slices live as long as the
+    /// block's borrow, so the encoder keeps them as its representations.
+    pub fn for_each<'s>(&'s self, mut f: impl FnMut(&'s [u8], &'s [u8])) {
         for header in &self.headers {
             for value in &header.fragments {
                 f(&header.key, value);

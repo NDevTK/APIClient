@@ -16,6 +16,45 @@ pub struct HpackPrefix {
     pub bit_size: usize,
 }
 
+/// RFC 7541 §5.2 String Literal Representation: the H flag of a string stored as is.
+pub const STRING_LITERAL_IDENTITY_ENCODED: HpackPrefix = HpackPrefix {
+    bits: 0x0,
+    bit_size: 1,
+};
+
+/// RFC 7541 §5.2 String Literal Representation: the H flag of a Huffman-coded string.
+pub const STRING_LITERAL_HUFFMAN_ENCODED: HpackPrefix = HpackPrefix {
+    bits: 0x1,
+    bit_size: 1,
+};
+
+/// RFC 7541 §6.1 Indexed Header Field Representation.
+pub const INDEXED_OPCODE: HpackPrefix = HpackPrefix {
+    bits: 0b1,
+    bit_size: 1,
+};
+
+/// RFC 7541 §6.2.1 Literal Header Field with Incremental Indexing.
+pub const LITERAL_INCREMENTAL_INDEX_OPCODE: HpackPrefix = HpackPrefix {
+    bits: 0b01,
+    bit_size: 2,
+};
+
+/// RFC 7541 §6.2.2 Literal Header Field without Indexing.
+pub const LITERAL_NO_INDEX_OPCODE: HpackPrefix = HpackPrefix {
+    bits: 0b0000,
+    bit_size: 4,
+};
+
+/// RFC 7541 §6.3 Dynamic Table Size Update; the size follows with a 5-bit prefix.
+pub const HEADER_TABLE_SIZE_UPDATE_OPCODE: HpackPrefix = HpackPrefix {
+    bits: 0b001,
+    bit_size: 3,
+};
+
+/// The first byte of a pseudo-header's name (RFC 9113 §8.3 HTTP Control Data).
+pub const PSEUDO_HEADER_PREFIX: u8 = b':';
+
 /// A static table entry as written in the source.
 pub struct HpackStaticEntry {
     pub name: &'static [u8],
