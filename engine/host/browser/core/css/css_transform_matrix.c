@@ -18,6 +18,7 @@
 #include "core/css/css_transform.h"
 #include "core/css/css_transform_function.h"
 #include "core/css/css_transform_matrix.h"
+#include "core/svg/svg_geometry.h"
 #include "core/css/css_transform_origin.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/used_value.h"
@@ -416,60 +417,74 @@ static void css_tm_list_reads(const CssTransformList *list, bool *x, bool *y)
     }
 }
 
-/* Whether `el`'s reference box is SVG 2's rather than the CSS box model's, and the crash for a percentage that
-   would read it. */
-static bool css_tm_svg_reference_box(lxb_dom_element_t *el, const CssTransformOrigin *o)
-{
-    if (css_transform_category(el) != CSS_TRANSFORMABLE_SVG) return false;
-    if (o->x.kind != CSS_LENGTH_ABSOLUTE || o->y.kind != CSS_LENGTH_ABSOLUTE)
-        DFAIL("css-transforms-1 §4: a percentage transform-origin or perspective-origin on an SVG element refers "
-              "to §5's reference box, which for SVG elements without associated CSS layout box is SVG 2's: \"the used value for "
-              "content-box is fill-box and for border-box is stroke-box\", and view-box is the nearest SVG "
-              "viewport. BUILD SVG 2 §8.10 \"Bounding boxes\"' object and stroke bounding boxes and the "
-              "viewport's viewBox size as that reference box");
-    return true;
-}
-
-/* An origin's offsets against `el`'s reference box: css-transforms-1 §4's and css-transforms-2 §9's
-   percentages each "relative to the width of the reference box", and the same for the height. */
-static void css_tm_origin_used(lxb_dom_element_t *el, CssTransformOrigin o, CssPx out[3])
+/* An origin's offsets from the top left corner of `el`'s reference box, whose size is `ref` where the caller
+   holds it: css-transforms-1 §4's and css-transforms-2 §9's percentages each "relative to the width of the
+   reference box", and the same for the height. */
+static void css_tm_origin_offsets(lxb_dom_element_t *el, CssTransformOrigin o, const CssPx *ref_in, CssPx out[3])
 {
     CssPx ref[2] = { css_px(0.0), css_px(0.0) };
-    bool svg;
 
-    svg = css_tm_svg_reference_box(el, &o);
-    if (!svg && o.x.kind != CSS_LENGTH_ABSOLUTE) ref[0] = css_tm_reference_size(el, false);
-    if (!svg && o.y.kind != CSS_LENGTH_ABSOLUTE) ref[1] = css_tm_reference_size(el, true);
+    if (ref_in != NULL) {
+        ref[0] = ref_in[0];
+        ref[1] = ref_in[1];
+    } else {
+        if (o.x.kind != CSS_LENGTH_ABSOLUTE) ref[0] = css_tm_reference_size(el, false);
+        if (o.y.kind != CSS_LENGTH_ABSOLUTE) ref[1] = css_tm_reference_size(el, true);
+    }
     out[0] = css_tm_length_px(&o.x, &ref[0]);
     out[1] = css_tm_length_px(&o.y, &ref[1]);
     out[2] = o.z;
 }
 
+/* The same, with an SVG element's reference box (svg_geometry.h) resolved against its nearest viewport. */
+static void css_tm_origin_used(lxb_dom_element_t *el, CssTransformOrigin o, CssPx out[3])
+{
+    double vw, vh, box[4];
+    CssPx ref[2];
+
+    if (css_transform_category(el) != CSS_TRANSFORMABLE_SVG) {
+        css_tm_origin_offsets(el, o, NULL, out);
+        return;
+    }
+    svg_geometry_viewport_size(el, &vw, &vh);
+    svg_geometry_reference_box(el, vw, vh, box);
+    ref[0] = css_px(box[2]);
+    ref[1] = css_px(box[3]);
+    css_tm_origin_offsets(el, o, ref, out);
+}
+
 static bool css_tm_origin_used_ask(lxb_dom_element_t *el, CssTransformOrigin o)
 {
-    if (css_tm_svg_reference_box(el, &o)) return true;
+    if (css_transform_category(el) == CSS_TRANSFORMABLE_SVG) return svg_geometry_viewport_size_ask(el);
     return (o.x.kind == CSS_LENGTH_ABSOLUTE || css_tm_reference_size_ask(el, false)) &&
            (o.y.kind == CSS_LENGTH_ABSOLUTE || css_tm_reference_size_ask(el, true));
 }
 
-CssTransformMatrix css_transform_matrix_svg_local(lxb_dom_element_t *el)
+CssTransformMatrix css_transform_matrix_svg_local(lxb_dom_element_t *el, const double *given, double vw, double vh)
 {
     CssTransformList list;
     CssTransformMatrix3d m, t;
-    CssPx origin[3];
-    bool read_x = false, read_y = false;
+    CssPx origin[3], ref[2];
+    double own[4];
+    const double *box = given;
 
     DCHECK(el != NULL && css_transform_category(el) == CSS_TRANSFORMABLE_SVG,
            "an SVG element's own transformation matrix was asked of an element SVG 2 does not lay out");
     if (!css_transform_composed_list(el, &list)) return css_transform_matrix_identity();
-    css_tm_list_reads(&list, &read_x, &read_y);
-    if (read_x || read_y)
-        DFAIL("css-transforms-1 §7: a percentage translation on an SVG element is relative to §5's reference box, "
-              "SVG 2's view box, object or stroke bounding box. BUILD SVG 2 §8.10 \"Bounding boxes\" and the "
-              "nearest viewport's viewBox size as that reference box");
-    m = css_tm_of_list(&list, NULL);
+    if (box == NULL) {
+        svg_geometry_reference_box(el, vw, vh, own);
+        box = own;
+    }
+    /* css-transforms-1 §7: "A percentage for horizontal translations is relative to the width of the reference
+       box", and §5: "A reference box adds an additional offset to the origin specified by the transform-origin
+       property". */
+    ref[0] = css_px(box[2]);
+    ref[1] = css_px(box[3]);
+    m = css_tm_of_list(&list, ref);
     css_transform_list_free(&list);
-    css_tm_origin_used(el, css_computed_transform_origin(el), origin);
+    css_tm_origin_offsets(el, css_computed_transform_origin(el), ref, origin);
+    origin[0] = css_px_add(origin[0], css_px(box[0]));
+    origin[1] = css_px_add(origin[1], css_px(box[1]));
     t = css_tm4_translation(origin[0], origin[1], origin[2]);
     m = css_tm4_multiply(&t, &m);
     t = css_tm4_translation(css_px_scale(origin[0], -1.0), css_px_scale(origin[1], -1.0),

@@ -11,8 +11,6 @@
 #include <lexbor/dom/interfaces/node.h>
 
 #include "check.h"
-#include "core/canvas/canvas_path.h"
-#include "core/canvas/svg_path_data.h"
 #include "core/css/css_color_scheme.h"
 #include "core/css/css_color.h"
 #include "core/css/css_paint.h"
@@ -28,6 +26,7 @@
 #include "core/paint/display_list.h"
 #include "core/paint/svg_paint.h"
 #include "core/paint/svg_paint_server.h"
+#include "core/svg/svg_geometry.h"
 #include "core/svg/svg_length.h"
 #include "core/svg/svg_uri_reference.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -115,201 +114,9 @@ static void sw_push(SvgWalk *w, const SvgFrame *f)
     w->v[w->n++] = *f;
 }
 
-static bool svg_name_is(lxb_dom_element_t *el, const char *name)
-{
-    size_t len = 0;
-    const lxb_char_t *t = lxb_dom_element_local_name(el, &len);
-
-    return t != NULL && len == strlen(name) && memcmp(t, name, len) == 0;
-}
-
 static bool svg_is_svg_element(lxb_dom_node_t *n)
 {
     return n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT && n->ns == LXB_NS_SVG;
-}
-
-/* The geometry attribute `name` of `el` in user units, or `dflt` when absent or in error (SVG 2 §4.2: an
-   attribute in error takes its initial value, 0 for every one read here). */
-static double svg_geometry(lxb_dom_element_t *el, const char *name, SvgAxis axis, const SvgFrame *f, double dflt)
-{
-    char *s = svg_attr(el, name);
-    double v;
-
-    if (s == NULL) return dflt;
-    if (!svg_length(el, s, axis, f->vw, f->vh, &v)) v = dflt;
-    free(s);
-    return v;
-}
-
-/* `width` or `height` of an element §6.6 gives them as presentation attributes on: the computed property, its
-   `auto` answered by `dflt_pct` percent of the viewport (SVG 2 §10.2: a rect's is 0; §5.6 and §8.8: a use's and
-   a nested svg's 100%). */
-static double svg_size(lxb_dom_element_t *el, const char *name, const SvgFrame *f, double dflt_pct)
-{
-    SvgAxis axis = name[0] == 'w' ? SVG_AXIS_X : SVG_AXIS_Y;
-    double basis = axis == SVG_AXIS_X ? f->vw : f->vh;
-    CssLength len;
-
-    /* `width` and `height` are length-valued rows, read through the length entry so a viewport-relative value
-       is resolved where its environment fact is carried.
-       Named residual: the answer is a double, so SVG geometry loses a viewport-relative length's domain here.
-       The next diff carries DisplayPx through svg_size and DisplayPath. Its absence shows as an SVG size that
-       forks on the viewport taking no arms. */
-    if (css_computed_length_is(el, name, CSS_KEYWORD_AUTO)) return dflt_pct / 100.0 * basis;
-    len = css_computed_length(el, name);
-    switch (len.kind) {
-    case CSS_LENGTH_ABSOLUTE:
-        return len.px.px;
-    case CSS_LENGTH_PERCENTAGE:
-    case CSS_LENGTH_CALCULATED:
-        /* A percentage of the SVG viewport's width or height. */
-        return css_length_resolve_pct(len, css_px(basis)).px;
-    case CSS_LENGTH_KEYWORD:
-        break;
-    }
-    DFAILF("the computed `%s` of an SVG element is a keyword other than `auto`, which its row does not admit", name);
-    return 0;
-}
-
-/* ---- the equivalent path ------------------------------------------------------------------------------- */
-
-/* HTML §4.12.5.1.6's ellipse from `a0` to `a1` as cubic Béziers of at most a quarter turn each, the control
-   distance 4/3·tan(Δ/4) along each end's tangent. The display list holds no arc (display_list_add_path). The
-   first point is the current point, where SVG 2 §B.2.4's conversion starts the arc. */
-static void svg_arc_cubics(RasterPath *p, double cx, double cy, double rx, double ry, double rot, double a0,
-                           double a1)
-{
-    double sweep = a1 - a0, cr = cos(rot), sr = sin(rot);
-    int pieces = (int)ceil(fabs(sweep) / (M_PI / 2) - 1e-12);
-
-    if (pieces < 1) pieces = 1;
-    for (int i = 0; i < pieces; i++) {
-        double t0 = a0 + sweep * i / pieces, t1 = a0 + sweep * (i + 1) / pieces;
-        double k = 4.0 / 3.0 * tan((t1 - t0) / 4);
-        double x0, y0, x3, y3;
-        double d0x = -rx * sin(t0) * cr - ry * cos(t0) * sr, d0y = -rx * sin(t0) * sr + ry * cos(t0) * cr;
-        double d1x = -rx * sin(t1) * cr - ry * cos(t1) * sr, d1y = -rx * sin(t1) * sr + ry * cos(t1) * cr;
-
-        canvas_path_ellipse_point(cx, cy, rx, ry, rot, t0, &x0, &y0);
-        canvas_path_ellipse_point(cx, cy, rx, ry, rot, t1, &x3, &y3);
-        raster_path_bezier_curve_to(p, x0 + k * d0x, y0 + k * d0y, x3 - k * d1x, y3 - k * d1y, x3, y3);
-    }
-}
-
-static void sp_move(void *u, double x, double y) { raster_path_move_to(u, x, y); }
-static void sp_line(void *u, double x, double y) { raster_path_line_to(u, x, y); }
-static void sp_quad(void *u, double cx, double cy, double x, double y)
-{
-    raster_path_quadratic_curve_to(u, cx, cy, x, y);
-}
-static void sp_cubic(void *u, double c1x, double c1y, double c2x, double c2y, double x, double y)
-{
-    raster_path_bezier_curve_to(u, c1x, c1y, c2x, c2y, x, y);
-}
-static void sp_ellipse(void *u, double cx, double cy, double rx, double ry, double rot, double a0, double a1,
-                       bool ccw)
-{
-    (void)ccw;   /* SVG 2 §B.2.4 hands the signed sweep as a1 − a0 */
-    svg_arc_cubics(u, cx, cy, rx, ry, rot, a0, a1);
-}
-static void sp_close(void *u) { raster_path_close_path(u); }
-
-/* SVG 2 §10.6 and §10.7: `points`' `[ <number>+ ]#`, an odd last coordinate dropped. */
-static void svg_points(RasterPath *p, const char *s, bool close)
-{
-    double xy[2];
-    int k = 0;
-    bool first = true;
-
-    while (*s) {
-        while (svg_wsp(*s) || *s == ',') s++;
-        if (*s == '\0' || !svg_number(&s, &xy[k])) break;
-        if (++k < 2) continue;
-        k = 0;
-        if (first) raster_path_move_to(p, xy[0], xy[1]);
-        else raster_path_line_to(p, xy[0], xy[1]);
-        first = false;
-    }
-    if (close && !first) raster_path_close_path(p);
-}
-
-/* `el`'s equivalent path (SVG 2 §9 "Paths" and §10 "Basic Shapes") into `p`, in its user units. False when the
-   shape is not rendered (a zero or negative size, or no path data). */
-static bool svg_equivalent_path(lxb_dom_element_t *el, const SvgFrame *f, RasterPath *p)
-{
-    static const SvgPathSink SINK = { sp_move, sp_line, sp_quad, sp_cubic, sp_ellipse, sp_close };
-
-    if (svg_name_is(el, "path")) {
-        /* Named residual: SVG 2 §9.3.2 makes `d` a property; the attribute is read, not the computed value. The
-           next diff maps the `d` presentation attribute and types the property; its absence shows as a `d`
-           declared in a style sheet not changing the shape. */
-        char *d = svg_attr(el, "d");
-
-        if (d == NULL) return false;
-        svg_path_data_walk(d, &SINK, p);
-        free(d);
-    } else if (svg_name_is(el, "rect")) {
-        double x = svg_geometry(el, "x", SVG_AXIS_X, f, 0), y = svg_geometry(el, "y", SVG_AXIS_Y, f, 0);
-        double w = svg_size(el, "width", f, 0), h = svg_size(el, "height", f, 0);
-        char *ra = svg_attr(el, "rx"), *rb = svg_attr(el, "ry");
-        double rx = 0, ry = 0;
-        bool hx = ra != NULL && svg_length(el, ra, SVG_AXIS_X, f->vw, f->vh, &rx) && rx >= 0;
-        bool hy = rb != NULL && svg_length(el, rb, SVG_AXIS_Y, f->vw, f->vh, &ry) && ry >= 0;
-
-        free(ra);
-        free(rb);
-        if (!(w > 0 && h > 0)) return false;
-        /* §10.2's used rx and ry: an auto one takes the other's value, then each is clamped to half its side */
-        if (!hx) rx = hy ? ry : 0;
-        if (!hy) ry = hx ? rx : 0;
-        if (rx > w / 2) rx = w / 2;
-        if (ry > h / 2) ry = h / 2;
-        raster_path_move_to(p, x + rx, y);
-        raster_path_line_to(p, x + w - rx, y);
-        if (rx > 0 && ry > 0) svg_arc_cubics(p, x + w - rx, y + ry, rx, ry, 0, -M_PI / 2, 0);
-        raster_path_line_to(p, x + w, y + h - ry);
-        if (rx > 0 && ry > 0) svg_arc_cubics(p, x + w - rx, y + h - ry, rx, ry, 0, 0, M_PI / 2);
-        raster_path_line_to(p, x + rx, y + h);
-        if (rx > 0 && ry > 0) svg_arc_cubics(p, x + rx, y + h - ry, rx, ry, 0, M_PI / 2, M_PI);
-        raster_path_line_to(p, x, y + ry);
-        if (rx > 0 && ry > 0) svg_arc_cubics(p, x + rx, y + ry, rx, ry, 0, M_PI, 3 * M_PI / 2);
-        raster_path_close_path(p);
-    } else if (svg_name_is(el, "circle") || svg_name_is(el, "ellipse")) {
-        double cx = svg_geometry(el, "cx", SVG_AXIS_X, f, 0), cy = svg_geometry(el, "cy", SVG_AXIS_Y, f, 0);
-        double rx, ry;
-
-        if (svg_name_is(el, "circle")) {
-            rx = ry = svg_geometry(el, "r", SVG_AXIS_OTHER, f, 0);
-        } else {
-            char *ra = svg_attr(el, "rx"), *rb = svg_attr(el, "ry");
-            bool hx = ra != NULL && svg_length(el, ra, SVG_AXIS_X, f->vw, f->vh, &rx) && rx >= 0;
-            bool hy = rb != NULL && svg_length(el, rb, SVG_AXIS_Y, f->vw, f->vh, &ry) && ry >= 0;
-
-            free(ra);
-            free(rb);
-            /* §10.4: an auto radius takes the other's value; both auto disables rendering */
-            if (!hx && !hy) return false;
-            if (!hx) rx = ry;
-            if (!hy) ry = rx;
-        }
-        if (!(rx > 0 && ry > 0)) return false;
-        /* §10.3: from the "3 o'clock" point, clockwise, four quarter arcs and a close */
-        raster_path_move_to(p, cx + rx, cy);
-        svg_arc_cubics(p, cx, cy, rx, ry, 0, 0, 2 * M_PI);
-        raster_path_close_path(p);
-    } else if (svg_name_is(el, "line")) {
-        raster_path_move_to(p, svg_geometry(el, "x1", SVG_AXIS_X, f, 0), svg_geometry(el, "y1", SVG_AXIS_Y, f, 0));
-        raster_path_line_to(p, svg_geometry(el, "x2", SVG_AXIS_X, f, 0), svg_geometry(el, "y2", SVG_AXIS_Y, f, 0));
-    } else {
-        bool polygon = svg_name_is(el, "polygon");
-        char *pts = svg_attr(el, "points");
-
-        DCHECK(polygon || svg_name_is(el, "polyline"), "svg_equivalent_path was asked of a non-shape element");
-        if (pts == NULL) return false;
-        svg_points(p, pts, polygon);
-        free(pts);
-    }
-    return p->n > 0;
 }
 
 /* ---- paint ----------------------------------------------------------------------------------------------- */
@@ -469,7 +276,7 @@ static void svg_shape(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame *f, SvgM
 
     if (!css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) return;
     raster_path_init(&p);
-    if (!svg_equivalent_path(el, f, &p)) {
+    if (!svg_geometry_equivalent_path(el, f->vw, f->vh, &p)) {
         raster_path_free(&p);
         return;
     }
@@ -517,30 +324,6 @@ static void svg_shape(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame *f, SvgM
 }
 
 /* ---- the walk -------------------------------------------------------------------------------------------- */
-
-/* SVG 2 §8.6 "The ‘viewBox’ attribute": four numbers separated by whitespace and/or a comma. False when absent or
-   in error (a negative size invalidates it). */
-static bool svg_viewbox(lxb_dom_element_t *el, double vb[4])
-{
-    char *s = svg_attr(el, "viewBox");
-    const char *p = s;
-    bool ok = s != NULL;
-
-    for (int i = 0; ok && i < 4; i++) {
-        while (svg_wsp(*p)) p++;
-        if (i > 0 && *p == ',') {
-            p++;
-            while (svg_wsp(*p)) p++;
-        }
-        ok = svg_number(&p, &vb[i]);
-    }
-    if (ok) {
-        while (svg_wsp(*p)) p++;
-        ok = *p == '\0' && vb[2] >= 0 && vb[3] >= 0;
-    }
-    free(s);
-    return ok;
-}
 
 /* SVG 2 §8.2 "Computing the equivalent transform of an SVG viewport" for an element at (ex, ey) of size ew × eh
    with `vb`, under its preserveAspectRatio (§8.7: `none | x(Min|Mid|Max)Y(Min|Mid|Max)` and `meet | slice`,
@@ -622,24 +405,6 @@ static bool svg_contains(lxb_dom_element_t *a, lxb_dom_element_t *b)
     return false;
 }
 
-/* SVG 2 §6.8 "User agent style sheet"'s never-rendered elements (`display: none !important`), the elements whose
-   rendering is a use element's alone (`symbol`), and the animation and descriptive elements, which render
-   nothing.
-   Named residual: the user agent style sheet's rule is applied here rather than in the cascade's UA origin; the
-   next diff adds SVG 2 §6.8's sheet to that origin; its absence shows as getComputedStyle answering `inline` for
-   the display of a `defs` element. */
-static bool svg_never_rendered(lxb_dom_element_t *el)
-{
-    static const char *const NAMES[] = { "defs", "clipPath", "mask", "marker", "pattern", "linearGradient",
-                                         "radialGradient", "desc", "title", "metadata", "script", "style",
-                                         "symbol", "animate", "animateMotion", "animateTransform", "set",
-                                         "mpath", "view", "filter", "stop", NULL };
-
-    for (const char *const *n = NAMES; *n != NULL; n++)
-        if (svg_name_is(el, *n)) return true;
-    return false;
-}
-
 /* SVG 2 §5.6 "Conditional processing": a `switch` renders its first direct child whose conditional processing
    attributes evaluate to true. `requiredExtensions` names no extension this user agent supports unless it is
    empty; `systemLanguage` is true when one of its comma-separated tags is the user's language `en` or begins with
@@ -668,15 +433,6 @@ static bool svg_conditions_true(lxb_dom_element_t *el)
     return ok;
 }
 
-static bool svg_is_shape(lxb_dom_element_t *el)
-{
-    static const char *const NAMES[] = { "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", NULL };
-
-    for (const char *const *n = NAMES; *n != NULL; n++)
-        if (svg_name_is(el, *n)) return true;
-    return false;
-}
-
 /* Pushes `el`'s element children for the walk, last first so the first is taken first (document order is SVG 2
    §5's painting order). */
 static void svg_push_children(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame *base)
@@ -703,16 +459,19 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
     CssTransformMatrix t;
     double opacity;
 
-    if (svg_never_rendered(el) && !(f.via_use && svg_name_is(el, "symbol"))) return;
+    if (svg_geometry_never_rendered(el) && !(f.via_use && svg_geometry_name_is(el, "symbol"))) return;
     display = css_computed_display(el);
     if (display.kind == CSS_DISPLAY_BOX && display.keyword == CSS_KEYWORD_NONE) return;
-    if (svg_name_is(el, "text") || svg_name_is(el, "image") || svg_name_is(el, "foreignObject")) {
+    if (svg_geometry_name_is(el, "text") || svg_geometry_name_is(el, "image") ||
+        svg_geometry_name_is(el, "foreignObject")) {
         DFAILF("SVG 2's `%s` element is not rendered. BUILD it: §11 \"Text\" over core/layout's text runs, §12.3 "
                "\"The ‘image’ element\" over core/image, §12.4 \"The ‘foreignObject’ element\" as a CSS box",
-               svg_name_is(el, "text") ? "text" : svg_name_is(el, "image") ? "image" : "foreignObject");
+               svg_geometry_name_is(el, "text")    ? "text"
+               : svg_geometry_name_is(el, "image") ? "image"
+                                                   : "foreignObject");
         return;
     }
-    t = css_transform_matrix_svg_local(el);
+    t = css_transform_matrix_svg_local(el, NULL, f.vw, f.vh);
     DCHECK(t.p.px == 0 && t.q.px == 0 && t.s.px == 1,
            "an SVG element's transform is projective; css-transforms-2's 3D functions on SVG elements are not "
            "flattened here. BUILD the flattening");
@@ -732,23 +491,24 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
         exit.exit = true;
         sw_push(w, &exit);
     }
-    if (svg_is_shape(el)) {
+    if (svg_geometry_is_shape(el)) {
         svg_shape(w, el, &f, m);
         return;
     }
     f.m = m;
-    if (svg_name_is(el, "g") || svg_name_is(el, "a")) {
+    if (svg_geometry_name_is(el, "g") || svg_geometry_name_is(el, "a")) {
         svg_push_children(w, el, &f);
-    } else if (svg_name_is(el, "switch")) {
+    } else if (svg_geometry_name_is(el, "switch")) {
         for (lxb_dom_node_t *n = lxb_dom_interface_node(el)->first_child; n != NULL; n = n->next) {
             if (!svg_is_svg_element(n) || !svg_conditions_true(lxb_dom_interface_element(n))) continue;
             f.el = lxb_dom_interface_element(n);
             sw_push(w, &f);
             break;
         }
-    } else if (svg_name_is(el, "use")) {
+    } else if (svg_geometry_name_is(el, "use")) {
         lxb_dom_element_t *target = svg_use_target(el);
-        double x = svg_geometry(el, "x", SVG_AXIS_X, &f, 0), y = svg_geometry(el, "y", SVG_AXIS_Y, &f, 0);
+        double x = svg_geometry_length(el, "x", SVG_AXIS_X, f.vw, f.vh, 0);
+        double y = svg_geometry_length(el, "y", SVG_AXIS_Y, f.vw, f.vh, 0);
 
         if (target == NULL || svg_contains(target, el) || svg_chain_has(w, f.chain, target)) return;
         f.m = sm_mul(f.m, sm_translate_scale(x, y, 1, 1));
@@ -759,10 +519,11 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
            "The use-element shadow tree" clones it into a shadow tree that inherits from the use element. The next
            diff builds that shadow tree; its absence shows as a referenced element taking its own ancestors' fill
            rather than the use element's. */
-        if (svg_name_is(target, "symbol")) {
-            double vb[4], uw = svg_size(el, "width", &f, 100), uh = svg_size(el, "height", &f, 100);
+        if (svg_geometry_name_is(target, "symbol")) {
+            double vb[4], uw = svg_geometry_size(el, "width", f.vw, f.vh, 100);
+            double uh = svg_geometry_size(el, "height", f.vw, f.vh, 100);
 
-            if (svg_viewbox(target, vb)) {
+            if (svg_geometry_viewbox(target, vb)) {
                 if (vb[2] == 0 || vb[3] == 0) return;
                 f.m = sm_mul(f.m, svg_viewport_transform(target, 0, 0, uw, uh, vb));
                 f.vw = vb[2];
@@ -775,9 +536,11 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
             return;
         }
         sw_push(w, &f);
-    } else if (svg_name_is(el, "svg")) {
-        double x = svg_geometry(el, "x", SVG_AXIS_X, &f, 0), y = svg_geometry(el, "y", SVG_AXIS_Y, &f, 0);
-        double vw = svg_size(el, "width", &f, 100), vh = svg_size(el, "height", &f, 100), vb[4];
+    } else if (svg_geometry_name_is(el, "svg")) {
+        double x = svg_geometry_length(el, "x", SVG_AXIS_X, f.vw, f.vh, 0);
+        double y = svg_geometry_length(el, "y", SVG_AXIS_Y, f.vw, f.vh, 0);
+        double vw = svg_geometry_size(el, "width", f.vw, f.vh, 100);
+        double vh = svg_geometry_size(el, "height", f.vw, f.vh, 100), vb[4];
 
         if (!(vw > 0 && vh > 0)) return;
         /* SVG 2 §8.8 "Establishing a new SVG viewport": the clip is the viewport's rectangle, intersected here as
@@ -794,7 +557,7 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
             DFAIL("a nested svg's viewport clip under a rotation or skew is not a client rectangle. BUILD a path "
                   "clip on the display list (css-masking-1 §5's clip path road)");
         }
-        if (svg_viewbox(el, vb)) {
+        if (svg_geometry_viewbox(el, vb)) {
             if (vb[2] == 0 || vb[3] == 0) return;
             f.m = sm_mul(f.m, svg_viewport_transform(el, x, y, vw, vh, vb));
             f.vw = vb[2];
@@ -816,7 +579,7 @@ size_t svg_paint_outermost(lxb_dom_element_t *el, const CssPx box[4], DisplayLis
     SvgFrame root;
     double vb[4];
 
-    DCHECK(el != NULL && out != NULL && svg_name_is(el, "svg") && lxb_dom_interface_node(el)->ns == LXB_NS_SVG,
+    DCHECK(el != NULL && out != NULL && svg_geometry_name_is(el, "svg") && lxb_dom_interface_node(el)->ns == LXB_NS_SVG,
            "svg_paint_outermost was handed something other than an svg element");
     memset(&root, 0, sizeof root);
     root.el = el;
@@ -825,7 +588,7 @@ size_t svg_paint_outermost(lxb_dom_element_t *el, const CssPx box[4], DisplayLis
     root.clip[1] = box[1].px;
     root.clip[2] = box[0].px + box[2].px;
     root.clip[3] = box[1].px + box[3].px;
-    if (svg_viewbox(el, vb)) {
+    if (svg_geometry_viewbox(el, vb)) {
         if (vb[2] == 0 || vb[3] == 0) return 0;   /* §8.6: "A value of zero disables rendering" */
         root.m = svg_viewport_transform(el, box[0].px, box[1].px, box[2].px, box[3].px, vb);
         root.vw = vb[2];

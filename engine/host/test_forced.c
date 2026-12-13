@@ -33660,6 +33660,13 @@ TF_UNIT void probes_svgtransformable(const char *js, Probe *tab, int *n) {
              "computed `0 0`");
     fold_row(&st_tt, &st_why, ST_IS("s", "50px_50px") && ST_IS("b", "10px_5px"),
              "css-transforms-1 §4: a CSS box's used transform-origin is not resolved against its border box");
+    fold_row(&st_tt, &st_why, ST_IS("c1", "10px_10px") && ST_IS("r2", "5px_10px") && ST_IS("r6", "10px_5px") &&
+             ST_IS("g1", "20px_10px"),
+             "css-transforms-1 §5: an SVG element's percentage transform-origin is not resolved against its object "
+             "bounding box");
+    fold_row(&st_tt, &st_why, ST_IS("r1", "50px_50px") && ST_IS("r4", "50px_40px"),
+             "css-transforms-1 §5: an SVG element's percentage transform-origin is not resolved against its "
+             "nearest viewport");
 #undef ST_IS
     const Probe rows[] = {
         { "svg-transformable-origin", st_tt, "/api/svgtransformable", SESS_EXPLORE, st_why },

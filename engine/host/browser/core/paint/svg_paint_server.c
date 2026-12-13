@@ -243,7 +243,10 @@ SvgPaintServerKind svg_paint_server_resolve(lxb_dom_element_t *el, const char *u
     if (a.transform != NULL) {
         /* gradientTransform is the `transform` presentation attribute of a gradient (SVG 2 §6.6), "post-multiplied
            to (i.e., inserted to the right of)" the bounding box units' matrix. */
-        CssTransformMatrix t = css_transform_matrix_svg_local(a.transform);
+        /* css-transforms-1 §5: "For the SVG linearGradient and radialGradient elements, the reference box gets
+           defined by the gradientUnits attribute", the unit square or the viewport. */
+        const double box[4] = { 0, 0, bw, bh };
+        CssTransformMatrix t = css_transform_matrix_svg_local(a.transform, box, bw, bh);
         double r[6];
 
         DCHECK(t.p.px == 0 && t.q.px == 0 && t.s.px == 1,
