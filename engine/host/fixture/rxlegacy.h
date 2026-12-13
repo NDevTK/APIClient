@@ -1,6 +1,7 @@
 /* THE RXLEGACY DOCUMENT: RegExp's legacy statics (proposal-regexp-legacy-features) as Chrome for Testing
    155.0.8059.84 answers them, which is where Chrome and the proposal differ on what a page observes: "" before
-   any match where the proposal throws, and a subclass's match read back where the proposal invalidates. The last
+   any match where the proposal throws, a subclass's match read back where the proposal invalidates, no receiver
+   check on any getter or on `input`'s setter, and a setter that ignores its value on every other static. The last
    row is per-world isolation: each arm of a fork matches its own regexp, waits on a reply, and reads RegExp.$1,
    which must be its own match in every world, since the statics are the realm's and every flow writes them.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
@@ -23,6 +24,14 @@ static const char HTML_RXLEGACY[] =
     "new RxSub('c(d)').exec('cd');"
     "var rxS; try { rxS = RegExp.$1; } catch (e) { rxS = 'throws-' + e.name; }"
     "fetch('/api/rx-subclass?v=' + rxS);"
+    "/x(a)(b)y/.exec('-xaby-');"
+    "var rxD = Object.getOwnPropertyDescriptor(RegExp, '$1');"
+    "var rxW = (function () { 'use strict'; RegExp.$1 = 'Z'; RegExp.lastMatch = 'Z'; return RegExp.$1 + RegExp.lastMatch; })();"
+    "fetch('/api/rx-setter?v=' + typeof rxD.set + '-' + rxD.set.name.replace(' ', '_') + '-' + rxD.set.length + '-' + rxW);"
+    "var rxI = Object.getOwnPropertyDescriptor(RegExp, 'input');"
+    "var rxR = rxD.get.call({}) + rxD.get.call(RxSub) + rxD.get.call(1);"
+    "rxI.set.call({}, 'O'); rxR += RegExp.input; rxI.set.call(RxSub, 7); rxR += RegExp.$_;"
+    "fetch('/api/rx-recv?v=' + rxR);"
     "(async function () {"
     "  var m = location.hash === '#rxq' ? /q(r)/.exec('qr') : /s(t)/.exec('st');"
     "  await fetch('/api/rx-wait');"

@@ -32205,6 +32205,10 @@ TF_UNIT void probes_rxlegacy(const char *js, Probe *tab, int *n) {
         { "rx-exec", "/api/rx-exec", "b-ab-xab", "a match did not update RegExp.$1, lastMatch and input" },
         { "rx-input", "/api/rx-input", "set-set", "RegExp.input's setter did not write the slot $_ reads" },
         { "rx-subclass", "/api/rx-subclass", "d", "a RegExp subclass's match was not read back through RegExp.$1" },
+        { "rx-setter", "/api/rx-setter", "function-set_$1-1-axaby",
+          "RegExp.$1 has no setter named \"set $1\" of length 1, or a strict write to $1 or lastMatch threw or wrote" },
+        { "rx-recv", "/api/rx-recv", "aaaO7",
+          "a legacy static's getter or input's setter checked its receiver, which Chrome 155 does not" },
     };
     Probe rows[COUNTOF(want) + 1];
     const char *i_why = NULL; int i_tt = 1;

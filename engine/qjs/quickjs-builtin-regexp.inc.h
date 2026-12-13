@@ -3215,11 +3215,21 @@ static JSValue js_re_split_fini(JSContext *ctx, void *st, bool take_result)
    The proposal's `empty`, a TypeError, is never held: Chrome 155 answers "" before any match, so the store
    starts with every slot "" (js_regexp_legacy_store_new). The read is the store's own data property, on an
    object with no prototype, so it reaches no page code. */
+/* Each static's getter answers its realm's slot whatever the receiver: Chrome 155 reads the store for a subclass,
+   a plain object, a number and undefined alike, where the proposal's GetLegacyRegExpStaticProperty step 2 throws
+   for any receiver but %RegExp%. */
 static JSValue js_regexp_get_legacy_magic(JSContext *ctx, JSValueConst this_val, int slot)
 {
-    if (!js_same_value(ctx, this_val, ctx->regexp_ctor))
-        return JS_ThrowTypeError(ctx, "RegExp legacy static properties are only readable on %%RegExp%% itself");
+    (void)this_val;
     return JS_GetPropertyUint32(ctx, ctx->regexp_legacy, (uint32_t)slot);
+}
+
+/* The setter of every static but `input` and `$_`: Chrome 155 gives each one a setter ("set $1", length 1) that
+   ignores its receiver and its value, coercing nothing, where the proposal defines none. */
+static JSValue js_regexp_set_legacy_ignored(JSContext *ctx, JSValueConst this_val, JSValueConst val, int slot)
+{
+    (void)ctx; (void)this_val; (void)val; (void)slot;
+    return JS_UNDEFINED;
 }
 
 /* The realm's legacy store, every slot "": a null-prototype object no script can reach, created with the
@@ -3250,8 +3260,8 @@ static JSValue js_regexp_get_input(JSContext *ctx, JSValueConst this_val)
    section number for these: regexp-legacy-features is not in the published edition, so the algorithm is named
    and its steps are the proposal's own (see B64OP_STAGES). */
 #define RESETIN_STAGES(X) \
-    X(RESETIN_ENTRY,    "proposal-regexp-legacy-features `set RegExp.input` step 1 (the receiver must be " \
-                        "%RegExp% itself)") \
+    X(RESETIN_ENTRY,    "proposal-regexp-legacy-features `set RegExp.input`, whose step 1 receiver check Chrome " \
+                        "155 does not make: any receiver writes the realm's slot") \
     X(RESETIN_TOSTRING, "proposal-regexp-legacy-features `set RegExp.input` step 2 (the value is ToString'd " \
                         "before it is stored)")
 enum { RESETIN_STAGES(JS_STEP_STAGE_ENUM) };
@@ -3267,11 +3277,6 @@ static int js_regexp_set_input_step(JSContext *ctx, void *st, JSValue cb_result,
         s->hdr.stage = RESETIN_TOSTRING;
         s->result = JS_UNDEFINED;
         s->str = JS_UNDEFINED;
-        if (!js_same_value(ctx, s->hdr.this_val, ctx->regexp_ctor)) {
-            JS_FreeValue(ctx, cb_result);
-            JS_ThrowTypeError(ctx, "RegExp legacy static properties are only writable on %%RegExp%% itself");
-            return -1;
-        }
     }
     r = step_tostring_run(ctx, &s->hdr, step_arg(&s->hdr, 0), cb_result, &s->str, out_cb, out_argc);
     if (r) return r < 0 ? -1 : r;
@@ -3297,30 +3302,32 @@ static JSValue js_regexp_set_input_fini(JSContext *ctx, void *st, bool take_resu
     return r;
 }
 
+#define RE_LEGACY_DEF(name, slot) \
+    JS_CGETSET_MAGIC_DEF(name, js_regexp_get_legacy_magic, js_regexp_set_legacy_ignored, slot)
 static const JSCFunctionListEntry js_regexp_funcs[] = {
     JS_CFUNC_DEF("escape", 1, js_regexp_escape ),
     JS_CGETSET_DEF("[Symbol.species]", js_get_this, NULL ),
-    /* proposal-regexp-legacy-features. Both spellings of each are the SAME pair of accessor functions in every
-       engine that ships this, and the aliases are what real bundles actually use. */
+    /* proposal-regexp-legacy-features, as Chrome 155 shapes it: each spelling has its own accessor pair, named for
+       that spelling ("get $_", "set $&"), and the aliases are what real bundles use. */
     JS_CGETSET_STEP_DEF("input", js_regexp_get_input, STEPDEF_REGEXP_SET_INPUT ),
     JS_CGETSET_STEP_DEF("$_", js_regexp_get_input, STEPDEF_REGEXP_SET_INPUT ),
-    JS_CGETSET_MAGIC_DEF("lastMatch", js_regexp_get_legacy_magic, NULL, RE_LEGACY_LAST_MATCH ),
-    JS_CGETSET_MAGIC_DEF("$&", js_regexp_get_legacy_magic, NULL, RE_LEGACY_LAST_MATCH ),
-    JS_CGETSET_MAGIC_DEF("lastParen", js_regexp_get_legacy_magic, NULL, RE_LEGACY_LAST_PAREN ),
-    JS_CGETSET_MAGIC_DEF("$+", js_regexp_get_legacy_magic, NULL, RE_LEGACY_LAST_PAREN ),
-    JS_CGETSET_MAGIC_DEF("leftContext", js_regexp_get_legacy_magic, NULL, RE_LEGACY_LEFT_CONTEXT ),
-    JS_CGETSET_MAGIC_DEF("$`", js_regexp_get_legacy_magic, NULL, RE_LEGACY_LEFT_CONTEXT ),
-    JS_CGETSET_MAGIC_DEF("rightContext", js_regexp_get_legacy_magic, NULL, RE_LEGACY_RIGHT_CONTEXT ),
-    JS_CGETSET_MAGIC_DEF("$'", js_regexp_get_legacy_magic, NULL, RE_LEGACY_RIGHT_CONTEXT ),
-    JS_CGETSET_MAGIC_DEF("$1", js_regexp_get_legacy_magic, NULL, RE_LEGACY_PAREN1 + 0 ),
-    JS_CGETSET_MAGIC_DEF("$2", js_regexp_get_legacy_magic, NULL, RE_LEGACY_PAREN1 + 1 ),
-    JS_CGETSET_MAGIC_DEF("$3", js_regexp_get_legacy_magic, NULL, RE_LEGACY_PAREN1 + 2 ),
-    JS_CGETSET_MAGIC_DEF("$4", js_regexp_get_legacy_magic, NULL, RE_LEGACY_PAREN1 + 3 ),
-    JS_CGETSET_MAGIC_DEF("$5", js_regexp_get_legacy_magic, NULL, RE_LEGACY_PAREN1 + 4 ),
-    JS_CGETSET_MAGIC_DEF("$6", js_regexp_get_legacy_magic, NULL, RE_LEGACY_PAREN1 + 5 ),
-    JS_CGETSET_MAGIC_DEF("$7", js_regexp_get_legacy_magic, NULL, RE_LEGACY_PAREN1 + 6 ),
-    JS_CGETSET_MAGIC_DEF("$8", js_regexp_get_legacy_magic, NULL, RE_LEGACY_PAREN1 + 7 ),
-    JS_CGETSET_MAGIC_DEF("$9", js_regexp_get_legacy_magic, NULL, RE_LEGACY_PAREN1 + 8 ),
+    RE_LEGACY_DEF("lastMatch", RE_LEGACY_LAST_MATCH),
+    RE_LEGACY_DEF("$&", RE_LEGACY_LAST_MATCH),
+    RE_LEGACY_DEF("lastParen", RE_LEGACY_LAST_PAREN),
+    RE_LEGACY_DEF("$+", RE_LEGACY_LAST_PAREN),
+    RE_LEGACY_DEF("leftContext", RE_LEGACY_LEFT_CONTEXT),
+    RE_LEGACY_DEF("$`", RE_LEGACY_LEFT_CONTEXT),
+    RE_LEGACY_DEF("rightContext", RE_LEGACY_RIGHT_CONTEXT),
+    RE_LEGACY_DEF("$'", RE_LEGACY_RIGHT_CONTEXT),
+    RE_LEGACY_DEF("$1", RE_LEGACY_PAREN1 + 0),
+    RE_LEGACY_DEF("$2", RE_LEGACY_PAREN1 + 1),
+    RE_LEGACY_DEF("$3", RE_LEGACY_PAREN1 + 2),
+    RE_LEGACY_DEF("$4", RE_LEGACY_PAREN1 + 3),
+    RE_LEGACY_DEF("$5", RE_LEGACY_PAREN1 + 4),
+    RE_LEGACY_DEF("$6", RE_LEGACY_PAREN1 + 5),
+    RE_LEGACY_DEF("$7", RE_LEGACY_PAREN1 + 6),
+    RE_LEGACY_DEF("$8", RE_LEGACY_PAREN1 + 7),
+    RE_LEGACY_DEF("$9", RE_LEGACY_PAREN1 + 8),
 };
 
 static const JSCFunctionListEntry js_regexp_proto_funcs[] = {
