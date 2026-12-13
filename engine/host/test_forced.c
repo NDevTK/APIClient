@@ -4411,6 +4411,9 @@ TF_DOCS[] = {
     { "forkenumq", HTML_FORKENUMQ },
     { "cowkeyorder", HTML_COWKEYORDER },
     { "domundo", HTML_DOMUNDO },
+    /* the same document at the smallest RAM share: its worlds' heads, the created element's attribute still on
+       it, are written and read back */
+    { "domundosale", HTML_DOMUNDO, OPENER_POLICY_UNSAFE_NONE, 1 },
     /* the same document at the smallest RAM share, so its worlds are sold and rebuilt from their written heads:
        the round trip this fixture can force in place of a cold park (fixture/cowkeyorder.h) */
     { "cowkeyordersale", HTML_COWKEYORDERSALE, OPENER_POLICY_UNSAFE_NONE, 1 },
