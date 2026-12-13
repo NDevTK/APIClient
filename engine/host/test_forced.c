@@ -1357,6 +1357,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/forkenum", "application/json", "{\"a\":1,\"b\":2,\"c\":3}" },
     /* HTML_FORKENUMQ's record: three members the document enumerates once, with no branch in the loop body. */
     { "https://x.test/api/forkenumq", "application/json", "{\"a\":1,\"b\":2,\"c\":3}" },
+    /* HTML_COWKEYORDER's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
+    { "https://x.test/api/cowkeyorder", "application/json", "{\"v\":1}" },
     /* HTML_LOCHASHSET's record: a member the document assigns to `location.hash`. */
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_LOCHASHBAIL's record: a member the document assigns to `location.hash`. */
@@ -3277,6 +3279,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inslotrec.h"
 #include "fixture/forkenum.h"
 #include "fixture/forkenumq.h"
+#include "fixture/cowkeyorder.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -4402,6 +4405,7 @@ TF_DOCS[] = {
     { "inslotrec", HTML_INSLOTREC },
     { "forkenum", HTML_FORKENUM },
     { "forkenumq", HTML_FORKENUMQ },
+    { "cowkeyorder", HTML_COWKEYORDER },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -36210,6 +36214,46 @@ TF_UNIT void probes_forkenumq(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 1);
 }
 
+/* How many of `url`'s `pname` values are none of the `n` strings in `allowed`; *nvals receives the number read. */
+static int param_values_outside(const char *js, const char *url, const char *pname, const char *const *allowed,
+                                int n, int *nvals) {
+    EmittedRec r[EMITTED_REC_MAX];
+    const char *v, *b;
+    size_t len;
+    int cnt, i, k, out = 0;
+
+    *nvals = 0;
+    cnt = emitted_records(js, url, r, EMITTED_REC_MAX);
+    for (i = 0; i < cnt; i++)
+        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &len)) != NULL; ) {
+            int hit = 0;
+
+            (*nvals)++;
+            for (k = 0; k < n && !hit; k++)
+                hit = strlen(allowed[k]) == len && memcmp(allowed[k], b, len) == 0;
+            out += !hit;
+        }
+    return out;
+}
+
+/* The row of the `cowkeyorder` document (fixture/cowkeyorder.h): each world reads each shared object's keys in
+   the order its own writes created them, whichever world the scheduler ran in between. */
+TF_UNIT void probes_cowkeyorder(const char *js, Probe *tab, int *n) {
+    static const char *const url = "/api/cowkeyorder-k";
+    static const char *const pn[3] = { "o", "q", "r" };
+    static const char *const ok[3][2] = { { "a-b", "b" }, { "x", "x-y-z" }, { "a-b", "b-c-a" } };
+    const char *why = NULL;
+    int tt = 1, i, nv, outside = 0;
+    Probe rows[1];
+
+    for (i = 0; i < 3; i++) outside += param_values_outside(js, url, pn[i], ok[i], 2, &nv);
+    fold_row(&tt, &why, param_value_is(js, url, "o", "a-b") && param_value_is(js, url, "o", "b"),
+             "NOT REACHED: the two worlds did not both read o");
+    fold_row(&tt, &why, outside == 0, "a world read a shared object's keys in an order its own writes did not make");
+    rows[0] = (Probe){ "cowkeyorder", tt, url, SESS_EXPLORE, why };
+    probes_append(tab, n, rows, 1);
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -42953,6 +42997,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_inslotrec);
     PROBES_DOC(probes_forkenum);
     PROBES_DOC(probes_forkenumq);
+    PROBES_DOC(probes_cowkeyorder);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);
