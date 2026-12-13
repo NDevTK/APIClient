@@ -95,7 +95,8 @@ Each step is its own commits, each with its readings.
 2. The TLS client:
    - the TLS 1.3 key schedule (RFC 8448 vectors), the record layer and the TLS 1.3 handshake;
    - TLS 1.2: ECDHE AEAD, ECDHE CBC, static RSA, False Start and renegotiation.
-3. Verification (docs/net-stack-verify-design.md §3, its own steps 1 to 8).
+3. Verification's core: docs/net-stack-verify-design.md §3, its steps 1 to 5 (the pki/ port, CertVerifyProc
+   and the Chrome Root Store with its constraints).
 4. The TLS socket over a transport: SSLClientSocketImpl's Connect, ReadIfReady and Write through
    SocketBIOAdapter, with //net's error mapping.
 5. The network process's sends through that socket, over the connection the zone hands it, and HTTP/1.1
@@ -107,14 +108,20 @@ Each step is its own commits, each with its readings.
    - quiche's HPACK policy;
    - wire_native reads 0 differences.
 7. Tickets and resumption as zone state (§3): the protocol gains the session fields.
-8. **The switch commit**, once G1 to G4 hold (§5):
+8. Verification's remaining inputs, which G2 needs:
+   - the platform trust anchors (docs/net-stack-platform-trust-design.md §2.4);
+   - CT: the SCT parse, MultiLogCTVerifier over Chrome's log list, ChromeCTPolicyEnforcer and the
+     RequireCTDelegate (verify design step 6);
+   - the component CRLSet, stapled OCSP and AIA through the zone (step 7);
+   - MTC (step 8).
+9. **The switch commit**, once G1 to G4 hold (§5):
    - the network process runs net_stack;
    - curl-impersonate, its BoringSSL, the curl build and patch steps, `--curl-env`, the object-store pins
      and every curl-shaped residual are deleted;
    - the chrome_root_store PEM bundle goes with them;
    - the commit asserts that every WantCertificateVerify is answered by the verifier's result;
    - Linux wire readings read 0 differences against Chrome.
-9. QUIC, HTTP/3 and Alt-Svc on the quinn-proto fork, with the QUIC transport parameters measured against
+10. QUIC, HTTP/3 and Alt-Svc on the quinn-proto fork, with the QUIC transport parameters measured against
    Chrome.
 
 ## 5. Gates for the switch commit

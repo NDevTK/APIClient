@@ -32,7 +32,7 @@ Base: origin/main 5ae51dc84. How each claim was obtained:
   - the sent intermediates (CertIssuerSourceStatic);
   - under kVerifyQWACs, the EUTL store;
   - AIA (CertIssuerSourceAia), unless VERIFY_DISABLE_NETWORK_FETCHES.
-- The trust store is CertVerifyProcTrustStore over SystemTrustStore. For Chrome on Linux, Windows and macOS this is the Chrome Root Store plus locally trusted roots. The local roots are none in this product.
+- The trust store is CertVerifyProcTrustStore over SystemTrustStore. For Chrome on Linux, Windows and macOS this is the Chrome Root Store plus locally trusted roots. The locally trusted roots are the platform's, read as docs/net-stack-platform-trust-design.md designs.
 - KeyPurpose::SERVER_AUTH.
 - user_initial_policy_set is {anyPolicy}, or the EV policy OIDs on the EV attempt. InitialExplicitPolicy, InitialPolicyMappingInhibit and InitialAnyPolicyInhibit are all false.
 - kPathBuilderIterationLimit = 20 (SetIterationLimit).
