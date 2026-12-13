@@ -1,7 +1,8 @@
 //! quiche/http2/hpack/decoder/hpack_decoder_string_buffer_test.cc at 0b2bc13f, case for case. Each data call is
 //! handed the input that holds it, here the test's own string, and so is each read. The identity rows check
-//! that an unbuffered string is the input's own bytes and a buffered one a copy. A negative control checks
-//! that data from outside the input it is handed with is refused.
+//! that an unbuffered string is the input's own bytes and a buffered one a copy. Negative controls check that
+//! data from outside the input it is handed with, and a read of an unbuffered string against another input, are
+//! refused.
 
 use super::hpack_decoder_string_buffer::{Backing, HpackDecoderStringBuffer, State};
 use crate::quiche::http2::test_tools::verify_macros::{
@@ -212,4 +213,20 @@ fn data_outside_its_input_is_refused() {
         buf.on_data(&data, &other)
     });
     assert!(refused.is_err());
+}
+
+/// Negative control: an unbuffered string read against an input other than the one that delivered it is refused
+/// in a debug build, though that input has the same length and holds the range; read against its own input, the
+/// same read succeeds.
+#[test]
+fn unbuffered_read_against_another_input_is_refused() {
+    let data = b"some text.".to_vec();
+    let other = b"other text".to_vec();
+    let mut buf = HpackDecoderStringBuffer::default();
+    buf.on_start(false, data.len());
+    assert!(buf.on_data(&data, &data));
+    assert!(buf.on_end());
+    assert_eq!(buf.str(&data), b"some text.");
+    let refused = std::panic::catch_unwind(move || buf.str(&other).to_vec());
+    assert_eq!(refused.is_err(), cfg!(debug_assertions));
 }

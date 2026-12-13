@@ -1,5 +1,5 @@
 //! quiche/http2/hpack/decoder/hpack_block_decoder.cc at 0b2bc13f: decodes the entries of an HPACK block (RFC 7541
-//! §3.2 Header Block Decoding), fragment by fragment, reporting each to an HpackEntryDecoderListener. Tables and
+//! §3 Header Block Decoding), fragment by fragment, reporting each to an HpackEntryDecoderListener. Tables and
 //! string decoding are its listener's job.
 //!
 //! The listener is borrowed by each call to `decode`, where quiche's decoder keeps a pointer to it.

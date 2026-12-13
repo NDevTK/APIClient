@@ -28,8 +28,9 @@ pub enum Backing {
 
 pub struct HpackDecoderStringBuffer {
     buffer: Vec<u8>,
-    /// An unbuffered string's range in the input that holds it.
+    /// An unbuffered string's range in the input that holds it, and that input's address.
     value: Range<usize>,
+    input_base: usize,
     decoder: HpackHuffmanDecoder,
     remaining_len: usize,
     is_huffman_encoded: bool,
@@ -42,6 +43,7 @@ impl Default for HpackDecoderStringBuffer {
         Self {
             buffer: Vec::new(),
             value: 0..0,
+            input_base: 0,
             decoder: HpackHuffmanDecoder::default(),
             remaining_len: 0,
             is_huffman_encoded: false,
@@ -104,6 +106,7 @@ impl HpackDecoderStringBuffer {
             // The first data: a whole string stays in the input, a part is buffered.
             if self.remaining_len == 0 {
                 self.value = range_in(data, input);
+                self.input_base = input.as_ptr() as usize;
                 self.backing = Backing::Unbuffered;
                 return true;
             }
@@ -137,7 +140,8 @@ impl HpackDecoderStringBuffer {
     pub fn buffer_string_if_unbuffered(&mut self, input: &[u8]) {
         if self.state != State::Reset && self.backing == Backing::Unbuffered {
             self.buffer.clear();
-            self.buffer.extend_from_slice(&input[self.value.clone()]);
+            let s = self.unbuffered(input);
+            self.buffer.extend_from_slice(s);
             self.backing = Backing::Buffered;
         }
     }
@@ -159,7 +163,7 @@ impl HpackDecoderStringBuffer {
         debug_assert_eq!(self.state, State::Complete);
         match self.backing {
             Backing::Buffered => &self.buffer,
-            Backing::Unbuffered => &input[self.value.clone()],
+            Backing::Unbuffered => self.unbuffered(input),
             // A plain empty string.
             Backing::Reset => b"",
         }
@@ -191,9 +195,18 @@ impl HpackDecoderStringBuffer {
     fn str_unchecked<'s>(&'s self, input: &'s [u8]) -> &'s [u8] {
         match self.backing {
             Backing::Buffered => &self.buffer,
-            Backing::Unbuffered => &input[self.value.clone()],
+            Backing::Unbuffered => self.unbuffered(input),
             Backing::Reset => b"",
         }
+    }
+
+    fn unbuffered<'s>(&self, input: &'s [u8]) -> &'s [u8] {
+        debug_assert_eq!(
+            self.input_base,
+            input.as_ptr() as usize,
+            "an unbuffered string is read against the input that holds it"
+        );
+        &input[self.value.clone()]
     }
 
     pub fn state_for_testing(&self) -> State {
