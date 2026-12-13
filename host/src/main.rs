@@ -21,6 +21,7 @@ mod chrome_document;
 mod confirmation;
 mod egress_list;
 mod environment;
+mod error_page;
 mod fetch;
 mod grant_store;
 mod level1;

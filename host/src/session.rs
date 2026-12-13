@@ -1530,7 +1530,12 @@ impl Session {
             .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
         // HTML §7.3.1.2's create a fresh top-level traversable: a null opener, so a new browsing context group.
         let group = self.reg.new_group(role);
-        let cluster = self.reg.agent_cluster_key(group, &url, oac);
+        // An opaque origin's cluster is its own (HTML §8.1.2.2, keyed by origin), as registry.rs's opaque_origin
+        // keys one.
+        let cluster = match &seated.record.origin {
+            Origin::Opaque(_) => AgentClusterKey::Origin(serialized_origin(&seated.record.origin)),
+            Origin::Tuple { .. } => self.reg.agent_cluster_key(group, &url, oac),
+        };
         self.reg
             .add_instance(id, group, cluster, seated.record.origin.clone());
         let stamp = stamp_of(&seated.record.origin);
@@ -2624,9 +2629,10 @@ impl Session {
     /// store holding the zone's document-visible view for that URL (main.c's qjs_receive_cookies). A top-level
     /// document a person names has the facts engine/top_level_facts.mjs states for one: nothing inherited, no
     /// parent, opener or container, the empty creation sandboxing flag set, no peer reference, and the arrival
-    /// `observed,undriven,unpinned`. The seed's own load failing ends the session with no result, since there is
-    /// no document. A navigation of the window's traversable that a later one superseded seats nothing (HTML
-    /// §7.4.2.5 Aborting navigation); the ongoing one's document becomes the traversable's active one first.
+    /// `observed,undriven,unpinned`. Under a window a failed load commits the error document instead
+    /// (seat_error_document); with no window the session ends with no result, since there is no document. A
+    /// navigation of the window's traversable that a later one superseded seats nothing (HTML §7.4.2.5 Aborting
+    /// navigation); the ongoing one's document becomes the traversable's active one first.
     fn seat_seed(
         &mut self,
         seed: &str,
@@ -2646,10 +2652,16 @@ impl Session {
                 return Ok(());
             }
         }
-        let doc = pay::seed_document(seed, outcome).unwrap_or_else(|why| {
-            eprintln!("[host] the session ended: {why}");
-            std::process::exit(1);
-        });
+        let doc = match pay::seed_document(seed, outcome) {
+            Ok(doc) => doc,
+            Err(why) if self.view.is_some() => {
+                return self.seat_error_document(seed, navigation, &why);
+            }
+            Err(why) => {
+                eprintln!("[host] the session ended: {why}");
+                std::process::exit(1);
+            }
+        };
         if let Some(id) = navigation {
             let v = self.view.as_mut().expect("tested above");
             v.committed(id, &doc.url);
@@ -2682,6 +2694,54 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// The person's navigation of `address` whose load failed with `why`: HTML §7.4.5 populates its entry with the
+    /// error document (error_page.rs), a new opaque origin's, which commits as any document does, so the left
+    /// document unloads and the omnibox shows the address. It is the person's alone: there is no page for a
+    /// solving instance to re-execute.
+    fn seat_error_document(
+        &mut self,
+        address: &str,
+        navigation: Option<NavigationId>,
+        why: &str,
+    ) -> Result<(), EngineFailure> {
+        eprintln!(
+            "[host] @ERRORDOCUMENT {}",
+            serde_json::json!({"url": address, "why": why})
+        );
+        let v = self
+            .view
+            .as_mut()
+            .expect("an error document is seated under a window");
+        if let Some(id) = navigation {
+            v.committed(id, address);
+        }
+        let record = DocumentRecord {
+            name: pay::PERSON_ROOT_NAME.to_owned(),
+            url: address.to_owned(),
+            origin: self.reg.opaque_origin().0,
+            record: DocRecord {
+                reach: Reach::Observed,
+                driven: false,
+                pinned: false,
+            },
+        };
+        // The engine derives the document's origin and flags from its response, so the response states what
+        // §7.5.7 makes true of this document: CSP's `sandbox` directive sets the sandboxed origin flag (a new
+        // opaque origin, the zone's record's) and the sandboxed scripts flag (no script runs).
+        let (name, value) = (b"Content-Security-Policy".to_vec(), b"sandbox".to_vec());
+        let header_block = [&name[..], b": ", &value[..]].concat();
+        let doc = pay::SeedDocument {
+            url: address.to_owned(),
+            status: 200,
+            computed_type: "text/html".to_owned(),
+            headers: vec![(name, value)],
+            header_block,
+            body: crate::error_page::document(address, why),
+            record: record.clone(),
+        };
+        self.seat_root(&doc, record, Role::Person)
     }
 
     /// The person's act `n` the person's instance `i` stated, relayed to the solving instance re-executing its
@@ -2796,10 +2856,9 @@ impl Session {
             doc.headers.iter().map(|(n, v)| (&n[..], &v[..])),
             &record.origin,
         );
+        // A top-level document's top-level site is its own origin's (an error document's is opaque).
         let seated = Seated {
-            top_level_site: site_of_url(
-                &Url::parse(&doc.url).expect("the zone's response URL is a URL"),
-            ),
+            top_level_site: site_of_origin(&record.origin),
             record,
             sandbox: 0,
             navigable: Navigable::TopLevel(None),
@@ -2833,7 +2892,12 @@ impl Session {
             b"N",
             b"none",
         );
-        let cookies = self.zone.document_view_pairs(&doc.url, true);
+        // An opaque origin's document reads no cookie: HTML §3.1.4 Resource metadata management's cookie getter
+        // throws a "SecurityError" DOMException for it.
+        let cookies = match record.origin {
+            Origin::Opaque(_) => String::new(),
+            Origin::Tuple { .. } => self.zone.document_view_pairs(&doc.url, true),
+        };
         let digest = self.digest.clone();
         let (reporter, known) = self.reporter(&doc.record.origin);
         learn(process, &known)?;
