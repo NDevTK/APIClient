@@ -230,6 +230,14 @@ int source_cut_ask(const char *const *srcs, int n) {
        replay builds its first call (flow.h's `orphan_want`, `orphan_claim_at`): the prefix it replays is the
        page's own run, which read here with a cut, so it reads with one too. */
     if (!f || f->cand_src || f->standby_of || (f->orphan && !(f->orphan_want && f->orphan_claim_at == 0))) return 0;
+    /* A rebuilt member below its parked coordinate re-executes reads its recording made: one the recording cut is
+       covered by the cut the stub kept (source_cut_flow_cold), and one it read without a cut is read so again. A
+       standby minted here would be an arm off the prefix, which only the recording's own decisions make. */
+    if (flow_in_prefix(f)) {
+        DCHECK(f->cut_due_n == 0, "a rebuilt member below its parked coordinate stands parked for a cut — its sale "
+                                  "dropped the ask and its replay asks none");
+        return 0;
+    }
     /* A flow running another agent too resumes whichever agent the scheduler selects first, so a park for the
        window agent's read is not the next thing it does: it reads without a cut. */
     if (f->n_agents > 1) return 0;
@@ -326,15 +334,11 @@ static void cut_free(SourceCut *c) {
 void source_cut_flow_cold(Flow *f) {
     DCHECK(f->standby_of == NULL, "a held snapshot was sold — a standby is shed, never sold");
     strv_free(&f->cut_due, &f->cut_due_n);
-    for (int i = 0; i < f->cuts_n; i++) source_cut_drop(f->cuts[i]);
-    free(f->cuts);
-    f->cuts = NULL;
-    f->cuts_n = 0;
 }
 
 void source_cut_flow_rebuild(Flow *f) {
-    DCHECK(f->standby_of == NULL && f->cuts_n == 0 && f->cut_due_n == 0,
-           "a rebuilt stub holds a snapshot's place or a reference its sale gave back (source_cut_flow_cold)");
+    DCHECK(f->standby_of == NULL && f->cut_due_n == 0,
+           "a rebuilt stub holds a snapshot's place or an ask its sale dropped (source_cut_flow_cold)");
     strv_free(&f->src_read, &f->src_read_n);
 }
 

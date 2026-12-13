@@ -4227,9 +4227,9 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
     DCHECK(flow_park_reads_unchanged(f),
            "a field a park record reads changed when the flow's bulk was released — flow_release_bulk freed "
            "something a stub keeps, so move that release out of the bulk");
-    /* What a replay re-derives and no collection frees (the bulk release gave back the rest). The references on
-       the history's snapshots go so a standby nothing else names can be shed; the delivery log and an open hold
-       stay, since a replay delivers by them. A written stub keeps them, since its restore runs no replay. */
+    /* What a replay re-derives and no collection frees (the bulk release gave back the rest): an unwritten stub's
+       outstanding cut ask. The references on the history's cuts, the delivery log and an open hold stay, since a
+       replay reads and delivers by them; a written stub keeps its ask too, since its restore runs no replay. */
     /* A composition's searches leave residency as the bytes that resume them.
        Named residual. Not covered: those bytes stay in this process when the stub's own bytes move to the disk
        tier. Next diff builds: them written into the stub's bytes and spilled with it. Absence shows as: a composing
