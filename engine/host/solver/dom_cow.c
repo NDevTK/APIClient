@@ -129,8 +129,8 @@ static int dom_keyed_of(int kind)
 }
 
 /* Each ask of a keyed producer with capture on takes one arm: the key is the running flow's own (born after its
-   last fork, so no other flow reads it), the head already holds the key, or an entry is pushed. Lifetime counts
-   per key class, read by dom_cow_keyed_stats. */
+   last fork, so no other flow reads it), the head already holds the key, or an entry is pushed (counted at
+   dom_undo_push). Lifetime counts per key class, read by dom_cow_keyed_stats; an ask is counted with its arm. */
 static long g_dom_keyed_asks[DOM_KEYED_N], g_dom_keyed_own[DOM_KEYED_N], g_dom_keyed_held[DOM_KEYED_N],
             g_dom_keyed_pushed[DOM_KEYED_N];
 #define DOM_KEYED_ARM(k, arm) do { \
@@ -208,7 +208,7 @@ static void dom_held_put(DomHeldSlot *tab, size_t cap, int kind, const void *p, 
 
 static const void *dom_held_key_of(const DomUndo *u) { return u->kind == 0 ? (const void *)u->el : u->node; }
 
-/* Record that head entry `k` holds its key. The table grows through the allocator that can sell a flow; a sale
+/* Record that head entry `k` holds its key, unless an earlier entry does. The table grows through the allocator that can sell a flow; a sale
    frees other flows' heads and segments and never this head, which is all the index describes. */
 static void dom_held_add(int k)
 {
@@ -216,8 +216,7 @@ static void dom_held_add(int k)
 
     DCHECK(dom_keyed_of(u->kind) >= 0, "a head entry of an unkeyed kind was offered to the held-key index");
     if (!g_dom_held_valid) return;
-    DCHECK(dom_held_find(u->kind, dom_held_key_of(u), u->ns, u->name) < 0,
-           "a keyed entry was pushed for a key the head already holds — its producer did not ask the index");
+    if (dom_held_find(u->kind, dom_held_key_of(u), u->ns, u->name) >= 0) return;   /* the first entry stays */
     if ((g_dom_held_n + 1) * 2 > g_dom_held_cap) {
         size_t cap = g_dom_held_cap ? g_dom_held_cap : 64;
         DomHeldSlot *tab;
@@ -1053,11 +1052,7 @@ static void dom_undo_push(DomUndo u) {
     if (u.kind == 4)
         dom_claim_note(u.node);
     if (dom_keyed_of(u.kind) >= 0) {
-        const int k = dom_keyed_of(u.kind);
-
-        g_dom_keyed_pushed[k]++;
-        DCHECK(g_dom_keyed_asks[k] == g_dom_keyed_own[k] + g_dom_keyed_held[k] + g_dom_keyed_pushed[k],
-               "a keyed DOM entry was pushed by a producer that did not count its ask");
+        DOM_KEYED_ARM(dom_keyed_of(u.kind), g_dom_keyed_pushed);
         dom_held_add(g_dom_undo_n - 1);
     }
     /* AND WHICH OF THE PAGE'S OWN LINES DID IT — see dom_site_note above for why this is the ASK for that
@@ -1075,7 +1070,10 @@ static void dom_undo_push(DomUndo u) {
    markup said `xlink:href`.
    No entry when the write changes only the running flow's own state: the element, the attribute serving the
    identity and `incoming` (the node a list write places, or NULL) were all born after its last fork, so no other
-   flow reads them. Kind 3's capture takes the same test over its node. */
+   flow reads them. Kind 3's capture takes the same test over its node.
+   A list write is never held: the node it places may leave another identity whose entry stands later in the
+   head, and that entry's unapply puts the node back only if an entry after it has taken the node off this
+   element first. */
 static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *local,
                              const lxb_dom_attr_t *incoming) {
     lxb_dom_attr_t *a;
@@ -1096,11 +1094,10 @@ static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *
         DOM_KEYED_ARM(DOM_KEYED_ATTR, g_dom_keyed_own);
         return;
     }
-    if (dom_held_find(0, el, ns, local) >= 0) {
+    if (!incoming && dom_held_find(0, el, ns, local) >= 0) {
         DOM_KEYED_ARM(DOM_KEYED_ATTR, g_dom_keyed_held);
         return;
     }
-    g_dom_keyed_asks[DOM_KEYED_ATTR]++;   /* the pushed arm is counted by dom_undo_push */
     dom_capture_begin();   /* `a`, `cur` and `prefix` are the tree's, held across four allocations that can sell */
     cur = a ? lxb_dom_attr_value(a, &vl) : NULL;
     prefix = a ? dom_attr_prefix(a, &pl) : NULL;
@@ -1189,7 +1186,6 @@ static void dom_attr_node_value_capture(lxb_dom_attr_t *a) {
         DOM_KEYED_ARM(DOM_KEYED_ATTR_NODE, g_dom_keyed_held);
         return;
     }
-    g_dom_keyed_asks[DOM_KEYED_ATTR_NODE]++;
     memset(&u, 0, sizeof u);
     dom_capture_begin();   /* `v` is the detached attribute's own storage, held across the copy below */
     u.kind = 7; u.node = lxb_dom_interface_node(a);
@@ -2245,7 +2241,6 @@ void dom_cow_set_node_document(lxb_dom_node_t *node, lxb_dom_document_t *doc) {
         DOM_KEYED_ARM(DOM_KEYED_NODE_DOC, g_dom_keyed_held);
     } else if (g_dom_capture && node->owner_document != doc) {
         DomUndo u; memset(&u, 0, sizeof u);
-        g_dom_keyed_asks[DOM_KEYED_NODE_DOC]++;
         dom_capture_begin();   /* the node's CURRENT document is read off the node and written down by the push */
         u.kind = 8; u.node = node;
         u.doc_old = node->owner_document;
@@ -2304,7 +2299,6 @@ void lxb_dom_capture_character_data(lxb_dom_character_data_t *cd) {
         DOM_KEYED_ARM(DOM_KEYED_TEXT, g_dom_keyed_held);
         return;
     }
-    g_dom_keyed_asks[DOM_KEYED_TEXT]++;
     memset(&u, 0, sizeof u);
     /* The length is read before the allocation and the bytes copied after it, so the sale stands between the
        two (see the capture scope's comment). */
@@ -3054,14 +3048,11 @@ static void dom_flow_rebuild(void)
     for (i = 0; i < g_dom_undo_n; i++)
         if (g_dom_undo[i].sited)
             dom_flow_add(g_dom_undo[i].site, 1);   /* the head is what the next fork freezes */
-    /* The held-key index over the head just replayed; a key held twice (pushed while the index was not valid)
-       keeps its first entry, which is the one holding the baseline. */
+    /* The held-key index over the head just replayed; a key with two entries keeps its first, which is the one
+       holding the baseline. */
     dom_held_reset(true);
     for (i = 0; i < g_dom_undo_n; i++)
-        if (dom_keyed_of(g_dom_undo[i].kind) >= 0 &&
-            dom_held_find(g_dom_undo[i].kind, dom_held_key_of(&g_dom_undo[i]), g_dom_undo[i].ns,
-                          g_dom_undo[i].name) < 0)
-            dom_held_add(i);
+        if (dom_keyed_of(g_dom_undo[i].kind) >= 0) dom_held_add(i);
     /* THE DOCUMENT IS STILL SHOWING THE FLOW dom_apply JUST INSTALLED. This walk is the first thing in
        dom_apply that ASKS THE ALLOCATOR — the set tables grow — and an ask can sell a flow, whose release walks
        the frozen chain and can bring the document down to a surviving segment. It cannot reach this flow's

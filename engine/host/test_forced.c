@@ -36276,14 +36276,14 @@ TF_UNIT void probes_cowkeyordersale(const char *js, Probe *tab, int *n) {
    element took none. */
 TF_UNIT void probes_domundo(const char *js, Probe *tab, int *n) {
     static const char *const url = "/api/domundo-k";
-    static const char *const pn[4] = { "a", "t", "l", "d" };
-    static const char *const ok[4][2] = { { "t0", "v4999" }, { "x", "w4999" }, { "en", "l4999" },
-                                          { "none", "u4999" } };
+    static const char *const pn[6] = { "a", "t", "l", "d", "m", "n" };
+    static const char *const ok[6][2] = { { "t0", "v4999" }, { "x", "w4999" }, { "en", "l4999" },
+                                          { "none", "u4999" }, { "m0", "null" }, { "null", "m0" } };
     const int reached = param_value_is(js, url, "a", "t0") && param_value_is(js, url, "a", "v4999");
     const char *iso_why = NULL, *held_why = NULL, *own_why = NULL;
     int iso_tt = 1, held_tt = 1, own_tt = 1, i, nv, outside = 0;
 
-    for (i = 0; i < 4; i++) outside += param_values_outside(js, url, pn[i], ok[i], 2, &nv);
+    for (i = 0; i < 6; i++) outside += param_values_outside(js, url, pn[i], ok[i], 2, &nv);
     fold_row(&iso_tt, &iso_why, reached, "NOT REACHED: the two worlds did not both read `a`");
     fold_row(&iso_tt, &iso_why, outside == 0, "a world read a shared value its own writes did not leave");
     fold_row(&held_tt, &held_why, reached, "NOT REACHED: the two worlds did not both read `a`");
