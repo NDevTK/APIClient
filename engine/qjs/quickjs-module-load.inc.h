@@ -542,6 +542,7 @@ static int step_module_source_compile(JSContext *ctx, void **pcomp, JSValueConst
     uint64_t digest = c ? c->digest : 0;
     JSModuleDef *m;
     JSValue func_obj;
+    int r;
 
     if (name_atom == JS_ATOM_NULL)
         return -1;
@@ -572,8 +573,6 @@ static int step_module_source_compile(JSContext *ctx, void **pcomp, JSValueConst
         return 0;
     }
     if (!c) {
-        JSEvalCompile **outer = g_eval_compile_slot;
-
         c = js_mallocz(ctx, sizeof *c);
         if (!c)
             return -1;
@@ -586,19 +585,18 @@ static int step_module_source_compile(JSContext *ctx, void **pcomp, JSValueConst
             *pcomp = NULL;
             return -1;
         }
-        g_eval_compile_slot = &c->ec;
-        func_obj = JS_Eval(ctx, c->src, c->len, c->name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
-        g_eval_compile_slot = outer;
     } else {
         DCHECK(c->ec != NULL, "a module source compile resumed with nothing parked");
-        func_obj = js_eval_compile_continue(ctx, &c->ec);
     }
-    if (JS_VALUE_GET_TAG(func_obj) == JS_TAG_UNINITIALIZED)
+    /* In a compile stint (JS_FlowCompileModule), as a root module's compile is: the record and its body are a
+       parse product every world whose fetch answers this text links, so they carry no world's generation. */
+    r = JS_FlowCompileModule(ctx, c->src, c->len, c->name, 0, &func_obj, (void **)&c->ec);
+    if (r == 0)
         return JS_STEP_YIELD;
     DCHECK(c->ec == NULL, "a module source compile answered and left a parked parse behind");
     js_modsrc_compile_destroy(ctx, c);
     *pcomp = NULL;
-    if (JS_IsException(func_obj))
+    if (r < 0)
         return -1;
     DCHECK(JS_VALUE_GET_TAG(func_obj) == JS_TAG_MODULE, "compiling a module source did not produce a module record");
     m = JS_VALUE_GET_PTR(func_obj);
