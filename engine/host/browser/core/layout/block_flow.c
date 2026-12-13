@@ -382,14 +382,17 @@ bool block_flow_context_floats_ask(lxb_dom_element_t *el, lxb_dom_element_t ***v
     root = bf_context_root(el);
     rn = lxb_dom_interface_node(root);
     if (!flow_placement_floats_peek(root, &held, &held_n)) {
-        if (!recorded || !flow_placement_float_scan_peek(root, &nd)) nd = box_tree_next_in(rn, rn, true);
+        if (!recorded || !flow_placement_float_scan_peek(root, &nd)) {
+            if (recorded && !box_tree_next_in_ask(rn, rn, true)) return false;
+            nd = box_tree_next_in(rn, rn, true);
+        }
         while (nd != NULL) {
-            bool descend = true;
+            bool descend = true, floated = false;
 
             if (nd->type == LXB_DOM_NODE_TYPE_ELEMENT) {
                 lxb_dom_element_t *e = lxb_dom_interface_element(nd);
 
-                if (recorded && !layout_job_scan_take()) {
+                if (recorded && (!layout_job_scan_take() || !cssom_style_ask(e))) {
                     flow_placement_float_scan_hold(root, nd);
                     return false;
                 }
@@ -401,23 +404,34 @@ bool block_flow_context_floats_ask(lxb_dom_element_t *el, lxb_dom_element_t ***v
                     css_computed_keyword_is(e, "position", CSS_KEYWORD_FIXED)) {
                     descend = false;
                 } else if (block_flow_is_floated(e)) {
-                    bf_require_float_in_context(e, root);
-                    if (recorded) {
-                        flow_placement_floats_append(root, e);
-                    } else {
-                        if (local_n == local_cap) {
-                            size_t cap = local_cap != 0 ? local_cap * 2 : 4;
-                            lxb_dom_element_t **g = lexbor_realloc(local, cap * sizeof *g);
-
-                            CHECK(g != NULL, "out of memory gathering one block formatting context's floats");
-                            local = g;
-                            local_cap = cap;
-                        }
-                        local[local_n++] = e;
-                    }
+                    floated = true;
                     descend = false;
                 } else if (bf_establishes_block_formatting_context(e)) {
                     descend = false;
+                }
+            }
+            /* The step's generated boxes are asked before the float is recorded, so a step that rests takes
+               this node again from its start rather than recording it twice. */
+            if (recorded && !box_tree_next_in_ask(nd, rn, descend)) {
+                flow_placement_float_scan_hold(root, nd);
+                return false;
+            }
+            if (floated) {
+                lxb_dom_element_t *e = lxb_dom_interface_element(nd);
+
+                bf_require_float_in_context(e, root);
+                if (recorded) {
+                    flow_placement_floats_append(root, e);
+                } else {
+                    if (local_n == local_cap) {
+                        size_t cap = local_cap != 0 ? local_cap * 2 : 4;
+                        lxb_dom_element_t **g = lexbor_realloc(local, cap * sizeof *g);
+
+                        CHECK(g != NULL, "out of memory gathering one block formatting context's floats");
+                        local = g;
+                        local_cap = cap;
+                    }
+                    local[local_n++] = e;
                 }
             }
             nd = bf_scan_next(nd, descend, rn);

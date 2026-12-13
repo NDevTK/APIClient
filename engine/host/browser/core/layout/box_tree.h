@@ -128,6 +128,10 @@ const lxb_char_t *box_tree_text(lxb_dom_element_t *e, size_t *len);
    Appendix E §E.1's tree order ("Preorder depth-first traversal of the rendering tree") is this walk. */
 lxb_dom_node_t *box_tree_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend);
 
+/* The same step's ask: every generated box's styles `box_tree_next_in` reads (core/layout/generated_content.h's
+   generated_content_box_ask). False ("not yet") at the first that parked. */
+bool box_tree_next_in_ask(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend);
+
 /* The box `n`'s boxes are children of. For a marker it is the originating element itself, and for a text
    sequence its element, unless §2.5 splices that element. For a node (a ::before or ::after is its originating
    element's child here) it is the nearest ancestor element that generates a box — the DOM parent unless a chain of `contents`

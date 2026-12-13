@@ -647,8 +647,9 @@ const lxb_char_t *box_tree_text(lxb_dom_element_t *e, size_t *len)
 }
 
 /* The node after `n` in a pre-order walk of `root`'s box subtree: `n`'s ::before box, flat-tree children and
-   ::after box when `descend`, then the following place in its parent's content, climbing towards `root`. */
-lxb_dom_node_t *box_tree_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend)
+   ::after box when `descend`, then the following place in its parent's content, climbing towards `root`. `ok`
+   as `bt_forward`'s: each generated box's styles are asked before its read. */
+static lxb_dom_node_t *bt_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend, bool *ok)
 {
     BtAt at;
 
@@ -661,6 +662,7 @@ lxb_dom_node_t *box_tree_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool d
         if (at.cand != NULL) return at.cand;
         switch (at.slot) {
         case BT_AT_BEFORE:
+            if (!bt_ask_gc(at.e, BT_BEFORE, ok)) return NULL;
             at.cand = bt_generated(at.e, BT_BEFORE);
             at.slot = BT_AT_CONTENT;
             break;
@@ -669,6 +671,7 @@ lxb_dom_node_t *box_tree_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool d
             at.slot = BT_AT_AFTER;
             break;
         case BT_AT_AFTER:
+            if (!bt_ask_gc(at.e, BT_AFTER, ok)) return NULL;
             at.cand = bt_generated(at.e, BT_AFTER);
             at.slot = BT_AT_EXIT;
             break;
@@ -678,4 +681,17 @@ lxb_dom_node_t *box_tree_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool d
             break;
         }
     }
+}
+
+lxb_dom_node_t *box_tree_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend)
+{
+    return bt_next_in(n, root, descend, NULL);
+}
+
+bool box_tree_next_in_ask(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend)
+{
+    bool ok = true;
+
+    bt_next_in(n, root, descend, &ok);
+    return ok;
 }
