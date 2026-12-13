@@ -714,9 +714,13 @@ bool intersection_observer_frame_shown(JSContext *ctx, lxb_dom_element_t *contai
 
     DCHECK(container != NULL && document_active_realm_of(lxb_dom_interface_node(container->node.owner_document)) == ctx,
            "a peer's viewport intersection was computed for a container outside the realm asked");
-    if (!element_view_has_box(lxb_dom_interface_node(container))) return false;
     job = layout_job_new();
     layout_job_enter(job);
+    if (!element_view_has_box(lxb_dom_interface_node(container))) {
+        layout_job_leave(job);
+        layout_job_free(job);
+        return false;
+    }
     /* The child's viewport is the container's content box (HTML §15.4.1 "Embedded content"). */
     element_view_bounding_box_px(container, b);
     used_value_border_widths_px(container, in);
