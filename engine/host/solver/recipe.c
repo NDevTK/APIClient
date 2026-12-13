@@ -1,4 +1,5 @@
 /* solver/recipe.c — the one recipe format's values, canonical writer and reader. See recipe.h for the grammar. */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -186,8 +187,127 @@ static int word_in(const char *word, const char *list) {
     return 0;
 }
 
+/* The fields of each act kind's detail (recipe.h's `A` entry), each `name:type`: `n` a JSON number, `u` a
+   non-negative integer, `p` a positive integer, `z` a non-zero integer, `b` true or false, `s` a string. A detail
+   holds exactly its kind's fields, in any order, since the zone's JSON writer orders members by name and the
+   engine's by the act's own order. */
+static const struct { const char *kind, *fields; } ACT_DETAIL[] = {
+    { "click", "clientX:n clientY:n screenX:n screenY:n" },
+    { "key", "pressed:b repeat:b key:s code:s text:s location:u keyCode:u modifiers:u" },
+    { "traverse", "delta:z" },
+    { "resize", "displayCall:p" },
+    { "leave", "closed:b" },
+    { "view-state", "records:s" },
+    { "scroll", "" },
+    { "close-request", "" },
+    { "activation", "" },
+    { "open", "" },
+};
+
+/* Skips JSON whitespace (RFC 8259 §2 JSON Grammar) at `p`. */
+static const char *json_ws(const char *p) {
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    return p;
+}
+
+/* The end of the JSON string (RFC 8259 §7 Strings) beginning at `p` (its opening quote), past its closing quote,
+   or NULL when it is no string. */
+static const char *json_string_end(const char *p) {
+    if (*p++ != '"') return NULL;
+    for (;;) {
+        unsigned char c = (unsigned char)*p++;
+
+        if (c == '"') return p;
+        if (c < 0x20) return NULL;
+        if (c != '\\') continue;
+        c = (unsigned char)*p++;
+        if (c == 'u') {
+            for (int i = 0; i < 4; i++)
+                if (!strchr("0123456789abcdefABCDEF", *p) || !*p++) return NULL;
+        } else if (!c || !strchr("\"\\/bfnrt", c)) {
+            return NULL;
+        }
+    }
+}
+
+/* The end of the JSON number (RFC 8259 §6 Numbers) beginning at `p`, or NULL; `*integral` whether it has no
+   fraction and no exponent. */
+static const char *json_number_end(const char *p, int *integral) {
+    *integral = 1;
+    if (*p == '-') p++;
+    if (*p == '0') p++;
+    else if (*p >= '1' && *p <= '9') while (*p >= '0' && *p <= '9') p++;
+    else return NULL;
+    if (*p == '.') {
+        *integral = 0;
+        if (!(*++p >= '0' && *p <= '9')) return NULL;
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    if (*p == 'e' || *p == 'E') {
+        *integral = 0;
+        if (*++p == '+' || *p == '-') p++;
+        if (!(*p >= '0' && *p <= '9')) return NULL;
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    return p;
+}
+
+/* Why `detail` is not a JSON object holding exactly the fields `fields` (ACT_DETAIL's spelling) names, each once, or
+   NULL. An integer field holds an integer of its range: `u` and `p` a uint32, `z` an int32. */
+static const char *act_detail_refusal(const char *detail, const char *fields) {
+    unsigned seen = 0, want = 0;
+    const char *p = json_ws(detail);
+
+    for (const char *f = fields; *f; f++) want = *f == ':' ? want << 1 | 1 : want;
+    if (*p++ != '{') return "an act's detail is not a JSON object";
+    p = json_ws(p);
+    while (*p != '}') {
+        const char *name = p, *end = json_string_end(p), *f = fields;
+        size_t n;
+        unsigned bit = 1;
+        char type;
+        int integral;
+
+        if (seen && *p++ != ',') return "an act's detail is not a JSON object";
+        if (seen) {
+            p = json_ws(p);
+            name = p;
+            end = json_string_end(p);
+        }
+        if (!end) return "an act's detail names a member by no JSON string";
+        n = (size_t)(end - name) - 2;
+        while (*f) {
+            const char *colon = strchr(f, ':');
+
+            if ((size_t)(colon - f) == n && !memcmp(f, name + 1, n)) break;
+            f = colon[2] ? colon + 3 : colon + 2;
+            bit <<= 1;
+        }
+        if (!*f) return "an act's detail holds a member its kind does not name";
+        if (seen & bit) return "an act's detail holds a member twice";
+        seen |= bit;
+        type = f[n + 1];
+        p = json_ws(end);
+        if (*p++ != ':') return "an act's detail is not a JSON object";
+        p = json_ws(p);
+        if (type == 's') {
+            end = json_string_end(p);
+        } else if (type == 'b') {
+            end = !strncmp(p, "true", 4) ? p + 4 : !strncmp(p, "false", 5) ? p + 5 : NULL;
+        } else if ((end = json_number_end(p, &integral)) != NULL && type != 'n') {
+            long long v = integral && end - p <= 12 ? strtoll(p, NULL, 10) : -1LL - UINT32_MAX;
+
+            if (type == 'z' ? v == 0 || v < INT32_MIN || v > INT32_MAX : v < (type == 'p') || v > UINT32_MAX)
+                return "an act's detail holds a member outside its kind's integer range";
+        }
+        if (!end) return "an act's detail holds a member of another type than its kind's";
+        p = json_ws(end);
+    }
+    if (*json_ws(p + 1)) return "an act's detail holds text after its object";
+    return seen == want ? NULL : "an act's detail lacks a field of its kind";
+}
+
 const char *recipe_act_refusal(const RecipeAct *a, int index) {
-    size_t dn = strlen(a->detail);
     long v;
 
     if (strcmp(a->by, "person") && strcmp(a->by, "tool") && strcmp(a->by, "attacker"))
@@ -196,7 +316,12 @@ const char *recipe_act_refusal(const RecipeAct *a, int index) {
     if (!is_seed_path(a->doc)) return "an act's document is not a creation path below the seed document";
     if (strcmp(a->target, "document") && strcmp(a->target, "window") && !element_creation_name_well_formed(a->target))
         return "an act's target is neither the document, the window nor an element's creation name";
-    if (dn < 2 || a->detail[0] != '{' || a->detail[dn - 1] != '}') return "an act's detail is not a JSON object";
+    for (size_t i = 0; i < sizeof ACT_DETAIL / sizeof ACT_DETAIL[0]; i++)
+        if (!strcmp(ACT_DETAIL[i].kind, a->kind)) {
+            const char *why = act_detail_refusal(a->detail, ACT_DETAIL[i].fields);
+
+            if (why) return why;
+        }
     if (a->after[0] == 'A') {
         if (a->after[1] != ' ' || !dec_of(a->after + 2, 1L << 30, &v) || v >= index)
             return "an act is due after an act that does not come before it";

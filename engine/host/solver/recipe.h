@@ -66,7 +66,8 @@ typedef enum {
        activation), or the attacker's own (`attacker`: opening the page's address again), in performed order. `kind` is the act's event (RECIPE_ACT_KINDS); `document` the document it
        targets, by its creation path below the seed (as `O`'s); `target` `document`, `window`, or the target
        element's creation name (core/dom/creation_name.h), never a position in the tree; `detail` a JSON object of
-       the kind's own fields (a click's point, a key's key, code and text, a traversal's delta). The due point is
+       exactly the kind's own fields (recipe.c's ACT_DETAIL: a click's point, a key's key, code and text, a
+       traversal's delta). The due point is
        `after`, the last recorded input the path consumed before the act — `R <occurrence> <method> <url>` and
        ` <body digest>` when the request has a body, the reply consumed after `occurrence` others of that method,
        URL and body, or `A <index>`, the act before it in this

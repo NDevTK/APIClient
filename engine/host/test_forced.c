@@ -30774,13 +30774,17 @@ static int rf_recipe_canonical(const char *js) {
 
 /* Whether recipe.h's `A` grammar holds both ways: a recipe stating a person's click at a parsed element, due after a
    reply, and the tool's activation of a child document, due after that click, writes, reads back and re-writes to
-   its own bytes; and the reader refuses a target named by an author's id and an act due after itself. */
+   its own bytes; and the reader refuses a target named by an author's id, an act due after itself, a detail holding
+   a member its kind does not name, and a traversal by 0. */
 static int rf_act_grammar(void) {
     static const char *const refused[] = {
         "A6:person5:click0:6:#rfOut2:{}0:8:complete\n",
         "A4:tool10:activation0:8:document2:{}3:A 08:complete\n",
+        "A6:person5:click0:7:parse#755:{\"clientX\":1,\"clientY\":1,\"screenX\":1,\"screenY\":1,\"x\":1}0:8:complete\n",
+        "A6:person8:traverse0:6:window11:{\"delta\":0}0:8:complete\n",
     };
-    RecipeAct click = { "person", "click", "", "parse#7", "{\"clientX\":3,\"clientY\":4}",
+    RecipeAct click = { "person", "click", "", "parse#7",
+                        "{\"clientX\":3,\"clientY\":4,\"screenX\":3,\"screenY\":4}",
                         "R 0 GET https://x.test/data/a.json", "interactive" };
     RecipeAct act = { "tool", "activation", ".1-00000000000000ab", "document", "{}", "A 0", "complete" };
     Recipe *r = recipe_new(), *back;
@@ -31035,7 +31039,7 @@ TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
 
     fold_row(&g_tt, &g_why, rf_act_grammar(),
              "a recipe's `A` entries do not write and read back to their own bytes, or an act targeting an author's "
-             "id or due after itself was read");
+             "id, due after itself, or with a detail other than its kind's fields was read");
     {
         int n_tt = 1, l_tt = 1;
         const char *n_why = NULL, *l_why = NULL, *wn = "postMessage(" TF_REFIRE_FRESH ",";
