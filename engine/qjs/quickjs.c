@@ -51573,7 +51573,8 @@ static uint32_t fg_cfn(FGWriter *w, const void *c, uint8_t kind)
 }
 
 /* A C function: its realm, its body by the graph's C code, its length, prototype kind, machine and user-code
-   declarations, magic and constructor bit. */
+   declarations, magic, constructor bit and name (u.cfunc's creation ordinal and site, or where the ordinal is 0
+   its definition atom as 'D' and a key, or 'N' for none). */
 static void fg_cfunc(FGWriter *w, FGBuf *out, JSObject *p)
 {
     DCHECK(p->u.cfunc.realm != NULL, "flow graph: a C function holds no realm");
@@ -51588,6 +51589,15 @@ static void fg_cfunc(FGWriter *w, FGBuf *out, JSObject *p)
     fg_u8(out, p->u.cfunc.no_user_code);
     fg_put(out, &p->u.cfunc.magic, sizeof p->u.cfunc.magic);
     fg_u8(out, p->is_constructor);
+    fg_u32(out, p->u.cfunc.creation_ord);
+    if (p->u.cfunc.creation_ord != 0) {
+        fg_u32(out, p->u.cfunc.named.site);
+    } else if (p->u.cfunc.named.def_name == JS_ATOM_NULL) {
+        fg_u8(out, 'N');
+    } else {
+        fg_u8(out, 'D');
+        fg_key(w, out, p->u.cfunc.named.def_name);
+    }
 }
 
 /* A C function with captured values: its body and step machine by the graph's C code, its length, magic and
@@ -52877,6 +52887,16 @@ static void fg_rcfunc(FGReader *r, JSObject *p)
     p->u.cfunc.no_user_code = fg_r8(r);
     memcpy(&p->u.cfunc.magic, fg_take(r, sizeof p->u.cfunc.magic), sizeof p->u.cfunc.magic);
     p->is_constructor = fg_r8(r) != 0;
+    /* The shell's name is none (JS_FlowGraphRead), so the finalizer frees only an atom this read wrote. */
+    p->u.cfunc.creation_ord = fg_r32(r);
+    if (p->u.cfunc.creation_ord != 0) {
+        p->u.cfunc.named.site = fg_r32(r);
+    } else {
+        const uint8_t t = fg_r8(r);
+
+        CHECK(t == 'N' || t == 'D', "flow graph: a C function's name carries a tag this reader does not know");
+        if (t == 'D') p->u.cfunc.named.def_name = fg_rkey(r);
+    }
     p->u.cfunc.realm = JS_DupContext(r->g->realms[ri]);   /* last: the finalizer frees a non-NULL realm */
 }
 
@@ -53793,6 +53813,12 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
             JSObject *fp = JS_VALUE_GET_OBJ(r.objs[i]);
             fp->u.func.home_object = NULL;
             fp->u.func.var_refs = NULL;
+        }
+        if (kinds[i] == FG_CFUNC && !JS_IsException(r.objs[i])) {
+            /* likewise for a C function's name, which its finalizer reads: a shell names nothing */
+            JSObject *fp = JS_VALUE_GET_OBJ(r.objs[i]);
+            fp->u.cfunc.creation_ord = 0;
+            fp->u.cfunc.named.def_name = JS_ATOM_NULL;
         }
         CHECK(!JS_IsException(r.objs[i]), "flow graph: OOM rebuilding an object");
         /* a collection may mark the shell before its body is read, and the mark reads [[MapData]] */
