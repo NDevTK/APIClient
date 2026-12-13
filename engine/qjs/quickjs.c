@@ -13271,8 +13271,8 @@ static bool js_read_is_page_code(JSContext *ctx, JSValueConst v, JSAtom atom);
 /* The recorded stack of an Error, WITHOUT running any of the page's code — for a host printing a diagnostic.
    Reading the `stack` PROPERTY invokes the accessor, and that accessor may have to call Error.prepareStackTrace,
    which is the page's function: a host diagnostic must no more run page code than safeFetch's chokepoint may be
-   bypassed. When the trace is still the parked CallSite array the answer is the DEFAULT rendering —
-   the same one the accessor gives a read that happens inside the hook. It used to be UNDEFINED, on the grounds
+   bypassed. When the trace is still the parked CallSite array the answer is the DEFAULT rendering's frames,
+   without the header line the accessor puts above them, since its name read is the page's code. It used to be UNDEFINED, on the grounds
    that the engine had no rendering of its own and inventing one would be a second formatter; there is one
    formatter now, so the diagnostic gets the real frames without running a line of the page's code.
 
@@ -13616,6 +13616,25 @@ static bool can_store_error_stack(JSValueConst obj)
     return true;
 }
 
+/* The message an Error's stack header shows, kept as V8 keeps its error_message_symbol: the own `message` the
+   constructor made, or "" for none. Chrome 155 shows it after the page changes or deletes `message`, and shows
+   no message set after construction. Read off the slot, running nothing. */
+static void js_error_note_message(JSContext *ctx, JSValueConst error_obj)
+{
+    JSObject *p = JS_VALUE_GET_OBJ(error_obj);
+    JSProperty *pr;
+    JSShapeProperty *prs = find_own_property(&pr, p, JS_ATOM_message);
+    JSValue msg = prs && (prs->flags & JS_PROP_TMASK) == JS_PROP_NORMAL && JS_IsString(pr->u.value)
+                  ? js_dup(pr->u.value) : js_empty_string(ctx->rt);
+
+    DCHECK(find_own_property1(p, JS_ATOM_Private_error_message) == NULL,
+           "an Error's construction message was noted twice — build_backtrace notes it with the first capture");
+    cow_capture(ctx, error_obj, JS_ATOM_Private_error_message);
+    pr = add_property(ctx, p, JS_ATOM_Private_error_message, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    CHECK(pr != NULL, "OOM noting an Error's construction message");
+    pr->u.value = msg;
+}
+
 #define JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL (1 << 0)
 /* only taken into account if filename is provided */
 #define JS_BACKTRACE_FLAG_SINGLE_LEVEL     (1 << 1)
@@ -13916,6 +13935,7 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
         cow_capture_obj(ctx, p);   /* forced-exec: [[ErrorData]] is the object's own state */
         JS_FreeValue(ctx, p->u.object_data);
         p->u.object_data = stack;
+        js_error_note_message(ctx, error_obj);
     } else if (to_own_slot) {
         js_error_add_own(ctx, error_obj, JS_ATOM_stack, stack,
                          JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
@@ -27188,12 +27208,17 @@ enum { STRRECV_TRIM_START = 1, STRRECV_TRIM_END = 2, STRRECV_TRIM_BOTH = 3,
           share one machine and one body the way they shared one C function. */
        STRRECV_HTML_BASE };
 #define STRRECV_HTML_COUNT 13
-/* `get Error.prototype.stack`: the only thing it runs is the page's Error.prepareStackTrace, so the whole
-   state is that one call's request buffer plus the answer. */
+/* `get Error.prototype.stack`: the page's Error.prepareStackTrace call, or the default text's header line, whose
+   name and message reads are the page's code. */
 typedef struct JSErrGetStack {
     JSStepHdr hdr;        /* MUST be first: the generic step driver casts the state to JSStepHdr * */
     JSValue result;       /* DONE (owned) */
     JSValue cb[4];        /* [this=%Error%, prepare, error, callsites]; call_argv=&cb[2], argc=2 */
+    JSValue subject;      /* whose name and message the header reads: the error, or what reading them threw */
+    JSValue raw;          /* a read held between its Get and its ToString (owned) */
+    JSValue name;         /* ToString(name), held across the message read (owned) */
+    uint8_t recovering;   /* the header is formatting what a read of the error's own name or message threw */
+    uint8_t memoize;      /* the text is written back to the error: no hook runs and none is running */
 } JSErrGetStack;
 
 typedef struct JSErrToString {
@@ -82111,6 +82136,7 @@ static const JSTrampStepDef js_iter_set_tag_def  = { sizeof(JSIterSetter), js_it
                                                     .algorithm = "27.1.3.3.15.2 set Iterator.prototype [ %Symbol.toStringTag% ]",
                                                     .steps = js_iter_set_tag_steps };
 static const JSTrampStepDef js_error_get_stack_def = { sizeof(JSErrGetStack), js_error_get_stack_step, js_error_get_stack_fini, 0, .visit = js_error_get_stack_visit,
+                        .catches_abrupt = 1   /* a throw from the header's reads is rendered, as V8's AppendErrorString does */,
                         .algorithm = "V8 stack-trace API: the Error.prototype.stack getter",
                         .steps = js_error_get_stack_steps };
 static const JSTrampStepDef js_error_set_stack_def = { sizeof(JSIterSetter), js_iter_setter_step, js_iter_setter_fini, JS_ATOM_stack,

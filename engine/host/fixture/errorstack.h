@@ -2,7 +2,8 @@
    answers as the rows. Error.stackTraceLimit is an ordinary data property of %Error% and prepareStackTrace is
    absent until assigned; the limit is read as a data property along %Error%'s chain when an error is built, and
    no Number there captures no stack; the hook is read with [[Get]] at the first `stack` read. A thrown
-   non-Error has no stack.
+   non-Error has no stack. The default text opens with V8's header line, whose name is read at the first
+   `stack` read and whose message is the one the constructor made.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_ERRORSTACK_H
@@ -49,6 +50,30 @@ static const char HTML_ERRORSTACK[] =
     "var esT = 'none'; try { throw 'str'; } catch (e) { esT = typeof e.stack; }"
     "var esO = 'none'; try { throw { a: 1 }; } catch (e) { esO = String('stack' in e); }"
     "fetch('/api/es-prim?v=' + esT + '-' + esO);"
+    "function esH(s) { return typeof s === 'string' ? s.split('\\n')[0].replace(/[^A-Za-z0-9]/g, '_') : 'u'; }"
+    "var esHd = [esH(new Error('m').stack), esH(new Error().stack)];"
+    "var esA = new Error('a'); esA.message = 'b'; esHd.push(esH(esA.stack));"
+    "var esB = new Error('a'); esB.name = 'N'; esHd.push(esH(esB.stack));"
+    "var esC2 = new Error('c'); delete esC2.message; esHd.push(esH(esC2.stack));"
+    "var esD = new Error(); esD.message = 'late'; esHd.push(esH(esD.stack));"
+    "class EsSub extends Error { constructor(m) { super(m); this.name = 'Sub'; } }"
+    "esHd.push(esH(new EsSub('s').stack), esH(new TypeError('t').stack));"
+    "var esE = new Error('e'); esE.name = ''; esHd.push(esH(esE.stack));"
+    "fetch('/api/es-head?v=' + esHd.join('.'));"
+    "var esN = 0, esF = new Error('g');"
+    "Object.defineProperty(esF, 'name', { get: function () { esN++; return 'GN'; } });"
+    "var esN0 = esN, esFs = esH(esF.stack), esN1 = esN; esF.stack;"
+    "var esX = new Error('j');"
+    "Object.defineProperty(esX, 'name', { get: function () { throw new Error('boom'); } });"
+    "var esY = new Error('k'); Object.defineProperty(esY, 'name', { get: function () { throw 1; } });"
+    "fetch('/api/es-head-read?v=' + esN0 + '-' + esN1 + '-' + esN + '-' + esFs + '-' + esH(esX.stack) + '-' + esH(esY.stack));"
+    "var esL0 = Error.stackTraceLimit; Error.stackTraceLimit = 0; var esZ0 = new Error('z').stack;"
+    "Error.stackTraceLimit = esL0;"
+    "function esLn() { return new Error('f').stack.split('\\n'); }"
+    "var esLs = esLn(), esAt = esLs.filter(function (l) { return /^\\s+at /.test(l); });"
+    "fetch('/api/es-head-lines?v=' + esZ0.replace(/[^A-Za-z0-9]/g, '_') + '-' + (esLs.length - esAt.length));"
+    "fetch('/api/es-frames?v=' + esAt.map(function (l) { var t = l.trim().split(' ')[1];"
+    "  return /^https?:/.test(t) ? 'U' : t.replace(/[^A-Za-z0-9]/g, '_'); }).join('.'));"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

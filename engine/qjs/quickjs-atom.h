@@ -270,6 +270,7 @@ DEF(SuppressedError, "SuppressedError")
 /* private symbols */
 DEF(Private_brand, "<brand>")
 DEF(Private_unknown_key_slots, "<unknown key slots>")
+DEF(Private_error_message, "<error message>")
 /* symbols */
 DEF(Symbol_toPrimitive, "Symbol.toPrimitive")
 DEF(Symbol_iterator, "Symbol.iterator")

@@ -360,6 +360,32 @@ static int js_error_get_stack_step(JSContext *ctx, void *st, JSValue cb_result,
    its outer one through the frame that outer pushed to coerce the element — cont_kind CONT_STEP, cont_state
    the outer machine — which is what this walk reads. */
 
+/* `Error.prototype.stack` IS NOT ECMASCRIPT — it is V8's stack-trace API, and its steps are that API's, so
+   they are cited by their documented names rather than by a clause number that does not exist. The read either
+   answers a string the capture already formatted, or reads `Error.prepareStackTrace` with an ordinary [[Get]]
+   and CALLS it as `prepareStackTrace(error, callsites)`, memoizing what it returns. V8 reads the hook when the
+   stack is first read, not when the error is built: Chrome 155 runs a hook installed after construction, the
+   one installed last, and calls a getter there once, at the first read.
+   With no hook the text is V8's FormatStackTrace: AppendErrorString's header line, then a line per frame. The
+   header is ErrorUtils::ToString preferring the construction message (js_error_note_message): Get(name) at the
+   first read, an undefined name being "Error", then "name: message", or the one that is not empty. A throw from
+   those reads renders "<error: " + the same header of the thrown value + ">", and "<error>" when that throws
+   too or the thrown value is not an object. */
+#define ESTACK_STAGES(X) \
+    X(ESTACK_READ,     "V8 stack-trace API: read the Error's captured stack — a formatted string is the answer, " \
+                       "and a parked CallSite array is formatted below") \
+    X(ESTACK_GET,      "V8 stack-trace API: Get(%Error%, \"prepareStackTrace\"), the hook the formatting runs") \
+    X(ESTACK_PREPARE,  "V8 stack-trace API: Error.prepareStackTrace(error, structuredStackTrace), whose result " \
+                       "is memoized onto the Error") \
+    X(ESTACK_NAME_GET, "V8 FormatStackTrace's header, ErrorUtils::ToString: name is Get(O, \"name\")") \
+    X(ESTACK_NAME_STR, "V8 ErrorUtils::ToString: an undefined name is \"Error\", otherwise ToString(name)") \
+    X(ESTACK_MSG_GET,  "V8 ErrorUtils::ToString: the construction message for an Error, otherwise " \
+                       "Get(O, \"message\")") \
+    X(ESTACK_MSG_STR,  "V8 ErrorUtils::ToString: an undefined message is \"\", otherwise ToString(message), then " \
+                       "the empty tests and the concatenation; the frames follow")
+enum { ESTACK_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const js_error_get_stack_steps[] = { ESTACK_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
 /* IS A prepareStackTrace CALL ALREADY RUNNING ON THIS FLOW? V8 keeps this on the isolate
    (Isolate::formatting_stack_trace) and returns the DEFAULT formatting while it is set — which is not a
    fallback but the documented contract: mjsunit's own formatter ends with `catch (e) {}; return error.stack;`,
@@ -367,49 +393,68 @@ static int js_error_get_stack_step(JSContext *ctx, void *st, JSValue cb_result,
    no stack bound in this engine (the calls trampoline onto the heap) it does not overflow — it runs until the
    machine is killed, which is how a V8 regression file that finishes in milliseconds there became an OOM here.
    The scope of the question is a CALL STACK, so it is asked of the running flow's frames rather than of a
-   process-wide flag: two flows have two stacks, and one parked inside a hook must not answer for the other. */
-static bool js_error_stack_formatting(void)
+   process-wide flag: two flows have two stacks, and one parked inside a hook must not answer for the other.
+   0 when no read of a stack is running, 2 when one is in its header's name or message reads, 1 otherwise. */
+static int js_error_stack_formatting(void)
 {
     const TrampFrame *f;
 
     for (f = g_step_chain; f != NULL; f = f->up)
         if (f->cont_kind == CONT_STEP &&
             ((const JSStepHdr *)f->cont_state)->def->step == js_error_get_stack_step)
-            return true;
-    return false;
+            return ((const JSStepHdr *)f->cont_state)->stage >= ESTACK_NAME_GET ? 2 : 1;
+    return 0;
 }
 
-/* `Error.prototype.stack` IS NOT ECMASCRIPT — it is V8's stack-trace API, and its steps are that API's, so
-   they are cited by their documented names rather than by a clause number that does not exist. The read either
-   answers a string the capture already formatted, or reads `Error.prepareStackTrace` with an ordinary [[Get]]
-   and CALLS it as `prepareStackTrace(error, callsites)`, memoizing what it returns. V8 reads the hook when the
-   stack is first read, not when the error is built: Chrome 155 runs a hook installed after construction, the
-   one installed last, and calls a getter there once, at the first read. */
-#define ESTACK_STAGES(X) \
-    X(ESTACK_READ,    "V8 stack-trace API: read the Error's captured stack — a formatted string is the answer, " \
-                      "and a parked CallSite array is formatted below") \
-    X(ESTACK_GET,     "V8 stack-trace API: Get(%Error%, \"prepareStackTrace\"), the hook the formatting runs") \
-    X(ESTACK_PREPARE, "V8 stack-trace API: Error.prepareStackTrace(error, structuredStackTrace), whose result " \
-                      "is memoized onto the Error")
-enum { ESTACK_STAGES(JS_STEP_STAGE_ENUM) };
-static const char *const js_error_get_stack_steps[] = { ESTACK_STAGES(JS_STEP_STAGE_LABEL) NULL };
-
-/* Formats `p`'s parked CallSite array the default way into s->result, memoized when `memoize`: with no hook
-   installed nothing about that answer can change, while a read inside a running hook leaves the trace parked so
-   a later read outside it still runs the hook. */
-static int js_error_get_stack_default(JSContext *ctx, JSErrGetStack *s, JSObject *p, bool memoize)
+/* `p`'s parked frames as the default text, with `header` (consumed) as its first line, or with no header line
+   when `header` is JS_UNDEFINED. Into s->result, memoized when s->memoize. */
+static int js_error_get_stack_finish(JSContext *ctx, JSErrGetStack *s, JSValue header)
 {
-    s->result = js_callsite_array_render(ctx, p->u.object_data);
-    if (JS_IsException(s->result))
-        return -1;
-    if (memoize) {
-        /* forced-exec: a memoisation is a shared-state write — one flow reading `err.stack` fixed the formatted
-           value for every sibling. */
-        cow_capture_obj(ctx, p);
+    JSObject *p = JS_VALUE_GET_OBJ(s->hdr.this_val);
+    JSValue frames = js_callsite_array_render(ctx, p->u.object_data);
+
+    if (JS_IsException(frames)) { JS_FreeValue(ctx, header); return -1; }
+    if (JS_IsUndefined(header)) {
+        s->result = frames;
+    } else if (JS_IsNull(frames) || JS_IsEmptyString(frames)) {
+        JS_FreeValue(ctx, frames);
+        s->result = header;
+    } else {
+        /* each frame line ends in a newline (js_callsite_data_line), and V8's text ends at the last frame */
+        JSString *fs = JS_VALUE_GET_STRING(frames);
+        JSValue body = js_sub_string(ctx, fs, 0, fs->len - 1);
+
+        JS_FreeValue(ctx, frames);
+        if (JS_IsException(body)) { JS_FreeValue(ctx, header); return -1; }
+        header = JS_ConcatString3(ctx, "", header, "\n");
+        s->result = JS_IsException(header) ? (JS_FreeValue(ctx, body), JS_EXCEPTION) : JS_ConcatString(ctx, header, body);
+    }
+    if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; return -1; }
+    if (s->memoize) {
+        cow_capture_obj(ctx, p);   /* forced-exec: a memoisation is a shared-state write */
         JS_FreeValue(ctx, p->u.object_data);
         p->u.object_data = js_dup(s->result);
     }
     return 0;
+}
+
+/* A read of the header threw (the exception is live): the header of what it threw, once. */
+static int js_error_get_stack_abrupt(JSContext *ctx, JSErrGetStack *s)
+{
+    JSValue e = JS_GetException(ctx);
+
+    JS_FreeValue(ctx, s->raw); s->raw = JS_UNDEFINED;
+    JS_FreeValue(ctx, s->name); s->name = JS_UNDEFINED;
+    JS_FreeValue(ctx, s->subject); s->subject = JS_UNDEFINED;
+    s->hdr.get_phase = GET_PH_START;
+    if (s->recovering || !JS_IsObject(e)) {
+        JS_FreeValue(ctx, e);
+        return js_error_get_stack_finish(ctx, s, JS_NewString(ctx, "<error>"));
+    }
+    s->recovering = 1;
+    s->subject = e;
+    s->hdr.stage = ESTACK_NAME_GET;
+    return 1;   /* run the header stages again over `e` */
 }
 
 static int js_error_get_stack_step(JSContext *ctx, void *st, JSValue cb_result,
@@ -417,14 +462,18 @@ static int js_error_get_stack_step(JSContext *ctx, void *st, JSValue cb_result,
 {
     JSErrGetStack *s = st;
     JSObject *p;
+    int r;
 
     if (s->hdr.stage == ESTACK_READ) {
         JSValue d;
+        int formatting;
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
         s->result = JS_UNDEFINED;
         s->cb[0] = JS_UNDEFINED; s->cb[1] = JS_UNDEFINED;
         s->cb[2] = JS_UNDEFINED; s->cb[3] = JS_UNDEFINED;
+        s->subject = JS_UNDEFINED; s->raw = JS_UNDEFINED; s->name = JS_UNDEFINED;
+        s->recovering = 0; s->memoize = 0;
         if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(s->hdr.this_val))) {
             JS_ThrowTypeErrorNotAnObject(ctx);
             return -1;
@@ -442,16 +491,24 @@ static int js_error_get_stack_step(JSContext *ctx, void *st, JSValue cb_result,
         }
         /* A hook already running on this flow reads the default: V8 answers it while
            Isolate::formatting_stack_trace is set, the documented contract mjsunit's own formatter is built on
-           (it ends with `catch (e) {}; return error.stack;`). */
-        if (js_error_stack_formatting())
-            return js_error_get_stack_default(ctx, s, p, false);
-        s->hdr.stage = ESTACK_GET;
+           (it ends with `catch (e) {}; return error.stack;`). A read from inside a header's own name or message
+           read answers the frames alone: there V8 recurses until its stack overflows, and this engine has no
+           stack limit to stop it. */
+        formatting = js_error_stack_formatting();
+        if (formatting == 2)
+            return js_error_get_stack_finish(ctx, s, JS_UNDEFINED);
+        if (formatting == 1) {
+            s->subject = js_dup(s->hdr.this_val);
+            s->hdr.stage = ESTACK_NAME_GET;
+        } else {
+            s->hdr.stage = ESTACK_GET;
+        }
     }
     if (s->hdr.stage == ESTACK_GET) {
         JSValue prepare;
-        int r = step_getprop_run(ctx, &s->hdr, ctx->error_ctor, JS_ATOM_prepareStackTrace, cb_result, &prepare,
-                                 out_cb, out_argc);
-
+        r = step_getprop_run(ctx, &s->hdr, ctx->error_ctor, JS_ATOM_prepareStackTrace, cb_result, &prepare,
+                             out_cb, out_argc);
+        cb_result = JS_UNDEFINED;
         if (r) return r < 0 ? -1 : r;
         p = JS_VALUE_GET_OBJ(s->hdr.this_val);
         /* A getter is the page's code, and a read of this error's stack inside it formats nothing, since this
@@ -460,43 +517,122 @@ static int js_error_get_stack_step(JSContext *ctx, void *st, JSValue cb_result,
                "an Error's parked trace was formatted while its own accessor was reading Error.prepareStackTrace");
         if (!JS_IsFunction(ctx, prepare)) {
             JS_FreeValue(ctx, prepare);
-            return js_error_get_stack_default(ctx, s, p, true);
+            s->memoize = 1;
+            s->subject = js_dup(s->hdr.this_val);
+            s->hdr.stage = ESTACK_NAME_GET;
+        } else {
+            s->cb[0] = js_dup(ctx->error_ctor);          /* `this` */
+            s->cb[1] = prepare;                          /* the callee */
+            s->cb[2] = js_dup(s->hdr.this_val);
+            s->cb[3] = js_error_stack_sites_copy(ctx, p->u.object_data);
+            if (JS_IsException(s->cb[3])) {
+                s->cb[3] = JS_UNDEFINED;
+                return -1;
+            }
+            s->hdr.stage = ESTACK_PREPARE;
+            *out_cb = s->cb; *out_argc = 2;
+            return 3;
         }
-        s->cb[0] = js_dup(ctx->error_ctor);          /* `this` */
-        s->cb[1] = prepare;                          /* the callee */
-        s->cb[2] = js_dup(s->hdr.this_val);
-        s->cb[3] = js_error_stack_sites_copy(ctx, p->u.object_data);
-        if (JS_IsException(s->cb[3])) {
-            s->cb[3] = JS_UNDEFINED;
-            return -1;
-        }
-        s->hdr.stage = ESTACK_PREPARE;
-        *out_cb = s->cb; *out_argc = 2;
-        return 3;
     }
-    DCHECK(s->hdr.stage == ESTACK_PREPARE, "the Error stack accessor resumed in an unknown stage");
-    /* the hook's THROW propagates out of the accessor, exactly as any getter's does, and leaves the trace parked. */
-    if (JS_IsException(cb_result))
-        return -1;
-    p = JS_VALUE_GET_OBJ(s->hdr.this_val);
-    DCHECK(p->class_id == JS_CLASS_ERROR && js_error_stack_is_pending(p->u.object_data),
-           "the Error whose stack was being formatted stopped being one mid-call, or a read inside its hook "
-           "memoized — a read there answers the default and leaves the trace parked");
-    cow_capture_obj(ctx, p);                      /* forced-exec: the memoisation is a shared-state write */
-    JS_FreeValue(ctx, p->u.object_data);
-    p->u.object_data = cb_result;                 /* memoized: the hook runs once per error */
-    s->result = js_dup(p->u.object_data);
-    return 0;
+    if (s->hdr.stage == ESTACK_PREPARE) {
+        /* the hook's THROW propagates out of the accessor, exactly as any getter's does, and leaves the trace
+           parked. */
+        if (JS_IsException(cb_result))
+            return -1;
+        p = JS_VALUE_GET_OBJ(s->hdr.this_val);
+        DCHECK(p->class_id == JS_CLASS_ERROR && js_error_stack_is_pending(p->u.object_data),
+               "the Error whose stack was being formatted stopped being one mid-call, or a read inside its hook "
+               "memoized — a read there answers the default and leaves the trace parked");
+        cow_capture_obj(ctx, p);                      /* forced-exec: the memoisation is a shared-state write */
+        JS_FreeValue(ctx, p->u.object_data);
+        p->u.object_data = cb_result;                 /* memoized: the hook runs once per error */
+        s->result = js_dup(p->u.object_data);
+        return 0;
+    }
+    for (;;) {
+        if (s->hdr.stage == ESTACK_NAME_GET) {
+            r = step_getprop_run(ctx, &s->hdr, s->subject, JS_ATOM_name, cb_result, &s->raw, out_cb, out_argc);
+            cb_result = JS_UNDEFINED;
+            if (r < 0) { if ((r = js_error_get_stack_abrupt(ctx, s)) == 1) continue; return r; }
+            if (r) return r;
+            s->hdr.stage = ESTACK_NAME_STR;
+        }
+        if (s->hdr.stage == ESTACK_NAME_STR) {
+            if (JS_IsUndefined(s->raw)) {
+                s->name = JS_AtomToString(ctx, JS_ATOM_Error);
+                if (JS_IsException(s->name)) { s->name = JS_UNDEFINED; return -1; }
+            } else {
+                r = step_tostring_run(ctx, &s->hdr, s->raw, cb_result, &s->name, out_cb, out_argc);
+                cb_result = JS_UNDEFINED;
+                if (r < 0) { if ((r = js_error_get_stack_abrupt(ctx, s)) == 1) continue; return r; }
+                if (r) return r;
+                JS_FreeValue(ctx, s->raw); s->raw = JS_UNDEFINED;
+            }
+            s->hdr.stage = ESTACK_MSG_GET;
+        }
+        if (s->hdr.stage == ESTACK_MSG_GET) {
+            JSObject *sp = JS_VALUE_GET_OBJ(s->subject);
+            JSProperty *pr;
+            JSShapeProperty *prs = sp->class_id == JS_CLASS_ERROR
+                                   ? find_own_property(&pr, sp, JS_ATOM_Private_error_message) : NULL;
+
+            if (prs) {
+                s->raw = js_dup(pr->u.value);
+            } else {
+                r = step_getprop_run(ctx, &s->hdr, s->subject, JS_ATOM_message, cb_result, &s->raw, out_cb,
+                                     out_argc);
+                cb_result = JS_UNDEFINED;
+                if (r < 0) { if ((r = js_error_get_stack_abrupt(ctx, s)) == 1) continue; return r; }
+                if (r) return r;
+            }
+            s->hdr.stage = ESTACK_MSG_STR;
+        }
+        DCHECK(s->hdr.stage == ESTACK_MSG_STR, "the Error stack accessor resumed in an unknown stage");
+        {
+            JSValue msg, header;
+
+            if (JS_IsUndefined(s->raw)) {
+                msg = js_empty_string(ctx->rt);
+            } else {
+                r = step_tostring_run(ctx, &s->hdr, s->raw, cb_result, &msg, out_cb, out_argc);
+                cb_result = JS_UNDEFINED;
+                if (r < 0) { if ((r = js_error_get_stack_abrupt(ctx, s)) == 1) continue; return r; }
+                if (r) return r;
+                JS_FreeValue(ctx, s->raw); s->raw = JS_UNDEFINED;
+            }
+            if (JS_IsEmptyString(s->name)) {
+                JS_FreeValue(ctx, s->name);
+                header = msg;
+            } else if (JS_IsEmptyString(msg)) {
+                JS_FreeValue(ctx, msg);
+                header = s->name;
+            } else {
+                header = JS_ConcatString3(ctx, "", s->name, ": ");
+                header = JS_IsException(header) ? (JS_FreeValue(ctx, msg), JS_EXCEPTION)
+                                                : JS_ConcatString(ctx, header, msg);
+            }
+            s->name = JS_UNDEFINED;
+            if (JS_IsException(header)) return -1;
+            if (s->recovering) {
+                header = JS_ConcatString3(ctx, "<error: ", header, ">");
+                if (JS_IsException(header)) return -1;
+            }
+            return js_error_get_stack_finish(ctx, s, header);
+        }
+    }
 }
 
 /* WHAT THIS MACHINE OWNS (JSTrampStepDef.visit). Error.prepareStackTrace is the page's function and the
-   CallSite array is handed to it, so both ride the request. */
+   CallSite array is handed to it, so both ride the request; the header's subject and the reads it holds too. */
 static void js_error_get_stack_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     JSErrGetStack *s = st;
     int i;
     v->val(ctx, &s->result);
     for (i = 0; i < 4; i++) v->val(ctx, &s->cb[i]);
+    v->val(ctx, &s->subject);
+    v->val(ctx, &s->raw);
+    v->val(ctx, &s->name);
 }
 
 static JSValue js_error_get_stack_fini(JSContext *ctx, void *st, bool take_result)
@@ -537,7 +673,11 @@ static JSValue js_error_isError(JSContext *ctx, JSValueConst this_val,
 
 /* proposal-error-capturestacktrace §20.5.2.1 Error.captureStackTrace ( O [ , limit ] ), under its data-property
    strategy. Steps 1-3 build the string and run none of the page's code; the define is DefinePropertyOrThrow on
-   the page's O, which on a Proxy is the `defineProperty` trap, so it is a DEFINE request. */
+   the page's O, which on a Proxy is the `defineProperty` trap, so it is a DEFINE request.
+   Named residual. Not covered: Chrome 155's shape, an own `stack` accessor formatted at the first read, so its
+   text has no header line and Error.prepareStackTrace never runs for it. Next diff builds: V8's own `stack`
+   accessor on every Error and capture target, reading through the Error stack machine. Absence shows as: a
+   captured object's stack starting at its first `at` line, and a hook that is never called for it. */
 typedef struct JSErrCapture {
     JSStepHdr hdr;
     JSValue result;       /* DONE (owned) */

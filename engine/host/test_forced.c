@@ -32524,6 +32524,17 @@ TF_UNIT void probes_errorstack(const char *js, Probe *tab, int *n) {
           "Error.stackTraceLimit was not read as a data property along %Error%'s chain, capturing no stack for a "
           "non-Number and calling no getter" },
         { "es-prim", "/api/es-prim", "undefined-false", "a thrown non-Error answered a stack" },
+        { "es-head", "/api/es-head", "Error__m.Error.Error__a.N__a.Error__c.Error.Sub__s.TypeError__t.e",
+          "the stack text's first line is not V8's header: the name read at the first stack read, then the message "
+          "the constructor made" },
+        { "es-head-read", "/api/es-head-read", "0-1-1-GN__g-_error__Error__boom_-_error_",
+          "the header did not read the name once at the first stack read, or a throw from that read was not "
+          "rendered as <error: ...> or <error>" },
+        { "es-head-lines", "/api/es-head-lines", "Error__z-1",
+          "a stack with no frames is not the header alone, or the header is not one line above the frames" },
+        { "es-frames", "/api/es-frames", "esLn.U",
+          "a function called from a script's top level did not answer V8's two frames, the function and the "
+          "script's anonymous top level" },
     };
     Probe rows[COUNTOF(want)];
 
