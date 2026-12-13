@@ -116,8 +116,10 @@ static JSValue srd_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
 SvgResourceState svg_resource_document_fetch(JSContext *ctx, lxb_dom_element_t *el, const char *url,
                                              SvgResourceReferrer from)
 {
-    /* The two requests Chrome 155 makes (svg_resource_document.h). Credentials are "same-origin" for both:
-       §16.1.7.2's "anonymous" state is HTML §2.5.4 "CORS settings attributes"' same-origin credentials mode. */
+    /* §16.1.7.2's corsAttributeState: "anonymous" for a style property, "no-cors" for a `use` element's href.
+       Chrome for Testing 155.0.8059.84 sends the use element's as Sec-Fetch-Mode same-origin and the property's
+       as cors, so the use element's mode follows Chrome. Credentials are "same-origin" for both: "anonymous" is
+       HTML §2.5.4 "CORS settings attributes"' same-origin credentials mode. */
     const FetchMode mode = from == SVG_RESOURCE_FROM_USE ? FETCH_MODE_SAME_ORIGIN : FETCH_MODE_CORS;
     CspRequestMetadata meta = csp_request_metadata_unstated();
     FetchRequest req = { 0 };

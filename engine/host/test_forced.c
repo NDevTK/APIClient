@@ -103,6 +103,7 @@
                                       box_paint_selftest */
 #include "core/paint/stacking_order.h"
 #include "core/paint/painted_frame.h"   /* a published frame's object, for the parked-graph row */
+#include "core/svg/svg_resource_document.h"   /* svgResourceState, the svgres row's */
 #include "core/paint/document_paint.h"   /* and the two halves JOINED: a DOCUMENT to an image, which is
                                            the assembly neither of the two above will make — see
                                            box_paint_selftest's `@PAINT document` row */
@@ -755,6 +756,21 @@ static JSValue js_gap_site(JSContext *ctx, JSValueConst this_val, int argc, JSVa
 static JSValue js_child_realm_count(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val; (void)argc; (void)argv;
     return JS_NewInt32(ctx, navigable_realm_count());
+}
+
+/* `svgResourceState(url)`: the state core/svg/svg_resource_document.h's record holds for a `use` element's resource
+   document at `url` (absolute, no fragment) in the calling document: "none", "loading", "loaded" or "error". A
+   fixture's own surface. */
+static JSValue js_svg_resource_state(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    static const char *const WORD[SVG_RESOURCE_STATES] = { "none", "loading", "loaded", "error" };
+    const char *url = argc >= 1 ? JS_ToCString(ctx, argv[0]) : NULL;
+    SvgResourceState state;
+
+    (void)this_val;
+    if (url == NULL) return JS_ThrowTypeError(ctx, "svgResourceState takes a URL");
+    state = svg_resource_document_state(ctx, url, SVG_RESOURCE_FROM_USE);
+    JS_FreeCString(ctx, url);
+    return JS_NewString(ctx, WORD[state]);
 }
 
 /* `paintedFramePixel(x, y)`: the pixel at CSS (x, y) of the calling document's last published frame
@@ -1451,6 +1467,41 @@ static int tf_seen_line(const char *prefix, const char *pinned, const char *prov
     for (int i = 0; i < g_tf_seen_n; i++)
         if (!strncmp(g_tf_seen[i].url, prefix, strlen(prefix)) && !strcmp(g_tf_seen[i].pinned, pinned) &&
             (!prov || !strcmp(g_tf_seen[i].prov, prov)))
+            return 1;
+    return 0;
+}
+
+/* The (address, destination, mode) triples the zone was shown: a request's Fetch §2.2.5 destination and mode are
+   on its pending line and not in the result document. */
+typedef struct { char *url, *destination, *mode; } TfSeenRequest;
+static TfSeenRequest *g_tf_seen_req;
+static int g_tf_seen_req_n, g_tf_seen_req_cap;
+
+static void tf_seen_request_note(const char *url, const char *destination, const char *mode) {
+    for (int i = 0; i < g_tf_seen_req_n; i++)
+        if (!strcmp(g_tf_seen_req[i].url, url) && !strcmp(g_tf_seen_req[i].destination, destination) &&
+            !strcmp(g_tf_seen_req[i].mode, mode))
+            return;
+    if (g_tf_seen_req_n == g_tf_seen_req_cap) {
+        g_tf_seen_req_cap = g_tf_seen_req_cap ? 2 * g_tf_seen_req_cap : 64;
+        g_tf_seen_req = realloc(g_tf_seen_req, (size_t)g_tf_seen_req_cap * sizeof *g_tf_seen_req);
+        CHECK(g_tf_seen_req != NULL, "the fixture could not grow its record of the requests it was shown");
+    }
+    g_tf_seen_req[g_tf_seen_req_n].url = strdup(url);
+    g_tf_seen_req[g_tf_seen_req_n].destination = strdup(destination);
+    g_tf_seen_req[g_tf_seen_req_n].mode = strdup(mode);
+    CHECK(g_tf_seen_req[g_tf_seen_req_n].url && g_tf_seen_req[g_tf_seen_req_n].destination &&
+          g_tf_seen_req[g_tf_seen_req_n].mode, "the fixture could not record a request it was shown");
+    g_tf_seen_req_n++;
+}
+
+/* Whether a request whose address begins with `prefix` was shown, and, unless `destination` is NULL, with that
+   destination and mode. */
+static int tf_seen_request(const char *prefix, const char *destination, const char *mode) {
+    for (int i = 0; i < g_tf_seen_req_n; i++)
+        if (!strncmp(g_tf_seen_req[i].url, prefix, strlen(prefix)) &&
+            (!destination || (!strcmp(g_tf_seen_req[i].destination, destination) &&
+                              !strcmp(g_tf_seen_req[i].mode, mode))))
             return 1;
     return 0;
 }
@@ -2508,6 +2559,7 @@ static int fixture_provide(JSContext *ctx) {
         url_record_free(&rec);
         CHECK(abs, "the fixture could not serialize the URL it is answering");
         tf_seen_note(abs, pinned, provenance, address);
+        tf_seen_request_note(abs, destination, mode);
         if (strcmp(headers_key, "-")) {
             char *content = engine_pending_request(ctx, &key);
 
@@ -3102,6 +3154,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintcv.h"
 #include "fixture/formcontrols.h"
 #include "fixture/framepaint.h"
+#include "fixture/svgres.h"
 #include "fixture/menulist.h"
 #include "fixture/colorscheme.h"
 #include "fixture/perspective.h"
@@ -4214,6 +4267,7 @@ TF_DOCS[] = {
     { "paintcv", HTML_PAINTCV },
     { "formcontrols", HTML_FORMCONTROLS },
     { "framepaint", HTML_FRAMEPAINT },
+    { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
     { "colorscheme", HTML_COLORSCHEME },
     { "perspective", HTML_PERSPECTIVE },
@@ -12035,6 +12089,8 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
     tf_global_define(ctx, g, "gcNow", JS_NewCFunction(ctx, js_gc_now, "gcNow", 0));   /* a collection at a known point */
     tf_global_define(ctx, g, "sellInStep", JS_NewCFunction(ctx, js_sell_in_step, "sellInStep", 0));   /* an in-step sale */
     tf_global_define(ctx, g, "childRealmCount", JS_NewCFunction(ctx, js_child_realm_count, "childRealmCount", 0));
+    tf_global_define(ctx, g, "svgResourceState",
+                     JS_NewCFunction(ctx, js_svg_resource_state, "svgResourceState", 1));
     tf_global_define(ctx, g, "paintedFramePixel",
                      JS_NewCFunction(ctx, js_painted_frame_pixel, "paintedFramePixel", 2));
     tf_global_define(ctx, g, "gapSite", JS_NewCFunction(ctx, js_gap_site, "gapSite", 1));   /* a DFAIL crossing */
@@ -33211,6 +33267,30 @@ TF_UNIT void probes_framepaint(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `svgres` document (fixture/svgres.h): a `use` element's resource document is requested as
+   Chrome 155 requests it and holds the load event, and a paint server's template into another document is not
+   requested. */
+TF_UNIT void probes_svgres(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+
+    fold_row(&tt, &why, tf_seen_request("https://x.test/svgres/sprite.svg?v=1", NULL, NULL),
+             "NOT REACHED: the use element's resource document was never requested (SVG 2 §16.1.7's processing "
+             "time at its insertion steps, core/svg/svg_uri_reference.c)");
+    fold_row(&tt, &why, tf_seen_request("https://x.test/svgres/sprite.svg?v=1", "image", "same-origin"),
+             "the use element's resource document is not requested with destination `image` and mode "
+             "`same-origin`, which Chrome 155 sends (Sec-Fetch-Dest image, Sec-Fetch-Mode same-origin)");
+    fold_row(&tt, &why, param_value_only_undriven(js, "/api/svgres", "s", "loaded"),
+             "at `load` the sprite's resource document is not loaded in some world: the use element's fetch "
+             "did not delay its document's load event (SVG 2 §16.1.7's unresolved references of a "
+             "structurally external element; Chrome 155 waits for it)");
+    fold_row(&tt, &why, !tf_seen_request("https://x.test/svgres/template.svg", NULL, NULL),
+             "a gradient's href template into another document was requested; Chrome 155 requests none");
+    const Probe rows[] = {
+        { "svg-use-resource-document", tt, "/api/svgres", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `menulist` document (fixture/menulist.h): Chrome 155's drop-down box sizes and baselines. */
 TF_UNIT void probes_menulist(const char *js, Probe *tab, int *n) {
     const char *why = NULL; int tt = 1;
@@ -42223,6 +42303,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_paintcv);
     PROBES_DOC(probes_formcontrols);
     PROBES_DOC(probes_framepaint);
+    PROBES_DOC(probes_svgres);
     PROBES_DOC(probes_menulist);
     PROBES_DOC(probes_colorscheme);
     PROBES_DOC(probes_perspective);
