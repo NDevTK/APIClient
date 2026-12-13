@@ -279,6 +279,8 @@ typedef struct JSIterState {
             void    *obj_id;
             uint32_t array_length;
             uint8_t  is_array;
+            const void *keys_id;   /* the key list's identity, compared like `obj_id` */
+            uint32_t key_count;
         } for_in;
         struct {                   /* JS_CLASS_ARRAY_ITERATOR and JS_CLASS_STRING_ITERATOR — ONE record behind
                                       two classes (JSArrayIteratorData), so one arm serves both */
@@ -325,6 +327,8 @@ void *JS_IterStateSave(JSContext *ctx, JSValueConst obj)
         st->u.for_in.obj_id = JS_VALUE_GET_PTR(it->obj);
         st->u.for_in.array_length = it->array_length;
         st->u.for_in.is_array = it->is_array;
+        st->u.for_in.keys_id = it->keys;
+        st->u.for_in.key_count = it->key_count;
         break;
     }
     case JS_CLASS_ARRAY_ITERATOR:
@@ -359,10 +363,11 @@ void JS_IterStateRestore(JSContext *ctx, JSValueConst obj, void *blob)
         JSForInIterator *it = p->u.for_in_iterator;
         DCHECK(JS_VALUE_GET_PTR(it->obj) == st->u.for_in.obj_id
                && it->array_length == st->u.for_in.array_length
-               && it->is_array == (bool)st->u.for_in.is_array,
-               "a for-in iterator's IMMUTABLE half moved under a COW swap — its receiver, its array length or "
-               "its array-ness is written after construction now, so this blob saves a field the swap then "
-               "drops on every context switch; restore it here as well as assert it");
+               && it->is_array == (bool)st->u.for_in.is_array
+               && (const void *)it->keys == st->u.for_in.keys_id && it->key_count == st->u.for_in.key_count,
+               "a for-in iterator's IMMUTABLE half moved under a COW swap — its receiver, its array length, "
+               "its array-ness or its key list is written after construction now, so this blob saves a field the "
+               "swap then drops on every context switch; restore it here as well as assert it");
         it->idx = st->u.for_in.idx;
         /* the record's own reference goes, the blob's is DUP'd in: the blob keeps its own, which is what lets
            one entry restore on every switch for the life of the flow. */

@@ -1690,6 +1690,12 @@ typedef struct JSForInIterator {
     bool is_array;
     uint32_t array_length;
     uint32_t idx;
+    /* The names the enumeration yields, in order: the enumerable members of §14.7.5.10.3's [[VisitedKeys]],
+       collected before the first key is yielded (owned; `key_count` entries, each holding an atom reference).
+       Written once by for_in_iterator_new and never again, so `idx` indexes a list no context switch reorders.
+       Unused while `is_array`, whose names are the indices below `array_length`. */
+    JSPropertyEnum *keys;
+    uint32_t key_count;
     /* The candidate key whose "was it deleted?" HasProperty is IN FLIGHT (owned), JS_ATOM_NULL otherwise.
        14.7.5.10.2.1 re-checks each key against the object before yielding it, and that check is the page's code —
        a `has` trap on any Proxy in the prototype chain. The check is a request now, so it SUSPENDS, and the
@@ -10737,8 +10743,12 @@ static void js_for_in_iterator_finalizer(JSRuntime *rt, JSValueConst val)
 {
     JSObject *p = JS_VALUE_GET_OBJ(val);
     JSForInIterator *it = p->u.for_in_iterator;
+    uint32_t i;
     JS_FreeValueRT(rt, it->obj);
     JS_FreeAtomRT(rt, it->pending);   /* set only while a deletion check is in flight */
+    for (i = 0; i < it->key_count; i++)
+        JS_FreeAtomRT(rt, it->keys[i].atom);
+    js_free_rt(rt, it->keys);
     js_free_rt(rt, it);
 }
 
@@ -12691,6 +12701,10 @@ void JS_ComputeMemoryUsage(JSRuntime *rt, JSMemoryUsage *s)
                     compute_value_size(it->obj, hp);
                     s->memory_used_count += 1;
                     s->memory_used_size += sizeof(*it);
+                    if (it->keys) {
+                        s->memory_used_count += 1;
+                        s->memory_used_size += sizeof(it->keys[0]) * it->key_count;
+                    }
                 }
             }
             break;
@@ -19547,22 +19561,14 @@ static void js_for_in_deliver(JSContext *ctx, JSValue *sp, JSValueConst obj, JSA
    runs here — the snapshot is the engine's own — so it stays a C function; deciding whether the candidate is
    STILL there is the part that is the page's, and that is the request the opcode issues. JS_ATOM_NULL = the
    snapshot is exhausted. */
-static JSAtom js_for_in_candidate(JSObject *p, JSForInIterator *it)
+static JSAtom js_for_in_candidate(JSForInIterator *it)
 {
-    for (;;) {
-        if (it->is_array) {
-            if (it->idx >= it->array_length) return JS_ATOM_NULL;
-            return __JS_AtomFromUInt32(it->idx++);
-        } else {
-            JSShape *sh = p->shape;
-            JSShapeProperty *prs;
-            if (it->idx >= sh->prop_count) return JS_ATOM_NULL;
-            prs = &get_shape_prop(sh)[it->idx];
-            it->idx++;
-            if (prs->atom == JS_ATOM_NULL || !(prs->flags & JS_PROP_ENUMERABLE)) continue;
-            return prs->atom;
-        }
+    if (it->is_array) {
+        if (it->idx >= it->array_length) return JS_ATOM_NULL;
+        return __JS_AtomFromUInt32(it->idx++);
     }
+    if (it->idx >= it->key_count) return JS_ATOM_NULL;
+    return it->keys[it->idx++].atom;
 }
 
 /* THE ONE REACH of a for-in iterator's record from the interpreter, which is what makes the time-travel capture
@@ -34395,7 +34401,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 fip = JS_VALUE_GET_OBJ(sp[-1]);
                 fit = for_in_reach(ctx, fip);
-                fprop = js_for_in_candidate(fip, fit);
+                fprop = js_for_in_candidate(fit);
                 if (fprop == JS_ATOM_NULL) {
                     js_for_in_deliver(ctx, sp, JS_UNDEFINED, JS_ATOM_NULL);
                     sp += 2;
