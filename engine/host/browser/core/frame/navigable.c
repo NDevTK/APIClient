@@ -2974,8 +2974,8 @@ static JSValue nav_resource_hold(JSContext *ctx, const char *document_resource, 
     pair = JS_NewArray(ctx);
     CHECK(!JS_IsException(pb) && !JS_IsException(pt) && !JS_IsException(pair),
           "navigation: OOM holding a navigation's POST resource across its navigate event");
-    JS_SetPropertyUint32(ctx, pair, 0, pb);
-    JS_SetPropertyUint32(ctx, pair, 1, pt);
+    JS_DefinePropertyValueUint32(ctx, pair, 0, pb, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, pair, 1, pt, JS_PROP_C_W_E);
     return pair;
 }
 

@@ -235,9 +235,9 @@ static void rejection_tracker(JSContext *current, JSValueConst promise, JSValueC
         JSValue e = JS_NewArray(ctx);
         CHECK(!JS_IsException(e), "unhandled rejections: OOM recording a rejection — a dropped one is an error "
                                   "the page reported and this engine never saw");
-        JS_SetPropertyUint32(ctx, e, 0, JS_DupValue(ctx, promise));
-        JS_SetPropertyUint32(ctx, e, 1, JS_DupValue(ctx, reason));
-        JS_SetPropertyUint32(ctx, list, n, e);
+        JS_DefinePropertyValueUint32(ctx, e, 0, JS_DupValue(ctx, promise), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, e, 1, JS_DupValue(ctx, reason), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, list, n, e, JS_PROP_C_W_E);
         JS_FreeValue(ctx, list);
         return;
     }
@@ -252,7 +252,8 @@ static void rejection_tracker(JSContext *current, JSValueConst promise, JSValueC
         same = JS_VALUE_GET_PTR(p) == JS_VALUE_GET_PTR(promise);
         JS_FreeValue(ctx, p);
         JS_FreeValue(ctx, e);
-        if (same) { JS_SetPropertyUint32(ctx, list, i, JS_UNDEFINED); JS_FreeValue(ctx, list); return; }
+        if (same) { JS_DefinePropertyValueUint32(ctx, list, i, JS_UNDEFINED,
+                                                 JS_PROP_C_W_E); JS_FreeValue(ctx, list); return; }
     }
     JS_FreeValue(ctx, list);
     /* §8.1.6.4 steps 7.2-7.4. The promise is not awaiting notification, so the only remaining question is

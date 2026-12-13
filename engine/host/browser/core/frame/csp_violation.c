@@ -290,18 +290,18 @@ static JSValue csp_fields_record(JSContext *ctx, const SecurityPolicyViolationEv
     JSValue rec = JS_NewArray(ctx);
 
     CHECK(!JS_IsException(rec), "CSP §5.5: OOM carrying a violation's attributes into its task");
-    JS_SetPropertyUint32(ctx, rec, CSPF_DOCUMENT_URI, JS_NewString(ctx, f->document_uri));
-    JS_SetPropertyUint32(ctx, rec, CSPF_REFERRER, JS_NewString(ctx, f->referrer));
-    JS_SetPropertyUint32(ctx, rec, CSPF_BLOCKED_URI, JS_NewString(ctx, f->blocked_uri));
-    JS_SetPropertyUint32(ctx, rec, CSPF_DIRECTIVE, JS_NewString(ctx, f->effective_directive));
-    JS_SetPropertyUint32(ctx, rec, CSPF_POLICY, JS_NewString(ctx, f->original_policy));
-    JS_SetPropertyUint32(ctx, rec, CSPF_SOURCE_FILE,
-                         f->source_file ? JS_NewString(ctx, f->source_file) : JS_NULL);
-    JS_SetPropertyUint32(ctx, rec, CSPF_SAMPLE, JS_NewString(ctx, f->sample));
-    JS_SetPropertyUint32(ctx, rec, CSPF_DISPOSITION, JS_NewString(ctx, f->disposition));
-    JS_SetPropertyUint32(ctx, rec, CSPF_STATUS, JS_NewInt32(ctx, f->status_code));
-    JS_SetPropertyUint32(ctx, rec, CSPF_LINE, JS_NewUint32(ctx, f->line_number));
-    JS_SetPropertyUint32(ctx, rec, CSPF_COLUMN, JS_NewUint32(ctx, f->column_number));
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_DOCUMENT_URI, JS_NewString(ctx, f->document_uri), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_REFERRER, JS_NewString(ctx, f->referrer), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_BLOCKED_URI, JS_NewString(ctx, f->blocked_uri), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_DIRECTIVE, JS_NewString(ctx, f->effective_directive), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_POLICY, JS_NewString(ctx, f->original_policy), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_SOURCE_FILE,
+                                 f->source_file ? JS_NewString(ctx, f->source_file) : JS_NULL, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_SAMPLE, JS_NewString(ctx, f->sample), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_DISPOSITION, JS_NewString(ctx, f->disposition), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_STATUS, JS_NewInt32(ctx, f->status_code), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_LINE, JS_NewUint32(ctx, f->line_number), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, CSPF_COLUMN, JS_NewUint32(ctx, f->column_number), JS_PROP_C_W_E);
     return rec;
 }
 

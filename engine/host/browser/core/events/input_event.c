@@ -93,7 +93,7 @@ static JSValue ie_target_ranges_of(JSContext *ctx, JSValueConst init)
 
         DCHECK(static_range_is_value(ctx, r), "InputEventInit's targetRanges holds an element that is not a StaticRange — "
                                    "the declaration's sequence conversion brands each one");
-        JS_SetPropertyUint32(ctx, out, i, r);
+        JS_DefinePropertyValueUint32(ctx, out, i, r, JS_PROP_C_W_E);
     }
     JS_FreeValue(ctx, src);
     return out;
@@ -216,7 +216,7 @@ static JSValue js_ie_get_target_ranges(JSContext *ctx, JSValueConst this_val, in
     CHECK(JS_ToUint32(ctx, &n, len) == 0, "an InputEvent's target ranges list has no length");
     JS_FreeValue(ctx, len);
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, i, JS_GetPropertyUint32(ctx, src, i));
+        JS_DefinePropertyValueUint32(ctx, out, i, JS_GetPropertyUint32(ctx, src, i), JS_PROP_C_W_E);
     JS_FreeValue(ctx, src);
     return out;
 }

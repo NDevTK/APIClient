@@ -511,7 +511,7 @@ static int js_descend_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         if ((cctx = active_realm(ctx, proxy)) != NULL) {
             n = iframe_child_navigable_count(cctx);
             for (k = 0; k < n; k++)
-                JS_SetPropertyUint32(ctx, s->kids, (uint32_t)k, iframe_child_navigable(cctx, k));
+                JS_DefinePropertyValueUint32(ctx, s->kids, (uint32_t)k, iframe_child_navigable(cctx, k), JS_PROP_C_W_E);
         }
         s->n = (uint32_t)n;
         s->i = 0;

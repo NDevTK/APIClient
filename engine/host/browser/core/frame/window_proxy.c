@@ -2802,7 +2802,7 @@ void window_proxy_install_window_getters(JSContext *ctx, JSValueConst global)
                 "§3.7.6 Attributes makes every attribute an accessor, and §7.2.1.3.4 "
                 "CrossOriginGetOwnPropertyHelper has a getter's STEPS to perform or it has nothing",
                 CROSS_ORIGIN[i].name);
-        JS_SetPropertyUint32(ctx, getters, (uint32_t)i, JS_DupValue(ctx, d.getter));
+        JS_DefinePropertyValueUint32(ctx, getters, (uint32_t)i, JS_DupValue(ctx, d.getter), JS_PROP_C_W_E);
         JS_FreeValue(ctx, d.value);
         JS_FreeValue(ctx, d.getter);
         JS_FreeValue(ctx, d.setter);

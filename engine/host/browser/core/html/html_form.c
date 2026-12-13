@@ -835,7 +835,7 @@ static JSValue form_members(JSContext *ctx, JSValueConst form_wrap, FormMemberPr
                 JSValue owner = html_form_owner_of(ctx, wrap);
                 bool mine = JS_VALUE_GET_PTR(owner) == JS_VALUE_GET_PTR(form_wrap);
                 JS_FreeValue(ctx, owner);
-                if (mine) { JS_SetPropertyUint32(ctx, arr, k++, JS_DupValue(ctx, wrap)); }
+                if (mine) { JS_DefinePropertyValueUint32(ctx, arr, k++, JS_DupValue(ctx, wrap), JS_PROP_C_W_E); }
             }
             JS_FreeValue(ctx, wrap);
         }
@@ -1507,8 +1507,8 @@ static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueCon
         postv = JS_NewArray(ctx);
         CHECK(!JS_IsException(pb) && !JS_IsException(pt) && !JS_IsException(postv),
               "form: OOM queueing a planned navigation's POST resource");
-        JS_SetPropertyUint32(ctx, postv, 0, pb);
-        JS_SetPropertyUint32(ctx, postv, 1, pt);
+        JS_DefinePropertyValueUint32(ctx, postv, 0, pb, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, postv, 1, pt, JS_PROP_C_W_E);
     }
     argv[0] = form;
     argv[1] = target;
@@ -2750,7 +2750,7 @@ JSValue html_form_labels_of(JSContext *ctx, JSValueConst wrap)
     root = node_root(n);
     for (c = root; c; c = node_next_in(c, root)) {
         if (c->type == LXB_DOM_NODE_TYPE_ELEMENT && tag_is(c, "label") && form_label_controls(ctx, c, n))
-            JS_SetPropertyUint32(ctx, arr, k++, node_wrap(ctx, c));
+            JS_DefinePropertyValueUint32(ctx, arr, k++, node_wrap(ctx, c), JS_PROP_C_W_E);
     }
     return collections_static(ctx, arr);
 }
@@ -3325,7 +3325,7 @@ JSValue html_form_select_option_list(JSContext *ctx, lxb_dom_node_t *select)
 
     CHECK(!JS_IsException(arr), "forms: OOM building a select's list of options");
     for (; node; node = html_form_option_list_walk_next(select, node))
-        if (tag_is(node, "option")) JS_SetPropertyUint32(ctx, arr, k++, node_wrap(ctx, node));
+        if (tag_is(node, "option")) JS_DefinePropertyValueUint32(ctx, arr, k++, node_wrap(ctx, node), JS_PROP_C_W_E);
     return arr;
 }
 
@@ -3487,7 +3487,7 @@ JSValue html_form_selected_options(JSContext *ctx, JSValueConst select)
 
         /* §4.10.22.4 step 5.6's own condition: selectedness true AND not disabled. */
         if (on && html_option_selectedness(lxb_dom_interface_element(on)) && !option_is_disabled(on))
-            JS_SetPropertyUint32(ctx, out, k++, JS_DupValue(ctx, opt));
+            JS_DefinePropertyValueUint32(ctx, out, k++, JS_DupValue(ctx, opt), JS_PROP_C_W_E);
         JS_FreeValue(ctx, opt);
     }
     JS_FreeValue(ctx, list);

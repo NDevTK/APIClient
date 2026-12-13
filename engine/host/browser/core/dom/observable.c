@@ -286,7 +286,7 @@ static void observers_remove(JSContext *ctx, JSValueConst sub, JSValueConst io)
             JS_FreeValue(ctx, v);
             continue;
         }
-        JS_SetPropertyUint32(ctx, arr, k++, v);
+        JS_DefinePropertyValueUint32(ctx, arr, k++, v, JS_PROP_C_W_E);
     }
     JS_SetPropertyStr(ctx, arr, "length", JS_NewUint32(ctx, k));
     JS_FreeValue(ctx, arr);
@@ -294,7 +294,7 @@ static void observers_remove(JSContext *ctx, JSValueConst sub, JSValueConst io)
 
 static void array_append(JSContext *ctx, JSValueConst arr, JSValue v)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)arr, array_len(ctx, arr), v);
+    JS_DefinePropertyValueUint32(ctx, (JSValue)arr, array_len(ctx, arr), v, JS_PROP_C_W_E);
 }
 
 /* ---- the machine ------------------------------------------------------------------------------------------ */
@@ -1027,7 +1027,7 @@ static int obs_run(JSContext *ctx, JSObsState *s, int op, JSValue cb_result, JSV
                 s->list = JS_NewArray(ctx);
                 if (JS_IsException(s->list)) { s->list = JS_UNDEFINED; JS_FreeValue(ctx, live); return JS_STEP_ABRUPT; }
                 for (k = 0; k < n; k++)
-                    JS_SetPropertyUint32(ctx, s->list, k, JS_GetPropertyUint32(ctx, live, k));
+                    JS_DefinePropertyValueUint32(ctx, s->list, k, JS_GetPropertyUint32(ctx, live, k), JS_PROP_C_W_E);
                 JS_FreeValue(ctx, live);
                 s->i = 0;
             }

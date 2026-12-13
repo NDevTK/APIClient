@@ -2031,7 +2031,7 @@ static JSValue range_client_rects_mint(JSContext *ctx, const RangeElementRects *
                "a selected element answered client rectangles while its node document has no realm; an element "
                "with an associated box is in a presented document, which has one");
         for (j = 0; j < rects[i].n; j++)
-            JS_SetPropertyUint32(ctx, out, k++, element_view_rect_mint(rctx, rects[i].r[j]));
+            JS_DefinePropertyValueUint32(ctx, out, k++, element_view_rect_mint(rctx, rects[i].r[j]), JS_PROP_C_W_E);
     }
     return dom_rect_list_new(ctx, out);
 }

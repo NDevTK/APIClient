@@ -502,7 +502,8 @@ const char *remote_op_program(JSContext *ctx, const RemoteOp *op)
             /* THE ARGUMENT LIST IS FLAT ON THE WIRE — one field per argument, in the one grammar — so there is
                no second grammar for a list and no ceiling on how many may cross. */
             for (i = 7; i < op->nf; i++)
-                JS_SetPropertyUint32(ctx, args, (uint32_t)(i - 7), remote_object_decode(ctx, op->f[i]));
+                JS_DefinePropertyValueUint32(ctx, args, (uint32_t)(i - 7), remote_object_decode(ctx, op->f[i]),
+                                             JS_PROP_C_W_E);
             remote_op_hand(ctx, g, "__apiclientThis", remote_object_decode(ctx, op->f[6]));
             remote_op_hand(ctx, g, "__apiclientArgs", args);
             remote_op_hand(ctx, g, "__apiclientOp", realm_value_get(ctx, g_apply_slot));

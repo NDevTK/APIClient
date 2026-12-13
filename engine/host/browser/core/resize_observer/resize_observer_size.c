@@ -88,8 +88,8 @@ JSValue resize_observer_size_new(JSContext *ctx, JSValue inline_size, JSValue bl
     CHECK(!JS_IsException(state), "a ResizeObserverSize's state could not be allocated");
     /* BOTH MEMBERS ARE PLACED BEFORE THE OBJECT IS HANDED BACK — the two are the record, and one missing is
        what `ros_state`'s reader would then have to default past. */
-    JS_SetPropertyUint32(ctx, state, ROS_INLINE_SIZE, inline_size);
-    JS_SetPropertyUint32(ctx, state, ROS_BLOCK_SIZE, block_size);
+    JS_DefinePropertyValueUint32(ctx, state, ROS_INLINE_SIZE, inline_size, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, ROS_BLOCK_SIZE, block_size, JS_PROP_C_W_E);
     JS_DefinePropertyValue(ctx, obj, g_atom, state, 0);
     return obj;
 }

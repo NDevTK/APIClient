@@ -68,12 +68,13 @@ static JSValue descendants_held(JSContext *ctx, JSContext *realm)
 
     CHECK(!JS_IsException(out) && !JS_IsException(stack), "§7.5.11: OOM listing a document's descendant navigables");
     n = iframe_child_navigable_count(realm);
-    for (i = n - 1; i >= 0; i--) JS_SetPropertyUint32(ctx, stack, ntop++, iframe_child_navigable(realm, i));
+    for (i = n - 1; i >= 0; i--) JS_DefinePropertyValueUint32(ctx, stack, ntop++, iframe_child_navigable(realm, i),
+                                                              JS_PROP_C_W_E);
     while (ntop > 0) {
         JSValue kid = JS_GetPropertyUint32(ctx, stack, --ntop);
         JSContext *kr;
 
-        JS_SetPropertyUint32(ctx, stack, ntop, JS_UNDEFINED);
+        JS_DefinePropertyValueUint32(ctx, stack, ntop, JS_UNDEFINED, JS_PROP_C_W_E);
         if (!window_proxy_is(kid) || window_proxy_destroyed(kid) || !window_proxy_materialized(kid) ||
             window_proxy_is_remote(kid)) {
             JS_FreeValue(ctx, kid);
@@ -81,8 +82,9 @@ static JSValue descendants_held(JSContext *ctx, JSContext *realm)
         }
         kr = window_proxy_realm(ctx, kid);
         n = iframe_child_navigable_count(kr);
-        for (i = n - 1; i >= 0; i--) JS_SetPropertyUint32(ctx, stack, ntop++, iframe_child_navigable(kr, i));
-        JS_SetPropertyUint32(ctx, out, nout++, kid);   /* the list takes this reference */
+        for (i = n - 1; i >= 0; i--) JS_DefinePropertyValueUint32(ctx, stack, ntop++, iframe_child_navigable(kr, i),
+                                                                  JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, out, nout++, kid, JS_PROP_C_W_E);   /* the list takes this reference */
     }
     JS_FreeValue(ctx, stack);
     return out;

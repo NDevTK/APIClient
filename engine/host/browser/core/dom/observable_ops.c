@@ -90,7 +90,7 @@ static uint32_t arr_len(JSContext *ctx, JSValueConst arr)
 
 static void arr_append(JSContext *ctx, JSValueConst arr, JSValue v)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)arr, arr_len(ctx, arr), v);
+    JS_DefinePropertyValueUint32(ctx, (JSValue)arr, arr_len(ctx, arr), v, JS_PROP_C_W_E);
 }
 
 /* "Let nextValue be the first item in queue; remove this item from queue." OWNED, or undefined when empty. */
@@ -103,7 +103,7 @@ static JSValue arr_shift(JSContext *ctx, JSValueConst arr)
         return JS_UNDEFINED;
     first = JS_GetPropertyUint32(ctx, arr, 0);
     for (i = 1; i < n; i++)
-        JS_SetPropertyUint32(ctx, (JSValue)arr, i - 1, JS_GetPropertyUint32(ctx, arr, i));
+        JS_DefinePropertyValueUint32(ctx, (JSValue)arr, i - 1, JS_GetPropertyUint32(ctx, arr, i), JS_PROP_C_W_E);
     JS_SetPropertyStr(ctx, (JSValue)arr, "length", JS_NewUint32(ctx, n - 1));
     return first;
 }

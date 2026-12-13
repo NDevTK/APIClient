@@ -403,7 +403,7 @@ static JSValue pe_event_list_of(JSContext *ctx, JSValueConst init, const char *n
         n = 0;
     JS_FreeValue(ctx, len);
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, i, JS_GetPropertyUint32(ctx, src, i));
+        JS_DefinePropertyValueUint32(ctx, out, i, JS_GetPropertyUint32(ctx, src, i), JS_PROP_C_W_E);
     JS_FreeValue(ctx, src);
     return out;
 }
@@ -645,7 +645,7 @@ static JSValue js_pe_get_events(JSContext *ctx, JSValueConst this_val, int argc,
         n = 0;
     JS_FreeValue(ctx, len);
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, i, JS_GetPropertyUint32(ctx, src, i));
+        JS_DefinePropertyValueUint32(ctx, out, i, JS_GetPropertyUint32(ctx, src, i), JS_PROP_C_W_E);
     JS_FreeValue(ctx, src);
     return out;
 }

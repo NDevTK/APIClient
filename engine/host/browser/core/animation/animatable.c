@@ -68,9 +68,9 @@ static JSValue relevant_animations(JSContext *ctx, lxb_dom_node_t *root, bool in
             JSValue prev = JS_GetPropertyUint32(ctx, out, j - 1);
 
             if (animation_composite_order(ctx, prev, a) <= 0) { JS_FreeValue(ctx, prev); break; }
-            JS_SetPropertyUint32(ctx, out, j, prev);
+            JS_DefinePropertyValueUint32(ctx, out, j, prev, JS_PROP_C_W_E);
         }
-        JS_SetPropertyUint32(ctx, out, j, a);
+        JS_DefinePropertyValueUint32(ctx, out, j, a, JS_PROP_C_W_E);
     }
     JS_FreeValue(ctx, all);
     return out;

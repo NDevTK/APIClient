@@ -804,16 +804,16 @@ void window_message_deliver_remote(JSContext *ctx, const char *record, const cha
     source = window_proxy_for_document(ctx, world_doc_intern(sender_doc), origin_parse(sender_origin), NULL,
                                        JS_UNDEFINED, JS_NULL);
     CHECK(!JS_IsException(source), "the sending document's WindowProxy could not be allocated");
-    JS_SetPropertyUint32(ctx, entry, PQ_DATA, buf);
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_DATA, buf, JS_PROP_C_W_E);
     /* The holders the record carried (window_message_route), JS_UNDEFINED for a post that transferred nothing. */
-    JS_SetPropertyUint32(ctx, entry, PQ_HOLDERS, holders);
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_HOLDERS, holders, JS_PROP_C_W_E);
     /* And no symbols: window_message_send_remote writes each triple as its example, because this delivery's
        `data` is unknown input as a whole by §9.3.3 step 8.2's principal test below. */
-    JS_SetPropertyUint32(ctx, entry, PQ_SYMBOLS, JS_UNDEFINED);
-    JS_SetPropertyUint32(ctx, entry, PQ_TARGET_ORIGIN,
-                         (target_origin && strcmp(target_origin, "*")) ? JS_NewString(ctx, target_origin)
-                                                                       : JS_NULL);
-    JS_SetPropertyUint32(ctx, entry, PQ_SOURCE, source);
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_SYMBOLS, JS_UNDEFINED, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_TARGET_ORIGIN,
+                                 (target_origin && strcmp(target_origin, "*")) ? JS_NewString(ctx, target_origin)
+                                                                       : JS_NULL, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_SOURCE, source, JS_PROP_C_W_E);
     /* §9.3.3 STEP 8.2's `origin` — AND THE ONE PLACE THIS ENGINE DECIDES WHETHER A MESSAGE IS ATTACKER INPUT.
      *
      * THE TEST IS THE PRINCIPAL, AND IT IS THE SPEC'S OWN. §9.3.2.2 "User agents" states the basis of the
@@ -850,18 +850,19 @@ void window_message_deliver_remote(JSContext *ctx, const char *record, const cha
         snprintf(oshape, sizeof oshape, "{%s}", osrc);
         org = concolic_source_wrap(ctx, oshape, osrc, idl_member_types("MessageEvent", "origin"),
                                    JS_NewString(ctx, sender_origin));
-        JS_SetPropertyUint32(ctx, entry, PQ_DATA_SRC, JS_NewString(ctx, dsrc));
+        JS_DefinePropertyValueUint32(ctx, entry, PQ_DATA_SRC, JS_NewString(ctx, dsrc), JS_PROP_C_W_E);
         /* A CONFORMANCE HOST HAS NO SOURCE OVERLAY and gets the string back unchanged (solver/concolic.h), so
            this line is not a fork in behaviour — it is the same delivery with the solver's half added where
            the solver is installed. What it must never be is UNDEFINED: that would be the one field every
            bundle's security check reads, arriving absent. */
         CHECK(!JS_IsException(org),
               "window message: the sending origin of a routed cross-origin message could not be allocated");
-        JS_SetPropertyUint32(ctx, entry, PQ_SENDER_ORIGIN, org);
+        JS_DefinePropertyValueUint32(ctx, entry, PQ_SENDER_ORIGIN, org, JS_PROP_C_W_E);
     }
     /* THIS IS THE ROUTED HALF, and the slot says so at the one place that knows. */
-    JS_SetPropertyUint32(ctx, entry, PQ_ROUTED, JS_TRUE);
-    JS_SetPropertyUint32(ctx, entry, PQ_TARGET_DOCUMENT, JS_NewUint32(ctx, window_proxy_active_document(target)));
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_ROUTED, JS_TRUE, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_TARGET_DOCUMENT,
+                                 JS_NewUint32(ctx, window_proxy_active_document(target)), JS_PROP_C_W_E);
     {
         JSValueConst args[2];
         args[0] = target;
@@ -1146,15 +1147,15 @@ static JSValue js_window_post(JSContext *ctx, JSValueConst this_val, int argc, J
         JS_FreeValue(ctx, want);
         return JS_EXCEPTION;
     }
-    JS_SetPropertyUint32(ctx, entry, PQ_DATA, buf);
-    JS_SetPropertyUint32(ctx, entry, PQ_HOLDERS, JS_DupValue(ctx, swt.holders));
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_DATA, buf, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_HOLDERS, JS_DupValue(ctx, swt.holders), JS_PROP_C_W_E);
     /* THE TRIPLES THE BODY REACHED, carried so the delivery can rebuild them: a page posting `location.hash`
        sends a value that STANDS FOR unknown external input, and dropping this array would deliver the example
        alone -- after which the receiver's branch on it would be DECIDED where the sender forked. */
-    JS_SetPropertyUint32(ctx, entry, PQ_SYMBOLS, JS_DupValue(ctx, swt.symbols));
-    JS_SetPropertyUint32(ctx, entry, PQ_TARGET_ORIGIN, want);
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_SYMBOLS, JS_DupValue(ctx, swt.symbols), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_TARGET_ORIGIN, want, JS_PROP_C_W_E);
     /* §9.3.3 step 8.3's source, read HERE where the caller's realm is the one running. */
-    JS_SetPropertyUint32(ctx, entry, PQ_SOURCE, JS_DupValue(ctx, win_proxy(ctx)));
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_SOURCE, JS_DupValue(ctx, win_proxy(ctx)), JS_PROP_C_W_E);
     /* TWO SECTIONS, AND THE SENTENCE HERE USED TO BE ONE QUOTATION SPLICED OUT OF BOTH — "the serialization
        of the origin of the incumbent settings object" is in neither of them, and it read as HTML §9.1's
        because that is the number it stood beside. WHERE THE VALUE COMES FROM is HTML §9.3.3 Posting messages
@@ -1163,15 +1164,17 @@ static JSValue js_window_post(JSContext *ctx, JSValueConst this_val, int argc, J
        origin, then return the serialization of this's origin". So the serialization happens on the way OUT in
        the standard and on the way IN here, which is sound only because this is one of the places a
        serialization is the ANSWER rather than a lost identity — the event exposes no other view of it. */
-    JS_SetPropertyUint32(ctx, entry, PQ_SENDER_ORIGIN, JS_NewString(ctx, origin_serialized(origin_agent())));
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_SENDER_ORIGIN, JS_NewString(ctx, origin_serialized(origin_agent())),
+                                 JS_PROP_C_W_E);
     /* A POST MADE BY A SCRIPT OF THIS AGENT — written here, where the entry is built, rather than left absent
        for the delivery to read as false: an absent slot and a false one are the same bytes to a `JS_ToBool` and
        different facts to a reader, and the delivery DCHECKs the shape rather than defaulting it. An entry that
        is ROUTED OUT of this instance never reaches a delivery at all (window_message_send_remote serializes
        the message and returns), and the peer's own window_message_deliver_remote sets the slot true where it
        rebuilds the entry from the wire. */
-    JS_SetPropertyUint32(ctx, entry, PQ_ROUTED, JS_FALSE);
-    JS_SetPropertyUint32(ctx, entry, PQ_DATA_SRC, JS_NULL);   /* this agent's own post: the app's value */
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_ROUTED, JS_FALSE, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_DATA_SRC, JS_NULL,
+                                 JS_PROP_C_W_E);   /* this agent's own post: the app's value */
     structured_with_transfer_free(ctx, &swt);
 
     /* THE RESOLVED TARGET, not this window. A task in THIS instance can only deliver to a navigable this
@@ -1194,7 +1197,8 @@ static JSValue js_window_post(JSContext *ctx, JSValueConst this_val, int argc, J
         JS_FreeValue(ctx, entry);
         return JS_UNDEFINED;
     }
-    JS_SetPropertyUint32(ctx, entry, PQ_TARGET_DOCUMENT, JS_NewUint32(ctx, window_proxy_active_document(target)));
+    JS_DefinePropertyValueUint32(ctx, entry, PQ_TARGET_DOCUMENT,
+                                 JS_NewUint32(ctx, window_proxy_active_document(target)), JS_PROP_C_W_E);
     /* §9.3.3 step 8: a TASK on the posted message task source. Not a microtask — a page that posts and then
        awaits observes its own continuation first, which is the ordering the event loop's two halves exist for. */
     {

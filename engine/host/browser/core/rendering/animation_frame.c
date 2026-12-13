@@ -104,7 +104,7 @@ JSValue animation_frame_take(JSContext *ctx, uint32_t i)
            "check is what puts one there, so nothing else can have");
     /* "remove callbacks[handle]" — BEFORE the invoke, which is what makes a callback that re-registers itself
        get a NEW handle rather than resurrecting the one being run. */
-    JS_SetPropertyUint32(ctx, q, i, JS_UNDEFINED);
+    JS_DefinePropertyValueUint32(ctx, q, i, JS_UNDEFINED, JS_PROP_C_W_E);
     JS_FreeValue(ctx, e);
     JS_FreeValue(ctx, q);
     return cb;
@@ -117,7 +117,7 @@ void animation_frame_run_end(JSContext *ctx, uint32_t consumed)
 
     DCHECK(consumed <= n, "§8.12 Animation frames's walk consumed more entries than the map ever held");
     for (i = consumed; i < n; i++)
-        JS_SetPropertyUint32(ctx, q, i - consumed, JS_GetPropertyUint32(ctx, q, i));
+        JS_DefinePropertyValueUint32(ctx, q, i - consumed, JS_GetPropertyUint32(ctx, q, i), JS_PROP_C_W_E);
     JS_SetPropertyStr(ctx, q, "length", JS_NewUint32(ctx, n - consumed));
     JS_FreeValue(ctx, q);
 }
@@ -151,10 +151,10 @@ static JSValue js_request_animation_frame(JSContext *ctx, JSValueConst this_val,
     entry = JS_NewArray(ctx);
     CHECK(!JS_IsException(entry), "animation frames: OOM recording a requestAnimationFrame callback — a "
                                   "dropped one is a frame the page asked for and never gets");
-    JS_SetPropertyUint32(ctx, entry, 0, JS_NewUint32(ctx, handle));
-    JS_SetPropertyUint32(ctx, entry, 1, JS_DupValue(ctx, argv[0]));
+    JS_DefinePropertyValueUint32(ctx, entry, 0, JS_NewUint32(ctx, handle), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, 1, JS_DupValue(ctx, argv[0]), JS_PROP_C_W_E);
     q = af_queue(ctx);
-    JS_SetPropertyUint32(ctx, q, af_len(ctx, q), entry);
+    JS_DefinePropertyValueUint32(ctx, q, af_len(ctx, q), entry, JS_PROP_C_W_E);
     JS_FreeValue(ctx, q);
     return JS_NewUint32(ctx, handle);
 }
@@ -198,7 +198,8 @@ static void af_remove(JSContext *ctx, uint32_t want)
     uint32_t i, n = af_len(ctx, q);
 
     for (i = 0; i < n; i++)
-        if (af_handle_at(ctx, q, i) == want) { JS_SetPropertyUint32(ctx, q, i, JS_UNDEFINED); break; }
+        if (af_handle_at(ctx, q, i) == want) { JS_DefinePropertyValueUint32(ctx, q, i, JS_UNDEFINED,
+                                                                            JS_PROP_C_W_E); break; }
     JS_FreeValue(ctx, q);
 }
 

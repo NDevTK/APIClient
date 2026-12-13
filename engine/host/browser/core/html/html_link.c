@@ -2206,7 +2206,7 @@ void html_link_parsed(JSContext *ctx, lxb_dom_node_t *root)
     JS_SetPropertyStr(ctx, rec, "doc", JS_DupValue(ctx, document_object(ctx)));
     link_rec_set_int(ctx, rec, "served", 0);
     n = link_rec_int(ctx, g_parsed, "n");
-    JS_SetPropertyUint32(ctx, g_parsed, (uint32_t)n, rec);
+    JS_DefinePropertyValueUint32(ctx, g_parsed, (uint32_t)n, rec, JS_PROP_C_W_E);
     link_rec_set_int(ctx, g_parsed, "n", n + 1);
 }
 

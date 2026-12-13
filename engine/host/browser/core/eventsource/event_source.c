@@ -154,7 +154,8 @@ static void es_set_remove(JSContext *rctx, JSValueConst ev)
 
         JS_FreeValue(rctx, v);
         if (!hit) continue;
-        if (i + 1 < n) JS_SetPropertyUint32(rctx, set, i, JS_GetPropertyUint32(rctx, set, n - 1));
+        if (i + 1 < n) JS_DefinePropertyValueUint32(rctx, set, i, JS_GetPropertyUint32(rctx, set, n - 1),
+                                                    JS_PROP_C_W_E);
         JS_SetPropertyStr(rctx, set, "length", JS_NewUint32(rctx, n - 1));
         break;
     }
@@ -722,7 +723,7 @@ static JSValue js_es_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     CHECK(!JS_IsException(d->url) && !JS_IsException(d->last_event_id), "EventSource: OOM building its strings");
     JS_SetOpaque(obj, d);
     set = es_set_of(ctx);
-    JS_SetPropertyUint32(ctx, set, es_set_len(ctx, set), JS_DupValue(ctx, obj));
+    JS_DefinePropertyValueUint32(ctx, set, es_set_len(ctx, set), JS_DupValue(ctx, obj), JS_PROP_C_W_E);
     JS_FreeValue(ctx, set);
     /* Step 8's request is an endpoint, recorded by the url the page passed, as fetch() records its input: the
        request class reads the URL parser's state at the attacker's bytes off that input (solver/solve_url.c). */

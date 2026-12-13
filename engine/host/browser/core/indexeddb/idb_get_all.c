@@ -422,7 +422,7 @@ static int js_idb_get_all_operation(JSContext *ctx, void *st, JSValue cb_result,
             JSValue item = ga_item(ctx, source, is_index, kind, i);
 
             if (JS_IsException(item)) return JS_STEP_ABRUPT;
-            CHECK(JS_SetPropertyUint32(ctx, s->list, s->taken, item) >= 0,
+            CHECK(JS_DefinePropertyValueUint32(ctx, s->list, s->taken, item, JS_PROP_C_W_E) >= 0,
                   "IndexedDB: §6.2 step 6's append to the result list failed");
             s->taken++;
         }

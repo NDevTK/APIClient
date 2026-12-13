@@ -125,7 +125,7 @@ static void list_remove_at(JSContext *ctx, JSValueConst list, uint32_t i)
 
     DCHECK(i < n, "§6.6.7 removed an autofocus candidate at an index the list does not have");
     for (k = i + 1; k < n; k++)
-        JS_SetPropertyUint32(ctx, list, k - 1, JS_GetPropertyUint32(ctx, list, k));
+        JS_DefinePropertyValueUint32(ctx, list, k - 1, JS_GetPropertyUint32(ctx, list, k), JS_PROP_C_W_E);
     list_truncate(ctx, list, n - 1);
 }
 
@@ -321,7 +321,7 @@ int autofocus_element_inserted(lxb_dom_element_t *el, JSStepHdr *h, uint8_t *ua_
     list = af_candidates(topctx);
     at = list_index_of(topctx, list, wrap);
     if (at >= 0) list_remove_at(topctx, list, (uint32_t)at);
-    JS_SetPropertyUint32(topctx, list, list_len(topctx, list), wrap);   /* CONSUMES wrap */
+    JS_DefinePropertyValueUint32(topctx, list, list_len(topctx, list), wrap, JS_PROP_C_W_E);   /* CONSUMES wrap */
     JS_FreeValue(topctx, list);
     return 0;
 }

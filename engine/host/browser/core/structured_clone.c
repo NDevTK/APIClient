@@ -657,9 +657,9 @@ JSValue structured_holders_append(JSContext *ctx, JSValue holders, const char *t
         holders = JS_NewArray(ctx);
         CHECK(!JS_IsException(holders), "structured clone: OOM building a holder list");
     }
-    JS_SetPropertyUint32(ctx, rec, TH_TYPE, JS_NewString(ctx, type));
-    JS_SetPropertyUint32(ctx, rec, TH_DATA, data);
-    JS_SetPropertyUint32(ctx, holders, structured_transfer_len(ctx, holders), rec);
+    JS_DefinePropertyValueUint32(ctx, rec, TH_TYPE, JS_NewString(ctx, type), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, TH_DATA, data, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, holders, structured_transfer_len(ctx, holders), rec, JS_PROP_C_W_E);
     return holders;
 }
 
@@ -795,9 +795,9 @@ int structured_serialize_transfer(JSContext *ctx, JSValueConst v, JSValueConst t
         if (JS_IsException(h)) goto fail;
         rec = JS_NewArray(ctx);
         if (JS_IsException(rec)) { JS_FreeValue(ctx, h); goto fail; }
-        JS_SetPropertyUint32(ctx, rec, TH_TYPE, JS_NewString(ctx, t->type));
-        JS_SetPropertyUint32(ctx, rec, TH_DATA, h);
-        JS_SetPropertyUint32(ctx, out->holders, i, rec);
+        JS_DefinePropertyValueUint32(ctx, rec, TH_TYPE, JS_NewString(ctx, t->type), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, rec, TH_DATA, h, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, out->holders, i, rec, JS_PROP_C_W_E);
     }
     /* THE TRIPLES, WRITTEN OUT IN THE ORDER THE WRITE HOOK INTERNED THEM, which is the order its indices
        named: entry k of this array is stream index `n + k`, and the reader assembles the one numbering by
@@ -830,15 +830,15 @@ int structured_serialize_transfer(JSContext *ctx, JSValueConst v, JSValueConst t
                "composed by an operator hook that dropped it");
         rec = JS_NewArray(ctx);
         if (JS_IsException(rec)) { JS_FreeValue(ctx, cv); goto fail; }
-        JS_SetPropertyUint32(ctx, rec, SY_SHAPE, JS_NewString(ctx, shape));
-        JS_SetPropertyUint32(ctx, rec, SY_SRC, JS_NewString(ctx, csrc));
-        JS_SetPropertyUint32(ctx, rec, SY_EXAMPLE, concolic_example(ctx, cv));
+        JS_DefinePropertyValueUint32(ctx, rec, SY_SHAPE, JS_NewString(ctx, shape), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, rec, SY_SRC, JS_NewString(ctx, csrc), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, rec, SY_EXAMPLE, concolic_example(ctx, cv), JS_PROP_C_W_E);
         DCHECK(croot != NULL, "a value the write hook interned as concolic carries no delivery root — "
                               "concolic_alloc asserts provenance and root together");
-        JS_SetPropertyUint32(ctx, rec, SY_ROOT, JS_NewString(ctx, croot));
-        JS_SetPropertyUint32(ctx, rec, SY_IDENT, cident ? JS_NewString(ctx, cident) : JS_NULL);
+        JS_DefinePropertyValueUint32(ctx, rec, SY_ROOT, JS_NewString(ctx, croot), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, rec, SY_IDENT, cident ? JS_NewString(ctx, cident) : JS_NULL, JS_PROP_C_W_E);
         JS_FreeValue(ctx, cv);
-        JS_SetPropertyUint32(ctx, out->symbols, i, rec);
+        JS_DefinePropertyValueUint32(ctx, out->symbols, i, rec, JS_PROP_C_W_E);
     }
     JS_FreeValue(ctx, concolics);
     return 0;
@@ -942,7 +942,7 @@ JSValue structured_deserialize_transfer(JSContext *ctx, const StructuredWithTran
         JS_FreeValue(ctx, sr);
         JS_FreeValue(ctx, rt);
         JS_FreeValue(ctx, id);
-        JS_SetPropertyUint32(ctx, values, n + i, nv);
+        JS_DefinePropertyValueUint32(ctx, values, n + i, nv, JS_PROP_C_W_E);
     }
     /* THE SYMBOLS ARE REBUILT FIRST, at indices n + k, because a holder's receiving steps resolve its own
        unknowns against them (an ArrayBuffer's spans); a holder never names another holder. */
@@ -982,7 +982,7 @@ JSValue structured_deserialize_transfer(JSContext *ctx, const StructuredWithTran
         nv = t->in(ctx, h, &symbols);
         JS_FreeValue(ctx, h);
         if (JS_IsException(nv)) { JS_FreeValue(ctx, values); return JS_EXCEPTION; }
-        JS_SetPropertyUint32(ctx, values, i, nv);
+        JS_DefinePropertyValueUint32(ctx, values, i, nv, JS_PROP_C_W_E);
     }
     *pvalues = values;
     /* §2.7.9's LAST STEP, under the `memory` the loop above filled: a reference the writer left for a holder

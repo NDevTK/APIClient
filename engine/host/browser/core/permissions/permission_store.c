@@ -296,13 +296,13 @@ void permission_store_set(JSContext *ctx, const PermissionDescriptor *din, int s
     if (JS_IsUndefined(list)) {
         list = JS_NewArray(ctx);
         CHECK(!JS_IsException(list), "a descriptor's permission store entries could not be allocated");
-        JS_SetPropertyUint32(ctx, g_store, (uint32_t)PF_SLOT(d), JS_DupValue(ctx, list));
+        JS_DefinePropertyValueUint32(ctx, g_store, (uint32_t)PF_SLOT(d), JS_DupValue(ctx, list), JS_PROP_C_W_E);
     }
     entry = JS_NewArray(ctx);
     CHECK(!JS_IsException(entry), "a permission store entry could not be allocated");
-    JS_SetPropertyUint32(ctx, entry, 0, JS_NewUint32(ctx, origin_id(key)));
-    JS_SetPropertyUint32(ctx, entry, 1, JS_NewString(ctx, permission_state_str(state)));
-    JS_SetPropertyUint32(ctx, list, permission_entry_find(ctx, list, key), entry);
+    JS_DefinePropertyValueUint32(ctx, entry, 0, JS_NewUint32(ctx, origin_id(key)), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, 1, JS_NewString(ctx, permission_state_str(state)), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, list, permission_entry_find(ctx, list, key), entry, JS_PROP_C_W_E);
     JS_FreeValue(ctx, list);
 
 #if APICLIENT_DEV
@@ -748,7 +748,7 @@ void permission_store_init(JSContext *ctx)
         v = concolic_source_wrap(ctx, shape, src, idl_member_types("PermissionStatus", "state"),
                                  JS_NewString(ctx, permission_state_str(PF_DEFAULT[i])));
         CHECK(!JS_IsException(v), "a powerful feature's permission state source could not be minted");
-        JS_SetPropertyUint32(ctx, g_sources, (uint32_t)i, v);
+        JS_DefinePropertyValueUint32(ctx, g_sources, (uint32_t)i, v, JS_PROP_C_W_E);
     }
     g_ready = 1;
 }

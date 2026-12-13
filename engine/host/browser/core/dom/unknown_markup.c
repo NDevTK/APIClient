@@ -74,8 +74,8 @@ void unknown_markup_note(JSContext *ctx, lxb_dom_node_t *region, JSValueConst ma
     if (at >= 0) um_remove(ctx, list, at);
     e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e), "unknown_markup: a region entry could not be allocated");
-    CHECK(JS_SetPropertyUint32(ctx, e, 0, node_wrap(ctx, region)) >= 0 &&
-          JS_SetPropertyUint32(ctx, e, 1, JS_DupValue(ctx, markup)) >= 0,
+    CHECK(JS_DefinePropertyValueUint32(ctx, e, 0, node_wrap(ctx, region), JS_PROP_C_W_E) >= 0 &&
+          JS_DefinePropertyValueUint32(ctx, e, 1, JS_DupValue(ctx, markup), JS_PROP_C_W_E) >= 0,
           "unknown_markup: a region entry could not be filled");
     CHECK(JS_SetPropertyInt64(ctx, list, um_length(ctx, list), e) >= 0,
           "unknown_markup: a region entry could not be appended");

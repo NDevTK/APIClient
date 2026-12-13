@@ -4647,10 +4647,10 @@ static void cssd_decls_store(JSContext *ctx, JSValueConst block, const CssDecls 
        declaration's VALUE is the field that must be able to be absent: `JS_NULL` is a declaration the block
        holds and has no bytes for, which is the capability the text backing did not have. */
     for (i = 0; i < d->n; i++) {
-        JS_SetPropertyUint32(ctx, arr, i * 3u,      JS_NewString(ctx, d->v[i].name));
-        JS_SetPropertyUint32(ctx, arr, i * 3u + 1u,
-                             d->v[i].value ? JS_NewString(ctx, d->v[i].value) : JS_NULL);
-        JS_SetPropertyUint32(ctx, arr, i * 3u + 2u, JS_NewBool(ctx, d->v[i].important));
+        JS_DefinePropertyValueUint32(ctx, arr, i * 3u,      JS_NewString(ctx, d->v[i].name), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, arr, i * 3u + 1u,
+                                     d->v[i].value ? JS_NewString(ctx, d->v[i].value) : JS_NULL, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, arr, i * 3u + 2u, JS_NewBool(ctx, d->v[i].important), JS_PROP_C_W_E);
     }
     JS_SetPropertyStr(ctx, block, CSSD_DECLS_FIELD, arr);
     JS_SetPropertyStr(ctx, block, CSSD_DECLS_TEXT_FIELD, JS_NewString(ctx, proj));

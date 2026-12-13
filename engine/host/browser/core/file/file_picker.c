@@ -412,12 +412,12 @@ static int picker_sel_equal(JSContext *ctx, PickerSel *sel, JSValueConst subject
                            "consumes the answer, so this one would be recorded twice");
             return r;
         }
-        JS_SetPropertyUint32(ctx, sel->arms, na, JS_NewBool(ctx, arm));
+        JS_DefinePropertyValueUint32(ctx, sel->arms, na, JS_NewBool(ctx, arm), JS_PROP_C_W_E);
     }
     sel->q++;
     if (arm) {
-        JS_SetPropertyUint32(ctx, sel->held, n, JS_DupValue(ctx, subject));
-        JS_SetPropertyUint32(ctx, sel->held, n + 1, JS_NewString(ctx, lit));
+        JS_DefinePropertyValueUint32(ctx, sel->held, n, JS_DupValue(ctx, subject), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, sel->held, n + 1, JS_NewString(ctx, lit), JS_PROP_C_W_E);
     }
     *holds = arm;
     return 0;
@@ -664,9 +664,9 @@ static int picker_process_accept_types(JSContext *ctx, PickerAsk *ask, JSValueCo
            sentence here would be a value no algorithm reads. */
         opt = JS_NewArray(ctx);
         if (JS_IsException(opt)) { JS_FreeValue(ctx, accept); JS_FreeValue(ctx, desc); goto fail; }
-        JS_SetPropertyUint32(ctx, opt, 0, desc);
-        JS_SetPropertyUint32(ctx, opt, 1, JS_IsUndefined(accept) ? JS_NewArray(ctx) : accept);
-        JS_SetPropertyUint32(ctx, accepts, taken++, opt);
+        JS_DefinePropertyValueUint32(ctx, opt, 0, desc, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, opt, 1, JS_IsUndefined(accept) ? JS_NewArray(ctx) : accept, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, accepts, taken++, opt, JS_PROP_C_W_E);
     }
     /* step 3 — "If either accepts options is empty, or options['excludeAcceptAllOption'] is false". The
        member's IDL default is `false`, so an absent one is that; the first disjunct is what makes the
@@ -675,9 +675,10 @@ static int picker_process_accept_types(JSContext *ctx, PickerAsk *ask, JSValueCo
         JSValue opt = JS_NewArray(ctx);
 
         if (JS_IsException(opt)) goto fail;
-        JS_SetPropertyUint32(ctx, opt, 0, JS_NewString(ctx, "all files"));
-        JS_SetPropertyUint32(ctx, opt, 1, JS_NULL);   /* step 3's "an algorithm that returns true" */
-        JS_SetPropertyUint32(ctx, accepts, taken++, opt);
+        JS_DefinePropertyValueUint32(ctx, opt, 0, JS_NewString(ctx, "all files"), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, opt, 1, JS_NULL,
+                                     JS_PROP_C_W_E);   /* step 3's "an algorithm that returns true" */
+        JS_DefinePropertyValueUint32(ctx, accepts, taken++, opt, JS_PROP_C_W_E);
     }
     if (taken == 0) {                                                 /* step 4 */
         JS_ThrowTypeError(ctx, "a file picker's accepts options are empty");
@@ -1367,7 +1368,8 @@ static int fpk_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueC
 
             rc = step_tobool_run(ctx, hdr, s->sel_pred, PICKER_FILTER_OP, &arm);
             if (rc) return rc;
-            JS_SetPropertyUint32(ctx, s->sel_arms, picker_list_len(ctx, s->sel_arms), JS_NewBool(ctx, arm));
+            JS_DefinePropertyValueUint32(ctx, s->sel_arms, picker_list_len(ctx, s->sel_arms), JS_NewBool(ctx, arm),
+                                         JS_PROP_C_W_E);
             JS_FreeValue(ctx, s->sel_pred);
             s->sel_pred = JS_UNDEFINED;
         }

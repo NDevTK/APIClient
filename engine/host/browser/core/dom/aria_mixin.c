@@ -138,8 +138,8 @@ static JSValue aria_record(JSContext *ctx, JSValueConst el, int i, bool create)
         if (!create) { JS_FreeValue(ctx, map); return JS_UNDEFINED; }
         rec = JS_NewArray(ctx);
         CHECK(!JS_IsException(rec), "an ARIAMixin element-reflection record could not be allocated");
-        JS_SetPropertyUint32(ctx, rec, 0, JS_UNDEFINED);
-        JS_SetPropertyUint32(ctx, rec, 1, JS_UNDEFINED);
+        JS_DefinePropertyValueUint32(ctx, rec, 0, JS_UNDEFINED, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, rec, 1, JS_UNDEFINED, JS_PROP_C_W_E);
         JS_SetPropertyStr(ctx, map, ARIA_ELS[i].attr, JS_DupValue(ctx, rec));
     }
     JS_FreeValue(ctx, map);
@@ -163,7 +163,7 @@ static void aria_set_explicit(JSContext *ctx, JSValueConst el, int i, JSValue v)
     JSValue rec = aria_record(ctx, el, i, true);
 
     if (!JS_IsObject(rec)) { JS_FreeValue(ctx, rec); JS_FreeValue(ctx, v); return; }
-    JS_SetPropertyUint32(ctx, rec, 0, v);
+    JS_DefinePropertyValueUint32(ctx, rec, 0, v, JS_PROP_C_W_E);
     JS_FreeValue(ctx, rec);
 }
 
@@ -225,7 +225,7 @@ static JSValue aria_frozen(JSContext *ctx, JSValueConst target, int i, JSValue l
         JS_FreeValue(ctx, rec);
         return JS_EXCEPTION;
     }
-    JS_SetPropertyUint32(ctx, rec, 1, JS_DupValue(ctx, list));
+    JS_DefinePropertyValueUint32(ctx, rec, 1, JS_DupValue(ctx, list), JS_PROP_C_W_E);
     JS_FreeValue(ctx, rec);
     return list;
 }
@@ -270,7 +270,7 @@ static JSValue aria_collect(JSContext *ctx, AriaElState *s)
     for (i = 0; i < s->ntok; i++) {
         JSValue v = JS_GetPropertyUint32(ctx, s->slots, (uint32_t)i);
 
-        if (JS_IsObject(v)) JS_SetPropertyUint32(ctx, out, n++, v);
+        if (JS_IsObject(v)) JS_DefinePropertyValueUint32(ctx, out, n++, v, JS_PROP_C_W_E);
         else JS_FreeValue(ctx, v);
     }
     return out;
@@ -309,7 +309,7 @@ static JSValue aria_from_explicit(JSContext *ctx, JSValueConst target, lxb_dom_n
         JSValue v = JS_GetPropertyUint32(ctx, set, i);
 
         if (aria_reachable(self, lxb_dom_interface_node(element_of_value(v))))
-            JS_SetPropertyUint32(ctx, out, kept++, v);
+            JS_DefinePropertyValueUint32(ctx, out, kept++, v, JS_PROP_C_W_E);
         else
             JS_FreeValue(ctx, v);
     }
@@ -388,7 +388,7 @@ static int js_aria_element_get(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
             s->ntok = 1;
         }
         for (i = 0; i < (size_t)s->ntok; i++)
-            JS_SetPropertyUint32(ctx, s->slots, (uint32_t)i, JS_NULL);
+            JS_DefinePropertyValueUint32(ctx, s->slots, (uint32_t)i, JS_NULL, JS_PROP_C_W_E);
         if (s->ntok == 0) {
             /* An attribute that is present and names no id: an empty list for a plural member (the attribute
                IS there, so the answer is not null), and null for the singular one. */
@@ -429,7 +429,7 @@ static int js_aria_element_get(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
                 have = JS_GetPropertyUint32(ctx, s->slots, (uint32_t)i);
                 if (JS_IsObject(have)) { JS_FreeValue(ctx, have); continue; }   /* the FIRST in tree order */
                 JS_FreeValue(ctx, have);
-                JS_SetPropertyUint32(ctx, s->slots, (uint32_t)i, node_wrap(ctx, n));
+                JS_DefinePropertyValueUint32(ctx, s->slots, (uint32_t)i, node_wrap(ctx, n), JS_PROP_C_W_E);
                 s->nmatched++;
             }
         }
@@ -501,7 +501,7 @@ void aria_mixin_attribute_changed(JSContext *ctx, lxb_dom_element_t *el, const c
     if (i == ARIA_EL_N) return;
     wrap = element_wrap(ctx, el);
     rec = aria_record(ctx, wrap, i, false);
-    if (JS_IsObject(rec)) JS_SetPropertyUint32(ctx, rec, 0, JS_UNDEFINED);
+    if (JS_IsObject(rec)) JS_DefinePropertyValueUint32(ctx, rec, 0, JS_UNDEFINED, JS_PROP_C_W_E);
     JS_FreeValue(ctx, rec);
     JS_FreeValue(ctx, wrap);
 }

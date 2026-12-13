@@ -655,7 +655,7 @@ static JSValue js_sel_composed_ranges(JSContext *ctx, JSValueConst this_val, int
     sr = static_range_new(ctx, sw, so, ew, eo);
     JS_FreeValue(ctx, sw);
     JS_FreeValue(ctx, ew);
-    JS_SetPropertyUint32(ctx, out, 0, sr);
+    JS_DefinePropertyValueUint32(ctx, out, 0, sr, JS_PROP_C_W_E);
     return out;
 }
 

@@ -387,7 +387,7 @@ static JSValue js_match_media(JSContext *ctx, JSValueConst this_val, int argc, J
     d->last_matches = media_query_matches(ctx, d->set);
     /* CREATION ORDER is the order §4.2 walks, so the collection is appended to and never reordered. */
     arr = mql_collection(ctx);
-    JS_SetPropertyUint32(ctx, arr, arr_len(ctx, arr), JS_DupValue(ctx, obj));
+    JS_DefinePropertyValueUint32(ctx, arr, arr_len(ctx, arr), JS_DupValue(ctx, obj), JS_PROP_C_W_E);
     JS_FreeValue(ctx, arr);
     return obj;
 }

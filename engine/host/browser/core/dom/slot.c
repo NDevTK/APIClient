@@ -252,7 +252,7 @@ static void find_slottables(JSContext *ctx, lxb_dom_node_t *slot, JSValueConst o
         for (i = 0; i < len; i++) {
             lxb_dom_node_t *s = list_node(ctx, manual, i);
             if (s && s->parent == host)
-                JS_SetPropertyUint32(ctx, (JSValue)out, n++, node_wrap(ctx, s));
+                JS_DefinePropertyValueUint32(ctx, (JSValue)out, n++, node_wrap(ctx, s), JS_PROP_C_W_E);
         }
         JS_FreeValue(ctx, manual);
         return;
@@ -260,7 +260,7 @@ static void find_slottables(JSContext *ctx, lxb_dom_node_t *slot, JSValueConst o
     for (c = host->first_child; c; c = c->next) {                                   /* step 5 */
         if (!slottable_is(c)) continue;
         if (find_a_slot(ctx, c, false) == slot)
-            JS_SetPropertyUint32(ctx, (JSValue)out, n++, node_wrap(ctx, c));
+            JS_DefinePropertyValueUint32(ctx, (JSValue)out, n++, node_wrap(ctx, c), JS_PROP_C_W_E);
     }
 }
 
@@ -280,7 +280,8 @@ static void flattened_seed(JSContext *ctx, lxb_dom_node_t *slot, JSValueConst in
     {
         lxb_dom_node_t *c;
         for (c = slot->first_child; c; c = c->next)
-            if (slottable_is(c)) JS_SetPropertyUint32(ctx, (JSValue)into, n++, node_wrap(ctx, c));
+            if (slottable_is(c)) JS_DefinePropertyValueUint32(ctx, (JSValue)into, n++, node_wrap(ctx, c),
+                                                              JS_PROP_C_W_E);
     }
 }
 
@@ -297,7 +298,7 @@ static void find_flattened_slottables(JSContext *ctx, lxb_dom_node_t *slot, JSVa
     flattened_seed(ctx, slot, seed);
     len = list_len(ctx, seed);
     for (i = 0; i < len; i++)                                                       /* pushed in REVERSE */
-        JS_SetPropertyUint32(ctx, stack, i, JS_GetPropertyUint32(ctx, seed, len - 1 - i));
+        JS_DefinePropertyValueUint32(ctx, stack, i, JS_GetPropertyUint32(ctx, seed, len - 1 - i), JS_PROP_C_W_E);
     JS_FreeValue(ctx, seed);
     while ((len = list_len(ctx, stack)) != 0) {                                     /* step 5 */
         JSValue top = JS_GetPropertyUint32(ctx, stack, len - 1);
@@ -312,13 +313,14 @@ static void find_flattened_slottables(JSContext *ctx, lxb_dom_node_t *slot, JSVa
             flattened_seed(ctx, n, inner);
             klen = list_len(ctx, inner);
             for (k = 0; k < klen; k++)
-                JS_SetPropertyUint32(ctx, stack, len - 1 + k,
-                                     JS_GetPropertyUint32(ctx, inner, klen - 1 - k));
+                JS_DefinePropertyValueUint32(ctx, stack, len - 1 + k,
+                                             JS_GetPropertyUint32(ctx, inner, klen - 1 - k), JS_PROP_C_W_E);
             JS_FreeValue(ctx, inner);
             JS_FreeValue(ctx, top);
             continue;
         }
-        if (n) JS_SetPropertyUint32(ctx, (JSValue)out, out_n++, top);               /* step 5.2 */
+        if (n) JS_DefinePropertyValueUint32(ctx, (JSValue)out, out_n++, top,
+                                            JS_PROP_C_W_E);               /* step 5.2 */
         else   JS_FreeValue(ctx, top);
     }
     JS_FreeValue(ctx, stack);
@@ -334,7 +336,8 @@ static void signal_a_slot_change(JSContext *ctx, lxb_dom_node_t *slot)
     DCHECK(g_ready, "a slot change was signalled before slot_init ran");
     DCHECK(JS_IsArray(g_signal_slots), "§4.2.2.5's signal slots set does not exist");
     if (!list_contains(ctx, g_signal_slots, slot))
-        JS_SetPropertyUint32(ctx, g_signal_slots, list_len(ctx, g_signal_slots), node_wrap(ctx, slot));
+        JS_DefinePropertyValueUint32(ctx, g_signal_slots, list_len(ctx, g_signal_slots), node_wrap(ctx, slot),
+                                     JS_PROP_C_W_E);
     /* "QUEUE A MUTATION OBSERVER MICROTASK" — §4.3's, which is the SAME operation with the SAME agent-wide
        flag that a queued mutation record ends in. A second flag here would be a second answer to "is a
        notification already scheduled", and the notification is one algorithm: it delivers every record and
@@ -377,7 +380,7 @@ static void assign_slottables(JSContext *ctx, lxb_dom_node_t *slot)
             slot_ref_set(ctx, was, g_atom_slot_of, NULL);
     }
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, current, i, JS_GetPropertyUint32(ctx, found, i));
+        JS_DefinePropertyValueUint32(ctx, current, i, JS_GetPropertyUint32(ctx, found, i), JS_PROP_C_W_E);
     JS_SetPropertyStr(ctx, current, "length", JS_NewInt32(ctx, (int)n));
     for (i = 0; i < n; i++) {                                                       /* step 4 */
         lxb_dom_node_t *s = list_node(ctx, current, i);
@@ -595,7 +598,7 @@ void slot_signal_slots_take(JSContext *ctx, SlotChangeWork *w)
     w->i = 0;
     n = list_len(ctx, g_signal_slots);
     for (i = 0; i < n; i++)                                                          /* step 4 */
-        JS_SetPropertyUint32(ctx, w->set, i, JS_GetPropertyUint32(ctx, g_signal_slots, i));
+        JS_DefinePropertyValueUint32(ctx, w->set, i, JS_GetPropertyUint32(ctx, g_signal_slots, i), JS_PROP_C_W_E);
     JS_SetPropertyStr(ctx, g_signal_slots, "length", JS_NewInt32(ctx, 0));           /* step 5 */
 }
 
@@ -662,7 +665,7 @@ static JSValue js_slot_assigned(JSContext *ctx, JSValueConst this_val, int argc,
         lxb_dom_node_t *item = node_of(v);
 
         if (elements_only && (!item || item->type != LXB_DOM_NODE_TYPE_ELEMENT)) { JS_FreeValue(ctx, v); continue; }
-        JS_SetPropertyUint32(ctx, out, k++, v);
+        JS_DefinePropertyValueUint32(ctx, out, k++, v, JS_PROP_C_W_E);
     }
     JS_FreeValue(ctx, src);
     return out;
@@ -706,13 +709,13 @@ static JSValue js_slot_assign(JSContext *ctx, JSValueConst this_val, int argc, J
             for (j = 0; j < olen; j++) {
                 JSValue v = JS_GetPropertyUint32(ctx, other, j);
                 if (node_of(v) == node) { JS_FreeValue(ctx, v); continue; }
-                JS_SetPropertyUint32(ctx, other, w++, v);
+                JS_DefinePropertyValueUint32(ctx, other, w++, v, JS_PROP_C_W_E);
             }
             JS_SetPropertyStr(ctx, other, "length", JS_NewInt32(ctx, (int)w));
             JS_FreeValue(ctx, other);
         }
         slot_ref_set(ctx, node, g_atom_manual_of, n);
-        JS_SetPropertyUint32(ctx, mine, k++, node_wrap(ctx, node));
+        JS_DefinePropertyValueUint32(ctx, mine, k++, node_wrap(ctx, node), JS_PROP_C_W_E);
     }
     JS_FreeValue(ctx, mine);
     /* Step 5: "Run assign slottables for a tree for this's root." Every slot of that tree, because a node this

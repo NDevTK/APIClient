@@ -82,7 +82,7 @@ static uint32_t ro_len(JSContext *ctx, JSValueConst arr)
 
 static void ro_push(JSContext *ctx, JSValueConst arr, JSValue v)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)arr, ro_len(ctx, arr), v);
+    JS_DefinePropertyValueUint32(ctx, (JSValue)arr, ro_len(ctx, arr), v, JS_PROP_C_W_E);
 }
 
 static void ro_set_len(JSContext *ctx, JSValueConst arr, uint32_t n)
@@ -358,8 +358,8 @@ void resize_observer_gather(JSContext *docctx, int32_t depth)
         /* STEP 2.1: "Clear observer’s [[activeTargets]], and [[skippedTargets]]." A FRESH Array rather than a
            length reset, so a list the previous turn handed out (an entries walk holding one, a parked flow
            standing in one) is not emptied under its reader. */
-        JS_SetPropertyUint32(docctx, state, RO_S_ACTIVE, JS_DupValue(docctx, active));
-        JS_SetPropertyUint32(docctx, state, RO_S_SKIPPED, JS_DupValue(docctx, skipped));
+        JS_DefinePropertyValueUint32(docctx, state, RO_S_ACTIVE, JS_DupValue(docctx, active), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(docctx, state, RO_S_SKIPPED, JS_DupValue(docctx, skipped), JS_PROP_C_W_E);
         targets = JS_GetPropertyUint32(docctx, state, RO_S_TARGETS);
         n = ro_len(docctx, targets);
         for (k = 0; k < n; k++) {                                        /* step 2.2 */
@@ -544,8 +544,8 @@ JSValue resize_observer_broadcast_prepare(JSContext *docctx, uint32_t i)
         /* STEP 2.3.3: "Set observation.lastReportedSizes to matching entry sizes." The two numbers come out of
            the very call that built the member the entry carries, so the value a page reads and the value the
            next frame's `isActive()` compares against are ONE computation and cannot come apart. */
-        JS_SetPropertyUint32(docctx, obs, ROB_LAST_INLINE, JS_NewFloat64(docctx, last_i));
-        JS_SetPropertyUint32(docctx, obs, ROB_LAST_BLOCK, JS_NewFloat64(docctx, last_b));
+        JS_DefinePropertyValueUint32(docctx, obs, ROB_LAST_INLINE, JS_NewFloat64(docctx, last_i), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(docctx, obs, ROB_LAST_BLOCK, JS_NewFloat64(docctx, last_b), JS_PROP_C_W_E);
         td = ro_depth(docctx, node_of(target));                          /* step 2.3.4 */
         if ((double)td < shallowest) shallowest = (double)td;            /* step 2.3.5 */
         JS_FreeValue(docctx, target);
@@ -562,9 +562,9 @@ JSValue resize_observer_broadcast_prepare(JSContext *docctx, uint32_t i)
        the page's code and this component holds no rest point. */
     out = JS_NewArray(docctx);
     CHECK(!JS_IsException(out), "§3.4.5 step 2.4's call operands could not be allocated");
-    JS_SetPropertyUint32(docctx, out, 0, callback);
-    JS_SetPropertyUint32(docctx, out, 1, JS_DupValue(docctx, observer));
-    JS_SetPropertyUint32(docctx, out, 2, entries);
+    JS_DefinePropertyValueUint32(docctx, out, 0, callback, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(docctx, out, 1, JS_DupValue(docctx, observer), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(docctx, out, 2, entries, JS_PROP_C_W_E);
     JS_FreeValue(docctx, active);
     JS_FreeValue(docctx, state);
     JS_FreeValue(docctx, observer);
@@ -593,7 +593,7 @@ void resize_observer_broadcast_finish(JSContext *docctx, uint32_t i)
        §AN-INDEX-NAMES-A-THING-ONLY-WHILE-THE-SET-IS-FIXED; this set is append-only by construction. */
     fresh = JS_NewArray(docctx);
     CHECK(!JS_IsException(fresh), "§3.4.5 step 2.5's cleared active target list could not be allocated");
-    JS_SetPropertyUint32(docctx, state, RO_S_ACTIVE, fresh);
+    JS_DefinePropertyValueUint32(docctx, state, RO_S_ACTIVE, fresh, JS_PROP_C_W_E);
     JS_FreeValue(docctx, state);
     JS_FreeValue(docctx, observer);
     JS_FreeValue(docctx, list);
@@ -710,7 +710,7 @@ static bool ro_unobserve(JSContext *ctx, JSValueConst state, JSValueConst target
         JS_FreeValue(ctx, obs);
         if (!hit) continue;
         for (k = i; k + 1 < n; k++)
-            JS_SetPropertyUint32(ctx, targets, k, JS_GetPropertyUint32(ctx, targets, k + 1));
+            JS_DefinePropertyValueUint32(ctx, targets, k, JS_GetPropertyUint32(ctx, targets, k + 1), JS_PROP_C_W_E);
         ro_set_len(ctx, targets, n - 1);
         removed = true;
         break;
@@ -770,10 +770,10 @@ static JSValue js_ro_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
        observation always delivers on the next frame. */
     obs = JS_NewArray(ctx);
     CHECK(!JS_IsException(obs), "a §3.1 ResizeObservation could not be allocated");
-    JS_SetPropertyUint32(ctx, obs, ROB_TARGET, JS_DupValue(ctx, argv[0]));
-    JS_SetPropertyUint32(ctx, obs, ROB_BOX, JS_NewInt32(ctx, observed));
-    JS_SetPropertyUint32(ctx, obs, ROB_LAST_INLINE, JS_NewFloat64(ctx, -1.0));
-    JS_SetPropertyUint32(ctx, obs, ROB_LAST_BLOCK, JS_NewFloat64(ctx, -1.0));
+    JS_DefinePropertyValueUint32(ctx, obs, ROB_TARGET, JS_DupValue(ctx, argv[0]), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, obs, ROB_BOX, JS_NewInt32(ctx, observed), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, obs, ROB_LAST_INLINE, JS_NewFloat64(ctx, -1.0), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, obs, ROB_LAST_BLOCK, JS_NewFloat64(ctx, -1.0), JS_PROP_C_W_E);
     targets = JS_GetPropertyUint32(ctx, state, RO_S_TARGETS);            /* step 4 */
     ro_push(ctx, targets, obs);
     JS_FreeValue(ctx, targets);
@@ -806,8 +806,8 @@ static JSValue js_ro_disconnect(JSContext *ctx, JSValueConst this_val, int argc,
 
     (void)argc; (void)argv; (void)magic;
     if (JS_IsException(state)) return JS_EXCEPTION;
-    JS_SetPropertyUint32(ctx, state, RO_S_TARGETS, JS_NewArray(ctx));
-    JS_SetPropertyUint32(ctx, state, RO_S_ACTIVE, JS_NewArray(ctx));
+    JS_DefinePropertyValueUint32(ctx, state, RO_S_TARGETS, JS_NewArray(ctx), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, RO_S_ACTIVE, JS_NewArray(ctx), JS_PROP_C_W_E);
     JS_FreeValue(ctx, state);
     return JS_UNDEFINED;
 }
@@ -846,15 +846,15 @@ static int js_ro_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     if (JS_IsException(obj)) return -1;
     state = JS_NewArray(ctx);
     CHECK(!JS_IsException(state), "a ResizeObserver's state could not be allocated");
-    JS_SetPropertyUint32(ctx, state, RO_S_CALLBACK, JS_DupValue(ctx, argv[0]));   /* step 2 */
-    JS_SetPropertyUint32(ctx, state, RO_S_TARGETS, JS_NewArray(ctx));             /* step 3 */
+    JS_DefinePropertyValueUint32(ctx, state, RO_S_CALLBACK, JS_DupValue(ctx, argv[0]), JS_PROP_C_W_E);   /* step 2 */
+    JS_DefinePropertyValueUint32(ctx, state, RO_S_TARGETS, JS_NewArray(ctx), JS_PROP_C_W_E);             /* step 3 */
     /* §3.2.2's other two lists are empty for the same reason: the section declares four slots and the
        constructor is what puts every one of them on the object, so no reader has an absence to default past. */
-    JS_SetPropertyUint32(ctx, state, RO_S_ACTIVE, JS_NewArray(ctx));
-    JS_SetPropertyUint32(ctx, state, RO_S_SKIPPED, JS_NewArray(ctx));
+    JS_DefinePropertyValueUint32(ctx, state, RO_S_ACTIVE, JS_NewArray(ctx), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, RO_S_SKIPPED, JS_NewArray(ctx), JS_PROP_C_W_E);
     /* THE CONSTRUCTING REALM, RECORDED — see the shapes comment for what reads it and why the read is asserted
        rather than assumed. */
-    JS_SetPropertyUint32(ctx, state, RO_S_WINDOW, JS_DupValue(ctx, document_window_proxy(ctx)));
+    JS_DefinePropertyValueUint32(ctx, state, RO_S_WINDOW, JS_DupValue(ctx, document_window_proxy(ctx)), JS_PROP_C_W_E);
     JS_DefinePropertyValue(ctx, obj, g_atom_state, state, 0);
     /* STEP 4: "Add this to Document.[[resizeObservers]] slot." THE DOCUMENT IS THE CONSTRUCTING ONE, which is
        what makes this observer's list, its realm and its entries all the same realm's — the derivation

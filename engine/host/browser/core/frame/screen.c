@@ -216,7 +216,7 @@ static void screen_env(JSContext *ctx, JSValueConst rec, int idx, JSValue exampl
     v = concolic_new(ctx, SCR_HOLE[idx], SCR_SRC[idx], CONCOLIC_WHOSE_WORLD,
                      idl_member_types("Screen", SCR_NAME[idx]), example);
     CHECK(!JS_IsException(v), "minting a Screen environment value failed");
-    JS_SetPropertyUint32(ctx, rec, (uint32_t)idx, v);
+    JS_DefinePropertyValueUint32(ctx, rec, (uint32_t)idx, v, JS_PROP_C_W_E);
 }
 
 /* THIS REALM'S MEMBER VALUES, built with the realm. Returns an OWNED array; the caller hands it to the

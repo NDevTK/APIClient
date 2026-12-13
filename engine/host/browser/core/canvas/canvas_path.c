@@ -45,8 +45,8 @@ static double cp_elem(JSContext *ctx, JSValueConst path, uint32_t i)
 static void cp_set(JSContext *ctx, JSValueConst path, uint32_t i, double d)
 {
     /* An ordinary element write, which is the whole point of the representation: cow_capture runs at
-       JS_SetPropertyInternal2's head, so this write joins the running flow's delta with nothing to remember. */
-    JS_SetPropertyUint32(ctx, path, i, JS_NewFloat64(ctx, d));
+       JS_DefineProperty's head, so this write joins the running flow's delta with nothing to remember. */
+    JS_DefinePropertyValueUint32(ctx, path, i, JS_NewFloat64(ctx, d), JS_PROP_C_W_E);
 }
 
 static uint32_t cp_len(JSContext *ctx, JSValueConst path)

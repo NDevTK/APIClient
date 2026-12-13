@@ -539,7 +539,7 @@ static void nav_put(JSContext *ctx, JSValueConst rec, int idx, JSValue v)
 {
     DCHECK(idx >= 0 && idx < NAV_N, "a Navigator member value was recorded at an index that is not a member");
     CHECK(!JS_IsException(v), "a Navigator member's value could not be allocated");
-    JS_SetPropertyUint32(ctx, rec, (uint32_t)idx, v);
+    JS_DefinePropertyValueUint32(ctx, rec, (uint32_t)idx, v, JS_PROP_C_W_E);
 }
 
 /* An ENVIRONMENT member: opaque for control flow, carrying what a real browser would answer. One helper so a
@@ -563,7 +563,7 @@ static void nav_env(JSContext *ctx, JSValueConst rec, int idx, JSValue example)
        `typeof navigator.userAgent` was "object" in the one host whose whole job is measuring fidelity. */
     v = concolic_source_wrap(ctx, hole, path, idl_member_types("Navigator", NAV_NAME[idx]), example);
     CHECK(!JS_IsException(v), "minting a Navigator environment value failed");
-    JS_SetPropertyUint32(ctx, rec, (uint32_t)idx, v);
+    JS_DefinePropertyValueUint32(ctx, rec, (uint32_t)idx, v, JS_PROP_C_W_E);
 }
 
 /* THIS REALM'S MEMBER VALUES, built with the realm. Written here and not lazily on a first read for the reason
@@ -634,7 +634,7 @@ static JSValue nav_build_values(JSContext *ctx)
        lives in the realm's record like every other value rather than being rebuilt per read. */
     langs = JS_NewArray(ctx);
     CHECK(!JS_IsException(langs), "the navigator.languages allocation failed");
-    JS_SetPropertyUint32(ctx, langs, 0, lang);
+    JS_DefinePropertyValueUint32(ctx, langs, 0, lang, JS_PROP_C_W_E);
     CHECK(idl_freeze_array(ctx, langs) == 0, "navigator.languages could not be frozen");
     nav_put(ctx, rec, NAV_LANGUAGES, langs);
 

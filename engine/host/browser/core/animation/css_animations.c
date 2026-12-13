@@ -391,7 +391,8 @@ void css_animations_update(lxb_dom_element_t *el)
 
             if (!JS_IsUndefined(a) && ca_name_is(ctx, a, name)) {
                 anim = a;
-                JS_SetPropertyUint32(ctx, existing, k, JS_UNDEFINED);   /* "removed from the existing list" */
+                JS_DefinePropertyValueUint32(ctx, existing, k, JS_UNDEFINED,
+                                             JS_PROP_C_W_E);   /* "removed from the existing list" */
                 break;
             }
             JS_FreeValue(ctx, a);
@@ -409,7 +410,7 @@ void css_animations_update(lxb_dom_element_t *el)
         JS_SetPropertyStr(ctx, slots, "cssIndex", JS_NewInt32(ctx, i));
         JS_FreeValue(ctx, fx);
         JS_FreeValue(ctx, slots);
-        JS_SetPropertyUint32(ctx, fresh, (uint32_t)i, anim);
+        JS_DefinePropertyValueUint32(ctx, fresh, (uint32_t)i, anim, JS_PROP_C_W_E);
         free(name);
     }
     /* An existing animation nothing matched is canceled and disassociated (Level 2 §2.1); its owning element at
@@ -450,7 +451,7 @@ void css_animations_update(lxb_dom_element_t *el)
             JS_SetPropertyStr(ctx, slots, "cssPlayState", JS_NewString(ctx, state));
         }
         JS_FreeValue(ctx, slots);
-        JS_SetPropertyUint32(ctx, out, m++, a);
+        JS_DefinePropertyValueUint32(ctx, out, m++, a, JS_PROP_C_W_E);
     }
     ca_list_set(ctx, wrap, out);
     JS_FreeValue(ctx, fresh);

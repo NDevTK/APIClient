@@ -92,19 +92,19 @@ JSValue mutation_record_new(JSContext *ctx, int type, lxb_dom_node_t *target,
 
     f = JS_NewArray(ctx);
     CHECK(!JS_IsException(f), "a MutationRecord's field list could not be allocated");
-    JS_SetPropertyUint32(ctx, f, MR_F_TYPE, JS_NewString(ctx, MR_TYPE_NAMES[type]));
-    JS_SetPropertyUint32(ctx, f, MR_F_TARGET, node_wrap(ctx, target));
+    JS_DefinePropertyValueUint32(ctx, f, MR_F_TYPE, JS_NewString(ctx, MR_TYPE_NAMES[type]), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, f, MR_F_TARGET, node_wrap(ctx, target), JS_PROP_C_W_E);
     /* The two [SameObject] NodeLists, made once. `collections_static` takes the array. */
-    JS_SetPropertyUint32(ctx, f, MR_F_ADDED, collections_static(ctx, added));
-    JS_SetPropertyUint32(ctx, f, MR_F_REMOVED, collections_static(ctx, removed));
-    JS_SetPropertyUint32(ctx, f, MR_F_PREV, prev ? node_wrap(ctx, prev) : JS_NULL);
-    JS_SetPropertyUint32(ctx, f, MR_F_NEXT, next ? node_wrap(ctx, next) : JS_NULL);
-    JS_SetPropertyUint32(ctx, f, MR_F_ATTR_NAME, name ? JS_NewString(ctx, name) : JS_NULL);
-    JS_SetPropertyUint32(ctx, f, MR_F_ATTR_NS, ns ? JS_NewString(ctx, ns) : JS_NULL);
+    JS_DefinePropertyValueUint32(ctx, f, MR_F_ADDED, collections_static(ctx, added), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, f, MR_F_REMOVED, collections_static(ctx, removed), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, f, MR_F_PREV, prev ? node_wrap(ctx, prev) : JS_NULL, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, f, MR_F_NEXT, next ? node_wrap(ctx, next) : JS_NULL, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, f, MR_F_ATTR_NAME, name ? JS_NewString(ctx, name) : JS_NULL, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, f, MR_F_ATTR_NS, ns ? JS_NewString(ctx, ns) : JS_NULL, JS_PROP_C_W_E);
     /* `oldValue` IS A DOMString? AND AN ATTRIBUTE'S VALUE MAY CONTAIN A NUL — the length travels with it, so
        the record carries what the attribute held rather than what strlen could see. */
-    JS_SetPropertyUint32(ctx, f, MR_F_OLD_VALUE,
-                         old ? JS_NewStringLen(ctx, old, old_len) : JS_NULL);
+    JS_DefinePropertyValueUint32(ctx, f, MR_F_OLD_VALUE,
+                                 old ? JS_NewStringLen(ctx, old, old_len) : JS_NULL, JS_PROP_C_W_E);
     JS_DefinePropertyValue(ctx, rec, g_atom_fields, f, 0);
     return rec;
 }

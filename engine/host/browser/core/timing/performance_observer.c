@@ -114,7 +114,7 @@ static uint32_t po_len(JSContext *ctx, JSValueConst arr)
 
 static void po_push(JSContext *ctx, JSValueConst arr, JSValue v)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)arr, po_len(ctx, arr), v);
+    JS_DefinePropertyValueUint32(ctx, (JSValue)arr, po_len(ctx, arr), v, JS_PROP_C_W_E);
 }
 
 /* A fresh Array holding the same members, in the same order — §5.3 step 3.2's "a copy of" and step 3.3.2's. */
@@ -125,7 +125,7 @@ static JSValue po_clone(JSContext *ctx, JSValueConst arr)
 
     CHECK(!JS_IsException(out), "a Performance Timeline list copy could not be allocated");
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, i, JS_GetPropertyUint32(ctx, (JSValue)arr, i));
+        JS_DefinePropertyValueUint32(ctx, out, i, JS_GetPropertyUint32(ctx, (JSValue)arr, i), JS_PROP_C_W_E);
     return out;
 }
 
@@ -206,7 +206,7 @@ static bool po_buffer_full(JSContext *ctx, JSValueConst tuple)
     dropped = JS_GetPropertyUint32(ctx, (JSValue)tuple, PO_T_DROPPED);
     CHECK(JS_ToInt64(ctx, &d, dropped) == 0, "a §2 tuple's dropped entries count could not be read back");
     JS_FreeValue(ctx, dropped);
-    JS_SetPropertyUint32(ctx, (JSValue)tuple, PO_T_DROPPED, JS_NewInt64(ctx, d + 1));
+    JS_DefinePropertyValueUint32(ctx, (JSValue)tuple, PO_T_DROPPED, JS_NewInt64(ctx, d + 1), JS_PROP_C_W_E);
     return true;
 }
 
@@ -504,7 +504,7 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             }
             /* STEP 3.3.4: "Empty po's observer buffer." A FRESH Array rather than a truncation, because
                `entries` above is a copy that must not move under the callback that is about to read it. */
-            JS_SetPropertyUint32(ctx, ostate, PO_S_BUFFER, JS_NewArray(ctx));
+            JS_DefinePropertyValueUint32(ctx, ostate, PO_S_BUFFER, JS_NewArray(ctx), JS_PROP_C_W_E);
             s->entry_list = performance_observer_entry_list_new(ctx, entries);   /* step 3.3.5 */
             JS_FreeValue(ctx, entries);
             /* STEPS 3.3.6 - 3.3.8. Step 3.3.6 is `droppedEntriesCount` = null, and step 3.3.7 replaces it with
@@ -527,7 +527,8 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 if (requires_dropped) {                                          /* steps 3.3.7.1 and 3.3.7.2 */
                     JS_SetPropertyStr(ctx, s->cbopts, "droppedEntriesCount",
                                       JS_NewInt64(ctx, po_dropped_total(ctx, rec)));
-                    JS_SetPropertyUint32(ctx, ostate, PO_S_DROPPED, JS_FALSE);   /* step 3.3.7.3 */
+                    JS_DefinePropertyValueUint32(ctx, ostate, PO_S_DROPPED, JS_FALSE,
+                                                 JS_PROP_C_W_E);   /* step 3.3.7.3 */
                 }
                 /* STEP 3.3.8's "otherwise unset" is the ABSENCE of the member, which is why the object is
                    built empty and the property is added only on the arm that has a number — a member set to
@@ -776,9 +777,9 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
                                         "this observer was already observing with the other of "
                                         "PerformanceObserverInit's two selectors");
         }
-        JS_SetPropertyUint32(ctx, state, PO_S_TYPE, JS_NewInt32(ctx, (int32_t)otype));
+        JS_DefinePropertyValueUint32(ctx, state, PO_S_TYPE, JS_NewInt32(ctx, (int32_t)otype), JS_PROP_C_W_E);
     }
-    JS_SetPropertyUint32(ctx, state, PO_S_DROPPED, JS_TRUE);              /* step 5 */
+    JS_DefinePropertyValueUint32(ctx, state, PO_S_DROPPED, JS_TRUE, JS_PROP_C_W_E);              /* step 5 */
     list = po_reg_list(ctx);
     at = po_registration_of(ctx, list, this_val);
     if (otype == PO_TYPE_MULTIPLE) {                                      /* step 6 */
@@ -813,13 +814,13 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
         if (at >= 0) {                                                    /* step 6.4 */
             JSValue r = JS_GetPropertyUint32(ctx, list, (uint32_t)at);
 
-            JS_SetPropertyUint32(ctx, r, PO_R_OPTIONS, opts);
+            JS_DefinePropertyValueUint32(ctx, r, PO_R_OPTIONS, opts, JS_PROP_C_W_E);
             JS_FreeValue(ctx, r);
         } else {                                                          /* step 6.5 */
             rec = JS_NewArray(ctx);
             CHECK(!JS_IsException(rec), "§4.2 step 6.5's registered performance observer could not be allocated");
-            JS_SetPropertyUint32(ctx, rec, PO_R_OBSERVER, JS_DupValue(ctx, this_val));
-            JS_SetPropertyUint32(ctx, rec, PO_R_OPTIONS, opts);
+            JS_DefinePropertyValueUint32(ctx, rec, PO_R_OBSERVER, JS_DupValue(ctx, this_val), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, rec, PO_R_OPTIONS, opts, JS_PROP_C_W_E);
             po_push(ctx, list, rec);
         }
     } else {                                                              /* step 7 */
@@ -846,7 +847,8 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
                 JS_FreeValue(ctx, ot);
                 JS_FreeValue(ctx, o);
             }
-            if (found >= 0) JS_SetPropertyUint32(ctx, opts, (uint32_t)found, JS_DupValue(ctx, argv[0]));
+            if (found >= 0) JS_DefinePropertyValueUint32(ctx, opts, (uint32_t)found, JS_DupValue(ctx, argv[0]),
+                                                         JS_PROP_C_W_E);
             else po_push(ctx, opts, JS_DupValue(ctx, argv[0]));           /* step 7.3.2 */
             JS_FreeValue(ctx, opts);
             JS_FreeValue(ctx, r);
@@ -856,8 +858,8 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
             po_push(ctx, opts, JS_DupValue(ctx, argv[0]));
             rec = JS_NewArray(ctx);
             CHECK(!JS_IsException(rec), "§4.2 step 7.4's registered performance observer could not be allocated");
-            JS_SetPropertyUint32(ctx, rec, PO_R_OBSERVER, JS_DupValue(ctx, this_val));
-            JS_SetPropertyUint32(ctx, rec, PO_R_OPTIONS, opts);
+            JS_DefinePropertyValueUint32(ctx, rec, PO_R_OBSERVER, JS_DupValue(ctx, this_val), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, rec, PO_R_OPTIONS, opts, JS_PROP_C_W_E);
             po_push(ctx, list, rec);
         }
         /* STEP 7.5: "If options's buffered flag is set: Let tuple be the relevant performance entry tuple of
@@ -922,7 +924,7 @@ static JSValue js_po_take(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JS_FreeValue(ctx, buffer);
     /* A FRESH Array rather than a truncation of the one just copied — the copy above and the emptied buffer
        must be two objects, or a page that keeps the returned list watches it empty itself. */
-    JS_SetPropertyUint32(ctx, state, PO_S_BUFFER, JS_NewArray(ctx));
+    JS_DefinePropertyValueUint32(ctx, state, PO_S_BUFFER, JS_NewArray(ctx), JS_PROP_C_W_E);
     JS_FreeValue(ctx, state);
     return out;
 }
@@ -940,12 +942,12 @@ static JSValue js_po_disconnect(JSContext *ctx, JSValueConst this_val, int argc,
         uint32_t n = po_len(ctx, list), i;
 
         for (i = (uint32_t)at + 1; i < n; i++)
-            JS_SetPropertyUint32(ctx, list, i - 1, JS_GetPropertyUint32(ctx, list, i));
+            JS_DefinePropertyValueUint32(ctx, list, i - 1, JS_GetPropertyUint32(ctx, list, i), JS_PROP_C_W_E);
         JS_SetPropertyStr(ctx, list, "length", JS_NewUint32(ctx, n - 1));
     }
     JS_FreeValue(ctx, list);
     /* STEP 2: "Empty this's observer buffer." */
-    JS_SetPropertyUint32(ctx, state, PO_S_BUFFER, JS_NewArray(ctx));
+    JS_DefinePropertyValueUint32(ctx, state, PO_S_BUFFER, JS_NewArray(ctx), JS_PROP_C_W_E);
     /* STEP 3: "Empty this's options list." §4 puts the options list on the REGISTERED PERFORMANCE OBSERVER
        struct and not on the observer — §4.2 steps 6.4/6.5 and 7.3/7.4 are its only writers and each names
        `regObs`'s — so step 1 above, which removes that struct, is what empties it. There is no second copy
@@ -1012,10 +1014,10 @@ static int js_po_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
        empty", "a DOMString observer type which is initially "undefined"", and "a boolean requires dropped
        entries which is initially set to false". Written at construction so no reader anywhere has an absence
        to default past. */
-    JS_SetPropertyUint32(ctx, state, PO_S_CALLBACK, JS_DupValue(ctx, argv[0]));
-    JS_SetPropertyUint32(ctx, state, PO_S_BUFFER, JS_NewArray(ctx));
-    JS_SetPropertyUint32(ctx, state, PO_S_TYPE, JS_NewInt32(ctx, (int32_t)PO_TYPE_UNDEFINED));
-    JS_SetPropertyUint32(ctx, state, PO_S_DROPPED, JS_FALSE);
+    JS_DefinePropertyValueUint32(ctx, state, PO_S_CALLBACK, JS_DupValue(ctx, argv[0]), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, PO_S_BUFFER, JS_NewArray(ctx), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, PO_S_TYPE, JS_NewInt32(ctx, (int32_t)PO_TYPE_UNDEFINED), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, PO_S_DROPPED, JS_FALSE, JS_PROP_C_W_E);
     JS_DefinePropertyValue(ctx, obj, g_atom_state, state, 0);
     *presult = obj;
     return 0;
@@ -1175,9 +1177,9 @@ void performance_observer_install_realm(JSContext *ctx)
             JSValue tuple = JS_NewArray(ctx);
 
             CHECK(!JS_IsException(tuple), "a realm's §2 performance entry tuple could not be allocated");
-            JS_SetPropertyUint32(ctx, tuple, PO_T_BUFFER, JS_NewArray(ctx));
-            JS_SetPropertyUint32(ctx, tuple, PO_T_MAX, JS_NewFloat64(ctx, g_entry_type_max[i]));
-            JS_SetPropertyUint32(ctx, tuple, PO_T_DROPPED, JS_NewInt32(ctx, 0));
+            JS_DefinePropertyValueUint32(ctx, tuple, PO_T_BUFFER, JS_NewArray(ctx), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, tuple, PO_T_MAX, JS_NewFloat64(ctx, g_entry_type_max[i]), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, tuple, PO_T_DROPPED, JS_NewInt32(ctx, 0), JS_PROP_C_W_E);
             JS_SetPropertyStr(ctx, map, g_entry_types[i], tuple);
         }
         realm_value_set(ctx, g_buf_slot, map);
@@ -1199,10 +1201,10 @@ void performance_observer_install_realm(JSContext *ctx)
             JS_FreeCString(ctx, p);
             JS_FreeValue(ctx, prev_s);
             if (after) break;
-            JS_SetPropertyUint32(ctx, types, (uint32_t)j,
-                                 JS_GetPropertyUint32(ctx, types, (uint32_t)(j - 1)));
+            JS_DefinePropertyValueUint32(ctx, types, (uint32_t)j,
+                                         JS_GetPropertyUint32(ctx, types, (uint32_t)(j - 1)), JS_PROP_C_W_E);
         }
-        JS_SetPropertyUint32(ctx, types, (uint32_t)j, JS_NewString(ctx, g_entry_types[i]));
+        JS_DefinePropertyValueUint32(ctx, types, (uint32_t)j, JS_NewString(ctx, g_entry_types[i]), JS_PROP_C_W_E);
     }
     CHECK(idl_freeze_array(ctx, types) >= 0, "§4.5's array could not be frozen");
     realm_value_set(ctx, g_types_slot, types);

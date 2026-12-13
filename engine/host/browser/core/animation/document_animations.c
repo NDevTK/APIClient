@@ -59,7 +59,7 @@ void document_animations_add_timeline(JSContext *ctx, JSValueConst record, JSVal
 {
     JSValue l = da_list(ctx, record, "timelines");
 
-    JS_SetPropertyUint32(ctx, l, da_len(ctx, l), JS_DupValue(ctx, timeline));
+    JS_DefinePropertyValueUint32(ctx, l, da_len(ctx, l), JS_DupValue(ctx, timeline), JS_PROP_C_W_E);
     JS_FreeValue(ctx, l);
 }
 
@@ -70,13 +70,13 @@ void document_animations_append_event(JSContext *ctx, JSValueConst record, JSVal
 
     CHECK(!JS_IsException(e), "a pending animation event could not be recorded");
     (void)animation_time_resolved(scheduled);
-    JS_SetPropertyUint32(ctx, e, DA_EVENT, ev);
-    JS_SetPropertyUint32(ctx, e, DA_TARGET, JS_DupValue(ctx, target));
-    JS_SetPropertyUint32(ctx, e, DA_SCHEDULED, JS_DupValue(ctx, scheduled));
+    JS_DefinePropertyValueUint32(ctx, e, DA_EVENT, ev, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, e, DA_TARGET, JS_DupValue(ctx, target), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, e, DA_SCHEDULED, JS_DupValue(ctx, scheduled), JS_PROP_C_W_E);
     DCHECK(animation_is(ctx, animation), "a pending animation event was queued about something that is not an "
                                          "animation — every producer names the animation it is about");
-    JS_SetPropertyUint32(ctx, e, DA_ANIMATION, JS_DupValue(ctx, animation));
-    JS_SetPropertyUint32(ctx, q, da_len(ctx, q), e);
+    JS_DefinePropertyValueUint32(ctx, e, DA_ANIMATION, JS_DupValue(ctx, animation), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, q, da_len(ctx, q), e, JS_PROP_C_W_E);
     JS_FreeValue(ctx, q);
 }
 
@@ -103,7 +103,8 @@ static JSValue da_animations(JSContext *ctx, JSValueConst record)
         JSValue tl = JS_GetPropertyUint32(ctx, tls, i), as = animation_timeline_animations(ctx, tl);
         uint32_t k = da_len(ctx, as);
 
-        for (j = 0; j < k; j++) JS_SetPropertyUint32(ctx, out, m++, JS_GetPropertyUint32(ctx, as, j));
+        for (j = 0; j < k; j++) JS_DefinePropertyValueUint32(ctx, out, m++, JS_GetPropertyUint32(ctx, as, j),
+                                                             JS_PROP_C_W_E);
         JS_FreeValue(ctx, as);
         JS_FreeValue(ctx, tl);
     }
@@ -254,9 +255,9 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
             JSValue prev = JS_GetPropertyUint32(docctx, copy, j - 1);
 
             if (!da_before(docctx, e, prev)) { JS_FreeValue(docctx, prev); break; }
-            JS_SetPropertyUint32(docctx, copy, j, prev);
+            JS_DefinePropertyValueUint32(docctx, copy, j, prev, JS_PROP_C_W_E);
         }
-        JS_SetPropertyUint32(docctx, copy, j, e);
+        JS_DefinePropertyValueUint32(docctx, copy, j, e, JS_PROP_C_W_E);
     }
     JS_FreeValue(docctx, q);
     JS_SetPropertyStr(docctx, record, "events", JS_NewArray(docctx));

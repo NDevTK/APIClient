@@ -115,7 +115,7 @@ void render_blocking_block(lxb_dom_element_t *el, const lxb_dom_node_t *at)
     if (rb_index(realm, set, n) < 0) {   /* an Infra set append of a member changes nothing */
         wrap = node_wrap(realm, n);
         CHECK(!JS_IsException(wrap), "§3.1.6: OOM wrapping an element to block rendering on");
-        JS_SetPropertyUint32(realm, set, rb_len(realm, set), wrap);
+        JS_DefinePropertyValueUint32(realm, set, rb_len(realm, set), wrap, JS_PROP_C_W_E);
     }
     JS_FreeValue(realm, set);
 }
@@ -134,7 +134,7 @@ void render_blocking_unblock(lxb_dom_element_t *el)
     if (at >= 0) {   /* step 2: "Remove el from document's render-blocking element set" */
         len = rb_len(realm, set);
         for (i = (uint32_t)at; i + 1 < len; i++)
-            JS_SetPropertyUint32(realm, set, i, JS_GetPropertyUint32(realm, set, i + 1));
+            JS_DefinePropertyValueUint32(realm, set, i, JS_GetPropertyUint32(realm, set, i + 1), JS_PROP_C_W_E);
         JS_SetPropertyStr(realm, set, "length", JS_NewUint32(realm, len - 1));
     }
     JS_FreeValue(realm, set);

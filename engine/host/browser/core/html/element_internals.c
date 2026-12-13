@@ -339,7 +339,8 @@ static JSValue js_states_member(JSContext *ctx, JSValueConst this_val, int argc,
     case SET_ADD:
         /* A set: a value already in it is not appended again, and the ORDER of the ones already there is the
            insertion order §3.7.12.2's create-a-set-iterator walks in ("For each entry of set"). */
-        if (at < 0) JS_SetPropertyUint32(ctx, items, ei_array_len(ctx, items), JS_DupValue(ctx, argv[0]));
+        if (at < 0) JS_DefinePropertyValueUint32(ctx, items, ei_array_len(ctx, items), JS_DupValue(ctx, argv[0]),
+                                                 JS_PROP_C_W_E);
         r = JS_DupValue(ctx, this_val);   /* `add` returns the set itself */
         break;
     default: {
@@ -348,7 +349,7 @@ static JSValue js_states_member(JSContext *ctx, JSValueConst this_val, int argc,
         DCHECK(magic == SET_DELETE, "a CustomStateSet member ran with a magic setlike<> does not declare");
         if (at >= 0) {
             for (i = (uint32_t)at; i + 1 < n; i++)
-                JS_SetPropertyUint32(ctx, items, i, JS_GetPropertyUint32(ctx, items, i + 1));
+                JS_DefinePropertyValueUint32(ctx, items, i, JS_GetPropertyUint32(ctx, items, i + 1), JS_PROP_C_W_E);
             JS_SetPropertyStr(ctx, items, "length", JS_NewUint32(ctx, n - 1));
         }
         r = JS_NewBool(ctx, at >= 0);

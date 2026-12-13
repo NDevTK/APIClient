@@ -779,8 +779,8 @@ static JSValue js_event_composed_path(JSContext *ctx, JSValueConst this_val, int
 
             if (event_path_root_of_closed_tree(ctx, item)) hidden++;
             if (hidden <= max_hidden)
-                JS_SetPropertyUint32(ctx, before, kept++,
-                                     path_script_value(ctx, event_path_invocation_target(ctx, item)));
+                JS_DefinePropertyValueUint32(ctx, before, kept++,
+                                     path_script_value(ctx, event_path_invocation_target(ctx, item)), JS_PROP_C_W_E);
             if (event_path_slot_in_closed_tree(ctx, item)) {
                 hidden--;
                 if (hidden < max_hidden) max_hidden = hidden;
@@ -788,13 +788,14 @@ static JSValue js_event_composed_path(JSContext *ctx, JSValueConst this_val, int
             JS_FreeValue(ctx, item);
         }
         for (k = kept; k-- > 0; )
-            JS_SetPropertyUint32(ctx, arr, out++, JS_GetPropertyUint32(ctx, before, k));
+            JS_DefinePropertyValueUint32(ctx, arr, out++, JS_GetPropertyUint32(ctx, before, k), JS_PROP_C_W_E);
         JS_FreeValue(ctx, before);
     }
     /* step 6, in its place in the ANSWER rather than in the algorithm's order: composedPath is built by
        appending the current target and then prepending the inner half, and the two together are the entries up
        to and including it, in path order. */
-    JS_SetPropertyUint32(ctx, arr, out++, JS_DupValue(ctx, window_proxy_script_value(ctx, current)));
+    JS_DefinePropertyValueUint32(ctx, arr, out++, JS_DupValue(ctx, window_proxy_script_value(ctx, current)),
+                                 JS_PROP_C_W_E);
     /* steps 14-16: outward toward the root, APPENDING, with the two flags swapped. */
     hidden = max_hidden = current_hidden;
     for (index = current_index + 1; index < (int32_t)n; index++) {
@@ -802,7 +803,9 @@ static JSValue js_event_composed_path(JSContext *ctx, JSValueConst this_val, int
 
         if (event_path_slot_in_closed_tree(ctx, item)) hidden++;
         if (hidden <= max_hidden)
-            JS_SetPropertyUint32(ctx, arr, out++, path_script_value(ctx, event_path_invocation_target(ctx, item)));
+            JS_DefinePropertyValueUint32(ctx, arr, out++,
+                                         path_script_value(ctx, event_path_invocation_target(ctx, item)),
+                                         JS_PROP_C_W_E);
         if (event_path_root_of_closed_tree(ctx, item)) {
             hidden--;
             if (hidden < max_hidden) max_hidden = hidden;

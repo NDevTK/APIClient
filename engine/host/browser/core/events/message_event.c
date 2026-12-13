@@ -133,7 +133,7 @@ static JSValue ports_from_sequence(JSContext *ctx, JSValueConst v)
             JS_FreeValue(ctx, arr);
             return JS_ThrowTypeError(ctx, "a MessageEvent's `ports` must contain MessagePorts");
         }
-        JS_SetPropertyUint32(ctx, arr, i, e);
+        JS_DefinePropertyValueUint32(ctx, arr, i, e, JS_PROP_C_W_E);
     }
     /* FROZEN, per the FrozenArray type — through the ONE implementation of Web IDL §3.2.27, because FrozenArray is a
        Web IDL TYPE and not something each member that answers one re-derives. It was written out here, and the
@@ -178,7 +178,7 @@ JSValue message_event_ports_of(JSContext *ctx, JSValueConst transferred)
     for (i = 0; i < n; i++) {
         JSValue e = JS_GetPropertyUint32(ctx, transferred, i);
         DCHECK(!JS_IsException(e), "reading an element of the engine's own [[TransferredValues]] threw");
-        if (message_port_is(e)) JS_SetPropertyUint32(ctx, out, k++, e);
+        if (message_port_is(e)) JS_DefinePropertyValueUint32(ctx, out, k++, e, JS_PROP_C_W_E);
         else JS_FreeValue(ctx, e);
     }
     return out;

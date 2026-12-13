@@ -151,13 +151,13 @@ static void tl_remove(JSContext *ctx, JSValueConst set, JSValueConst el)
     if (at < 0) return;
     n = tl_len(ctx, set);
     for (i = (uint32_t)at; i + 1 < n; i++)
-        JS_SetPropertyUint32(ctx, (JSValue)set, i, JS_GetPropertyUint32(ctx, set, i + 1));
+        JS_DefinePropertyValueUint32(ctx, (JSValue)set, i, JS_GetPropertyUint32(ctx, set, i + 1), JS_PROP_C_W_E);
     JS_SetPropertyStr(ctx, (JSValue)set, "length", JS_NewUint32(ctx, n - 1));
 }
 
 static void tl_append(JSContext *ctx, JSValueConst set, JSValueConst el)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)set, tl_len(ctx, set), JS_DupValue(ctx, el));
+    JS_DefinePropertyValueUint32(ctx, (JSValue)set, tl_len(ctx, set), JS_DupValue(ctx, el), JS_PROP_C_W_E);
 }
 
 /* §3.3: "To ADD AN ELEMENT TO THE TOP LAYER, given an Element el." */
@@ -311,7 +311,7 @@ JSValue top_layer_collect(JSContext *ctx, JSValueConst document, TopLayerPredica
         JSValue el = JS_GetPropertyUint32(ctx, layer, i);
 
         if (pred(ctx, el, opaque))
-            JS_SetPropertyUint32(ctx, out, k++, JS_DupValue(ctx, el));
+            JS_DefinePropertyValueUint32(ctx, out, k++, JS_DupValue(ctx, el), JS_PROP_C_W_E);
         JS_FreeValue(ctx, el);
     }
     DCHECK(tl_len(ctx, layer) == n,

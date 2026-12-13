@@ -489,12 +489,12 @@ static void hl_push(JSContext *ctx, JSValueConst arr, const char *name, const ch
     JSValue pair = JS_NewArray(ctx);
 
     if (JS_IsException(pair)) return;
-    JS_SetPropertyUint32(ctx, pair, 0, JS_NewString(ctx, name));
-    JS_SetPropertyUint32(ctx, pair, 1, JS_NewString(ctx, value));
-    if (unk && unk->root) JS_SetPropertyUint32(ctx, pair, 2, JS_NewString(ctx, unk->root));
-    if (unk && unk->example) JS_SetPropertyUint32(ctx, pair, 3, JS_NewString(ctx, unk->example));
-    JS_SetPropertyUint32(ctx, pair, 4, JS_NewBool(ctx, unk != NULL));
-    JS_SetPropertyUint32(ctx, (JSValue)arr, hl_len(ctx, arr), pair);
+    JS_DefinePropertyValueUint32(ctx, pair, 0, JS_NewString(ctx, name), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, pair, 1, JS_NewString(ctx, value), JS_PROP_C_W_E);
+    if (unk && unk->root) JS_DefinePropertyValueUint32(ctx, pair, 2, JS_NewString(ctx, unk->root), JS_PROP_C_W_E);
+    if (unk && unk->example) JS_DefinePropertyValueUint32(ctx, pair, 3, JS_NewString(ctx, unk->example), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, pair, 4, JS_NewBool(ctx, unk != NULL), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, (JSValue)arr, hl_len(ctx, arr), pair, JS_PROP_C_W_E);
 }
 
 /* One author header as core/fetch/headers.h's HeaderEntry, its strings borrowed from the tuple until
@@ -578,20 +578,21 @@ static void hl_combine(JSContext *ctx, JSValueConst arr, const char *name, const
     pair = JS_GetPropertyUint32(ctx, arr, (uint32_t)at);
     hl_entry_borrow(ctx, pair, &old);
     old_bytes = old.shape ? old.example : old.value;
-    if (unk && unk->root && !old.root) JS_SetPropertyUint32(ctx, pair, 2, JS_NewString(ctx, unk->root));
+    if (unk && unk->root && !old.root) JS_DefinePropertyValueUint32(ctx, pair, 2, JS_NewString(ctx, unk->root),
+                                                                    JS_PROP_C_W_E);
     /* The combined value is a shape when either half is, and has an example only when both halves have bytes. */
     if (old.shape || unk) {
         if (old_bytes && new_bytes) {
             joined = hl_join(old_bytes, new_bytes);
-            JS_SetPropertyUint32(ctx, pair, 3, JS_NewString(ctx, joined));
+            JS_DefinePropertyValueUint32(ctx, pair, 3, JS_NewString(ctx, joined), JS_PROP_C_W_E);
             free(joined);
         } else {
-            JS_SetPropertyUint32(ctx, pair, 3, JS_UNDEFINED);
+            JS_DefinePropertyValueUint32(ctx, pair, 3, JS_UNDEFINED, JS_PROP_C_W_E);
         }
-        JS_SetPropertyUint32(ctx, pair, 4, JS_TRUE);
+        JS_DefinePropertyValueUint32(ctx, pair, 4, JS_TRUE, JS_PROP_C_W_E);
     }
     joined = hl_join(old.value, value);
-    JS_SetPropertyUint32(ctx, pair, 1, JS_NewString(ctx, joined));
+    JS_DefinePropertyValueUint32(ctx, pair, 1, JS_NewString(ctx, joined), JS_PROP_C_W_E);
     free(joined);
     hl_entry_release(ctx, &old);
     JS_FreeValue(ctx, pair);
@@ -605,11 +606,11 @@ static void hl_set(JSContext *ctx, JSValueConst arr, const char *name, const cha
 
     if (at < 0) { hl_push(ctx, arr, name, value, NULL); return; }
     pair = JS_GetPropertyUint32(ctx, arr, (uint32_t)at);
-    JS_SetPropertyUint32(ctx, pair, 1, JS_NewString(ctx, value));
+    JS_DefinePropertyValueUint32(ctx, pair, 1, JS_NewString(ctx, value), JS_PROP_C_W_E);
     /* The value set is bytes this engine wrote: no root, no example, no shape. */
-    JS_SetPropertyUint32(ctx, pair, 2, JS_UNDEFINED);
-    JS_SetPropertyUint32(ctx, pair, 3, JS_UNDEFINED);
-    JS_SetPropertyUint32(ctx, pair, 4, JS_FALSE);
+    JS_DefinePropertyValueUint32(ctx, pair, 2, JS_UNDEFINED, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, pair, 3, JS_UNDEFINED, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, pair, 4, JS_FALSE, JS_PROP_C_W_E);
     JS_FreeValue(ctx, pair);
 }
 
@@ -2270,7 +2271,7 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
     }
     for (i = 0; i < hn; i++) {
         JSValue pair = JS_GetPropertyUint32(ctx, hs_v, i);
-        JS_SetPropertyUint32(ctx, d->response_headers, i, pair);
+        JS_DefinePropertyValueUint32(ctx, d->response_headers, i, pair, JS_PROP_C_W_E);
     }
     xhr_set(ctx, self, d, &d->received, JS_DupValue(ctx, bd_v));
     d->attacker_served = fetch_reply_attacker_served_is(ctx, reply);

@@ -1098,7 +1098,7 @@ static JSValue coll_cached(JSContext *ctx, JSValueConst owner, int kind, JSValue
     if (!JS_IsObject(coll)) {
         JS_FreeValue(ctx, coll);
         coll = coll_new(ctx, proto, decl, kind, owner, NULL, NULL);
-        JS_SetPropertyUint32(ctx, cache, (uint32_t)kind, JS_DupValue(ctx, coll));
+        JS_DefinePropertyValueUint32(ctx, cache, (uint32_t)kind, JS_DupValue(ctx, coll), JS_PROP_C_W_E);
     }
     JS_FreeValue(ctx, cache);
     return coll;

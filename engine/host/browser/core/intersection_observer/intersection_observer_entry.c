@@ -113,14 +113,14 @@ JSValue intersection_observer_entry_new(JSContext *ctx, JSValue time, JSValue ro
     CHECK(!JS_IsException(state), "an IntersectionObserverEntry's state could not be allocated");
     /* EVERY MEMBER IS PLACED BEFORE THE OBJECT IS HANDED BACK — the eight are the record, and an entry missing
        one is what `ioe_state`'s reader would then have to default past. */
-    JS_SetPropertyUint32(ctx, state, IOE_TIME, time);
-    JS_SetPropertyUint32(ctx, state, IOE_ROOT_BOUNDS, root_bounds);
-    JS_SetPropertyUint32(ctx, state, IOE_BOUNDING_CLIENT_RECT, bounding);
-    JS_SetPropertyUint32(ctx, state, IOE_INTERSECTION_RECT, intersection);
-    JS_SetPropertyUint32(ctx, state, IOE_IS_INTERSECTING, is_intersecting);
-    JS_SetPropertyUint32(ctx, state, IOE_IS_VISIBLE, is_visible);
-    JS_SetPropertyUint32(ctx, state, IOE_INTERSECTION_RATIO, ratio);
-    JS_SetPropertyUint32(ctx, state, IOE_TARGET, JS_DupValue(ctx, target));
+    JS_DefinePropertyValueUint32(ctx, state, IOE_TIME, time, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IOE_ROOT_BOUNDS, root_bounds, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IOE_BOUNDING_CLIENT_RECT, bounding, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IOE_INTERSECTION_RECT, intersection, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IOE_IS_INTERSECTING, is_intersecting, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IOE_IS_VISIBLE, is_visible, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IOE_INTERSECTION_RATIO, ratio, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IOE_TARGET, JS_DupValue(ctx, target), JS_PROP_C_W_E);
     JS_DefinePropertyValue(ctx, obj, g_atom, state, 0);
     return obj;
 }

@@ -854,7 +854,7 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
     n = rules_len(ctx, rules);
     JS_SetPropertyStr(ctx, s->rules, "length", JS_NewUint32(ctx, 0));
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, s->rules, i, JS_GetPropertyUint32(ctx, rules, i));
+        JS_DefinePropertyValueUint32(ctx, s->rules, i, JS_GetPropertyUint32(ctx, rules, i), JS_PROP_C_W_E);
     DCHECK(rules_len(ctx, s->rules) == n,
            "§6.1.2's replaceSync step 4 left the sheet's CSS rules a different length from the list it was "
            "told to set them to — the truncation and the copy are the whole of the set, so the two can only "

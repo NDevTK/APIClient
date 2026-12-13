@@ -527,9 +527,9 @@ static JSValue idb_kp_children(JSContext *ctx, JSValueConst path, JSValueConst m
         CHECK(joined != NULL, "IndexedDB: OOM composing a candidate key path");
         DCHECK(ok, "§7.1's String `length` arm answered failure");
         sprintf(joined, "%s%slength", p, *p ? "." : "");
-        JS_SetPropertyUint32(ctx, pair, 0, JS_NewString(ctx, joined));
-        JS_SetPropertyUint32(ctx, pair, 1, len);
-        JS_SetPropertyUint32(ctx, out, n++, pair);
+        JS_DefinePropertyValueUint32(ctx, pair, 0, JS_NewString(ctx, joined), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, pair, 1, len, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, out, n++, pair, JS_PROP_C_W_E);
         free(joined);
     } else if (JS_IsObject(member)) {
         CHECK(JS_GetOwnPropertyNames(ctx, &keys, &count, member, JS_GPN_STRING_MASK) == 0,
@@ -544,9 +544,9 @@ static JSValue idb_kp_children(JSContext *ctx, JSValueConst path, JSValueConst m
 
                 CHECK(joined != NULL, "IndexedDB: OOM composing a candidate key path");
                 sprintf(joined, "%s%s%s", p, *p ? "." : "", k);
-                JS_SetPropertyUint32(ctx, pair, 0, JS_NewString(ctx, joined));
-                JS_SetPropertyUint32(ctx, pair, 1, JS_GetProperty(ctx, member, keys[i].atom));
-                JS_SetPropertyUint32(ctx, out, n++, pair);
+                JS_DefinePropertyValueUint32(ctx, pair, 0, JS_NewString(ctx, joined), JS_PROP_C_W_E);
+                JS_DefinePropertyValueUint32(ctx, pair, 1, JS_GetProperty(ctx, member, keys[i].atom), JS_PROP_C_W_E);
+                JS_DefinePropertyValueUint32(ctx, out, n++, pair, JS_PROP_C_W_E);
                 free(joined);
             }
             JS_FreeCString(ctx, k);
@@ -679,7 +679,7 @@ static int idb_key_path_resolve_run(JSContext *ctx, JSStepHdr *hdr, IdbKeyWalk *
         } else {
             c = e;
         }
-        JS_SetPropertyUint32(ctx, w->kp_list, w->kp_item, c);
+        JS_DefinePropertyValueUint32(ctx, w->kp_list, w->kp_item, c, JS_PROP_C_W_E);
     }
     *ppath = w->kp_item < n ? JS_NULL : w->kp_list;
     if (w->kp_item < n) JS_FreeValue(ctx, w->kp_list);

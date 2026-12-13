@@ -903,7 +903,7 @@ static JSValue js_ctx2d_save(JSContext *ctx, JSValueConst this_val, int argc, JS
     JS_FreeValue(ctx, d);
     if (JS_IsException(copy)) { JS_FreeValue(ctx, st); return JS_EXCEPTION; }
     stack = ctx2d_stack(ctx, st);
-    JS_SetPropertyUint32(ctx, stack, ctx2d_stack_len(ctx, stack), copy);
+    JS_DefinePropertyValueUint32(ctx, stack, ctx2d_stack_len(ctx, stack), copy, JS_PROP_C_W_E);
     JS_FreeValue(ctx, stack);
     JS_FreeValue(ctx, st);
     return JS_UNDEFINED;
@@ -998,7 +998,7 @@ static JSValue js_ctx2d_restore(JSContext *ctx, JSValueConst this_val, int argc,
    receiver is owed — `CanvasRenderingContext2D.prototype.lineTo.call(null, 0, 0)` is one line a page can
    write, so this is a throw and never a DCHECK, which would hand any page an abort switch for the engine.
    NOTHING IS OWED TO THE COW DELTA BY THE WRITES THE MIXIN THEN MAKES: the path is a JS Array, so its element
-   writes are captured at `JS_SetPropertyInternal2`'s head, which is where a C caller's `JS_SetPropertyUint32`
+   writes are captured at `JS_DefineProperty`'s head, which is where a C caller's `JS_DefinePropertyValueUint32`
    arrives — canvas_path.h says why the representation is an Array and not a malloc'd vector. */
 static JSValue js_ctx2d_path_member(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                     int magic)

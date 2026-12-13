@@ -588,7 +588,7 @@ static void dialog_list_remove_at(JSContext *ctx, JSValueConst list, uint32_t at
 
     DCHECK(at < n, "an open dialogs list removal names an index past the list's end");
     for (i = at; i + 1 < n; i++)
-        JS_SetPropertyUint32(ctx, list, i, JS_GetPropertyUint32(ctx, list, i + 1));
+        JS_DefinePropertyValueUint32(ctx, list, i, JS_GetPropertyUint32(ctx, list, i + 1), JS_PROP_C_W_E);
     CHECK(JS_SetPropertyStr(ctx, list, "length", JS_NewUint32(ctx, n - 1)) >= 0,
           "a Document's open dialogs list could not be shortened");
 }
@@ -666,7 +666,8 @@ static void dialog_setup_steps(JSContext *ctx, JSValueConst subject)
            "subject — these steps run only on the `open` attribute's absent-to-present edge and the cleanup "
            "steps remove the entry on the mirror edge, so an entry here means a dialog was set up twice and "
            "the cleanup that runs next will leave one of the two behind for ever");
-    JS_SetPropertyUint32(ctx, list, dialog_list_len(ctx, list), JS_DupValue(ctx, subject));    /* step 4 */
+    JS_DefinePropertyValueUint32(ctx, list, dialog_list_len(ctx, list), JS_DupValue(ctx, subject),
+                                 JS_PROP_C_W_E);    /* step 4 */
     JS_FreeValue(ctx, list);
     JS_FreeValue(ctx, doc);
     dialog_set_close_watcher(ctx, subject);                                                    /* step 5 */

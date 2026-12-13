@@ -750,10 +750,10 @@ void realm_install_intrinsics(JSContext *ctx, JSAgentRecord *agent, const char *
         JSValue rec = JS_NewArray(ctx);
 
         CHECK(!JS_IsException(rec), "realm: the building timeline's record could not be allocated");
-        JS_SetPropertyUint32(ctx, rec, 0, JS_NewUint32(ctx, c.world.doc));
-        JS_SetPropertyUint32(ctx, rec, 1, JS_NewUint32(ctx, c.world.session));
-        JS_SetPropertyUint32(ctx, rec, 2, JS_NewUint32(ctx, c.world.serial));
-        JS_SetPropertyUint32(ctx, rec, 3, JS_NewUint32(ctx, c.epoch));
+        JS_DefinePropertyValueUint32(ctx, rec, 0, JS_NewUint32(ctx, c.world.doc), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, rec, 1, JS_NewUint32(ctx, c.world.session), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, rec, 2, JS_NewUint32(ctx, c.world.serial), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, rec, 3, JS_NewUint32(ctx, c.epoch), JS_PROP_C_W_E);
         realm_value_set(ctx, g_building_world_slot, rec);
     }
     if (JS_IsUndefined(time_origin)) {

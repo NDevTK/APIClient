@@ -483,9 +483,9 @@ static void an_finish_notify_queue(JSContext *ctx, JSValueConst animation, JSVal
         len = JS_GetPropertyStr(ctx, held, "length");
         JS_ToUint32(ctx, &n, len);
         JS_FreeValue(ctx, len);
-        JS_SetPropertyUint32(ctx, e, 0, JS_DupValue(ctx, animation));
-        JS_SetPropertyUint32(ctx, e, 1, JS_NewInt32(ctx, token));
-        JS_SetPropertyUint32(ctx, held, n, e);
+        JS_DefinePropertyValueUint32(ctx, e, 0, JS_DupValue(ctx, animation), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, e, 1, JS_NewInt32(ctx, token), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, held, n, e, JS_PROP_C_W_E);
         JS_FreeValue(ctx, held);
         return;
     }

@@ -4324,8 +4324,8 @@ static JSValue doc_compose_ancestor_origins(JSContext *ctx, JSValueConst parent_
     }
     /* Steps 10-11: "if masked is true, then append a new opaque origin to output"; "otherwise, append parentDoc's
        origin to output." Exactly one runs, so one statement. */
-    JS_SetPropertyUint32(ctx, out, nout++,
-                         JS_NewString(ctx, masked ? "null" : (pser ? pser : "null")));
+    JS_DefinePropertyValueUint32(ctx, out, nout++,
+                                 JS_NewString(ctx, masked ? "null" : (pser ? pser : "null")), JS_PROP_C_W_E);
     /* Step 12: the parent's own ancestors, each masked when it is the parent's origin again (step 12.1). */
     len = JS_GetPropertyStr(ctx, pd->ancestor_origin_strings, "length");
     JS_ToUint32(ctx, &n, len);
@@ -4335,13 +4335,13 @@ static JSValue doc_compose_ancestor_origins(JSContext *ctx, JSValueConst parent_
         const char *s = JS_ToCString(ctx, a);
 
         if (masked && !popaque && s && pser && !strcmp(s, pser)) {
-            JS_SetPropertyUint32(ctx, out, nout++, JS_NewString(ctx, "null"));
+            JS_DefinePropertyValueUint32(ctx, out, nout++, JS_NewString(ctx, "null"), JS_PROP_C_W_E);
         } else {
             /* "Append ancestorOrigin to output and set masked to false." Masking stops at the first ancestor that is
                not the parent's origin; the standard's note says the further ones "might have been previously masked
                when an ancestor document ran these steps", and this list holds what the parent's list recorded. Only
                a frame three deep shows the difference. */
-            JS_SetPropertyUint32(ctx, out, nout++, JS_DupValue(ctx, a));
+            JS_DefinePropertyValueUint32(ctx, out, nout++, JS_DupValue(ctx, a), JS_PROP_C_W_E);
             masked = false;
         }
         JS_FreeCString(ctx, s);
@@ -4518,7 +4518,7 @@ JSValue document_ancestor_origins_deserialize(JSContext *ctx, const char *text)
               "§3.1.3's list arrived from a peer instance with an EMPTY entry — every entry is §7.1.1's "
               "serialization of an origin, which is never the empty string, so a record holding one has a "
               "separator where an origin should be and every ancestor after it is at the wrong depth");
-        JS_SetPropertyUint32(ctx, out, nout++, JS_NewStringLen(ctx, p, n));
+        JS_DefinePropertyValueUint32(ctx, out, nout++, JS_NewStringLen(ctx, p, n), JS_PROP_C_W_E);
         p = end ? end + 1 : p + n;
     }
     /* The composer's invariant read from the other end: a record saying there are ancestors that yields none is a

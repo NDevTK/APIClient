@@ -649,9 +649,9 @@ static JSValue popover_topmost_ancestor(JSContext *ctx, JSValueConst subject, JS
     combined = JS_NewArray(ctx);
     CHECK(!JS_IsException(combined), "§6.12's combinedPopovers list could not be allocated");
     for (i = 0; i < na; i++)
-        JS_SetPropertyUint32(ctx, combined, i, JS_GetPropertyUint32(ctx, autos, i));
+        JS_DefinePropertyValueUint32(ctx, combined, i, JS_GetPropertyUint32(ctx, autos, i), JS_PROP_C_W_E);
     for (i = 0; i < nh; i++)
-        JS_SetPropertyUint32(ctx, combined, na + i, JS_GetPropertyUint32(ctx, hints, i));
+        JS_DefinePropertyValueUint32(ctx, combined, na + i, JS_GetPropertyUint32(ctx, hints, i), JS_PROP_C_W_E);
     JS_FreeValue(ctx, hints);
     JS_FreeValue(ctx, autos);
     n = na + nh;
@@ -964,11 +964,11 @@ static int popover_stack_until_run(JSContext *ctx, PopoverStackUntilRun *r, JSVa
         r->to_hide = JS_NewArray(ctx);
         CHECK(!JS_IsException(r->to_hide), "§6.12's hide popover stack until could not allocate toHide");
         for (i = 0; i < n - last; i++)
-            JS_SetPropertyUint32(ctx, r->to_hide, i, JS_GetPropertyUint32(ctx, list, n - 1 - i));
+            JS_DefinePropertyValueUint32(ctx, r->to_hide, i, JS_GetPropertyUint32(ctx, list, n - 1 - i), JS_PROP_C_W_E);
         r->to_remain = JS_NewArray(ctx);                                                         /* step 4 */
         CHECK(!JS_IsException(r->to_remain), "§6.12's hide popover stack until could not allocate toRemain");
         for (i = 0; i < last; i++)
-            JS_SetPropertyUint32(ctx, r->to_remain, i, JS_GetPropertyUint32(ctx, list, i));
+            JS_DefinePropertyValueUint32(ctx, r->to_remain, i, JS_GetPropertyUint32(ctx, list, i), JS_PROP_C_W_E);
         JS_FreeValue(ctx, list);
         r->i = 0;
         r->stage = HPSU_HIDE;
@@ -1003,7 +1003,8 @@ static int popover_stack_until_run(JSContext *ctx, PopoverStackUntilRun *r, JSVa
             r->to_check = JS_NewArray(ctx);                                                      /* step 7 */
             CHECK(!JS_IsException(r->to_check), "§6.12's hide popover stack until could not allocate toCheck");
             for (i = 0; i < n; i++)
-                JS_SetPropertyUint32(ctx, r->to_check, i, JS_GetPropertyUint32(ctx, fresh, n - 1 - i));
+                JS_DefinePropertyValueUint32(ctx, r->to_check, i, JS_GetPropertyUint32(ctx, fresh, n - 1 - i),
+                                             JS_PROP_C_W_E);
             JS_FreeValue(ctx, fresh);
         }
         r->i = 0;

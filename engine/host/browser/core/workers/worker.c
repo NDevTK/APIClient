@@ -328,8 +328,8 @@ static JSValue worker_script_deliver(JSContext *ctx, JSValueConst this_val, int 
            its parse can rest and a parse error takes onComplete's null-script arm through the program-done hook. */
         program = JS_NewArray(wctx);
         CHECK(!JS_IsException(program), "§10.2.4: a worker's program could not be held");
-        JS_SetPropertyUint32(wctx, program, 0, JS_NewString(wctx, w->url));
-        JS_SetPropertyUint32(wctx, program, 1, JS_NewStringLen(wctx, src, src_n));
+        JS_DefinePropertyValueUint32(wctx, program, 0, JS_NewString(wctx, w->url), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(wctx, program, 1, JS_NewStringLen(wctx, src, src_n), JS_PROP_C_W_E);
         free(src);
     }
     if (!ok) {
@@ -524,7 +524,7 @@ static int worker_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     w->realm = worker_realm_new(ctx, w->url);
     ports = JS_NewArray(w->realm);
     CHECK(!JS_IsException(ports), "§10.2.4: a worker's port pair could not be held");
-    JS_SetPropertyUint32(w->realm, ports, 0, JS_DupValue(ctx, w->outside_port));
+    JS_DefinePropertyValueUint32(w->realm, ports, 0, JS_DupValue(ctx, w->outside_port), JS_PROP_C_W_E);
     {
         /* onComplete steps 3-6: the inside port in the worker's realm, retargeted at the worker global scope,
            set as its inside port, and entangled with the outside port. They run here, with the realm, rather
@@ -539,9 +539,9 @@ static int worker_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         JS_FreeValue(w->realm, wglobal);
         worker_global_scope_set_inside_port(w->realm, inside);
         message_port_entangle(ctx, w->outside_port, inside);
-        JS_SetPropertyUint32(w->realm, ports, 1, inside);
+        JS_DefinePropertyValueUint32(w->realm, ports, 1, inside, JS_PROP_C_W_E);
     }
-    JS_SetPropertyUint32(w->realm, ports, 2, JS_DupValue(ctx, obj));
+    JS_DefinePropertyValueUint32(w->realm, ports, 2, JS_DupValue(ctx, obj), JS_PROP_C_W_E);
     realm_value_set(w->realm, g_ports_slot, ports);
     /* Step 13. "Fetch a classic worker script": "mode is same-origin, credentials mode is same-origin, parser
        metadata is not parser-inserted". "Fetch a module worker script graph" fetches its root as a single module

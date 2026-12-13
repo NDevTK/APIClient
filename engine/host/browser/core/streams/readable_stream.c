@@ -306,8 +306,8 @@ static void stream_enqueue(JSContext *ctx, StreamData *d, JSValueConst chunk, do
     uint32_t n = 0;
     JS_ToUint32(ctx, &n, len_v);
     JS_FreeValue(ctx, len_v);
-    JS_SetPropertyUint32(ctx, d->queue, n, JS_DupValue(ctx, chunk));
-    JS_SetPropertyUint32(ctx, d->queue_size, n, JS_NewFloat64(ctx, size));
+    JS_DefinePropertyValueUint32(ctx, d->queue, n, JS_DupValue(ctx, chunk), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, d->queue_size, n, JS_NewFloat64(ctx, size), JS_PROP_C_W_E);
     d->queue_total += size;
 }
 
@@ -343,8 +343,8 @@ JSValue rs_take_read(JSContext *ctx, StreamData *d, int reject)
     if (rs_read_pending(ctx, d) == 0) return JS_UNDEFINED;
     f = JS_GetPropertyUint32(ctx, reject ? d->read_reject : d->read_resolve, d->rhead);
     /* the sibling capability of the pair is dropped with it: one read is answered once */
-    JS_SetPropertyUint32(ctx, d->read_resolve, d->rhead, JS_UNDEFINED);
-    JS_SetPropertyUint32(ctx, d->read_reject, d->rhead, JS_UNDEFINED);
+    JS_DefinePropertyValueUint32(ctx, d->read_resolve, d->rhead, JS_UNDEFINED, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, d->read_reject, d->rhead, JS_UNDEFINED, JS_PROP_C_W_E);
     d->rhead++;
     return f;
 }
@@ -538,8 +538,8 @@ void rs_park_read(JSContext *ctx, StreamData *d, JSValue *funcs)
 {
     uint32_t at = rs_read_pending(ctx, d) + d->rhead;
 
-    JS_SetPropertyUint32(ctx, d->read_resolve, at, funcs[0]);
-    JS_SetPropertyUint32(ctx, d->read_reject, at, funcs[1]);
+    JS_DefinePropertyValueUint32(ctx, d->read_resolve, at, funcs[0], JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, d->read_reject, at, funcs[1], JS_PROP_C_W_E);
 }
 
 /* §4.3's `closed` promise, settled EXACTLY ONCE: it RESOLVES when the stream closes, REJECTS when it errors,
@@ -2623,8 +2623,8 @@ static int js_tee_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **ou
                branch order however the two calls were ordered in time. */
             s->value = JS_NewArray(ctx);
             if (JS_IsException(s->value)) return JS_STEP_ABRUPT;
-            JS_SetPropertyUint32(ctx, s->value, 0, JS_DupValue(ctx, t->reason[0]));
-            JS_SetPropertyUint32(ctx, s->value, 1, JS_DupValue(ctx, t->reason[1]));
+            JS_DefinePropertyValueUint32(ctx, s->value, 0, JS_DupValue(ctx, t->reason[0]), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, s->value, 1, JS_DupValue(ctx, t->reason[1]), JS_PROP_C_W_E);
             STEP_GOTO(s->hdr.stage, TS_CANCEL_SOURCE, &s->phase, NULL);
             break;
         }
@@ -3066,8 +3066,8 @@ static int js_btee_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
             if (!t->canceled[i ^ 1]) return JS_STEP_DONE;              /* steps 19.3 / 20.3 */
             s->value = JS_NewArray(ctx);                               /* steps 19.3.1 / 20.3.1 */
             if (JS_IsException(s->value)) return JS_STEP_ABRUPT;
-            JS_SetPropertyUint32(ctx, s->value, 0, JS_DupValue(ctx, t->reason[0]));
-            JS_SetPropertyUint32(ctx, s->value, 1, JS_DupValue(ctx, t->reason[1]));
+            JS_DefinePropertyValueUint32(ctx, s->value, 0, JS_DupValue(ctx, t->reason[0]), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, s->value, 1, JS_DupValue(ctx, t->reason[1]), JS_PROP_C_W_E);
             STEP_GOTO(s->hdr.stage, BTS_CANCEL_SOURCE, &s->phase, NULL);
             break;
         }
@@ -3641,8 +3641,8 @@ static int tee_call_run(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
                       : ctrl_react(ctx, s->w.func, t->ctrl[i], RXN_START_OK, RXN_START_ERR)) < 0) return -1;
     arr = JS_NewArray(ctx);
     if (JS_IsException(arr)) return -1;
-    JS_SetPropertyUint32(ctx, arr, 0, JS_DupValue(ctx, t->branch[0]));
-    JS_SetPropertyUint32(ctx, arr, 1, JS_DupValue(ctx, t->branch[1]));
+    JS_DefinePropertyValueUint32(ctx, arr, 0, JS_DupValue(ctx, t->branch[0]), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, arr, 1, JS_DupValue(ctx, t->branch[1]), JS_PROP_C_W_E);
     *presult = arr;
     return 0;
 }
@@ -4263,7 +4263,7 @@ static int drain_append(JSContext *ctx, const DrainData *dr, JSValueConst chunk)
         JS_FreeValue(ctx, buf);
         if (JS_IsException(part)) return -1;
         if (JS_GetLength(ctx, dr->parts, &at) < 0 ||
-            JS_SetPropertyUint32(ctx, dr->parts, (uint32_t)at, part) < 0)
+            JS_DefinePropertyValueUint32(ctx, dr->parts, (uint32_t)at, part, JS_PROP_C_W_E) < 0)
             return -1;
     }
     return 0;

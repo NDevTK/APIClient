@@ -229,7 +229,8 @@ static void console_print_one(JSContext *ctx, const char *level, JSValue v)
     JSValue list = JS_NewArray(ctx);
 
     CHECK(!JS_IsException(list), "console: a printer list could not be allocated");
-    CHECK(JS_SetPropertyUint32(ctx, list, 0, v) >= 0, "console: a printer list could not be filled");
+    CHECK(JS_DefinePropertyValueUint32(ctx, list, 0, v,
+                                       JS_PROP_C_W_E) >= 0, "console: a printer list could not be filled");
     console_printer(ctx, level, list);
     JS_FreeValue(ctx, list);
 }
@@ -335,11 +336,12 @@ static void console_advance(JSContext *ctx, JSValueConst args, JSValue target)
     CHECK(JS_GetLength(ctx, args, &n) == 0, "console: §2.2's list has no length");
     DCHECK(n >= 2, "§2.2 step 6 ran on a list of fewer than two elements — step 1 returns for a list of one, so "
                    "reaching the shift means the size check above it was skipped");
-    CHECK(JS_SetPropertyUint32(ctx, args, 0, target) >= 0, "console: §2.2's target could not be replaced");
+    CHECK(JS_DefinePropertyValueUint32(ctx, args, 0, target,
+                                       JS_PROP_C_W_E) >= 0, "console: §2.2's target could not be replaced");
     for (i = 2; i < n; i++) {
         JSValue e = JS_GetPropertyUint32(ctx, args, (uint32_t)i);
 
-        CHECK(JS_SetPropertyUint32(ctx, args, (uint32_t)(i - 1), e) >= 0,
+        CHECK(JS_DefinePropertyValueUint32(ctx, args, (uint32_t)(i - 1), e, JS_PROP_C_W_E) >= 0,
               "console: §2.2's list could not be compacted");
     }
     CHECK(JS_SetPropertyStr(ctx, args, "length", JS_NewInt64(ctx, n - 1)) >= 0,
@@ -388,7 +390,8 @@ static JSValue console_list_from(JSContext *ctx, int from, int argc, JSValueCons
 
     CHECK(!JS_IsException(list), "console: an argument list could not be allocated");
     for (i = from; i < argc; i++)
-        CHECK(JS_SetPropertyUint32(ctx, list, (uint32_t)(i - from), JS_DupValue(ctx, argv[i])) >= 0,
+        CHECK(JS_DefinePropertyValueUint32(ctx, list, (uint32_t)(i - from), JS_DupValue(ctx, argv[i]),
+                                           JS_PROP_C_W_E) >= 0,
               "console: an argument list could not be filled");
     return list;
 }
@@ -729,10 +732,10 @@ static int console_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
                 for (k = n; k > 0; k--) {
                     JSValue e = JS_GetPropertyUint32(ctx, list, (uint32_t)(k - 1));
 
-                    CHECK(JS_SetPropertyUint32(ctx, list, (uint32_t)k, e) >= 0,
+                    CHECK(JS_DefinePropertyValueUint32(ctx, list, (uint32_t)k, e, JS_PROP_C_W_E) >= 0,
                           "console: §1.4.2's data could not be shifted");
                 }
-                CHECK(JS_SetPropertyUint32(ctx, list, 0, concat) >= 0,
+                CHECK(JS_DefinePropertyValueUint32(ctx, list, 0, concat, JS_PROP_C_W_E) >= 0,
                       "console: §1.4.2's concat could not be prepended");
             }
             console_printer(ctx, level, list);
@@ -778,7 +781,7 @@ static int console_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
             CHECK(JS_GetLength(ctx, list, &n) == 0, "console: §1.1.1's data has no length");
             if (n == 0) {
                 /* step 3: "If data is empty, append message to data." */
-                CHECK(JS_SetPropertyUint32(ctx, list, 0, JS_NewString(ctx, MSG)) >= 0,
+                CHECK(JS_DefinePropertyValueUint32(ctx, list, 0, JS_NewString(ctx, MSG), JS_PROP_C_W_E) >= 0,
                       "console: §1.1.1's message could not be appended");
             } else {
                 JSValue first = JS_GetPropertyUint32(ctx, list, 0);
@@ -791,10 +794,10 @@ static int console_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
                     for (k = n; k > 0; k--) {
                         JSValue e = JS_GetPropertyUint32(ctx, list, (uint32_t)(k - 1));
 
-                        CHECK(JS_SetPropertyUint32(ctx, list, (uint32_t)k, e) >= 0,
+                        CHECK(JS_DefinePropertyValueUint32(ctx, list, (uint32_t)k, e, JS_PROP_C_W_E) >= 0,
                               "console: §1.1.1's data could not be shifted");
                     }
-                    CHECK(JS_SetPropertyUint32(ctx, list, 0, JS_NewString(ctx, MSG)) >= 0,
+                    CHECK(JS_DefinePropertyValueUint32(ctx, list, 0, JS_NewString(ctx, MSG), JS_PROP_C_W_E) >= 0,
                           "console: §1.1.1's message could not be prepended");
                 } else {
                     /* step 4.3: "Let concat be the concatenation of message, U+003A (:), U+0020 SPACE, and
@@ -811,7 +814,7 @@ static int console_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
                     JS_FreeValue(ctx, first);
                     whole = json_buf_take(&b);
                     CHECK(whole != NULL, "console: §1.1.1's concat could not be allocated");
-                    CHECK(JS_SetPropertyUint32(ctx, list, 0, JS_NewString(ctx, whole)) >= 0,
+                    CHECK(JS_DefinePropertyValueUint32(ctx, list, 0, JS_NewString(ctx, whole), JS_PROP_C_W_E) >= 0,
                           "console: §1.1.1's concat could not be stored");
                     free(whole);
                     json_buf_free(&b);
@@ -846,7 +849,8 @@ static int console_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
             CHECK(JS_GetLength(ctx, list, &n) == 0, "console: §1.3.1's data has no length");
             if (n == 0) {
                 /* "Otherwise, let groupLabel be an implementation-chosen label representing a group." */
-                CHECK(JS_SetPropertyUint32(ctx, list, 0, JS_NewString(ctx, "console.group")) >= 0,
+                CHECK(JS_DefinePropertyValueUint32(ctx, list, 0, JS_NewString(ctx, "console.group"),
+                                                   JS_PROP_C_W_E) >= 0,
                       "console: §1.3.1's implementation-chosen label could not be built");
                 n = 1;
             }
@@ -971,7 +975,7 @@ formatted:
         CHECK(JS_GetLength(ctx, groups, &n) == 0, "console: §1.3.1's group stack has no length");
         /* "Push group onto the appropriate group stack." The group is the label list — the only part of §1.3's
            "implementation-defined, potentially-interactive view" this environment has. */
-        CHECK(JS_SetPropertyUint32(ctx, groups, (uint32_t)n, JS_DupValue(ctx, s->args)) >= 0,
+        CHECK(JS_DefinePropertyValueUint32(ctx, groups, (uint32_t)n, JS_DupValue(ctx, s->args), JS_PROP_C_W_E) >= 0,
               "console: §1.3.1's group could not be pushed");
         JS_FreeValue(ctx, groups);
     }

@@ -203,7 +203,7 @@ static JSValue ffv_values_copy(JSContext *ctx, JSValueConst stored)
     JS_ToUint32(ctx, &n, len);
     JS_FreeValue(ctx, len);
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, i, JS_GetPropertyUint32(ctx, stored, i));
+        JS_DefinePropertyValueUint32(ctx, out, i, JS_GetPropertyUint32(ctx, stored, i), JS_PROP_C_W_E);
     return out;
 }
 
@@ -222,16 +222,16 @@ static void ffv_put(JSContext *ctx, JSValueConst map, const char *key, JSValue v
                                "sequence of values, even if the sequence only contains a single value\"");
     if (at >= 0) {
         pair = JS_GetPropertyUint32(ctx, arr, (uint32_t)at);
-        JS_SetPropertyUint32(ctx, pair, 1, values);
+        JS_DefinePropertyValueUint32(ctx, pair, 1, values, JS_PROP_C_W_E);
         JS_FreeValue(ctx, pair);
         JS_FreeValue(ctx, arr);
         return;
     }
     pair = JS_NewArray(ctx);
     CHECK(!JS_IsException(pair), "cssom: a CSSFontFeatureValuesMap entry could not be allocated");
-    JS_SetPropertyUint32(ctx, pair, 0, JS_NewString(ctx, key));
-    JS_SetPropertyUint32(ctx, pair, 1, values);
-    JS_SetPropertyUint32(ctx, arr, ffv_count(ctx, map), pair);
+    JS_DefinePropertyValueUint32(ctx, pair, 0, JS_NewString(ctx, key), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, pair, 1, values, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, arr, ffv_count(ctx, map), pair, JS_PROP_C_W_E);
     JS_FreeValue(ctx, arr);
 }
 
@@ -327,7 +327,7 @@ static JSValue ffv_parse_values(JSContext *ctx, const char *text, size_t len, un
         /* §6.9.1's count, checked as the value is read rather than afterwards, so a block declaring a hundred
            indexes for a `@swash` costs one comparison instead of a hundred stores. 0 is unbounded. */
         if (max && n >= max) { JS_FreeValue(ctx, out); return JS_UNDEFINED; }
-        JS_SetPropertyUint32(ctx, out, n++, JS_NewUint32(ctx, v));
+        JS_DefinePropertyValueUint32(ctx, out, n++, JS_NewUint32(ctx, v), JS_PROP_C_W_E);
     }
     /* `+` IS "ONE OR MORE", so an empty value is not a `<font-feature-index>+`. `@swash { a: }` reaches here
        with nothing, and a value holding only a comment does too once the comment is consumed. */
@@ -543,7 +543,7 @@ static JSValue js_ffv_member(JSContext *ctx, JSValueConst this_val, int argc, JS
         out = JS_NewBool(ctx, at >= 0);
         if (at >= 0) {
             for (i = (uint32_t)at + 1; i < n; i++)
-                JS_SetPropertyUint32(ctx, arr, i - 1, JS_GetPropertyUint32(ctx, arr, i));
+                JS_DefinePropertyValueUint32(ctx, arr, i - 1, JS_GetPropertyUint32(ctx, arr, i), JS_PROP_C_W_E);
             JS_SetPropertyStr(ctx, arr, "length", JS_NewUint32(ctx, n - 1));
         }
         JS_FreeValue(ctx, arr);
@@ -600,7 +600,7 @@ static JSValue js_ffv_member(JSContext *ctx, JSValueConst this_val, int argc, JS
         values = JS_IsArray(argv[1]) ? ffv_values_copy(ctx, argv[1]) : JS_NewArray(ctx);
         CHECK(!JS_IsException(values), "cssom: a CSSFontFeatureValuesMap value list could not be allocated");
         if (!JS_IsArray(argv[1]))
-            JS_SetPropertyUint32(ctx, values, 0, JS_DupValue(ctx, argv[1]));
+            JS_DefinePropertyValueUint32(ctx, values, 0, JS_DupValue(ctx, argv[1]), JS_PROP_C_W_E);
         ffv_put(ctx, this_val, key, values);
         /* §12.2's IDL return type is `undefined`, which is what a browser answers. Web IDL §3.7.11.9's
            trailing sentence says a DECLARED `set` "must return this"; the two disagree and the declared return

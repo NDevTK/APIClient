@@ -306,7 +306,7 @@ static JSValue proxy_map_new(JSContext *ctx, JSValueConst bottle)
     len = JS_GetPropertyStr(ctx, refs, "length");
     CHECK(JS_ToUint32(ctx, &n, len) == 0, "storage: a proxy map reference set has no length");
     JS_FreeValue(ctx, len);
-    CHECK(JS_SetPropertyUint32(ctx, refs, n, JS_DupValue(ctx, pm)) >= 0,
+    CHECK(JS_DefinePropertyValueUint32(ctx, refs, n, JS_DupValue(ctx, pm), JS_PROP_C_W_E) >= 0,
           "storage: a proxy map could not be appended to its bottle's reference set");
     JS_FreeValue(ctx, refs);
     return pm;
@@ -699,7 +699,7 @@ JSValue storage_shed_other_storages(JSContext *ctx, JSValueConst proxy_map)
         DCHECK(JS_IsObject(s), "a proxy map in a §4.6 reference set stands for no Storage object — the obtain "
                                "appends it and HTML §12.2.2/§12.2.3's mint binds it, so an unbound one was put "
                                "there by something that is not storage_shed_obtain_bottle_map");
-        CHECK(JS_SetPropertyUint32(ctx, out, k++, s) >= 0,
+        CHECK(JS_DefinePropertyValueUint32(ctx, out, k++, s, JS_PROP_C_W_E) >= 0,
               "storage: a remote Storage could not be collected into §12.2.1 broadcast step 3's list");
     }
     JS_FreeValue(ctx, refs);

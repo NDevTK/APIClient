@@ -74,7 +74,7 @@ static uint32_t ic_len(JSContext *ctx, JSValueConst l)
 
 static void ic_push(JSContext *ctx, JSValueConst l, JSValue entry)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)l, ic_len(ctx, l), entry);
+    JS_DefinePropertyValueUint32(ctx, (JSValue)l, ic_len(ctx, l), entry, JS_PROP_C_W_E);
 }
 
 /* REMOVE THE ENTRY AT `at`, closing the gap. A real removal and NOT a tombstone, which is the difference
@@ -87,7 +87,7 @@ static void ic_remove_at(JSContext *ctx, JSValueConst l, uint32_t at)
 
     DCHECK(at < n, "an idle-callback list was asked to remove an entry past its end");
     for (i = at + 1; i < n; i++)
-        JS_SetPropertyUint32(ctx, (JSValue)l, i - 1, JS_GetPropertyUint32(ctx, (JSValue)l, i));
+        JS_DefinePropertyValueUint32(ctx, (JSValue)l, i - 1, JS_GetPropertyUint32(ctx, (JSValue)l, i), JS_PROP_C_W_E);
     JS_SetPropertyStr(ctx, (JSValue)l, "length", JS_NewUint32(ctx, n - 1));
 }
 
@@ -165,8 +165,8 @@ static JSValue js_request_idle_callback(JSContext *ctx, JSValueConst this_val, i
     CHECK(!JS_IsException(entry),
           "idle callbacks: OOM recording a requestIdleCallback callback — a dropped one is work the page asked "
           "for and never gets, which is invisible from outside");
-    JS_SetPropertyUint32(ctx, entry, IC_E_HANDLE, JS_NewUint32(ctx, handle));
-    JS_SetPropertyUint32(ctx, entry, IC_E_CALLBACK, JS_DupValue(ctx, argv[0]));
+    JS_DefinePropertyValueUint32(ctx, entry, IC_E_HANDLE, JS_NewUint32(ctx, handle), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, IC_E_CALLBACK, JS_DupValue(ctx, argv[0]), JS_PROP_C_W_E);
     list = ic_list(ctx, g_atom_pending);
     ic_push(ctx, list, entry);
     JS_FreeValue(ctx, list);

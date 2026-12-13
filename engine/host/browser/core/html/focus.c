@@ -678,8 +678,8 @@ JSValue focus_delegate(JSContext *ctx, JSValueConst focus_target)
 
 static void chain_push(JSContext *ctx, JSValueConst chain, uint32_t *n, int kind, JSValueConst v)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)chain, *n * 2, JS_NewInt32(ctx, kind));
-    JS_SetPropertyUint32(ctx, (JSValue)chain, *n * 2 + 1, JS_DupValue(ctx, v));
+    JS_DefinePropertyValueUint32(ctx, (JSValue)chain, *n * 2, JS_NewInt32(ctx, kind), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, (JSValue)chain, *n * 2 + 1, JS_DupValue(ctx, v), JS_PROP_C_W_E);
     (*n)++;
 }
 

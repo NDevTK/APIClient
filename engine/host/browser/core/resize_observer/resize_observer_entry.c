@@ -73,7 +73,7 @@ static JSValue roe_frozen_size(JSContext *ctx, JSValue size)
 
     CHECK(!JS_IsException(arr), "a ResizeObserverEntry's FrozenArray<ResizeObserverSize> could not be "
                                 "allocated");
-    JS_SetPropertyUint32(ctx, arr, 0, size);
+    JS_DefinePropertyValueUint32(ctx, arr, 0, size, JS_PROP_C_W_E);
     CHECK(idl_freeze_array(ctx, arr) == 0,
           "a ResizeObserverEntry's FrozenArray<ResizeObserverSize> could not be frozen");
     return arr;
@@ -113,12 +113,13 @@ JSValue resize_observer_entry_new(JSContext *ctx, JSValueConst target, JSValue c
     CHECK(!JS_IsException(state), "a ResizeObserverEntry's state could not be allocated");
     /* EVERY MEMBER IS PLACED BEFORE THE OBJECT IS HANDED BACK — the five are the record, and an entry missing
        one is what `roe_state`'s reader would then have to default past. */
-    JS_SetPropertyUint32(ctx, state, ROE_TARGET, JS_DupValue(ctx, target));
-    JS_SetPropertyUint32(ctx, state, ROE_CONTENT_RECT, content_rect);
-    JS_SetPropertyUint32(ctx, state, ROE_BORDER_BOX_SIZE, roe_frozen_size(ctx, border_box_size));
-    JS_SetPropertyUint32(ctx, state, ROE_CONTENT_BOX_SIZE, roe_frozen_size(ctx, content_box_size));
-    JS_SetPropertyUint32(ctx, state, ROE_DEVICE_PIXEL_CONTENT_BOX_SIZE,
-                         roe_frozen_size(ctx, device_pixel_content_box_size));
+    JS_DefinePropertyValueUint32(ctx, state, ROE_TARGET, JS_DupValue(ctx, target), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, ROE_CONTENT_RECT, content_rect, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, ROE_BORDER_BOX_SIZE, roe_frozen_size(ctx, border_box_size), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, ROE_CONTENT_BOX_SIZE, roe_frozen_size(ctx, content_box_size),
+                                 JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, ROE_DEVICE_PIXEL_CONTENT_BOX_SIZE,
+                                 roe_frozen_size(ctx, device_pixel_content_box_size), JS_PROP_C_W_E);
     JS_DefinePropertyValue(ctx, obj, g_atom, state, 0);
     return obj;
 }

@@ -893,8 +893,8 @@ int constraint_validation_interactively_run(JSContext *ctx, JSStepHdr *h, Constr
             if (rc > 0) return rc;
             if (rc < 0) return -1;
             if (r->flags != 0)                                              /* step 3.3 */
-                JS_SetPropertyUint32(ctx, r->invalid, cv_array_len(ctx, r->invalid),
-                                     JS_DupValue(ctx, r->field));
+                JS_DefinePropertyValueUint32(ctx, r->invalid, cv_array_len(ctx, r->invalid),
+                                             JS_DupValue(ctx, r->field), JS_PROP_C_W_E);
             cv_field_end(ctx, r);
             r->i++;
             return JS_STEP_YIELD;

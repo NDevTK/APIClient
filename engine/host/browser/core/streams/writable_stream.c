@@ -312,8 +312,8 @@ static uint32_t wc_queued(JSContext *ctx, WsCtrlData *c) { return ws_array_len(c
 static void wc_enqueue(JSContext *ctx, WsCtrlData *c, JSValueConst chunk, double size)
 {
     uint32_t n = ws_array_len(ctx, c->queue);
-    JS_SetPropertyUint32(ctx, c->queue, n, JS_DupValue(ctx, chunk));
-    JS_SetPropertyUint32(ctx, c->queue_size, n, JS_NewFloat64(ctx, size));
+    JS_DefinePropertyValueUint32(ctx, c->queue, n, JS_DupValue(ctx, chunk), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, c->queue_size, n, JS_NewFloat64(ctx, size), JS_PROP_C_W_E);
     c->queue_total += size;
 }
 
@@ -325,7 +325,7 @@ static void wc_dequeue(JSContext *ctx, WsCtrlData *c)
     double x = 0;
     JS_ToFloat64(ctx, &x, sz);
     JS_FreeValue(ctx, sz);
-    JS_SetPropertyUint32(ctx, c->queue, c->qhead, JS_UNDEFINED);
+    JS_DefinePropertyValueUint32(ctx, c->queue, c->qhead, JS_UNDEFINED, JS_PROP_C_W_E);
     c->qhead++;
     c->queue_total -= x;
     if (c->queue_total < 0) c->queue_total = 0;
@@ -440,8 +440,8 @@ static void ws_take_write(JSContext *ctx, WsData *d, JSValue out[2])
     if (ws_write_pending(ctx, d) == 0) { out[0] = out[1] = JS_UNDEFINED; return; }
     out[0] = JS_GetPropertyUint32(ctx, d->write_resolve, d->whead);
     out[1] = JS_GetPropertyUint32(ctx, d->write_reject, d->whead);
-    JS_SetPropertyUint32(ctx, d->write_resolve, d->whead, JS_UNDEFINED);
-    JS_SetPropertyUint32(ctx, d->write_reject, d->whead, JS_UNDEFINED);
+    JS_DefinePropertyValueUint32(ctx, d->write_resolve, d->whead, JS_UNDEFINED, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, d->write_reject, d->whead, JS_UNDEFINED, JS_PROP_C_W_E);
     d->whead++;
 }
 
@@ -461,8 +461,8 @@ static JSValue ws_add_write_request(JSContext *ctx, WsData *d)
     uint32_t at;
     if (JS_IsException(p)) return p;
     at = ws_array_len(ctx, d->write_resolve);
-    JS_SetPropertyUint32(ctx, d->write_resolve, at, funcs[0]);
-    JS_SetPropertyUint32(ctx, d->write_reject, at, funcs[1]);
+    JS_DefinePropertyValueUint32(ctx, d->write_resolve, at, funcs[0], JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, d->write_reject, at, funcs[1], JS_PROP_C_W_E);
     return p;
 }
 

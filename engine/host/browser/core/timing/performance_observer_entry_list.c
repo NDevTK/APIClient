@@ -120,10 +120,10 @@ static void pel_sort(JSContext *ctx, JSValueConst arr)
             JS_ToFloat64(ctx, &pk, pe->start_time);
             swap = pk > ck;   /* STRICTLY greater, so equal start times keep their arrival order */
             if (!swap) { JS_FreeValue(ctx, prev); break; }
-            JS_SetPropertyUint32(ctx, (JSValue)arr, j, prev);
+            JS_DefinePropertyValueUint32(ctx, (JSValue)arr, j, prev, JS_PROP_C_W_E);
             j--;
         }
-        JS_SetPropertyUint32(ctx, (JSValue)arr, j, cur);
+        JS_DefinePropertyValueUint32(ctx, (JSValue)arr, j, cur, JS_PROP_C_W_E);
     }
 }
 
@@ -150,7 +150,7 @@ static JSValue pel_filter(JSContext *ctx, JSValueConst buffer, JSValueConst name
             JS_FreeValue(ctx, entry);
             continue;
         }
-        JS_SetPropertyUint32(ctx, result, out++, entry);                     /* step 2.3 */
+        JS_DefinePropertyValueUint32(ctx, result, out++, entry, JS_PROP_C_W_E);                     /* step 2.3 */
     }
     pel_sort(ctx, result);                                               /* step 3 */
     return result;                                                       /* step 4 */

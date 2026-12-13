@@ -857,7 +857,7 @@ static uint32_t ce_array_len(JSContext *ctx, JSValueConst arr)
 /* Append to an Array — one write the COW delta captures, which is the whole reason these are Arrays. */
 static void ce_array_push(JSContext *ctx, JSValueConst arr, JSValue v)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)arr, ce_array_len(ctx, arr), v);
+    JS_DefinePropertyValueUint32(ctx, (JSValue)arr, ce_array_len(ctx, arr), v, JS_PROP_C_W_E);
 }
 
 static void ce_array_set_len(JSContext *ctx, JSValueConst arr, uint32_t n)
@@ -931,8 +931,8 @@ void custom_elements_active_ctor_enter(JSContext *ctx, JSValueConst ctor, JSValu
            "component never committed — and HTML §3.2.3 \"HTML element constructors\" step 3 would then key "
            "its lookup on a value no `super()` can ever present");
     CHECK(!JS_IsException(e), "an active custom element constructor map entry could not be allocated");
-    JS_SetPropertyUint32(ctx, e, 0, JS_DupValue(ctx, ctor));
-    JS_SetPropertyUint32(ctx, e, 1, JS_DupValue(ctx, registry));
+    JS_DefinePropertyValueUint32(ctx, e, 0, JS_DupValue(ctx, ctor), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, e, 1, JS_DupValue(ctx, registry), JS_PROP_C_W_E);
     ce_array_push(ctx, g_active_ctor_map, e);
 }
 
@@ -2168,7 +2168,7 @@ static int js_ce_html_ctor(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
             return -1;
         }
         JS_SetPrototype(ctx, el, s->proto);                            /* step 14 */
-        JS_SetPropertyUint32(ctx, stack, n - 1, JS_TRUE);              /* step 15: the marker */
+        JS_DefinePropertyValueUint32(ctx, stack, n - 1, JS_TRUE, JS_PROP_C_W_E);              /* step 15: the marker */
         JS_FreeValue(ctx, stack);
         *presult = el;
         return 0;
@@ -2306,9 +2306,11 @@ static void ce_enqueue_args(JSContext *ctx, JSValueConst wrap, JSValueConst def,
                           "two callbacks with no arguments");
         reaction = JS_NewArray(ctx);
         CHECK(!JS_IsException(reaction), "a custom element callback reaction could not be allocated");
-        JS_SetPropertyUint32(ctx, reaction, 0, JS_NewInt32(ctx, CE_REACTION_MOVE_PAIR));
-        JS_SetPropertyUint32(ctx, reaction, 1, dis);                                     /* 3.4.1's callee */
-        JS_SetPropertyUint32(ctx, reaction, 2, con);                                     /* 3.4.2's callee */
+        JS_DefinePropertyValueUint32(ctx, reaction, 0, JS_NewInt32(ctx, CE_REACTION_MOVE_PAIR), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, reaction, 1, dis,
+                                     JS_PROP_C_W_E);                                     /* 3.4.1's callee */
+        JS_DefinePropertyValueUint32(ctx, reaction, 2, con,
+                                     JS_PROP_C_W_E);                                     /* 3.4.2's callee */
         rq = ce_reaction_queue(ctx, wrap, 1);                                            /* step 6 */
         ce_array_push(ctx, rq, reaction);
         JS_FreeValue(ctx, rq);
@@ -2329,10 +2331,10 @@ static void ce_enqueue_args(JSContext *ctx, JSValueConst wrap, JSValueConst def,
     }
     reaction = JS_NewArray(ctx);
     CHECK(!JS_IsException(reaction), "a custom element callback reaction could not be allocated");
-    JS_SetPropertyUint32(ctx, reaction, 0, JS_NewInt32(ctx, CE_REACTION_CALLBACK));
-    JS_SetPropertyUint32(ctx, reaction, 1, fn);
+    JS_DefinePropertyValueUint32(ctx, reaction, 0, JS_NewInt32(ctx, CE_REACTION_CALLBACK), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, reaction, 1, fn, JS_PROP_C_W_E);
     for (i = 0; i < argc; i++)
-        JS_SetPropertyUint32(ctx, reaction, (uint32_t)(i + 2), JS_DupValue(ctx, args[i]));
+        JS_DefinePropertyValueUint32(ctx, reaction, (uint32_t)(i + 2), JS_DupValue(ctx, args[i]), JS_PROP_C_W_E);
     rq = ce_reaction_queue(ctx, wrap, 1);   /* step 6 */
     ce_array_push(ctx, rq, reaction);
     JS_FreeValue(ctx, rq);
@@ -2372,8 +2374,8 @@ static void ce_enqueue_upgrade(JSContext *ctx, JSValueConst wrap, JSValueConst d
     if (!JS_IsObject(wrap)) return;
     reaction = JS_NewArray(ctx);
     CHECK(!JS_IsException(reaction), "a custom element upgrade reaction could not be allocated");
-    JS_SetPropertyUint32(ctx, reaction, 0, JS_NewInt32(ctx, CE_REACTION_UPGRADE));
-    JS_SetPropertyUint32(ctx, reaction, 1, JS_DupValue(ctx, def));
+    JS_DefinePropertyValueUint32(ctx, reaction, 0, JS_NewInt32(ctx, CE_REACTION_UPGRADE), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, reaction, 1, JS_DupValue(ctx, def), JS_PROP_C_W_E);
     rq = ce_reaction_queue(ctx, wrap, 1);
     ce_array_push(ctx, rq, reaction);
     JS_FreeValue(ctx, rq);
@@ -2839,9 +2841,10 @@ static JSValue js_ce_when_defined(JSContext *ctx, JSValueConst this_val, int arg
         if (JS_IsException(promise)) { JS_FreeValue(ctx, map); JS_FreeAtom(ctx, a); return promise; }
         entry = JS_NewArray(ctx);
         CHECK(!JS_IsException(entry), "custom elements: a when-defined map entry could not be allocated");
-        JS_SetPropertyUint32(ctx, entry, 0, promise);          /* the promise, and the two halves that settle */
-        JS_SetPropertyUint32(ctx, entry, 1, resolving[0]);
-        JS_SetPropertyUint32(ctx, entry, 2, resolving[1]);
+        JS_DefinePropertyValueUint32(ctx, entry, 0, promise,
+                                     JS_PROP_C_W_E);          /* the promise, and the two halves that settle */
+        JS_DefinePropertyValueUint32(ctx, entry, 1, resolving[0], JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, entry, 2, resolving[1], JS_PROP_C_W_E);
         JS_SetProperty(ctx, map, a, JS_DupValue(ctx, entry));
     }
     JS_FreeValue(ctx, map);
@@ -2990,7 +2993,7 @@ static int ce_sequence_run(JSContext *ctx, JSStepHdr *hdr, CeDefineState *s, JSV
         cb_result = JS_UNDEFINED;
         if (r > 0) return r;          /* parked ON THIS ENTRY; the resume comes back to it */
         if (r < 0) return -1;
-        JS_SetPropertyUint32(ctx, (JSValue)dest, s->i, item);
+        JS_DefinePropertyValueUint32(ctx, (JSValue)dest, s->i, item, JS_PROP_C_W_E);
         s->i++;
     }
     JS_FreeValue(ctx, cb_result);
@@ -3304,7 +3307,7 @@ static int js_ce_define_steps(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
                     JS_ThrowTypeError(ctx, "a custom element's %s is not callable", CE_CALLBACK_NAMES[s->i]);
                     return -1;
                 }
-                JS_SetPropertyUint32(ctx, s->callbacks, s->i, v);
+                JS_DefinePropertyValueUint32(ctx, s->callbacks, s->i, v, JS_PROP_C_W_E);
             } else {
                 JS_FreeValue(ctx, v);
             }
@@ -3399,7 +3402,7 @@ static int js_ce_define_steps(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
                     JS_ThrowTypeError(ctx, "a custom element's %s is not callable", CE_CALLBACK_NAMES[s->i]);
                     return -1;
                 }
-                JS_SetPropertyUint32(ctx, s->callbacks, s->i, v);
+                JS_DefinePropertyValueUint32(ctx, s->callbacks, s->i, v, JS_PROP_C_W_E);
             } else {
                 JS_FreeValue(ctx, v);
             }

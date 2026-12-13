@@ -181,8 +181,8 @@ static bool lk_remove(JSContext *ctx, JSValueConst arr, JSValueConst item)
         if (!same)
             continue;
         for (j = i + 1; j < n; j++)
-            JS_SetPropertyUint32(ctx, arr, j - 1, JS_GetPropertyUint32(ctx, arr, j));
-        JS_SetPropertyUint32(ctx, arr, n - 1, JS_UNDEFINED);
+            JS_DefinePropertyValueUint32(ctx, arr, j - 1, JS_GetPropertyUint32(ctx, arr, j), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, arr, n - 1, JS_UNDEFINED, JS_PROP_C_W_E);
         JS_SetPropertyStr(ctx, arr, "length", JS_NewUint32(ctx, n - 1));
         found = true;
         break;
@@ -534,7 +534,7 @@ static void lk_process_queue(JSContext *ctx, JSValueConst manager, JSValueConst 
         JS_SetPropertyStr(ctx, lock, LKF_WREJ, JS_DupValue(ctx, wfuncs[1]));
         /* "Append lock to manager's held lock set." */
         held = lk_get(ctx, manager, LKF_HELD);
-        JS_SetPropertyUint32(ctx, held, lk_len(ctx, held), JS_DupValue(ctx, lock));
+        JS_DefinePropertyValueUint32(ctx, held, lk_len(ctx, held), JS_DupValue(ctx, lock), JS_PROP_C_W_E);
         JS_FreeValue(ctx, held);
         /* §2.4: "When lock lock's waiting promise settles (fulfills or rejects), enqueue the following steps on
            the lock task queue". Attached through Web IDL's own PerformPromiseThen and never through a
@@ -1104,8 +1104,8 @@ static int lk_request_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
             uint32_t n = lk_len(ctx, queue), j;
 
             for (j = n; j > 0; j--)
-                JS_SetPropertyUint32(ctx, queue, j, JS_GetPropertyUint32(ctx, queue, j - 1));
-            JS_SetPropertyUint32(ctx, queue, 0, JS_DupValue(ctx, request));
+                JS_DefinePropertyValueUint32(ctx, queue, j, JS_GetPropertyUint32(ctx, queue, j - 1), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, queue, 0, JS_DupValue(ctx, request), JS_PROP_C_W_E);
         }
     } else if (if_available && !lk_grantable(ctx, manager, queue, name, mode, -1)) {
         /* "If ifAvailable is true and request is not grantable, then enqueue the following steps on callback's
@@ -1121,7 +1121,7 @@ static int lk_request_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         return JS_STEP_DONE;
     } else {
         /* "Enqueue request in queue." */
-        JS_SetPropertyUint32(ctx, queue, lk_len(ctx, queue), JS_DupValue(ctx, request));
+        JS_DefinePropertyValueUint32(ctx, queue, lk_len(ctx, queue), JS_DupValue(ctx, request), JS_PROP_C_W_E);
     }
     /* "Process the lock request queue queue." */
     lk_process_queue(ctx, manager, queue);
@@ -1207,7 +1207,8 @@ static int lk_query_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
             for (j = 0; j < nq; j++) {
                 JSValue req = JS_GetPropertyUint32(ctx, q, j);
 
-                JS_SetPropertyUint32(ctx, pending_out, lk_len(ctx, pending_out), lk_info(ctx, req));
+                JS_DefinePropertyValueUint32(ctx, pending_out, lk_len(ctx, pending_out), lk_info(ctx, req),
+                                             JS_PROP_C_W_E);
                 JS_FreeValue(ctx, req);
             }
             JS_FreeValue(ctx, q);
@@ -1220,7 +1221,7 @@ static int lk_query_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
     for (i = 0; i < n; i++) {
         JSValue lock = JS_GetPropertyUint32(ctx, held, i);
 
-        JS_SetPropertyUint32(ctx, held_out, lk_len(ctx, held_out), lk_info(ctx, lock));
+        JS_DefinePropertyValueUint32(ctx, held_out, lk_len(ctx, held_out), lk_info(ctx, lock), JS_PROP_C_W_E);
         JS_FreeValue(ctx, lock);
     }
     JS_FreeValue(ctx, held);

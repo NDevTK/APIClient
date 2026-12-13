@@ -230,7 +230,7 @@ static bool ff_place_parsed(JSContext *ctx, JSValue state, int slot, JSValueCons
            "enumerator IS the index into the descriptor table, so an unknown one means a name reached this "
            "file with no descriptor to be parsed as");
     if (concolic_is(v)) {
-        JS_SetPropertyUint32(ctx, state, (uint32_t)slot, JS_DupValue(ctx, v));
+        JS_DefinePropertyValueUint32(ctx, state, (uint32_t)slot, JS_DupValue(ctx, v), JS_PROP_C_W_E);
         return true;
     }
     raw = JS_ToCString(ctx, v);
@@ -238,7 +238,7 @@ static bool ff_place_parsed(JSContext *ctx, JSValue state, int slot, JSValueCons
     ser = ff_parse_descriptor(FF_ATTR_DESCRIPTOR[slot], raw);
     JS_FreeCString(ctx, raw);
     if (!ser) return false;
-    JS_SetPropertyUint32(ctx, state, (uint32_t)slot, JS_NewString(ctx, ser));
+    JS_DefinePropertyValueUint32(ctx, state, (uint32_t)slot, JS_NewString(ctx, ser), JS_PROP_C_W_E);
     free(ser);
     return true;
 }
@@ -313,8 +313,8 @@ static JSValue js_ff_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
        string is PARSED below for VALIDITY, because the same section puts the `src` grammar inside the same "if
        any of them fail to parse correctly" that the descriptors are in — but what the slot holds is the string,
        which is what a §2.2 load would have to resolve its urls out of. */
-    JS_SetPropertyUint32(ctx, state, FF_STATUS, JS_NewString(ctx, FF_STATUS_UNLOADED));
-    JS_SetPropertyUint32(ctx, state, FF_SOURCE, JS_DupValue(ctx, argv[1]));
+    JS_DefinePropertyValueUint32(ctx, state, FF_STATUS, JS_NewString(ctx, FF_STATUS_UNLOADED), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, FF_SOURCE, JS_DupValue(ctx, argv[1]), JS_PROP_C_W_E);
 
     /* THE PARSE. `family` is the first argument and the ten descriptors are members of the third, so the
        dictionary's members arrive here as already-converted CSSOMStrings — idl_args performed Web IDL
@@ -357,8 +357,8 @@ static JSValue js_ff_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
            face's status attribute to "error"". ALL ELEVEN, and not merely the one that failed: the spec says
            "font face's corresponding attributes", which is the set the parse was about. */
         for (i = 0; i < FF_ATTR_COUNT; i++)
-            JS_SetPropertyUint32(ctx, state, (uint32_t)i, JS_NewString(ctx, ""));
-        JS_SetPropertyUint32(ctx, state, FF_STATUS, JS_NewString(ctx, FF_STATUS_ERROR));
+            JS_DefinePropertyValueUint32(ctx, state, (uint32_t)i, JS_NewString(ctx, ""), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, state, FF_STATUS, JS_NewString(ctx, FF_STATUS_ERROR), JS_PROP_C_W_E);
     }
     JS_DefinePropertyValue(ctx, obj, g_atom, state, 0);
     return obj;                       /* §2.1's "Return font face" */
@@ -399,7 +399,7 @@ static JSValue js_ff_set(JSContext *ctx, JSValueConst this_val, JSValueConst val
            "§2's `attribute CSSOMString` setter reached its body with something that is neither a string nor "
            "unknown external input — IDL_DOMSTRING produces the first and passes the second through, and there "
            "is no third thing for a declared CSSOMString position to be");
-    JS_SetPropertyUint32(ctx, state, (uint32_t)magic, JS_DupValue(ctx, val));
+    JS_DefinePropertyValueUint32(ctx, state, (uint32_t)magic, JS_DupValue(ctx, val), JS_PROP_C_W_E);
     JS_FreeValue(ctx, state);
     return JS_UNDEFINED;
 }

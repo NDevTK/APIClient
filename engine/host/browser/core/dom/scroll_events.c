@@ -83,9 +83,9 @@ static void se_append(JSContext *ctx, JSValueConst target, const char *type)
     if (se_holds(ctx, list, target, type)) { JS_FreeValue(ctx, list); return; }
     pair = JS_NewArray(ctx);
     CHECK(!JS_IsException(pair), "§13.2: OOM building a pending scroll event pair");
-    JS_SetPropertyUint32(ctx, pair, SE_PAIR_TARGET, JS_DupValue(ctx, target));
-    JS_SetPropertyUint32(ctx, pair, SE_PAIR_TYPE, JS_NewString(ctx, type));
-    JS_SetPropertyUint32(ctx, list, se_len(ctx, list), pair);
+    JS_DefinePropertyValueUint32(ctx, pair, SE_PAIR_TARGET, JS_DupValue(ctx, target), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, pair, SE_PAIR_TYPE, JS_NewString(ctx, type), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, list, se_len(ctx, list), pair, JS_PROP_C_W_E);
     JS_FreeValue(ctx, list);
 }
 

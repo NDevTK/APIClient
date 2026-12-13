@@ -113,7 +113,7 @@ static uint32_t cw_len(JSContext *ctx, JSValueConst arr)
 /* Infra's "append" onto one of the two list levels. */
 static void cw_append(JSContext *ctx, JSValueConst arr, JSValueConst v)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)arr, cw_len(ctx, arr), JS_DupValue(ctx, v));
+    JS_DefinePropertyValueUint32(ctx, (JSValue)arr, cw_len(ctx, arr), JS_DupValue(ctx, v), JS_PROP_C_W_E);
 }
 
 /* The INDEX of an item in a list, or -1. IDENTITY, not equality: a close watcher is a struct and two distinct
@@ -144,7 +144,7 @@ static void cw_remove_at(JSContext *ctx, JSValueConst arr, uint32_t at)
 
     DCHECK(at < n, "a §6.10.2 list removal was given an index past its end");
     for (i = at; i + 1 < n; i++)
-        JS_SetPropertyUint32(ctx, (JSValue)arr, i, JS_GetPropertyUint32(ctx, arr, i + 1));
+        JS_DefinePropertyValueUint32(ctx, (JSValue)arr, i, JS_GetPropertyUint32(ctx, arr, i + 1), JS_PROP_C_W_E);
     JS_SetPropertyStr(ctx, (JSValue)arr, "length", JS_NewUint32(ctx, n - 1));
 }
 
@@ -781,7 +781,7 @@ static JSValue cw_list_copy(JSContext *ctx, JSValueConst list)
 
     CHECK(!JS_IsException(out), "close watcher: OOM copying a §6.10.2 group");
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, i, JS_GetPropertyUint32(ctx, list, i));
+        JS_DefinePropertyValueUint32(ctx, out, i, JS_GetPropertyUint32(ctx, list, i), JS_PROP_C_W_E);
     return out;
 }
 

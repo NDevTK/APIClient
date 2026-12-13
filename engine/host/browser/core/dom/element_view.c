@@ -1644,7 +1644,7 @@ static JSValue ev_client_rects_mint(const EvTarget *t, CssPx (*r)[4], size_t n)
     rects = JS_NewArray(t->rctx);
     CHECK(!JS_IsException(rects), "the client-rect list could not be allocated");
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(t->rctx, rects, (uint32_t)i, element_view_rect_mint(t->rctx, r[i]));
+        JS_DefinePropertyValueUint32(t->rctx, rects, (uint32_t)i, element_view_rect_mint(t->rctx, r[i]), JS_PROP_C_W_E);
     return dom_rect_list_new(t->rctx, rects);
 }
 

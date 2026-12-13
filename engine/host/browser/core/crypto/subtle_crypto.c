@@ -361,16 +361,17 @@ static void sc_ops_append(JSContext *ctx, JSValue *ops, const char *label, JSVal
         CHECK(!JS_IsException(*ops), "OOM listing the unknown operands of a SubtleCrypto result");
     }
     CHECK(JS_GetLength(ctx, *ops, &k) == 0, "an operand list's length could not be read");
-    CHECK(JS_SetPropertyUint32(ctx, *ops, (uint32_t)k++, JS_NewString(ctx, label)) >= 0,
+    CHECK(JS_DefinePropertyValueUint32(ctx, *ops, (uint32_t)k++, JS_NewString(ctx, label), JS_PROP_C_W_E) >= 0,
           "OOM listing the unknown operands of a SubtleCrypto result");
     if (!spread) {
-        CHECK(JS_SetPropertyUint32(ctx, *ops, (uint32_t)k, more) >= 0,
+        CHECK(JS_DefinePropertyValueUint32(ctx, *ops, (uint32_t)k, more, JS_PROP_C_W_E) >= 0,
               "OOM listing the unknown operands of a SubtleCrypto result");
         return;
     }
     CHECK(JS_GetLength(ctx, more, &n) == 0, "an operand list's length could not be read");
     for (i = 0; i < n; i++)
-        CHECK(JS_SetPropertyUint32(ctx, *ops, (uint32_t)k++, JS_GetPropertyUint32(ctx, more, (uint32_t)i)) >= 0,
+        CHECK(JS_DefinePropertyValueUint32(ctx, *ops, (uint32_t)k++, JS_GetPropertyUint32(ctx, more, (uint32_t)i),
+                                           JS_PROP_C_W_E) >= 0,
               "OOM listing the unknown operands of a SubtleCrypto result");
     JS_FreeValue(ctx, more);
 }

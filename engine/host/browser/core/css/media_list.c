@@ -211,7 +211,7 @@ static void ml_set_text(JSContext *ctx, JSValueConst self, const char *text)
         char *one = media_query_serialize_at(set, i);
 
         CHECK(one != NULL, "cssom: OOM appending a parsed media query to a MediaList");
-        JS_SetPropertyUint32(ctx, arr, (uint32_t)i, JS_NewString(ctx, one));
+        JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)i, JS_NewString(ctx, one), JS_PROP_C_W_E);
         free(one);
     }
     media_query_free(set);
@@ -364,7 +364,8 @@ static JSValue js_ml_append(JSContext *ctx, JSValueConst this_val, int argc, JSV
     if (ml_index_of(ctx, this_val, one) < 0) {                        /* STEP 3 */
         JSValue arr = ml_queries(ctx, this_val);
 
-        JS_SetPropertyUint32(ctx, arr, ml_length(ctx, this_val), JS_NewString(ctx, one));   /* STEP 4 */
+        JS_DefinePropertyValueUint32(ctx, arr, ml_length(ctx, this_val), JS_NewString(ctx, one),
+                                     JS_PROP_C_W_E);   /* STEP 4 */
         JS_FreeValue(ctx, arr);
         ml_changed(ctx, this_val);
     }
@@ -409,7 +410,7 @@ static JSValue js_ml_delete(JSContext *ctx, JSValueConst this_val, int argc, JSV
 
         if (c) JS_FreeCString(ctx, c);
         if (match) { removed = true; JS_FreeValue(ctx, q); continue; }
-        JS_SetPropertyUint32(ctx, arr, kept++, q);
+        JS_DefinePropertyValueUint32(ctx, arr, kept++, q, JS_PROP_C_W_E);
     }
     JS_SetPropertyStr(ctx, arr, "length", JS_NewUint32(ctx, kept));
     JS_FreeValue(ctx, arr);

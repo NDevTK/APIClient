@@ -429,9 +429,9 @@ static JSValue ranges_new(JSContext *ctx, const double *pairs, int n)
     for (i = 0; i < n; i++) {
         JSValue pair = JS_NewArray(ctx);
         CHECK(!JS_IsException(pair), "§4.8.11.14: OOM building a time range");
-        JS_SetPropertyUint32(ctx, pair, 0, JS_NewFloat64(ctx, pairs[2 * i]));
-        JS_SetPropertyUint32(ctx, pair, 1, JS_NewFloat64(ctx, pairs[2 * i + 1]));
-        JS_SetPropertyUint32(ctx, list, (uint32_t)i, pair);
+        JS_DefinePropertyValueUint32(ctx, pair, 0, JS_NewFloat64(ctx, pairs[2 * i]), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, pair, 1, JS_NewFloat64(ctx, pairs[2 * i + 1]), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, list, (uint32_t)i, pair, JS_PROP_C_W_E);
     }
     JS_DefinePropertyValue(ctx, obj, g_atom_state, list, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return obj;
@@ -758,7 +758,7 @@ static JSValue media_event_list(JSContext *ctx, const char *const *names, int n)
 
     CHECK(!JS_IsException(arr), "§4.8.11: OOM building a queued task's event list");
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, arr, (uint32_t)i, JS_NewString(ctx, names[i]));
+        JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)i, JS_NewString(ctx, names[i]), JS_PROP_C_W_E);
     return arr;
 }
 
@@ -2333,10 +2333,10 @@ static JSValue js_media_play(JSContext *ctx, JSValueConst this_val, int argc, JS
     if (JS_IsException(promise)) { JS_FreeValue(ctx, st); return promise; }
     pair = JS_NewArray(ctx);
     CHECK(!JS_IsException(pair), "§4.8.11.8: OOM appending a pending play promise");
-    JS_SetPropertyUint32(ctx, pair, 0, funcs[0]);
-    JS_SetPropertyUint32(ctx, pair, 1, funcs[1]);
+    JS_DefinePropertyValueUint32(ctx, pair, 0, funcs[0], JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, pair, 1, funcs[1], JS_PROP_C_W_E);
     list = JS_GetPropertyStr(ctx, st, "playPromises");
-    JS_SetPropertyUint32(ctx, list, arr_len(ctx, list), pair);
+    JS_DefinePropertyValueUint32(ctx, list, arr_len(ctx, list), pair, JS_PROP_C_W_E);
     JS_FreeValue(ctx, list);
 
     /* The INTERNAL PLAY STEPS. */

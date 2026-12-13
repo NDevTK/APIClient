@@ -154,7 +154,8 @@ static void ws_list_remove(JSContext *rctx, JSValueConst sock)
 
         JS_FreeValue(rctx, v);
         if (!hit) continue;
-        if (i + 1 < n) JS_SetPropertyUint32(rctx, list, i, JS_GetPropertyUint32(rctx, list, n - 1));
+        if (i + 1 < n) JS_DefinePropertyValueUint32(rctx, list, i, JS_GetPropertyUint32(rctx, list, n - 1),
+                                                    JS_PROP_C_W_E);
         JS_SetPropertyStr(rctx, list, "length", JS_NewUint32(rctx, n - 1));
         break;
     }
@@ -426,7 +427,7 @@ static bool ws_protocols(JSContext *ctx, int argc, JSValueConst *argv, JSValue *
             *combined = NULL;
             return false;
         }
-        JS_SetPropertyUint32(ctx, list, i, JS_NewStringLen(ctx, p, plen));
+        JS_DefinePropertyValueUint32(ctx, list, i, JS_NewStringLen(ctx, p, plen), JS_PROP_C_W_E);
         *combined = lexbor_realloc(*combined, total + plen + 3);
         CHECK(*combined != NULL, "WebSocket: OOM combining the subprotocol names");
         if (total > 0) { memcpy(*combined + total, ", ", 2); total += 2; }
@@ -578,7 +579,7 @@ static JSValue js_ws_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
           "WebSocket: OOM building a WebSocket's strings");
     JS_SetOpaque(obj, d);
     list = ws_list(ctx);
-    JS_SetPropertyUint32(ctx, list, ws_list_len(ctx, list), JS_DupValue(ctx, obj));
+    JS_DefinePropertyValueUint32(ctx, list, ws_list_len(ctx, list), JS_DupValue(ctx, obj), JS_PROP_C_W_E);
     JS_FreeValue(ctx, list);
     /* Steps 11-12. */
     ws_establish(ctx, obj, ws_of_for_write(obj), &rec, combined, address, argv[0]);

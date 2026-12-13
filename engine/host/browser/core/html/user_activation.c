@@ -505,13 +505,13 @@ static void ua_notify_descendants(JSContext *ctx, JSContext *from)
           "documents in the page reporting no interaction while their siblings report one");
     n = iframe_child_navigable_count(from);
     for (i = n - 1; i >= 0; i--)
-        JS_SetPropertyUint32(ctx, stack, ntop++, iframe_child_navigable(from, i));
+        JS_DefinePropertyValueUint32(ctx, stack, ntop++, iframe_child_navigable(from, i), JS_PROP_C_W_E);
     while (ntop > 0) {
         JSValue kid = JS_GetPropertyUint32(ctx, stack, --ntop);
         JSContext *kctx;
         bool same;
 
-        JS_SetPropertyUint32(ctx, stack, ntop, JS_UNDEFINED);
+        JS_DefinePropertyValueUint32(ctx, stack, ntop, JS_UNDEFINED, JS_PROP_C_W_E);
         /* A DESTROYED NAVIGABLE IS NOT A DESCENDANT NAVIGABLE — §7.5.10 step 6 made its browsing context null,
            so it has no active document for the walk to reach and no active window to activate. */
         if (window_proxy_destroyed(kid)) {
@@ -540,7 +540,7 @@ static void ua_notify_descendants(JSContext *ctx, JSContext *from)
         }
         n = iframe_child_navigable_count(kctx);
         for (i = n - 1; i >= 0; i--)
-            JS_SetPropertyUint32(ctx, stack, ntop++, iframe_child_navigable(kctx, i));
+            JS_DefinePropertyValueUint32(ctx, stack, ntop++, iframe_child_navigable(kctx, i), JS_PROP_C_W_E);
         JS_FreeValue(ctx, kid);
     }
     JS_FreeValue(ctx, stack);
@@ -596,13 +596,13 @@ static void ua_consume_page(JSContext *ctx, bool history)
           "OOM walking §6.4.2's inclusive descendant navigables — a consumption that misses a frame leaves it "
           "holding an activation the page has already spent, which is the abuse the exhaustive walk prevents");
     top = window_proxy_top_navigable(ctx, self);   /* step 2 */
-    JS_SetPropertyUint32(ctx, stack, ntop++, top);
+    JS_DefinePropertyValueUint32(ctx, stack, ntop++, top, JS_PROP_C_W_E);
     while (ntop > 0) {                             /* steps 3-4, and step 5 as each item is reached */
         JSValue nav = JS_GetPropertyUint32(ctx, stack, --ntop);
         JSContext *nctx;
         int i, n;
 
-        JS_SetPropertyUint32(ctx, stack, ntop, JS_UNDEFINED);
+        JS_DefinePropertyValueUint32(ctx, stack, ntop, JS_UNDEFINED, JS_PROP_C_W_E);
         if (window_proxy_destroyed(nav)) {
             JS_FreeValue(ctx, nav);
             continue;
@@ -658,7 +658,7 @@ static void ua_consume_page(JSContext *ctx, bool history)
         }
         n = iframe_child_navigable_count(nctx);
         for (i = n - 1; i >= 0; i--)
-            JS_SetPropertyUint32(ctx, stack, ntop++, iframe_child_navigable(nctx, i));
+            JS_DefinePropertyValueUint32(ctx, stack, ntop++, iframe_child_navigable(nctx, i), JS_PROP_C_W_E);
         JS_FreeValue(ctx, nav);
     }
     JS_FreeValue(ctx, stack);

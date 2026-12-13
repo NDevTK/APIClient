@@ -245,7 +245,7 @@ static void port_list_sync(JSContext *ctx, JSValueConst port)
     l = port_realm_list(d->realm);
     n = port_list_len(ctx, l);
     if (entangled) {
-        JS_SetPropertyUint32(ctx, l, n, JS_DupValue(ctx, port));
+        JS_DefinePropertyValueUint32(ctx, l, n, JS_DupValue(ctx, port), JS_PROP_C_W_E);
     } else {
         for (i = 0; i < n; i++) {
             JSValue e = JS_GetPropertyUint32(ctx, l, i);
@@ -255,7 +255,7 @@ static void port_list_sync(JSContext *ctx, JSValueConst port)
             if (hit) break;
         }
         DCHECK(i < n, "a MessagePort marked as listed is not on its realm's list of entangled ports");
-        if (i + 1 < n) JS_SetPropertyUint32(ctx, l, i, JS_GetPropertyUint32(ctx, l, n - 1));
+        if (i + 1 < n) JS_DefinePropertyValueUint32(ctx, l, i, JS_GetPropertyUint32(ctx, l, n - 1), JS_PROP_C_W_E);
         CHECK(JS_SetPropertyStr(ctx, l, "length", JS_NewUint32(ctx, n - 1)) >= 0,
               "message port: a realm's port list could not be shortened");
     }
@@ -730,16 +730,16 @@ static JSValue js_port_post(JSContext *ctx, JSValueConst this_val, int argc, JSV
             JS_FreeValue(ctx, target);
             return JS_EXCEPTION;
         }
-        JS_SetPropertyUint32(ctx, entry, 0, buf);
-        JS_SetPropertyUint32(ctx, entry, 1, JS_DupValue(ctx, swt.holders));
+        JS_DefinePropertyValueUint32(ctx, entry, 0, buf, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, entry, 1, JS_DupValue(ctx, swt.holders), JS_PROP_C_W_E);
         /* INDEX 2 IS THE TRIPLES, and a position is a fact here because this set is this component's own and
            fixed at its definition: these three writes and the three reads in PD_TAKE are the only spellers.
            Carrying it is what keeps a concolic posted through a port a concolic -- dropping it would deliver
            the example alone, and the receiver would DECIDE a branch the sender forked. */
-        JS_SetPropertyUint32(ctx, entry, 2, JS_DupValue(ctx, swt.symbols));
+        JS_DefinePropertyValueUint32(ctx, entry, 2, JS_DupValue(ctx, swt.symbols), JS_PROP_C_W_E);
         structured_with_transfer_free(ctx, &swt);
         if (!port_queue_len(ctx, target, &qn)) { JS_FreeValue(ctx, entry); JS_FreeValue(ctx, target); return JS_EXCEPTION; }
-        JS_SetPropertyUint32(ctx, t->queue, qn, entry);
+        JS_DefinePropertyValueUint32(ctx, t->queue, qn, entry, JS_PROP_C_W_E);
     }
     if (t->enabled)
         port_enqueue_delivery(ctx, target);
@@ -895,9 +895,9 @@ static JSValue port_transfer_out(JSContext *ctx, JSValueConst v, StructuredRecor
     if (!port_queue_len(ctx, v, &qn)) return JS_EXCEPTION;
     h = JS_NewArray(ctx);
     if (JS_IsException(h)) return h;
-    JS_SetPropertyUint32(ctx, h, TH_QUEUE, JS_DupValue(ctx, d->queue));
-    JS_SetPropertyUint32(ctx, h, TH_HEAD, JS_NewUint32(ctx, d->head));
-    JS_SetPropertyUint32(ctx, h, TH_FROM, JS_DupValue(ctx, v));
+    JS_DefinePropertyValueUint32(ctx, h, TH_QUEUE, JS_DupValue(ctx, d->queue), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, h, TH_HEAD, JS_NewUint32(ctx, d->head), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, h, TH_FROM, JS_DupValue(ctx, v), JS_PROP_C_W_E);
     /* The old object delivers nothing more: its queue is disabled, so a delivery task already queued for it
        finds nothing, and the tasks move with the holder (wpt/webmessaging's
        Channel_postMessage_transfer_xsite_incoming_messages.window.js, an enabled port's queued message). */
@@ -953,7 +953,8 @@ static JSValue port_transfer_in(JSContext *ctx, JSValueConst holder, StructuredR
                   "message port: a landed port's queue could not be read");
             JS_FreeValue(ctx, lv);
             for (i = 0; i < en; i++)
-                JS_SetPropertyUint32(ctx, port_of(obj)->queue, qn + i, JS_GetPropertyUint32(ctx, early, i));
+                JS_DefinePropertyValueUint32(ctx, port_of(obj)->queue, qn + i, JS_GetPropertyUint32(ctx, early, i),
+                                             JS_PROP_C_W_E);
             JS_DeleteProperty(ctx, g_remote_pending, pair, 0);
         }
         JS_FreeValue(ctx, early);
@@ -1030,8 +1031,8 @@ char *message_port_holder_ship(JSContext *ctx, JSValueConst holder, const char *
         CHECK(!JS_IsException(desc), "message port: OOM naming a port's remote end");
         DCHECK(JS_IsUndefined(k->entangled) && JS_IsUndefined(k->remote),
                "the kept end of a shipped port is still entangled after its disentangle from the transferred port");
-        JS_SetPropertyUint32(ctx, desc, 0, JS_NewString(ctx, pair));
-        JS_SetPropertyUint32(ctx, desc, 1, JS_NewString(ctx, peer_doc));
+        JS_DefinePropertyValueUint32(ctx, desc, 0, JS_NewString(ctx, pair), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, desc, 1, JS_NewString(ctx, peer_doc), JS_PROP_C_W_E);
         port_set_remote(ctx, kept, desc);
         JS_SetPropertyStr(ctx, g_remote_ports, pair, JS_DupValue(ctx, kept));
     }
@@ -1115,9 +1116,9 @@ int message_port_route(JSContext *ctx, const char *tail)
        unknown input a cross-origin sender's data is. Next diff builds: the delivery minting the data as a
        source, as window_message_deliver_remote does for a routed window message. Absence shows as: a port
        message handler that branches on a routed message's data forking no arm. */
-    JS_SetPropertyUint32(ctx, e, 0, buf);
-    JS_SetPropertyUint32(ctx, e, 1, JS_UNDEFINED);
-    JS_SetPropertyUint32(ctx, e, 2, JS_UNDEFINED);
+    JS_DefinePropertyValueUint32(ctx, e, 0, buf, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, e, 1, JS_UNDEFINED, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, e, 2, JS_UNDEFINED, JS_PROP_C_W_E);
     pair = JS_NewAtomLen(ctx, tail, (size_t)(tab - tail));
     CHECK(pair != JS_ATOM_NULL, "message port: OOM naming a routed port message's pair");
     port = JS_GetProperty(ctx, g_remote_ports, pair);
@@ -1129,7 +1130,7 @@ int message_port_route(JSContext *ctx, const char *tail)
         uint32_t qn = 0;
 
         CHECK(port_queue_len(ctx, port, &qn), "message port: a port's queue could not be read");
-        JS_SetPropertyUint32(ctx, d->queue, qn, e);
+        JS_DefinePropertyValueUint32(ctx, d->queue, qn, e, JS_PROP_C_W_E);
         if (d->enabled) {
             port_enqueue_delivery(ctx, port);
             queued = 1;
@@ -1152,7 +1153,7 @@ int message_port_route(JSContext *ctx, const char *tail)
             CHECK(JS_ToUint32(ctx, &en, lv) == 0, "message port: an early message list could not be read");
             JS_FreeValue(ctx, lv);
         }
-        JS_SetPropertyUint32(ctx, early, en, e);
+        JS_DefinePropertyValueUint32(ctx, early, en, e, JS_PROP_C_W_E);
         JS_FreeValue(ctx, early);
     }
     JS_FreeValue(ctx, port);
@@ -1209,23 +1210,23 @@ JSValue message_port_holder_landed(JSContext *ctx, const char *wire, const char 
         e = JS_NewArray(ctx);
         CHECK(!JS_IsException(buf) && !JS_IsException(e), "message port: OOM receiving a shipped port");
         /* [bytes, holders, symbols], as js_port_post queues one; the residual at message_port_route covers these. */
-        JS_SetPropertyUint32(ctx, e, 0, buf);
-        JS_SetPropertyUint32(ctx, e, 1, JS_UNDEFINED);
-        JS_SetPropertyUint32(ctx, e, 2, JS_UNDEFINED);
-        JS_SetPropertyUint32(ctx, queue, q++, e);
+        JS_DefinePropertyValueUint32(ctx, e, 0, buf, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, e, 1, JS_UNDEFINED, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, e, 2, JS_UNDEFINED, JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, queue, q++, e, JS_PROP_C_W_E);
         m = end ? end + 1 : m + b64n;
     }
-    JS_SetPropertyUint32(ctx, holder, TH_QUEUE, queue);
-    JS_SetPropertyUint32(ctx, holder, TH_HEAD, JS_NewUint32(ctx, 0));
+    JS_DefinePropertyValueUint32(ctx, holder, TH_QUEUE, queue, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, holder, TH_HEAD, JS_NewUint32(ctx, 0), JS_PROP_C_W_E);
     if (c1[1] == 'e') {
         JSValue desc = JS_NewArray(ctx);
 
         CHECK(!JS_IsException(desc), "message port: OOM naming a shipped port's remote end");
-        JS_SetPropertyUint32(ctx, desc, 0, JS_NewStringLen(ctx, wire, (size_t)(c1 - wire)));
-        JS_SetPropertyUint32(ctx, desc, 1, JS_NewString(ctx, sender_doc));
-        JS_SetPropertyUint32(ctx, holder, TH_FROM, desc);
+        JS_DefinePropertyValueUint32(ctx, desc, 0, JS_NewStringLen(ctx, wire, (size_t)(c1 - wire)), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, desc, 1, JS_NewString(ctx, sender_doc), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, holder, TH_FROM, desc, JS_PROP_C_W_E);
     } else {
-        JS_SetPropertyUint32(ctx, holder, TH_FROM, JS_UNDEFINED);
+        JS_DefinePropertyValueUint32(ctx, holder, TH_FROM, JS_UNDEFINED, JS_PROP_C_W_E);
     }
     return holder;
 }

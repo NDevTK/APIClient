@@ -108,7 +108,7 @@ static void node_insert_take(JSContext *ctx, NodeInsertState *s, lxb_dom_node_t 
             s->nodes_js = JS_NewArray(ctx);
             CHECK(!JS_IsException(s->nodes_js), "§4.2.3 insert's node list could not be allocated");
         }
-        JS_SetPropertyUint32(ctx, s->nodes_js, s->count, node_wrap(ctx, c));
+        JS_DefinePropertyValueUint32(ctx, s->nodes_js, s->count, node_wrap(ctx, c), JS_PROP_C_W_E);
     }
     s->count++;
 }

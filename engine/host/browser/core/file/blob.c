@@ -432,9 +432,9 @@ char *blob_url_create(JSContext *ctx, JSValueConst obj)
 
     entry = JS_NewArray(ctx);
     CHECK(!JS_IsException(entry), "blob: OOM recording an object URL");
-    JS_SetPropertyUint32(ctx, entry, BU_URL, JS_NewString(ctx, url));
-    JS_SetPropertyUint32(ctx, entry, BU_BLOB, JS_DupValue(ctx, obj));
-    JS_SetPropertyUint32(ctx, entry, BU_MINT, JS_NewUint32(ctx, mint));
+    JS_DefinePropertyValueUint32(ctx, entry, BU_URL, JS_NewString(ctx, url), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, BU_BLOB, JS_DupValue(ctx, obj), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, entry, BU_MINT, JS_NewUint32(ctx, mint), JS_PROP_C_W_E);
     have = blob_url_count(ctx, q);
     for (slot = 0; slot < have; slot++) {   /* reuse a revoked entry's slot before growing the list */
         JSValue e = JS_GetPropertyUint32(ctx, q, slot);
@@ -442,7 +442,7 @@ char *blob_url_create(JSContext *ctx, JSValueConst obj)
         JS_FreeValue(ctx, e);
         if (free_slot) break;
     }
-    JS_SetPropertyUint32(ctx, q, slot, entry);
+    JS_DefinePropertyValueUint32(ctx, q, slot, entry, JS_PROP_C_W_E);
     JS_FreeValue(ctx, q);
     return url;
 }
@@ -454,7 +454,7 @@ void blob_url_revoke(JSContext *ctx, const char *url, size_t len)
     int i = blob_url_find(ctx, q, url, len);
 
     if (i >= 0)
-        JS_SetPropertyUint32(ctx, q, (uint32_t)i, JS_UNDEFINED);
+        JS_DefinePropertyValueUint32(ctx, q, (uint32_t)i, JS_UNDEFINED, JS_PROP_C_W_E);
     JS_FreeValue(ctx, q);
 }
 

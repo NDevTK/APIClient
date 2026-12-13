@@ -1404,7 +1404,7 @@ static JSValue js_el_attr_list(JSContext *ctx, JSValueConst this_val, int argc, 
     for (at = el->first_attr; at; at = at->next) {
         size_t n = 0;
         const lxb_char_t *k = lxb_dom_attr_qualified_name(at, &n);
-        if (k) JS_SetPropertyUint32(ctx, arr, i++, JS_NewStringLen(ctx, (const char *)k, n));
+        if (k) JS_DefinePropertyValueUint32(ctx, arr, i++, JS_NewStringLen(ctx, (const char *)k, n), JS_PROP_C_W_E);
     }
     return arr;
 }

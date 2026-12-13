@@ -2382,8 +2382,10 @@ static JSValue pi_attrs_derive(JSContext *ctx, const lxb_dom_node_t *n)
        a thing [1a] PseudoAtts answers about (every part of it is optional) and not the absence of one. */
     if (xml_pseudo_attr_parse(s ? s : "", cd->data.length, &a) == XML_PSEUDO_OK) {
         for (i = 0; i < a.n; i++) {
-            JS_SetPropertyUint32(ctx, arr, k++, JS_NewStringLen(ctx, a.items[i].name, a.items[i].name_len));
-            JS_SetPropertyUint32(ctx, arr, k++, JS_NewStringLen(ctx, a.items[i].value, a.items[i].value_len));
+            JS_DefinePropertyValueUint32(ctx, arr, k++, JS_NewStringLen(ctx, a.items[i].name, a.items[i].name_len),
+                                         JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, arr, k++, JS_NewStringLen(ctx, a.items[i].value, a.items[i].value_len),
+                                         JS_PROP_C_W_E);
         }
     }
     xml_pseudo_attrs_free(&a);
@@ -2475,7 +2477,8 @@ static void pi_attrs_splice_out(JSContext *ctx, JSValueConst arr, int at)
     DCHECK(at >= 0 && (int64_t)at + 2 <= len,
            "§4.13's attribute map was asked to remove a pair that is not in it");
     for (i = at; i + 2 < len; i++)
-        JS_SetPropertyUint32(ctx, arr, (uint32_t)i, JS_GetPropertyUint32(ctx, arr, (uint32_t)(i + 2)));
+        JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)i, JS_GetPropertyUint32(ctx, arr, (uint32_t)(i + 2)),
+                                     JS_PROP_C_W_E);
     JS_SetPropertyStr(ctx, arr, "length", JS_NewInt32(ctx, (int)(len - 2)));
 }
 
@@ -2583,7 +2586,7 @@ static JSValue js_pi_attr_read(JSContext *ctx, JSValueConst this_val, int argc, 
         r = JS_NewArray(ctx);
         JS_GetLength(ctx, arr, &len);
         for (i = 0; i + 1 < len; i += 2)
-            JS_SetPropertyUint32(ctx, r, k++, JS_GetPropertyUint32(ctx, arr, (uint32_t)i));
+            JS_DefinePropertyValueUint32(ctx, r, k++, JS_GetPropertyUint32(ctx, arr, (uint32_t)i), JS_PROP_C_W_E);
         JS_FreeValue(ctx, arr);
         return r;
     }
@@ -2647,12 +2650,12 @@ static JSValue js_pi_attr_write(JSContext *ctx, JSValueConst this_val, int argc,
            and a new one is appended. The value is the page's own, stored as itself. */
         JSValue v = JS_DupValue(ctx, argv[1]);
         if (at >= 0) {
-            JS_SetPropertyUint32(ctx, arr, (uint32_t)(at + 1), v);
+            JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)(at + 1), v, JS_PROP_C_W_E);
         } else {
             int64_t len = 0;
             JS_GetLength(ctx, arr, &len);
-            JS_SetPropertyUint32(ctx, arr, (uint32_t)len, JS_NewStringLen(ctx, name, name_len));
-            JS_SetPropertyUint32(ctx, arr, (uint32_t)(len + 1), v);
+            JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)len, JS_NewStringLen(ctx, name, name_len), JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)(len + 1), v, JS_PROP_C_W_E);
         }
         break;
     }
@@ -2673,8 +2676,10 @@ static JSValue js_pi_attr_write(JSContext *ctx, JSValueConst this_val, int argc,
                 if (!given || force) {
                     int64_t len = 0;
                     JS_GetLength(ctx, arr, &len);
-                    JS_SetPropertyUint32(ctx, arr, (uint32_t)len, JS_NewStringLen(ctx, name, name_len));
-                    JS_SetPropertyUint32(ctx, arr, (uint32_t)(len + 1), JS_NewStringLen(ctx, "", 0));
+                    JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)len, JS_NewStringLen(ctx, name, name_len),
+                                                 JS_PROP_C_W_E);
+                    JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)(len + 1), JS_NewStringLen(ctx, "", 0),
+                                                 JS_PROP_C_W_E);
                     r = JS_TRUE;
                     break;
                 }

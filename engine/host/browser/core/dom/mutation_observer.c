@@ -88,7 +88,7 @@ static uint32_t mo_len(JSContext *ctx, JSValueConst arr)
 
 static void mo_push(JSContext *ctx, JSValueConst arr, JSValue v)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)arr, mo_len(ctx, arr), v);
+    JS_DefinePropertyValueUint32(ctx, (JSValue)arr, mo_len(ctx, arr), v, JS_PROP_C_W_E);
 }
 
 static void mo_set_len(JSContext *ctx, JSValueConst arr, uint32_t n)
@@ -106,7 +106,7 @@ static JSValue mo_clone(JSContext *ctx, JSValueConst arr)
 
     CHECK(!JS_IsException(out), "a §4.3 list clone could not be allocated");
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, i, JS_GetPropertyUint32(ctx, (JSValue)arr, i));
+        JS_DefinePropertyValueUint32(ctx, out, i, JS_GetPropertyUint32(ctx, (JSValue)arr, i), JS_PROP_C_W_E);
     return out;
 }
 
@@ -226,7 +226,7 @@ static void mo_drop_transients(JSContext *ctx, JSValueConst wrap, JSValueConst o
         JS_FreeValue(ctx, src);
         JS_FreeValue(ctx, ob);
         if (drop) { JS_FreeValue(ctx, e); continue; }
-        JS_SetPropertyUint32(ctx, list, out++, e);
+        JS_DefinePropertyValueUint32(ctx, list, out++, e, JS_PROP_C_W_E);
     }
     if (out != n) mo_set_len(ctx, list, out);
     JS_FreeValue(ctx, list);
@@ -362,7 +362,8 @@ static int js_mo_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 DCHECK(!JS_IsException(mstate), "the agent's pending mutation observers holds something that "
                                                 "is not a MutationObserver");
                 s->records = JS_GetPropertyUint32(ctx, mstate, MO_S_RECORDS);   /* step 6.1 is the clone… */
-                JS_SetPropertyUint32(ctx, mstate, MO_S_RECORDS, JS_NewArray(ctx));  /* …step 6.2 empties it */
+                JS_DefinePropertyValueUint32(ctx, mstate, MO_S_RECORDS, JS_NewArray(ctx),
+                                             JS_PROP_C_W_E);  /* …step 6.2 empties it */
                 nodes = JS_GetPropertyUint32(ctx, mstate, MO_S_NODES);
                 nn = mo_len(ctx, nodes);
                 for (k = 0; k < nn; k++) {                                      /* step 6.3 */
@@ -502,16 +503,16 @@ void mutation_observer_queue_record(JSContext *ctx, int type, lxb_dom_node_t *ta
                     if (same) { at = j; break; }
                 }
                 if (at == on) {
-                    JS_SetPropertyUint32(rctx, obs, at, JS_DupValue(rctx, mo));
-                    JS_SetPropertyUint32(rctx, olds, at, JS_NULL);
+                    JS_DefinePropertyValueUint32(rctx, obs, at, JS_DupValue(rctx, mo), JS_PROP_C_W_E);
+                    JS_DefinePropertyValueUint32(rctx, olds, at, JS_NULL, JS_PROP_C_W_E);
                 }
                 /* STEP 3.2.3: the mapped old value, which is per OBSERVER and not per registration — one
                    registration asking for it is enough, and that is why the map holds a value rather than the
                    record being built here. */
                 if ((type == MR_TYPE_ATTRIBUTES && idl_dict_bool(rctx, options, "attributeOldValue")) ||
                     (type == MR_TYPE_CHARACTER_DATA && idl_dict_bool(rctx, options, "characterDataOldValue")))
-                    JS_SetPropertyUint32(rctx, olds, at,
-                                         old ? JS_NewStringLen(rctx, old, old_len) : JS_NULL);
+                    JS_DefinePropertyValueUint32(rctx, olds, at,
+                                                 old ? JS_NewStringLen(rctx, old, old_len) : JS_NULL, JS_PROP_C_W_E);
             }
             JS_FreeValue(rctx, options);
             JS_FreeValue(rctx, mo);
@@ -584,9 +585,10 @@ void mutation_observer_transient_for_removal(JSContext *ctx, lxb_dom_node_t *nod
                 JSValue mstate, nodes;
 
                 CHECK(!JS_IsException(t), "a transient registered observer could not be allocated");
-                JS_SetPropertyUint32(ctx, t, RO_OBSERVER, JS_DupValue(ctx, mo));
-                JS_SetPropertyUint32(ctx, t, RO_OPTIONS, JS_DupValue(ctx, options));
-                JS_SetPropertyUint32(ctx, t, RO_SOURCE, JS_DupValue(ctx, e));   /* what makes it transient */
+                JS_DefinePropertyValueUint32(ctx, t, RO_OBSERVER, JS_DupValue(ctx, mo), JS_PROP_C_W_E);
+                JS_DefinePropertyValueUint32(ctx, t, RO_OPTIONS, JS_DupValue(ctx, options), JS_PROP_C_W_E);
+                JS_DefinePropertyValueUint32(ctx, t, RO_SOURCE, JS_DupValue(ctx, e),
+                                             JS_PROP_C_W_E);   /* what makes it transient */
                 if (!JS_IsObject(nlist)) nlist = mo_ro_list(ctx, nwrap, 1);
                 mo_push(ctx, nlist, t);
                 /* AND THE NODE JOINS THE OBSERVER'S NODE LIST. §4.3's notify step 6.3 and `disconnect()` both
@@ -632,7 +634,7 @@ void mutation_observer_removal_record(JSContext *ctx, lxb_dom_node_t *node, lxb_
     if (JS_IsNull(wrap)) { JS_FreeValue(ctx, wrap); return; }
     list = JS_NewArray(ctx);
     CHECK(!JS_IsException(list), "a tree mutation record's node list could not be allocated");
-    JS_SetPropertyUint32(ctx, list, 0, wrap);
+    JS_DefinePropertyValueUint32(ctx, list, 0, wrap, JS_PROP_C_W_E);
     mutation_observer_queue_record(ctx, MR_TYPE_CHILD_LIST, parent, NULL, NULL, NULL, 0, JS_UNDEFINED, list,
                                    old_prev, old_next);
     JS_FreeValue(ctx, list);
@@ -650,7 +652,7 @@ void mutation_observer_insertion_record(JSContext *ctx, lxb_dom_node_t *node, lx
     if (JS_IsNull(wrap)) { JS_FreeValue(ctx, wrap); return; }
     list = JS_NewArray(ctx);
     CHECK(!JS_IsException(list), "a tree mutation record's node list could not be allocated");
-    JS_SetPropertyUint32(ctx, list, 0, wrap);
+    JS_DefinePropertyValueUint32(ctx, list, 0, wrap, JS_PROP_C_W_E);
     mutation_observer_queue_record(ctx, MR_TYPE_CHILD_LIST, parent, NULL, NULL, NULL, 0, list, JS_UNDEFINED,
                                    previous_sibling, child);
     JS_FreeValue(ctx, list);
@@ -670,7 +672,7 @@ void mutation_observer_move_steps(JSContext *ctx, lxb_dom_node_t *node,
     if (JS_IsNull(wrap)) { JS_FreeValue(ctx, wrap); return; }
     one = JS_NewArray(ctx);
     CHECK(!JS_IsException(one), "a move's tree mutation record node list could not be allocated");
-    JS_SetPropertyUint32(ctx, one, 0, wrap);
+    JS_DefinePropertyValueUint32(ctx, one, 0, wrap, JS_PROP_C_W_E);
     /* STEP 25 — "queue a tree mutation record for oldParent with « », « node », oldPreviousSibling, and
        oldNextSibling". The siblings are the ones step 11-12 bound BEFORE the detach, so they arrive as
        arguments rather than being read back off a node that has since been re-parented. */
@@ -778,14 +780,15 @@ static JSValue js_mo_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
 
                         JS_FreeValue(ctx, src);
                         if (drop) { JS_FreeValue(ctx, te); continue; }
-                        JS_SetPropertyUint32(ctx, wl, out++, te);
+                        JS_DefinePropertyValueUint32(ctx, wl, out++, te, JS_PROP_C_W_E);
                     }
                     if (out != wn) mo_set_len(ctx, wl, out);
                 }
                 JS_FreeValue(ctx, wl);
                 JS_FreeValue(ctx, w);
             }
-            JS_SetPropertyUint32(ctx, e, RO_OPTIONS, JS_DupValue(ctx, options));   /* step 7.1.2 */
+            JS_DefinePropertyValueUint32(ctx, e, RO_OPTIONS, JS_DupValue(ctx, options),
+                                         JS_PROP_C_W_E);   /* step 7.1.2 */
         }
         JS_FreeValue(ctx, mo);
         JS_FreeValue(ctx, e);
@@ -794,9 +797,9 @@ static JSValue js_mo_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
         JSValue e = JS_NewArray(ctx);
 
         CHECK(!JS_IsException(e), "a registered observer could not be allocated");
-        JS_SetPropertyUint32(ctx, e, RO_OBSERVER, JS_DupValue(ctx, this_val));
-        JS_SetPropertyUint32(ctx, e, RO_OPTIONS, JS_DupValue(ctx, options));
-        JS_SetPropertyUint32(ctx, e, RO_SOURCE, JS_UNDEFINED);
+        JS_DefinePropertyValueUint32(ctx, e, RO_OBSERVER, JS_DupValue(ctx, this_val), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, e, RO_OPTIONS, JS_DupValue(ctx, options), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, e, RO_SOURCE, JS_UNDEFINED, JS_PROP_C_W_E);
         mo_push(ctx, list, e);
         mo_push(ctx, nodes, JS_DupValue(ctx, argv[0]));
     }
@@ -831,7 +834,7 @@ static JSValue js_mo_disconnect(JSContext *ctx, JSValueConst this_val, int argc,
 
                 JS_FreeValue(ctx, mo);
                 if (drop) { JS_FreeValue(ctx, e); continue; }
-                JS_SetPropertyUint32(ctx, l, out++, e);
+                JS_DefinePropertyValueUint32(ctx, l, out++, e, JS_PROP_C_W_E);
             }
             if (out != ln) mo_set_len(ctx, l, out);
         }
@@ -842,7 +845,7 @@ static JSValue js_mo_disconnect(JSContext *ctx, JSValueConst this_val, int argc,
     JS_FreeValue(ctx, nodes);
     queue = JS_NewArray(ctx);                                                      /* step 2 */
     CHECK(!JS_IsException(queue), "a MutationObserver's record queue could not be re-allocated");
-    JS_SetPropertyUint32(ctx, state, MO_S_RECORDS, queue);
+    JS_DefinePropertyValueUint32(ctx, state, MO_S_RECORDS, queue, JS_PROP_C_W_E);
     JS_FreeValue(ctx, state);
     return JS_UNDEFINED;
 }
@@ -856,7 +859,7 @@ static JSValue js_mo_take_records(JSContext *ctx, JSValueConst this_val, int arg
     queue = JS_GetPropertyUint32(ctx, state, MO_S_RECORDS);
     out = mo_clone(ctx, queue);                                                    /* step 1 */
     JS_FreeValue(ctx, queue);
-    JS_SetPropertyUint32(ctx, state, MO_S_RECORDS, JS_NewArray(ctx));              /* step 2 */
+    JS_DefinePropertyValueUint32(ctx, state, MO_S_RECORDS, JS_NewArray(ctx), JS_PROP_C_W_E);              /* step 2 */
     JS_FreeValue(ctx, state);
     return out;                                                                    /* step 3 */
 }
@@ -894,9 +897,9 @@ static int js_mo_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     if (JS_IsException(obj)) return -1;
     state = JS_NewArray(ctx);
     CHECK(!JS_IsException(state), "a MutationObserver's state could not be allocated");
-    JS_SetPropertyUint32(ctx, state, MO_S_CALLBACK, JS_DupValue(ctx, argv[0]));
-    JS_SetPropertyUint32(ctx, state, MO_S_NODES, JS_NewArray(ctx));
-    JS_SetPropertyUint32(ctx, state, MO_S_RECORDS, JS_NewArray(ctx));
+    JS_DefinePropertyValueUint32(ctx, state, MO_S_CALLBACK, JS_DupValue(ctx, argv[0]), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, MO_S_NODES, JS_NewArray(ctx), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, MO_S_RECORDS, JS_NewArray(ctx), JS_PROP_C_W_E);
     JS_DefinePropertyValue(ctx, obj, g_atom_mo, state, 0);
     *presult = obj;
     return 0;

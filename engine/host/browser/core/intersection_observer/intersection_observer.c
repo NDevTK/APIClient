@@ -105,7 +105,7 @@ static uint32_t io_len(JSContext *ctx, JSValueConst arr)
 
 static void io_push(JSContext *ctx, JSValueConst arr, JSValue v)
 {
-    JS_SetPropertyUint32(ctx, (JSValue)arr, io_len(ctx, arr), v);
+    JS_DefinePropertyValueUint32(ctx, (JSValue)arr, io_len(ctx, arr), v, JS_PROP_C_W_E);
 }
 
 static void io_set_len(JSContext *ctx, JSValueConst arr, uint32_t n)
@@ -132,7 +132,7 @@ static JSValue io_clone(JSContext *ctx, JSValueConst arr)
 
     CHECK(!JS_IsException(out), "an Intersection Observer list clone could not be allocated");
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, i, JS_GetPropertyUint32(ctx, (JSValue)arr, i));
+        JS_DefinePropertyValueUint32(ctx, out, i, JS_GetPropertyUint32(ctx, (JSValue)arr, i), JS_PROP_C_W_E);
     return out;
 }
 
@@ -1115,7 +1115,8 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
         }
         r = io_update_ask(ctx, hdr, w, IO_ASK_THROTTLE, &holds);
         if (r || holds) { JS_FreeValue(ctx, reg); return r; }               /* step 2.2.2 */
-        JS_SetPropertyUint32(ctx, reg, IOR_LAST_UPDATE, JS_DupValue(ctx, frame_ts));     /* step 2.2.3 */
+        JS_DefinePropertyValueUint32(ctx, reg, IOR_LAST_UPDATE, JS_DupValue(ctx, frame_ts),
+                                     JS_PROP_C_W_E);     /* step 2.2.3 */
         w->phase = IOW_SHOWS;
         w->k = 0;
     }
@@ -1209,9 +1210,12 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
         is_visible != prev_visible)                                       /* step 2.2.18 */
         io_queue_entry(ctx, observer, state, frame_ts, root.peer ? NULL : &root_bounds, target_rect, inter,
                        is_intersecting, is_visible, ratio, target, root.unknown && is_intersecting ? w : NULL);
-    JS_SetPropertyUint32(ctx, reg, IOR_PREV_THRESHOLD, JS_NewFloat64(ctx, (double)threshold_index)); /* 2.2.19 */
-    JS_SetPropertyUint32(ctx, reg, IOR_PREV_INTERSECTING, JS_NewBool(ctx, is_intersecting));         /* 2.2.20 */
-    JS_SetPropertyUint32(ctx, reg, IOR_PREV_VISIBLE, JS_NewBool(ctx, is_visible));                   /* 2.2.21 */
+    JS_DefinePropertyValueUint32(ctx, reg, IOR_PREV_THRESHOLD, JS_NewFloat64(ctx, (double)threshold_index),
+                                 JS_PROP_C_W_E); /* 2.2.19 */
+    JS_DefinePropertyValueUint32(ctx, reg, IOR_PREV_INTERSECTING, JS_NewBool(ctx, is_intersecting),
+                                 JS_PROP_C_W_E);         /* 2.2.20 */
+    JS_DefinePropertyValueUint32(ctx, reg, IOR_PREV_VISIBLE, JS_NewBool(ctx, is_visible),
+                                 JS_PROP_C_W_E);                   /* 2.2.21 */
     JS_FreeValue(ctx, reg);
     JS_FreeValue(ctx, w->ratio);
     w->ratio = JS_UNDEFINED;
@@ -1503,7 +1507,8 @@ static int js_io_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 rctx = io_realm(ctx, ostate);
                 s->records = io_clone(rctx, entries);                  /* step 3.2 */
                 JS_FreeValue(ctx, entries);
-                JS_SetPropertyUint32(ctx, ostate, IO_S_ENTRIES, JS_NewArray(ctx));   /* step 3.3 */
+                JS_DefinePropertyValueUint32(ctx, ostate, IO_S_ENTRIES, JS_NewArray(ctx),
+                                             JS_PROP_C_W_E);   /* step 3.3 */
                 JS_FreeValue(ctx, ostate);
                 s->cur = observer;
                 break;
@@ -1617,16 +1622,16 @@ static JSValue js_io_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
     }
     rec = JS_NewArray(ctx);                                               /* step 2 */
     CHECK(!JS_IsException(rec), "an IntersectionObserverRegistration could not be allocated");
-    JS_SetPropertyUint32(ctx, rec, IOR_OBSERVER, JS_DupValue(ctx, this_val));
+    JS_DefinePropertyValueUint32(ctx, rec, IOR_OBSERVER, JS_DupValue(ctx, this_val), JS_PROP_C_W_E);
     /* §3.1.2's previousThresholdIndex is "a number between -1 and the length of thresholds (inclusive)", and
        −1 is what §3.4.2's "no entry has yet been queued" is read off — see intersection_observer.h. */
-    JS_SetPropertyUint32(ctx, rec, IOR_PREV_THRESHOLD, JS_NewFloat64(ctx, -1.0));
-    JS_SetPropertyUint32(ctx, rec, IOR_PREV_INTERSECTING, JS_FALSE);
+    JS_DefinePropertyValueUint32(ctx, rec, IOR_PREV_THRESHOLD, JS_NewFloat64(ctx, -1.0), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, IOR_PREV_INTERSECTING, JS_FALSE, JS_PROP_C_W_E);
     /* §3.1.2's lastUpdateTime, which §3.2.2 does not name and §3.2.10 step 2.2.2 reads. Zero is the time origin,
        so the first frame's `time - 0 < delay` is false for the `delay: 0` every observer that did not opt in
        has — which is what makes an un-delayed observer report on the very first frame. */
-    JS_SetPropertyUint32(ctx, rec, IOR_LAST_UPDATE, JS_NewFloat64(ctx, 0.0));
-    JS_SetPropertyUint32(ctx, rec, IOR_PREV_VISIBLE, JS_FALSE);
+    JS_DefinePropertyValueUint32(ctx, rec, IOR_LAST_UPDATE, JS_NewFloat64(ctx, 0.0), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, rec, IOR_PREV_VISIBLE, JS_FALSE, JS_PROP_C_W_E);
     list = io_reg_list(ctx, argv[0], 1);
     io_push(ctx, list, rec);                                              /* step 3 */
     JS_FreeValue(ctx, list);
@@ -1658,7 +1663,7 @@ static JSValue js_io_unobserve(JSContext *ctx, JSValueConst this_val, int argc, 
 
             JS_FreeValue(ctx, ob);
             if (drop) { JS_FreeValue(ctx, e); continue; }
-            JS_SetPropertyUint32(ctx, list, out++, e);
+            JS_DefinePropertyValueUint32(ctx, list, out++, e, JS_PROP_C_W_E);
         }
         if (out != n) io_set_len(ctx, list, out);
     }
@@ -1669,7 +1674,7 @@ static JSValue js_io_unobserve(JSContext *ctx, JSValueConst this_val, int argc, 
         JSValue t = JS_GetPropertyUint32(ctx, targets, i);
 
         if (JS_VALUE_GET_PTR(t) == JS_VALUE_GET_PTR(argv[0])) { JS_FreeValue(ctx, t); continue; }
-        JS_SetPropertyUint32(ctx, targets, out++, t);
+        JS_DefinePropertyValueUint32(ctx, targets, out++, t, JS_PROP_C_W_E);
     }
     if (out != n) io_set_len(ctx, targets, out);
     JS_FreeValue(ctx, targets);
@@ -1704,7 +1709,7 @@ static JSValue js_io_disconnect(JSContext *ctx, JSValueConst this_val, int argc,
 
                 JS_FreeValue(ctx, ob);
                 if (drop) { JS_FreeValue(ctx, e); continue; }
-                JS_SetPropertyUint32(ctx, l, out++, e);
+                JS_DefinePropertyValueUint32(ctx, l, out++, e, JS_PROP_C_W_E);
             }
             if (out != ln) io_set_len(ctx, l, out);
         }
@@ -1727,7 +1732,7 @@ static JSValue js_io_take_records(JSContext *ctx, JSValueConst this_val, int arg
     entries = JS_GetPropertyUint32(ctx, state, IO_S_ENTRIES);
     out = io_clone(ctx, entries);
     JS_FreeValue(ctx, entries);
-    JS_SetPropertyUint32(ctx, state, IO_S_ENTRIES, JS_NewArray(ctx));
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_ENTRIES, JS_NewArray(ctx), JS_PROP_C_W_E);
     JS_FreeValue(ctx, state);
     return out;
 }
@@ -1851,7 +1856,7 @@ static JSValue io_ctor_margin(JSContext *ctx, JSValueConst options, const char *
     arr = JS_NewArray(ctx);
     CHECK(!JS_IsException(arr), "a parsed margin could not be allocated");
     for (i = 0; i < IO_MARGIN_LEN; i++)
-        JS_SetPropertyUint32(ctx, arr, i, JS_NewFloat64(ctx, parsed[i]));
+        JS_DefinePropertyValueUint32(ctx, arr, i, JS_NewFloat64(ctx, parsed[i]), JS_PROP_C_W_E);
     return arr;
 }
 
@@ -1932,9 +1937,9 @@ static int js_io_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         if (JS_IsArray(v)) {
             s->nth = io_len(ctx, v);
             for (i = 0; i < s->nth; i++)
-                JS_SetPropertyUint32(ctx, s->thresholds, i, JS_GetPropertyUint32(ctx, v, i));
+                JS_DefinePropertyValueUint32(ctx, s->thresholds, i, JS_GetPropertyUint32(ctx, v, i), JS_PROP_C_W_E);
         } else {
-            JS_SetPropertyUint32(ctx, s->thresholds, 0, JS_DupValue(ctx, v));
+            JS_DefinePropertyValueUint32(ctx, s->thresholds, 0, JS_DupValue(ctx, v), JS_PROP_C_W_E);
             s->nth = 1;
         }
         JS_FreeValue(ctx, v);
@@ -2014,17 +2019,18 @@ static int js_io_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
                 r = io_ctor_ask(ctx, hdr, s, 2, &holds);
                 if (r) return r;
                 if (!holds) break;
-                JS_SetPropertyUint32(ctx, s->thresholds, s->j, JS_GetPropertyUint32(ctx, s->thresholds, s->j - 1));
+                JS_DefinePropertyValueUint32(ctx, s->thresholds, s->j,
+                                             JS_GetPropertyUint32(ctx, s->thresholds, s->j - 1), JS_PROP_C_W_E);
                 s->j--;
                 return JS_STEP_YIELD;
             }
-            JS_SetPropertyUint32(ctx, s->thresholds, s->j, s->held);
+            JS_DefinePropertyValueUint32(ctx, s->thresholds, s->j, s->held, JS_PROP_C_W_E);
             s->held = JS_UNDEFINED;
             s->i++;
             return JS_STEP_YIELD;
         }
         if (s->nth == 0) {                                                /* step 8 */
-            JS_SetPropertyUint32(ctx, s->thresholds, 0, JS_NewFloat64(ctx, 0.0));
+            JS_DefinePropertyValueUint32(ctx, s->thresholds, 0, JS_NewFloat64(ctx, 0.0), JS_PROP_C_W_E);
             s->nth = 1;
         }
         /* §2.2 declares `thresholds` a `FrozenArray<double>`, and Web IDL §3.2.27 Frozen arrays makes that a
@@ -2083,17 +2089,18 @@ static int js_io_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     }
     state = JS_NewArray(ctx);
     CHECK(!JS_IsException(state), "an IntersectionObserver's state could not be allocated");
-    JS_SetPropertyUint32(ctx, state, IO_S_CALLBACK, JS_DupValue(ctx, argv[0]));   /* step 2 */
-    JS_SetPropertyUint32(ctx, state, IO_S_TARGETS, JS_NewArray(ctx));
-    JS_SetPropertyUint32(ctx, state, IO_S_ENTRIES, JS_NewArray(ctx));
-    JS_SetPropertyUint32(ctx, state, IO_S_ROOT, root);
-    JS_SetPropertyUint32(ctx, state, IO_S_ROOT_MARGIN, s->margin);
-    JS_SetPropertyUint32(ctx, state, IO_S_SCROLL_MARGIN, s->scroll_margin);
-    JS_SetPropertyUint32(ctx, state, IO_S_THRESHOLDS, s->thresholds);
-    JS_SetPropertyUint32(ctx, state, IO_S_DELAY, s->delay);                         /* step 12 */
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_CALLBACK, JS_DupValue(ctx, argv[0]), JS_PROP_C_W_E);   /* step 2 */
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_TARGETS, JS_NewArray(ctx), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_ENTRIES, JS_NewArray(ctx), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_ROOT, root, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_ROOT_MARGIN, s->margin, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_SCROLL_MARGIN, s->scroll_margin, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_THRESHOLDS, s->thresholds, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_DELAY, s->delay, JS_PROP_C_W_E);                         /* step 12 */
     s->margin = s->scroll_margin = s->thresholds = s->delay = JS_UNDEFINED;
-    JS_SetPropertyUint32(ctx, state, IO_S_TRACK_VISIBILITY, JS_NewBool(ctx, track));  /* step 13 */
-    JS_SetPropertyUint32(ctx, state, IO_S_WINDOW, JS_DupValue(ctx, document_window_proxy(ctx)));
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_TRACK_VISIBILITY, JS_NewBool(ctx, track),
+                                 JS_PROP_C_W_E);  /* step 13 */
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_WINDOW, JS_DupValue(ctx, document_window_proxy(ctx)), JS_PROP_C_W_E);
     JS_DefinePropertyValue(ctx, obj, g_atom_state, state, 0);
 
     /* §3.2.10 step 1 and §3.2.5 step 2 both walk "all IntersectionObservers whose root is in the DOM tree of

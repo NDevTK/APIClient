@@ -247,7 +247,7 @@ static uint32_t arr_len(JSContext *ctx, JSValueConst a)
 
 static void arr_push(JSContext *ctx, JSValueConst a, JSValue v)   /* CONSUMES v */
 {
-    JS_SetPropertyUint32(ctx, a, arr_len(ctx, a), v);
+    JS_DefinePropertyValueUint32(ctx, a, arr_len(ctx, a), v, JS_PROP_C_W_E);
 }
 
 /* ---- §8.3's buffer operations ------------------------------------------------------------------------------ */
@@ -443,7 +443,7 @@ static JSValue byte_shift_pending(JSContext *ctx, ByteCtrlData *c)
     DCHECK(JS_IsUndefined(c->byob_request), "a pull-into was shifted while a BYOB request still named it");
     DCHECK(c->phead < arr_len(ctx, c->pending), "a pull-into was shifted off an empty list");
     d = JS_GetPropertyUint32(ctx, c->pending, c->phead);
-    JS_SetPropertyUint32(ctx, c->pending, c->phead, JS_UNDEFINED);
+    JS_DefinePropertyValueUint32(ctx, c->pending, c->phead, JS_UNDEFINED, JS_PROP_C_W_E);
     c->phead++;
     return d;
 }
@@ -571,7 +571,7 @@ static int byte_fill_from_queue(JSContext *ctx, ByteCtrlData *c, JSValueConst ds
         memcpy(dp + (size_t)dest, sp + (size_t)hoff, (size_t)n);
         JS_FreeValue(ctx, hbuf);
         if (hlen == n) {
-            JS_SetPropertyUint32(ctx, c->queue, c->qhead, JS_UNDEFINED);
+            JS_DefinePropertyValueUint32(ctx, c->queue, c->qhead, JS_UNDEFINED, JS_PROP_C_W_E);
             c->qhead++;
         } else {
             rec_set(ctx, head, Q_OFFSET, hoff + n);
@@ -1005,7 +1005,7 @@ JSValue readable_byte_take_chunk(JSContext *ctx, JSValueConst ctrl)
     DCHECK(c != NULL, "a byte [[PullSteps]] ran on a value that is not a ReadableByteStreamController");
     DCHECK(c->queue_total > 0, "a byte read took a chunk from an empty queue");
     e = JS_GetPropertyUint32(ctx, c->queue, c->qhead);
-    JS_SetPropertyUint32(ctx, c->queue, c->qhead, JS_UNDEFINED);
+    JS_DefinePropertyValueUint32(ctx, c->queue, c->qhead, JS_UNDEFINED, JS_PROP_C_W_E);
     c->qhead++;
     off = rec_num(ctx, e, Q_OFFSET);
     len = rec_num(ctx, e, Q_LENGTH);
@@ -1056,7 +1056,7 @@ void readable_byte_release_steps(JSContext *ctx, JSValueConst ctrl)
     rec_set(ctx, first, D_READER, RT_NONE);
     list = JS_NewArray(ctx);
     CHECK(!JS_IsException(list), "a byte stream's pull-into list could not be allocated");
-    JS_SetPropertyUint32(ctx, list, 0, first);
+    JS_DefinePropertyValueUint32(ctx, list, 0, first, JS_PROP_C_W_E);
     bc_set(ctx, ctrl, c, &c->pending, list);
     c->phead = 0;
     byte_invalidate_byob(ctx, ctrl, c);

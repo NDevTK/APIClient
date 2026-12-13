@@ -55,7 +55,7 @@ bool svg_load_walk_step(JSContext *ctx, lxb_dom_node_t *doc, lxb_dom_node_t **ne
             continue;
         el = node_wrap(ctx, node);
         CHECK(!JS_IsException(el), "an outermost svg element could not be wrapped for its load event");
-        rc = JS_SetPropertyUint32(ctx, list, *n, el);   /* takes el */
+        rc = JS_DefinePropertyValueUint32(ctx, list, *n, el, JS_PROP_C_W_E);   /* takes el */
         CHECK(rc >= 0, "OOM listing an outermost svg element for its load event");
         (*n)++;
     }
@@ -163,7 +163,8 @@ void svg_parse_loads_placed(JSContext *ctx, SvgParseLoads *s, lxb_dom_node_t *fr
                 continue;
             JSValue el = node_wrap(ctx, n);
             CHECK(!JS_IsException(el), "a popped svg element could not be wrapped for its load event");
-            CHECK(JS_SetPropertyUint32(ctx, s->els, k++, el) >= 0, "a popped svg element could not be listed");
+            CHECK(JS_DefinePropertyValueUint32(ctx, s->els, k++, el,
+                                               JS_PROP_C_W_E) >= 0, "a popped svg element could not be listed");
             break;
         }
     }

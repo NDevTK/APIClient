@@ -268,7 +268,7 @@ JSValue css_math_value_items(JSContext *ctx, JSValueConst v)
            otherwise, so a one-item list is the shape that makes both one loop. */
         arr = JS_NewArray(ctx);
         CHECK(!JS_IsException(arr), "css-typed-om: a one-item operand list could not be allocated");
-        JS_SetPropertyUint32(ctx, arr, 0, JS_DupValue(ctx, d->slot));
+        JS_DefinePropertyValueUint32(ctx, arr, 0, JS_DupValue(ctx, d->slot), JS_PROP_C_W_E);
         return arr;
     }
     arr = na_items(ctx, d->slot);
@@ -357,7 +357,8 @@ JSValue css_math_value_new(JSContext *ctx, CssMathOp op, JSValueConst *items, in
     if (css_math_op_is_list(op)) {
         list = JS_NewArray(ctx);
         CHECK(!JS_IsException(list), "css-typed-om: a CSSMathValue's operand list could not be allocated");
-        for (i = 0; i < n; i++) JS_SetPropertyUint32(ctx, list, (uint32_t)i, JS_DupValue(ctx, items[i]));
+        for (i = 0; i < n; i++) JS_DefinePropertyValueUint32(ctx, list, (uint32_t)i, JS_DupValue(ctx, items[i]),
+                                                             JS_PROP_C_W_E);
         d->slot = na_new(ctx, list);
     } else {
         d->slot = JS_DupValue(ctx, items[0]);

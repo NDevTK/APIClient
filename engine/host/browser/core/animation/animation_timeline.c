@@ -137,7 +137,7 @@ void animation_timeline_associate(JSContext *ctx, JSValueConst timeline, JSValue
 {
     JSValue list = animation_timeline_animations(ctx, timeline);
 
-    JS_SetPropertyUint32(ctx, list, tl_len(ctx, list), JS_DupValue(ctx, animation));
+    JS_DefinePropertyValueUint32(ctx, list, tl_len(ctx, list), JS_DupValue(ctx, animation), JS_PROP_C_W_E);
     JS_FreeValue(ctx, list);
 }
 
@@ -152,7 +152,7 @@ void animation_timeline_dissociate(JSContext *ctx, JSValueConst timeline, JSValu
         JSValue a = JS_GetPropertyUint32(ctx, list, i);
 
         if (JS_VALUE_GET_PTR(a) == JS_VALUE_GET_PTR(animation)) { found++; JS_FreeValue(ctx, a); continue; }
-        JS_SetPropertyUint32(ctx, out, m++, a);
+        JS_DefinePropertyValueUint32(ctx, out, m++, a, JS_PROP_C_W_E);
     }
     DCHECK(found == 1, "an animation was dissociated from a timeline it was not associated with exactly once — "
                        "§4.5.2 associates an animation with one timeline at a time");

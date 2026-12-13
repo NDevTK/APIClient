@@ -23,7 +23,7 @@
  * one arm and not in its sibling — so the list is per-flow state that must fork, park to the cold tier and
  * resume. CLAUDE.md §PLATFORM-DATA-A-FLOW-QUEUES-IS-A-JS-VALUE settles the representation for exactly this
  * shape: an Array's mutations are property writes the COW delta already captures (cow_capture runs at
- * JS_SetPropertyInternal2's head, which is where a C caller's JS_SetPropertyUint32 arrives), and the snapshot
+ * JS_DefineProperty's head, which is where a C caller's JS_DefinePropertyValueUint32 arrives), and the snapshot
  * machinery already carries it. A malloc'd segment vector captured as a POINTER AND A LENGTH would revert the
  * pointer on a context switch and leave the segments reachable from nothing — a leak the runtime's own GC walk
  * cannot see, so no gate would report it.

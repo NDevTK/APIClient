@@ -1122,7 +1122,7 @@ static void ut_clear_remove(JSContext *ctx, JSValueConst buffer, const PerfEntry
                "entry whose entryType is not its interface's");
         remove = JS_IsUndefined(keep) ? true : JS_IsStrictEqual(ctx, e->name, keep);
         if (!remove) {
-            if (k != i) JS_SetPropertyUint32(ctx, (JSValue)buffer, k, JS_DupValue(ctx, held));
+            if (k != i) JS_DefinePropertyValueUint32(ctx, (JSValue)buffer, k, JS_DupValue(ctx, held), JS_PROP_C_W_E);
             k++;
         }
         JS_FreeValue(ctx, held);

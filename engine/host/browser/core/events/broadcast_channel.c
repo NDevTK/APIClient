@@ -435,7 +435,7 @@ static int js_bc_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     JS_SetOpaque(obj, c);
     /* CREATION ORDER is the delivery order §9.5 states, so the registry is appended to and never reordered. */
     if (!registry_len(ctx, &n)) { JS_FreeValue(ctx, obj); return -1; }
-    JS_SetPropertyUint32(ctx, g_registry, n, JS_DupValue(ctx, obj));
+    JS_DefinePropertyValueUint32(ctx, g_registry, n, JS_DupValue(ctx, obj), JS_PROP_C_W_E);
     *presult = obj;
     return 0;
 }

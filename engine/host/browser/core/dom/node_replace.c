@@ -24,7 +24,7 @@ static JSValue node_replace_list1(JSContext *ctx, lxb_dom_node_t *n)
     JSValue list = JS_NewArray(ctx);
 
     CHECK(!JS_IsException(list), "a tree mutation record's node list could not be allocated");
-    JS_SetPropertyUint32(ctx, list, 0, node_wrap(ctx, n));
+    JS_DefinePropertyValueUint32(ctx, list, 0, node_wrap(ctx, n), JS_PROP_C_W_E);
     return list;
 }
 
@@ -158,7 +158,7 @@ int node_replace_all_run(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAllState *s,
                     s->removed = JS_NewArray(ctx);
                     CHECK(!JS_IsException(s->removed), "replace all's removedNodes could not be allocated");
                 }
-                JS_SetPropertyUint32(ctx, s->removed, s->nremoved++, node_wrap(ctx, c));
+                JS_DefinePropertyValueUint32(ctx, s->removed, s->nremoved++, node_wrap(ctx, c), JS_PROP_C_W_E);
             }
             node_remove_start(hdr, &s->rm, c, /*suppress_observers*/ true, base + NODE_REPLACE_ALL_PHASE_RM_RANGES,
                               base + NODE_REPLACE_ALL_PHASE_NEXT);

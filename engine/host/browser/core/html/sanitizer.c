@@ -368,13 +368,13 @@ static void san_remove_at(JSContext *ctx, JSValueConst list, int idx)
 
     DCHECK(idx >= 0 && (uint32_t)idx < n, "a sanitizer list entry was removed at an index it does not have");
     for (i = (uint32_t)idx + 1; i < n; i++)
-        JS_SetPropertyUint32(ctx, list, i - 1, JS_GetPropertyUint32(ctx, list, i));
+        JS_DefinePropertyValueUint32(ctx, list, i - 1, JS_GetPropertyUint32(ctx, list, i), JS_PROP_C_W_E);
     JS_SetPropertyStr(ctx, list, "length", JS_NewUint32(ctx, n - 1));
 }
 
 static void san_append(JSContext *ctx, JSValueConst list, JSValue item)
 {
-    JS_SetPropertyUint32(ctx, list, san_len(ctx, list), item);
+    JS_DefinePropertyValueUint32(ctx, list, san_len(ctx, list), item, JS_PROP_C_W_E);
 }
 
 /* "Remove `name` from this list if it is there" — returns whether anything changed, which is what §8.6.2's
@@ -657,10 +657,10 @@ static void san_sort(JSContext *ctx, JSValueConst list, bool pi)
             bool swap = pi ? san_pi_less(ctx, v, prev) : san_item_less(ctx, v, prev);
 
             if (!swap) { JS_FreeValue(ctx, prev); break; }
-            JS_SetPropertyUint32(ctx, list, j, prev);
+            JS_DefinePropertyValueUint32(ctx, list, j, prev, JS_PROP_C_W_E);
             j--;
         }
-        JS_SetPropertyUint32(ctx, list, j, v);
+        JS_DefinePropertyValueUint32(ctx, list, j, v, JS_PROP_C_W_E);
     }
 }
 
@@ -699,7 +699,7 @@ static JSValue san_copy_list(JSContext *ctx, JSValueConst list, bool with_local_
     for (i = 0; i < n; i++) {
         JSValue e = JS_GetPropertyUint32(ctx, list, i);
 
-        JS_SetPropertyUint32(ctx, out, i, san_copy_item(ctx, e, with_local_attributes));
+        JS_DefinePropertyValueUint32(ctx, out, i, san_copy_item(ctx, e, with_local_attributes), JS_PROP_C_W_E);
         JS_FreeValue(ctx, e);
     }
     return out;
@@ -844,7 +844,7 @@ static JSValue san_canon_list(JSContext *ctx, JSValueConst list, SanKind kind)
     for (i = 0; i < n; i++) {
         JSValue e = JS_GetPropertyUint32(ctx, list, i);
 
-        JS_SetPropertyUint32(ctx, out, i, san_canon_item(ctx, e, kind));
+        JS_DefinePropertyValueUint32(ctx, out, i, san_canon_item(ctx, e, kind), JS_PROP_C_W_E);
         JS_FreeValue(ctx, e);
     }
     return out;

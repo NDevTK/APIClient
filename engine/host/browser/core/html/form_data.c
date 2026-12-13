@@ -834,7 +834,7 @@ static JSValue js_form_data_member(JSContext *ctx, JSValueConst this_val, int ar
         if (JS_IsException(r)) break;
         for (i = 0; i < l->n; i++)
             if (FD_NAME_IS(i))
-                JS_SetPropertyUint32(ctx, r, k++, JS_DupValue(ctx, l->e[i].value));
+                JS_DefinePropertyValueUint32(ctx, r, k++, JS_DupValue(ctx, l->e[i].value), JS_PROP_C_W_E);
         break;
     }
     case FD_HAS:
