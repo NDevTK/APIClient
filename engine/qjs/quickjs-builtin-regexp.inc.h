@@ -1060,23 +1060,15 @@ static JSValue js_regexp_escape(JSContext *ctx, JSValueConst this_val,
    all. That is why this half stays a plain C body while the three property accesses around it became requests.
    `str_val` is CONSUMED (it becomes the result's `input`), and `bytecode` is BORROWED from the state, which
    holds a reference for exactly this call. */
-/* InvalidateLegacyRegExpStaticProperties: every slot goes back to `empty`, so every getter throws until a
-   legacy regexp matches again. A NON-legacy regexp (a subclass instance, or one whose prototype was swapped)
-   matching is what triggers it — the proposal's point being that a page cannot use a subclass to smuggle its
-   own values into an intrinsic every other script can read. */
-static void js_regexp_legacy_invalidate(JSContext *ctx)
+/* Writes static slot `slot` of the realm's legacy store (JSContext.regexp_legacy), CONSUMING `v`: a define on
+   the store's own data property, so no page code runs and the running flow's delta captures the write. -1 on
+   OOM. */
+static int js_regexp_legacy_set(JSContext *ctx, int slot, JSValue v)
 {
-    int i;
-    for (i = 0; i < RE_LEGACY_COUNT; i++) {
-        JS_FreeValue(ctx, ctx->regexp_legacy[i]);
-        ctx->regexp_legacy[i] = JS_UNINITIALIZED;
-    }
-}
-
-static void js_regexp_legacy_set(JSContext *ctx, int slot, JSValue v)
-{
-    JS_FreeValue(ctx, ctx->regexp_legacy[slot]);
-    ctx->regexp_legacy[slot] = v;
+    DCHECK(JS_IsObject(ctx->regexp_legacy) && slot >= 0 && slot < RE_LEGACY_COUNT && JS_IsString(v),
+           "a RegExp legacy static was written before the realm's store existed, outside its slots, or with a "
+           "value that is not a String");
+    return JS_DefinePropertyValueUint32(ctx, ctx->regexp_legacy, (uint32_t)slot, v, JS_PROP_C_W_E) < 0 ? -1 : 0;
 }
 
 /* UpdateLegacyRegExpStaticProperties. `capture` holds the match's byte pointers into str_buf, which is what
@@ -1091,16 +1083,16 @@ static int js_regexp_legacy_update(JSContext *ctx, JSValueConst str_val, uint8_t
     start = (int)((capture[0] - str_buf) >> shift);
     end = (int)((capture[1] - str_buf) >> shift);
 
-    js_regexp_legacy_set(ctx, RE_LEGACY_INPUT, js_dup(str_val));
+    if (js_regexp_legacy_set(ctx, RE_LEGACY_INPUT, js_dup(str_val)) < 0) return -1;
     v = js_sub_string(ctx, str, start, end);
     if (JS_IsException(v)) return -1;
-    js_regexp_legacy_set(ctx, RE_LEGACY_LAST_MATCH, v);
+    if (js_regexp_legacy_set(ctx, RE_LEGACY_LAST_MATCH, v) < 0) return -1;
     v = js_sub_string(ctx, str, 0, start);
     if (JS_IsException(v)) return -1;
-    js_regexp_legacy_set(ctx, RE_LEGACY_LEFT_CONTEXT, v);
+    if (js_regexp_legacy_set(ctx, RE_LEGACY_LEFT_CONTEXT, v) < 0) return -1;
     v = js_sub_string(ctx, str, end, str->len);
     if (JS_IsException(v)) return -1;
-    js_regexp_legacy_set(ctx, RE_LEGACY_RIGHT_CONTEXT, v);
+    if (js_regexp_legacy_set(ctx, RE_LEGACY_RIGHT_CONTEXT, v) < 0) return -1;
 
     /* $1..$9 are the first nine captures; a group that did not participate is the empty string, not
        undefined — these are the legacy accessors, and they predate `groups`. */
@@ -1113,7 +1105,7 @@ static int js_regexp_legacy_update(JSContext *ctx, JSValueConst str_val, uint8_t
         } else {
             v = JS_AtomToString(ctx, JS_ATOM_empty_string);
         }
-        js_regexp_legacy_set(ctx, RE_LEGACY_PAREN1 + i - 1, v);
+        if (js_regexp_legacy_set(ctx, RE_LEGACY_PAREN1 + i - 1, v) < 0) return -1;
     }
     /* [[RegExpLastParen]] is the LAST capture that participated, over all of them and not just the first
        nine — `lastParen` on a pattern with twelve groups reports the twelfth. */
@@ -1129,7 +1121,7 @@ static int js_regexp_legacy_update(JSContext *ctx, JSValueConst str_val, uint8_t
     } else {
         v = JS_AtomToString(ctx, JS_ATOM_empty_string);
     }
-    js_regexp_legacy_set(ctx, RE_LEGACY_LAST_PAREN, v);
+    if (js_regexp_legacy_set(ctx, RE_LEGACY_LAST_PAREN, v) < 0) return -1;
     return 0;
 }
 
@@ -1726,18 +1718,13 @@ static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
             return -1;
         }
         if (s->rc == 1) {
-            /* RegExpBuiltinExec, proposal-regexp-legacy-features: a match by a regexp %RegExp% itself built
-               updates the intrinsic's static slots; a match by anything else INVALIDATES them. Done here
-               rather than in the result build because a `lastIndex` setter runs between the two and could
-               observe the difference. */
-            JSObject *rp = JS_VALUE_GET_OBJ(s->hdr.this_val);
-            if (rp->u.regexp.legacy_features_enabled) {
-                if (js_regexp_legacy_update(ctx, s->str_val, s->capture,
-                                            lre_get_capture_count(re_bytecode), str_buf, shift) < 0)
-                    return -1;
-            } else {
-                js_regexp_legacy_invalidate(ctx);
-            }
+            /* RegExpBuiltinExec, proposal-regexp-legacy-features: a match updates %RegExp%'s static slots. The
+               proposal invalidates them when a regexp %RegExp% did not build matches; Chrome 155 does not, so a
+               subclass's match is read back through RegExp.$1 there and here. Done here rather than in the result
+               build because a `lastIndex` setter runs between the two and could observe the difference. */
+            if (js_regexp_legacy_update(ctx, s->str_val, s->capture,
+                                        lre_get_capture_count(re_bytecode), str_buf, shift) < 0)
+                return -1;
         }
         if (s->rc != 1) {
             /* steps 12.a / 15: no match — reset lastIndex when the regexp is stateful or the start was past
@@ -3225,15 +3212,32 @@ static JSValue js_re_split_fini(JSContext *ctx, void *st, bool take_result)
 
 /* The RegExp Legacy Features proposal's static accessors. Every one is `if SameValue(this, %RegExp%) is false,
    throw a TypeError` followed by an internal-slot read — no user code, so a plain C getter is the whole of it.
-   `empty` is JS_UNINITIALIZED and is also a TypeError: a getter that answered `undefined` would be reporting
-   the last match of a regexp the page is not allowed to observe. */
+   The proposal's `empty`, a TypeError, is never held: Chrome 155 answers "" before any match, so the store
+   starts with every slot "" (js_regexp_legacy_store_new). The read is the store's own data property, on an
+   object with no prototype, so it reaches no page code. */
 static JSValue js_regexp_get_legacy_magic(JSContext *ctx, JSValueConst this_val, int slot)
 {
     if (!js_same_value(ctx, this_val, ctx->regexp_ctor))
         return JS_ThrowTypeError(ctx, "RegExp legacy static properties are only readable on %%RegExp%% itself");
-    if (JS_IsUninitialized(ctx->regexp_legacy[slot]))
-        return JS_ThrowTypeError(ctx, "RegExp legacy static property is not available");
-    return js_dup(ctx->regexp_legacy[slot]);
+    return JS_GetPropertyUint32(ctx, ctx->regexp_legacy, (uint32_t)slot);
+}
+
+/* The realm's legacy store, every slot "": a null-prototype object no script can reach, created with the
+   realm's %RegExp%, so a flow's write to a slot is a heap write its delta captures. Owned. */
+static JSValue js_regexp_legacy_store_new(JSContext *ctx)
+{
+    JSValue store = JS_NewObjectProto(ctx, JS_NULL);
+
+    if (JS_IsException(store))
+        return store;
+    for (int i = 0; i < RE_LEGACY_COUNT; i++) {
+        if (JS_DefinePropertyValueUint32(ctx, store, (uint32_t)i, JS_AtomToString(ctx, JS_ATOM_empty_string),
+                                         JS_PROP_C_W_E) < 0) {
+            JS_FreeValue(ctx, store);
+            return JS_EXCEPTION;
+        }
+    }
+    return store;
 }
 
 /* JS_CGETSET_STEP_DEF's getter half is the plain (no-magic) shape, so `input` and `$_` need this one line. */
@@ -3271,8 +3275,9 @@ static int js_regexp_set_input_step(JSContext *ctx, void *st, JSValue cb_result,
     }
     r = step_tostring_run(ctx, &s->hdr, step_arg(&s->hdr, 0), cb_result, &s->str, out_cb, out_argc);
     if (r) return r < 0 ? -1 : r;
-    js_regexp_legacy_set(ctx, RE_LEGACY_INPUT, s->str);
+    r = js_regexp_legacy_set(ctx, RE_LEGACY_INPUT, s->str);
     s->str = JS_UNDEFINED;
+    if (r < 0) return -1;
     return 0;
 }
 
@@ -3377,6 +3382,11 @@ int JS_AddIntrinsicRegExp(JSContext *ctx)
         return -1;
     JS_NewGlobalCConstructor2(ctx, obj, "RegExp", proto);
     ctx->regexp_ctor = js_dup(obj);
+    ctx->regexp_legacy = js_regexp_legacy_store_new(ctx);
+    if (JS_IsException(ctx->regexp_legacy)) {
+        ctx->regexp_legacy = JS_UNDEFINED;
+        return -1;
+    }
     if (JS_SetPropertyFunctionList(ctx, obj, js_regexp_funcs,
                                    countof(js_regexp_funcs))) {
         return -1;

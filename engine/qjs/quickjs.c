@@ -1079,12 +1079,12 @@ struct JSContext {
     JSValue function_ctor;
     JSValue array_ctor;
     JSValue regexp_ctor;
-    /* The RegExp Legacy Features proposal's static slots on %RegExp%: [[RegExpInput]], [[RegExpLastMatch]],
-       [[RegExpLastParen]], [[RegExpLeftContext]], [[RegExpRightContext]] and [[RegExpParen1]]..[[RegExpParen9]].
-       They belong to the INTRINSIC, so there is one set per realm and it lives here. JS_UNINITIALIZED is the
-       proposal's `empty`, the state the getters answer with a TypeError — the slots start there and go back
-       there whenever a NON-legacy regexp matches. */
-    JSValue regexp_legacy[RE_LEGACY_COUNT];
+    /* The RegExp Legacy Features proposal's static slots on %RegExp% ([[RegExpInput]], [[RegExpLastMatch]],
+       [[RegExpLastParen]], [[RegExpLeftContext]], [[RegExpRightContext]], [[RegExpParen1]]..[[RegExpParen9]]),
+       one set per realm, held as the own data properties 0..RE_LEGACY_COUNT-1 of a null-prototype object the
+       realm owns and never exposes. Every exec writes them from whichever flow runs, so they are heap slots,
+       which the flow's COW delta captures, and never C fields of the realm. */
+    JSValue regexp_legacy;
     /* 22.2.7.1 step 4 performs RegExpBuiltinExec DIRECTLY, with no function object to call — and with exec a
        step machine there is nothing to run it from C. This is that algorithm as a callable the engine holds and
        never exposes, so the "call the algorithm" step is the same CALL request every other spelling issues. */
@@ -5638,8 +5638,7 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     ctx->iterator_ctor = JS_NULL;
     ctx->iterator_ctor_getset = JS_NULL;
     ctx->regexp_ctor = JS_NULL;
-    for (i = 0; i < RE_LEGACY_COUNT; i++)
-        ctx->regexp_legacy[i] = JS_UNINITIALIZED;   /* the proposal's `empty` */
+    ctx->regexp_legacy = JS_UNDEFINED;
     ctx->regexp_builtin_exec = JS_NULL;
     ctx->async_from_sync_next = JS_NULL;
     ctx->promise_ctor = JS_NULL;
@@ -5892,8 +5891,7 @@ static void JS_MarkContext(JSRuntime *rt, JSContext *ctx,
     JS_MarkValue(rt, ctx->promise_ctor, mark_func);
     JS_MarkValue(rt, ctx->array_ctor, mark_func);
     JS_MarkValue(rt, ctx->regexp_ctor, mark_func);
-    for (i = 0; i < RE_LEGACY_COUNT; i++)
-        JS_MarkValue(rt, ctx->regexp_legacy[i], mark_func);
+    JS_MarkValue(rt, ctx->regexp_legacy, mark_func);
     JS_MarkValue(rt, ctx->regexp_builtin_exec, mark_func);
     JS_MarkValue(rt, ctx->async_from_sync_next, mark_func);
     JS_MarkValue(rt, ctx->function_ctor, mark_func);
@@ -6002,8 +6000,7 @@ static void js_context_release_refs(JSRuntime *rt, JSContext *ctx)
     JS_FreeValue(ctx, ctx->promise_ctor);
     JS_FreeValue(ctx, ctx->array_ctor);
     JS_FreeValue(ctx, ctx->regexp_ctor);
-    for (i = 0; i < RE_LEGACY_COUNT; i++)
-        JS_FreeValue(ctx, ctx->regexp_legacy[i]);
+    JS_FreeValue(ctx, ctx->regexp_legacy);
     JS_FreeValue(ctx, ctx->regexp_builtin_exec);
     JS_FreeValue(ctx, ctx->async_from_sync_next);
     JS_FreeValue(ctx, ctx->function_ctor);
