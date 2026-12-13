@@ -1125,6 +1125,10 @@ fn join(creator: DocRecord, own: DocRecord) -> DocRecord {
     }
 }
 
+/// The world and marks fields of an answer the zone computed from its record (qjs_host_answer_remote): no peer
+/// timeline computed it, so it commits the asker to none (solver/engine.h's ENGINE_ADDRESSEE_NONE).
+const ZONE_ANSWER: &str = "-";
+
 /// The refusal token of a cross-document act's decision, or None where the act is delivered. A solving
 /// instance's re-execution of the person's world's act (Answerer::Record) is delivered although it never leaves:
 /// its target is an instance of the same solving world (Session::peer_holder), the re-execution of the document
@@ -3324,6 +3328,20 @@ impl Session {
                     !h.by.contains(&world),
                     format!("the timeline {world} answered the operation {token} twice"),
                 )?;
+                // The person's instance runs one timeline of each document, so the person's operation has one
+                // completion, which the answer record keeps where it means the same in every instance.
+                if h.answerer == Answerer::Person {
+                    refuse_unless(
+                        h.by.is_empty(),
+                        format!(
+                            "a second timeline ({world}) answered the person's operation {token}, and the person's world does not fork"
+                        ),
+                    )?;
+                    if operations::completion_portable(&completion) {
+                        let op = operations::OperationAct::of(&h.record);
+                        self.zone.record.keep_completion(&op, &completion);
+                    }
+                }
                 h.by.push(world.clone());
                 let (asker, req) = (h.asker, h.req);
                 self.crossed(i, &world);
@@ -3633,23 +3651,12 @@ impl Session {
         let Some(to) = self.peer_holder(from, o.target) else {
             return refuse(self, "blocked-asker:target-unprovisioned");
         };
-        let t = self.index_of(to);
-        match self.instances[t].state {
-            State::Done => return refuse(self, "the target's instance has finished its frontier"),
-            State::Gone => return refuse(self, "the target's instance is gone"),
-            State::Running | State::Stalled => {}
-        }
-        // An instance writing its frontier down hands back what it holds (remoteop.retracted) and takes nothing
-        // new: the asking flow stays suspended on the operation, which its own park records.
-        if self.instances[t].parking {
-            return Ok(false);
-        }
         let target_origin = serialized_origin(
             self.reg
                 .origin(to)
                 .expect("the registry holds the target's instance"),
         );
-        match self.zone.policy.decide_cross_document(
+        let d = match self.zone.policy.decide_cross_document(
             self.reg.role(from),
             &target_origin,
             marks,
@@ -3661,11 +3668,47 @@ impl Session {
                     &format!("the zone's URL parser refuses {target_origin}: {e}"),
                 );
             }
-            Ok(d) => {
-                if let Some(token) = cross_document_refusal(&d) {
-                    return refuse(self, &token);
-                }
+            Ok(d) => d,
+        };
+        // The tool's operation identical to one the person's instance asked is answered from the person's
+        // completion, as fetch.rs answers the tool's act from the person's record, and is never performed; one
+        // identical to the person's operation still being answered waits for it, listed again at the next step.
+        if d.answerer == Answerer::Tool {
+            let identity = operations::OperationAct::of(op);
+            if let Some(completion) = self.zone.record.completion_for(&identity, Answerer::Tool) {
+                self.operations.serve(token.clone());
+                eprintln!(
+                    "[host] @SERVED {}",
+                    serde_json::json!({"from": from.0, "token": token, "verb": o.verb, "target": o.target})
+                );
+                self.deliver(
+                    from,
+                    Delivery::Answer {
+                        req,
+                        world: ZONE_ANSWER.to_owned(),
+                        marks: ZONE_ANSWER.to_owned(),
+                        completion,
+                    },
+                );
+                return Ok(false);
             }
+            if self.operations.person_answering(&identity) {
+                return Ok(false);
+            }
+        }
+        let t = self.index_of(to);
+        match self.instances[t].state {
+            State::Done => return refuse(self, "the target's instance has finished its frontier"),
+            State::Gone => return refuse(self, "the target's instance is gone"),
+            State::Running | State::Stalled => {}
+        }
+        // An instance writing its frontier down hands back what it holds (remoteop.retracted) and takes nothing
+        // new: the asking flow stays suspended on the operation, which its own park records.
+        if self.instances[t].parking {
+            return Ok(false);
+        }
+        if let Some(token) = cross_document_refusal(&d) {
+            return refuse(self, &token);
         }
         self.operations.hand(
             token.clone(),
@@ -3675,6 +3718,7 @@ impl Session {
                 asker_doc: asker.to_owned(),
                 record: op.to_owned(),
                 performer: to,
+                answerer: d.answerer,
                 by: Vec::new(),
             },
         );

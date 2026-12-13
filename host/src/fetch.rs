@@ -37,6 +37,7 @@ use apiclient_zone::egress_policy::{
 };
 use apiclient_zone::egress_url::widenable;
 
+use crate::answer_record::AnswerRecord;
 use crate::grant_store::GrantStore;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
@@ -268,7 +269,7 @@ fn jar_uri(u: &Url) -> Uri<'_> {
 
 /// What one hop is answered with: a reply from the network, the HTTP cache or an earlier answer's record.
 #[derive(Clone, Debug)]
-struct Answer {
+pub struct Answer {
     status: u16,
     headers: Vec<Header>,
     body: Vec<u8>,
@@ -303,7 +304,7 @@ impl Answer {
 /// sent is answered from that answer's record and never sent again; a re-execution composes the same act
 /// whatever the store holds when it asks.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct Act {
+pub struct Act {
     request: Request,
     credentialed: bool,
 }
@@ -728,9 +729,9 @@ pub struct ZoneFetch {
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
-    /// Every act that was sent, or answered from the observed world's HTTP cache, with whose act it was, the
-    /// newest answer it was given and the grant that send relied on; the person's answer is kept over the tool's.
-    answers: HashMap<Act, (Answerer, Answer, Option<String>)>,
+    /// Every act that was sent, or answered from the observed world's HTTP cache, and every operation the
+    /// person's instance asked, with its answer.
+    pub record: AnswerRecord,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
     /// Every request solving worlds asked that the egress decision refused, one per identity, in the order each
@@ -766,7 +767,7 @@ impl ZoneFetch {
             jar: Jar::new(),
             cache: HttpCache::new(),
             preflights: PreflightCache::new(),
-            answers: HashMap::new(),
+            record: AnswerRecord::default(),
             passive: Vec::new(),
             refused: Vec::new(),
             refused_at: HashMap::new(),
@@ -1201,36 +1202,16 @@ impl ZoneFetch {
         }
     }
 
-    /// `a`, the answer to exchange `x`, kept as `x`'s act's record with the grant its send relied on: the
-    /// person's replaces any, and the tool's is kept only where no answer is.
+    /// `a`, the answer to exchange `x`, kept as `x`'s act's record with the grant its send relied on.
     fn keep_answer(&mut self, x: &Exchange, a: &Answer) {
-        debug_assert!(
-            x.answerer != Answerer::Record,
-            "a re-execution's act was sent; the person's record answers it and it never leaves"
-        );
-        debug_assert!(
-            x.answerer == Answerer::Tool || x.grant.is_none(),
-            "the person's act was admitted by a widening; a default arm admits every act of the person's instance"
-        );
-        match self.answers.get(&x.act) {
-            Some((Answerer::Person, ..)) if x.answerer != Answerer::Person => {}
-            _ => {
-                self.answers
-                    .insert(x.act.clone(), (x.answerer, a.clone(), x.grant.clone()));
-            }
-        }
+        self.record
+            .keep_reply(&x.act, x.answerer, a, x.grant.clone());
     }
 
     /// The record that answers exchange `x`, the tool's or a re-execution, if one does, with the grant the send
-    /// that produced it relied on: the person's answer to its act answers both, and the tool's own answer answers
-    /// only the tool.
+    /// that produced it relied on.
     fn recorded_for(&self, x: &Exchange) -> Option<(Answer, Option<String>)> {
-        match self.answers.get(&x.act) {
-            Some((by, a, g)) if *by == Answerer::Person || x.answerer == Answerer::Tool => {
-                Some((a.clone(), g.clone()))
-            }
-            Some(_) | None => None,
-        }
+        self.record.reply_for(&x.act, x.answerer)
     }
 
     /// Fetch `id` relied on `grant`, where a grant admitted the send of one of its exchanges.

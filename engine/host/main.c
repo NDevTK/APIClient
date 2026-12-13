@@ -2539,7 +2539,8 @@ QJS_EXPORT void qjs_perform(const char *token, const char *record)
  * as a name into the peer's namespace. The decode happens here, inside the asking instance; the zone routes the
  * text unread. `req` is this instance's request id, recovered by the zone from its token. `world` is which of the
  * answering document's timelines produced this completion, relayed off the `remoteop.answer` notice, so this entry
- * can tell a second timeline (a fork the asking flow owes) from one timeline's answer delivered twice. Returns 1
+ * can tell a second timeline (a fork the asking flow owes) from one timeline's answer delivered twice, or
+ * ENGINE_ADDRESSEE_NONE for the zone's answer from its record. Returns 1
  * when a flow took the answer and 0 when none did (engine_host_answer). */
 QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const char *marks, const char *completion)
 {
@@ -2559,8 +2560,16 @@ QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const cha
            "the world on every answer, so an empty one is a relay that dropped the field");
     v = remote_completion_decode(g_ctx, completion, &type);
     /* Routed to one call site by id, as qjs_host_answer's is: the operation ran under the asking flow's world. A
-       zero return means that flow is gone. */
-    taken = engine_host_answer(g_ctx, (uint32_t)req, world, marks, v, type, ENGINE_ANSWER_PEER);
+       zero return means that flow is gone. A world of ENGINE_ADDRESSEE_NONE is the zone's answer from its record
+       of the person's identical operation (host/src/answer_record.rs): no peer timeline computed it, so it is the
+       zone's one answer and commits the asker to no timeline it could later address. */
+    if (!strcmp(world, ENGINE_ADDRESSEE_NONE)) {
+        DCHECK(!strcmp(marks, ENGINE_ADDRESSEE_NONE),
+               "a recorded completion carries a timeline's marks — the zone's answer rests on no peer timeline");
+        taken = engine_host_answer(g_ctx, (uint32_t)req, NULL, NULL, v, type, ENGINE_ANSWER_HOST);
+    } else {
+        taken = engine_host_answer(g_ctx, (uint32_t)req, world, marks, v, type, ENGINE_ANSWER_PEER);
+    }
     JS_FreeValue(g_ctx, v);
     return taken;
 }

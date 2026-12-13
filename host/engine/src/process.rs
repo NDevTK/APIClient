@@ -666,8 +666,9 @@ impl EngineProcess {
         })
     }
 
-    /// qjs_host_answer_remote: whether a flow took the peer timeline `world`'s completion for `req`; an answer
-    /// other than 0 or 1 is the engine failing.
+    /// qjs_host_answer_remote: whether a flow took the peer timeline `world`'s completion for `req`, or with
+    /// `world` and `marks` both `-` the zone's answer from its record; an answer other than 0 or 1 is the engine
+    /// failing.
     pub fn qjs_host_answer_remote(
         &mut self,
         req: u32,

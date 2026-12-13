@@ -6,6 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use apiclient_zone::egress_policy::Answerer;
+
 use crate::registry::InstanceId;
 
 /// HTML §7.2.1.3.1 CrossOriginProperties ( O )'s Window arm, the entries whose [[NeedsGetter]] is true: the
@@ -73,6 +75,45 @@ pub fn parse(op: &str) -> Result<Operation<'_>, String> {
     })
 }
 
+/// An operation's identity in the zone's answer record (answer_record.rs): its verb, the document it addresses
+/// and its arguments, without the asking timeline's world vector, marks and addressee timeline. A WorldId is minted
+/// from each instance's own counter (solver/world.h), so the person's instance and a solving one name a document's
+/// timelines in unrelated forests and no addressee timeline of one is ever the other's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OperationAct {
+    verb: String,
+    document: String,
+    arguments: Vec<String>,
+}
+
+impl OperationAct {
+    /// The identity of `op`, a record `parse` read.
+    pub fn of(op: &str) -> OperationAct {
+        let f: Vec<&str> = op.split('\t').collect();
+        assert!(
+            f.len() >= 5,
+            "an operation's identity was asked of a record parse did not read: {op:?}"
+        );
+        OperationAct {
+            verb: f[0].to_owned(),
+            document: f[1].to_owned(),
+            arguments: f[5..].iter().map(|&a| a.to_owned()).collect(),
+        }
+    }
+}
+
+/// Whether `completion`, a performer's answer in remote_object.c's completion grammar, means the same value in
+/// every instance: a primitive, a symbol or a navigable, which cross by value or by document name. An object's
+/// name is an index into the performing instance's own export table, so it answers nothing in another instance.
+pub fn completion_portable(completion: &str) -> bool {
+    let mut c = completion.chars();
+    matches!(c.next(), Some('.' | '!'))
+        && matches!(
+            c.next(),
+            Some('u' | 'N' | 'b' | 'n' | 's' | 'w' | 'g' | 'W')
+        )
+}
+
 /// An operation handed to a performing instance, which its notices answer under the token.
 pub struct Handed {
     pub asker: InstanceId,
@@ -82,6 +123,8 @@ pub struct Handed {
     pub asker_doc: String,
     pub record: String,
     pub performer: InstanceId,
+    /// Who answers it, the egress decision's answerer; the person's completion is kept in the answer record.
+    pub answerer: Answerer,
     /// The performing timelines that have answered, by world: one timeline answers one question once.
     pub by: Vec<String>,
 }
@@ -89,8 +132,8 @@ pub struct Handed {
 #[derive(Default)]
 pub struct Table {
     handed: BTreeMap<String, Handed>,
-    /// Tokens the performer exhausted: no timeline answers them again, and an asker never re-mints a rendezvous
-    /// id (the engine's counter only climbs), so one is never handed again.
+    /// Tokens the performer exhausted, or the zone answered from its record: no timeline answers them again, and
+    /// an asker never re-mints a rendezvous id (the engine's counter only climbs), so one is never handed again.
     spent: BTreeSet<String>,
 }
 
@@ -135,9 +178,26 @@ impl Table {
         Some(h)
     }
 
-    /// Whether the performer exhausted the operation `token` names.
+    /// Whether the performer exhausted the operation `token` names, or the zone answered it from its record.
     pub fn spent(&self, token: &str) -> bool {
         self.spent.contains(token)
+    }
+
+    /// The operation `token` names, answered from the zone's record and never handed.
+    pub fn serve(&mut self, token: String) {
+        assert!(
+            !self.handed.contains_key(&token),
+            "an operation the zone handed was answered from its record — the session serves only one it has not \
+             handed"
+        );
+        self.spent.insert(token);
+    }
+
+    /// Whether an operation of the person's identical to `op` is handed and not yet exhausted.
+    pub fn person_answering(&self, op: &OperationAct) -> bool {
+        self.handed
+            .values()
+            .any(|h| h.answerer == Answerer::Person && OperationAct::of(&h.record) == *op)
     }
 }
 
@@ -175,6 +235,7 @@ mod tests {
             asker_doc: "d1".to_owned(),
             record: "windowproxy.get\td2\td1:0:3\tm\t-\tlength".to_owned(),
             performer: InstanceId(2),
+            answerer: Answerer::Person,
             by: Vec::new(),
         };
         let mut t = Table::default();
@@ -184,5 +245,22 @@ mod tests {
         t.hand(token.clone(), handed());
         assert!(t.spend(&token).is_some() && !t.holds(&token) && t.spent(&token));
         assert!(t.spend(&token).is_none());
+        let served = Table::token(InstanceId(1), 2);
+        assert!(!t.person_answering(&OperationAct::of(&handed().record)));
+        t.serve(served.clone());
+        assert!(t.spent(&served) && !t.holds(&served));
+    }
+
+    /// An operation's identity is its verb, document and arguments, whatever timeline asked it; only a value that
+    /// means the same in every instance is served from a record.
+    #[test]
+    fn an_operation_is_identified_without_its_timeline() {
+        let a = OperationAct::of("windowproxy.viewportintersection\td2\td1:0:3\tm\t-\td3");
+        let b = OperationAct::of("windowproxy.viewportintersection\td2\td1:4:7\tn\td2:0:1\td3");
+        let c = OperationAct::of("windowproxy.viewportintersection\td2\td1:0:3\tm\t-\td4");
+        assert!(a == b && a != c);
+        assert!(completion_portable(".sMCA1MCAxMDAgNzA=") && completion_portable(".b1"));
+        assert!(!completion_portable(".od2:0:4") && !completion_portable("!od2:0:9"));
+        assert!(!completion_portable("s") && !completion_portable(""));
     }
 }

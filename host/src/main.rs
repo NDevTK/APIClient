@@ -14,6 +14,7 @@
 //! (engine/top_level_facts.mjs's documentRecord composes it), so the native engine build and this host are
 //! seated from one statement of the document and its facts. Fields are tab-separated; bytes cross base64'd.
 
+mod answer_record;
 mod bad_message;
 mod bitmap_font;
 mod chrome;

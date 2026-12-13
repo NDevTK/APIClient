@@ -196,6 +196,8 @@ QJS_EXPORT int qjs_referenced(void);
 QJS_EXPORT void qjs_route(const char *record, const char *sender_origin, const char *due);
 QJS_EXPORT void qjs_world_gone(const char *world);
 QJS_EXPORT void qjs_perform(const char *token, const char *record);
+/* A peer timeline's completion for `req`, or with `world` and `marks` both "-" the zone's answer from its record
+   of the person's identical operation, which commits the asker to no timeline (main.c). */
 QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const char *marks, const char *completion);
 QJS_EXPORT void qjs_host_answers_exhausted(unsigned req);
 
