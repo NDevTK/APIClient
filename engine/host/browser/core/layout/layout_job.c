@@ -965,13 +965,20 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at)
                "a nested drive under a resting job is not the job's innermost drive, or carries no record of its "
                "caller's gap");
 #if APICLIENT_DEV
-        char ask[LAYOUT_QUESTION_ASK_CAP], chain[LAYOUT_QUESTION_CHAIN_CAP];
+        char ask[LAYOUT_QUESTION_ASK_CAP], body[LAYOUT_QUESTION_ASK_CAP], chain[LAYOUT_QUESTION_CHAIN_CAP];
         bool cut = false;
+        size_t b;
 
+        /* The innermost computing stacked body is the step that read without asking: name it ahead of the
+           chain, which the message may cut before reaching it. */
+        for (b = job->n - 1; b > 0 && !(job->stack[b - 1].state == LJ_COMPUTING &&
+                                        lj_is_stacked(job->stack[b - 1].q.kind)); b--) {}
         DFAILF("%s:%d opens a drive inside a resting layout job, and %s would run to completion under it, so the "
-               "step machine owning the job cannot rest there (open: %s). BUILD that caller as an ask that "
-               "answers \"not yet\" to the resting drive", d->file, d->line,
-               layout_question_ask(e->q, ask, sizeof ask), layout_question_chain(8, chain, sizeof chain, &cut));
+               "step machine owning the job cannot rest there (reading body: %s; open: %s). BUILD that caller "
+               "as an ask that answers \"not yet\" to the resting drive", d->file, d->line,
+               layout_question_ask(e->q, ask, sizeof ask),
+               b > 0 ? layout_question_ask(job->stack[b - 1].q, body, sizeof body) : "none, the drive's own reader",
+               layout_question_chain(8, chain, sizeof chain, &cut));
 #else
         /* The release DFAIL, recorded at the caller that opened this drive. */
         apiclient_gap_reach(d->gap, d->gap->message);
