@@ -459,6 +459,7 @@ typedef struct {
     JSEvalCompile *ec;
     const char *src, *name;
     size_t len;
+    uint64_t digest;   /* js_module_text_digest of the source, 0 until a registry question first needed it */
 } JSModSrcCompile;
 
 static void js_modsrc_compile_destroy(JSContext *ctx, void *p)
@@ -471,12 +472,6 @@ static void js_modsrc_compile_destroy(JSContext *ctx, void *p)
     js_free(ctx, c);
 }
 
-/* Compile `src_v` as the module named `name_v`, one stint per entry. ALREADY LOADED is asked before every stint:
-   two flows exploring one page can park on one specifier and both resume with its body, and the module map is
-   the load's memo (16.2.1.11 finishes a load another completed by handing back the existing record), so the
-   record that is published first wins and a parked parse of the same name is dropped. The final stint publishes
-   inside the stint, so nothing interleaves between that check and the publication.
-   0 with *pm the record, JS_STEP_YIELD while the parse is parked in *pcomp, -1 with the exception pending. */
 /* The content digest of the source a module record was compiled from (js_parse_digest_to's FNV-1a 64 over the
    UTF-8 bytes, finalized as the parse finalizes it), read off its body whether or not it is linked yet. */
 static uint64_t js_module_source_digest(const JSModuleDef *m)
@@ -495,39 +490,80 @@ static uint64_t js_module_source_digest(const JSModuleDef *m)
     return b->script_digest;
 }
 
-/* Whether `src_v` is the text record `m` was compiled from. */
-static bool js_module_source_is(JSContext *ctx, const JSModuleDef *m, JSValueConst src_v)
+/* The digest js_module_source_digest reads, folded over `src_v` as the compile would be handed it.
+   Named residual. Not covered: the fold runs over the whole text in one step. Next diff builds: the digest
+   folded where the module map decodes the reply, carried beside the source text. Absence shows as: a step past
+   the work quantum where a large module's source arrives in a world after another world compiled it. */
+static uint64_t js_module_text_digest(JSContext *ctx, JSValueConst src_v)
 {
     size_t len;
     const char *src = JS_ToCStringLen(ctx, &len, src_v);
     uint64_t h = 0xcbf29ce484222325ULL;
 
-    CHECK(src != NULL, "quickjs: OOM reading a module's source text to compare it with its published record");
+    CHECK(src != NULL, "quickjs: OOM reading a module's source text to fold its digest");
     for (size_t i = 0; i < len; i++) { h ^= (uint8_t)src[i]; h *= 0x100000001b3ULL; }
     JS_FreeCString(ctx, src);
-    return (h ? h : 1) == js_module_source_digest(m);
+    return h ? h : 1;
 }
 
+/* A record of the realm's registry compiled under `name` from the text `src_v`, whichever world compiled it, or
+   NULL. A compile is a fact about source bytes, so a world whose fetch answered the same text links the record
+   another world compiled, each world's link and evaluation state riding its own delta (JSModuleEvalState).
+   `*pdigest` caches the text's digest across calls, 0 until it is first needed. */
+static JSModuleDef *js_find_compiled_module(JSContext *ctx, JSAtom name, JSValueConst src_v, uint64_t *pdigest)
+{
+    struct list_head *el;
+
+    list_for_each(el, &ctx->loaded_modules) {
+        JSModuleDef *m = list_entry(el, JSModuleDef, link);
+
+        if (m->module_name != name || m->init_func != NULL)
+            continue;
+        if (*pdigest == 0)
+            *pdigest = js_module_text_digest(ctx, src_v);
+        if (js_module_source_digest(m) == *pdigest)
+            return m;
+    }
+    return NULL;
+}
+
+/* Compile `src_v` as the module named `name_v` for the running world, one stint per entry; the record enters the
+   world's module map. Before every stint two answers are asked that end the compile early. This world's map
+   holding the key (two of its loads parked on one fetch and the other finished first, 16.2.1.11 handing back
+   the existing record) drops the parse for that record. The realm's registry holding a record of this text
+   (another world compiled it) drops the parse for that one. The final stint publishes inside the stint, so
+   nothing interleaves between those questions and the publication.
+   0 with *pm the record, JS_STEP_YIELD while the parse is parked in *pcomp, -1 with the exception pending. */
 static int step_module_source_compile(JSContext *ctx, void **pcomp, JSValueConst src_v, JSValueConst name_v,
                                       JSModuleDef **pm)
 {
     JSModSrcCompile *c = *pcomp;
     JSAtom name_atom = JS_ValueToAtom(ctx, name_v);
+    uint64_t digest = c ? c->digest : 0;
     JSModuleDef *m;
     JSValue func_obj;
 
     if (name_atom == JS_ATOM_NULL)
         return -1;
     m = js_find_loaded_module(ctx, name_atom);
-    JS_FreeAtom(ctx, name_atom);
     if (m) {
-        /* This world's map gained the record while this parse rested: one entry's waiters share one fetch, so
-           they share its text, except where a root module script's own fetch entered the map (solver/engine.c's
-           script_element_park names that fetch's residual). */
-        if (!js_module_source_is(ctx, m, src_v))
+        /* One entry's waiters share one fetch, so they share its text, except where a root module script's own
+           fetch entered the map (solver/engine.c's script_element_park names that fetch's residual). */
+        if (digest == 0)
+            digest = js_module_text_digest(ctx, src_v);
+        if (js_module_source_digest(m) != digest)
             DFAIL("a module source arrived for a key this world's map holds a record of other text under — the "
                   "map's one fetch per entry was bypassed: build the module script element's fetch through the "
                   "module map (solver/engine.c script_element_park's residual)");
+    } else {
+        m = js_find_compiled_module(ctx, name_atom, src_v, &digest);
+        if (m)
+            js_module_map_set(ctx, m);
+    }
+    if (c)
+        c->digest = digest;
+    JS_FreeAtom(ctx, name_atom);
+    if (m) {
         if (c) {
             js_modsrc_compile_destroy(ctx, c);
             *pcomp = NULL;
@@ -543,6 +579,7 @@ static int step_module_source_compile(JSContext *ctx, void **pcomp, JSValueConst
             return -1;
         c->src = JS_ToCStringLen(ctx, &c->len, src_v);
         c->name = JS_ToCString(ctx, name_v);
+        c->digest = digest;
         *pcomp = c;
         if (!c->src || !c->name) {
             js_modsrc_compile_destroy(ctx, c);

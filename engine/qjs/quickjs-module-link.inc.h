@@ -267,6 +267,11 @@ static int js_module_linking_bindings(JSContext *ctx, JSModuleDef *m)
                         goto fail;
                     /* A slot an earlier link wired keeps its cell: the namespace is m2's one object. */
                     var_ref = var_refs[mi->var_idx];
+                    if (var_ref && JS_IsObject(var_ref->value) &&
+                        JS_VALUE_GET_OBJ(var_ref->value) != JS_VALUE_GET_OBJ(val))
+                        DFAIL("a module's namespace import slot holds another namespace than this world's link "
+                              "resolves it to — two worlds' maps answer one of the record's requests with records "
+                              "of different text: build the import bindings per world");
                     if (!var_ref) {
                         var_ref = js_create_module_var(ctx, true);
                         if (!var_ref) {
@@ -292,10 +297,13 @@ static int js_module_linking_bindings(JSContext *ctx, JSModuleDef *m)
                             JS_AtomGetStr(ctx, buf3, sizeof(buf3), res_m->module_name));
                         goto fail;
                     }
-                    DCHECK(var_refs[mi->var_idx] == NULL || var_refs[mi->var_idx] == var_ref,
-                           "a module's import slot is wired to a different cell than this link resolves it to — "
-                           "the exporting module's cells are shared baseline state, so every flow's link "
-                           "resolves one import to one cell");
+                    /* A record is shared by the worlds whose fetches answered its text, and so are the import
+                       slots of its function object; worlds whose maps answer one request with records of one
+                       text resolve each import to one cell. */
+                    if (var_refs[mi->var_idx] != NULL && var_refs[mi->var_idx] != var_ref)
+                        DFAIL("a module's import slot is wired to a different cell than this world's link resolves "
+                              "it to — two worlds' maps answer one of the record's requests with records of "
+                              "different text: build the import bindings per world");
                     if (!var_refs[mi->var_idx]) {
                         JS_REF_COUNT(var_ref)++;
                         var_refs[mi->var_idx] = var_ref;
