@@ -1318,6 +1318,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/seqenumrec", "application/json", "{\"usages\":[\"verify\",\"sign\"]}" },
     /* HTML_FORINREC's record: three members the document enumerates with for-in, deleting one mid-walk. */
     { "https://x.test/api/forinrec", "application/json", "{\"a\":1,\"b\":2,\"c\":3}" },
+    /* HTML_INSLOTREC's record: one member; the document writes another and asks `in` of both. */
+    { "https://x.test/api/inslotrec", "application/json", "{\"a\":1}" },
     /* HTML_LOCHASHSET's record: a member the document assigns to `location.hash`. */
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_LOCHASHBAIL's record: a member the document assigns to `location.hash`. */
@@ -3179,6 +3181,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/portmove.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/forinrec.h"
+#include "fixture/inslotrec.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -4286,6 +4289,7 @@ TF_DOCS[] = {
     { "portmove", HTML_PORTMOVE },
     { "seqenumrec", HTML_SEQENUMREC },
     { "forinrec", HTML_FORINREC },
+    { "inslotrec", HTML_INSLOTREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -35494,6 +35498,27 @@ TF_UNIT void probes_forinrec(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `inslotrec` document (fixture/inslotrec.h): a member the page wrote on a reply record is held in
+   every world, by `in` and by Reflect.has, while an unwritten member's `in` still forks, which is the row's own
+   evidence that it sees both arms where there are two. */
+TF_UNIT void probes_inslotrec(const char *js, Probe *tab, int *n) {
+    const char *s_why = NULL; int s_tt = 1;
+    fold_row(&s_tt, &s_why, !!strstr(js, "\"/api/inslot-set"),
+             "NOT REACHED: there is no /api/inslot-set record, so `in` over the reply record aborted");
+    fold_row(&s_tt, &s_why, param_value_is(js, "/api/inslot-set", "v", "0") &&
+                            param_value_is(js, "/api/inslot-set", "v", "1"),
+             "`'v' in rec` over a member nobody wrote did not fork to both answers, so the row cannot see an arm");
+    fold_row(&s_tt, &s_why, param_value_is(js, "/api/inslot-set", "w", "1") &&
+                            !param_value_is(js, "/api/inslot-set", "w", "0") &&
+                            param_value_is(js, "/api/inslot-set", "r", "1") &&
+                            !param_value_is(js, "/api/inslot-set", "r", "0"),
+             "a member the page wrote on the record was answered absent in some world, by `in` or Reflect.has");
+    const Probe rows[] = {
+        { "inslotrec", s_tt, "/api/inslot-set", SESS_EXPLORE, s_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -42181,6 +42206,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_portmove);
     PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_forinrec);
+    PROBES_DOC(probes_inslotrec);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);

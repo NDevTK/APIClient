@@ -10863,6 +10863,17 @@ JSValue concolic_has_property_hook(JSContext *ctx, JSValueConst obj, JSValueCons
 
     CHECK(concolic_is(obj), "the `in` hook was asked of an object that is not unknown; the engine asks it only of "
                             "a value carrying JS_TAG_CONCOLIC");
+    /* §10.1.7.1 OrdinaryHasProperty steps 1-2: a slot the record holds (a member this flow wrote, or one it
+       materialised) is found by [[GetOwnProperty]] in this flow's world, so the answer is true, not a question. */
+    if (!concolic_is(key)) {
+        JSAtom a = JS_ValueToAtom(ctx, key);
+        int held;
+
+        CHECK(a != JS_ATOM_NULL, "concolic: OOM naming an `in` key");
+        held = concolic_has_own_slot(ctx, obj, a);
+        JS_FreeAtom(ctx, a);
+        if (held) return JS_TRUE;
+    }
     st = concolic_example_state(obj);
     if (st == CONCOLIC_EX_HELD || st == CONCOLIC_EX_DETERMINED) {
         JSValue ex = concolic_example(ctx, obj);
