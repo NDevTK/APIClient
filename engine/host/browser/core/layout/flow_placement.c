@@ -49,8 +49,9 @@ typedef struct {
     FlowRunStart             run_first, run_after;
     /* The top of the line boxes of the run this box starts or follows (flow_placement.h). */
     CssPx                    run_top_first, run_top_after;
-    /* CSS 2.1 §17.4's table box on this table element's wrapper stack. */
-    CssPx                    table_box_top;
+    /* CSS 2.1 §17.4's table box on this table element's wrapper stack; the wrapper of the anonymous table whose
+       run this part opens, on its container's stack. */
+    CssPx                    table_box_top, anon_table_top;
     /* CSS 2.2 §9.5's floats in the context this box establishes, in document order (owned), closed by
        `has_floats`, and the node that search examines next while it is stopped. */
     lxb_dom_element_t      **floats;
@@ -73,7 +74,7 @@ typedef struct {
     bool                     has_anon;
     bool                     has_run_first, has_run_after, has_table_box, has_floats, has_float_scan;
     bool                     has_float_box, has_bfc_entry, has_bfc_frame, has_float_avoid;
-    bool                     has_inline_context, has_inline_scan;
+    bool                     has_inline_context, has_inline_scan, has_anon_table;
     /* box_tree.h's children style ask over this box: the last member it asked, the end once it asked them all. */
     BoxTreeChild             children_style;
     bool                     has_children_style;
@@ -518,6 +519,27 @@ void flow_placement_table_box_record(const lxb_dom_element_t *table, CssPx top)
     e->has_table_box = true;
 }
 
+/* The key of anonymous table `table`: its run's first part, an element (a cell or a proper table child). */
+static const lxb_dom_element_t *fp_anon_table_key(TableRef table)
+{
+    DCHECK(table.element == NULL && table.first != NULL && table.first->type == LXB_DOM_NODE_TYPE_ELEMENT,
+           "an anonymous table's placement was keyed by a table box an element generates, or by a run whose "
+           "first part is not an element");
+    return lxb_dom_interface_element(table.first);
+}
+
+void flow_placement_anon_table_record(TableRef table, CssPx top)
+{
+    FpEntry *e = fp_entry_for_write(fp_anon_table_key(table));
+
+    if (e == NULL) return;
+    DCHECKF(!e->has_anon_table || fp_same_example(e->anon_table_top, top),
+            "an anonymous table was placed at two tops on its container's stack in one job: %g then %g",
+            e->anon_table_top.px, top.px);
+    e->anon_table_top = top;
+    e->has_anon_table = true;
+}
+
 void flow_placement_floats_append(const lxb_dom_element_t *root, lxb_dom_element_t *f)
 {
     FpEntry *e;
@@ -774,6 +796,17 @@ bool flow_placement_table_box_peek(const lxb_dom_element_t *table, CssPx *out)
     e = fp_fact_peek(table);
     if (e == NULL || !e->has_table_box) return false;
     *out = e->table_box_top;
+    return true;
+}
+
+bool flow_placement_anon_table_peek(TableRef table, CssPx *out)
+{
+    const FpEntry *e;
+
+    DCHECK(out != NULL, "an anonymous table's position was asked with nowhere to put it");
+    e = fp_fact_peek(fp_anon_table_key(table));
+    if (e == NULL || !e->has_anon_table) return false;
+    *out = e->anon_table_top;
     return true;
 }
 

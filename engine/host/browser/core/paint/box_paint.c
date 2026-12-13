@@ -1424,7 +1424,7 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
         /* THE RUN'S END, TESTED AT THIS DEPTH AND BEFORE ANYTHING ELSE — core/layout/line_box.c's `lb_child`
            tests it in exactly this position, and the two walks agreeing about where a run stops is the whole
            of what the cursor assert below is able to check. */
-        if (box_tree_child_is_node(member, r->end)) {
+        if (box_tree_child_is_at(member, r->end)) {
             r->past_end = true;
             return true;
         }

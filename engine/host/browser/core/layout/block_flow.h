@@ -236,13 +236,11 @@ lxb_dom_element_t *block_flow_context_root(lxb_dom_element_t *el);
    on its own — what it must not do is delimit on its own, which is the one document with two box trees this
    header keeps warning about. That step is therefore NOT exported: a caller holding it would be holding half
    a delimitation, and the one entry below is the whole of what a box list is.
-   THE NEXT BLOCK-LEVEL BOX STRICTLY AFTER `after`, or NULL when there is none; `after == NULL` starts at the
-   beginning of `el`'s content. Seeding each call with the box the last one returned enumerates §9.2.1.1's
-   block-level boxes in order, and everything strictly between two consecutive answers — plus the range before
-   the first and the one after the last — is one ANONYMOUS BLOCK BOX. `after` is EXCLUSIVE so that the loop
-   cannot stand still, and NULL means the start of the content rather than "no constraint": the two would
-   differ for a container whose very first content position is a block-level box. Each call scans only
-   forward, so the whole enumeration costs one pass over the content however many boxes it yields. */
+   The next block-level box strictly after `after`, as its position node (box_tree.h's box_tree_member_at), or
+   NULL; `after == NULL` starts at the beginning of `el`'s content. Seeding each call with the last answer
+   enumerates §9.2.1.1's block-level boxes in order, and each range between two answers, before the first and
+   after the last, is one anonymous block box. `after` is exclusive so the loop cannot stand still, and each call
+   scans only forward, so the enumeration costs one pass over the content. */
 lxb_dom_node_t *block_flow_next_block_box(lxb_dom_element_t *el, lxb_dom_node_t *after);
 
 

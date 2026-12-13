@@ -2816,7 +2816,7 @@ static bool lb_run_holds_child(lxb_dom_element_t *container, BlockFlowRun run, l
             /* `child` must be strictly after the projected bound (`after` is exclusive). The scan is over the
                container's box-tree sequence, which both are members of; a `->next` scan could step onto a
                `contents` element and out of the list. */
-            for (c = box_tree_next_sibling(container, box_tree_child_of_node(a));
+            for (c = box_tree_next_sibling(container, box_tree_member_at(a));
                  box_tree_child_exists(c) && !box_tree_child_is_node(c, child);
                  c = box_tree_next_sibling(container, c))
                 ;
@@ -2827,7 +2827,7 @@ static bool lb_run_holds_child(lxb_dom_element_t *container, BlockFlowRun run, l
         e = lb_container_child_of(container, run.end);
         if (e != child) {
             /* … and strictly before the other (`end` is exclusive). */
-            for (c = box_tree_child_of_node(child); box_tree_child_exists(c) && !box_tree_child_is_node(c, e);
+            for (c = box_tree_child_of_node(child); box_tree_child_exists(c) && !box_tree_child_is_at(c, e);
                  c = box_tree_next_sibling(container, c))
                 ;
             if (!box_tree_child_exists(c)) return false;

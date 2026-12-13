@@ -53,7 +53,7 @@ InlineRunNext inline_run_walk_next(InlineRunWalk *w, lxb_dom_element_t **parent,
     if (box_tree_child_exists(top->c)) {
         /* The run's end, tested at every depth and first: §9.2.1.1's in-flow block-level box "becomes a sibling
            of those anonymous boxes", so it and everything after it are on a later box of §9.4.1's stack. */
-        if (box_tree_child_is_node(top->c, w->end)) {
+        if (box_tree_child_is_at(top->c, w->end)) {
             w->past_end = true;
             w->done = true;
             return INLINE_RUN_END;

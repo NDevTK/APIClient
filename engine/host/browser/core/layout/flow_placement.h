@@ -29,6 +29,7 @@
 #include "core/css/css_length.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/table_box.h"
 
 /* The record's storage, owned by a layout job. `tab` is a power-of-two table, NULL with `cap` 0 before the
    first entry; `release` frees it and leaves the record empty. */
@@ -139,6 +140,11 @@ bool flow_placement_run_top_peek(const lxb_dom_element_t *container, const lxb_d
    table box's top border edge, keyed by the table element. */
 void flow_placement_table_box_record(const lxb_dom_element_t *table, CssPx top);
 bool flow_placement_table_box_peek(const lxb_dom_element_t *table, CssPx *out);
+
+/* CSS 2.1 §17.2.1's anonymous table `table` on its container's stack: the distance from the container's top
+   content edge to its wrapper box's top border edge, keyed by the run's first part. */
+void flow_placement_anon_table_record(TableRef table, CssPx top);
+bool flow_placement_anon_table_peek(TableRef table, CssPx *out);
 
 /* CSS 2.2 §9.5's floats in the block formatting context `root` establishes, in document order, as
    block_flow_context_floats_ask gathers them; keyed by the context root. The list is appended while the search

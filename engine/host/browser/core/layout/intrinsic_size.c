@@ -1458,6 +1458,20 @@ static bool is_float_in_run(lxb_dom_element_t *f, lxb_dom_node_t *prev, lxb_dom_
    below it. Min-content is a maximum over all of them. A float
    in a run with inline content is the run walk's (`IsFloats`). Anonymous boxes have zero edges ("the margins
    will be 0") and `el`'s style. */
+/* Whether block-level box `brk` of a stack (block_flow.h's position node) is CSS 2.1 §17.2.1's anonymous table,
+   whose contribution is not built: a DFAIL naming it, whose release arm contributes nothing. */
+static bool is_unbuilt_anon_table(lxb_dom_node_t *brk)
+{
+    char nbuf[160];
+
+    if (!box_tree_child_is_table(box_tree_member_at(brk))) return false;
+    DFAILF("%s: an anonymous table's intrinsic contribution to its container. BUILD table_intrinsic_inline_sizes "
+           "over a TableRef (css-tables-3 §3.9.1 \"Computing the table width\")",
+           box_subject_node(brk, nbuf, sizeof nbuf));
+    (void) nbuf;
+    return true;
+}
+
 static IntrinsicInlineSizes is_block_context(lxb_dom_element_t *el)
 {
     lxb_dom_node_t *prev = NULL;
@@ -1499,7 +1513,7 @@ static IntrinsicInlineSizes is_block_context(lxb_dom_element_t *el)
             left = right = css_px(0.0);
         }
         if (brk == NULL) break;
-        {
+        if (!is_unbuilt_anon_table(brk)) {
             lxb_dom_element_t *ch = lxb_dom_interface_element(brk);
 
             if (block_flow_clear_sides(ch, &cl, &cr)) {
@@ -1700,7 +1714,7 @@ static bool is_block_context_steps(lxb_dom_element_t *el, IsHeld *h)
         run.end = brk;
         if (block_flow_run_generates_box(el, run) && !intrinsic_inline_run_sizes_ask(el, run)) return false;
         if (brk == NULL) return true;
-        if (!intrinsic_inline_sizes_ask(lxb_dom_interface_element(brk))) return false;
+        if (!is_unbuilt_anon_table(brk) && !intrinsic_inline_sizes_ask(lxb_dom_interface_element(brk))) return false;
         h->prev = brk;
         layout_job_line_items_spend(1);
     }

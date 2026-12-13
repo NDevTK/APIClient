@@ -1266,8 +1266,9 @@ static BoxTreeChild bf_content_next(lxb_dom_element_t *el, BoxTreeChild n)
     }
 }
 
-/* The next block-level box at or after `at`. `*inline_seen`, when asked, is whether the positions passed on
-   the way hold an inline-level box: they are the run before the returned box. */
+/* The next block-level box at or after `at`, as its position node: an anonymous table's is its run's first
+   part, which box_tree_member_at recovers the member from. `*inline_seen`, when asked, is whether the positions
+   passed on the way hold an inline-level box: they are the run before the returned box. */
 static lxb_dom_node_t *bf_block_box_at(lxb_dom_element_t *el, BoxTreeChild at, bool *inline_seen)
 {
     BoxTreeChild n;
@@ -1286,7 +1287,7 @@ static lxb_dom_node_t *bf_block_box_at(lxb_dom_element_t *el, BoxTreeChild at, b
            the second case in as many words ("becomes a sibling of those anonymous boxes"), and of the first by
            forcing the container "to have only block-level boxes inside it". */
         case BLOCK_FLOW_CHILD_BLOCK:
-            return box_tree_child_node(n);
+            return n.node;
         case BLOCK_FLOW_CHILD_INLINE:
             if (inline_seen != NULL) *inline_seen = true;
             break;
@@ -1334,7 +1335,7 @@ BlockFlowRunStart block_flow_run_start(lxb_dom_element_t *el, BlockFlowRun run)
        what this entry stopped its four callers composing for themselves: §2.5's splice puts the next position
        after a node inside a `contents` element OUTSIDE that element, and `run.after->next` is a position in no
        box's content there. */
-    out.at = box_tree_next_sibling(out.open, box_tree_child_of_node(run.after));
+    out.at = box_tree_next_sibling(out.open, box_tree_member_at(run.after));
     return out;
 }
 
@@ -1380,7 +1381,7 @@ bool block_flow_run_generates_box(lxb_dom_element_t *el, BlockFlowRun run)
        MEASURE the same run agreeing about where it starts. */
     c = block_flow_run_start(el, run).at;
     /* An outside marker is not inline-level content (css-lists-3 §3.5), so it alone generates no box here. */
-    for (; box_tree_child_exists(c) && !box_tree_child_is_node(c, run.end); c = block_flow_run_next(el, c))
+    for (; box_tree_child_exists(c) && !box_tree_child_is_at(c, run.end); c = block_flow_run_next(el, c))
         if (block_flow_child_kind(el, c) == BLOCK_FLOW_CHILD_INLINE) return true;
     return false;
 }
@@ -1389,7 +1390,7 @@ static lxb_dom_node_t *bf_next_block_box(lxb_dom_element_t *el, lxb_dom_node_t *
 {
     DCHECK(el != NULL, "CSS 2.2 §9.2.1.1's box list was enumerated with no container");
     if (after == NULL) return bf_block_box_at(el, box_tree_first_child(el), inline_seen);
-    return bf_block_box_at(el, bf_content_next(el, box_tree_child_of_node(after)), inline_seen);
+    return bf_block_box_at(el, bf_content_next(el, box_tree_member_at(after)), inline_seen);
 }
 
 lxb_dom_node_t *block_flow_next_block_box(lxb_dom_element_t *el, lxb_dom_node_t *after)
@@ -1616,6 +1617,45 @@ static BfBox bf_table_box(lxb_dom_element_t *table)
     b.has_line_box = false;
     b.is_table_wrapper = false;
     return b;
+}
+
+/* CSS 2.1 §17.4's wrapper box of §17.2.1's anonymous table `t` on its container `el`'s stack. An anonymous box's
+   non-inherited properties are their initial values (CSS 2 §9.2.1.1), so its margins are zero and its `clear`
+   is `none`; it establishes a block formatting context, so nothing collapses through it, and with no caption its
+   height is the table box's border edge (§17.5.3 "Table height algorithms"). False ("not yet") when a question
+   beneath was deferred. */
+static bool bf_anon_table_box_ask(lxb_dom_element_t *el, TableRef t, BfBox *b)
+{
+    lxb_dom_element_t **v = NULL;
+    size_t n, i;
+    CssPx h;
+    char nbuf[160];
+
+    n = table_box_captions(t, &v);
+    free(v);
+    if (n != 0)
+        DFAILF("%s: an anonymous table's run holds a caption. BUILD its wrapper's stack over a TableRef (CSS 2.1 "
+               "§17.4.1 \"Caption position and alignment\"), as bf_wrapper_boxes lists an element's",
+               box_subject_node(t.first, nbuf, sizeof nbuf));
+    /* CSS 2.2 §9.5: "The border box of a table … must not overlap the margin box of any floats in the same block
+       formatting context". */
+    if (!block_flow_context_floats_ask(el, &v, &n)) return false;
+    for (i = 0; i < n && !block_flow_node_precedes(lxb_dom_interface_node(v[i]), t.first); i++) {}
+    free(v);
+    if (i != 0)
+        DFAILF("%s: an anonymous table follows a float in its block formatting context. BUILD its placement "
+               "beside the floats over a TableRef, as bf_avoidance_ask places a table element's",
+               box_subject_node(t.first, nbuf, sizeof nbuf));
+    if (!used_value_border_edge_ask(table_ref_element(t), true, &h)) return false;
+    b->top = bf_run_of(css_px(0.0));
+    b->bottom = bf_run_of(css_px(0.0));
+    b->collapse_through = false;
+    b->content_h = h;
+    b->border_h = h;
+    b->baseline = css_px(0.0);
+    b->has_line_box = false;
+    b->is_table_wrapper = true;
+    return true;
 }
 
 /* The stack walk's loop state: the enumeration's place (`prev`, `brk`, `at_run`, and `wi` on a wrapper's
@@ -1914,6 +1954,12 @@ static bool bf_top_run_before_walk_ask(lxb_dom_element_t *ce, BfRun *out, bool *
             BfRun inner = bf_run_empty();
 
             if (k != BLOCK_FLOW_CHILD_BLOCK) continue;
+            /* An anonymous table's wrapper has zero margins and establishes a block formatting context (CSS 2.1
+               §17.4 "Tables in the visual formatting model"), so the run ends at its top edge. */
+            if (box_tree_child_is_table(c)) {
+                *known = true;
+                return true;
+            }
             DCHECK(box_tree_child_node(c)->type == LXB_DOM_NODE_TYPE_ELEMENT,
                    "an in-flow block-level child of a block container with no inline formatting context is not an "
                    "element, so an anonymous block box stands where no inline content is");
@@ -2460,6 +2506,11 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
         CssPx clear_top = css_px(0.0), avoid_top = css_px(0.0), avoid_h = css_px(0.0);
         BfClear pre = { false, false, css_px(0.0) };
         BfRun pre_top = bf_run_empty();
+        /* The break's member: §17.2.1's anonymous table has no element of its own. */
+        BoxTreeChild bm =
+            !wrapper && !w.at_run && w.brk != NULL ? box_tree_member_at(w.brk) : box_tree_child_of_node(NULL);
+        bool is_anon_table = box_tree_child_is_table(bm);
+        TableRef anon_table = { NULL, NULL, NULL };
 
         anon_run.after = w.prev;
         anon_run.end = w.brk;
@@ -2524,6 +2575,12 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
                 return bf_walk_stage(body, el, &w, &out);   /* "not yet": deferred, or the fill rested */
             b = bf_anon_box(el, anon_run, pass);
             w.at_run = false;
+        } else if (is_anon_table) {
+            anon_table = table_ref_of_member(el, bm);
+            if (!bf_anon_table_box_ask(el, anon_table, &b)) return bf_walk_stage(body, el, &w, &out);
+            w.prev = w.brk;
+            w.brk = bf_next_block_box(el, w.prev, &w.run_inline);
+            w.at_run = true;
         } else if (w.brk != NULL) {
             ce = lxb_dom_interface_element(w.brk);
             if (held &&
@@ -2665,7 +2722,8 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
         if (ce != NULL) flow_placement_record(ce, w.pos);
         /* On a wrapper's stack the NULL entry is the table box, the table element's other box. */
         if (wrapper && ce == NULL) flow_placement_table_box_record(el, w.pos);
-        if (ce == NULL && !wrapper && pass == BF_BASELINE_NONE) bf_anon_record(el, anon_run, w.pos, b.border_h);
+        if (is_anon_table) flow_placement_anon_table_record(anon_table, w.pos);
+        else if (ce == NULL && !wrapper && pass == BF_BASELINE_NONE) bf_anon_record(el, anon_run, w.pos, b.border_h);
         /* CSS 2.2 §10.8.1's "LAST line box in the normal flow", TAKEN OFF THE SAME `pos` THE PLACEMENT ABOVE
            JUST USED. §9.4.1 lays the boxes out "one after the other, vertically, beginning at the top of a
            containing block", so the last of them to hold a line box holds THE last line box — which is why
@@ -2711,7 +2769,8 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
                    "the 'line-height' and 'vertical-align' properties\" wants the identical number for an "
                    "atomic inline (\"The baseline of an 'inline-table' is the baseline of the first row of the "
                    "table\"), so ONE component answers both and neither reader derives it",
-                   box_subject(ce, nbuf, sizeof nbuf));
+                   is_anon_table ? box_subject_node(anon_table.first, nbuf, sizeof nbuf)
+                                 : box_subject(ce, nbuf, sizeof nbuf));
         if (pass != BF_BASELINE_NONE && b.has_line_box &&
             !(pass == BF_BASELINE_FIRST && out.has_line_box)) {
             CssPx inner = ce != NULL ? bf_content_top_from_border_edge(ce) : css_px(0.0);
@@ -3620,7 +3679,7 @@ static lxb_dom_node_t *bf_static_run_after(lxb_dom_element_t *cb, lxb_dom_node_t
         DCHECK(box != NULL,
                "CSS 2.2 §9.2.1.1's content order reached a node with no BOX parent, so §9.2's box generation "
                "cannot be asked about it");
-        if (block_flow_child_kind(box, n) == BLOCK_FLOW_CHILD_BLOCK) last = box_tree_child_node(n);
+        if (block_flow_child_kind(box, n) == BLOCK_FLOW_CHILD_BLOCK) last = n.node;
     }
     return last;
 }

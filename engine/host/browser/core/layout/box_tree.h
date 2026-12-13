@@ -65,6 +65,13 @@ static inline bool box_tree_child_is_node(BoxTreeChild c, const lxb_dom_node_t *
     return c.node == n && !box_tree_child_is_generated(c);
 }
 
+/* Is `c` the member position node `n` names (`box_tree_member_at`)? A run bound or a placed box is recorded as
+   a node, and an anonymous table's node is its run's first part, which is no member of the same sequence. */
+static inline bool box_tree_child_is_at(BoxTreeChild c, const lxb_dom_node_t *n)
+{
+    return c.node == n && (c.kind == BOX_TREE_NODE || c.kind == BOX_TREE_TABLE);
+}
+
 static inline bool box_tree_child_same(BoxTreeChild a, BoxTreeChild b)
 {
     return a.node == b.node && a.kind == b.kind;
