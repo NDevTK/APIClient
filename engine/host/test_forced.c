@@ -2985,6 +2985,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flexautomargin.h"
 #include "fixture/tablerows.h"
 #include "fixture/anontable.h"
+#include "fixture/numberform.h"
 #include "fixture/flexabspseudo.h"
 #include "fixture/uichrome.h"
 #include "fixture/uichromeedit.h"
@@ -4096,6 +4097,7 @@ TF_DOCS[] = {
     { "flexautomargin", HTML_FLEXAUTOMARGIN },
     { "tablerows", HTML_TABLEROWS },
     { "anontable", HTML_ANONTABLE },
+    { "numberform", HTML_NUMBERFORM },
     { "flexabspseudo", HTML_FLEXABSPSEUDO },
     { "uichrome", HTML_UICHROME },
     { "uichromeedit", HTML_UICHROMEEDIT },
@@ -27605,6 +27607,36 @@ TF_UNIT void probes_flexabspseudo(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `numberform` document (fixture/numberform.h): each box's border box in the viewport, WxH@X_Y,
+   and four values read back; Chrome for Testing 155.0.8059.84 gives every value they expect. */
+TF_UNIT void probes_numberform(const char *js, Probe *tab, int *n) {
+    static const struct { const char *key, *want, *why; } ROWS[] = {
+        { "a", "20x10.015625@0_0", "Chrome: a `style` attribute's 10.015625px height is not laid out exactly" },
+        { "b", "20x123.453125@0_10.015625",
+          "Chrome: a 123.456789px height is not the 1/64 px floor of the declared double" },
+        { "c", "1234567.5x1@0_133.46875", "Chrome: a 1234567.5px width is not laid out at its declared value" },
+        { "s", "20x10.015625@0_134.46875", "Chrome: a style rule's 10.015625px height is not laid out exactly" },
+        { "f", "20x10.015625@0_144.484375", "Chrome: a lone math function's specified value lost digits" },
+        { "g", "20x10@0_174.515625", "Chrome: the `gap` shorthand's row-gap lost digits" },
+        { "sa", "10.0156px", "Chrome: a specified length does not read back in six significant digits" },
+        { "sf", "calc(10.0156px)", "Chrome: a math function's specified value does not read back in six digits" },
+        { "ss", "10.0156px", "Chrome: a style rule's length does not read back in six significant digits" },
+        { "sg", "10.0156px", "Chrome: a shorthand's longhand does not read back in six significant digits" },
+        { "ca", "10.0156px", "Chrome: a resolved height does not read back in six significant digits" },
+    };
+    const char *nf_why = NULL; int nf_tt = !!strstr(js, "\"/api/numberform\"");
+    unsigned i;
+
+    fold_row(&nf_tt, &nf_why, nf_tt,
+             "NOT REACHED: there is no /api/numberform record at all, so the document aborted before its fetch");
+    for (i = 0; i < COUNTOF(ROWS); i++)
+        fold_row(&nf_tt, &nf_why, param_value_is(js, "/api/numberform", ROWS[i].key, ROWS[i].want), ROWS[i].why);
+    const Probe rows[] = {
+        { "number-form", nf_tt, "/api/numberform", SESS_EXPLORE, nf_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `absstatic` document (fixture/absstatic.h): each box's border box and offset, WxH@X_Y;
    Chrome for Testing 155.0.8059.84 gives every value they expect. */
 TF_UNIT void probes_absstatic(const char *js, Probe *tab, int *n) {
@@ -42689,6 +42721,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_flexautomargin);
     PROBES_DOC(probes_tablerows);
     PROBES_DOC(probes_anontable);
+    PROBES_DOC(probes_numberform);
     PROBES_DOC(probes_flexabspseudo);
     PROBES_DOC(probes_uichrome);
     PROBES_DOC(probes_uichromeedit);
