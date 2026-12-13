@@ -601,7 +601,6 @@ impl Ssl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssl::bytestring::Cbs;
     use crate::ssl::client_hello::ext;
     use crate::ssl::extensions::{K_NUM_EXTENSIONS, tls_extension_find};
     use crate::ssl::key_share::SslKeyShare;
@@ -611,7 +610,6 @@ mod tests {
         SSL_DEFAULT_SESSION_AUTH_TIMEOUT, SSL_DEFAULT_SESSION_PSK_DHE_TIMEOUT,
     };
     use crate::ssl::ssl_transcript::SslTranscript;
-    use crate::ssl::test_vector;
     use crate::ssl::tls_record::{
         SSL_AD_DECODE_ERROR, SSL_AD_DECRYPT_ERROR, SSL_AD_ILLEGAL_PARAMETER,
         SSL_AD_UNEXPECTED_MESSAGE, SSL_AD_UNSUPPORTED_EXTENSION,
@@ -622,6 +620,7 @@ mod tests {
         traffic_key, verify_data,
     };
     use crate::ssl::tls13_enc::{Direction, tls13_rotate_traffic_key, tls13_set_traffic_key};
+    use crate::ssl::{ParsedClientHello, test_vector};
     use rsa::BoxedUint;
     use sha2::Digest as _;
 
@@ -656,29 +655,11 @@ mod tests {
         Box::new(rand_core::UnwrapErr(getrandom::SysRng))
     }
 
-    /// Extension (type, body) pairs of a ClientHello message.
-    fn hello_extensions(message: &[u8]) -> Vec<(u16, Vec<u8>)> {
-        let mut c = Cbs::new(&message[4..]);
-        c.get_bytes(2 + 32).unwrap();
-        c.get_u8_length_prefixed().unwrap();
-        c.get_u16_length_prefixed().unwrap();
-        c.get_u8_length_prefixed().unwrap();
-        let mut exts = c.get_u16_length_prefixed().unwrap();
-        let mut out = vec![];
-        while !exts.is_empty() {
-            out.push((
-                exts.get_u16().unwrap(),
-                exts.get_u16_length_prefixed().unwrap().data().to_vec(),
-            ));
-        }
-        out
-    }
-
     /// RFC 8448 §3's ClientHello as this client's first hello, with the RFC's x25519 private key.
     fn rfc_hello() -> ClientHello {
         let message = rfc("client_hello");
         let mut extensions_sent = 0;
-        for (t, _) in hello_extensions(&message) {
+        for (t, _) in ParsedClientHello::new(&message).extensions {
             if let Some(i) = tls_extension_find(t) {
                 extensions_sent |= 1 << i;
             }
@@ -1088,7 +1069,10 @@ mod tests {
         let ch2 = out[6 + 5..].to_vec();
         assert_eq!(out.len(), 6 + 5 + ch2.len());
         assert_eq!(ch1[4..4 + 2 + 32 + 1 + 32], ch2[4..4 + 2 + 32 + 1 + 32]);
-        let (e1, e2) = (hello_extensions(&ch1), hello_extensions(&ch2));
+        let (e1, e2) = (
+            ParsedClientHello::new(&ch1).extensions,
+            ParsedClientHello::new(&ch2).extensions,
+        );
         let types = |e: &[(u16, Vec<u8>)]| {
             e.iter()
                 .map(|x| x.0)

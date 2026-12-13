@@ -721,38 +721,11 @@ impl ClientHello {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ssl::ParsedClientHello;
     use crate::ssl::ssl_config::NextProto;
 
     fn rng() -> rand_core::UnwrapErr<getrandom::SysRng> {
         rand_core::UnwrapErr(getrandom::SysRng)
-    }
-
-    /// Extension (type, body) pairs in order, read back from `message` under RFC 8446 §4.1.2's layout.
-    fn extensions(message: &[u8]) -> (Vec<u16>, Vec<(u16, Vec<u8>)>) {
-        let be = |b: &[u8]| u16::from_be_bytes([b[0], b[1]]);
-        assert_eq!(message[0], 1);
-        let len = (usize::from(message[1]) << 16)
-            | (usize::from(message[2]) << 8)
-            | usize::from(message[3]);
-        let body = &message[4..];
-        assert_eq!(body.len(), len);
-        let mut o = 2 + 32;
-        o += 1 + usize::from(body[o]);
-        let n = usize::from(be(&body[o..]));
-        let suites = body[o + 2..o + 2 + n].chunks(2).map(be).collect();
-        o += 2 + n;
-        assert_eq!(&body[o..o + 2], [1, 0]);
-        o += 2;
-        let total = usize::from(be(&body[o..]));
-        o += 2;
-        assert_eq!(o + total, body.len());
-        let mut out = Vec::new();
-        while o < body.len() {
-            let (t, l) = (be(&body[o..]), usize::from(be(&body[o + 2..])));
-            out.push((t, body[o + 4..o + 4 + l].to_vec()));
-            o += 4 + l;
-        }
-        (suites, out)
     }
 
     fn is_grease(v: u16) -> bool {
@@ -772,7 +745,11 @@ mod tests {
             &mut || crate::ssl::TEST_NOW,
         )
         .expect("the test's hello fits");
-        let (suites, exts) = extensions(&h.message);
+        let ParsedClientHello {
+            cipher_suites: suites,
+            extensions: exts,
+            ..
+        } = ParsedClientHello::new(&h.message);
         assert!(is_grease(suites[0]));
         assert_eq!(suites.len(), 16);
         assert!(is_grease(exts[0].0) && exts[0].1.is_empty());
@@ -887,7 +864,7 @@ mod tests {
         let (h, reads) = hello_at(&session, &SslContextConfig::chrome(), 1010);
         assert_eq!(reads, 2, "the session's validity, then its ticket's age");
         assert_eq!(h.pre_shared_keys, std::slice::from_ref(&session));
-        let (_, exts) = extensions(&h.message);
+        let exts = ParsedClientHello::new(&h.message).extensions;
         let (ty, body) = exts.last().unwrap();
         assert_eq!(*ty, ext::PRE_SHARED_KEY);
         let mut c = Cbb::new();
@@ -983,7 +960,11 @@ mod tests {
             &mut || crate::ssl::TEST_NOW,
         )
         .expect("the test's hello fits");
-        let (suites, exts) = extensions(&h.message);
+        let ParsedClientHello {
+            cipher_suites: suites,
+            extensions: exts,
+            ..
+        } = ParsedClientHello::new(&h.message);
         assert!(
             !exts
                 .iter()
@@ -1003,7 +984,7 @@ mod tests {
             &mut || crate::ssl::TEST_NOW,
         )
         .expect("the test's hello fits");
-        let (_, exts) = extensions(&h.message);
+        let exts = ParsedClientHello::new(&h.message).extensions;
         assert!(!exts.iter().any(|e| e.0 == ext::APPLICATION_SETTINGS));
         let ech = &exts
             .iter()

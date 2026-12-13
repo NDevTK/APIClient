@@ -48,3 +48,91 @@ pub(crate) fn test_vector(file: &str, name: &str) -> Vec<u8> {
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
         .collect()
 }
+
+/// A ClientHello handshake message read back field by field, for tests of what the client sent: RFC 8446
+/// §4 Handshake Protocol's header, §4.1.2 Client Hello's fields and §4.2 Extensions' list. Panics unless the
+/// message parses whole.
+#[cfg(test)]
+pub(crate) struct ParsedClientHello {
+    pub session_id: Vec<u8>,
+    pub cipher_suites: Vec<u16>,
+    /// (extension_type, extension_data) pairs in the order sent.
+    pub extensions: Vec<(u16, Vec<u8>)>,
+}
+
+#[cfg(test)]
+impl ParsedClientHello {
+    pub(crate) fn new(message: &[u8]) -> Self {
+        let mut m = bytestring::Cbs::new(message);
+        assert_eq!(m.get_u8(), Some(1), "msg_type is client_hello");
+        let mut body = m.get_u24_length_prefixed().expect("the length");
+        assert!(m.is_empty(), "one handshake message");
+        assert_eq!(body.get_u16(), Some(0x0303), "legacy_version");
+        body.get_bytes(32).expect("random");
+        let session_id = body.get_u8_length_prefixed().expect("legacy_session_id");
+        let mut suites = body.get_u16_length_prefixed().expect("cipher_suites");
+        let mut cipher_suites = vec![];
+        while let Some(suite) = suites.get_u16() {
+            cipher_suites.push(suite);
+        }
+        assert!(suites.is_empty(), "cipher_suites holds whole suites");
+        let compression = body.get_u8_length_prefixed().map(|c| c.data());
+        assert_eq!(compression, Some(&[0u8][..]), "legacy_compression_methods");
+        let mut list = body.get_u16_length_prefixed().expect("extensions");
+        assert!(body.is_empty(), "nothing follows the extensions");
+        let mut extensions = vec![];
+        while !list.is_empty() {
+            let t = list.get_u16().expect("extension_type");
+            let data = list.get_u16_length_prefixed().expect("extension_data");
+            extensions.push((t, data.data().to_vec()));
+        }
+        Self {
+            session_id: session_id.data().to_vec(),
+            cipher_suites,
+            extensions,
+        }
+    }
+
+    /// The data of the extension of type `t`, or None when the hello does not carry one. An extension
+    /// block holds at most one of each type.
+    pub(crate) fn extension(&self, t: u16) -> Option<&[u8]> {
+        let mut found = self.extensions.iter().filter(|(e, _)| *e == t);
+        let first = found.next();
+        assert!(found.next().is_none(), "extension {t:#06x} is sent once");
+        first.map(|(_, data)| data.as_slice())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An extension is found through the list's structure: renegotiation_info's type planted in the random,
+    /// the session ID and another extension's data is not an extension, so the hello without it reads None.
+    #[test]
+    fn parsed_client_hello_reads_the_list() {
+        let hello = |extensions: &[u8]| {
+            let mut body = vec![3, 3, 0xff, 0x01, 0, 4];
+            body.extend([0; 28]);
+            body.extend([2, 0xff, 0x01, 0, 2, 0x13, 0x01, 1, 0]);
+            body.extend((extensions.len() as u16).to_be_bytes());
+            body.extend(extensions);
+            let mut message = vec![1, 0];
+            message.extend((body.len() as u16).to_be_bytes());
+            message.extend(body);
+            ParsedClientHello::new(&message)
+        };
+        let without = hello(&[0, 23, 0, 2, 0xff, 0x01]);
+        assert_eq!(
+            (
+                without.session_id.as_slice(),
+                without.cipher_suites.as_slice()
+            ),
+            (&[0xff, 0x01][..], &[0x1301][..])
+        );
+        assert_eq!(without.extension(0xff01), None);
+        assert_eq!(without.extension(23), Some(&[0xff, 0x01][..]));
+        let with = hello(&[0, 23, 0, 2, 0xff, 0x01, 0xff, 0x01, 0, 1, 0]);
+        assert_eq!(with.extension(0xff01), Some(&[0][..]));
+    }
+}

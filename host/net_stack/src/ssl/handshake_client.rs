@@ -932,10 +932,10 @@ mod tls12_tests {
     use crate::ssl::ssl_config::SslConfig;
     use crate::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
     use crate::ssl::t1_enc::tls1_prf;
-    use crate::ssl::test_vector;
     use crate::ssl::tls_record::{
         SSL_AD_CERTIFICATE_UNKNOWN, SSL_AD_NO_RENEGOTIATION, SSL_AD_UNSUPPORTED_EXTENSION,
     };
+    use crate::ssl::{ParsedClientHello, test_vector};
     use rand_core::CryptoRng;
     use rsa::BoxedUint;
     use x25519_dalek::{PublicKey, StaticSecret};
@@ -1438,12 +1438,10 @@ mod tls12_tests {
             .expect("the test's hello fits")
         };
         let ticket_of = |message: &[u8]| {
-            let i = message
-                .windows(4)
-                .position(|w| w[..2] == [0, 35])
-                .expect("session_ticket is sent");
-            let len = usize::from(u16::from_be_bytes([message[i + 2], message[i + 3]]));
-            message[i + 4..i + 4 + len].to_vec()
+            ParsedClientHello::new(message)
+                .extension(35)
+                .expect("session_ticket is sent")
+                .to_vec()
         };
         let h = offered(cached_session(0xc02f, true, &[], b"the ticket"));
         assert_eq!(ticket_of(&h.message), b"the ticket");
@@ -1831,18 +1829,12 @@ mod tls12_tests {
     #[test]
     fn renegotiation_client_hello() {
         let (mut p, mut server) = established(&[(23, &[]), (0xff01, &[0])]);
-        let hello = renegotiation_hello(&mut p, &mut server);
-        assert_eq!(hello[38], 0, "an empty session ID");
-        let ext_body = |t: u16| {
-            let i = hello
-                .windows(2)
-                .position(|w| w == t.to_be_bytes())
-                .map(|i| i + 4);
-            i.map(|i| hello[i..i + usize::from(hello[i - 1])].to_vec())
-        };
+        let hello = ParsedClientHello::new(&renegotiation_hello(&mut p, &mut server));
+        assert!(hello.session_id.is_empty(), "an empty session ID");
+        assert_eq!(hello.extension(16), None, "no ALPN");
         let mut binding = vec![12];
         binding.extend(&p.verify_data.0);
-        assert_eq!(ext_body(0xff01), Some(binding));
+        assert_eq!(hello.extension(0xff01), Some(binding.as_slice()));
         assert_eq!(p.ssl.total_renegotiations(), 1);
     }
 
