@@ -155,7 +155,7 @@ A fork would replace the parser's model, the path builder, the chain verifier an
   - verify_name_match.cc 448
   - certificate_policies.cc 401
   - merkle_tree.cc 399
-- This is the same choice the stack made for TLS (net3 design §2: port the code Chrome runs, cite each site).
+- This is the same choice the stack made for TLS (docs/net-stack-design.md §2: port the code Chrome runs, cite each site).
 - The DER reader is the stack's Cbs (bytestring.rs), already shaped as CBS.
 - Signature verification reuses ssl_privkey's PeerKey verifiers, whose primitives G3's vectors cover.
 
@@ -191,7 +191,7 @@ Each step is a residual at the verifier's entry until built. The entry DFAILs (d
 ### The verify result is returned to the zone on the Reply and cached there
 - The result is cert_status, the net error, the verified chain, public_key_hashes, ct compliance and the stapled OCSP result.
 - The cache is Chrome's CachingCertVerifier, keyed by RequestParams: chain, hostname, flags, OCSP, SCTs.
-- The cache is zone state, so a cache hit is a zone decision recorded with the flow, as the session cache is (net3 design §4).
+- The cache is zone state, so a cache hit is a zone decision recorded with the flow, as the session cache is (docs/net-stack-design.md §3).
 
 ### AIA fetching is a send the zone decides
 - When the path builder asks CertIssuerSourceAia for a URL, the process suspends verification. The handshake is already waiting on CertificateVerify, so this costs no new state machine.
