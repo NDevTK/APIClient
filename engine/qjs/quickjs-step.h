@@ -1601,12 +1601,12 @@ JS_EXTERN bool step_fork_pending(const JSStepHdr *h);
  * snapshot is taken there), or 0 once *pres is 0 or 1.
  *
  * Consumers: the array-callback walk, the find machine, the sort's order question, InstanceofOperator's step 3.a,
- * and quickjs.c's js_tobool_ask_def, which the consume machine (`done`, some/every/find, a set operation's `has`)
- * and the iterator helpers (`done`, filter) call for a truth they need in C. Named residual. Not covered: `done`
- * in the for-of protocol tail, the async-from-sync wrapper and the Promise combinators, and a Proxy trap's
+ * and quickjs.c's js_tobool_ask_def, which the consume machine (`done`, some/every/find, a set operation's `has`),
+ * the iterator helpers (`done`, filter) and the for-of protocol tail (`done`) call for a truth they need in C.
+ * Named residual. Not covered: the async-from-sync wrapper and the Promise combinators, and a Proxy trap's
  * internal-method booleans; each aborts at JS_ToBool in dev and takes `true` in release. Next diff: those
- * sequences call the asker too (CONT_FOROF_UNPACK first needs a step machine's delivery). How its absence shows:
- * `for (const x of it)` over an iterator whose `done` is unknown aborts where `[...it]` forks two worlds. */
+ * sequences call the asker too. How its absence shows: `for await (const x of syncIt)` over an iterator whose
+ * `done` is unknown aborts where `for (const x of syncIt)` forks two worlds. */
 JS_EXTERN int step_tobool_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, const char *op, int *pres);
 
 /* ToString AS A REQUEST — the coercion nearly every Web IDL argument actually is. `DOMString type`,

@@ -23244,14 +23244,17 @@ typedef struct JSAsyncPost {
                                   hand-written iterator can make an accessor or a Proxy, and js_forof_deliver ran
                                   them from C — the most common unpack there is. */
 /* The for-of / iterator-next tail between its `done` and `value` reads: `res` is the iterator result being
-   unpacked, `rfof` the enum_rec's offset from sp (FOU_FOROF, cleared on the done path), `ph` which read is in
-   flight (1 `done`, 2 `value`), and `mode` (FOU_*) where the pair lands. Terminal: the pair goes on the operand
-   stack of the frame that issued it (do_forof_unpack_step), whose own arm carries the enum record. */
+   unpacked, `rfof` the enum_rec's offset from sp (FOU_FOROF, cleared on the done path), `ph` which request is in
+   flight (1 `done`, 2 `value`, 3 the ToBoolean of an unknown `done`, held in `ask`), and `mode` (FOU_*) where the
+   pair lands. Terminal: the pair goes on the operand stack of the frame that issued it (do_forof_unpack_step),
+   whose own arm carries the enum record. */
 #define JS_FOROF_UNPACK_FIELDS(F)                                                                              \
     F(OWN_VAL, JSValue, res)                                                                                   \
     F(POD, int, rfof)                                                                                          \
     F(POD, uint8_t, ph)                                                                                        \
-    F(POD, uint8_t, mode)
+    F(POD, uint8_t, mode)                                                                                      \
+    F(OWN_LIST, ask_n, ask)           /* ph 3's call [this, the realm's ToBoolean asker, `done`] */            \
+    F(POD, int, ask_n)
 CONT_RECORD_DEFINE(JSForOfUnpack, js_forof_unpack, JS_FOROF_UNPACK_FIELDS)
 enum { FOU_FOROF = 0,      /* OP_for_of_next: value at sp[0], done at sp[1]; a done result closes the enum_rec */
        FOU_VALUE_DONE,     /* OP_iterator_get_value_done: value REPLACES sp[-1], done at sp[0]; nothing closes */
@@ -32995,6 +32998,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         sp += cfirst1 - cargc1;
                         JUMP(exception);
                     }
+                    if (sk0 == CONT_FOROF_UNPACK) {
+                        /* the for-of tail's ToBoolean ask threw: the tail ends its step as a throwing read does */
+                        DCHECK(souter0 != NULL && h->orig_cfirst == 0 && h->orig_cargc == 0,
+                               "the for-of tail's ToBoolean ask threw with operands on the frame or no record");
+                        h->outer = NULL; h->outer_kind = CONT_NONE;
+                        tramp_step_abrupt_free(ctx, stt);
+                        ret_val = JS_EXCEPTION; ir.cont_st = souter0;
+                        JUMP(do_forof_unpack_step);
+                    }
                     if (sk0 == CONT_ITER_CONSUME || sk0 == CONT_ITER_HELPER
                         || sk0 == CONT_ITER_CLOSE_CALL || sk0 == CONT_ASYNC_FROM_SYNC
                         || sk0 == CONT_PROMISE_ALL) {
@@ -33240,6 +33252,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         ir.tramp_consume_acquired = r;
                         ret_val = JS_UNDEFINED;
                         JUMP(do_consume_deliver_iterator);
+                    }
+                    if (souter_kind == CONT_FOROF_UNPACK) {
+                        /* the machine WAS the realm's ToBoolean asker, called from the for-of tail's own buffer
+                           (an inner machine), so there are no operands to drop. */
+                        DCHECK(souter != NULL && cfirst == 0 && cargc == 0,
+                               "the for-of tail's ToBoolean ask completed with operands on the frame or no record");
+                        ret_val = r; ir.cont_st = souter;
+                        JUMP(do_forof_unpack_step);
                     }
                     if (souter_kind == CONT_ITER_CONSUME || souter_kind == CONT_ITER_HELPER
                         || souter_kind == CONT_ITER_CLOSE_CALL
@@ -34466,10 +34486,48 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
 
         do_forof_unpack_step:
-            /* ret_val = whichever read just answered; the phase says which. */
+            /* ret_val = whichever request just answered; the phase says which. */
             {
                 JSForOfUnpack *fu = (JSForOfUnpack *)ir.cont_st;
                 JSValue *slot = (fu->mode == FOU_VALUE_DONE) ? sp - 1 : sp;
+                if (fu->ph == 3) {
+                    /* the asker answered: its Boolean, or the throw that ends the step like a throwing read */
+                    free_arg_list(ctx, fu->ask, fu->ask_n);
+                    fu->ask = NULL; fu->ask_n = 0;
+                    fu->ph = 1;
+                    if (unlikely(JS_IsException(ret_val))) {
+                        if (fu->mode == FOU_FOROF) { JS_FreeValue(ctx, sp[fu->rfof]); sp[fu->rfof] = JS_UNDEFINED; }
+                        ir.cont_st = NULL;
+                        js_forof_unpack_free(ctx, fu);
+                        JUMP(exception);
+                    }
+                } else if (fu->ph == 1 && js_value_is_concolic(ret_val)) {
+                    /* §7.4.4 IteratorComplete's ToBoolean of an unknown `done`: the realm's asker forks the flow
+                       and is called from this record's own buffer, so no operand is pushed on the loop's frame. */
+                    DCHECK(JS_IsObject(ctx->tobool_ask), "a realm with no ToBoolean asker ran a for-of tail — "
+                                                         "JS_AddIntrinsicBaseObjects makes it for every realm");
+                    DCHECK(fu->ask == NULL, "the for-of tail asked a second ToBoolean with one in flight");
+                    fu->ask = js_malloc(ctx, 3 * sizeof(JSValue));
+                    if (unlikely(!fu->ask)) {
+                        JS_FreeValue(ctx, ret_val);
+                        if (fu->mode == FOU_FOROF) { JS_FreeValue(ctx, sp[fu->rfof]); sp[fu->rfof] = JS_UNDEFINED; }
+                        ir.cont_st = NULL;
+                        js_forof_unpack_free(ctx, fu);
+                        JS_ThrowOutOfMemory(ctx);
+                        JUMP(exception);
+                    }
+                    fu->ask[0] = JS_UNDEFINED;
+                    fu->ask[1] = js_dup(ctx->tobool_ask);
+                    fu->ask[2] = ret_val;
+                    fu->ask_n = 3;
+                    fu->ph = 3;
+                    ret_val = JS_UNDEFINED;
+                    ir.cont_st = NULL;
+                    ir.call_argv = (JSValueConst *)&fu->ask[2]; ir.call_argc = 1;
+                    ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.cd_outer = fu; ir.cd_outer_kind = CONT_FOROF_UNPACK;
+                    JUMP(do_cont_dispatch);
+                }
                 if (fu->ph == 1) {
                     if (!JS_ToBoolFree(ctx, ret_val)) { fu->ph = 2; JUMP(do_forof_unpack_read); }
                     if (fu->mode == FOU_FOROF) { JS_FreeValue(ctx, sp[fu->rfof]); sp[fu->rfof] = JS_UNDEFINED; }
@@ -34480,9 +34538,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 ret_val = JS_UNDEFINED;
                 ir.cont_st = NULL;
-                JS_FreeValue(ctx, fu->res);
                 sp += (fu->mode == FOU_VALUE_DONE) ? 1 : 2;
-                js_free_rt(rt, fu);
+                js_forof_unpack_free(ctx, fu);
             }
             BREAK;
 
@@ -46706,8 +46763,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    already stepped), which is what clearing the slot says, and the throw propagates. */
                 JSForOfUnpack *fu = gouter;
                 if (fu->mode == FOU_FOROF) { JS_FreeValue(ctx, sp[fu->rfof]); sp[fu->rfof] = JS_UNDEFINED; }
-                JS_FreeValue(ctx, fu->res);
-                js_free_rt(rt, fu);
+                js_forof_unpack_free(ctx, fu);
                 JUMP(exception);
             }
             if (gouter && gk2 == CONT_PROMISE_ALL_GET) {
