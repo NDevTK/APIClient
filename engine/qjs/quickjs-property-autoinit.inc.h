@@ -24,10 +24,6 @@ static JSAutoInitFunc *const js_autoinit_func_table[] = {
     JS_InstantiateFunctionListItem2, /* JS_AUTOINIT_ID_PROP */
 };
 
-/* Set across a realization (JS_AutoInitProperty): what it allocates is as old as its holder, so its births retire
-   no running flow's work (js_flow_birth_retire). */
-static _Thread_local int g_flow_realize_depth;
-
 /* warning: 'prs' is reallocated after it */
 static int JS_AutoInitProperty(JSContext *ctx, JSObject *p, JSAtom prop,
                                JSProperty *pr, JSShapeProperty *prs)

@@ -2576,8 +2576,9 @@ JS_EXTERN void JS_FlowResidencyBegin(void);
 JS_EXTERN void JS_FlowResidencyEnd(void);
 JS_EXTERN int JS_FlowResidencyOpen(void);
 /* A realization the embedder makes: an object as old as its holder, which the first flow to ask materializes for
-   every member (core/dom/node.c's node wrapper). Its births retire no running flow's work, as a lazy intrinsic's
-   do (JS_AutoInitProperty), since which flow asked first is no fact of any path. Brackets nest. */
+   every member (core/dom/node.c's node wrapper). Its births retire no running flow's work and its creations take no
+   creation ordinal, as a lazy intrinsic's do (JS_AutoInitProperty), since which flow asked first is no fact of any
+   path. Brackets nest. */
 JS_EXTERN void JS_FlowRealizeBegin(void);
 JS_EXTERN void JS_FlowRealizeEnd(void);
 /* An analysis span (core/timing/thread_work.h's): while one is open a JS object's birth retires no share of the

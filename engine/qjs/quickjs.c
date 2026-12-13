@@ -4605,6 +4605,12 @@ static uint32_t js_concolic_none_mint_ordinal(JSContext *ctx) { return 0; }
 #define JS_CONCOLIC_NONE_ENTRY(m) .m = js_concolic_none_##m,
 static _Thread_local JSConcolicHooks g_concolic = { JS_CONCOLIC_ASKED_OF_ANY_VALUE(JS_CONCOLIC_NONE_ENTRY) };
 
+/* Set across a realization (JS_AutoInitProperty, and a host's JS_FlowRealizeBegin bracket such as a node's wrapper):
+   what it allocates is as old as its holder and shared by every timeline that reads the holder, so its births retire
+   no running flow's work (js_flow_birth_retire) and its creations draw no flow's creation ordinal
+   (js_mint_creation_ord). */
+static _Thread_local int g_flow_realize_depth;
+
 /* The ordinal half of a page-created value's name, asked in one place for every carrier (`func`, `regexp`,
    `object`, `array`, `cfunc` and `tail`'s `creation_ord`), so no second site can mint without the assert below; a host
    hook answering 0 would silently unname every value made after it. The abort names no call site: the failure
@@ -4617,10 +4623,12 @@ static uint32_t js_mint_creation_ord(JSContext *ctx)
 {
     uint32_t ord;
 
-    /* A compile stint's creations are held for every world that reaches the bytes, so they draw no world's
-       counter and have no creation name: a world that takes a held parse would otherwise mint one ordinal fewer
-       than the world that compiled it, and name every later value it makes apart from its recording. */
-    if (JS_FlowInCompileStint()) return 0;
+    /* A compile stint's creations are held for every world that reaches the bytes, and a realization's for every
+       timeline that reads its holder, so neither draws a world's counter or has a creation name: the first timeline
+       to read a lazy slot or a node realizes it for all, and a later one (a replay among them) would otherwise mint
+       one ordinal fewer than the one that realized it, and name every later value it makes apart from its
+       recording. */
+    if (JS_FlowInCompileStint() || g_flow_realize_depth != 0) return 0;
     ord = g_concolic.mint_ordinal(ctx);
 
     DCHECK(g_concolic.mint_ordinal == js_concolic_none_mint_ordinal || ord != 0,
