@@ -1,125 +1,322 @@
-//! Runs apiclient-net-stack's Ssl over a TCP connection to a local TLS server for testing/tls_server_oracle.mjs:
-//! Chrome's ClientHello for `host`, the handshake, one HTTP/1.1 request written as soon as the connection may
-//! write (before the server's Finished under False Start), and the reply read to the peer's close. It prints one
-//! JSON line: what the handshake negotiated, the session the zone would keep, the NSS key log line of the
-//! master secret (TLS 1.2) for the server's own to be compared with, and the reply's first line; or the error.
-//! With `resume`, a second connection offers the first one's last session for the zone's cache, and prints its
-//! own line. The oracle's chains are test chains no root trusts, so the driver answers the verifier's question
-//! itself, valid, and prints how often it was asked ("verifies"; a resumption asks again).
+//! Runs apiclient-net-stack's SSLClientSocketImpl over a TCP connection to a local TLS server for
+//! testing/tls_server_oracle.mjs. Connect sends Chrome's ClientHello for `host`, runs the handshake, and has
+//! CertVerifyProcBuiltin verify the server's chain against the Chrome Root Store plus the oracle's root, given
+//! as an additional trust anchor as an enterprise policy adds one. One HTTP/1.1 request is written as soon as
+//! Connect completes (before the server's Finished under False Start), and the reply is read to the peer's
+//! close. It prints one JSON line: GetSSLInfo's version, suite, group, signature algorithm, handshake type and
+//! cert status; the negotiated protocol; whether the connection False Started; the sessions the zone's cache
+//! would keep; the NSS key log line of the master secret (TLS 1.2), for the server's own to be compared with;
+//! and the reply's first line. On failure it prints the net error and the operation that answered it. With
+//! `resume`, a second connection offers the first one's last session, and prints its own line.
 //!
-//!   tls_client <port> <host> [resume]
+//!   tls_client <port> <host> <root.der> [resume]
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::cell::RefCell;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use apiclient_net_stack::base::net_errors::*;
+use apiclient_net_stack::base::time::Time;
+use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
+use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
+use apiclient_net_stack::cert::crl_set::CrlSet;
+use apiclient_net_stack::cert::ct_policy_enforcer::DefaultCtPolicyEnforcer;
+use apiclient_net_stack::cert::do_nothing_ct_verifier::DoNothingCtVerifier;
+use apiclient_net_stack::cert::ev_root_ca_metadata::EvRootCaMetadata;
+use apiclient_net_stack::cert::internal::system_trust_store::create_chrome_only_system_trust_store;
+use apiclient_net_stack::cert::internal::trust_store_chrome::TrustStoreChrome;
+use apiclient_net_stack::cert::x509_util::default_parse_certificate_options;
+use apiclient_net_stack::pki::cert_errors::CertErrors;
+use apiclient_net_stack::pki::parsed_certificate::ParsedCertificate;
+use apiclient_net_stack::socket::ssl_client_socket_impl::{
+    Completions, ConnectionInputs, SslClientContext, SslClientSocketImpl,
+};
+use apiclient_net_stack::socket::stream_socket::StreamSocket;
 use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
-use apiclient_net_stack::ssl::client_hello::{Platform, client_hello};
-use apiclient_net_stack::ssl::handshake::CertVerifyResult;
+use apiclient_net_stack::ssl::client_hello::Platform;
 use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
-use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
+use apiclient_net_stack::ssl::ssl_connection_status_flags::{
+    SslVersion, ssl_connection_status_to_cipher_suite, ssl_connection_status_to_version,
+};
+use apiclient_net_stack::ssl::ssl_info::HandshakeType;
 use apiclient_net_stack::ssl::ssl_session::SslSession;
-use apiclient_net_stack::ssl::tls_record::SslError;
+
+/// How long the server may stay silent while the client waits on it.
+const SERVER_SILENCE: Duration = Duration::from_secs(10);
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Hands the socket's bytes to `ssl` until `step` answers something other than a want-read.
-fn pump<T>(
-    sock: &mut TcpStream,
-    ssl: &mut Ssl,
-    mut step: impl FnMut(&mut Ssl) -> Result<Option<T>, SslError>,
-) -> Result<T, SslError> {
-    loop {
-        let r = step(ssl);
-        sock.write_all(&ssl.take_output())
-            .expect("the socket writes");
-        if let Some(v) = r? {
-            return Ok(v);
+/// What the transport saw on the wire: the start of the first write (the ClientHello record, whose random the
+/// key log line names), and whether bytes were read since the client last wrote. A write closes the read gate
+/// and only the owner's readiness wait opens it, so the server's answer to a flight is read only once the
+/// socket is waiting on it, never by a read the socket makes on its own after the flight (DoPeek).
+struct Wire {
+    hello_prefix: Vec<u8>,
+    read_since_write: bool,
+    gate_open: bool,
+}
+
+/// The client's random: bytes 11 to 43 of the first record, after the record header (5), the handshake
+/// header (4) and legacy_version (2).
+const CLIENT_RANDOM: std::ops::Range<usize> = 11..43;
+
+/// A StreamSocket over a TCP connection, as the network process runs one over the zone's: reads never block
+/// (ERR_IO_PENDING until the owner sees the socket readable), and writes complete at once.
+struct TcpTransport {
+    sock: TcpStream,
+    wire: Rc<RefCell<Wire>>,
+    disconnected: bool,
+}
+
+/// MapSystemError (net_errors_posix.cc) for the failures a peer's close produces; any other is the driver's
+/// own failure.
+fn map_system_error(e: std::io::Error) -> NetError {
+    match e.kind() {
+        ErrorKind::ConnectionReset | ErrorKind::BrokenPipe => ERR_CONNECTION_RESET,
+        _ => panic!("the socket failed: {e}"),
+    }
+}
+
+impl StreamSocket for TcpTransport {
+    fn read_if_ready(&mut self, buf: &mut [u8]) -> NetError {
+        if !self.wire.borrow().gate_open {
+            return ERR_IO_PENDING;
         }
-        let mut buf = [0u8; 16384];
-        let n = sock.read(&mut buf).expect("the socket reads");
-        assert!(n > 0, "the server closed the connection without an alert");
-        ssl.provide_input(&buf[..n]);
+        self.sock
+            .set_nonblocking(true)
+            .expect("the socket's mode is set");
+        let result = self.sock.read(buf);
+        self.sock
+            .set_nonblocking(false)
+            .expect("the socket's mode is set");
+        match result {
+            Ok(n) => {
+                if n > 0 {
+                    self.wire.borrow_mut().read_since_write = true;
+                }
+                n as NetError
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => ERR_IO_PENDING,
+            Err(e) => map_system_error(e),
+        }
+    }
+
+    fn write(&mut self, buf: &[u8]) -> NetError {
+        if let Err(e) = self.sock.write_all(buf) {
+            return map_system_error(e);
+        }
+        let mut wire = self.wire.borrow_mut();
+        let room = CLIENT_RANDOM.end.saturating_sub(wire.hello_prefix.len());
+        wire.hello_prefix.extend(&buf[..room.min(buf.len())]);
+        wire.read_since_write = false;
+        wire.gate_open = false;
+        buf.len() as NetError
+    }
+
+    fn disconnect(&mut self) {
+        self.disconnected = true;
+        self.sock.shutdown(Shutdown::Both).ok();
+    }
+
+    fn is_connected(&self) -> bool {
+        !self.disconnected
+    }
+
+    fn is_connected_and_idle(&self) -> bool {
+        if self.disconnected {
+            return false;
+        }
+        self.sock
+            .set_nonblocking(true)
+            .expect("the socket's mode is set");
+        let idle = matches!(self.sock.peek(&mut [0]), Err(e) if e.kind() == ErrorKind::WouldBlock);
+        self.sock
+            .set_nonblocking(false)
+            .expect("the socket's mode is set");
+        idle
+    }
+}
+
+/// The owner's loop for one pending operation: the socket's posted tasks first, else a wait until the
+/// transport is readable, the read gate opened and the readiness signalled, until `pick` finds the
+/// operation's completion.
+fn run_until(
+    socket: &mut SslClientSocketImpl,
+    waiter: &TcpStream,
+    wire: &RefCell<Wire>,
+    pick: fn(&Completions) -> Option<NetError>,
+) -> NetError {
+    loop {
+        let completions = if socket.has_posted_tasks() {
+            socket.run_posted_tasks()
+        } else {
+            match waiter.peek(&mut [0]) {
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    panic!("the server sent nothing for {SERVER_SILENCE:?}")
+                }
+                Err(e) => panic!("the socket failed: {e}"),
+            }
+            wire.borrow_mut().gate_open = true;
+            socket.on_transport_read_ready(OK)
+        };
+        if let Some(rv) = pick(&completions) {
+            return rv;
+        }
+    }
+}
+
+/// The verifier a profile with the oracle's root added would have: the Chrome Root Store, and `root` as an
+/// additional trust anchor. CT and the CRLSet are not configured (docs/net-stack-design.md §4 step 8).
+fn context(root: &[u8]) -> SslClientContext {
+    let mut errors = CertErrors::new();
+    let anchor = ParsedCertificate::create(
+        Arc::from(root),
+        &default_parse_certificate_options(),
+        &mut errors,
+    )
+    .expect("the oracle's root parses");
+    SslClientContext {
+        config: SslContextConfig::chrome(),
+        platform: Platform {
+            aes_hardware: has_aes_hardware(),
+        },
+        cert_verifier: Rc::new(CertVerifyProcBuiltin::new(
+            CrlSet::empty_crl_set_for_testing(),
+            Box::new(DoNothingCtVerifier),
+            Rc::new(DefaultCtPolicyEnforcer),
+            create_chrome_only_system_trust_store(TrustStoreChrome::new()),
+            &InstanceParams {
+                additional_trust_anchors: vec![anchor],
+                ..InstanceParams::default()
+            },
+            EvRootCaMetadata::compiled(),
+        )),
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     assert!(
-        args.len() == 2 || (args.len() == 3 && args[2] == "resume"),
-        "usage: tls_client <port> <host> [resume]"
+        args.len() == 3 || (args.len() == 4 && args[3] == "resume"),
+        "usage: tls_client <port> <host> <root.der> [resume]"
     );
     let port: u16 = args[0].parse().expect("a port");
-    let mut sessions = connect(port, &args[1], None);
-    if args.len() == 3 {
-        connect(port, &args[1], sessions.pop());
+    let root = std::fs::read(&args[2]).expect("the root's DER is readable");
+    let context = context(&root);
+    let mut sessions = connect(&context, port, &args[1], None);
+    if args.len() == 4 {
+        connect(&context, port, &args[1], sessions.pop());
     }
 }
 
+fn now() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("the clock is after 1970")
+}
+
 /// One connection offering `session`; prints its line and returns the sessions it made for the cache.
-fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession> {
-    let context = SslContextConfig::chrome();
-    let mut config = SslConfig::https();
-    config.session = session;
-    let platform = Platform {
-        aes_hardware: has_aes_hardware(),
-    };
-    let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-    // This driver answers the stack's clock reads from the system clock, as the zone answers them in the host.
-    let mut clock = Box::new(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("the clock is after 1970")
-            .as_secs()
-    });
-    let hello = client_hello(host, &context, &config, platform, &mut rng, &mut *clock)
-        .expect("the host's hello fits its prefixes");
-    let client_random = hello.client_random;
-    let mut ssl =
-        Ssl::connect_with_hello(host, context, config, platform, hello, Box::new(rng), clock);
-    let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("the server accepts");
-    sock.set_read_timeout(Some(Duration::from_secs(10)))
+fn connect(
+    context: &SslClientContext,
+    port: u16,
+    host: &str,
+    session: Option<SslSession>,
+) -> Vec<SslSession> {
+    let sock = TcpStream::connect(("127.0.0.1", port)).expect("the server accepts");
+    sock.set_read_timeout(Some(SERVER_SILENCE))
         .expect("a timeout is set");
+    let waiter = sock.try_clone().expect("the socket clones");
+    let wire = Rc::new(RefCell::new(Wire {
+        hello_prefix: Vec::new(),
+        read_since_write: false,
+        gate_open: true,
+    }));
+    let mut config = SslConfig::https();
+    config.session = session.clone();
+    // This driver answers the stack's clock reads from the system clock, as the zone answers them in the host.
+    let inputs = ConnectionInputs {
+        rng: Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+        current_time: Box::new(|| now().as_secs()),
+        verify_time: Time::from_milliseconds_since_unix_epoch(now().as_millis() as i64),
+        network_time: None,
+    };
+    let transport = TcpTransport {
+        sock,
+        wire: wire.clone(),
+        disconnected: false,
+    };
+    let mut socket =
+        SslClientSocketImpl::new(context, Box::new(transport), host, config, 0, inputs);
 
     let mut new_sessions = Vec::new();
-    let mut verifies = 0;
-    let mut result = || -> Result<String, SslError> {
-        pump(&mut sock, &mut ssl, |ssl| {
-            loop {
-                match ssl.do_handshake()? {
-                    HandshakeStatus::WantRead => return Ok(None),
-                    HandshakeStatus::WantCertificateVerify => {
-                        ssl.set_certificate_verify_result(CertVerifyResult::Ok);
-                        verifies += 1;
-                    }
-                    status => return Ok(Some(status)),
-                }
-            }
-        })?;
-        let false_start = ssl.in_false_start();
-        ssl.write(
-            format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes(),
-        )?;
+    let mut run = || -> Result<String, (&'static str, NetError)> {
+        let mut rv = socket.connect();
+        if rv == ERR_IO_PENDING {
+            rv = run_until(&mut socket, &waiter, &wire, |c| c.connect);
+        }
+        if rv != OK {
+            return Err(("connect", rv));
+        }
+        let info = socket
+            .get_ssl_info()
+            .expect("a connected socket verified its chain");
+        let version = ssl_connection_status_to_version(info.connection_status);
+        // In a full TLS 1.2 handshake the server's Finished follows the client's, so Connect completing with
+        // nothing read since the client's flight is False Start (ssl_client_socket_unittest's TestFalseStart
+        // blocks that read the same way).
+        let false_start = version == SslVersion::Tls1_2
+            && info.handshake_type == HandshakeType::Full
+            && !wire.borrow().read_since_write;
+        let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+        let mut rv = socket.write(request.as_bytes());
+        if rv == ERR_IO_PENDING {
+            rv = run_until(&mut socket, &waiter, &wire, |c| c.write);
+        }
+        if rv < 0 {
+            return Err(("write", rv));
+        }
+        assert_eq!(
+            rv as usize,
+            request.len(),
+            "a write takes the whole request"
+        );
         let mut reply = Vec::new();
         loop {
-            match pump(&mut sock, &mut ssl, |ssl| {
-                Ok(match ssl.read()? {
-                    ReadStatus::WantRead => None,
-                    status => Some(status),
-                })
-            })? {
-                ReadStatus::Data(d) => reply.extend(d),
-                ReadStatus::CloseNotify => break,
-                ReadStatus::WantClientCertificate => {
-                    return Ok("{\"result\":\"client certificate requested\"}".into());
+            let mut buf = [0u8; 4096];
+            let rv = socket.read_if_ready(&mut buf);
+            if rv == ERR_IO_PENDING {
+                let rv = run_until(&mut socket, &waiter, &wire, |c| c.read);
+                if rv != OK {
+                    return Err(("read", rv));
                 }
-                ReadStatus::WantRead => unreachable!("pump reads until data"),
+                continue;
             }
+            if rv < 0 {
+                return Err(("read", rv));
+            }
+            if rv == 0 {
+                break;
+            }
+            reply.extend_from_slice(&buf[..rv as usize]);
         }
-        new_sessions = ssl.take_new_sessions();
-        let session = ssl.session().expect("the handshake established a session");
+        new_sessions = socket.take_new_sessions();
+        let reused = info.handshake_type == HandshakeType::Resume;
+        // The session this connection established, as the zone would store it: a new one, else the resumed one.
+        let established = new_sessions.last().or(session.as_ref().filter(|_| reused));
+        let keylog = match established {
+            Some(s) if version == SslVersion::Tls1_2 => format!(
+                "CLIENT_RANDOM {} {}",
+                hex(&wire.borrow().hello_prefix[CLIENT_RANDOM]),
+                hex(&s.secret)
+            ),
+            _ => String::new(),
+        };
         let first_line = String::from_utf8_lossy(&reply)
             .lines()
             .next()
@@ -127,43 +324,43 @@ fn connect(port: u16, host: &str, session: Option<SslSession>) -> Vec<SslSession
             .to_owned();
         Ok(format!(
             concat!(
-                "{{\"result\":\"ok\",\"version\":\"{:#06x}\",\"cipher\":\"{:#06x}\",\"group\":{},",
-                "\"sigalg\":\"{:#06x}\",\"alpn\":\"{}\",\"ems\":{},\"false_start\":{},",
-                "\"session_id_len\":{},\"ticket_len\":{},\"ocsp_len\":{},\"sct\":{},",
-                "\"new_sessions\":{},\"reused\":{},\"verifies\":{},\"renegotiations\":{},\"certs\":{},\"keylog\":\"CLIENT_RANDOM {} {}\",",
-                "\"reply\":{:?}}}"
+                "{{\"result\":\"ok\",\"version\":\"{}\",\"cipher\":\"{:#06x}\",\"group\":{},",
+                "\"sigalg\":\"{:#06x}\",\"alpn\":\"{}\",\"false_start\":{},\"reused\":{},",
+                "\"cert_status\":{},\"known_root\":{},\"verified_chain\":{},",
+                "\"new_sessions\":{},\"ems\":{},\"session_id_len\":{},\"ticket_len\":{},\"ocsp_len\":{},",
+                "\"sct\":{},\"keylog\":\"{}\",\"reply\":{:?}}}"
             ),
-            session.ssl_version,
-            session.cipher,
-            session.group_id,
-            session.peer_signature_algorithm,
-            String::from_utf8_lossy(ssl.alpn_selected()),
-            session.extended_master_secret,
+            match version {
+                SslVersion::Tls1_2 => "0x0303",
+                SslVersion::Tls1_3 => "0x0304",
+                v => unreachable!("{v:?} is not a version this client negotiates"),
+            },
+            ssl_connection_status_to_cipher_suite(info.connection_status),
+            info.key_exchange_group,
+            info.peer_signature_algorithm,
+            socket
+                .negotiated_protocol()
+                .map_or(String::new(), |p| String::from_utf8_lossy(p.wire())
+                    .into_owned()),
             false_start,
-            session.session_id.len(),
-            session.ticket.len(),
-            session.ocsp_response.as_ref().map_or(0, Vec::len),
-            session.signed_cert_timestamp_list.is_some(),
+            reused,
+            info.cert_status,
+            info.is_issued_by_known_root,
+            info.cert.as_ref().map_or(0, |c| c.cert_buffers().len()),
             new_sessions.len(),
-            ssl.session_reused(),
-            verifies,
-            ssl.total_renegotiations(),
-            session.certs.len(),
-            hex(&client_random),
-            hex(&session.secret),
+            established.is_some_and(|s| s.extended_master_secret),
+            established.map_or(0, |s| s.session_id.len()),
+            established.map_or(0, |s| s.ticket.len()),
+            established.map_or(0, |s| s.ocsp_response.as_ref().map_or(0, Vec::len)),
+            established.is_some_and(|s| s.signed_cert_timestamp_list.is_some()),
+            keylog,
             first_line,
         ))
     };
-    let result = result();
-    match result {
+    match run() {
         Ok(line) => println!("{line}"),
-        Err(e) => {
-            sock.write_all(&ssl.take_output()).ok();
-            println!(
-                "{{\"result\":\"error\",\"reason\":\"{:?}\",\"alert\":{}}}",
-                e.reason,
-                e.alert.map_or("null".into(), |a| a.to_string())
-            );
+        Err((at, net_error)) => {
+            println!("{{\"result\":\"error\",\"at\":\"{at}\",\"net_error\":{net_error}}}")
         }
     }
     new_sessions

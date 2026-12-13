@@ -5,9 +5,9 @@
 //! operation's callback is returned as Completions for the owner to run, and a task Chrome posts (DoPeek, the
 //! adapter's CallOnReadReady) waits for the owner's `run_posted_tasks`.
 //!
-//! Named residual. Not covered: Read with a retained buffer (callers use ReadIfReady), GetSSLInfo,
-//! ExportKeyingMaterial and the NetLog; in VerifyCert and HandleVerifyResult the TransportSecurityState's static
-//! key pins (CheckPublicKeyPins) and ShouldSSLErrorsBeFatal, allowed_bad_certs, the SCT auditing report and the
+//! Named residual. Not covered: Read with a retained buffer (callers use ReadIfReady), ExportKeyingMaterial
+//! and the NetLog; in VerifyCert and HandleVerifyResult the TransportSecurityState's static key pins
+//! (CheckPublicKeyPins) and ShouldSSLErrorsBeFatal, allowed_bad_certs, the SCT auditing report and the
 //! CertVerifier's cache. Next diff: the network process's sends through this socket over the zone's
 //! connection, with the zone's TransportSecurityState. Absence shows as a chain with no key of its host's
 //! static pin set completing where Chrome refuses it with ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN.
@@ -25,7 +25,13 @@ use crate::cert::x509_certificate::X509Certificate;
 use crate::ssl::client_hello::Platform;
 use crate::ssl::handshake::CertVerifyResult as SslVerifyResult;
 use crate::ssl::openssl_ssl_util::{ACCESS_DENIED, map_openssl_error_with_details};
-use crate::ssl::ssl_config::{NextProto, SslConfig, SslContextConfig, TLS1_2_VERSION};
+use crate::ssl::ssl_config::{
+    NextProto, SslConfig, SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION,
+};
+use crate::ssl::ssl_connection_status_flags::{
+    SslVersion, ssl_connection_status_set_cipher_suite, ssl_connection_status_set_version,
+};
+use crate::ssl::ssl_info::{HandshakeType, SslInfo};
 use crate::ssl::ssl_lib::{CurrentTimeCb, HandshakeStatus, ReadStatus, Ssl, WriteStatus};
 use crate::ssl::ssl_session::SslSession;
 use crate::ssl::tls_record::{Reason, SSL_AD_HANDSHAKE_FAILURE, SslError};
@@ -93,6 +99,16 @@ enum SslRead {
     X509Lookup,
     Pending,
     Failed(SslError),
+}
+
+/// GetNetSSLVersion (openssl_ssl_util.cc): SSL_version as connection_status records it. This client
+/// negotiates only TLS 1.2 and 1.3.
+fn get_net_ssl_version(ssl: &Ssl) -> SslVersion {
+    match ssl.version() {
+        TLS1_2_VERSION => SslVersion::Tls1_2,
+        TLS1_3_VERSION => SslVersion::Tls1_3,
+        v => unreachable!("{v:#06x} is not a version this client negotiates"),
+    }
 }
 
 /// OpenSSLPutNetError: a transport's failure as the error queue holds it.
@@ -246,6 +262,42 @@ impl SslClientSocketImpl {
     /// The verifier's result for the server's chain, once asked.
     pub fn server_cert_verify_result(&self) -> &CertVerifyResult {
         &self.server_cert_verify_result
+    }
+
+    /// GetSSLInfo: what the connection established, once its chain was verified; None before. Version,
+    /// suite, group and signature algorithm are SSL_get_session's, so a False Start reports the handshake's
+    /// own session.
+    pub fn get_ssl_info(&self) -> Option<SslInfo> {
+        let server_cert = self.server_cert.as_ref()?;
+        let result = &self.server_cert_verify_result;
+        let ssl = self
+            .ssl
+            .as_ref()
+            .expect("a verified chain came through the Ssl");
+        let session = ssl
+            .session()
+            .expect("a handshake that reached the verifier has a session");
+        let mut connection_status = 0;
+        ssl_connection_status_set_cipher_suite(session.cipher, &mut connection_status);
+        ssl_connection_status_set_version(get_net_ssl_version(ssl), &mut connection_status);
+        Some(SslInfo {
+            cert: result.verified_cert.clone(),
+            unverified_cert: Some(server_cert.clone()),
+            cert_status: result.cert_status,
+            is_issued_by_known_root: result.is_issued_by_known_root,
+            public_key_hashes: result.public_key_hashes.clone(),
+            signed_certificate_timestamps: result.scts.clone(),
+            ct_policy_compliance: result.policy_compliance,
+            crs_root_id: result.crs_root_id,
+            key_exchange_group: session.group_id,
+            peer_signature_algorithm: session.peer_signature_algorithm,
+            connection_status,
+            handshake_type: if ssl.session_reused() {
+                HandshakeType::Resume
+            } else {
+                HandshakeType::Full
+            },
+        })
     }
 
     /// The resumable sessions made since the last call, which NewSessionCallback hands to the zone's

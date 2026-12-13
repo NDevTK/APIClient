@@ -204,9 +204,22 @@ impl Ssl {
         &self.s3.alpn_selected
     }
 
-    /// The session the completed handshake established (SSL_get_session).
+    /// SSL_get_session: once the initial handshake completed, the session it (or the latest renegotiation)
+    /// established; before that the handshake's own (ssl_handshake_session: the session being negotiated, else
+    /// the one offered), which a False Start reports.
     pub fn session(&self) -> Option<&SslSession> {
-        self.s3.established_session.as_ref()
+        if let Some(established) = &self.s3.established_session {
+            return Some(established);
+        }
+        let hs = self.hs.as_ref()?;
+        hs.new_session.as_ref().or(hs.session.as_ref())
+    }
+
+    /// SSL_version: the negotiated version, TLS 1.2 before one is negotiated.
+    pub fn version(&self) -> u16 {
+        self.s3
+            .version()
+            .unwrap_or(super::ssl_config::TLS1_2_VERSION)
     }
 
     /// The session whose chain waits on the verifier: its certs, ocsp_response and signed_cert_timestamp_list

@@ -1,19 +1,18 @@
-// apiclient-net-stack's TLS client (testing/native/tls_client.rs) against a real server: node's tls (OpenSSL), one
-// server per row, limited to the suite, group, signature algorithm and options the row names. Each Chrome TLS 1.2
-// suite gets a row with a certificate of the key type it authenticates with. A row compares what the client
-// reports with what the server saw: the version and suite, the master secret (the client's NSS key log line
-// against the server's own), the ALPN protocol, extended_master_secret, the NewSessionTicket, a stapled OCSP
-// response, False Start where can_false_start allows it, and the HTTP reply read through the connection. Refusal
-// rows name the reason and alert BoringSSL gives for the same server. Certificates are made with the openssl CLI.
-// Refusals a conforming OpenSSL server never provokes (a downgrade sentinel, a P-521 leaf, which OpenSSL does not
-// select for a client without secp521r1) are handshake_client.rs's unit tests. TLS 1.3 rows resume a session by
-// its PSK, whose binders OpenSSL checks before it resumes; their key log lines are not compared, since the client
-// prints its resumption secret.
+// apiclient-net-stack's TLS socket (testing/native/tls_client.rs) against node's tls (OpenSSL): one server per row,
+// limited to the suite, group, signature algorithm and options the row names, each Chrome TLS 1.2 suite with a
+// leaf of the key type it authenticates with. Every leaf comes from the oracle's root, which the client's verifier
+// holds as an additional trust anchor; a leaf from an unknown root and one for another name are the verifier's
+// negative controls. A row compares the client's report with what the server saw: version, suite, the master
+// secret (key log lines), ALPN, extended_master_secret, the ticket, a stapled OCSP response, False Start where
+// can_false_start allows it, and the reply. Refusal rows name the net error Chrome's socket gives and the
+// operation that gave it. Refusals a conforming OpenSSL server never provokes (a downgrade sentinel, a P-521 leaf)
+// are handshake_client.rs's unit tests. TLS 1.3 rows resume by PSK, whose binders OpenSSL checks; their key log
+// lines are not compared, since the client prints its resumption secret.
 //
 //   node testing/tls_server_oracle.mjs [--client <tls_client binary>]
 "use strict";
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createServer } from 'node:tls';
@@ -30,13 +29,28 @@ if (!client) {
 }
 
 const work = mkdtempSync(join(tmpdir(), 'tls-oracle-'));
-// A self-signed leaf: `keyArgs` for `openssl req -newkey`, and the keyUsage extension if any.
-const cert = (name, keyArgs, keyUsage) => {
+const openssl = (...argv) => execFileSync('openssl', argv, { stdio: 'ignore' });
+// A root CA. The client trusts the oracle's root, whose DER it reads from ROOT_DER, and not the other.
+const root = (name) => {
   const key = join(work, name + '.key'), crt = join(work, name + '.crt');
-  const ext = ['-addext', 'subjectAltName=DNS:oracle.test'];
-  if (keyUsage) ext.push('-addext', 'keyUsage=critical,' + keyUsage);
-  execFileSync('openssl', ['req', '-x509', '-newkey', keyArgs, '-nodes', '-keyout', key, '-out', crt,
-                           '-days', '2', '-subj', '/CN=oracle.test', ...ext], { stdio: 'ignore' });
+  openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', crt, '-days', '2', '-sha256',
+          '-subj', '/CN=' + name, '-addext', 'keyUsage=critical,keyCertSign,cRLSign');
+  return { key, crt };
+};
+const CA = root('oracle root'), OTHER_CA = root('other root');
+const ROOT_DER = join(work, 'root.der');
+openssl('x509', '-in', CA.crt, '-outform', 'DER', '-out', ROOT_DER);
+// A leaf for `dns` issued by `issuer`: `keyArgs` for `openssl req -newkey`, and the keyUsage extension if any.
+let serial = 1;
+const cert = (name, keyArgs, keyUsage, issuer = CA, dns = 'oracle.test') => {
+  const key = join(work, name + '.key'), csr = join(work, name + '.csr'), crt = join(work, name + '.crt');
+  const ext = join(work, name + '.ext');
+  writeFileSync(ext, ['subjectAltName=DNS:' + dns, 'basicConstraints=critical,CA:FALSE',
+                      'extendedKeyUsage=serverAuth', 'authorityKeyIdentifier=keyid',
+                      ...(keyUsage ? ['keyUsage=critical,' + keyUsage] : [])].join('\n') + '\n');
+  openssl('req', '-new', '-newkey', keyArgs, '-nodes', '-keyout', key, '-out', csr, '-subj', '/CN=' + dns);
+  openssl('x509', '-req', '-in', csr, '-CA', issuer.crt, '-CAkey', issuer.key, '-set_serial', String(serial++),
+          '-days', '2', '-sha256', '-extfile', ext, '-out', crt);
   return { key: readFileSync(key), cert: readFileSync(crt) };
 };
 const RSA = cert('rsa', 'rsa:2048');
@@ -93,12 +107,19 @@ rows.push({ name: 'stapled OCSP response', ocsp: Buffer.from('an opaque OCSP res
             server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA }, expect: { ocsp_len: 23 } });
 rows.push({ name: 'ECDHE with a keyEncipherment-only RSA leaf',
             server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...certs.rsaEncipherOnly },
-            expect: { error: 'KEY_USAGE_BIT_INCORRECT', alert: null } });
+            expect: { error: -181 /* ERR_SSL_KEY_USAGE_INCOMPATIBLE */, at: 'connect' } });
 rows.push({ name: 'static RSA with a keyEncipherment-only RSA leaf',
             server: { ciphers: 'AES128-GCM-SHA256', ...certs.rsaEncipherOnly }, expect: { cipher: '0x009c' } });
 rows.push({ name: 'static RSA with a digitalSignature-only RSA leaf',
             server: { ciphers: 'AES128-GCM-SHA256', ...certs.rsaSignOnly },
-            expect: { error: 'KEY_USAGE_BIT_INCORRECT', alert: null } });
+            expect: { error: -181 /* ERR_SSL_KEY_USAGE_INCOMPATIBLE */, at: 'connect' } });
+// The verifier's negative controls: a chain to a root the client does not hold, and a leaf for another name.
+rows.push({ name: 'a leaf from an unknown root',
+            server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...cert('unknown', 'rsa:2048', null, OTHER_CA) },
+            expect: { error: -202 /* ERR_CERT_AUTHORITY_INVALID */, at: 'connect' } });
+rows.push({ name: 'a leaf for another name',
+            server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...cert('other', 'rsa:2048', null, CA, 'other.test') },
+            expect: { error: -200 /* ERR_CERT_COMMON_NAME_INVALID */, at: 'connect' } });
 // Resumption: the client's second connection offers the first one's session (a ticket, or with tickets off the
 // session ID, which the server's own cache resolves through its newSession and resumeSession events).
 for (const [name, ciphers, secureOptions] of [['ticket', 'ECDHE-RSA-AES128-GCM-SHA256', 0],
@@ -113,19 +134,21 @@ for (const suite of ['TLS_AES_128_GCM_SHA256', 'TLS_AES_256_GCM_SHA384'])
               server: { ciphers: suite, ...RSA },
               expect: { version: '0x0304', cipher: suite.endsWith('384') ? '0x1302' : '0x1301', new_sessions: 2 } });
 // Renegotiation: the server sends a HelloRequest once the request arrives, and answers after the new handshake.
-// Chrome renegotiates on HTTP/1.1 or with no ALPN protocol and refuses on h2 with no_renegotiation; a
-// renegotiation that asks for a client certificate stops for the person's choice.
+// Chrome renegotiates on HTTP/1.1 or with no ALPN protocol and refuses on h2 with no_renegotiation, which
+// MapOpenSSLErrorSSL leaves a protocol error; a renegotiation that asks for a client certificate stops for the
+// person's choice. A renegotiation is witnessed by the server's own callback and by the reply, which the server
+// sends only after it, read under the new keys.
 rows.push({ name: 'renegotiation on HTTP/1.1', renegotiate: {}, server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA },
-            expect: { renegotiations: 1 } });
+            expect: { renegotiated: true } });
 rows.push({ name: 'renegotiation without ALPN', alpn: null, renegotiate: {},
-            server: { ciphers: 'AES128-SHA', ...RSA }, expect: { renegotiations: 1, alpn: '', false_start: false } });
+            server: { ciphers: 'AES128-SHA', ...RSA }, expect: { renegotiated: true, alpn: '', false_start: false } });
 rows.push({ name: 'renegotiation refused on h2', alpnProtocols: ['h2'], renegotiate: {},
-            server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA }, expect: { error: 'NO_RENEGOTIATION', alert: 100 } });
+            server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA }, expect: { error: -107 /* ERR_SSL_PROTOCOL_ERROR */, at: 'read' } });
 rows.push({ name: 'renegotiation asking for a client certificate', renegotiate: { requestCert: true },
             server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA },
-            expect: { result: 'client certificate requested' } });
+            expect: { error: -110 /* ERR_SSL_CLIENT_AUTH_CERT_NEEDED */, at: 'read' } });
 const runClient = (port, resume) => new Promise((resolve) => {
-  const argv = [String(port), 'oracle.test', ...(resume ? ['resume'] : [])];
+  const argv = [String(port), 'oracle.test', ROOT_DER, ...(resume ? ['resume'] : [])];
   const c = spawn(client, argv, { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '';
   c.stdout.on('data', (d) => { out += d; });
@@ -174,22 +197,21 @@ for (const row of rows) {
       problems.push('the resumed connection differs from the server\'s or the first');
   }
   const e = row.expect;
-  if (e.result) {
-    if (got.result !== e.result) problems.push('expected ' + e.result);
-  } else if (e.error) {
-    if (got.result !== 'error' || got.reason !== e.error || got.alert !== e.alert)
-      problems.push('expected ' + e.error + ' with alert ' + e.alert);
+  if (e.error) {
+    if (got.result !== 'error' || got.net_error !== e.error || got.at !== e.at)
+      problems.push('expected ' + e.error + ' from ' + e.at);
+    if (row.renegotiate && seen.renegotiated === 'ok') problems.push('the server renegotiated');
   } else {
     if (got.result !== 'ok') problems.push('the client failed');
     const version = e.version || '0x0303', protocol = version === '0x0304' ? 'TLSv1.3' : 'TLSv1.2';
     if (got.version !== version || seen.protocol !== protocol) problems.push('not ' + protocol + ' on both sides');
     if (e.cipher && got.cipher !== e.cipher) problems.push('suite ' + got.cipher + ', expected ' + e.cipher);
-    // After a renegotiation the established session is the new handshake's, whose master secret is the
-    // server's latest; the client's line keeps the first client random.
-    const master = (line) => line.split(' ')[2];
-    if (version === '0x0303' &&
-        (row.renegotiate ? master(got.keylog) !== master(seen.keylog.at(-1)) : !seen.keylog.includes(got.keylog)))
+    // The key log line is the first handshake's: a renegotiation's session is not resumable, so the cache gets
+    // none, and the reply read under the renegotiated keys is that handshake's witness.
+    if (version === '0x0303' && !seen.keylog.includes(got.keylog))
       problems.push('the master secret differs from the server\'s');
+    if (got.cert_status !== 0 || got.known_root || got.verified_chain !== 2)
+      problems.push('the chain did not verify to the oracle\'s root');
     if (got.reply !== 'HTTP/1.1 200 OK') problems.push('reply ' + JSON.stringify(got.reply));
     if ('false_start' in e && got.false_start !== e.false_start) problems.push('false_start ' + got.false_start);
     if ('ems' in e && got.ems !== e.ems) problems.push('ems ' + got.ems);
@@ -203,8 +225,7 @@ for (const row of rows) {
     if (e.group && got.group !== e.group) problems.push('group ' + got.group);
     if (e.sigalg && got.sigalg !== e.sigalg) problems.push('sigalg ' + got.sigalg);
     if (e.ocsp_len && got.ocsp_len !== e.ocsp_len) problems.push('ocsp ' + got.ocsp_len);
-    if ((e.renegotiations || 0) !== got.renegotiations) problems.push(got.renegotiations + ' renegotiations');
-    if (e.renegotiations && seen.renegotiated !== 'ok') problems.push('the server saw ' + seen.renegotiated);
+    if ((e.renegotiated ? 'ok' : undefined) !== seen.renegotiated) problems.push('the server saw ' + seen.renegotiated);
   }
   if (problems.length) failed++;
   console.log((problems.length ? 'FAIL ' : 'ok   ') + row.name +

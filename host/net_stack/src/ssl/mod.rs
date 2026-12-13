@@ -13,6 +13,8 @@ pub mod s3_pkt;
 pub mod ssl_aead_ctx;
 pub mod ssl_cert;
 pub mod ssl_config;
+pub mod ssl_connection_status_flags;
+pub mod ssl_info;
 pub mod ssl_lib;
 pub mod ssl_privkey;
 pub mod ssl_session;
