@@ -94,6 +94,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_hit_intent", "i64()"),
     ("qjs_set_replays_person", "()"),
     ("qjs_person_act", "i64(i64)"),
+    ("qjs_person_navigate", "()"),
     ("qjs_person_ended", "()"),
 ];
 
@@ -675,6 +676,11 @@ impl EngineInstance {
     /// closed the window presenting it (`closed`).
     pub fn qjs_person_leave(&mut self, closed: bool) {
         self.call("qjs_person_leave", &[Val::I32(i32::from(closed))], &mut []);
+    }
+
+    /// qjs_person_navigate: the person began a navigation of the presented traversable from the browser UI.
+    pub fn qjs_person_navigate(&mut self) {
+        self.call("qjs_person_navigate", &[], &mut []);
     }
 
     /// qjs_person_key: the person pressed or released a key in the presented window.

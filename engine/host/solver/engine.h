@@ -439,6 +439,12 @@ void engine_person_key(const EngineKey *k);
    only; a close to any instance of the person's world. The last act the zone hands an instance. Host time,
    between steps (asserted). */
 void engine_person_leave(bool closed);
+/* The person began a navigation of the presented top-level traversable from the browser UI: queued for the next task
+   boundary, where the timeline runs HTML §7.4.2.2 navigate's in-parallel check if unloading is canceled over the
+   active document's inclusive descendant navigables (core/frame/document_lifecycle.h), whose end it states to the
+   zone. The traversable stays presented: a leave follows once the zone seats the navigation's document. Host time,
+   between steps; only for a presented instance (asserted). */
+void engine_person_navigate(void);
 /* Whether a peer's reference, a window's presentation or the person's world this instance re-executes keeps its last
    timeline from finishing. */
 int  engine_held_open(void);

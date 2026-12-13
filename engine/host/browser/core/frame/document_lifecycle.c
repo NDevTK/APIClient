@@ -63,7 +63,10 @@ enum {
     LC_AFTER_DESTROY_TRAVERSABLE,
     /* The operation was queued by the agent holding this subtree's container (document_lifecycle_peer_subtree):
        its increment step runs there, so the root reports to that agent. */
-    LC_AFTER_REPORT_PEER
+    LC_AFTER_REPORT_PEER,
+    /* §7.4.2.2 navigate's in-parallel steps for the person's navigation: the check's result goes to the zone, which
+       begins the fetch on "continue". */
+    LC_AFTER_STATE_CHECKED
 };
 
 /* A cross-agent ask's verb, indexed by the operation for the ask that queues it in the child's agent and by
@@ -430,6 +433,12 @@ static void subtree_report(JSContext *ctx, JSValueConst proxy, int op, int after
                   "and navigable_root_take gives every timeline its proxy for that parent");
             peer_ask_enqueue(ctx, parent, LC_OP_N + op);
             break;
+        case LC_AFTER_STATE_CHECKED:
+            /* "continue" is the only status the steps to fire beforeunload produce until the unload prompt is
+               built (js_beforeunload_step), so the notice states the check's end. A world re-executing the
+               person's states nothing: the zone waits on the presented instance alone. */
+            if (engine_presented()) engine_host_notify(ctx, "unload.checked");
+            break;
         default:
             DFAIL("a subtree operation finished with a continuation §7.3 and §7.5.9 do not define");
         }
@@ -571,8 +580,8 @@ static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSV
                   "a call), and the accumulator its answer feeds — unloadPromptShown and finalStatus are "
                   "shared by every task of one check-if-unloading-canceled, so they belong to the operation "
                   "the fan-out is running and have to be reported up with each child, exactly as the wait is. "
-                  "Until then subtree_report's LC_AFTER_UNLOAD is unconditional because \"continue\" is the "
-                  "only status this can produce");
+                  "Until then subtree_report's LC_AFTER_UNLOAD and LC_AFTER_STATE_CHECKED read \"continue\", "
+                  "the only status this can produce");
         }
     }
     DCHECK(s->hdr.stage == BU_FIRE || s->hdr.stage == BU_PROMPT,
@@ -1333,6 +1342,16 @@ void document_lifecycle_unload_replaced(JSContext *ctx)
            "document once, so this is a second leave or a leave of the wrong document; unloading again would "
            "enqueue a walk over a subtree that is gone");
     descend_enqueue(ctx, proxy, LC_UNLOAD, LC_AFTER_NONE);
+}
+
+void document_lifecycle_check_unload_for_navigation(JSContext *ctx)
+{
+    JSValueConst proxy = document_window_proxy(ctx);
+
+    DCHECK(window_proxy_is_top_level(proxy) && !window_proxy_destroyed(proxy),
+           "the person's navigation was checked in a realm whose navigable is not a live top-level traversable — the "
+           "zone hands it to the instance presenting the window's traversable, whose leave has not run");
+    descend_enqueue(ctx, proxy, LC_BEFOREUNLOAD, LC_AFTER_STATE_CHECKED);
 }
 
 void document_lifecycle_peer_subtree(JSContext *ctx, int op)

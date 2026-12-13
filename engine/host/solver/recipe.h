@@ -121,7 +121,7 @@ typedef struct { char *method, *url, *src; } RecipeServe;
 typedef struct { uint64_t locator; char *doc; } RecipeDrive;
 typedef struct { char *by, *kind, *doc, *target, *detail, *after, *readiness; } RecipeAct;
 /* The act kinds an `A` entry names, space-separated. */
-#define RECIPE_ACT_KINDS "click key scroll close-request activation traverse leave resize view-state"
+#define RECIPE_ACT_KINDS "click key scroll close-request activation traverse navigate leave resize view-state"
 
 typedef struct { int frames; uint64_t path; } RecipeWrite;
 typedef struct { char *key; int arm; } RecipeAnswer;

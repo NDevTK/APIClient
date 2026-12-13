@@ -105,6 +105,12 @@ const PEER_RECORD_LATENCY_WORK: u64 = 5_000_000;
 /// A placeholder: no measurement chose it.
 const PICK_LAG: u64 = 3;
 
+/// How long the person's navigation waits on the left document's check if unloading is canceled before its fetch
+/// begins, as Chrome 155.0.8059.84 does (render_frame_host_impl.cc's kUnloadTimeout, 500 ms, after which
+/// BeforeUnloadTimeout proceeds as if the page answered "continue"), measured: the request left 0.49 s after a
+/// 2 s `beforeunload` listener began, and as a 0.3 s one ended. Host time, which no scheduler currency reads.
+const UNLOAD_CHECK_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// HTML §7.1.5's flags this file reads, as notice.rs's SANDBOX_FLAGS orders them.
 const SANDBOXED_AUXILIARY_NAVIGATION: u16 = 1 << 1;
 const SANDBOXED_ORIGIN: u16 = 1 << 4;
@@ -182,6 +188,11 @@ enum Delivery {
     /// (qjs_person_act), and that world's end (qjs_person_ended).
     PersonAct(String),
     PersonEnded,
+    /// The person's navigation of the presented traversable began (qjs_person_navigate), and the person left it for
+    /// another instance's document (qjs_person_leave): written before the presented instance's next step, so no
+    /// call reaches a process whose step is out.
+    PersonNavigate,
+    PersonLeave,
     /// The answer a fetch of the zone ended with, and the line it answers, owed until it is written.
     Owed {
         owed: Owed,
@@ -474,6 +485,8 @@ struct PageView {
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
     /// applied leaves it in place.
     leaving: Option<InstanceId>,
+    /// The person's navigation while the presented document's check if unloading is canceled runs.
+    check: Option<UnloadCheck>,
     /// The person's acts in the page's area, as the window's thread hands them, and those taken from it that no
     /// instance has been handed yet, each with the document it goes to: a click's, as the zone's hit test routed
     /// it, or None for the root's document when it is handed. An act waits while its instance's step is out.
@@ -501,6 +514,25 @@ struct PageView {
     ratio: f64,
     /// The person's presses the zone handed each document, which bound the activations routed to its ancestors.
     presses: BTreeMap<String, Presses>,
+}
+
+/// The person's navigation of the presented traversable from the browser UI while HTML §7.4.2.2 navigate's
+/// in-parallel check if unloading is canceled (§7.4.2.4) runs in the instance presenting the document it leaves:
+/// the fetch begins on the instance's answer or once UNLOAD_CHECK_TIMEOUT passed, and the navigation's document is
+/// seated only once the check answered, as Chrome commits only once the `beforeunload` listeners returned.
+struct UnloadCheck {
+    at: InstanceId,
+    address: String,
+    cache_mode: CacheMode,
+    id: NavigationId,
+    /// When the check was written into the instance; None while it waits for the instance's next step.
+    asked: Option<Instant>,
+    /// The instance stated the check ended, or it ended itself.
+    answered: bool,
+    /// The navigation's fetch has begun.
+    begun: bool,
+    /// Each navigation fetch that ended before the check answered, in order, as `Then::Seed`'s fields.
+    held: Vec<(String, Option<NavigationId>, Outcome)>,
 }
 
 /// HTML §6.4.2's activation triggering input events one press of the person's dispatches: `pointerdown` with
@@ -1294,6 +1326,7 @@ impl Session {
             show,
             root: None,
             leaving: None,
+            check: None,
             acts,
             owed: VecDeque::new(),
             display_call: 0,
@@ -1505,26 +1538,15 @@ impl Session {
         Ok(())
     }
 
-    /// The person's navigation away from instance `old`'s document applied: the instance unloads it and, presented
-    /// no more, ends once its timelines finish. Named residual. Not covered: HTML §7.4.2.4's check if unloading is
-    /// canceled before the navigation starts (Chrome 155 fires `beforeunload` at the page the person leaves). Next
-    /// diff builds the check as the instance's answer the zone waits on before it fetches. Absence shows as: a
-    /// page's `beforeunload` listener never running when the person types an address.
+    /// The person's navigation away from instance `old`'s document applied: the instance unloads it before its next
+    /// step and, presented no more, ends once its timelines finish.
     fn person_left(&mut self, old: InstanceId) {
         let i = self.index_of(old);
         if self.instances[i].state.ended() {
             return;
         }
         self.instances[i].left = true;
-        if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave(false)) {
-            self.fail_instance(i, f);
-            return;
-        }
-        self.handed_person(i, "leave", None, serde_json::json!({"closed": false}));
-        let x = &mut self.instances[i];
-        if x.state == State::Stalled {
-            x.state = State::Running;
-        }
+        self.deliver(old, Delivery::PersonLeave);
     }
 
     /// The person closed the window, which quits the user agent: it closes every top-level traversable of the
@@ -1547,7 +1569,12 @@ impl Session {
                 v.root = None;
                 v.leaving = None;
                 v.owed.clear();
+                v.check = None;
             }
+            // The close supersedes a navigation whose check was not written yet.
+            self.instances[i]
+                .inbox
+                .retain(|d| !matches!(d, Delivery::PersonNavigate));
             self.instances[i].left = true;
             self.instances[i].close = Close::Running;
             if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave(true)) {
@@ -1597,6 +1624,7 @@ impl Session {
                 self.wake_stalled();
             }
             self.hand_person_acts(&out);
+            self.unload_check_progress()?;
             // A navigation the person's act began may have ended at once, answered with no send (the HTTP cache):
             // nothing else would hand it on.
             self.settle()?;
@@ -1817,6 +1845,12 @@ impl Session {
             && v.root == Some(at)
         {
             v.crashed();
+        }
+        // A navigation waiting on its check proceeds, as Chrome's does when the renderer it asked is gone.
+        if let Some(c) = self.view.as_mut().and_then(|v| v.check.as_mut())
+            && c.at == at
+        {
+            c.answered = true;
         }
         self.wake_stalled();
     }
@@ -2100,7 +2134,46 @@ impl Session {
     /// reload's `cache_mode`) or traversed to, as its session history began it (`id`): its document is seated in
     /// a new instance once the load ends, as the seed's is. The document the person leaves stays presented as
     /// `leaving` until then, and is unloaded when the new one is seated (person_left).
+    /// A presented document's instance is first handed HTML §7.4.2.2 navigate's check if unloading is canceled
+    /// (UnloadCheck); a navigation begun while that check runs and before its fetch began replaces the one it waits
+    /// for.
     fn navigate_person(&mut self, address: &str, cache_mode: CacheMode, id: NavigationId) {
+        let v = self
+            .view
+            .as_ref()
+            .expect("the person navigates a traversable a window shows");
+        let live = v
+            .root
+            .filter(|r| !v.shown.crashed && !self.instances[self.index_of(*r)].state.ended());
+        let v = self.view.as_mut().expect("tested above");
+        match (&mut v.check, live) {
+            (Some(c), _) if !c.begun => {
+                c.address = address.to_owned();
+                c.cache_mode = cache_mode;
+                c.id = id;
+                v.state(address, true);
+            }
+            (None, Some(at)) => {
+                v.check = Some(UnloadCheck {
+                    at,
+                    address: address.to_owned(),
+                    cache_mode,
+                    id,
+                    asked: None,
+                    answered: false,
+                    begun: false,
+                    held: Vec::new(),
+                });
+                v.state(address, true);
+                self.deliver(at, Delivery::PersonNavigate);
+            }
+            _ => self.begin_person_navigation(address, cache_mode, id),
+        }
+    }
+
+    /// The person's navigation's fetch begun: the presented document stays shown as `leaving` until the
+    /// navigation's document is seated.
+    fn begin_person_navigation(&mut self, address: &str, cache_mode: CacheMode, id: NavigationId) {
         let v = self
             .view
             .as_mut()
@@ -2111,6 +2184,75 @@ impl Session {
         v.owed.clear();
         v.history.document_gone();
         self.navigate(address, cache_mode, Some(id));
+    }
+
+    /// The person's navigation's check written into instance `i`: the timeout's clock starts, and a thread wakes
+    /// the session's loop once it ran out.
+    fn unload_check_asked(&mut self, i: usize) {
+        let v = self
+            .view
+            .as_mut()
+            .expect("a navigation's check is written under a window");
+        let c = v
+            .check
+            .as_mut()
+            .expect("a navigation's check is written while the navigation waits on it");
+        debug_assert!(
+            c.at == self.instances[i].id && c.asked.is_none(),
+            "a navigation's check was written into instance {} twice, or into one it was not handed to",
+            self.instances[i].id.0
+        );
+        c.asked = Some(Instant::now());
+        let waker = self.pump.waker();
+        std::thread::spawn(move || {
+            std::thread::sleep(UNLOAD_CHECK_TIMEOUT);
+            waker.wake();
+        });
+        self.handed_person(i, "navigate", None, serde_json::json!({}));
+    }
+
+    /// Instance `i` stated that the person's navigation's check ended (`unload.checked`): one it was never
+    /// handed, or one it already answered, is refused.
+    fn unload_checked(&mut self, i: usize) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let c = self.view.as_mut().and_then(|v| v.check.as_mut());
+        match c {
+            Some(c) if c.at == at && c.asked.is_some() && !c.answered => {
+                c.answered = true;
+                Ok(())
+            }
+            _ => Err(EngineFailure(
+                "an unload.checked for no check the zone handed this instance".to_owned(),
+            )),
+        }
+    }
+
+    /// The person's navigation moved on by its check: its fetch begun once the check answered or the timeout ran
+    /// out, and, once the check answered, each navigation fetch that ended meanwhile seated in order.
+    fn unload_check_progress(&mut self) -> Result<(), EngineFailure> {
+        let Some(c) = self.view.as_mut().and_then(|v| v.check.as_mut()) else {
+            return Ok(());
+        };
+        let timed_out = c.asked.is_some_and(|t| t.elapsed() >= UNLOAD_CHECK_TIMEOUT);
+        if !c.begun && (c.answered || timed_out) {
+            c.begun = true;
+            let (address, cache_mode, id) = (c.address.clone(), c.cache_mode, c.id);
+            if !c.answered {
+                eprintln!(
+                    "[host] @UNLOADCHECKTIMEOUT {}",
+                    serde_json::json!({"url": address})
+                );
+            }
+            self.begin_person_navigation(&address, cache_mode, id);
+        }
+        let v = self.view.as_mut().expect("tested above");
+        if v.check.as_ref().is_some_and(|c| c.answered && c.begun) {
+            let c = v.check.take().expect("tested above");
+            for (seed, navigation, outcome) in c.held {
+                self.seat_seed(&seed, navigation, outcome)?;
+            }
+        }
+        Ok(())
     }
 
     /// The person's traversal by `delta` to an entry the presented document's instance holds, handed to it as the
@@ -2183,6 +2325,7 @@ impl Session {
         !self.stopping()
             && self.view.as_ref().is_some_and(|v| {
                 v.shown.crashed
+                    || v.check.is_some()
                     || v.root
                         .is_some_and(|r| self.instances[self.index_of(r)].state != State::Done)
             })
@@ -2262,7 +2405,13 @@ impl Session {
                     Then::Provision(p) => self.provisioned(*p, Load::of(outcome))?,
                     Then::TopLevel(t) => self.top_level_loaded(*t, Load::of(outcome))?,
                     Then::Seed { seed, navigation } => {
-                        self.seat_seed(&seed, navigation, outcome)?
+                        // The document is seated once the left document's check answered.
+                        match self.view.as_mut().and_then(|v| v.check.as_mut()) {
+                            Some(c) if navigation.is_some() && !c.answered => {
+                                c.held.push((seed, navigation, outcome))
+                            }
+                            _ => self.seat_seed(&seed, navigation, outcome)?,
+                        }
                     }
                     Then::Route {
                         name,
@@ -2600,6 +2749,14 @@ impl Session {
                     )?;
                 }
                 Delivery::PersonEnded => me.process.qjs_person_ended()?,
+                Delivery::PersonNavigate => {
+                    me.process.qjs_person_navigate()?;
+                    self.unload_check_asked(i);
+                }
+                Delivery::PersonLeave => {
+                    me.process.qjs_person_leave(false)?;
+                    self.handed_person(i, "leave", None, serde_json::json!({"closed": false}));
+                }
                 Delivery::Join {
                     html,
                     facts,
@@ -2879,6 +3036,7 @@ impl Session {
                 Ok(())
             }
             Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
+            Effect::UnloadChecked => self.unload_checked(i),
             Effect::PersonAct(n) => self.relay_person_act(i, n),
             Effect::WorldGone(world) => {
                 self.instances[i].crossed.remove(&world);

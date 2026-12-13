@@ -1397,6 +1397,16 @@ QJS_EXPORT void qjs_person_leave(int closed)
     engine_person_leave(closed != 0);
 }
 
+/* The person began a navigation of the window's top-level traversable from the browser UI, handed to the presented
+   instance: its check if unloading is canceled runs at its next task boundary and states `unload.checked` when done
+   (engine_person_navigate). Host time, between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_navigate(void)
+{
+    DCHECK(g_begun && g_observed_world, "the person navigated an instance that does not run the person's world, or "
+                                        "before its frontier was seeded");
+    engine_person_navigate();
+}
+
 /* The person resized the window presenting this instance: `lines` are the display's next reading, one
    `viewport-size k` and one `window-rect k` line (solver/env_record.h), adopted into the record and queued as the
    act moving the top-level traversable to reading k at its next task boundary (engine_person_resize). Answers ""

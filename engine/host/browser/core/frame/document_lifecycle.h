@@ -102,6 +102,13 @@ void document_lifecycle_close_traversable(JSContext *ctx);
    as Chrome 155 does on a ctrl+w, a popup's included (commit message). */
 void document_lifecycle_close_top_levels(JSContext *ctx);
 
+/* HTML §7.4.2.2 navigate's in-parallel step 1 for the person's navigation of the presented top-level traversable
+   from the browser UI: check if unloading is canceled (§7.4.2.4) for the active document's inclusive descendant
+   navigables, as queued tasks; when every document has answered, the instance states `unload.checked` to the zone,
+   which begins the navigation's fetch. `ctx` is the presented document's realm. Chrome 155 starts the fetch 500 ms
+   after it asked when no answer came (render_frame_host_impl.cc's kUnloadTimeout), which the zone's clock decides. */
+void document_lifecycle_check_unload_for_navigation(JSContext *ctx);
+
 /* The three subtree operations: §7.4.2.4's check if unloading is canceled, §7.5.9's unload a document and its
    descendants and §7.5.10's destroy a document and its descendants. Their order indexes the WindowProxy's
    per-operation waits and core/frame/remote_op.c's verbs. */

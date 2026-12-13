@@ -1266,12 +1266,14 @@ int engine_presented(void) { return g_presented; }
 /* The acts the zone handed this instance of the person's world that no timeline has taken yet, oldest first: the
    person's clicks (engine_person_click), which need no presented instance, and the zone's view state
    (engine_view_state), the person's history traversals (engine_person_traverse), resizes of the window
-   (engine_person_resize), keys (engine_person_key) and the navigation away (engine_person_leave). Input waiting
+   (engine_person_resize), keys (engine_person_key), the navigation's start (engine_person_navigate) and the
+   navigation away (engine_person_leave). Input waiting
    for its task source's next task, not state of any flow, so it is held here until a timeline takes it into its own frame. A session
    that does not fork has one timeline per document, so each act is taken once. `records` is owned (malloc'd)
    until the act is taken, as are a key's strings. */
 typedef enum {
-    PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_LEAVE
+    PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_NAVIGATE,
+    PRESENTED_LEAVE
 } PresentedActKind;
 typedef struct {
     PresentedActKind kind;
@@ -9917,6 +9919,8 @@ static char *presented_act_detail(const PresentedAct *c) {
     case PRESENTED_RESIZE:
         json_buf_printf(&b, "\"displayCall\":%u", (unsigned)c->display_call);
         break;
+    case PRESENTED_NAVIGATE:
+        break;
     case PRESENTED_LEAVE:
         json_buf_printf(&b, "\"closed\":%s", c->closed ? "true" : "false");
         break;
@@ -9938,6 +9942,7 @@ static const char *presented_act_kind(PresentedActKind k) {
     case PRESENTED_TRAVERSE: return "traverse";
     case PRESENTED_RESIZE: return "resize";
     case PRESENTED_KEY: return "key";
+    case PRESENTED_NAVIGATE: return "navigate";
     case PRESENTED_LEAVE: return "leave";
     }
     DFAIL("a presented act of a kind engine_presented_act_queue's writers do not produce");
@@ -10000,6 +10005,12 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
     case PRESENTED_KEY:
         flow_install_base(f, doc, keyboard_event_manager_person_key_flow(doc, &c.key));
         presented_key_free(&c.key);
+        break;
+    case PRESENTED_NAVIGATE:
+        /* HTML §7.4.2.2 navigate's in-parallel steps, for the person's navigation from the browser UI (which fires
+           no navigate event): check if unloading is canceled over the active document's inclusive descendant
+           navigables. The document stays presented until the zone seats the navigation's document. */
+        document_lifecycle_check_unload_for_navigation(doc);
         break;
     case PRESENTED_LEAVE:
         /* The person's navigation away is HTML §7.4.6.1 Updating the traversable's unload of the displayed
@@ -10068,9 +10079,10 @@ static bool engine_replayed_act(JSContext *ctx, Flow *f) {
 
     if (k < 0 || !act_replay_input_consumed(ctx, f, k)) return false;
     a = act_replay_at(k);
-    if (strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "leave")) {
-        DFAILF("the person's %s was relayed to the world re-executing theirs, which performs only a click, a key and "
-               "a leave: build its delivery here as engine_person_act performs it, a resize adopting the display "
+    if (strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
+        strcmp(a->kind, "leave")) {
+        DFAILF("the person's %s was relayed to the world re-executing theirs, which performs only a click, a key, a "
+               "navigation's start and a leave: build its delivery here as engine_person_act performs it, a resize adopting the display "
                "reading the zone relays beside it", a->kind);
         return false;
     }
@@ -10107,6 +10119,8 @@ static bool engine_replayed_act(JSContext *ctx, Flow *f) {
         flow_install_base(f, doc, keyboard_event_manager_person_key_flow(doc, &k2));
         free(key); free(code); free(text);
         JS_FreeValue(doc, pressed); JS_FreeValue(doc, repeat);
+    } else if (!strcmp(a->kind, "navigate")) {
+        document_lifecycle_check_unload_for_navigation(doc);   /* as engine_person_act's navigate */
     } else {
         JSValue closed = JS_GetPropertyStr(doc, detail, "closed");
 
@@ -10211,6 +10225,13 @@ void engine_person_leave(bool closed) {
            "the person navigated away from an instance no window presents, or left one whose session ended or "
            "forks — the zone hands a navigation to the presented instance only");
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_LEAVE, .closed = closed });
+}
+
+void engine_person_navigate(void) {
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person's navigation was handed to an instance no window presents, or one whose session ended or "
+           "forks — the zone hands the person's acts to the presented instance only");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_NAVIGATE });
 }
 
 void engine_person_traverse(int32_t delta) {

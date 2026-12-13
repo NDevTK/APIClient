@@ -4,7 +4,8 @@
 //! Posting messages across instances), a `useractivation.notify` (HTML §6.4.2's activation notification for an
 //! ancestor another instance holds), a `world.gone` and the performing instance's `remoteop.*`. A load any of
 //! them needs is the zone's fetch, which asks the egress decision as every act does. A presented instance's
-//! `history.step` states a history step its document applied (core/frame/session_history.c's sh_notify_applied).
+//! `history.step` states a history step its document applied (core/frame/session_history.c's sh_notify_applied),
+//! and its `unload.checked` that HTML §7.4.2.4's check if unloading is canceled ended for the person's navigation.
 //!
 //! The provision record (core/frame/navigable_notice.h's, `navigable.navigate` or `navigable.swap`: a
 //! top-level document of another agent cluster) shares their grammar and is asked by rendezvous instead
@@ -301,6 +302,9 @@ pub enum Effect {
         delta: i64,
         url: String,
     },
+    /// `unload.checked`: the check if unloading is canceled the person's navigation handed the presented instance
+    /// ended, with "continue".
+    UnloadChecked,
 }
 
 fn reach_of(w: &str) -> Option<Reach> {
@@ -900,6 +904,14 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             delta,
             url: (*url).to_owned(),
         });
+    }
+    if verb == "unload.checked" {
+        if f.len() != 1 {
+            return Err(EngineFailure(format!(
+                "an unload.checked notice carries fields: {line:?}"
+            )));
+        }
+        return Ok(Effect::UnloadChecked);
     }
     if verb == "person.act" {
         // `person.act <kind> <document> <target> <detail> <after> <readiness>`: the instance re-executing the
