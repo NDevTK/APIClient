@@ -709,8 +709,11 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
    the walks below find it answered. False ("not yet") when one was deferred. */
 static bool fis_item_heights_ask(lxb_dom_element_t *el)
 {
-    lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(el));
+    lxb_dom_node_t *c;
     CssPx h;
+
+    if (!box_tree_children_style_ask(el)) return false;
+    c = box_tree_child_node(box_tree_first_child(el));
 
     /* css-flexbox-1 §4 "Flex Items": "Each in-flow child of a flex container becomes a flex item", over the
        classification §9.9.1's own walk steps — so a `display: none` child (css-display-3 §2.5: it generates no

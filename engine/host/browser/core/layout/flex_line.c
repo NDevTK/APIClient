@@ -569,8 +569,10 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
    reads answered sizes under a resting drive: false ("not yet") at the first item whose measurement defers. */
 static bool fl_measures_ask(lxb_dom_element_t *container, bool vertical)
 {
-    lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(container));
+    lxb_dom_node_t *c;
 
+    if (!box_tree_children_style_ask(container)) return false;
+    c = box_tree_child_node(box_tree_first_child(container));
     while (c != NULL) {
         lxb_dom_node_t *next = box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(c)));
         BlockFlowRun seq;

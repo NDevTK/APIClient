@@ -1617,6 +1617,7 @@ static bool lb_fill_bands_ask(LbFill *f)
         f->bands_asked = true;
         return true;
     }
+    if (f->run.after != NULL && !box_tree_next_in_ask(f->run.after, sn, false)) return false;
     if (!block_flow_context_floats_ask(f->style, &v, &n)) return false;
     if (f->run.after != NULL) first = box_tree_next_in(f->run.after, sn, false);
     for (i = 0; i < n; i++)

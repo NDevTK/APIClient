@@ -1962,6 +1962,7 @@ static bool bf_top_run_before_walk_ask(lxb_dom_element_t *ce, BfRun *out, bool *
     }
     if (!block_flow_establishes_inline_context_ask(ce, &ifc)) return false;
     if (!ifc) {
+        if (!box_tree_children_style_ask(ce)) return false;
         for (c = box_tree_first_child(ce); box_tree_child_exists(c); c = box_tree_next_sibling(ce, c)) {
             BlockFlowChildKind k = block_flow_child_kind(ce, c);
             lxb_dom_element_t *first;

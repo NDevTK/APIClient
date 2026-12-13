@@ -470,6 +470,7 @@ static bool fx_content_based_operands_ask(lxb_dom_element_t *container)
     bool done;
     CssPx h;
 
+    if (!box_tree_children_style_ask(container)) return false;
     done = used_value_content_ask(container, false, &h);
     /* §9.2's flex base sizes, which step 7's lines and main sizes are built from. */
     for (c = box_tree_first_child(container); done && box_tree_child_exists(c);

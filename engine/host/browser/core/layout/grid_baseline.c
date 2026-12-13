@@ -43,6 +43,7 @@ bool grid_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, 
         *has = false;
         return true;
     }
+    if (!box_tree_children_style_ask(container)) return false;
     grid_track_placement(container, &p);
     /* The first (block-start-most) non-empty row, and its first item in grid order: the traversal of the grid's
        cells, which with one item per cell is the smallest column. */
