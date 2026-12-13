@@ -15157,8 +15157,24 @@ static int emitted_record_has_both(const char *js, const char *url, const char *
     return 0;
 }
 
+/* The method of the record whose `"url"` key begins at `u`, its length into `*len`: the record opens at the
+   nearest `{"identity":"` before `u`, never at the nearest brace, since a method that is a shape spells its
+   holes in braces; an identity is novelty_id_spell's text, which holds no quote. */
+static const char *emitted_record_method_at(const char *js, const char *u, size_t *len) {
+    const char *o, *m;
+
+    for (o = u; o > js && strncmp(o, "{\"identity\":\"", 13) != 0; o--) { }
+    m = strncmp(o, "{\"identity\":\"", 13) == 0 ? strchr(o + 13, '"') : NULL;
+    DCHECK(m && strncmp(m, "\",\"method\":\"", 12) == 0 && u >= m + 14 && u[-1] == ',' && u[-2] == '"',
+           "endpoint_row_json writes a record whose `\"url\"` is not immediately preceded by `\"identity\"` "
+           "and then `\"method\"`, the fields this reader reads, so every method probe reads 0 for a reason "
+           "that is not about what the engine recorded");
+    *len = (size_t)(u - 2 - (m + 12));
+    return m + 12;
+}
+
 /* ONE ENDPOINT'S REQUEST METHOD — the one field of a record that no reader above can reach, because it is the
-   one field that sits BEFORE the address. `endpoint_json_array` writes `{"method":..,"url":..,"params":[..`
+   one field that sits BEFORE the address. endpoint_row_json writes `{"identity":..,"method":..,"url":..`
    (solver/endpoint.c), and an `EmittedRec`'s readable span deliberately begins PAST the url because an address
    is not an observation — so the method is outside every scope this file could state, and a row about it had
    no spelling but a whole-document one.
@@ -15180,16 +15196,10 @@ static int emitted_record_method(const char *js, const char *url, const char *me
     int cnt = emitted_records(js, url, r, EMITTED_REC_MAX), i;
 
     for (i = 0; i < cnt; i++) {
-        const char *u = r[i].at, *o, *v;
+        size_t vn;
+        const char *v = emitted_record_method_at(js, r[i].at, &vn);
 
-        for (o = u; o > js && *o != '{'; o--) { }
-        DCHECK(*o == '{' && strncmp(o + 1, "\"method\":\"", 10) == 0 && u > o + 12 && u[-1] == ',' &&
-               u[-2] == '"',
-               "endpoint_json_array writes a record whose `\"url\"` is not immediately preceded by the "
-               "`\"method\"` field this reader reads it out of, so every method probe reads 0 for a reason "
-               "that is not about what the engine recorded");
-        v = o + 11;                               /* past `{"method":"` — the method's own first byte */
-        if ((size_t)(u - 2 - v) == n && memcmp(v, method, n) == 0) return 1;
+        if (vn == n && memcmp(v, method, n) == 0) return 1;
     }
     return 0;
 }
@@ -15203,16 +15213,10 @@ static int emitted_record_method_has(const char *js, const char *url, const char
     int cnt = emitted_records(js, url, r, EMITTED_REC_MAX), i;
 
     for (i = 0; i < cnt; i++) {
-        const char *u = r[i].at, *o, *v, *p;
+        size_t vn;
+        const char *v = emitted_record_method_at(js, r[i].at, &vn), *p;
 
-        /* Back to the record's opening `{"method":"`, never to the nearest brace: a shape spells its holes in
-           braces, so the method's own bytes can hold one. */
-        for (o = u; o > js && strncmp(o, "{\"method\":\"", 11) != 0; o--) { }
-        DCHECK(strncmp(o, "{\"method\":\"", 11) == 0 && u > o + 12 && u[-1] == ',' && u[-2] == '"',
-               "endpoint_json_array writes a record whose `\"url\"` is not immediately preceded by the "
-               "`\"method\"` field this reader reads it out of");
-        v = o + 11;
-        for (p = v; p + n <= u - 2; p++)
+        for (p = v; p + n <= v + vn; p++)
             if (memcmp(p, needle, n) == 0) return 1;
     }
     return 0;
