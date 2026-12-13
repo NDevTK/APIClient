@@ -8,6 +8,7 @@ pub mod base;
 pub mod cert;
 pub mod pki;
 pub mod ssl;
+pub mod url;
 
 #[cfg(test)]
 mod test;
