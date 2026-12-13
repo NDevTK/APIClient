@@ -225,6 +225,12 @@ static void xml_document_load_item(XmlDocumentLoad *load, ScriptImmediate *scrip
             return;
         }
         load->parse = NULL;
+        /* Named residual. Not covered: Chrome for Testing 155.0.8059.84 keeps the tree an ill-formed document
+           built up to its first fatal error, for a top-level document and an SVG resource document alike (Blink's
+           XMLDocumentParser: the partial tree stays, an `svg` root is wrapped in an XHTML `html` and `body`, and a
+           `parsererror` block goes before it), where this load discards it. Next diff builds: the load keeps the
+           partial tree and inserts Blink's report beside it. Absence shows as an ill-formed document rendering
+           only the report, and an element parsed before the error being absent from it. */
         load->discard = load->root;
         load->phase = XML_LOAD_DISCARD;
         return;
