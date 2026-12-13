@@ -1095,6 +1095,9 @@ struct JSContext {
        from C, which is the thing the ratchet exists to keep at zero. The method is the SAME object for every
        wrapper in a realm, so the realm holds it and the AO hands back a complete Iterator Record. */
     JSValue async_from_sync_next;
+    /* The realm's ToBoolean asker (js_tobool_ask_def), a step-machine closure no page object holds: a sequence
+       that needs ToBoolean of unknown input as a C truth calls it, so the flow forks at a step machine. */
+    JSValue tobool_ask;
     JSValue promise_ctor;
     JSValue native_error_proto[JS_NATIVE_ERROR_COUNT];
     JSValue error_ctor;
@@ -5646,6 +5649,7 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     ctx->regexp_legacy = JS_UNDEFINED;
     ctx->regexp_builtin_exec = JS_NULL;
     ctx->async_from_sync_next = JS_NULL;
+    ctx->tobool_ask = JS_NULL;
     ctx->promise_ctor = JS_NULL;
     ctx->error_ctor = JS_NULL;
     for (i = 0; i < 3; i++) ctx->wasm_error_ctor[i] = JS_NULL;
@@ -5899,6 +5903,7 @@ static void JS_MarkContext(JSRuntime *rt, JSContext *ctx,
     JS_MarkValue(rt, ctx->regexp_legacy, mark_func);
     JS_MarkValue(rt, ctx->regexp_builtin_exec, mark_func);
     JS_MarkValue(rt, ctx->async_from_sync_next, mark_func);
+    JS_MarkValue(rt, ctx->tobool_ask, mark_func);
     JS_MarkValue(rt, ctx->function_ctor, mark_func);
     JS_MarkValue(rt, ctx->function_proto, mark_func);
 
@@ -6008,6 +6013,7 @@ static void js_context_release_refs(JSRuntime *rt, JSContext *ctx)
     JS_FreeValue(ctx, ctx->regexp_legacy);
     JS_FreeValue(ctx, ctx->regexp_builtin_exec);
     JS_FreeValue(ctx, ctx->async_from_sync_next);
+    JS_FreeValue(ctx, ctx->tobool_ask);
     JS_FreeValue(ctx, ctx->function_ctor);
     JS_FreeValue(ctx, ctx->function_proto);
 
@@ -24515,6 +24521,10 @@ typedef struct JSIteratorHelperData {
        hand-written source can make an accessor or a Proxy — page code the step read with JS_GetProperty from C.
        They are requests now, and the result parks here across them because a request suspends the flow. */
     JSValue res_obj;         /* the source result being unpacked (owned) */
+    /* Code 8's call [this, the realm's ToBoolean asker, value] (owned; all undefined when none is in flight): a
+       `done` or a filter predicate's result that is unknown input, asked through js_tobool_ask_def. The step is
+       re-entered at the same resume point with the Boolean. */
+    JSValue ask[3];
 } JSIteratorHelperData;
 enum { ITH_DIRECT = 0, ITH_FOROF, ITH_ITERNEXT, ITH_CONSUME };
 enum { ITHP_START = 0, ITHP_DROP_SKIP, ITHP_EMIT, ITHP_FLATMAP_SRC, ITHP_FLATMAP_INNER, ITHP_TAKE_CLOSE,
@@ -25546,7 +25556,7 @@ static void js_iter_consume_clone_view(JSContext *ctx, const struct JSIterConsum
     F(POD, uint8_t, drive_pending)    /* the call in flight is the .next() drive */                            \
     F(OWN_VAL, JSValue, cb_value)     /* the element held across a callback */                                 \
     F(OWN_VAL, JSValue, iter_res)     /* the iterator result whose `done`/`value` reads are out */             \
-    F(POD, uint8_t, iterres_ph)       /* 0 none, 1 `done` read out, 2 `value` read out */                      \
+    F(POD, uint8_t, iterres_ph)       /* 0 none, 1 `done` read out, 2 `value` read out, 3 `done` asked */      \
     F(POD, uint8_t, abrupt)           /* the sink completed abruptly: close keeps the pending exception */     \
     F(OWN_VAL, JSValue, super_ref)    /* super(iterable)'s parent-class reference */                           \
     F(POD, SumPreciseState, sum)                                                                               \
@@ -25571,6 +25581,8 @@ static void js_iter_consume_clone_view(JSContext *ctx, const struct JSIterConsum
     F(POD, uint8_t, setrec_ph)        /* 0 size, 1 its ToPrimitive, 2 has, 3 keys, 4 complete */               \
     F(POD, uint8_t, setrec_pending)                                                                            \
     F(OWN_VAL, JSValue, ent_val)                                                                               \
+    F(OWN_LIST, ask_n, ask)           /* code 8's call [this, the realm's ToBoolean asker, value] */          \
+    F(POD, int, ask_n)                                                                                         \
     F(KIND_IMPLIES, (CONT_CONSUME_NEXT_GET, JS_IsUndefined(r->next)), next_read_unanswered)                   \
     F(CLONE_HOOK, js_iter_consume_clone_view, view)
 CONT_RECORD_DEFINE(JSIterConsume, js_iter_consume, JS_ITER_CONSUME_FIELDS)
@@ -37692,6 +37704,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        ordinary call and resumed it off the chain. */
                     JUMP(do_generic_callee);
                 }
+                if (st == 8) {
+                    /* a ToBoolean of unknown input the machine needs as a C truth: the call [this, asker, value]
+                       is held in the machine's own buffer, so no operand is pushed on a frame sized by the
+                       compiler for the construct that started the consume (a spread has no room for one). The
+                       asker is a step machine, so it forks here and its Boolean is delivered to this step. */
+                    ir.call_argv = (JSValueConst *)&s->ask[2]; ir.call_argc = 1;
+                    ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.cd_outer = s; ir.cd_outer_kind = CONT_ITER_CONSUME;
+                    JUMP(do_cont_dispatch);
+                }
                 if (st == 7) {
                     /* the collection's ADDER (Set.prototype.add / Map.prototype.set, or a SUBCLASS's override) is
                        user code: [this=r, adder, value] for a Set, [this=r, adder, key, value] for a Map.
@@ -38823,6 +38845,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         it->executing = 0;
                         js_iter_helper_drop_consumer(ctx, it);
                         JUMP(exception);
+                    }
+                    if (st == 8) {
+                        /* a ToBoolean of unknown input (a `done`, a filter predicate's result): the call held in
+                           it->ask goes to the realm's asker, a step machine that forks here, and its Boolean is
+                           delivered to this step at the same resume point. */
+                        ir.call_argv = (JSValueConst *)&it->ask[2]; ir.call_argc = 1;
+                        ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                        ir.cd_outer = it; ir.cd_outer_kind = CONT_ITER_HELPER;
+                        JUMP(do_cont_dispatch);
                     }
                     if (st == 3) {
                         /* run the map/filter callback ON THE TRAMP: [this=undefined, func, value, index]. do_return
@@ -76688,8 +76719,78 @@ static int setop_copy_this(JSContext *ctx, JSIterConsume *s)
     return 0;
 }
 
+/* §7.1.2 ToBoolean ( argument ) over unknown input, for a sequence that needs the answer as a C truth: an iterator
+   result's `done` (§7.4.4 IteratorComplete), a terminal's or a set operation's predicate result. The sequence calls
+   the realm's asker (JSContext.tobool_ask) with the value through do_cont_dispatch and is re-entered with the
+   Boolean. Its one ask is step_tobool_run, so the flow forks at the machine and each arm delivers one answer; the
+   predicate is keyed by the value's own branch identity, so `if (r.done)` and the protocol's read are one entry. */
+typedef struct JSToBoolAsk {
+    JSStepHdr hdr;
+    JSValue result;
+} JSToBoolAsk;
+#define TBA_STAGES(X) X(TBA_ASK, "7.1.2 step 1 (ToBoolean of an unknown argument)")
+enum { TBA_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const js_tobool_ask_steps[] = { TBA_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static int js_tobool_ask_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    JSToBoolAsk *s = st;
+    int b, r;
+
+    DCHECK(JS_IsUndefined(cb_result), "the ToBoolean asker was re-entered with a value placed");
+    DCHECK(s->hdr.argc == 1, "the ToBoolean asker is called with exactly the value it asks about");
+    JS_FreeValue(ctx, cb_result);
+    s->result = JS_UNDEFINED;
+    r = step_tobool_run(ctx, &s->hdr, s->hdr.argv[0], "7.1.2 ToBoolean", &b);
+    if (r) return r;
+    s->result = js_bool(b);
+    return 0;
+}
+
+static void js_tobool_ask_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    JSToBoolAsk *s = st;
+    v->val(ctx, &s->result);
+}
+
+static JSValue js_tobool_ask_fini(JSContext *ctx, void *st, bool take_result)
+{
+    JSToBoolAsk *s = st;
+    JSValue r = take_result ? s->result : JS_UNDEFINED;
+    if (take_result) s->result = JS_UNDEFINED;
+    return r;
+}
+
+static const JSTrampStepDef js_tobool_ask_def = {
+    sizeof(JSToBoolAsk), js_tobool_ask_step, js_tobool_ask_fini, 0, .visit = js_tobool_ask_visit,
+    .algorithm = "7.1.2 ToBoolean ( argument ) of unknown input, asked for a sequence",
+    .steps = js_tobool_ask_steps, .result_types = JS_LANG_TYPE_BOOLEAN
+};
+
+/* Hand `v` (owned) to the realm's ToBoolean asker: the consume driver's code 8 dispatches the call held in
+   `ask`, and the machine is re-entered with the Boolean as `res`. */
+static int js_iter_consume_ask(JSContext *ctx, JSIterConsume *s, JSValue v)
+{
+    DCHECK(js_value_is_concolic(v), "the consume machine asked ToBoolean of a value it can answer itself");
+    DCHECK(s->ask == NULL, "the consume machine asked a second ToBoolean with one in flight");
+    DCHECK(JS_IsObject(ctx->tobool_ask), "a realm with no ToBoolean asker ran a consume machine — "
+                                         "JS_AddIntrinsicBaseObjects makes it for every realm");
+    s->ask = js_malloc(ctx, 3 * sizeof(JSValue));
+    if (unlikely(!s->ask)) { JS_FreeValue(ctx, v); return -1; }
+    s->ask[0] = JS_UNDEFINED;
+    s->ask[1] = js_dup(ctx->tobool_ask);
+    s->ask[2] = v;
+    s->ask_n = 3;
+    return 8;
+}
+
 static int js_iter_consume_step(JSContext *ctx, JSIterConsume *s, JSValue res)
 {
+    /* A held ask is spent once the machine is re-entered: `res` is its Boolean (or its abrupt completion). */
+    if (s->ask) {
+        free_arg_list(ctx, s->ask, s->ask_n);
+        s->ask = NULL; s->ask_n = 0;
+    }
     if (s->abrupt) { JS_FreeValue(ctx, res); return -1; }   /* close done; the original exception propagates */
     if (s->setop_seed) {
         /* GetKeysIterator has returned — its `keys()` call and its `next` read are behind us, and THIS is
@@ -76810,11 +76911,17 @@ static int js_iter_consume_step(JSContext *ctx, JSIterConsume *s, JSValue res)
         }
         return 6;                            /* the next property read */
     }
-    if (s->cb_pending == 11) {
-        /* the per-element `has` CALL returned. `res` may be an exception (the page's has threw), which the
-           machine propagates: THIS's own record walk is not an iterator, so there is nothing to close. */
+    if (s->cb_pending == 11 || s->cb_pending == 16) {
+        /* the per-element `has` CALL returned (11), or the ToBoolean of its unknown result was answered (16).
+           `res` may be an exception (the page's has threw), which the machine propagates: THIS's own record walk
+           is not an iterator, so there is nothing to close. */
         int ok;
-        JSValue hel = CONT_OWN_TAKE(&s->cb_value);
+        JSValue hel;
+        if (s->cb_pending == 11 && js_value_is_concolic(res)) {
+            s->cb_pending = 16;   /* cb_value keeps the element across the ask */
+            return js_iter_consume_ask(ctx, s, res);
+        }
+        hel = CONT_OWN_TAKE(&s->cb_value);
         s->cb_pending = 0;
         if (JS_IsException(res)) { JS_FreeValue(ctx, hel); return -1; }
         ok = JS_ToBoolFree(ctx, res);
@@ -77035,6 +77142,15 @@ static int js_iter_consume_step(JSContext *ctx, JSIterConsume *s, JSValue res)
             s->cb_pending = 9;
             return 10;
         }
+        /* some/every/find test ToBoolean of the predicate's result (§27.1.4.12 step 5.d, §27.1.4.6 step 5.d,
+           §27.1.4.7 step 5.d); over unknown input it is asked, with the element held, and the answer re-enters
+           here as a Boolean (15). */
+        if (which != 15 && js_value_is_concolic(fret) &&
+            (s->setop == ITERTERM_SOME || s->setop == ITERTERM_EVERY || s->setop == ITERTERM_FIND)) {
+            CONT_OWN_MOVE(&s->cb_value, value);
+            s->cb_pending = 15;
+            return js_iter_consume_ask(ctx, s, fret);
+        }
         switch (s->setop) {
         case ITERTERM_FOREACH:
             JS_FreeValue(ctx, fret); JS_FreeValue(ctx, value);
@@ -77137,6 +77253,14 @@ static int js_iter_consume_step(JSContext *ctx, JSIterConsume *s, JSValue res)
             CONT_OWN_MOVE(&s->iter_res, res);
             s->iterres_ph = 1;
             return 6;
+        }
+        if (s->iterres_ph == 3) {
+            /* the ToBoolean of an unknown `done` was answered: `res` is its Boolean */
+            if (JS_IsException(res)) return -1;
+            s->iterres_ph = 1;
+        } else if (s->iterres_ph == 1 && js_value_is_concolic(res)) {
+            s->iterres_ph = 3;
+            return js_iter_consume_ask(ctx, s, res);
         }
         if (s->iterres_ph == 1) {
             /* `res` is the `done` property. 7.4.4 is ToBoolean of it. */
@@ -89438,6 +89562,7 @@ static JSValue js_iter_helper_build(JSContext *ctx, JSValueConst this_val,
     it->inner_next = JS_UNDEFINED;
     it->cb_value = JS_UNDEFINED;
     it->res_obj = JS_UNDEFINED;   /* the memset zeroes it, and a zero JSValue is not UNDEFINED */
+    for (int k = 0; k < 3; k++) it->ask[k] = JS_UNDEFINED;
     it->count = count;
     it->executing = 0;
     it->done = 0;
@@ -89580,8 +89705,27 @@ static void iter_helper_close_source_abrupt(JSContext *ctx, JSIteratorHelperData
     iter_close_defer(ctx, it->obj);
 }
 
+/* Hand `v` (owned) to the realm's ToBoolean asker (the helper driver's code 8); the step is re-entered at the
+   resume point that asked, with the Boolean as `res`. */
+static int js_iter_helper_ask(JSContext *ctx, JSIteratorHelperData *it, JSValue v)
+{
+    DCHECK(js_value_is_concolic(v), "the iterator helper asked ToBoolean of a value it can answer itself");
+    DCHECK(JS_IsUndefined(it->ask[1]), "the iterator helper asked a second ToBoolean with one in flight");
+    DCHECK(JS_IsObject(ctx->tobool_ask), "a realm with no ToBoolean asker ran an iterator helper — "
+                                         "JS_AddIntrinsicBaseObjects makes it for every realm");
+    it->ask[1] = js_dup(ctx->tobool_ask);
+    it->ask[2] = v;
+    return 8;
+}
+
 static int js_iter_helper_step(JSContext *ctx, JSIteratorHelperData *it, JSValue res, JSValue *out)
 {
+    /* A held ask is spent once the step is re-entered: `res` is its Boolean, or its abrupt completion. */
+    if (!JS_IsUndefined(it->ask[1])) {
+        JS_FreeValue(ctx, it->ask[1]); it->ask[1] = JS_UNDEFINED;
+        JS_FreeValue(ctx, it->ask[2]); it->ask[2] = JS_UNDEFINED;
+        if (JS_IsException(res)) return -1;
+    }
     *out = JS_UNDEFINED;
     if (it->resume_pc == ITHP_START && it->done) {
         /* An EXHAUSTED helper answers {undefined, true} and drives nothing. It is answered HERE, at the start of
@@ -89641,7 +89785,9 @@ static int js_iter_helper_step(JSContext *ctx, JSIteratorHelperData *it, JSValue
         it->resume_pc = ITHP_SKIP_DONE; it->read_atom = JS_ATOM_done;
         return 6;
     case ITHP_SKIP_DONE: {
-        int d = JS_ToBoolFree(ctx, res);
+        int d;
+        if (js_value_is_concolic(res)) return js_iter_helper_ask(ctx, it, res);
+        d = JS_ToBoolFree(ctx, res);
         JS_FreeValue(ctx, it->res_obj); it->res_obj = JS_UNDEFINED;
         if (d) { it->done = 1; it->resume_pc = ITHP_START; *out = js_create_iterator_result(ctx, JS_UNDEFINED, true); return JS_IsException(*out) ? -1 : 0; }
         if (it->count > 0) {
@@ -89671,7 +89817,9 @@ static int js_iter_helper_step(JSContext *ctx, JSIteratorHelperData *it, JSValue
         it->resume_pc = ITHP_EMIT_DONE; it->read_atom = JS_ATOM_done;
         return 6;   /* IteratorComplete */
     case ITHP_EMIT_DONE: {
-        int d = JS_ToBoolFree(ctx, res);
+        int d;
+        if (js_value_is_concolic(res)) return js_iter_helper_ask(ctx, it, res);
+        d = JS_ToBoolFree(ctx, res);
         if (d) {
             it->done = 1; it->resume_pc = ITHP_START;
             JS_FreeValue(ctx, it->res_obj); it->res_obj = JS_UNDEFINED;
@@ -89700,7 +89848,10 @@ static int js_iter_helper_step(JSContext *ctx, JSIteratorHelperData *it, JSValue
         return 3;   /* CALL it->func(v, count++) on the tramp */
     }
     case ITHP_CB_DONE: {
-        /* `res` is the map/filter callback's RESULT (it ran on the tramp). */
+        /* `res` is the map/filter callback's RESULT (it ran on the tramp), or for filter the Boolean an ask of
+           its unknown result answered; the held value stays in cb_value across the ask. */
+        if (it->kind == JS_ITERATOR_HELPER_KIND_FILTER && js_value_is_concolic(res))
+            return js_iter_helper_ask(ctx, it, res);
         {
             JSValue v = it->cb_value;
             JSValue fret = res;
@@ -89740,7 +89891,9 @@ static int js_iter_helper_step(JSContext *ctx, JSIteratorHelperData *it, JSValue
         it->resume_pc = ITHP_FLATMAP_DONE; it->read_atom = JS_ATOM_done;
         return 6;   /* IteratorComplete */
     case ITHP_FLATMAP_DONE: {
-        int d = JS_ToBoolFree(ctx, res);
+        int d;
+        if (js_value_is_concolic(res)) return js_iter_helper_ask(ctx, it, res);
+        d = JS_ToBoolFree(ctx, res);
         if (d) {
             it->done = 1; it->resume_pc = ITHP_START;
             JS_FreeValue(ctx, it->res_obj); it->res_obj = JS_UNDEFINED;
@@ -89854,6 +90007,7 @@ static int js_iter_helper_step(JSContext *ctx, JSIteratorHelperData *it, JSValue
     case ITHP_INNER_DONE: {
         int d;
         it->read_closes_source = 0;
+        if (js_value_is_concolic(res)) return js_iter_helper_ask(ctx, it, res);
         d = JS_ToBoolFree(ctx, res);
         if (d) {   /* inner exhausted: a naturally-done iterator needs no close; go back to the source */
             JS_FreeValue(ctx, it->res_obj); it->res_obj = JS_UNDEFINED;
@@ -89928,6 +90082,7 @@ static void js_iterator_helper_finalizer(JSRuntime *rt, JSValueConst val)
         JS_FreeValueRT(rt, it->inner_next);
         JS_FreeValueRT(rt, it->cb_value);
         JS_FreeValueRT(rt, it->res_obj);
+        for (int k = 0; k < 3; k++) JS_FreeValueRT(rt, it->ask[k]);
         js_free_rt(rt, it);
     }
 }
@@ -89945,6 +90100,7 @@ static void js_iterator_helper_mark(JSRuntime *rt, JSValueConst val,
         JS_MarkValue(rt, it->inner_next, mark_func);
         JS_MarkValue(rt, it->cb_value, mark_func);
         JS_MarkValue(rt, it->res_obj, mark_func);
+        for (int k = 0; k < 3; k++) JS_MarkValue(rt, it->ask[k], mark_func);
     }
 }
 
@@ -97628,6 +97784,9 @@ int JS_AddIntrinsicBaseObjects(JSContext *ctx)
 
     ctx->throw_type_error = JS_NewCFunction(ctx, js_throw_type_error, NULL, 0);
     if (JS_IsException(ctx->throw_type_error))
+        return -1;
+    ctx->tobool_ask = js_new_c_function_data(ctx, NULL, &js_tobool_ask_def, "", 1, 0, 0, NULL);
+    if (JS_IsException(ctx->tobool_ask))
         return -1;
     /* add caller and arguments properties to throw a TypeError */
     if (JS_DefineProperty(ctx, ctx->function_proto, JS_ATOM_caller, JS_UNDEFINED,
