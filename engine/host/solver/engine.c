@@ -16057,6 +16057,10 @@ static void engine_session_close(void) {
        writes in the shared baseline with nothing able to unapply them; flow_release asserts it. */
     if (g_sess_cur) { flow_switch_out(g_sess_ctx, g_sess_cur); g_sess_cur = NULL; }
     /* At rest the visible tree is the baseline, and every document's name index must be its function. */
+    DCHECK(cow_baseline_shown() && dom_cow_baseline_shown(),
+           "a session closed with the heap or the document showing a member's base chain — a switch-out moves only "
+           "the head (flow_switch_out), so the name-index check below would read that family's history; show the "
+           "baseline first (engine_show_baseline)");
     document_name_index_verify_all();
     JS_FreeValue(g_sess_ctx, g_sess_proxy);
     g_sess_proxy = JS_UNDEFINED;
