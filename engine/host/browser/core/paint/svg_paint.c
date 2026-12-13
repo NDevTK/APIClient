@@ -402,7 +402,7 @@ static void svg_mark(SvgWalk *w, const SvgFrame *f, DisplayPath *path, const Css
 static void svg_dashes(lxb_dom_element_t *el, const SvgFrame *f, DisplayPath *dp)
 {
     char *list = css_computed_value(el, "stroke-dasharray"), *off = css_computed_value(el, "stroke-dashoffset");
-    char *save = NULL, *tok;
+    char *tok, *next;
     double *v, offset = 0, sum = 0;
     size_t n = 0, cap = 4;
 
@@ -415,14 +415,26 @@ static void svg_dashes(lxb_dom_element_t *el, const SvgFrame *f, DisplayPath *dp
     v = lexbor_malloc((dp->ops + cap) * sizeof *v);
     CHECK(v != NULL, "paint: OOM copying a dashed path");
     memcpy(v, dp->v, dp->ops * sizeof *v);
-    for (tok = strtok_r(list, ", ", &save); tok != NULL; tok = strtok_r(NULL, ", ", &save)) {
+    /* The computed list's items are joined by `, ` (core/css/css_computed_value.c), and an item may be a math
+       function holding spaces and commas of its own, so the split is at a comma outside parentheses. */
+    for (tok = list; tok != NULL && *tok != '\0'; tok = next) {
+        size_t depth = 0, k;
         double d;
 
-        if (!svg_length(el, tok, SVG_AXIS_OTHER, f->vw, f->vh, &d) || d < 0) {
+        for (k = 0; tok[k] != '\0' && (tok[k] != ',' || depth > 0); k++) {
+            if (tok[k] == '(') depth++;
+            else if (tok[k] == ')' && depth > 0) depth--;
+        }
+        next = tok[k] == ',' ? tok + k + 1 : NULL;
+        tok[k] = '\0';
+        while (svg_wsp(*tok)) tok++;
+        if (!svg_length(el, tok, SVG_AXIS_OTHER, f->vw, f->vh, &d) || (d < 0 && strchr(tok, '(') == NULL)) {
             DFAILF("the computed stroke-dasharray item `%s` is not a non-negative length", tok);
             n = 0;
             break;
         }
+        /* css-values-4 §10.12 "Range Checking": a math function's result is clamped to the item's range. */
+        if (d < 0) d = 0;
         if (n == cap) {
             double *g = lexbor_realloc(v, (dp->ops + (cap *= 2)) * sizeof *v);
 

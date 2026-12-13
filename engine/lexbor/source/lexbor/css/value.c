@@ -317,6 +317,9 @@ lxb_css_value_number_length_percentage_type_sr(const lxb_css_value_number_length
                                                lexbor_serialize_cb_f cb, void *ctx)
 {
     switch (nlp->type) {
+        case LXB_CSS_VALUE__MATH:
+            return lxb_css_math_serialize(nlp->u.math, cb, ctx);
+
         case LXB_CSS_VALUE__NUMBER:
             return lxb_css_value_number_sr(&nlp->u.number, cb, ctx);
 

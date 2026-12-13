@@ -21,8 +21,8 @@ bool svg_wsp(char c);
 bool svg_number(const char **p, double *out);
 
 /* SVG 2 §8.9 "Units": `text` as a `<length-percentage> | <number>` in user units of `el`, a percentage of the
-   viewport `vw` by `vh` by `axis`. False for a value outside the grammar, which SVG 2 §4.2 "Attribute syntax"
-   makes an error. */
+   viewport `vw` by `vh` by `axis`, a css-values-4 §10 math function among them. False for a value outside the
+   grammar, which SVG 2 §4.2 "Attribute syntax" makes an error. */
 bool svg_length(lxb_dom_element_t *el, const char *text, SvgAxis axis, double vw, double vh, double *out);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_SVG_SVG_LENGTH_H */

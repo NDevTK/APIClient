@@ -1,5 +1,6 @@
 /* CSS Cascade §Computed Value + CSSOM §9's resolved value. See css_computed_value.h for the split. */
 #include <ctype.h>
+#include <float.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -3014,38 +3015,101 @@ static char *css_cv_svg_length(lxb_dom_element_t *el, const char *name, char *sp
     return css_cv_svg_unset(el, name, css_length_serialize_px(0));
 }
 
+/* One stroke-dasharray item's computed value, as Chrome 155 writes it (css17-chrome/da1 in the lane scratchpad): a
+   math function of css-values-4 §10.9 type <number> stays a calc() of that many px, clamped to a float's range
+   (`calc(infinity)` is `calc(3.40282e+38px)`); one of type <percentage> is a percentage; any other item is
+   css_cv_svg_length's. CONSUMES `item`. */
+static char *css_cv_svg_dash(lxb_dom_element_t *el, char *item)
+{
+    size_t n = strlen(item);
+    CssCvFontCtx slot;
+    CssFontMetrics font;
+    CssLengthMathLeaves leaves;
+    CssMathResolver res;
+    CssMathValue v;
+    char *num, *out;
+
+    if (!css_math_is_lone_function(item, n)) return css_cv_svg_length(el, "stroke-dasharray", item);
+    font = css_cv_font_metrics(&slot, el, "stroke-dasharray");
+    leaves.realm = css_cv_realm(el);
+    leaves.font = &font;
+    res.length_px = css_length_math_leaf;
+    res.ctx = &leaves;
+    res.realm = leaves.realm;
+    if (css_math_matches(item, n, LXB_CSS_MATH_PRODUCTION_NUMBER)) {
+        double px;
+        bool ok = css_math_eval(item, n, &res, LXB_CSS_MATH_PRODUCTION_NUMBER, &v);
+
+        DCHECKF(ok, "the dash item `%s` matched <number> and did not evaluate as one", item);
+        px = ok ? v.num.px : 0.0;
+        px = px > FLT_MAX ? FLT_MAX : px < -FLT_MAX ? -FLT_MAX : px;
+        num = css_length_serialize_px(px);
+        n = strlen(num) + sizeof "calc()";
+        out = lexbor_malloc(n);
+        CHECK(out != NULL, "css: OOM serializing a computed dash item");
+        snprintf(out, n, "calc(%s)", num);
+        free(num);
+        free(item);
+        return out;
+    }
+    if (css_math_matches(item, n, LXB_CSS_MATH_PRODUCTION_PERCENTAGE)) {
+        bool ok = css_math_eval(item, n, &res, LXB_CSS_MATH_PRODUCTION_PERCENTAGE, &v);
+
+        DCHECKF(ok && v.tree == NULL, "the dash item `%s` matched <percentage> and did not evaluate to one", item);
+        free(item);
+        return css_length_serialize_pct(ok ? (v.pct_term ? v.pct : v.num.px) : 0.0);
+    }
+    return css_cv_svg_length(el, "stroke-dasharray", item);
+}
+
+/* lexbor's serializer callback over a JsonBuf, the bytes written raw. */
+static lxb_status_t css_cv_buf_cb(const lxb_char_t *data, size_t len, void *ctx)
+{
+    json_buf_raw_n(ctx, (const char *)data, len);
+    return LXB_STATUS_OK;
+}
+
 /* SVG 2 §13.5.6's stroke-dasharray: `Computed value: as specified, with lengths made absolute and numbers converted
-   to absolute lengths first`, each item as css_cv_svg_length computes it, joined by a comma and a space as Chrome
-   155 serializes the list. CONSUMES `spec`. */
+   to absolute lengths first`, each item as css_cv_svg_dash computes it, joined by a comma and a space as Chrome
+   155 serializes the list. The items are read through lexbor's row, which holds a math function whole. CONSUMES
+   `spec`. */
 static char *css_cv_svg_dasharray(lxb_dom_element_t *el, char *spec)
 {
-    char *out = NULL, *save = NULL, *tok;
-    size_t len = 0;
+    const lxb_css_rule_declaration_t *d;
+    const lxb_css_property_stroke_dasharray_t *da;
+    CssValueParse vp;
+    JsonBuf b = { 0 };
+    size_t i;
 
-    if (strcmp(spec, "none") == 0 || strchr(spec, '(') != NULL) {
-        if (strchr(spec, '(') != NULL)
-            DFAILF("`stroke-dasharray: %s` holds a function, which lexbor's row does not admit", spec);
+    if (strcmp(spec, "none") == 0) return spec;
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_STROKE_DASHARRAY, spec, strlen(spec));
+    da = d != NULL ? d->u.stroke_dasharray : NULL;
+    DCHECKF(da != NULL && da->type == LXB_CSS_VALUE__LIST && da->length > 0,
+            "`stroke-dasharray: %s` is a specified value its own registry row does not parse back as a list", spec);
+    if (da == NULL || da->type != LXB_CSS_VALUE__LIST) {
+        css_value_parse_end(&vp);
         return spec;
     }
-    for (tok = strtok_r(spec, ", ", &save); tok != NULL; tok = strtok_r(NULL, ", ", &save)) {
-        size_t n = strlen(tok);
-        char *item = lexbor_malloc(n + 1), *v, *grown;
+    for (i = 0; i < da->length; i++) {
+        JsonBuf item = { 0 };
+        char *v;
 
-        CHECK(item != NULL, "css: OOM copying a dash length");
-        memcpy(item, tok, n + 1);
-        v = css_cv_svg_length(el, "stroke-dasharray", item);
-        n = strlen(v);
-        grown = realloc(out, len + n + 3);
-        CHECK(grown != NULL, "css: OOM growing a computed dash list");
-        out = grown;
-        if (len) { memcpy(out + len, ", ", 2); len += 2; }
-        memcpy(out + len, v, n + 1);
-        len += n;
+        char *text;
+
+        lxb_css_value_number_length_percentage_type_sr(&da->items[i], css_cv_buf_cb, &item);
+        text = json_buf_take(&item);
+        CHECK(text != NULL, "css: OOM serializing a dash item");
+        v = css_cv_svg_dash(el, text);
+        if (i > 0) json_buf_raw(&b, ", ");
+        json_buf_raw(&b, v);
         free(v);
     }
+    css_value_parse_end(&vp);
     free(spec);
-    DCHECK(out != NULL, "a stroke-dasharray list computed to no item; lexbor's row admits none empty");
-    return out;
+    spec = json_buf_take(&b);
+    CHECK(spec != NULL, "css: OOM serializing a computed dash list");
+    return spec;
 }
 
 double css_computed_opacity(lxb_dom_element_t *el)

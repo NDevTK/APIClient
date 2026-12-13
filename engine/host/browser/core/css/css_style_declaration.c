@@ -625,6 +625,51 @@ static char *cssd_counter_specified(const char *name, char *value)
     return b.s;
 }
 
+/* SVG 2's stroke-dasharray with a math function as an item: each such item written as css-values-4 §10.13
+   "Serialization" writes its specified value (`calc(1px + 2px)` is `calc(3px)`, `max(3, 4)` is `calc(4)`), the
+   list as lexbor's row writes it, items joined by `, `: Chrome 155's specified values (css17-chrome/da1 in the lane
+   scratchpad). Takes and returns ownership of `value`. */
+static char *cssd_dasharray_specified(const char *name, char *value)
+{
+    const lxb_css_rule_declaration_t *d;
+    const lxb_css_property_stroke_dasharray_t *da;
+    CssdBuf b = { NULL, 0, 0 };
+    CssValueParse vp;
+    size_t i;
+
+    if (css_property_id_of(name) != CSS_PROPERTY_STROKE_DASHARRAY || !cssd_has_math_function(value)) return value;
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_STROKE_DASHARRAY, value, strlen(value));
+    da = d != NULL ? d->u.stroke_dasharray : NULL;
+    if (da == NULL || da->type != LXB_CSS_VALUE__LIST) {
+        css_value_parse_end(&vp);
+        return value;
+    }
+    cssd_buf_put((const lxb_char_t *)"", 0, &b);
+    for (i = 0; i < da->length; i++) {
+        CssdBuf m = { NULL, 0, 0 };
+        char *calc;
+
+        if (i > 0) cssd_buf_put((const lxb_char_t *)", ", 2, &b);
+        if (da->items[i].type != LXB_CSS_VALUE__MATH) {
+            lxb_css_value_number_length_percentage_type_sr(&da->items[i], cssd_buf_put, &b);
+            continue;
+        }
+        cssd_buf_put((const lxb_char_t *)"", 0, &m);
+        lxb_css_math_serialize(da->items[i].u.math, cssd_buf_put, &m);
+        calc = css_math_specified_serialize(m.s, m.len, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE);
+        if (calc == NULL) calc = css_math_specified_serialize(m.s, m.len, LXB_CSS_MATH_PRODUCTION_NUMBER);
+        DCHECKF(calc != NULL, "`%s: %s`: a dash item math function lexbor typed serializes as neither a "
+                "<length-percentage> nor a <number>", name, value);
+        cssd_buf_put((const lxb_char_t *)(calc != NULL ? calc : m.s), strlen(calc != NULL ? calc : m.s), &b);
+        free(calc);
+        lexbor_free(m.s);
+    }
+    css_value_parse_end(&vp);
+    free(value);
+    return b.s;
+}
+
 /* A lone math function's value under a property this engine types, as css-values-4 §10.13 "Serialization"
    writes its specified value (`calc(50% * 2 - 10px)` is `calc(100% - 10px)`), in place of the text as
    written; any other value unchanged. Takes and returns ownership of `value`. */
@@ -637,6 +682,7 @@ static char *cssd_math_specified(const char *name, char *value)
         css_var_references(value))
         return value;
     value = cssd_counter_specified(name, value);
+    value = cssd_dasharray_specified(name, value);
     if (!css_property_numeric_audited(name)) return value;
     len = strlen(value);
     if (!css_math_is_lone_function(value, len)) return value;
@@ -855,6 +901,8 @@ static bool cssd_undef_is_declaration(const char *name, const char *value)
     /* The grammar names no numeric production anywhere, so a math function is not a value of this property and
        css-syntax-3 §5.5.6 drops the declaration. This is a real answer and not an absence — see the table. */
     if (shape == CSS_NUMERIC_NONE) return false;
+    /* lexbor's own row read each math function in its numeric positions and refused the value anyway. */
+    if (shape == CSS_NUMERIC_COMPONENT_PARSED) return false;
     /* A shorthand core/css/css_shorthand.h expands: its own grammar splits the value into component values and
        validates each against the longhand it sets, which is the judgement this file cannot make. It is routed
        there whole, and a component outside its grammar drops the declaration exactly as one that carried no

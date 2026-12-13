@@ -10,6 +10,8 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/css/css_math.h"
+#include "core/dom/document.h"
 #include "core/svg/svg_length.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -57,6 +59,41 @@ bool svg_number(const char **p, double *out)
     return true;
 }
 
+/* A math function's length leaf: an absolute unit, or `em` against `el`'s font size — the units svg_length
+   reads itself. */
+static CssPx svg_math_leaf(void *ctx, double n, const char *unit, size_t unit_len)
+{
+    lxb_dom_element_t *el = ctx;
+    double px;
+
+    if (unit_len == 2 && strncasecmp(unit, "em", 2) == 0) return css_px(n * css_font_size_px(el).px);
+    if (css_length_absolute_px(unit, unit_len, n, &px)) return css_px(px);
+    DFAILF("an SVG length's math function has a `%.*s` leaf, which svg_length does not resolve; resolve it "
+           "through core/css/css_length.h's computed-value road, as the residual below names", (int)unit_len, unit);
+    return css_px(0.0);
+}
+
+/* css-values-4 §10's math function as an SVG length in user units: one of §10.9's type <number> is user units,
+   and one of type <length-percentage> resolves its percentage against `basis` (§10.11: a percentage left in the
+   computed value is resolved at used-value time). False for a math function of neither type. */
+static bool svg_length_math(lxb_dom_element_t *el, const char *text, size_t n, double basis, double *out)
+{
+    CssMathResolver res = { svg_math_leaf, el, document_realm_of(lxb_dom_interface_node(el->node.owner_document)) };
+    CssMathValue v;
+
+    if (css_math_matches(text, n, LXB_CSS_MATH_PRODUCTION_NUMBER)) {
+        if (!css_math_eval(text, n, &res, LXB_CSS_MATH_PRODUCTION_NUMBER, &v)) return false;
+        *out = v.num.px;
+    } else if (!css_math_eval(text, n, &res, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE, &v)) {
+        return false;
+    } else if (v.tree != NULL) {
+        *out = css_math_tree_resolve(v.tree, css_px(basis)).px;
+    } else {
+        *out = v.num.px + (v.pct_term ? v.pct / 100.0 * basis : 0.0);
+    }
+    return isfinite(*out);
+}
+
 /* Named residual: of the font-relative and viewport units only `em` is resolved; the next diff resolves the rest
    through core/css/css_length.h's computed-value road; its absence shows as an SVG geometry attribute in `ex`,
    `rem` or a viewport unit being treated as in error, so its shape is not rendered. */
@@ -67,6 +104,13 @@ bool svg_length(lxb_dom_element_t *el, const char *text, SvgAxis axis, double vw
     double n, px;
 
     while (svg_wsp(*p)) p++;
+    if (isalpha((unsigned char)*p)) {
+        size_t len = strlen(p);
+        double basis = axis == SVG_AXIS_X ? vw : axis == SVG_AXIS_Y ? vh : sqrt(vw * vw + vh * vh) / sqrt(2.0);
+
+        while (len > 0 && svg_wsp(p[len - 1])) len--;
+        return css_math_is_lone_function(p, len) && svg_length_math(el, p, len, basis, out);
+    }
     if (!svg_number(&p, &n)) return false;
     unit = p;
     while (isalpha((unsigned char)p[ulen]) || p[ulen] == '%') ulen++;

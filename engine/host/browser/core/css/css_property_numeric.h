@@ -69,7 +69,11 @@ typedef enum {
        <angle [-90deg,90deg]>?", and every shorthand whose components are numeric. A value that is one math
        function and nothing else is still decided here, because a `{1,4}` or an omitted optional makes the
        one-component spelling legal; a LONGER one is the caller's to split into component values first. */
-    CSS_NUMERIC_COMPONENT
+    CSS_NUMERIC_COMPONENT,
+    /* A numeric production appears as one component of a longer value, and lexbor's registry row reads a math
+       function in every such position itself (css-lists-3 §4's counter items, SVG 2's stroke-dasharray), so a
+       value that row refused is outside the grammar and nothing is left to re-judge. */
+    CSS_NUMERIC_COMPONENT_PARSED
 } CssNumericShape;
 
 /* One production, as a bit — the set is small and closed (lxb_css_math_production_t has ten members), so a bitmask is

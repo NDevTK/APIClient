@@ -122,9 +122,8 @@ lxb_css_property_state_length(lxb_css_parser_t *parser,
    no math function. The parse consumes a math function through its closing parenthesis, so refusing one fails
    the rule here: the stream is past the token the caller holds, and no grammar calling this takes a math
    function by another branch.
-   Named residual: the border widths' <length>, the <percentage> and mixed number states and the `flex` row's
-   numbers do not read a math function yet. The next diff gives each this arm
-   with its own production. Until then a math function there makes the declaration `__UNDEF`, which the host's
+   Named residual: the border widths' <length>, the <percentage> state and the `flex` row's numbers do not read
+   a math function yet. The next diff gives each this arm with its own production. Until then a math function there makes the declaration `__UNDEF`, which the host's
    cssd_undef_is_declaration re-judges. */
 static lxb_css_math_node_t *
 lxb_css_property_state_math(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
@@ -253,6 +252,29 @@ lxb_css_property_state_number_length_percentage(lxb_css_parser_t *parser,
     const lxb_css_data_t *unit;
 
     switch (token->type) {
+        case LXB_CSS_SYNTAX_TOKEN_FUNCTION:
+            /* css-values-4 §10.9.1: a position taking `<length-percentage> | <number>` is a <length-percentage>
+               calculation context, and a math function there is a value of the position when §10.9's type of
+               it matches either production. */
+            if (lxb_css_math_function_by_name(lxb_css_syntax_token_function(token)->data,
+                                              lxb_css_syntax_token_function(token)->length)
+                == LXB_CSS_MATH_FUNCTION__UNDEF)
+            {
+                return false;
+            }
+
+            nlp->u.math = lxb_css_math_parse(parser, token, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE);
+            if (nlp->u.math == NULL || lxb_css_math_type_is_failure(&nlp->u.math->type)
+                || (!lxb_css_math_type_matches(&nlp->u.math->type, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE)
+                    && !lxb_css_math_type_matches(&nlp->u.math->type, LXB_CSS_MATH_PRODUCTION_NUMBER)))
+            {
+                (void) lxb_css_parser_failed(parser);
+                return false;
+            }
+
+            nlp->type = LXB_CSS_VALUE__MATH;
+            return true;
+
         case LXB_CSS_SYNTAX_TOKEN_DIMENSION:
             unit = lxb_css_unit_absolute_relative_by_name(lxb_css_syntax_token_dimension(token)->str.data,
                                                           lxb_css_syntax_token_dimension(token)->str.length);
@@ -6361,8 +6383,10 @@ lxb_css_property_state_stroke_dasharray(lxb_css_parser_t *parser,
     da->length = 0;
 
     for (;;) {
+        /* A negative literal is refused; a math function's range is checked on its result (css-values-4
+           §10.12 "Range Checking"). */
         if (!lxb_css_property_state_number_length_percentage(parser, token, &item)
-            || item.u.number.num < 0)
+            || (item.type != LXB_CSS_VALUE__MATH && item.u.number.num < 0))
         {
             return lxb_css_parser_failed(parser);
         }

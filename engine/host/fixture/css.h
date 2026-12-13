@@ -301,6 +301,28 @@ static const char HTML_CSS[] =
     "k: upper-roman; }|11,true,11,a,cyclic,s,1 q,\"n\",\"p\",\"s\",1 2,2 \"z\",words,x,name system symbols additi"
     "veSymbols negative prefix suffix range pad speakAs fallback constructor' ? 'CSSCOUNTERSTYLEOK' : 'CS"
     "SCOUNTERSTYLEBAD:' + csv));</script>"
+    /* SVG 2's stroke-dasharray with css-values-4 §10 math functions as items: CSS.supports, the specified value (each
+       math item as §10.13 writes it) and the computed value, in a sheet and a presentation attribute. The expected
+       string is Chrome 155.0.8059.84's for this page (css17-chrome/fxda1.html in the lane scratchpad). */
+    "<svg id=dsv style=\"font-size: 10px\" width=10 height=10><circle id=dsa r=4 stroke-dasharray=\"calc(12."
+    "56) 25.12\"></circle><circle id=dsb r=4></circle></svg><script>var dss = document.createElement('styl"
+    "e'), dso = [], dsb = document.getElementById('dsb'); document.head.appendChild(dss); dso.push(getCom"
+    "putedStyle(document.getElementById('dsa')).strokeDasharray); ['calc(12.56) 25.12', 'calc(1px + 2px),"
+    " 3', 'calc(50% - 1px) 2', 'calc(1em) calc(2)', '1 calc(-3)', 'calc(1) , 2', 'calc(2px * 3) calc(10% "
+    "+ 2em)', 'calc(1px + 1s) 2', 'min(1px, 2px) max(3, 4)', 'calc(1 + 2) calc(3)', 'calc(infinity) 1', '"
+    "calc(1.5)', '1 2 calc(3%)', 'calc(1) calc(2px)', '-1 2', 'calc(5deg) 1'].forEach(function (v) { dss."
+    "textContent = '#dsb { stroke-dasharray: ' + v + ' }'; dso.push(CSS.supports('stroke-dasharray', v) +"
+    " ',' + dss.sheet.cssRules[0].style.getPropertyValue('stroke-dasharray') + ',' + getComputedStyle(dsb"
+    ").strokeDasharray); }); dss.textContent = ''; dsb.setAttribute('stroke-dasharray', 'calc(1px + 2px) "
+    "calc(3) 4'); dso.push(getComputedStyle(dsb).strokeDasharray); dsb.setAttribute('stroke-dasharray', '"
+    "calc(1px + 1s) 4'); dso.push(getComputedStyle(dsb).strokeDasharray); var dsv = dso.join('|'); fetch("
+    "'/api/cssdasharray?v=' + (dsv === 'calc(12.56px), 25.12px|true,calc(12.56), 25.12,calc(12.56px), 25."
+    "12px|true,calc(3px), 3,3px, 3px|true,calc(50% - 1px), 2,calc(50% - 1px), 2px|true,calc(1em), calc(2)"
+    ",10px, calc(2px)|true,1, calc(-3),1px, calc(-3px)|true,calc(1), 2,calc(1px), 2px|true,calc(6px), cal"
+    "c(10% + 2em),6px, calc(10% + 20px)|false,,none|true,calc(1px), calc(4),1px, calc(4px)|true,calc(3), "
+    "calc(3),calc(3px), calc(3px)|true,calc(infinity), 1,calc(3.40282e+38px), 1px|true,calc(1.5),calc(1.5"
+    "px)|true,1, 2, calc(3%),1px, 2px, 3%|true,calc(1), calc(2px),calc(1px), 2px|false,,none|false,,none|"
+    "3px, calc(3px), 4px|none' ? 'CSSDASHARRAYOK' : 'CSSDASHARRAYBAD:' + dsv));</script>"
     /* ---- CSS Compatibility Standard §3.1 "CSS At-rules": the `-webkit-` prefixed at-rules "must be supported as
        aliases of the corresponding unprefixed at-rules" — a NAME RESOLUTION: the same interface, `type`,
        `<keyframes-name>` grammar and body, and the one thing that differs.

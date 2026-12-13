@@ -11,6 +11,7 @@
 #define S_NONE CSS_NUMERIC_NONE
 #define S_WHOL CSS_NUMERIC_WHOLE
 #define S_COMP CSS_NUMERIC_COMPONENT
+#define S_PARS CSS_NUMERIC_COMPONENT_PARSED
 
 typedef struct {
     const char     *name;
@@ -153,9 +154,9 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "color-scheme",              S_NONE,      0 },
     { "column-gap",                S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "content",                   S_NONE,      0 },
-    { "counter-increment",         S_NONE,      0 },
-    { "counter-reset",             S_NONE,      0 },
-    { "counter-set",               S_NONE,      0 },
+    { "counter-increment",         S_PARS,      N_(INTEGER) },
+    { "counter-reset",             S_PARS,      N_(INTEGER) },
+    { "counter-set",               S_PARS,      N_(INTEGER) },
     { "direction",                 S_NONE,      0 },
     { "display",                   S_NONE,      0 },
     { "dominant-baseline",         S_NONE,      0 },
@@ -247,7 +248,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "stop-color",                S_NONE,      0 },
     { "stop-opacity",              S_WHOL,     N_(NUMBER) | N_(PERCENTAGE) },
     { "stroke",                    S_NONE,     0 },
-    { "stroke-dasharray",          S_COMP,     N_(NUMBER) | N_(LENGTH_PERCENTAGE) },
+    { "stroke-dasharray",          S_PARS,     N_(NUMBER) | N_(LENGTH_PERCENTAGE) },
     { "stroke-dashoffset",         S_WHOL,     N_(NUMBER) | N_(LENGTH_PERCENTAGE) },
     { "stroke-linecap",            S_NONE,     0 },
     { "stroke-linejoin",           S_NONE,     0 },
@@ -285,6 +286,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
 #undef S_NONE
 #undef S_WHOL
 #undef S_COMP
+#undef S_PARS
 
 #define CSS_NUMERIC_N (sizeof(CSS_NUMERIC) / sizeof(CSS_NUMERIC[0]))
 
