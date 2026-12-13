@@ -390,7 +390,7 @@ fn canonicalize_ipv4_address(
 
 /// DoCanonicalizeIPv6Address: true when the host is decided (an IPv6 address, or Broken for a host holding a
 /// character only an IPv6 address may).
-fn canonicalize_ipv6_address(
+pub(crate) fn canonicalize_ipv6_address(
     host: &[u8],
     output: &mut Vec<u8>,
     host_info: &mut CanonHostInfo,
