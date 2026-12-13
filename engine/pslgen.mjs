@@ -1,79 +1,106 @@
-/* The Public Suffix List, generated from Chromium's `net/base/registry_controlled_domains/effective_tld_names.dat`
- * at a pinned Chromium release into core/url/public_suffix_table.h and host/modules/public_suffix/src/table.rs. Real
- * Chrome is the oracle for the sites and cookies a page sees, so the engine carries the list Chrome carries,
- * matched as Chrome matches it (core/url/public_suffix.c). HTML §7.1.1.2's `document.domain` setter and the cookie jar ask it, and a hand-written
- * TLD table gets exactly their cases wrong (`compute.amazonaws.com`, `github.io`, `*.ck`).
+/* The Public Suffix List, generated from Chromium's `net/base/registry_controlled_domains` at a pinned release into
+ * core/url/public_suffix_table.h and host/modules/public_suffix/src/table.rs, so the engine and the zone carry the
+ * list Chrome carries, matched as Chrome matches it. HTML §7.1.1.2's `document.domain` setter and the cookie jar
+ * ask it, and the certificate name check asks it without the PRIVATE section.
+ * - effective_tld_names.dat gives the engine's three rule arrays (engine/psl_list.mjs).
+ * - effective_tld_names.gperf, tld_cleanup's rule map of the .dat that Chrome compiles into its DAFSA, gives the
+ *   zone's table: each rule with its tags (exception 1, wildcard 2, PRIVATE 4) and the implied TLD rules.
+ * The two are cross-checked rule by rule. A build has no network and the list changes often, so both files are
+ * pinned by tag and SHA-256, generated into committed files, and re-pinned deliberately as a commit of its own.
  *
- * The list changes several times a week and a build has no network, so it is pinned by a Chromium release tag
- * and the file's SHA-256, generated into committed files, and re-pinned deliberately as a commit of its own,
- * as idnagen.mjs pins Unicode and wpt.mjs pins WPT_REV. Rules are canonicalized to A-labels at generation
- * (engine/psl_list.mjs), since every host reaching the lookup has been through URL §3.3's domain-to-ASCII.
- *
- * Usage:  node engine/pslgen.mjs
+ * Usage:  node engine/pslgen.mjs            writes both tables
+ *         node engine/pslgen.mjs --check    exits 1 when a committed table differs from the generated one
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { parseList } from "./psl_list.mjs";
 
 const ENGINE = import.meta.dirname;
 const OUT = join(ENGINE, "host", "browser", "core", "url", "public_suffix_table.h");
-/* The trusted zone's copy, for host/modules/public_suffix: the same three sorted arrays, written by the same run,
-   so the engine and the zone answer site questions from one list. */
+/* The trusted zone's copy, for host/modules/public_suffix, written by the same run. */
 const RS_OUT = join(ENGINE, "..", "host", "modules", "public_suffix", "src", "table.rs");
 
-/* THE PIN: Chromium's copy of the list at the first release that exposes chrome.publicSuffix (153, the
-   extension's minimum_chrome_version), read from Chromium's own repository at that tag, and the SHA-256 of
-   its bytes. Chromium's copy carries no VERSION or COMMIT line, so the hash is what this generator asserts;
-   bytes that differ STOP it. */
-const CHROMIUM_TAG = "153.0.8010.52";
-const LIST_PATH = "net/base/registry_controlled_domains/effective_tld_names.dat";
+/* The pin: the followed Chrome's tag, and the SHA-256 of each file's bytes there. Bytes that differ stop the
+   generator. */
+const CHROMIUM_TAG = "155.0.8059.84";
+const DIR = "net/base/registry_controlled_domains";
+const LIST_PATH = `${DIR}/effective_tld_names.dat`;
+const GPERF_PATH = `${DIR}/effective_tld_names.gperf`;
 const URL_SRC = `https://chromium.googlesource.com/chromium/src/+/refs/tags/${CHROMIUM_TAG}/${LIST_PATH}`;
+const GPERF_SRC = `https://chromium.googlesource.com/chromium/src/+/refs/tags/${CHROMIUM_TAG}/${GPERF_PATH}`;
 const SHA256 = "4155611645690529d1bbea0cfe653b0c45f63b028e0ba039de29a97edc3204ca";
+const GPERF_SHA256 = "5c33e74141b30ad96e6f3d7eb1b2095dd640ad080e2fbc9ac9997557470610dd";
 
-/* `--js-from-header` writes the native host's table from the committed header without re-pinning: it parses the three
-   arrays back, and refuses unless re-rendering them reproduces the header byte for byte. */
-if (process.argv.includes("--js-from-header")) {
-  const h = readFileSync(OUT, "utf8");
-  const v = /#define PSL_VERSION "([^"]+)"/.exec(h), c = /#define PSL_SHA256  "([^"]+)"/.exec(h);
-  const n = /\* (\d+) rules in §Divisions' ICANN section and (\d+) in its PRIVATE/.exec(h);
-  const arr = (name) => JSON.parse("[" + new RegExp("static const char \\*const " + name +
-    "\\[\\] = \\{([^}]*)\\};").exec(h)[1].trim().replace(/,$/, "") + "]");
-  const [N, W, E] = [arr("PSL_NORMAL"), arr("PSL_WILDCARD"), arr("PSL_EXCEPTION")];
-  if (headerText(N, W, E, v[1], c[1], { ICANN: +n[1], PRIVATE: +n[2] }) !== h) {
-    console.error("[pslgen] the committed header does not re-render from the arrays parsed out of it — the " +
-                  "parse missed something, so a table written from it would not be the engine's list");
+/* A file's bytes at the tag, which gitiles serves base64-encoded under `?format=TEXT`, refused unless they hash
+   to `sha256`. */
+function fetchPinned(url, path, sha256) {
+  const r = spawnSync("curl", ["-fsSL", "--retry", "5", "--retry-all-errors", url + "?format=TEXT"],
+                      { maxBuffer: 1 << 30 });
+  if (r.status !== 0) { console.error(`[pslgen] curl ${url} failed (rc=${r.status})`); process.exit(1); }
+  const bytes = Buffer.from(r.stdout.toString("utf8"), "base64");
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  if (sha !== sha256) {
+    console.error(`[pslgen] ${path} at ${CHROMIUM_TAG} hashes to ${sha} and this generator is pinned to ${sha256}; ` +
+                  "re-pin deliberately, as a commit of its own, so the diff in results has one cause.");
     process.exit(1);
   }
-  writeFileSync(RS_OUT, rsText(N, W, E, v[1], c[1]));
-  console.log(`[pslgen] ${N.length} ordinary + ${W.length} wildcard + ${E.length} exception rules from ` +
-              OUT.replace(ENGINE + "/", "engine/") + " -> host/modules/public_suffix/src/table.rs");
-  process.exit(0);
+  return bytes.toString("utf8");
 }
 
-/* Gitiles serves a file's bytes base64-encoded under `?format=TEXT`. */
-const res = await fetch(URL_SRC + "?format=TEXT");
-if (!res.ok) { console.error(`[pslgen] ${URL_SRC}: HTTP ${res.status}`); process.exit(1); }
-const bytes = Buffer.from(await res.text(), "base64");
-const sha = createHash("sha256").update(bytes).digest("hex");
-if (sha !== SHA256) {
-  console.error(`[pslgen] ${LIST_PATH} at ${CHROMIUM_TAG} hashes to ${sha} and this generator is pinned to ` +
-                `${SHA256} — re-pin deliberately, as a commit of its own, so the diff in results has one cause.`);
-  process.exit(1);
+/* The gperf's rule map: each line between the two `%%` lines is `domain, tags`. */
+function parseGperf(text) {
+  const body = text.split("\n%%\n");
+  if (body.length !== 3) throw new Error("the gperf file does not have one %% section");
+  const rules = new Map();
+  for (const line of body[1].split("\n")) {
+    const m = /^([^,\s]+), ([0-7])$/.exec(line);
+    if (!m) throw new Error(`gperf line ${JSON.stringify(line)} is not \`domain, tags\``);
+    if (rules.has(m[1])) throw new Error(`gperf lists ${m[1]} twice`);
+    rules.set(m[1], +m[2]);
+  }
+  return rules;
 }
-const text = bytes.toString("utf8");
-const version = [null, "Chromium " + CHROMIUM_TAG];
-const commit = [null, SHA256];
 
-let N, W, E, SECTIONS;
-try { ({ N, W, E, sections: SECTIONS } = parseList(text)); }
-catch (e) { console.error("[pslgen] " + e.message); process.exit(1); }
+/* tld_cleanup's map against the list: every listed rule with its kind and section, and nothing else but single-label
+   implied TLD rules that no listed rule names. */
+function crossCheck(listRules, gperf) {
+  for (const [body, { kind, isPrivate }] of listRules) {
+    const want = (kind === "exception" ? 1 : kind === "wildcard" ? 2 : 0) | (isPrivate ? 4 : 0);
+    if (gperf.get(body) !== want)
+      throw new Error(`rule ${body} is ${kind}${isPrivate ? " PRIVATE" : ""} in the list and tagged ` +
+                      `${gperf.get(body)} in the gperf`);
+  }
+  for (const [body, tags] of gperf) {
+    if (listRules.has(body)) continue;
+    if (body.includes(".") || tags & 3)
+      throw new Error(`gperf rule ${body} (tags ${tags}) is neither listed nor an implied TLD`);
+  }
+}
 
-writeFileSync(OUT, headerText(N, W, E, version[1], commit[1], SECTIONS));
-writeFileSync(RS_OUT, rsText(N, W, E, version[1], commit[1]));
-console.log(`[pslgen] ${version[1]} ${LIST_PATH} (sha256 ${commit[1]}): ${N.length} ordinary + ${W.length} wildcard + ` +
-            `${E.length} exception rules -> ` + OUT.replace(ENGINE + "/", "engine/") +
-            " and host/modules/public_suffix/src/table.rs");
+const check = process.argv.includes("--check");
+const text = fetchPinned(URL_SRC, LIST_PATH, SHA256);
+const gperf = parseGperf(fetchPinned(GPERF_SRC, GPERF_PATH, GPERF_SHA256));
+const version = "Chromium " + CHROMIUM_TAG;
+
+let N, W, E, SECTIONS, RULES;
+try {
+  ({ N, W, E, sections: SECTIONS, rules: RULES } = parseList(text));
+  crossCheck(RULES, gperf);
+} catch (e) { console.error("[pslgen] " + e.message); process.exit(1); }
+
+const outputs = [[OUT, headerText(N, W, E, version, SHA256, SECTIONS)], [RS_OUT, rsText(gperf, version)]];
+if (check) {
+  let differ = 0;
+  for (const [path, out] of outputs)
+    if (readFileSync(path, "utf8") !== out) { console.log("[pslgen] " + path + " differs"); differ++; }
+  process.exit(differ ? 1 : 0);
+}
+for (const [path, out] of outputs) writeFileSync(path, out);
+console.log(`[pslgen] ${version} ${LIST_PATH} (sha256 ${SHA256}): ${N.length} ordinary + ${W.length} wildcard + ` +
+            `${E.length} exception rules -> ` + OUT.replace(ENGINE + "/", "engine/") + `; ${gperf.size} tagged ` +
+            "rules -> host/modules/public_suffix/src/table.rs");
 
 function emitC(name, rules) {
   const out = [`static const char *const ${name}[] = {`];
@@ -121,18 +148,22 @@ function headerText(N, W, E, version, commit, sections) {
   return lines.join("\n") + "\n";
 }
 
-/* rustfmt's own layout for these arrays (one string per line), so `cargo fmt --check` accepts the file as written. */
-function rsText(N, W, E, version, commit) {
-  const arr = (name, rules) => [`pub static ${name}: &[&str] = &[`, ...rules.map((r) => `    ${JSON.stringify(r)},`), "];"];
+/* One rule per line; lib.rs keeps rustfmt off the module, so the file stays as written. */
+function rsText(gperf, version) {
+  const rules = [...gperf].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return [
-    `// GENERATED by engine/pslgen.mjs; do not edit. The Public Suffix List as ${version} carries it,`,
-    `// sha256 ${commit}.`,
-    "// The same three sorted arrays engine/host/browser/core/url/public_suffix_table.h carries (see its header",
-    "// for what each kind of rule matches); lib.rs answers public suffixes over them.",
+    `// GENERATED by engine/pslgen.mjs; do not edit. The Public Suffix List as ${version} compiles it:`,
+    `// ${GPERF_PATH}, sha256 ${GPERF_SHA256},`,
+    `// tld_cleanup's rule map of ${LIST_PATH}, sha256 ${SHA256}.`,
+    "// Each rule's A-label body and its tags (EXCEPTION 1, WILDCARD 2, PRIVATE 4), sorted by body; lib.rs answers",
+    "// registry_controlled_domain.cc's lookups over it.",
     "",
     `pub const PSL_VERSION: &str = ${JSON.stringify(version)};`,
-    `pub const PSL_SHA256: &str = ${JSON.stringify(commit)};`,
+    `pub const PSL_SHA256: &str = ${JSON.stringify(SHA256)};`,
     "",
-    ...arr("PSL_NORMAL", N), "", ...arr("PSL_WILDCARD", W), "", ...arr("PSL_EXCEPTION", E), "",
+    "pub static PSL_RULES: &[(&str, u8)] = &[",
+    ...rules.map(([body, tags]) => `    (${JSON.stringify(body)}, ${tags}),`),
+    "];",
+    "",
   ].join("\n");
 }

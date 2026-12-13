@@ -1,28 +1,22 @@
 /* The Public Suffix List's text, parsed into the three sorted rule arrays engine/pslgen.mjs generates the engine's
- * table from and testing/psl_agreement.mjs reads a browser's list with. Throws, naming the defect, for a list it
- * cannot vouch for. */
+ * table from, and each rule's kind and §Divisions section, which pslgen checks against Chromium's tagged rule map.
+ * Throws, naming the defect, for a list it cannot vouch for. */
 import { domainToASCII } from "node:url";
 
 export function parseList(text) {
-  /* §Divisions' TWO SECTIONS, PARSED AND ASSERTED BUT NOT SPLIT — and both halves of that are deliberate.
-   *
-   * PARSED, because the markers are the only structure the file has: a truncated or half-served download is a
-   * list that still parses into rules and quietly answers `com` while missing `github.io`, and the missing END
-   * marker is what catches it. A section that never opens or never closes stops the parse.
-   *
-   * NOT SPLIT, because the caller is HTML §7.1.1.2 and it is one of the applications §Divisions itself names as
-   * treating all entries the same ("some applications, such as browsers when considering cookie-setting, treat
-   * all entries the same"). URL §3.2 says "the public suffix determined by running the Public Suffix List
-   * algorithm" over the list, with no section argument, and HTML's own worked table for the `document.domain`
-   * condition turns on `*.compute.amazonaws.com` — a PRIVATE entry. Emitting the division as per-rule data no
-   * caller reads would be a field written here and read nowhere; the counts below are the artifact's PROVENANCE,
-   * stated with the commit that produced it. */
+  /* §Divisions' two sections. The markers are the only structure the file has: a truncated or half-served
+   * download is a list that still parses into rules and quietly answers `com` while missing `github.io`, and the
+   * missing END marker is what catches it. The engine's arrays unify the sections, since its callers (HTML
+   * §7.1.1.2, the cookie jar) run URL §3.2's algorithm over the whole list; each rule's section is also kept, for
+   * the zone's table, whose certificate name check excludes PRIVATE rules as Chrome's does. */
   const SECTIONS = { ICANN: 0, PRIVATE: 0 };
   let section = null;
 
   /* §Format: "Each line is only read up to the first whitespace; entire lines can also be commented using //."
      A rule may begin with "!" (an exception rule) or contain "*" as a whole leftmost label (a wildcard rule). */
   const normal = [], wildcard = [], exception = [];
+  /* Each rule's body to its kind and section; tld_cleanup CHECKs that no body is listed twice, so this refuses it. */
+  const rules = new Map();
   for (const raw of text.split("\n")) {
     const marker = /^\/\/\s*===(BEGIN|END) (ICANN|PRIVATE) DOMAINS===/.exec(raw);
     if (marker) {
@@ -41,9 +35,9 @@ export function parseList(text) {
       throw new Error(`rule ${JSON.stringify(line)} lies outside both of §Divisions' sections`);
     }
     SECTIONS[section]++;
-    let kind = normal, body = line;
-    if (body.startsWith("!")) { kind = exception; body = body.slice(1); }
-    else if (body.startsWith("*.")) { kind = wildcard; body = body.slice(2); }
+    let kind = normal, body = line, kindName = "normal";
+    if (body.startsWith("!")) { kind = exception; body = body.slice(1); kindName = "exception"; }
+    else if (body.startsWith("*.")) { kind = wildcard; body = body.slice(2); kindName = "wildcard"; }
     /* §Format's INVALID forms, refused rather than mis-stored: a wildcard anywhere but the leftmost whole label
        would be matched here as a literal "*" byte, which no host can ever contain, so the rule would be dead
        weight that reads as coverage. */
@@ -57,6 +51,8 @@ export function parseList(text) {
       throw new Error(`rule ${JSON.stringify(line)} has no A-label form — domain-to-ASCII refused it, so ` +
                     `no host the URL parser produces could ever be compared against it`);
     }
+    if (rules.has(ascii)) throw new Error(`rule ${JSON.stringify(line)} names ${ascii}, which an earlier rule names`);
+    rules.set(ascii, { kind: kindName, isPrivate: section === "PRIVATE" });
     kind.push(ascii);
   }
   if (section !== null) {
@@ -68,10 +64,10 @@ export function parseList(text) {
                   `answers that table wrong.`);
   }
 
-  /* SORTED AND DEDUPED, because the lookup is a binary search: public_suffix.c asks "is this exact suffix a rule
-     of this kind" three times per label boundary, and a sorted array of strings answers it with no index to keep
-     in step with the data. */
-  const prep = (a) => [...new Set(a)].sort();
+  /* Sorted, because the lookup is a binary search: public_suffix.c asks "is this exact suffix a rule of this kind"
+     three times per label boundary, and a sorted array of strings answers it with no index to keep in step with
+     the data. */
+  const prep = (a) => [...a].sort();
   const N = prep(normal), W = prep(wildcard), E = prep(exception);
-  return { N, W, E, sections: SECTIONS };
+  return { N, W, E, sections: SECTIONS, rules };
 }
