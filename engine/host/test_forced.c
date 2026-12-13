@@ -35257,8 +35257,15 @@ TF_UNIT void probes_btnact(const char *js, Probe *tab, int *n) {
 
         fold_row(&tt, &w, !!strstr(js, "\"/api/bta-done"),
                  "NOT REACHED: there is no /api/bta-done record, so the page did not reach its timer");
+        static char other[512], msg[768];
+        if (param_values_other(js, "/api/bta-done", "submits", "bf1:bb1.bf2:bi2", other, sizeof other)) {
+            snprintf(msg, sizeof msg,
+                     "the submit events are not Chrome's `bf1:bb1.bf2:bi2`, one per submit control with the control "
+                     "as submitter (it read `%s`)", other);
+            fold_row(&tt, &w, 0, msg);
+        }
         fold_row(&tt, &w, param_value_only(js, "/api/bta-done", "submits", "bf1:bb1.bf2:bi2"),
-                 "the submit events are not Chrome's: one per submit control, with the control as submitter");
+                 "no submit events string is Chrome's: one per submit control, with the control as submitter");
         fold_row(&tt, &w, !strstr(js, "\"/api/bta-link1") && !strstr(js, "\"/api/bta-link2"),
                  "a hyperlink around a submit control navigated as well as the form");
         rows[4] = (Probe){ "btnact-submits", tt, "/api/bta-done", SESS_EXPLORE, w };
