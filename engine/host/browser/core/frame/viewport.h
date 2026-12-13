@@ -300,5 +300,8 @@ bool viewport_resize_pending(JSContext *ctx);
 /* The person resized the client window that shows `ctx`'s document, a top-level traversable's (asserted), to
    display reading `call` (window_proxy_set_display_call); the next resize steps for the document see a change. */
 void viewport_window_resized(JSContext *ctx, uint32_t call);
+/* The display reading the client window `ctx`'s document is in shows (window_proxy_display_call): a fact the
+   person's resize moves names it in its source key. */
+uint32_t viewport_display_call(JSContext *ctx);
 
 #endif

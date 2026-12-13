@@ -1812,6 +1812,49 @@ static int set_constant(const MediaQuerySet *set)
    and not merely a weaker one: the length is page-supplied, so a DCHECK on it would hand any page an abort
    switch (§Offensive-programming — assert only what this codebase computed). The state is made impossible
    instead, by the composer that measures before it writes. */
+/* Whether a value is a length in a unit `mq_unit_px` resolves against the viewport's extent. */
+static bool mq_value_reads_viewport(const MqValue *v)
+{
+    MqEnv e;
+    double extent;
+
+    if (v->kind != MV_DIMENSION) return false;
+    memset(&e, 0, sizeof e);
+    return ((v->unit[0] == 's' || v->unit[0] == 'l' || v->unit[0] == 'd') &&
+            mq_viewport_extent(v->unit + 1, &e, &extent)) ||
+           mq_viewport_extent(v->unit, &e, &extent) || mq_container_extent(v->unit, &e, &extent);
+}
+
+/* Whether one leaf reads the viewport's size: a feature over it (Media Queries 4 §4 "Viewport/Page Dimensions
+   Media Features"), or a value in a viewport-relative unit. */
+static unsigned viewport_leaf(const MqCond *c, const void *ctx)
+{
+    const MqFeature *f = &c->feat;
+    const char *n = f->name;
+
+    (void)ctx;
+    if (f->unknown) return 0;
+    return !strcmp(n, "width") || !strcmp(n, "height") || !strcmp(n, "aspect-ratio") || !strcmp(n, "orientation") ||
+           mq_value_reads_viewport(&f->eq) || mq_value_reads_viewport(&f->lo) || mq_value_reads_viewport(&f->hi);
+}
+
+static unsigned viewport_join(const MqCond *c, int i, unsigned acc, unsigned kid)
+{
+    (void)c; (void)i;
+    return acc | kid;
+}
+
+/* Whether any query of `set` reads the viewport's size, which the person's resize moves. */
+static bool set_reads_viewport(const MediaQuerySet *set)
+{
+    for (int i = 0; i < set->n; i++)
+        if (set->q[i].cond != NULL && cond_fold(set->q[i].cond, viewport_leaf, viewport_join, NULL)) return true;
+    return false;
+}
+
+/* The answer's source key, `{media#<doc>}<query>`. A query that reads the viewport's size also names the display
+   reading the client window shows (viewport_display_call), which the person's resize moves, as viewport.c's
+   display facts do: one identity names one answer on a path. */
 static void mq_source(JSContext *ctx, const MediaQuerySet *set, char **shape, char **src)
 {
     JSValueConst self = document_window_proxy(ctx);
@@ -1820,7 +1863,9 @@ static void mq_source(JSContext *ctx, const MediaQuerySet *set, char **shape, ch
     DCHECK(window_proxy_is(self), "a media query was reported in a realm whose document has no WindowProxy");
     CHECK(text != NULL, "media queries: OOM keying a media query's answer on its own serialization");
     *shape = composef("{media:%s}", text);
-    *src   = composef("{media#%u}%s", (unsigned)window_proxy_doc(self), text);
+    *src = set_reads_viewport(set) ? composef("{media#%u@%u}%s", (unsigned)window_proxy_doc(self),
+                                              (unsigned)viewport_display_call(ctx), text)
+                                   : composef("{media#%u}%s", (unsigned)window_proxy_doc(self), text);
     /* ALWAYS FATAL AND NOT DEV-ONLY: a mint whose `src` is absent is a value with no identity, so every
        branch over it is observed and dropped and the frontier loses the arms it would have carried —
        §Offensive-programming's allocation case, where a dropped flow corrupts the frontier. */

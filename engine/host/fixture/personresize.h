@@ -1,4 +1,5 @@
-/* THE PERSON-RESIZE DOCUMENT: a resize listener fetches with the viewport's width. The exploring session is told it
+/* THE PERSON-RESIZE DOCUMENT: a resize listener fetches with the viewport's width and a width media query's answer,
+   which the page also reads before the resize. The exploring session is told it
    re-executes the person's presented world (solver/act_replay.h); the person's window is resized to a second display
    reading, which the zone relays to the session as the reading (qjs_person_display) and then as the act the person's
    world states; the question is whether the forking session shows that reading at the act's due point, so the resize
@@ -15,8 +16,9 @@
 static const char HTML_PERSONRESIZE[] =
     "<!doctype html><html><body>"
     "<script>"
+    "fetch('/api/prz-loaded?m=' + matchMedia('(max-width: 800px)').matches);"
     "addEventListener('resize', function przOnResize() {"
-    "  fetch('/api/prz-resized?w=' + innerWidth);"
+    "  fetch('/api/prz-resized?w=' + innerWidth + '&m=' + matchMedia('(max-width: 800px)').matches);"
     "});"
     "</script>"
     TF_CANVAS_INK

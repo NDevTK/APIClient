@@ -94,8 +94,7 @@ static bool viewport_top(JSContext *ctx, uint32_t *display_call)
     return is_top;
 }
 
-/* The display reading the client window this realm's document is in shows. */
-static uint32_t viewport_display_call(JSContext *ctx)
+uint32_t viewport_display_call(JSContext *ctx)
 {
     uint32_t call;
 
