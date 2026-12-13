@@ -1,10 +1,17 @@
-//! The static-table half of quiche/http2/hpack/hpack_constants.cc at 0b2bc13f: the 61 entries of RFC 7541
-//! Appendix A Static Table Definition, and the one HpackStaticTable built from them. The Huffman code table and
-//! the opcode prefixes, which only the encoder reads, land with it.
+//! quiche/http2/hpack/hpack_constants.cc at 0b2bc13f: the 61 entries of RFC 7541 Appendix A Static Table
+//! Definition, the one HpackStaticTable built from them, and the prefixes the encoder writes. The Huffman code
+//! vector is not ported: no file in quiche reads it, and the encoder reads huffman_spec_tables.
 
 use std::sync::OnceLock;
 
 use super::hpack_static_table::HpackStaticTable;
+
+/// `bits` stored in the top `bit_size` bits of a byte.
+#[derive(Clone, Copy, Debug)]
+pub struct HpackPrefix {
+    pub bits: u8,
+    pub bit_size: usize,
+}
 
 /// A static table entry as written in the source.
 pub struct HpackStaticEntry {
