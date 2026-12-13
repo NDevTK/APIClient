@@ -17424,8 +17424,9 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
                               "`if(__FLAGS.admin)` FORKS a true-arm sibling in the same run — is what this "
                               "row asserts, so the else arm either never forked or forked and lost its delta";
     }
-    int data_count = 0;
- for (const char *p = js; (p = strstr(p, "\"/api/data\"")); p++) data_count++;
+    /* Records, not spellings: a record states its address twice, as `url` and as its `addressSpans` text. */
+    EmittedRec data_recs[EMITTED_REC_MAX];
+    int data_count = emitted_records(js, "/api/data", data_recs, EMITTED_REC_MAX);
     /* AND THE MERGE, WHICH ONE RECORD ALONE DOES NOT PROVE. `data_count == 1` is what a merge across two flows
        produces AND what a SINGLE arm produces, so the row whose whole claim is the merge was satisfied by
        exactly the state that refutes it — measured, in 170 of one log's 171 samples: `merged=1` beside
@@ -17446,7 +17447,7 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
              "row is `role-admin` restated and is not about the merge");
     fold_row(&merged, &merged_why, role_public, role_public_why);
     fold_row(&merged, &merged_why, data_count == 1,
-             "BOTH arms emitted and `/api/data` stands in this document MORE THAN ONCE — the two flows wrote "
+             "BOTH arms emitted and `/api/data` has more than one record — the two flows wrote "
              "SEPARATE records where the merge is one record carrying both values. This is the only clause "
              "of this row that is a finding about the merge");
     int pinned = strstr(js, "/api/region/us-east-1") != NULL;
