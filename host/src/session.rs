@@ -2205,16 +2205,21 @@ impl Session {
     /// Whether a fetch that is out answers the seed, a load, an instance that has not finished, or a keepalive
     /// request: Fetch §2.4 Fetch groups terminates a record at its group's termination only when "keepalive is
     /// false", so a send with keepalive (sendBeacon, `fetch` with keepalive) stays owed after its instance ends,
-    /// until the network process answers it. The person's stop is the browser's exit, which waits on no send:
-    /// Chrome 155.0.8059.84 exits as promptly with a pagehide beacon's TLS handshake held open by its server as
-    /// with no beacon, and the beacon never reaches it. So after the stop a keepalive send is owed nothing, and
-    /// the network process ends with it out, as the followed Chrome's network service does.
+    /// until the network process answers it. The person's stop is the browser's exit, which waits on no server:
+    /// Chrome 155.0.8059.84 exits as promptly with a pagehide beacon's TLS handshake held by its server as with no
+    /// beacon, and that beacon never arrives, while a beacon to a server that reads at once does. So after the
+    /// stop a keepalive send is owed only until its request is on the wire, which the network process states,
+    /// and the process then ends with the send out, as the followed Chrome's network service does.
+    /// Named residual. Not covered: a send whose request waits on its peer (a held handshake, a full window),
+    /// which Chrome's exit abandons. Next diff: the network process states a send that waits on its peer's bytes,
+    /// and the stop owes such a send nothing. Absence shows as: a stopped host staying up while a close beacon's
+    /// server holds its TLS handshake.
     fn owes(&self) -> bool {
         let exiting = self.stopping();
-        self.waiting.values().any(|t| match t {
+        self.waiting.iter().any(|(&id, t)| match t {
             Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) | Then::Route { .. } => true,
             Then::Pay { at, payment, .. } => {
-                (payment.keepalive() && !exiting)
+                (payment.keepalive() && !(exiting && self.zone.written(&self.net, id)))
                     || !self.instances[self.index_of(*at)].state.ended()
             }
             Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),

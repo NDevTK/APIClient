@@ -881,6 +881,14 @@ impl ZoneFetch {
     }
 
     /// The fetches that ended since the last call, each with its outcome, in the order they ended.
+    /// Whether fetch `id` has its request on the wire: an actual request of it is out, every byte of which the
+    /// network process stated written.
+    pub fn written(&self, net: &NetProcess, id: FetchId) -> bool {
+        self.sends
+            .iter()
+            .any(|(&send, o)| o.fetch == id && matches!(o.leg, Leg::Actual) && net.written(send))
+    }
+
     pub fn take_finished(&mut self) -> Vec<(FetchId, Outcome)> {
         std::mem::take(&mut self.finished)
     }

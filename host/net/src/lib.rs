@@ -8,7 +8,7 @@ mod broker;
 pub mod protocol;
 pub mod proxy;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
@@ -93,6 +93,8 @@ pub struct NetProcess {
     /// The sends out, by id, each answered exactly once, with the partition it is in and the peer its new
     /// connections reach, which the zone decided when it issued it.
     out: BTreeMap<u64, (String, broker::Peer)>,
+    /// The sends out whose request the process stated written (FromProcess::Written).
+    written: BTreeSet<u64>,
     /// How the zone resolves each peer it connects.
     resolver: broker::Resolver,
     /// The connection being made for the process's Connect, which it waits on; one at a time.
@@ -180,6 +182,7 @@ impl NetProcess {
             frames: protocol::frames(),
             next_id: 1,
             out: BTreeMap::new(),
+            written: BTreeSet::new(),
             resolver: broker::Resolver::default(),
             connecting: None,
             waker: pump.waker(),
@@ -192,6 +195,15 @@ impl NetProcess {
     /// The pump's id for this process's peer, whose events `take` reads; None once it broke or ended.
     pub fn peer_id(&self) -> Option<u64> {
         self.peer.as_ref().map(Peer::id)
+    }
+
+    /// Whether send `id`, which is out, has had every byte of its request written (FromProcess::Written).
+    pub fn written(&self, id: u64) -> bool {
+        assert!(
+            self.out.contains_key(&id),
+            "whether send {id} is written was asked of a send that is not out"
+        );
+        self.written.contains(&id)
     }
 
     /// How many sends are out.
@@ -322,6 +334,19 @@ impl NetProcess {
         let (id, answer) = match a {
             FromProcess::Reply { id, reply } => (id, Ok(reply)),
             FromProcess::Error { id, error } => (id, Err(error)),
+            FromProcess::Written { id } => {
+                if !self.out.contains_key(&id) {
+                    return Err(format!(
+                        "the network process stated send {id} written, which is no send that is out"
+                    ));
+                }
+                if !self.written.insert(id) {
+                    return Err(format!(
+                        "the network process stated send {id} written twice"
+                    ));
+                }
+                return Ok(None);
+            }
             FromProcess::Connect { id } => {
                 let Some((partition, peer)) = self.out.get(&id) else {
                     return Err(format!(
@@ -350,6 +375,7 @@ impl NetProcess {
                 "the network process answered id {id}, which is no send that is out"
             ));
         }
+        self.written.remove(&id);
         if self.connecting.as_ref().is_some_and(|c| c.send == id) {
             return Err(format!(
                 "the network process answered send {id} while its connection was being made"
@@ -430,6 +456,7 @@ impl NetProcess {
     /// Every send still out, answered `why`.
     fn answer_all(&mut self, why: &str, done: &mut Vec<(u64, Answer)>) {
         self.connecting = None;
+        self.written.clear();
         for id in std::mem::take(&mut self.out).into_keys() {
             done.push((id, Err(SendError::Network(why.to_owned()))));
         }

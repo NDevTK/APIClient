@@ -222,6 +222,78 @@ extern "C" fn on_header(data: *const c_char, size: usize, n: usize, ctx: *mut c_
     len
 }
 
+/// How much of one send's request curl has handed to its connection, as CURLOPT_DEBUGFUNCTION reports it: the
+/// request head as curl formats it (an HTTP/1.1 head, which its HTTP/2 filter turns into a HEADERS frame), then
+/// the body. A proxy's CONNECT head precedes it on a tunnel and is no part of it.
+struct Sent {
+    /// The head written so far, until its blank line ends it.
+    head: Vec<u8>,
+    head_done: bool,
+    /// Body bytes written, of `body_len`.
+    body: usize,
+    body_len: usize,
+    /// Whether the process has stated the send written (FromProcess::Written).
+    stated: bool,
+}
+
+impl Sent {
+    fn written(&self) -> bool {
+        self.head_done && self.body == self.body_len
+    }
+}
+
+/// CURLOPT_DEBUGFUNCTION: the request bytes curl handed the connection (request.c's xfer_send reports a write
+/// the connection's filters accepted: over HTTP/1.1 the socket or its TLS layer, over HTTP/2 the connection's
+/// HTTP/2 session, which frames them as flow control allows). Every other kind of report is ignored.
+extern "C" fn on_debug(
+    _h: *mut curl::Curl,
+    kind: c_int,
+    data: *const c_char,
+    size: usize,
+    ctx: *mut c_void,
+) -> c_int {
+    let kind = i64::from(kind);
+    if kind != curl::CURLINFO_HEADER_OUT && kind != curl::CURLINFO_DATA_OUT {
+        return 0;
+    }
+    // SAFETY: `ctx` is the CURLOPT_DEBUGDATA a Transfer set to its own boxed `Sent`, live while its handle is on
+    // the multi handle; `data` holds `size` bytes for the call.
+    let (s, bytes) = unsafe {
+        (
+            &mut *ctx.cast::<Sent>(),
+            std::slice::from_raw_parts(data.cast::<u8>(), size),
+        )
+    };
+    if kind == curl::CURLINFO_HEADER_OUT {
+        assert!(
+            !s.head_done,
+            "libcurl wrote request head bytes after the head's blank line"
+        );
+        s.head.extend_from_slice(bytes);
+        if s.head.ends_with(b"\r\n\r\n") {
+            if s.head.starts_with(b"CONNECT ") {
+                s.head.clear();
+            } else {
+                s.head_done = true;
+            }
+        }
+    } else {
+        assert!(
+            s.head_done && s.body + size <= s.body_len,
+            "libcurl wrote {size} body bytes after {} of {}, its head {}",
+            s.body,
+            s.body_len,
+            if s.head_done {
+                "written"
+            } else {
+                "not yet written"
+            }
+        );
+        s.body += size;
+    }
+    0
+}
+
 /// What a send's new connection asks the zone through: the send's id, the broker, and the zone's reason when it
 /// made no connection.
 struct Open {
@@ -342,6 +414,21 @@ impl Easy {
         );
     }
 
+    /// CURLOPT_DEBUGFUNCTION `f` with CURLOPT_DEBUGDATA `data`, which the caller keeps alive while the handle is on
+    /// a multi handle, and CURLOPT_VERBOSE, without which curl calls no debug function.
+    fn set_debug_callback(&self, f: curl::DebugCallback, data: *mut c_void) {
+        // SAFETY: `h` is live and CURLOPT_DEBUGFUNCTION takes a function of curl_debug_callback's shape.
+        let rc = unsafe {
+            curl::curl_easy_setopt(self.h.as_ptr(), curl::code(curl::CURLOPT_DEBUGFUNCTION), f)
+        };
+        assert!(
+            rc == curl::code(curl::CURLE_OK),
+            "libcurl refused CURLOPT_DEBUGFUNCTION: {rc}"
+        );
+        self.set_ptr(curl::CURLOPT_DEBUGDATA, data);
+        self.set_long(curl::CURLOPT_VERBOSE, 1);
+    }
+
     fn set_socket_callbacks(&self, open: *mut Open) {
         // SAFETY: `h` is live, each option takes a function of the shape passed, and `open` lives as long as the
         // handle is on the multi handle (Transfer owns both).
@@ -451,6 +538,7 @@ struct Transfer {
     list: *mut curl::Slist,
     _body: Vec<u8>,
     collect: Box<Collect>,
+    sent: Box<Sent>,
 }
 
 impl Drop for Transfer {
@@ -633,6 +721,15 @@ impl Transfer {
         easy.set_ptr(curl::CURLOPT_HEADERDATA, collect.cast());
         // The transfer's own copy of the body, which curl reads (CURLOPT_POSTFIELDS copies nothing) until it ends.
         let body = r.body.clone().unwrap_or_default();
+        // curl calls a debug function only while verbose, and with one set writes nothing of its own to stderr.
+        let mut sent = Box::new(Sent {
+            head: Vec::new(),
+            head_done: false,
+            body: 0,
+            body_len: if head { 0 } else { body.len() },
+            stated: false,
+        });
+        easy.set_debug_callback(on_debug, (&mut *sent as *mut Sent).cast());
         // CURLOPT_HTTPGET also clears CURLOPT_NOBODY, so HEAD's NOBODY is set after it.
         if get || head {
             easy.set_long(curl::CURLOPT_HTTPGET, 1);
@@ -664,6 +761,7 @@ impl Transfer {
             list,
             _body: body,
             collect: c,
+            sent,
         })
     }
 
@@ -705,6 +803,14 @@ impl Transfer {
             body: c.body,
         })
     }
+}
+
+/// What one run of the stack reports of a send.
+pub enum Event {
+    /// Every byte of the send's request has been handed to its connection.
+    Written(u64),
+    /// The send's transfer ended.
+    Answered(u64, Result<Reply, SendError>),
 }
 
 /// Every send the zone has out, on one curl multi handle, which runs their transfers together: an HTTP/2
@@ -790,8 +896,9 @@ impl Stack {
         Ok(())
     }
 
-    /// Runs every transfer as far as its sockets allow and answers the sends whose transfers ended.
-    pub fn perform(&mut self) -> Vec<(u64, Result<Reply, SendError>)> {
+    /// Runs every transfer as far as its sockets allow: each send whose request is now all written, then the sends
+    /// whose transfers ended, answered.
+    pub fn perform(&mut self) -> Vec<Event> {
         let mut running: c_int = 0;
         // SAFETY: the multi handle is live and `running` is writable.
         let rc = unsafe { curl::curl_multi_perform(self.multi.as_ptr(), &mut running) };
@@ -800,6 +907,13 @@ impl Stack {
             "libcurl-impersonate's multi handle failed: {rc}"
         );
         let mut done = Vec::new();
+        // Every transfer that ended is still on the multi handle here, so its Written precedes its answer.
+        for t in self.transfers.values_mut() {
+            if t.sent.written() && !t.sent.stated {
+                t.sent.stated = true;
+                done.push(Event::Written(t.id));
+            }
+        }
         loop {
             let mut left: c_int = 0;
             // SAFETY: the multi handle is live; the message it answers stays valid until the next call into it.
@@ -823,7 +937,7 @@ impl Stack {
                 "libcurl-impersonate refused to remove an ended send: {rc}"
             );
             let id = t.id;
-            done.push((id, t.reply(result)));
+            done.push(Event::Answered(id, t.reply(result)));
         }
         done
     }

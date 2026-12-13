@@ -1,9 +1,10 @@
-//! The network process protocol, version 4: one frame per message over a pipe, a u32 little-endian payload
+//! The network process protocol, version 5: one frame per message over a pipe, a u32 little-endian payload
 //! length and the payload. A payload is the magic `ACNP`, the version as a u16, a kind byte and the kind's
 //! fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every Send is
 //! answered by exactly one Reply or Error carrying its id; sends are answered as their transfers end, in any
 //! order, so several are out at once. While a send is out the process may ask a Connect for it, each answered
-//! by one Connected, which hands it a socket the zone connected (apiclient_sandbox::socket).
+//! by one Connected, which hands it a socket the zone connected (apiclient_sandbox::socket), and it states once,
+//! before the answer, when every byte of the send's request is written (Written).
 //!
 //! Each side refuses a frame that does not decode to exactly one well-formed message. The process asserts on
 //! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
@@ -12,7 +13,7 @@
 use crate::{Header, Protocol, Reply, Request, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 
 /// The largest payload either side writes or reads; a reply body above it is a network error.
 pub const MAX_PAYLOAD: usize = 1 << 30;
@@ -53,6 +54,12 @@ pub enum FromProcess {
     Connect {
         id: u64,
     },
+    /// Every byte of send `id`'s request, its head and its body, has been handed to the connection's transport,
+    /// so nothing of it remains for the process to send but what the transport holds. At most once per send,
+    /// before its Reply or Error; a send that ends before all of it was written has none.
+    Written {
+        id: u64,
+    },
 }
 
 const SEND: u8 = 1;
@@ -60,6 +67,7 @@ const CONNECTED: u8 = 2;
 const REPLY: u8 = 0x81;
 const ERROR: u8 = 0x82;
 const CONNECT: u8 = 0x83;
+const WRITTEN: u8 = 0x84;
 
 struct Writer(Vec<u8>);
 
@@ -295,7 +303,8 @@ impl FromProcess {
         match self {
             FromProcess::Reply { id, .. }
             | FromProcess::Error { id, .. }
-            | FromProcess::Connect { id } => *id,
+            | FromProcess::Connect { id }
+            | FromProcess::Written { id } => *id,
         }
     }
 
@@ -328,6 +337,11 @@ impl FromProcess {
             }
             FromProcess::Connect { id } => {
                 let mut w = Writer::new(CONNECT);
+                w.u64(*id);
+                w.frame()
+            }
+            FromProcess::Written { id } => {
+                let mut w = Writer::new(WRITTEN);
                 w.u64(*id);
                 w.frame()
             }
@@ -375,6 +389,7 @@ impl FromProcess {
                 FromProcess::Error { id, error }
             }
             CONNECT => FromProcess::Connect { id: r.u64()? },
+            WRITTEN => FromProcess::Written { id: r.u64()? },
             k => return Err(Malformed(format!("process message kind {k:#x}"))),
         };
         r.end()?;
@@ -450,6 +465,7 @@ mod tests {
                 error: SendError::Network("reset".into()),
             },
             FromProcess::Connect { id: 8 },
+            FromProcess::Written { id: 8 },
         ];
         for m in from {
             assert_eq!(FromProcess::decode(payload(&m.encode())), Ok(m));

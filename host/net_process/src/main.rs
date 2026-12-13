@@ -198,10 +198,11 @@ fn serve(
                 }
             }
         }
-        for (id, r) in stack.perform() {
-            answer(match r {
-                Ok(reply) => FromProcess::Reply { id, reply },
-                Err(error) => FromProcess::Error { id, error },
+        for e in stack.perform() {
+            answer(match e {
+                stack::Event::Written(id) => FromProcess::Written { id },
+                stack::Event::Answered(id, Ok(reply)) => FromProcess::Reply { id, reply },
+                stack::Event::Answered(id, Err(error)) => FromProcess::Error { id, error },
             });
         }
         stack.wait();
