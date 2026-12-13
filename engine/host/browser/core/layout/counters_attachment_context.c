@@ -28,7 +28,8 @@
 #include "core/layout/list_marker.h"
 #include "core/layout/replaced_element.h"
 
-/* One counter: the box that created it and its value. */
+/* One counter: the box that created it and its value. A NULL creator is a style containment boundary (Blink's
+   nullptr entry): css-contain-2 §3.4 "Style Containment" scopes the counters created below it to the subtree. */
 typedef struct {
     lxb_dom_element_t *creator;
     int value;
@@ -50,6 +51,7 @@ typedef struct {
     CaSlot slot;
     lxb_dom_node_t *child;
     bool entered;
+    int quote_depth;   /* the walk's quote depth when it reached `e`, which a style containment scope restores */
 } CaFrame;
 
 struct CaWalk {
@@ -168,7 +170,7 @@ static void ca_remove_stale(struct CaWalk *w, lxb_dom_element_t *obj, const char
 {
     CaStack *s = ca_stack(w, name, len, false);
 
-    while (s != NULL && s->n > 0) {
+    while (s != NULL && s->n > 0 && s->e[s->n - 1].creator != NULL) {
         lxb_dom_element_t *parent = ca_layout_parent(s->e[s->n - 1].creator);
 
         if (parent == NULL || ca_is_ancestor(parent, obj)) break;
@@ -182,7 +184,9 @@ static void ca_create(struct CaWalk *w, lxb_dom_element_t *obj, const char *name
 {
     CaStack *s = ca_stack(w, name, len, true);
 
-    if (s->n > 0 && ca_layout_parent(s->e[s->n - 1].creator) == ca_layout_parent(obj)) s->n--;
+    if (s->n > 0 && s->e[s->n - 1].creator != NULL &&
+        ca_layout_parent(s->e[s->n - 1].creator) == ca_layout_parent(obj))
+        s->n--;
     ca_push(s, obj, value);
 }
 
@@ -194,7 +198,7 @@ static void ca_update(struct CaWalk *w, lxb_dom_element_t *obj, const char *name
     CaStack *s = ca_stack(w, name, len, false);
     long long sum;
 
-    if (s == NULL || s->n == 0) {
+    if (s == NULL || s->n == 0 || s->e[s->n - 1].creator == NULL) {
         ca_create(w, obj, name, len, value);
         return;
     }
@@ -218,6 +222,7 @@ static void ca_remove_if_ancestor_exists(struct CaWalk *w, lxb_dom_element_t *ob
 
     if (s == NULL || s->n < 2 || s->e[s->n - 1].creator != obj) return;
     prev = s->e[s->n - 2].creator;
+    if (prev == NULL) return;
     if (ca_is_ancestor(prev, obj)) {
         s->n--;
         return;
@@ -380,30 +385,42 @@ static void ca_list_item_counter(struct CaWalk *w, lxb_dom_element_t *el)
     if (n->local_name != LXB_TAG_LI) ca_create(w, el, CA_LIST_ITEM, sizeof CA_LIST_ITEM - 1, 0);
 }
 
-/* Blink's EnterObject over a box: its directives, then the implicit `list-item` counter. */
+static bool ca_contains_style(lxb_dom_element_t *el)
+{
+    return (css_computed_contain(el) & CSS_CONTAIN_STYLE) != 0;
+}
+
+/* Blink's EnterObject over a box: its directives, then the implicit `list-item` counter, then, for a box with
+   style containment, a boundary on every counter's stack (EnterStyleContainmentScope), after the box's own
+   counters because "the element itself is not included in the style containment scope". */
 static void ca_enter(struct CaWalk *w, lxb_dom_element_t *obj)
 {
     CaDirectives ds;
     size_t i;
-    char bbuf[200];
 
-    DCHECKF(!(css_computed_contain(obj) & CSS_CONTAIN_STYLE),
-            "%s has style containment: css-contain-2 §3.4 \"Style Containment\" scopes counters to its subtree. "
-            "Build the scope boundary (Blink's EnterStyleContainmentScope) in this walk",
-            box_subject(obj, bbuf, sizeof bbuf));
-    (void)bbuf;
     ca_directives(obj, &ds);
     for (i = 0; i < ds.n; i++) ca_process(w, obj, &ds.d[i]);
     if (ca_html_list_counter(obj) && !ca_has_list_item_directive(&ds)) ca_list_item_counter(w, obj);
     ca_directives_end(&ds);
+    if (ca_contains_style(obj))
+        for (i = 0; i < w->nstacks; i++) ca_push(&w->stacks[i], NULL, 0);
 }
 
-/* Blink's LeaveObject: the counters `obj` reset are dropped where an ancestor's counter of the name is below. */
+/* Blink's LeaveObject: a style containment scope's counters and its boundary are dropped from every stack
+   (LeaveStyleContainmentScope), then the counters `obj` reset are dropped where an ancestor's counter of the name
+   is below. */
 static void ca_leave(struct CaWalk *w, lxb_dom_element_t *obj)
 {
     CaDirectives ds;
     size_t i;
 
+    if (ca_contains_style(obj))
+        for (i = 0; i < w->nstacks; i++) {
+            CaStack *s = &w->stacks[i];
+
+            while (s->n > 0 && s->e[s->n - 1].creator != NULL) s->n--;
+            if (s->n > 0) s->n--;
+        }
     ca_directives(obj, &ds);
     for (i = 0; i < ds.n; i++)
         if (ds.d[i].reset) ca_remove_if_ancestor_exists(w, obj, ds.d[i].name, ds.d[i].len);
@@ -428,6 +445,7 @@ static void ca_push_frame(struct CaWalk *w, lxb_dom_element_t *e, bool entered)
     w->frames[w->nframes].slot = entered ? CA_AT_MARKER : CA_AT_BEFORE;
     w->frames[w->nframes].child = NULL;
     w->frames[w->nframes].entered = entered;
+    w->frames[w->nframes].quote_depth = w->quote_depth;
     w->nframes++;
 }
 
@@ -504,6 +522,10 @@ static bool ca_step(struct CaWalk *w, bool ask)
         return true;
     case CA_AT_EXIT:
         if (f->entered) ca_leave(w, e);
+        /* An element with style containment is a scope of Blink's StyleContainmentScopeTree, whose quotes start
+           at the depth before it and leave the depth after it as it was, whether or not it generates a box
+           (css18-chrome/sc2.html: a display: contents one scopes its quotes, a ::before's own does not). */
+        if (ca_contains_style(e)) w->quote_depth = f->quote_depth;
         w->nframes--;
         return true;
     }
@@ -589,7 +611,16 @@ int *counters_attachment_values(lxb_dom_element_t *pe, const char *name, size_t 
         *n = 1;
         return out;
     }
-    for (i = only_last ? s->n - 1 : 0; i < s->n; i++) out[k++] = s->e[i].value;
+    /* Blink's GetCounterValues: "counter() and counters() can cross style containment boundaries". */
+    for (i = s->n; i > 0 && !(only_last && k == 1); i--)
+        if (s->e[i - 1].creator != NULL) out[k++] = s->e[i - 1].value;
+    if (k == 0) out[k++] = 0;
+    for (i = 0; i < k / 2; i++) {
+        int t = out[i];
+
+        out[i] = out[k - 1 - i];
+        out[k - 1 - i] = t;
+    }
     *n = k;
     return out;
 }
