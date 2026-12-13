@@ -12,6 +12,10 @@ pub mod cert_verify_proc_builtin;
 #[cfg(test)]
 mod cert_verify_proc_builtin_unittest;
 pub mod cert_verify_result;
+#[rustfmt::skip]
+pub mod chrome_ev_roots_inc;
+#[rustfmt::skip]
+pub mod chrome_root_store_inc;
 pub mod crl_set;
 pub mod ct_policy_enforcer;
 pub mod ct_policy_status;
