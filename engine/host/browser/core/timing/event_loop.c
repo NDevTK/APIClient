@@ -20,8 +20,8 @@
    that is answered by the object's properties riding the per-flow COW delta rather than by a second object. */
 static int g_slot = -1;
 static JSAtom  g_atom_now = JS_ATOM_NULL, g_atom_render = JS_ATOM_NULL, g_atom_seq = JS_ATOM_NULL,
-               g_atom_nest = JS_ATOM_NULL, g_atom_work = JS_ATOM_NULL, g_atom_licence = JS_ATOM_NULL,
-               g_atom_frames = JS_ATOM_NULL, g_atom_banked = JS_ATOM_NULL;
+               g_atom_nest = JS_ATOM_NULL, g_atom_at = JS_ATOM_NULL, g_atom_licence = JS_ATOM_NULL,
+               g_atom_frames = JS_ATOM_NULL, g_atom_origin = JS_ATOM_NULL;
 
 /* A FIELD OF THE RECORD, as the VALUE it is. OWNED. The two moments may be unknown external input; the
    insertion counter may not, and el_num_get below is where that half is asserted. */
@@ -148,13 +148,15 @@ static void event_loop_agent_install(JSContext *ctx, JSAgentRecord *agent)
        Initially, this is null." Null is level 0 here — see event_loop.h on why 0 is the positive statement
        and not an absence. */
     JS_SetProperty(ctx, rec, g_atom_nest, JS_NewFloat64(ctx, 0));
-    /* NO WORK HAS BEEN RETIRED AT THE BASE, which is what makes the clock's value at agent init the base
-       itself rather than a sum that happens to equal it — see event_loop_now on why that distinction is load
-       bearing for §8.1.7.1's last render opportunity time. */
-    JS_SetProperty(ctx, rec, g_atom_work, JS_NewFloat64(ctx, 0));
-    /* The path coordinate the work count was last brought to (event_loop_work_reach): the running flow's where an
-       agent is created inside one (a worker), the baseline's 0 otherwise. */
-    JS_SetProperty(ctx, rec, g_atom_banked, JS_NewFloat64(ctx, (double)engine_clock_coord()));
+    /* The reply clock where the base was set, and at this agent's origin, where the clock reads 0: the running
+       flow's (solver/engine.h's engine_loop_clock) where an agent is created inside one (a worker), the baseline's
+       0 otherwise. The clock reads the base itself until the reply clock moves (event_loop_now). */
+    {
+        double r = (double)engine_loop_clock();
+
+        JS_SetProperty(ctx, rec, g_atom_at, JS_NewFloat64(ctx, r));
+        JS_SetProperty(ctx, rec, g_atom_origin, JS_NewFloat64(ctx, r));
+    }
     /* 1 between event_loop_deadline_first answering that a deadline comes before the owed replies and the move
        to it; a per-flow fact, so it rides the delta like the clock. */
     JS_SetProperty(ctx, rec, g_atom_licence, JS_NewFloat64(ctx, 0));
@@ -178,13 +180,13 @@ void event_loop_init(JSContext *ctx)
     g_atom_render = JS_NewAtom(ctx, "lastRenderOpportunityTime");
     g_atom_seq = JS_NewAtom(ctx, "taskInsertionOrder");
     g_atom_nest = JS_NewAtom(ctx, "runningTimerNestingLevel");
-    g_atom_work = JS_NewAtom(ctx, "pathWorkSinceBase");
-    g_atom_banked = JS_NewAtom(ctx, "pathWorkBanked");
+    g_atom_at = JS_NewAtom(ctx, "replyClockAtBase");
+    g_atom_origin = JS_NewAtom(ctx, "replyClockOrigin");
     g_atom_licence = JS_NewAtom(ctx, "deadlineBeforeReplies");
     g_atom_frames = JS_NewAtom(ctx, "renderOpportunitiesTaken");
     CHECK(g_atom_now != JS_ATOM_NULL && g_atom_render != JS_ATOM_NULL && g_atom_seq != JS_ATOM_NULL
-          && g_atom_nest != JS_ATOM_NULL && g_atom_work != JS_ATOM_NULL && g_atom_licence != JS_ATOM_NULL
-          && g_atom_frames != JS_ATOM_NULL && g_atom_banked != JS_ATOM_NULL,
+          && g_atom_nest != JS_ATOM_NULL && g_atom_at != JS_ATOM_NULL && g_atom_licence != JS_ATOM_NULL
+          && g_atom_frames != JS_ATOM_NULL && g_atom_origin != JS_ATOM_NULL,
           "event loop: the record's own keys could not be interned");
     g_slot = JS_NewAgentSlot(JS_GetRuntime(ctx));
     agent_declare_install(event_loop_agent_install);
@@ -202,11 +204,11 @@ void event_loop_init(JSContext *ctx)
                      "HTML §8.1.7 Event loops's task-insertion-order key on that record");
     agent_state_atom("event_loop", &g_atom_nest,
                      "HTML §8.7 Timers's timer-nesting-level-of-the-currently-running-task key on that record");
-    agent_state_atom("event_loop", &g_atom_work,
-                     "the path-work key on that record — the clock's second mover, the running flow's path work "
-                     "since the base was last set absolutely");
-    agent_state_atom("event_loop", &g_atom_banked,
-                     "the key on that record naming the path coordinate the clock's work count was last brought to");
+    agent_state_atom("event_loop", &g_atom_at,
+                     "the key on that record naming the reply clock where the base was set, from which the clock's "
+                     "second mover counts");
+    agent_state_atom("event_loop", &g_atom_origin,
+                     "the key on that record naming the reply clock at the agent's origin, where the clock reads 0");
     agent_state_atom("event_loop", &g_atom_licence,
                      "the key on that record licensing one move to a deadline that came before the owed replies");
     agent_state_atom("event_loop", &g_atom_frames,
@@ -237,76 +239,87 @@ void event_loop_free(JSRuntime *rt)
     JS_FreeAtomRT(rt, g_atom_render);
     JS_FreeAtomRT(rt, g_atom_seq);
     JS_FreeAtomRT(rt, g_atom_nest);
-    JS_FreeAtomRT(rt, g_atom_work);
+    JS_FreeAtomRT(rt, g_atom_at);
     JS_FreeAtomRT(rt, g_atom_licence);
     JS_FreeAtomRT(rt, g_atom_frames);
-    JS_FreeAtomRT(rt, g_atom_banked);
-    g_atom_now = g_atom_render = g_atom_seq = g_atom_nest = g_atom_work = g_atom_licence = JS_ATOM_NULL;
-    g_atom_frames = g_atom_banked = JS_ATOM_NULL;
+    JS_FreeAtomRT(rt, g_atom_origin);
+    g_atom_now = g_atom_render = g_atom_seq = g_atom_nest = g_atom_at = g_atom_licence = JS_ATOM_NULL;
+    g_atom_frames = g_atom_origin = JS_ATOM_NULL;
 }
 
-/* THE CLOCK IS THE BASE PLUS THE WORK RETIRED SINCE THE BASE — see event_loop.h for why it is stored as two
-   fields and computed here rather than folded as it arrives.
-   The zero case returns the base itself and not a sum equal to it: over an unknown base, `M + 0` is a fresh
-   derivation whose identity is not `M`'s, so a moment the clock was moved to would read back as a different
-   value, and an order asked over it would fork where the two are one moment. Adding nothing must be nothing. */
+/* The moment of reply-clock unit `u` past an agent's origin, in ms: one division of the whole count, so a unit
+   names one double whichever path reached it. A unit is 1e-5 ms (10 ns), finer than any time a page reads: HIGH
+   RESOLUTION TIME Level 3 §4 Time Origin's coarsen time floors to 100 us, or 5 us when cross-origin isolated
+   (core/timing/hr_time.c), as Chrome clamps performance.now(). So a jump rounded up to a unit is never seen. */
+static double el_unit_ms(int64_t u)
+{
+    return (double)u / EVENT_LOOP_WORK_PER_MS;
+}
+
+/* The first unit whose moment is at or after `ms`: where a jump to `ms` puts the reply clock. */
+static int64_t el_unit_at_or_after(double ms)
+{
+    int64_t u;
+
+    DCHECKF(ms >= 0 && ms * EVENT_LOOP_WORK_PER_MS < 9007199254740992.0,
+            "a moment of %.17g ms past the agent's origin has no exact unit on the reply clock", ms);
+    u = (int64_t)ceil(ms * EVENT_LOOP_WORK_PER_MS);
+    while (u > 0 && el_unit_ms(u - 1) >= ms) u--;
+    while (el_unit_ms(u) < ms) u++;
+    return u;
+}
+
+static int el_example_ms(JSContext *ctx, JSValueConst m, double *out);
+
+/* The record's base is the moment of the reply-clock unit `u` past the origin it was set at: exactly for a known
+   base, and within a unit for an unknown one, whose identity a jump keeps and whose example the jump rounded up
+   to a unit (event_loop_advance_to). */
+static void el_base_on_unit(JSContext *ctx, JSValueConst base, int64_t u)
+{
+    double ms = 0;
+
+    if (JS_IsNumber(base)) {
+        JS_ToFloat64(ctx, &ms, base);
+        DCHECKF(ms == el_unit_ms(u),
+                "the event loop's known base is %.17g ms, set at reply unit %lld, whose moment is %.17g ms — a "
+                "writer set the base without the reply clock it stands at", ms, (long long)u, el_unit_ms(u));
+    } else if (el_example_ms(ctx, base, &ms)) {
+        DCHECKF(fabs(ms * EVENT_LOOP_WORK_PER_MS - (double)u) < 1.0,
+                "the event loop's unknown base has the example %.17g ms, set at reply unit %lld — a writer set "
+                "the base without the reply clock it stands at", ms, (long long)u);
+    }
+}
+
+/* See event_loop.h. The clock is a function of the reply clock R (solver/engine.h's engine_loop_clock): the base
+   itself where R is the clock the base was set at, so a moment the clock was moved to reads back as that value
+   and not a sum equal to it (over an unknown, `M + 0` is a derivation whose identity is not `M`'s, and an order
+   asked over the two would fork where they are one moment); otherwise a known clock is R's unit moment past the
+   origin, and an unknown one the base plus the units since it, one division of an exact count, so the moment
+   does not depend on how the work was batched. An arm placed below the coordinate its record was copied at
+   (engine.c's engine_arm_rereaches) reads the base less the units it stands below it. */
 JSValue event_loop_now(JSContext *ctx)
 {
-    JSValue base, elapsed, sum;
-    double work;
+    int64_t r = engine_loop_clock(), at = (int64_t)el_num_get(ctx, g_atom_at),
+            origin = (int64_t)el_num_get(ctx, g_atom_origin);
+    JSValue base = el_get(ctx, g_atom_now), elapsed, sum;
 
-    /* The work the running flow retired since the interpreter last banked it is part of this moment. */
-    engine_work_settle(ctx);
-    base = el_get(ctx, g_atom_now);
-    work = el_num_get(ctx, g_atom_work);
-
-    if (work == 0)
+    DCHECKF(r >= origin && at >= origin,
+            "the event loop's clock was read at reply clock %lld with its base set at %lld, before its agent's "
+            "origin at %lld — the agent's record and the running flow belong to different timelines", (long long)r,
+            (long long)at, (long long)origin);
+    el_base_on_unit(ctx, base, at - origin);
+    if (r == at)
         return base;
-    /* ONE DIVISION OVER THE TOTAL, which is what makes the moment independent of how the work was batched:
-       floating-point addition is not associative, and how many batches there were is a fact about the
-       schedule (see the header's note on the poll count). The count itself is an exact integer. */
-    elapsed = JS_NewFloat64(ctx, work / EVENT_LOOP_WORK_PER_MS);
+    if (JS_IsNumber(base)) {
+        JS_FreeValue(ctx, base);
+        return JS_NewFloat64(ctx, el_unit_ms(r - origin));
+    }
+    elapsed = JS_NewFloat64(ctx, el_unit_ms(r - at));
     sum = event_loop_moment_plus(ctx, base, elapsed);
     JS_FreeValue(ctx, elapsed);
     JS_FreeValue(ctx, base);
     return sum;
 }
-
-/* THE CLOCK'S SECOND MOVER — HTML §8.1.7.3 Processing model's continual list brackets ONE task with two reads
-   of the unsafe shared current time (step 2.2's taskStartTime, step 3's taskEndTime) and differences them, so
-   time passes while step 2.6 performs the task's steps. See event_loop.h for why the quantity is the running
-   flow's path coordinate, why it is accumulated exactly, and why this is not event_loop_advance_to. */
-/* Every unit the clock moved by, over the process: a lifetime count for core/timing/thread_work.c's census. */
-STATIC_INSTRUMENT static uint64_t g_work_banked;
-
-void event_loop_work_reach(JSContext *ctx, int64_t coord)
-{
-    double work, banked;
-
-    /* With no flow running the capture route is off, so the write would land in the shared baseline and move
-       every sibling's clock and every later flow's time origin by work none of their own paths ran. */
-    DCHECK(flow_running() != NULL,
-           "the event loop's clock was moved to a path coordinate with no flow running — the write would land in "
-           "the shared baseline, where it moves every sibling's clock by work none of their paths ran");
-    /* The count is exact or two runs that reached one coordinate in different batches answer different moments. */
-    DCHECK(coord >= 0 && (double)coord <= 9007199254740992.0,
-           "a path coordinate is negative or not exactly representable — the clock's work count is an exact "
-           "integer, and a resume reading the same moment rests on that");
-    banked = el_num_get(ctx, g_atom_banked);
-    /* An arm forked mid-step resumes in front of the opcode its parent branched at and retires it again, so its
-       coordinate stands below the one its parent's clock was last brought to until it passes that point; the
-       clock stands with it, and reads the same moment at each coordinate as the replay of that path. */
-    if ((double)coord <= banked) return;
-    work = el_num_get(ctx, g_atom_work);
-    DCHECK(work >= 0 && work + ((double)coord - banked) > work,
-           "the event loop's path-work count did not increase — it was negative (nothing but this function writes "
-           "it, and only upwards) or the sum has left the exactly-representable integers");
-    el_num_set(ctx, g_atom_work, work + ((double)coord - banked));
-    el_num_set(ctx, g_atom_banked, (double)coord);
-    g_work_banked += (uint64_t)((double)coord - banked);
-}
-
-uint64_t event_loop_work_banked_life(void) { return g_work_banked; }
 
 /* THE ORDER THIS CLOCK TAKES IN A SESSION THAT EXPLORES NOTHING — HTML §8.1.7.3 Processing model step 2.1's
  * own freedom, exercised on the only facts the moments carry.
@@ -546,20 +559,24 @@ static JSValue el_answered_arrival_example(JSContext *ctx)
 }
 
 /* The idle half's arrival example, for the entry pending_next_arrival chose with due point `due`: one still
-   ahead is the clock's example plus the reply-clock work up to `due` at EVENT_LOOP_WORK_PER_MS, and one already
-   landed (`due` 0) is the clock's. */
+   ahead is the moment of its reply-clock unit (exactly that unit's on a known clock, the clock's example plus the
+   units ahead on an unknown one), and one already landed (`due` 0) is the clock's. */
 static JSValue el_owed_arrival_example(JSContext *ctx, int64_t due)
 {
-    Flow *f = flow_running();
     JSValue now, example = JS_UNDEFINED;
     double at = 0;
 
     if (due == 0) return el_answered_arrival_example(ctx);
     now = event_loop_now(ctx);
     if (el_example_ms(ctx, now, &at)) {
-        int64_t ahead = due - engine_reply_clock(f);
+        int64_t ahead = due - engine_loop_clock();
 
-        example = JS_NewFloat64(ctx, at + (ahead > 0 ? (double)ahead / EVENT_LOOP_WORK_PER_MS : 0));
+        if (ahead <= 0)
+            example = JS_NewFloat64(ctx, at);
+        else if (JS_IsNumber(now))
+            example = JS_NewFloat64(ctx, el_unit_ms(due - (int64_t)el_num_get(ctx, g_atom_origin)));
+        else
+            example = JS_NewFloat64(ctx, at + el_unit_ms(ahead));
     }
     JS_FreeValue(ctx, now);
     return example;
@@ -596,9 +613,8 @@ int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *nam
     if (entry != 0 && (!peer || due <= peer_due))
         example = el_entry_arrival(entry, el_owed_arrival_example(ctx, due), what, sizeof what);
     else {
-        /* A peer arrival is a source, minted once with its first ask's example and read from the record after: the
-           clock's example and the reply clock part by event_loop_advance_to's rounding of each jump to whole work,
-           so a recomputation at a later ask names another value. */
+        /* A peer arrival is a source, minted once with its first ask's example and read from the record after: on
+           an unknown clock the example is the clock's plus the units ahead, which a later ask sums another way. */
         double at;
 
         if (engine_peer_arrival_held(flow_running(), what, &at)) {
@@ -818,33 +834,44 @@ void event_loop_advance_to(JSContext *ctx, JSValueConst when, JSValueConst due)
            "instantly and beats the network deterministically. The caller must not move the clock here — it "
            "reports NO SOURCE DUE (a task whose expiry the clock has not reached is not a runnable task under "
            "§8.1.7.3 step 2) and the flow parks host-owed until the host pays");
-    /* The jump stands in for a wait, and the network spends it too: the running flow's reply clock moves by the
-       same span, so an answer's due point stays the same moment on this clock (el_owed_arrival_example
-       reads it there). The span is the examples' difference; a moment with none has no span to move by. */
+    /* The jump stands in for a wait, and the network spends it too: the running flow's reply clock moves to the
+       first unit at or after `when`'s example, and a known `when` is replaced by that unit's moment, so the clock
+       stays the reply clock's function (event_loop_now). An unknown `when` keeps its identity; its example is
+       within the unit below. A moment with no example has no unit to move to. The move sets the base and the
+       reply clock it stands at together, so the work the old base counted is subsumed rather than added. */
     {
-        double a = 0, b = 0;
+        Flow *f = flow_running();
+        int64_t origin = (int64_t)el_num_get(ctx, g_atom_origin), from = engine_loop_clock(), to = from;
+        double b = 0;
+        JSValue base = JS_DupValue(ctx, when);
 
-        if (el_example_ms(ctx, now, &a) && el_example_ms(ctx, when, &b)) {
-            /* To the nearest unit: both moments are a base plus whole units over the rate, and a truncated product
-               of their difference falls one unit short wherever it rounds below the whole number. */
-            int64_t work = llround((b - a) * EVENT_LOOP_WORK_PER_MS);
-
-            if (work > 0) engine_reply_wait(flow_running(), work);
-            engine_task_begins(flow_running());
+        DCHECKF(f != NULL && f->pc.reask_slot == 0,
+                "the event loop's clock was moved while its flow re-dispatches what precedes its re-ask at path "
+                "work %lld — the clock stands at the ask there, and a move would be no move of its path",
+                (long long)(f ? f->pc.reask_path : -1));
+        if (el_identical(ctx, when, now)) {
+            /* The moment the loop stands at: no unit is crossed. */
+        } else if (el_example_ms(ctx, when, &b)) {
+            to = origin + el_unit_at_or_after(b);
+            DCHECKF(to >= from,
+                    "the event loop's clock jumped to %.17g ms, before the reply clock's unit %lld it stands at — "
+                    "the monotonicity ask above decided otherwise", b, (long long)(from - origin));
+            if (JS_IsNumber(when)) {
+                JS_FreeValue(ctx, base);
+                base = JS_NewFloat64(ctx, el_unit_ms(to - origin));
+            }
+            if (to > from) engine_reply_wait(f, to - from);
         } else {
-            DFAIL("the event loop's clock jumped to or from a moment with no example, so the wait it stands in for "
-                  "has no span the reply clock can move by; build the span from the deadline's domain");
+            DFAIL("the event loop's clock jumped to a moment with no example, so the wait it stands in for has no "
+                  "unit the reply clock can move to; build the unit from the deadline's domain");
         }
+        engine_task_begins(f);
+        el_num_set(ctx, g_atom_at, (double)to);
+        el_set(ctx, g_atom_now, base);
+        JS_FreeValue(ctx, base);
     }
     JS_FreeValue(ctx, now);
     el_num_set(ctx, g_atom_licence, 0);   /* the licence covers this one move */
-    el_set(ctx, g_atom_now, when);
-    /* THE MOVE IS ABSOLUTE, SO THE WORK IT SUBSUMED IS SPENT. `when` is at or after the moment the loop stood
-       at — which is what the invariant above establishes and what the caller's own ask decided — and that
-       moment already INCLUDED the work counted here. Leaving the count standing would add it a second time on
-       top of the new base, so a task source becoming due would move the clock further than the moment it
-       became due at, which is the one thing §8.1.7's order forbids in the other direction. */
-    el_num_set(ctx, g_atom_work, 0);
 }
 
 void event_loop_reach(JSContext *ctx, JSValueConst when, JSValueConst due)

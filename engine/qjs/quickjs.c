@@ -41976,11 +41976,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    dropped HERE and nowhere else, which is what makes a stale request lossless. */
                 if (unlikely(g_flow_base_gen != NULL)) {
                   /* THE SAME CONDITION ANSWERS BOTH QUESTIONS, and that is why the bank sits inside it rather
-                     than beside it: work retired with no flow base is work no timeline performed, and the
-                     clock it would move is the SHARED BASELINE — where it moves every sibling's moment and
-                     every later flow's time origin by an amount none of their own paths produced. The host's
-                     own advance asserts that at its origin (event_loop_work_reach's `flow_running()`); this
-                     is the call site satisfying it rather than working around it.
+                     than beside it: work retired with no flow base is work no timeline performed, so no flow's
+                     charge may take it. The host's bank asserts that at its origin (solver/engine.c's
+                     engine_work_bank, `flow_running()`); this is the call site satisfying it rather than
+                     working around it.
                      The hook is INSTALLED WITH THE PREEMPT POLICY, in one registration by one owner, because
                      the two have one lifetime: a scheduler session is exactly the span in which a flow is
                      running the interpreter. A second registration would be a second thing to keep in step.

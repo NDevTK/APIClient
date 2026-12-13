@@ -7227,6 +7227,14 @@ int64_t engine_clock_coord(void) {
             (long long)f->pc.reask_path);
     return f->pc.path_work + (g_in_step > 0 ? engine_step_ran() : 0);
 }
+/* See engine.h. */
+int64_t engine_loop_clock(void) {
+    const Flow *f = flow_running();
+
+    if (f == NULL) return 0;
+    if (g_in_step > 0 && f->pc.reask_slot != 0) return f->pc.reask_path + f->pc.reply_skip;
+    return engine_reply_clock(f);
+}
 /* See engine.h. A member not replaying reads no clock, so an arm owing its re-ask never reaches the read. */
 int engine_below_coordinate(const Flow *f) {
     DCHECK(f != NULL, "whether a replay stands below its coordinate was asked of no member");
@@ -7446,7 +7454,7 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
      * holds cannot change under it (world_ancestry asserts it). The cost is one minted row per fork; the vector
      * does not grow, because world_ancestry names only ancestors that have crossed the seam. */
     WorldId fork_point = parent->world;
-    /* The parent's clock at the branch, so the arm's delta holds the work the open step has run up to it. */
+    /* The parent's agent charge at the branch, which the arm copies, holds the work the open step has run. */
     if (parent == flow_running()) engine_work_settle(ctx);
     /* The decision this fork is taken at is where both arms stand (solver/flow.c's FlowSite), so the parent is
        moved there before the arm copies its site: by the decision itself when it made a slot (read at the ask,
@@ -11983,20 +11991,24 @@ static int64_t g_slice_work0 = 0;
    outranking, slice after slice, flows that ran page code for the same units. */
 static int64_t g_slice_walk = 0;
 
-/* Bank `units` the running flow retired: the instance's counter moves, and the event-loop clock (HTML §8.1.7.3's
-   second mover, which asserts a running flow at its origin) moves to the path coordinate they bring it to. */
+/* Bank `units` the running flow retired: the instance's counter and the thread-work census move, and so does the
+   selected agent's charge. With no flow running the units would be no timeline's work, so the interpreter banks
+   none there (quickjs.c's poll). */
 static void engine_work_bank(JSContext *ctx, uint64_t units) {
+    (void)ctx;
+    DCHECK(flow_running() != NULL, "work was banked with no flow running — it is no timeline's work, and the "
+                                   "interpreter's poll banks only under a flow base");
     DCHECKF(units <= (uint64_t)(INT64_MAX - g_service_work),
             "banking %llu units would overflow the instance's work counter (%lld) — the units are counted per "
             "dispatch, so this is a count that stopped being one", (unsigned long long)units,
             (long long)g_service_work);
     g_service_work += (int64_t)units;
-    /* What an arm's clone re-dispatches before its re-ask is the instance's work and no work of its path: its clock
-       and its agent's charge stand at the ask, where engine_arm_reask places them. A delivery's composition is the
+    thread_work_note_banked(units);
+    /* What an arm's clone re-dispatches before its re-ask is the instance's work and no work of its path: its
+       agent's charge stands at the ask, where engine_arm_reask places it. A delivery's composition is the
        instance's work too (g_compose_work). */
     if (flow_running()->pc.reask_slot != 0 || g_composing) return;
-    event_loop_work_reach(ctx, engine_clock_coord());
-    /* …and the selected agent's charge, which flow_select_agent compares between the flow's agents. */
+    /* The selected agent's charge, which flow_select_agent compares between the flow's agents. */
     flow_agent_running(flow_running())->work += units;
 }
 
@@ -14640,10 +14652,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
                finished. Its reply clock moves to the earliest due point if that is ahead; the landing at the next
                step's entry takes it, or the due rung waits on the host for it. Asked of the register, not of the
                clock: the asks above retire work after this step's landing, so the point may already be behind.
-               Named residual. Not covered: the event loop's clock does not move with this wait, though its jumps
-               move the reply clock (event_loop_advance_to). Next diff builds: the same span moved on the event
-               loop's clock where no deadline the race put after the arrival lies inside it. Absence shows as: a
-               moment read after an answer lands that is earlier than the arrival's example the race compared. */
+               The event loop's clock moves with the wait, since it reads the reply clock (core/timing/event_loop.c's
+               event_loop_now): HTML §8.1.7.3 step 2.1 may take the answer's task before a timer or frame the wait
+               passes, which then runs late. */
             /* A routed record due ahead of the flow's reply clock and ahead of every answer it waits for, and
                nothing else to run: the flow waits for the record as for an answer, its clock moving to the
                record's due point, after which the delivery rung takes it. A replaying arm delivers where its
@@ -16134,13 +16145,10 @@ static int engine_outcome_hook(JSContext *ctx, JSValueConst over, const char *op
     g_fork_snapshot_owed = 0;
     return r;
 }
-/* HTML §8.1.7.3 Processing model's second mover of the clock, adapted. The interpreter reports the opcodes the
-   running flow retired, and the event loop's clock is what a moment on this agent's timeline means, so this is one
-   line with no policy (quickjs.h's `work` and core/timing/event_loop.h's accumulate-exactly rule decide the unit,
-   batching and exactness). Not guarded on a running flow: event_loop_work_reach asserts one at its origin,
-   because an advance with none writes the shared baseline and moves every sibling's moment, and a guard here would
-   skip that advance silently. The interpreter asks only under a live flow base; a case where that is not a running
-   flow is fixed at its route. */
+/* The interpreter reports the opcodes the running flow retired (quickjs.h's `work`), banked on the flow's agent
+   charge and the census. Not guarded on a running flow: engine_work_bank asserts one at its origin, and a guard
+   here would drop the units silently. The interpreter asks only under a live flow base; a case where that is not
+   a running flow is fixed at its route. */
 static void engine_work_hook(JSContext *ctx, uint64_t units) { engine_work_bank(ctx, units); }
 /* JSFlowControlHooks.budget: is this slice spent, asked from the interpreter's dispatch every
    ENGINE_QUANTUM_ASK_EVERY dispatches so the budget can expire inside bytecode that raises nothing. It is the same

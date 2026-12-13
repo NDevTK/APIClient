@@ -122,7 +122,8 @@ void event_loop_free(JSRuntime *rt);
  * "the distance from one moment to another from the same clock". Nothing a page can read compares this clock
  * to another one.
  *
- * The unit of work is the running flow's path coordinate (solver/flow.h's `path_work`, a compile left out), which
+ * The unit of work is the running flow's reply clock (solver/engine.h's engine_loop_clock): its path coordinate
+ * (solver/flow.h's `path_work`, a compile left out) plus its waits for replies and deadlines (`reply_skip`), which
  * every agent of the flow reads. Two nearby quantities that are not it each break the razor in a different place.
  *   — solver/engine.h's `engine_sched_events` is AGENT-GLOBAL: forks taken, flows created, jobs run, context
  *     switches. A flow's clock would move because a SIBLING forked, so the same flow on two schedules reads
@@ -134,19 +135,16 @@ void event_loop_free(JSRuntime *rt);
  * The path coordinate is neither: it is what the flow DID, in the order its own bytecode says, and it is identical
  * on every schedule, across a park and across a rebuild's replay.
  *
- * THE CLOCK IS THEREFORE STORED AS TWO FIELDS AND NOT ONE — A BASE AND A RETIRED-WORK COUNT — WHICH IS AN
- * ANSWER TO FLOATING-POINT ORDER AND NOT AN OPTIMISATION. Folding each batch of retired work into the moment
- * as it arrives would make the moment depend on HOW THE BATCHES WERE SPLIT, because floating-point addition is
- * not associative; and how they are split is precisely the schedule-dependent poll count above. Held as an
- * exact integer count and divided once at the read, the moment is a pure function of the TOTAL, so a run that
- * polled twice and a run that polled two hundred times over the same opcodes answer the same number. That is
- * the razor discharged by construction rather than by an invariant somebody has to remember.
+ * The clock is therefore a function of the reply clock and not a fold of its batches. The record holds the base
+ * a task source last moved it to and the reply clock that move stood at; a read divides the exact integer count
+ * since then once (event_loop_now). Folding each batch into the moment would make it depend on how the batches
+ * were split, because floating-point addition is not associative, and the split is the schedule-dependent poll
+ * count above. And since the record stores no coordinate the work reached, an arm placed back below its
+ * parent's coordinate reads the clock at its own.
  *
- * BOTH FIELDS RIDE THE PER-FLOW COW DELTA, like every other field of this record and for the reason the note
- * at the top of this file gives. Two siblings that each retire work each write their own count into their own
- * delta over the shared baseline, so neither moves the other; a sibling that is DISCARDED has its delta
- * released and the baseline it was layered over is untouched, so its time never happened. There is nothing to
- * reconcile and nothing to merge, which is the whole reason the clock is a heap record rather than a static.
+ * The base rides the per-flow COW delta, like every other field of this record and for the reason the note at
+ * the top of this file gives: a sibling's jump moves only its own clock, and a discarded sibling's time never
+ * happened.
  *
  * THE RATE IS A CALIBRATION AND NOT A GRANULARITY, so §NO BOUNDS' rule about naming a policy input does not
  * reach it: a granularity decides how often a flow OFFERS to rest and a bound decides that work will not
@@ -159,56 +157,24 @@ void event_loop_free(JSRuntime *rt);
 
 /* The VIRTUAL clock, in ms since the agent started — the one clock every task source is ordered by, and the
    one an Event's `timeStamp` and a file's modification time are stamped from. A moment: a number, or unknown
-   external input. It is the BASE plus the work retired since the base was set, which is why it is computed
-   rather than read; with no work retired it is the base value itself and not a sum equal to it, because
-   §8.1.7.1's last render opportunity time is asserted IDENTICAL to it and a derivation of an unknown moment is
-   not identical to that moment. OWNED. */
+   external input. It is the reply clock's function: the base where the reply clock stands where the base was set
+   (the base value itself, not a sum equal to it, because §8.1.7.1's last render opportunity time is asserted
+   identical to it and a derivation of an unknown moment is not identical to that moment), and otherwise the base
+   plus the reply clock's units since. OWNED.
+   That second term is HTML §8.1.7.3 Processing model's own: its continual list reads the unsafe shared current
+   time at step 2.2 (taskStartTime) and at step 3 (taskEndTime), around step 2.6's task steps, so time passes
+   while a task runs. It is not event_loop_advance_to: a timer whose expiry passes mid-task is due at the next
+   selection (step 2.6 runs the task to completion first), so advance_to's rule against stepping over a due
+   source does not apply to it. */
 JSValue event_loop_now(JSContext *ctx);
-
-/* The second mover: the running flow's path has reached coordinate `coord` (solver/engine.h's engine_clock_coord),
-   and the clock's work count moves by what the path ran since the count was last brought to a coordinate. See the
-   note above for why the unit is that, and why the count is accumulated exactly rather than folded into the
-   moment.
-   IT IS NOT event_loop_advance_to AND MUST NOT BECOME IT. advance_to's second invariant is that the loop may
-   not step OVER a task source that is already due, which is a statement about SELECTING a task; time passing
-   while a task's steps run steps over a due timer all the time, and that is what a browser does — HTML
-   §8.1.7.3's continual list runs one task's steps to completion (step 2.6) before it ever selects another, so
-   a timer whose expiry passes mid-task is due at the next selection and not before it. Applying advance_to's
-   invariant here would assert against the spec. */
-void event_loop_work_reach(JSContext *ctx, int64_t coord);
-/* The units the clock moved by through it, over the process. A report only. */
-uint64_t event_loop_work_banked_life(void);
-/* WHO CALLS IT: the interpreter, through the one registration that also carries the preempt policy
- * (quickjs.h's JSFlowControlHooks `work`, relayed by solver/engine.c). The count is taken at the yield poll,
- * BEFORE the policy is asked, so a flow that parks there has already banked the work it did to reach that
- * point; it is zeroed where the scheduler switches a flow IN (JS_FlowDiscardRetiredWork), so what arrives here
- * is the running flow's own and never the host's time between two flows nor a finished flow's residue.
- *
- * RESIDUAL — NARROWER THAN HTML §8.1.7.3 Processing model, AND NAMED SO THE NEXT DIFF IS THE THING AND NOT
- * THE SEARCH FOR IT.
- *   WHAT IS NOT COVERED: only work a FLOW retired moves the clock. The PRE-BOOT baseline retires opcodes too —
- *     HTML §13.2.6 Tree construction runs there, and this engine performs a document's parsed-tree walk at
- *     baseline — and none of it moves anything, because an advance with no flow running writes the SHARED
- *     baseline and the assert at the top of this operation refuses it. That refusal is right for every span
- *     AFTER the first flow exists (it would move siblings by work none of their paths produced) and it is
- *     wider than it needs to be for the span BEFORE one does, where §Boot's rule is that baseline creations
- *     are legitimately baseline and there is no sibling yet to move.
- *   WHAT THE NEXT DIFF BUILDS: a baseline arm for that one span — the same accumulate-exactly hand-over,
- *     admitted only while the frontier holds no flow at all, and asserted unreachable the instant one exists,
- *     so the narrow window cannot silently widen into the case the assert exists for.
- *   HOW ITS ABSENCE SHOWS: every duration whose two ends bracket tree construction is exactly 0 — a
- *     `PerformanceNavigationTiming`'s `domInteractive`/`domComplete`, which are moments on this clock, are 0
- *     for a one-line document and 0 for a ten-megabyte one alike, and the moment the boot flow starts at is 0
- *     rather than "after this document was parsed". Two agents whose documents differ by megabytes of parsing
- *     stamp the same numbers.
- *     NOT THE FIRST REALM'S TIME ORIGIN, which this used to name first and which the baseline arm would not
- *     move. That origin is 0 for an ORDERING reason and not for this one: core/platform.c installs `document`
- *     LAST, and every host installs its document before it opens a session, so the agent's first realm — and
- *     hr_time_install's stamp on it — is built BEFORE the tree walk this residual is about runs at all. A
- *     falsifiable observable that survives the fix it is offered as a reason for is not evidence for it, and
- *     naming it here would send the next reader to build this arm and then measure no change. A CHILD realm's
- *     origin is a different matter and is already work-derived: it is stamped inside the flow that created the
- *     navigable, on a clock that flow has been moving. */
+/* Named residual. Not covered: work retired with no flow running moves no clock (solver/engine.h's
+   engine_loop_clock reads 0 there), so the pre-boot baseline's tree construction (HTML §13.2.6), which this
+   engine runs there, passes in no time; a move there would write the shared baseline every flow layers over,
+   which is right once a flow exists and wider than needed before one does. Next diff builds: a baseline count
+   for that one span, admitted only while the frontier holds no flow and asserted unreachable once one exists.
+   Absence shows as: a duration whose two ends bracket tree construction is 0 whatever the document's size
+   (PerformanceNavigationTiming's domInteractive and domComplete). The first realm's time origin is 0 for
+   another reason: every host installs its document, and so its first realm, before the tree walk runs. */
 
 /* MAY THE CLOCK BE MOVED TO A MOMENT IT HAS NOT REACHED — THE JUMP'S OWN PREMISE, ASKED RATHER THAN ASSUMED.
  *
@@ -342,7 +308,9 @@ void event_loop_advance_census(long *asked, long *declined);
    decided (see the header note); none is re-evaluated, because over an unknown that is a fork.
    IT IS AN ABSOLUTE MOVE, so it also RETIRES the work counted since the last one: `when` is a moment on this
    clock that the caller has already established is at or after the moment the loop stands at, and the work
-   that got the loop there is subsumed by it rather than added to it. */
+   that got the loop there is subsumed by it rather than added to it.
+   The running flow's reply clock moves with it, to the first unit at or after `when`'s example, and a known
+   `when` is replaced by that unit's moment, so the clock stays the reply clock's function. */
 void event_loop_advance_to(JSContext *ctx, JSValueConst when, JSValueConst due);
 /* The end of HTML §8.1.7.3's wait for a source due at `when` that its caller decided strictly ahead of the clock:
    the clock moves to `when` (event_loop_advance_to, `due` as there), unless the work the deciding asks retired

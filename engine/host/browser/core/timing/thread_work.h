@@ -192,10 +192,12 @@ void thread_work_analysis_end(ThreadWorkAnalysis *a);
 
 /* Retired work the scheduler discarded where it switched a flow in (solver/engine.c's flow_switch_in). */
 void thread_work_note_discarded(uint64_t units);
+/* Retired work the scheduler banked on a running flow (solver/engine.c's engine_work_bank). */
+void thread_work_note_banked(uint64_t units);
 
 /* The census, copied out. */
 typedef struct {
-    uint64_t banked_units;      /* every unit the clock moved by: the path coordinate, a compile left out */
+    uint64_t banked_units;      /* every retired unit banked on a running flow, compile and re-dispatch included */
     uint64_t charged_units;     /* units thread_work_charge retired, banked or later discarded */
     uint64_t discarded_units, script_parse_bytes_all;
     long spans[THREAD_WORK_N];

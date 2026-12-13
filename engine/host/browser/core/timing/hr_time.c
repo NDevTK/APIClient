@@ -225,20 +225,13 @@ JSValue hr_time_coarsen(JSContext *ctx, JSValueConst unsafe_moment)
  * its whole assignment was to re-derive a design that was already landed in the file this text named. When a
  * mechanism lands, the prose that described its absence is part of the mechanism's diff.
  *
- * WHAT A READ ACTUALLY OBSERVES, stated precisely enough to be falsifiable, because "the clock advances" is
- * not the same claim as "the clock advances at this opcode". Retired work is BANKED at the interpreter's yield
- * poll (quickjs.h's JSFlowControlHooks `work`, relayed to event_loop_work_reach), and the poll runs where a
- * yield request is standing — a loop back-edge, a call, a fork, a host request. So a read answers the base
- * plus the work banked at the LAST poll, not the work retired up to this instruction. The lag is bounded by
- * the span to the next raise, and a read of this clock through §7.1's now() is ITSELF a call, so two reads
- * always have a poll between them: consecutive reads inside one task differ, and differ by the work the flow
- * did between the two polls that bracket them. That is what makes `while (performance.now() - t0 < 8)` a loop
- * with an exit — the spin's own iterations are what move its deadline closer.
+ * WHAT A READ OBSERVES: the event loop's clock reads the running flow's reply clock (solver/engine.h's
+ * engine_loop_clock), which counts the work its path retired up to the read, so consecutive reads inside
+ * one task differ by the work between them. That is what makes `while (performance.now() - t0 < 8)` a loop
+ * with an exit: the spin's own iterations move its deadline closer.
  *
- * THE REMAINING NARROWNESS IS THE BASELINE, AND IT IS NAMED WHERE THE MOVER IS (core/timing/event_loop.h's
- * residual on event_loop_work_reach), not restated here: work retired with no flow running is discarded,
- * because banking it would write the SHARED baseline and move every sibling's clock by an amount none of their
- * paths produced. Nothing inside a task is affected by it. */
+ * The remaining narrowness is the baseline, named at core/timing/event_loop.h's event_loop_now: work retired
+ * with no flow running moves no clock. Nothing inside a task is affected by it. */
 static JSValue hr_time_unsafe_shared_current(JSContext *ctx)
 {
     return event_loop_now(ctx);

@@ -15,6 +15,7 @@ STATIC_INSTRUMENT static long     g_spans[THREAD_WORK_N];
 STATIC_INSTRUMENT static uint64_t g_bytes[THREAD_WORK_N];
 STATIC_INSTRUMENT static int64_t  g_cpu_us[THREAD_WORK_N];
 STATIC_INSTRUMENT static uint64_t g_discarded;
+STATIC_INSTRUMENT static uint64_t g_banked;
 STATIC_INSTRUMENT static uint64_t g_charged;
 STATIC_INSTRUMENT static uint64_t g_charged_input[THREAD_WORK_N];
 STATIC_INSTRUMENT static uint64_t g_charged_units[THREAD_WORK_N];
@@ -193,6 +194,8 @@ void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
 
 void thread_work_note_discarded(uint64_t units) { g_discarded += units; }
 
+void thread_work_note_banked(uint64_t units) { g_banked += units; }
+
 uint64_t thread_work_units_of(ThreadWorkKind kind)
 {
     DCHECK(kind < THREAD_WORK_N, "a charged-unit count was asked of a kind this census has no row for");
@@ -209,7 +212,7 @@ void thread_work_census(ThreadWorkCensus *out)
     int k;
 
     DCHECK(out != NULL, "the thread-work census was asked into nowhere");
-    out->banked_units = event_loop_work_banked_life();
+    out->banked_units = g_banked;
     out->charged_units = g_charged;
     out->discarded_units = g_discarded;
     out->script_parse_bytes_all = JS_FlowParseBytesLife();

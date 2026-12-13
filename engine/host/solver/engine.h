@@ -196,13 +196,18 @@ void engine_set_timer_hook(int (*fn)(JSContext *ctx));
    at the end of each step of the running flow. Registered by the timer component beside the step above. */
 void engine_set_timer_due_hooks(uint64_t (*due)(JSContext *ctx), void (*stamp)(JSContext *ctx));
 /* Banks the work the running flow's open step has retired since the interpreter's last poll, when `ctx` is in the
-   flow's selected agent, so the event loop's clock (core/timing/event_loop.h's event_loop_now) and a fork's delta
-   read the flow's exact coordinate. A no-op outside a step. */
+   flow's selected agent, so the agent's charge a fork's arm copies is the flow's at the branch. A no-op outside a
+   step. */
 void engine_work_settle(JSContext *ctx);
 /* The running flow's path coordinate now (flow.h's `path_work`, with what its open step has run): the work its path
    retired, a compile left out, which a replay of the path reaches at the same point. 0 with no flow running, the
    baseline's coordinate, from which every path starts. */
 int64_t engine_clock_coord(void);
+/* The reply clock every agent's event-loop clock reads (core/timing/event_loop.h's event_loop_now): the running
+   flow's (engine_reply_clock); while an arm re-dispatches what precedes its re-ask, the ask's (its parent's path
+   work there plus its waits), since those steps are its parent's and read the clock the parent read; 0 with no
+   flow running, the baseline's. */
+int64_t engine_loop_clock(void);
 /* Whether `f` re-executes below the coordinate its rebuild recorded, read at the running member's clock now
    (engine_clock_coord) and at a parked member's step boundary. flow_in_prefix asks it of the open step's start,
    which a step past the coordinate still answers yes until it ends; a question asked mid-step asks this. */
