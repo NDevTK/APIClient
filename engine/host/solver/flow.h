@@ -1024,6 +1024,13 @@ typedef struct Flow {
        and on no path that never held it. The park writes them as 'M3' records. Owned, copied at a fork. */
     char **op_back;
     int op_back_n;
+    /* The example the deadline race first computed for each peer arrival it raced (engine_peer_arrival_example), by
+       the digest of the arrival's name: an arrival is one moment, as a register entry's held example is
+       (pending_arrival_example). Path state: copied at a fork, kept across a sale, and dropped at a rebuild, whose
+       replay computes each again at the same ask. Owned. */
+    uint64_t *arrival_key;
+    double *arrival_ex;
+    int arrival_n;
     /* The documents joined to this agent (engine.c's engine_join_document_parse) that this timeline is owed and has not
        taken, oldest first, each as its world-registry handle, whose name the park writes, beside the point on its
        reply clock it is due at (engine_reply_due at the join, or at the seed of a timeline minted after it), so a

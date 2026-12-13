@@ -595,8 +595,20 @@ int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *nam
                             "el_arrival_outstanding and this ask read different sources");
     if (entry != 0 && (!peer || due <= peer_due))
         example = el_entry_arrival(entry, el_owed_arrival_example(ctx, due), what, sizeof what);
-    else
-        example = el_owed_arrival_example(ctx, peer_due);
+    else {
+        /* A peer arrival is a source, minted once with its first ask's example and read from the record after: the
+           clock's example and the reply clock part by event_loop_advance_to's rounding of each jump to whole work,
+           so a recomputation at a later ask names another value. */
+        double at;
+
+        if (engine_peer_arrival_held(flow_running(), what, &at)) {
+            example = JS_NewFloat64(ctx, at);
+        } else {
+            example = el_owed_arrival_example(ctx, peer_due);
+            if (JS_IsNumber(example) && JS_ToFloat64(ctx, &at, example) == 0)
+                engine_peer_arrival_hold(flow_running(), what, at);
+        }
+    }
     first = el_deadline_before_arrival_of(ctx, when, name, what, example);
     if (first) el_num_set(ctx, g_atom_licence, 1);
     return first;

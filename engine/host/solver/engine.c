@@ -4401,6 +4401,41 @@ int engine_peer_arrival_ahead(const Flow *f, int64_t *due, char *name, size_t ca
     return 1;
 }
 
+/* See engine.h. Keyed by perform_what's digest of the name, which names one arrival on the path. */
+bool engine_peer_arrival_held(const Flow *f, const char *name, double *at)
+{
+    const uint64_t key = perform_what(name);
+
+    DCHECK(f != NULL && name != NULL && name[0] != '\0' && at != NULL,
+           "a peer arrival's example was asked with no flow, name or place for it");
+    for (int i = 0; i < f->arrival_n; i++)
+        if (f->arrival_key[i] == key) {
+            *at = f->arrival_ex[i];
+            return true;
+        }
+    return false;
+}
+
+void engine_peer_arrival_hold(Flow *f, const char *name, double at)
+{
+    const uint64_t key = perform_what(name);
+    uint64_t *keys;
+    double *exs;
+    double held;
+
+    DCHECK(!engine_peer_arrival_held(f, name, &held),
+           "a peer arrival's example was minted twice on one path — the race reads a held one and mints only the "
+           "first");
+    keys = reclaim_realloc(f->arrival_key, (size_t)(f->arrival_n + 1) * sizeof *keys);
+    CHECK(keys != NULL, "engine: OOM holding a peer arrival's example");
+    f->arrival_key = keys;
+    exs = reclaim_realloc(f->arrival_ex, (size_t)(f->arrival_n + 1) * sizeof *exs);
+    CHECK(exs != NULL, "engine: OOM holding a peer arrival's example");
+    f->arrival_ex = exs;
+    f->arrival_key[f->arrival_n] = key;
+    f->arrival_ex[f->arrival_n++] = at;
+}
+
 /* `f`'s path took `record` with its reply clock at `at` (flow.h's `op_log`, `op_at`). */
 static void perform_log_push(Flow *f, const char *record, int64_t at)
 {
@@ -4476,6 +4511,16 @@ static void perform_log_fork(Flow *sib, const Flow *parent)
     sib->op_done = parent->op_done;
     DCHECK(sib->op_back == NULL && sib->op_back_n == 0, "a fork's arm already held questions handed back");
     for (int i = 0; i < parent->op_back_n; i++) perform_back_push(sib, parent->op_back[i]);
+    DCHECK(sib->arrival_n == 0 && sib->arrival_key == NULL && sib->arrival_ex == NULL,
+           "a fork's arm already held peer arrivals' examples");
+    if (parent->arrival_n > 0) {
+        sib->arrival_key = reclaim_malloc((size_t)parent->arrival_n * sizeof *sib->arrival_key);
+        sib->arrival_ex = reclaim_malloc((size_t)parent->arrival_n * sizeof *sib->arrival_ex);
+        CHECK(sib->arrival_key != NULL && sib->arrival_ex != NULL, "engine: OOM forking peer arrivals' examples");
+        memcpy(sib->arrival_key, parent->arrival_key, (size_t)parent->arrival_n * sizeof *sib->arrival_key);
+        memcpy(sib->arrival_ex, parent->arrival_ex, (size_t)parent->arrival_n * sizeof *sib->arrival_ex);
+        sib->arrival_n = parent->arrival_n;
+    }
 }
 
 /* A question handed back at a park (engine_retract_span): each entry of `f`'s log whose program owed it an answer

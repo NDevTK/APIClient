@@ -691,6 +691,11 @@ int64_t engine_reply_due(const struct Flow *f);
    and in `name` (`cap` bytes) the key the arrival's take lands under, which names the arrival in the deadline race
    (core/timing/event_loop.c's event_loop_deadline_first). */
 int engine_peer_arrival_ahead(const struct Flow *f, int64_t *due, char *name, size_t cap);
+/* The example `f`'s path holds for the peer arrival named `name` (engine_peer_arrival_ahead's name), a source the
+   deadline race mints once: whether it is held, and then its value at `*at`. engine_peer_arrival_hold is the mint's
+   one write, of an arrival not yet held. */
+bool engine_peer_arrival_held(const struct Flow *f, const char *name, double *at);
+void engine_peer_arrival_hold(struct Flow *f, const char *name, double at);
 /* Gives the register entry `e` of the running flow `f` the due point of an answer asked now and the event loop's
    moment of the ask (solver/pending.h's PEND_DUE and PEND_ASKED_AT), which the deadline race reads as the earliest
    moment the answer can arrive. */

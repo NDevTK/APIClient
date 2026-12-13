@@ -4045,6 +4045,9 @@ void flow_rebuild_begin(Flow *f) {
     /* The reply trail is kept: it is the recipe's record of the replies the path took, and the replay's parks are
        answered from it (engine.c's reply_trail_recorded). */
     f->op_done = 0;   /* the replay re-performs every operation its path took */
+    /* and computes each peer arrival's example again at the ask that first computed it */
+    free(f->arrival_key); f->arrival_key = NULL;
+    free(f->arrival_ex); f->arrival_ex = NULL; f->arrival_n = 0;
     f->join_done = 0;   /* and re-takes every join, where its path took it */
     f->spin_row = 0; f->last_compiled = -1;
     f->orphan_walk_gen = 0; f->orphan_walk_coord = 0;
@@ -4404,6 +4407,8 @@ void flow_release(JSContext *ctx, Flow *f) {
     free(f->op_at); f->op_at = NULL;
     for (int i = 0; i < f->op_back_n; i++) free(f->op_back[i]);
     free(f->op_back); f->op_back = NULL; f->op_back_n = 0;
+    free(f->arrival_key); f->arrival_key = NULL;
+    free(f->arrival_ex); f->arrival_ex = NULL; f->arrival_n = 0;
     /* The joins it was owed and the ones its path took: handles into the world registry, which owns the names. */
     free(f->join_q); f->join_q = NULL; f->join_q_n = 0;
     free(f->join_qdue); f->join_qdue = NULL;
