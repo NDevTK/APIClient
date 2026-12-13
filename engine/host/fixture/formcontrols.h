@@ -10,7 +10,9 @@
    and `x`, a default textarea's size, a 10x3 one's with `overflow: hidden`, the first's computed `overflow-y`
    and its top in its paragraph, and `p`, four text fields with `line-height: 30px` as width x height @ baseline
    (a `height` of 50%, of calc(50% + 4px), auto and min-content; Chrome: 185x21@15 twice, then 185x36@22 twice,
-   paint12-chrome/pcth-chrome155.txt), after a frame. One of test_forced.c's exploring
+   paint12-chrome/pcth-chrome155.txt), and `g`, a meter, a progress and a 24px meter as width x height @ top in
+   their paragraph / its height (Chrome: 80x16@1.1875/18, 160x16@1.1875/18, 120x24@2.796875/28,
+   paint12-chrome/meter-chrome155.txt), after a frame. One of test_forced.c's exploring
    documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FORMCONTROLS_H
 #define ENGINE_HOST_FIXTURE_FORMCONTROLS_H
@@ -36,6 +38,9 @@ static const char HTML_FORMCONTROLS[] =
     "<p>H<input class=\"ph\" style=\"height: calc(50% + 4px); line-height: 30px\"><span class=\"bl\"></span>x</p>"
     "<p>H<input class=\"ph\" style=\"line-height: 30px\"><span class=\"bl\"></span>x</p>"
     "<p>H<input class=\"ph\" style=\"height: min-content; line-height: 30px\"><span class=\"bl\"></span>x</p>"
+    "<p class=\"mp\">H<meter class=\"mg\" value=\"0.5\"></meter>x</p>"
+    "<p class=\"mp\">H<progress class=\"mg\" value=\"0.5\"></progress>x</p>"
+    "<p class=\"mp\" style=\"font-size: 24px\">H<meter class=\"mg\" value=\"0.5\"></meter>x</p>"
     "<script>"
     "function ap(id) { return getComputedStyle(document.getElementById(id)).appearance; }"
     "function ph() {"
@@ -43,6 +48,14 @@ static const char HTML_FORMCONTROLS[] =
     "  for (var i = 0; i < e.length; i++) {"
     "    var r = e[i].getBoundingClientRect();"
     "    m.push(r.width + 'x' + r.height + '@' + (b[i].getBoundingClientRect().top - r.top));"
+    "  }"
+    "  return m.join(',');"
+    "}"
+    "function mg() {"
+    "  var e = document.getElementsByClassName('mg'), p = document.getElementsByClassName('mp'), m = [];"
+    "  for (var i = 0; i < e.length; i++) {"
+    "    var r = e[i].getBoundingClientRect(), q = p[i].getBoundingClientRect();"
+    "    m.push(r.width + 'x' + r.height + '@' + (r.top - q.top) + '/' + q.height);"
     "  }"
     "  return m.join(',');"
     "}"
@@ -60,7 +73,7 @@ static const char HTML_FORMCONTROLS[] =
     "          sz('cn') + ',' + sz('rn') + '&x=' + sz('xa') + ',' + sz('xb') + ',' +"
     "          getComputedStyle(document.getElementById('xa')).overflowY + ',' +"
     "          (document.getElementById('xa').getBoundingClientRect().top -"
-    "           document.getElementById('xp').getBoundingClientRect().top) + '&p=' + ph());"
+    "           document.getElementById('xp').getBoundingClientRect().top) + '&p=' + ph() + '&g=' + mg());"
     "  }, 0);"
     "});"
     "</script>"

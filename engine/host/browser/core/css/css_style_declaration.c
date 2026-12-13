@@ -3394,9 +3394,11 @@ static const char *cssd_ua_display_conditional(lxb_dom_element_t *el, const lxb_
    Then Chrome 155's html.css rules over the four controls, which HTML §15.5 leaves to the agent and a page
    observes through getComputedStyle (lane scratchpad paint10-chrome/fontlh-chrome155.txt, types-chrome155.txt):
    applied in Specificity then sheet order, a later declaration replacing an earlier one of its property.
-   Named residual. Not covered: html.css's `meter` and `progress` rules (`appearance: auto`, inline-block, 1em
-   by 5em or 10em, `vertical-align: -0.2em`). Next diff builds them with the two parts' theme painting. Absence
-   shows as a meter or progress laid out as an empty inline box. */
+   html.css's `meter` and `progress` rules come first: `appearance: auto`, `box-sizing: border-box`, inline-block,
+   1em by 5em (meter) or 10em (progress) and `vertical-align: -0.2em` (paint12-chrome/meter-chrome155.txt).
+   Named residual. Not covered: a meter's and a progress bar's parts (the bar and its value), which their
+   shadow trees lay out and the theme paints. Next diff builds the parts' boxes and their theme painting.
+   Absence shows as a meter or progress laid out at its size and painting nothing. */
 typedef struct { const char *prop; const char *value; bool important; } CssdUaDecl;
 #define CSSD_UA_FORM_MAX 48
 typedef struct { CssdUaDecl d[CSSD_UA_FORM_MAX]; unsigned n; } CssdUaForm;
@@ -3481,12 +3483,24 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     bool button = taglen == 6 && memcmp(tag, "button", 6) == 0;
     bool select = taglen == 6 && memcmp(tag, "select", 6) == 0;
     bool textarea = taglen == 8 && memcmp(tag, "textarea", 8) == 0;
+    bool meter = taglen == 5 && memcmp(tag, "meter", 5) == 0;
+    bool progress = taglen == 8 && memcmp(tag, "progress", 8) == 0;
     bool quirks = node->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS;
     bool disabled = false, kind = false;
     size_t vlen = 0;
     const lxb_char_t *v = NULL;
 
     f->n = 0;
+    if (node->ns == LXB_NS_HTML && (meter || progress)) {
+        cssd_form_set(f, "appearance", "auto", false);
+        cssd_form_set(f, "box-sizing", "border-box", false);
+        cssd_form_set(f, "display", "inline-block", false);
+        cssd_form_set(f, "block-size", "1em", false);
+        cssd_form_set(f, "inline-size", meter ? "5em" : "10em", false);
+        /* `vertical-align` is a shorthand here (css_shorthand.c); a <length> sets its `baseline-shift`. */
+        cssd_form_set(f, "baseline-shift", "-0.2em", false);
+        return;
+    }
     if (node->ns != LXB_NS_HTML || !(input || button || select || textarea)) return;
     if (input) v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"type", 4, &vlen);
     disabled = html_element_actually_disabled(
