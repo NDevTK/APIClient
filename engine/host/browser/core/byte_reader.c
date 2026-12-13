@@ -493,7 +493,10 @@ JSValue byte_reader_json_string(JSContext *ctx, JSValueConst recv, const char *b
    through JS_BufferSourceUnknowns (a decoder, a digest, a body) is handed the bytes past the example as a run. */
 static const char BYTE_READER_IMAGE[] = "the byte sequence whose UTF-8 decode text() reads";
 
-/* The copy, recorded as an image of text()'s unknown when these bytes have one. */
+/* The copy, recorded as an image of text()'s unknown when these bytes have one. The bytes are that unknown's
+   example only where this world holds one: a world whose path contradicted the example (json()'s parse taking
+   its throw arm over these same bytes) holds none, and its container holds no example bytes, as an unknown
+   body's does (byte_reader_bytes_unknown). */
 static JSValue byte_reader_image(JSContext *ctx, JSValueConst recv, const char *bytes, size_t len, bool view)
 {
     JSValue body = byte_reader_text(ctx, recv, bytes, len), r;
@@ -503,9 +506,13 @@ static JSValue byte_reader_image(JSContext *ctx, JSValueConst recv, const char *
     if (!concolic_is(body))
         r = view ? JS_NewUint8ArrayCopy(ctx, (const uint8_t *)bytes, len)
                  : JS_NewArrayBufferCopy(ctx, (const uint8_t *)bytes, len);
-    else
-        r = view ? JS_NewUint8ArrayImage(ctx, (const uint8_t *)bytes, len, body, BYTE_READER_IMAGE)
-                 : JS_NewArrayBufferImage(ctx, (const uint8_t *)bytes, len, body, BYTE_READER_IMAGE);
+    else {
+        const uint8_t *ex = concolic_example_present(body) ? (const uint8_t *)bytes : NULL;
+        size_t ex_len = ex ? len : 0;
+
+        r = view ? JS_NewUint8ArrayImage(ctx, ex, ex_len, body, BYTE_READER_IMAGE)
+                 : JS_NewArrayBufferImage(ctx, ex, ex_len, body, BYTE_READER_IMAGE);
+    }
     JS_FreeValue(ctx, body);
     return r;
 }
