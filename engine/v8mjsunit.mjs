@@ -150,7 +150,7 @@ const cc = spawnSync("clang", ["-O1", "-Wno-unknown-warning-option", "-Wno-unuse
   "-Wno-stringop-overflow", "-Wno-maybe-uninitialized", "-Wno-misleading-indentation", "-Wno-dangling-pointer",
   "-Wno-char-subscripts", "-Wno-implicit-fallthrough", "-Werror=implicit-function-declaration",
   "-DNDEBUG", "-D_GNU_SOURCE", "-DCONFIG_VERSION=\"t262\"",
-  "-DAPICLIENT_DEV=1", "-I.", ...SRCS, "-o", bin, "-lm", "-lpthread"], { cwd: QJS, encoding: "utf8" });
+  "-DAPICLIENT_DEV=1", "-DENABLE_DUMPS", "-I.", ...SRCS, "-o", bin, "-lm", "-lpthread"], { cwd: QJS, encoding: "utf8" });
 if (cc.status !== 0) { console.error("[v8mjsunit] build FAILED\n" + (cc.stderr || "")); process.exit(1); }
 
 /* ONE FILE AT A TIME. An @WHY aborts the process, and a shared run would then report nothing for the files
