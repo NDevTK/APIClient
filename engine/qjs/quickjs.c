@@ -1612,6 +1612,10 @@ typedef struct JSFunctionBytecode {
        the compile's, shared by every body of it; 0 for a body read back from serialized bytecode. */
     uint64_t script_digest;
     int script_line0;
+    /* The Source Text Module Record whose source this body is code of (ECMA-262 §9.4.1 GetActiveScriptOrModule's
+       [[ScriptOrModule]] for a module function), NULL for script code. Borrowed: the record owns its body and
+       lives in its realm's registry until the realm is freed. */
+    JSModuleDef *script_module;
     /* The JSRuntime.compiled entry of the compile that made this body, plus one; 0 for a body of no recorded
        compile (an eval, a module, a body read back from bytecode). Stamped on the whole nest once the compile
        answers. */
@@ -3195,7 +3199,7 @@ static void js_module_free_tables(JSContext *ctx, JSModuleDef *m);
 static void free_zero_refcount(JSRuntime *rt);
 static void js_mark_module_def(JSRuntime *rt, JSModuleDef *m,
                                JS_MarkFunc *mark_func);
-static JSValue js_import_meta(JSContext *ctx);
+static JSValue js_import_meta(JSContext *ctx, JSValueConst cur_func);
 
 static void free_var_ref(JSRuntime *rt, JSVarRef *var_ref);
 static JSValue js_new_promise_capability(JSContext *ctx,
@@ -30522,7 +30526,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(exception);
                     break;
                 case OP_SPECIAL_OBJECT_IMPORT_META:
-                    *sp++ = js_import_meta(ctx);
+                    *sp++ = js_import_meta(ctx, sf->cur_func);
                     if (unlikely(JS_IsException(sp[-1])))
                         JUMP(exception);
                     break;
@@ -74075,6 +74079,7 @@ static JSValue js_create_function_post(JSContext *ctx, JSFunctionDef *fd, JSCode
         while (root->parent) root = root->parent;
         b->script_digest = root->script_digest;
         b->script_line0 = root->line_num;
+        b->script_module = root->module;
     }
     b->from_eval = fd->from_eval;
     b->from_inline_script = fd->from_inline_script;

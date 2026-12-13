@@ -70,25 +70,24 @@ JSValue JS_GetImportMeta(JSContext *ctx, JSModuleDef *m)
     return js_dup(obj);
 }
 
-static JSValue js_import_meta(JSContext *ctx)
+/* ECMA-262 §13.3.12.1 Runtime Semantics: Evaluation, ImportMeta : import . meta, step 1: "Let module be
+   GetActiveScriptOrModule()", read off the running function's body. The parser emits the opcode only in module
+   code, so the body names its record; the module map is not asked, since it holds no inline module script and
+   can hold a different record of the same name. */
+static JSValue js_import_meta(JSContext *ctx, JSValueConst cur_func)
 {
-    JSAtom filename;
-    JSModuleDef *m;
+    JSFunctionBytecode *b;
 
-    filename = JS_GetScriptOrModuleName(ctx, 0);
-    if (filename == JS_ATOM_NULL)
-        goto fail;
-
-    /* XXX: inefficient, need to add a module or script pointer in
-       JSFunctionBytecode */
-    m = js_find_loaded_module(ctx, filename);
-    JS_FreeAtom(ctx, filename);
-    if (!m) {
-    fail:
-        JS_ThrowTypeError(ctx, "import.meta not supported in this context");
-        return JS_EXCEPTION;
-    }
-    return JS_GetImportMeta(ctx, m);
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(cur_func)) &&
+           js_class_has_bytecode(JS_VALUE_GET_OBJ(cur_func)->class_id),
+           "import.meta was evaluated by a frame that runs no bytecode");
+    b = JS_VALUE_GET_OBJ(cur_func)->u.func.function_bytecode;
+    DCHECK(b->script_module != NULL,
+           "import.meta was evaluated in a body that is no module's code — the parser emits it only in module "
+           "code, and js_create_function gives every body of a module compile its record");
+    if (b->script_module == NULL)
+        return JS_ThrowTypeError(ctx, "import.meta not supported in this context");
+    return JS_GetImportMeta(ctx, b->script_module);
 }
 
 static JSValue JS_NewModuleValue(JSContext *ctx, JSModuleDef *m)

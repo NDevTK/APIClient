@@ -47,6 +47,9 @@ typedef struct BCReaderState {
     struct BCRFrame *r_stack;
     int r_sp, r_size, r_base;
     JSValue r_result;
+    /* The module record whose body is being read (its BCR_MODULE frame is open), NULL otherwise: every
+       function read inside it is that module's code (JSFunctionBytecode.script_module). */
+    JSModuleDef *module;
 } BCReaderState;
 
 #ifdef ENABLE_DUMPS // JS_DUMP_READ_OBJECT
@@ -614,6 +617,8 @@ static JSValue bcr_func_tail(BCReaderState *s, BCRFrame *fr)
     uint32_t byte_code_offset = fr->u1;
     bool has_debug_info = fr->u2;
 
+    b->script_module = s->module;
+
     {
         bc_read_trace(s, "bytecode {\n");
         if (JS_ReadFunctionBytecode(s, b, byte_code_offset, b->byte_code_len))
@@ -796,6 +801,9 @@ static JSValue JS_ReadModule(BCReaderState *s)
         f->obj = obj;
         f->p1 = m;
     }
+    DCHECK(s->module == NULL, "a module record was read inside another module's body — a module's func_obj is "
+                              "a function, and a function's constant pool holds no module");
+    s->module = m;
     return JS_UNDEFINED;
  fail:
     if (m) {
@@ -1540,6 +1548,8 @@ static JSValue JS_ReadObjectRec(BCReaderState *s)
                 }
                 if (f->kind == BCR_MODULE) {
                     JSModuleDef *m = f->p1;
+                    DCHECK(s->module == m, "a module frame closed that is not the module being read");
+                    s->module = NULL;
                     m->func_obj = result;
                     result = f->obj;
                     f->obj = JS_UNDEFINED;
