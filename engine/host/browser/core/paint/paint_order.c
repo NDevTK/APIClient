@@ -62,6 +62,19 @@ static bool po_is_internal_table_box(lxb_dom_element_t *el)
     return table_box_kind_is_internal(table_box_kind(css_computed_display(el)));
 }
 
+/* Whether internal table box `el` opens the run of CSS 2.1 §17.2.1's anonymous block-level table, a table with
+   no element: its first part stands for it on CSS 2.1 §E.2's step 4 list, whose table arm it takes. In an
+   inline box the third stage generates an 'inline-table', which is a line's atomic box instead. */
+static bool po_opens_anon_table(lxb_dom_element_t *el)
+{
+    TableRef t;
+
+    if (!po_is_internal_table_box(el)) return false;
+    t = table_box_table_of(el);
+    return t.element == NULL && t.first == lxb_dom_interface_node(el) &&
+           !css_computed_display_is(t.container, CSS_KEYWORD_INLINE);
+}
+
 /* IS THIS BOX IN ONE OF CSS 2.1 §9.9.1 "Specifying the stack level: the 'z-index' property"'s THREE POSITIONED
    LAYERS — asked of a layer already read, because the two sites that ask it are a walk that has just read one
    and a table level that has not, and a second spelling of the test is the copy that drifts. It takes the
@@ -247,7 +260,8 @@ static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
             /* CSS 2.1 §9.9.1's layer 3 is "in-flow, non-positioned" and non-inline-level, which is the
                COARSER bucket: CSS 2.1 §E.2's step 4 says "block-level", and CSS 2.1 §17.2's internal table
                boxes are neither that nor a layer of their own. See po_is_internal_table_box. */
-            else report = set == PO_SET_IN_FLOW_BLOCK ? !po_is_internal_table_box(el) : po_offers_content(el);
+            else report = set == PO_SET_IN_FLOW_BLOCK ? !po_is_internal_table_box(el) || po_opens_anon_table(el)
+                                                      : po_offers_content(el);
             break;
         case PO_SET_FLOAT:
             if (forms || positioned) skip = true;
@@ -353,7 +367,7 @@ typedef enum {
    (step 5, step 8's `z-index: auto` arm) or a block-level table's arm (steps 2 and 4). Every push descends. */
 typedef struct {
     bool               table;
-    lxb_dom_element_t *el;        /* the context element, or the table */
+    lxb_dom_element_t *el;        /* the context element, or the table (an anonymous table's first part) */
     /* a context frame */
     bool               pseudo;
     bool               group;     /* the context is offered between PAINT_STEP_GROUP_BEGIN and _END */
@@ -364,6 +378,7 @@ typedef struct {
     bool               self;      /* step 7 has offered the element's own content */
     size_t             i;
     /* a table frame */
+    TableRef           tref;
     PaintStep          background;
     PoTablePhase       tphase;
     TableColumnBoxMap  map;
@@ -420,13 +435,14 @@ static bool po_box(PaintOrderCursor *c, lxb_dom_element_t *el, bool context, Pai
 {
     char nbuf[160];
     TableBoxKind kind = table_box_kind(css_computed_display(el));
+    bool anon = po_opens_anon_table(el);
     PoFrame f;
 
-    if (!table_box_kind_generates_table_box(kind)) {
+    if (!table_box_kind_generates_table_box(kind) && !anon) {
         *step = context ? PAINT_STEP_CONTEXT_BOX : PAINT_STEP_DESCENDANT_BOX;
         return true;
     }
-    DCHECKF(kind == TABLE_BOX_TABLE,
+    DCHECKF(anon || kind == TABLE_BOX_TABLE,
             "%s: an `inline-table` box reached CSS 2.1 §E.2's table arm, which is stated over a BLOCK-LEVEL table — "
             "step 2's arm reads \"Otherwise, if the element is a block level table:\" and step 4's runs inside a "
             "walk of block-level descendants, which CSS 2.1 §9.2.1 \"Block-level elements and block boxes\" closes at "
@@ -437,6 +453,7 @@ static bool po_box(PaintOrderCursor *c, lxb_dom_element_t *el, bool context, Pai
     memset(&f, 0, sizeof f);
     f.table = true;
     f.el = el;
+    f.tref = anon ? table_box_table_of(el) : table_ref_of_element(el);
     f.background = context ? PAINT_STEP_CONTEXT_TABLE_BACKGROUND : PAINT_STEP_DESCENDANT_TABLE_BACKGROUND;
     f.tphase = PO_TABLE_BACKGROUND;
     po_push_frame(c, &f);
@@ -472,14 +489,17 @@ static bool po_table_next(PoFrame *t, PaintStep *step, lxb_dom_element_t **el)
         case PO_TABLE_BACKGROUND:
             /* The grid is not built: table_column_box.h sizes its map to the greater of the grid's columns and
                `noccupied`, and every column box stands in the first `noccupied` entries. */
-            table_column_boxes_build(table_ref_of_element(t->el), 0, &t->map);
+            table_column_boxes_build(t->tref, 0, &t->map);
             DCHECK(t->map.ncols == t->map.noccupied,
                    "core/layout/table_column_box.h sized its map to something other than what the column boxes "
                    "occupy after being asked for a zero-column grid — its own contract is that `ncols` is the "
                    "greater of the two");
-            t->nrows = table_box_rows(table_ref_of_element(t->el), &t->rows);
-            t->ngroups = table_box_row_groups(table_ref_of_element(t->el), &t->groups);
+            t->nrows = table_box_rows(t->tref, &t->rows);
+            t->ngroups = table_box_row_groups(t->tref, &t->groups);
             t->tphase = PO_TABLE_COLUMN_GROUPS;
+            /* An anonymous table's background and borders are the initial transparent and `none` (CSS 2
+               §9.2.1.1), so items 1 and 7 offer nothing for it. */
+            if (t->tref.element == NULL) break;
             *step = t->background;
             *el = t->el;
             return true;
@@ -542,6 +562,7 @@ static bool po_table_next(PoFrame *t, PaintStep *step, lxb_dom_element_t **el)
         case PO_TABLE_BORDERS:
             /* Item 7, offered whole — see paint_order.h's residual. */
             t->tphase = PO_TABLE_DONE;
+            if (t->tref.element == NULL) break;
             *step = PAINT_STEP_TABLE_BORDERS;
             *el = t->el;
             return true;
