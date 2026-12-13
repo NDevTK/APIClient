@@ -96,6 +96,11 @@ impl Http2Random {
         (self.rand64() % u64::from(n)) as u32
     }
 
+    /// A number in [lo, hi).
+    pub fn uniform_in_range(&mut self, lo: u64, hi: u64) -> u64 {
+        lo + self.rand64() % (hi - lo)
+    }
+
     /// A number in [0, max] that skews low.
     pub fn random_size_skewed_low(&mut self, max: u64) -> u64 {
         (max as f64 * self.rand_double().powi(2)).round() as u64
