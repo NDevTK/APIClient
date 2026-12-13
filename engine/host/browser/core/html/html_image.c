@@ -1276,15 +1276,12 @@ static int img_update_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     if (matched && image_source_set_allows_auto_sizes(el) && element_view_has_box(node)) {
         auto_sized = true;
         done = false;
-        while (block_flow_drive_deferred(&d)) {
-            if (used_value_content_ask(el, false, &px)) {
-                done = true;
-                break;
-            }
+        if (used_value_content_ask(el, false, &px))
+            done = true;
+        else
             DCHECK(layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
                    "§4.8.4.3.11 step 3.3's concrete object size answered \"not yet\" with no question suspended "
                    "and no allowance spent, so its next activation would ask the same thing for ever");
-        }
     }
     layout_job_drive_end(&d);
     /* "Let selected source and selected pixel density be the URL and pixel density that results from SELECTING

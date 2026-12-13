@@ -514,17 +514,14 @@ static int js_hev_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
         /* The chain check runs for every member: `offsetWidth` reads no ancestor, yet CSS Viewport §4 makes its
            unscaled value a function of every flat-tree ancestor's `zoom`. */
         hev_require_readable_chain(t.node);
-        while (block_flow_drive_deferred(&d)) {
-            /* HTML §15.4.2's rule 5 label is measured ahead of the member's read, which takes it from the
-               job's record. */
-            if (replaced_element_label_ask(el) && hev_member_ask(&t, member)) {
-                done = true;
-                break;
-            }
+        /* HTML §15.4.2's rule 5 label is measured ahead of the member's read, which takes it from the
+           job's record. */
+        if (replaced_element_label_ask(el) && hev_member_ask(&t, member))
+            done = true;
+        else
             DCHECK(layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
                    "a CSSOM VIEW §7 member's layout answered \"not yet\" with no question suspended and no "
                    "allowance spent, so its next activation would ask the same thing over the same state for ever");
-        }
         if (done) *presult = hev_member(ctx, &t, member);
     }
     layout_job_drive_end(&d);

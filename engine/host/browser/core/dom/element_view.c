@@ -1661,12 +1661,10 @@ bool element_view_client_rects_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
     if (!element_view_box_tests_ask(lxb_dom_interface_node(el))) return false;
     /* Read inside the job, so the box tests' cascade is held by the job's records across activations. */
     ev_target_of_element(el, &t);
-    while (block_flow_drive_deferred(d)) {
-        if (ev_client_rects_ask(&t)) return true;
-        DCHECK(layout_job_drive_spent(d) || layout_job_drive_pending(d),
-               "CSSOM VIEW §6's client rectangles answered \"not yet\" with no question suspended and no "
-               "allowance spent, so the next activation would ask the same thing over the same state for ever");
-    }
+    if (ev_client_rects_ask(&t)) return true;
+    DCHECK(layout_job_drive_spent(d) || layout_job_drive_pending(d),
+           "CSSOM VIEW §6's client rectangles answered \"not yet\" with no question suspended and no "
+           "allowance spent, so the next activation would ask the same thing over the same state for ever");
     return false;
 }
 
@@ -1684,21 +1682,19 @@ static lxb_dom_node_t *ev_text_parent(const lxb_dom_node_t *text)
 bool element_view_text_rects_ask(const lxb_dom_node_t *text, uint32_t start, uint32_t end, LayoutJobDrive *d)
 {
     lxb_dom_node_t *p = ev_text_parent(text);
+    FlowRect *r = NULL;
+    size_t n = 0;
+    bool done;
 
     if (!element_view_box_tests_ask(p)) return false;
     if (!element_view_subtree_has_boxes(p)) return true;
-    while (block_flow_drive_deferred(d)) {
-        FlowRect *r = NULL;
-        size_t n = 0;
-        bool done = flow_text_fragment_rects_ask(text, start, end, &r, &n) &&
-                    css_transform_matrix_current_ask(lxb_dom_interface_element(p));
-
-        free(r);
-        if (done) return true;
-        DCHECK(layout_job_drive_spent(d) || layout_job_drive_pending(d),
-               "CSSOM VIEW §9's text rectangles answered \"not yet\" with no question suspended and no allowance "
-               "spent, so the next activation would ask the same thing over the same state for ever");
-    }
+    done = flow_text_fragment_rects_ask(text, start, end, &r, &n) &&
+           css_transform_matrix_current_ask(lxb_dom_interface_element(p));
+    free(r);
+    if (done) return true;
+    DCHECK(layout_job_drive_spent(d) || layout_job_drive_pending(d),
+           "CSSOM VIEW §9's text rectangles answered \"not yet\" with no question suspended and no allowance "
+           "spent, so the next activation would ask the same thing over the same state for ever");
     return false;
 }
 

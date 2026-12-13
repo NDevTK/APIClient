@@ -159,7 +159,6 @@
 #include "core/frame/window_proxy.h"
 #include "core/idl_args.h"
 #include "core/idl_slots.h"
-#include "core/layout/block_flow.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/layout_job.h"
 #include "core/realm.h"
@@ -505,15 +504,12 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         done = true;
     } else if (matched) {
         boxed = true;
-        while (block_flow_drive_deferred(&d)) {
-            if (flow_padding_box_origin_ask(lxb_dom_interface_element(n), &origin)) {
-                done = true;
-                break;
-            }
+        if (flow_padding_box_origin_ask(lxb_dom_interface_element(n), &origin))
+            done = true;
+        else
             DCHECK(layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
                    "CSSOM VIEW §10's offset coordinate answered \"not yet\" with no question suspended and no "
                    "allowance spent, so its next activation would ask the same thing over the same state for ever");
-        }
     }
     layout_job_drive_end(&d);
     layout_job_leave(s->job);
