@@ -41,6 +41,7 @@ pub const ERR_CERT_SELF_SIGNED_LOCAL_NETWORK: NetError = -219;
 pub const ERR_CERT_END: NetError = -220;
 /// ERR_CERT_BEGIN.
 pub const ERR_CERT_BEGIN: NetError = ERR_CERT_COMMON_NAME_INVALID;
+pub const ERR_INVALID_CHUNKED_ENCODING: NetError = -321;
 
 /// IsCertificateError (net_errors.cc): a code from ERR_CERT_BEGIN down to ERR_CERT_END exclusive, or
 /// ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN.

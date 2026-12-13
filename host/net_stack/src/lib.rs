@@ -6,6 +6,7 @@
 
 pub mod base;
 pub mod cert;
+pub mod http;
 pub mod pki;
 pub mod socket;
 pub mod ssl;

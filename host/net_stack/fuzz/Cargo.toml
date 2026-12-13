@@ -189,3 +189,10 @@ path = "fuzz_targets/cert_verify_proc_builtin.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "http_chunked_decoder"
+path = "fuzz_targets/http_chunked_decoder.rs"
+test = false
+doc = false
+bench = false
