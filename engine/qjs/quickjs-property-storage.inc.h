@@ -5,7 +5,10 @@ static JSProperty *add_property(JSContext *ctx,
 {
     JSShape *sh, *new_sh;
 
-    cow_capture_layout(ctx, p);
+    /* A lazy intrinsic's realization (JS_AutoInitProperty) populates an object as old as its holder for every
+       world at once, and is no flow's write, so its keys are not a flow's key-list change. */
+    if (g_flow_realize_depth == 0)
+        cow_capture_layout(ctx, p);
     if (unlikely(p->is_prototype && __JS_AtomIsTaggedInt(prop)))
         js_std_array_proto_touch(ctx->rt, p);
     sh = p->shape;
