@@ -4,9 +4,11 @@
    so a world reads after the scheduler has switched between the two. ECMAScript §10.1.11.1
    OrdinaryOwnPropertyKeys lists string keys in ascending chronological order of property creation, so the forced
    arm, which wrote nothing, reads o=a-b, q=x, r=a-b, and the observed arm reads o=b, q=x-y-z, r=b-c-a. Chrome for
-   Testing 155.0.8059.84, headless, each arm run as its own call: the same six values. One of test_forced.c's
-   exploring documents (its TF_DOCS table); it ends with TF_CANVAS_INK, which test_forced.c defines before
-   including it. */
+   Testing 155.0.8059.84, headless, each arm run as its own call: the same six values. TF_DOCS runs it twice:
+   `cowkeyorder`, and `cowkeyordersale` at the smallest RAM share, whose worlds are sold and rebuilt from written
+   heads; that sale round trip stands in for a cold park, which test_forced serves only for HTML_COLD. One of
+   test_forced.c's exploring documents; it ends with TF_CANVAS_INK, which test_forced.c defines before including
+   it. */
 #ifndef ENGINE_HOST_FIXTURE_COWKEYORDER_H
 #define ENGINE_HOST_FIXTURE_COWKEYORDER_H
 #ifndef TF_CANVAS_INK
