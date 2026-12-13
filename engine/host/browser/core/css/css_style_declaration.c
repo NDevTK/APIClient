@@ -2486,7 +2486,9 @@ static void cssd_pending_free(CssdPendingBlock *p)
     memset(p, 0, sizeof *p);
 }
 
-/* A style rule `r`'s report begins: `prelude` (owned, NULL for none) and the declaration `list` to build. */
+/* A style rule `r`'s report begins: `prelude` (owned, NULL for none) and the declaration `list` to build. The
+   block's text is the rule's record, which the author cascade parses again, so its numbers are exact; a CSSOM
+   read re-serializes it. */
 static void cssd_pending_begin(CssomRulesRun *run, lxb_css_rule_t *r, void *parent, bool top,
                                const lxb_css_rule_list_t *kids, char *prelude,
                                const lxb_css_rule_declaration_list_t *list)
@@ -2495,6 +2497,7 @@ static void cssd_pending_begin(CssomRulesRun *run, lxb_css_rule_t *r, void *pare
 
     DCHECK(p->rule == NULL, "a style rule's block was begun while another's was still being built");
     memset(p, 0, sizeof *p);
+    p->d.form = LXB_CSS_NUMBER_FORM_EXACT;
     p->rule = r;
     p->parent = parent;
     p->top = top;
