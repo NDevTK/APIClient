@@ -1759,10 +1759,17 @@ impl Session {
             }
             // A re-execution waits for the act the person's instance performs; once the person's world rests, every
             // act still awaited is one it never performed: the trunk read an input the person's instance did not. A
-            // session that seats no person's world (a document record's run) has no record to wait for.
+            // session that seats no person's world (a document record's run) has no record to wait for, and one
+            // whose person's instance failed performed only what it reached before, so what its re-execution asks
+            // past that is unobserved too.
             if self.zone.awaits_observed() && self.person_rests() {
                 debug_assert!(
-                    self.stopping() || !self.instances.iter().any(|x| x.observed),
+                    self.stopping()
+                        || !self.instances.iter().any(|x| x.observed)
+                        || self
+                            .instances
+                            .iter()
+                            .any(|x| x.observed && x.state == State::Gone),
                     "the solving trunk re-executing the person's world asked {}, which the person's world, at rest \
                      with nothing owed, never asked: the trunk read an input the person's record does not hold",
                     self.zone.first_awaited_observed()
