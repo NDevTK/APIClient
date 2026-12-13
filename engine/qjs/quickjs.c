@@ -36132,6 +36132,39 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         int hres;
                         DCHECK(hp->class_id != JS_CLASS_PROXY,
                                "a Proxy reaches the trap branch above, never the ordinary walk");
+                        if (js_value_is_concolic(hobj) && ir.gp_outer_kind == CONT_FOR_IN_HAS) {
+                            /* for-in's deletion check at an unknown link. §14.7.5.9 EnumerateObjectProperties
+                               ignores a property "deleted before it is processed" and reads attributes through
+                               [[GetOwnProperty]], which is what this walk asks of an ordinary link. The record
+                               answers [[HasProperty]] with an unknown of its own, but [[GetOwnProperty]] from
+                               what this flow holds (its slots, its example's members), the surface the
+                               enumeration listed the key from, so the check is concrete: a held member yields.
+                               Past a link that lacks it the walk takes only a link the enumeration walked into
+                               (its own chain-end fork, settled MORE); a key no walked link holds was deleted,
+                               or sits on a link added since, which §14.7.5.9 does not require it to process. */
+                            int held = JS_GetOwnPropertyInternal(ctx, NULL, hp, ir.gp_atom);
+                            JSValue up;
+
+                            if (unlikely(held < 0)) JUMP(getprop_throw);
+                            if (held) { ret_val = JS_TRUE; JUMP(do_has_answered); }
+                            up = JS_GetPrototype(ctx, hobj);
+                            CHECK(!JS_IsException(up), "an unknown's [[GetPrototypeOf]] threw: it runs no page code");
+                            if (JS_IsNull(up)
+                                || (js_value_is_concolic(up)
+                                    && (g_flow_control.outcome_settled
+                                            ? g_flow_control.outcome_settled(up, FOR_IN_CHAIN_END_Q, 2) : -1)
+                                           != PROTO_CHAIN_MORE)) {
+                                JS_FreeValue(ctx, up);
+                                ret_val = JS_FALSE;
+                                JUMP(do_has_answered);
+                            }
+                            hnext = JS_VALUE_GET_OBJ(up);
+                            DCHECK(JS_REF_COUNT(hnext) > 1,
+                                   "an unknown's [[GetPrototypeOf]] answered a link it does not hold — the walk "
+                                   "borrows the link, so the answer's reference cannot be its only one");
+                            JS_FreeValue(ctx, up);
+                            JUMP(has_walk_next);
+                        }
                         if (js_value_is_concolic(hobj)) {
                             /* §7.3.11 HasProperty over an unknown link, whether the request started on it or
                                walked onto it: whether it holds the key is unknown, an unknown Boolean the one
@@ -36174,6 +36207,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             /* the next link as every ordinary walk takes it (js_walk_proto): a WindowProxy's
                                is its class's (HTML §7.2.3.1 [[GetPrototypeOf]] ( ), W's prototype), not its
                                stored one */
+                        has_walk_next:
                             ir.gp_obj = js_object_value(hnext);
                             ir.gp_recv = gp_recv_r; ir.gp_no_throw = gp_nothrow_r;
                             if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }

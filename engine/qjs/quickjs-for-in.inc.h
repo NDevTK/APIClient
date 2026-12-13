@@ -41,6 +41,11 @@ static bool for_in_is_ordinary(JSContext *ctx, JSObject *p)
 #define PROTO_CHAIN_ENDS 0   /* the chain ends at this link: this walk is over */
 #define PROTO_CHAIN_MORE 1   /* there is another link: ask this one for ITS [[GetPrototypeOf]] */
 
+/* The enumeration's chain-end question over an unknown link, one string because two sites ask it: the walk below
+   forks on it, and the deletion check in OP_for_in_next reads the arm this flow settled (outcome_settled), so a
+   key is re-checked only on the links the enumeration itself walked. */
+#define FOR_IN_CHAIN_END_Q "%ForInIteratorPrototype%.next step 5.f"
+
 /* THE TYPE CONSTRAINT ON A CHAIN LINK, ASSERTED WHERE THE LINK IS TAKEN. A walk that hands its enumeration or
    its comparison something that is not an Object and not null has a broken invariant whatever produced it, so
    the check belongs at the one line each walk turns a delivery INTO a link.
@@ -276,7 +281,7 @@ static int js_for_in_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
                 JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
                 /* `real` UNSTATED: the derived link carries no example, so nothing this run observed says
                    which completion a real session reaches. */
-                r = step_fork_run(ctx, &s->hdr, s->cur, "%ForInIteratorPrototype%.next step 5.f", 2,
+                r = step_fork_run(ctx, &s->hdr, s->cur, FOR_IN_CHAIN_END_Q, 2,
                                   JS_OUTCOME_REAL_UNSTATED, &arm);
                 if (r) return r;
                 if (arm == PROTO_CHAIN_ENDS) {                         /* step 5.f */

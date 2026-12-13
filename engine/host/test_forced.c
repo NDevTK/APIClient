@@ -1316,6 +1316,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/arrlenrec", "application/json", "{\"list\":[1,2,3]}" },
     /* HTML_SEQENUMREC's record: a member the document passes as importKey's keyUsages. */
     { "https://x.test/api/seqenumrec", "application/json", "{\"usages\":[\"verify\",\"sign\"]}" },
+    /* HTML_FORINREC's record: three members the document enumerates with for-in, deleting one mid-walk. */
+    { "https://x.test/api/forinrec", "application/json", "{\"a\":1,\"b\":2,\"c\":3}" },
     /* HTML_LOCHASHSET's record: a member the document assigns to `location.hash`. */
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_LOCHASHBAIL's record: a member the document assigns to `location.hash`. */
@@ -3176,6 +3178,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pmxfer.h"
 #include "fixture/portmove.h"
 #include "fixture/seqenumrec.h"
+#include "fixture/forinrec.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -4282,6 +4285,7 @@ TF_DOCS[] = {
     { "pmxfer", HTML_PMXFER },
     { "portmove", HTML_PORTMOVE },
     { "seqenumrec", HTML_SEQENUMREC },
+    { "forinrec", HTML_FORINREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -35473,6 +35477,23 @@ TF_UNIT void probes_seqenumrec(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `forinrec` document (fixture/forinrec.h): for-in over a reply record re-checks each key against
+   what the flow holds, so a member deleted before it is processed is skipped and the rest are listed, as the
+   record and as a prototype, with Chrome's answer on the run whose record has no further link. */
+TF_UNIT void probes_forinrec(const char *js, Probe *tab, int *n) {
+    const char *f_why = NULL; int f_tt = 1;
+    fold_row(&f_tt, &f_why, !!strstr(js, "\"/api/forinrec-set"),
+             "NOT REACHED: there is no /api/forinrec-set record, so a for-in over the reply record aborted");
+    fold_row(&f_tt, &f_why, param_value_is(js, "/api/forinrec-set", "k", "a-c") &&
+                            param_value_is(js, "/api/forinrec-set", "p", "z-a-c"),
+             "no run listed Chrome's keys k=a-c and p=z-a-c: a member deleted before it was processed was listed, "
+             "or a held member was skipped");
+    const Probe rows[] = {
+        { "forinrec", f_tt, "/api/forinrec-set", SESS_EXPLORE, f_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -42159,6 +42180,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_pmxfer);
     PROBES_DOC(probes_portmove);
     PROBES_DOC(probes_seqenumrec);
+    PROBES_DOC(probes_forinrec);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);
