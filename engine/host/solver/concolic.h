@@ -581,6 +581,10 @@ uint32_t    concolic_utf8_units(const char *s, size_t n);
    which spec algorithm the caller is performing, because 13.15.3's `+` has a numeric arm and 22.1.3.5's
    String.prototype.concat does not; see JSConcolicAddOp in quickjs.h. */
 int         concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
+/* Whether an ask now is one solver/metrics/concolic.def's rows count: one made by no flow or by a flow that is not
+   a driven orphan. An orphan drive runs code the document never called, which is API learning and no part of
+   what the document's own run computed over unknown input. */
+int         concolic_census_counts(void);
 
 /* @S candidate injection for the running flow: the search identified by `src`, over the delivery root `root`,
    tries `payload`. Every read of the root's declared source returns the payload through that source's real

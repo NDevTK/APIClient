@@ -15699,7 +15699,7 @@ static int engine_branch_hook(JSContext *ctx, JSValueConst cond) {
            "the interpreter asked for a branch arm while another snapshot-owning ask was open — the decision seam "
            "runs no page code, so something re-entered it");
     g_fork_snapshot_owed = 1;
-    METRIC_ADD(concolic_branch, 1);
+    if (concolic_census_counts()) METRIC_ADD(concolic_branch, 1);
     /* No non-forking arm: this wrapper is FC_EXPLORE's `branch` and nothing else installs it, so a session that
        does not fork never reaches this line, and an unknown at a branch there crashes at the interpreter's ask.
        SOLVER_NO_NONFORKING_ARM states that, so a session here with forking off crashes at the seam naming the
@@ -15720,7 +15720,7 @@ static int engine_outcome_hook(JSContext *ctx, JSValueConst over, const char *op
            "an outcome ask arrived with no site — quickjs.h requires the pair captured at the ask with "
            "JS_FLOW_SITE_HERE");
     g_fork_snapshot_owed = 1;
-    METRIC_ADD(concolic_outcome, 1);
+    if (concolic_census_counts()) METRIC_ADD(concolic_outcome, 1);
     r = solver_outcome_at(ctx, over, op, n, real, site);
     g_fork_snapshot_owed = 0;
     return r;
