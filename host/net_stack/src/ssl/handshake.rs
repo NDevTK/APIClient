@@ -230,11 +230,8 @@ pub(super) enum Verify {
 /// ssl_verify_peer_cert under Chrome's configuration, SSL_VERIFY_PEER with a custom verify callback that
 /// answers once its CertVerifier has. In a renegotiation the server may not change its certificate (the
 /// triple handshake attack, mitls.org/pages/attacks/3SHAKE) and the established session's OCSP response and
-/// SCTs stand for the identical chain, which is not verified again.
-///
-/// Named residual. Not covered: the verifier that answers, CertVerifyProcBuiltin over the Chrome Root Store;
-/// today's callers are test drivers answering for themselves. Next diff: gate G2's verifier, which the
-/// network process asks. Its absence shows as a handshake completing with a chain Chrome refuses.
+/// SCTs stand for the identical chain, which is not verified again. SSLClientSocketImpl answers the wait with
+/// CertVerifyProc::Verify's verdict (socket/ssl_client_socket_impl.rs).
 pub(super) fn ssl_verify_peer_cert(
     s3: &Ssl3State,
     hs: &mut SslHandshake,

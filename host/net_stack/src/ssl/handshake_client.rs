@@ -1531,6 +1531,128 @@ mod tls12_tests {
         assert_eq!(p.ssl.do_handshake(), Ok(HandshakeStatus::Complete));
     }
 
+    /// SSLClientSocketImpl answers the verify wait with CertVerifyProc::Verify over the Chrome Root Store. A
+    /// chain to a root the store lacks is ERR_CERT_AUTHORITY_INVALID and certificate_unknown on the wire; with
+    /// that root an additional anchor, the chain completes the handshake for the leaf's name, and another name
+    /// is ERR_CERT_COMMON_NAME_INVALID; past the leaf's notAfter it is ERR_CERT_DATE_INVALID.
+    #[test]
+    fn verifier_over_chrome_root_store() {
+        use std::rc::Rc;
+        use std::sync::Arc;
+
+        use crate::base::net_errors::*;
+        use crate::base::time::{Time, TimeDelta};
+        use crate::cert::cert_status_flags::*;
+        use crate::cert::cert_verify_proc::{CertVerifyProc, InstanceParams};
+        use crate::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
+        use crate::cert::crl_set::CrlSet;
+        use crate::cert::ct_policy_enforcer::DefaultCtPolicyEnforcer;
+        use crate::cert::do_nothing_ct_verifier::DoNothingCtVerifier;
+        use crate::cert::ev_root_ca_metadata::EvRootCaMetadata;
+        use crate::cert::internal::system_trust_store::create_chrome_only_system_trust_store;
+        use crate::cert::internal::trust_store_chrome::TrustStoreChrome;
+        use crate::cert::x509_util::parse_all_valid_certs;
+        use crate::socket::ssl_client_socket_impl::SslClientSocketImpl;
+        use crate::test::cert_builder::CertBuilder;
+
+        let now = Time::from_time_t(1_765_000_000);
+        let (leaf, intermediate, root) = CertBuilder::create_simple_chain3(now);
+        leaf.set_key(p256_key());
+        leaf.set_subject_alt_name("server");
+        let (leaf, intermediate, root) = (
+            leaf.get_cert_buffer(),
+            intermediate.get_cert_buffer(),
+            root.get_cert_buffer(),
+        );
+        let verifier = |anchors: Vec<Arc<[u8]>>| -> Rc<dyn CertVerifyProc> {
+            Rc::new(CertVerifyProcBuiltin::new(
+                CrlSet::empty_crl_set_for_testing(),
+                Box::new(DoNothingCtVerifier),
+                Rc::new(DefaultCtPolicyEnforcer),
+                create_chrome_only_system_trust_store(TrustStoreChrome::new()),
+                &InstanceParams {
+                    additional_trust_anchors: parse_all_valid_certs(&anchors),
+                    ..Default::default()
+                },
+                EvRootCaMetadata::compiled(),
+            ))
+        };
+        let flight = |p: &mut Peer| {
+            [
+                p.server_hello(0xc02b, &[]),
+                p.certificate(&[&leaf, &intermediate]),
+                p.server_key_exchange(29, ServerKey::P256, 0x0403, false),
+                p.server_hello_done(),
+            ]
+            .concat()
+        };
+        let refused_with = |net_error| {
+            Err(SslError::alert(
+                Reason::CERTIFICATE_VERIFY_FAILED,
+                SSL_AD_CERTIFICATE_UNKNOWN,
+            )
+            .after(Reason::NetError(net_error)))
+        };
+
+        for (anchors, host, at, net_error, cert_status) in [
+            (
+                vec![],
+                "server",
+                now,
+                ERR_CERT_AUTHORITY_INVALID,
+                CERT_STATUS_AUTHORITY_INVALID,
+            ),
+            (
+                vec![root.clone()],
+                "other",
+                now,
+                ERR_CERT_COMMON_NAME_INVALID,
+                CERT_STATUS_COMMON_NAME_INVALID,
+            ),
+            (
+                vec![root.clone()],
+                "server",
+                now + TimeDelta::from_days(8),
+                ERR_CERT_DATE_INVALID,
+                CERT_STATUS_DATE_INVALID,
+            ),
+        ] {
+            let mut p = Peer::new(false);
+            let f = flight(&mut p);
+            p.ssl.provide_input(&f);
+            let mut socket = SslClientSocketImpl::new(host, 0, verifier(anchors));
+            assert_eq!(
+                socket.do_handshake(&mut p.ssl, at, None),
+                refused_with(net_error),
+                "{host}"
+            );
+            assert_eq!(
+                p.ssl.take_output(),
+                [21, 3, 3, 0, 2, 2, SSL_AD_CERTIFICATE_UNKNOWN]
+            );
+            assert_eq!(socket.server_cert_verify_result().cert_status, cert_status);
+        }
+
+        let mut p = Peer::new(false);
+        let f = flight(&mut p);
+        p.ssl.provide_input(&f);
+        let mut socket = SslClientSocketImpl::new("server", 0, verifier(vec![root.clone()]));
+        assert_eq!(
+            socket.do_handshake(&mut p.ssl, now, None),
+            Ok(HandshakeStatus::WantRead)
+        );
+        let result = socket.server_cert_verify_result();
+        assert_eq!(result.cert_status, 0);
+        assert!(!result.is_issued_by_known_root);
+        assert_eq!(result.public_key_hashes.len(), 3);
+        let (finished, _) = p.finish(false, 0xc02b, false, None);
+        p.ssl.provide_input(&finished);
+        assert_eq!(
+            socket.do_handshake(&mut p.ssl, now, None),
+            Ok(HandshakeStatus::Complete)
+        );
+    }
+
     /// A resumption must keep the session's suite and its extended_master_secret; a server that does not
     /// echo the ID runs a full handshake, which drops the offered session.
     #[test]

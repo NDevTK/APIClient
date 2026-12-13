@@ -1,4 +1,5 @@
-//! Chromium net/cert/ct_policy_enforcer.h at 155.0.8059.84: the interface that applies a CT policy.
+//! Chromium net/cert/ct_policy_enforcer.h and .cc at 155.0.8059.84: the interface that applies a CT policy, and
+//! DefaultCTPolicyEnforcer.
 
 use super::ct_policy_status::CtPolicyCompliance;
 use super::signed_certificate_timestamp::SctList;
@@ -24,4 +25,30 @@ pub trait CtPolicyEnforcer {
 
     /// IsLogDataTimely: whether the log list is fresh enough at `current_time`.
     fn is_log_data_timely(&self, current_time: Time) -> bool;
+}
+
+/// DefaultCTPolicyEnforcer: CT disabled, every certificate CT_POLICY_BUILD_NOT_TIMELY.
+pub struct DefaultCtPolicyEnforcer;
+
+impl CtPolicyEnforcer for DefaultCtPolicyEnforcer {
+    fn check_compliance(
+        &self,
+        _cert: &X509Certificate,
+        _verified_scts: &SctList,
+        _current_time: Time,
+    ) -> CtPolicyCompliance {
+        CtPolicyCompliance::BuildNotTimely
+    }
+
+    fn get_log_disqualification_time(&self, _log_id: &[u8]) -> Option<Time> {
+        None
+    }
+
+    fn is_ct_enabled(&self) -> bool {
+        false
+    }
+
+    fn is_log_data_timely(&self, _current_time: Time) -> bool {
+        false
+    }
 }

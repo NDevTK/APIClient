@@ -5,6 +5,7 @@ pub type NetError = i32;
 
 pub const OK: NetError = 0;
 pub const ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN: NetError = -150;
+pub const ERR_SSL_SERVER_CERT_BAD_FORMAT: NetError = -167;
 pub const ERR_CERT_COMMON_NAME_INVALID: NetError = -200;
 pub const ERR_CERT_DATE_INVALID: NetError = -201;
 pub const ERR_CERT_AUTHORITY_INVALID: NetError = -202;
