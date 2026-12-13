@@ -203,6 +203,10 @@ void engine_work_settle(JSContext *ctx);
    retired, a compile left out, which a replay of the path reaches at the same point. 0 with no flow running, the
    baseline's coordinate, from which every path starts. */
 int64_t engine_clock_coord(void);
+/* Whether `f` re-executes below the coordinate its rebuild recorded, read at the running member's clock now
+   (engine_clock_coord) and at a parked member's step boundary. flow_in_prefix asks it of the open step's start,
+   which a step past the coordinate still answers yes until it ends; a question asked mid-step asks this. */
+int engine_below_coordinate(const struct Flow *f);
 /* The delivery arm's half of the deadline race, registered by the event loop (core/timing/event_loop.h's
    event_loop_deadline_pending and event_loop_race_arrival). `pending` is a read: some clock-driven source may
    hold a deadline. `race` answers which task the arrival about to be delivered follows; `stamped` is 1 where the

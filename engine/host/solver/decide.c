@@ -443,7 +443,7 @@ static void dec_leave_path(void) {
        asserts the series it reaches), so it leaves that path only on an input answered otherwise than in the
        recording. */
     DCHECK(flow_running() != NULL, "a flow's recorded path was left with no flow running");
-    if (flow_in_prefix(flow_running()))
+    if (engine_below_coordinate(flow_running()))
         DFAIL("a rebuilt member left its recorded path below its parked coordinate — an input of its path was "
               "answered otherwise than in the recording (engine_provide's residual names the inputs a path keeps "
               "no record of). Build: that input answered from the recipe at the replay's park");
@@ -1421,7 +1421,7 @@ static int dec_arrival_ahead(uint32_t asked, uint32_t lead, int arm) {
     /* Past its last slot a rebuilt member's record still runs to its parked coordinate, which its recording reached
        without taking the arrival, so below it the arrival is ahead. */
     DCHECK(flow_running() != NULL, "an arrival's recorded slot was asked with no flow running");
-    return flow_in_prefix(flow_running());
+    return engine_below_coordinate(flow_running());
 }
 
 /* See decide.h. */

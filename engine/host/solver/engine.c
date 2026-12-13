@@ -7044,6 +7044,12 @@ int64_t engine_clock_coord(void) {
             (long long)f->pc.reask_path);
     return f->pc.path_work + (g_in_step > 0 ? engine_step_ran() : 0);
 }
+/* See engine.h. A member not replaying reads no clock, so an arm owing its re-ask never reaches the read. */
+int engine_below_coordinate(const Flow *f) {
+    DCHECK(f != NULL, "whether a replay stands below its coordinate was asked of no member");
+    if (!f->resume_armed) return 0;
+    return (f == flow_running() ? engine_clock_coord() : f->pc.path_work) < f->resume_pc.path_work;
+}
 /* What the open step has retired under a page frame, its compile and frameless work left out: the stand's clock,
    which a fork's arm takes at the branch. */
 static int64_t engine_step_framed(void) {
@@ -7185,11 +7191,12 @@ static Flow *engine_sibling_assemble_at(JSContext *ctx, Flow *parent, JSValue *c
     DCHECK(parent != NULL, "a sibling was assembled with no parent flow — every field below is copied from one");
     /* Every fork a replay below its parked coordinate re-reaches was taken by its recording, whose arm is its own
        member; an arm minted here would also inherit trail rows for parks the replay has not made again. */
-    DCHECKF(!flow_in_prefix(parent),
+    DCHECKF(!engine_below_coordinate(parent),
             "an arm was assembled at engine.c:%d off a replay at path work %lld below its parked coordinate %lld — "
             "the replay answers each fork of its prefix from its record, so a question with no recorded slot reached "
             "it early (hold it to the coordinate, as dec_arrival_ahead does) or its path diverged",
-            line, (long long)parent->pc.path_work, (long long)parent->resume_pc.path_work);
+            line, (long long)(parent == flow_running() ? engine_clock_coord() : parent->pc.path_work),
+            (long long)parent->resume_pc.path_work);
     DCHECK(dec_blob != NULL, "a sibling was assembled with no decision state — every branch its parent took would be "
                              "re-asked");
     DCHECK(!parent->dispatch_due,
