@@ -1,20 +1,14 @@
 /* css-grid-1 §8 "Placing Grid Items". See grid_placement.h. */
-#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-
-#include <lexbor/css/syntax/tokenizer.h>
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
-#include "core/css/css_style_declaration.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/grid_explicit_tracks.h"
 #include "core/layout/grid_placement.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
-#include "solver/reclaim.h"
 
 lxb_dom_element_t *grid_item_of(lxb_dom_element_t *container, BoxTreeChild c)
 {
@@ -42,184 +36,19 @@ lxb_dom_element_t *grid_item_of(lxb_dom_element_t *container, BoxTreeChild c)
     return lxb_dom_interface_element(c.node);
 }
 
-/* One `<grid-line>` (§8.3): `auto`, a line number, or a span, either of which may count only the lines of one
-   name. A lone `<custom-ident>` is a line number of 1 with `ident` set, which §8.3 first matches against a
-   named area's edge and §8.4's shorthands copy across. `name` is owned (`gp_line_free`). */
-typedef enum { GP_AUTO = 0, GP_LINE, GP_SPAN } GpKind;
-typedef struct {
-    GpKind kind;
-    long   n;
-    char  *name;
-    bool   ident;
-} GpLine;
-
-static const GpLine GP_LINE_AUTO = { GP_AUTO, 0, NULL, false };
-
-static void gp_line_free(GpLine *l)
+/* The start and end `<grid-line>`s of one axis of `el`: §8.3's longhands, which the cascade has already set
+   from §8.4's shorthands (core/css/css_grid_placement.h). */
+static void gp_axis_lines(lxb_dom_element_t *el, bool rows, CssGridLine *start, CssGridLine *end)
 {
-    free(l->name);
-    *l = GP_LINE_AUTO;
+    css_computed_grid_line(el, rows ? "grid-row-start" : "grid-column-start", start);
+    css_computed_grid_line(el, rows ? "grid-row-end" : "grid-column-end", end);
 }
 
-static GpLine gp_line_copy(const GpLine *l)
+/* A line or span's count: "If the <integer> is omitted, it defaults to 1." */
+static long gp_count(const CssGridLine *l)
 {
-    GpLine out = *l;
-
-    if (l->name != NULL) {
-        out.name = reclaim_strdup(l->name);
-        CHECK(out.name != NULL, "css-grid-1 §8.4: out of memory copying a `<custom-ident>` across a shorthand");
-    }
-    return out;
-}
-
-static bool gp_token_is(const lxb_css_syntax_token_string_t *s, const char *lower)
-{
-    return s->length == strlen(lower) && strncasecmp((const char *)s->data, lower, s->length) == 0;
-}
-
-/* `v` (its first `len` bytes) as a `<grid-line>`, over CSS Syntax 3's tokens so an escaped `<custom-ident>`
-   arrives unescaped: `auto | <custom-ident> | [ <integer> && <custom-ident>? ] | [ span && [ <integer> ||
-   <custom-ident> ] ]`, where the `<custom-ident>` "additionally excludes the keywords span and auto". A value
-   outside the grammar is an invalid declaration, which leaves the property at its initial `auto`. */
-static GpLine gp_parse_line(const char *v, size_t len)
-{
-    GpLine out = GP_LINE_AUTO;
-    lxb_css_syntax_tokenizer_t *tkz = lxb_css_syntax_tokenizer_create();
-    lxb_css_syntax_token_t *t;
-    bool ok = true, span = false, have_int = false, is_auto = false;
-    long n = 0;
-    int count = 0;
-    char *name = NULL;
-
-    CHECK(tkz != NULL && lxb_css_syntax_tokenizer_init(tkz) == LXB_STATUS_OK,
-          "css-grid-1 §8.3: the placement tokenizer could not be created");
-    lxb_css_syntax_tokenizer_buffer_set(tkz, (const lxb_char_t *)v, len);
-    for (t = lxb_css_syntax_token(tkz); ok; t = lxb_css_syntax_token(tkz)) {
-        CHECK(t != NULL, "css-grid-1 §8.3: the placement tokenizer failed to allocate a token");
-        if (t->type == LXB_CSS_SYNTAX_TOKEN__EOF) break;
-        if (t->type != LXB_CSS_SYNTAX_TOKEN_WHITESPACE) {
-            count++;
-            if (t->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
-                const lxb_css_syntax_token_string_t *s = lxb_css_syntax_token_string(t);
-
-                if (gp_token_is(s, "span")) {
-                    ok = !span;
-                    span = true;
-                } else if (gp_token_is(s, "auto")) {
-                    is_auto = true;
-                } else if (name != NULL) {
-                    ok = false;
-                } else {
-                    name = lexbor_malloc(s->length + 1);
-                    CHECK(name != NULL, "css-grid-1 §8.3: out of memory copying a `<custom-ident>`");
-                    memcpy(name, s->data, s->length);
-                    name[s->length] = '\0';
-                }
-            } else if (t->type == LXB_CSS_SYNTAX_TOKEN_NUMBER && !lxb_css_syntax_token_number(t)->is_float &&
-                       !have_int) {
-                have_int = true;
-                n = (long)lxb_css_syntax_token_number(t)->num;
-            } else {
-                ok = false;
-            }
-        }
-        lxb_css_syntax_token_consume(tkz);
-    }
-    lxb_css_syntax_tokenizer_destroy(tkz);
-    /* "An <integer> value of zero makes the declaration invalid", and a span takes `<integer [1,∞]>`. */
-    if (is_auto && count > 1) ok = false;
-    if (span && (have_int ? n < 1 : name == NULL)) ok = false;
-    if (!span && have_int && n == 0) ok = false;
-    if (!ok || count == 0 || is_auto) {
-        free(name);
-        return out;
-    }
-    out.kind = span ? GP_SPAN : GP_LINE;
-    out.n = have_int ? n : 1;
-    out.name = name;
-    out.ident = !span && !have_int;
-    return out;
-}
-
-/* The cascaded text of `name` on `el`, or NULL when it is undeclared or at its initial `auto`. */
-static char *gp_declared(lxb_dom_element_t *el, const char *name)
-{
-    char *v = cssom_cascaded_value(el, name);
-
-    if (v != NULL && (strcasecmp(v, "auto") == 0 || strcasecmp(v, "initial") == 0 || strcasecmp(v, "unset") == 0)) {
-        free(v);
-        return NULL;
-    }
-    return v;
-}
-
-/* The `i`th slash-separated part of `v`, parsed; false when there is none. */
-static bool gp_part(const char *v, int i, GpLine *out)
-{
-    const char *p = v;
-
-    for (; i > 0; i--) {
-        p = strchr(p, '/');
-        if (p == NULL) return false;
-        p++;
-    }
-    *out = gp_parse_line(p, strchr(p, '/') ? (size_t)(strchr(p, '/') - p) : strlen(p));
-    return true;
-}
-
-/* §8.4's rule for an omitted part: "if [the other] is a <custom-ident>", it is set to that `<custom-ident>`;
-   otherwise to `auto`. */
-static GpLine gp_part_or_copy(const char *v, int i, const GpLine *from)
-{
-    GpLine out;
-
-    if (gp_part(v, i, &out)) return out;
-    return from->ident ? gp_line_copy(from) : GP_LINE_AUTO;
-}
-
-/* The start and end `<grid-line>`s of one axis of `el`, from the longhands or §8.4's shorthands. The cascade
-   does not expand these shorthands, so one declared beside its own longhand would need their cascade order
-   to resolve and is refused by name. */
-static void gp_axis_lines(lxb_dom_element_t *el, bool rows, GpLine *start, GpLine *end)
-{
-    const char *ls = rows ? "grid-row-start" : "grid-column-start";
-    const char *le = rows ? "grid-row-end" : "grid-column-end";
-    const char *sh = rows ? "grid-row" : "grid-column";
-    char *vs = gp_declared(el, ls), *ve = gp_declared(el, le), *vsh = gp_declared(el, sh);
-    char *varea = gp_declared(el, "grid-area");
-    char buf[160];
-
-    *start = *end = GP_LINE_AUTO;
-    if ((vsh != NULL) + (varea != NULL) + (vs != NULL || ve != NULL) > 1)
-        DFAILF("%s declares a css-grid-1 §8.4 placement shorthand beside a property it sets, which only the "
-               "cascade order of the two declarations resolves. BUILD the shorthands' expansion in the cascade",
-               box_subject(el, buf, sizeof buf));
-    if (vs != NULL) *start = gp_parse_line(vs, strlen(vs));
-    if (ve != NULL) *end = gp_parse_line(ve, strlen(ve));
-    /* §8.4: `grid-row`/`grid-column` set start before the slash and end after it; `grid-area` sets row-start,
-       column-start, row-end, column-end in that order, and an omitted column-start copies a row-start
-       `<custom-ident>` ("all four longhands are set to that value"). */
-    if (vsh != NULL) {
-        (void)gp_part(vsh, 0, start);
-        *end = gp_part_or_copy(vsh, 1, start);
-    }
-    if (varea != NULL) {
-        GpLine row_start = GP_LINE_AUTO;
-
-        (void)gp_part(varea, 0, &row_start);
-        if (rows) {
-            *start = row_start;
-            *end = gp_part_or_copy(varea, 2, &row_start);
-        } else {
-            *start = gp_part_or_copy(varea, 1, &row_start);
-            *end = gp_part_or_copy(varea, 3, start);
-            gp_line_free(&row_start);
-        }
-    }
-    free(vs);
-    free(ve);
-    free(vsh);
-    free(varea);
+    DCHECK(l->math == NULL, "a computed grid line still holds an unresolved math function");
+    return l->has_integer ? l->integer : 1;
 }
 
 /* One axis of the explicit grid (§7.1 "The Explicit Grid"): its track count, the template whose areas name its
@@ -271,13 +100,13 @@ static size_t gp_named_lines(const GpAxis *ax, const char *name, long **out)
    enough lines with that name exist, all implicit grid lines are assumed to have that name". A lone
    `<custom-ident>` first matches "a grid line whose line name is <custom-ident>-start (for grid-*-start) /
    <custom-ident>-end (for grid-*-end)". A negative answer is a line before the explicit grid. */
-static long gp_line_at(const GpAxis *ax, const GpLine *l, bool end_side)
+static long gp_line_at(const GpAxis *ax, const CssGridLine *l, bool end_side)
 {
-    long at, have, *lines;
+    long at, have, *lines, n = gp_count(l);
 
-    DCHECK(l->kind == GP_LINE, "a grid line index was asked of a placement that is not a line");
-    if (l->name == NULL) return l->n > 0 ? l->n - 1 : (long)ax->explicit_tracks + 1 + l->n;
-    if (l->ident) {
+    DCHECK(l->kind == CSS_GRID_LINE_LINE, "a grid line index was asked of a placement that is not a line");
+    if (l->name == NULL) return n > 0 ? n - 1 : (long)ax->explicit_tracks + 1 + n;
+    if (css_grid_line_is_custom_ident(l)) {
         size_t k = strlen(l->name);
         char *edge = lexbor_malloc(k + 7);
 
@@ -291,8 +120,8 @@ static long gp_line_at(const GpAxis *ax, const GpLine *l, bool end_side)
         if (have > 0) return at;
     }
     have = (long)gp_named_lines(ax, l->name, &lines);
-    if (l->n > 0) at = have >= l->n ? lines[l->n - 1] : (long)ax->explicit_tracks + (l->n - have);
-    else at = have >= -l->n ? lines[have + l->n] : -((-l->n) - have);
+    if (n > 0) at = have >= n ? lines[n - 1] : (long)ax->explicit_tracks + (n - have);
+    else at = have >= -n ? lines[have + n] : -((-n) - have);
     free(lines);
     return at;
 }
@@ -300,23 +129,23 @@ static long gp_line_at(const GpAxis *ax, const GpLine *l, bool end_side)
 /* The line a span `l` reaches from line `from`, endward or startward: "N lines from its opposite edge in the
    corresponding direction", counting only lines of `l->name` when it has one, and assuming "all implicit grid
    lines on the side of the explicit grid corresponding to the search direction" have that name. */
-static long gp_span_from(const GpAxis *ax, const GpLine *l, long from, bool endward)
+static long gp_span_from(const GpAxis *ax, const CssGridLine *l, long from, bool endward)
 {
-    long at = 0, have = 0, *lines;
+    long at = 0, have = 0, *lines, want = gp_count(l);
     size_t n, i;
 
-    DCHECK(l->kind == GP_SPAN, "a grid span was asked of a placement that is not a span");
-    if (l->name == NULL) return endward ? from + l->n : from - l->n;
+    DCHECK(l->kind == CSS_GRID_LINE_SPAN, "a grid span was asked of a placement that is not a span");
+    if (l->name == NULL) return endward ? from + want : from - want;
     n = gp_named_lines(ax, l->name, &lines);
-    for (i = 0; i < n && have < l->n; i++) {
+    for (i = 0; i < n && have < want; i++) {
         long x = endward ? lines[i] : lines[n - 1 - i];
 
         if (endward ? x > from : x < from) { at = x; have++; }
     }
     free(lines);
-    if (have >= l->n) return at;
-    if (endward) return (from > (long)ax->explicit_tracks ? from : (long)ax->explicit_tracks) + (l->n - have);
-    return (from < 0 ? from : 0) - (l->n - have);
+    if (have >= want) return at;
+    if (endward) return (from > (long)ax->explicit_tracks ? from : (long)ax->explicit_tracks) + (want - have);
+    return (from < 0 ? from : 0) - (want - have);
 }
 
 /* One axis's placement: its span, and whether its start track is definite. §8.3.1 "Grid Placement Conflict
@@ -327,32 +156,32 @@ static long gp_span_from(const GpAxis *ax, const GpLine *l, long from, bool endw
    to 1"). */
 static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *track, size_t *span)
 {
-    GpLine s, e;
+    CssGridLine s, e;
     long a = 0, b = 1;
     bool definite = true;
     char buf[160];
 
     gp_axis_lines(el, ax->rows, &s, &e);
-    if (s.kind == GP_SPAN && e.kind == GP_SPAN) gp_line_free(&e);
-    if (s.kind == GP_LINE && e.kind == GP_LINE) {
+    if (s.kind == CSS_GRID_LINE_SPAN && e.kind == CSS_GRID_LINE_SPAN) css_grid_line_free(&e);
+    if (s.kind == CSS_GRID_LINE_LINE && e.kind == CSS_GRID_LINE_LINE) {
         a = gp_line_at(ax, &s, false);
         b = gp_line_at(ax, &e, true);
         if (a > b) { long t = a; a = b; b = t; }
         if (b == a) b = a + 1;
-    } else if (s.kind == GP_LINE) {
+    } else if (s.kind == CSS_GRID_LINE_LINE) {
         a = gp_line_at(ax, &s, false);
-        b = e.kind == GP_SPAN ? gp_span_from(ax, &e, a, true) : a + 1;
-    } else if (e.kind == GP_LINE) {
+        b = e.kind == CSS_GRID_LINE_SPAN ? gp_span_from(ax, &e, a, true) : a + 1;
+    } else if (e.kind == CSS_GRID_LINE_LINE) {
         b = gp_line_at(ax, &e, true);
-        a = s.kind == GP_SPAN ? gp_span_from(ax, &s, b, false) : b - 1;
+        a = s.kind == CSS_GRID_LINE_SPAN ? gp_span_from(ax, &s, b, false) : b - 1;
     } else {
-        const GpLine *sp = s.kind == GP_SPAN ? &s : &e;
+        const CssGridLine *sp = s.kind == CSS_GRID_LINE_SPAN ? &s : &e;
 
         definite = false;
-        b = sp->kind == GP_SPAN && sp->name == NULL ? sp->n : 1;
+        b = sp->kind == CSS_GRID_LINE_SPAN && sp->name == NULL ? gp_count(sp) : 1;
     }
-    gp_line_free(&s);
-    gp_line_free(&e);
+    css_grid_line_free(&s);
+    css_grid_line_free(&e);
     if (definite && a < 0)
         DFAILF("%s is placed before the explicit grid's first line, which css-grid-1 §8.5 meets by adding implicit "
                "tracks at the start. BUILD those tracks", box_subject(el, buf, sizeof buf));

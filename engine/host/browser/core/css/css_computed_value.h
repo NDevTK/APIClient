@@ -75,6 +75,7 @@
 #include "core/css/css_color.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/css_display.h"
+#include "core/css/css_grid_placement.h"
 #include "core/css/css_grid_template_areas.h"
 #include "core/css/css_grid_track_list.h"
 #include "core/css/css_keyword.h"
@@ -193,6 +194,11 @@ typedef struct {
     bool column, dense;
 } CssGridAutoFlow;
 CssGridAutoFlow css_computed_grid_auto_flow(lxb_dom_element_t *el);
+
+/* css-grid-1 §8.3's computed `name` — one of its four line-based placement properties — on `el`: "specified
+   keyword, identifier, and/or integer", an `<integer>` math function resolved. The initial `auto`, which an
+   invalid declaration also computes to, is CSS_GRID_LINE_AUTO. `*out` owns its name: css_grid_line_free. */
+void css_computed_grid_line(lxb_dom_element_t *el, const char *name, CssGridLine *out);
 
 /* CSS Gaps 1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties"' computed `row-gap` (`rows`)
    or `column-gap` on `el`: "specified keyword, else a computed <length-percentage> value". False for `normal`,

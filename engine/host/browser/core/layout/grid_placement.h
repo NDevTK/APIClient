@@ -5,9 +5,8 @@
  * of §7.1 "The Explicit Grid", whose lines
  * §7.3.2 "Implicitly-Assigned Line Names" names from the template's areas. core/layout/grid_track.h sizes the
  * tracks the cells are in. */
-/* Named residual. Not covered: lines before the explicit grid, and a placement shorthand declared beside one of
- * its own longhands, each refused by name. Line names
- * come from the template's areas alone, since core/css/css_grid_track_list.h refuses a track list's brackets.
+/* Named residual. Not covered: lines before the explicit grid, refused by name. Line names come from the
+ * template's areas alone, since core/css/css_grid_track_list.h refuses a track list's brackets.
  * Next diff builds: implicit tracks before the explicit grid. How its absence would show: a page's grid
  * aborting at grid_placement.c's refusal of a line before the explicit grid. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_GRID_PLACEMENT_H

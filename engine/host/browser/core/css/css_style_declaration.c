@@ -4035,6 +4035,10 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
        core/css/css_grid_template.h owns their grammars and the two shorthands that set them. */
     { "grid-template-rows", "none" }, { "grid-template-columns", "none" }, { "grid-template-areas", "none" },
     { "grid-auto-rows", "auto" }, { "grid-auto-columns", "auto" }, { "grid-auto-flow", "row" },
+    /* css-grid-1 §8.3's `Initial:` line, `auto`, for the four line-based placement longhands; lexbor's registry
+       carries none, and core/css/css_grid_placement.h owns their grammar and §8.4's shorthands. */
+    { "grid-row-start", "auto" }, { "grid-column-start", "auto" }, { "grid-row-end", "auto" },
+    { "grid-column-end", "auto" },
 };
 
 /* THE UNREGISTERED-INITIAL TABLE'S OWN INVARIANT, asserted once per instance beside the UA stylesheet's and

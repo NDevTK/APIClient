@@ -15,6 +15,7 @@
 #include "core/css/css_container.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_font_shorthand.h"
+#include "core/css/css_grid_placement.h"
 #include "core/css/css_grid_template.h"
 #include "core/css/css_image.h"
 #include "core/css/css_keyword.h"
@@ -987,6 +988,11 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
     if (strcmp(shorthand, "grid-template") == 0) return css_grid_template_component(false, value, longhand);
     if (strcmp(shorthand, "grid") == 0) return css_grid_template_component(true, value, longhand);
 
+    /* ---- css-grid-1 §8.4's `grid-area`, `grid-column` and `grid-row` ------------------------------------- */
+    if (strcmp(shorthand, "grid-area") == 0 || strcmp(shorthand, "grid-column") == 0 ||
+        strcmp(shorthand, "grid-row") == 0)
+        return css_grid_placement_component(shorthand, value, longhand);
+
     /* ---- CSS Conditional 5 §5.3's `container`, whose grammar core/css/css_container.h owns ----------------- */
     if (strcmp(shorthand, "container") == 0) {
         if (strcmp(longhand, "container-name") != 0 && strcmp(longhand, "container-type") != 0) return NULL;
@@ -1217,6 +1223,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     /* css-grid-1 §7's six template and implicit-grid longhands, which lexbor's registry does not carry;
        core/css/css_grid_template.h owns their grammars. */
     if (css_grid_template_validates_longhand(longhand)) return true;
+    /* css-grid-1 §8.3's four line-based placement longhands, likewise; core/css/css_grid_placement.h. */
+    if (css_grid_placement_validates_longhand(longhand)) return true;
     part = border_part_index(longhand, &side);
     (void)side;
     /* The four widths. The `border-*-style` and `border-*-color` longhands are lexbor registry rows. */
@@ -1267,6 +1275,7 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     /* css-lists-3 §3.3's grammar, AFTER §7.3's keywords, which its `Value:` line does not name. */
     if (list_style_host_owns(longhand)) return list_style_longhand_value(longhand, value);
     if (css_grid_template_validates_longhand(longhand)) return css_grid_template_longhand_value(longhand, value);
+    if (css_grid_placement_validates_longhand(longhand)) return css_grid_placement_longhand_value(longhand, value);
     /* `<line-width>` is ONE component value — no multiplier — so a second one is an invalid declaration, which
        the split reports by refusing to write past `max`. */
     DCHECK(part == 0, "a border longhand other than a `border-*-width` reached the `<line-width>` grammar");
@@ -1356,6 +1365,8 @@ typedef enum {
                            in core/css/css_background_shorthand.h */
     CSS_SH_GRID_TEMPLATE,   /* css-grid-1 §7.4's `grid-template`, whose grammar is core/css/css_grid_template.h's */
     CSS_SH_GRID,            /* css-grid-1 §7.8's `grid`, the same component's */
+    CSS_SH_GRID_PLACEMENT,  /* css-grid-1 §8.4's three placement shorthands, whose grammar is
+                               core/css/css_grid_placement.h's */
     CSS_SH_CONTAINER,       /* CSS Conditional 5 §5.3's `container`, whose grammar is core/css/css_container.h's */
     CSS_SH_LEXBOR           /* a shorthand lexbor's property registry carries: its grammar, its longhands and
                                both directions between them are the registry row's */
@@ -1470,6 +1481,12 @@ static const CssShorthandRow SHORTHANDS[] = {
        ASCII-art form with names spliced between two rows, a size omitted (`auto`), a minmax() and a column list,
        which exercises every rule of §7.4's third arm and of its serialization at once. */
     { "grid", CSS_GRID_LONGHANDS, CSS_GRID_N, CSS_SH_GRID, "auto-flow dense 10px / 1fr 2fr", NULL, NULL },
+    /* css-grid-1 §8.4. Each fixture writes every longhand with no trailing value §8.4 would restore, so the round
+       trip keeps all of them, and together they reach each form of §8.3's `<grid-line>`. */
+    { "grid-area", CSS_GRID_AREA_LONGHANDS, CSS_GRID_AREA_N, CSS_SH_GRID_PLACEMENT, "a / 2 / span 3 / -1 b",
+      NULL, NULL },
+    { "grid-column", CSS_GRID_COLUMN_LONGHANDS, 2, CSS_SH_GRID_PLACEMENT, "b / auto", NULL, NULL },
+    { "grid-row", CSS_GRID_ROW_LONGHANDS, 2, CSS_SH_GRID_PLACEMENT, "2 a / span b", NULL, NULL },
     { "grid-template", CSS_GRID_LONGHANDS, CSS_GRID_TEMPLATE_N, CSS_SH_GRID_TEMPLATE,
       "[a] \"x y\" 10px [b c] \"z z\" / 1fr minmax(0px, 2fr)", NULL, NULL },
     /* css-position-3 §3.2's THREE ROWS, in the ascending name order the table is asserted to be in. The
@@ -1984,6 +2001,7 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
     case CSS_SH_ANIMATION:  return css_animation_shorthand_value(values);
     case CSS_SH_GRID_TEMPLATE: return css_grid_template_value(false, values);
     case CSS_SH_GRID:       return css_grid_template_value(true, values);
+    case CSS_SH_GRID_PLACEMENT: return css_grid_placement_value(row->name, values);
     case CSS_SH_CONTAINER:  return css_container_shorthand_serialize(values);
     default:
         DCHECK(row->kind == CSS_SH_BORDER,
@@ -2824,6 +2842,9 @@ bool css_shorthand_complete_for(const char *longhand)
            over the three template longhands, and `grid` the only one over the three implicit-grid ones. */
         "grid-template-rows", "grid-template-columns", "grid-template-areas",
         "grid-auto-rows", "grid-auto-columns", "grid-auto-flow",
+        /* css-grid-1 §8.4's `grid-area`, `grid-column` and `grid-row`, all in the table above, are the only
+           shorthands over §8.3's four. */
+        "grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end",
         "z-index",
         /* CSS Generated Content 3 §1's `content` is declared standalone; no shorthand sets it. */
         "content",

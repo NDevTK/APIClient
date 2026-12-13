@@ -1,10 +1,6 @@
 /* css-position-3 §3.5.3's static-position rectangle and §3.5.1's edge. See static_position.h. */
-#include <stdlib.h>
-#include <string.h>
-
 #include "check.h"
 #include "core/css/css_computed_value.h"
-#include "core/css/css_style_declaration.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/flex_item.h"
@@ -56,11 +52,11 @@ static bool sp_grid_placement_auto(lxb_dom_element_t *el, bool vertical)
     size_t i;
 
     for (i = 0; i < 2; i++) {
-        char *v = cssom_cascaded_value(el, names[i]);
+        CssGridLine l;
 
-        if (v != NULL && strcmp(v, "auto") != 0 && strcmp(v, "initial") != 0 && strcmp(v, "unset") != 0)
-            all = false;
-        free(v);
+        css_computed_grid_line(el, names[i], &l);
+        all = all && l.kind == CSS_GRID_LINE_AUTO;
+        css_grid_line_free(&l);
     }
     return all;
 }

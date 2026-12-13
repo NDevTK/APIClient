@@ -26652,6 +26652,13 @@ TF_UNIT void probes_gridflow(const char *js, Probe *tab, int *n) {
         { "n4", "20x10@0_10", "css-grid-1 §8.5: dense packing does not restart a column item at row 1" },
         { "o1", "300x0@0_0", "css-grid-1 §8.5: an empty row-flow grid has a row" },
         { "o2", "300x0@0_0", "css-grid-1 §8.5: an empty column-flow grid has a row" },
+        { "p1", "20x10@20_0", "css-cascade-5 §3: a placement shorthand does not override an earlier longhand" },
+        { "p2", "60x10@0_10", "css-cascade-5 §3: a longhand does not override an earlier placement shorthand" },
+        { "p3", "20x10@20_20", "css-cascade-5 §3: a style attribute longhand does not beat a sheet's grid-area" },
+        { "p4", "20x10@40_30", "css-cascade-5 §3: a more specific grid-column does not reset grid-column-end" },
+        { "pc", "a~a~a~3", "CSSOM §6.7.2: grid-area does not serialize a longhand set after it" },
+        { "pd", "a~auto", "CSSOM §6.7.2: grid-row does not keep an end differing from its copied name" },
+        { "pe", "a~auto", "CSSOM §6.7.2: grid-area does not omit the trailing values §8.4 restores" },
     };
     const char *gf_why = NULL; int gf_tt = !!strstr(js, "\"/api/gridflow\"");
     unsigned i;

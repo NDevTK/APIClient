@@ -2613,6 +2613,66 @@ CssGridAutoFlow css_computed_grid_auto_flow(lxb_dom_element_t *el)
     return flow;
 }
 
+/* A computed grid line's integer, as Chrome 155.0.8059.84 computes it (css19-chrome/gp1-gp4 in the lane
+   scratchpad): clamped to [-10000000, 10000000], a span's to at least 1, and a line's zero, which only a math
+   function can reach, to 1. */
+static long cv_grid_line_clamp(const CssGridLine *l, double n)
+{
+    if (n > 10000000.0) n = 10000000.0;
+    if (n < -10000000.0) n = -10000000.0;
+    if (l->kind == CSS_GRID_LINE_SPAN ? n < 1.0 : n == 0.0) n = 1.0;
+    return (long)n;
+}
+
+void css_computed_grid_line(lxb_dom_element_t *el, const char *name, CssGridLine *out)
+{
+    lxb_dom_element_t *parent;
+    char *cascaded;
+
+    DCHECK(el != NULL && out != NULL, "a computed grid line was asked for with no element or nowhere to put it");
+    DCHECKF(css_grid_placement_validates_longhand(name),
+            "`%s` is not one of css-grid-1 §8.3's four line-based placement properties", name);
+    cascaded = css_cv_cascaded(el, name);
+    switch (css_defaulting_of(name, cascaded)) {
+    case CSS_DEFAULTING_DECLARED:
+        /* core/css/css_grid_placement.h's grammar, asked again after css-values-5's substitution: a value it
+           refuses is invalid at computed-value time and computes as `unset`, here the initial value. */
+        (void)css_grid_line_parse(cascaded, strlen(cascaded), out);
+        break;
+    case CSS_DEFAULTING_INHERITED:
+        /* CSS Cascade 5 §7.2 "Inheritance": the parent's computed value, which the root has none of. */
+        parent = css_parent_element(el);
+        free(cascaded);
+        if (parent != NULL) {
+            css_computed_grid_line(parent, name, out);
+            return;
+        }
+        (void)css_grid_line_parse("auto", 4, out);
+        return;
+    case CSS_DEFAULTING_INITIAL:
+        (void)css_grid_line_parse("auto", 4, out);
+        break;
+    }
+    free(cascaded);
+    if (out->math != NULL) {
+        CssCvFontCtx slot;
+        CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+        CssLengthMathLeaves leaves = { css_cv_realm(el), &font };
+        CssMathResolver res = { css_length_math_leaf, &leaves, leaves.realm };
+        CssMathValue v;
+        double n = 0.0;
+
+        if (css_math_eval(out->math, strlen(out->math), &res, LXB_CSS_MATH_PRODUCTION_INTEGER, &v)) n = v.num.px;
+        else DFAILF("`%s: %s`: an <integer> math function the grid-line grammar admitted does not evaluate as one",
+                    name, out->math);
+        out->integer = cv_grid_line_clamp(out, n);
+        free(out->math);
+        out->math = NULL;
+    } else if (out->has_integer) {
+        out->integer = cv_grid_line_clamp(out, (double)out->integer);
+    }
+}
+
 bool css_computed_grid_template_areas(lxb_dom_element_t *el, CssGridTemplateAreas *out)
 {
     char *cascaded;
@@ -4181,6 +4241,17 @@ static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, cons
         n = css_length_serialize_number(t.number, "");
         out = JS_NewString(ctx, n);
         free(n);
+        return out;
+    }
+    /* css-grid-1 §8.3's `Computed value:` line, "specified keyword, identifier, and/or integer". */
+    if (css_grid_placement_validates_longhand(name)) {
+        CssGridLine l;
+
+        css_computed_grid_line(el, name, &l);
+        v = css_grid_line_serialize(&l, true);
+        css_grid_line_free(&l);
+        out = JS_NewString(ctx, v);
+        free(v);
         return out;
     }
     v = css_computed_models(name) ? css_computed_value(el, name) : css_cv_specified(el, name);
