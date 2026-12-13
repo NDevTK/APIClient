@@ -79,7 +79,7 @@ typedef struct {
     size_t chain_n, chain_cap;
 } SvgWalk;
 
-/* Whether rendering `target` under `chain` would render it inside itself: SVG 2 §5.6's circular reference. */
+/* Whether rendering `target` under `chain` would render it inside itself: SVG 2 §5.5's circular reference. */
 static bool svg_chain_has(const SvgWalk *w, size_t chain, lxb_dom_element_t *target)
 {
     for (; chain != SVG_NO_CHAIN; chain = w->chain[chain].parent)
@@ -600,7 +600,7 @@ static SvgMatrix svg_viewport_transform(lxb_dom_element_t *el, double ex, double
     return sm_translate_scale(tx, ty, sx, sy);
 }
 
-/* The element a use element references (SVG 2 §5.6 "The ‘use’ element"): its `href`'s target, NULL when there is
+/* The element a use element references (SVG 2 §5.5 "The ‘use’ element"): its `href`'s target, NULL when there is
    none. */
 static lxb_dom_element_t *svg_use_target(lxb_dom_element_t *use)
 {
@@ -614,7 +614,7 @@ static lxb_dom_element_t *svg_use_target(lxb_dom_element_t *use)
 }
 
 /* Whether `a` is `b` or one of its ancestors: a use element referencing either is a circular reference, which
-   SVG 2 §5.6 makes an error. */
+   SVG 2 §5.5 makes an error. */
 static bool svg_contains(lxb_dom_element_t *a, lxb_dom_element_t *b)
 {
     for (lxb_dom_node_t *n = lxb_dom_interface_node(b); n != NULL; n = n->parent)
@@ -640,7 +640,7 @@ static bool svg_never_rendered(lxb_dom_element_t *el)
     return false;
 }
 
-/* SVG 2 §5.7 "Conditional processing": a `switch` renders its first direct child whose conditional processing
+/* SVG 2 §5.6 "Conditional processing": a `switch` renders its first direct child whose conditional processing
    attributes evaluate to true. `requiredExtensions` names no extension this user agent supports unless it is
    empty; `systemLanguage` is true when one of its comma-separated tags is the user's language `en` or begins with
    `en-`, the navigator language this engine reports. */
@@ -755,9 +755,10 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
         f.el = target;
         f.via_use = true;
         f.chain = svg_chain_push(w, f.chain, target);
-        /* Named residual: the referenced element is rendered with its own computed style, where SVG 2 §5.6 clones
-           it into a shadow tree that inherits from the use element. The next diff builds that shadow tree; its
-           absence shows as a referenced element taking its own ancestors' fill rather than the use element's. */
+        /* Named residual: the referenced element is rendered with its own computed style, where SVG 2 §5.5.1
+           "The use-element shadow tree" clones it into a shadow tree that inherits from the use element. The next
+           diff builds that shadow tree; its absence shows as a referenced element taking its own ancestors' fill
+           rather than the use element's. */
         if (svg_name_is(target, "symbol")) {
             double vb[4], uw = svg_size(el, "width", &f, 100), uh = svg_size(el, "height", &f, 100);
 
