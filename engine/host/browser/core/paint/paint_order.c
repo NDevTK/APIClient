@@ -472,7 +472,7 @@ static bool po_table_next(PoFrame *t, PaintStep *step, lxb_dom_element_t **el)
         case PO_TABLE_BACKGROUND:
             /* The grid is not built: table_column_box.h sizes its map to the greater of the grid's columns and
                `noccupied`, and every column box stands in the first `noccupied` entries. */
-            table_column_boxes_build(t->el, 0, &t->map);
+            table_column_boxes_build(table_ref_of_element(t->el), 0, &t->map);
             DCHECK(t->map.ncols == t->map.noccupied,
                    "core/layout/table_column_box.h sized its map to something other than what the column boxes "
                    "occupy after being asked for a zero-column grid — its own contract is that `ncols` is the "

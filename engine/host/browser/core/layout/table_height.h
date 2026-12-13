@@ -69,15 +69,15 @@ typedef struct {
    table-internal box crashes. The result is the caller's, released with `table_heights_release`. A table with
    no rows is real; its height is its declared `height` or zero. An input §17.5.3 cannot resolve crashes by
    name, since every term is a floor under a row. */
-void table_heights(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHeights *out);
+void table_heights(TableRef table, const TableGrid *grid, TableUsedHeights *out);
 /* The same algorithm with no height a flex or grid container assigns (core/layout/used_value.h's
    `used_value_table_item_size`): the table's own answer, which such a container measures it by. */
-void table_heights_unassigned(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHeights *out);
+void table_heights_unassigned(TableRef table, const TableGrid *grid, TableUsedHeights *out);
 
 /* The walks `table_heights` reads over the same `table` and `grid`, asked without a drive: each cell's
    content height and the cell baselines a row's MIN measures. False ("not yet") when one was deferred, with
    the question suspended on the current job; true when `table_heights` will find every one answered. */
-bool table_heights_ask(lxb_dom_element_t *table, const TableGrid *grid);
+bool table_heights_ask(TableRef table, const TableGrid *grid);
 
 /* One cell's used border-box height from the answer above, the twin of core/layout/table_width.h's
    `table_cell_used_border_box`: a cell's box fills the rows it covers (§17.5, and §17.5.3: "Cell boxes that are

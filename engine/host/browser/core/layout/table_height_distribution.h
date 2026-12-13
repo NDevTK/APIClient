@@ -17,7 +17,6 @@
 /* Grows `rows`, the `grid->nrows` border-box row heights of `table`'s grid in grid order, so that they and
    `spacing` between and around them sum to `content`, the table box's used content height. `content` must be at
    least their current sum; a table with no rows is left as it is. */
-void table_height_distribute(lxb_dom_element_t *table, const TableGrid *grid, CssPx spacing, CssPx content,
-                             CssPx *rows);
+void table_height_distribute(TableRef table, const TableGrid *grid, CssPx spacing, CssPx content, CssPx *rows);
 
 #endif

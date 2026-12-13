@@ -68,10 +68,10 @@ typedef struct {
    The result is the caller's and is released with `table_widths_release`. A table with no columns is real;
    its width is the greater of its declared `width`, CAPMIN and zero. An input §17.5.2 cannot resolve crashes
    by name, since every term is a floor under the table's width. */
-void table_widths(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidths *out);
+void table_widths(TableRef table, const TableGrid *grid, TableUsedWidths *out);
 /* The same algorithm with no width a flex or grid container assigns (core/layout/used_value.h's
    `used_value_table_item_size`): the table's own answer, which such a container measures it by. */
-void table_widths_unassigned(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidths *out);
+void table_widths_unassigned(TableRef table, const TableGrid *grid, TableUsedWidths *out);
 
 /* css-sizing-3 §5.1 "Intrinsic Sizes"' pair for a table box over `table` and its own `grid`: a producer of
    `IntrinsicInlineSizes` beside core/layout/intrinsic_size.h and core/layout/flex_intrinsic_size.h. `table`
@@ -86,7 +86,7 @@ void table_widths_unassigned(lxb_dom_element_t *table, const TableGrid *grid, Ta
    containing-block-free (table_column_width.c's percentage arms crash; CAPMIN resolves cyclic percentages to
    zero under css-sizing-3 §5.2.1). The answer is the table box's content width, like `TableUsedWidths.content`;
    the caller's §3.3 conversion over the table box's surround yields §17.4's wrapper width. */
-IntrinsicInlineSizes table_intrinsic_inline_sizes(lxb_dom_element_t *table, const TableGrid *grid);
+IntrinsicInlineSizes table_intrinsic_inline_sizes(TableRef table, const TableGrid *grid);
 
 /* One cell's used border-box width from the answer above: "Each cell is thus a rectangular box, one or more
    grid cells wide and high", so it is the used width of the columns it covers. `cell` must be a cell of the

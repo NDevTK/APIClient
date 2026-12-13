@@ -28,6 +28,7 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_height.h"
@@ -185,7 +186,7 @@ CssPx flow_block_inline_offset(lxb_dom_element_t *el)
    holds answers under a pass with two ends and solver/dom_cow.h's number asserted across it, a table's layout
    has no such span, so nothing is kept. */
 typedef struct {
-    lxb_dom_element_t *table;
+    TableRef           table;
     FlowPoint          origin;    /* the TABLE box's border-box origin, inside §17.4's wrapper */
     TableGrid          grid;
     TableUsedWidths    widths;
@@ -193,13 +194,49 @@ typedef struct {
 } FpTableFrame;
 
 
+/* The top-left corner of table box `table`'s border box (flow_table_box_origin_ask for an element's). An
+   anonymous table's wrapper has zero margins and holds no caption, so CSS 2.1 §10.3.3 "Block-level, non-replaced
+   elements in normal flow" puts its border edge on its container's content edge, on the right under an `rtl`
+   container, whose over-constrained equation is solved for `margin-left`, at the top its stack gave it. */
+static bool fp_table_ref_origin_ask(TableRef table, FlowPoint *out)
+{
+    FlowPoint p;
+    CssPx top, w;
+    char nbuf[160];
+
+    if (table.element != NULL) return flow_table_box_origin_ask(table.element, out);
+    if (css_computed_display_is(table.container, CSS_KEYWORD_INLINE))
+        DFAILF("%s is an 'inline-table' on its container's line. BUILD its place there, as CSS 2.2 §10.8 places "
+               "an atomic inline", table_ref_subject(table, nbuf, sizeof nbuf));
+    if (!flow_content_origin_ask(table.container, &p) || !block_flow_anon_table_top_ask(table, &top)) return false;
+    p.y = css_px_add(p.y, top);
+    if (css_computed_keyword_is(table.container, "direction", CSS_KEYWORD_RTL)) {
+        if (!used_value_table_border_box_ask(table, false, &w)) return false;
+        p.x = css_px_add(p.x, css_px_sub(used_value_content_px(table.container, false), w));
+    }
+    *out = p;
+    return true;
+}
+
+/* Table box `table`'s leading border and padding on one axis (used_value_leading_edge_px for an element's): an
+   anonymous table's are the initial zeroes, or under CSS 2.1 §17.6.2 its half-borders. */
+static CssPx fp_table_leading_edge(TableRef table, bool vertical)
+{
+    TableCollapsedEdges e;
+
+    if (table.element != NULL) return used_value_leading_edge_px(table.element, vertical);
+    if (!table_border_collapse_selected(table)) return css_px(0.0);
+    e = table_collapsed_table_edges(table);
+    return vertical ? e.top : e.left;
+}
+
 /* `el` is the box being placed, not the table: the refusals below name it. False ("not yet") when the table
    box's origin or a walk §17.5.3 reads was deferred; nothing is then held. */
 static bool fp_table_frame_build_ask(lxb_dom_element_t *el, FpTableFrame *out)
 {
-    out->table = table_ref_element(table_box_table_of(el));
-    if (!flow_table_box_origin_ask(out->table, &out->origin)) return false;
-    table_grid_build(table_ref_of_element(out->table), &out->grid);
+    out->table = table_box_table_of(el);
+    if (!fp_table_ref_origin_ask(out->table, &out->origin)) return false;
+    table_grid_build(out->table, &out->grid);
     table_widths(out->table, &out->grid, &out->widths);
     if (!table_heights_ask(out->table, &out->grid)) {
         table_widths_release(&out->widths);
@@ -225,9 +262,9 @@ static void fp_table_frame_release(FpTableFrame *f)
    (`used_value_containing_block_ends_at_leading` answers §9.4.1's question). `direction` is inherited
    (css-writing-modes-4 §2.1 "Specifying Directionality: the direction property"), so the two differ only where
    a document sets it on the table. */
-static bool fp_table_direction_is_rtl(lxb_dom_element_t *table)
+static bool fp_table_direction_is_rtl(TableRef table)
 {
-    return css_computed_keyword_is(table, "direction", CSS_KEYWORD_RTL);
+    return css_computed_keyword_is(table_ref_inherited_style(table), "direction", CSS_KEYWORD_RTL);
 }
 
 /* One rectangle of grid cells turned into the border-box corner of the box occupying it: §17.5's rules 1, 2
@@ -265,11 +302,11 @@ static FlowPoint fp_table_grid_origin(const FpTableFrame *f, size_t row, size_t 
            "this table's");
     /* §17.5.3's prefix sum, asked of core/layout/table_height.h's `table_row_used_block_offset` (row heights
        and §17.5.3's spacing term, zero under §17.6.2), not re-spelled here. */
-    y = css_px_add(css_px_add(f->origin.y, used_value_leading_edge_px(f->table, true)),
+    y = css_px_add(css_px_add(f->origin.y, fp_table_leading_edge(f->table, true)),
                    table_row_used_block_offset(&f->heights, row));
     /* The same on the inline axis, over the columns rules 3 and 5 put before this rectangle (under `rtl`, the
        ones logically after it). */
-    x = css_px_add(css_px_add(f->origin.x, used_value_leading_edge_px(f->table, false)), f->widths.spacing);
+    x = css_px_add(css_px_add(f->origin.x, fp_table_leading_edge(f->table, false)), f->widths.spacing);
     if (fp_table_direction_is_rtl(f->table))
         for (j = col + colspan; j < f->widths.ncols; j++)
             x = css_px_add(css_px_add(x, f->widths.columns[j]), f->widths.spacing);
@@ -301,7 +338,7 @@ static bool fp_table_row_origin(lxb_dom_element_t *el, FlowPoint *out)
                "groups, so a box that is in one and not the other is a row this table's own box generation does "
                "not report as a row of it. There is no position to answer with — the grid in hand is not this "
                "row's",
-               box_subject(el, nbuf, sizeof nbuf), box_subject(f.table, tbuf, sizeof tbuf));
+               box_subject(el, nbuf, sizeof nbuf), table_ref_subject(f.table, tbuf, sizeof tbuf));
         *out = p;
         return true;
     }
@@ -331,7 +368,7 @@ static bool fp_table_cell_origin(lxb_dom_element_t *el, FlowPoint *out)
                "rows, so a box that is in one and not the other hangs under a row §17.2.1 Anonymous table "
                "objects' box generation does not report as a row of this table. There is no position to answer "
                "with — the grid in hand is not this cell's",
-               box_subject(el, nbuf, sizeof nbuf), box_subject(f.table, tbuf, sizeof tbuf));
+               box_subject(el, nbuf, sizeof nbuf), table_ref_subject(f.table, tbuf, sizeof tbuf));
         *out = p;
         return true;
     }

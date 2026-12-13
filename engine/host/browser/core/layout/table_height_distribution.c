@@ -217,14 +217,13 @@ static void thd_groups(ThdGroup *s, size_t ns, CssPx content, CssPx spacing)
     free(grow);
 }
 
-void table_height_distribute(lxb_dom_element_t *table, const TableGrid *grid, CssPx spacing, CssPx content,
-                             CssPx *rows)
+void table_height_distribute(TableRef table, const TableGrid *grid, CssPx spacing, CssPx content, CssPx *rows)
 {
     ThdTrack *t;
     ThdGroup *s;
     size_t g, r, i;
 
-    DCHECK(table != NULL && grid != NULL && table_ref_same(grid->table, table_ref_of_element(table)) && (rows != NULL || grid->nrows == 0),
+    DCHECK(grid != NULL && table_ref_same(grid->table, table) && (rows != NULL || grid->nrows == 0),
            "a table's height was distributed over a grid that is not its own, or with no row heights");
     if (grid->nrows == 0) return;
     t = lexbor_calloc(grid->nrows, sizeof *t);

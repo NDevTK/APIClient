@@ -104,11 +104,20 @@ TableRef table_ref_of_member(lxb_dom_element_t *container, BoxTreeChild table);
 /* Whether `a` and `b` name one table box. */
 bool table_ref_same(TableRef a, TableRef b);
 
-/* The element of a table box at a site whose table algorithm is not yet built for an anonymous table: the
-   element, or for an anonymous table a DFAIL naming the calling site (its release arm answers the run's first
-   part, a different box). */
-lxb_dom_element_t *table_ref_element_at(TableRef table, const char *file, int line);
-#define table_ref_element(t) table_ref_element_at((t), __FILE__, __LINE__)
+/* The element whose computed values are a table box's inherited properties: the table element, or the container
+   an anonymous table inherits from (CSS 2 §9.2.1.1 "Anonymous block boxes": "The properties of anonymous boxes
+   are inherited from the enclosing non-anonymous box"). An anonymous table's non-inherited properties are their
+   initial values ("Non-inherited properties have their initial value"), which each read site states. */
+lxb_dom_element_t *table_ref_inherited_style(TableRef table);
+
+/* `table` named for a message in `buf`, box_subject.h's form: the element, or the anonymous table by its first
+   part. */
+const char *table_ref_subject(TableRef table, char *buf, size_t cap);
+
+/* The child boxes' members of `table`, a box-tree sequence: the element's own, or the anonymous table's run
+   (box_tree.h's box_tree_table_first_child). The second answers the member after `child`, or the end. */
+BoxTreeChild table_ref_first_child(TableRef table);
+BoxTreeChild table_ref_next_sibling(TableRef table, BoxTreeChild child);
 
 /* One cell box of one row, in the range convention above; `element` is NULL for the anonymous 'table-cell'
    box §17.2.1's second stage generates around content a row did not wrap. */

@@ -59,18 +59,21 @@ static CssPx tw_spacing_total(CssPx spacing, size_t ncols)
    and the right border width of the table is half of the last cell's collapsed right border."
    core/layout/table_border_collapse.h answers that pair; perimeter cells are charged nothing there, so the two
    meet at the grid line. */
-static CssPx tw_table_edges(lxb_dom_element_t *table, bool collapsing)
+static CssPx tw_table_edges(TableRef ref, bool collapsing)
 {
     static const char *const PADDINGS[2] = { "padding-left", "padding-right" };
     static const char *const BORDERS[2] = { "border-left-width", "border-right-width" };
+    lxb_dom_element_t *table = ref.element;
     CssPx edges = css_px(0.0);
     int i;
 
     if (collapsing) {
-        TableCollapsedEdges own = table_collapsed_table_edges(table);
+        TableCollapsedEdges own = table_collapsed_table_edges(ref);
 
         return css_px_add(own.left, own.right);
     }
+    /* An anonymous table's padding and border are the initial zero widths. */
+    if (table == NULL) return edges;
     DCHECK(!table_wrapper_owns_property("padding-left") && !table_wrapper_owns_property("border-left-width"),
            "CSS 2.1 §17.4 Tables in the visual formatting model's declaration split now puts a table element's "
            "padding or border on the TABLE WRAPPER BOX, and CSS 2.1 §17.5.2 Table width algorithms: the "
@@ -111,12 +114,16 @@ static bool tw_declared_width_is_border_box(lxb_dom_element_t *table)
    against the containing block (CSS 2.1 §10.2 "Content width: the 'width' property"), which §17.5.2 takes as
    input ("Input to the automatic table layout must only include the width of the containing block and the
    content of, and any CSS properties set on, the table and any of its descendants"), so it is not a cycle. */
-static bool tw_declared_content_width(lxb_dom_element_t *table, CssPx edges, CssPx *out)
+static bool tw_declared_content_width(TableRef ref, CssPx edges, CssPx *out)
 {
-    CssLength w = css_computed_length(table, "width");
+    lxb_dom_element_t *table = ref.element;
+    CssLength w;
     CssPx declared = css_px(0.0);
     char nbuf[160];
 
+    /* An anonymous table's `width` is the initial `auto`. */
+    if (table == NULL) return false;
+    w = css_computed_length(table, "width");
     DCHECK(css_property_applies(table, "width"),
            "CSS 2.1 §17.5.2 read a `width` on a box that property does not apply to. CSS 2.1 §10.2 \"Content "
            "width: the 'width' property\"' Applies-to line excludes table rows and row groups and no other "
@@ -183,7 +190,7 @@ static CssPx tw_caption_outer_min(lxb_dom_element_t *caption)
     return intrinsic_outer_contribution(caption, inner).min_content;
 }
 
-static CssPx tw_capmin(lxb_dom_element_t *table)
+static CssPx tw_capmin(TableRef table)
 {
     lxb_dom_element_t **captions = NULL;
     CssPx capmin = css_px(0.0);
@@ -191,7 +198,7 @@ static CssPx tw_capmin(lxb_dom_element_t *table)
 
     /* The caption boxes are the wrapper's (§17.4), listed by core/layout/table_box.h. "The greatest of the
        minimum caption outer widths is CAPMIN", and over no captions that is zero. */
-    n = table_box_captions(table_ref_of_element(table), &captions);
+    n = table_box_captions(table, &captions);
     DCHECK(captions != NULL || n == 0,
            "CSS 2.1 §17.4's caption boxes came back as a non-zero count with no array — `table_box_captions` "
            "stores NULL only for a table with no caption, so the two have been carried apart since it answered");
@@ -238,13 +245,13 @@ static void tw_distribute(CssPx *cols, const TableColumnWidth *head, size_t n, C
    One refusal for both entries: §17.5.2 states both over "the 'table' or 'inline-table' element", and a second
    copy would be a second reading of §17.2 The CSS table model's box types. It names the element, not a call
    site. */
-static void tw_require_table_box(lxb_dom_element_t *table)
+static void tw_require_table_box(TableRef ref)
 {
-    CssDisplay display = css_computed_display(table);
-    bool is_table_box = table_box_kind_generates_table_box(table_box_kind(display));
+    lxb_dom_element_t *table = ref.element;
     char nbuf[160];
 
-    if (is_table_box) return;
+    /* §17.2.1's third stage generates a table box. */
+    if (table == NULL || table_box_kind_generates_table_box(table_box_kind(css_computed_display(table)))) return;
     DFAILF("%s: CSS 2.1 §17.5.2 Table width algorithms: the 'table-layout' property is stated over a TABLE "
            "box — both of its final rules name \"the 'table' or 'inline-table' element\" — and this box's "
            "computed `display` (printed above) is a different one of CSS 2.1 §17.2 The CSS table model's "
@@ -306,11 +313,21 @@ static TwColumnSums tw_column_sums(const TableColumnWidth *head, size_t n, CssPx
    Named residual. Not covered: an absolutely positioned table, whose available width also loses its insets
    (CSS 2.1 §10.3.7). Next: the insets subtracted. How its absence shows: such a table wider than the space
    between its `left` and `right`. */
-static CssPx tw_available_content_width(lxb_dom_element_t *table, CssPx edges)
+static CssPx tw_available_content_width(TableRef ref, CssPx edges)
 {
+    lxb_dom_element_t *table = ref.element;
     FlowFloatAvoid band;
     CssPx avail;
 
+    /* An anonymous table's margins are zero. Its containing block (CSS 2.1 §10.1 "Definition of 'containing
+       block'") is formed by its container's content edge, or where that is an inline box, the 'inline-table'
+       §17.2.1 makes it is in that box's containing block. */
+    if (table == NULL) {
+        avail = css_computed_display_is(ref.container, CSS_KEYWORD_INLINE)
+                    ? used_value_containing_block_width(ref.container)
+                    : used_value_content_px(ref.container, false);
+        return css_px_max(css_px_sub(avail, edges), css_px(0.0));
+    }
     if (flow_placement_float_avoid_peek(table, &band)) avail = band.width;
     else
         avail = css_px_sub(css_px_sub(used_value_containing_block_width(table),
@@ -322,7 +339,7 @@ static CssPx tw_available_content_width(lxb_dom_element_t *table, CssPx edges)
 /* ---- css-tables-3 §3.9.1 "Computing the table width"'s used width -------------------------------------------
    Over GRIDMIN and GRIDMAX (CSS 2.1 §17.5.2.2's MIN and MAX) and CAPMIN; the columns are
    core/layout/table_column_width.h's. */
-static void tw_auto_layout(lxb_dom_element_t *table, const TableGrid *grid, CssPx spacing, CssPx edges,
+static void tw_auto_layout(TableRef table, const TableGrid *grid, CssPx spacing, CssPx edges,
                            bool has_declared, CssPx declared, TableUsedWidths *out)
 {
     TableColumnWidth *head = NULL;
@@ -375,7 +392,7 @@ static void tw_auto_layout(lxb_dom_element_t *table, const TableGrid *grid, CssP
    no intrinsic size, and its step 2 is the first row alone ("Cells in subsequent rows do not affect column
    widths"). It is reached only with a declared width: "A value of 'auto' (for both 'display: table' and
    'display: inline-table') means use the automatic table layout algorithm." */
-static void tw_fixed_layout(lxb_dom_element_t *table, const TableGrid *grid, CssPx spacing, CssPx declared,
+static void tw_fixed_layout(TableRef table, const TableGrid *grid, CssPx spacing, CssPx declared,
                             TableUsedWidths *out)
 {
     TableColumnBoxMap boxes;
@@ -402,7 +419,7 @@ static void tw_fixed_layout(lxb_dom_element_t *table, const TableGrid *grid, Css
                "`col + colspan` for a cell it places: that algorithm walks the `colgroup` children first and "
                "increases x_width by each span before it reaches a row, so the grid's column count must start "
                "at core/layout/table_column_box.h's `noccupied` rather than at zero",
-               box_subject(table, nbuf, sizeof nbuf), n, boxes.noccupied);
+               table_ref_subject(table, nbuf, sizeof nbuf), n, boxes.noccupied);
     out->ncols = n;
     out->columns = NULL;
     if (n > 0) {
@@ -531,15 +548,15 @@ static void tw_fixed_layout(lxb_dom_element_t *table, const TableGrid *grid, Css
     table_column_boxes_release(&boxes);
 }
 
-static void tw_widths(lxb_dom_element_t *table, const TableGrid *grid, bool assigned, TableUsedWidths *out)
+static void tw_widths(TableRef table, const TableGrid *grid, bool assigned, TableUsedWidths *out)
 {
     CssBorderSpacing spacing;
     CssPx used_spacing, edges, declared = css_px(0.0), width = css_px(0.0), check_sum, slack;
     bool fixed, has_declared, has_width, collapsing;
     size_t i;
 
-    DCHECK(table != NULL && grid != NULL && out != NULL,
-           "CSS 2.1 §17.5.2's table width was asked for with no element, no grid or nowhere to put it. The grid "
+    DCHECK(grid != NULL && out != NULL && table_ref_same(grid->table, table),
+           "CSS 2.1 §17.5.2's table width was asked for with no grid, another table's, or nowhere to put it. The grid "
            "is the OPERAND every column in the section is stated over, and nothing before "
            "core/layout/table_grid.h says which cells occupy which column");
     DCHECK(grid->cells != NULL || grid->ncells == 0,
@@ -551,14 +568,15 @@ static void tw_widths(lxb_dom_element_t *table, const TableGrid *grid, bool assi
     collapsing = table_border_collapse_selected(table);
     /* §17.6.1's `Computed value: two absolute lengths`, answered whole by core/css/css_computed_value.h. Only
        the horizontal half is a width term; the vertical half is CSS 2.1 §17.5.3 Table height algorithms'. */
-    spacing = css_computed_border_spacing(table);
+    spacing = css_computed_border_spacing(table_ref_inherited_style(table));
     DCHECK(spacing.horizontal.px >= 0.0,
            "CSS 2.1 §17.6.1 The separated borders model states \"Lengths may not be negative\" of "
            "`border-spacing`, and core/css/css_computed_value.c asserts that where it computes the pair — so a "
            "negative reaching here is arithmetic that lost a sign rather than a document");
     used_spacing = tw_used_spacing(spacing.horizontal, collapsing);
     edges = tw_table_edges(table, collapsing);
-    fixed = css_computed_keyword_is(table, "table-layout", CSS_KEYWORD_FIXED);
+    /* An anonymous table's `table-layout` is the initial `auto`. */
+    fixed = table.element != NULL && css_computed_keyword_is(table.element, "table-layout", CSS_KEYWORD_FIXED);
     has_declared = tw_declared_content_width(table, edges, &declared);
     /* A width a flex or grid container assigns the table box stands where the declared one does: css-tables-3
        §3.1 "Core layout principles" ("If the width assigned to a table is larger than its min-content width,
@@ -566,7 +584,7 @@ static void tw_widths(lxb_dom_element_t *table, const TableGrid *grid, bool assi
        table width"'s used min-width as a declared width is. */
     has_width = has_declared;
     width = declared;
-    if (assigned && used_value_table_item_size(table, false, &width)) has_width = true;
+    if (assigned && used_value_table_ref_item_size(table, false, &width)) has_width = true;
     /* The dispatch is a conjunction: the fixed algorithm is mandatory when selected ("except when the fixed
        layout algorithm is selected"), but §17.5.2.1 hands a `width: auto` table to the automatic one, which
        has no table space for step 3 otherwise. See table_width.h for the declined §10.3.3 arm. */
@@ -611,12 +629,12 @@ static void tw_widths(lxb_dom_element_t *table, const TableGrid *grid, bool assi
            "column widths");
 }
 
-void table_widths(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidths *out)
+void table_widths(TableRef table, const TableGrid *grid, TableUsedWidths *out)
 {
     tw_widths(table, grid, true, out);
 }
 
-void table_widths_unassigned(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidths *out)
+void table_widths_unassigned(TableRef table, const TableGrid *grid, TableUsedWidths *out)
 {
     tw_widths(table, grid, false, out);
 }
@@ -629,7 +647,7 @@ void table_widths_unassigned(lxb_dom_element_t *table, const TableGrid *grid, Ta
    shrink-to-fit for a table in a float. `tw_table_edges` would be one (its percentage padding resolves
    against the containing block) and is not needed: the answer is a content-box width and the table's own
    edges are the caller's css-sizing-3 §3.3 conversion. */
-IntrinsicInlineSizes table_intrinsic_inline_sizes(lxb_dom_element_t *table, const TableGrid *grid)
+IntrinsicInlineSizes table_intrinsic_inline_sizes(TableRef table, const TableGrid *grid)
 {
     TableColumnWidth *head = NULL;
     IntrinsicInlineSizes out;
@@ -639,15 +657,15 @@ IntrinsicInlineSizes table_intrinsic_inline_sizes(lxb_dom_element_t *table, cons
     bool collapsing;
     size_t n;
 
-    DCHECK(table != NULL && grid != NULL,
-           "css-sizing-3 §5.1's intrinsic inline sizes were asked of a table with no element or no grid. The "
+    DCHECK(grid != NULL && table_ref_same(grid->table, table),
+           "css-sizing-3 §5.1's intrinsic inline sizes were asked of a table with no grid or another table's. The "
            "grid is the OPERAND §17.5.2.2 Automatic table layout's four steps are stated over, and nothing "
            "before core/layout/table_grid.h says which cells occupy which column");
     tw_require_table_box(table);
     /* §17.6's model and §17.6.1's spacing, read as `table_widths` reads them; the spacing is a term of MIN and
        MAX ("plus cell spacing or borders") and comes from `tw_used_spacing`, not the property. */
     collapsing = table_border_collapse_selected(table);
-    spacing = css_computed_border_spacing(table);
+    spacing = css_computed_border_spacing(table_ref_inherited_style(table));
     n = table_column_widths(table, grid, &head);
     DCHECK(n == grid->ncols,
            "CSS 2.1 §17.5.2.2's four steps answered a different number of columns than the grid they were run "

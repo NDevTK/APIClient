@@ -36,7 +36,7 @@ typedef struct {
    `grid->ncols` and stores a newly allocated array of that many at `*out`, which the caller owns and frees; a
    count of zero stores NULL. Zero columns is a real table (`<table></table>`). An input that cannot be read
    crashes by name rather than being left out, since a term omitted from a minimum narrows the column. */
-size_t table_column_widths(lxb_dom_element_t *table, const TableGrid *grid, TableColumnWidth **out);
+size_t table_column_widths(TableRef table, const TableGrid *grid, TableColumnWidth **out);
 
 /* One cell's horizontal padding and border, in CSS pixels: the difference between the content box
    core/layout/intrinsic_size.h answers in and the border box §17.5.2 measures columns in. Shared by

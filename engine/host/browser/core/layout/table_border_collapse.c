@@ -34,10 +34,9 @@ typedef struct {
     TableColumnBoxMap  columns;   /* owned */
 } TbcBoxes;
 
-bool table_border_collapse_selected(lxb_dom_element_t *table)
+bool table_border_collapse_selected(TableRef table)
 {
-    DCHECK(table != NULL, "CSS 2.1 §17.6 Borders' border model was asked for of no element");
-    return css_computed_keyword_is(table, "border-collapse", CSS_KEYWORD_COLLAPSE);
+    return css_computed_keyword_is(table_ref_inherited_style(table), "border-collapse", CSS_KEYWORD_COLLAPSE);
 }
 
 /* ---- One grid line's candidates ---------------------------------------------------------------------------
@@ -208,11 +207,11 @@ static CssPx tbc_horizontal(const TbcBoxes *b, size_t line, size_t col)
 
 /* ---- The context ----------------------------------------------------------------------------------------- */
 
-static void tbc_gather(lxb_dom_element_t *table, const TableGrid *grid, TbcBoxes *out)
+static void tbc_gather(TableRef table, const TableGrid *grid, TbcBoxes *out)
 {
     char nbuf[160];
 
-    DCHECK(table != NULL && grid != NULL && out != NULL,
+    DCHECK(grid != NULL && out != NULL && table_ref_same(grid->table, table),
            "CSS 2.1 §17.6.2 The collapsing border model's boxes were gathered with no table, no grid or "
            "nowhere to put them. The grid is the OPERAND the resolution is stated over — §17.6.2.1 Border "
            "conflict resolution is written per EDGE, and nothing before core/layout/table_grid.h says which "
@@ -230,13 +229,14 @@ static void tbc_gather(lxb_dom_element_t *table, const TableGrid *grid, TbcBoxes
                "elements)\", so four of the six kinds of box §17.6.2.1 resolves over declare nothing at all "
                "there. ASK `table_border_collapse_selected` at the algorithm's entry and take §17.6.1's arm — "
                "each cell's own computed `border-*-width` plus `border-spacing` — rather than routing here",
-               box_subject(table, nbuf, sizeof nbuf));
-    out->table = table;
+               table_ref_subject(table, nbuf, sizeof nbuf));
+    /* An anonymous table's own border styles are the initial `none`, so it is no candidate (tbc_meet). */
+    out->table = table.element;
     out->grid = grid;
     out->rows = NULL;
     /* The grid places the rows (§17.5's rule 1), but only `table_box_rows` gives each row's group, so both
        are read and asserted to agree: a mismatch would resolve a border from the wrong, still real, box. */
-    out->nrows = table_box_rows(table_ref_of_element(table), &out->rows);
+    out->nrows = table_box_rows(table, &out->rows);
     DCHECK(out->nrows == grid->nrows,
            "CSS 2.1 §17.5 Visual layout of table contents' rule 1 makes the grid's row count the table's own "
            "row count — \"the table occupies exactly as many grid rows as there are row elements\" — and "
@@ -351,7 +351,7 @@ static TableCollapsedEdges tbc_table_borders(const TbcBoxes *b)
 
 TableCollapsedEdges table_collapsed_cell_edges(lxb_dom_element_t *cell)
 {
-    lxb_dom_element_t *table;
+    TableRef table;
     TableCollapsedEdges charge;
     TbcBoxes boxes;
     TableGrid grid;
@@ -359,8 +359,8 @@ TableCollapsedEdges table_collapsed_cell_edges(lxb_dom_element_t *cell)
     char nbuf[160], tbuf[160];
 
     DCHECK(cell != NULL, "CSS 2.1 §17.6.2's charge was asked for of no cell element");
-    table = table_ref_element(table_box_table_of(cell));
-    table_grid_build(table_ref_of_element(table), &grid);
+    table = table_box_table_of(cell);
+    table_grid_build(table, &grid);
     placed = table_grid_cell_of(&grid, cell);
     if (placed == NULL)
         DFAILF("%s: CSS 2.1 §17.5 Visual layout of table contents placed NO cell for this box in %s's grid, "
@@ -370,7 +370,7 @@ TableCollapsedEdges table_collapsed_cell_edges(lxb_dom_element_t *cell)
                "boxes above the cell, and core/layout/table_grid.h reached the cells by descending the same "
                "table's rows, so a box that is in one and not the other is a row this cell hangs under that "
                "CSS 2.1 §17.2.1 Anonymous table objects' box generation does not report as a row of this table",
-               box_subject(cell, nbuf, sizeof nbuf), box_subject(table, tbuf, sizeof tbuf));
+               box_subject(cell, nbuf, sizeof nbuf), table_ref_subject(table, tbuf, sizeof tbuf));
     tbc_gather(table, &grid, &boxes);
     charge = tbc_cell_charge(&boxes, placed);
     tbc_scatter(&boxes);
@@ -378,14 +378,13 @@ TableCollapsedEdges table_collapsed_cell_edges(lxb_dom_element_t *cell)
     return charge;
 }
 
-TableCollapsedEdges table_collapsed_table_edges(lxb_dom_element_t *table)
+TableCollapsedEdges table_collapsed_table_edges(TableRef table)
 {
     TableCollapsedEdges own;
     TbcBoxes boxes;
     TableGrid grid;
 
-    DCHECK(table != NULL, "CSS 2.1 §17.6.2's table border widths were asked for of no element");
-    table_grid_build(table_ref_of_element(table), &grid);
+    table_grid_build(table, &grid);
     tbc_gather(table, &grid, &boxes);
     own = tbc_table_borders(&boxes);
     tbc_scatter(&boxes);

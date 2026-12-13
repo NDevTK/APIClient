@@ -2,6 +2,7 @@
    table_box.h. */
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -610,19 +611,38 @@ TableRef table_box_table_of(lxb_dom_element_t *internal)
     }
 }
 
-lxb_dom_element_t *table_ref_element_at(TableRef table, const char *file, int line)
+lxb_dom_element_t *table_ref_inherited_style(TableRef table)
 {
-    char nbuf[160];
+    tb_ref_check(table, "inherited properties");
+    return table.element != NULL ? table.element : table.container;
+}
 
-    if (table.element == NULL)
-        DFAILF("%s:%d reached CSS 2.1 §17.2.1's anonymous table box around %s, in a table algorithm built only "
-               "for a table an element generates. BUILD that site's TableRef arm: an anonymous table's "
-               "non-inherited properties are their initial values and its inherited ones its container's (CSS 2 "
-               "§9.2.1.1)", file, line, box_subject_node(table.first, nbuf, sizeof nbuf));
-    (void) file;
-    (void) line;
-    (void) nbuf;
-    return table.element != NULL ? table.element : lxb_dom_interface_element(table.first);
+const char *table_ref_subject(TableRef table, char *buf, size_t cap)
+{
+    char part[160];
+
+    tb_ref_check(table, "subject");
+    if (table.element != NULL) return box_subject(table.element, buf, cap);
+    snprintf(buf, cap, "the anonymous table opening at %s", box_subject_node(table.first, part, sizeof part));
+    return buf;
+}
+
+BoxTreeChild table_ref_first_child(TableRef table)
+{
+    BoxTreeChild member = { table.first, BOX_TREE_TABLE };
+
+    tb_ref_check(table, "child boxes");
+    if (table.element != NULL) return box_tree_first_child(table.element);
+    return box_tree_table_first_child(member);
+}
+
+BoxTreeChild table_ref_next_sibling(TableRef table, BoxTreeChild child)
+{
+    BoxTreeChild member = { table.first, BOX_TREE_TABLE };
+
+    tb_ref_check(table, "child boxes");
+    if (table.element != NULL) return box_tree_next_sibling(table.element, child);
+    return box_tree_table_next_sibling(table.container, member, child);
 }
 
 size_t table_box_captions(TableRef table, lxb_dom_element_t ***out)

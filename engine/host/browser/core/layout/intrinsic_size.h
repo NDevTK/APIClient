@@ -36,6 +36,7 @@
 
 #include "core/css/css_length.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/table_box.h"
 
 /* CSS 2.2 §9.4.2 "Inline formatting contexts"' outer size at one side of an inline box, as used values in CSS
    pixels (the trailing side for `trailing` true): "horizontal margins, borders, and padding are respected
@@ -125,6 +126,11 @@ IntrinsicInlineSizes intrinsic_inline_run_sizes(lxb_dom_element_t *el, BlockFlow
    are drives over these asks, so a body that can propagate "not yet" asks first and the read is served. */
 bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el);
 bool intrinsic_inline_run_sizes_ask(lxb_dom_element_t *el, BlockFlowRun run);
+
+/* The pair for table box `table`, an element's (intrinsic_inline_sizes of the element) or CSS 2.1 §17.2.1's
+   anonymous one, whose initial properties leave table_width.h's pair as it is; and its ask. */
+IntrinsicInlineSizes intrinsic_table_inline_sizes(TableRef table);
+bool intrinsic_table_inline_sizes_ask(TableRef table);
 
 /* The max-content inline size of supplied label characters set in `el`'s box on one line: CSS 2.2 §9.4.2's line
    box over one anonymous inline of `len` UTF-8 bytes at `text`, borrowed for the life of the current job, which

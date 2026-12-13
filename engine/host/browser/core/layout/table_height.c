@@ -52,7 +52,6 @@ static void th_cell_vertical_edges_pair(lxb_dom_element_t *cell, CssPx *top, Css
     static const char *const BORDERS[2] = { "border-top-width", "border-bottom-width" };
     CssPx side[2];
     TableCollapsedEdges charge;
-    lxb_dom_element_t *table;
     bool collapsing;
     char nbuf[160];
     int i;
@@ -66,8 +65,7 @@ static void th_cell_vertical_edges_pair(lxb_dom_element_t *cell, CssPx *top, Css
            "coincide with the border edges of cells\" no longer places the row where this component puts it");
     /* `border-collapse` applies to "'table' and 'inline-table' elements", so the table's model covers both
        sides. */
-    table = table_ref_element(table_box_table_of(cell));
-    collapsing = table_border_collapse_selected(table);
+    collapsing = table_border_collapse_selected(table_box_table_of(cell));
     charge.top = css_px(0.0);
     charge.right = css_px(0.0);
     charge.bottom = css_px(0.0);
@@ -260,8 +258,9 @@ static CssPx th_declared_term(lxb_dom_element_t *el)
    The behaves-as-auto test above and the definiteness of that basis are complementary by construction (on
    §10.1's second case the definiteness gate is that predicate; elsewhere one tag decides both), so the assert
    below is a two-sided check. */
-static bool th_declared_minimum(lxb_dom_element_t *table, CssPx *out)
+static bool th_declared_minimum(TableRef ref, CssPx *out)
 {
+    lxb_dom_element_t *table = ref.element;
     CssLength h;
     /* Initialised so the release arm under the assert is defined: a zero basis resolves to zero, which
        §17.5.3 reads like `auto` (the row sum is never negative). */
@@ -270,7 +269,8 @@ static bool th_declared_minimum(lxb_dom_element_t *table, CssPx *out)
     char nbuf[160];
 
     *out = css_px(0.0);
-    if (used_value_height_behaves_as_auto(table)) return false;
+    /* An anonymous table's `height` is the initial `auto`. */
+    if (table == NULL || used_value_height_behaves_as_auto(table)) return false;
     h = css_computed_length(table, "height");
     if (h.kind == CSS_LENGTH_ABSOLUTE) {
         *out = css_px_max(h.px, css_px(0.0));
@@ -297,13 +297,14 @@ static bool th_declared_minimum(lxb_dom_element_t *table, CssPx *out)
     return true;
 }
 
-bool table_heights_ask(lxb_dom_element_t *table, const TableGrid *grid)
+bool table_heights_ask(TableRef table, const TableGrid *grid)
 {
     ThRowCell *bucket;
     size_t r, i, n;
     bool ready = true;
 
-    DCHECK(table != NULL && grid != NULL, "CSS 2.1 §17.5.3's inputs were asked with no table or no grid");
+    DCHECK(grid != NULL && table_ref_same(grid->table, table),
+           "CSS 2.1 §17.5.3's inputs were asked with no grid or another table's");
     if (grid->ncells == 0) return true;
     bucket = lexbor_calloc(grid->ncells, sizeof(*bucket));
     CHECK(bucket != NULL, "out of memory collecting a row's cells for CSS 2.1 §17.5.3");
@@ -340,27 +341,27 @@ bool table_heights_ask(lxb_dom_element_t *table, const TableGrid *grid)
     return ready;
 }
 
-static void th_heights(lxb_dom_element_t *table, const TableGrid *grid, bool assigned, TableUsedHeights *out)
+static void th_heights(TableRef table, const TableGrid *grid, bool assigned, TableUsedHeights *out)
 {
     CssBorderSpacing spacing;
     TableBoxRow *rows = NULL;
     ThRowCell *bucket = NULL;
     CssPx used_spacing, declared = css_px(0.0), sum, check_sum, slack;
-    CssDisplay display;
     bool is_table_box, has_declared, collapsing;
     size_t nrows, r, i;
     char nbuf[160];
 
-    DCHECK(table != NULL && grid != NULL && out != NULL,
-           "CSS 2.1 §17.5.3's table height was asked for with no element, no grid or nowhere to put it. The "
+    DCHECK(grid != NULL && out != NULL && table_ref_same(grid->table, table),
+           "CSS 2.1 §17.5.3's table height was asked for with no grid, another table's, or nowhere to put it. The "
            "grid is the OPERAND every row below is stated over, and nothing before core/layout/table_grid.h "
            "says which cells are anchored in which row or how many rows each covers");
     DCHECK(grid->cells != NULL || grid->ncells == 0,
            "CSS 2.1 §17.5.3 was handed a grid with no cell array and a non-zero cell count — `table_grid_build` "
            "stores NULL only for a table whose rows generate no cell, so the two have been carried apart since "
            "it answered");
-    display = css_computed_display(table);
-    is_table_box = table_box_kind_generates_table_box(table_box_kind(display));
+    /* §17.2.1's third stage generates a table box. */
+    is_table_box = table.element == NULL ||
+                   table_box_kind_generates_table_box(table_box_kind(css_computed_display(table.element)));
     if (!is_table_box)
         DFAILF("%s: CSS 2.1 §17.5.3 Table height algorithms is stated over a TABLE box — \"The height of a "
                "table is given by the 'height' property for the 'table' or 'inline-table' element\" — and this "
@@ -373,19 +374,19 @@ static void th_heights(lxb_dom_element_t *table, const TableGrid *grid, bool ass
                "renders it as a normal block box in the WRAPPER, so §10.6.3 owns its height. ROUTE the caller "
                "to the table box above this one (core/layout/table_box.h's `table_box_table_of`) and ask it "
                "for the rows the caller wants",
-               box_subject(table, nbuf, sizeof nbuf));
+               table_ref_subject(table, nbuf, sizeof nbuf));
     /* §17.6's model, asked once for the spacing; each cell's edges ask the same table in
        `th_cell_vertical_edges_pair`. */
     collapsing = table_border_collapse_selected(table);
     /* §17.6.1's `Computed value: two absolute lengths`, answered whole by core/css/css_computed_value.h. Only
        the vertical half is a height term; the horizontal half is CSS 2.1 §17.5.2 Table width algorithms: the
        'table-layout' property's. */
-    spacing = css_computed_border_spacing(table);
+    spacing = css_computed_border_spacing(table_ref_inherited_style(table));
     DCHECK(spacing.vertical.px >= 0.0,
            "CSS 2.1 §17.6.1 The separated borders model states \"Lengths may not be negative\" of "
            "`border-spacing`, and core/css/css_computed_value.c asserts that where it computes the pair — so a "
            "negative reaching here is arithmetic that lost a sign rather than a document");
-    nrows = table_box_rows(table_ref_of_element(table), &rows);
+    nrows = table_box_rows(table, &rows);
     DCHECK(nrows == grid->nrows,
            "CSS 2.1 §17.5 Visual layout of table contents' rule 1 makes the grid's row count the table's own "
            "row count — \"the table occupies exactly as many grid rows as there are row elements\" — and "
@@ -522,7 +523,7 @@ static void th_heights(lxb_dom_element_t *table, const TableGrid *grid, bool ass
 #endif
     /* css-tables-3 §3.10.1 "Computing the table height": a height a flex or grid container assigns the table
        box is its minimum as a declared one is, distributed to the rows. */
-    has_declared = (assigned && used_value_table_item_size(table, true, &declared)) ||
+    has_declared = (assigned && used_value_table_ref_item_size(table, true, &declared)) ||
                    th_declared_minimum(table, &declared);
     /* The `auto` height is the sum and any other value "is treated as a minimum height", so the greater of
        the two, and a surplus is distributed to the rows (core/layout/table_height_distribution.h). */
@@ -562,12 +563,12 @@ static void th_heights(lxb_dom_element_t *table, const TableGrid *grid, bool ass
            "non-negative spacing counted a non-negative number of times, or a declared length floored at zero");
 }
 
-void table_heights(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHeights *out)
+void table_heights(TableRef table, const TableGrid *grid, TableUsedHeights *out)
 {
     th_heights(table, grid, true, out);
 }
 
-void table_heights_unassigned(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHeights *out)
+void table_heights_unassigned(TableRef table, const TableGrid *grid, TableUsedHeights *out)
 {
     th_heights(table, grid, false, out);
 }

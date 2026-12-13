@@ -111,6 +111,7 @@
 #include "core/css/css_display.h"
 #include "core/css/css_length.h"
 #include "core/layout/box_tree.h"
+#include "core/layout/table_box.h"
 
 /* CSS 2.1 §9.2.1's BLOCK CONTAINER BOX, decided from a computed `display` and from nothing else — the box
    §9.4.1's formatting context is stated over, and the box §10.1's second case looks for when it walks for a
@@ -523,6 +524,11 @@ CssPx block_flow_table_box_top(lxb_dom_element_t *table);
 /* The same offset asked without a drive of its own: false ("not yet") when the wrapper walk deferred a
    question, with `*out` unwritten. */
 bool block_flow_table_box_top_ask(lxb_dom_element_t *table, CssPx *out);
+
+/* Where CSS 2.1 §17.2.1's anonymous table `table`'s wrapper box stands on its container's stack: the distance
+   from the container's top content edge to its top border edge, which is the table box's while no caption is
+   above it. False ("not yet") when the container's walk was deferred. */
+bool block_flow_anon_table_top_ask(TableRef table, CssPx *out);
 
 /* The height of `table`'s table wrapper box: its stack of top captions, table box and bottom captions (CSS 2.1
    §17.4, §17.4.1), whose margins stay inside it because the wrapper establishes a block formatting context.

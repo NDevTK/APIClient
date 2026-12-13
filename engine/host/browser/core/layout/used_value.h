@@ -106,6 +106,7 @@
 #include "core/css/css_length.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/static_position.h"
+#include "core/layout/table_box.h"
 
 /* The used value of `name` on `el`, in CSS pixels. `name` is one of the physical box-model lengths CSSOM §9
    routes here (the four margins, the four paddings, `width`, `height`), and the caller has established §9's
@@ -142,6 +143,11 @@ CssPx used_value_border_edge_px(lxb_dom_element_t *el, bool vertical);
 /* The entry above asked under a step machine's resting drive, as `used_value_padding_edge_ask` asks its own:
    false ("not yet") with `*out` unwritten when an operand was deferred. */
 bool used_value_border_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
+
+/* Table box `table`'s border-box extent on one axis, asked as used_value_border_edge_ask asks an element's
+   (whose answer an element's is). An anonymous table's padding and border are the initial zeroes, or under CSS
+   2.1 §17.6.2 the half-borders table_border_collapse.h answers, around §17.5.2's width or §17.5.3's height. */
+bool used_value_table_border_box_ask(TableRef table, bool vertical, CssPx *out);
 
 /* `used_value_px` asked under a step machine's resting drive, as `used_value_padding_edge_ask` asks its own:
    false ("not yet") with `*out` unwritten when an operand was deferred. */
@@ -268,6 +274,8 @@ CssPx used_value_block_level_content_px(lxb_dom_element_t *el, bool vertical);
    is the table's own (a declared size, or a grid axis that fits its content). `table` must generate a table
    wrapper box (asserted). css-tables-3 §3.9.1 and §3.10.1 take it as the size assigned to the table. */
 bool used_value_table_item_size(lxb_dom_element_t *table, bool vertical, CssPx *content);
+/* The same answer for table box `table`, an element's or CSS 2.1 §17.2.1's anonymous one. */
+bool used_value_table_ref_item_size(TableRef table, bool vertical, CssPx *content);
 
 /* The content extent css-tables-3 §3.9.1 "Computing the table width" or §3.10.1 "Computing the table height"
    gives table element `el` with no size assigned to it: what a container measures its table item by. */

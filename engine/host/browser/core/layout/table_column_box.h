@@ -20,6 +20,8 @@
 
 #include <lexbor/dom/dom.h>
 
+#include "core/layout/table_box.h"
+
 /* The two boxes occupying one grid column. Either may be NULL, which positively states that no box of that
    kind occupies it. They are answered together because rule 4 makes `column_group` the group `column` sits in
    whenever both are present. */
@@ -43,7 +45,7 @@ typedef struct {
 /* Builds `table`'s mapping over a grid of `ngrid` columns (core/layout/table_grid.h's `ncols`). The caller
    releases the result with `table_column_boxes_release`. A table with neither columns nor column boxes
    (`<table></table>`) answers `ncols` and `noccupied` zero and `cols` NULL. */
-void table_column_boxes_build(lxb_dom_element_t *table, size_t ngrid, TableColumnBoxMap *out);
+void table_column_boxes_build(TableRef table, size_t ngrid, TableColumnBoxMap *out);
 
 /* Releases what `table_column_boxes_build` stored. A zero-entry map holds NULL and is accepted. */
 void table_column_boxes_release(TableColumnBoxMap *map);

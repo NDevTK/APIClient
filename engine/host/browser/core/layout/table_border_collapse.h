@@ -42,12 +42,13 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
+#include "core/layout/table_box.h"
 
 /* §17.6's `border-collapse` read as the model it selects: "The value 'separate' selects the separated borders
    border model. The value 'collapse' selects the collapsing borders model." A third keyword crashes; the
    grammar is keyword-only and computed as specified. Asked of the table: the property applies to "'table' and
-   'inline-table' elements". */
-bool table_border_collapse_selected(lxb_dom_element_t *table);
+   'inline-table' elements", and is inherited, so an anonymous table's is its container's. */
+bool table_border_collapse_selected(TableRef table);
 
 /* Four border widths in CSS pixels, in CSS's four-side order. */
 typedef struct {
@@ -78,6 +79,6 @@ TableCollapsedEdges table_collapsed_cell_edges(lxb_dom_element_t *cell);
    A table with no rows or no columns answers four zeroes (no cells at an edge). With no padding in this model
    ("a table does not have padding (but does have margins)"), these four are the whole surround. A route, as
    above. */
-TableCollapsedEdges table_collapsed_table_edges(lxb_dom_element_t *table);
+TableCollapsedEdges table_collapsed_table_edges(TableRef table);
 
 #endif

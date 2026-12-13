@@ -99,16 +99,15 @@ static void tcb_occupy(TableColumnBoxMap *map, size_t *x, size_t span,
     *x += span;
 }
 
-void table_column_boxes_build(lxb_dom_element_t *table, size_t ngrid, TableColumnBoxMap *out)
+void table_column_boxes_build(TableRef table, size_t ngrid, TableColumnBoxMap *out)
 {
     /* Every member below is a node: a table and a column group are not list items (css-display-3 §2.3
        "Generating Marker Boxes: the list-item keyword" pairs `list-item` with `flow` or `flow-root`). */
     BoxTreeChild tc;
     size_t occupied = 0, x = 0;
 
-    DCHECK(table != NULL && out != NULL,
-           "CSS 2.1 §17.5's column and column-group boxes were asked for of no element, or with nowhere to put "
-           "the mapping");
+    DCHECK(out != NULL,
+           "CSS 2.1 §17.5's column and column-group boxes were asked for with nowhere to put the mapping");
     out->cols = NULL;
     out->ncols = 0;
     out->noccupied = 0;
@@ -116,7 +115,7 @@ void table_column_boxes_build(lxb_dom_element_t *table, size_t ngrid, TableColum
     /* ---- Pass one: how many grid columns the boxes occupy ------------------------------------------------
        The array cannot be sized until `noccupied` is known, so the child list is walked twice; both passes take
        the identical branch on it, so the spans are re-read rather than stashed. */
-    for (tc = box_tree_first_child(table); box_tree_child_exists(tc); tc = box_tree_next_sibling(table, tc)) {
+    for (tc = table_ref_first_child(table); box_tree_child_exists(tc); tc = table_ref_next_sibling(table, tc)) {
         lxb_dom_node_t *c = box_tree_child_node(tc);
         lxb_dom_element_t *el;
         TableBoxKind kind;
@@ -151,7 +150,7 @@ void table_column_boxes_build(lxb_dom_element_t *table, size_t ngrid, TableColum
           "being laid out");
 
     /* ---- Pass two: which boxes occupy which columns ------------------------------------------------------ */
-    for (tc = box_tree_first_child(table); box_tree_child_exists(tc); tc = box_tree_next_sibling(table, tc)) {
+    for (tc = table_ref_first_child(table); box_tree_child_exists(tc); tc = table_ref_next_sibling(table, tc)) {
         lxb_dom_node_t *c = box_tree_child_node(tc);
         lxb_dom_element_t *el;
         TableBoxKind kind;

@@ -47,7 +47,7 @@ CssPx table_cell_border_edges(lxb_dom_element_t *cell)
     static const char *const PADDINGS[2] = { "padding-left", "padding-right" };
     static const char *const BORDERS[2] = { "border-left-width", "border-right-width" };
     CssPx edges = css_px(0.0);
-    lxb_dom_element_t *table;
+    TableRef table;
     bool collapsing;
     char nbuf[160];
     int i;
@@ -61,7 +61,7 @@ CssPx table_cell_border_edges(lxb_dom_element_t *cell)
            "adding and every column the box occupies is reported narrower than its content");
     /* §17.6's `border-collapse` applies to "'table' and 'inline-table' elements", so the model is the
        table's and one ask covers both sides. */
-    table = table_ref_element(table_box_table_of(cell));
+    table = table_box_table_of(cell);
     collapsing = table_border_collapse_selected(table);
     for (i = 0; i < 2; i++) {
         CssLength pad = css_computed_length(cell, PADDINGS[i]);
@@ -314,15 +314,15 @@ static void tcw_require_columns_within_grid(const TableColumnBoxMap *map, size_t
     }
 }
 
-size_t table_column_widths(lxb_dom_element_t *table, const TableGrid *grid, TableColumnWidth **out)
+size_t table_column_widths(TableRef table, const TableGrid *grid, TableColumnWidth **out)
 {
     TableColumnWidth *cols;
     TableColumnBoxMap boxes;
     size_t i, k;
 
-    DCHECK(table != NULL, "CSS 2.1 §17.5.2.2's column widths were asked for of no element");
-    DCHECK(grid != NULL && out != NULL,
-           "CSS 2.1 §17.5.2.2's column widths were asked for with no grid or nowhere to put them. The grid is "
+    DCHECK(grid != NULL && out != NULL && table_ref_same(grid->table, table),
+           "CSS 2.1 §17.5.2.2's column widths were asked for with no grid, another table's, or nowhere to put "
+           "them. The grid is "
            "the OPERAND the section is stated over — a column's width is taken across the cells that occupy "
            "it, and nothing before core/layout/table_grid.h says which those are");
     DCHECK(grid->cells != NULL || grid->ncells == 0,

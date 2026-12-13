@@ -1646,7 +1646,7 @@ static bool bf_anon_table_box_ask(lxb_dom_element_t *el, TableRef t, BfBox *b)
         DFAILF("%s: an anonymous table follows a float in its block formatting context. BUILD its placement "
                "beside the floats over a TableRef, as bf_avoidance_ask places a table element's",
                box_subject_node(t.first, nbuf, sizeof nbuf));
-    if (!used_value_border_edge_ask(table_ref_element(t), true, &h)) return false;
+    if (!used_value_table_border_box_ask(t, true, &h)) return false;
     b->top = bf_run_of(css_px(0.0));
     b->bottom = bf_run_of(css_px(0.0));
     b->collapse_through = false;
@@ -3959,6 +3959,23 @@ bool block_flow_table_box_top_ask(lxb_dom_element_t *table, CssPx *out)
         if (!bf_walk(table, BF_BASELINE_NONE, &w)) return false;
         if (!flow_placement_table_box_peek(table, &top))
             DFAILF("%s: the table wrapper's stack never placed its table box", box_subject(table, nbuf, sizeof nbuf));
+    }
+    *out = top;
+    return true;
+}
+
+bool block_flow_anon_table_top_ask(TableRef table, CssPx *out)
+{
+    CssPx top = css_px(0.0);
+    char nbuf[160];
+    BfBox w;
+
+    DCHECK(table.element == NULL && out != NULL,
+           "an anonymous table's place was asked of a table an element generates, or with nowhere to put it");
+    if (!flow_placement_anon_table_peek(table, &top)) {
+        if (!bf_walk(table.container, BF_BASELINE_NONE, &w)) return false;
+        if (!flow_placement_anon_table_peek(table, &top))
+            DFAILF("%s: its container's stack never placed it", table_ref_subject(table, nbuf, sizeof nbuf));
     }
     *out = top;
     return true;

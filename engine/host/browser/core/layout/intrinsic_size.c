@@ -26,6 +26,7 @@
 #include "core/layout/layout_theme.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_width.h"
@@ -1458,22 +1459,37 @@ static bool is_float_in_run(lxb_dom_element_t *f, lxb_dom_node_t *prev, lxb_dom_
    below it. Min-content is a maximum over all of them. A float
    in a run with inline content is the run walk's (`IsFloats`). Anonymous boxes have zero edges ("the margins
    will be 0") and `el`'s style. */
-/* Whether block-level box `brk` of a stack (block_flow.h's position node) is CSS 2.1 §17.2.1's anonymous table,
-   whose contribution is not built: a DFAIL naming it, whose release arm contributes nothing. */
-static bool is_unbuilt_anon_table(lxb_dom_node_t *brk)
+/* The anonymous table block-level box `brk` of `el`'s stack (block_flow.h's position node) opens, or false
+   where `brk` is an element's box. */
+static bool is_anon_table_at(lxb_dom_element_t *el, lxb_dom_node_t *brk, TableRef *out)
 {
-    char nbuf[160];
+    BoxTreeChild m = box_tree_member_at(brk);
 
-    if (!box_tree_child_is_table(box_tree_member_at(brk))) return false;
-    DFAILF("%s: an anonymous table's intrinsic contribution to its container. BUILD table_intrinsic_inline_sizes "
-           "over a TableRef (css-tables-3 §3.9.1 \"Computing the table width\")",
-           box_subject_node(brk, nbuf, sizeof nbuf));
-    (void) nbuf;
+    if (!box_tree_child_is_table(m)) return false;
+    *out = table_ref_of_member(el, m);
     return true;
+}
+
+/* An anonymous table's contribution to its container (css-sizing-3 §2.2 "Intrinsic Size Contributions"): its
+   wrapper's margins are zero, and its table box's padding and border are the initial zeroes, or under CSS 2.1
+   §17.6.2 the two half-borders that model gives it. */
+static IntrinsicInlineSizes is_anon_table_contribution(TableRef table)
+{
+    IntrinsicInlineSizes out = intrinsic_table_inline_sizes(table);
+
+    if (table_border_collapse_selected(table)) {
+        TableCollapsedEdges e = table_collapsed_table_edges(table);
+        CssPx edges = css_px_add(e.left, e.right);
+
+        out.min_content = css_px_add(out.min_content, edges);
+        out.max_content = css_px_add(out.max_content, edges);
+    }
+    return out;
 }
 
 static IntrinsicInlineSizes is_block_context(lxb_dom_element_t *el)
 {
+    TableRef anon;
     lxb_dom_node_t *prev = NULL;
     lxb_dom_element_t **fv = NULL;
     size_t fn = 0, i;
@@ -1513,7 +1529,13 @@ static IntrinsicInlineSizes is_block_context(lxb_dom_element_t *el)
             left = right = css_px(0.0);
         }
         if (brk == NULL) break;
-        if (!is_unbuilt_anon_table(brk)) {
+        if (is_anon_table_at(el, brk, &anon)) {
+            /* A table avoids the floats beside it (CSS 2.2 §9.5), and its `clear` is the initial `none`. */
+            one = is_anon_table_contribution(anon);
+            out.min_content = css_px_max(out.min_content, one.min_content);
+            out.max_content = css_px_max(out.max_content, css_px_add(one.max_content, css_px_add(left, right)));
+            left = right = css_px(0.0);
+        } else {
             lxb_dom_element_t *ch = lxb_dom_interface_element(brk);
 
             if (block_flow_clear_sides(ch, &cl, &cr)) {
@@ -1676,13 +1698,13 @@ static IntrinsicInlineSizes is_replaced_sizes(lxb_dom_element_t *el, const Repla
 /* CSS 2.1 §17.5.2 Table width algorithms: the 'table-layout' property's box, sized by its own module over the
    same grid core/layout/used_value.c's `uv_table_used_width` uses. The grid is built per call (per-flow
    state solver/dom_cow.h does not swap). */
-static IntrinsicInlineSizes is_table_sizes(lxb_dom_element_t *el)
+static IntrinsicInlineSizes is_table_sizes(TableRef table)
 {
     TableGrid grid;
     IntrinsicInlineSizes out;
 
-    table_grid_build(table_ref_of_element(el), &grid);
-    out = table_intrinsic_inline_sizes(el, &grid);
+    table_grid_build(table, &grid);
+    out = table_intrinsic_inline_sizes(table, &grid);
     table_grid_release(&grid);
     return out;
 }
@@ -1691,6 +1713,8 @@ static IntrinsicInlineSizes is_table_sizes(lxb_dom_element_t *el)
    each block-level child's own sizes, its place held from one ask to the next. */
 static bool is_block_context_steps(lxb_dom_element_t *el, IsHeld *h)
 {
+    TableRef anon;
+
     /* The floats `is_block_context` reads, gathered and measured first. */
     {
         lxb_dom_element_t **fv;
@@ -1714,7 +1738,9 @@ static bool is_block_context_steps(lxb_dom_element_t *el, IsHeld *h)
         run.end = brk;
         if (block_flow_run_generates_box(el, run) && !intrinsic_inline_run_sizes_ask(el, run)) return false;
         if (brk == NULL) return true;
-        if (!is_unbuilt_anon_table(brk) && !intrinsic_inline_sizes_ask(lxb_dom_interface_element(brk))) return false;
+        if (is_anon_table_at(el, brk, &anon) ? !intrinsic_table_inline_sizes_ask(anon)
+                                              : !intrinsic_inline_sizes_ask(lxb_dom_interface_element(brk)))
+            return false;
         h->prev = brk;
         layout_job_line_items_spend(1);
     }
@@ -1741,7 +1767,7 @@ static bool is_block_context_ask(lxb_dom_element_t *el)
    step that begins the ask, over every row of the table. Next: §17.5's grid built as a held walk over
    core/layout/table_box.h's rows. How its absence shows: a REST_UNIT_LAYOUT_DESCENDANTS overrun whose samples
    sit under `table_grid_build` reached from `is_table_ask`. */
-static bool is_table_steps(lxb_dom_element_t *el, IsHeld *h)
+static bool is_table_steps(TableRef table, IsHeld *h)
 {
     IsTable *t;
 
@@ -1749,8 +1775,8 @@ static bool is_table_steps(lxb_dom_element_t *el, IsHeld *h)
         if (!layout_job_line_items_left()) return false;
         h->table = lexbor_calloc(1, sizeof *h->table);
         CHECK(h->table != NULL, "out of memory holding one table's grid for its intrinsic inline sizes");
-        table_grid_build(table_ref_of_element(el), &h->table->grid);
-        h->table->ncaptions = table_box_captions(table_ref_of_element(el), &h->table->captions);
+        table_grid_build(table, &h->table->grid);
+        h->table->ncaptions = table_box_captions(table, &h->table->captions);
         DCHECK(h->table->captions != NULL || h->table->ncaptions == 0,
                "CSS 2.1 §17.4's caption boxes came back as a non-zero count with no array");
         layout_job_line_items_spend(h->table->grid.ncells + h->table->ncaptions + 1);
@@ -1770,18 +1796,31 @@ static bool is_table_steps(lxb_dom_element_t *el, IsHeld *h)
     return true;
 }
 
-static bool is_table_ask(lxb_dom_element_t *el)
+/* A table's entry is keyed by its element, or by an anonymous table's container and its run's first part. */
+static bool is_table_ask(TableRef table)
 {
-    BlockFlowRun none;
+    BlockFlowRun key;
     IsHeld *h;
     uint64_t at;
 
-    none.after = NULL;
-    none.end = NULL;
-    h = is_held_of(el, IS_ENTRY_TABLE, none);
+    key.after = table.element != NULL ? NULL : table.first;
+    key.end = NULL;
+    h = is_held_of(table.element != NULL ? table.element : table.container, IS_ENTRY_TABLE, key);
     if (h->answered) return true;
     at = layout_job_context_taints();
-    return is_activation_end(h, at, is_table_steps(el, h));
+    return is_activation_end(h, at, is_table_steps(table, h));
+}
+
+IntrinsicInlineSizes intrinsic_table_inline_sizes(TableRef table)
+{
+    if (table.element != NULL) return intrinsic_inline_sizes(table.element);
+    return is_table_sizes(table);
+}
+
+bool intrinsic_table_inline_sizes_ask(TableRef table)
+{
+    if (table.element != NULL) return intrinsic_inline_sizes_ask(table.element);
+    return is_table_ask(table);
 }
 
 /* css-contain-2 §3.2 "Inline-Size Containment" (and §3.1, which implies it): "the inline-axis intrinsic sizes of
@@ -1826,7 +1865,7 @@ bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
     if (is_contained_as_empty(el, &empty)) return true;
     d = css_computed_display(el);
     if (flex_item_display_is_flex_container(d)) return flex_intrinsic_inline_sizes_ask(el);
-    if (table_box_kind_generates_table_box(table_box_kind(d))) return is_table_ask(el);
+    if (table_box_kind_generates_table_box(table_box_kind(d))) return is_table_ask(table_ref_of_element(el));
     if (css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID)) {
         CssPx min_content, max_content;
 
@@ -1874,7 +1913,7 @@ IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
         if (flex) return flex_intrinsic_inline_sizes(el);
         /* CSS 2.1 §17.2 The CSS table model's `table` and `inline-table`: §17.5.2.2 Automatic table layout's pair
            in the same box; one arm because only §17.4's wrapper (the caller's question) tells them apart. */
-        if (table) return is_table_sizes(el);
+        if (table) return is_table_sizes(table_ref_of_element(el));
         /* css-grid-1 §5.2 "Sizing Grid Containers": "The max-content size (min-content size) of a grid container
            is the sum of the grid container's track sizes (including gutters) in the appropriate axis, when the
            grid is sized under a max-content constraint (min-content constraint)." */
