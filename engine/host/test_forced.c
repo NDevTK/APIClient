@@ -33234,10 +33234,16 @@ TF_UNIT void probes_formcontrols(const char *js, Probe *tab, int *n) {
              "drops a 30px line height to `normal` where `height` holds a percentage, and keeps it for `auto` and "
              "an intrinsic keyword (core/layout/layout_text_control.c)");
     fold_row(&mg_tt, &mg_why, !!strstr(js, "\"/api/formcontrols\""), "NOT REACHED: no /api/formcontrols record");
-    fold_row(&mg_tt, &mg_why, param_value_is(js, "/api/formcontrols", "g",
-                                             "80x16@1.1875/18,160x16@1.1875/18,120x24@2.796875/28"),
-             "a meter or a progress is not Chrome 155's box: html.css's inline-block of 1em by 5em or 10em, "
-             "border-box, lowered by 0.2em (core/css/css_style_declaration.c's cssd_ua_form_control)");
+    {
+        static const char MG_CHROME[] = "80x16@1.1875/18,160x16@1.1875/18,120x24@2.796875/28";
+        static char mg_seen[400], mg_text[600];
+
+        param_values_other(js, "/api/formcontrols", "g", MG_CHROME, mg_seen, sizeof mg_seen);
+        snprintf(mg_text, sizeof mg_text, "a meter or a progress is not Chrome 155's box (%s): html.css's "
+                 "inline-block of 1em by 5em or 10em, border-box, lowered by 0.2em "
+                 "(core/css/css_style_declaration.c's cssd_ua_form_control); this run gave %s", MG_CHROME, mg_seen);
+        fold_row(&mg_tt, &mg_why, param_value_is(js, "/api/formcontrols", "g", MG_CHROME), mg_text);
+    }
     fold_row(&bw_tt, &bw_why, !!strstr(js, "\"/api/formcontrols\""), "NOT REACHED: no /api/formcontrols record");
     fold_row(&bw_tt, &bw_why, param_value_is(js, "/api/formcontrols", "b", "64.17x21"),
              "a default button is not Chrome 155's 64.171875x21: its label's shrink-to-fit width in 13.333333px "
