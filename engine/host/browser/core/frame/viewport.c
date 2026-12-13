@@ -210,28 +210,34 @@ bool viewport_canvas_region(JSContext *ctx, CssPx out[4])
    algorithm asks about the OUTPUT DEVICE, which exists whether or not this document is on it. One condition
    for both would either crash for a border width on a DOMParser element or wave through a length derived from
    a rectangle that does not exist. */
-static const struct { const char *member; bool presented; } VIEWPORT_FACT[CSS_ENV_FACT_COUNT] = {
-    [CSS_ENV_ICB_WIDTH]          = { "initialContainingBlock.width",  true  },
-    [CSS_ENV_ICB_HEIGHT]         = { "initialContainingBlock.height", true  },
+/* THE THIRD COLUMN IS A SECOND QUESTION OVER THE SAME FACT: whether the fact is a function of the display reading
+   the client window shows (viewport_display_call), which a person's resize moves, so its source key holds the
+   reading (viewport_src_key). The rectangles and the output device's pixel ratio are; the default font sizes
+   are the reader's preference and the font metrics the installed face's, in CSS pixels, and no act a person
+   performs changes either (no act kind zooms, and a move to another display changes the device pixel ratio,
+   not a CSS-pixel font length). */
+static const struct { const char *member; bool presented, display; } VIEWPORT_FACT[CSS_ENV_FACT_COUNT] = {
+    [CSS_ENV_ICB_WIDTH]          = { "initialContainingBlock.width",  true, true },
+    [CSS_ENV_ICB_HEIGHT]         = { "initialContainingBlock.height", true, true },
     /* css-values-4 §6.1.2.1 "The Large, Small, and Dynamic Viewport Sizes"' other two sizes. `presented` is
        TRUE for the same reason it is true two rows up and false three rows down: these are RECTANGLES A
        NAVIGABLE PRESENTS, so a document that is not fully active has none of them either — a viewport sized
        assuming a UA interface expanded is still a viewport, and there is not one here. The LARGE size has no
        row because §6.1.2.1 gives it to the default family as well, so it IS the pair above. */
-    [CSS_ENV_SMALL_VIEWPORT_WIDTH]    = { "smallViewportSize.width",   true  },
-    [CSS_ENV_SMALL_VIEWPORT_HEIGHT]   = { "smallViewportSize.height",  true  },
-    [CSS_ENV_DYNAMIC_VIEWPORT_WIDTH]  = { "dynamicViewportSize.width",  true },
-    [CSS_ENV_DYNAMIC_VIEWPORT_HEIGHT] = { "dynamicViewportSize.height", true },
-    [CSS_ENV_DEVICE_PIXEL_RATIO] = { "devicePixelRatio",              false },
+    [CSS_ENV_SMALL_VIEWPORT_WIDTH]    = { "smallViewportSize.width",   true, true },
+    [CSS_ENV_SMALL_VIEWPORT_HEIGHT]   = { "smallViewportSize.height",  true, true },
+    [CSS_ENV_DYNAMIC_VIEWPORT_WIDTH]  = { "dynamicViewportSize.width",  true, true },
+    [CSS_ENV_DYNAMIC_VIEWPORT_HEIGHT] = { "dynamicViewportSize.height", true, true },
+    [CSS_ENV_DEVICE_PIXEL_RATIO] = { "devicePixelRatio",              false, true },
     /* THE NUMBER IS NOT THIS FILE'S — core/css/font_size_functions.h picks css-fonts-4 §2.5's `medium` and says
        why it passes this component's PICKED-rather-than-DERIVED test — and that is what this seam is FOR: its
        contract is WHICH facts a length may be a function of and what each is called, never where the value
        came from. `presented` is FALSE for the same reason it is false one row up: the reader's own default
        text size is a preference the user agent has whether or not this document is on a screen, while the
        INITIAL CONTAINING BLOCK is a rectangle a navigable presents and stops existing when it does not. */
-    [CSS_ENV_DEFAULT_FONT_SIZE]  = { "defaultFontSize",               false },
+    [CSS_ENV_DEFAULT_FONT_SIZE]  = { "defaultFontSize",               false, false },
     /* The fixed-width default beside it, `presented` false for the same reason. */
-    [CSS_ENV_DEFAULT_FIXED_FONT_SIZE] = { "defaultFixedFontSize",     false },
+    [CSS_ENV_DEFAULT_FIXED_FONT_SIZE] = { "defaultFixedFontSize",     false, false },
     /* CSS 2.1 §10.8.1's `A`, read off the picked face by core/css/font_metrics.h, which is where the
        PICKED-rather-than-DERIVED test is argued for it — what the model picked is the FACE and not the
        ratio. It is its own row beside the one above rather than sharing it because the two are
@@ -244,27 +250,35 @@ static const struct { const char *member; bool presented; } VIEWPORT_FACT[CSS_EN
        gives the viewport, whose width and height are also one rectangle and also two facts: what decides it is
        whether a page can read them APART, and `1cap` against `1lh` is exactly that subtraction. */
 #define VIEWPORT_FONT_FACT_NAMES(id, family, full, fact, bytes, index)            \
-    [CSS_ENV_FONT_ASCENT_##id]  = { "fontAscent." fact,  false },    \
-    [CSS_ENV_FONT_DESCENT_##id] = { "fontDescent." fact, false },    \
-    [CSS_ENV_FONT_LINE_GAP_##id] = { "fontLineGap." fact, false },
+    [CSS_ENV_FONT_ASCENT_##id]  = { "fontAscent." fact,  false, false },    \
+    [CSS_ENV_FONT_DESCENT_##id] = { "fontDescent." fact, false, false },    \
+    [CSS_ENV_FONT_LINE_GAP_##id] = { "fontLineGap." fact, false, false },
     INSTALLED_FONT_LIST(VIEWPORT_FONT_FACT_NAMES)
 #undef VIEWPORT_FONT_FACT_NAMES
 };
 
 /* THE SOURCE KEY, SPELLED ONCE — the document is part of it for media_query_list.c's reason (viewport.h), and
    both the member seam and the derived-length seam below compose it from here so a joint identity's members
-   and a member read directly by a page cannot come out under two different names for one fact. */
+   and a member read directly by a page cannot come out under two different names for one fact. A fact the
+   display reading moves (`display`) is also a function of the display reading the client window shows
+   (viewport_display_call), which the person's resize moves, so the reading is part of its key: one identity
+   names one value on a path. A fact the reading does not move keeps a key without it (VIEWPORT_FACT's `display`
+   column says why each is safe). */
 #define VIEWPORT_SRC_MAX 128
 
-static void viewport_src_key(JSContext *ctx, const char *member, char *out, size_t n)
+static void viewport_src_key(JSContext *ctx, const char *member, bool display, char *out, size_t n)
 {
     JSValueConst self = document_window_proxy(ctx);
 
     DCHECK(window_proxy_is(self),
            "a viewport-derived member was read in a realm whose document has no WindowProxy — a viewport "
            "belongs to a navigable, and every Document this agent holds is one's active document");
-    DCHECK(strlen(member) + 24 < n, "a CSSOM VIEW member name longer than any in the IDL");
-    snprintf(out, n, "{viewport#%u}%s", (unsigned)window_proxy_doc(self), member);
+    DCHECK(strlen(member) + 34 < n, "a CSSOM VIEW member name longer than any in the IDL");
+    if (display)
+        snprintf(out, n, "{viewport#%u@%u}%s", (unsigned)window_proxy_doc(self), (unsigned)viewport_display_call(ctx),
+                 member);
+    else
+        snprintf(out, n, "{viewport#%u}%s", (unsigned)window_proxy_doc(self), member);
 }
 
 /* See viewport.h: the one place a length's fact SET becomes a domain a page can fork on. Every fact in the set
@@ -311,7 +325,7 @@ static int viewport_env_members(CssPx len, ViewportEnvMembers *m)
                 "assumptions about UA interfaces — and viewport.h makes a document that is not fully active "
                 "have none of them. So this length was derived from a rectangle that does not exist rather "
                 "than from one whose size is a UA choice", VIEWPORT_FACT[f].member);
-        viewport_src_key(len.realm, VIEWPORT_FACT[f].member, key[n], sizeof key[n]);
+        viewport_src_key(len.realm, VIEWPORT_FACT[f].member, VIEWPORT_FACT[f].display, key[n], sizeof key[n]);
         /* EACH MEMBER'S SHAPE IS ITS OWN HOLE, exactly as it is at the scalar seam above — the joint's display
            form is these joined, so a member that named no hole would leave the composed shape naming one
            fewer than the value depends on. */
@@ -492,7 +506,8 @@ JSValue viewport_env_value(JSContext *ctx, const char *member, unsigned types, J
 {
     char src[VIEWPORT_SRC_MAX], hole[VIEWPORT_SRC_MAX];
 
-    viewport_src_key(ctx, member, src, sizeof src);
+    /* Every member this seam answers measures the display: a viewport, a window, a device's pixels. */
+    viewport_src_key(ctx, member, true, src, sizeof src);
     DCHECK(strlen(member) + 3 <= sizeof hole, "a CSSOM VIEW member name too long to brace");
     snprintf(hole, sizeof hole, "{%s}", member);
     return concolic_source_wrap(ctx, hole, src, types, computed);
