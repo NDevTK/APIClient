@@ -16775,13 +16775,15 @@ TF_UNIT void probes_fetchreply(const char *js, Probe *tab, int *n) {
     fold_row(&body_bytes, &body_bytes_why, !!strstr(js, "\"/api/bodybytes\""),
              "NOT REACHED: there is no /api/bodybytes record at all, so this run did not answer the "
              "statement. That is the SCHEDULE");
-    fold_row(&body_bytes, &body_bytes_why, param_value_only_all(js, "/api/bodybytes", "len", "22"),
-             "§6.4.1 arrayBuffer()'s `byteLength` is not exactly 22 — the record did not carry the reply's "
-             "own length");
-    fold_row(&body_bytes, &body_bytes_why, param_value_only_all(js, "/api/bodybytes", "n", "22"),
-             "§6.4.2 bytes()'s `length` is not exactly 22 — it disagrees with arrayBuffer()'s byteLength on "
-             "the SAME reply, so the two are not two views of one byte sequence");
-    fold_row(&body_bytes, &body_bytes_why, param_value_only_all(js, "/api/bodybytes", "b0", "123"),
+    /* The observed run's records: a forced world in which another script's json() took JSON.parse's throw arm
+       has contradicted the reply's example, so its bytes hold none and its length is the unknown's shape. */
+    fold_row(&body_bytes, &body_bytes_why, param_value_only_observed(js, "/api/bodybytes", "len", "22"),
+             "§6.4.1 arrayBuffer()'s `byteLength` on the observed run is not exactly 22 — the record did not "
+             "carry the reply's own length");
+    fold_row(&body_bytes, &body_bytes_why, param_value_only_observed(js, "/api/bodybytes", "n", "22"),
+             "§6.4.2 bytes()'s `length` on the observed run is not exactly 22 — it disagrees with "
+             "arrayBuffer()'s byteLength on the SAME reply, so the two are not two views of one byte sequence");
+    fold_row(&body_bytes, &body_bytes_why, param_value_only_observed(js, "/api/bodybytes", "b0", "123"),
              "§6.4.2 the first byte is not exactly 123 (`{`) — the two reads agreed on a length and not on "
              "the bytes");
     fold_row(&body_bytes, &body_bytes_why, param_value_only_all(js, "/api/bodybytes", "kind", "truetrue"),
