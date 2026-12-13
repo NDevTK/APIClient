@@ -6,3 +6,6 @@ pub const SELF_SIGNED_LOCAL_NETWORK_INTERSTITIAL: bool = false;
 
 /// kVerifyQWACs: FEATURE_DISABLED_BY_DEFAULT.
 pub const VERIFY_QWACS: bool = false;
+
+/// kVerifyMTCs: FEATURE_DISABLED_BY_DEFAULT.
+pub const VERIFY_MTCS: bool = false;

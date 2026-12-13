@@ -5,17 +5,19 @@
  * - a PEM of the TLS anchors (every `trust_anchors` entry and each `additional_certs` entry with
  *   `tls_trust_anchor: true`), the CA bundle a package's network process is handed while curl sends;
  * - the Rust tables net_stack's verifier compiles in, as Chrome's net/tools/root_store_tool writes
- *   chrome-root-store-inc.cc and chrome-ev-roots-inc.cc from the same files, with every per-anchor field.
+ *   chrome-root-store-inc.cc and chrome-ev-roots-inc.cc from the same files, with every per-anchor field, and
+ *   the test table it writes as chrome-root-store-test-data-inc.cc from test_store.textproto, test_store.certs
+ *   and test_additional.certs, beside copies of those two certificate files, which the unittest also reads.
  *
  *   node engine/chrome_root_store.mjs <out.pem>        writes the PEM and prints the anchor count
- *   node engine/chrome_root_store.mjs --rust <dir>     writes chrome_root_store_inc.rs and chrome_ev_roots_inc.rs
- *   node engine/chrome_root_store.mjs --check <dir>    exits 1 when <dir>'s tables differ from the generated ones
+ *   node engine/chrome_root_store.mjs --rust <dir>     writes the tables and test files into <dir>
+ *   node engine/chrome_root_store.mjs --check <dir>    exits 1 when <dir>'s files differ from the generated ones
  * The tables live in host/net_stack/src/cert, checked in, since a build reaches no network. */
 
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromiumDir, followedChromium } from "./chromium_dir.mjs";
 
@@ -39,8 +41,8 @@ function certificates(text, file) {
 }
 
 /* Protocol Buffers text format (protobuf.dev/reference/protobuf/textformat-spec) as root_store.textproto uses
-   it: `#` comments, `name: scalar`, `name { ... }` or `name: { ... }`, decimal integers, true/false, and
-   double-quoted strings with C escapes. A message is { name: [values] }; every field is kept as a list. */
+   it: `#` comments, `name: scalar`, `name { ... }` or `name: { ... }`, decimal, hex and octal integers,
+   true/false, and double-quoted strings with C escapes. A message is { name: [values] }; every field is kept as a list. */
 function parseTextproto(text) {
   let at = 0;
   const skip = () => {
@@ -84,7 +86,9 @@ function parseTextproto(text) {
         const token = /^[^\s#{}]+/.exec(text.slice(at))[0];
         at += token.length;
         if (token === "true" || token === "false") value = token === "true";
-        else if (/^-?[0-9]+$/.test(token)) value = BigInt(token);
+        else if (/^-?(0|[1-9][0-9]*)$/.test(token)) value = BigInt(token);
+        else if (/^-?0[xX][0-9a-fA-F]+$/.test(token)) value = (token[0] === "-" ? -1n : 1n) * BigInt(token.replace("-", ""));
+        else if (/^-?0[0-7]+$/.test(token)) value = (token[0] === "-" ? -1n : 1n) * BigInt("0o" + token.replace(/^-?0/, ""));
         else fail("a scalar `" + token + "` the root store does not use");
       }
       (fields[name] ??= []).push(value);
@@ -114,10 +118,15 @@ function checkFields(msg, type) {
   for (const k of Object.keys(msg)) if (!KNOWN[type].includes(k)) fail(type + " has field " + k + ", not in root_store.proto");
 }
 
+/* The production store's files and the test store's, as BUILD.gn's gen_root_store_inc and
+   gen_root_store_test_inc pass them to root_store_tool. */
+const STORE = { textproto: "root_store.textproto", certs: "root_store.certs", additional: "additional.certs" };
+const TEST_STORE = { textproto: "test_store.textproto", certs: "test_store.certs", additional: "test_additional.certs" };
+
 /* The fetched store: the parsed RootStore with each anchor's DER in place of its sha256_hex, as
    ReplaceTrustAnchors does, refusing a missing, repeated or unused certificate. */
-function readRootStore(dir) {
-  const store = parseTextproto(readFileSync(join(dir, "root_store.textproto"), "utf8"));
+function readRootStore(dir, files) {
+  const store = parseTextproto(readFileSync(join(dir, files.textproto), "utf8"));
   checkFields(store, "RootStore");
   const replace = (anchors, file) => {
     const certs = certificates(readFileSync(join(dir, file), "utf8"), file);
@@ -133,8 +142,8 @@ function readRootStore(dir) {
     }
     if (certs.size) fail("unused certificate " + [...certs.keys()][0] + " in " + file);
   };
-  replace(store.trust_anchors ?? [], "root_store.certs");
-  replace(store.additional_certs ?? [], "additional.certs");
+  replace(store.trust_anchors ?? [], files.certs);
+  replace(store.additional_certs ?? [], files.additional);
   for (const m of store.mtc_anchors ?? []) {
     checkFields(m, "MtcAnchor");
     for (const c of m.constraints ?? []) checkFields(c, "ConstraintSet");
@@ -144,11 +153,12 @@ function readRootStore(dir) {
   return store;
 }
 
+/* `f` of the fetched directory. */
 function fetched(f) {
   const dir = mkdtempSync(join(tmpdir(), "chrome-root-store-"));
   try {
     chromiumDir(PATH, TREE, dir);
-    return f(readRootStore(dir));
+    return f(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -161,7 +171,7 @@ const tlsAnchors = (store) => [...(store.trust_anchors ?? []).map((a, i) => ({ a
 
 /* The PEM text of the followed Chrome's TLS anchors. */
 export function chromeRootStorePem() {
-  return fetched((store) => tlsAnchors(store).map(({ a }) => a.pem).join(""));
+  return fetched((dir) => tlsAnchors(readRootStore(dir, STORE)).map(({ a }) => a.pem).join(""));
 }
 
 const rustStr = (s) => JSON.stringify(s.toString("utf8"));
@@ -187,14 +197,15 @@ const bytes = (b) => "&[" + [...(b ?? [])].map((x) => "0x" + x.toString(16).padS
 const header = (what) => "// Generated by engine/chrome_root_store.mjs from Chromium " + PATH + " at " +
   followedChromium() + " (tree " + TREE + "), as net/tools/root_store_tool writes " + what + ". Do not edit.\n\n";
 
-/* chrome-root-store-inc.cc as Rust: each referenced certificate's DER as a hex constant, the TLS anchor list,
-   the EUTL list, the MTC anchor list and the version. */
-function rootStoreRust(store) {
+/* chrome-root-store-inc.cc as Rust (or, for the test store, chrome-root-store-test-data-inc.cc): each
+   referenced certificate's DER as a hex constant, the TLS anchor list, the EUTL list, the MTC anchor list and
+   the version, which is version_major's proto3 default, 0, where the textproto has none. */
+function rootStoreRust(store, what) {
   const tls = tlsAnchors(store);
   const eutl = [...(store.trust_anchors ?? []).map((a, i) => ({ a, name: "CHROME_ROOT_CERT_" + i })),
                 ...(store.additional_certs ?? []).map((a, i) => ({ a, name: "ADDITIONAL_CERT_" + i }))]
     .filter(({ a }) => one(a, "eutl") === true);
-  let out = header("chrome-root-store-inc.cc") +
+  let out = header(what) +
     "use crate::base::time::Time;\nuse crate::cert::internal::trust_store_chrome::{\n    ChromeMtcAnchorInfo, " +
     "ChromeRootCertInfo, StaticChromeRootCertConstraints, hex,\n};\n\n";
   const written = new Set();
@@ -219,8 +230,7 @@ function rootStoreRust(store) {
     out += "    ChromeMtcAnchorInfo { log_id: " + bytes(one(m, "log_id")) + ", constraints: " + constraints(m.constraints) +
       ", crs_root_id: " + optional(one(m, "crs_root_id"), String) + " },\n";
   }
-  out += "];\n\n/// kRootStoreVersion.\npub const ROOT_STORE_VERSION: i64 = " +
-    (one(store, "version_major") ?? fail("no version_major")) + ";\n";
+  out += "];\n\n/// kRootStoreVersion.\npub const ROOT_STORE_VERSION: i64 = " + (one(store, "version_major") ?? 0n) + ";\n";
   return out;
 }
 
@@ -240,10 +250,20 @@ function evRootsRust(store) {
   return out + "];\n";
 }
 
-/* The two Rust tables by file name. */
+/* The Rust tables and the test store's certificate files, by path under net_stack's cert directory. */
 export function chromeRootStoreRust() {
-  return fetched((store) => ({ "chrome_root_store_inc.rs": rootStoreRust(store),
-                               "chrome_ev_roots_inc.rs": evRootsRust(store) }));
+  return fetched((dir) => {
+    const store = readRootStore(dir, STORE);
+    if (one(store, "version_major") === undefined) fail("the production store has no version_major");
+    return {
+      "chrome_root_store_inc.rs": rootStoreRust(store, "chrome-root-store-inc.cc"),
+      "chrome_ev_roots_inc.rs": evRootsRust(store),
+      "chrome_root_store_test_data_inc.rs": rootStoreRust(readRootStore(dir, TEST_STORE),
+                                                          "chrome-root-store-test-data-inc.cc"),
+      ["testdata/chrome_root_store/" + TEST_STORE.certs]: readFileSync(join(dir, TEST_STORE.certs), "utf8"),
+      ["testdata/chrome_root_store/" + TEST_STORE.additional]: readFileSync(join(dir, TEST_STORE.additional), "utf8"),
+    };
+  });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -255,8 +275,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else if (process.argv.length === 4 && (mode === "--rust" || mode === "--check")) {
     let differ = 0;
     for (const [name, text] of Object.entries(chromeRootStoreRust())) {
-      if (mode === "--rust") { writeFileSync(join(dir, name), text); console.log("[chrome_root_store] wrote " + join(dir, name)); }
-      else if (readFileSync(join(dir, name), "utf8") !== text) { console.log("[chrome_root_store] " + name + " differs"); differ++; }
+      const to = join(dir, name);
+      if (mode === "--rust") {
+        mkdirSync(dirname(to), { recursive: true });
+        writeFileSync(to, text);
+        console.log("[chrome_root_store] wrote " + to);
+      } else if (!existsSync(to) || readFileSync(to, "utf8") !== text) { console.log("[chrome_root_store] " + name + " differs"); differ++; }
     }
     process.exit(differ ? 1 : 0);
   } else {

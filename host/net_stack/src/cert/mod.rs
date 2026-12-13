@@ -2,8 +2,8 @@
 //! one module per Chromium file and named as it is (docs/net-stack-verify-design.md §3).
 //!
 //! Named residual. Not covered: CertVerifyProc::Verify's hostname check around VerifyInternal, and the
-//! production pieces the verifier is given (the Chrome Root Store, CT, the CRLSet's parse). Next diff:
-//! cert_verify_proc.cc's Verify with VerifyNameMatch, then design steps 5 to 7, each named at its own site.
+//! production pieces the verifier is given beside the Chrome Root Store (CT, the CRLSet's parse). Next diff:
+//! cert_verify_proc.cc's Verify with VerifyNameMatch, then design steps 6 and 7, each named at its own site.
 //! Absence shows as no cert_status or net error computed for any chain outside the verifier's own tests.
 
 pub mod cert_status_flags;
@@ -16,6 +16,9 @@ pub mod cert_verify_result;
 pub mod chrome_ev_roots_inc;
 #[rustfmt::skip]
 pub mod chrome_root_store_inc;
+#[cfg(test)]
+#[rustfmt::skip]
+pub mod chrome_root_store_test_data_inc;
 pub mod crl_set;
 pub mod ct_policy_enforcer;
 pub mod ct_policy_status;

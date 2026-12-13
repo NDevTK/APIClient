@@ -58,7 +58,7 @@ mod path_builder_unittest;
 #[cfg(test)]
 mod path_builder_verify_certificate_chain_unittest;
 #[cfg(test)]
-mod pem;
+pub(crate) mod pem;
 #[cfg(test)]
 pub(crate) mod test_helpers;
 #[cfg(test)]

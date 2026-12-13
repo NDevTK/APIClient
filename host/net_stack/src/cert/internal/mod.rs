@@ -3,3 +3,5 @@
 pub mod revocation_checker;
 pub mod system_trust_store;
 pub mod trust_store_chrome;
+#[cfg(test)]
+mod trust_store_chrome_unittest;

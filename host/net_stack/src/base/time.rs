@@ -13,9 +13,9 @@ impl TimeDelta {
         Self(us)
     }
 
-    /// base::Seconds.
+    /// base::Seconds, which clamps at the representable range.
     pub const fn from_seconds(s: i64) -> Self {
-        Self(s * 1_000_000)
+        Self(s.saturating_mul(1_000_000))
     }
 
     /// base::Days.
