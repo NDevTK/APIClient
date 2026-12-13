@@ -1,7 +1,7 @@
 //! quiche/http2/test_tools/http2_random.cc at 0b2bc13f: the tests' random generator, a ChaCha20 keystream under
 //! a 32-byte key with a zero nonce and a block counter that advances once per draw. A key reproduces its
-//! sequence, so a failure seen with one key can be replayed. RandString, UniformInRange and Skewed are ported
-//! with the first test that draws them.
+//! sequence, so a failure seen with one key can be replayed. UniformInRange and Skewed are ported with the first
+//! test that draws them.
 
 /// RFC 8439 §2.3 The ChaCha20 Block Function, XORed over `buf` from block `counter` on, as BoringSSL's
 /// CRYPTO_chacha_20 (crypto/chacha/chacha.cc at b780f192) does, the counter wrapping to zero past 2^32 - 1.
@@ -125,6 +125,13 @@ impl Http2Random {
 
     pub fn rand32(&mut self) -> u32 {
         self.rand64() as u32
+    }
+
+    /// `length` random bytes.
+    pub fn rand_string(&mut self, length: usize) -> Vec<u8> {
+        let mut result = vec![0u8; length];
+        self.fill_random(&mut result);
+        result
     }
 
     /// `length` characters drawn from `alphabet`.

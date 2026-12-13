@@ -1,11 +1,9 @@
-//! quiche/http2/test_tools/http2_structures_test_util.cc at 0b2bc13f: SerializeStructure and Randomize, which
-//! sets a structure's fields to random values an encoder could write (a 24-bit field has only its low 24 bits
-//! set).
-//!
-//! Named residual. Not covered: ScrubFlagsOfHeader, FrameIsPadded, FrameHasPriority, FrameCanHavePayload and
-//! FrameCanHaveHpackPayload. Next diff: the frame decoder's member, with http2_constants_test_util's
-//! InvalidFlagMaskForFrameType they read. Absence shows as a payload decoder test that cannot compile.
+//! quiche/http2/test_tools/http2_structures_test_util.cc at 0b2bc13f: SerializeStructure; Randomize, which sets
+//! a structure's fields to random values an encoder could write (a 24-bit field has only its low 24 bits set);
+//! and predicates over a frame header's type and flags. FrameHasPriority and FrameCanHavePayload are ported with
+//! their first user.
 
+use super::http2_constants_test_util::invalid_flag_mask_for_frame_type;
 use super::http2_frame_builder::{AppendTo, Http2FrameBuilder};
 use super::http2_random::Http2Random;
 use crate::quiche::http2::core::http2_constants::{
@@ -95,4 +93,27 @@ impl Randomize for Http2PriorityUpdateFields {
     fn randomize(&mut self, rng: &mut Http2Random) {
         self.prioritized_stream_id = rng.rand32() & stream_id_mask();
     }
+}
+
+/// Clears the flags the header's frame type does not define, as the frame decoder does before its payload
+/// decoders see the header.
+pub fn scrub_flags_of_header(header: &mut Http2FrameHeader) {
+    let invalid_mask = invalid_flag_mask_for_frame_type(header.r#type);
+    header.retain_flags(!invalid_mask);
+}
+
+pub fn frame_is_padded(header: &Http2FrameHeader) -> bool {
+    match header.r#type {
+        Http2FrameType::DATA | Http2FrameType::HEADERS | Http2FrameType::PUSH_PROMISE => {
+            header.is_padded()
+        }
+        _ => false,
+    }
+}
+
+pub fn frame_can_have_hpack_payload(header: &Http2FrameHeader) -> bool {
+    matches!(
+        header.r#type,
+        Http2FrameType::HEADERS | Http2FrameType::PUSH_PROMISE | Http2FrameType::CONTINUATION
+    )
 }

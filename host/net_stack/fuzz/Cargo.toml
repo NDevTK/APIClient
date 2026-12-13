@@ -212,3 +212,10 @@ path = "fuzz_targets/http_stream_parser.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "http2_frame_decoder"
+path = "fuzz_targets/http2_frame_decoder.rs"
+test = false
+doc = false
+bench = false
