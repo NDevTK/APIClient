@@ -3844,10 +3844,13 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
                                     k++, UA_DEFAULT[i].value);
     }
     /* The values below are the static tables' too. */
+    /* The initial `inline` is declared only where no UA rule declares `display`: the table, the conditional
+       rules, or the form-control rules (meter and progress, which have no table row). */
+    for (j = 0; j < nform && strcmp(form.d[j].prop, "display") != 0; j++) {}
     if (display != NULL)
         css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, display_important, false, NULL, 0, seq, k++,
                                     display);
-    else if (!table_display)
+    else if (!table_display && j == nform)
         css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "inline");
     if (font_size != NULL) {
         css_cascaded_style_add_held(s, "font-size", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, font_size);
@@ -3860,9 +3863,12 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
         css_cascaded_style_add_held(s, "margin-block-end", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     margin_block);
     }
+    /* A conditional `display` is an attribute-selector rule (`[hidden]`), more specific than the form rules'
+       type selectors (`meter`, `progress`), so it wins and the form's `display` is not declared beside it. */
     for (j = 0; j < nform; j++)
-        css_cascaded_style_add_held(s, form.d[j].prop, CSS_ORIGIN_UA, form.d[j].important, false, NULL, 0, seq,
-                                    k++, form.d[j].value);
+        if (display == NULL || strcmp(form.d[j].prop, "display") != 0)
+            css_cascaded_style_add_held(s, form.d[j].prop, CSS_ORIGIN_UA, form.d[j].important, false, NULL, 0, seq,
+                                        k++, form.d[j].value);
     direction = cssd_ua_direction(el, tag, n);
     if (direction != NULL)
         css_cascaded_style_add_held(s, "direction", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, direction);
