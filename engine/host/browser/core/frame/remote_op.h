@@ -48,7 +48,7 @@ typedef struct RemoteOp RemoteOp;
      windowproxy.get   <doc> <world+ancestry> <marks> <addressee> <member>
      windowproxy.close <doc> <world+ancestry> <marks> <addressee>
      windowproxy.beforeunload|unload|destroy (and each + `ed`, the report) <doc> <world+ancestry> <marks> <addressee>
-     windowproxy.viewportintersection <doc> <world+ancestry> <marks> <addressee> <child document>
+     windowproxy.viewportintersection <doc> <world+ancestry> <marks> <addressee> <child document>  (and .load)
      object.get        <doc> <world+ancestry> <marks> <addressee> <generation>:<id> <key>   (and .delete, .has)
      object.set        <doc> <world+ancestry> <marks> <addressee> <generation>:<id> <key> <value>
      object.apply      <doc> <world+ancestry> <marks> <addressee> <generation>:<id> <thisArg> <arg>*

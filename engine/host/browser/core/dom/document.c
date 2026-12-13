@@ -2861,8 +2861,9 @@ void document_page_showing_set(JSContext *ctx, bool showing)
  * "process the iframe attributes" with initialInsertion true over an about:blank url, is core/html/html_iframe.c's;
  * the arm below reads §7.4.4's "is initial about:blank" and returns, so a frame gets its `load` from exactly one.
  * `ctx` is the child's realm, and the fire is enqueued in the container's: §7.5.8's element task has the element's
- * node document's relevant global, the parent's, where the listener was registered. */
-static void completely_finish_loading(JSContext *ctx)
+ * node document's relevant global, the parent's, where the listener was registered. Returns true when the
+ * container is a peer's element, whose agent runs steps 3-4 (document_peer_child_loaded) when asked. */
+static bool completely_finish_loading(JSContext *ctx)
 {
     JSValueConst proxy = doc_here(ctx)->proxy;
     JSValue container;
@@ -2885,7 +2886,10 @@ static void completely_finish_loading(JSContext *ctx)
     }
     container = window_proxy_container(ctx, proxy);                                          /* step 3 */
     cn = node_of(container);
-    if (!cn) { JS_FreeValue(ctx, container); return; }   /* a top-level traversable: step 5's "non-null" fails */
+    /* A navigable rooted under a peer's has its container in that agent. Its active document here is a
+       navigation's, since the initial about:blank Document stays with the container's agent, so step 3's note
+       below does not arise for it. */
+    if (!cn) { JS_FreeValue(ctx, container); return window_proxy_parent_is_peer(proxy); }
     /* Step 3's other answer, stated because this engine's container link is never null. §7.5.8 notes the container
        "will be null in the case where document is the initial about:blank Document in a frame or iframe, since at
        the point of browsing context creation which calls this algorithm, the container relationship has not yet
@@ -2894,7 +2898,7 @@ static void completely_finish_loading(JSContext *ctx)
        is asked directly: window_proxy_ever_navigated is §7.4.4's "is initial about:blank", and false is that case.
        §4.8.5's branch (core/html/html_iframe.c) fires once at the insertion, and this arm keeps a later
        materialization (navigable_tree_order lists only materialized navigables) from firing a second. */
-    if (!window_proxy_ever_navigated(proxy)) { JS_FreeValue(ctx, container); return; }
+    if (!window_proxy_ever_navigated(proxy)) { JS_FreeValue(ctx, container); return false; }
     /* Step 4's branch is the only one reachable here, and step 5 is an assert: only html_iframe.c creates a content
        navigable from an element, so a non-`<iframe>` container cannot exist. When §4.8.6's `<embed>` or §4.8.7's
        `<object>` gets one, this site must learn step 5 (fire `load` at the container), which is not the iframe load
@@ -2914,6 +2918,27 @@ static void completely_finish_loading(JSContext *ctx)
            "that ran them");
     iframe_run_load_event_steps(cctx, container);                                            /* step 4 */
     JS_FreeValue(ctx, container);
+    return false;
+}
+
+void document_peer_child_loaded(JSContext *ctx, const char *name)
+{
+    JSValue kid = *name ? window_proxy_remote_child(ctx, world_doc_intern(name)) : JS_UNDEFINED;
+    JSValue container;
+    lxb_dom_node_t *cn;
+
+    if (JS_IsUndefined(kid)) return;
+    container = window_proxy_container(ctx, kid);                                            /* step 3 */
+    JS_FreeValue(ctx, kid);
+    cn = node_of(container);
+    /* A container this timeline removed is §7.3.1.3's null, and steps 4-5 run only for a non-null one. */
+    if (cn) {
+        DCHECK(iframe_element_is(cn),
+               "§7.5.8 step 5 — a peer's document finished loading in a navigable whose container is not an "
+               "`<iframe>`; completely_finish_loading's assert names the step this site must learn with it");
+        iframe_run_load_event_steps(document_realm_of(cn), container);                         /* step 4 */
+    }
+    JS_FreeValue(ctx, container);
 }
 
 /* HTML §13.2.7 "The end" step 11's task, as a machine queued on the DOM manipulation task source with the
@@ -2930,7 +2955,8 @@ static void completely_finish_loading(JSContext *ctx)
     X(DOC_LOAD_SVG_FIRE, "SVG 2 §15.2 \"Supported events\" load: one outermost svg element's dispatch") \
     X(DOC_LOAD_WINDOW,   "HTML §13.2.7 \"The end\" step 11.5") \
     X(DOC_LOAD_PAGESHOW, "HTML §13.2.7 \"The end\" steps 11.9-11.11") \
-    X(DOC_LOAD_FINISH,   "HTML §13.2.7 \"The end\" step 11.12")
+    X(DOC_LOAD_FINISH,   "HTML §13.2.7 \"The end\" step 11.12") \
+    X(DOC_LOAD_CONTAINER, "HTML §7.5.8 \"Finishing the loading process\" steps 3-4, asked of the container's agent")
 enum { DOC_LOAD_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const doc_load_steps[] = { DOC_LOAD_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -2943,6 +2969,7 @@ typedef struct {
     lxb_dom_node_t *next;     /* the svg walk's next node, NULL once every node is read */
     JSValue         svgs;     /* the outermost svg elements' wrappers in tree order, an Array (owned) */
     uint32_t        n_svgs, svg_i;
+    uint32_t        req;      /* the container's agent's rendezvous, 0 until asked */
 } DocLoadRun;
 
 static void doc_load_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -3075,7 +3102,34 @@ static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
         return JS_STEP_YIELD;
 
     STEP_ARM(DOC_LOAD_FINISH);
-        completely_finish_loading(ctx);                                          /* step 11.12 */
+        if (!completely_finish_loading(ctx)) return JS_STEP_DONE;               /* step 11.12 */
+        STEP_GOTO(s->hdr.stage, DOC_LOAD_CONTAINER, &s->fphase, NULL);
+        return JS_STEP_YIELD;
+
+    STEP_ARM(DOC_LOAD_CONTAINER);
+        /* Chromium sends the container's agent a message and does not wait (RemoteFrame.
+           DispatchLoadEventForFrameOwner); this agent's ask parks the task until the acknowledgement, as every
+           cross-agent ask does (document_lifecycle.c names that residual). A declined ask reached no agent. */
+        if (s->req == 0) {
+            JSValue parent = window_proxy_parent_navigable(ctx, d->proxy);
+
+            DCHECK(window_proxy_is(parent) && window_proxy_is_remote(parent),
+                   "§7.5.8's container is a peer's, and this navigable's parent navigable is not a peer's");
+            s->req = window_proxy_peer_request(ctx, parent, "windowproxy.load",
+                                               world_doc_name(window_proxy_doc(d->proxy)));
+            JS_FreeValue(ctx, parent);
+            return JS_STEP_YIELD;
+        }
+        if (!engine_host_answered(s->req, NULL)) return JS_STEP_YIELD;
+        {
+            int completion = ENGINE_COMPLETION_NORMAL;
+
+            JS_FreeValue(ctx, engine_host_take(ctx, s->req, &completion));
+            DCHECK(completion == ENGINE_COMPLETION_NORMAL || completion == ENGINE_COMPLETION_DECLINED,
+                   "the container's agent answered a child's load with a throw — remote_op_load completes "
+                   "normally on every path");
+            s->req = 0;
+        }
         return JS_STEP_DONE;
 }
 
