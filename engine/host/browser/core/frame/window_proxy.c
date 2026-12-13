@@ -264,6 +264,9 @@ typedef struct {
        makes with it. Per flow, through proxy_of, so two arms that each began a navigation keep their own. */
     uint32_t ongoing_navigation;
     uint32_t navigation_ids;
+    /* The queued plan-to-navigate task of the form submission scheduled into this navigable, 0 for none
+       (window_proxy_planned_form_navigation). Per flow, through proxy_of. */
+    uint64_t planned_form_navigation;
     /* Which reading of the person's display (solver/env_record.h's `viewport-size` and `window-rect`) this
        top-level traversable's documents see: CSSOM View §13.1's "the user resizing the browser window" changes
        the viewport, and call k is the window after the person's k-th resize. Read only on a top-level
@@ -1183,6 +1186,22 @@ uint32_t window_proxy_ongoing_navigation(JSValueConst proxy)
 
     DCHECK(p != NULL, "the ongoing navigation of something that is not a WindowProxy was asked for");
     return p->ongoing_navigation;
+}
+
+uint64_t window_proxy_planned_form_navigation(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "the planned form navigation of something that is not a WindowProxy was asked for");
+    return p->planned_form_navigation;
+}
+
+void window_proxy_set_planned_form_navigation(JSValueConst proxy, uint64_t task)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    DCHECK(p != NULL, "a form submission was planned into something that is not a WindowProxy");
+    p->planned_form_navigation = task;
 }
 
 /* HTML §8.4.1 "Opening the input stream" step 13's "Set document's is initial about:blank to false": the flag's

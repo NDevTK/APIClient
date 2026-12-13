@@ -3168,6 +3168,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/navxframe.h"
 #include "fixture/navxattr.h"
 #include "fixture/btnact.h"
+#include "fixture/formsched.h"
 #include "fixture/jsframe.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
@@ -4278,6 +4279,7 @@ TF_DOCS[] = {
     { "navxframe", HTML_NAVXFRAME },
     { "navxattr", HTML_NAVXATTR },
     { "btnact", HTML_BTNACT },
+    { "formsched", HTML_FORMSCHED },
     { "jsframe", HTML_JSFRAME },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
@@ -35290,6 +35292,35 @@ TF_UNIT void probes_jsframe(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, (Probe[]){ { "jsframe-load", tt, "/api/jsf-done", SESS_EXPLORE, w } }, 1);
 }
 
+/* The rows of the `formsched` document (fixture/formsched.h): a form submission is scheduled on its target
+   navigable, by Chrome's reading of §4.10.22.3's planned navigation. */
+TF_UNIT void probes_formsched(const char *js, Probe *tab, int *n) {
+    Probe rows[3];
+    const char *w;
+    int tt;
+
+    w = NULL; tt = 1;
+    fold_row(&tt, &w, !!strstr(js, "\"/api/fs-done"),
+             "NOT REACHED: there is no /api/fs-done record, so the page did not reach its timer");
+    fold_row(&tt, &w, !!strstr(js, "\"/fs1/b"), "the second form submitted into one navigable did not navigate it");
+    fold_row(&tt, &w, !strstr(js, "\"/fs1/a"),
+             "the first of two forms submitted into one navigable in one task navigated it as well, where Chrome "
+             "keeps one scheduled submission per navigable");
+    rows[0] = (Probe){ "formsched-one-navigable", tt, "/fs1/", SESS_EXPLORE, w };
+    w = NULL; tt = 1;
+    fold_row(&tt, &w, !!strstr(js, "\"/fs2/c") && !!strstr(js, "\"/fs2/d"),
+             "one form submitted into two navigables in one task did not navigate both, where Chrome keys the "
+             "scheduled submission on the navigable and not on the form");
+    rows[1] = (Probe){ "formsched-two-navigables", tt, "/fs2/", SESS_EXPLORE, w };
+    w = NULL; tt = 1;
+    fold_row(&tt, &w, !!strstr(js, "\"/fs3/loc"), "the frame's location assignment did not navigate it");
+    fold_row(&tt, &w, !strstr(js, "\"/fs3/e"),
+             "a submission scheduled into a frame navigated after the frame's own location assignment, which "
+             "Chrome cancels it for");
+    rows[2] = (Probe){ "formsched-cancel", tt, "/fs3/", SESS_EXPLORE, w };
+    probes_append(tab, n, rows, 3);
+}
+
 /* The row of the `lochashbail` document (fixture/lochashbail.h): HTML §7.2.4's hash setter step 8 over a reply's
    value is a question over the reply, so the observed run navigates as Chrome does with {"hash":"h"} and a
    world where the computed fragment equals the address's bails out as Chrome does with {"hash":""}. */
@@ -42257,6 +42288,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_navxframe);
     PROBES_DOC(probes_navxattr);
     PROBES_DOC(probes_btnact);
+    PROBES_DOC(probes_formsched);
     PROBES_DOC(probes_jsframe);
     PROBES_DOC(probes_lochashbail);
     PROBES_DOC(probes_lochashunk);

@@ -983,6 +983,13 @@ uint32_t window_proxy_set_ongoing_navigation(JSValueConst proxy);
    for none. Per flow. */
 uint32_t window_proxy_ongoing_navigation(JSValueConst proxy);
 
+/* The form submission scheduled to navigate this navigable: the queued task of §4.10.22.3's plan to navigate, 0 for
+   none. Chrome 155.0.8059.84 keys it on the target navigable where the standard keys it on the form (each form's
+   planned navigation): a second submission into the same navigable in one task replaces the first, whichever form
+   or document submitted it, and one form submitted into two navigables navigates both. Per flow. */
+uint64_t window_proxy_planned_form_navigation(JSValueConst proxy);
+void window_proxy_set_planned_form_navigation(JSValueConst proxy, uint64_t task);
+
 /* HTML §8.4.1 "Opening the input stream" step 13's "Set document's is initial about:blank to false" — the ONE
    byte, and never routed through window_proxy_navigate: §8.4.1 replaces a Document's CONTENT while keeping the
    same Document object, so every other row of the binding a navigation moves is unchanged here. PER FLOW, so

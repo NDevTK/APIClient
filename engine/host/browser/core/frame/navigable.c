@@ -2605,8 +2605,18 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
                                    const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
 {
     JSValue address = JS_NewString(ctx, addr);
+    uint64_t planned = window_proxy_planned_form_navigation(proxy);
 
     CHECK(!JS_IsException(address), "the document-load job's address could not be allocated");
+    /* A cross-document navigation this navigable begins cancels the form submission scheduled into it, as Chrome
+       155.0.8059.84 does (measured headless: after `form.submit()` into a frame, its `src`, a link, a `location`
+       assignment or `reload()` loads alone, while a fragment navigation, or one whose navigate event is canceled,
+       leaves the submission to navigate). The standard has no such step: the form's queued navigate would abort
+       this one instead. */
+    if (planned != 0) {
+        JS_RemoveQueuedTask(JS_GetRuntime(ctx), (JSTaskHandle)planned);
+        window_proxy_set_planned_form_navigation(proxy, 0);
+    }
     nav_load_enqueue_address(ctx, proxy, address, origin, inherit_policy, about_base, document_resource, post,
                              request_referrer_policy, target_sandbox_flags);
     JS_FreeValue(ctx, address);

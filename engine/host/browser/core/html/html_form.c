@@ -1352,18 +1352,12 @@ static void submit_record_unnavigated(JSContext *ctx, UrlRecord *action, int met
 
 /* ---- §4.10.22.3's PLANNED NAVIGATION ---------------------------------------------------------------------------
  *
- * "Each form element has a planned navigation, which is either null or a task." Held as an own slot on the form's
- * wrapper under a Symbol this file minted, holding the queued task's handle; an undefined slot is null. A slot
- * written as a property write is captured by the COW delta, so each flow has its own, as its task queue is. */
-static JSValue g_planned_key = JS_UNDEFINED;
-static JSAtom  g_atom_planned = JS_ATOM_NULL;
-static int     g_plan_stepid = -1;
-
-static void form_planned_set(JSContext *ctx, JSValueConst form, JSValue v)
-{
-    DCHECK(g_atom_planned != JS_ATOM_NULL, "a planned navigation was written before html_form_declare minted its key");
-    JS_DefinePropertyValue(ctx, (JSValue)form, g_atom_planned, v, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
-}
+ * "Each form element has a planned navigation, which is either null or a task." Chrome 155.0.8059.84 holds it on
+ * the target navigable instead (window_proxy_planned_form_navigation), and this follows Chrome: measured headless,
+ * two forms submitted into one navigable in one task navigate only the second, a frame's own form and its parent's
+ * form targeting it likewise, and one form submitted into two frames navigates both, where the standard navigates
+ * both forms and only the second frame. */
+static int g_plan_stepid = -1;
 
 /* The queued task's steps, plan to navigate step 4: "Set the form's planned navigation to null. Navigate
    targetNavigable to url using the form element's node document, with historyHandling …, userInvolvement …,
@@ -1411,7 +1405,7 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
            "a form's planned navigation was queued without targetNavigable, its url, its referrer policy, its "
            "postResource, its submitter or its userInvolvement — submit_plan_navigation writes all eight arguments");
     if (JS_ToInt32(ctx, &involvement, step_arg(&s->hdr, 7)) != 0) return JS_STEP_ABRUPT;
-    form_planned_set(ctx, form, JS_UNDEFINED);                                  /* step 4.1 */
+    window_proxy_set_planned_form_navigation(target, 0);                       /* step 4.1 */
     /* Steps 24-25's historyHandling: "replace" when the form document is targetNavigable's active document and
        has not yet completely loaded, else "auto". */
     handling = JS_VALUE_GET_PTR(target) == JS_VALUE_GET_PTR(document_window_proxy(ctx)) &&
@@ -1489,24 +1483,17 @@ static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueCon
                                    JSValueConst entry_list, UserNavigationInvolvement involvement)
 {
     JSValueConst argv[8];
-    JSValue fn, planned, urlv, refv, postv = JS_NULL;
+    JSValue fn, urlv, refv, postv = JS_NULL;
     JSTaskHandle handle;
     uint64_t h;
 
     DCHECK(g_plan_stepid >= 0, "a planned navigation was queued before html_form_declare registered its task");
     /* Steps 1-2: the empty string, or "no-referrer" when the form's link types include `noreferrer`. */
     refv = JS_NewString(ctx, hyperlink_link_types_include(ctx, form, "noreferrer") ? "no-referrer" : "");
-    /* Step 3: a planned navigation still standing is removed from its task queue. The removal answers 0 when
-       that task has already run, which is the standard's own no-op. */
-    if (JS_GetOwnSlot(ctx, &planned, form, g_atom_planned) > 0) {
-        if (!JS_IsUndefined(planned)) {
-            DCHECK(JS_IsBigInt(planned), "a form's planned navigation slot holds something that is not a task "
-                                         "handle — form_planned_set writes a handle or undefined");
-            JS_ToBigUint64(ctx, &h, planned);
-            JS_RemoveQueuedTask(JS_GetRuntime(ctx), (JSTaskHandle)h);
-        }
-        JS_FreeValue(ctx, planned);
-    }
+    /* Step 3: a planned navigation still standing, the target navigable's, is removed from its task queue. The
+       removal answers 0 when that task has already run, which is the standard's own no-op. */
+    h = window_proxy_planned_form_navigation(target);
+    if (h != 0) JS_RemoveQueuedTask(JS_GetRuntime(ctx), (JSTaskHandle)h);
     /* Step 4. The callee is minted in the form's realm, which is the element task's document. */
     fn = JS_NewCFunction2(ctx, NULL, "plannedNavigation", 8, JS_CFUNC_step, g_plan_stepid);
     urlv = JS_NewString(ctx, url);
@@ -1532,7 +1519,8 @@ static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueCon
     argv[6] = entry_list;  /* step 4.2's formDataEntryList */
     argv[7] = JS_NewInt32(ctx, (int32_t)involvement);   /* step 4.2's userInvolvement */
     handle = JS_EnqueueCallTask(ctx, fn, 8, argv, TASK_SOURCE_DOM_MANIPULATION);
-    form_planned_set(ctx, form, JS_NewBigUint64(ctx, (uint64_t)handle));        /* step 5 */
+    DCHECK(handle != 0, "a planned navigation was queued and answered the no-task handle");
+    window_proxy_set_planned_form_navigation(target, (uint64_t)handle);         /* step 5 */
     JS_FreeValue(ctx, postv);
     JS_FreeValue(ctx, refv);
     JS_FreeValue(ctx, urlv);
@@ -3529,10 +3517,6 @@ void html_form_declare(JSContext *ctx)
     CHECK(!JS_IsException(g_firing_key), "the firing-submission-events slot key allocation failed");
     g_atom_firing = JS_ValueToAtom(ctx, g_firing_key);
     CHECK(g_atom_firing != JS_ATOM_NULL, "the firing-submission-events slot key could not be interned");
-    g_planned_key = JS_NewPrivateSymbol(ctx, "plannedNavigation");
-    CHECK(!JS_IsException(g_planned_key), "the planned-navigation slot key allocation failed");
-    g_atom_planned = JS_ValueToAtom(ctx, g_planned_key);
-    CHECK(g_atom_planned != JS_ATOM_NULL, "the planned-navigation slot key could not be interned");
     /* §4.10.22.10's SubmitEvent, which step 5.6 fires; §4.10.22.11's FormDataEvent, which §4.10.22.4 step 7
        fires; and §4.10.22.4's own per-form flag key — declared from here because all three are §4.10's and
        this file is §4.10's declaration point. */
@@ -3644,10 +3628,6 @@ void html_form_free(JSRuntime *rt)
     g_atom_firing = JS_ATOM_NULL;
     JS_FreeValueRT(rt, g_firing_key);
     g_firing_key = JS_UNDEFINED;
-    JS_FreeAtomRT(rt, g_atom_planned);
-    g_atom_planned = JS_ATOM_NULL;
-    JS_FreeValueRT(rt, g_planned_key);
-    g_planned_key = JS_UNDEFINED;
     g_plan_stepid = -1;
     g_id_actsubmit = -1;
 }
