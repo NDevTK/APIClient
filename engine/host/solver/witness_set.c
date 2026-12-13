@@ -299,3 +299,47 @@ const WitEntry **wit_set_sorted(const WitSet *s, int *n) {
     qsort(out, (size_t)k, sizeof *out, ws_sort_cmp);
     return out;
 }
+
+static void ws_collect_paged(const WsNode *nd, int depth, WitEntryPages *out, size_t *k) {
+    WsCursor cur = { nd->map };
+
+    for (int i = 0; i < nd->n; i++) {
+        if (ws_next_is_leaf(nd, depth, &cur)) *WitEntryPages_at(out, (*k)++) = &((const WsLeaf *)nd->slot[i])->e;
+        else ws_collect_paged(nd->slot[i], depth + 1, out, k);
+    }
+}
+
+/* Heapsort's sift-down over slots [0, n): in place, so the sort asks for nothing past the pages it sorts. */
+static void ws_sift_paged(WitEntryPages *a, size_t root, size_t n) {
+    for (;;) {
+        size_t c = 2 * root + 1;
+        const WitEntry **pr, **pc, *t;
+
+        if (c >= n) return;
+        if (c + 1 < n && wit_entry_cmp(*WitEntryPages_at(a, c), *WitEntryPages_at(a, c + 1)) < 0) c++;
+        pr = WitEntryPages_at(a, root);
+        pc = WitEntryPages_at(a, c);
+        if (wit_entry_cmp(*pr, *pc) >= 0) return;
+        t = *pr; *pr = *pc; *pc = t;
+        root = c;
+    }
+}
+
+int wit_set_sorted_paged(const WitSet *s, WitEntryPages *out) {
+    size_t n = (size_t)wit_set_count(s), k = 0;
+
+    DCHECK(out->p.n == 0, "a witness set was listed into pages that already hold elements");
+    if (n == 0) return 1;
+    if (!WitEntryPages_grow(out, n)) return 0;
+    ws_collect_paged(s->root, 0, out, &k);
+    DCHECKF(k == n, "a witness set counts %zu elements and its nodes hold %zu", n, k);
+    for (size_t i = n / 2; i-- > 0;) ws_sift_paged(out, i, n);
+    for (size_t end = n; end-- > 1;) {
+        const WitEntry **p0 = WitEntryPages_at(out, 0), **pe = WitEntryPages_at(out, end), *t = *p0;
+
+        *p0 = *pe; *pe = t;
+        ws_sift_paged(out, 0, end);
+    }
+    paged_seal(&out->p, n);   /* a grown array's made slots run to a leaf's end; its count is the set's */
+    return 1;
+}

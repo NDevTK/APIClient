@@ -15,6 +15,7 @@
 
 #include <stdint.h>
 #include "solver/concolic.h"
+#include "solver/paged.h"
 
 typedef enum { WIT_PIN = 0, WIT_BRANCH, WIT_OUTCOME } WitWhat;
 /* One element: a pin (`subject` the source, `value` and `kind` its determination) or an assumed decision
@@ -40,6 +41,12 @@ int     wit_set_equal(const WitSet *a, const WitSet *b);
    caller's to free. `*n` is the count; NULL for the empty set, and with `*n` nonzero where the array's allocation
    was refused at the floor, which the caller answers (a composition between steps is then absent). */
 const WitEntry **wit_set_sorted(const WitSet *s, int *n);
+/* The same order held in pages (solver/paged.h), for a composition between steps, which asks the allocator for
+   no block past a page: `*out` (empty on entry) holds the set's count of borrowed elements in `out->p.n`, sorted
+   in place and sealed. 1, or
+   0 where a page was refused at the floor (the composition is then absent); paged_free(&out->p) either way. */
+PAGED_DEFINE(WitEntryPages, const WitEntry *)
+int     wit_set_sorted_paged(const WitSet *s, WitEntryPages *out);
 int     wit_entry_cmp(const WitEntry *a, const WitEntry *b);
 
 #endif

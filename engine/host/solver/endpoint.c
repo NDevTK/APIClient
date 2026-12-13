@@ -362,8 +362,6 @@ static void witness_proof_json(JsonBuf *b, const Endpoint *e, const Witness *w) 
 /* One record's `witness` value (endpoint.h): an array with one element per distinct sighting witness, `null`
    for a sighting no flow stood at, else `{assumed, verification}`, and a verified one's proof. */
 static void witness_json(JsonBuf *b, const Endpoint *e) {
-    const WitEntry **ents;
-    int n;
 
     DCHECK(e->nwit >= 1, "an @H record carries no sighting witness — every mint and merge files one");
     json_buf_raw(b, "[");
@@ -386,16 +384,16 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
         json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, w->acts);
         json_buf_raw(b, ","); json_buf_key(b, "assumed");
         json_buf_raw(b, "[");
-        n = 0;
-        ents = wit_set_sorted(w->set, &n);
-        if (n && !ents) {
+        WitEntryPages ents = { PAGED_INIT(const WitEntry *, reclaim_calloc) };
+        if (!wit_set_sorted_paged(w->set, &ents)) {
             /* Between steps the refusal cannot sell a flow: the composition is absent and composed again. */
             CHECK(b->at_rest, "endpoint: OOM listing a witness");
+            WitEntryPages_free(&ents);
             json_buf_lose(b);
             return;
         }
-        for (int j = 0; j < n; j++) {
-            const WitEntry *x = ents[j];
+        for (size_t j = 0; j < ents.p.n; j++) {
+            const WitEntry *x = *WitEntryPages_at(&ents, j);
             if (j) json_buf_raw(b, ",");
             json_buf_raw(b, "{");
             switch (x->what) {
@@ -420,7 +418,7 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
             json_buf_raw(b, "}");
         }
         json_buf_raw(b, "]");
-        free(ents);
+        WitEntryPages_free(&ents);
         if (w->verify == WIT_VERIFY_VERIFIED) witness_proof_json(b, e, w);
         json_buf_raw(b, "}");
     }
