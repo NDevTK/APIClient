@@ -14185,8 +14185,10 @@ static int compile_global_named_dispatch(const char *name, int typeof_only) {
 }
 
 /* The census of the engine's own asks (solver/metrics/concolic.def): each member the engine dispatches through
-   JSConcolicHooks is counted here, before the hook, so a component's direct call of a hook (a time sum, a
-   builtin's derivation) is not counted as the script computing over unknown input. */
+   JSConcolicHooks is counted here, before the hook: the table is where the page's program asks. A host
+   component's own derivation (hr_time's load-timing sum, console's and document.write's concatenations) is the
+   browser computing a value, not a question the page asked, so it calls the hook directly and is never routed
+   through this table. */
 #define CENSUS(row) do { if (concolic_census_counts()) METRIC_ADD(row, 1); } while (0)
 static int census_add(JSContext *ctx, JSValue *sp, JSConcolicAddOp op)
 { CENSUS(concolic_add); return concolic_add_hook(ctx, sp, op); }
