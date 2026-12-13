@@ -157,14 +157,17 @@ Each step is its own commits, each with its readings.
         test tools they need (Http2Random, Http2FrameBuilder, Randomize).
      2. The frame decoder: decode_status, Http2StructureDecoder, FrameDecoderState, the payload decoders and
         Http2FrameDecoder, with a fuzz target over frames (gate G4).
-     3. The HPACK decoder (varint, Huffman, string and entry decoders, tables, HpackDecoder,
-        HpackDecoderAdapter), with a fuzz target over header blocks.
+     3. The HPACK decoder through HpackDecoder (varint, Huffman, string and entry decoders, the block
+        decoder, the whole-entry buffer, the decoder state and tables), plus the varint encoder, HpackEntry
+        and the static table, with a fuzz target over header blocks.
      4. The HPACK encoder: HpackEncoder, HpackHeaderTable, HpackOutputStream and the Huffman encoder.
-     5. spdy_protocol, SpdyFrameBuilder, SpdyFramer, Http2DecoderAdapter, the ALTSVC wire format, and
-        quiche/common's HttpHeaderBlock.
-     6. net/spdy: BufferedSpdyFramer, HeaderCoalescer, SpdyBuffer, SpdyWriteQueue, SpdyReadQueue,
+     5. HpackDecoderAdapter, quiche/common's HttpHeaderBlock, and the headers-handler interface of
+        quiche/http2/core (SpdyHeadersHandlerInterface, NoOpHeadersHandler, RecordingHeadersHandler). The
+        adapter's test includes the encoder, so the adapter is ported after member 4, whole with its test.
+     6. spdy_protocol, SpdyFrameBuilder, SpdyFramer, Http2DecoderAdapter and the ALTSVC wire format.
+     7. net/spdy: BufferedSpdyFramer, HeaderCoalescer, SpdyBuffer, SpdyWriteQueue, SpdyReadQueue,
         Http2PriorityDependencies and spdy_http_utils.
-     7. SpdySession, SpdyStream and SpdyHttpStream. The session pool's key → connection index stays in the
+     8. SpdySession, SpdyStream and SpdyHttpStream. The session pool's key → connection index stays in the
         zone (§3).
      - wire_capture's comparison gains the request-body, DATA-size and WINDOW_UPDATE rows below.
      - wire_native over testing/h2_flow_site.mjs reads 0 differences.
