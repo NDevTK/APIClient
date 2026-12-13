@@ -347,6 +347,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_ended();
             Event::Unit
         }
+        Call::PersonDisplay(lines) => Event::Bytes(inst.qjs_person_display(&lines)),
         Call::ApplyViewState(records) => {
             inst.qjs_apply_view_state(&records);
             Event::Unit

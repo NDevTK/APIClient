@@ -175,6 +175,10 @@ pub enum Call {
     PersonAct(Vec<u8>),
     /// qjs_person_ended: the person's world this instance re-executes ended; after Begin.
     PersonEnded,
+    /// qjs_person_display: the display's next reading the person's window stated with a resize, as PersonResize's
+    /// lines, adopted by the instance re-executing that world; answers the record's refusal, empty when adopted;
+    /// after Begin.
+    PersonDisplay(Vec<u8>),
     /// qjs_set_popups_allowed: the profile's popups content setting allows popups; stated before Init.
     SetPopupsAllowed,
     /// qjs_person_resize: the person resized the presenting window, the display's next reading as one
@@ -277,6 +281,7 @@ impl Call {
             | Call::AdoptEnvironment(_)
             | Call::PersonResize(_)
             | Call::PersonAct(_)
+            | Call::PersonDisplay(_)
             | Call::PersonHitIntent
             | Call::ParkBlob(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
@@ -545,6 +550,7 @@ const SET_REPLAYS_PERSON: u8 = 56;
 const PERSON_ACT: u8 = 57;
 const PERSON_ENDED: u8 = 58;
 const PERSON_NAVIGATE: u8 = 59;
+const PERSON_DISPLAY: u8 = 60;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -776,6 +782,7 @@ impl Call {
             Call::PersonAct(b) => one(PERSON_ACT, b),
             Call::PersonEnded => bare(PERSON_ENDED),
             Call::PersonNavigate => bare(PERSON_NAVIGATE),
+            Call::PersonDisplay(b) => one(PERSON_DISPLAY, b),
             Call::SetPopupsAllowed => bare(SET_POPUPS_ALLOWED),
             Call::AdoptEnvironment(b) => one(ADOPT_ENVIRONMENT, b),
             Call::PersonResize(b) => one(PERSON_RESIZE, b),
@@ -1045,6 +1052,7 @@ impl Call {
             PERSON_ACT => Call::PersonAct(r.bytes()?),
             PERSON_ENDED => Call::PersonEnded,
             PERSON_NAVIGATE => Call::PersonNavigate,
+            PERSON_DISPLAY => Call::PersonDisplay(r.bytes()?),
             SET_POPUPS_ALLOWED => Call::SetPopupsAllowed,
             ADOPT_ENVIRONMENT => Call::AdoptEnvironment(r.bytes()?),
             PERSON_RESIZE => Call::PersonResize(r.bytes()?),
@@ -1529,6 +1537,7 @@ mod tests {
             Call::SetReplaysPerson,
             Call::PersonAct(b"click\t\tparse#4\t{}\tnone\tcomplete".to_vec()),
             Call::PersonEnded,
+            Call::PersonDisplay(b"viewport-size 1 800,600\nwindow-rect 1 0,0,800,674\n".to_vec()),
             Call::SetPopupsAllowed,
             Call::AdoptEnvironment(b"viewport-size 0 1280,720".to_vec()),
             Call::PersonResize(b"viewport-size 1 800,600\nwindow-rect 1 0,0,800,674\n".to_vec()),

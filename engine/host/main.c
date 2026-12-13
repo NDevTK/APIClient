@@ -1384,6 +1384,23 @@ QJS_EXPORT void qjs_person_ended(void)
     engine_person_world_ended();
 }
 
+/* The display's next reading the person's window stated with a resize, one `viewport-size k` and one `window-rect
+   k` line (solver/env_record.h), adopted into this instance's record before the person's world's resize act is
+   relayed (qjs_person_act), so the re-execution's resize shows reading k as the person's did. Answers "" or why the
+   lines are not the next reading, adopting nothing; a zone that sent refused lines fails the instance. Host time,
+   between steps, after qjs_begin. */
+QJS_EXPORT const char *qjs_person_display(const char *lines)
+{
+    uint32_t call;
+    const char *why;
+
+    DCHECK(g_begun && !g_observed_world, "the person's display reading was relayed to the person's own world, or "
+                                         "before the frontier was seeded");
+    CHECK(lines != NULL, "qjs_person_display was handed no text");
+    why = env_record_adopt_display_reading(lines, &call);
+    return why ? why : "";
+}
+
 /* The person left the window's top-level traversable: navigated it to a document another instance holds
    (`closed` 0), handed to the presented instance, or closed the window (`closed` 1), handed to every instance of the
    person's world. The presented document is unloaded, or every top-level traversable this instance holds the active

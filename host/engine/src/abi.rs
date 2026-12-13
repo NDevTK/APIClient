@@ -96,6 +96,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_act", "i64(i64)"),
     ("qjs_person_navigate", "()"),
     ("qjs_person_ended", "()"),
+    ("qjs_person_display", "i64(i64)"),
 ];
 
 pub struct ExportTable {
@@ -734,6 +735,17 @@ impl EngineInstance {
     /// qjs_person_ended: the person's world this instance re-executes ended.
     pub fn qjs_person_ended(&mut self) {
         self.call("qjs_person_ended", &[], &mut []);
+    }
+
+    /// qjs_person_display: the display's next reading the person's window stated, adopted by the instance
+    /// re-executing that world; answers the record's refusal, empty when adopted.
+    pub fn qjs_person_display(&mut self, lines: &[u8]) -> Vec<u8> {
+        let a = [self.str_arg(lines)];
+        let mut r = [Val::I64(0)];
+        self.call("qjs_person_display", &a, &mut r);
+        let text = self.string(guest_address(&r[0]));
+        self.release_args(&a);
+        text
     }
 
     /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; answers the

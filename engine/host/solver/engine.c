@@ -48,6 +48,7 @@
 #include "solver/flow.h"
 #include "solver/act_record.h"
 #include "solver/act_replay.h"
+#include "solver/env_record.h"   /* the display readings a relayed resize shows */
 #include "core/dom/creation_name.h"   /* a relayed act's target, by its creation name */
 #include "solver/dyn_body.h"  /* a queued program's source text — one buffer, every timeline that holds it */
 #include "solver/decide.h"
@@ -10152,11 +10153,11 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
     if (attacker ? strcmp(a->kind, "open")
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
                  : strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
-                       strcmp(a->kind, "leave") && strcmp(a->kind, "traverse")) {
+                       strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") && strcmp(a->kind, "resize")) {
         DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's click, key, "
-               "navigation's start, leave and traversal, the tool's scroll, close request and activation, and the "
-               "attacker's open: build its delivery here as engine_person_act or the act's modelled arm performs it, "
-               "a resize adopting the display reading the zone relays beside it", a->by, a->kind);
+               "navigation's start, leave, traversal and resize, the tool's scroll, close request and activation, "
+               "and the attacker's open: build its delivery here as engine_person_act or the act's modelled arm "
+               "performs it", a->by, a->kind);
         return STEP_UNIT_NONE;
     }
     if ((doc = engine_click_realm(ctx, world_doc_of_seed_path(a->doc))) == NULL) return STEP_UNIT_NONE;
@@ -10207,9 +10208,22 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
         flow_install_base(f, doc, open_again_flow(doc));
         return STEP_UNIT_OPEN_AGAIN;
     }
-    act_record(f, doc, "person", a->kind, el, el ? NULL : a->target, a->detail);
     detail = JS_ParseJSON(doc, a->detail, strlen(a->detail), "<relayed act>");
     CHECK(!JS_IsException(detail), "engine: a relayed act's detail is no JSON object");
+    if (!strcmp(a->kind, "resize")) {
+        /* As engine_person_act's: the top-level traversable shows reading `displayCall`, a cascade input, which the
+           zone relayed beside the act (qjs_person_display) or a re-fire's recipe states as `E` entries. */
+        uint32_t call = (uint32_t)replayed_number(doc, detail, "displayCall");
+
+        JS_FreeValue(doc, detail);
+        if (!window_proxy_is_top_level(document_window_proxy(doc)) || env_record_latest(ENV_VIEWPORT_SIZE) < call)
+            return STEP_UNIT_NONE;
+        act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
+        window_proxy_set_display_call(document_window_proxy(doc), call);
+        css_cascade_input_written();
+        return STEP_UNIT_PERSON_ACT;
+    }
+    act_record(f, doc, "person", a->kind, el, el ? NULL : a->target, a->detail);
     if (!strcmp(a->kind, "click")) {
         JSValue target;
 

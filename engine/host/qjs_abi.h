@@ -70,6 +70,7 @@ QJS_EXPORT void qjs_apply_view_state(const char *records);
 QJS_EXPORT void qjs_set_replays_person(void);
 QJS_EXPORT const char *qjs_person_act(const char *record);
 QJS_EXPORT void qjs_person_ended(void);
+QJS_EXPORT const char *qjs_person_display(const char *lines);
 /* The `data-intent` the person's last click hit, "" for none; between steps (main.c). */
 QJS_EXPORT const char *qjs_person_hit_intent(void);
 /* The profile's popups content setting allows popups, so HTML §7.3.1.7 step 8's popup blocker is off; stated

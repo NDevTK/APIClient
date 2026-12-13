@@ -193,6 +193,9 @@ enum Delivery {
     /// call reaches a process whose step is out.
     PersonNavigate,
     PersonLeave,
+    /// The display's next reading the person's window stated with a resize (qjs_person_display), which the
+    /// solving instance re-executing the person's world adopts before that world's resize act is relayed.
+    PersonDisplay(String),
     /// The answer a fetch of the zone ended with, and the line it answers, owed until it is written.
     Owed {
         owed: Owed,
@@ -2128,6 +2131,11 @@ impl Session {
                                 .qjs_person_resize(reading.as_bytes())?;
                             let detail = serde_json::json!({"displayCall": call});
                             s.handed_person(i, "resize", None, detail);
+                            // The person's world states the act only once it performs it, so the reading
+                            // reaches the solving instance first.
+                            if let Some(&trunk) = s.trunks.get(&s.instances[i].id) {
+                                s.deliver_to_trunk(trunk, Delivery::PersonDisplay(reading.clone()));
+                            }
                         }
                     }
                     PersonAct::Key(k) => {
@@ -3011,6 +3019,9 @@ impl Session {
                 Delivery::PersonLeave => {
                     me.process.qjs_person_leave(false)?;
                     self.handed_person(i, "leave", None, serde_json::json!({"closed": false}));
+                }
+                Delivery::PersonDisplay(lines) => {
+                    me.process.qjs_person_display(lines.as_bytes())?
                 }
                 Delivery::Join {
                     html,
