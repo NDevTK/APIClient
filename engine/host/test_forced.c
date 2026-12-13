@@ -1353,6 +1353,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/forinrec", "application/json", "{\"a\":1,\"b\":2,\"c\":3}" },
     /* HTML_INSLOTREC's record: one member; the document writes another and asks `in` of both. */
     { "https://x.test/api/inslotrec", "application/json", "{\"a\":1}" },
+    /* HTML_FORKENUM's record: three members the document enumerates, forking on an absent member per key. */
+    { "https://x.test/api/forkenum", "application/json", "{\"a\":1,\"b\":2,\"c\":3}" },
     /* HTML_LOCHASHSET's record: a member the document assigns to `location.hash`. */
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_LOCHASHBAIL's record: a member the document assigns to `location.hash`. */
@@ -3271,6 +3273,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/seqenumrec.h"
 #include "fixture/forinrec.h"
 #include "fixture/inslotrec.h"
+#include "fixture/forkenum.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -4394,6 +4397,7 @@ TF_DOCS[] = {
     { "seqenumrec", HTML_SEQENUMREC },
     { "forinrec", HTML_FORINREC },
     { "inslotrec", HTML_INSLOTREC },
+    { "forkenum", HTML_FORKENUM },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -36131,6 +36135,61 @@ TF_UNIT void probes_inslotrec(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* How many of `url`'s `pname` values list one `-`-separated key twice: a value is one world's accumulator, and
+   §14.7.5.9 returns a name at most once per enumeration. *nvals receives the number of values read. */
+static int param_values_repeating(const char *js, const char *url, const char *pname, int *nvals) {
+    EmittedRec r[EMITTED_REC_MAX];
+    const char *v, *b;
+    size_t n;
+    int cnt, i, reps = 0;
+
+    *nvals = 0;
+    cnt = emitted_records(js, url, r, EMITTED_REC_MAX);
+    for (i = 0; i < cnt; i++)
+        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &n)) != NULL; ) {
+            const char *t[64];
+            size_t tl[64];
+            int nt = 0, dup = 0, x, y;
+            size_t at = 0;
+
+            (*nvals)++;
+            while (at <= n && nt < 64) {
+                size_t e = at;
+
+                while (e < n && b[e] != '-') e++;
+                t[nt] = b + at; tl[nt] = e - at; nt++;
+                at = e + 1;
+            }
+            DCHECK(at > n, "a probed accumulator held more than 64 keys, past what this check splits");
+            for (x = 0; x < nt && !dup; x++)
+                for (y = x + 1; y < nt && !dup; y++)
+                    dup = tl[x] == tl[y] && memcmp(t[x], t[y], tl[x]) == 0;
+            reps += dup;
+        }
+    return reps;
+}
+
+/* The rows of the `forkenum` document (fixture/forkenum.h): a loop whose body forks at every key lists each key
+   once in every world, for each of the three accumulators; the control value a-a shows the check sees a repeat. */
+TF_UNIT void probes_forkenum(const char *js, Probe *tab, int *n) {
+    static const char *const acc[3] = { "/api/forkenum-p", "/api/forkenum-s", "/api/forkenum-o" };
+    static const char *const rown[3] = { "forkenum-forin-array", "forkenum-forin-string", "forkenum-forof-array" };
+    const char *why[3] = { NULL, NULL, NULL };
+    int tt[3] = { 1, 1, 1 }, nv, i, ctl = param_values_repeating(js, "/api/forkenum-ctl", "k", &nv) == 1 && nv == 1;
+    Probe rows[3];
+
+    for (i = 0; i < 3; i++) {
+        int reps = param_values_repeating(js, acc[i], "k", &nv);
+
+        fold_row(&tt[i], &why[i], ctl, "the control value a-a did not read as one repeat, so the check is blind");
+        fold_row(&tt[i], &why[i], nv > 1 && param_value_is(js, acc[i], "k", "a-b-c"),
+                 "NOT REACHED: fewer than two worlds' values, or none listed Chrome's a-b-c");
+        fold_row(&tt[i], &why[i], reps == 0, "a world listed one key twice in one loop");
+        rows[i] = (Probe){ rown[i], tt[i], acc[i], SESS_EXPLORE, why[i] };
+    }
+    probes_append(tab, n, rows, 3);
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -42872,6 +42931,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_forinrec);
     PROBES_DOC(probes_inslotrec);
+    PROBES_DOC(probes_forkenum);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);
