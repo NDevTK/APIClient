@@ -19785,6 +19785,15 @@ static int engine_sched_slice(void) {
                    flow_cold(flow_at(i)),
                "the frontier reported a stall while a member waits on nothing — every entry on its register is "
                "answered and delivered, so its mark was laid while it still had work");
+        /* A peer's queued question or record is due at a point on the member's own clock, which its clock-move
+           rungs reach without the host, so a member holding one rests only on a reply the host still owes. */
+        DCHECKF(flow_held(flow_at(i)) || flow_cold(flow_at(i)) || pending_host_outstanding(flow_at(i)->pending) ||
+                    (flow_perform_pending(flow_at(i)) == 0 && flow_deliver_pending(flow_at(i)) == 0),
+                "the frontier reported a stall while a member holds %d queued peer operation(s) and %d routed "
+                "record(s) — their due points are on its own reply clock, so a rung that moves the clock to them "
+                "declined (flow_perform_head_clock_owed, the routed clock move) or the member was marked host-owed "
+                "after engine_perform cleared it",
+                flow_perform_pending(flow_at(i)), flow_deliver_pending(flow_at(i)));
     }
     /* STALLED, not exhausted: the run queue is empty but flows are parked on something only the host can supply.
        Asked before closing, so the session and every parked snapshot stay live and the host steps again once it
