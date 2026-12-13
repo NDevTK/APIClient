@@ -5,7 +5,8 @@
    character, the control: two bodies are two parses. `modsharebig` holds one module row whose body is longer
    than several quanta of parse, so every world begins it before any finishes. `modworld` forks two worlds before
    either imports one module, the forced arm after a loop, so whichever world loads it first, the other's own
-   module map does not hold it and that world fetches it on its own path. test_forced.c's exploring
+   module map does not hold it and that world fetches it on its own path. `modworld2` has both arms import at
+   once, so each world's fetch of one address is in flight while the other's is. test_forced.c's exploring
    documents (its TF_DOCS table); each ends with TF_CANVAS_INK, which test_forced.c defines before including
    this. */
 #ifndef ENGINE_HOST_FIXTURE_MODSHARE_H
@@ -54,6 +55,15 @@ static const char HTML_MODWORLD[] =
     "}"
     "if (mwArm === 'P') mwGo();"
     "else { var mwN = 0; for (var mwI = 0; mwI < 20000; mwI++) mwN += mwI; setTimeout(mwGo, 0); }"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+static const char HTML_MODWORLD2[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var mw2Arm = window.__tfMw2Flag ? 'A' : 'P';"
+    "import('/chunk/mw2mod.js').then(function (m) { fetch('/api/mw2-done?w=' + mw2Arm + '&v=' + m.mw2V); });"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

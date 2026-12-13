@@ -1344,8 +1344,9 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/chunk/weerr.js", "text/javascript",
       "self.onmessage = function weWorkerOnMessage() { throw new Error('weTHROWN'); };" },
     { "https://x.test/chunk/wcerr.js", "text/javascript", "throw new Error('wcTHROWN');" },
-    /* HTML_MODWORLD's module, imported by each of two worlds. */
+    /* HTML_MODWORLD's and HTML_MODWORLD2's modules, each imported by each of two worlds. */
     { "https://x.test/chunk/mwmod.js", "text/javascript", "export var mwV = 'mwOK';" },
+    { "https://x.test/chunk/mw2mod.js", "text/javascript", "export var mw2V = 'mw2OK';" },
     /* HTML_LAZYLOAD's chunk, imported once its observed box is visible. */
     { "https://x.test/chunk/lllazy.js", "text/javascript",
       "export function llInit() { fetch('/api/ll-chunk'); }" },
@@ -4561,6 +4562,7 @@ TF_DOCS[] = {
     { "modshare2", HTML_MODSHARE2 },
     { "modsharebig", HTML_MODSHAREBIG },
     { "modworld", HTML_MODWORLD },
+    { "modworld2", HTML_MODWORLD2 },
     { "compilejoin", HTML_COMPILEJOIN },
     { "compilejoinclassic", HTML_COMPILEJOINCLASSIC },
     { "modpreload", HTML_MODPRELOAD },
@@ -29328,11 +29330,12 @@ static int64_t ms_body_bytes(const char *html) {
    program's entry; and the two worlds, reaching the one module one after
    the other, parse its body once. `modshare2`, the control: two bodies of equal length are two parses. `modsharebig`: both worlds
    complete a module whose parse outlasts several quanta. `modworld`: each of two worlds imports one module and
-   parks its own fetch for it (HTML §8.1.4.2 fetch a single module script, step 7 over that world's map). */
+   parks its own fetch for it (HTML §8.1.4.2 fetch a single module script, step 7 over that world's map).
+   `modworld2`: both worlds' imports settle when their fetches are in flight together. */
 TF_UNIT void probes_modshare(const char *js, Probe *tab, int *n) {
     const char *r_why = NULL, *c_why = NULL, *p_why = NULL, *r2_why = NULL, *p2_why = NULL, *rb_why = NULL;
-    const char *rw_why = NULL, *fw_why = NULL;
-    int r_tt = 1, c_tt = 1, p_tt = 1, r2_tt = 1, p2_tt = 1, rb_tt = 1, rw_tt = 1, fw_tt = 1;
+    const char *rw_why = NULL, *fw_why = NULL, *r2w_why = NULL;
+    int r_tt = 1, c_tt = 1, p_tt = 1, r2_tt = 1, p2_tt = 1, rb_tt = 1, rw_tt = 1, fw_tt = 1, r2w_tt = 1;
     static char c_buf[256], p_buf[256], p2_buf[256], fw_buf[256];
     int64_t parsed = engine_module_compile_bytes();
     int64_t one = ms_body_bytes(HTML_MODSHARE), two = 2 * ms_body_bytes(HTML_MODSHARE2);
@@ -29376,6 +29379,11 @@ TF_UNIT void probes_modshare(const char *js, Probe *tab, int *n) {
              "took a record another world's load had entered in that world's module map",
              engine_module_fetch_parks());
     fold_row(&fw_tt, &fw_why, engine_module_fetch_parks() == 2, fw_buf);
+    fold_row(&r2w_tt, &r2w_why,
+             param_value_is(js, "/api/mw2-done", "w", "A") && param_value_is(js, "/api/mw2-done", "w", "P") &&
+                 param_value_is(js, "/api/mw2-done", "v", "mw2OK"),
+             "no /api/mw2-done record carrying the module's export for one of the two arms, so a world whose fetch "
+             "was in flight beside the other's did not settle its import");
     const Probe rows[] = {
         { "ms-ran", r_tt, "/api/ms-mod", SESS_EXPLORE, r_why },
         { "ms-site-holds-all-work", c_tt, "/api/ms-mod", SESS_EXPLORE, c_why, .gate = "ms-ran" },
@@ -29386,6 +29394,7 @@ TF_UNIT void probes_modshare(const char *js, Probe *tab, int *n) {
         { "mb-ran", rb_tt, "/api/mb-mod", SESS_EXPLORE, rb_why },
         { "mw-ran", rw_tt, "/api/mw-done", SESS_EXPLORE, rw_why },
         { "mw-own-fetch", fw_tt, "/api/mw-done", SESS_EXPLORE, fw_why, .gate = "mw-ran" },
+        { "mw2-ran", r2w_tt, "/api/mw2-done", SESS_EXPLORE, r2w_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
