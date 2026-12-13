@@ -608,7 +608,7 @@ static lxb_dom_element_t *svg_use_target(lxb_dom_element_t *use)
     lxb_dom_element_t *found;
 
     if (href == NULL) return NULL;
-    found = svg_uri_reference_target(use, href, strlen(href));
+    found = svg_uri_reference_target(use, href, strlen(href), SVG_URI_USE);
     free(href);
     return found;
 }

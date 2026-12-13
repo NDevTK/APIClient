@@ -45,6 +45,7 @@
 #include "core/html/autofocus.h"
 #include "core/html/html_element.h"
 #include "core/svg/svg_element.h"   /* svg_element_init / svg_element_free: SVG 2 §4.4.1 */
+#include "core/svg/svg_uri_reference.h"
 #include "core/html/custom_elements.h"
 #include "core/html/html_iframe.h"
 #include "core/html/html_parse.h"    /* the ONE place an HTML parser is made — that header owns the token bytes */
@@ -2401,6 +2402,8 @@ void element_insertion_steps(lxb_dom_node_t *n)
         media_element_source_inserted(ctx, el);
         /* HTML §4.8.3 "The img element"'s insertion steps: a relevant mutation (§4.8.4.3.2). */
         html_image_inserted(ctx, el);
+        /* SVG 2 §16.1.7's processing time for a `use` element's `href`, "at the time the element is connected". */
+        svg_uri_reference_inserted(ctx, el);
         /* HTML §4.6.8.20's "becomes browsing-context connected" fetch, whose link options read the
            document's base URL now, before a later node of this insert (a base) is in the tree. */
         html_link_inserted(ctx, el);
@@ -3163,6 +3166,8 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
        (`img.src = u`, `setAttribute`, `attributes.src.value = u`) and the IDL reflection's setter answers for
        exactly one of them, which is how `<img>` came to reflect its address without ever requesting it. */
     html_image_attr_changed(rctx, el, ns, local);
+    /* SVG 2 §16.1.7's other processing time for a `use` element's `href`, "when the attribute is set". */
+    svg_uri_reference_attr_changed(rctx, el, ns, local);
     /* HTML §4.10.5.1.19's trigger events for an Image Button's image, `type` entering the state and `src` set
        or changed in it, for the same reason. */
     image_input_attr_changed(rctx, el, ns, local);

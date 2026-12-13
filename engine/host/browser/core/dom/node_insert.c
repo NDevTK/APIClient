@@ -30,6 +30,7 @@
 #include "core/html/html_iframe.h"
 #include "core/html/html_image.h"
 #include "core/html/html_link.h"
+#include "core/svg/svg_uri_reference.h"
 #include "core/timing/thread_work.h"
 
 void node_insert_start(JSStepHdr *hdr, NodeInsertState *s, lxb_dom_node_t *node, lxb_dom_node_t *parent,
@@ -308,6 +309,8 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
             /* HTML §4.8.3 The img element's insertion steps, and a `source` element's: a relevant mutation
                (§4.8.4.3.2 Reacting to DOM mutations), for the parsed element whose `src` arrived before it. */
             html_image_inserted(ctx, lxb_dom_interface_element(n));
+            /* SVG 2 §16.1.7's processing time for a parsed `use` element's `href`: it is connected now. */
+            svg_uri_reference_inserted(ctx, lxb_dom_interface_element(n));
             /* HTML §4.11.4's dialog HTML element insertion steps: a parsed `<dialog open>` is set up here, since
                its attribute arrived before the insert and the attribute change steps saw it disconnected. */
             if (html_dialog_is_dialog(n)) {

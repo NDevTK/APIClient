@@ -99,7 +99,7 @@ static void sps_collect(lxb_dom_element_t *g, SpsAttributes *a)
             a->transform = cur;
         if (a->stops == NULL && sps_has_content(cur)) a->stops = cur;
         href = svg_uri_reference_href(cur);
-        next = href != NULL ? svg_uri_reference_target(cur, href, strlen(href)) : NULL;
+        next = href != NULL ? svg_uri_reference_target(cur, href, strlen(href), SVG_URI_TEMPLATE) : NULL;
         free(href);
         if (next != NULL && !sps_is_gradient(next)) next = NULL;
         for (size_t i = 0; next != NULL && i < nseen; i++)
@@ -192,7 +192,7 @@ SvgPaintServerKind svg_paint_server_resolve(lxb_dom_element_t *el, const char *u
                                             const double *bbox, double vw, double vh, double opacity,
                                             CssColor *color, SvgGradient *out)
 {
-    lxb_dom_element_t *server = svg_uri_reference_target(el, url, url_len);
+    lxb_dom_element_t *server = svg_uri_reference_target(el, url, url_len, SVG_URI_PROPERTY);
     SpsAttributes a;
     SvgGradientStop *stops;
     uint32_t nstops;

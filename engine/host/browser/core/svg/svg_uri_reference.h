@@ -7,13 +7,29 @@
 
 #include <lexbor/dom/interfaces/element.h>
 
+#include "quickjs.h"
+
 /* The URL `el`'s `href` names: §16.1.6's `href`, or `xlink:href` without one. OWNED, or NULL for neither. */
 char *svg_uri_reference_href(lxb_dom_element_t *el);
 
-/* §16.1.7.4 "Identifying the target element" for the `len` bytes of `url`, a same-document URL reference by
-   §16.1.7.1 "Generating the absolute URL" in the document `from` belongs to: the first element in tree order whose
-   ID is the fragment, the root element for a URL with no fragment, or NULL where none currently matches or the URL
-   does not parse. */
-lxb_dom_element_t *svg_uri_reference_target(lxb_dom_element_t *from, const char *url, size_t len);
+/* Which reference a URL is, which decides whether a reference into another document is fetched. */
+typedef enum {
+    SVG_URI_USE = 0,     /* a `use` element's `href` */
+    SVG_URI_TEMPLATE,    /* a paint server's `href` template, which Chrome 155 resolves in its document only */
+    SVG_URI_PROPERTY,    /* a `fill` or `stroke` <url> */
+} SvgUriReferenceKind;
+
+/* §16.1.7.4 "Identifying the target element" for the `len` bytes of `url`, by §16.1.7.1 "Generating the absolute
+   URL" in the document `from` belongs to: for a same-document URL reference, the first element in tree order whose
+   ID is the fragment, or the root element for a URL with no fragment; NULL where none currently matches, the URL
+   does not parse, or it names another document. Another document's reference of a fetching kind is §16.1.7.2's
+   request (core/svg/svg_resource_document.h) when its document has not made it. */
+lxb_dom_element_t *svg_uri_reference_target(lxb_dom_element_t *from, const char *url, size_t len,
+                                            SvgUriReferenceKind kind);
+
+/* The `use` element's §16.1.7 processing times, from DOM's insertion steps and attribute change steps of `el`,
+   whose realm is `ctx`. */
+void svg_uri_reference_inserted(JSContext *ctx, lxb_dom_element_t *el);
+void svg_uri_reference_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_SVG_SVG_URI_REFERENCE_H */
