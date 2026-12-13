@@ -81,8 +81,8 @@ static const struct { uint32_t atom; int has_flag, bool_flag; } js_desc_fields[6
     { JS_ATOM_get,          JS_PROP_HAS_GET,          0                    },
     { JS_ATOM_set,          JS_PROP_HAS_SET,          0                    },
 };
-/* 0 = the descriptor is complete, -1 = threw, else a REQUEST CODE (7 HasProperty / 6 Get) whose result comes
-   back as `in` on the next call. */
+/* 0 = the descriptor is complete, -1 = threw, else a REQUEST CODE (7 HasProperty / 6 Get, or JS_STEP_CALL of the
+   realm's ToBoolean asker from `ask`) whose result comes back as `in` on the next call. */
 static int js_desc_cursor_run(JSContext *ctx, JSDescCursor *c, JSValueConst desc, JSValue in,
                               JSValue **out_cb, int *out_argc)
 {
@@ -103,6 +103,15 @@ static int js_desc_cursor_run(JSContext *ctx, JSDescCursor *c, JSValueConst desc
             c->phase = DESC_PH_HAS;
             *out_cb = c->cb; *out_argc = (int)js_desc_fields[c->field].atom;
             return 7;   /* HASPROPERTY */
+        }
+        if (c->phase == DESC_PH_TOBOOL) {
+            /* the asker's Boolean, ToBoolean of the field value held in `ask` */
+            DCHECK(JS_IsBool(in), "a descriptor field's ToBoolean ask was answered with something not a Boolean");
+            if (JS_VALUE_GET_BOOL(in)) c->flags |= js_desc_fields[c->field].bool_flag;
+            for (int i = 0; i < 3; i++) { JS_FreeValue(ctx, c->ask[i]); c->ask[i] = JS_UNDEFINED; }
+            in = JS_UNDEFINED;
+            c->field++; c->phase = DESC_PH_ASK;
+            continue;
         }
         if (c->phase == DESC_PH_HAS) {
             bool present = JS_ToBool(ctx, in);
@@ -131,6 +140,15 @@ static int js_desc_cursor_run(JSContext *ctx, JSDescCursor *c, JSValueConst desc
             break;
         }
         default:
+            /* steps 3.b, 4.b and 6.b are ToBoolean ( argument ) of the value. Over unknown input it is asked of the
+               realm's asker (js_tobool_ask_def), which forks the flow; the call is held in `ask`. */
+            if (js_value_is_concolic(in)) {
+                DCHECK(JS_IsObject(ctx->tobool_ask), "a realm with no ToBoolean asker read a descriptor");
+                c->ask[0] = JS_UNDEFINED; c->ask[1] = js_dup(ctx->tobool_ask); c->ask[2] = in;
+                c->phase = DESC_PH_TOBOOL;
+                *out_cb = c->ask; *out_argc = 1;
+                return JS_STEP_CALL;
+            }
             if (JS_ToBoolFree(ctx, in)) c->flags |= js_desc_fields[c->field].bool_flag;
             break;
         }

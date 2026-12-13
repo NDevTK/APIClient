@@ -26474,10 +26474,11 @@ typedef struct JSReflectProp {
     JSAtom atom;      /* the coerced key (owned) */
 } JSReflectProp;
 
-enum { DESC_PH_ASK = 0, DESC_PH_HAS, DESC_PH_GET };
+enum { DESC_PH_ASK = 0, DESC_PH_HAS, DESC_PH_GET, DESC_PH_TOBOOL };
 typedef struct JSDescCursor {
     JSValue cb[1];        /* [the descriptor object] — the operand of every request, dup'd once */
     JSValue value, getter, setter;   /* owned */
+    JSValue ask[3];       /* DESC_PH_TOBOOL: [undefined, the realm's ToBoolean asker, the unknown field value] */
     int flags;
     uint8_t field;        /* 0..6, an index into js_desc_fields */
     uint8_t phase;        /* DESC_PH_* */
@@ -26487,6 +26488,7 @@ static void js_desc_cursor_init(JSDescCursor *c)
 {
     c->cb[0] = JS_UNDEFINED;
     c->value = c->getter = c->setter = JS_UNDEFINED;
+    c->ask[0] = c->ask[1] = c->ask[2] = JS_UNDEFINED;
     c->flags = 0; c->field = 0; c->phase = DESC_PH_ASK;
 }
 
@@ -26499,6 +26501,7 @@ static void js_desc_cursor_visit(JSContext *ctx, JSDescCursor *c, JSStepVisit *v
     v->val(ctx, &c->value);
     v->val(ctx, &c->getter);
     v->val(ctx, &c->setter);
+    for (int i = 0; i < 3; i++) v->val(ctx, &c->ask[i]);
 }
 
 static void js_desc_cursor_free(JSContext *ctx, JSDescCursor *c)
@@ -33025,12 +33028,21 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         sp += cfirst1 - cargc1;
                         JUMP(exception);
                     }
-                    if (sk0 == CONT_FOROF_UNPACK || sk0 == CONT_AFS_GET || sk0 == CONT_PROMISE_ALL_GET) {
-                        /* an unpack's ToBoolean ask threw: the unpack ends as its throwing `done` read does */
+                    if (sk0 == CONT_FOROF_UNPACK || sk0 == CONT_AFS_GET || sk0 == CONT_PROMISE_ALL_GET
+                        || sk0 == CONT_GOPD_DESC) {
+                        /* a sequence's ToBoolean ask threw: it ends as its throwing field read does */
                         DCHECK(souter0 != NULL && h->orig_cfirst == 0 && h->orig_cargc == 0,
-                               "an unpack's ToBoolean ask threw with operands on the frame or no record");
+                               "a sequence's ToBoolean ask threw with operands on the frame or no record");
                         h->outer = NULL; h->outer_kind = CONT_NONE;
                         tramp_step_abrupt_free(ctx, stt);
+                        if (sk0 == CONT_GOPD_DESC) {
+                            JSGopdDesc *gd0 = souter0;
+                            DCHECK(gd0->cur.phase == DESC_PH_TOBOOL,
+                                   "a descriptor walk's ask threw while its cursor asked none");
+                            ir.gp_outer = gd0->outer; ir.gp_outer_kind = gd0->outer_kind;
+                            js_gopd_desc_free(ctx, gd0);
+                            JUMP(getprop_throw);
+                        }
                         if (sk0 == CONT_FOROF_UNPACK) {
                             ret_val = JS_EXCEPTION; ir.cont_st = souter0;
                             JUMP(do_forof_unpack_step);
@@ -33302,13 +33314,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(do_consume_deliver_iterator);
                     }
                     if (souter_kind == CONT_FOROF_UNPACK || souter_kind == CONT_AFS_GET
-                        || souter_kind == CONT_PROMISE_ALL_GET) {
-                        /* the machine WAS the realm's ToBoolean asker, called by an iterator-result unpack from
-                           its record's own buffer (an inner machine), so there are no operands to drop. The
-                           unpack's phase says the Boolean answers its ask. */
+                        || souter_kind == CONT_PROMISE_ALL_GET || souter_kind == CONT_GOPD_DESC) {
+                        /* the machine WAS the realm's ToBoolean asker, called by an iterator-result unpack or a
+                           trap result's descriptor walk from its record's own buffer (an inner machine), so there
+                           are no operands to drop. The record's phase says the Boolean answers its ask. */
                         DCHECK(souter != NULL && cfirst == 0 && cargc == 0,
-                               "an unpack's ToBoolean ask completed with operands on the frame or no record");
+                               "a sequence's ToBoolean ask completed with operands on the frame or no record");
                         ret_val = r; ir.cont_st = souter;
+                        if (souter_kind == CONT_GOPD_DESC) JUMP(do_gopd_desc_step);
                         if (souter_kind == CONT_AFS_GET) JUMP(do_async_from_sync_step);
                         if (souter_kind == CONT_PROMISE_ALL_GET) JUMP(do_promise_all_step);
                         JUMP(do_forof_unpack_step);
@@ -35005,6 +35018,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 dr = js_desc_cursor_run(ctx, &gd->cur, gd->cur.cb[0], ret_val, &dcb, &dargc);
                 ret_val = JS_UNDEFINED;
+                if (dr == JS_STEP_CALL) {
+                    /* a boolean field over unknown input: the realm's asker is called from the cursor's own
+                       buffer with this record as its outer, and its Boolean re-enters here */
+                    DCHECK(dcb == gd->cur.ask && dargc == 1, "a descriptor walk called something not its asker");
+                    ir.cont_st = NULL;
+                    ir.call_argv = (JSValueConst *)&dcb[2]; ir.call_argc = 1;
+                    ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.cd_outer = gd; ir.cd_outer_kind = CONT_GOPD_DESC;
+                    JUMP(do_cont_dispatch);
+                }
                 if (dr > 0) {
                     DCHECK(dr == 6 || dr == 7, "the descriptor walk asked for something that is not a keyed read");
                     ir.gp_obj = gd->cur.cb[0]; ir.gp_atom = (JSAtom)dargc;
