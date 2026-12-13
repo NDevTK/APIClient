@@ -51810,6 +51810,53 @@ static void fg_act_root(FGWriter *w, FGBuf *out, void *a)
     w->g->acts[w->g->n_acts++] = as;
 }
 
+/* The creation name an object keeps in its own union member, for the classes JS_CreationName reads a site and an
+   ordinal from there: an ordinary object (with a namespace object's def_name), a class js_class_named_tail lists,
+   and the array family. `ord` is NULL for every other class; a closure and a C function carry theirs in their
+   bodies (fg_closure, fg_cfunc), and the remaining classes have no name a graph holds. */
+typedef struct FGNameSlot {
+    uint32_t *ord;
+    uint64_t *site;
+    JSAtom *def_name;
+} FGNameSlot;
+
+static FGNameSlot fg_name_slot(JSObject *p)
+{
+    FGNameSlot s = { NULL, NULL, NULL };
+
+    if (p->class_id == JS_CLASS_OBJECT) {
+        s.ord = &p->u.object.creation_ord; s.site = &p->u.object.site; s.def_name = &p->u.object.def_name;
+    } else if (js_class_named_tail(p->class_id)) {
+        s.ord = &p->u.tail.creation_ord; s.site = &p->u.tail.site;
+    } else if (p->class_id == JS_CLASS_ARRAY || p->class_id == JS_CLASS_ARGUMENTS ||
+               p->class_id == JS_CLASS_MAPPED_ARGUMENTS || p->class_id == JS_CLASS_DATAVIEW ||
+               is_typed_array(p->class_id)) {
+        s.ord = &p->u.array.creation_ord; s.site = &p->u.array.site;
+    }
+    return s;
+}
+
+/* An object's creation name, in the graph's header after its class: whether JS_CreationName answers one for it
+   (the reader asserts the rebuilt object answers alike), then for a class fg_name_slot covers its ordinal, its site
+   where the ordinal is nonzero, and for an ordinary object its def_name as 'D' and a key or 'N'. */
+static void fg_name(FGWriter *w, FGBuf *out, JSObject *p)
+{
+    char nb[JS_CREATION_NAME_MAX];
+    const FGNameSlot s = fg_name_slot(p);
+
+    fg_u8(out, JS_CreationName(w->ctx, js_object_value(p), nb, sizeof nb) >= 0);
+    if (!s.ord) return;
+    fg_u32(out, *s.ord);
+    if (*s.ord != 0) fg_put(out, s.site, sizeof *s.site);
+    if (!s.def_name) return;
+    if (*s.def_name == JS_ATOM_NULL) {
+        fg_u8(out, 'N');
+    } else {
+        fg_u8(out, 'D');
+        fg_key(w, out, *s.def_name);
+    }
+}
+
 /* An object's body: its prototype, whether it is extensible, and its own data properties (fg_props). An array
    writes first whether its elements are dense ('F': stored apart, written as a count and the values) or ordinary
    properties ('S'), then its length's attributes and value, then the properties after the length slot. An Error
@@ -51818,12 +51865,8 @@ static void fg_act_root(FGWriter *w, FGBuf *out, void *a)
    branded host object (fg_class_is_brand) is its class and its properties, and a Promise or a promise resolving
    function writes its record first (fg_promise, fg_resolver), a Map or Set its records (fg_map), an ArrayBuffer
    its slots and bytes (fg_abuf). A host's object for a named thing (FG_HOST) is its prototype and properties,
-   the thing itself named in the cross-session header. A weak key or target has no writer yet.
-   Named residual. Not covered: an object's creation name (u.object's, u.array's and u.tail's site and ordinal,
-   a namespace object's def_name), which a closure and a C function carry; a shell is allocated at host time, so
-   a rebuilt object names nothing. Next diff builds: each class's name written beside its body and read into the
-   shell, as fg_cfunc does. Absence shows as: a question over a rebuilt object keyed apart from its recording,
-   or keyless, after a cold resume. */
+   the thing itself named in the cross-session header. A weak key or target has no writer yet. Its creation
+   name travels in the graph's header (fg_name), or in its body for a closure and a C function. */
 static void fg_body(FGWriter *w, FGBuf *out, uint32_t id)
 {
     JSObject *p = w->order[id];
@@ -51941,8 +51984,10 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
     g->n_objs = w->n_order;
     fg_u32(&g->bytes, w->n_order);
     if (w->n_order) fg_put(&g->bytes, w->kinds, w->n_order);
-    for (uint32_t i = 0; i < w->n_order; i++)   /* the class of each object whose kind does not fix it */
+    for (uint32_t i = 0; i < w->n_order; i++) {   /* the class of each object whose kind does not fix it, and its name */
         if (w->kinds[i] >= FG_RECORD) fg_u32(&g->bytes, w->order[i]->class_id);
+        if (w->kinds[i] != FG_HOST) fg_name(w, &g->bytes, w->order[i]);
+    }
     fg_u32(&g->bytes, (uint32_t)r->n_vals);
     fg_u32(&g->bytes, (uint32_t)r->n_cells);
     if (w->rbuf.len) fg_put(&g->bytes, w->rbuf.b, w->rbuf.len);
@@ -53788,6 +53833,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     const uint8_t *kinds;
     uint32_t n, n_bases, n_fr, n_rings, n_host = 0;
     JSValue *scratch;
+    uint8_t *named;   /* per object, whether its recording answered a creation name (fg_name) */
     JSAsyncFunctionState **bases;
 
     CHECK(g->n_gaps == 0, "flow graph: a survey's graph was handed to the reader — it holds placeholders for what no "
@@ -53803,6 +53849,8 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     /* A named object (JS_FlowGraphSettle) is read back as itself; its written body is read into a scratch object
        of its kind, which is freed, so the bytes after it read as written. */
     scratch = g->named_objs ? calloc(r.n_objs ? r.n_objs : 1, sizeof *scratch) : NULL;
+    named = calloc(r.n_objs ? r.n_objs : 1, 1);
+    CHECK(named != NULL, "flow graph: OOM holding which rebuilt objects were named");
     CHECK(!g->named_objs || scratch != NULL, "flow graph: OOM rebuilding a graph's object table");
     for (uint32_t i = 0; i < r.n_objs; i++) {
         JSClassID cid = kinds[i] == FG_ERROR ? JS_CLASS_ERROR : JS_CLASS_OBJECT;
@@ -53849,6 +53897,26 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
         if (kinds[i] == FG_MAP)
             CHECK(js_map_state_init(ctx, r.objs[i], (int)(cid - JS_CLASS_MAP)) == 0,
                   "flow graph: OOM rebuilding a Map's or Set's [[MapData]]");
+        if (kinds[i] != FG_HOST) {
+            /* fg_name's record, into the shell, whose allocation at host time named nothing */
+            JSObject *sp = JS_VALUE_GET_OBJ(r.objs[i]);
+            const FGNameSlot s = fg_name_slot(sp);
+
+            named[i] = fg_r8(&r);
+            CHECK(named[i] <= 1, "flow graph: an object's name flag holds another value");
+            if (s.ord) {
+                *s.ord = fg_r32(&r);
+                if (*s.ord != 0) memcpy(s.site, fg_take(&r, sizeof *s.site), sizeof *s.site);
+            }
+            if (s.def_name) {
+                const uint8_t t = fg_r8(&r);
+
+                CHECK(t == 'N' || t == 'D', "flow graph: an object's definition name carries a tag this reader "
+                                            "does not know");
+                DCHECK(*s.def_name == JS_ATOM_NULL, "a rebuilt object's shell was allocated with a definition name");
+                if (t == 'D') *s.def_name = fg_rkey(&r);
+            }
+        }
         if (scratch && g->named_objs[i]) {
             scratch[i] = r.objs[i];
             r.objs[i] = js_dup(js_object_value(g->named_objs[i]));
@@ -54047,6 +54115,15 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
         for (uint32_t i = 0; i < r.n_objs; i++) g->cross->built(r.objs[i], g->cross->opaque);
     if (g->cross && g->cross->cell_built)
         for (uint32_t i = 0; i < r.n_cells; i++) g->cross->cell_built(r.cells[i], g->cross->opaque);
+    for (uint32_t i = 0; i < r.n_objs; i++) {
+        char nb[JS_CREATION_NAME_MAX];
+        JSValue o = scratch && g->named_objs[i] ? scratch[i] : r.objs[i];
+
+        DCHECK(kinds[i] == FG_HOST || (JS_CreationName(ctx, o, nb, sizeof nb) >= 0) == named[i],
+               "a rebuilt object answers a creation name where its recording did not, or none where it did: "
+               "its class keeps the name somewhere fg_name_slot, fg_closure and fg_cfunc do not write");
+    }
+    (free)(named);
     /* A named object is itself and indexed already; its scratch body is released unindexed. */
     for (uint32_t i = 0; i < r.n_objs; i++) {
         const JSClassID cid = JS_VALUE_GET_OBJ(r.objs[i])->class_id;
