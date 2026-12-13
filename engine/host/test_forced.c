@@ -52443,7 +52443,8 @@ TF_UNIT void box_paint_cell_context_selftest(JSContext *ctx, lxb_html_document_t
 /* SVG 2's rendering model through core/paint/svg_paint.h: viewBox scaling, a rounded rect, a circle, a stroke with
    round caps, a polygon, a use of a rect in defs, a group's opacity, a transform, and a nested shape clipped by its
    viewport. Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/svg.html in the lane scratchpad,
-   whose first two svg elements and third are the markup below). */
+   whose first two svg elements and third are the markup below; paint13-svguse.html for the two uses of a URL that
+   names the document and of a percent-encoded fragment, in paint7-pages). */
 TF_UNIT void box_paint_svg_selftest(JSContext *ctx, lxb_html_document_t *dom)
 {
     static const char SRC[] =
@@ -52451,7 +52452,9 @@ TF_UNIT void box_paint_svg_selftest(JSContext *ctx, lxb_html_document_t *dom)
         " d.setAttribute('style', 'position:absolute;left:0;top:0;width:400px;height:300px;background:#ffffff');"
         " d.innerHTML = '<svg style=\"position:absolute;left:10px;top:10px\" width=\"200\" height=\"100\""
         " viewBox=\"0 0 100 50\" fill=\"#0000ff\"><defs><rect id=\"sq\" width=\"8\" height=\"8\" fill=\"#ff00ff\"/>"
-        "</defs><rect x=\"5\" y=\"5\" width=\"30\" height=\"20\" rx=\"5\"/><circle cx=\"60\" cy=\"15\" r=\"10\""
+        "<rect id=\"s q\" width=\"8\" height=\"8\" fill=\"#00ffff\"/></defs><use href=\"' +"
+        " document.baseURI.split('#')[0] + '#sq\" x=\"40\" y=\"2\"/><use href=\"#s%20q\" x=\"40\" y=\"30\"/>"
+        "<rect x=\"5\" y=\"5\" width=\"30\" height=\"20\" rx=\"5\"/><circle cx=\"60\" cy=\"15\" r=\"10\""
         " fill=\"#ff0000\"/><path d=\"M5 40 L45 40\" stroke=\"#00ff00\" stroke-width=\"4\" stroke-linecap=\"round\"/>"
         "<polygon points=\"80,30 95,45 65,45\" fill=\"#000000\"/><use href=\"#sq\" x=\"85\" y=\"2\"/>"
         "<g opacity=\"0.5\"><rect x=\"55\" y=\"35\" width=\"8\" height=\"8\" fill=\"#ff0000\"/></g></svg>"
@@ -52473,6 +52476,9 @@ TF_UNIT void box_paint_svg_selftest(JSContext *ctx, lxb_html_document_t *dom)
         { 170, 95, 0x000000, "SVG 2 §10.7: the polygon is not filled" },
         { 145, 75, 0xffffff, "SVG 2 §10.7: the polygon fills outside its outline" },
         { 188, 22, 0xff00ff, "SVG 2 §5.6: a use element does not render the rect it references from defs" },
+        { 98, 22, 0xff00ff, "SVG 2 §16.1.7.1: a use element's href naming the document base URL with a fragment "
+                            "is not a same-document URL reference" },
+        { 98, 78, 0x00ffff, "SVG 2 §16.1.7.4: a use element's `#s%20q` does not reach the element whose ID is `s q`" },
         { 128, 88, 0xff7f7f, "css-color-4 §3.3: a group's opacity does not blend its content" },
         { 40, 185, 0x000000, "css-transforms-1 §6: the transform does not scale the stroke about the centre" },
         { 60, 185, 0xffffff, "css-transforms-1 §6: the transformed rect's interior is painted" },
