@@ -9247,6 +9247,12 @@ static inline void cow_capture(JSContext *ctx, JSValueConst obj, JSAtom prop) {
     if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return;
     ctx->rt->gc_mut_epoch++;   /* a slot write is a store into the graph (JSRuntime.gc_mut_epoch) */
+    /* A realization (JS_AutoInitProperty, a host's JS_FlowRealizeBegin bracket) populates state as old as its
+       holder for every world at once, which add_property's key-order capture already declines: an entry here
+       would let the running flow's unapply strip a realized function of its `length` and `name` while its holder
+       keeps handing that function to every world. */
+    if (g_flow_realize_depth != 0)
+        return;
     p = JS_VALUE_GET_OBJ(obj);
     if (is_typed_array(p->class_id) && __JS_AtomIsTaggedInt(prop)) {
         cow_capture_bytes(ctx, p);
