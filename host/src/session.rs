@@ -3735,7 +3735,8 @@ impl Session {
         );
         eprintln!(
             "[host] @PERFORM {}",
-            serde_json::json!({"from": from.0, "to": to.0, "token": token, "verb": o.verb, "target": o.target})
+            serde_json::json!({"from": from.0, "to": to.0, "token": token, "verb": o.verb, "target": o.target,
+                               "world": o.world})
         );
         self.deliver(
             to,
