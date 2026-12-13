@@ -76,7 +76,7 @@ static SvgResourceState srd_state_of_key(JSContext *ctx, const char *key)
     s = JS_ToCString(ctx, v);
     CHECK(s != NULL, "svg: OOM reading a resource document's state");
     for (int i = SVG_RESOURCE_LOADING; i < SVG_RESOURCE_STATES; i++)
-        if (strcmp(s, STATE_WORD[i]) == 0) state = (SvgResourceState)i;
+        if (STATE_WORD[i] != NULL && strcmp(s, STATE_WORD[i]) == 0) state = (SvgResourceState)i;
     DCHECKF(state != SVG_RESOURCE_NONE, "a resource document's state is `%s`, which this file never writes", s);
     JS_FreeCString(ctx, s);
     JS_FreeValue(ctx, v);
