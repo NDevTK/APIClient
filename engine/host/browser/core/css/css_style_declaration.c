@@ -1520,7 +1520,7 @@ static char *cssd_property_value(const CssDecls *d, const char *name)
         else if (d->v[at].important != important) { ok = false; break; }
         values[i] = d->v[at].value;
     }
-    if (ok) out = css_shorthand_serialize_value(name, (const char *const *)values);
+    if (ok) out = css_shorthand_serialize_value_in(name, (const char *const *)values, d->form);
     return out;
 }
 
@@ -2159,7 +2159,7 @@ static bool cssd_try_shorthand(const CssDecls *d, bool *done, const char *shorth
     }
     /* "Let value be the result of invoking serialize a CSS value with current longhands. If value is the empty
        string, continue with the steps labeled shorthand loop." */
-    value = css_shorthand_serialize_value(shorthand, (const char *const *)values);
+    value = css_shorthand_serialize_value_in(shorthand, (const char *const *)values, d->form);
     if (!value) return false;
     cssd_append_declaration(out, first, shorthand, value, important);
     free(value);

@@ -273,5 +273,7 @@ unsigned css_shorthand_shorthands_of(const char *property, const char **out, uns
    widths disagree, a `border-top` whose three components are all initial (there would be nothing left to
    write), a set in which one longhand carries a CSS-wide keyword and another does not. OWNED. */
 char *css_shorthand_serialize_value(const char *shorthand, const char *const *values);
+/* The same, a lexbor registry row's numbers written in `form` (lexbor/css/value.h). */
+char *css_shorthand_serialize_value_in(const char *shorthand, const char *const *values, lxb_css_number_form_t form);
 
 #endif

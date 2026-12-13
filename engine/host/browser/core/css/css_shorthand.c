@@ -1585,10 +1585,10 @@ static bool css_sh_lexbor_expands(const char *shorthand, const char *value, cons
 }
 
 /* CSSOM §6.7.2 "Serializing CSS Values" for a CSS_SH_LEXBOR row: each longhand's value parsed by its own
-   grammar, composed by the registry into the shorthand's value and serialized. NULL where no value of the
-   shorthand sets the longhands to `values`. CSS-wide keywords and pending substitutions are answered by the
-   caller before this. */
-static char *css_sh_lexbor_value(const CssShorthandRow *row, const char *const *values)
+   grammar, composed by the registry into the shorthand's value and serialized, numbers in `form`. NULL where no
+   value of the shorthand sets the longhands to `values`. CSS-wide keywords and pending substitutions are
+   answered by the caller before this. */
+static char *css_sh_lexbor_value(const CssShorthandRow *row, const char *const *values, lxb_css_number_form_t form)
 {
     const lxb_css_entry_data_t *e = lxb_css_property_by_name((const lxb_char_t *)row->name, strlen(row->name));
     const void *parsed[CSS_SHORTHAND_MAX_LONGHANDS];
@@ -1607,7 +1607,7 @@ static char *css_sh_lexbor_value(const CssShorthandRow *row, const char *const *
     }
     if (i == row->n) {
         CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK, "cssom: OOM composing a lexbor shorthand");
-        if (whole != NULL) out = css_value_parse_serialize(&vp, whole, e->unique, LXB_CSS_NUMBER_FORM_CSSOM);
+        if (whole != NULL) out = css_value_parse_serialize(&vp, whole, e->unique, form);
     }
     css_value_parse_end(&vp);
     return out;
@@ -1915,6 +1915,11 @@ static char *css_sh_border_value(const char *const *v)
 
 char *css_shorthand_serialize_value(const char *shorthand, const char *const *values)
 {
+    return css_shorthand_serialize_value_in(shorthand, values, LXB_CSS_NUMBER_FORM_CSSOM);
+}
+
+char *css_shorthand_serialize_value_in(const char *shorthand, const char *const *values, lxb_css_number_form_t form)
+{
     const CssShorthandRow *row;
     char *wide = NULL;
     unsigned i;
@@ -1962,12 +1967,12 @@ char *css_shorthand_serialize_value(const char *shorthand, const char *const *va
     w = css_sh_wide_value(values, row->n, &wide);
     /* Chrome 155 writes `gap` over an `initial` longhand beside a value (`row-gap: initial; column-gap: 1px`
        reads back `gap: initial 1px`), so lexbor's `gap` composer, which states that rule, decides the mixture. */
-    if (w < 0 && strcmp(row->name, "gap") == 0) return css_sh_lexbor_value(row, values);
+    if (w < 0 && strcmp(row->name, "gap") == 0) return css_sh_lexbor_value(row, values, form);
     if (w != 0) return w > 0 ? wide : NULL;
     switch (row->kind) {
     case CSS_SH_FOUR_SIDE: return css_sh_four_side_value(values);
     case CSS_SH_TWO_AXIS:  return css_sh_two_axis_value(values);
-    case CSS_SH_LEXBOR:    return css_sh_lexbor_value(row, values);
+    case CSS_SH_LEXBOR:    return css_sh_lexbor_value(row, values, form);
     case CSS_SH_ALL_OF:
     case CSS_SH_LIST_STYLE:
         /* §6.7.2's `||` rule is css-lists-3 §3.6's serialization unchanged — see the kind's own entry for why
